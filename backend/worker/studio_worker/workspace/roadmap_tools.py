@@ -67,13 +67,21 @@ def file_identity(path):
 
 
 def tool_identity(engine, environment):
-    tool = TOOLS[engine]
-    exe = adapters.Adapter(engine).executable(environment, tool["executable"])
+    is_magus = engine in adapters.magus.ENGINES
+    exe = adapters.Adapter(engine).executable(environment, 'magus' if is_magus else TOOLS[engine]['executable'])
+    tool = TOOLS.get(engine, {'files':{}})
     path = Path(exe).resolve(strict=True)
     components = {name:file_identity(source)["sha256"] for name,source in tool["files"].items()}
     # Also pin the worker code that interprets the ports and parses the outputs.
     for source in (Path(__file__),Path(adapters.__file__),Path(density.__file__),Path(adapters.PACKAGE_ROOT)/"engine_contracts.json"):
         components[source.name] = file_identity(source)["sha256"]
+    if is_magus:
+        from studio_worker.workspace import roadmap_magus
+        adapters.magus.source_manifest(environment)
+        components['registered_runtime'] = sha(encoded(adapters.magus.runtime_identity(environment)))
+        components['declaration'] = environment['magus_source']['declaration_sha256']
+        for source in (Path(roadmap_magus.__file__), Path(adapters.magus.__file__), *(Path(adapters.magus.__file__).with_name(n) for n in ('magus_cpu_input.py','magus_cpu_output.py'))):
+            components[source.name] = file_identity(source)['sha256']
     identity = {"tool":engine,"executable":exe,"resolved_executable":str(path),
                 "executable_sha256":file_identity(path)["sha256"],"components":components}
     return {**identity,"version":sha(encoded(identity))}

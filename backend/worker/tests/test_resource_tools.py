@@ -320,6 +320,7 @@ printf '%s;fixture\\n' "$$"
         initial_engines=dispatch(self.service,'GET','/api/engines',{},admin=True)
         self.assertIn('installation.check',initial_engines)
         self.assertNotIn('private.write-frames',initial_engines)
+        self.assertNotIn('magus.generate',initial_engines)  # Local WSL registrations are not queue tools.
 
         onboarding={'package_id':'write-frames','package_version':sha(b'frame-writer-package'),
                     'manifest_sha256':sha(b'registered definition'),'source_commit':'a'*40,

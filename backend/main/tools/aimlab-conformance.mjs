@@ -54,7 +54,12 @@ function requiredPortCheck({fn, names, kind, checkId}) {
  */
 export function checkAimlabAdapterConformance({declaration, engineContracts}) {
   const fn = declaration.function;
-  const engine = fn.engine ?? fn.id;
+  // A production contract may explicitly adopt a function from an older source
+  // declaration with no engine. This is scoped to the tool and exact function ID.
+  const engines = engineContracts?.engines || {};
+  const matches = fn.engine === undefined ? Object.entries(engines).filter(([, rule]) =>
+    rule.aimlab_tool_id === declaration.tool_id && rule.aimlab_function_id === fn.id) : [];
+  const engine = fn.engine ?? (matches.length === 1 ? matches[0][0] : fn.id);
   const contract = engineContracts?.engines?.[engine];
   if (!contract) {
     return {
@@ -105,6 +110,10 @@ export function checkAimlabAdapterConformance({declaration, engineContracts}) {
   });
   const operationProblems = [];
   if (wrapperOnly) operationProblems.push('operation.command is a test-wrapper invocation only');
+  if (contract.declaration_command && (command.length !== contract.declaration_command.length ||
+      command.some((part, index) => part !== contract.declaration_command[index]))) {
+    operationProblems.push('operation.command does not match the production CLI contract');
+  }
   if (declaredPortsCount > 0 && !bindsDeclared) operationProblems.push('operation.command does not bind any declared input/parameter or executable token');
   checks.push({
     id: 'production_operation',

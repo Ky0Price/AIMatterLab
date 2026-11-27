@@ -19,7 +19,7 @@ export default function ClusterQueueSettings({profile,project,worker,busy,profil
  const approvalPending=useRef(false);
  const mounted=useRef(false),sequence=useRef(0),scope=useRef('');scope.current=JSON.stringify([profile.id,profile.version,project?.id,profileDirty,busy,worker]);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;sequence.current++;};},[]);
- useEffect(()=>{if(!visible||!worker)return;let current=true;void Promise.all([api<Environment[]>('GET','/api/environments'),api<string[]>('GET','/api/engines')]).then(([values,routes])=>{if(current){setEnvironments(values);setEngines(routes);}}).catch(error=>{if(current)onError(error);});return()=>{current=false;};},[visible,worker,profile.id,profile.version]);
+ useEffect(()=>{if(!visible||!worker)return;let current=true;void Promise.all([api<Environment[]>('GET','/api/environments'),api<string[]>('GET','/api/engines')]).then(([values,routes])=>{if(current){setEnvironments(values);setEngines(routes.filter(engine=>!engine.startsWith('magus.')));}}).catch(error=>{if(current)onError(error);});return()=>{current=false;};},[visible,worker,profile.id,profile.version]);
  const targets=profile.queue_targets||[],disabled=busy||approving||!worker;
  const valid=!Object.values(invalid).some(Boolean)&&targets.every(target=>target.id.trim()&&target.queue.trim()&&target.engines.length&&Object.entries(target.limits).every(([key,value])=>Number.isInteger(value)&&value>=(key==='gpus'?0:1)));
  useEffect(()=>{onValidity(!!valid);},[valid]);

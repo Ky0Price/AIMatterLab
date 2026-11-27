@@ -47,6 +47,7 @@ import {createConversationDraftTool} from '../backend/main/workspace/workflow-dr
 import {createToolPackageRegistry} from '../backend/main/tools/package-registry.mjs';
 import {createAimlabToolRegistry} from '../backend/main/tools/aimlab-source.mjs';
 import {registerAimlabToolSourceRoutes} from '../backend/main/tools/aimlab-routes.mjs';
+import {magusWorkerPath,registerMagusRoutes} from '../backend/main/tools/magus-routes.mjs';
 import {createToolGroupRecords} from '../backend/main/tools/groups.mjs';
 import {registerToolDefinitionRoutes} from '../backend/main/tools/routes.mjs';
 import {createToolConfigurationController,registerToolConfigurationRoutes} from '../backend/main/compute/tool-configurations.mjs';
@@ -334,6 +335,10 @@ activeAuthoringTasks=workflowContext.activeTasks;
 toolPackages=createToolPackageRegistry({catalog,storeRoot:path.join(app.getPath('userData'),'tool-packages')});
 aimlabSources=createAimlabToolRegistry({catalog});
 registerAimlabToolSourceRoutes({handle,sources:aimlabSources,chooseSourceDirectory:async()=>{const value=await dialog.showOpenDialog(window,{properties:['openDirectory']});return value.canceled?null:value.filePaths[0];}});
+registerMagusRoutes({handle,sources:aimlabSources,worker,getSettings:()=>settings,current:()=>workflowContext.current(),
+ toWorkerPath:(value,distribution)=>magusWorkerPath(value,distribution,linuxPath),assertIdle:assertIdleAgent,
+ confirm:async(plan,event)=>{trusted(event);const en=settings.language==='en';const result=await dialog.showMessageBox(window,{type:'question',buttons:en?['Cancel','Verify and register']:['取消','核验并登记'],defaultId:0,cancelId:0,message:en?'Verify an existing local MAGUS CPU environment?':'核验已有的 MAGUS 本地 CPU 环境？',detail:[plan.name,plan.source_root,plan.source_commit,plan.python,en?'No installation, project grant or job submission.':'不安装软件，不授予项目权限，不提交作业。'].join('\n')});trusted(event);return result.response===1;}
+});
 toolGroups=createToolGroupRecords({catalog,packages:toolPackages});
 toolConfigurations=createToolConfigurationController({catalog,packages:toolPackages,worker,getSettings:()=>settings,current:()=>workflowContext.current(),
  getResourceIdentity:provider=>({kind:agents.bridgeWorkers.get(provider)?.transport==='desktop-terminal'?'terminal':'worker'}),

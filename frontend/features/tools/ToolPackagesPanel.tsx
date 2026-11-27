@@ -34,7 +34,7 @@ export default function ToolPackagesPanel({provider,onSelect}:{provider:AgentPro
    <ul>{toolSources.map(tool=><li key={tool.url}>
     <strong>{tool.name}</strong>
     <span>{t(tool.integration_status==='source_only'?'源码与指南':'有内置适配')} · <code title={tool.validated_commit}>{short(tool.validated_commit)}</code></span>
-    <code className="tool-source-command" dir="ltr">git clone --branch {tool.branch} {tool.url}</code>
+    {tool.local_candidate?<span>{t('使用已核验的本地检出；远端分支尚无此提交。')} <code>{tool.validated_commit}</code></span>:<code className="tool-source-command" dir="ltr">git clone --branch {tool.branch} {tool.url}</code>}
     <span>{t('安装说明')} · <code>{tool.guide}</code></span>
    </li>)}</ul>
   </details>

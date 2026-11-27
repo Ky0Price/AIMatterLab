@@ -20,7 +20,7 @@ AimLab 内部工具的接入声明放在工具自己的 Git 仓库主工作分�
 内部工具的生产调用契约由 AIMatterLab 以中立形式随 `studio-tool-integration` skill 分发：`developer/skills/studio-tool-integration/references/engine-contracts.json`。AIMatterLab 仓库的 `contracts/tools/engine-contracts.json` 是同一内容的规范源，构建检查按字节同步，Worker 使用随包资源里的本地副本。工具仓库不需要、也不得回读 AIMatterLab 源码来推导生产 argv。
 
 - **唯一事实来源**：`engine` 对应的必需输入、必需参数、`declaration_tokens`、`parameter_transforms` 和 `aimlab_tool_id` 均以该契约条目为准；声明自身不是生产契约的替代。
-- **工具身份**：`manifest.id` 必须等于契约中该工具各 `engine` 条目的 `aimlab_tool_id`（当前为 `gpu-sampling`、`pygas`、`pydyn`、`hotpp`）；`aimlab_repository_keys` 记录工具 id 与 AIMatterLab 环境/来源键的对应关系。一致性检查与 Worker 绑定会拒绝身份不匹配的声明（声明检查负责结构、路径与自包含）。
+- **工具身份**：`manifest.id` 必须等于契约中该工具各 `engine` 条目的 `aimlab_tool_id`；`aimlab_repository_keys` 指定环境中的源码键。对于未写 `engine` 的 MAGUS 声明，仅 `aimlab_tool_id` 与 `aimlab_function_id` 都精确匹配时才映射到对应的 `magus.*` 引擎，并核对 `declaration_command` 的参数顺序。其他工具的映射规则不变。
 - **token 覆盖**：契约 `declaration_tokens` 列出的输入/参数必须逐项以 `{<id>}` 出现在 `operation.command`，可选参数（如 `bias.validate` 的 `validation_history`、`kernel_capacity`）同样计入；漏掉会被一致性检查与绑定拒绝，不能靠声明路径静默丢弃。
 - **匹配规则**：契约名、声明端口与用户参数按归一化精确匹配；输入文件名允许去掉一个常见扩展名后精确匹配（如 `GAScfg.yaml` ↔ `gas-cfg`）。不使用任意前缀匹配，避免保留数值控制 `validation` 被误绑为 `validation-history`，或让 `model-file` 冒充必需参数 `mode`；歧义必须显式报错。
 - **语义归一化**：契约 `parameter_transforms` 规定用户语义到工具 CLI 取值的映射（当前为 `bias.validate.mode`：`static`/`metad`/`wtmetad`→`bias`，`cvonly`→`cvonly`，`opes`→`opes`），由 AIMatterLab 在绑定前执行；声明必须绑定归一化后的参数，不得自行改写或省略。
@@ -246,7 +246,8 @@ AIMatterLab 主进程提供 `tools.aimlab.*` typed 路由（`choose`、`sources.
 - 绑定语义硬化（2026-11-08 最终复核修复）：声明参数值只按归一化精确匹配，契约 token 与声明端口只按归一化精确或扩展名折叠匹配（不再使用任意前缀匹配）；可选空数组省略时一并移除其 flag；`STUDIO_REQUIRE_TOOL_DECLARATIONS=1` 与 `STUDIO_DECLARATION_DRIVEN=0` 冲突时显式报错；同一仓库以多个环境键登记时按解析路径去重，不同仓库的多源声明仍报歧义；可复现 parity 脚本对声明侧强制严格模式并断言每个用例实际使用声明，缺少声明时整体失败而非静默回退；
 - `nep.eval` 直接使用 NEP 原生 prediction 输入 `train.xyz`（文件名固定，内容可为任意评估/验证/测试数据集）与原生 `*_train.out`，不再需要 AIMatterLab 或工具仓的 `nep_predict.py` helper，也不写 `evaluation.json`；`nep.analyze` 使用原生 `*_train.out` 与 `--splits train`，并继续使用 `{skill:nep-regression-rmse}` 外部资源 token，未注册时检查/执行报错；
 - 生产兼容默认：Worker 启动脚本（`bootstrap.py`）默认 `STUDIO_REQUIRE_TOOL_DECLARATIONS=0`，以兼容默认分支尚未合入 `aimlab-tools/` 的已有环境；只有显式设置 `=1` 才在缺少声明时严格报错。发布顺序要求：工具仓库先把 `aimlab-tools/` 合入默认分支并完成检查/验证，再在受控环境启用严格模式（当前各工具仓默认分支仍未合入）；
-- 未实现：登记/版本绑定的执行端强制（Worker 仍读取已注册环境仓库工作树的 `aimlab-tools/manifest.json`，不校验 commit 或 `declaration_sha256`；`tools.aimlab.*` 登记记录与执行路径仍是两套存储）、`engine` 与 Worker 适配器交叉校验、移除遗留兼容回退、真实安装/GPU 执行验证、通用安装与执行配置（当前自动配置仅支持固定串行 CPU `installation.check` reference）；`tools.aimlab.*` 登记目前只有主进程 typed 路由与 preload 白名单，尚无 frontend/agent 消费面（界面或 Agent 不能发起/查看登记）；
+- MAGUS 本地 CPU 接入在准备和启动时强制核对源码提交、声明闭包、运行环境与已复核输入。桌面登记内部源码并核验已有环境，Agent 可以为授权项目准备草稿，但不能配置环境或提交 MAGUS 作业。见 [MAGUS 操作说明](magus-local-cpu.md)。
+- 其他现有工具仍保留旧版兼容回退，尚未统一强制关联源码登记与执行快照。通用自动配置仍只支持固定串行 CPU `installation.check` 参考流程；MAGUS 入口核验已有环境，不负责安装。
 - 因此检查通过不等于“已接入 AIMatterLab”。登记、环境配置和真实测试通过须按实际实现另行完成并记录；
 - 第三方 `<id>-package` 的注册路径保持不变，仍由 `studio-tool-integration` 与现有包注册实现处理。
 

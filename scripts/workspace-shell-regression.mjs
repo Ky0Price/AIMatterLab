@@ -126,7 +126,7 @@ try{
   await page.getByTestId('new-conversation').click();await page.waitForFunction(()=>document.activeElement===document.querySelector('.agent-panel .composer textarea'));
   await openToolsThroughSkills(page);assert.equal(await page.locator('.tool-directory-group').count(),3);
   assert.deepEqual(await page.locator('[data-testid^="open-tool-"]').evaluateAll(nodes=>nodes.map(node=>node.dataset.testid.slice('open-tool-'.length))),
-   ['md','pygas','training','hamiltonian','activelearning','assets','viewer','queue']);
+   ['md','magus','pygas','training','hamiltonian','activelearning','assets','viewer','queue']);
   await page.getByTestId('open-tool-md').click();await page.locator('.tool-page').waitFor();await noWrites(page);
   await page.screenshot({path:path.join(out,'navigation-default.png')});
  });

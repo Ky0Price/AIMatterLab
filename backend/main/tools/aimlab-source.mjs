@@ -26,16 +26,30 @@ const absolute = (value, name) => {
 };
 
 function gitEnvironment() {
-  return {...process.env, GIT_TERMINAL_PROMPT: '0'};
+  return {...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_'))),
+    GIT_TERMINAL_PROMPT:'0', GIT_OPTIONAL_LOCKS:'0', GIT_NO_LAZY_FETCH:'1'};
+}
+
+// A Linux-owned repository must be inspected by Git in its own distribution.
+// Windows Git rejects its UNC ownership and may misread executable mode bits.
+function gitTarget(root) {
+  const match = process.platform === 'win32' && /^\\\\(?:wsl\$|wsl\.localhost)\\([^\\]+)\\(.+)$/i.exec(root);
+  if (!match) return {command:'git', prefix:[], root, nullDevice:NULL_DEVICE};
+  if (!/^[A-Za-z0-9][A-Za-z0-9_. -]{0,127}$/.test(match[1])) fail('invalid WSL distribution');
+  return {command:'wsl.exe', prefix:['--distribution', match[1], '--exec', 'env', 'GIT_TERMINAL_PROMPT=0',
+    'GIT_OPTIONAL_LOCKS=0', 'GIT_NO_LAZY_FETCH=1', 'git'],
+    root:'/'+match[2].replaceAll('\\','/'), nullDevice:'/dev/null', distribution:match[1]};
 }
 
 function git(repositoryRoot, args, {encoding = 'utf8'} = {}) {
   try {
-    return execFileSync('git', [
-      '-c', 'core.hooksPath=' + NULL_DEVICE,
+    const target=gitTarget(repositoryRoot);
+    return execFileSync(target.command, [
+      ...target.prefix,
+      '-c', 'core.hooksPath=' + target.nullDevice,
       '-c', 'core.fsmonitor=false',
       '-c', 'core.quotepath=false',
-      '-C', repositoryRoot,
+      '-C', target.root,
       ...args
     ], {
       encoding,
@@ -54,13 +68,14 @@ function git(repositoryRoot, args, {encoding = 'utf8'} = {}) {
 function resolveRepository(repositoryRoot) {
   const root = fs.realpathSync(absolute(repositoryRoot, 'repo_root'));
   if (!fs.statSync(root).isDirectory()) fail('repo_root is not a directory');
-  const topLevel = fs.realpathSync(git(root, ['rev-parse', '--show-toplevel']).trim());
+  const target=gitTarget(root), top=git(root, ['rev-parse', '--show-toplevel']).trim();
+  const topLevel = fs.realpathSync(target.distribution ? path.join(path.parse(root).root, top.replaceAll('/', '\\')) : top);
   if (topLevel !== root) fail('repo_root must be the repository root');
   return root;
 }
 
 function resolveCommit(repositoryRoot, reference) {
-  const resolved = git(repositoryRoot, ['rev-parse', '--verify', (reference || 'HEAD') + '^{commit}']).trim();
+  const resolved = git(repositoryRoot, ['rev-parse', '--verify', '--end-of-options', (reference || 'HEAD') + '^{commit}']).trim();
   if (!/^[0-9a-f]{40,64}$/.test(resolved)) fail('cannot resolve commit ' + reference);
   return resolved;
 }
@@ -84,14 +99,7 @@ function listRepositoryTree(repositoryRoot, commit) {
 }
 
 function readBlob(repositoryRoot, object) {
-  return execFileSync('git', ['-C', repositoryRoot, 'cat-file', 'blob', object], {
-    encoding: 'buffer',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-    timeout: 120000,
-    maxBuffer: 256 * 1024 * 1024,
-    env: gitEnvironment()
-  });
+  return git(repositoryRoot, ['cat-file', 'blob', object], {encoding:'buffer'});
 }
 
 function requireTrackedFile(tree, name, where) {
@@ -274,8 +282,9 @@ export function createAimlabToolRegistry({catalog, now = () => Date.now()} = {})
   function list() {
     return catalog.list(TOOL_KIND).map(summary).sort((left, right) => left.tool_id < right.tool_id ? -1 : left.tool_id > right.tool_id ? 1 : 0);
   }
-  function register({repo_root: repositoryRoot, commit = 'HEAD'} = {}) {
+  function register({repo_root: repositoryRoot, commit = 'HEAD', expected_declaration_sha256} = {}) {
     const report = inspectAimlabSource({repo_root: repositoryRoot, commit});
+    if (expected_declaration_sha256 !== undefined && report.declaration_sha256 !== expected_declaration_sha256) fail('reviewed declaration changed');
     const existing = catalog.get(TOOL_KIND, report.id);
     const existingVersion = catalog.get(VERSION_KIND, versionId(report.id, report.declaration_sha256));
     if (existingVersion) {
@@ -315,13 +324,14 @@ export function createAimlabToolRegistry({catalog, now = () => Date.now()} = {})
     });
     return read({tool_id: report.id});
   }
-  function update({tool_id: toolId, repo_root: repositoryRoot, commit = 'HEAD', expected_revision} = {}) {
+  function update({tool_id: toolId, repo_root: repositoryRoot, commit = 'HEAD', expected_revision, expected_declaration_sha256} = {}) {
     if (typeof toolId !== 'string' || !toolId) fail('tool_id is required');
     const existing = catalog.get(TOOL_KIND, toolId);
     if (!existing) fail('tool is not registered: ' + toolId);
     if (!Number.isSafeInteger(expected_revision) || expected_revision < 1 || existing.revision !== expected_revision) fail('revision changed');
     const report = inspectAimlabSource({repo_root: repositoryRoot, commit});
     if (report.id !== toolId) fail('declaration id changed: ' + report.id);
+    if (expected_declaration_sha256 !== undefined && report.declaration_sha256 !== expected_declaration_sha256) fail('reviewed declaration changed');
     if (report.declaration_sha256 === existing.current_declaration_sha256) return read({tool_id: toolId});
     const versionRecord = {
       schema_version: SCHEMA_VERSION,

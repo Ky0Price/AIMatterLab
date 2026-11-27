@@ -72,6 +72,20 @@ test('engines without a built-in adapter contract are pending rather than passin
   assert.deepEqual(summarizeConformance([result, checkAimlabAdapterConformance({declaration: declaration(), engineContracts: contracts})]), {passed: 1, failed: 0, pending_adapter: 1});
 });
 
+test('an implicit engine is adopted only by exact tool and function identity', () => {
+  const value = declaration({id:'run', engine:undefined});
+  const rule = contracts.engines['demo.run'];
+  const scoped = {engines:{'demo.run':{...rule,aimlab_function_id:'run',declaration_command:value.function.operation.command}}};
+  assert.equal(checkAimlabAdapterConformance({declaration:value,engineContracts:scoped}).engine,'demo.run');
+  assert.equal(checkAimlabAdapterConformance({declaration:value,engineContracts:scoped}).status,'passed');
+  const foreign = {...value,tool_id:'other-tool'};
+  assert.equal(checkAimlabAdapterConformance({declaration:foreign,engineContracts:scoped}).status,'pending_adapter');
+  value.function = {...value.function,operation:{command:[...rule.declaration_tokens.map(name=>`{${name}}`),'{python}']}};
+  const changed = checkAimlabAdapterConformance({declaration:value,engineContracts:scoped});
+  assert.equal(changed.status,'failed');
+  assert.match(changed.checks.at(-1).detail,/production CLI contract/);
+});
+
 test('prefix-similar ports cannot satisfy a different required contract name', () => {
   const value = declaration({
     parameters: [{id: 'model-file'}],

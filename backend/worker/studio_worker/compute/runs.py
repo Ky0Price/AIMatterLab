@@ -21,6 +21,8 @@ from studio_worker.compute.runtime_service import RuntimeServiceMixin
 from studio_worker.compute.run_rejection import run_preflight
 from studio_worker.infrastructure.util import alive, atomic_json, contained, digest, identity, leaf, run_json
 
+from studio_worker.tools import magus_adapter as magus
+
 TERMINAL = ("succeeded", "failed", "cancelled")
 
 
@@ -29,6 +31,8 @@ class RunsMixin:
         from studio_worker.compute.ssh_service import require_local_execution
         require_local_execution(self)
         spec = dict(spec)
+        if "magus_runtime" in spec:
+            raise ValueError("MAGUS runtime snapshot is worker-owned")
         if "continuation_metadata" in spec:
             raise ValueError("Continuation metadata is worker-owned")
         if set(spec) & {'studio_workflow_binding', 'workflow_execution_id', 'workflow_step_id', 'workflow_context', 'workflow_directory', '_workflow_context'}:
@@ -41,8 +45,11 @@ class RunsMixin:
                 raise ValueError("Missing " + key)
         if not isinstance(spec["idempotency_key"], str) or not 1 <= len(spec["idempotency_key"]) <= 128:
             raise ValueError("Bounded idempotency_key required")
-        if not isinstance(spec["inputs"], dict) or not spec["inputs"]:
+        if not isinstance(spec["inputs"], dict) or (not spec["inputs"] and spec["engine"] != "magus.doctor"):
             raise ValueError("Explicit inputs required")
+        is_magus = spec['engine'] in magus.ENGINES
+        if is_magus and (spec.get('parent_run') or _workflow_context is not None and spec['studio_workflow_binding'].get('schema_version') != 2):
+            raise ValueError('Use a new MAGUS run or a confirmed file-based workflow; restart is not supported')
         spec["max_seconds"] = int(spec["max_seconds"])
         project, environment = self.authorize(spec)
         if spec.get("workflow_id"):
@@ -71,6 +78,7 @@ class RunsMixin:
                     raise ValueError("Idempotency key already used for a different request")
                 return previous
             command = Adapter(spec["engine"]).prepare(spec, environment)
+            magus_runtime = magus.runtime_identity(environment) if spec["engine"] in magus.ENGINES else None
             from studio_worker.infrastructure.util import stable_file_snapshot
             executable = Path(command[0]).resolve()
             executable_snapshot = {"path":command[0], "resolved_path":str(executable), **stable_file_snapshot(executable)}
@@ -112,7 +120,19 @@ class RunsMixin:
                     destination = directory / "simulation" / name
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     (directory / "results" / name).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(path, destination)
+                    if is_magus:
+                        limit = magus.input_byte_limit(name)
+                        if path.stat().st_size > limit:
+                            raise ValueError('MAGUS input exceeds the byte budget: ' + name)
+                        with path.open('rb') as source_file, destination.open('xb') as staged:
+                            remaining = limit
+                            while block := source_file.read(min(1024 * 1024, remaining + 1)):
+                                remaining -= len(block)
+                                if remaining < 0:
+                                    raise ValueError('MAGUS input exceeds the byte budget: ' + name)
+                                staged.write(block)
+                    else:
+                        shutil.copyfile(path, destination)
                     shutil.copyfile(destination, directory / "results" / name)
                     snapshots.append({"name": name, "source": str(path), "sha256": digest(destination),
                                       "size": destination.stat().st_size})
@@ -123,6 +143,7 @@ class RunsMixin:
                        "directory": str(directory), "snapshots": snapshots, "command": command,
                        "executable_snapshot":executable_snapshot,
                        **({"private_cv_entries":private_entries} if private_entries else {}),
+                        **({"magus_runtime": magus_runtime} if magus_runtime is not None else {}),
                        **({"input_contract":input_contract} if input_contract is not None else {}),
                        "private_cv_versions":private_versions,
                        "seed": spec.get("parameters",{}).get("seed"),
@@ -205,6 +226,11 @@ class RunsMixin:
                     shutil.rmtree(staging)
 
     def verify_snapshot(self, run):
+        if run["engine"] in magus.ENGINES:
+            current = self.store.get("environment", run["environment_id"])
+            if current != run["environment_snapshot"]:
+                raise ValueError("MAGUS environment registration changed; prepare a new reviewed run")
+            magus.verify_runtime(run)
         executable = run.get("executable_snapshot")
         if executable:
             from studio_worker.infrastructure.util import stable_file_snapshot
@@ -281,10 +307,12 @@ class RunsMixin:
             # revoke it. Serialized bias compatibility remains mandatory.
             required = run["engine"].endswith("sampling") or run["engine"] in ("bias.validate", "pydyn.md")
         check = {"status":"not_run", "required":False, "scope":"No serialized bias artifact for this engine"}
-        if required:
+        if required or run["engine"] in magus.ENGINES:
             try:
                 adapter = Adapter(run["engine"])
-                if run["engine"] == "pydyn.md":
+                if run["engine"] in magus.ENGINES:
+                    report = adapter.validate(run, run["environment_snapshot"], Path(run["directory"]) / "results", execution_only=True)
+                elif run["engine"] == "pydyn.md":
                     observed = adapter.probe(run["environment_snapshot"])
                     report = {**adapter.pydyn_import_contract(run["environment_snapshot"], observed), "provenance":observed}
                 else:

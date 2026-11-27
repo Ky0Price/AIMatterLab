@@ -21,6 +21,8 @@ from studio_worker.compute.runtime_service import RuntimeServiceMixin
 from studio_worker.compute.launch_protocol import LAUNCH_SCHEMA, has_launch_evidence, launch_digest, host_identity
 from studio_worker.infrastructure.util import alive, atomic_json, contained, digest, identity, leaf, run_json
 
+from studio_worker.tools import magus_adapter as magus
+
 TERMINAL = ("succeeded", "failed", "cancelled")
 
 
@@ -103,6 +105,8 @@ class SchedulerMixin:
                           "store_root": str(self.store.root), "command": run["command"],
                           "environment": run_process_env(run),
                           "max_seconds": run["max_seconds"]}
+                if run.get("engine") in magus.ENGINES:
+                    launch["magus_run"] = {key:run[key] for key in ("engine", "environment_snapshot", "magus_runtime", "snapshots")}
                 with self.store.lock:
                     current = self.store.run(run["id"])
                     if current["status"] != "queued":
@@ -202,8 +206,16 @@ class SchedulerMixin:
                 return
             state = "failed" if result.get("reason") in ("time_limit", "cancellation_state_unavailable") else (
                 "cancelled" if result.get("cancelled") else "succeeded" if result.get("exit_code") == 0 else "failed")
+            completion = {}
+            if run.get("engine") in magus.ENGINES and not result.get("reason") and not result.get("cancelled"):
+                try:
+                    completion = magus.completion(run, directory / "results", result["exit_code"], run_process_env(run))
+                    state = "succeeded"
+                except (OSError, TypeError, ValueError) as error:
+                    completion = {"status":"failed", "message":str(error)[:1000]}
+                    state = "failed"
             with self.store.lock:
-                run = self.store.compare_update(run, status=state, exit=result)
+                run = self.store.compare_update(run, status=state, exit=result, **({"output_validation":completion} if completion else {}))
                 if run is None:
                     return  # A concurrent state/evidence change is observed next tick.
             process = self.processes.pop(run["id"], None)

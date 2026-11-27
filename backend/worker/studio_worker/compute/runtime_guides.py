@@ -104,6 +104,7 @@ def selected_executables(environment,engine):
             "nep.train":"nep","nep.eval":"nep"}.get(engine)
     if native:keys.add(native)
     if engine.startswith("hotpp."):keys.add("hotpp")
+    if engine.startswith("magus."):keys.add("magus")
     return {key:environment.get("executables",{}).get(key) for key in sorted(keys)}
 
 
@@ -213,6 +214,10 @@ class RuntimeGuides:
             if hashlib.sha256(data).hexdigest()!=receipt or hashlib.sha256(text).hexdigest()!=skill_hash:raise ValueError("Runtime receipt hash mismatch")
             value=json.loads(data)
             if value.get("environment_id")!=environment["id"] or value.get("engine")!=engine or value.get("configuration_sha256")!=fingerprint(environment):raise ValueError("Registered runtime configuration changed")
+            if engine.startswith('magus.') and value.get('state')=='observed':
+                from studio_worker.tools.magus_adapter import runtime_identity, source_manifest
+                source_manifest(environment)
+                runtime_identity(environment)
             for binding in value.get("path_bindings",[]):
                 original=Path(binding["requested"])
                 if str(original.resolve())!=binding["resolved"] or not (original.is_dir() if binding["kind"]=="directory" else original.is_file()):raise ValueError("Selected-runtime path binding changed")

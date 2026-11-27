@@ -112,4 +112,4 @@ export interface ResourceToolSetup {
  cancelled?:boolean;
 }
 export interface ResourceToolScheduler {id:string;name:string;scheduler:'slurm'|'lsf';queue?:string;queue_targets:boolean}
-export interface ResourceToolLibrary {setups:ResourceToolSetup[];targets:ResourceToolTarget[];schedulers?:ResourceToolScheduler[];workfile_root?:string}
+export interface ResourceToolLibrary {magus_recipes?:ResourceToolManifest[];setups:ResourceToolSetup[];targets:ResourceToolTarget[];schedulers?:ResourceToolScheduler[];workfile_root?:string}

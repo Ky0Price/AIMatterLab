@@ -244,7 +244,8 @@ export function createResourceToolController({resources,workspaces,skills,develo
    for(const row of setups)watch(ref,row);
    const published=[];
    for(const row of setups)published.push(await save(selected,row));
-   return {setups:published,targets:data.targets,schedulers:data.schedulers,workfile_root:data.workfile_root};
+   return {setups:published,targets:data.targets,schedulers:data.schedulers,workfile_root:data.workfile_root,
+    ...(Array.isArray(data.magus_recipes)?{magus_recipes:data.magus_recipes}:{})};
   },
   async discover(ref){
    fields(ref,['resource_id','directory'],['profile_version']);

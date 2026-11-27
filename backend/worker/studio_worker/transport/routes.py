@@ -184,9 +184,15 @@ def dispatch(service, method, path, data, admin=False):
             return store.events(data.get("after", 0))
         if path == "/api/engines":
             if getattr(service, 'ssh_service_mode', False):
+                from studio_worker.tools.adapters import LEGACY_ENGINES
                 from studio_worker.tools.resource_tools import registered_engines
-                return [*ENGINES, *registered_engines(service)]
+                return [*LEGACY_ENGINES, *registered_engines(service)]
             return list(ENGINES)
+    if path == '/api/tool-magus/environment':
+        if method != 'POST' or not admin:
+            raise PermissionError('Only the desktop can configure a MAGUS environment')
+        from studio_worker.compute.magus_environment import configure
+        return configure(service, data)
     if path in ("/api/projects", "/api/environments") and method == "POST":
         if not admin:
             raise PermissionError("Only the desktop user can change authorization/environments")

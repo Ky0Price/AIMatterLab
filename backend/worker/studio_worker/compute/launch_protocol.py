@@ -150,6 +150,15 @@ def child_launch_gate(directory, launch):
             run = read_claimed_run(connection, directory, launch)
             if run["status"] not in ("running", "unknown") or run.get("cancel_requested"):
                 raise InterruptedError("Cancelled or inactive before child launch")
+            if launch.get('magus_run') is not None:
+                env = connection.execute("SELECT data FROM objects WHERE kind='environment' AND id=?", (run['environment_id'],)).fetchone()
+                project = connection.execute("SELECT data FROM objects WHERE kind='project' AND id=?", (run['project_id'],)).fetchone()
+                if not env or json.loads(env[0]) != run['environment_snapshot']:
+                    raise ValueError('MAGUS environment changed before child launch')
+                policy = json.loads(project[0])['policy'] if project else {}
+                if (run['engine'] not in policy.get('engines', []) or run['environment_id'] not in policy.get('environments', [])
+                        or not 0 < run['max_seconds'] <= policy.get('max_seconds', 0)):
+                    raise PermissionError('MAGUS project authorization changed before child launch')
             with (Path(directory) / "child.start.json").open("x", encoding="utf-8") as handle:
                 json.dump(intent, handle)
                 handle.flush()

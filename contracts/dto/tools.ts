@@ -1,5 +1,11 @@
 import type {AgentProvider} from './agent';
 
+export interface AimlabSourceInspection {id:string;name:string;status:'passed';source_repo_root:string;source_commit:string;declaration_sha256:string;worktree_dirty:boolean;function_count:number;test_case_count:number}
+export interface AimlabSourceSummary {tool_id:string;name:string;source_commit:string;declaration_sha256:string;versions:string[];revision:number}
+export interface AimlabSourceReview {source_root:string;commit:string;expected_declaration_sha256:string}
+export interface AimlabSourceRecord extends AimlabSourceSummary {version:{declaration_sha256:string;source_commit:string;scope:'definition_checked'}}
+export type MagusEnvironmentReceipt={status:'cancelled'}|{status:'observed'|'blocked'|'stale'|'not_run';environment_id:string;name:string;source_commit:string;declaration_sha256:string;receipt?:string;tests:'not_run';scope:string};
+
 export type ToolJson=null|boolean|number|string|ToolJson[]|{[key:string]:ToolJson};
 export interface ToolDisplay {priority:number;advanced:boolean;reason:string}
 export interface ToolPort {id:string;type:'file'|'files'|'directory'|'value';format:string;description:string;required:boolean;default?:ToolJson;default_behavior:string|null;default_source:string|null;display:ToolDisplay}

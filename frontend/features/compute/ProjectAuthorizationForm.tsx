@@ -35,12 +35,12 @@ export default function ProjectAuthorizationForm({environments,busy=false,sugges
  },[scope]);
  const resourceData=tools?.scope===scope?tools:null,schedulers=resourceData?.schedulers??[];
  const workfileRoot=scopedSuggestedInputRoot(resourceData?.workfileRoot);
- const choices=new Map<string,string>(engines.map(([id,label]):[string,string]=>[id,label]));
+ const choices=new Map<string,string>(engines.filter(([id])=>!resource||!id.startsWith('magus.')).map(([id,label]):[string,string]=>[id,label]));
  if(resource||seed?.policy.engines.includes('installation.check'))choices.set('installation.check','工具安装与最小测试');
  for(const id of seed?.policy.engines||[])if(id.startsWith('private.'))choices.set(id,id);
  for(const [id,label] of resourceData?.entries??[])choices.set(id,label);
  const engineOptions=[...choices];
- const [draft,setDraft]=useState<ProjectAuthorizationSpec>(()=>seed?structuredClone(seed):newProjectDefaults(engines.map(([id])=>id),resource?[]:environments.map(environment=>environment.id),suggestedEnvironmentId,suggestedInputRoot)),[rootText,setRootText]=useState(()=>seed?seed.policy.input_roots.join('\n'):scopedSuggestedInputRoot(suggestedInputRoot)||''),[clusterText,setClusterText]=useState(seed?.policy.clusters?.join('\n')||''),[issues,setIssues]=useState<Record<string,string>>({}),[json,setJson]=useState(''),[jsonDirty,setJsonDirty]=useState(false),[toolsOpen,setToolsOpen]=useState(!!resource),[resourcesOpen,setResourcesOpen]=useState(false);
+ const [draft,setDraft]=useState<ProjectAuthorizationSpec>(()=>seed?structuredClone(seed):newProjectDefaults(engines.map(([id])=>id).filter(id=>!id.startsWith('magus.')),resource?[]:environments.map(environment=>environment.id),suggestedEnvironmentId,suggestedInputRoot)),[rootText,setRootText]=useState(()=>seed?seed.policy.input_roots.join('\n'):scopedSuggestedInputRoot(suggestedInputRoot)||''),[clusterText,setClusterText]=useState(seed?.policy.clusters?.join('\n')||''),[issues,setIssues]=useState<Record<string,string>>({}),[json,setJson]=useState(''),[jsonDirty,setJsonDirty]=useState(false),[toolsOpen,setToolsOpen]=useState(!!resource),[resourcesOpen,setResourcesOpen]=useState(false);
  const [gpuText,setGpuText]=useState(()=>{
   if(!seed)return '0';
   const saved=seed.policy.gpus;

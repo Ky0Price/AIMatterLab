@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES, SCIENTIFIC, allocated_gpu, process_env
+from studio_worker.tools.adapters import Adapter, LEGACY_ENGINES, SUPPORTED_ENGINES, SCIENTIFIC, allocated_gpu, process_env
 from studio_worker.infrastructure.store import Store
 from studio_worker.compute.runtime_service import RuntimeServiceMixin
 from studio_worker.infrastructure.util import alive, atomic_json, contained, digest, identity, leaf, run_json
@@ -43,7 +43,7 @@ class RegistrationsMixin:
         value.setdefault("id", secrets.token_hex(8))
         leaf(value["id"])
         policy = value.setdefault("policy", {})
-        for key, default in {"engines": list(ENGINES), "gpus": [0], "max_seconds": 3600,
+        for key, default in {"engines": list(LEGACY_ENGINES), "gpus": [0], "max_seconds": 3600,
                              "max_concurrent": 1, "input_roots": [], "environments": []}.items():
             policy.setdefault(key, default)
         if not policy["input_roots"] or any(not Path(p).is_absolute() for p in policy["input_roots"]):
@@ -60,12 +60,14 @@ class RegistrationsMixin:
         self.clusters.validate_project_policies(value)
         return self.store.put("project", value)
 
-    def register_environment(self, value):
+    def register_environment(self, value, *, _verified_magus=False):
         with self.store.lock:
-            return self._register_environment(value)
+            return self._register_environment(value, _verified_magus=_verified_magus)
 
-    def _register_environment(self, value):
+    def _register_environment(self, value, *, _verified_magus=False):
         value = dict(value)
+        if not _verified_magus and (set(value) & {"magus_source", "magus_registered_runtime", "magus_observed_modules"} or str(value.get("id", "")).startswith("magus-") or "magus" in (value.get("executables") or {})):
+            raise PermissionError("Use the reviewed MAGUS environment verification route")
         draft_id=value.pop('setup_draft_id',None)
         draft=None
         if draft_id is not None:
@@ -94,6 +96,8 @@ class RegistrationsMixin:
             raise PermissionError("Environment is not authorized")
         if not _gpu_id(spec.get("gpu")):
             raise ValueError("GPU ID must be a nonnegative integer within the safe integer range")
+        if spec["engine"].startswith("magus.") and spec["gpu"] != 0:
+            raise PermissionError("CPU MAGUS requires gpu=0 and reserves no GPU")
         gpu = allocated_gpu(spec)
         if not _gpu_ids(policy.get("gpus")) or gpu is not None and gpu not in policy["gpus"]:
             raise PermissionError("GPU is not authorized")

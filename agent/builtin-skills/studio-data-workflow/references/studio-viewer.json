@@ -75,9 +75,8 @@
       {
         "source_id": "studio",
         "path": "frontend/features/runs/RunDetail.tsx",
-        "sha256": "9b94a4d903cd07edf8faa8c9ea3bcb7098a6282ccb7b784f5501532147c87109",
-        "bytes": 29959,
-        "observed_commit": "58d928e38f0e6d3db9fba3f77f83c987dac31ea2",
+        "sha256": "d8ea3d1878934dc17a2cf7a94581083d9c082ae7620155fb0f308777649ebee1",
+        "bytes": 30171,
         "role": "available_result_files_and_frame_selection",
         "line_ranges": [
           [
@@ -89,28 +88,29 @@
             211
           ],
           [
-            223,
-            226
+            224,
+            227
           ]
         ],
         "read_scope": "Reviewed the Results tab, file suffix filter, frame input, bound inspection request and view identity.",
-        "observed_on": "2026-11-24"
+        "observed_on": "2026-11-27",
+        "observed_source": "development working tree, identified by whole-file SHA-256"
       },
       {
         "source_id": "studio-worker",
         "path": "studio_worker/tools/scientific.py",
-        "sha256": "15a4bdca31b5f7c00daad6142779faed61ce4af501f5380b5a11afe6512f7953",
-        "bytes": 9041,
-        "observed_commit": "340ffd93435e2acbdc65a6851ad7c07f758b40fb",
+        "sha256": "2920fd6f9686a1e6b8cecd9de7feab47e8d8e471d9101fd9a6f8b0d6fc4e5bde",
+        "bytes": 9165,
         "role": "frame_and_label_inspection",
         "line_ranges": [
           [
-            100,
-            124
+            102,
+            126
           ]
         ],
         "read_scope": "Whole-file byte identity verified. Ranges locate supporting source; rule assertions remain limited to reviewed symbols, not a full source audit or runtime execution.",
-        "observed_on": "2026-11-19"
+        "observed_on": "2026-11-27",
+        "observed_source": "development working tree, identified by whole-file SHA-256"
       }
     ],
     "primary_references": [],

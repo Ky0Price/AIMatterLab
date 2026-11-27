@@ -1,11 +1,18 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
 import {ScientificSkillRouter} from "../../agent/skills/scientific-skill-router.mjs";
-import {ScientificSkillContext} from '../../agent/skills/scientific-context.mjs';
+import {ScientificSkillContext,selectScientificFunctions} from '../../agent/skills/scientific-context.mjs';
 import {PROVIDERS} from '../../agent/providers/contracts.mjs';
 import {fileURLToPath} from 'node:url';
 import {ScientificSkills} from '../../agent/skills/scientific-skills.mjs';
 import {legacyGuidanceFacts} from '../../agent/skills/read-policy.mjs';
 import {createHash} from 'node:crypto';
+test('explicit MAGUS functions and installed-resource requests use their own routes',()=>{
+ for(const id of ['generate','calculate','search','validate','doctor','explain-error'])assert.deepEqual(selectScientificFunctions({text:'MAGUS '+id}),['magus.'+id]);
+ assert.deepEqual(selectScientificFunctions({text:'在集群安装 MAGUS'}),['cluster.resource-tools']);
+ assert.deepEqual(selectScientificFunctions({text:'用 MAGUS 生成三个结构'}),['magus.generate']);
+ assert.deepEqual(selectScientificFunctions({text:'查一下 MAGUS 的版本号'}),['software.catalog']);
+ assert.deepEqual(selectScientificFunctions({text:'从 Materials Project 导入 mp-30',parameters:{engine:'magus.calculate'}}),['structure.materials-project']);
+});
 async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'studio-route-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));await fs.mkdir(path.join(root,'public-cv'));await fs.writeFile(path.join(root,'public-cv','SKILL.md'),'actual public CV instructions');const map={schema_version:1,skills:[{id:'cv',source:'pygas',folder:'public-cv',files:['SKILL.md']}],functions:[{id:'cv.compose',phase:'authoring',skills:['cv'],engines:['pygas.build'],status:'source_guidance'},{id:'env.install',phase:'installation',skills:['cv'],status:'setup_only'}]};return {root,map};}
 test('Each authenticated provider needs its own consent before receiving bounded text and a hash receipt',async t=>{
  const {root,map}=await fixture(t);

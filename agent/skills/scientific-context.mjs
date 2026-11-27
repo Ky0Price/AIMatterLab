@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {createReleaseToolMatcher} from '../../contracts/tools/release-tool-sources.mjs';
 import {readReleaseToolSources} from './release-tool-catalog.mjs';
 const ENGINE_ROUTES={'trajectory.density':'analysis.number-density','pydyn.md':'md.pydyn','gpumd.md':'md.gpumd','pydyn.sampling':'sampling.pydyn','gpumd.sampling':'sampling.gpumd','gpumd.neb':'neb.gpumd','pygas.build':'pygas.bias','bias.validate':'pygas.contract','nep.train':'training.nep','nep.eval':'training.nep','nep.analyze':'training.nep','hotpp.train':'training.hotpp','hotpp.eval':'training.hotpp','hotpp.export':'training.hotpp','pygas.reweight':'analysis.wtmetad','pygas.opes-reweight':'analysis.opes'};
+const magusRoute=engine=>/^magus\.(?:generate|calculate|search|validate|doctor|explain-error)$/.test(String(engine))?engine:null;
 let fallbackReleaseToolMatcher;
 function defaultReleaseToolMatcher(){
  if(!fallbackReleaseToolMatcher){
@@ -68,10 +69,16 @@ export function selectScientificFunctions({text='',parameters={},hasWorkflow=fal
  else if((/(?:训练|train|导出|export|freeze)/i.test(value)||/(?:测试|eval|评估)/i.test(value)&&!/(?:分子动力学|\bmd\b|metad|opes|增强采样)/i.test(value))&&(!consumerIntent||primaryTraining)&&/hotpp|torchnep|nepmaker|activemiao|\bnep\b/i.test(value))id=/torchnep/i.test(value)?'training.torchnep':/nepmaker/i.test(value)?'learning.nepmaker':/activemiao/i.test(value)?'learning.activemiao':/hotpp/i.test(value)?'training.hotpp':'training.nep';
  else if(cvOnlyIntent&&(!dynamicsIntent||excludesDynamics))id='pygas.cv';
  else if(/metad|opes|umbrella|增强采样|偏置模拟/i.test(value))id=/pydyn/i.test(value)?'sampling.pydyn':/gpumd|gpu.?sampling/i.test(value)?'sampling.gpumd':String(engine).startsWith('pydyn.')?'sampling.pydyn':String(engine).startsWith('gpumd.')?'sampling.gpumd':'pygas.bias';
+ else if(/magus/i.test(value)){
+  const match=/magus[ .]+(explain-error|validate|doctor|generate|calculate|search)\b/i.exec(value);
+  const inferred=[['explain-error',/报错|错误日志/],['doctor',/环境诊断|环境检查/],['validate',/预检|校验|检查输入/],['search',/搜索/],['calculate',/单点|弛豫|标注|结构计算/]].find(([,pattern])=>pattern.test(value))?.[0];
+  id=match?'magus.'+match[1].toLowerCase():inferred?'magus.'+inferred:magusRoute(engine)||'magus.generate';
+ }
  else if(materialsSource&&requestsLookup)id='structure.materials-project';
  else if(requestsStructure)id='structure.ase';
  else if(/分子动力学|\bmd\b/i.test(value)&&/gpumd|pydyn/i.test(value))id=/gpumd/i.test(value)?'md.gpumd':'md.pydyn';
  else if(releaseTool?.source?.integration_status==='source_only'&&releaseTool.source.guidance_functions?.[0]==='software.catalog')id='software.catalog';
+ else if(magusRoute(engine))id=engine;
  else if(ENGINE_ROUTES[engine])id=ENGINE_ROUTES[engine];
  else if(/\bneb\b|最小能量路径/i.test(value))id=/pydyn/i.test(value)?'neb.pydyn':'neb.gpumd';
  else if(/hotpp/i.test(value))id='training.hotpp';

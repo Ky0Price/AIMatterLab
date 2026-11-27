@@ -18,7 +18,7 @@ from studio_worker.transport.task_schema import field_key
 from studio_worker.workspace.layout import directory, new_run_directory
 from studio_worker.workspace.roadmap_tools import TOOLS, FORMATS, accept_goal, consumed, file_identity, md_ports, check_md_parameters, md_velocity_source, tool_identity
 from studio_worker.workspace.roadmap_group import bind_group
-from studio_worker.workspace import roadmap_cluster
+from studio_worker.workspace import roadmap_cluster, roadmap_magus
 
 
 def exact(data, keys):
@@ -168,17 +168,20 @@ def compile_graph(service, data, *, discover=False):
             raise roadmap_cluster.MissingTools(missing)
     for source in ordered:
         engine = source["tool"]
+        is_magus = engine in roadmap_magus.magus.ENGINES
+        if remote and is_magus:
+            raise ValueError("Select the tested private MAGUS function for this resource")
         if remote:
             node_target, env = roadmap_cluster.cluster_target(service, target, engine, node_envs.get(source['id']))
             params = {**groups.get(source['id'],{}).get('parameters',{}), **step_parameters(source,data['parameters'])}
             declared = roadmap_cluster.declared_tool(service, engine, params, env['id'], target['cluster_id'])
         else:
-            if engine not in TOOLS:
+            if engine not in TOOLS and not is_magus:
                 raise ValueError("No registered execution adapter for "+engine)
             node_target = {**target,"environment_id":token(node_envs.get(source["id"],target["environment_id"]))}
             _, env = service.authorize({**node_target,"engine":engine})
             declared = None
-        tool = declared or TOOLS.get(engine)
+        tool = roadmap_magus.definition(engine, source, initial) if is_magus else declared or TOOLS.get(engine)
         if not tool:
             raise roadmap_cluster.MissingTools([{'step_id':source['id'],'tool':engine,'reason':'tool_not_configured'}])
         definitions[source['id']] = tool
@@ -325,7 +328,7 @@ def assert_bound_run(service,run,context,phase):
 
 def check_fresh_outputs(run,node):
     names = [ref["name"] for ref in node["outputs"].values()]
-    consumer = TOOLS[node["tool"]].get("consumer_receipt")
+    consumer = TOOLS.get(node["tool"], {}).get("consumer_receipt")
     if consumer:
         names.append(consumer[1])
     for name in names:
@@ -456,17 +459,19 @@ class RoadmapExecutions:
         self.service.verify_snapshot(run)
         receipt = run.get("exit") or {}
         claim = (run.get("launch_claim") or {}).get("token")
-        if not claim or receipt.get("launch_claim")!=claim or receipt.get("exit_code")!=0:
+        is_magus = node["tool"] in roadmap_magus.magus.ENGINES
+        expected_exit = 1 if node["tool"] == "magus.explain-error" else 0
+        if not claim or receipt.get("launch_claim")!=claim or receipt.get("exit_code")!=expected_exit:
             raise ValueError("Successful exit receipt for this exact run required")
         produced, errors = {}, []
         for port,ref in node["outputs"].items():
             path = Path(run["directory"])/"results"/ref["name"]
             try:
-                observed = FORMATS[ref["format"]](path)
+                observed = roadmap_magus.observation(run, ref, path) if is_magus else FORMATS[ref["format"]](path)
                 produced[ref["resource"]] = {**ref,**observed,"path":str(path),"observed_at":time.time(),"producer":{"step_id":node["id"],"port":port,"run_id":run["id"]}}
             except (ValueError,OSError,KeyError,csv.Error,OverflowError) as exc:
                 errors.append(port+": "+str(exc))
-        active["consumed"] = consumed(run,active["inputs"],produced.values())
+        active["consumed"] = roadmap_magus.consumption(run,active["inputs"]) if is_magus else consumed(run,active["inputs"],produced.values())
         state["artifacts"].update(produced)
         active.update(status="failed" if errors else "passed",run_status="succeeded",reason=" / ".join(errors) or None)
 

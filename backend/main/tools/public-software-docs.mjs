@@ -111,8 +111,8 @@ function catalogResult(tool,version){
  const guideUrl=source.hostname==='github.com'
   ? 'https://raw.githubusercontent.com'+source.pathname+'/'+encodeURIComponent(tool.validated_commit)+'/'+guide
   : source.href+'/-/raw/'+encodeURIComponent(tool.validated_commit)+'/'+guide;
- return {...tool,source:source.href,guide_url:guideUrl,origin:'AIMatterLab tool source catalog',
-  revision_scope:'The catalog records the reviewed upstream commit and shipped integration status. guide_url points upstream at that commit. Use guidance_functions for bundled references. Check the selected target for its environment, installation and test receipts.',
+ return {...tool,source:source.href,guide_url:tool.local_candidate ? null : guideUrl,origin:'AIMatterLab tool source catalog',
+  revision_scope:tool.local_candidate ? 'Use the verified local checkout at validated_commit and its repository-relative guide. The recorded remote branch does not establish availability of this candidate. Check the selected target separately.' : 'The catalog records the reviewed upstream commit and shipped integration status. guide_url points upstream at that commit. Use guidance_functions for bundled references. Check the selected target for its environment, installation and test receipts.',
   ...version?{requested_version_match:version===tool.validated_commit?'exact_commit':'unverified'}:{}};
 }
 

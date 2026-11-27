@@ -27,6 +27,30 @@ export async function frontendWorkflowExperienceCases({check,out}){
   assert.match(await page.getByTestId('workflow-requirements').innerText(),/核对拟用的计算队列/);
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['task.edit','task.execute'].includes(c.method)).length),0);
  });
+ await check('workflow-experience-magus-directory-and-drafts',async page=>{
+  await page.evaluate(()=>window.renderTest('App'));
+  const directory=page.getByTestId('tools-directory'),nav=page.locator('nav').getByTestId('navigate-tools');
+  await nav.click();const compute=directory.locator('section').filter({has:page.getByRole('heading',{name:'计算与建模',exact:true})});
+  const name='MAGUS 结构生成与搜索',plan='用 MAGUS 生成并计算晶体结构';
+  const card=compute.getByRole('button',{name,exact:true});await card.waitFor();await snapshot(page,'magus-tools-directory');await card.click();
+  const actions=page.getByTestId('magus-draft-actions'),ids=['generate','calculate','search','validate','doctor','explain-error'].map(id=>'magus.'+id);
+  assert.deepEqual(await actions.getByRole('button').evaluateAll(nodes=>nodes.map(n=>[n.title,n.disabled])),ids.map(id=>[id,true]));
+  await page.getByTestId('aimlab-sources-panel').locator('summary').click();await page.getByTestId('aimlab-source-choose').waitFor();
+  await page.getByTestId('pin-tool').click();await nav.click();await page.getByTestId('directory-pinned-tools').getByRole('button',{name,exact:true}).click();
+  await page.getByRole('button',{name:plan,exact:true}).click();await page.getByTestId('workflow-plan').getByRole('heading',{name:plan}).waitFor();
+  await nav.click();await directory.getByRole('button',{name:'工具关系图',exact:true}).click();await page.locator('.relation-tools').getByRole('button',{name:new RegExp(name)}).click();
+  await page.getByTestId('sidebar-pinned-tools').getByRole('button',{name,exact:true}).click();
+  await page.evaluate(()=>window.studio.invoke('worker.connect'));await page.getByTestId('open-project-selector').click();
+  await page.getByTestId('project-management').getByRole('button',{name:'Fixture project',exact:true}).click();
+  for(const id of ids){
+   await actions.locator(`button[title="${id}"]`).click();const dialog=page.getByRole('dialog',{name:'高级：原生计算草稿',exact:true});
+   const engine=dialog.getByLabel('引擎',{exact:true});await dialog.locator('select[aria-label="引擎"]:enabled').waitFor();assert.equal(await engine.inputValue(),id);
+   const draft=JSON.parse(await dialog.locator('.json-input').inputValue());assert.equal(draft.engine,id);assert.equal(draft.gpu,0);assert.equal(draft.project_id,'project');
+   await dialog.press('Escape');await dialog.waitFor({state:'detached'});
+  }
+  await snapshot(page,'magus-tool-page');
+  assert(!await page.evaluate(()=>window.__test.calls.some(c=>c.method==='task.execute'||c.method==='tools.resource.start'||c.method==='tools.magus.environment'||c.method==='worker.request'&&c.data.method==='POST'&&['/api/runs/prepare','/api/run/submit'].includes(c.data.target))));
+ });
  await check('workflow-experience-hamiltonian-directory-opens-planned-tool',async page=>{
   await page.evaluate(()=>window.renderTest('App'));
   await page.locator('nav').getByTestId('navigate-tools').click();

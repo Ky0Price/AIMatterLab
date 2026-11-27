@@ -19,6 +19,8 @@ def probe_modules(engine):
         return ()
     if engine is None:
         return ("torch", "cupy", "ase", "pygas", "pydyn", "hotpp")
+    if engine.startswith("magus."):
+        return ("magus", "ase", "numpy", "yaml", "gensym", "magus.fingerprints.nepdes")
     if engine.startswith("pydyn."):
         return ("torch", "cupy", "ase", "pydyn")
     if engine.startswith("hotpp."):

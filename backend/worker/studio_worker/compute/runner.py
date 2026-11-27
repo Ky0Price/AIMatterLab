@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 from studio_worker.infrastructure.util import atomic_json, identity
+from studio_worker.tools import magus_adapter as magus
 from studio_worker.compute.launch_protocol import (child_launch_gate, claim_supervisor, uses_launch_protocol,
                                                    CancellationPoll, CancellationUnavailable)
 
@@ -21,6 +22,7 @@ def supervise(directory, expected_launch=None):
         # another child, even if the first supervisor crashed before Popen.
         return
     child, stopped = None, False
+    magus_output = None
     def stop(_signal, _frame):
         nonlocal stopped
         stopped = True
@@ -37,11 +39,17 @@ def supervise(directory, expected_launch=None):
         if stopped:
             raise RuntimeError("Cancelled before child launch")
         with open(directory / "console.log", "ab", buffering=0) as output:
+            magus_run = launch.get("magus_run")
+            if magus_run is not None:
+                magus.verify_runtime(magus_run)
+                magus.verify_staged_inputs(magus_run, directory / "results")
+                if magus_run["engine"] in magus.DIAGNOSTICS:
+                    magus_output = (directory / "results" / "report.json").open("xb")
             with child_launch_gate(directory, launch):
                 if stopped:
                     raise InterruptedError("Cancelled before child launch")
                 child = subprocess.Popen(launch["command"], cwd=directory / "results",
-                                         env=launch["environment"], stdout=output, stderr=output,
+                                         env=launch["environment"], stdout=magus_output or output, stderr=output,
                                          stdin=subprocess.DEVNULL, start_new_session=True)
                 observed_child = identity(child.pid)
                 if gated and observed_child:
@@ -81,6 +89,8 @@ def supervise(directory, expected_launch=None):
             os.killpg(child.pid, signal.SIGKILL)
             child.wait()
     finally:
+        if magus_output is not None:
+            magus_output.close()
         atomic_json(directory / "exit.json", {"exit_code": code, "cancelled": stopped,
                     "reason": reason, "started_at": started, "ended_at": time.time(),
                     **({"launch_claim": launch["claim"]} if gated else {})})

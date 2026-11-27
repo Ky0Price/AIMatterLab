@@ -1,5 +1,6 @@
 import {validatePlan} from "../../../contracts/workflows/plan.mjs";
 export const tools=[
+ {id:'magus',name:'MAGUS 结构生成与搜索',description:'生成、计算和搜索晶体结构，也可校验输入、诊断环境和解释错误。本地 CPU 支持串行 EMT 和 Lennard–Jones 势。',engines:['magus.generate','magus.calculate','magus.search','magus.validate','magus.doctor','magus.explain-error'],status:'cpu',capabilities:['结构生成','结构计算','结构搜索','输入校验','环境诊断','错误解释'],page:'magus'},
  {id:'md',name:'分子动力学引擎',description:'PyDyn 与 GPUMD / GPU-Sampling；传统 MD 和 pyGAS 增强采样。GPU-Sampling 原生 NEB；PyDyn NEB 待接入。',engines:['gpumd.neb','pydyn.md','gpumd.md','pydyn.sampling','gpumd.sampling'],status:'partial',capabilities:['MD','增强采样','GPU-Sampling NEB'],page:'runs'},
  {id:'training',name:'力场训练器',description:'HotPP、TorchNEP、GPUMD 原生 NEP；数据审计、训练、独立评估和部署。',engines:['hotpp.train','hotpp.eval','hotpp.export','nep.train','nep.eval','nep.analyze'],status:'partial',capabilities:['HotPP','NEP','TorchNEP（待接入）'],page:'training'},
  {id:'hamiltonian',name:'机器学习哈密顿量',description:'随版本收录 HotHam 源码和交付指南。原生计算后端待接入，资源侧安装与测试以目标回执为准。',engines:[],status:'planned',capabilities:['数据准备','模型训练','独立评估','哈密顿量重构','能带分析','HotHam 源码与指南'],page:'hamiltonian'},
@@ -25,6 +26,7 @@ const structure=step('structure','初始结构导入与检查','viewer',true,'�
 const learning=step('learning','主动学习补充力场','activelearning',false,'NEPMaker / ActiveMiao；外部 DFT 托管尚待接入。',true);
 
 export const tasks=[
+ {id:'magus-structures',title:'用 MAGUS 生成并计算晶体结构',summary:'生成晶体结构，将 ASE 轨迹交给串行 EMT 或 Lennard–Jones 计算，并核对各帧结果。',tools:['magus','assets','viewer','queue'],steps:[step('generate','生成候选晶体结构','magus',true,'指定组成、原子数范围和生成条件。若使用主客种子，提供种子结构和周期比。'),step('calculate','计算生成的结构','magus',true,'把生成节点的 structures 输出接到计算节点的同名输入，另选计算配置和势函数模板。'),assets]},
  {id:'sampling',title:'增强采样模拟',summary:'模型与结构 → MD 引擎 → CV / Bias → 单任务采样定义 → 结果分析；部署在科学流程完成后设置',tools:['md','training','activelearning','pygas','assets','viewer','queue'],steps:[model,learning,structure,step('md','MD 引擎与参数','md'),step('bias','CV 与增强采样参数（默认单 walker）','pygas'),assets,analysis]},
  {id:'md',title:'分子动力学模拟',summary:'导入力场与结构，设置动力学参数，托管轨迹和热力学结果。',tools:['md','training','activelearning','assets','viewer','queue'],steps:[model,learning,structure,step('md','MD 引擎与参数','md'),submit,assets]},
  {id:'training',title:'力场训练与测试',summary:'数据集 → 标签与划分审计 → 训练 → 独立评估 → 模型导出',tools:['training','assets','queue','md'],steps:[step('dataset','数据集导入与标签审计','assets'),step('train','训练器与训练参数','training'),step('evaluate','独立测试集评估','training'),step('export','模型导出与消费端验证','training'),submit,assets]},

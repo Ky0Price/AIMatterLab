@@ -73,7 +73,7 @@ test('plan_resource_tool_setup propagates declared parameter_specs and enforces 
 });
 
 async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>null,developerCompute,reportedHome,discover=()=>[],
- resolveSelectedDefinition,ownedResources}={}){
+ resolveSelectedDefinition,ownedResources,magusRecipes}={}){
  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'aimlab-resource-tools-'));
  t.after(()=>fs.rm(temp,{recursive:true,force:true}));
  const scope={provider:'codex',threadId:'setup-chat',projectId:'project1',checkCurrent:()=>true};
@@ -110,7 +110,7 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
     }
     if(route==='/api/resource-tools/plan')return Object.assign(setup('planned',index),{manifest:data.manifest,target:{project_id:data.project_id},
      ...data.onboarding?{onboarding:data.onboarding}:{}});
-    if(route.endsWith('/list'))return {setups:rows.filter(row=>row.resource_id===data.resource_id),targets:[]};
+    if(route.endsWith('/list'))return {setups:rows.filter(row=>row.resource_id===data.resource_id),targets:[],...magusRecipes?.[index]?{magus_recipes:magusRecipes[index]}:{}};
     if(route.endsWith('/status')&&match)return match;
     if(route.endsWith('/skill')&&match)return expectedSkill;
     if(route.endsWith('/start')&&match){match.status='acquiring';match.revision++;return match;}
@@ -139,6 +139,14 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
  return {controller:controller.controller,api:controller,scope,skills,rows,calls,views,events,timers,setup,expectedSkill,temp,
   moveContext:()=>context++,ref:(index=0)=>({resource_id:views[index].resourceId,profile_version:1})};
 }
+
+test('desktop lists MAGUS recipes only from the selected resource without creating or starting a setup',async t=>{
+ const recipe={id:'magus-doctor',name:'MAGUS doctor',source:{kind:'installed',executable:'/opt/first/driver.py'},argv:['doctor']};
+ const f=await fixture(t,{magusRecipes:[[recipe]]});
+ const selected=await f.controller.list(f.ref(0)),other=await f.controller.list(f.ref(1));
+ assert.deepEqual(selected.magus_recipes,[recipe]);assert(!Object.hasOwn(other,'magus_recipes'));
+ assert(f.calls.every(row=>['/api/resource-workspace/register','/api/resource-tools/list'].includes(row.route)));
+});
 
 test('the agent can discover the required manifest and bounded test fields before drafting a setup',async t=>{
  const {api}=await fixture(t);

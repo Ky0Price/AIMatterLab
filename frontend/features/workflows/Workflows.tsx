@@ -7,6 +7,7 @@ import {type Plan} from "../../../contracts/workflows/plan.mjs";
 import {invoke} from '../../api/studio';
 import {t} from "../../ui/i18n";
 import Tooltip from '../../ui/Tooltip';
+import AimlabSourcesPanel from '../tools/AimlabSourcesPanel';
 export function TaskCards({onOpen}:{onOpen:(id:string)=>void}){
  return <div className="task-cards" data-testid="task-cards">{tasks.map(task=><button className="task-card" key={task.id} onClick={()=>onOpen(task.id)}><div><GitBranch size={20}/><ArrowUpRight size={15}/></div><h3>{t(task.title)}</h3><p>{t(task.summary)}</p>{task.steps.some(s=>s.required&&s.planned)&&<small>{t('包含待接入的核心能力')}</small>}</button>)}</div>;
 }
@@ -18,7 +19,16 @@ export function ToolPage({id,onTask,onNavigate,onPrepare,canPrepare,pinned=false
  return <div className="page tool-page"><div className="page-heading"><h1><Tooltip content={t(tool.description)}>{t(tool.name)}</Tooltip></h1>
   {onTogglePin&&<button type="button" className="button" data-testid="pin-tool" aria-pressed={pinned} onClick={()=>onTogglePin(id)}>
    <Pin size={15} aria-hidden="true"/>{t('固定到常用工具')}
-  </button>}</div><div className="notice">{t(tool.id==='hamiltonian'?'入口已提供；计算后端待接入，当前仅展示流程范围。':tool.status==='planned'?'尚待接入：可编排计划，当前无法执行此工具。':'部分能力已接入；每次计算仍需在注册环境中验证。')}</div><div className="tool-capabilities">{tool.capabilities.map(v=><span className="tag" key={v}>{t(v)}</span>)}</div><div className="button-row">{tool.page!==tool.id||['training','assets'].includes(id)?<button className="button" onClick={()=>onNavigate(tool.page)}>{t('打开已接入功能')}</button>:null}{tool.engines.length>0&&<details className="tool-direct"><summary>{t('直接准备引擎输入（高级）')}</summary><div className="button-row">{tool.engines.map(engine=><button className="button" key={engine} disabled={!canPrepare} onClick={()=>onPrepare(engine)}>{engine}</button>)}</div></details>}</div><div className="section-heading"><h3>{t('这个工具参与的任务')}</h3></div><div className="tool-task-links">{tasks.filter(task=>task.tools.includes(id)).map(task=><button key={task.id} onClick={()=>onTask(task.id)}><GitBranch size={15}/><span>{t(task.title)}</span><ArrowUpRight size={15}/></button>)}</div></div>;
+  </button>}</div>
+  {id==='magus'?<>
+   <p>{t(tool.description)}</p>
+   <h2>{t('本地 CPU 作业草稿')}</h2>
+   {!canPrepare&&<p className="muted">{t('连接本地 WSL 并选择计算项目后，即可准备草稿。')}</p>}
+   <div className="button-row" data-testid="magus-draft-actions">{tool.engines.map((engine,index)=><button type="button" className="button" key={engine} disabled={!canPrepare} onClick={()=>onPrepare(engine)} title={engine}>{t(tool.capabilities[index])}</button>)}</div>
+   <AimlabSourcesPanel/>
+   <p>{t('SSH 作业使用所选资源的 MAGUS CPU 测试模板。')} <button className="text-button" onClick={()=>onNavigate('compute-resources')}>{t('计算资源')}</button></p>
+  </>:<><div className="notice">{t(tool.id==='hamiltonian'?'入口已提供；计算后端待接入，当前仅展示流程范围。':tool.status==='planned'?'尚待接入：可编排计划，当前无法执行此工具。':'部分能力已接入；每次计算仍需在注册环境中验证。')}</div><div className="tool-capabilities">{tool.capabilities.map(v=><span className="tag" key={v}>{t(v)}</span>)}</div><div className="button-row">{tool.page!==tool.id||['training','assets'].includes(id)?<button className="button" onClick={()=>onNavigate(tool.page)}>{t('打开已接入功能')}</button>:null}{tool.engines.length>0&&<details className="tool-direct"><summary>{t('直接准备引擎输入（高级）')}</summary><div className="button-row">{tool.engines.map(engine=><button className="button" key={engine} disabled={!canPrepare} onClick={()=>onPrepare(engine)}>{engine}</button>)}</div></details>}</div></>}
+  <div className="section-heading"><h3>{t('这个工具参与的任务')}</h3></div><div className="tool-task-links">{tasks.filter(task=>task.tools.includes(id)).map(task=><button key={task.id} onClick={()=>onTask(task.id)}><GitBranch size={15}/><span>{t(task.title)}</span><ArrowUpRight size={15}/></button>)}</div></div>;
 }
 export function WorkflowPage({taskId,initial,onSaved,onAgent,onTool,onError}:{taskId:string;initial?:Plan;onSaved:(v:Plan,options:{navigate:boolean})=>void;onAgent:(text:string)=>void;onTool:(id:string)=>void;onError:(e:unknown)=>void}){
  const [baseline,setBaseline]=useState<Plan>(initial||createPlan(taskId)),[busy,setBusy]=useState(false),[saved,setSaved]=useState(false),[notice,setNotice]=useState('');

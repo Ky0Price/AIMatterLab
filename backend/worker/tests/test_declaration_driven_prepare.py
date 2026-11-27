@@ -76,7 +76,7 @@ class DeclarationDrivenPrepare(unittest.TestCase):
 
     def test_default_migration_set_covers_every_package_engine_and_preserves_studio_analysis(self):
         from studio_worker.tools.engine_contracts import aimlab_tool_id
-        self.assertEqual(set(adapters.DEFAULT_DECLARATION_ENGINES), {e for e in adapters.ENGINES if aimlab_tool_id(e)})
+        self.assertEqual(set(adapters.DEFAULT_DECLARATION_ENGINES) | set(adapters.magus.ENGINES), {e for e in adapters.ENGINES if aimlab_tool_id(e)})
         for_studio = adapters.Adapter("trajectory.density").prepare({"inputs":{"trajectory.xyz":"/t/frames"}, "studio_workflow_binding":{"schema_version":2}},self.environment)
         self.assertEqual(for_studio,[sys.executable,"-I","density-analysis.py"])
         clean = {key: value for key, value in os.environ.items() if not key.startswith("STUDIO_DECLARATION")}

@@ -52,8 +52,8 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "d07d745462bad3aaba1fe0ab92b59501d42723950b417a6ea2e5c707dc9ba285",
-        "bytes": 103135,
+        "sha256": "346e5eb4c63baf8f6c3988c147fa50242dd305096d9d232e6ef2a182d5f8aabd",
+        "bytes": 103411,
         "observed_source": "development working tree, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
@@ -66,24 +66,24 @@
             775
           ],
           [
-            1238,
-            1348
+            1240,
+            1350
           ],
           [
-            1350,
-            1388
+            1352,
+            1390
           ],
           [
-            1412,
-            1429
+            1414,
+            1431
           ],
           [
-            1446,
-            1491
+            1448,
+            1493
           ]
         ],
         "read_scope": "Whole-file byte identity verified. Ranges locate supporting source; rule assertions remain limited to reviewed symbols, not a full source audit or runtime execution.",
-        "observed_on": "2026-11-25"
+        "observed_on": "2026-11-27"
       }
     ],
     "primary_references": [

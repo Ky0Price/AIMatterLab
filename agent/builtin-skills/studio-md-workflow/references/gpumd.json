@@ -151,9 +151,8 @@
       {
         "source_id": "studio",
         "path": "contracts/tools/engine-contracts.json",
-        "sha256": "3863b2b78d98dae11843429b2c3c430747378e06d2b683910d43e09cef71ceff",
-        "bytes": 16176,
-        "observed_commit": "340ffd93435e2acbdc65a6851ad7c07f758b40fb",
+        "sha256": "bf28ca4c313d6860fb1612993f30079f4151d3547c57c2ac30dc45fa0b7c91f9",
+        "bytes": 19377,
         "role": "registered_engine_contracts",
         "line_ranges": [
           [
@@ -166,7 +165,8 @@
           ]
         ],
         "read_scope": "Whole-file byte identity verified. Ranges locate supporting source; rule assertions remain limited to reviewed symbols, not a full source audit or runtime execution.",
-        "observed_on": "2026-11-19"
+        "observed_on": "2026-11-27",
+        "observed_source": "development working tree, identified by whole-file SHA-256"
       }
     ],
     "primary_references": [

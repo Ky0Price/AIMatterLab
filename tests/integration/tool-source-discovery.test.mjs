@@ -101,6 +101,7 @@ test('ordinary chat can read shipped tool guidance then fill an evidence gap fro
    assert.equal(result.results[0].validated_commit,entry.validated_commit);
    assert.equal(result.results[0].integration_status,entry.integration_status);
    assert.deepEqual(result.results[0].guidance_functions,entry.guidance_functions);
+   if(entry.local_candidate){assert.equal(result.results[0].guide_url,null);assert.match(result.results[0].revision_scope,/local checkout/);}
   }
  }
  for(const [name,document_id,details] of [

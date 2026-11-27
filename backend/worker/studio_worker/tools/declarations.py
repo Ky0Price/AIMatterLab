@@ -212,7 +212,7 @@ def _array(value):
     return [_scalar(item) for item in value]
 
 
-def _resolve(name, *, function, inputs, parameters, environment, entrypoint):
+def _resolve(name, *, function, inputs, parameters, environment, entrypoint, input_bindings=None):
     if name == "python":
         return ("scalar", _executable(environment, "python"))
     if name == "entrypoint":
@@ -232,7 +232,7 @@ def _resolve(name, *, function, inputs, parameters, environment, entrypoint):
     declared_inputs = {item.get("id"): item for item in function.get("inputs", []) if isinstance(item, dict) and item.get("id")}
     declared_parameters = {item.get("id"): item for item in function.get("parameters", []) if isinstance(item, dict) and item.get("id")}
     if name in declared_inputs:
-        value = _input_name(inputs, name)
+        value = _input_name(inputs, name) if input_bindings is None else input_bindings.get(name, _MISSING)
         if value is _MISSING:
             if declared_inputs[name].get("required"):
                 raise DeclarationError("Missing required input: " + name)
@@ -253,7 +253,7 @@ def _resolve(name, *, function, inputs, parameters, environment, entrypoint):
     raise DeclarationError("Unknown operation token: {" + name + "}")
 
 
-def bind_operation(declaration, spec, environment):
+def bind_operation(declaration, spec, environment, *, input_bindings=None):
     """Bind a validated declaration's operation.command into a production argv list."""
     function = declaration.get("function", {})
     command = function.get("operation", {}).get("command")
@@ -262,7 +262,10 @@ def bind_operation(declaration, spec, environment):
     inputs = spec.get("inputs", {}) or {}
     parameters = spec.get("parameters", {}) or {}
     entrypoint = Path(declaration.get("repository", "")) / str(function.get("entrypoint", ""))
-    resolved = lambda name: _resolve(name, function=function, inputs=inputs, parameters=parameters, environment=environment, entrypoint=entrypoint)
+    if input_bindings is not None and any(filename not in inputs for filename in input_bindings.values()):
+        raise DeclarationError('Explicit operation input bindings must identify staged files')
+    resolved = lambda name: _resolve(name, function=function, inputs=inputs, parameters=parameters,
+                                     environment=environment, entrypoint=entrypoint, input_bindings=input_bindings)
     argv = []
     for token in command:
         if not isinstance(token, str) or not token:

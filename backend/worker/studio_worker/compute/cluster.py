@@ -16,7 +16,7 @@ import tarfile
 import threading
 import time
 from pathlib import Path
-from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES
+from studio_worker.tools.adapters import Adapter, LEGACY_ENGINES as ENGINES, SUPPORTED_ENGINES
 from studio_worker.infrastructure.util import atomic_json, contained, digest, leaf
 from studio_worker.workspace.private_lineage import current_rows
 from studio_worker.compute.bound_cluster import COMPUTE_CHECK, bound_batch_body, confinement_source, invocation, job_root, private_engine
@@ -236,7 +236,7 @@ def queue_targets(value, cluster_limits, scheduler=None):
         if target.get("usage_class") not in ("owned", "paid", "unknown") or type(target.get("enabled")) is not bool:
             raise ValueError("Explicit queue target usage class and enabled flag required")
         engines = target.get("engines")
-        if not isinstance(engines, list) or not engines or any(engine not in SUPPORTED_ENGINES and not private_engine(engine) for engine in engines) or len(engines) != len(set(engines)):
+        if not isinstance(engines, list) or not engines or any(not isinstance(engine, str) or engine.startswith("magus.") or engine not in SUPPORTED_ENGINES and not private_engine(engine) for engine in engines) or len(engines) != len(set(engines)):
             raise ValueError("Explicit supported queue target engines required")
         target["environment"] = environment(target.get("environment"))
         if not isinstance(target.get("activation"), str) or len(target["activation"]) > 8192 or "\0" in target["activation"]:
@@ -928,6 +928,8 @@ print('__STUDIO_JSON__'+json.dumps(out))
             spec["revision_of"] = parent["id"]
         if any(key in spec for key in ("queue_target_snapshot", "queue_policy_snapshot", "queue_policy_digest", "queue_profile_version")):
             raise ValueError("Queue selection snapshots are worker-owned")
+        if str(spec.get("engine", "")).startswith("magus."):
+            raise PermissionError("Use the local CPU MAGUS adapter or a tested resource-private MAGUS function on the selected queue")
         local_inputs = spec.get("inputs", {})
         remote_inputs = spec.get("remote_inputs", {})
         if not isinstance(local_inputs, dict) or not isinstance(remote_inputs, dict):

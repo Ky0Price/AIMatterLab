@@ -64,3 +64,14 @@ test('the typed aimlab routes reject malformed or unknown requests', async t => 
   await assert.rejects(() => handlers.get('tools.aimlab.sources.read')({tool_id: 'demo-tool', declaration_sha256: 'bad'}), /Invalid declaration_sha256/);
   await assert.rejects(() => handlers.get('tools.aimlab.sources.update')({tool_id: 'demo-tool', source_root: fixture.root, expected_revision: 0}), /Invalid expected_revision/);
 });
+
+
+test('Source changed after inspection cannot be registered under the reviewed digest',async t=>{
+ const fixture=createAimlabToolFixture(t), {handlers}=harness(t);
+ const request={source_root:fixture.root, commit:fixture.commit};
+ const inspect=await handlers.get('tools.aimlab.sources.inspect')(request);
+ await assert.rejects(()=>handlers.get('tools.aimlab.sources.register')({...request,expected_declaration_sha256:'0'.repeat(64)}),/declaration/i);
+ assert.deepEqual(await handlers.get('tools.aimlab.sources.list')({}),[]);
+ const registered=await handlers.get('tools.aimlab.sources.register')({...request,expected_declaration_sha256:inspect.declaration_sha256});
+ assert.equal(registered.version.declaration_sha256,inspect.declaration_sha256);
+});

@@ -86,16 +86,23 @@ def collect(state, node, active, run):
     if not run.get('job_id') or receipt.get('nonce') != run['nonce'] or receipt.get('exit_code') != 0:
         raise ValueError('The original scheduler job and its successful exit receipt are required')
     root = Path(run['remote_directory']) / 'simulation'
+    from studio_worker.workspace import roadmap_magus
+    magus_run = roadmap_magus.queue_result(node, root)
     produced = {}
     for port, ref in node['outputs'].items():
         path = root / ref['name']
         if path.resolve(strict=True) != path or not path.is_file():
             raise ValueError('Missing or replaced workflow output: ' + port)
         observer = FORMATS.get(ref['format'])
-        observed = observer(path) if observer else {**file_identity(path), 'facts':{}}
+        if magus_run and ref['name'] != 'magus-receipt.json':
+            observed = roadmap_magus.observation(magus_run, ref, path)
+        else:
+            observed = observer(path) if observer else {**file_identity(path), 'facts':{}}
         produced[ref['resource']] = {**ref, **observed, 'path':str(path), 'observed_at':time.time(),
             'producer':{'step_id':node['id'], 'port':port, 'run_id':run['id']}}
-    if node['tool'] in TOOLS:
+    if magus_run:
+        active['consumed'] = roadmap_magus.consumption(magus_run, active['inputs'])
+    elif node['tool'] in TOOLS:
         active['consumed'] = consumed(run, active['inputs'], produced.values(), output_root=root)
     state['artifacts'].update(produced)
     active.update(status='passed', run_status=run['status'])

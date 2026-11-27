@@ -246,7 +246,13 @@ function ResourceToolSetupPanel({resourceId,profileVersion,resourceName,initialR
     <button type="button" className="button primary" data-testid="resource-tool-discuss" disabled={!!pending} onClick={discuss}>{t('让 Agent 帮我配置')}</button>
    </div>}
    <details className="resource-tool-manual" data-testid="resource-tool-manual"><summary>{t('手动填写工具配置')}</summary>
-   <form className="resource-tool-form" onSubmit={event=>{event.preventDefault();void act('正在准备配置预览…',plan);}}>
+   {route==='custom'&&!!library?.magus_recipes?.length&&<label>{t('MAGUS CPU 测试模板')}<select data-testid="magus-queue-recipe" value="" disabled={!!pending} onChange={event=>{
+     const recipe=library.magus_recipes?.find(item=>item.id===event.currentTarget.value);if(!recipe||recipe.source.kind!=='installed')return;
+     const {id,name,version,source,interpreter,argv,test,...io}=recipe;
+     setForm({...startForm('custom'),id,name,version,sourceKind:'installed',executable:source.executable,pin:source.sha256||'',interpreter:interpreter||'',argv:JSON.stringify(argv),io:JSON.stringify(io,null,2),test:JSON.stringify(test,null,2)});
+     setLocalSource(null);setCandidateId('');setError('');
+    }}><option value="">{t('请选择')}</option>{library.magus_recipes.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+    <form className="resource-tool-form" onSubmit={event=>{event.preventDefault();void act('正在准备配置预览…',plan);}}>
     <fieldset disabled={!!pending}><legend>{t('工具与版本')}</legend><div className="resource-tool-grid">
      {field('name','工具名称',true)}{field('id','工具 ID',true,'my-tool')}{field('version','工具版本',true,'1.0.0')}
     </div></fieldset>

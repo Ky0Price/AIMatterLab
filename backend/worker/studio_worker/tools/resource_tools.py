@@ -256,7 +256,9 @@ class ResourceTools:
              'queue_targets':'queue_targets' in item, **({'queue':item['queue']} if item.get('queue') else {})}
             for item in profiles.values() if not data.get('project_id') or item['id'] in visible
         ]
+        from studio_worker.tools.magus_queue_recipes import recipes
         return {'setups':sorted(setups, key=lambda row:row['id']), 'targets':targets, 'schedulers':schedulers,
+                'magus_recipes':recipes(Path(workspace['root'])/'workfile'),
                 'workfile_root':str(Path(workspace['root'])/'workfile')}
 
     def discover(self, data):

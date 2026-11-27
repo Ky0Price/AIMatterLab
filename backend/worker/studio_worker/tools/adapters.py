@@ -5,9 +5,11 @@ import shutil
 import sys
 from pathlib import Path
 from studio_worker.infrastructure.util import run_json, digest
-ENGINES = ("gpumd.neb", "gpumd.md", "pydyn.md", "pygas.build", "bias.validate", "gpumd.sampling",
+from studio_worker.tools import magus_adapter as magus
+LEGACY_ENGINES = ("gpumd.neb", "gpumd.md", "pydyn.md", "pygas.build", "bias.validate", "gpumd.sampling",
            "pydyn.sampling", "nep.train", "nep.eval", "nep.analyze", "hotpp.train", "hotpp.eval",
            "hotpp.export", "pygas.reweight", "pygas.opes-reweight", "trajectory.density")
+ENGINES = LEGACY_ENGINES + magus.ENGINES
 # Installer-only fixed scripts are not scientific engine choices or defaults.
 SUPPORTED_ENGINES = ENGINES + ("installation.check",)
 # Migration set: declaration-driven prepare is the default for routes whose production argv
@@ -44,13 +46,15 @@ def process_env(environment, gpu=None, *, base=None):
 
 def allocated_gpu(run):
     """Legacy GPU ordinals remain unchanged; fixed CPU checks reserve no GPU."""
-    return None if run.get("engine") in ("installation.check","trajectory.density") else run.get("gpu")
+    return None if run.get("engine") in ("installation.check","trajectory.density",*magus.ENGINES) else run.get("gpu")
 
 
 def run_process_env(run):
     gpu = allocated_gpu(run)
     bound = (run.get("studio_workflow_binding") or {}).get("schema_version")==2
     base = {"PATH":os.defpath,"LANG":"C","LC_ALL":"C"} if bound else None
+    if run.get("engine") in magus.ENGINES:
+        return magus.process_environment(run["environment_snapshot"], lambda env, gpu: process_env(env, gpu, base=base))
     return process_env(run["environment_snapshot"], "" if gpu is None else gpu, base=base)
 
 
@@ -87,6 +91,8 @@ class Adapter:
         return {"status":"passed", "executable":target, "sha256":digest(target), "scope":"Target ELF library/version resolution only; dynamic symbols, CUDA/artifact/engine checks still required"}
 
     def probe(self, environment):
+        if self.engine in magus.ENGINES:
+            return magus.probe(self.engine, environment, SCIENTIFIC, process_env)
         runtime = self.runtime_check(environment)
         report = run_json(self.executable(environment, "python"), SCIENTIFIC, "probe",
                           {"engine": self.engine, "repositories": environment.get("repositories", {})},
@@ -189,6 +195,8 @@ class Adapter:
 
     def _declaration_argv(self, spec, environment):
         """Declaration-driven production argv for the migration set; None means fallback built-in adapter."""
+        if self.engine in magus.ENGINES:
+            return magus.prepare(self.engine, spec, environment)
         binding = self._declaration_binding(spec, environment)
         return None if binding is None else binding["argv"]
 
@@ -201,6 +209,8 @@ class Adapter:
         declaration-bound argv is returned, so a thinner declaration cannot silently
         accept an unprepared task.
         """
+        if self.engine in magus.ENGINES:
+            return magus.prepare(self.engine, spec, environment)
         if self.engine == "trajectory.density":
             self.require(spec["inputs"], ("trajectory.xyz",))
             script = Path(__file__).with_name("trajectory_density.py")
@@ -338,6 +348,8 @@ class Adapter:
         return {"status":"passed" if checked else "not_run", "checked_fields":checked, "scope":"declared simple GPUMD input controls only"}
 
     def validate(self, spec, environment, directory, *, probe_report=None, cell_derivative_contract=None, execution_only=False):
+        if self.engine in magus.ENGINES:
+            return magus.validate_input(self.engine, spec, environment, directory, magus.process_environment(environment, process_env))
         # A provenance-only failure may be cached by local Service; the execution
         # gate must inspect the native loader again for every new validation.
         from studio_worker.tools.derivative_selection import validate_controls

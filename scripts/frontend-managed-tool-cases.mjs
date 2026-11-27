@@ -12,8 +12,8 @@ async function openManualForm(panel,labels){
  }
 }
 
-async function openResourceToolForm(page,language='zh-CN'){
-  await page.evaluate(({language,target})=>{
+async function openResourceToolForm(page,language='zh-CN',recipes=[]){
+  await page.evaluate(({language,target,recipes})=>{
    const f=window.__test,standard=window.studio.invoke,now=Date.now();
    Object.assign(f.settings,{language});localStorage.setItem('studio.language',language);
    localStorage.setItem('studio.section','compute-resources');localStorage.setItem('studio.agent','false');
@@ -28,7 +28,7 @@ async function openResourceToolForm(page,language='zh-CN'){
     if(!method.startsWith('tools.resource.'))return standard(method,data);
     f.manualToolCalls.push({method,data});
     if(data.resource_id!==resource_id||data.profile_version!==profileVersion)throw Error('Unexpected resource for manifest editor');
-    if(method==='tools.resource.list')return {setups:[],targets:[target]};
+    if(method==='tools.resource.list')return {setups:[],targets:[target],magus_recipes:recipes};
     if(method==='tools.resource.plan'){
      if(Object.hasOwn(data.manifest,'future'))throw Error('Invalid resource tool request fields');
      return {id:'manual-tool-plan',resource_id,workspace_id:'fixture-workspace',route:'custom',status:'planned',stage:'review',revision:1,plan_sha256:'a'.repeat(64),manifest:data.manifest,target,install_root:'/fixture/software',activity:[]};
@@ -36,7 +36,7 @@ async function openResourceToolForm(page,language='zh-CN'){
     throw Error('Unexpected resource tool operation '+method);
    };
    return window.renderTest('App');
-  },{language,target:resourceTestTarget});
+  },{language,target:resourceTestTarget,recipes});
   const labels=language==='en'?['Tool name','Tool ID','Tool version','Absolute remote executable path']:['工具名称','工具 ID','工具版本','远端程序绝对路径'];
   await page.getByTestId('resource-configure-tools').click();
   const panel=page.getByRole('dialog',{name:language==='en'?'Set up resource tools':'配置资源工具',exact:true});
@@ -48,6 +48,16 @@ const openAdvancedJson=panel=>panel.getByTestId('resource-tool-advanced-json').c
 const planCalls=page=>page.evaluate(()=>window.__test.manualToolCalls.filter(call=>call.method!=='tools.resource.list'));
 
 export async function frontendManagedToolCases({check,out}){
+ await check('experience-resource-tool-magus-recipe-review',async page=>{
+  const recipe={id:'magus-doctor',name:'MAGUS doctor · CPU',version:'eff10ec6',source:{kind:'installed',executable:'/fixture/magus_queue.py',sha256:'a'.repeat(64)},interpreter:'python',argv:['doctor'],support_files:['magus_cpu_input.py','magus_cpu_output.py'],inputs:{},outputs:{report:{filename:'report.json',format:'json'}},test:{inputs:{},max_seconds:90,resources:{cpus:1,gpus:0,memory_mb:512}}};
+  const panel=await openResourceToolForm(page,'zh-CN',[recipe]);
+  await panel.getByTestId('magus-queue-recipe').selectOption(recipe.id);
+  assert.equal(await panel.getByLabel('工具名称',{exact:true}).inputValue(),recipe.name);
+  assert.deepEqual(await planCalls(page),[]);
+  await panel.getByTestId('resource-tool-plan').click();await panel.getByTestId('resource-tool-receipt').waitFor();
+  const calls=await planCalls(page);assert.deepEqual(calls.map(x=>x.method),['tools.resource.plan']);
+  assert.deepEqual(calls[0].data.manifest,recipe);assert.equal(calls[0].data.queue_target_id,resourceTestTarget.queue_target_id);
+ });
  for(const language of ['zh-CN','en'])await check(`experience-resource-tool-json-field-errors-${language}`,async page=>{
    const panel=await openResourceToolForm(page,language);
    await openAdvancedJson(panel);

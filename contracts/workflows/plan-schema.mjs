@@ -1,5 +1,6 @@
 // Minimal persisted-plan validation schema; presentation lives in frontend.
 export const taskSchemas=[
+  {"id":"magus-structures","steps":[{"id":"generate","required":true},{"id":"calculate","required":true},{"id":"assets","required":true}]},
   {
     "id": "sampling",
     "steps": [

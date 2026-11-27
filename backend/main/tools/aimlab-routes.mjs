@@ -7,7 +7,16 @@ const object = (value, keys, required) => {
 };
 const source = value => {
   object(value, ['source_root', 'commit'], ['source_root']);
-  return {repo_root: value.source_root, commit: value.commit || 'HEAD'};
+  return {repo_root: value.source_root, commit: revision(value.commit)};
+};
+const revision = value => {
+  if (value === undefined) return 'HEAD';
+  if (typeof value !== 'string' || !/^(?:HEAD|[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)) throw Error('Invalid source commit');
+  return value;
+};
+const expectedDigest = value => {
+  if (value !== undefined && (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value))) throw Error('Invalid reviewed declaration digest');
+  return value;
 };
 
 /** Register only through the desktop's sender-validated privileged handle. */
@@ -18,11 +27,14 @@ export function registerAimlabToolSourceRoutes({handle, sources, chooseSourceDir
     return {source_root: await chooseSourceDirectory()};
   });
   handle('tools.aimlab.sources.inspect', async value => sources.inspect(source(value)));
-  handle('tools.aimlab.sources.register', async value => sources.register(source(value)));
+  handle('tools.aimlab.sources.register', async value => {
+    object(value, ['source_root', 'commit', 'expected_declaration_sha256'], ['source_root']);
+    return sources.register({repo_root:value.source_root, commit:revision(value.commit), expected_declaration_sha256:expectedDigest(value.expected_declaration_sha256)});
+  });
   handle('tools.aimlab.sources.update', async value => {
-    object(value, ['tool_id', 'source_root', 'commit', 'expected_revision'], ['tool_id', 'source_root']);
+    object(value, ['tool_id', 'source_root', 'commit', 'expected_revision', 'expected_declaration_sha256'], ['tool_id', 'source_root']);
     if (!Number.isSafeInteger(value.expected_revision) || value.expected_revision < 1) throw Error('Invalid expected_revision');
-    return sources.update({tool_id: value.tool_id, repo_root: value.source_root, commit: value.commit || 'HEAD', expected_revision: value.expected_revision});
+    return sources.update({tool_id: value.tool_id, repo_root: value.source_root, commit: revision(value.commit), expected_revision: value.expected_revision, expected_declaration_sha256:expectedDigest(value.expected_declaration_sha256)});
   });
   handle('tools.aimlab.sources.list', async value => {
     empty(value);
