@@ -1,6 +1,7 @@
 import {workflowEnglish} from './workflow-i18n';
 
 const english:Record<string,string> = {
+ '工作区已关联。草稿含原项目授权目录外的文件，请在准备作业前核对并按需导入。':'Workspace attached. The draft references files outside the previous project’s authorized directories. Review and import them as needed before preparing the job.',
  '请输入消息或添加附件。':'Enter a message or add an attachment.',
  '请输入消息后引导。':'Enter a message to steer the current reply.',
  '请先连接作业服务。':'Connect the job service first.',

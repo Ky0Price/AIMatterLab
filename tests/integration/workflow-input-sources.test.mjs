@@ -12,6 +12,7 @@ import {copyProjectInputs} from '../../backend/main/workspace/copy-project-input
 import {createWorkflowInputSources} from '../../backend/main/workspace/workflow-input-sources.mjs';
 import {importTaskAsset} from '../../backend/main/workspace/task-asset-import.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
+import {workspaceController} from '../../backend/main/workspace/workspaces.mjs';
 import {readTaskInput} from '../../backend/main/workspace/task-input-preview.mjs';
 import {prepareDeployment, saveDeployment} from '../../backend/main/workspace/task-deployment.mjs';
 import {createPrivateCvAccess} from '../../agent/tools/private-cv-access.mjs';
@@ -55,6 +56,31 @@ function workflow(service, request, ssh=false){
  };
  return {records,task,worker,scope,projectId,current,call};
 }
+
+test('creating or selecting a workspace retains authorized inputs and leaves external draft paths ungranted',async t=>{
+ if(windows&&probeWslAccess().status!=='allowed'){t.skip('Run from a Windows account with WSL access');return;}
+ const service=await startWorker(t),owned=service.inputRoot+'/train.yaml';
+ await service.request('POST','/api/workspace/write',{project_id:service.project.id,name:'train.yaml',content:'cutoff: 8'});
+ const otherProject=await service.request('POST','/api/studio-workspace/create',{id:'workspace-other',name:'Other',asset_mode:'copy'});
+ const controller=f=>workspaceController({records:f.records,worker:f.worker,assertIdle(){},refreshContext:async()=>{}});
+ for(const [operation,files] of [['create',[service.remote]],['select',[owned,service.remote]]]){
+  const f=workflow(service,'HotPP workspace',true);
+  f.records.save({...f.task,parameters:{engine:'hotpp.train',files}});
+  const saved=operation==='create'
+   ?await controller(f).create({taskId:f.task.id,name:'Named',directory:'named',mode:'copy'})
+   :await controller(f).select({taskId:f.task.id,workspaceId:otherProject.id});
+  assert.equal(saved.workspace.id,operation==='create'?'workspace-named':otherProject.id);
+  assert.deepEqual(saved.parameters.files,files);
+  assert.match(saved.review.summary,/原项目授权目录外/);
+  const project=(await service.request('GET','/api/projects')).find(row=>row.id===saved.projectId);
+  assert.deepEqual(project.policy.input_roots,files.includes(owned)?[saved.workspace.root,owned]:[saved.workspace.root]);
+  assert.deepEqual(saved.workspace.assets,[]);
+ }
+ const missing=workflow(service,'Unavailable owned input',true);
+ missing.records.save({...missing.task,parameters:{files:[service.remote,service.inputRoot+'/missing.yaml']}});
+ await assert.rejects(controller(missing).select({taskId:missing.task.id,workspaceId:otherProject.id}),/Current workflow input is unavailable/);
+ assert.equal(missing.current().projectId,service.project.id);
+});
 
 test('a desktop listing approval does not grant reading the listed file or survive a worker change',async t=>{
  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'workflow-approval-'));
