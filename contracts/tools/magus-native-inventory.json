@@ -1,0 +1,1566 @@
+{
+  "calculators": {
+    "KIM": "kim",
+    "abacus": "abacus",
+    "ani": "ani",
+    "castep": "castep",
+    "chgnet": "chgnet",
+    "confine": "confine",
+    "dftb": "dftbplus",
+    "dp": "dpmd",
+    "dp-noselect": "deeppot",
+    "dp-otf": "dpmd",
+    "emt": "emt",
+    "espresso": "espresso",
+    "gaussian": "gaussian",
+    "gromacs": "gromacs",
+    "gulp": "gulp",
+    "intermol_lmp": "intermol_lmp",
+    "kim": "kim",
+    "lammps": "lammps",
+    "lj": "lj",
+    "m3gnet": "m3gnet",
+    "mace": "mace",
+    "mace-cluster": "mace",
+    "mace-noselect": "mace",
+    "mattersim": "mattersim",
+    "mattersim-noselect": "mattersim",
+    "miao": "hotpp",
+    "mtp": "mtp",
+    "mtp-lammps": "mtp",
+    "mtp-noselect": "mtp",
+    "mtp2": "mtp",
+    "nep": "nep",
+    "nep-noselect": "nep",
+    "qe": "espresso",
+    "quip": "quip",
+    "siesta": "siesta",
+    "tblite": "tblite",
+    "vasp": "vasp",
+    "vaspc": "vaspc",
+    "xtb": "xtb"
+  },
+  "commands": {
+    "calculate": [
+      {
+        "action": "_StoreAction",
+        "choices": [
+          "DEBUG",
+          "INFO",
+          "WARNING",
+          "ERROR"
+        ],
+        "default": "INFO",
+        "dest": "log_level",
+        "flags": [
+          "-ll",
+          "--log-level"
+        ],
+        "help": "set verbosity level by strings: ERROR, WARNING, INFO and DEBUG",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "log.txt",
+        "dest": "log_path",
+        "flags": [
+          "-lp",
+          "--log-path"
+        ],
+        "help": "set log file to log messages to disk",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "filename",
+        "flags": [],
+        "help": "structures to relax",
+        "nargs": null,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": [
+          "scf",
+          "relax"
+        ],
+        "default": "relax",
+        "dest": "mode",
+        "flags": [
+          "-m",
+          "--mode"
+        ],
+        "help": "scf or relax",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "input.yaml",
+        "dest": "input_file",
+        "flags": [
+          "-i",
+          "--input-file"
+        ],
+        "help": "the input parameter file in yaml format",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "out.traj",
+        "dest": "output_file",
+        "flags": [
+          "-o",
+          "--output-file"
+        ],
+        "help": "output traj file",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "pressure",
+        "flags": [
+          "-p",
+          "--pressure"
+        ],
+        "help": "add pressure",
+        "nargs": null,
+        "required": false,
+        "type": "int"
+      }
+    ],
+    "checkpack": [
+      {
+        "action": "_StoreAction",
+        "choices": [
+          "DEBUG",
+          "INFO",
+          "WARNING",
+          "ERROR"
+        ],
+        "default": "INFO",
+        "dest": "log_level",
+        "flags": [
+          "-ll",
+          "--log-level"
+        ],
+        "help": "set verbosity level by strings: ERROR, WARNING, INFO and DEBUG",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "log.txt",
+        "dest": "log_path",
+        "flags": [
+          "-lp",
+          "--log-path"
+        ],
+        "help": "set log file to log messages to disk",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": [
+          "all",
+          "calculators",
+          "comparators",
+          "fingerprints"
+        ],
+        "default": "all",
+        "dest": "tocheck",
+        "flags": [],
+        "help": "the package to check",
+        "nargs": "?",
+        "required": false,
+        "type": null
+      }
+    ],
+    "clean": [
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "force",
+        "flags": [
+          "-f",
+          "--force"
+        ],
+        "help": "force remove files after the cleanup preview step",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": true,
+        "dest": "dry_run",
+        "flags": [
+          "-d",
+          "--dry-run"
+        ],
+        "help": "preview the cleanup result first; accepts true/false/t/f",
+        "nargs": null,
+        "required": false,
+        "type": "parse_bool"
+      }
+    ],
+    "doctor": [
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "json_output",
+        "flags": [
+          "--json"
+        ],
+        "help": null,
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_AppendAction",
+        "choices": null,
+        "default": [],
+        "dest": "executable",
+        "flags": [
+          "--executable"
+        ],
+        "help": "required executable name or path; repeatable; never executed",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": [
+          "auto",
+          "none",
+          "slurm",
+          "lsf",
+          "pbs"
+        ],
+        "default": "auto",
+        "dest": "scheduler",
+        "flags": [
+          "--scheduler"
+        ],
+        "help": null,
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_AppendAction",
+        "choices": null,
+        "default": [],
+        "dest": "directory",
+        "flags": [
+          "--directory"
+        ],
+        "help": "required working directory; repeatable",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "log",
+        "flags": [
+          "--log"
+        ],
+        "help": "optional existing log for dynamic-library error evidence",
+        "nargs": null,
+        "required": false,
+        "type": null
+      }
+    ],
+    "explain-error": [
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "text",
+        "flags": [
+          "--text"
+        ],
+        "help": "literal error text; never executed",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "file",
+        "flags": [
+          "--file"
+        ],
+        "help": "existing text log",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "directory",
+        "flags": [
+          "--directory"
+        ],
+        "help": "inspect bounded log files under a working directory",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "list_rules",
+        "flags": [
+          "--list-rules"
+        ],
+        "help": "show maintained rules and their evidence sources",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "json_output",
+        "flags": [
+          "--json"
+        ],
+        "help": null,
+        "nargs": 0,
+        "required": false,
+        "type": null
+      }
+    ],
+    "generate": [
+      {
+        "action": "_StoreAction",
+        "choices": [
+          "DEBUG",
+          "INFO",
+          "WARNING",
+          "ERROR"
+        ],
+        "default": "INFO",
+        "dest": "log_level",
+        "flags": [
+          "-ll",
+          "--log-level"
+        ],
+        "help": "set verbosity level by strings: ERROR, WARNING, INFO and DEBUG",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "log.txt",
+        "dest": "log_path",
+        "flags": [
+          "-lp",
+          "--log-path"
+        ],
+        "help": "set log file to log messages to disk",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "input.yaml",
+        "dest": "input_file",
+        "flags": [
+          "-i",
+          "--input-file"
+        ],
+        "help": "the input parameter file in yaml format",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "gen.traj",
+        "dest": "output_file",
+        "flags": [
+          "-o",
+          "--output-file"
+        ],
+        "help": "where to save generated traj",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "number",
+        "flags": [
+          "-n",
+          "--number"
+        ],
+        "help": "number of structures (random: 10; host-guest seed: all requested ratios)",
+        "nargs": null,
+        "required": false,
+        "type": "int"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "host_guest_seed",
+        "flags": [
+          "--host-guest-seed"
+        ],
+        "help": "construct the configured guestperiod ratios from a single seed",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "formula_pool",
+        "flags": [
+          "--formula-pool",
+          "--formula_pool"
+        ],
+        "help": "read formula pool from the given file instead of regenerating workDir/formula_pool",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": 1,
+        "dest": "num_workers",
+        "flags": [
+          "-j",
+          "--num-workers"
+        ],
+        "help": "number of local worker processes for structure generation",
+        "nargs": null,
+        "required": false,
+        "type": "int"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "chunk_size",
+        "flags": [
+          "--chunk-size"
+        ],
+        "help": "number of requested structures per worker task; default is ceil(number / (num_workers * 2))",
+        "nargs": null,
+        "required": false,
+        "type": "int"
+      }
+    ],
+    "mutate": [
+      {
+        "action": "_StoreAction",
+        "choices": [
+          "DEBUG",
+          "INFO",
+          "WARNING",
+          "ERROR"
+        ],
+        "default": "INFO",
+        "dest": "log_level",
+        "flags": [
+          "-ll",
+          "--log-level"
+        ],
+        "help": "set verbosity level by strings: ERROR, WARNING, INFO and DEBUG",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "log.txt",
+        "dest": "log_path",
+        "flags": [
+          "-lp",
+          "--log-path"
+        ],
+        "help": "set log file to log messages to disk",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "input.yaml",
+        "dest": "input_file",
+        "flags": [
+          "-i",
+          "--input_file"
+        ],
+        "help": "input_file",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "seed.traj",
+        "dest": "seed_file",
+        "flags": [
+          "-s",
+          "--seed_file"
+        ],
+        "help": "seed_file",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "result",
+        "dest": "output_file",
+        "flags": [
+          "-o",
+          "--output_file"
+        ],
+        "help": "output_file",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "10",
+        "dest": "number",
+        "flags": [
+          "-n",
+          "--number"
+        ],
+        "help": "number",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "cutandsplice",
+        "flags": [
+          "--cutandsplice"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "replaceball",
+        "flags": [
+          "--replaceball"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "soft",
+        "flags": [
+          "--soft"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "perm",
+        "flags": [
+          "--perm"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "lattice",
+        "flags": [
+          "--lattice"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "ripple",
+        "flags": [
+          "--ripple"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "slip",
+        "flags": [
+          "--slip"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "rotate",
+        "flags": [
+          "--rotate"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "rattle",
+        "flags": [
+          "--rattle"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "formula",
+        "flags": [
+          "--formula"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "sym",
+        "flags": [
+          "--sym"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "shell",
+        "flags": [
+          "--shell"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "chainslide",
+        "flags": [
+          "--chainslide"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "chainorder",
+        "flags": [
+          "--chainorder"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "guestperiod",
+        "flags": [
+          "--guestperiod"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "guestmodulation",
+        "flags": [
+          "--guestmodulation"
+        ],
+        "help": "add option to use operation!",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      }
+    ],
+    "prepare": [
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "var",
+        "flags": [
+          "-v",
+          "--var"
+        ],
+        "help": "variable composition search",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "mol",
+        "flags": [
+          "-m",
+          "--mol"
+        ],
+        "help": "molecule crystal search",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      }
+    ],
+    "search": [
+      {
+        "action": "_StoreAction",
+        "choices": [
+          "DEBUG",
+          "INFO",
+          "WARNING",
+          "ERROR"
+        ],
+        "default": "INFO",
+        "dest": "log_level",
+        "flags": [
+          "-ll",
+          "--log-level"
+        ],
+        "help": "set verbosity level by strings: ERROR, WARNING, INFO and DEBUG",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "log.txt",
+        "dest": "log_path",
+        "flags": [
+          "-lp",
+          "--log-path"
+        ],
+        "help": "set log file to log messages to disk",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "formula_pool",
+        "flags": [
+          "--formula-pool",
+          "--formula_pool"
+        ],
+        "help": "read an explicit composition pool for search generation and composition checks",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "input.yaml",
+        "dest": "input_file",
+        "flags": [
+          "-i",
+          "--input-file"
+        ],
+        "help": "the input parameter file in yaml format",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "use_ml",
+        "flags": [
+          "-m",
+          "--use-ml"
+        ],
+        "help": "use ml to accelerate(?) the search",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "use_parallel",
+        "flags": [
+          "-p",
+          "--use-parallel"
+        ],
+        "help": "use parallel mode",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "restart",
+        "flags": [
+          "-r",
+          "--restart"
+        ],
+        "help": "Restart the searching.",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "use_smfr",
+        "flags": [
+          "-smfr",
+          "--use-smfr"
+        ],
+        "help": "with spg miner and frag reorganizer.",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      }
+    ],
+    "summary": [
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "filenames",
+        "flags": [],
+        "help": "structure files, or one results directory for --host-guest-history",
+        "nargs": "+",
+        "required": true,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "host_guest_history",
+        "flags": [
+          "--host-guest-history"
+        ],
+        "help": "compare each candidate before and after relaxation and follow search selection; -s exports JSON",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": 0.1,
+        "dest": "prec",
+        "flags": [
+          "-p",
+          "--prec"
+        ],
+        "help": "tolerance for symmetry finding",
+        "nargs": null,
+        "required": false,
+        "type": "float"
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "reverse",
+        "flags": [
+          "-r",
+          "--reverse"
+        ],
+        "help": "whether to reverse sort",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "save",
+        "flags": [
+          "-s",
+          "--save"
+        ],
+        "help": "whether to save POSCARS",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": true,
+        "dest": "need_sorted",
+        "flags": [
+          "--need_sorted"
+        ],
+        "help": "whether to sort",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": ".",
+        "dest": "outdir",
+        "flags": [
+          "-o",
+          "--outdir"
+        ],
+        "help": "where to save POSCARS",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": 100,
+        "dest": "show_number",
+        "flags": [
+          "-n",
+          "--show-number"
+        ],
+        "help": "number of show in screen",
+        "nargs": null,
+        "required": false,
+        "type": "int"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "Default",
+        "dest": "sorted_by",
+        "flags": [
+          "-sb",
+          "--sorted-by"
+        ],
+        "help": "sorted by which arg",
+        "nargs": "+",
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": [],
+        "dest": "remove_features",
+        "flags": [
+          "-rm",
+          "--remove-features"
+        ],
+        "help": "the features to be removed from the show features",
+        "nargs": "+",
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": [],
+        "dest": "add_features",
+        "flags": [
+          "-a",
+          "--add-features"
+        ],
+        "help": "extra result columns; host_guest runs geometric guest-chain detection",
+        "nargs": "+",
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "var",
+        "flags": [
+          "-v",
+          "--var"
+        ],
+        "help": "use variable composition mode",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": [],
+        "dest": "boundary",
+        "flags": [
+          "-b",
+          "--boundary"
+        ],
+        "help": "in variable composition mode: add boundary",
+        "nargs": "+",
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": [
+          "bulk",
+          "cluster"
+        ],
+        "default": "bulk",
+        "dest": "atoms_type",
+        "flags": [
+          "-t",
+          "--atoms-type"
+        ],
+        "help": "",
+        "nargs": null,
+        "required": false,
+        "type": null
+      }
+    ],
+    "test": [
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "*",
+        "dest": "totest",
+        "flags": [],
+        "help": "the package to test",
+        "nargs": "?",
+        "required": false,
+        "type": null
+      }
+    ],
+    "tool": [
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "getslab",
+        "flags": [
+          "--getslab",
+          "-g"
+        ],
+        "help": "get the slab model used in surface reconstruction",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "",
+        "dest": "filename",
+        "flags": [
+          "-f",
+          "--filename"
+        ],
+        "help": "defaults is './Ref/layerslices.traj' of slab model and 'results' for analyze results.",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "slab.vasp",
+        "dest": "slabfile",
+        "flags": [
+          "-s",
+          "--slabfile"
+        ],
+        "help": "slab file",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "analyze",
+        "flags": [
+          "--analyze",
+          "-a"
+        ],
+        "help": "get delta E for each heredity operation",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "to_excel",
+        "flags": [
+          "-e",
+          "--to-excel"
+        ],
+        "help": "output to excel",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "to_plt",
+        "flags": [
+          "-p",
+          "--to_plt"
+        ],
+        "help": "output to plot",
+        "nargs": null,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": [],
+        "dest": "add_label",
+        "flags": [
+          "--add_label"
+        ],
+        "help": "label to plot",
+        "nargs": "+",
+        "required": false,
+        "type": "str"
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "mine_substrate",
+        "flags": [
+          "--mine-substrate",
+          "-m"
+        ],
+        "help": "get recommand layergroup according to substrate symmetry for surface reconstruction",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "inputslab",
+        "flags": [
+          "--inputslab"
+        ],
+        "help": "input the slab model used in surface reconstruction",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": [],
+        "dest": "sliceslab",
+        "flags": [
+          "--sliceslab"
+        ],
+        "help": "specify the slice position of inputslab.vasp",
+        "nargs": "+",
+        "required": false,
+        "type": "float"
+      }
+    ],
+    "update": [
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "user",
+        "flags": [
+          "-u",
+          "--user"
+        ],
+        "help": "add --user to pip install",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "force",
+        "flags": [
+          "-f",
+          "--force"
+        ],
+        "help": "add --force-reinstall to pip install",
+        "nargs": 0,
+        "required": false,
+        "type": null
+      }
+    ],
+    "validate": [
+      {
+        "action": "_StoreAction",
+        "choices": [
+          "search",
+          "generate",
+          "calculate"
+        ],
+        "default": "search",
+        "dest": "target",
+        "flags": [],
+        "help": null,
+        "nargs": "?",
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "filename",
+        "flags": [],
+        "help": "calculate input structures",
+        "nargs": "?",
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": "input.yaml",
+        "dest": "input_file",
+        "flags": [
+          "-i",
+          "--input-file"
+        ],
+        "help": null,
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "json_output",
+        "flags": [
+          "--json"
+        ],
+        "help": null,
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "use_ml",
+        "flags": [
+          "-m",
+          "--use-ml"
+        ],
+        "help": null,
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "use_parallel",
+        "flags": [
+          "-p",
+          "--use-parallel"
+        ],
+        "help": null,
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "restart",
+        "flags": [
+          "-r",
+          "--restart"
+        ],
+        "help": null,
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreTrueAction",
+        "choices": null,
+        "default": false,
+        "dest": "use_smfr",
+        "flags": [
+          "-smfr",
+          "--use-smfr"
+        ],
+        "help": null,
+        "nargs": 0,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "number",
+        "flags": [
+          "-n",
+          "--number"
+        ],
+        "help": null,
+        "nargs": null,
+        "required": false,
+        "type": "int"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "num_workers",
+        "flags": [
+          "-j",
+          "--num-workers"
+        ],
+        "help": null,
+        "nargs": null,
+        "required": false,
+        "type": "int"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "chunk_size",
+        "flags": [
+          "--chunk-size"
+        ],
+        "help": null,
+        "nargs": null,
+        "required": false,
+        "type": "int"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "formula_pool",
+        "flags": [
+          "--formula-pool",
+          "--formula_pool"
+        ],
+        "help": null,
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": [
+          "scf",
+          "relax"
+        ],
+        "default": null,
+        "dest": "mode",
+        "flags": [
+          "--mode"
+        ],
+        "help": "calculate mode; use --mode, not search's -m",
+        "nargs": null,
+        "required": false,
+        "type": null
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "pressure",
+        "flags": [
+          "--pressure"
+        ],
+        "help": "calculate pressure override; use --pressure, not search's -p",
+        "nargs": null,
+        "required": false,
+        "type": "int"
+      },
+      {
+        "action": "_StoreAction",
+        "choices": null,
+        "default": null,
+        "dest": "output_file",
+        "flags": [
+          "-o",
+          "--output-file"
+        ],
+        "help": null,
+        "nargs": null,
+        "required": false,
+        "type": null
+      }
+    ]
+  },
+  "connectors": {
+    "naive": "base",
+    "share-trainset": "mtp"
+  },
+  "global_arguments": [
+    {
+      "action": "_VersionAction",
+      "choices": null,
+      "default": "==SUPPRESS==",
+      "dest": "version",
+      "flags": [
+        "-v",
+        "--version"
+      ],
+      "help": "print version",
+      "nargs": 0,
+      "required": false,
+      "type": null
+    }
+  ],
+  "schema_version": 1,
+  "source_commit": "eff10ec6c1edf641b57fc320883f01ae21b51e5c",
+  "source_sha256": {
+    "magus/calculators/__init__.py": "77cfa965e920b4036bcd7b242c0d1ef443a42ad172a7118efcf328c6c8c8f6ca",
+    "magus/entrypoints/main.py": "a95040662fa91e4b5147fd963502b23c8f9d472989673260c13659733594c2ec",
+    "magus/entrypoints/mutate.py": "e3224487c190fc47429872eaeb7eeb5b725cc2e4bcb17c717e26ce4ceaa20388",
+    "magus/host_guest_config.py": "16027e34e4d2672302acb973cde0912b09af4f147c3637d230afc6f922e59846",
+    "magus/reconstruct/entrypoints.py": "bb6503cc2825589ce70108f84496cfb36f573232233e454465fae923629c774b"
+  }
+}

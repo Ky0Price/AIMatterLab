@@ -1,3 +1,4 @@
+import {fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,7 +12,7 @@ function mount(file,initial,dispatch=async()=>{}){
  const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((value,j)=>!Object.is(value,old.deps[j]))){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
  const jsx=(type,props)=>({type,props});
  const api=(method,target,data)=>{calls.push({method,target,data});return dispatch(target,data);};
- const require=name=>name==='react'?{useState,useRef,useEffect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='lucide-react'?new Proxy({},{get:(_,key)=>key}):name.endsWith('/i18n')||name==='./i18n'?{t:value=>value}:name.endsWith('/worker')?{api}:name.endsWith('/LoadingFeedback')?{default:'LoadingFeedback'}:{};
+ const require=name=>fixtureControlModule(name)??(name==='react'?{useState,useRef,useEffect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='lucide-react'?new Proxy({},{get:(_,key)=>key}):name.endsWith('/i18n')||name==='./i18n'?{t:value=>value}:name.endsWith('/worker')?{api}:name.endsWith('/LoadingFeedback')?{default:'LoadingFeedback'}:{});
  const compiled=ts.transpileModule(fs.readFileSync(new URL('../../frontend/'+file,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,module={exports:{}};
  const FakeDate=new Proxy(Date,{get:(target,key)=>key==='now'?()=>now:Reflect.get(target,key)});
  new Function('require','module','exports','Date','setInterval','clearInterval',compiled)(require,module,module.exports,FakeDate,fn=>{timers.set(++timerId,fn);return timerId;},id=>timers.delete(id));
@@ -44,7 +45,7 @@ test('measured progress uses confirmed counters only and backend start time rema
 const collection={files:[{id:'a',name:'a.txt',size:3,sha256:'a'.repeat(64)},{id:'b',name:'b.txt',size:3,sha256:'b'.repeat(64)}],manifest:{transfer_status:'passed'}};
 test('result collection gives immediate feedback and blocks repeated clicks before rerender',async()=>{
  const gate=deferred(),h=mount('features/cluster/ClusterResults.tsx',{run:{id:'run-a',status:'succeeded'}},()=>gate.promise);
- try{await h.flush();const click=h.button('回收结果').props.onClick;click();click();await h.flush();assert.equal(h.calls.length,1);assert(h.button('回收中…').props.disabled);assert(h.find(node=>node.type==='LoadingFeedback'&&node.props.label==='正在回收并校验结果…').props.busy);
+ try{await h.flush();const click=h.button('回收结果').props.onClick;click();click();await h.flush();assert.equal(h.calls.length,1);assert(h.button('回收中…').props.disabled);assert(h.find(node=>node.props?.label==='正在回收并校验结果…').props.busy);
   gate.resolve(collection);await h.flush();assert.match(h.text(),/回收完成/);assert.equal(h.button('回收结果').props.disabled,false);
  }finally{h.unmount();}
 });
@@ -52,7 +53,7 @@ test('result collection gives immediate feedback and blocks repeated clicks befo
 for(const outcome of ['success','failure'])test('a superseded result preview '+outcome+' cannot replace the selected file or report an old error',async()=>{
  const a=deferred(),b=deferred(),h=mount('features/cluster/ClusterResults.tsx',{run:{id:'run-a',status:'succeeded'}},(target,data)=>target.endsWith('/collect')?Promise.resolve(collection):data.name==='a.txt'?a.promise:b.promise);
  try{await h.flush();h.button('回收结果').props.onClick();await h.flush();const inspectA=h.button(/^a\.txt/).props.onClick;inspectA();inspectA();await h.flush();assert.equal(h.calls.filter(call=>call.target.endsWith('/result')).length,1);
-  h.button(/^b\.txt/).props.onClick();await h.flush();assert(h.find(node=>node.type==='LoadingFeedback'&&node.props.label==='正在读取结果预览…').props.busy);
+  h.button(/^b\.txt/).props.onClick();await h.flush();assert(h.find(node=>node.props?.label==='正在读取结果预览…').props.busy);
   b.resolve({name:'b.txt',text:'CURRENT PREVIEW'});await h.flush();if(outcome==='success')a.resolve({name:'a.txt',text:'STALE PREVIEW'});else a.reject(Error('STALE ERROR'));await h.flush();assert.match(h.text(),/CURRENT PREVIEW/);assert.doesNotMatch(h.text(),/STALE/);assert.deepEqual(h.errors,[]);
  }finally{h.unmount();}
 });

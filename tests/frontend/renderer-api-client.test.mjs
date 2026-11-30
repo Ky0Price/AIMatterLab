@@ -106,7 +106,8 @@ test('renderer path formatting and engine labels retain their public values and 
   ['hotpp.eval','HotPP · 测试'],['hotpp.export','HotPP · 模型导出'],['pygas.reweight','WTMetaD · 重加权'],['pygas.opes-reweight','OPES · 重加权'],
   ['trajectory.density','轨迹分析 · 原子数密度'],
    ['magus.generate','MAGUS · 结构生成'],['magus.calculate','MAGUS · 结构计算'],['magus.search','MAGUS · 结构搜索'],
-   ['magus.validate','MAGUS · 输入校验'],['magus.doctor','MAGUS · 环境诊断'],['magus.explain-error','MAGUS · 错误诊断']
+   ['magus.validate','MAGUS · 输入校验'],['magus.doctor','MAGUS · 环境诊断'],['magus.explain-error','MAGUS · 错误诊断'],
+    ['magus.prepare','MAGUS · 准备输入'],['magus.summary','MAGUS · 结构汇总'],['magus.checkpack','MAGUS · 检查插件'],['magus.clean','MAGUS · 清理工作副本'],['magus.mutate','MAGUS · 结构变异'],['magus.tool','MAGUS · 表面与代际分析'],['magus.test','MAGUS · 原生自测'],['magus.update','MAGUS · 隔离更新']
  ]);
 });
 

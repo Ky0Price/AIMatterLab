@@ -38,6 +38,33 @@ export async function frontendSettingsExperienceCases({check,out}){
   assert.equal(await dialog.getByRole('button',{name:'移除令牌'}).count(),0);
   assert.deepEqual(await page.evaluate(()=>window.__test.updateWrites),[{source:'nju',token:'nju-fixture'}]);
  });
+ await check('experience-settings-app-update-and-installer-fallback',async page=>{
+  await page.evaluate(()=>{
+   const original=window.studio.invoke;
+   const current={phase:'idle',currentVersion:'1.2.3',sequence:1};
+   const available={...current,phase:'available',version:'1.2.4',mode:'app',bytes:4194304,fullBytes:4194304,sequence:2};
+   window.__test.updateActions=[];
+   window.studio.invoke=async(method,data)=>{
+    if(method==='updates.status')return current;
+    if(method==='updates.accessStatus')return {github:false,nju:false};
+    if(method==='updates.check')return available;
+    if(method==='updates.run'){
+     window.__test.updateActions.push(method);
+     return {...available,mode:'delta',reason:'app',bytes:8388608,fullBytes:16777216,sequence:3};
+    }
+    return original(method,data);
+   };
+   return window.renderTest('App');
+  });
+  await page.getByRole('button',{name:'软件更新',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByRole('button',{name:'检查更新',exact:true}).click();
+  await dialog.getByText('应用更新包 · 4.0 MiB',{exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'下载并重启安装',exact:true}).click();
+  await dialog.getByText('将使用安装包继续更新。',{exact:true}).waitFor();
+  await dialog.getByText('增量下载 · 8.0 MiB',{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.__test.updateActions),['updates.run']);
+ });
  await check('experience-settings-cluster-distinguishes-empty-limit-from-zero',async page=>{
   await page.evaluate(()=>{
    const test=window.__test;
@@ -65,7 +92,7 @@ export async function frontendSettingsExperienceCases({check,out}){
   assert.equal(await page.evaluate(()=>!!window.__test.savedCluster),false);
   await limit.fill('0');
   await page.getByRole('button',{name:'保存连接',exact:true}).click();
-  await page.getByText('连接已保存；项目授权未改变。',{exact:true}).waitFor();
+  await page.getByTestId('toast-region').getByText('连接已保存；项目授权未改变。',{exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>window.__test.savedCluster.limits),{cpus:64,gpus:0,memory_mb:262144});
  });
  await check('third-settings-empty-port-stays-blank-until-valid-save',async page=>{
@@ -78,8 +105,12 @@ export async function frontendSettingsExperienceCases({check,out}){
   await dialog.getByRole('button',{name:'保存设置',exact:true}).click();
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='settings').length),0);
   await dialog.getByRole('alert').filter({hasText:'作业服务端口须为'}).waitFor();assert.equal(await port.getAttribute('aria-invalid'),'true');
-  await port.fill('19191');await dialog.getByRole('button',{name:'保存设置',exact:true}).click();
+  await port.fill('19191');await dialog.getByRole('button',{name:'保存设置',exact:true}).press('Enter');
   await page.waitForFunction(()=>window.__test.settings.workerPort===19191);
+  const toast=page.getByTestId('settings-save-feedback');
+  await toast.getByRole('status').filter({hasText:'设置已保存'}).waitFor();
+  assert.equal(await toast.getAttribute('data-toast-severity'),'success');
+  assert.equal(await dialog.locator('.settings-footer').getByText('设置已保存',{exact:true}).count(),0);
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='settings').length),1);
  });
  await check('experience-settings-storage-denied-language-preview-and-cancel',async page=>{
@@ -147,6 +178,6 @@ export async function frontendSettingsExperienceCases({check,out}){
  });
  await check('experience-settings-file-download-cancel-error-success',async page=>{
   await files(page);await preview(page);await page.getByRole('button',{name:'下载文件',exact:true}).click();await page.waitForFunction(()=>window.__settingsFixture.calls.some(c=>c.method==='cluster.download'));assert.equal(await page.getByText('文件已下载并通过 SHA256 核对',{exact:true}).count(),0);
-  await page.evaluate(()=>window.__settingsFixture.downloadMode='error');await page.getByRole('button',{name:'下载文件',exact:true}).click();await page.getByRole('alert').getByText('Synthetic download error',{exact:true}).waitFor();await page.evaluate(()=>window.__settingsFixture.downloadMode='pending');await page.getByRole('button',{name:'下载文件',exact:true}).click();await page.waitForFunction(()=>typeof window.__settingsFixture.finishDownload==='function');assert.equal(await page.getByRole('button',{name:'正在准备下载…',exact:true}).isDisabled(),true);await snapshot(page,'remote-download-pending');await page.evaluate(()=>window.__settingsFixture.finishDownload({bytes:9,sha256:'a'.repeat(64)}));await page.getByText('文件已下载并通过 SHA256 核对',{exact:true}).waitFor();const downloads=await page.evaluate(()=>window.__settingsFixture.calls.filter(c=>c.method==='cluster.download').map(c=>c.data));assert.equal(downloads.length,3);assert(downloads.every(data=>data.cluster_id==='cluster-a'&&data.relative==='a.xyz'&&data.expected_sha256==='a'.repeat(64)));await noRuns(page);
+  await page.evaluate(()=>window.__settingsFixture.downloadMode='error');await page.getByRole('button',{name:'下载文件',exact:true}).click();await page.getByRole('alert').getByText('Synthetic download error',{exact:true}).waitFor();await page.evaluate(()=>window.__settingsFixture.downloadMode='pending');await page.getByRole('button',{name:'下载文件',exact:true}).click();await page.waitForFunction(()=>typeof window.__settingsFixture.finishDownload==='function');assert.equal(await page.getByRole('button',{name:'正在准备下载…',exact:true}).isDisabled(),true);await snapshot(page,'remote-download-pending');await page.evaluate(()=>window.__settingsFixture.finishDownload({bytes:9,sha256:'a'.repeat(64)}));await page.getByTestId('toast-region').getByText('文件已下载并通过 SHA256 核对',{exact:true}).waitFor();const downloads=await page.evaluate(()=>window.__settingsFixture.calls.filter(c=>c.method==='cluster.download').map(c=>c.data));assert.equal(downloads.length,3);assert(downloads.every(data=>data.cluster_id==='cluster-a'&&data.relative==='a.xyz'&&data.expected_sha256==='a'.repeat(64)));await noRuns(page);
  });
 }

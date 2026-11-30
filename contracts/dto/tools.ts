@@ -4,6 +4,7 @@ export interface AimlabSourceInspection {id:string;name:string;status:'passed';s
 export interface AimlabSourceSummary {tool_id:string;name:string;source_commit:string;declaration_sha256:string;versions:string[];revision:number}
 export interface AimlabSourceReview {source_root:string;commit:string;expected_declaration_sha256:string}
 export interface AimlabSourceRecord extends AimlabSourceSummary {version:{declaration_sha256:string;source_commit:string;scope:'definition_checked'}}
+export interface MagusEnvironmentRequest {declaration_sha256:string;name:string;python:string;trainer?:string;pw?:string;lmp?:string;dftb?:string;programs?:Record<string,string>;vasp?:{executable:string;potentials:string}}
 export type MagusEnvironmentReceipt={status:'cancelled'}|{status:'observed'|'blocked'|'stale'|'not_run';environment_id:string;name:string;source_commit:string;declaration_sha256:string;receipt?:string;tests:'not_run';scope:string};
 
 export type ToolJson=null|boolean|number|string|ToolJson[]|{[key:string]:ToolJson};

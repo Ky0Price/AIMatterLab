@@ -1,10 +1,10 @@
 {
   "name": "aimatterlab",
   "productName": "AIMatterLab",
-  "version": "0.2.9",
+  "version": "0.2.13",
   "private": true,
   "type": "module",
-  "main": "desktop/main.mjs",
+  "main": "desktop/entry.mjs",
   "scripts": {
     "source": "node scripts/source-start.mjs",
     "dev": "node scripts/stage-agents.mjs && node scripts/build-cli-installer.mjs && node scripts/sync-tool-contracts.mjs --check && node scripts/dev.mjs",
@@ -13,10 +13,11 @@
     "check:skills": "node scripts/check-bundled-guidance.mjs --source",
     "check:contracts": "node scripts/sync-tool-contracts.mjs --check",
     "check:docs": "node scripts/check-doc-links.mjs",
+    "check:frontend-style": "node scripts/check-frontend-style.mjs",
     "check:package-runtime": "node scripts/package-runtime.mjs --validate",
     "test": "node scripts/test-node.mjs",
     "test:worker": "node scripts/test-worker.mjs",
-    "test:frontend": "node scripts/frontend-regression.mjs",
+    "test:frontend": "node scripts/check-frontend-style.mjs && node scripts/frontend-regression.mjs",
     "test:frontend:recovery": "node scripts/frontend-source-recovery.mjs",
     "protocol": "node scripts/protocol.mjs",
     "pack": "pnpm run build && electron-builder --win nsis zip --x64 --publish never --config.electronDist=node_modules/electron/dist && node scripts/package-companions.mjs",
@@ -55,6 +56,7 @@
     "@vitejs/plugin-react": "4.3.4",
     "electron": "44.5.1",
     "electron-builder": "26.15.3",
+    "esbuild": "0.25.12",
     "playwright": "1.65.0",
     "tar": "7.5.22",
     "typescript": "5.7.3",
@@ -66,7 +68,7 @@
     "beforeBuild": "scripts/package-runtime.mjs",
     "afterPack": "scripts/workspace-installer-files.mjs",
     "directories": {
-      "output": "release/v0.2.9"
+      "output": "release/v0.2.13"
     },
     "files": [
       "dist/**",
@@ -78,6 +80,7 @@
       "contracts/**",
       "!contracts/dto/**",
       "!contracts/**/*.d.mts",
+      "CHANGELOG.md",
       {
         "from": "backend/worker",
         "to": "worker",
@@ -146,6 +149,13 @@
       {
         "from": ".studio/agent-runtimes/dsh/runtime.json",
         "to": "agent-runtimes/dsh/runtime.json"
+      },
+      {
+        "from": ".studio/agent-runtimes/dsh/bundles",
+        "to": "agent-runtimes/dsh/bundles",
+        "filter": [
+          "**/*"
+        ]
       },
       {
         "from": ".studio/agent-runtimes/dsh/node_modules",

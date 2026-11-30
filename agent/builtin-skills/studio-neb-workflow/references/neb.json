@@ -75,17 +75,17 @@
       {
         "source_id": "studio",
         "path": "contracts/tools/engine-contracts.json",
-        "sha256": "bf28ca4c313d6860fb1612993f30079f4151d3547c57c2ac30dc45fa0b7c91f9",
-        "bytes": 19377,
-        "observed_on": "2026-11-27",
-        "observed_source": "development working tree, identified by whole-file SHA-256",
+        "sha256": "b12541042e27e1ebc035891ccc4dbd5d1388111994d44b32f22fd47a6855314a",
+        "bytes": 22564,
+        "observed_source": "Merged development worktree, identified by whole-file SHA-256; ranges transferred from reviewed source.",
         "role": "registered_gpumd_neb_engine_contract",
         "line_ranges": [
           [
             10,
             61
           ]
-        ]
+        ],
+        "observed_on": "2026-11-28"
       },
       {
         "source_id": "studio-worker",

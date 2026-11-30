@@ -11,7 +11,7 @@ export const aimlabSources={
  list:()=>invoke<AimlabSourceSummary[]>('tools.aimlab.sources.list',{}),
  register:(value:AimlabSourceReview)=>invoke<AimlabSourceRecord>('tools.aimlab.sources.register',value),
  update:(value:AimlabSourceReview&{tool_id:string;expected_revision:number})=>invoke<AimlabSourceRecord>('tools.aimlab.sources.update',value),
- configureMagus:(value:{declaration_sha256:string;name:string;python:string})=>invoke<MagusEnvironmentReceipt>('tools.magus.environment',value)
+ configureMagus:(value:import('../../contracts/dto/tools').MagusEnvironmentRequest)=>invoke<MagusEnvironmentReceipt>('tools.magus.environment',value)
 };
 export const toolPackages={
  choose:()=>invoke<{package_root:string|null}>('tools.packages.choose',{}),

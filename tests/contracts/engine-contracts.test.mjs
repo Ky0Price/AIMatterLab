@@ -2,6 +2,15 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {scientificSpec} from "../../contracts/compute/deployment.mjs";
 import {engineContracts,adapterParameters} from "../../contracts/tools/engine-contracts.mjs";
 
+test('MAGUS surface modes require the selected input, not the other operation’s files',()=>{
+ const e='magus.tool';assert.deepEqual(adapterParameters(e,{mode:'mine-substrate'},{layers:'source'}),{mode:'mine-substrate'});
+ assert.throws(()=>adapterParameters(e,{mode:'mine-substrate'},{slab:'source'}),/layers/);
+ assert.deepEqual(adapterParameters(e,{mode:'getslab'},{config:'c',layers:'l',reference:'r'}),{mode:'getslab'});
+ assert.throws(()=>adapterParameters(e,{mode:'getslab'},{config:'c',layers:'l'}),/reference/);
+ assert.throws(()=>adapterParameters(e,{mode:'analyze',generations:1},{raw1:'raw'}),/good/);
+ assert.throws(()=>adapterParameters(e,{mode:'inputslab'},{slab:'source'}),/slices/);
+});
+
 test('Nested human sampling parameters map to actual adapter keys without changing the task',()=>{
  const task={parameters:{engine:'pydyn.sampling',files:['/fixture/model.xyz','/fixture/ase-infer.pt','/fixture/bias.pt','/fixture/run.py'],bias:{input:'/fixture/bias.pt',mode:'static',cv:{size:1},cutoff_A:3}}};const before=structuredClone(task);
  const p=scientificSpec(task).parameters;assert.equal(p.bias_file,'bias.pt');assert.equal(p.structure_file,'model.xyz');assert.equal(p.cv_size,1);assert.equal(p.cutoff,3);assert.equal(p.mode,'static');assert.deepEqual(task,before);

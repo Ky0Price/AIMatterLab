@@ -1,0 +1,16 @@
+{
+  "schema": "aimatterlab-magus-mtp-levels-v1",
+  "predictions": {
+    "predict": ["Accurate"],
+    "predict-robust": ["Robust"],
+    "compare": ["Robust", "Accurate"],
+    "fit-predict": ["Accurate"],
+    "fit-predict-robust": ["Robust"],
+    "fit-compare": ["Robust", "Accurate"]
+  },
+  "evaluations": {"evaluate": ["Accurate"], "evaluate-robust": ["Robust"], "evaluate-both": ["Robust", "Accurate"]},
+  "selection": {"select": "Robust", "fit-select": "Robust"},
+  "updates": {"append": "updatedataset", "append-fit": "updatedataset"},
+  "training_only": {"fit": ["Robust", "Accurate"]},
+  "fit": ["fit", "fit-predict", "fit-predict-robust", "fit-compare", "fit-select", "append-fit"]
+}

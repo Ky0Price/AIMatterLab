@@ -60,7 +60,7 @@ test('a confirmed interrupt keeps partial output and permits a new send before t
   await h.flush();
   assert.deepEqual(h.errors,[]);
   assert.equal(h.textarea().props.value,'Continue the same conversation.');
-  assert.equal(h.find(node=>node.props?.className==='agent-send-notice').props.children,'已停止当前回复。');
+  assert.equal(h.toasts.at(-1).message,'已停止当前回复。');
   assert(messages(h).some(message=>message.text==='Partial reply before stop.'));
   h.send();await h.flush();
   assert.deepEqual(rpcCalls(h,'turn/start').map(call=>call.data.params.threadId),['started-thread','started-thread']);
@@ -138,7 +138,7 @@ for(const [provider,valid]of [['qwen',false],['compatible',true]])test(provider+
   h.type('Continue the same conversation');assert.equal(sendButton(h).props.disabled,false);h.send();await h.flush();
   assert.deepEqual(h.calls.filter(call=>call.method==='agent.connect').map(call=>call.data),[{provider,repairTools:false,threadId:'historic'}]);
   if(valid){assert.deepEqual(starts(h).map(call=>[call.data.params.threadId,call.data.params.model]),[['historic',original]]);assert.equal(h.textarea().props.value,'');}
-  else{assert.equal(starts(h).length,0);assert.equal(h.textarea().props.value,'Continue the same conversation');assert.match(JSON.stringify(h.find(node=>node.props?.className==='agent-send-notice')),/配置不存在或已移除/);}
+  else{assert.equal(starts(h).length,0);assert.equal(h.textarea().props.value,'Continue the same conversation');assert.match(JSON.stringify(h.find(node=>node.props?.className?.split(' ').includes('agent-send-notice'))),/配置不存在或已移除/);}
   assert.equal(messages(h)[0].text,'Saved answer [redacted]');assert.deepEqual(h.errors,[]);
  }finally{h.unmount();}
 });
@@ -168,7 +168,7 @@ test('switching chats during on-demand API connection preserves the draft and ca
 });
 
 test('long discussion begins collapsed with an explicit primary append action',async()=>{
- const h=agentHarness();try{await h.flush();h.type('Retain original');h.render({intent:{id:'long',text:'Long discussion '.repeat(50)}});await h.flush();assert.equal(h.find(node=>node.props?.['data-testid']==='agent-prompt-preview').props.open,false);assert.match(h.find(node=>node.props?.['data-testid']==='agent-prompt-append').props.className,/primary/);assert.equal(h.textarea().props.value,'Retain original');assert.equal(rpcCalls(h,'turn/start').length,0);}finally{h.unmount();}
+ const h=agentHarness();try{await h.flush();h.type('Retain original');h.render({intent:{id:'long',text:'Long discussion '.repeat(50)}});await h.flush();assert.equal(h.find(node=>node.props?.['data-testid']==='agent-prompt-preview').props.open,false);assert.equal(h.find(node=>node.props?.['data-testid']==='agent-prompt-append').props.variant,'primary');assert.equal(h.textarea().props.value,'Retain original');assert.equal(rpcCalls(h,'turn/start').length,0);}finally{h.unmount();}
 });
 
 test('stream update preserves completed message objects and stable actions for memoized rows',async()=>{

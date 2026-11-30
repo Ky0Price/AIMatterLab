@@ -28,13 +28,15 @@
     "zh-CN": [
       "以实际LSF bsub/bjobs/bqueues接口和核查过的提交模板为准。",
       "IBM中英文bsub页面获取失败须保留状态，使用可核查官方支持文档与实际命令输出。",
-      "排队/断线不自动判失败，按真实job id恢复观测，未知不重提。"
+      "排队/断线不自动判失败，按真实job id恢复观测，未知不重提。",
+      "MAGUS 搜索的生成子作业须与已核对的父作业同队列，并受审阅的并行数和总数上限约束。未知提交只核对原 Job ID。"
     ],
     "en": [
       "Use bsub/bjobs/bkill through the selected versioned profile; use actual site resource/GPU policy.",
       "Preserve explicit SSH username and profile; never infer the local Windows username for a remote connection.",
       "PEND/RUN/DONE/EXIT and exit/output evidence are distinct; preserve unknown on unreachable scheduler.",
-      "Never embed credentials/endpoints into published skills/tutorials."
+      "Never embed credentials/endpoints into published skills/tutorials.",
+      "MAGUS search generation children use the verified parent queue and reviewed concurrency/total limits; reconcile the original job after a lost receipt."
     ]
   },
   "display_policy": {
@@ -47,43 +49,43 @@
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
     "observed_at": "2026-10-22T12:13:27.310726+00:00",
-    "rule_input_sha256": "bfa362b686de33a9e47ae08915320705db88e725e1c64139bbd5c7a9d00c895f",
+    "rule_input_sha256": "1a45319fd2848cb967827ab8455178acaf97db7ab7d81d7f561fed73f41fb31a",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "346e5eb4c63baf8f6c3988c147fa50242dd305096d9d232e6ef2a182d5f8aabd",
-        "bytes": 103411,
-        "observed_source": "development working tree, identified by whole-file SHA-256",
+        "sha256": "4b15a7d7be31a025cd50d7a8153907e804e3ef47578880b7f042e2b1904547f4",
+        "bytes": 112009,
+        "observed_source": "Merged development worktree, identified by whole-file SHA-256; ranges transferred from reviewed source.",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
           [
             421,
-            464
+            472
           ],
           [
-            754,
-            775
+            762,
+            785
           ],
           [
-            1240,
-            1350
+            1264,
+            1378
           ],
           [
-            1352,
-            1390
+            1382,
+            1426
           ],
           [
-            1414,
-            1431
+            1440,
+            1463
           ],
           [
-            1448,
-            1493
+            1477,
+            1523
           ]
         ],
         "read_scope": "Whole-file byte identity verified. Ranges locate supporting source; rule assertions remain limited to reviewed symbols, not a full source audit or runtime execution.",
-        "observed_on": "2026-11-27"
+        "observed_on": "2026-11-28"
       }
     ],
     "primary_references": [

@@ -81,8 +81,13 @@ class RunArtifactsMixin:
         return self._collect_run_artifacts(self.store.run(identifier), names)
 
     def _collect_run_artifacts(self, run, names=None):
-        return {"run": run["id"], "artifacts": Adapter(run["engine"]).collect(
-                Path(run["directory"]) / "results", names), "validation": run["validation"], "observation":"live_metadata" if names is None else "selected_hash_snapshots", "observed_at":time.time()}
+        if run.get('parameters',{}).get('native_plugin'):
+            from studio_worker.tools.magus_native_plan import PUBLIC_OUTPUTS
+            if names is not None and (not isinstance(names,list) or any(not isinstance(n,str) or n not in PUBLIC_OUTPUTS for n in names)):raise ValueError('Collect the published native archive, not resource-owned model or PAW copies')
+            artifacts=Adapter(run['engine']).collect(Path(run['directory'])/'results',names)
+            artifacts=[a for a in artifacts if a['name'] in PUBLIC_OUTPUTS]
+        else:artifacts=Adapter(run['engine']).collect(Path(run['directory'])/'results',names)
+        return {"run":run['id'],"artifacts":artifacts,"validation":run['validation'],"observation":"live_metadata" if names is None else "selected_hash_snapshots","observed_at":time.time()}
 
     def log(self, identifier, offset=0):
         run = self.store.run(identifier)
@@ -97,6 +102,9 @@ class RunArtifactsMixin:
     def file(self, identifier, name, offset=0):
         run = self.store.run(identifier)
         root = Path(run["directory"]) / "results"
+        if run.get('parameters',{}).get('native_plugin'):
+            from studio_worker.tools.magus_native_plan import PUBLIC_OUTPUTS
+            if name not in PUBLIC_OUTPUTS:raise ValueError('Use the published native archive; raw work folders can contain licensed resource artifacts')
         from studio_worker.tools.archive_guard import guard_path_before_resolve
         guard_path_before_resolve(self, root / name)
         path = contained(root / name, [root])

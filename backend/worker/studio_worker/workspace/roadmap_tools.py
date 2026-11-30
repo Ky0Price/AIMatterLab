@@ -66,9 +66,11 @@ def file_identity(path):
     return {"size":observed["size"],"sha256":observed["sha256"]}
 
 
-def tool_identity(engine, environment):
+def tool_identity(engine, environment, parameters=None):
     is_magus = engine in adapters.magus.ENGINES
-    exe = adapters.Adapter(engine).executable(environment, 'magus' if is_magus else TOOLS[engine]['executable'])
+    training = adapters.magus.trains_nep({'engine':engine,'parameters':parameters})
+    executable = ('python' if training else 'magus') if is_magus else TOOLS[engine]['executable']
+    exe = adapters.Adapter(engine).executable(environment,executable)
     tool = TOOLS.get(engine, {'files':{}})
     path = Path(exe).resolve(strict=True)
     components = {name:file_identity(source)["sha256"] for name,source in tool["files"].items()}
@@ -80,7 +82,7 @@ def tool_identity(engine, environment):
         adapters.magus.source_manifest(environment)
         components['registered_runtime'] = sha(encoded(adapters.magus.runtime_identity(environment)))
         components['declaration'] = environment['magus_source']['declaration_sha256']
-        for source in (Path(roadmap_magus.__file__), Path(adapters.magus.__file__), *(Path(adapters.magus.__file__).with_name(n) for n in ('magus_cpu_input.py','magus_cpu_output.py'))):
+        for source in (Path(roadmap_magus.__file__), Path(adapters.magus.__file__), *(Path(adapters.magus.__file__).with_name(n) for n in ('magus_cpu_input.py','magus_cpu_output.py','magus_utilities.py','magus_selftest.py','magus_vasp_input.py','magus_training.py','magus_structure_ops.py','magus_substrate.py','magus_getslab.py','magus_analysis.py'))):
             components[source.name] = file_identity(source)['sha256']
     identity = {"tool":engine,"executable":exe,"resolved_executable":str(path),
                 "executable_sha256":file_identity(path)["sha256"],"components":components}

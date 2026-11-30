@@ -66,18 +66,18 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/tools/scientific.py",
-        "sha256": "2920fd6f9686a1e6b8cecd9de7feab47e8d8e471d9101fd9a6f8b0d6fc4e5bde",
-        "bytes": 9165,
+        "sha256": "5b8df156887f5e174823d5ad365f26d2e45275d505c2c8a5601313f24086481d",
+        "bytes": 9628,
+        "observed_source": "Merged development worktree, identified by whole-file SHA-256; ranges transferred from reviewed source.",
         "role": "frame_and_label_inspection",
         "line_ranges": [
           [
-            102,
-            126
+            104,
+            128
           ]
         ],
         "read_scope": "Whole-file byte identity verified. Ranges locate supporting source; rule assertions remain limited to reviewed symbols, not a full source audit or runtime execution.",
-        "observed_on": "2026-11-27",
-        "observed_source": "development working tree, identified by whole-file SHA-256"
+        "observed_on": "2026-11-28"
       }
     ],
     "primary_references": [

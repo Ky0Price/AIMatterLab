@@ -107,6 +107,27 @@ class SchedulerMixin:
                           "max_seconds": run["max_seconds"]}
                 if run.get("engine") in magus.ENGINES:
                     launch["magus_run"] = {key:run[key] for key in ("engine", "environment_snapshot", "magus_runtime", "snapshots")}
+                    modes={k:True for k in ('use_parallel','use_smfr','train_nep','binary_hull','ternary_hull','phase_hull','pressure_report','kim_variable_cell','stage_pool') if run.get('parameters',{}).get(k)}
+                    if run.get('parameters',{}).get('native_plugin'):
+                        modes.update(run['parameters'])
+                        launch['environment']['AIMATTERLAB_NATIVE_REVIEW']=json.dumps(run['execution_check']['report']['native_operation'],sort_keys=True,allow_nan=False)
+                    if run.get('parameters',{}).get('fit_plugin'):
+                        modes.update({k:run['parameters'][k] for k in ('fit_plugin','model_device') if k in run['parameters']})
+                        launch['environment']['AIMATTERLAB_FIT_REVIEW']=json.dumps(run['execution_check']['report']['potential_fit'],sort_keys=True,allow_nan=False)
+                    if run.get('parameters',{}).get('dataset_plugin'):
+                        modes.update({k:run['parameters'][k] for k in ('dataset_plugin','dataset_previous') if k in run['parameters']})
+                        reviewed=run['execution_check']['report']['dataset_update']
+                        launch['environment']['AIMATTERLAB_DATASET_REVIEW']=json.dumps(reviewed,sort_keys=True,allow_nan=False)
+                    if run.get('parameters',{}).get('mtp_shared'):modes['mtp_shared']=run['parameters']['mtp_shared']
+                    if run.get('parameters',{}).get('stage_chain'):modes['stage_chain']=run['parameters']['stage_chain']
+                    if run.get('parameters',{}).get('external_backend'):
+                        modes['external_backend']=run['parameters']['external_backend']
+                        if 'model_device' in run['parameters']:modes['model_device']=run['parameters']['model_device']
+                    if run.get('parameters',{}).get('kim_model'):modes['kim_model']=run['parameters']['kim_model']
+                    if run.get('parameters',{}).get('chgnet_device'):modes['chgnet_device']=run['parameters']['chgnet_device']
+                    if 'chgnet_device' in modes or magus.mattersim_gpu(run):modes['mode']=run.get('parameters',{}).get('mode','relax')
+                    if modes:launch['magus_run']['parameters']=modes
+                    if run['engine']=='magus.update':launch['magus_run']['update_build']={key:run['validation'][key] for key in ('driver_sha256','isolation_sha256')}
                 with self.store.lock:
                     current = self.store.run(run["id"])
                     if current["status"] != "queued":
@@ -210,7 +231,7 @@ class SchedulerMixin:
             if run.get("engine") in magus.ENGINES and not result.get("reason") and not result.get("cancelled"):
                 try:
                     completion = magus.completion(run, directory / "results", result["exit_code"], run_process_env(run))
-                    state = "succeeded"
+                    state = 'succeeded' if completion['status']=='passed' else 'failed'
                 except (OSError, TypeError, ValueError) as error:
                     completion = {"status":"failed", "message":str(error)[:1000]}
                     state = "failed"
@@ -242,6 +263,8 @@ class SchedulerMixin:
                 if getattr(self, 'ssh_service_mode', False):
                     from studio_worker.tools.resource_tools import ResourceTools
                     ResourceTools(self).tick()
+                    from studio_worker.tools.magus_child_service import tick as generation_tick
+                    generation_tick(self)
                 failures, delay = 0, 15
             except Exception:
                 failures += 1
@@ -275,6 +298,8 @@ class SchedulerMixin:
         self.stop_event.set()
         if hasattr(self,"roadmap_scheduler"):
             self.roadmap_scheduler.join()
+        if hasattr(self,'cluster_monitor'):
+            self.cluster_monitor.join()  # Finish any reserved child operation before releasing this store's authority lock.
         self.clusters.close()
         if hasattr(self, "scheduler"):
             self.scheduler.join(3)

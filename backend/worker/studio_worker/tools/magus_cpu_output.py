@@ -58,17 +58,34 @@ def publish(path, payload):
             raise ValueError('MAGUS results index differs from inspected artifacts')
 
 
-def check(engine, directory, parameters):
+def check(engine, directory, parameters, *, search_queue=None, local_layers=False):
+    if engine in ('magus.mutate','magus.tool'):
+        if __package__:from .magus_structure_ops import inspect_output
+        else:from magus_structure_ops import inspect_output
+        return inspect_output(engine.split('.')[1],parameters,directory)
     artifacts = {}
     consumed = {}
+    training = {};dftb=None;pressure=None;ani=None;quip=None;lmp=None;qe=None;tb=None;xtb=None;msim=None;layer=None;kim=None;chg=None;mol=None
     if engine == 'magus.generate':
         path = directory / 'gen.traj'
         from magus_cpu_input import GENERATION, mapping
-        config = mapping(directory / 'config.yaml', GENERATION | {'HGDectector','OffspringCreator','distanceMatrix'})
+        config = mapping(directory / 'config.yaml', None);fields=GENERATION | {'HGDectector','OffspringCreator','distanceMatrix'}
+        if local_layers and config.get('structureType')=='layer':
+            import magus_layer_generate as layers
+            fields |= layers.FIELDS
+        if local_layers and config.get('molMode') is True:
+            import magus_molecular_generate as blocks
+            fields |= blocks.FIELDS
+        if set(config)-fields:raise ValueError('Unsupported fields in generation result configuration')
         pairs = config['OffspringCreator']['guestperiod']['ratios'] if (directory / 'seed.vasp').exists() else None
         count = inspect_trajectory(path, directory, expected_pairs=pairs)
         if count != parameters.get('number', len(pairs) if pairs else 10):
             raise ValueError('MAGUS generation returned a different number of structures')
+        if local_layers and config.get('molMode') is True:
+            mol=blocks.observe(directory,config);artifacts.update(mol['files']);artifacts[blocks.REPORT]=identity(directory/blocks.REPORT,directory)
+        if local_layers and config.get('structureType')=='layer':
+            layer=layers.observe(directory,config);artifacts[layers.REPORT]=identity(directory/layers.REPORT,directory)
+            for name in ('log.txt',layer['pool']):artifacts[name]=layer['files'][name]
     elif engine == 'magus.calculate':
         path = directory / 'out.traj'
         count = inspect_trajectory(path, directory, calculated=True)
@@ -80,6 +97,64 @@ def check(engine, directory, parameters):
                 if sorted(source.numbers) != sorted(result.numbers):
                     raise ValueError('MAGUS calculation changed frame composition')
         consumed['structures'] = {**identity(original, directory), 'frames':count}
+        if parameters.get('pressure_report') is True:
+            import magus_pressure as driver
+            from magus_cpu_input import mapping
+            pressure=driver.observe(directory,mapping(directory/'config.yaml',None),parameters)
+            for n in (driver.REPORT,driver.TRACE):artifacts[n]=identity(directory/n,directory)
+        if any((directory/'inputFold').glob('*/dftb.yaml')):
+            import magus_dftb as driver
+            from magus_cpu_input import mapping
+            dftb=driver.observe(directory,mapping(directory/'config.yaml',None),parameters);artifacts.update(dftb['files'])
+            for n in (driver.REPORT,driver.TRACE):artifacts[n]=identity(directory/n,directory)
+        if any((directory/'inputFold').glob('*/ani.yaml')):
+            import magus_ani as driver
+            from magus_cpu_input import mapping
+            ani=driver.observe(directory,mapping(directory/'config.yaml',None),parameters)
+            for n in (driver.REPORT,driver.LOADED):artifacts[n]=identity(directory/n,directory)
+        if any((directory/'inputFold').glob('*/quip.yaml')):
+            if any((directory/'inputFold').glob('*/gap.xml')):import magus_gap as driver
+            else:import magus_quip as driver
+            from magus_cpu_input import mapping
+            quip=driver.observe(directory,mapping(directory/'config.yaml',None),parameters)
+            for n in (driver.REPORT,driver.LOADED):artifacts[n]=identity(directory/n,directory)
+        if any((directory/'inputFold').glob('*/in.scf')):
+            if any((directory/'inputFold').glob('*/potential.eam.alloy')):import magus_lammps_eam as driver
+            else:import magus_lammps as driver
+            from magus_cpu_input import mapping
+            lmp=driver.observe(directory,mapping(directory/'config.yaml',None),parameters);artifacts.update(lmp['files'])
+            for n in (driver.REPORT,'lammps-runtime.json'):artifacts[n]=identity(directory/n,directory)
+        if parameters.get('chgnet_device'):
+            if parameters.get('mode')=='relax':import magus_chgnet_relax as driver
+            else:import magus_chgnet as driver
+            from magus_cpu_input import mapping
+            chg=driver.observe(directory,mapping(directory/'config.yaml',None),parameters);artifacts.update(chg.get('files',{}))
+            for name in (driver.REPORT,driver.LOADED):artifacts[name]=identity(directory/name,directory)
+        if parameters.get('kim_model'):
+            import magus_kim as driver
+            from magus_cpu_input import mapping
+            kim=driver.observe(directory,mapping(directory/'config.yaml',None),parameters);artifacts.update(kim['files'])
+            for name in (driver.REPORT,driver.LOADED):artifacts[name]=identity(directory/name,directory)
+        if any((directory/'inputFold').glob('*/mattersim_setting.yaml')):
+            if parameters.get('mode','relax')=='relax':import magus_mattersim_relax as driver
+            else:import magus_mattersim as driver
+            from magus_cpu_input import mapping
+            msim=driver.observe(directory,mapping(directory/'config.yaml',None),parameters)
+            for name in (driver.REPORT,driver.LOADED):artifacts[name]=identity(directory/name,directory)
+            artifacts.update(msim.get('files',{}))
+        if any((directory/'inputFold').glob('*/xtb.yaml')):
+            import magus_xtb as driver
+            from magus_cpu_input import mapping
+            xtb=driver.observe(directory,mapping(directory/'config.yaml',None),parameters);artifacts[driver.REPORT]=identity(directory/driver.REPORT,directory)
+        if any((directory/'inputFold').glob('*/tblite.yaml')):
+            import magus_tblite as driver
+            from magus_cpu_input import mapping
+            tb=driver.observe(directory,mapping(directory/'config.yaml',None),parameters);artifacts[driver.REPORT]=identity(directory/driver.REPORT,directory)
+        if any((directory/'inputFold').glob('*/pw.*')):
+            from magus_cpu_input import mapping
+            if parameters.get('mode')=='relax':import magus_qe_relax as driver
+            else:import magus_qe as driver
+            qe=driver.observe(directory,mapping(directory/'config.yaml',None));artifacts[driver.REPORT]=identity(directory/driver.REPORT,directory)
     else:
         log = directory / 'log.txt'
         if log.resolve() != log or not log.is_file() or not 0 < log.stat().st_size <= 16 * 1024 * 1024:
@@ -97,7 +172,49 @@ def check(engine, directory, parameters):
             raise ValueError('MAGUS search has missing generation trajectories')
         from magus_cpu_input import GENERATION, POPULATION, mapping
         from magus.host_guest_config import host_guest_operator_settings
-        config = mapping(directory / 'config.yaml', GENERATION | POPULATION | {'HGDectector','OffspringCreator','distanceMatrix','MainCalculator'})
+        fields = GENERATION | POPULATION | {'HGDectector','OffspringCreator','distanceMatrix','MainCalculator','MLCalculator','DFTScf','DFTRelax','SelectDFTScf'}
+        if parameters.get('staged_search'):
+            from magus_search_operators import FIELDS as ga_fields
+            from magus_search_fitness import FIELDS as fitness_fields
+            fields |= ga_fields | fitness_fields | {'check_seed','Comparator','Fingerprint'}
+        if parameters.get('train_nep'):fields |= {'poolSize','initNum','minNum'}
+        if search_queue is not None:fields |= {'generator'}
+        if parameters.get('use_parallel'):
+            import magus_pamagus as parallel
+            fields |= parallel.FIELDS
+        if parameters.get('use_smfr'):
+            import magus_smfr as sm
+            fields |= sm.FIELDS
+        if parameters.get('binary_hull'):
+            import magus_binary_hull as hull
+            fields |= hull.FIELDS
+        config = mapping(directory/'config.yaml',fields)
+        if parameters.get('binary_hull'):
+            binary=hull.observe(directory,config,max(generations));artifacts[hull.REPORT]=identity(directory/hull.REPORT,directory)
+        if parameters.get('kim_model'):
+            import magus_kim_search as driver
+            kim=driver.observe(directory,config,parameters,max(generations));artifacts.update(kim['files']);artifacts[driver.REPORT]=identity(directory/driver.REPORT,directory)
+        if config.get('MainCalculator',{}).get('calculator')=='tblite':
+            import magus_tblite_search as driver
+            tb=driver.observe(directory,config,max(generations));artifacts[driver.REPORT]=identity(directory/driver.REPORT,directory)
+        if not parameters.get('use_ml') and config.get('MainCalculator',{}).get('calculator') in ('qe','espresso'):
+            import magus_qe_search as qes
+            qe=qes.observe(directory,config);artifacts[qes.REPORT]=identity(directory/qes.REPORT,directory)
+        if parameters.get('use_smfr'):
+            smfr=sm.inspect(directory,config);artifacts[sm.REPORT]=identity(directory/sm.REPORT,directory)
+        if parameters.get('use_parallel'):
+            path=directory/parallel.REPORT;artifacts[path.name]=identity(path,directory)
+            pa=json.loads(path.read_bytes());parallel.inputs(config,parameters)
+            if (pa['mode']!='native-pamagus' or pa['config_sha256']!=identity(directory/'config.yaml',directory)['sha256'] or pa['final_sha256']!=identity(generations[max(generations)],directory)['sha256'] or len(pa['generations'])!=config['numGen']):raise ValueError('PaMagus receipts differ from the native search')
+        if search_queue is not None and config.get('generator') != search_queue:
+            raise ValueError('Queue generation configuration changed')
+        if parameters.get('train_nep'):
+            from magus_training import observe_training
+            training=observe_training(directory,config,identity)
+            artifacts.update(training.pop('artifacts'))
+            if config.get('MainCalculator',{}).get('calculator') in ('qe','espresso'):
+                import magus_qe_training as qet
+                qe=qet.observe(directory,config,training);artifacts[qet.REPORT]=identity(directory/qet.REPORT,directory)
         enabled, _ = host_guest_operator_settings(config)
         for gen, traj in sorted(generations.items()):
             selection = results / f'selection{gen}.json'
@@ -107,6 +224,10 @@ def check(engine, directory, parameters):
             if record.get('generation') != gen or record.get('complete') is not True:
                 raise ValueError('Incomplete MAGUS selection record')
             count = inspect_trajectory(traj, directory, calculated=True, host_guest=bool(enabled))
+            if parameters.get('use_ml'):
+                ml_raw=results/f'mlraw{gen}.traj'
+                inspect_trajectory(ml_raw,directory,calculated=True)
+                artifacts[ml_raw.relative_to(directory).as_posix()]=identity(ml_raw,directory)
             for artifact in (selection, traj):
                 artifacts[artifact.relative_to(directory).as_posix()] = identity(artifact, directory)
         path = generations[max(generations)]
@@ -131,11 +252,19 @@ def check(engine, directory, parameters):
         artifacts[index.name] = identity(index, directory)
     name = path.relative_to(directory).as_posix()
     artifacts[name] = {**identity(path, directory), 'frames':count}
-    return {'status': 'passed', 'path': name, 'frames': count, 'artifacts':artifacts, 'consumed':consumed,
-            'scope': 'Required artifacts and finite atomic/energy/force data, not scientific accuracy or convergence',
+    return {'status': 'passed', 'path': name, 'frames': count, 'artifacts':artifacts, 'consumed':consumed, **({'layer_geometry':layer} if layer else {}), **({'molecular_geometry':mol} if mol else {}), **({'binary_hull':binary} if parameters.get('binary_hull') else {}), **({'mattersim':msim} if msim else {}), **({'chgnet':chg} if chg else {}), **({'dftb':dftb} if dftb else {}), **({'pressure_report':pressure} if pressure else {}), **({'ani':ani} if ani else {}), **({'quip':quip} if quip else {}), **({'lammps':lmp} if lmp else {}), **({('kim_search' if engine=='magus.search' else 'kim'):kim} if kim else {}), **({'xtb':xtb} if xtb else {}), **({('tblite_search' if engine=='magus.search' else 'tblite'):tb} if tb else {}), **({qe['mode'].replace('-','_'):qe} if qe else {}), **({'training':training} if training else {}), **({'parallel_search':pa} if parameters.get('use_parallel') else {}), **({'smfr':smfr} if parameters.get('use_smfr') else {}),
+            'scope': 'Molecular composition and periodic block geometry; see per-frame identification. No energies calculated.' if mol else 'Generated layer composition and geometry; no energy or forces calculated' if layer else 'Required artifacts and finite atomic/energy/force data, not scientific accuracy or convergence',
             'scientific_status': 'not_run'}
 
 
 if __name__ == '__main__':
     data = json.load(sys.stdin)
-    print(json.dumps(check(data['engine'], Path(data['directory']), data['parameters'])))
+    root=Path(data['directory']).resolve()
+    if data['parameters'].get('kim_model'):
+        import os,tempfile
+        with tempfile.TemporaryDirectory(prefix='aimlab-kim-inspect-') as tmp:
+            prev=Path.cwd();os.chdir(tmp)
+            try:result=check(data['engine'],root,data['parameters'],local_layers=True)
+            finally:os.chdir(prev)
+    else:result=check(data['engine'],root,data['parameters'],local_layers=True)
+    print(json.dumps(result))

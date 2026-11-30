@@ -79,6 +79,17 @@ def bound_batch_body(run, python, remote, exports, receipt):
                *exports, 'cd -P -- "$_STUDIO_COMPUTE_CWD" && [ "$(pwd -P)" = "$_STUDIO_COMPUTE_CWD" ] || exit 76',
                'mkdir -p -- .aimatterlab-tmp .aimatterlab-cache || exit 76',
                'export TMPDIR="$PWD/.aimatterlab-tmp" XDG_CACHE_HOME="$PWD/.aimatterlab-cache" PYTHONDONTWRITEBYTECODE=1']
+    trainer = bound['version'].get('magus_trainer')
+    if trainer:
+        if resources.get('gpus') != 1:
+            raise ValueError('MAGUS NEP training requires one scheduler-assigned GPU')
+        # Fail before sourcing the environment if the scheduler supplied no mask.
+        # Save the scheduler's value even when an activation script sets its own.
+        prelude[1:1] = ['[ -n "${CUDA_VISIBLE_DEVICES:-}" ] || { echo "Missing scheduler GPU assignment" >&2; exit 76; }',
+                        'readonly _STUDIO_NEP_CUDA="$CUDA_VISIBLE_DEVICES"']
+        prelude += ['export CUDA_VISIBLE_DEVICES="$_STUDIO_NEP_CUDA"',
+                    'export AIMATTERLAB_NEP_EXECUTABLE=' + shlex.quote(trainer['path']),
+                    'export AIMATTERLAB_NEP_SHA256=' + shlex.quote(trainer['sha256'])]
     trusted = '.studio/workspace-confinement.py'
     expected = sha256(confinement_source()).hexdigest()
     gpu = ' --gpu' if resources.get('gpus', 0) > 0 else ''
@@ -87,7 +98,83 @@ def bound_batch_body(run, python, remote, exports, receipt):
         return f'timeout --signal=TERM --kill-after=15s {seconds}s {python} -I {trusted} {cwd} {cwd} \'\'{gpu}{additional} /bin/bash -c {content} aimatterlab {cwd}'
     build_roots = ''.join(' --write ' + shlex.quote(path) for path in bound.get('writable_roots', ()))
     validate = launch('"$PWD"', python + ' .studio/validate.py', limit)
-    execute = launch('"$PWD/simulation"', shlex.join(run['command']), '"$remaining"', build_roots)
+    private_ipc = ''
+    cmd=run['command'];driver=str(Path(__file__).resolve().parents[1]/'tools'/'magus_queue.py')
+    from studio_worker.tools.magus_external import DRIVER as ext_driver, BACKENDS, dependencies, program_key
+    external=str(Path(driver).with_name(ext_driver))
+    from studio_worker.tools.magus_external_cards import DEEPMD
+    deep_gpu=len(cmd)==5 and cmd[1:3]==[external,'queue-cuda'] and cmd[3] in DEEPMD
+    if len(cmd)==5 and (cmd[1:3]==[external,'queue'] or deep_gpu) and cmd[3] in BACKENDS and 'bwrap' in dependencies(cmd[3]) and bound['version'].get('tool_executable')==external:
+        sandbox=profile['environment']['executables'].get('bwrap')
+        if not sandbox or sandbox not in bound['files'] or resources['gpus']!=int(deep_gpu) or build_roots or program_key(cmd[3]) not in bound['version'].get('magus_programs',{}):raise ValueError('Register the selected calculator and bwrap for this CPU or one-GPU allocation')
+        if deep_gpu:
+            prelude[1:1]=['[ -n "${CUDA_VISIBLE_DEVICES:-}" ] || exit 76','readonly _STUDIO_DP_CUDA="$CUDA_VISIBLE_DEVICES"'];prelude+=['export CUDA_VISIBLE_DEVICES="$_STUDIO_DP_CUDA"']
+        elif cmd[3] in DEEPMD:prelude+=['export CUDA_VISIBLE_DEVICES=']
+        private_ipc=(' --gpu-private-shm ' if deep_gpu else ' --private-shm ')+shlex.quote(sandbox)+' '+shlex.quote(bound['files'][sandbox])
+    from studio_worker.tools import magus_native_plan as native
+    native_entry=str(Path(driver).with_name(native.DRIVER))
+    if cmd[1:3]==[native_entry,'queue'] and bound['version'].get('tool_executable')==native_entry:
+        sandbox=profile['environment']['executables'].get('bwrap')
+        if len(cmd)!=6 or (cmd[3],cmd[4]) not in native.RECIPES.values() or not sandbox or sandbox not in bound['files'] or build_roots or resources['gpus']!=int(cmd[4]=='cuda'):raise ValueError('Use the reviewed native CPU or one-GPU allocation and registered bwrap')
+        if cmd[4]=='cuda':
+            prelude[1:1]=['[ -n "${CUDA_VISIBLE_DEVICES:-}" ] || exit 76','readonly _STUDIO_NATIVE_CUDA="$CUDA_VISIBLE_DEVICES"'];prelude+=['export CUDA_VISIBLE_DEVICES="$_STUDIO_NATIVE_CUDA"']
+        else:prelude+=['export CUDA_VISIBLE_DEVICES=']
+        private_ipc=(' --gpu-private-shm ' if cmd[4]=='cuda' else ' --private-shm ')+shlex.quote(sandbox)+' '+shlex.quote(bound['files'][sandbox])
+    from studio_worker.tools import magus_fixed_models as fixed
+    fixed_entry=str(Path(driver).with_name(fixed.DRIVER));plan=tuple(cmd[2:])
+    from studio_worker.tools import magus_fit_plan as fit
+    fit_entry=str(Path(driver).with_name(fit.DRIVER));is_fit=cmd[1:2]==[fit_entry] and bound['version'].get('tool_executable')==fit_entry
+    if is_fit or cmd[1:2]==[fixed_entry] and bound['version'].get('tool_executable')==fixed_entry:
+        valid=(cmd[2:3]==['queue'] and tuple(cmd[3:]) in fit.RECIPES.values() and fit.PROGRAM[cmd[3]] in bound['version'].get('magus_programs',{})) if is_fit else plan in fixed.RECIPES.values()
+        sandbox=profile['environment']['executables'].get('bwrap');cuda=valid and (cmd[4] if is_fit else plan[1])=='cuda'
+        if not valid or not sandbox or sandbox not in bound['files'] or build_roots or resources['gpus']!=int(cuda):raise ValueError('Use the reviewed neural potential in its assigned offline allocation')
+        if cuda:
+            prelude[1:1]=['[ -n "${CUDA_VISIBLE_DEVICES:-}" ] || { echo "Missing scheduler GPU assignment" >&2; exit 76; }','readonly _STUDIO_MODEL_CUDA="$CUDA_VISIBLE_DEVICES"']
+            prelude+=['export CUDA_VISIBLE_DEVICES="$_STUDIO_MODEL_CUDA"']
+        else:prelude+=['export CUDA_VISIBLE_DEVICES=']
+        private_ipc=(' --gpu-private-shm ' if cuda else ' --private-shm ')+shlex.quote(sandbox)+' '+shlex.quote(bound['files'][sandbox])
+    from studio_worker.tools import magus_kim_plan as kim
+    kim_entry=str(Path(driver).with_name(kim.DRIVER))
+    if cmd[1:2]==[kim_entry] and bound['version'].get('tool_executable')==kim_entry:
+        sandbox=profile['environment']['executables'].get('bwrap')
+        if len(cmd)!=4 or not sandbox or sandbox not in bound['files'] or resources['gpus'] or build_roots:raise ValueError('Register bwrap for an offline CPU OpenKIM allocation')
+        kim.options(*cmd[2:]);private_ipc=' --private-shm '+shlex.quote(sandbox)+' '+shlex.quote(bound['files'][sandbox])
+    from studio_worker.tools import magus_dftb_plan as dftb
+    dftb_entry=str(Path(driver).with_name(dftb.DRIVER))
+    if cmd[1:2]==[dftb_entry] and bound['version'].get('tool_executable')==dftb_entry:
+        executables=profile['environment']['executables'];sandbox=executables.get('bwrap');program=executables.get('dftb')
+        if len(cmd)!=4 or cmd[2]!='queue' or resources['gpus'] or build_roots or not all(k in bound['files'] for k in (sandbox,program)) or bound['version']['magus_programs']['dftb']['sha256']!=bound['files'][program]:raise ValueError('Register DFTB+ and bwrap for the offline CPU calculation')
+        dftb.files(cmd[3]);private_ipc=' --private-shm '+shlex.quote(sandbox)+' '+shlex.quote(bound['files'][sandbox])
+    from studio_worker.tools import magus_lammps_plan as lmp_plan
+    lmp_entry=str(Path(driver).with_name(lmp_plan.DRIVER))
+    if cmd[1:2]==[lmp_entry] and bound['version'].get('tool_executable')==lmp_entry:
+        executables=profile['environment']['executables'];sandbox=executables.get('bwrap');lmp=executables.get('lmp')
+        if len(cmd)!=4 or cmd[2]!='queue' or cmd[3] not in lmp_plan.RECIPES.values() or resources['gpus'] or build_roots or not all(k in bound['files'] for k in (sandbox,lmp)) or bound['version']['magus_programs']['lmp']['sha256']!=bound['files'][lmp]:raise ValueError('Register lmp and bwrap for the selected CPU single point')
+        private_ipc=' --private-shm '+shlex.quote(sandbox)+' '+shlex.quote(bound['files'][sandbox])
+    joint_qe=cmd[1:] in ([driver,'search-qe-train-nep'],[driver,'search-qe-relax-train-nep']) and bound['version'].get('tool_executable')==driver
+    if joint_qe and (not trainer or not bound['version'].get('magus_qe') or build_roots):raise ValueError('QE training requires reviewed PW and trainer identities in one scientific workspace')
+    if (joint_qe or cmd[1:] in ([driver,'calculate-qe'],[driver,'calculate-qe-relax'],[driver,'search-qe'])) and bound['version'].get('tool_executable')==driver:
+        executables=profile['environment']['executables'];pw=executables.get('pw');sandbox=executables.get('bwrap')
+        if not pw or not sandbox or not all(k in bound['files'] for k in (pw,sandbox)) or resources['gpus']!=int(joint_qe):raise ValueError('Register pw.x as pw and bwrap in the allocation required for the selected QE operation')
+        prelude+=['export AIMATTERLAB_QE_EXECUTABLE='+shlex.quote(bound['version']['resolved_files'][pw]),'export AIMATTERLAB_QE_SHA256='+shlex.quote(bound['files'][pw])];private_ipc=(' --qe-training-shm ' if joint_qe else ' --private-shm ')+shlex.quote(sandbox)+' '+shlex.quote(bound['files'][sandbox])
+    if len(cmd)==5 and cmd[1]==driver and cmd[2] in ('search-pa','search-pa-nep') and bound['version'].get('tool_executable')==driver:
+        sandbox=profile['environment']['executables'].get('bwrap')
+        if not sandbox or sandbox not in bound['files'] or resources['gpus'] or not all(v.isdecimal() and 1<=int(v)<=resources['cpus'] for v in cmd[3:]):raise ValueError('PaMagus requires registered bubblewrap and process counts within this CPU allocation')
+        private_ipc=' --private-shm '+shlex.quote(sandbox)+' '+shlex.quote(bound['files'][sandbox])
+    if len(cmd)==6 and cmd[1]==driver and cmd[2] in ('generate-workers','generate-workers-pool','generate-layer-pool','generate-molecular-pool') and bound['version'].get('tool_executable')==driver:
+        sandbox=profile['environment']['executables'].get('bwrap')
+        if not sandbox or sandbox not in bound['files']:raise ValueError('Register bubblewrap in this queue environment for private multiprocessing shared memory')
+        if not cmd[4].isdigit() or not 1<=int(cmd[4])<=resources['cpus']:raise ValueError('Generate workers exceed this job allocation')
+        private_ipc=' --private-shm '+shlex.quote(sandbox)+' '+shlex.quote(bound['files'][sandbox])
+    # Native queue_worker touches its own DONE/ERROR timestamp. Landlock's global
+    # metadata syscall filter rejects utimensat; keep it unchanged for all other jobs.
+    chunk_driver=str(Path(__file__).resolve().parents[1]/'tools'/'magus_search_chunks.py')
+    if cmd[1:]==['-IB',chunk_driver,'generation-child'] and bound['version'].get('tool_executable')==chunk_driver:
+        sandbox=profile['environment']['executables'].get('bwrap')
+        if not sandbox or sandbox not in bound['files'] or resources['cpus']!=1 or resources['gpus']:
+            raise ValueError('A native generation child requires registered bubblewrap and one CPU')
+        private_ipc=' --private-shm '+shlex.quote(sandbox)+' '+shlex.quote(bound['files'][sandbox])
+    execute = launch('"$PWD/simulation"', shlex.join(cmd), '"$remaining"', build_roots+private_ipc)
     return ['set -u','cd -P ' + remote + ' || exit 76',
             f'printf \'%s  %s\\n\' {expected} {trusted} | sha256sum --status -c || exit 76',
             'start=$SECONDS', validate + ' >validation.stdout 2>validation.stderr',

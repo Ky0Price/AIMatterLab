@@ -73,7 +73,7 @@ test('plan_resource_tool_setup propagates declared parameter_specs and enforces 
 });
 
 async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>null,developerCompute,reportedHome,discover=()=>[],
- resolveSelectedDefinition,ownedResources,magusRecipes}={}){
+ resolveSelectedDefinition,ownedResources,magusRecipes,magusRequest,requestApproval}={}){
  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'aimlab-resource-tools-'));
  t.after(()=>fs.rm(temp,{recursive:true,force:true}));
  const scope={provider:'codex',threadId:'setup-chat',projectId:'project1',checkCurrent:()=>true};
@@ -104,6 +104,7 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
     const match=rows.find(row=>row.id===data.setup_id&&row.resource_id===data.resource_id);
     if(route==='/api/resource-workspace/register')return {id:data.workspace_id,...data};
     if(route==='/api/health')return {home:reportedHome};
+     if(magusRequest&&route.startsWith('/api/resource-tools/magus-job'))return magusRequest({index,route,data,registration});
     if(route==='/api/resource-tools/discover'){
      if(!path.posix.isAbsolute(data.directory))throw Error('Use an absolute path on the selected SSH resource');
      return {directory:data.directory,candidates:await discover(data.directory),truncated:false};
@@ -120,7 +121,7 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
   })),
  };
  let context=1;
- const controller=createResourceToolController({resources,skills,chooseFile,withRelease,confirm,developerCompute,resolveSelectedDefinition,current:()=>context,
+ const controller=createResourceToolController({resources,skills,chooseFile,withRelease,confirm,requestApproval,developerCompute,resolveSelectedDefinition,current:()=>context,
   emit:value=>events.push(value),setTimer:value=>{timers.push(value);return {};},clearTimer:()=>{},
   workspaces:{
    resolveHostedResourceWorkspace:(id,{profileId,hostIdentity})=>registry.find(row=>row.profileId===profileId&&row.hostIdentity.machineId===hostIdentity.machineId&&(!id||id===row.resourceId)),
@@ -146,6 +147,26 @@ test('desktop lists MAGUS recipes only from the selected resource without creati
  const selected=await f.controller.list(f.ref(0)),other=await f.controller.list(f.ref(1));
  assert.deepEqual(selected.magus_recipes,[recipe]);assert(!Object.hasOwn(other,'magus_recipes'));
  assert(f.calls.every(row=>['/api/resource-workspace/register','/api/resource-tools/list'].includes(row.route)));
+});
+
+test('science drafts bind the exact resource, and only an explicit operation submits that run',async t=>{
+ const id='ab'.repeat(12),activation=sha('magus'),calls=[];
+ const f=await fixture(t,{magusRequest({data,registration,index,route}){
+  calls.push({index,route,data});return {id,status:data.action==='submit'?'queued':'draft',project_id:'science',cluster_id:'slurm1',bound_invocation:{owner:{kind:'magus-job',activation_id:activation,workspace_id:registration.workspaceId,resource_id:registration.resourceId}}};
+ }});
+ const payload={...f.ref(1),activation_id:activation,request_id:'science-123',project_id:'science',cluster_id:'slurm1',environment_id:'cluster:slurm1',inputs:{config:'/input/c.yaml'},parameters:{},resources:{cpus:1,gpus:0,memory_mb:512},max_seconds:60,name:'Carbon search'};
+ await assert.rejects(f.controller.magusDraft({...payload,profile_version:2}),/resource changed/);
+ await assert.rejects(f.controller.magusDraft({...payload,argv:['other']}),/Invalid resource tool/);
+ const draft=await f.controller.magusDraft(payload);assert.equal(draft.status,'draft');assert.deepEqual(calls.map(c=>c.route),['/api/resource-tools/magus-job']);
+ assert.equal(calls[0].data.workspace_id,'4'.repeat(64));assert.equal(calls[0].data.resource_id,'2'.repeat(64));assert.deepEqual(calls[0].data.inputs,payload.inputs);
+ await assert.rejects(f.controller.magusJob({...f.ref(1),run_id:id,action:'other'}),/original scientific run/);
+ const sent=await f.controller.magusJob({...f.ref(1),run_id:id,action:'submit'});assert.equal(sent.status,'queued');assert.equal(calls.length,2);
+ assert.deepEqual(calls[1].data,{workspace_id:'4'.repeat(64),resource_id:'2'.repeat(64),run_id:id,action:'submit'});
+});
+
+test('restart accepts only a new child of the selected resource run, without submitting it',async t=>{
+ const parent='ab'.repeat(12),child='cd'.repeat(12);let mode='parent',calls=[];const f=await fixture(t,{magusRequest({data,registration}){calls.push(data);return {id:mode==='self'?parent:child,bound_invocation:{owner:{kind:'magus-job',resource_id:mode==='resource'?'wrong':registration.resourceId,workspace_id:registration.workspaceId,restart:{parent_run:mode==='parent'?child:parent}}}};}});
+ const request={...f.ref(1),run_id:parent,action:'restart'};for(mode of ['self','parent','resource'])await assert.rejects(f.controller.magusJob(request),/another resource or parent/);mode='ok';assert.equal((await f.controller.magusJob(request)).id,child);assert.deepEqual(calls.map(x=>x.action),Array(4).fill('restart'));await assert.rejects(f.controller.magusJob({...request,name:'other-folder'}),/Invalid resource tool/);
 });
 
 test('the agent can discover the required manifest and bounded test fields before drafting a setup',async t=>{
@@ -251,6 +272,25 @@ test('a later setup request can use the last reviewed representative only within
  await assert.rejects(plan(),/reviewed scan/);
  assert.equal(f.calls.filter(row=>row.route.endsWith('/plan')).length,1);
  assert.equal(f.calls.filter(row=>row.route.endsWith('/start')).length,0);
+});
+
+test('an undesignated script directory and tool draft wait for approval in the originating conversation',async t=>{
+ const approvals=[];let allow=false;
+ const f=await fixture(t,{requestApproval(scope,operation,details){
+  assert.equal(scope.threadId,f.scope.threadId);approvals.push({operation,details});return allow;
+ }});
+ const resource_id=f.ref().resource_id,directory='/archive';
+ const discover=()=>f.api.call('discover_resource_tool_scripts',{resource_id,directory},f.scope);
+ await assert.rejects(discover(),/operation_declined_by_user/);
+ assert.equal(f.calls.length,0);
+ allow=true;assert.equal((await discover()).directory,directory);
+ assert.deepEqual(approvals[0],{operation:'discover',details:{resource:'Lab',resource_id,directory}});
+
+ const manifest={name:'Example',version:'1',source:{kind:'installed',executable:directory+'/tool.sh'}};
+ const draft=await f.api.call('plan_resource_tool_setup',{resource_id,route:'existing',cluster_id:'cluster',environment_id:'env',manifest},f.scope);
+ assert.equal(draft.status,'planned');
+ assert.equal(approvals.at(-1).operation,'plan');assert.equal(approvals.at(-1).details.program,manifest.source.executable);
+ assert.equal(f.calls.some(call=>call.route.endsWith('/start')),false);
 });
 
 test('a script discovery that completes after the next user turn cannot replace its review',async t=>{

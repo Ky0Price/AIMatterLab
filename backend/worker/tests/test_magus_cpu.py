@@ -31,6 +31,7 @@ class MagusCPU(unittest.TestCase):
         functions = []
         for engine in magus.ENGINES:
             rule = engine_contracts.rule(engine)
+            if 'aimlab_function_id' not in rule:continue  # Native utilities are not in the upstream six-function declaration.
             name = rule['aimlab_function_id']
             required, optional, defaults = magus.PORTS[name]
             functions.append({'id': name, 'entrypoint': 'main.py',
@@ -80,6 +81,27 @@ class MagusCPU(unittest.TestCase):
             self.service.prepare(self.spec(gpu=1))
         with self.assertRaisesRegex(PermissionError, 'not authorized'):
             self.service.prepare(self.spec(project_id=default['id']))
+
+    def test_additive_update_preserves_exact_prior_registration_but_not_changed_runtime(self):
+        rules={e:engine_contracts.rule(e) for e in magus.ENGINES if e!='magus.update'}
+        prior={**magus.runtime_identity(self.environment),'contract_sha256':hashlib.sha256(json.dumps(rules,sort_keys=True).encode()).hexdigest()}
+        env={**self.environment,'magus_registered_runtime':prior};self.assertEqual(magus.runtime_identity(env),prior)
+        wrong={**prior,'contract_sha256':'0'*64}
+        with self.assertRaisesRegex(ValueError,'contract changed'):magus.runtime_identity({**env,'magus_registered_runtime':wrong})
+        self.cli.write_text(self.cli.read_text()+'# changed runtime\n')
+        with self.assertRaisesRegex(ValueError,'changed'):magus.runtime_identity(env)
+
+    def test_gpu_training_requires_authorization_and_verified_binary(self):
+        spec=self.spec(engine='magus.search',gpu=2,parameters={'use_ml':True,'train_nep':True})
+        self.assertEqual(allocated_gpu(spec),2)
+        with self.assertRaisesRegex(PermissionError,'GPU is not authorized'):self.service.authorize(spec)
+        with self.assertRaisesRegex(ValueError,'training executable'):run_process_env({**spec,'environment_snapshot':self.environment})
+        with self.assertRaises(PermissionError):self.service.register_environment({'name':'unreviewed','magus_trainer':'/usr/bin/true'})
+        env={**self.environment,'magus_trainer':str(self.cli)};env['magus_registered_runtime']=magus.runtime_identity(env)
+        self.assertEqual(run_process_env({**spec,'environment_snapshot':env})['CUDA_VISIBLE_DEVICES'],'2')
+        self.assertNotIn('AIMATTERLAB_NEP_EXECUTABLE',run_process_env({**spec,'parameters':{'use_ml':True},'environment_snapshot':env}))
+        self.cli.write_text(self.cli.read_text()+'# changed\n')
+        with self.assertRaisesRegex(ValueError,'changed'):magus.runtime_identity(env)
 
     def test_worker_exposes_cpu_to_local_mcp_with_existing_submission_policy(self):
         schemas = {entry['name']:entry['inputSchema'] for entry in tools()}
@@ -162,6 +184,13 @@ class MagusCPU(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'did not pass'):
             magus.completion({'engine':'magus.explain-error'},self.root,3,{})
 
+    def test_restart_binding_cannot_be_supplied_to_generic_prepare(self):
+        for key in ('magus_restart','_magus_restart'):
+            with self.subTest(key=key),self.assertRaisesRegex(ValueError,'worker-owned'):
+                self.service.prepare({**self.spec(),key:{'parent_run':'unowned','files':{}}})
+        with self.assertRaisesRegex(ValueError,'dedicated'):
+            self.service.prepare(self.spec(parent_run='unowned'))
+
     def test_bound_input_size_and_snapshot_identity(self):
         config = self.root / 'inputs/config.yaml'
         config.write_bytes(b'x' * (magus.input_byte_limit('config.yaml') + 1))
@@ -195,7 +224,7 @@ class MagusCPU(unittest.TestCase):
                  ('structureType: layer', 'bulk structures'),
                  ('MainCalculator: {calculator: emt, mode: parallel, jobPrefix: EMT}', 'serial mode'),
                  ('MainCalculator: {calculator: lj, mode: serial, jobPrefix: ../LJ}', 'jobPrefix'),
-                 ('MainCalculator: {calculator: vasp, mode: serial, jobPrefix: VASP}', 'EMT/LJ')]
+                 ('MainCalculator: {calculator: unknown-program, mode: serial, jobPrefix: BAD}', 'EMT/LJ')]
         for text, reason in cases:
             with self.subTest(text=text):
                 path.write_text(text)

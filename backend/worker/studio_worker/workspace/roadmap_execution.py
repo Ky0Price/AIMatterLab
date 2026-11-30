@@ -179,7 +179,8 @@ def compile_graph(service, data, *, discover=False):
             if engine not in TOOLS and not is_magus:
                 raise ValueError("No registered execution adapter for "+engine)
             node_target = {**target,"environment_id":token(node_envs.get(source["id"],target["environment_id"]))}
-            _, env = service.authorize({**node_target,"engine":engine})
+            params={**groups.get(source['id'],{}).get('parameters',{}),**step_parameters(source,data['parameters'])}
+            _, env = service.authorize({**node_target,"engine":engine,"parameters":params})
             declared = None
         tool = roadmap_magus.definition(engine, source, initial) if is_magus else declared or TOOLS.get(engine)
         if not tool:
@@ -187,12 +188,12 @@ def compile_graph(service, data, *, discover=False):
         definitions[source['id']] = tool
         if any(value!="potential" or engine!="gpumd.md" for value in source.get("runtime",{}).values()):
             raise ValueError("This workflow adapter does not bind the declared in-process component on "+source["id"])
-        key = (engine,env["id"])
+        key = (engine,env["id"],roadmap_magus.magus.trains_nep({'engine':engine,'parameters':params}))
         if declared:
             versions[key] = declared['version']
         elif key not in versions:
             try:
-                versions[key] = tool_identity(engine,env)
+                versions[key] = tool_identity(engine,env,params)
             except (ValueError, FileNotFoundError) as error:
                 if not remote:
                     raise
@@ -239,7 +240,7 @@ def compile_graph(service, data, *, discover=False):
                                         "studio_workflow_binding":{"schema_version":2}},env)
         if engine=="gpumd.md" and argv!=[versions[key]["executable"]]:
             raise ValueError("Registered GPUMD command differs from its native file contract")
-        process_environment = env.get('variables',{}) if remote else run_process_env({"engine":engine,"gpu":node_target["gpu"],"environment_snapshot":env,
+        process_environment = env.get('variables',{}) if remote else run_process_env({"engine":engine,"gpu":node_target["gpu"],"parameters":parameters,"environment_snapshot":env,
                                               "studio_workflow_binding":{"schema_version":2}})
         steps.append({"id":source["id"],"label":source["label"],"tool":engine,"version":versions[key],"argv":argv,
                       **({'activation':declared['activation']} if declared and declared.get('activation') else {}),
@@ -295,11 +296,11 @@ def run_directory(service,context,run_id):
 
 
 def check_version(service,snapshot,node):
-    project,environment = service.authorize({**node["target"],"engine":node["tool"]})
+    project,environment = service.authorize({**node['target'],'engine':node['tool'],'parameters':node['parameters']})
     registered_policy = service.store.get("project",project["id"])["policy"]
     if sha(encoded(registered_policy))!=snapshot["project_policy_sha256"] or environment!=node["environment"]:
         raise ValueError("Confirmed project policy or registered environment changed")
-    if tool_identity(node["tool"],environment)!=node["version"]:
+    if tool_identity(node['tool'],environment,node['parameters'])!=node['version']:
         raise ValueError("Frozen executable or tool implementation changed")
 
 

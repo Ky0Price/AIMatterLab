@@ -1,9 +1,14 @@
 const checkSshLogin=['connection_unconfirmed','Check the original saved SSH connection. Resume a pending login and have the user handle prompts in its private terminal. Wait for verified hosting before acquiring a capability.'];
 const checkSshControl=['connection_unconfirmed','The control check did not complete. Refresh the original saved SSH resource and job service. If the resource shows a verified login, retry the read on that connection. Resume a pending login only when its private terminal shows an authentication prompt. For an unconfirmed write, reconcile the original setup or job first.'];
 const managedRecovery=new Map([
+ ['operation_declined_by_user',['user_declined','The user declined this exact operation. Continue independent work and respect the decision.']],
+ ['operation_approval_expired',['approval_expired','The confirmation expired before dispatch. Continue independent work and return to this operation when the user is ready to decide.']],
+ ['operation_approval_pending',['approval_pending','This exact action already has a confirmation open in the current conversation. Wait for that decision.']],
+ ['operation_approval_interrupted',['approval_interrupted','The confirmation was interrupted before dispatch. Recheck the original conversation and continue when appropriate.']],
+ ['desktop_input_excluded_by_user',['user_declined','The user excluded this desktop path. Continue with other inputs.']],
  ['Use the script directory designated by the user for this resource',['directory_selection_required','Use the directory the user named on this resource. If the directory is unclear, ask them to identify it in this chat.']],
  ['Invalid skill name',['invalid_input','Supply name as 1 to 64 lowercase ASCII letters, digits or hyphens, beginning with a letter. For writes, match the name in the SKILL.md front matter and supply body and expected_sha256. Use null to create a new skill.']],
- ['managed_compute_user_instruction_required',['resource_selection_required','Resolve the target in this chat. A submitted resource option and a directly named target both identify the resource. Use its current resource_id and the requested access. If a target remains ambiguous, use the offered picker. Report a project or login refusal only when its own receipt identifies that cause.']],
+ ['managed_compute_user_instruction_required',['resource_selection_required','Use a resource the user selected in the picker or directly named in this chat. If a picker is already open, wait for its answer. Report a project or login refusal only when its own receipt identifies that cause.']],
  ['managed_compute_resource_lease_required',['resource_lease_required','List the hosted resources and acquire the resource named in this chat with the required access. Then use the corresponding command tool, returned terminal or service. A workflow is optional.']],
  ['managed_compute_resource_project_changed',['resource_lease_project_changed','The existing conversation channel belongs to the earlier project context. Ask the user to release that conversation channel in Computing Resources, then reacquire the original resource for the selected project. Keep the saved SSH login and job service.']],
  ['managed_compute_resource_unavailable',['connection_unconfirmed','Refresh the hosted resource list and check the original saved connection. Use its current verified resource ID and lease. A missing entry alone leaves the reason unconfirmed.']],
@@ -11,7 +16,7 @@ const managedRecovery=new Map([
  ['ssh_control_timeout',checkSshControl],
  ['ssh_control_unavailable',checkSshControl],
  ['ssh_connection_not_found',checkSshLogin],
- ['ssh_workspace_unconfirmed',['workspace_unconfirmed','Check the original workspace and its command receipt on the same login. Reconcile a write or submission before sending another request.']],
+ ['ssh_workspace_unconfirmed',['workspace_unconfirmed','Check the original command receipt on the same login. Reconcile any unconfirmed write or submission before repeating it. To continue a file inspection, use a separate bounded read such as ls or find on the same resource.']],
  ['ssh_exec_unavailable',['command_channel_unavailable','The SSH endpoint refused the short command. Use a suitable capability already granted on the same resource or report the actual restriction.']],
  ['ssh_command_outcome_unconfirmed',['operation_unconfirmed','The original command may have been dispatched. Check its existing effects and any scheduler receipt before sending a new request.']],
  ['managed_compute_command_not_supported',['capability_required','Check the hosted resource and its confirmed workspace. Select an already available channel appropriate to the operation.']],
@@ -19,7 +24,8 @@ const managedRecovery=new Map([
  ['managed_compute_invalid_request',['invalid_input','For acquisition, use one advertised selector: resource_id, profile_id, or alias. Set access to command for a short SSH operation, service for the registered worker, or terminal for interactive shell work.']],
  ['managed_compute_no_eligible_resource',['access_required','Read the current hosted resources and report which capability is unavailable for this request. Use any specific access or connection receipt as evidence before suggesting a change.']],
  ['managed_compute_choice_changed',['resource_selection_required','Refresh the hosted resource list and confirm the changed candidate in this chat. Keep the current requested access and use the returned resource_id after the user chooses.']],
- ['managed_compute_choice_pending',['resource_selection_required','Use the existing candidate list and ask the user which resource in this chat. After the user names one, use its listed resource_id with the requested access.']],
+ ['managed_compute_choice_pending',['resource_selection_required','Wait for the open resource picker and follow its target_selected.retry when the user answers.']],
+ ['managed_compute_choice_interrupted',['resource_selection_required','The resource picker was closed before an answer. Continue when the user resumes this request.']],
  ['managed_compute_project_required',['project_required','For a tracked worker job, select a project authorized on this original service. Queue inspection and authorized operations in the conversation terminal are available in ordinary chat.']],
  ['ssh_service_registration_required',['service_setup_required','Open the original resource settings and prepare its job service. Its authorized terminal can still be used.']],
  ['ssh_service_maintenance_required',['service_setup_required','Inspect the registered job service on the original resource. Updating it requires the explicit update action.']],
@@ -33,6 +39,7 @@ const managedRecovery=new Map([
  ['managed_compute_project_observation_failed',['observation_unavailable','Read project authorization again on the original verified service.']],
  ['managed_compute_project_receipt_invalid',['observation_unavailable','Inspect the project authorization response from the original worker before taking another action.']],
  ['managed_compute_private_service_unavailable',['connection_unavailable','Check the current job-service receipt on the original resource. If the request can use a private terminal there, use its separately authorized terminal lease. Service unavailability alone does not establish an SSH authentication problem.']],
+ ['managed_compute_service_changed',['connection_unavailable','Verify the job service on the original resource and reacquire access: service there before repeating a read. Reconcile an unconfirmed write or submission by its original identity.']],
  ['managed_compute_project_grant_required',['access_required','Check the denied operation, current lease and project on the original resource. A planning change alone leaves existing authorization intact. Ask for a desktop permission change only when a specific required grant is missing or revoked.']],
  ['managed_schedule_task_delegation_required',['access_required','Check the user’s requested schedule purpose in this workflow and confirm any additional action with the user.']],
  ['shared_terminal_not_granted',['access_required','This conversation has no explicitly shared manual terminal. For a hosted SSH request, use its published resource and the matching service or terminal lease.']],
@@ -71,15 +78,25 @@ export function toolFailure(error,{dispatched=false,toolName}={}){
  }else if(/stale|hash|newer human|existing graph in place|saved canonical|reload/i.test(message)){
   code='input_changed';next_step='Read the latest saved workflow and input hashes, preserve human edits, then update that same workflow. Do not reuse a stale preparation.';
  }else if(/permission|sharing|unshared|not authorized|not allowed|protected private|outside this workflow/i.test(message)){
-  code='access_required';next_step='Use inputs already available to this conversation. If a specific file or resource is needed, describe it to the user; do not change access settings through tools.';
+  code='access_required';next_step='If this operation needs additional user authorization, request confirmation of the exact action and target through the available AIMatterLab approval or settings entry. Continue work within the current authorization while waiting.';
  }else if(/connect|disconnected|fetch failed|ECONN|timed? ?out|timeout/i.test(message)){
   code='connection_unavailable';next_step='Check the original connection or service and inspect the existing workflow or run status. Reconcile a write or submission with an unknown result using its original identity.';
  }else if(/required|invalid|missing|expected|must |请选择|参数|缺少/i.test(message)){
   code='invalid_input';next_step='Read the tool schema or engine contract and fill technical fields from the current workflow. Ask the user only for unresolved scientific choices.';
  }
- if(dispatched&&readOnly)next_step='Check the original authorized source and retry this read when available.';
- if(dispatched&&!readOnly&&original.run_id)next_step='Read the status of the exact original run before another write.';
- return {content:[{type:'text',text:JSON.stringify({status:dispatched&&!readOnly?'unknown':code==='tool_error'?'failed':'blocked',code,message,next_step,...original,operation_state:dispatched?(readOnly?'read_started':'unconfirmed'):'not_started',automatic_retry:false})}],isError:true};
+ if(dispatched&&readOnly)next_step=toolName==='run_compute_command'
+  ?'The read did not return a confirmed receipt. Retry on the same resource with the same request_id for the identical read, or use a new request_id for a smaller read. Directory visibility still depends on the original SSH account.'
+  :'Check the original authorized source and retry this read when available.';
+ if(error?.serviceFailure){
+  code='connection_unavailable';
+  next_step=dispatched&&!readOnly
+   ?'Verify and reacquire the job service on the original resource, then reconcile the original operation by its identity before another write. The original action is not replayed.'
+   :'Verify the job service on the original resource and reacquire access: service there before repeating the read.';
+ }else if(dispatched&&!readOnly&&original.run_id)next_step='Read the status of the exact original run before another write.';
+ return {content:[{type:'text',text:JSON.stringify({status:dispatched&&!readOnly?'unknown':code==='tool_error'?'failed':'blocked',code,message,next_step,...original,
+  ...error?.projectObservationStage?{project_access_step:error.projectObservationStage}:{},
+  ...error?.projectObservationHttpStatus?{project_access_http_status:error.projectObservationHttpStatus}:{},
+  ...error?.serviceFailure?{service_failure:error.serviceFailure}:{},operation_state:dispatched?(readOnly?'read_started':'unconfirmed'):'not_started',automatic_retry:false})}],isError:true};
 }
 
 export function toolValueResult(value){

@@ -20,6 +20,7 @@ const sources={
   "StructureBuilder.tsx": "frontend/features/assets/StructureBuilder.tsx",
   "ClusterPage.tsx": "frontend/features/cluster/ClusterPage.tsx",
   "ClusterQueueSettings.tsx": "frontend/features/cluster/ClusterQueueSettings.tsx",
+  "MagusMatterSim.tsx": "frontend/features/tools/MagusMatterSim.tsx",
   "ClusterResults.tsx": "frontend/features/cluster/ClusterResults.tsx",
   "SshConnectionGuide.tsx": "frontend/features/cluster/SshConnectionGuide.tsx",
   "ComputeConnectionChooser.tsx": "frontend/features/compute/ComputeConnectionChooser.tsx",

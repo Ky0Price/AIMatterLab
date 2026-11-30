@@ -62,11 +62,11 @@ function namedChoices(source,candidates,aliases) {
  return {named:exact.length?exact:[...named.values()],ambiguous:exact.length?[]:[...ambiguous.values()],excluded};
 }
 
-export function canAskForResource(message,discovered) {
+export function canAskForResource(message,discovered,{offerResourcePicker=false}={}) {
  // This branch only offers eligible targets for a human decision. Opening a
  // shell or using a service still requires a selected target and its policy.
  return !cancelSelection.test(message)&&clauses(message).some(part=>!negativeQuery.test(part)&&!exampleWording.test(part)&&
-  (operations.test(part)||discovered&&continuation.test(part)));
+  (offerResourcePicker&&!!part.trim()||operations.test(part)||discovered&&continuation.test(part)));
 }
 
 function requestedObservation(message,value) {
@@ -193,9 +193,9 @@ export function createManagedComputeIntent(catalog){
   return record?.projectId===(scope.projectId??null)&&Array.isArray(record.targets)&&record.targets.some(target=>
    sameTarget(target,resource)&&(!workspaceId||target.workspaceId===workspaceId)&&Array.isArray(target.chatAccess)&&target.chatAccess.includes(access))===true;
  }
- function recordChatChannel(scope,resource,access){
+ function recordChatChannel(scope,resource,access,{confirmed=false}={}){
   const key=computeScopeKey(scope),turn=current(scope);
-  if(!turn||turn.taskId!==null||scope.taskId||turn.projectId!==(scope.projectId??null))return;
+  if(!turn||turn.projectId!==(scope.projectId??null)||turn.taskId!==(scope.taskId??null)||!confirmed&&scope.taskId)return;
   const previous=savedTargets(key,turn),old=previous.find(target=>sameTarget(target,resource));
   const workspaceId=resource.workspaceRegistration?.workspaceId,oldAccess=!workspaceId||old?.workspaceId===workspaceId?old?.chatAccess:undefined;
   if(oldAccess?.includes(access))return;
@@ -257,15 +257,18 @@ export function createManagedComputeIntent(catalog){
   return label=>bindings.has(label)&&current(scope)===turn&&scope.checkCurrent?.()!==false
    ?acceptQuestionChoice(scope,turn,proposal,bindings.get(label),isCurrent):null;
  }
- function confirmQuestionChoice(scope,{offered,resourceId,custom},isCurrent){
+ function bindComputeChoice(scope,offered,isCurrent){
   const turn=current(scope);
   if(!turn||turn.projectId!==(scope.projectId??null)||turn.taskId!==(scope.taskId??null))fail('managed_compute_turn_changed');
   const proposal=turn.pending||{alias:null,save:false,candidates:[...turn.named,...turn.ambiguous]};
-  const message=typeof custom==='string'?text(custom):'';
-  const matches=proposal.candidates.filter(choice=>offered.includes(choice.resourceId)&&
-   (resourceId?choice.resourceId===resourceId:message&&[choice.name,choice.resourceId,choice.profileId].some(name=>exactAnswer(message,{name}))));
-  if(matches.length!==1)return null;
-  return acceptQuestionChoice(scope,turn,proposal,matches[0],isCurrent);
+  const candidates=proposal.candidates.filter(choice=>offered.includes(choice.resourceId));
+  return ({resourceId,custom})=>{
+   if(current(scope)!==turn||scope.checkCurrent?.()!==true)fail('managed_compute_turn_changed');
+   const message=typeof custom==='string'?text(custom):'';
+   const matches=candidates.filter(choice=>resourceId?choice.resourceId===resourceId:
+    message&&[choice.name,choice.resourceId,choice.profileId].some(name=>exactAnswer(message,{name})));
+   return matches.length===1?acceptQuestionChoice(scope,turn,proposal,matches[0],isCurrent):null;
+  };
  }
  function acquired(scope,resource){
   const turn=current(scope);
@@ -279,6 +282,6 @@ export function createManagedComputeIntent(catalog){
    turn.discovered={alias:null,save:false,candidates};
  }
  return {recordUserTurn,current,permitsUse,continuesChannel,recordChatChannel,releaseChannel,
-  assertTurn,propose,confirmChoice,confirmQuestionChoice,bindResourceQuestion,observedChoices,acquired,
+  assertTurn,propose,confirmChoice,bindComputeChoice,bindResourceQuestion,observedChoices,acquired,
   forget(provider,threadId){const key=computeScopeKey({provider,threadId});turns.delete(key);catalog?.remove(choiceKind,key);},clear:()=>turns.clear()};
 }

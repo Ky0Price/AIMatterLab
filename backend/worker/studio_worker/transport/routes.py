@@ -71,6 +71,18 @@ def cancel_options(data):
 
 
 def dispatch(service, method, path, data, admin=False):
+    if not admin and isinstance(data, dict):
+        spec = data.get('spec') if isinstance(data.get('spec'), dict) else {}
+        project_ids = (data.get('project_id'), spec.get('project_id'))
+        if any(isinstance(value, str) and value.startswith('workflow-scope-') for value in project_ids):
+            raise PermissionError('Use the originating desktop workflow for this deployment')
+        if isinstance(data.get('run_id'), str) and path.startswith(('/api/run/', '/api/cluster/')):
+            try:
+                run = service.store.get('cluster-run' if path.startswith('/api/cluster/') else 'run', data['run_id'])
+            except ValueError:
+                run = {}
+            if str(run.get('project_id', '')).startswith('workflow-scope-'):
+                raise PermissionError('Use the originating desktop workflow for this run')
     if path.startswith('/api/resource-tools/'):
         if method != 'POST' or not admin or not getattr(service, 'ssh_service_mode', False):
             raise PermissionError('Desktop resource tool channel required')
@@ -80,6 +92,9 @@ def dispatch(service, method, path, data, admin=False):
         routes = {'list':controller.list, 'discover':controller.discover, 'plan':controller.plan,
                   'start':controller.start, 'status':controller.status, 'skill':controller.skill,
                   'desktop-failed':controller.desktop_failed, 'supply-remote':controller.supply_remote}
+        if action in ('magus-job','magus-job-action'):
+            from studio_worker.tools import magus_resource_jobs as jobs
+            return (jobs.prepare if action=='magus-job' else jobs.access)(service,data)
         if action in ('upload-offset','upload-chunk','upload-finish'):
             return controller.transfer(data, action.removeprefix('upload-'))
         if action not in routes:
@@ -160,7 +175,7 @@ def dispatch(service, method, path, data, admin=False):
         if path == "/api/source-projects":
             return store.list("source-project")
         if path == "/api/projects":
-            return store.list("project")
+            return [project for project in store.list("project") if not project.get("conversation_scope")]
         if path == "/api/environments":
             return store.list("environment")
         if path == "/api/workflows":
@@ -193,6 +208,13 @@ def dispatch(service, method, path, data, admin=False):
             raise PermissionError('Only the desktop can configure a MAGUS environment')
         from studio_worker.compute.magus_environment import configure
         return configure(service, data)
+    if method == 'POST' and path == '/api/desktop/deployment-scope/read':
+        if not admin:
+            raise PermissionError('Desktop conversation scope required')
+        project = store.get('project', data['project_id'])
+        if not project.get('conversation_scope'):
+            raise PermissionError('Desktop conversation scope required')
+        return {key: project[key] for key in ('id', 'name', 'policy', 'conversation_scope')}
     if path in ("/api/projects", "/api/environments") and method == "POST":
         if not admin:
             raise PermissionError("Only the desktop user can change authorization/environments")
@@ -240,6 +262,11 @@ def dispatch(service, method, path, data, admin=False):
             raise PermissionError('The current desktop workflow and compute resource are required')
         from studio_worker.workspace.input_copies import copy_inputs
         return copy_inputs(service, data)
+    if path == '/api/studio-workspace/upload-input':
+        if method != 'POST' or not admin:
+            raise PermissionError('Only the desktop can upload current workflow inputs')
+        from studio_worker.workspace.input_upload import upload_input
+        return upload_input(service, data)
     if path in ("/api/authoring/context","/api/authoring/adopt"):
         if not admin:raise PermissionError("Only desktop can bind draft workspaces or adopt inputs")
         from studio_worker.workspace.authoring_workspace import ensure,adopt
@@ -334,6 +361,8 @@ def dispatch(service, method, path, data, admin=False):
     if path=="/api/cluster/collect":
         return service.clusters.collect(data["run_id"],data.get("names"))
     if path=="/api/cluster/result":
+        if 'frame' in data:
+            return service.clusters.result_frame(data['run_id'], data['name'], data['frame'])
         return service.clusters.result_file(data["run_id"],data["name"])
     if path=="/api/cluster/prepare":
         return service.clusters.prepare(data["spec"])

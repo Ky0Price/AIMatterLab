@@ -257,10 +257,24 @@
       "folder": "studio-magus-cpu",
       "files": [
         "SKILL.md"
+      ],
+      "reference_files": [
+        "references/native-route.md"
       ]
     }
   ],
   "functions": [
+    {
+      "id": "training.hotham",
+      "title": "HotHam 哈密顿量计算",
+      "engines": ["hotham.datasets", "hotham.train", "hotham.eval", "hotham.export", "hotham.diagonalize"],
+      "skills": ["studio-tool-discovery"],
+      "tools": ["describe_engine"],
+      "status": "implemented_adapter_with_bundled_guidance",
+      "phase": "authoring",
+      "adaptation": "Use the focused HotHam reference for the selected Hamiltonian operation. Inspect the engine contract and the actual target environment before execution.",
+      "reference_files": {"studio-tool-discovery": ["references/hotham.md"]}
+    },
     {
       "id": "software.catalog",
       "title": "科学工具目录、源码、安装与验证路径（含 HotHam）",
@@ -850,7 +864,7 @@
       ],
       "status": "implemented_lease_and_bounded_scheduler_probe",
       "phase": "discovery",
-      "adaptation": "For live queue and idle-GPU questions, match the resource named in chat to its listed ID. For a hosted SSH resource with command access, acquire a command lease and run a bounded scheduler probe. For a registered worker, use a service lease and its advertised inspection tool. Call acquire_compute_resource for an ambiguous target and reuse the user's choice in the same chat. DeepSeek presents the eligible candidates in the chat input area. Other providers can ask about unanswered candidates in chat. The selection receipt preserves the current authorization. Manual sharing applies after a separate human handoff.",
+      "adaptation": "For live queue and idle-GPU questions, match the resource named in chat to its listed ID. For a hosted SSH resource with command access, acquire a command lease and run a bounded scheduler probe. For a registered worker, use a service lease and its advertised inspection tool. Call acquire_compute_resource for an ambiguous target. AIMatterLab presents the eligible candidates in the chat input area. Continue the same task using target_selected.retry after the user chooses. The selection receipt preserves the current authorization. Manual sharing applies after a separate human handoff.",
       "reference_files": {
         "studio-compute-workflow": [
           "references/compute-discovery.md",
@@ -955,6 +969,7 @@
       "title": "Detailed input and graph authoring",
       "engines": [],
       "skills": ["studio-workflow-authoring"],
+      "tools": ["find_local_input_files", "import_workflow_input", "copy_project_inputs", "read_project_input", "write_project_input", "present_task"],
       "phase": "authoring",
       "status": "implemented_bundled_authoring",
       "reference_files": {
@@ -1031,6 +1046,7 @@
       "skills": [
         "studio-magus-cpu"
       ],
+      "reference_files": {"studio-magus-cpu": ["references/native-route.md"]},
       "tools": [
         "describe_engine",
         "list_projects",
@@ -1055,6 +1071,7 @@
       "skills": [
         "studio-magus-cpu"
       ],
+      "reference_files": {"studio-magus-cpu": ["references/native-route.md"]},
       "tools": [
         "describe_engine",
         "list_projects",
@@ -1065,7 +1082,8 @@
         "submit_run",
         "run_status",
         "collect_artifacts",
-        "read_log"
+        "read_log",
+        "resume_run"
       ],
       "status": "implemented_local_cpu_requires_explicit_environment_and_project",
       "phase": "authoring"
@@ -1118,6 +1136,14 @@
       "status": "implemented_local_cpu_requires_explicit_environment_and_project",
       "phase": "authoring"
     },
+    {"id":"magus.prepare","title":"MAGUS · Prepare input files","engines":["magus.prepare"],"skills":["studio-magus-cpu"],"tools":["describe_engine","prepare_run","validate_run","submit_run","run_status","collect_artifacts"],"status":"implemented_requires_authorized_environment","phase":"authoring"},
+    {"id":"magus.summary","title":"MAGUS · Summarize structures","engines":["magus.summary"],"skills":["studio-magus-cpu"],"tools":["describe_engine","prepare_run","validate_run","submit_run","run_status","collect_artifacts"],"status":"implemented_requires_authorized_environment","phase":"authoring"},
+    {"id":"magus.mutate","title":"MAGUS · Mutate seed structures","engines":["magus.mutate"],"skills":["studio-magus-cpu"],"tools":["describe_engine","prepare_run","validate_run","submit_run","run_status","collect_artifacts"],"status":"implemented_requires_authorized_environment","phase":"authoring"},
+    {"id":"magus.tool","title":"MAGUS tool · Surface operations and generation statistics","engines":["magus.tool"],"skills":["studio-magus-cpu"],"tools":["describe_engine","prepare_run","validate_run","submit_run","run_status","collect_artifacts"],"status":"implemented_requires_authorized_environment","phase":"authoring"},
+    {"id":"magus.update","title":"MAGUS · Build a pinned candidate offline","engines":["magus.update"],"skills":["studio-magus-cpu"],"tools":["describe_engine","prepare_run","validate_run","submit_run","run_status","collect_artifacts"],"status":"implemented_local_requires_authorized_environment","phase":"authoring"},
+    {"id":"magus.test","title":"MAGUS · Native software self-tests","engines":["magus.test"],"skills":["studio-magus-cpu"],"tools":["describe_engine","prepare_run","validate_run","submit_run","run_status","collect_artifacts"],"status":"implemented_requires_authorized_environment","phase":"authoring"},
+    {"id":"magus.checkpack","title":"MAGUS · Check plugins","engines":["magus.checkpack"],"skills":["studio-magus-cpu"],"tools":["describe_engine","prepare_run","validate_run","submit_run","run_status","collect_artifacts"],"status":"implemented_requires_authorized_environment","phase":"authoring"},
+    {"id":"magus.clean","title":"MAGUS · Clean a work copy","engines":["magus.clean"],"skills":["studio-magus-cpu"],"tools":["describe_engine","prepare_run","validate_run","submit_run","run_status","collect_artifacts"],"status":"implemented_requires_authorized_environment","phase":"authoring"},
     {
       "id": "magus.explain-error",
       "title": "MAGUS · Explain an error",

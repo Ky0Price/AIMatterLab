@@ -26,13 +26,15 @@
   "rules": {
     "zh-CN": [
       "以已保存SSH连接、实际Slurm分区和资源探测为准，不把官网示例当本集群配置。",
-      "科学参数与资源部署分离；保留真实job id、提交脚本和退出证据；连接中断为未知，不重提。"
+      "科学参数与资源部署分离；保留真实job id、提交脚本和退出证据；连接中断为未知，不重提。",
+      "MAGUS 搜索的生成子作业须与已核对的父作业同队列，并受审阅的并行数和总数上限约束。未知提交只核对原 Job ID。"
     ],
     "en": [
       "Use actual selected profile queue/partition/account/resources and sbatch syntax.",
       "Submission receipt/job ID is queued/submitted evidence, not running or scientific success.",
       "Verify compute-node runtime/artifact and input transfer separately from login-node probe.",
-      "Keep original run/job identity on disconnect; reconcile unknown and never auto-resubmit."
+      "Keep original run/job identity on disconnect; reconcile unknown and never auto-resubmit.",
+      "MAGUS search generation children use the verified parent queue and reviewed concurrency/total limits; reconcile the original job after a lost receipt."
     ]
   },
   "display_policy": {
@@ -45,43 +47,43 @@
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
     "observed_at": "2026-10-22T12:13:27.311726+00:00",
-    "rule_input_sha256": "f4a626c87674599fad92a772350005342355812eaeda682c4bf8bb24efd81979",
+    "rule_input_sha256": "840dfefa23fd83abfa31891bd59bcd6e10f4bc62cf0274ed47f640ab2f43a2bf",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "346e5eb4c63baf8f6c3988c147fa50242dd305096d9d232e6ef2a182d5f8aabd",
-        "bytes": 103411,
-        "observed_source": "development working tree, identified by whole-file SHA-256",
+        "sha256": "4b15a7d7be31a025cd50d7a8153907e804e3ef47578880b7f042e2b1904547f4",
+        "bytes": 112009,
+        "observed_source": "Merged development worktree, identified by whole-file SHA-256; ranges transferred from reviewed source.",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
           [
             421,
-            464
+            472
           ],
           [
-            754,
-            775
+            762,
+            785
           ],
           [
-            1240,
-            1350
+            1264,
+            1378
           ],
           [
-            1352,
-            1390
+            1382,
+            1426
           ],
           [
-            1414,
-            1431
+            1440,
+            1463
           ],
           [
-            1448,
-            1493
+            1477,
+            1523
           ]
         ],
         "read_scope": "Whole-file byte identity verified. Ranges locate supporting source; rule assertions remain limited to reviewed symbols, not a full source audit or runtime execution.",
-        "observed_on": "2026-11-27"
+        "observed_on": "2026-11-28"
       }
     ],
     "primary_references": [

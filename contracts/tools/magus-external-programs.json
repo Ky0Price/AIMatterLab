@@ -1,0 +1,17 @@
+{
+  "schema": "aimatterlab-magus-external-programs-v1",
+  "programs": ["abacus", "castep", "gaussian", "gmx", "gulp", "siesta", "mlp", "dp", "mace_run_train", "vasp", "vasp_confine", "lmp", "lmp_mtp", "pw", "dftb", "nep", "intermol", "magus_runtime", "bwrap"],
+  "serial_calculate": ["abacus", "castep", "gaussian", "gulp", "siesta", "mtp-noselect", "confine", "dp", "dp-noselect"],
+  "calculator_programs": {"mtp-noselect": "mlp", "confine": "vasp_confine", "dp-noselect": "dp"},
+  "calculator_files": {
+    "abacus": {"potential": "inputFold/ABACUS/species.upf"},
+    "castep": {"parameters": "inputFold/Castep/settings.param", "keywords": "inputFold/Castep/castep_keywords.json", "potential": "inputFold/Castep/Si_00PBE.usp"},
+    "confine": {"parameters": "inputFold/Confine/INCAR"},
+    "dp": {"model": "inputFold/DP/model.yaml"},
+    "dp-noselect": {"model": "inputFold/DP/model.yaml"},
+    "gaussian": {},
+    "gulp": {"potential": "inputFold/Gulp/gpot", "keywords": "inputFold/Gulp/goption.relax"},
+    "siesta": {"preset": "inputFold/SIESTA/preset.fdf", "potential": "inputFold/SIESTA/Si.psf"},
+    "mtp-noselect": {"potential": "inputFold/MTP/pot.mtp", "settings": "inputFold/MTP/mlip.ini"}
+  }
+}

@@ -4,7 +4,7 @@ import {scheduleOwnerId} from '../../../desktop/platform/schedule-owner.mjs';
 import path from 'node:path';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {terminalToolInput,sharedTerminalTools} from './shared-terminal.mjs';
-import {managedWorkerProject,originalBindingMatches} from './managed-compute-services.mjs';
+import {managedWorkerProject,observeManagedWorkerProject,originalBindingMatches} from './managed-compute-services.mjs';
 import {normalizeComputeAlias,resourceFingerprint} from './managed-compute-aliases.mjs';
 import {createManagedComputeIntent,genericComputeKind,requestsComputeName,canAskForResource,namesInChat} from './managed-compute-intent.mjs';
 import {MANAGED_SSH_SHELL_CAPACITY} from '../../../desktop/platform/terminal-service/managed-ssh-shells.mjs';
@@ -25,6 +25,9 @@ const leaseKey=(scope,resourceId)=>JSON.stringify([scope.provider,scope.threadId
 const ownerOf=scope=>({provider:scope.provider,threadId:scope.threadId});
 const projectOf=scope=>scope.projectId??null;
 const sourceFailure=code=>['managed_compute_service_changed','ssh_authentication_unconfirmed','ssh_connection_changed','ssh_connection_not_found','terminal_unavailable','terminal_service_changed','terminal_service_unknown','terminal_service_unavailable','terminal_service_failed'].includes(code);
+const healthFailure=code=>sourceFailure(code)||['managed_compute_worker_request_failed','worker_health_invalid','ssh_control_unavailable','ssh_master_unavailable','ssh_channel_unavailable',
+ 'ssh_service_identity_unavailable','ssh_service_identity_changed','ssh_service_registration_required','ssh_service_maintenance_required',
+ 'ssh_service_registration_identity_changed','service_request_unconfirmed'].includes(code);
 const projectObservationFailure=code=>['managed_compute_project_authentication_failed','managed_compute_project_observation_failed','managed_compute_project_receipt_invalid'].includes(code);
 const terminalGone=code=>['terminal_session_exited','terminal_saved_connection_changed','ssh_authentication_unconfirmed','ssh_connection_changed','ssh_connection_not_found'].includes(code);
 const terminalFailureCodes=new Set(['managed_compute_project_grant_required','managed_compute_terminal_not_supported','terminal_session_limit',
@@ -58,8 +61,8 @@ const terminalTools=sharedTerminalTools.map((item,index)=>({...item,
 }));
 const tools=Object.freeze([
  tool('list_compute_resources','List resources hosted by AIMatterLab. A listed SSH resource is authenticated. commandAvailable describes its scoped command entry; canAcquire describes conversation access. Acquire the needed capability before using the resource.',{},[],true),
- tool('acquire_compute_resource','Acquire the requested capability for this conversation. Use one selector: resource_id, profile_id, or the alias the human used. For SSH, command is the default where available, terminal opens an interactive channel, and service uses the registered worker. Follow target_selected and choice_required receipts. An ordinary chat can acquire access with the user’s delegation.',{resource_id:string,profile_id:string,alias:string,access:{type:'string',enum:['command','terminal','service']}}),
- tool('run_compute_command','Run one delegated command or batch on the acquired SSH command lease. Returns output, exit_code, cwd, and job_id when observed. Use an unchanged request_id when checking or retrying the same command. Reconcile an unconfirmed operation before sending a new request. A standalone cd updates only this conversation’s command directory. Environment changes apply to the current batch. Protected operations use desktop review. When present, approval_status distinguishes an explicit denial (denied), an expired review (expired), and a changed review context (changed). Prefer the worker for tracked workflows and jobs.',{
+ tool('acquire_compute_resource','Acquire the requested capability for this conversation. Use one selector: resource_id, profile_id, or the alias the human used. For SSH, command is the default where available, terminal opens an interactive channel, and service uses the registered worker. In a live chat, an unresolved target opens the AIMatterLab resource picker. Follow target_selected.retry after the user chooses. An ordinary chat can acquire access with the user’s delegation.',{resource_id:string,profile_id:string,alias:string,access:{type:'string',enum:['command','terminal','service']}}),
+ tool('run_compute_command','Run a delegated command or batch on the acquired SSH command lease. A bounded read such as ls, cat, or find can inspect any path the SSH account can read, including outside the workspace. Reuse the request_id for an identical read. Check the original receipt before retrying a write or submission whose outcome is unknown. A standalone cd changes this conversation’s command directory. Environment changes apply to the current batch. Protected operations use desktop review. Read output, exit_code, cwd, job_id and approval_status when returned. Prefer the worker for tracked workflows and jobs.',{
   resource_id:string,request_id:string,command:{type:'string',minLength:1,maxLength:8192}
  },['resource_id','request_id','command']),
  tool('release_compute_resource','Release this conversation’s command, terminal and service lease on this resource.',{resource_id:string},['resource_id']),
@@ -69,7 +72,7 @@ const tools=Object.freeze([
 /** App-owned active resources, independent of every renderer selection. `publish`,
  * `publishWsl`, `confirmAlias` and `recordUserTurn` are trusted desktop entry points. */
 export function createManagedComputeResources({terminal,profiles,aliases,services,selectionCatalog,taskSource=()=>null,restoreOwner,
- authorizeTerminal=()=>false,authorizeSchedule,authorizeRun,authorizeRunAction, onAcquired=()=>{},onChange=()=>{},
+ authorizeTerminal=()=>false,authorizeSchedule,authorizeRun,authorizeRunAction,requestRunApproval,requestTerminalApproval,offerResourcePicker=false,onAcquired=()=>{},onChange=()=>{},
  onConnectionLost=()=>{},onConnectionReplaced=()=>{},resourceWorkspace,serviceRegistration,terminalAuthorization,developerCompute,
  terminalPolicyRevision=()=>0,busy=()=>false,now=Date.now,uuid=randomUUID}){
  const resources=new Map(),leases=new Map(),publishing=new Map(),scheduledSweeps=new Map(),pendingAcquisitions=new Set();
@@ -133,7 +136,8 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     legacyRenewal(scope,resource);
    const developer=terminalPolicy!=='denied'&&developerAccess(scope,resource);
    const canAcquire=terminalPolicy===true||developer||terminalPolicy!=='denied'&&(continued||resource.service&&!scope.taskId)?true:resource.service&&scope.projectId?'verification_pending':false;
-   return {resource,entry:{...view(resource),canAcquire,acquired,...developer?{developerWorkspace:true}:{}}};
+   return {resource,entry:{...view(resource),canAcquire,acquired,...resource.serviceFailure?{serviceFailure:resource.serviceFailure}:{},
+    ...developer?{developerWorkspace:true}:{}}};
   }));
   liveScope(scope);
   const listed=entries.filter(({resource})=>visible(resource));
@@ -180,7 +184,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
        resourceId:resource.workspaceRegistration.resourceId,root:priorBinding.root,hostIdentity:priorBinding.hostIdentity});
      }catch{}
     }
-    resource.service=service;resource.serviceStatus='ready';delete resource.serviceError;
+    resource.service=service;resource.serviceStatus='ready';delete resource.serviceError;delete resource.serviceFailure;
     return service;
    }catch(error){
     if(resources.get(resource.resourceId)===resource){
@@ -323,11 +327,14 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   if(!resource||stopped||!saved(resource))return null;
   const existing=resource.service;
   if(existing){
-   try{await existing.verify();return existing;}
+   try{await existing.verify();}
    catch(error){
     if(resource.kind==='ssh'&&error?.message==='ssh_control_timeout')return null;
-    discardService(resource,existing);
+    if(!saved(resource)||resource.service!==existing)return null;
+    discardService(resource,existing,error,'health_check');
+    return prepareService(resource,{existingOnly});
    }
+   return saved(resource)&&resource.service===existing?existing:null;
   }
   return prepareService(resource,{existingOnly});
  }
@@ -398,12 +405,18 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const expected=resource.service;
   const assertCurrent=()=>{liveScope(scope);current(resource);if(resource.service!==expected)fail('managed_compute_service_changed');};
   assertCurrent();
-  if(required&&!expected)fail(resource.serviceError||'managed_compute_private_service_unavailable');
+  if(required&&!expected)failService(resource);
   try{return await managedWorkerProject(scope,resource,expected,assertCurrent);}
   catch(error){
-   if(sourceFailure(error.message))discardService(resource,expected);
-   if(!required&&(sourceFailure(error.message)||projectObservationFailure(error.message)))return null;
-   throw error;
+   liveScope(scope);current(resource);
+   if(resource.service!==expected)failService(resource,'managed_compute_service_changed');
+   const code=error?.message,healthLost=healthFailure(code);
+   if(healthLost)discardService(resource,expected,error,'project_observation');
+   if(!required)return null;
+   if(healthLost&&resource.serviceFailure)failService(resource,code);
+   throw Object.assign(Error(projectObservationFailure(code)?code:'managed_compute_project_observation_failed'),{
+    projectObservationStage:error?.projectObservationStage,projectObservationHttpStatus:error?.projectObservationHttpStatus,
+   });
   }
  }
  const eligibleProject=async(scope,resource,options)=>!!await projectGrant(scope,resource,options);
@@ -468,7 +481,8 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   if(action==='command'&&!commandAvailable(resource))return null;
   const retained=!choosing&&retainedLease(scope,resource);
   const lease=conversationLease(scope,resource);
-  let savedGrant=action==='inspect'?retained?.service??(lease?.command?retained?.command:readyShell(lease)?retained?.terminal:null):retained?.[action];
+  const currentServiceGrant=resource.service&&retained?.service?.sourceId===resource.service.id?retained.service:null;
+  let savedGrant=retained?.[action];
   if(acquiring&&savedGrant?.sourceId&&savedGrant.sourceId!==resource.service?.id)savedGrant=null;
   const priorTerminal=intent.continuesChannel(scope,resource,'terminal');
   const priorCommand=intent.continuesChannel(scope,resource,'command');
@@ -479,12 +493,13 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const canCheckProject=terminalRequest?terminal!=='denied':!!resource.service;
   const projectObservation={required:!choosing&&!!resource.service};
   let authority=null;
-  if(savedGrant){
-   if(grantScopeMatches(scope,savedGrant)&&(!savedGrant.sourceId||savedGrant.sourceId===resource.service?.id)){
-    const mode=savedGrant.authority;
-    if(mode==='conversation'&&terminal!=='denied'||mode==='desktop-project'&&terminal===true||
-       mode==='worker-project'&&canCheckProject&&await eligibleProject(scope,resource,projectObservation))authority=mode;
-   }
+  const savedGrants=action==='inspect'?[lease?.command?retained?.command:null,readyShell(lease)?retained?.terminal:null,currentServiceGrant].filter(Boolean):
+   savedGrant?[savedGrant]:[];
+  if(savedGrants.length){
+   const matching=savedGrants.filter(grant=>grantScopeMatches(scope,grant)&&(!grant.sourceId||grant.sourceId===resource.service?.id));
+   const independent=matching.find(grant=>grant.authority==='conversation'&&terminal!=='denied'||grant.authority==='desktop-project'&&terminal===true);
+   if(independent)authority=independent.authority;
+   else if(canCheckProject&&matching.some(grant=>grant.authority==='worker-project')&&await eligibleProject(scope,resource,projectObservation))authority='worker-project';
   }else if(chatAccess||terminal!=='denied'&&legacyRenewal(scope,resource)||terminal===true&&!scope.taskId)authority='conversation';
   else if(terminal===true)authority='desktop-project';
   else if(terminal!=='denied'&&developerAccess(scope,resource))authority='developer';
@@ -495,6 +510,27 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   return authority;
  }
  const allowed=async(...args)=>!!await authorization(...args);
+
+ async function canApproveTerminal(scope,resource,access){
+  const guarded=access==='command'?commandAvailable(resource):access==='terminal'&&typeof terminalAuthorization?.input==='function';
+  return !!requestTerminalApproval&&guarded&&!!resource.workspaceRegistration&&await authorizeTerminal(scope,resource)!=='denied';
+ }
+
+ async function terminalAuthority(scope,resource,access,check,signal){
+  const authority=await authorization(scope,resource,access,{acquiring:access==='command'});
+  if(authority)return authority;
+  if(!await canApproveTerminal(scope,resource,access))fail('managed_compute_project_grant_required');
+  check();await checkConnection(resource);check();
+  const workspace=resource.workspaceRegistration;
+  const approved=await requestTerminalApproval(scope,desktopView(resource),access,{signal});
+  check();
+  if(signal?.aborted)throw Object.assign(Error('operation_approval_interrupted'),{operationNotStarted:true});
+  if(approved!==true)throw Object.assign(Error('operation_declined_by_user'),{operationNotStarted:true});
+  const latest=resourceWorkspace.resolveHostedResourceWorkspace(workspace.resourceId,{profileId:resource.profileId,hostIdentity:workspace.hostIdentity});
+  if(!latest||latest.workspaceId!==workspace.workspaceId||latest.root!==workspace.root||latest.account!==workspace.account)fail('ssh_workspace_changed');
+  intent.recordChatChannel(scope,resource,access,{confirmed:true});
+  return 'conversation';
+ }
 
  function rememberChannel(scope,lease,access,authority){
   const {resource}=lease,record=resource.hosting;
@@ -515,10 +551,12 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
  }
 
  async function availableChoices(scope,kind,access){
-  const tested=await Promise.all([...resources.values()].filter(resource=>(!kind||resource.kind===kind)&&visible(resource)).map(async resource=>{
+  const excluded=new Set(intent.current(scope)?.excluded.map(item=>item.resourceId));
+  const tested=await Promise.all([...resources.values()].filter(resource=>(!kind||resource.kind===kind)&&visible(resource)&&!excluded.has(resource.resourceId)).map(async resource=>{
    const requested=access??defaultAccess(resource);
    if(requested==='service'&&!resource.service||shellAccess(requested)&&resource.kind!=='ssh'||requested==='command'&&!commandAvailable(resource))return null;
-   try{return await allowed(scope,resource,requested,{choosing:true})?resource:null;}catch(error){if(error.message==='managed_compute_context_changed')throw error;return null;}
+   try{return await allowed(scope,resource,requested,{choosing:true})||await canApproveTerminal(scope,resource,requested)?resource:null;}
+   catch(error){if(error.message==='managed_compute_context_changed')throw error;return null;}
   }));
   liveScope(scope);
   return tested.filter(resource=>resource&&resources.get(resource.resourceId)===resource);
@@ -540,6 +578,15 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
  function offeredChoices(proposal,eligible){
   return proposal.candidates.filter(option=>eligible.some(resource=>option.resourceId===resource.resourceId&&option.targetFingerprint===resource.targetFingerprint)).map(candidate);
  }
+ function selectedTarget(resource,access){
+  return {choice:{status:'target_selected',resource:candidate(resource),retry:{resource_id:resource.resourceId,...access?{access}:{}}}};
+ }
+ function proposedTarget(turn,proposal,eligible,access){
+  if(turn.answer)return selectedTarget(turn.answer.choice,access);
+  const candidates=offeredChoices(proposal,eligible);
+  if(!candidates.length)fail('managed_compute_no_eligible_resource');
+  return {choice:{status:'choice_required',...proposal.alias?{alias:proposal.alias}:{},candidates}};
+ }
  async function choose(scope,args,access){
   const alias=args.alias===undefined?null:normalizeComputeAlias(args.alias);
   if(args.alias!==undefined&&!alias)fail('managed_compute_invalid_request');
@@ -558,7 +605,12 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    const chosen=resources.get(answer.choice.resourceId);
    if(!chosen||chosen.targetFingerprint!==answer.choice.targetFingerprint)fail('managed_compute_choice_changed');
    if(resource===chosen||alias&&alias===answer.proposal.alias)return {resource:chosen,turn,answer};
-   return {choice:{status:'target_selected',resource:candidate(chosen),retry:{resource_id:chosen.resourceId,...access?{access}:{}}}};
+   return selectedTarget(chosen,access);
+  }
+  if(turn.pending){
+   const choices=await availableChoices(scope,undefined,access);
+   intent.assertTurn(scope,turn);
+   return proposedTarget(turn,turn.pending,choices,access);
   }
   const named=turn.named.length?turn.named:turn.retained;
   if(named.length||turn.ambiguous.length){
@@ -569,15 +621,16 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    }
    const choices=await availableChoices(scope,undefined,access);
    intent.assertTurn(scope,turn);
+   if(turn.answer)return selectedTarget(turn.answer.choice,access);
    const offered=offeredChoices({candidates:[...named,...turn.ambiguous]},choices);
    if(!offered.length)fail('managed_compute_choice_changed');
    if(named.length===1&&!turn.ambiguous.length){
-    return {choice:{status:'target_selected',resource:offered[0],retry:{resource_id:offered[0].resourceId,...access?{access}:{}}}};
+    return selectedTarget(offered[0],access);
    }
    return {choice:{status:'choice_required',candidates:offered}};
   }
-  if(held&&!turn.pending)return {resource};
-  if(!turn.pending&&(args.resourceId||args.profileId)&&developerAccess(scope,resource))return {resource,turn};
+  if(held)return {resource};
+  if((args.resourceId||args.profileId)&&developerAccess(scope,resource))return {resource,turn};
   const direct=alias??normalizeComputeAlias(resource?.name);
   if(saved&&resource&&direct&&namesInChat(turn.message,direct))return {resource,turn};
   if(!alias&&resource&&aliases){
@@ -591,12 +644,12 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const genericAlias=(alias&&genericComputeKind(alias)?alias:null)||resource&&groupMatch(turn,['集群','ssh','cluster','本地','wsl','local'],resource);
   const requested=genericAlias||alias;
   if(!requested||!(genericComputeKind(requested)?requestsComputeName(turn.message,requested):namesInChat(turn.message,requested))){
-   if(turn.pending||!canAskForResource(turn.message,turn.discovered))fail('managed_compute_user_instruction_required');
+   if(!canAskForResource(turn.message,turn.discovered,{offerResourcePicker}))fail('managed_compute_user_instruction_required');
    const alternatives=await availableChoices(scope,resource?.kind,access);
    intent.assertTurn(scope,turn);
    if(!alternatives.length)fail('managed_compute_no_eligible_resource');
    const proposal=intent.propose(scope,turn,{alias:null,save:false,candidates:alternatives.map(row=>({...candidate(row),targetFingerprint:row.targetFingerprint}))});
-   return {choice:{status:'choice_required',candidates:offeredChoices(proposal,alternatives)}};
+   return proposedTarget(turn,proposal,alternatives,access);
   }
   const kind=genericComputeKind(requested);
   // A known alias is never interpreted as a different running connection when
@@ -604,13 +657,12 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   if(saved&&!resource&&![...resources.values()].some(row=>row.profileId===saved.profileId))fail('managed_compute_resource_unavailable');
   const choices=await availableChoices(scope,kind,access);
   intent.assertTurn(scope,turn);
+  if(turn.pending)return proposedTarget(turn,turn.pending,choices,access);
   if(kind&&choices.length===1&&(!resource||choices[0]===resource))return {resource:choices[0],turn};
   if(!choices.length)fail('managed_compute_no_eligible_resource');
   const proposal=intent.propose(scope,turn,{alias:requested,previous:saved,save:!kind&&!!alias,
    candidates:choices.map(row=>({...candidate(row),targetFingerprint:row.targetFingerprint}))});
-  const candidates=offeredChoices(proposal,choices);
-  if(!candidates.length)fail('managed_compute_no_eligible_resource');
-  return {choice:{status:'choice_required',alias:requested,candidates}};
+  return proposedTarget(turn,proposal,choices,access);
  }
 
  function assertLease(scope,lease){
@@ -671,13 +723,19 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
 
  async function verifiedService(scope,resource,check,{acquiring=false}={}){
   const service=resource.service;
-  if(!service)fail(resource.serviceError||'managed_compute_private_service_unavailable');
+  if(!service)failService(resource);
   const policyCurrent=terminalPolicyGuard(scope,resource);
   const fresh=()=>{check();policyCurrent();if(resource.service!==service)fail('managed_compute_service_changed');};
   fresh();
   if(!await allowed(scope,resource,'service',{acquiring}))fail('managed_compute_project_grant_required');
   fresh();
-  try{await service.verify();}catch(error){if(sourceFailure(error.message))discardService(resource,service);throw error;}
+  try{await service.verify();}catch(error){
+   if(!(resource.kind==='ssh'&&error.message==='ssh_control_timeout')){
+    discardService(resource,service,error,'health_check');
+    if(resource.serviceFailure)failService(resource);
+   }
+   throw error;
+  }
   fresh();
   const authority=await authorization(scope,resource,'service',{acquiring});
   if(!authority)fail('managed_compute_project_grant_required');
@@ -815,7 +873,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    ...serviceReady?{retry:{resource_id:resource.resourceId,access:'service'}}:{}};
  }
 
- async function acquire(scope,args){
+ async function acquire(scope,args,{signal}={}){
   exact(args,['resourceId','profileId','alias','access']);
   if(args.alias===undefined&&args.resourceId===undefined&&args.profileId===undefined||
      args.resourceId!==undefined&&(typeof args.resourceId!=='string'||! /^(?:ssh|wsl):[A-Za-z0-9_-]{1,100}$/.test(args.resourceId))||
@@ -831,6 +889,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    if(args.resourceId!==undefined&&args.resourceId!==resource.resourceId||args.profileId!==undefined&&args.profileId!==resource.profileId)fail('managed_compute_invalid_request');
    const check=()=>{
     liveScope(scope);current(resource);
+    if(signal?.aborted)throw Object.assign(Error('operation_approval_interrupted'),{operationNotStarted:true});
     if(turn)intent.assertTurn(scope,turn);
     if(request.forgotten||request.cancelled.has(resource.resourceId))fail('managed_compute_resource_lease_changed');
    };
@@ -865,8 +924,8 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     if(access==='command'){
      if(!commandAvailable(resource))fail('managed_compute_command_not_supported');
      const policyCurrent=terminalPolicyGuard(scope,resource);
-     const authority=await authorization(scope,resource,'command',{acquiring:true});
-     if(!authority)fail('managed_compute_project_grant_required');
+     const fresh=()=>{check();policyCurrent();};
+     const authority=await terminalAuthority(scope,resource,'command',fresh,signal);
      check();await checkConnection(resource);check();policyCurrent();
      const lease=selectedLease()??openLease(),reused=lease.command;
      try{
@@ -884,7 +943,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     if(resource.kind!=='ssh')fail('managed_compute_terminal_not_supported');
    const policyCurrent=terminalPolicyGuard(scope,resource);
    const fresh=()=>{check();policyCurrent();};
-    if(!await allowed(scope,resource,'terminal'))fail('managed_compute_project_grant_required');
+    await terminalAuthority(scope,resource,'terminal',fresh,signal);
     fresh();await checkConnection(resource);fresh();
     // Keep the verified target and requested capability across a mode change.
     // The shell still has to return its own independent ready receipt.
@@ -972,7 +1031,9 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
 
  async function resolveLease(scope,resourceId,action='service'){
   liveScope(scope);
-  const rows=[...leases.values()].filter(lease=>equal(lease.scope,ownerOf(scope))&&lease.projectId===projectOf(scope)&&hasLease(lease)&&(!resourceId||lease.resource.resourceId===resourceId));
+  const rows=[...leases.values()].filter(lease=>equal(lease.scope,ownerOf(scope))&&lease.projectId===projectOf(scope)&&
+   (hasLease(lease)||!shellAccess(action)&&lease.service&&lease.resource.serviceFailure&&saved(lease.resource))&&
+   (!resourceId||lease.resource.resourceId===resourceId));
   if(rows.length!==1)fail(rows.length?'managed_compute_resource_choice_required':'managed_compute_resource_lease_required');
   const lease=rows[0];
   assertLease(scope,lease);
@@ -984,7 +1045,9 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const service=lease.resource.service;
   if(action==='terminal'&&!readyShell(lease))fail('managed_compute_resource_lease_required');
   if(action==='command'&&!lease.command)fail('managed_compute_resource_lease_required');
-  if(!shellAccess(action)&&lease.service&&lease.service!==service)fail('managed_compute_service_changed');
+  if(!shellAccess(action)&&lease.service&&lease.service!==service){
+   if(action!=='inspect'||service||!hasLease(lease))failService(lease.resource,'managed_compute_service_changed');
+  }
   let grant;
   if(action==='service'){
    if(retainedLease(scope,lease.resource)?.service&&!await allowed(scope,lease.resource,'service'))fail('managed_compute_project_grant_required');
@@ -1156,20 +1219,35 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   await remove(resource);
  }
 
- function discardService(resource,expected){
+ function serviceFailureError(resource,code){
+  const diagnosis=resource.serviceFailure;
+  const reason=diagnosis?'managed_compute_private_service_unavailable':resource.serviceError||'managed_compute_private_service_unavailable';
+  return Object.assign(Error(code??reason),diagnosis?{serviceFailure:diagnosis}:{});
+ }
+ function failService(...args){throw serviceFailureError(...args);}
+ function discardService(resource,expected,error,step){
   if(!expected||resource.service!==expected)return;
+  const reason=healthFailure(error?.message)?error.message:'service_failure_unclassified';
+  resource.serviceFailure=Object.freeze({channel:'job_service',observed_at:new Date(now()).toISOString(),step,reason});
   resource.service=null;resource.serviceStatus='unavailable';expected.close?.();changed();
  }
  async function anchored(resource,service,method,target,data,mcp=false,timeoutMs,beforeDispatch){
   current(resource);
-  if(resource.service!==service||!service)fail('managed_compute_private_service_unavailable');
+  if(resource.service!==service||!service)failService(resource);
   if(!['GET','POST'].includes(method)||typeof target!=='string'||!/^\/(?:api\/[a-z0-9_/-]+|mcp)$/.test(target)||target.includes('//')||mcp!==(target==='/mcp'))fail('managed_compute_invalid_request');
+  let step='health_check';
   try{
-   const result=await service.forward(method,target,data,mcp,timeoutMs,beforeDispatch);
+   const result=await service.forward(method,target,data,mcp,timeoutMs,health=>{
+    beforeDispatch?.(health);step='worker_request';
+   });
    current(resource);
    if(resource.service!==service)fail('managed_compute_service_changed');
    return result;
-  }catch(error){if(sourceFailure(error.message))discardService(resource,service);throw error;}
+  }catch(error){
+   if(healthFailure(error.message))discardService(resource,service,error,step);
+   if(resource.serviceFailure)throw Object.assign(error,{message:'managed_compute_service_changed',serviceFailure:resource.serviceFailure});
+   throw error;
+  }
  }
  function listSources({scheduleReady=false}={}){
   const sources=[];
@@ -1191,23 +1269,44 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
  }
 
  async function inspectService(scope,resourceId,{probeScheduler=false}={}){
-  const {lease,service,policyCurrent}=await resolveLease(scope,resourceId,'inspect'),resource=lease.resource;
-  const check=()=>{assertLease(scope,lease);assertResourceIntent(scope,resource);if(resource.service!==service)fail('managed_compute_service_changed');};
-  const grant=service&&await projectGrant(scope,resource);
+  const {lease,service:expected,policyCurrent}=await resolveLease(scope,resourceId,'inspect'),resource=lease.resource;
+  let service=expected;
+  const check=()=>{assertLease(scope,lease);assertResourceIntent(scope,resource);if(resource.service!==service)failService(resource,'managed_compute_service_changed');};
+  const checkProject=()=>{check();policyCurrent();};
+  const project=await observeManagedWorkerProject(scope,resource,service,checkProject).catch(error=>{
+   checkProject();
+   const code=error?.message;
+   const step=error?.projectObservationStage,httpStatus=error?.projectObservationHttpStatus;
+   if(healthFailure(code)){
+    discardService(resource,service,error,'project_observation');
+    service=null;
+    return {access:'unobserved',reason:'service_unavailable',step,httpStatus};
+   }
+   const reason=code==='managed_compute_project_authentication_failed'?'authentication_failed':
+    code==='managed_compute_project_receipt_invalid'?'invalid_receipt':
+    'request_failed';
+   return {access:'unobserved',reason,step,httpStatus};
+  });
+  const grant=project.grant;
   const terminalAvailable=!!readyShell(lease)&&await allowed(scope,resource,'terminal');
+  const commandUsable=lease.command&&await allowed(scope,resource,'command');
   if(!terminalAvailable&&!await allowed(scope,resource,'inspect'))fail('managed_compute_project_grant_required');
   check();
   const result={resource_id:resource.resourceId,kind:resource.kind,service_status:resource.serviceStatus,
-   terminal_available:terminalAvailable,project_access:!scope.projectId?'no_project':grant?'authorized':service?'not_granted':'unobserved',
+   command_available:commandUsable,...resource.serviceFailure?{service_failure:resource.serviceFailure,
+    next_step:'Verify the job service on the original resource and reacquire access: service there before repeating the read.'}:{},
+   terminal_available:terminalAvailable,project_access:project.access,
+   ...scope.projectId?{project_id:scope.projectId}:{},
+   ...project.reason?{project_access_reason:project.reason}:{},
+   ...project.step?{project_access_step:project.step}:{},
+   ...project.httpStatus?{project_access_http_status:project.httpStatus}:{},
    environment_ids:grant?.environmentIds||[],cluster_ids:grant?.clusterIds||[]};
   if(!probeScheduler)return result;
   if(!await allowed(scope,resource,'inspect'))fail('managed_compute_project_grant_required');
   if(!service?.schedulerInspection)return {...result,scheduler:{status:'unavailable',reason:service?'inspection_not_advertised':'service_unavailable',
-   next_step:terminalAvailable?'Use the returned conversation terminal for a bounded scheduler query.':'Inspect this resource’s service in the desktop.'}};
-  const response=await anchored(resource,service,'POST',schedulerInspectionPath,{},false,15000,()=>{
-   check();
-   if(!grant)policyCurrent();
-  });
+   next_step:commandUsable?'Use the authorized command channel on this resource for a bounded scheduler query.':
+    terminalAvailable?'Use the returned conversation terminal for a bounded scheduler query.':'Inspect this resource’s service in the desktop.'}};
+  const response=await anchored(resource,service,'POST',schedulerInspectionPath,{},false,15000,checkProject);
   if(!await allowed(scope,resource,'inspect'))fail('managed_compute_project_grant_required');
   check();
   if(response?.status!==200)fail('managed_compute_worker_request_failed');
@@ -1247,8 +1346,8 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const ref={sourceId:service.id,resourceId:resource.resourceId,runId,kind,action};
   await assertRun(scope,resource,service,runId,kind);
   check();
-  const intent=()=>{if(authorizeRunAction?.(scope,ref)!==true)fail('managed_compute_run_intent_required');};
-  intent();
+  const authorized=()=>authorizeRunAction?.(scope,ref)===true;
+  if(!authorized()&&!requestRunApproval)fail('managed_compute_run_intent_required');
   const capability=monitoredSubmit?'managed_submit_monitor_schema':action==='cancel'?'managed_run_action_schema':null;
   const requireCapability=health=>{if(capability&&health?.[capability]!==1)fail('managed_compute_worker_update_required');};
   requireCapability(service.health);
@@ -1261,17 +1360,29 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    if(!grant)fail('managed_compute_project_grant_required');
    // Observation is passive. In particular, cluster/status can poll the
    // scheduler and cannot substitute for the current immutable worker record.
-   const observation=await anchored(resource,service,'POST',cluster?'/api/cluster/observation':'/api/run/status',{run_id:runId},false,10000,check);
-   check();
-   const run=observation.data;
-   if(observation.status!==200||run?.id!==runId||run.project_id!==scope.projectId||
-      !(cluster?grant.clusterIds.includes(run.cluster_id):grant.environmentIds.includes(run.environment_id)))fail('managed_compute_run_source_changed');
-   if(run.status==='unknown'||run.studio_workflow_binding||run.managed_child||run.superseded_by)fail('managed_compute_run_state_unconfirmed');
-   if(action==='cancel'){
-    if(!['queued','running'].includes(run.status)||run.cancel_requested||cluster&&!/^[0-9]+$/.test(run.job_id||''))fail('managed_compute_run_state_unconfirmed');
-   }else if(!['draft','ready'].includes(run.status)||run.submit_attempted||run.job_id||dispatchedRunActions.has(JSON.stringify([runKey,'submit'])))fail('managed_compute_run_state_unconfirmed');
+   const observe=async()=>{
+    const observation=await anchored(resource,service,'POST',cluster?'/api/cluster/observation':'/api/run/status',{run_id:runId},false,10000,check);
+    check();
+    const run=observation.data;
+    if(observation.status!==200||run?.id!==runId||run.project_id!==scope.projectId||
+       !(cluster?grant.clusterIds.includes(run.cluster_id):grant.environmentIds.includes(run.environment_id)))fail('managed_compute_run_source_changed');
+    if(run.status==='unknown'||run.studio_workflow_binding||run.managed_child||run.superseded_by)fail('managed_compute_run_state_unconfirmed');
+    if(action==='cancel'){
+     if(!['queued','running'].includes(run.status)||run.cancel_requested||cluster&&!/^[0-9]+$/.test(run.job_id||''))fail('managed_compute_run_state_unconfirmed');
+    }else if(!['draft','ready'].includes(run.status)||run.submit_attempted||run.job_id||dispatchedRunActions.has(JSON.stringify([runKey,'submit'])))fail('managed_compute_run_state_unconfirmed');
+    return run;
+   };
+   const run=await observe();
+   let approvalCurrent;
+   if(!authorized()&&requestRunApproval){
+    approvalCurrent=await requestRunApproval(scope,ref,run,view(resource),{signal:data.signal});
+    check();
+    if(approvalCurrent&&!equal(await observe(),run))fail('managed_compute_run_state_unconfirmed');
+   }
    const beforeDispatch=observed=>{
-    check();intent();requireCapability(observed);
+    check();
+    if(approvalCurrent?approvalCurrent()!==true:!authorized())fail('managed_compute_run_intent_required');
+    requireCapability(observed);
     // The worker has its own durable reservation under its Store lock. This
     // app also suppresses uncertain duplicate actions before they reach it.
     if(action!=='validate')dispatchedRunActions.add(attemptKey);
@@ -1299,7 +1410,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
  }
 
  async function serviceRequest(scope,data){
-  exact(data,['resourceId','method','target','data','mcp','timeoutMs','checkCurrent','beforeScheduleDispatch','onDispatch'],['resourceId','method','target']);
+  exact(data,['resourceId','method','target','data','mcp','timeoutMs','checkCurrent','beforeScheduleDispatch','onDispatch','signal'],['resourceId','method','target']);
   const {lease,service,grant}=await resolveLease(scope,data.resourceId,'service'),resource=lease.resource;
   const check=()=>{assertLease(scope,lease);assertResourceIntent(scope,resource);data.checkCurrent?.();};
   const payload=data.data;
@@ -1345,9 +1456,9 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const resource=resources.get(choice.resourceId);
   return !!resource&&resource.targetFingerprint===choice.targetFingerprint&&visible(resource);
  }
- function confirmQuestionChoice(scope,data){
+ function bindComputeChoice(scope,offered){
   liveScope(scope);
-  return intent.confirmQuestionChoice(scope,data,choice=>currentChoice(scope,choice));
+  return intent.bindComputeChoice(scope,offered,choice=>currentChoice(scope,choice));
  }
  function bindResourceQuestion(scope,question){
   liveScope(scope);
@@ -1433,8 +1544,8 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
      // The broker timed out before forwarding the health request. Keep the
      // verified source so the next operation can check the same channel again.
      if(resource.kind==='ssh'&&error?.message==='ssh_control_timeout')return;
-     discardService(resource,service);
-     if(resource.kind!=='ssh')await remove(resource);
+     discardService(resource,service,error,'health_check');
+     if(resource.kind!=='ssh'&&!resource.service)await remove(resource);
     }
    }
    if(resource.pendingRecovery)await recoverLeases(resource);
@@ -1460,6 +1571,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    resource.name=saved.name;
    resource.serviceStatus='configuration_required';
    delete resource.serviceError;
+   delete resource.serviceFailure;
    const hosted=hosting.get(saved.id);
    if(hosted)resource.hosting=hosted;
    updated=true;
@@ -1512,17 +1624,17 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   return Promise.allSettled([...resources.values()].map(resource=>remove(resource,{preserve:true})));
  }
  const owns=name=>tools.some(tool=>tool.name===name);
- function callTool(name,args,scope){
+ function callTool(name,args,scope,options){
   if(name==='list_compute_resources'){exact(args,[]);return list(scope);}
   if(name==='acquire_compute_resource'){
    exact(args,['resource_id','profile_id','alias','access']);
-   return acquire(scope,Object.fromEntries(Object.entries(args).map(([key,value])=>[{resource_id:'resourceId',profile_id:'profileId'}[key]??key,value])));
+   return acquire(scope,Object.fromEntries(Object.entries(args).map(([key,value])=>[{resource_id:'resourceId',profile_id:'profileId'}[key]??key,value])),options);
   }
   if(name==='release_compute_resource'){exact(args,['resource_id'],['resource_id']);return release(scope,{resourceId:args.resource_id});}
   if(name==='run_compute_command')return runCommand(scope,args);
   return callTerminalTool(name,args,scope);
  }
  return {publish,publishWsl,noteLogin,restoreHosted,restorePublished,configureService,serviceStatus,updateService,snapshot,list,acquire,release,resolveLease,resolveSkillLibrary,resolveService,inspectService,capture,needsExplicitResource,callTerminalTool,callTool,owns,tools:()=>tools,
-  terminalTools:()=>terminalTools,serviceRequest,listSources,eligibleProject,eligibleForWake,refreshService,revokeConnection,confirmConnectionClosed,confirmAlias,confirmQuestionChoice,bindResourceQuestion,endDeveloperAccess,isDeveloperWorkspace,
+  terminalTools:()=>terminalTools,serviceRequest,listSources,eligibleProject,eligibleForWake,refreshService,revokeConnection,confirmConnectionClosed,confirmAlias,bindComputeChoice,bindResourceQuestion,endDeveloperAccess,isDeveloperWorkspace,
   recordUserTurn,sweep,stop,touch,forget,forgetProfile,assertProfileEnvironmentUpdate,profileEnvironmentUpdated,consoleEntries,observeConsoleLease,observeConsoleService,releaseFromConsole,detachLocalFromConsole};
 }

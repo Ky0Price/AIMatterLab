@@ -6,7 +6,7 @@ function providerToolSchema(tool){const schema=structuredClone(tool.inputSchema)
 export const name='studio-dsh-policy';
 export const inject=['tools','systemPrompt','appReady','llm','agents'];
 const READ=new Set(['search_software_docs','read_software_docs','search_scientific_literature','project_skill_catalog','read_project_skill','write_project_skill','describe_engine','inspect_compute_resource','compute_readiness','discover_local_environments','read_project_input','read_pygas_workflow','read_custom_cv','scientific_skill_catalog','read_scientific_skill','diagnose_tools','suggest_parameters','search_materials_project','list_source_projects','inspect_source_project','inspect_pygas_catalog','inspect_environment_api','collect_cluster_artifacts','read_cluster_input','read_cluster_result','read_cluster_skill','cluster_browse','list_clusters','probe_cluster','cluster_run_status','cluster_read_log','list_workflows','list_projects','list_environments','list_runs','probe_environment','read_runtime_guide','run_status','read_log','collect_artifacts','inspect_asset','read_run_input','read_artifact','list_shared_terminals','read_shared_terminal','write_shared_terminal']);
-const DRAFT=new Set(['copy_project_inputs','draft_local_environment','propose_custom_cv','import_materials_project','create_structure','render_pygas_workflow','present_task','draft_cluster_setup','prepare_cluster_run','create_workflow','prepare_run','resume_run','write_project_input']);
+const DRAFT=new Set(['copy_project_inputs','find_local_input_files','import_workflow_input','draft_local_environment','propose_custom_cv','import_materials_project','create_structure','render_pygas_workflow','present_task','draft_cluster_setup','prepare_cluster_run','create_workflow','prepare_run','resume_run','write_project_input']);
 const EXECUTE=new Set(['validate_run','submit_run','cancel_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run','reconcile_run']);
 const MANAGED=new Set(['list_compute_resources','acquire_compute_resource','release_compute_resource','run_compute_command','list_compute_terminals','read_compute_terminal','write_compute_terminal','inspect_compute_service','prepare_compute_run','read_compute_run_status','read_compute_run_log','validate_compute_run','submit_compute_run','cancel_compute_run','list_task_schedules','task_schedule_status','attach_task_schedule','stop_task_schedule']);
 // The desktop resource controller checks the acquired resource and current project.
@@ -14,7 +14,6 @@ const MANAGED=new Set(['list_compute_resources','acquire_compute_resource','rele
 for(const tool of ['list_resource_tools','discover_resource_tool_scripts','plan_resource_tool_setup','read_resource_tool_setup'])MANAGED.add(tool);
 const prefix='mcp__gpusampling__';
 export const DSH_QUESTION_TOOL=prefix+'ask_user_question';
-export const DSH_RESOURCE_QUESTION_PREFIX='studio-resource-';
 export const DSH_CONTROL_METHOD='studio/dshControl';
 const questionSchema={type:'object',additionalProperties:false,required:['question','options'],properties:{
  question:{type:'string',minLength:1,maxLength:1500,description:'Direct question in the user’s language.'},
@@ -73,26 +72,6 @@ async function ask(ctx,exec,question){
  return (await ctx.userQuestions.ask({agent:exec.agent,signal:exec.signal,questions:[question]})).answers[0];
 }
 
-function resourceChoiceReceipt(result){
- if(result?.isError||result?.content?.length!==1||result.content[0]?.type!=='text')return null;
- try{
-  const value=JSON.parse(result.content[0].text);
-  return value?.status==='choice_required'&&Array.isArray(value.candidates)&&value.candidates.length&&
-   value.candidates.every(v=>typeof v?.name==='string'&&v.name.trim()&&typeof v.resourceId==='string')?value:null;
- }catch{return null;}
-}
-
-async function askResource(ctx,exec,receipt,access){
- const duplicateNames=new Set(receipt.candidates.map(resource=>resource.name)).size!==receipt.candidates.length;
- const options=receipt.candidates.map(resource=>({label:duplicateNames?`${resource.name} (${resource.resourceId})`:resource.name,resourceId:resource.resourceId}));
- const id=DSH_RESOURCE_QUESTION_PREFIX+randomUUID();
- send('studio/dshResourceQuestion',{sessionId:String(exec.agent.session.id),id,options});
- const answer=await ask(ctx,exec,{id,question:'选择本次操作的计算资源',options:options.map(({label})=>({label}))});
- const choice=options.find(option=>option.label===answer.selected[0]);
- if(!choice)return textResult({...receipt,user_answer:answer.custom});
- return textResult({status:'target_selected',resource:receipt.candidates.find(v=>v.resourceId===choice.resourceId),retry:{resource_id:choice.resourceId,...access?{access}:{}}});
-}
-
 export async function apply(ctx,config){
  try{
   await installPolicy(ctx,config);
@@ -135,15 +114,13 @@ async function installPolicy(ctx,config){
     const violations=validateJsonSchemaValue(schema,args,'arguments');if(violations.length)throw Error(violations.join('; '));
     if(!dshToolAllowed(tool.name,config.workflow))throw Error('This operation is unavailable in the current AIMatterLab conversation');
     if(tool.name==='present_task'&&args.task_id!==config.taskId)throw Error('The proposal belongs to another workflow');
-    const response=await rpc('tools/call',{name:tool.name,arguments:args},exec.signal);
-    const choice=config.interactiveQuestions&&tool.name==='acquire_compute_resource'&&resourceChoiceReceipt(response);
-    return choice?askResource(ctx,exec,choice,args.access):response;
+    return rpc('tools/call',{name:tool.name,arguments:args},exec.signal);
    }}));
   }
  }
  const inventory=(scope,toolSet)=>checkDshInventory(ctx.tools.schemas(scope,toolSet).map(t=>t.name),expected);
  ctx.tools.guard(exec=>expected.has(exec.name??exec.tool?.name)?undefined:'Only the verified AIMatterLab tools are available');
- const instructions=config.interactiveQuestions?config.instructions+'\n\nUse '+DSH_QUESTION_TOOL+' for a choice between plausible queues, approaches, or other next steps when the user’s preference is needed. For an ambiguous hosted compute resource, call acquire_compute_resource to obtain its candidate list. Its choice_required result opens the resource picker while the tool waits. Follow the retry fields of a target_selected receipt. A submitted option explicitly choosing a listed resource in a general question also identifies the target. Continue the original acquisition using its resource_id and the requested access. Use a custom answer to guide the next action. A selection requires no repeated chat message. The acquisition checks the requested capability and current project permissions.':config.instructions;
+ const instructions=config.interactiveQuestions?config.instructions+'\n\nUse '+DSH_QUESTION_TOOL+' for a choice between plausible queues, approaches, or other next steps when the user’s preference is needed. For an ambiguous hosted compute resource, call acquire_compute_resource. AIMatterLab opens the resource picker while the tool waits. A submitted option explicitly choosing a listed resource in a general question also identifies the target. Continue the original acquisition using target_selected.retry. Use a custom answer to guide the next action.':config.instructions;
  ctx.systemPrompt.section({name:'studio:instructions',order:0,text:instructions,interpolate:false,complete:true});
  ctx.on('system-prompt/assemble',async(assembly,context,next)=>{inventory(context.scope,context.toolSet);return next();});
  const openTurns=installTurnControl(ctx,steerDshAgent);

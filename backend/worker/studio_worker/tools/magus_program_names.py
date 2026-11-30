@@ -1,0 +1,5 @@
+# Generated from contracts/tools/magus-external-programs.json.
+PROGRAMS = ["abacus","castep","gaussian","gmx","gulp","siesta","mlp","dp","mace_run_train","vasp","vasp_confine","lmp","lmp_mtp","pw","dftb","nep","intermol","magus_runtime","bwrap"]
+BACKENDS = ["abacus","castep","gaussian","gulp","siesta","mtp-noselect","confine","dp","dp-noselect"]
+CALCULATOR_FILES = {"abacus":{"potential":"inputFold/ABACUS/species.upf"},"castep":{"parameters":"inputFold/Castep/settings.param","keywords":"inputFold/Castep/castep_keywords.json","potential":"inputFold/Castep/Si_00PBE.usp"},"confine":{"parameters":"inputFold/Confine/INCAR"},"dp":{"model":"inputFold/DP/model.yaml"},"dp-noselect":{"model":"inputFold/DP/model.yaml"},"gaussian":{},"gulp":{"potential":"inputFold/Gulp/gpot","keywords":"inputFold/Gulp/goption.relax"},"siesta":{"preset":"inputFold/SIESTA/preset.fdf","potential":"inputFold/SIESTA/Si.psf"},"mtp-noselect":{"potential":"inputFold/MTP/pot.mtp","settings":"inputFold/MTP/mlip.ini"}}
+CALCULATOR_PROGRAMS = {"mtp-noselect":"mlp","confine":"vasp_confine","dp-noselect":"dp"}

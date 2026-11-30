@@ -1,25 +1,33 @@
 ---
 name: studio-magus-cpu
-description: Prepare and run MAGUS CPU generation, calculation, search and diagnostics on the selected local or tested scheduler environment.
+description: Prepare and run native MAGUS operations in an authorized WSL environment or a tested SSH queue.
 ---
 
 # MAGUS in AIMatterLab
 
-Use MAGUS for an explicit MAGUS request or a selected MAGUS function. The supported scientific methods are bulk generation and serial EMT/Lennard-Jones calculations and searches. Do not replace an ML, GPU or DFT request with a CPU approximation. No nested scheduling or restart is defined by this adapter.
+Generic calculate/search: see [native route](references/native-route.md) for plugin parameters, model catalog and CPU/one-GPU SSH recipes. Code integrated; production validation pending.
 
-**Local WSL.** Use `describe_engine`, `list_projects` and `list_environments` to identify the function and authorized target. `read_runtime_guide` with `engine: magus.doctor` returns the registration observation, not a functional test. Use actual project files in `prepare_run.spec.inputs` (staged filename → authorized source path). Use `gpu: 0` for CPU, the project's time limit, and one idempotency key per intentional attempt. Keep source and environment registration separate from project grants.
+`resume_run`: key, generation, hashes. No QE/trainer/hull restart.
 
-| Function | Staged files | Parameters and observed outputs |
+WSL `prepare_run.spec.inputs`, CPU `gpu:0`. PaMagus: `use_parallel:true`, `num_para_generator`, `num_para_calc` (1–2), `rand_ratio`; no ML/queue.
+
+| Function | Inputs and options | Check |
 | --- | --- | --- |
-| `magus.generate` | `config.yaml`, optional `formula-pool.txt` or `seed.vasp` | `workers` 1 or 2. Omit `number` to get 10 random structures, or one seeded structure per `OffspringCreator.guestperiod.ratios` pair in order. An explicit seeded count must match the number of pairs. Read `gen.traj`. |
-| `magus.calculate` | `config.yaml`, `structures.traj`, one template per calculator stage | `mode: scf` or `relax` (default). Read finite energies and forces in `out.traj`. |
-| `magus.search` | `config.yaml`, stage templates, optional `formula-pool.txt` | `log.txt`, `results/genN.traj`, `results/selectionN.json` and `search-results.json`. Small host–guest searches also produce `host_guest_history.json`; report unpaired candidates as observed. |
-| `magus.validate` | `config.yaml`; structures for `calculate`, stage files as applicable | `target: generate`, `calculate` or `search` (default); `report.json` is preflight, not a calculation. |
-| `magus.doctor` | Empty mapping | Local CPU diagnostics use `scheduler: none`; read `report.json`. |
-| `magus.explain-error` | `log.txt` | A nonempty `matched` report and native exit 1 are a diagnostic hit. An unmatched log is not a diagnosis. |
+| `magus.generate` | `config.yaml`, pool/seed; `workers` 1–2, `chunk_size`. `molMode:true`: `inputMols` = `blocks/*.xyz`; pool × formula = block counts. | `gen.traj`, geometry. SSH `generate-layer-pool`, `generate-molecular-pool` (2 XYZ). |
+| `magus.calculate` | `config.yaml`, `structures.traj`, stages; `mode`, `pressure`. EMT/LJ SCF: `pressure_report:true`. `lammps`: `lmp`, metal `in.scf`; `potential.eam.alloy`. | `out.traj`: E,F; LAMMPS stress GPa, z-sorted. |
+| `magus.search` | `config.yaml`, stages, optional `formula-pool.txt`. Ehull: WSL `binary_hull:true` or SSH `search-binary-emt`; EMT, `formulaType: var`. | `log.txt`, `results/genN.traj`, `results/selectionN.json`, `search-results.json`. Host–guest: check `host_guest_history.json` and unpaired frames. |
+| `magus.validate` | `config.yaml`, `target: generate/calculate/search`; calculate: bind structures. | `report.json`: preflight. |
+| `magus.doctor` | No inputs, `scheduler: none`. | `report.json`, environment observation. |
+| `magus.test` | `totest`: suite/glob (`*`: all); BeautifulReport. | `selftest-results.json`: counts, cases, HTML hash. Empty/inconsistent fails. |
+| `magus.update` | Offline candidate: `force`, `user`. | `update-candidate.json`: commit, CLI, imports; no switch. |
+| `magus.explain-error` | `log.txt`. | `matched` + exit 1. |
 
-Each stage needs `calculator: emt` or `lj`, a unique simple `jobPrefix` and `mode: serial` in `MainCalculator`. Supply actual `inputFold/<jobPrefix>/emt.yaml` or `lj.yaml`. Ask for unresolved scientific choices. ASE trajectory positions are in angstroms, energy in eV and forces in eV/angstrom. For a seeded request use one unconstrained single-element bulk POSCAR. `HGDectector` takes integer 0 or 1; omitted with an explicit host–guest operator enables recognition.
+Stages: distinct `jobPrefix`, `mode: serial`. `inputFold/<jobPrefix>/`: `emt.yaml`, `lj.yaml`; DFTB+ SCC: `dftb.yaml`, H/C ordered `A-B.skf`; `xtb.yaml`: nonperiodic, P=0; SSH `calculate-xtb`; `tblite.yaml`: SCF, fixed-cell relax/search; SSH `{calculate,search}-tblite`. `nep-noselect`: `nep.txt`; check hash, PyNEP, elements. `qe`/`espresso`: UPF v2, `pw.scf`/`pw.relax`; fixed cell, free ions. SSH `calculate-qe[-relax]`/`search-qe`: `pw`,`bwrap`. `qe-search.json`: parents, enthalpies, selections. Host–guest seed: unconstrained elemental POSCAR; `HGDectector`: 0/1.
 
-**Choose execution according to delegation.** Prepare/validate a draft when the user asks for review; do not submit it until requested. For an explicitly delegated standalone calculation, use `submit_run` within the existing project authorization. Read `run_status`, `collect_artifacts` and `read_log`. Recover the original ID after interruption; never replay an unknown submission. For a reusable chain, bind `magus.generate.structures → magus.calculate.structures`, separate `config` inputs, and `template-<jobPrefix>-<emt|lj>` files. Use the produced artifact and its hash, not a guessed path.
+`use_smfr:true`: bind `formula-pool.txt`, `spg_miner`/`frag_gen`, pymatgen. Compare pooled vs used fragments. SSH: `search-smfr[-nep]`. `use_ml:true`: separate MainCalculator/MLCalculator; fixed `nep-noselect` writes `results/mlrawN.traj` without training. Local GPU: `{use_ml:true, train_nep:true}`, authorized GPU, registered `nep`, serial `MLCalculator: {calculator: nep}`, labeled `inputFold/<jobPrefix>/train.xyz`. QE: `DFTScf:true`, `pw.scf`, UPF. `DFTRelax:true` instead: add `pw.relax` for terminal labels. SSH: `search-qe[-relax]-train-nep`, one GPU, `pw`,`nep`,`bwrap`. `qe-training.json`: labels and models. Native test=train; NEP labels are not DFT. VASP needs its licensed binary, PAW library, `calculator: vasp`, `inputFold/<jobPrefix>/INCAR` and optional KPOINTS; preflight only.
 
-**SSH resource.** Discover the specific environment's active `private.magus-…` using its resource tool library; never substitute the local WSL registration. Under custom tool configuration the resource CPU templates prefill the function, files and minimal test. The selected queue Python must already import the pinned editable MAGUS source. Test and activate on the chosen scheduler and obtain the project grant before using the private node in a confirmed graph. Read the allocated job receipt (`native_exit_code`, actual files and checks); a fixture, shell login or local run does not establish production readiness.
+**Structures:** `magus.mutate`: config, seed, `operators`, `number` → `offspring.traj`. `inputslab`: `Ref/inputslab.vasp`, 3–4 z `slices` → `Ref/layerslices.traj`; `mine-substrate`: last frame and layer groups. `getslab`: `input.yaml`, layers, `Ref/refslab.traj` → `slab.vasp` (geometry, not relaxation). `prepare`, `summary`, `checkpack` and `clean` report to `native-report.txt`. `summary`: `ternary_hull:true`, `var:true`, 3 elemental `boundary`, labeled trajectories with pure ends. Clean only run copies. `analyze`: `results/{good,rawN}.traj`, `generations`, `plot`, `excel`, `labels`; report H vs total E.
+
+**Execution:** Review; `submit_run` if delegated. `run_status`, `collect_artifacts`, `read_log`: same ID; no replay. Graph: `magus.generate.structures → magus.calculate.structures`; separate configs, `template-<jobPrefix>-<emt|lj|tblite|xtb>` or `model-<jobPrefix>-nep`. Verify producer and digest.
+
+**SSH:** Run a MAGUS job → authorized project/queue → bind files, review, submit. Recent MAGUS jobs → interrupted search → review new restart draft. `generate-workers[-pool]`, `search-pa[-nep]`: one allocation. `search-queue[-ml-nep]`: separate generation jobs; review fanout/total, same queue, 1 CPU per child. Fixed NEP: `private.magus-search-nep`, `private.magus-calculate-nep`. ML: `private.magus-search-ml-nep`. Training: `search-train-nep` or `search-queue-train-nep` (CPU mlpool); register `nep`, one parent GPU, reference model and labeled `train-ML-xyz`. Include pool chunks in the total. Collect `magus_training`, loss and data. Distinguish actual site results from setup tests and simulated queues.

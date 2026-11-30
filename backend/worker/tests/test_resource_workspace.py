@@ -110,10 +110,13 @@ class ResourceWorkspaceTests(unittest.TestCase):
         validation = remote / '.studio/validate.py'
         program = ('from pathlib import Path; Path("inside.txt").write_text("computed"); '
                    'Path("../execution-check.json").write_text("result replaced")')
+        from studio_worker.compute.bound_cluster import invocation,source_digest
+        argv=[sys.executable,'-c',program]
+        bound=invocation(argv,{'executable_sha256':source_digest(sys.executable)}, {}, remote, {'kind':'configuration','id':'fixture'},None)
         run = {'job_name':'isolated-job','remote_directory':str(remote),'nonce':'fixture',
                'cluster_snapshot':{'scheduler':'slurm','environment':{'executables':{'python':sys.executable}}},
                'resources':{'queue':'fixture','cpus':1,'memory_mb':128,'seconds':20,'gpus':0},
-               'bound_invocation':{'owner':{'kind':'configuration','id':'fixture'}},'command':[sys.executable,'-c',program]}
+               'bound_invocation':bound,'command':argv}
         validation.write_text('from pathlib import Path\nPath("execution-check.json").write_text("validated")\n')
         result = subprocess.run(['/bin/bash', '-c', batch_script(run)], cwd=remote, timeout=25, capture_output=True)
         if result.returncode == 125:

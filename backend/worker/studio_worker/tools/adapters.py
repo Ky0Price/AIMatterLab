@@ -8,10 +8,12 @@ from studio_worker.infrastructure.util import run_json, digest
 from studio_worker.tools import magus_adapter as magus
 LEGACY_ENGINES = ("gpumd.neb", "gpumd.md", "pydyn.md", "pygas.build", "bias.validate", "gpumd.sampling",
            "pydyn.sampling", "nep.train", "nep.eval", "nep.analyze", "hotpp.train", "hotpp.eval",
-           "hotpp.export", "pygas.reweight", "pygas.opes-reweight", "trajectory.density")
+           "hotpp.export", "pygas.reweight", "pygas.opes-reweight", "trajectory.density",
+           "hotham.datasets", "hotham.train", "hotham.eval", "hotham.export", "hotham.diagonalize")
 ENGINES = LEGACY_ENGINES + magus.ENGINES
 # Installer-only fixed scripts are not scientific engine choices or defaults.
 SUPPORTED_ENGINES = ENGINES + ("installation.check",)
+HOTHAM_PREDICTION_MODES = {"hotham.train": (-1, 0), "hotham.eval": (1,), "hotham.export": (2,)}
 # Migration set: declaration-driven prepare is the default for routes whose production argv
 # is parity-checked against this adapter. A declaration may replace only argv construction;
 # the built-in adapter still validates inputs, parameters, walkers and numerical controls.
@@ -46,6 +48,7 @@ def process_env(environment, gpu=None, *, base=None):
 
 def allocated_gpu(run):
     """Legacy GPU ordinals remain unchanged; fixed CPU checks reserve no GPU."""
+    if magus.trains_nep(run) or magus.inference_gpu(run):return run.get('gpu')
     return None if run.get("engine") in ("installation.check","trajectory.density",*magus.ENGINES) else run.get("gpu")
 
 
@@ -54,7 +57,10 @@ def run_process_env(run):
     bound = (run.get("studio_workflow_binding") or {}).get("schema_version")==2
     base = {"PATH":os.defpath,"LANG":"C","LC_ALL":"C"} if bound else None
     if run.get("engine") in magus.ENGINES:
-        return magus.process_environment(run["environment_snapshot"], lambda env, gpu: process_env(env, gpu, base=base))
+        env=magus.process_environment(run["environment_snapshot"], lambda env, ordinal: process_env(env, ordinal, base=base),gpu=gpu,inference=magus.inference_gpu(run))
+        if run['engine']=='magus.tool' and (run.get('parameters') or {}).get('mode')=='analyze':
+            env.update(MPLBACKEND='Agg',MPLCONFIGDIR=str(Path(run['directory'])/'mpl-cache'))
+        return env
     return process_env(run["environment_snapshot"], "" if gpu is None else gpu, base=base)
 
 
@@ -279,6 +285,17 @@ class Adapter:
         if engine == "nep.train":
             self.require(assets, ("nep.in", "train.xyz", "test.xyz"))
             return [self.executable(environment, "nep")]
+        if engine.startswith("hotham."):
+            python = self.executable(environment, "python")
+            if engine == "hotham.datasets":
+                self.require(assets, ("generate_dataset.py",))
+                return [python, "generate_dataset.py"]
+            if engine == "hotham.diagonalize":
+                self.require(assets, ("diagonal.py",))
+                return [python, "diagonal.py", "-diag"]
+            self.require(assets, ("hotham-input.yaml",))
+            return [python, "-m", "torch.distributed.run", "--standalone", "--nproc_per_node=1",
+                    "-m", "hotham.entrypoints.main", "hotham-input.yaml"]
         if engine == "hotpp.train":
             self.require(assets, ("input.yaml",))
             command = [self.executable(environment, "hotpp"), "train", "-i", "input.yaml", "-o", "model"]
@@ -305,6 +322,18 @@ class Adapter:
             return [self.executable(environment, "pygas"), "reweight", p["bias_file"], "GASGaussian.txt", "fes.yaml"]
         self.require(assets, ("OPES_COLVAR", "fes.yaml"))
         return [self.executable(environment, "pygas"), "opes-reweight", "OPES_COLVAR", "fes.yaml"]
+
+    def hotham_mode_contract(self, environment, directory):
+        """The same upstream executable runs all three tasks. The YAML selects its operation."""
+        result = run_json(self.executable(environment, "python"), SCIENTIFIC, "hotham-mode",
+                          {"path": str(Path(directory) / "hotham-input.yaml")},
+                          process_env(environment), timeout=30)
+        modes = HOTHAM_PREDICTION_MODES[self.engine]
+        if result["prediction"] not in modes:
+            allowed = " or ".join(map(str, modes))
+            raise ValueError(f"{self.engine} requires hotham-input.yaml with prediction: {allowed}")
+        return {"status": "passed", "prediction": result["prediction"],
+                "scope": "HotHam operation selected by the execution input", "scientific_status": "not_run"}
 
     def input_contract(self, spec, directory):
         """Compare declared simple GPUMD controls with the actual immutable input.
@@ -342,7 +371,13 @@ class Adapter:
             if not values or actual!=float(p[key]):raise ValueError("Declared scientific parameter differs from run.in: "+key)
             checked.append(key)
         if "temperature" in p:
-            values=[float(v) for r in rows if len(r)>3 and r[0]=="ensemble" and r[1].startswith(("nvt","npt")) for v in r[2:4]]
+            values=[]
+            for row in rows:
+                if len(row) < 4 or row[0] != "ensemble" or not row[1].startswith(("nvt", "npt")):
+                    continue
+                offset = 3 if row[2] == "temp" else 2
+                if len(row) >= offset + 2:
+                    values.extend(float(value) for value in row[offset:offset + 2])
             if not values or any(v!=float(p["temperature"]) for v in values):raise ValueError("Declared temperature differs from run.in")
             checked.append("temperature")
         return {"status":"passed" if checked else "not_run", "checked_fields":checked, "scope":"declared simple GPUMD input controls only"}
@@ -357,6 +392,8 @@ class Adapter:
             validate_controls(spec.get("parameters", {}), self.engine)
         runtime = self.runtime_check(environment)
         p, directory = spec.get("parameters", {}), Path(directory)
+        if self.engine in HOTHAM_PREDICTION_MODES:
+            return {**self.hotham_mode_contract(environment, directory), "native_runtime": runtime}
         if not execution_only:
             self.input_contract(spec,directory)
         if self.engine == "installation.check":
@@ -490,7 +527,9 @@ class Adapter:
             raise ValueError("Select at most 100 explicit artifact names for hash snapshots")
         selected = set(hash_names or [])
         assets = []
-        for path in sorted(root.rglob("*")):
+        # The candidate's Python installation is an environment, not a scientific artifact tree.
+        paths=(root/name for name in ('update-candidate.json','update-native.log')) if self.engine=='magus.update' else sorted(root.rglob('*'))
+        for path in paths:
             try:
                 if path.is_symlink() or not path.is_file() or root not in path.resolve().parents:
                     continue

@@ -43,7 +43,7 @@ test('experience-round2 private read reconciles an unknown successful save witho
 });
 test('experience-round2 private read error preserves edits and explicit source adoption changes only the draft baseline',async()=>{
  const env=workflowExperienceEnvironment(),calls=[],props={...privateCv(),...callbacks};let h,fail=true,saved={...props.entry,parameterValues:{epsilon:.7},expected:{...props.entry.expected,revision:'agent-edited'}};
- props.onReload=async options=>{calls.push({read:options});if(fail)throw Error('Read unavailable');h.props({entry:saved});return saved;};props.onSave=async(_spec,values,expected)=>{calls.push({save:values,expected});};h=env.mount(custom,props);await h.flush();h.find(node=>node.props?.label==='custom.parameter.epsilon').props.onChange(.3);await h.flush();h.id('custom-read-saved').props.onClick();await h.flush();assert.equal(h.find(node=>node.props?.label==='custom.parameter.epsilon').props.value,.3);assert(h.nodes().some(node=>node.props?.role==='alert'&&h.text(node).includes('Read unavailable')));
+ props.onReload=async options=>{calls.push({read:options});if(fail)throw Error('Read unavailable');h.props({entry:saved});return saved;};props.onSave=async(_spec,values,expected)=>{calls.push({save:values,expected});};h=env.mount(custom,props);await h.flush();h.find(node=>node.props?.label==='custom.parameter.epsilon').props.onChange(.3);await h.flush();h.id('custom-read-saved').props.onClick();await h.flush();assert.equal(h.find(node=>node.props?.label==='custom.parameter.epsilon').props.value,.3);assert.match(h.text(h.find(node=>node.props?.title==='私有 CV 操作未完成').props.details),/Read unavailable/);
  fail=false;h.id('custom-read-saved').props.onClick();await h.flush();h.id('custom-read-different');assert.equal(h.id('custom-primary').props.disabled,true);assert.match(h.text(h.id('custom-draft-reconcile')),/0.7/);assert.match(h.text(h.id('custom-draft-reconcile')),/0.3/);h.id('custom-continue-local').props.onClick();await h.flush();assert.equal(h.id('custom-primary').props.disabled,false);assert.equal(calls.filter(call=>call.save).length,0);h.id('custom-primary').props.onClick();await h.flush();assert.equal(calls.at(-1).expected.revision,'agent-edited');assert.equal(calls.at(-1).save.epsilon,.3);h.unmount();
 });
 test('experience-round2 explicit saved-version choice discards only this private draft without a write',async()=>{
@@ -80,6 +80,74 @@ test('a retained stage draft also guards the legacy execute handler until explic
 
 test('plan discard restores the saved record and removes its retained draft without IPC',async()=>{
  const env=workflowExperienceEnvironment(),initial={...env.load('frontend/features/workflows/workflow-catalog.mjs').createPlan('sampling'),id:'saved-plan',name:'Saved name'};const h=mountPlan(env,{initial});await h.flush();h.find(node=>node.type==='input'&&node.props.type===undefined).props.onChange({target:{value:'Local name'}});await h.flush();h.id('plan-discard').props.onClick();await h.flush();assert.equal(h.find(node=>node.type==='input'&&node.props.type===undefined).props.value,'Saved name');assert.equal(h.id('plan-discard').props.disabled,true);h.unmount();const reopened=mountPlan(env,{initial});await reopened.flush();assert.equal(reopened.find(node=>node.type==='input'&&node.props.type===undefined).props.value,'Saved name');reopened.unmount();
+});
+
+test('the plan discard toast restores the exact local draft through Undo without IPC',async()=>{
+ const env=workflowExperienceEnvironment(),plan=env.load('frontend/features/workflows/workflow-catalog.mjs').createPlan('sampling');
+ const original={...plan,id:'saved-plan',name:'Saved plan'};
+ const h=mountPlan(env,{initial:original});
+ const name=()=>h.find(node=>node.type==='input'&&node.props.type===undefined);
+ await h.flush();
+ name().props.onChange({target:{value:'Edited name'}});
+ await h.flush();
+ h.find(node=>node.type==='textarea'&&node.props.rows===3).props.onChange({target:{value:'Keep these recovery notes'}});
+ await h.flush();
+ // Prompt state and draft storage stay local throughout discard and restoration.
+ const drafted=sessionStore(env).readSessionDraft(JSON.stringify(['workflow-plan','sampling',original.id]));
+ h.id('plan-discard').props.onClick();await h.flush();
+ assert.equal(name().props.value,'Saved plan');
+ const undo=env.toasts.at(-1);
+ assert.equal(undo.testId,'workflow-plan-discarded');
+ assert.equal(undo.duration,8000);
+ assert.equal(undo.action.label,'撤销');
+ undo.action.onClick();await h.flush();
+ assert.deepEqual(sessionStore(env).readSessionDraft(JSON.stringify(['workflow-plan','sampling',original.id])).value,drafted.value);
+ assert.equal(name().props.value,'Edited name');
+ assert.equal(env.toasts.at(-1).severity,'success');
+ h.unmount();
+});
+
+test('an older plan discard cannot overwrite newer input or restore over a different editor',async()=>{
+ const env=workflowExperienceEnvironment(),base=env.load('frontend/features/workflows/workflow-catalog.mjs').createPlan('sampling');
+ const h=mountPlan(env,{initial:{...base,id:'plan-a',name:'Plan A'}});
+ const name=()=>h.find(node=>node.type==='input'&&node.props.type===undefined);
+ const edit=async value=>{name().props.onChange({target:{value}});await h.flush();};
+ const discard=async()=>{h.id('plan-discard').props.onClick();await h.flush();return env.toasts.at(-1).action.onClick;};
+ await h.flush();await edit('First discarded revision');
+ const older=await discard();
+ await edit('Newer local input');older();await h.flush();
+ assert.equal(name().props.value,'Newer local input');
+ assert(env.dismissedToasts.has(1));
+ const newer=await discard();
+ older();await h.flush();assert.equal(name().props.value,'Plan A');
+ newer();await h.flush();assert.equal(name().props.value,'Newer local input');
+ const stale=await discard();
+ h.unmount();
+ const other=mountPlan(env,{initial:{...base,id:'plan-b',name:'Plan B'}});
+ await other.flush();stale();await other.flush();
+ assert.equal(other.find(node=>node.type==='input'&&node.props.type===undefined).props.value,'Plan B');
+ assert.equal(sessionStore(env).readSessionDraft(JSON.stringify(['workflow-plan','sampling','plan-a'])),undefined);
+ other.unmount();
+});
+
+test('a saved plan and its temporary navigation alias restore together unless one was edited since discard',async()=>{
+ const env=workflowExperienceEnvironment(),store=sessionStore(env),base=env.load('frontend/features/workflows/workflow-catalog.mjs').createPlan('sampling');
+ const pending={...base,id:'a-saved-id',name:'Original local edits'};
+ const seed=JSON.stringify(['workflow-plan','sampling','new']),saved=JSON.stringify(['workflow-plan','sampling',pending.id]);
+ store.writeSessionDraft(seed,pending);store.writeSessionDraft(saved,pending);
+ const h=mountPlan(env);
+ await h.flush();h.id('plan-discard').props.onClick();await h.flush();
+ assert.equal(store.readSessionDraft(seed),undefined);assert.equal(store.readSessionDraft(saved),undefined);
+ env.toasts.at(-1).action.onClick();await h.flush();
+ assert.deepEqual(store.readSessionDraft(seed).value,pending);assert.deepEqual(store.readSessionDraft(saved).value,pending);
+ h.id('plan-discard').props.onClick();await h.flush();
+ const stale=env.toasts.at(-1).action.onClick;
+ const other=store.writeSessionDraft(seed,{...base,name:'Newer input from another entry'});
+ store.clearSessionDraft(seed,other.version);
+ stale();await h.flush();
+ assert.equal(store.readSessionDraft(seed),undefined);assert.equal(store.readSessionDraft(saved),undefined);
+ assert.equal(env.toasts.at(-1).severity,'info');
+ h.unmount();
 });
 
 test('private library drafts remain discoverable without blocking an unrelated attached definition',async()=>{

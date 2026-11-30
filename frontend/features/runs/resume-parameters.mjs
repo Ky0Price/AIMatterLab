@@ -20,6 +20,7 @@ export function parseResumeParameters(source,{forSubmission=false,translate=valu
 }
 
 export function missingResumeInput(engine,parameters){
+ if(engine==='magus.search')return Object.keys(parameters).length?'MAGUS 续算从原作业读取配置和检查点，无需额外参数。':null;
  const names=parameters.checkpoint_files;
  if(names==null||names===''||Array.isArray(names)&&(!names.length||names.some(name=>typeof name!=='string'||!name)))return '请填写 checkpoint_files 中的实际文件名。';
  const lacks=name=>Array.isArray(names)&&!names.includes(name);

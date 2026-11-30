@@ -201,7 +201,7 @@ class ResourceTools:
 
     def _public(self, row):
         keys = ('id', 'resource_id', 'workspace_id', 'route', 'status', 'stage', 'revision', 'plan_sha256',
-                'manifest', 'target', 'install_root', 'activity', 'build', 'test', 'activation_id', 'skill', 'supply', 'message',
+                'manifest', 'target', 'install_root', 'activity', 'build', 'test', 'activation_id', 'skill', 'supply', 'message', 'magus_trainer', 'magus_qe', 'magus_programs',
                 'onboarding')
         return {key:deepcopy(row[key]) for key in keys if key in row}
 
@@ -235,9 +235,8 @@ class ResourceTools:
             if row['resource_id'] == data['resource_id'] and (not data.get('project_id') or row['target']['project_id'] == data['project_id']):
                 setups.append(self._public(row))
         visible = set()
-        for project in self.store.list('project'):
-            if data.get('project_id') and data['project_id'] != project['id']:
-                continue
+        projects = [p for p in self.store.list('project') if not data.get('project_id') or data['project_id'] == p['id']]
+        for project in projects:
             for cluster_id in project['policy'].get('clusters', []):
                 profile = profiles.get(cluster_id)
                 if not profile:
@@ -257,8 +256,11 @@ class ResourceTools:
             for item in profiles.values() if not data.get('project_id') or item['id'] in visible
         ]
         from studio_worker.tools.magus_queue_recipes import recipes
+        from studio_worker.tools import magus_resource_jobs as jobs
+        magus_recipes = recipes(Path(workspace['root'])/'workfile')
         return {'setups':sorted(setups, key=lambda row:row['id']), 'targets':targets, 'schedulers':schedulers,
-                'magus_recipes':recipes(Path(workspace['root'])/'workfile'),
+                'magus_jobs':jobs.choices(self.service, workspace, magus_recipes, projects),
+                'magus_recent':jobs.recent(self.service, workspace, projects), 'magus_recipes':magus_recipes,
                 'workfile_root':str(Path(workspace['root'])/'workfile')}
 
     def discover(self, data):
@@ -291,6 +293,16 @@ class ResourceTools:
         target, project, profile, effective, allocation = _target(
             self.service, data['project_id'], data['cluster_id'], data.get('queue_target_id'),
             duration(definition), definition['test'].get('resources', {}))
+        from . import magus_fixed_models as fixed
+        if plan:=fixed.RECIPES.get(definition['id']):
+            if definition['source'].get('executable')==str(Path(__file__).with_name(fixed.DRIVER).resolve()) and (allocation['gpus']!=int(plan[1]=='cuda') or definition.get('dependencies')!=['bwrap'] or not effective['environment']['executables'].get('bwrap')):raise ValueError('Register bubblewrap and select the required CPU or one-GPU allocation for this offline model')
+        if definition['id'] in ('magus-search-queue','magus-search-queue-ml-nep','magus-search-queue-train-nep'):
+            from .magus_child_service import plan as child_plan
+            child_plan({**definition['parameters'],**definition['test'].get('parameters',{})})
+            if not effective['environment']['executables'].get('bwrap') or project['policy']['max_concurrent']<2:
+                raise ValueError('Register bwrap and allow a parent allocation plus at least one generation child on this queue')
+            if data.get('prior_run_id'):
+                raise ValueError('Test child dispatch on this resource; a serial search receipt does not verify nested generation')
         if target['environment_id'] != data['environment_id']:
             raise ValueError('Selected scheduler environment differs from the reviewed choice')
         source = definition['source']
@@ -322,6 +334,15 @@ class ResourceTools:
                    'allocation':allocation, 'project_revision':project['revision'], 'profile_version':profile['version'],
                    'environment_sha256':environment_hash(effective), 'fixtures':fixtures, 'installed_source':installed,
                    'prior_run_id':prior}
+        from studio_worker.tools.magus_queue_recipes import reviewed_trainer
+        from studio_worker.tools.magus_queue_recipes import reviewed_pw
+        pw=reviewed_pw(definition,effective,allocation)
+        if pw:preview['magus_qe']=pw
+        from .magus_queue_recipes import reviewed_programs as queue_identity
+        if programs:=queue_identity(definition,effective):preview['magus_programs']=programs
+        trainer = reviewed_trainer(definition, effective, allocation)
+        if trainer:
+            preview['magus_trainer'] = trainer
         if onboarding is not None:
             preview['onboarding'] = onboarding
         plan_sha256 = fingerprint(preview)
@@ -364,6 +385,16 @@ class ResourceTools:
         if ((selected, project['revision'], profile['version'], allocation, environment_hash(effective)) !=
                 (target, row['project_revision'], row['profile_version'], row['allocation'], row['environment_sha256'])):
             raise ValueError('The project grant, queue or environment changed; review a new configuration')
+        if row.get('magus_programs'):
+            from .magus_queue_recipes import reviewed_programs as queue_identity
+            if queue_identity(definition,effective)!=row['magus_programs']:raise ValueError('Reviewed external program changed on the selected resource')
+        if row.get('magus_qe'):
+            from studio_worker.tools.magus_queue_recipes import reviewed_pw
+            if reviewed_pw(definition,effective,allocation)!=row['magus_qe']:raise ValueError('The registered pw.x changed after review; prepare a new configuration')
+        if row.get('magus_trainer'):
+            from studio_worker.tools.magus_queue_recipes import reviewed_trainer
+            if reviewed_trainer(definition, effective, allocation) != row['magus_trainer']:
+                raise ValueError('The registered NEP trainer changed after review; prepare a new configuration')
         return project, effective
 
     def start(self, data):
@@ -713,6 +744,26 @@ class ResourceTools:
                   any(files[str(base/name)]['sha256'] != digest for name, digest in onboarding['support'].items())):
                 raise ValueError('The entrypoint or supporting files differ from the selected tool package')
         prefix, version = _closure(command, executable, files, definition.get('interpreter'), effective, definition.get('dependencies', []))
+        if row.get('magus_programs'):
+            from .magus_native_plan import RECIPES as native_recipes
+            for name,program in row['magus_programs'].items():
+                path=effective['environment']['executables'][name]
+                if definition['id'] in native_recipes:
+                    observed=file_receipt(path)
+                    if any(observed[k]!=program[k] for k in ('path','sha256','size')):raise ValueError('Native program changed since review: '+name)
+                    version['files'][path]=observed['sha256'];version['resolved_files'][path]=observed['path']
+                if version['files'].get(path)!=program['sha256'] or version['resolved_files'].get(path)!=program['path']:raise ValueError('External program differs from the reviewed closure: '+name)
+            version['magus_programs']=row['magus_programs']
+        if row.get('magus_qe'):
+            pw=row['magus_qe'];path=effective['environment']['executables']['pw']
+            if version['files'].get(path)!=pw['sha256'] or version['resolved_files'].get(path)!=pw['path']:raise ValueError('Queue pw.x differs from the reviewed program')
+            version['magus_qe']=pw
+        if row.get('magus_trainer'):
+            trainer = row['magus_trainer']
+            dependency = effective['environment']['executables']['nep']
+            if version['files'].get(dependency) != trainer['sha256'] or version['resolved_files'].get(dependency) != trainer['path']:
+                raise ValueError('The queue NEP trainer differs from the reviewed dependency')
+            version['magus_trainer'] = trainer
         version['version'] = definition['version']
         if source['kind'] != 'installed':
             install_root = str(Path(row['install_root']).resolve(strict=True))
@@ -725,7 +776,22 @@ class ResourceTools:
         argv = prefix + args_for(definition, parameters)
         key = fingerprint([row['resource_id'], row['workspace_id'], row['manifest'], row['target'], row['environment_sha256'],
                            row['allocation'], row['fixtures'], version])
-        prior = self._explicit_prior(row, argv, version, inputs) or self._reuse(row, key)
+        from . import magus_fixed_models as fixed
+        tested_model=definition['id'] in fixed.RECIPES and version.get('tool_executable')==str(Path(__file__).with_name(fixed.DRIVER).resolve())
+        from . import magus_phase_plan as phase
+        tested_phase=definition['id']==phase.RECIPE and version.get('tool_executable')==str(Path(__file__).with_name(phase.DRIVER).resolve())
+        from . import magus_lammps_plan as lmp
+        tested_lmp=definition['id'] in lmp.RECIPES and version.get('tool_executable')==str(Path(__file__).with_name(lmp.DRIVER).resolve())
+        from . import magus_kim_plan as kim
+        tested_kim=definition['id'] in kim.RECIPES and version.get('tool_executable')==str(Path(__file__).with_name(kim.DRIVER).resolve())
+        from . import magus_dataset_plan as ds
+        tested_ds=definition['id'] in ds.RECIPES and version.get('tool_executable')==str(Path(__file__).with_name(ds.DRIVER).resolve())
+        from . import magus_dftb_plan as dftb
+        tested_dftb=definition['id']==dftb.RECIPE and version.get('tool_executable')==str(Path(__file__).with_name(dftb.DRIVER).resolve())
+        if tested_dftb or tested_ds or tested_kim or tested_lmp or tested_phase or tested_model or (definition['id'] in ('magus-calculate-tblite','magus-search-tblite','magus-calculate-xtb','magus-calculate-ani','magus-search-binary-emt') and version.get('tool_executable')==str(Path(__file__).with_name('magus_queue.py').resolve())):
+            if row.get('prior_run_id'):raise ValueError('Test the currently selected scientific environment on the compute node before activation')
+            prior=None  # Its optional Python libraries are observed in this test, not at setup-plan time.
+        else:prior = self._explicit_prior(row, argv, version, inputs) or self._reuse(row, key)
         if prior:
             row = self._save(row, git=receipt, version=version, command_prefix=prefix, test_key=key)
             self._activate(row, prior, reused=True)
@@ -785,6 +851,76 @@ class ResourceTools:
             return
         _verify_files(row['version'])
         definition = row['manifest']
+        from . import magus_dftb_plan as dftb
+        if definition['id']==dftb.RECIPE and row['version'].get('tool_executable')==str(Path(__file__).with_name(dftb.DRIVER).resolve()):
+            meta,data=stable_file_snapshot(Path(run['remote_directory'])/'simulation'/dftb.RUNTIME,include_bytes=True,max_bytes=MAX_TEST_TEXT)
+            if meta['sha256']!=outputs['runtime']['sha256']:raise ValueError('DFTB+ binding changed after setup')
+            version={**row['version'],'magus_dftb':json.loads(data)};dftb.checked(version);row={**row,'version':version}
+        from . import magus_lammps_plan as lmp
+        if (style:=lmp.RECIPES.get(definition['id'])) and row['version'].get('tool_executable')==str(Path(__file__).with_name(lmp.DRIVER).resolve()):
+            meta,data=stable_file_snapshot(Path(run['remote_directory'])/'simulation'/lmp.BINDING,include_bytes=True,max_bytes=MAX_TEST_TEXT)
+            if meta['sha256']!=outputs['runtime']['sha256']:raise ValueError('LAMMPS compute-node binding changed after the configuration run')
+            version={**row['version'],'magus_lammps':json.loads(data)};lmp.check_activation(style,version);row={**row,'version':version}
+        from . import magus_kim_plan as kim
+        if definition['id'] in kim.RECIPES and row['version'].get('tool_executable')==str(Path(__file__).with_name(kim.DRIVER).resolve()):
+            meta,data=stable_file_snapshot(Path(run['remote_directory'])/'simulation'/kim.RUNTIME,include_bytes=True,max_bytes=MAX_TEST_TEXT)
+            if meta['sha256']!=outputs['runtime']['sha256']:raise ValueError('OpenKIM compute-node identity changed after the configuration test')
+            row={**row,'version':{**row['version'],'magus_kim':kim.binding(json.loads(data))}}
+        from . import magus_native_plan as native
+        if (op:=native.RECIPES.get(definition['id'])):
+            meta,data=stable_file_snapshot(Path(run['remote_directory'])/'simulation'/native.REPORT,include_bytes=True,max_bytes=MAX_TEST_TEXT);q=json.loads(data)
+            if meta['sha256']!=outputs['report']['sha256'] or (q['review']['plan']['function'],q['review']['plan']['device'])!=op:raise ValueError('Native route or allocation differs from the reviewed setup')
+            # This setup confirms the shared route, not every selectable scientific plugin.
+        from . import magus_fit_plan as fit
+        if (op:=fit.RECIPES.get(definition['id'])) and row['version'].get('tool_executable')==str(Path(__file__).with_name(fit.DRIVER).resolve()):
+            meta,data=stable_file_snapshot(Path(run['remote_directory'])/'simulation'/fit.REPORT,include_bytes=True,max_bytes=MAX_TEST_TEXT);q=json.loads(data)
+            if meta['sha256']!=outputs['report']['sha256'] or (q['plugin'],q['device'])!=op or q['method']!=fit.METHOD[op[0]]:raise ValueError('The tested trainer or allocation differs from the recipe')
+            row={**row,'version':{**row['version'],'magus_fit_runtime':q['runtime']}}
+        from . import magus_dataset_plan as ds
+        if (op:=ds.RECIPES.get(definition['id'])) and row['version'].get('tool_executable')==str(Path(__file__).with_name(ds.DRIVER).resolve()):
+            meta,data=stable_file_snapshot(Path(run['remote_directory'])/'simulation'/ds.REPORT,include_bytes=True,max_bytes=MAX_TEST_TEXT)
+            q=json.loads(data)
+            if meta['sha256']!=outputs['summary']['sha256'] or (q['plugin'],q['previous'])!=op or q['method']!=ds.PLUGINS[op[0]]+'.updatedataset':raise ValueError('The tested dataset plugin or split operation changed')
+            row={**row,'version':{**row['version'],'magus_dataset':q['runtime']}}
+        # Observe optional Python engines only in the approved compute-node test, never by importing them on the login service.
+        from . import magus_phase_plan as phase
+        if definition['id']==phase.RECIPE and row['version'].get('tool_executable')==str(Path(__file__).with_name(phase.DRIVER).resolve()):
+            meta,data=stable_file_snapshot(Path(run['remote_directory'])/'simulation'/phase.RUNTIME,include_bytes=True,max_bytes=MAX_TEST_TEXT)
+            if meta['sha256']!=outputs['runtime']['sha256']:raise ValueError('Phase diagram library versions changed after the compute test')
+            row={**row,'version':{**row['version'],'magus_phase':phase.binding(json.loads(data))}}
+        from . import magus_fixed_models as fixed
+        plan=fixed.RECIPES.get(definition['id'])
+        if plan and row['version'].get('tool_executable')==str(Path(__file__).with_name(fixed.DRIVER).resolve()):
+            meta,data=stable_file_snapshot(Path(run['remote_directory'])/'simulation'/fixed.RUNTIME,include_bytes=True,max_bytes=MAX_TEST_TEXT)
+            tested=fixed.binding(plan,json.loads(data))
+            if meta['sha256']!=outputs['runtime']['sha256'] or tested!=json.loads(data):raise ValueError('Fixed-model runtime differs from the selected compute-node test')
+            row={**row,'version':{**row['version'],'magus_fixed_model':tested}}
+        if definition['id'] in ('magus-calculate-tblite','magus-search-tblite','magus-calculate-xtb') and row['version'].get('tool_executable')==str(Path(__file__).with_name('magus_queue.py').resolve()):
+            from .magus_tblite_queue import binding
+            calc='xtb' if definition['id']=='magus-calculate-xtb' else 'tblite'
+            report=Path(run['remote_directory'])/'simulation'/('tblite-search.json' if definition['id']=='magus-search-tblite' else calc+'-results.json');meta,data=stable_file_snapshot(report,include_bytes=True,max_bytes=MAX_TEST_TEXT)
+            if meta['sha256']!=outputs[calc]['sha256']:raise ValueError(calc+' configuration-test report changed')
+            row={**row,'version':{**row['version'],'magus_'+calc:binding(json.loads(data)['runtime'],calc)}}
+        if definition['id']=='magus-calculate-ani' and row['version'].get('tool_executable')==str(Path(__file__).with_name('magus_queue.py').resolve()):
+            from .magus_ani_queue import binding
+            meta,data=stable_file_snapshot(Path(run['remote_directory'])/'simulation/ani-results.json',include_bytes=True,max_bytes=MAX_TEST_TEXT)
+            if meta['sha256']!=outputs['ani']['sha256']:raise ValueError('ANI model report changed since the compute test')
+            row={**row,'version':{**row['version'],'magus_ani':binding(json.loads(data)['runtime'])}}
+        if definition['id']=='magus-generate-molecular-pool' and row['version'].get('tool_executable')==str(Path(__file__).with_name('magus_queue.py').resolve()):
+            from .magus_molecular_queue import RUNTIME,binding
+            meta,data=stable_file_snapshot(Path(run['remote_directory'])/'simulation'/RUNTIME,include_bytes=True,max_bytes=MAX_TEST_TEXT)
+            if meta['sha256']!=outputs['runtime']['sha256']:raise ValueError('Molecular generation configuration-test runtime changed')
+            row={**row,'version':{**row['version'],'magus_molecular':binding(json.loads(data))}}
+        if definition['id']=='magus-generate-layer-pool' and row['version'].get('tool_executable')==str(Path(__file__).with_name('magus_queue.py').resolve()):
+            from .magus_layer_queue import RUNTIME,binding
+            meta,data=stable_file_snapshot(Path(run['remote_directory'])/'simulation'/RUNTIME,include_bytes=True,max_bytes=MAX_TEST_TEXT)
+            if meta['sha256']!=outputs['runtime']['sha256']:raise ValueError('Layer generation configuration-test runtime changed')
+            row={**row,'version':{**row['version'],'magus_layer':binding(json.loads(data))}}
+        if definition['id']=='magus-search-binary-emt' and row['version'].get('tool_executable')==str(Path(__file__).with_name('magus_queue.py').resolve()):
+            from .magus_binary_queue import RUNTIME,binding
+            meta,data=stable_file_snapshot(Path(run['remote_directory'])/'simulation'/RUNTIME,include_bytes=True,max_bytes=MAX_TEST_TEXT)
+            if meta['sha256']!=outputs['runtime']['sha256']:raise ValueError('Binary hull configuration-test runtime changed')
+            row={**row,'version':{**row['version'],'magus_binary_hull':binding(json.loads(data))}}
         identifier = fingerprint([row['id'], row['test_key'], run['id'], outputs])
         test = self._test_summary(run, status='passed', reused=reused, outputs=outputs)
         if row.get('onboarding'):

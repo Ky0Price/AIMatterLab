@@ -13,17 +13,53 @@ FORMATS = {'config':'yaml','structures':'ase-traj','log':'text','formula-pool':'
 def definition(engine, step, initial):
     function = engine.split('.', 1)[1]
     ports = {item['port']:item['resource'] for item in step['inputs']}
+    from studio_worker.tools.magus_structure_ops import PORTS,OUTPUT
+    if function=='tool' and 'good' in ports:
+        from studio_worker.tools import magus_analysis as analysis
+        inputs=analysis.ports(len(ports)-1)
+        if set(ports)!=set(inputs):raise ValueError('Bind every generation from raw1 and good')
+        return {'inputs':inputs,'outputs':{'report':(analysis.REPORT,'json'),'native':(analysis.TEXT,'text')},'files':{},'executable':'magus'}
+    if function=='tool' and 'reference' in ports:
+        from studio_worker.tools.magus_structure_ops import SLAB_INPUTS
+        return {'inputs':SLAB_INPUTS,'outputs':{'structures':('slab.vasp','ase-readable')},'files':{},'executable':'magus'}
+    if function=='tool' and 'layers' in ports:
+        return {'inputs':{'layers':('Ref/layerslices.traj','ase-traj')},'outputs':{'symmetry':('substrate-symmetry.json','json'),'native-log':('substrate-native.log','text')},'files':{},'executable':'magus'}
+    if function in PORTS:
+        return {'inputs':PORTS[function],'outputs':{'structures':(OUTPUT[function],'ase-traj')},'files':{},'executable':'magus'}
+    if function=='update':
+        raise ValueError('Prepare the isolated software update as a separate environment-maintenance job')
+    if function=='test':
+        from studio_worker.tools.magus_selftest import HTML,SUMMARY
+        return {'inputs':{},'outputs':{'report':(SUMMARY,'json'),'html':(HTML,'html')},'files':{},'executable':'magus'}
+    if function in magus.utilities.COMMANDS:
+        inputs = {'structures':('structures.traj','ase-traj')} if function=='summary' else {}
+        return {'inputs':inputs,'outputs':{'report':(magus.utilities.OUT,'text')},'files':{},'executable':'magus'}
     required, optional, _ = magus.PORTS[function]
     inputs = {port:(magus.FILES[port], FORMATS[port]) for port in required | (set(ports) & optional)}
     for port in set(ports) - set(inputs):
         # Each template is a frozen file, not an unrestricted directory upload.
-        match = re.fullmatch(r'template-([A-Za-z0-9][A-Za-z0-9_-]{0,48})-(emt|lj)', port)
+        plane_wave = re.fullmatch(r'vasp-([A-Za-z0-9][A-Za-z0-9_-]{0,48})-(INCAR|KPOINTS)',port)
+        if plane_wave and ports[port] in initial:
+            inputs[port] = (f'inputFold/{plane_wave[1]}/{plane_wave[2]}','text')
+            continue
+        dataset = re.fullmatch(r'train-([A-Za-z0-9][A-Za-z0-9_-]{0,48})-xyz',port)
+        if dataset and function=='search' and ports[port] in initial:
+            inputs[port]=(f'inputFold/{dataset[1]}/train.xyz','extxyz')
+            continue
+        model = re.fullmatch(r'model-([A-Za-z0-9][A-Za-z0-9_-]{0,48})-nep', port)
+        if model and ports[port] in initial:
+            inputs[port] = (f'inputFold/{model[1]}/nep.txt', 'nep-model')
+            continue
+        match = re.fullmatch(r'template-([A-Za-z0-9][A-Za-z0-9_-]{0,48})-(emt|lj|tblite|xtb)', port)
         if not match or ports[port] not in initial:
-            raise ValueError('Use template-<jobPrefix>-<emt|lj> for a calculator YAML file')
+            raise ValueError('Use template-<jobPrefix>-<emt|lj|tblite|xtb> for a calculator YAML file')
         prefix, calculator = match.groups()
         inputs[port] = (f'inputFold/{prefix}/{calculator}.yaml','yaml')
-    return {'inputs':inputs, 'outputs':OUTPUTS.get(function, {'report':('report.json','json')}),
-            'files':{}, 'executable':'magus'}
+    outputs=dict(OUTPUTS.get(function,{'report':('report.json','json')}))
+    if function=='search':
+        training=[file.split('/')[1] for file,_ in inputs.values() if file.endswith('/train.xyz')]
+        if len(training)==1:outputs['model']=(f'mlFold/{training[0]}/nep.txt','nep-model')
+    return {'inputs':inputs,'outputs':outputs,'files':{},'executable':'magus'}
 
 
 def observation(run, ref, path):
@@ -57,7 +93,7 @@ def queue_result(node, root):
     _, data = stable_file_snapshot(path, include_bytes=True, max_bytes=512*1024)
     receipt = json.loads(data)
     function = receipt['function']
-    if function not in magus.PORTS or receipt.get('status') != 'passed':
+    if function not in (*magus.PORTS,*magus.utilities.COMMANDS,'mutate','tool') or receipt.get('status') != 'passed':
         raise ValueError('Missing successful native MAGUS observation')
     checked = receipt.get('output_validation')
     if checked is None:
@@ -73,5 +109,5 @@ def consumption(run, inputs):
         if any(record[k] != asset[k] for k in ('sha256','size')):
             raise ValueError('MAGUS inspected trajectory differs from the bound input')
         result.append({'port':port,'resource':asset['resource'],'producer':asset.get('producer'),
-                       'sha256':record['sha256'],'bytes_read':record['size'],'frames':record['frames']})
+                       'sha256':record['sha256'],'bytes_read':record['size'],**({'frames':record['frames']} if 'frames' in record else {})})
     return result

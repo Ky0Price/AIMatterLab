@@ -23,11 +23,13 @@
     "zh-CN": [
       "当前为Three.js预览，尚未接入OVITO；不能把OVITO教程功能标为已支持。",
       "在运行详情的「结果」选择 .xyz 或 .traj 产物，填写从 0 开始的帧号并点击「结构预览」。Worker 使用该项目与环境中的 ASE 读取指定帧，每帧最多显示 20,000 个原子。",
+      "产物列表读取失败时保留可用的上次列表。点击「重新读取产物列表」再次读取，已读且为空的结果目录单独显示。",
       "原子按所选帧的顺序和元素颜色显示，图例给出各元素计数，底栏显示总数。悬停或聚焦总数可查看旋转、缩放手势。切换同一产物的帧时保留视角，切换明暗主题时晶胞线随之换色。「重置视角」可重新居中。"
     ],
     "en": [
       "The Three.js preview shows atoms in frame order, a count for each element and a total atom count. A finite 3×3 cell is drawn with theme-aware edges. Changing the frame of the same artifact or switching theme preserves the camera. Hover or focus the total for orbit and zoom instructions. Use Reset view to recenter.",
       "In the run details Results tab, select a .xyz or .traj artifact, enter a zero-based frame number and choose Structure preview. The request uses that run’s project and environment. Its ASE reader loads the selected frame and accepts up to 20,000 atoms.",
+      "If reading the artifact list fails, the last available list stays visible. Use Reload artifact list to try again. An observed empty result directory has its own state.",
       "No whole-trajectory animation, streaming index, OVITO pipeline or automatic scientific analysis is inferred from a visual preview.",
       "OVITO official import and pipeline manuals are design references for a future integration; AIMatterLab does not ship those API capabilities."
     ]
@@ -41,8 +43,8 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-10-22T11:27:22.264583+00:00",
-    "rule_input_sha256": "7d3b4c7464773eff0b1e71ad305ed4689d9cc0f4c3bde6464e5773e44474192c",
+    "observed_at": "2026-11-26T14:48:05.775Z",
+    "rule_input_sha256": "1efd7c61a2362b8219f1c158032ba2bd7dc40ec49c63eade78f5cdf959a9dabb",
     "local_files": [
       {
         "source_id": "studio",
@@ -75,42 +77,38 @@
       {
         "source_id": "studio",
         "path": "frontend/features/runs/RunDetail.tsx",
-        "sha256": "d8ea3d1878934dc17a2cf7a94581083d9c082ae7620155fb0f308777649ebee1",
-        "bytes": 30171,
+        "sha256": "588680cc1635b6860f168b1fad207977bf11e43abee2936326692aadf3d1aafa",
+        "bytes": 40971,
         "role": "available_result_files_and_frame_selection",
         "line_ranges": [
           [
-            125,
-            137
+            180,
+            197
           ],
           [
-            210,
-            211
-          ],
-          [
-            224,
-            227
+            276,
+            334
           ]
         ],
-        "read_scope": "Reviewed the Results tab, file suffix filter, frame input, bound inspection request and view identity.",
-        "observed_on": "2026-11-27",
-        "observed_source": "development working tree, identified by whole-file SHA-256"
+        "read_scope": "Reviewed bound artifact reads, retained lists on failure, actual empty directories, retry, frame selection and the project-scoped structure inspection request.",
+        "observed_on": "2026-11-26",
+        "observed_source": "Merged development worktree, identified by whole-file SHA-256; ranges transferred from reviewed source."
       },
       {
         "source_id": "studio-worker",
         "path": "studio_worker/tools/scientific.py",
-        "sha256": "2920fd6f9686a1e6b8cecd9de7feab47e8d8e471d9101fd9a6f8b0d6fc4e5bde",
-        "bytes": 9165,
+        "sha256": "5b8df156887f5e174823d5ad365f26d2e45275d505c2c8a5601313f24086481d",
+        "bytes": 9628,
+        "observed_source": "Merged development worktree, identified by whole-file SHA-256; ranges transferred from reviewed source.",
         "role": "frame_and_label_inspection",
         "line_ranges": [
           [
-            102,
-            126
+            104,
+            128
           ]
         ],
         "read_scope": "Whole-file byte identity verified. Ranges locate supporting source; rule assertions remain limited to reviewed symbols, not a full source audit or runtime execution.",
-        "observed_on": "2026-11-27",
-        "observed_source": "development working tree, identified by whole-file SHA-256"
+        "observed_on": "2026-11-28"
       }
     ],
     "primary_references": [],

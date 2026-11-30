@@ -1,3 +1,4 @@
+import {fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
 import __node_test, {describe as __describe} from 'node:test';
 import assert from "node:assert/strict";
 import {agentHarness, conversation, deferred as _imp_0_deferred, memoryStorage} from "../helpers/agent-hooks.mjs";
@@ -81,7 +82,7 @@ test('model image capability is saved per model and reloads from the profile',as
   }
  }finally{h.unmount();}
 });
-test('API model editor requires save before validation and does not redisplay a stored key',async()=>{const h=setup();try{await h.flush();assert.equal(h.byId('provider-api-key').props.value,'');h.byId('test-api-provider').props.onClick();await h.flush();assert.match(h.text(),/测试调用成功.*model-a/);h.change(h.byId('api-model-id-0'),'model-b');assert(!h.text().includes('测试调用成功'));assert(h.byId('test-api-provider').props.disabled);h.byId('test-api-provider').props.onClick();await h.flush();assert.equal(h.calls.filter(v=>v.method==='models.profiles.test').length,1);h.byId('save-api-provider').props.onClick();await h.flush();h.byId('test-api-provider').props.onClick();await h.flush();assert.match(h.text(),/测试调用成功.*model-b/);assert.equal(h.calls.some(v=>/agent\.cli|agent\.login/.test(v.method)),false);}finally{h.unmount();}});
+test('API model editor requires save before validation and does not redisplay a stored key',async()=>{const h=setup();try{await h.flush();assert.equal(h.byId('provider-api-key').props.value,'');h.byId('test-api-provider').props.onClick();await h.flush();assert.match(h.toasts.at(-1).message,/测试调用成功.*model-a/);h.change(h.byId('api-model-id-0'),'model-b');assert.equal(h.toasts.length,0);assert(h.byId('test-api-provider').props.disabled);h.byId('test-api-provider').props.onClick();await h.flush();assert.equal(h.calls.filter(v=>v.method==='models.profiles.test').length,1);h.byId('save-api-provider').props.onClick();await h.flush();h.byId('test-api-provider').props.onClick();await h.flush();assert.match(h.toasts.at(-1).message,/测试调用成功.*model-b/);assert.equal(h.calls.some(v=>/agent\.cli|agent\.login/.test(v.method)),false);}finally{h.unmount();}});
 test('validation is single-flight and blocks simultaneous saves before rerender',async()=>{const gate=deferred(),h=setup(method=>method==='models.profiles.test'?gate.promise:undefined);try{await h.flush();const check=h.byId('test-api-provider').props.onClick,save=h.byId('save-api-provider').props.onClick;check();check();save();await h.flush();assert.equal(h.calls.filter(v=>v.method==='models.profiles.test').length,1);assert.equal(h.calls.filter(v=>v.method==='models.profiles.save').length,0);assert(h.byId('model-provider-editor').props.disabled);gate.resolve({model:'model-a'});await h.flush();assert.equal(h.byId('model-provider-editor').props.disabled,false);}finally{h.unmount();}});
 test('model discovery merges selected additions without overwriting existing reasoning mappings',async()=>{const h=setup();try{await h.flush();h.byId('discover-api-models').props.onClick();await h.flush();h.find(v=>v.type==='input'&&v.props?.type==='checkbox'&&v.props.checked===false).props.onChange({target:{checked:true}});await h.flush();h.byId('adopt-api-models').props.onClick();await h.flush();h.byId('save-api-provider').props.onClick();await h.flush();const request=h.calls.find(v=>v.method==='models.profiles.save');assert.deepEqual(request.data.profile.models[0].reasoningEfforts,{off:null,high:'high'});assert.equal(request.data.profile.models[1].id,'model-b');assert.equal(request.data.profile.models[1].contextWindow,64000);}finally{h.unmount();}});
 test('changing API endpoint clears address-scoped public guide sharing',async()=>{const h=setup(method=>method==='models.profiles.list'?[{...saved,sharePublicGuides:true}]:undefined);try{await h.flush();assert.equal(h.byId('provider-public-guides').props.checked,true);h.change(h.byId('provider-base-url'),'https://other.invalid/v1');assert.equal(h.byId('provider-public-guides').props.checked,false);}finally{h.unmount();}});
@@ -157,14 +158,15 @@ test('new-attempt guidance follows each engine’s required names without reject
 await __describe("skills-refresh", async () => {
 const test = __node_test;
 function harness(override){
- const hooks=[],effects=[],calls=[];let cursor=0,dirty=false,tree;
+ const hooks=[],effects=[],calls=[],toasts=[];let cursor=0,dirty=false,tree;
+ const toast={show:entry=>toasts.push(entry)};
  const props={provider:'codex',settings:{},onSaved(){},onSelect(){},onError(){}};
  const useState=initial=>{const i=cursor++;if(!hooks[i])hooks[i]={value:typeof initial==='function'?initial():initial};return [hooks[i].value,value=>{hooks[i].value=typeof value==='function'?value(hooks[i].value):value;dirty=true;}];};
  const useRef=value=>{const i=cursor++;return hooks[i]??(hooks[i]={current:value});};
  const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((v,j)=>v!==old.deps[j])){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
  const jsx=(type,props)=>({type,props});
  const invoke=async(method,data)=>{calls.push({method,data});const v=override?.(method,data);if(v!==undefined)return await v;if(method==='scientific.skills')return {schema_version:1,functions:[]};if(method==='skills.catalog')return [];if(method==='state')return {settings:{}};throw Error('Unexpected write');};
- const require=name=>name==='react'?{useState,useEffect,useRef}:name==='react/jsx-runtime'?{jsx,jsxs:jsx,Fragment:'fragment'}:name==="../../api/studio"?{invoke}:name==="../../ui/i18n"?{t:x=>x}:new Proxy({},{get:(_t,key)=>String(key)});
+ const require=name=>name.endsWith('/Toast')?{useToast:()=>toast}:fixtureControlModule(name)??(name==='react'?{useState,useEffect,useRef}:name==='react/jsx-runtime'?{jsx,jsxs:jsx,Fragment:'fragment'}:name==="../../api/studio"?{invoke}:name==="../../ui/i18n"?{t:x=>x}:new Proxy({},{get:(_t,key)=>String(key)}));
  const code=ts.transpileModule(fs.readFileSync(new URL("../../frontend/features/tools/SkillsWorkbench.tsx",import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
  const module={exports:{}};new Function('require','module','exports',code)(require,module,module.exports);
  const all=n=>Array.isArray(n)?n.flatMap(all):n&&typeof n==='object'?[n,...all(n.props?.children)]:[];
@@ -172,15 +174,15 @@ function harness(override){
  function render(){cursor=0;dirty=false;tree=module.exports.default(props);}
  async function flush(){for(let i=0;i<15;i++){while(effects.length)effects.shift()();await new Promise(r=>setImmediate(r));if(dirty)render();}}
  const find=fn=>{const n=all(tree).find(fn);assert(n);return n;};render();
- return {props,calls,render,flush,text,find,status:()=>find(n=>n.props?.['data-testid']==='resource-refresh-status'),refresh:()=>find(n=>n.type==='button'&&text(n)==='刷新资源').props.onClick(),unmount:()=>hooks.forEach(h=>h?.cleanup?.())};
+ return {props,calls,toasts,render,flush,text,find,status:()=>find(n=>n.props?.['data-testid']==='resource-refresh-status'),refresh:()=>find(n=>n.type==='button'&&text(n)==='刷新资源').props.onClick(),unmount:()=>hooks.forEach(h=>h?.cleanup?.())};
 }
 const deferred=()=>{let resolve;return {promise:new Promise(r=>resolve=r),resolve};};
 test('real resources component reports refresh completion for empty catalogs without claiming availability',async()=>{
- const h=harness();await h.flush();assert.match(h.text(h.status()),/已刷新/);assert.equal(h.status().props['aria-live'],'polite');
- h.refresh();await h.flush();assert.match(h.text(h.status()),/已刷新/);assert(!h.calls.some(c=>c.method==='settings'));h.unmount();
+ const h=harness();await h.flush();assert.match(h.text(h.status()),/已刷新/);assert.equal(h.status().props['aria-live'],undefined);assert.equal(h.toasts.length,0);
+ h.refresh();await h.flush();assert.match(h.text(h.status()),/已刷新/);assert.deepEqual(h.toasts,[{message:'已刷新'}]);assert(!h.calls.some(c=>c.method==='settings'));h.unmount();
 });
 test('partial catalog results retain errors and do not announce success',async()=>{
- const h=harness(m=>m==='scientific.skills'?Promise.reject(Error('catalog unavailable')):undefined);await h.flush();assert.equal(h.text(h.status()),'');assert.match(h.text(h.find(n=>n.props?.role==='alert')),/功能目录读取失败/);h.unmount();
+ const h=harness(m=>m==='scientific.skills'?Promise.reject(Error('catalog unavailable')):undefined);await h.flush();assert.equal(h.text(h.status()),'');assert.match(h.text(h.find(n=>n.props?.title==='暂时无法读取全部科学资源').props.details),/功能目录读取失败/);assert.equal(h.toasts.length,0);h.unmount();
 });
 test('late old-provider refresh cannot announce completion in the new provider',async()=>{
  const old=deferred(),next=deferred();const h=harness((m,d)=>m==='scientific.skills'?(d.provider==='codex'?old.promise:next.promise):undefined);await h.flush();h.props.provider='kimi';h.render();await h.flush();old.resolve({schema_version:1,functions:[]});await h.flush();assert.equal(h.text(h.status()),'');next.resolve({schema_version:1,functions:[]});await h.flush();assert.match(h.text(h.status()),/已刷新/);h.unmount();

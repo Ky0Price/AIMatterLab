@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES, SCIENTIFIC, process_env
+from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES, HOTHAM_PREDICTION_MODES, SCIENTIFIC, process_env
 from studio_worker.infrastructure.store import Store
 from studio_worker.compute.runtime_service import RuntimeServiceMixin
 from studio_worker.compute.run_rejection import run_preflight
@@ -27,12 +27,14 @@ TERMINAL = ("succeeded", "failed", "cancelled")
 
 
 class RunsMixin:
-    def prepare(self, spec, *, _workflow_context=None):
+    def prepare(self, spec, *, _workflow_context=None, _magus_restart=None):
         from studio_worker.compute.ssh_service import require_local_execution
         require_local_execution(self)
         spec = dict(spec)
-        if "magus_runtime" in spec:
-            raise ValueError("MAGUS runtime snapshot is worker-owned")
+        if {'magus_runtime','magus_restart','_magus_restart'} & set(spec):
+            raise ValueError('MAGUS runtime snapshot and restart binding are worker-owned')
+        if _magus_restart is not None:
+            spec['magus_restart']=deepcopy(_magus_restart[0])
         if "continuation_metadata" in spec:
             raise ValueError("Continuation metadata is worker-owned")
         if set(spec) & {'studio_workflow_binding', 'workflow_execution_id', 'workflow_step_id', 'workflow_context', 'workflow_directory', '_workflow_context'}:
@@ -45,11 +47,23 @@ class RunsMixin:
                 raise ValueError("Missing " + key)
         if not isinstance(spec["idempotency_key"], str) or not 1 <= len(spec["idempotency_key"]) <= 128:
             raise ValueError("Bounded idempotency_key required")
-        if not isinstance(spec["inputs"], dict) or (not spec["inputs"] and spec["engine"] != "magus.doctor"):
+        if 'magus_input_manifest' in spec:
+            raise ValueError('The project manifest receipt is worker-owned')
+        if 'input_manifest' in spec:
+            if spec['engine'] not in magus.ENGINES or spec['inputs'] != {} or _workflow_context or _magus_restart:
+                raise ValueError('Use either a project manifest or individual inputs for an independent MAGUS draft')
+            project = self.store.get('project', spec['project_id'])
+            policy = project['policy']
+            if project.get('authoring_only') or spec['engine'] not in policy['engines'] or spec['environment_id'] not in policy['environments']:
+                raise PermissionError('Authorize this MAGUS operation and environment in the compute project first')
+            from studio_worker.tools.magus_project_inputs import load
+            spec['inputs'], manifest_receipt = load(spec.pop('input_manifest'), [*policy['input_roots'], self.root/'projects'/project['id']/'inputs'])
+            spec['magus_input_manifest'] = manifest_receipt
+        if not isinstance(spec["inputs"], dict) or (not spec["inputs"] and spec["engine"] not in ("magus.doctor", *("magus."+name for name in magus.utilities.NO_INPUTS))):
             raise ValueError("Explicit inputs required")
         is_magus = spec['engine'] in magus.ENGINES
-        if is_magus and (spec.get('parent_run') or _workflow_context is not None and spec['studio_workflow_binding'].get('schema_version') != 2):
-            raise ValueError('Use a new MAGUS run or a confirmed file-based workflow; restart is not supported')
+        if is_magus and (spec.get('parent_run') and _magus_restart is None or _workflow_context is not None and spec['studio_workflow_binding'].get('schema_version') != 2):
+            raise ValueError('Use the dedicated interrupted-search resume action or a confirmed file-based workflow')
         spec["max_seconds"] = int(spec["max_seconds"])
         project, environment = self.authorize(spec)
         if spec.get("workflow_id"):
@@ -78,7 +92,7 @@ class RunsMixin:
                     raise ValueError("Idempotency key already used for a different request")
                 return previous
             command = Adapter(spec["engine"]).prepare(spec, environment)
-            magus_runtime = magus.runtime_identity(environment) if spec["engine"] in magus.ENGINES else None
+            magus_runtime = magus.run_identity(environment,spec) if spec["engine"] in magus.ENGINES else None
             from studio_worker.infrastructure.util import stable_file_snapshot
             executable = Path(command[0]).resolve()
             executable_snapshot = {"path":command[0], "resolved_path":str(executable), **stable_file_snapshot(executable)}
@@ -112,6 +126,10 @@ class RunsMixin:
             snapshots = []
             persisted = False
             try:
+                seeded_search = spec['engine']=='magus.search' and bool(spec.get('parameters',{}).get('stage_chain'))
+                if seeded_search:
+                    from studio_worker.tools.magus_search_seeds import LIMIT as seed_budget
+                    seed_remaining = seed_budget
                 for name, source in spec["inputs"].items():
                     self.input_name(name)
                     path = contained(source, roots)
@@ -122,6 +140,10 @@ class RunsMixin:
                     (directory / "results" / name).parent.mkdir(parents=True, exist_ok=True)
                     if is_magus:
                         limit = magus.input_byte_limit(name)
+                        stage_seed = seeded_search and name.startswith('Seeds/')
+                        if stage_seed:limit=min(limit,seed_remaining)
+                        if _magus_restart and name in _magus_restart[0]['files']:
+                            limit=128*1024*1024 if name.endswith('.traj') else 16*1024*1024
                         if path.stat().st_size > limit:
                             raise ValueError('MAGUS input exceeds the byte budget: ' + name)
                         with path.open('rb') as source_file, destination.open('xb') as staged:
@@ -131,13 +153,18 @@ class RunsMixin:
                                 if remaining < 0:
                                     raise ValueError('MAGUS input exceeds the byte budget: ' + name)
                                 staged.write(block)
+                        if stage_seed:seed_remaining-=limit-remaining
                     else:
                         shutil.copyfile(path, destination)
                     shutil.copyfile(destination, directory / "results" / name)
                     snapshots.append({"name": name, "source": str(path), "sha256": digest(destination),
                                       "size": destination.stat().st_size})
                     destination.chmod(0o444)
-                input_contract = Adapter(spec["engine"]).input_contract(spec, directory / "simulation") if spec["engine"]=="gpumd.neb" else None
+                if _magus_restart and {s['name']:s['sha256'] for s in snapshots}!=_magus_restart[1]:
+                    raise ValueError('MAGUS parent inputs or checkpoint changed while freezing the new draft')
+                check_fresh_gpumd = spec["engine"] in ("gpumd.md", "gpumd.sampling") and not spec.get("parent_run")
+                input_contract = (Adapter(spec["engine"]).input_contract(spec, directory / "simulation")
+                                  if spec["engine"] == "gpumd.neb" or check_fresh_gpumd else None)
                 run = {**spec, "id": identifier, "name": spec.get("name", spec["engine"]),
                        "request_hash": request_hash, "status": "draft", "validation": {"status": "not_run"},
                        "directory": str(directory), "snapshots": snapshots, "command": command,
@@ -166,6 +193,8 @@ class RunsMixin:
     def revise(self, identifier, changes, edits):
         with self.store.lock:
             parent = self.store.run(identifier)
+            if parent.get('magus_restart'):
+                raise ValueError('Review and submit the frozen MAGUS restart draft; changing its checkpoint or calculator requires a new search')
             if (parent.get("studio_workflow_binding") or {}).get("schema_version")==2:
                 raise PermissionError("A confirmed graph invocation cannot be revised in place")
             allowed = ("name","engine","environment_id","gpu","max_seconds","inputs","parameters")
@@ -305,7 +334,8 @@ class RunsMixin:
                 Adapter(run["engine"]).input_contract(run, Path(run["directory"]) / "simulation")
             # Scientific/parameter findings do not grant permission and do not
             # revoke it. Serialized bias compatibility remains mandatory.
-            required = run["engine"].endswith("sampling") or run["engine"] in ("bias.validate", "pydyn.md")
+            required = (run["engine"].endswith("sampling") or run["engine"] in ("bias.validate", "pydyn.md")
+                        or run["engine"] in HOTHAM_PREDICTION_MODES)
         check = {"status":"not_run", "required":False, "scope":"No serialized bias artifact for this engine"}
         if required or run["engine"] in magus.ENGINES:
             try:
@@ -315,6 +345,8 @@ class RunsMixin:
                 elif run["engine"] == "pydyn.md":
                     observed = adapter.probe(run["environment_snapshot"])
                     report = {**adapter.pydyn_import_contract(run["environment_snapshot"], observed), "provenance":observed}
+                elif run["engine"] in HOTHAM_PREDICTION_MODES:
+                    report = adapter.hotham_mode_contract(run["environment_snapshot"], Path(run["directory"]) / "results")
                 else:
                     report = adapter.validate(run, run["environment_snapshot"],
                         Path(run["directory"]) / "results", execution_only=True)
@@ -406,6 +438,9 @@ class RunsMixin:
         if run["status"] not in TERMINAL:
             raise ValueError("A continuation requires a terminal parent")
         parameters = dict(parameters)
+        if run['engine']=='magus.search':
+            from studio_worker.tools.magus_restart import resume as resume_magus
+            return resume_magus(self,run,parameters)
         inputs = {x["name"]:str(Path(run["directory"])/"simulation"/x["name"]) for x in run["snapshots"]}
         results = Path(run["directory"])/"results"
         names = parameters.get("checkpoint_files", [])

@@ -147,6 +147,26 @@ test('busy Enter queues once, preserves new typing and follows exact terminal re
  }finally{h.unmount();}
 });
 
+test('a lost queue admission receipt cannot reuse its ID for a newly selected function',async()=>{
+ let first=true;
+ const h=await fixture({handle(phase){
+  if(phase==='admission'&&first){first=false;throw Error('Lost receipt after durable admission');}
+ }});
+ try{
+  const selection=(id,functionId)=>({attachmentId:id,name:id,functionId});
+  h.type('Same follow-up draft');
+  h.render({skill:selection('first-guide','cluster.connection-setup')});await h.flush();
+  h.click('agent-queue');await h.flush();
+  assert.equal(h.textarea().props.value,'Same follow-up draft');
+  h.render({skill:selection('replacement-guide','environment.probe')});await h.flush();
+  h.click('agent-queue');await h.flush();
+  const requests=h.calls.filter(call=>call.method==='agent.queue'&&call.data.action==='enqueue').map(call=>call.data.item);
+  assert.deepEqual(requests.map(item=>item.skill.functionId),['cluster.connection-setup','environment.probe']);
+  assert.notEqual(requests[0].id,requests[1].id);
+  assert.equal(h.textarea().props.value,'');
+ }finally{h.unmount();}
+});
+
 for(const provider of ['codex','deepseek','qwen','compatible']){
  test(provider+' steering targets the current turn and leaves further typing intact',async()=>{
   const gate=deferred();
@@ -164,7 +184,7 @@ for(const provider of ['codex','deepseek','qwen','compatible']){
    h.type('New draft after submitting steer');gate.resolve({turnId:'turn-1'});await h.flush();
    assert.equal(h.textarea().props.value,'New draft after submitting steer');
    assert.equal(starts(h).length,1);
-   assert.match(JSON.stringify(h.find(node=>node.props?.className==='agent-send-notice')),/引导已发送/);
+   assert.match(h.toasts.at(-1).message,/引导已发送/);
   }finally{h.unmount();}
  });
 }
@@ -221,7 +241,7 @@ test('moving a file-only message to a full draft keeps the queue and restores it
   await h.flush();h.click('agent-queued-to-draft');await h.flush();
   assert.throws(()=>find(h,'agent-queued-message'));
   assert.equal(h.textarea().props.value,'');
-  assert(h.find(node=>node.props?.title==='预览附件 · '+queued.name));
+  assert(h.find(node=>node.props?.tooltip==='预览附件 · '+queued.name));
   assert(h.find(node=>node.props?.['aria-label']==='移除附件 '+queued.name));
   assert.match(h.storage.values.get('studio.composer.v1.'+JSON.stringify(['codex','thread','first'])),/queued-file\.txt/);
  }finally{h.unmount();}
@@ -263,7 +283,7 @@ test('busy composer keyboard and stale button handlers wait for the exact draft 
   pending.resolve([fileRef(400,'delayed.txt')]);await h.flush();
   h.render({sessionSelection:{nonce:'back-to-first',conversation:conversation('codex','first')}});await h.flush();
   assert.equal(h.textarea().props.value,'Send the whole original draft once files arrive');
-  assert(h.find(node=>node.props?.title==='预览附件 · delayed.txt'));
+  assert(h.find(node=>node.props?.tooltip==='预览附件 · delayed.txt'));
   assert.equal(find(h,'agent-queue').props.disabled,false);
   assert.equal(find(h,'agent-steer').props.disabled,true);
  }finally{pending.resolve([]);h.unmount();}
@@ -336,7 +356,7 @@ test('a queued message pauses when its original send context changes',async()=>{
   assert.equal(starts(h).length,1);
   assert.match(JSON.stringify(find(h,'agent-follow-up-queue')),/发送环境已变化/);
   h.click('agent-resume-queue');await h.flush();
-  assert.match(JSON.stringify(h.find(node=>node.props?.className==='agent-send-notice')),/Restore the original project or resource/);
+  assert.match(JSON.stringify(h.find(node=>node.props?.className?.split(' ').includes('agent-send-notice'))),/Restore the original project or resource/);
   assert.equal(starts(h).length,1);
  }finally{h.unmount();}
 });
@@ -380,7 +400,7 @@ test('failed native steering leaves the draft and makes no new turn or queued fa
   assert.equal(h.textarea().props.value,'Keep this text when not acknowledged');
   assert.equal(starts(h).length,1);
   assert.throws(()=>find(h,'agent-follow-up-queue'));
-  assert.match(JSON.stringify(h.find(node=>node.props?.className==='agent-send-notice')),/引导结果待核对/);
+  assert.match(JSON.stringify(h.find(node=>node.props?.className?.split(' ').includes('agent-send-notice'))),/引导结果待核对/);
  }finally{h.unmount();}
 });
 
@@ -580,6 +600,6 @@ test('the steer shortcut racing an already completed reply keeps the draft and d
   assert.deepEqual(calls(h,'turn/steer'),[]);
   assert.equal(starts(h).length,1);
   assert.equal(h.textarea().props.value,'Hold on to this draft');
-  assert.match(JSON.stringify(h.find(node=>node.props?.className==='agent-send-notice')),/当前回复无法接收引导/);
+  assert.match(JSON.stringify(h.find(node=>node.props?.className?.split(' ').includes('agent-send-notice'))),/当前回复无法接收引导/);
  }finally{h.unmount();}
 });

@@ -12,7 +12,7 @@ from studio_worker.tools.magus_adapter import runtime_identity, source_manifest
 def configure(service, value):
     require_local_execution(service)
     fields = {'name', 'source_root', 'python', 'magus_source'}
-    if not isinstance(value, dict) or set(value) != fields:
+    if not isinstance(value, dict) or not fields<=set(value)<=fields|{'vasp','trainer','pw','lmp','dftb','programs'}:
         raise ValueError('Select a checked MAGUS source and an existing local Python environment')
     name = value['name']
     python = value['python']
@@ -27,6 +27,44 @@ def configure(service, value):
     environment = {'name': name.strip(), 'provider': 'wsl', 'repositories': {'magus': root},
                    'executables': {'python': python, 'magus': str(Path(python).with_name('magus'))},
                    'magus_source': copy.deepcopy(value['magus_source'])}
+    if 'programs' in value:
+        from studio_worker.tools.magus_external import programs
+        environment['magus_programs']=programs(value['programs'])
+    if 'dftb' in value:
+        raw=value['dftb']
+        if not isinstance(raw,str) or not raw.startswith('/') or len(raw)>4096 or any(c in raw for c in '\r\n\0'):raise ValueError('Select the absolute path to the DFTB+ executable')
+        environment['magus_dftb']=str(Path(raw).resolve(strict=True))
+    if 'lmp' in value:
+        raw=value['lmp']
+        if not isinstance(raw,str) or not raw.startswith('/') or len(raw)>4096 or any(c in raw for c in '\r\n\0'):raise ValueError('Select the absolute path to the LAMMPS executable')
+        environment['magus_lammps']=str(Path(raw).resolve(strict=True))
+    if 'pw' in value:
+        import os
+        raw=value['pw']
+        if not isinstance(raw,str) or not raw.startswith('/') or len(raw)>4096 or any(c in raw for c in '\r\n\0'):raise ValueError('Select the existing absolute Quantum ESPRESSO pw.x path')
+        path=Path(raw).resolve(strict=True)
+        if not path.is_file() or not os.access(path,os.X_OK):raise ValueError('The selected pw.x is not executable')
+        environment['magus_qe']=str(path)
+    if 'trainer' in value:
+        import os
+        raw=value['trainer']
+        if not isinstance(raw,str) or not raw.startswith('/') or any(c in raw for c in '\r\n\0') or len(raw)>4096:
+            raise ValueError('Select an existing NEP training executable on this resource')
+        exe=Path(raw).resolve(strict=True)
+        if not exe.is_file() or not os.access(exe,os.X_OK):raise ValueError('NEP trainer is not executable')
+        environment['magus_trainer']=str(exe)
+    if 'vasp' in value:
+        import os
+        settings=value['vasp']
+        if not isinstance(settings,dict) or set(settings)!={'executable','potentials'}:
+            raise ValueError('Select a licensed VASP binary and PAW library directory')
+        for option,raw in settings.items():
+            if not isinstance(raw,str) or not raw.startswith('/') or not 0<len(raw)<=4096 or any(c in raw for c in '\r\n\0'):
+                raise ValueError('Use absolute VASP paths on the selected resource')
+            path=Path(raw).resolve(strict=True)
+            if option=='executable' and (not path.is_file() or not os.access(path,os.X_OK)) or option=='potentials' and not path.is_dir():
+                raise ValueError('Invalid VASP binary or PAW directory: '+option)
+            environment.setdefault('magus_vasp',{})[option]=str(path)
     before = runtime_identity(environment)
     report = Adapter('magus.doctor').probe(environment)
     source_manifest(environment)
@@ -54,4 +92,4 @@ def configure(service, value):
             'source_commit': value['magus_source']['source_commit'],
             'declaration_sha256': value['magus_source']['declaration_sha256'],
             'receipt': receipt.get('receipt'), 'tests': 'not_run',
-            'scope': 'Existing local CPU runtime observed; installation, project grants and functional tests are separate'}
+            'scope': 'Existing local MAGUS runtime observed; installation, project grants and functional tests are separate'}

@@ -42,6 +42,19 @@ class RegistrationsMixin:
             raise ValueError("Project name required")
         value.setdefault("id", secrets.token_hex(8))
         leaf(value["id"])
+        if value["id"].startswith("workflow-scope-") or "conversation_scope" in value:
+            scope = value.get("conversation_scope")
+            fields = {"id", "name", "policy", "conversation_scope"}
+            if set(value) != fields or not value["id"].startswith("workflow-scope-") or not isinstance(scope, dict) or not scope.get("owner") or not scope.get("workflow"):
+                raise ValueError("A desktop conversation scope is required")
+            try:
+                previous = self.store.get("project", value["id"])
+            except ValueError:
+                previous = None
+            if previous is not None:
+                if any(previous.get(field) != value[field] for field in fields):
+                    raise PermissionError("The original conversation deployment scope is immutable")
+                return previous
         policy = value.setdefault("policy", {})
         for key, default in {"engines": list(LEGACY_ENGINES), "gpus": [0], "max_seconds": 3600,
                              "max_concurrent": 1, "input_roots": [], "environments": []}.items():
@@ -66,7 +79,7 @@ class RegistrationsMixin:
 
     def _register_environment(self, value, *, _verified_magus=False):
         value = dict(value)
-        if not _verified_magus and (set(value) & {"magus_source", "magus_registered_runtime", "magus_observed_modules"} or str(value.get("id", "")).startswith("magus-") or "magus" in (value.get("executables") or {})):
+        if not _verified_magus and (set(value) & {"magus_source", "magus_registered_runtime", "magus_observed_modules", "magus_vasp", "magus_trainer", "magus_qe", "magus_lammps", "magus_dftb", "magus_programs"} or str(value.get("id", "")).startswith("magus-") or "magus" in (value.get("executables") or {})):
             raise PermissionError("Use the reviewed MAGUS environment verification route")
         draft_id=value.pop('setup_draft_id',None)
         draft=None
@@ -96,7 +109,7 @@ class RegistrationsMixin:
             raise PermissionError("Environment is not authorized")
         if not _gpu_id(spec.get("gpu")):
             raise ValueError("GPU ID must be a nonnegative integer within the safe integer range")
-        if spec["engine"].startswith("magus.") and spec["gpu"] != 0:
+        if spec["engine"].startswith("magus.") and allocated_gpu(spec) is None and spec["gpu"] != 0:
             raise PermissionError("CPU MAGUS requires gpu=0 and reserves no GPU")
         gpu = allocated_gpu(spec)
         if not _gpu_ids(policy.get("gpus")) or gpu is not None and gpu not in policy["gpus"]:

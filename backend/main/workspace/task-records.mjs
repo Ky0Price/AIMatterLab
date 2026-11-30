@@ -1,5 +1,5 @@
 import {graphAuthorityFacts,protectGraphMirrors} from './composition-authority.mjs';
-import {scienceOnly,scientificSpec,deploymentField,inputControlParameters} from "../../../contracts/compute/deployment.mjs";
+import {scienceOnly,scientificSpec,deploymentField,inputControlParameters,preparedProjectId} from "../../../contracts/compute/deployment.mjs";
 
 import {createHash,randomUUID} from 'node:crypto';
 import {conversationTitle,validConversationName} from "../../../contracts/agent/conversation-title.mjs";
@@ -7,6 +7,9 @@ import {conversationTitle,validConversationName} from "../../../contracts/agent/
 import {isDeepStrictEqual} from 'node:util';
 import {normalizeSteps,workflowMissing,setParameter,parameterValue,fieldPath} from "../../../contracts/workflows/task-fields.mjs";
 import {analyzeRoadmap,validateRoadmap} from "../../../contracts/workflows/roadmap.mjs";
+import {visibleUserText} from '../../../contracts/agent/user-message.mjs';
+import {bindWorkflowInputFields} from '../../../contracts/workflows/task-input-fields.mjs';
+import {engineContracts} from '../../../contracts/tools/engine-contracts.mjs';
 
 export function structuredResult(value){
  const found=[];function walk(v,depth=0){if(depth>8||v==null)return;if(typeof v==='string'){try{walk(JSON.parse(v),depth+1);}catch{}return;}if(Array.isArray(v)){for(const item of v)walk(item,depth+1);return;}if(typeof v!=='object')return;if(v.id&&(v.engine||Array.isArray(v.steps)||v.kind==='cluster-setup'||v.kind==='task-parameters'))found.push(v);for(const k of ['content','structuredContent','result','output','data','text'])if(k in v)walk(v[k],depth+1);}walk(value);return found;
@@ -71,7 +74,7 @@ export class TaskRecords{
   if(value.threadId&&!value.newWorkflow){const old=this.bound(value.provider,value.threadId);if(old)return old;}
   const conversation=value.threadId?this.conversation(value.provider,value.threadId):null;
   const task={id:randomUUID(),kind:'agent-task',planningMode:true,workflowVersion:value.workflowVersion===2?2:1,name:value.request.trim().slice(0,100),request:value.request,provider:value.provider,projectId:conversation?conversation.projectId??null:value.projectId||null,plan:[],steps:[],parameters:{},parameterRevision:0,manualEdits:{},review:{status:'not_run'},artifacts:[],phase:'collecting',updatedAt:Date.now()};
-  if(task.workflowVersion===2){task.parameters={engine:'',files:[]};task.steps=[{id:'inputs',title:'引擎与输入',fields:[{key:'engine',label:'计算引擎',type:'select',required:true,options:['gpumd.sampling','pydyn.sampling','gpumd.neb','gpumd.md','pydyn.md','pygas.build','bias.validate','nep.train','nep.eval','hotpp.train','hotpp.eval','hotpp.export','nep.analyze','pygas.reweight','pygas.opes-reweight']},{key:'files',label:'科学输入文件',type:'files',required:true}]}];}
+  if(task.workflowVersion===2){task.parameters={engine:'',files:[]};task.steps=[{id:'inputs',title:'引擎与输入',fields:[{key:'engine',label:'计算引擎',type:'select',required:true,options:Object.keys(engineContracts.engines)},{key:'files',label:'科学输入文件',type:'files',required:true}]}];}
   this.save(task,true);return value.threadId?this.attach(task.id,value.provider,value.threadId):task;
  }
  attach(id,provider,threadId){
@@ -80,6 +83,7 @@ export class TaskRecords{
  }
  edit(value){
   const task=this.read(value.id);if(!value.changes||typeof value.changes!=='object'||Array.isArray(value.changes)||JSON.stringify(value.changes).length>200000||Object.keys(value.changes).length>100)throw Error('Invalid parameter edits');
+  const previousParameters=task.parameters;
   let changed=false;const fields=normalizeSteps(task.steps||[],task.parameters||{},[]).flatMap(step=>step.fields||[]);task.manualInputs={...task.manualInputs};
   for(const [key,next] of Object.entries(value.changes)){fieldPath(key);if(task.workflowVersion===2&&deploymentField(key))throw Error('请在独立部署模块设置运行环境和队列');
    const field=fields.find(field=>field.key===key),previous=parameterValue(task.parameters,key),receipt=task.manualInputs[key];
@@ -89,7 +93,14 @@ export class TaskRecords{
     task.manualInputs[key]={type:'files',value:structuredClone(next),approvedValues:[...new Set(approved)].filter(item=>next.includes(item))};
    }else delete task.manualInputs[key];
    if(!isDeepStrictEqual(parameterValue(task.parameters||{},key),next)){task.parameters=setParameter(task.parameters||{},key,next);changed=true;}}
-  if(changed){task.parameterRevision=(task.parameterRevision||0)+1;task.manualEdits={...task.manualEdits,...Object.fromEntries(Object.keys(value.changes).map(k=>[k,task.parameterRevision]))};task.review={status:'not_run',summary:'参数已修改，需要重新复核'};task.missingFields=workflowMissing(task.steps||task.plan?.map(s=>s.step)||[],task.parameters,task.missingFields||[]);}
+  if(changed){
+   const beforeBinding=task.parameters,edited=new Set(Object.keys(value.changes));
+   if(task.workflowVersion===2)task.parameters=bindWorkflowInputFields(task.steps,task.parameters,{previous:previousParameters,changes:value.changes});
+   if(beforeBinding!==task.parameters)for(const key of new Set(['files',...fields.map(field=>field.key)])){
+    if(!isDeepStrictEqual(parameterValue(beforeBinding,key),parameterValue(task.parameters,key)))edited.add(key);
+   }
+   task.parameterRevision=(task.parameterRevision||0)+1;task.manualEdits={...task.manualEdits,...Object.fromEntries([...edited].map(k=>[k,task.parameterRevision]))};task.review={status:'not_run',summary:'参数已修改，需要重新复核'};task.missingFields=workflowMissing(task.steps||task.plan?.map(s=>s.step)||[],task.parameters,task.missingFields||[]);
+  }
   return this.save(task);
  }
  /** Prepare owned workflow state before model-facing formatting. */
@@ -101,7 +112,7 @@ export class TaskRecords{
   if(studioTaskId){const wanted=this.read(studioTaskId);if(wanted.provider!==provider||wanted.threadId&&wanted.threadId!==params.threadId||!planningMode&&!wanted.threadId)throw Error('Task is not bound to this conversation');task=wanted;}
   if(planningMode&&!task)throw Error('Planning requires a task record');
   const key=provider+':'+params.threadId;
-  if(task){task=this.attach(task.id,provider,params.threadId);this.turns.set(key,{taskId:task.id,revision:task.parameterRevision||0,reviewMode,presented:false});if(reviewMode){task.review={status:'reviewing'};this.save(task);}}
+  if(task){task=this.attach(task.id,provider,params.threadId);this.turns.set(key,{taskId:task.id,revision:task.parameterRevision||0,reviewMode,presented:false,userRequest:visibleUserText(params.input||[])});if(reviewMode){task.review={status:'reviewing'};this.save(task);}}
   else{if(reviewMode)throw Error('Review requires an existing workflow');this.active.delete(key);this.turns.delete(key);}
   const roadmap=task?.roadmap&&analyzeRoadmap(task.roadmap,task.parameters);
   const executionObservation=roadmap&&this.catalog.list?.('roadmap-execution-index').filter(row=>row.task_id===task.id).sort((a,b)=>b.confirmed_at-a.confirmed_at)[0]?.observation;
@@ -125,6 +136,10 @@ export class TaskRecords{
   }
   return {params,interaction:structuredClone({planningMode,reviewMode,workflow,...(contextBaseline?{contextBaseline}:{})})};
  }
+ currentInputRequest({provider,threadId,taskId}){
+  const turn=this.turns.get(provider+':'+threadId);
+  return turn?.taskId===taskId?turn.userRequest:undefined;
+ }
  confirmTurnContext(provider,threadId){
   const key=provider+':'+threadId,pending=this.pendingSnapshots.get(key);
   if(pending){this.deliveredWorkflowSnapshots.set(key,pending);this.pendingSnapshots.delete(key);}
@@ -144,10 +159,14 @@ export class TaskRecords{
    const current=task.deployment?.prepared;
    if(run.id!==expected.artifactId||(deployedKind&&kind!==deployedKind)||task.deployment?.revision!==expected.deploymentRevision||!current||keys.some(key=>current[key]!==expected[key]))throw Error('Prepared run changed; refresh the current input snapshots');
   }
-  if(task.projectId&&task.projectId!==run.project_id&&task.deployment?.config?.projectId!==run.project_id)throw Error('Run project does not match workflow');
   const matches=row=>row.id===run.id&&row.kind===kind,old=task.artifacts.find(matches);
+  const preparedProject=task.deployment?.prepared?.artifactId===run.id?preparedProjectId(task):null;
+  const scopedProject=preparedProject?.startsWith('workflow-scope-')?preparedProject:old?.projectId;
+  if(scopedProject?scopedProject!==run.project_id:
+    run.project_id?.startsWith('workflow-scope-')||task.projectId&&task.projectId!==run.project_id&&preparedProjectId(task)!==run.project_id)
+   throw Error('Run project does not match workflow');
   task.artifacts=task.artifacts.filter(row=>!matches(row));
-  task.artifacts.push({kind,id:run.id,name:run.name,engine:run.engine,parameters:run.parameters||{},preparedRevision:old?.preparedRevision??null});
+  task.artifacts.push({kind,id:run.id,name:run.name,engine:run.engine,parameters:run.parameters||{},preparedRevision:old?.preparedRevision??null,...scopedProject?{projectId:scopedProject}:{}});
   if(task.workflowVersion!==2)task.review={status:'not_run',summary:'运行状态从作业服务读取'};
   const attemptKind=task.execution?.artifactKind||deployedKind;
   const sameAttempt=attemptKind?attemptKind===kind:!task.artifacts.some(row=>row.id===run.id&&row.kind!==kind);
@@ -194,6 +213,7 @@ export class TaskRecords{
       }else parameters=setParameter(parameters,field,manual);
      }
      parameters=protectGraphMirrors(task,parameters);
+     if(task.workflowVersion===2)parameters=bindWorkflowInputFields(item.steps,parameters);
      if(roadmap)task.roadmap=roadmap;
      if(!isDeepStrictEqual(parameters,task.parameters)||!isDeepStrictEqual(item.steps,task.steps)){task.parameterRevision=(task.parameterRevision||0)+1;task.review={status:'not_run'};}
      task.name=item.name;task.parameters=parameters;task.steps=item.steps;task.plan=item.steps.map(v=>({step:typeof v==='string'?v:v.title,assistantStatus:'proposed'}));task.missingFields=workflowMissing(task.steps,parameters,item.missing_fields||[]);

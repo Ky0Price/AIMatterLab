@@ -6,8 +6,24 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 const defaultRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const sourceName='contracts/tools/engine-contracts.json';
 const targetName='backend/worker/studio_worker/engine_contracts.json';
+function validMtpLevels(v){
+ const groups=[v.predictions,v.evaluations,v.selection,v.updates,v.training_only];
+ if(v.schema!=='aimatterlab-magus-mtp-levels-v1'||!groups.every(g=>g&&typeof g==='object'&&!Array.isArray(g)))return false;
+ const keys=groups.flatMap(g=>Object.keys(g));
+ const ordered=a=>Array.isArray(a)&&a.length>=1&&a.length<=2&&a.every(l=>['Robust','Accurate'].includes(l))&&new Set(a).size===a.length;
+ return keys.every(k=>/^[a-z][a-z-]*$/.test(k))&&new Set(keys).size===keys.length&&Object.values({...v.predictions,...v.evaluations}).every(ordered)&&Object.values(v.selection).every(s=>s==='Robust')&&Object.values(v.updates).every(s=>s==='updatedataset')&&Array.isArray(v.fit)&&v.fit.every(k=>keys.includes(k)&&!Object.hasOwn(v.evaluations,k))&&Object.entries(v.training_only).every(([k,a])=>v.fit.includes(k)&&JSON.stringify(a)==='["Robust","Accurate"]');
+}
 const resources=[
  {source:sourceName,resource:targetName,validate:value=>value?.schema_version===1&&typeof value.scope==='string'&&value.engines&&!Array.isArray(value.engines)&&typeof value.engines==='object'&&Object.keys(value.engines).length},
+ {source:'contracts/tools/magus-mtp-levels.json',resource:'backend/worker/studio_worker/tools/magus_mtp_actions.py',
+  validate:validMtpLevels,
+  render:b=>{const v=JSON.parse(b);return Buffer.from('# Generated from contracts/tools/magus-mtp-levels.json.\nPREDICTIONS = '+JSON.stringify(v.predictions)+'\nEVALUATIONS = '+JSON.stringify(v.evaluations)+'\nSELECTION = '+JSON.stringify(v.selection)+'\nUPDATES = '+JSON.stringify(v.updates)+'\nTRAINING_ONLY = '+JSON.stringify(v.training_only)+'\nFIT = '+JSON.stringify(v.fit)+'\n');}},
+ {source:'contracts/tools/magus-stage-chain.json',resource:'backend/worker/studio_worker/tools/magus_stage_names.py',
+  validate:v=>v.schema==='aimatterlab-magus-stage-chain-v2'&&typeof v.default==='string'&&Number.isInteger(v.max_stages)&&v.max_stages>=2&&v.max_stages<=30&&Object.entries(v.profiles).every(([k,p])=>/^[a-z][a-z0-9-]*$/.test(k)&&/^[a-z][a-z0-9-]*$/.test(p.calculator)&&Object.keys(p.inputs).length>0&&new Set(Object.values(p.inputs).map(pair=>pair[0])).size===Object.keys(p.inputs).length&&Object.entries(p.inputs).every(([role,pair])=>/^[a-z][a-z0-9-]*$/.test(role)&&Array.isArray(pair)&&pair.length===2&&pair.every(n=>typeof n==='string'&&/^[a-z][a-z0-9_.-]*$/.test(n))))&&v.molecular_only.every(k=>Object.hasOwn(v.profiles,k)),
+  render:b=>{const v=JSON.parse(b);return Buffer.from('# Generated from contracts/tools/magus-stage-chain.json.\n'+Object.entries({PROFILES:v.profiles,DEFAULT:v.default,MOLECULAR_ONLY:v.molecular_only,MAX_STAGES:v.max_stages}).map(([k,a])=>k+' = '+JSON.stringify(a)).join('\n')+'\n');}},
+ {source:'contracts/tools/magus-external-programs.json',resource:'backend/worker/studio_worker/tools/magus_program_names.py',
+  validate:v=>v.schema==='aimatterlab-magus-external-programs-v1'&&Array.isArray(v.programs)&&new Set(v.programs).size===v.programs.length&&v.programs.every(k=>/^[a-z][a-z0-9_]*$/.test(k))&&v.serial_calculate.every(k=>/^[a-z][a-z0-9-]*$/.test(k)&&v.programs.includes(v.calculator_programs[k]??k)&&Object.hasOwn(v.calculator_files,k))&&Object.keys(v.calculator_programs).every(k=>v.serial_calculate.includes(k))&&Object.entries(v.calculator_files).every(([k,ports])=>v.serial_calculate.includes(k)&&Object.entries(ports).every(([p,n])=>/^[a-z][a-z0-9-]*$/.test(p)&&/^inputFold\/[A-Za-z0-9_-]+\/[A-Za-z0-9][A-Za-z0-9_.+-]*$/.test(n))),
+  render:b=>{const v=JSON.parse(b);return Buffer.from('# Generated from contracts/tools/magus-external-programs.json.\nPROGRAMS = '+JSON.stringify(v.programs)+'\nBACKENDS = '+JSON.stringify(v.serial_calculate)+'\nCALCULATOR_FILES = '+JSON.stringify(v.calculator_files)+'\nCALCULATOR_PROGRAMS = '+JSON.stringify(v.calculator_programs)+'\n');}},
  {source:sourceName,resource:'developer/skills/studio-tool-integration/references/engine-contracts.json',validate:value=>value?.schema_version===1&&typeof value.scope==='string'&&value.engines&&!Array.isArray(value.engines)&&typeof value.engines==='object'&&Object.keys(value.engines).length},
  {source:'contracts/tools/tool-package.schema.json',resource:'backend/worker/studio_worker/tool_package.schema.json',validate:value=>value?.$id==='studio.tool-package/1'&&value.type==='object'&&value.additionalProperties===false},
  {source:'contracts/tools/tool-package.schema.json',resource:'developer/skills/studio-tool-integration/references/tool-package.schema.json',validate:value=>value?.$id==='studio.tool-package/1'&&value.type==='object'},

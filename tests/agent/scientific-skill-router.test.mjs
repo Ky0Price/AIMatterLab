@@ -7,7 +7,7 @@ import {ScientificSkills} from '../../agent/skills/scientific-skills.mjs';
 import {legacyGuidanceFacts} from '../../agent/skills/read-policy.mjs';
 import {createHash} from 'node:crypto';
 test('explicit MAGUS functions and installed-resource requests use their own routes',()=>{
- for(const id of ['generate','calculate','search','validate','doctor','explain-error'])assert.deepEqual(selectScientificFunctions({text:'MAGUS '+id}),['magus.'+id]);
+ for(const id of ['generate','calculate','search','validate','doctor','explain-error','prepare','summary','checkpack','clean','mutate','tool','test','update'])assert.deepEqual(selectScientificFunctions({text:'MAGUS '+id}),['magus.'+id]);
  assert.deepEqual(selectScientificFunctions({text:'在集群安装 MAGUS'}),['cluster.resource-tools']);
  assert.deepEqual(selectScientificFunctions({text:'用 MAGUS 生成三个结构'}),['magus.generate']);
  assert.deepEqual(selectScientificFunctions({text:'查一下 MAGUS 的版本号'}),['software.catalog']);

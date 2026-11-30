@@ -41,8 +41,9 @@ export function adapterParameters(engine,parameters,inputs){
    values[key]=values[key].map(value=>fileValue(value,group+'.'+key));
   }
  }
- const missing=(rule.required_parameters||[]).filter(key=>result[key]===undefined||result[key]===null||result[key]===''||Array.isArray(result[key])&&!result[key].length);
+ const mode=rule.modes?.[result.mode];
+ const missing=[...(rule.required_parameters||[]),...(mode?.parameters||[])].filter(key=>result[key]===undefined||result[key]===null||result[key]===''||Array.isArray(result[key])&&!result[key].length);
  if(missing.length)throw Error('引擎技术输入尚未补齐（'+engine+'）：'+missing.join(', ')+'；请让 Agent 依据真实输入和 describe_engine 完成映射');
- const absent=(rule.required_inputs||[]).filter(name=>!Object.hasOwn(inputs,name));if(absent.length)throw Error('缺少引擎实际输入文件：'+absent.join(', '));
+ const absent=[...(rule.required_inputs||[]),...(mode?.inputs||[])].filter(name=>!Object.hasOwn(inputs,name));if(absent.length)throw Error('缺少引擎实际输入文件：'+absent.join(', '));
  return result;
 }

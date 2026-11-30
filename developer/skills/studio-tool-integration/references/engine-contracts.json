@@ -723,6 +723,14 @@
         "--json"
       ]
     },
+    "magus.mutate": {"required_parameters":["operators","number"],"input_file_parameters":[],"aliases":{},"required_inputs":["config","structures"],"native_command":"mutate"},
+    "magus.tool": {"required_parameters":["mode"],"choices":{"mode":["inputslab","getslab","mine-substrate","analyze"]},"input_file_parameters":[],"aliases":{},"required_inputs":[],"modes":{"analyze":{"parameters":["generations"],"inputs":["raw1","good"]},"inputslab":{"parameters":["slices"],"inputs":["slab"]},"getslab":{"parameters":[],"inputs":["config","layers","reference"]},"mine-substrate":{"parameters":[],"inputs":["layers"]}},"native_command":"tool"},
+    "magus.prepare": {"required_parameters":[],"input_file_parameters":[],"aliases":{},"required_inputs":[],"native_command":"prepare"},
+    "magus.checkpack": {"required_parameters":[],"input_file_parameters":[],"aliases":{},"required_inputs":[],"native_command":"checkpack"},
+    "magus.summary": {"required_parameters":[],"input_file_parameters":[],"aliases":{},"required_inputs":["structures"],"native_command":"summary"},
+    "magus.clean": {"required_parameters":[],"input_file_parameters":[],"aliases":{},"required_inputs":[],"native_command":"clean"},
+    "magus.update": {"required_parameters":[],"input_file_parameters":[],"aliases":{},"required_inputs":[],"native_command":"update","optional_parameters":["force","user"]},
+    "magus.test": {"required_parameters":[],"input_file_parameters":[],"aliases":{},"required_inputs":[],"native_command":"test","optional_parameters":["totest"]},
     "magus.explain-error": {
       "required_parameters": [],
       "input_file_parameters": [],
@@ -742,6 +750,71 @@
         "{log}",
         "--json"
       ]
+    },
+    "hotham.datasets": {
+      "required_parameters": [],
+      "input_file_parameters": [],
+      "aliases": {},
+      "required_inputs": [
+        "generate_dataset.py"
+      ],
+      "aimlab_tool_id": "hotham",
+      "declaration_driven_default": false,
+      "declaration_tokens": [
+        "generate_dataset.py"
+      ]
+    },
+    "hotham.train": {
+      "required_parameters": [],
+      "input_file_parameters": [],
+      "aliases": {},
+      "required_inputs": [
+        "hotham-input.yaml"
+      ],
+      "aimlab_tool_id": "hotham",
+      "declaration_driven_default": false,
+      "declaration_tokens": [
+        "hotham-input.yaml"
+      ]
+    },
+    "hotham.eval": {
+      "required_parameters": [],
+      "input_file_parameters": [],
+      "aliases": {},
+      "required_inputs": [
+        "hotham-input.yaml"
+      ],
+      "aimlab_tool_id": "hotham",
+      "declaration_driven_default": false,
+      "declaration_tokens": [
+        "hotham-input.yaml"
+      ]
+    },
+    "hotham.export": {
+      "required_parameters": [],
+      "input_file_parameters": [],
+      "aliases": {},
+      "required_inputs": [
+        "hotham-input.yaml"
+      ],
+      "aimlab_tool_id": "hotham",
+      "declaration_driven_default": false,
+      "declaration_tokens": [
+        "hotham-input.yaml"
+      ]
+    },
+    "hotham.diagonalize": {
+      "required_parameters": [],
+      "input_file_parameters": [],
+      "aliases": {},
+      "required_inputs": [
+        "diagonal.py"
+      ],
+      "aimlab_tool_id": "hotham",
+      "declaration_driven_default": false,
+      "declaration_tokens": [
+        "diagonal.py"
+      ]
     }
   },
   "aimlab_repository_keys": {
@@ -749,6 +822,7 @@
     "pygas": "pygas",
     "pydyn": "pydyn",
     "hotpp": "hotpp",
+    "hotham": "hotham",
     "magus": "magus"
   },
   "aimlab_contract_note": "Neutral production contract distributed with the AIMatterLab tool-integration skill. Internal AimLab declarations bind to these engine rules; declaration files must not reference AIMatterLab repository source paths."

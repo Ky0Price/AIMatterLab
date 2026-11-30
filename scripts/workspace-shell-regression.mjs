@@ -10,9 +10,10 @@ catch(error){const module=process.env.STUDIO_PLAYWRIGHT_MODULE||path.resolve(pat
 const {chromium}=playwright;
 const out=path.resolve(process.env.STUDIO_SHELL_OUTPUT||'.studio/v0182/round2/agent-b/frontend-final2');await fs.mkdir(out,{recursive:true});
 await fs.writeFile(path.join(out,'harness.html'),`<html><body><div id="root"></div><script type="module">
-import React from 'react';import {createRoot} from 'react-dom/client';import '/frontend/app/style.css';import '/frontend/features/workflows/task-flow.css';
+import React from 'react';import {createRoot} from 'react-dom/client';import '/frontend/app/style.css';import '/frontend/features/workflows/task-flow.css';import {ConfirmProvider} from '/frontend/ui/ConfirmDialog.tsx';import {ToastProvider} from '/frontend/ui/Toast.tsx';
 window.React=React;window.testRoot=createRoot(document.getElementById('root'));
-window.renderTest=async(name,props={})=>{const m=await import(/* @vite-ignore */ {"main":"/frontend/app/main.tsx","App":"/frontend/app/App.tsx","Dialogs":"/frontend/ui/Dialogs.tsx","Tooltip":"/frontend/ui/Tooltip.tsx","PaneDivider":"/frontend/ui/PaneDivider.tsx","ModuleIcon":"/frontend/ui/ModuleIcon.tsx","ParameterFields":"/frontend/ui/ParameterFields.tsx","ViewBoundary":"/frontend/ui/ViewBoundary.tsx","widgets":"/frontend/ui/widgets.tsx","Agent":"/frontend/features/conversations/Agent.tsx","ConversationCommands":"/frontend/features/conversations/ConversationCommands.tsx","MessageText":"/frontend/features/conversations/MessageText.tsx","ToolActivity":"/frontend/features/conversations/ToolActivity.tsx","AccountCenter":"/frontend/features/settings/AccountCenter.tsx","ProviderLogin":"/frontend/features/settings/ProviderLogin.tsx","SettingsPage":"/frontend/features/settings/SettingsPage.tsx","ComputeConnectionChooser":"/frontend/features/compute/ComputeConnectionChooser.tsx","ComputeConnectionGuide":"/frontend/features/compute/ComputeConnectionGuide.tsx","ComputeEnvironments":"/frontend/features/compute/ComputeEnvironments.tsx","ProjectAuthorizationForm":"/frontend/features/compute/ProjectAuthorizationForm.tsx","QueueChoices":"/frontend/features/compute/QueueChoices.tsx","ClusterPage":"/frontend/features/cluster/ClusterPage.tsx","ClusterQueueSettings":"/frontend/features/cluster/ClusterQueueSettings.tsx","ClusterResults":"/frontend/features/cluster/ClusterResults.tsx","SshConnectionGuide":"/frontend/features/cluster/SshConnectionGuide.tsx","AgentTaskPage":"/frontend/features/workflows/AgentTaskPage.tsx","Workflows":"/frontend/features/workflows/Workflows.tsx","DeploymentPanel":"/frontend/features/workflows/DeploymentPanel.tsx","TaskStageEditor":"/frontend/features/workflows/TaskStageEditor.tsx","ConsumerArtifactPicker":"/frontend/features/workflows/ConsumerArtifactPicker.tsx","ConsumerStageEditor":"/frontend/features/workflows/ConsumerStageEditor.tsx","ConsumerTargetReview":"/frontend/features/workflows/ConsumerTargetReview.tsx","LocalInputReview":"/frontend/features/workflows/LocalInputReview.tsx","WorkspacePanel":"/frontend/features/workflows/WorkspacePanel.tsx","PygasComposer":"/frontend/features/pygas/PygasComposer.tsx","PygasFrameworkControls":"/frontend/features/pygas/PygasFrameworkControls.tsx","PygasSettings":"/frontend/features/pygas/PygasSettings.tsx","PygasStructuredValue":"/frontend/features/pygas/PygasStructuredValue.tsx","PygasTaskComposer":"/frontend/features/pygas/PygasTaskComposer.tsx","CustomCvLibrary":"/frontend/features/custom-cv/CustomCvLibrary.tsx","CustomCvNumericScope":"/frontend/features/custom-cv/CustomCvNumericScope.tsx","CustomCvTaskController":"/frontend/features/custom-cv/CustomCvTaskController.tsx","CustomCvWorkbench":"/frontend/features/custom-cv/CustomCvWorkbench.tsx","JobsPage":"/frontend/features/runs/JobsPage.tsx","RunDetail":"/frontend/features/runs/RunDetail.tsx","RunReview":"/frontend/features/runs/RunReview.tsx","MaterialsProject":"/frontend/features/assets/MaterialsProject.tsx","StructureBuilder":"/frontend/features/assets/StructureBuilder.tsx","SkillsWorkbench":"/frontend/features/tools/SkillsWorkbench.tsx","DiagnosticNotice":"/frontend/features/diagnostics/DiagnosticNotice.tsx","WorkbenchImageCommand":"/frontend/features/diagnostics/WorkbenchImageCommand.tsx","SharedTerminalPanel":"/frontend/features/terminal/SharedTerminalPanel.tsx"}[name]);window.testRoot.render(React.createElement(m.default||m[name],props));};
+window.renderWithProviders=view=>window.testRoot.render(React.createElement(ToastProvider,null,React.createElement(ConfirmProvider,null,view)));
+window.renderTest=async(name,props={})=>{const m=await import(/* @vite-ignore */ {"main":"/frontend/app/main.tsx","App":"/frontend/app/App.tsx","Dialogs":"/frontend/ui/Dialogs.tsx","Tooltip":"/frontend/ui/Tooltip.tsx","PaneDivider":"/frontend/ui/PaneDivider.tsx","ModuleIcon":"/frontend/ui/ModuleIcon.tsx","ParameterFields":"/frontend/ui/ParameterFields.tsx","ViewBoundary":"/frontend/ui/ViewBoundary.tsx","widgets":"/frontend/ui/widgets.tsx","Agent":"/frontend/features/conversations/Agent.tsx","ConversationCommands":"/frontend/features/conversations/ConversationCommands.tsx","MessageText":"/frontend/features/conversations/MessageText.tsx","ToolActivity":"/frontend/features/conversations/ToolActivity.tsx","AccountCenter":"/frontend/features/settings/AccountCenter.tsx","ProviderLogin":"/frontend/features/settings/ProviderLogin.tsx","SettingsPage":"/frontend/features/settings/SettingsPage.tsx","ComputeConnectionChooser":"/frontend/features/compute/ComputeConnectionChooser.tsx","ComputeConnectionGuide":"/frontend/features/compute/ComputeConnectionGuide.tsx","ComputeEnvironments":"/frontend/features/compute/ComputeEnvironments.tsx","ProjectAuthorizationForm":"/frontend/features/compute/ProjectAuthorizationForm.tsx","QueueChoices":"/frontend/features/compute/QueueChoices.tsx","ClusterPage":"/frontend/features/cluster/ClusterPage.tsx","ClusterQueueSettings":"/frontend/features/cluster/ClusterQueueSettings.tsx","ClusterResults":"/frontend/features/cluster/ClusterResults.tsx","SshConnectionGuide":"/frontend/features/cluster/SshConnectionGuide.tsx","AgentTaskPage":"/frontend/features/workflows/AgentTaskPage.tsx","Workflows":"/frontend/features/workflows/Workflows.tsx","DeploymentPanel":"/frontend/features/workflows/DeploymentPanel.tsx","TaskStageEditor":"/frontend/features/workflows/TaskStageEditor.tsx","ConsumerArtifactPicker":"/frontend/features/workflows/ConsumerArtifactPicker.tsx","ConsumerStageEditor":"/frontend/features/workflows/ConsumerStageEditor.tsx","ConsumerTargetReview":"/frontend/features/workflows/ConsumerTargetReview.tsx","LocalInputReview":"/frontend/features/workflows/LocalInputReview.tsx","WorkspacePanel":"/frontend/features/workflows/WorkspacePanel.tsx","PygasComposer":"/frontend/features/pygas/PygasComposer.tsx","PygasFrameworkControls":"/frontend/features/pygas/PygasFrameworkControls.tsx","PygasSettings":"/frontend/features/pygas/PygasSettings.tsx","PygasStructuredValue":"/frontend/features/pygas/PygasStructuredValue.tsx","PygasTaskComposer":"/frontend/features/pygas/PygasTaskComposer.tsx","CustomCvLibrary":"/frontend/features/custom-cv/CustomCvLibrary.tsx","CustomCvNumericScope":"/frontend/features/custom-cv/CustomCvNumericScope.tsx","CustomCvTaskController":"/frontend/features/custom-cv/CustomCvTaskController.tsx","CustomCvWorkbench":"/frontend/features/custom-cv/CustomCvWorkbench.tsx","JobsPage":"/frontend/features/runs/JobsPage.tsx","RunDetail":"/frontend/features/runs/RunDetail.tsx","RunReview":"/frontend/features/runs/RunReview.tsx","MaterialsProject":"/frontend/features/assets/MaterialsProject.tsx","StructureBuilder":"/frontend/features/assets/StructureBuilder.tsx","SkillsWorkbench":"/frontend/features/tools/SkillsWorkbench.tsx","DiagnosticNotice":"/frontend/features/diagnostics/DiagnosticNotice.tsx","WorkbenchImageCommand":"/frontend/features/diagnostics/WorkbenchImageCommand.tsx","SharedTerminalPanel":"/frontend/features/terminal/SharedTerminalPanel.tsx"}[name]);const view=React.createElement(m.default||m[name],props);if(name==='App')window.testRoot.render(view);else window.renderWithProviders(view);};
 </script></body></html>`);
 const server=await createServer({cacheDir:path.join(out,'vite-cache'),optimizeDeps:{entries:[path.join(out,'harness.html')]},server:{port:0,strictPort:false,host:'127.0.0.1',watch:{ignored:()=>true},hmr:false}});await server.listen();
 const base=`http://127.0.0.1:${server.httpServer.address().port}`;
@@ -51,6 +52,7 @@ async function fixture(){
    if(method==='task.edit'&&test.deferEdit)return new Promise(resolve=>test.finishEdit=()=>resolve({...test.task,parameters:{...test.task.parameters,...data.changes}}));
    if(method==='task.create'){if(!test.task||data.newWorkflow)test.task={id:'task-'+test.calls.length,provider:data.provider,threadId:data.threadId,parameters:{},artifacts:[],updatedAt:1};test.conversation.taskId=test.task.id;return test.task;}
    if(method==='task.pygas.read')return {taskId:data.taskId,composition:null,graph:null,assets:[],catalog:{schema_version:1,status:'passed',source:{files:{}},catalog:{cv:[],bias:[],switch:[],neighbor:[]}}};
+    if(method==='task.pygas.importAsset'&&test.pickedFile)return {taskId:data.taskId,cancelled:false,asset:{path:test.pickedFile}};
    if(method==='task.read')return test.task;
    if(method==='task.edit'){const current=structuredClone(test.task||{id:data.id,parameters:{},updatedAt:1});for(const [key,value] of Object.entries(data.changes)){const parts=key.split('.');let node=current.parameters;for(const part of parts.slice(0,-1))node=node[part]||(node[part]={});node[parts.at(-1)]=value;}current.updatedAt++;test.task=current;return current;}
    if(method==='task.execute')return {...test.run,status:'queued'};
@@ -106,6 +108,29 @@ async function openToolsThroughSkills(page){
 }
 async function noWrites(page){assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.execute'||call.method==='agent.rpc'&&call.data.method==='turn/start'||call.method==='worker.request'&&call.data.method!=='GET'&&!['/api/run/status','/api/cluster/status','/api/run/log','/api/cluster/log'].includes(call.data.target)).length),0);}
 try{
+  await check('workflow-file-receipt-and-manual-parameter-display-in-their-fields',async page=>{
+   await page.evaluate(async()=>{
+    const test=window.__test;
+    test.pickedFile='/fixture/inputs/import-checked/model-new.xyz';
+    test.task={id:'flow',provider:'codex',threadId:'thread',name:'Prepared input sources',workflowVersion:2,parameterRevision:1,updatedAt:1,
+     authoring:{inputRoot:'/fixture/inputs',projectId:'project'},artifacts:[],parameters:{engine:'gpumd.md',files:['/fixture/inputs/nep.txt','/fixture/inputs/run.in'],potential_file:'/fixture/inputs/nep.txt',control_file:'/fixture/inputs/run.in',structure_file:null,temperature:null},
+     missingFields:['structure_file','temperature'],steps:[{id:'md',title:'Fixture MD settings',fields:[{key:'potential_file',label:'Potential',type:'file',required:true},{key:'control_file',label:'Control',type:'file',required:true},{key:'structure_file',label:'Structure',type:'file',required:true},{key:'temperature',label:'Temperature',type:'number',unit:'K',required:true}]}]};
+    await window.renderTest('AgentTaskPage',{task:test.task,worker:true,environments:[],theme:'dark',importAsset:args=>window.studio.invoke('task.pygas.importAsset',args),onError:e=>{throw e;},onRefresh:async()=>{},onAgent:()=>{},onReview:()=>{},onRun:()=>{},onCluster:()=>{},onSetup:()=>{},onReplace:()=>{}});
+   });
+   await page.locator('.visual-step-heading').filter({hasText:'Fixture MD settings'}).click();
+   assert.equal(await page.locator('[data-field="potential_file"] strong').textContent(),'nep.txt');
+   assert.equal(await page.locator('[data-field="control_file"] strong').textContent(),'run.in');
+   await page.locator('[data-field="structure_file"] button').filter({hasText:'选择文件'}).click();
+   await page.locator('[data-field="structure_file"] strong').waitFor();
+   assert.equal(await page.locator('[data-field="structure_file"] strong').textContent(),'model-new.xyz');
+   await page.locator('[data-field="temperature"] input').fill('310');
+   await page.waitForFunction(()=>window.__test.task.parameters.temperature===310);
+   assert.equal(await page.locator('[data-field="temperature"] input').inputValue(),'310');
+   const calls=await page.evaluate(()=>window.__test.calls);
+   assert(calls.some(call=>call.method==='task.pygas.importAsset'&&call.data.taskId==='flow'));
+   assert(calls.some(call=>call.method==='task.edit'&&call.data.changes.structure_file==='/fixture/inputs/import-checked/model-new.xyz'));
+   assert(!calls.some(call=>call.method==='file.choose'||call.method==='task.execute'));
+  });
  await check('startup-deferred-first-records-never-display-live-zero',async page=>{
   await seeded(page);await page.evaluate(()=>{window.__pendingLocal=[];window.__pendingCluster=[];window.__test.responses={'/api/runs':()=>new Promise(resolve=>window.__pendingLocal.push(resolve)),'/api/cluster-runs':()=>new Promise(resolve=>window.__pendingCluster.push(resolve))};});
   await connect(page);await page.waitForFunction(()=>window.__pendingLocal.length>0&&window.__pendingCluster.length>0);await page.waitForTimeout(60);
@@ -162,7 +187,7 @@ try{
  });
  await check('unified-real-route-records-filter-and-exact-conversation-return',async page=>{
   await seeded(page);await connect(page);await page.getByTestId('navigate-runs').click();await page.locator('[data-job-key="cluster:run"]').waitFor();
-  assert.equal(await page.locator('.job-record').count(),2);assert.equal(await page.locator('[data-job-key="local:run"] .badge').textContent(),'排队中');
+  assert.equal(await page.locator('.job-record').count(),2);assert.equal(await page.locator('[data-job-key="local:run"] .aml-status-badge').textContent(),'排队中');
   await page.getByLabel('计算位置筛选').selectOption('cluster');await page.getByLabel('任务状态筛选').selectOption('unknown');await page.locator('.jobs-more-filters>summary').click();await page.getByLabel('任务时间筛选').selectOption('7');await page.getByLabel('搜索任务',{exact:true}).fill('1001');assert.equal(await page.locator('.job-record').count(),1);
   await page.getByRole('button',{name:'返回会话 · Current NEB workflow'}).click();await page.getByTestId('agent-task-page').waitFor();assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='conversation.select').at(-1).data.id),'codex:thread');
   assert.equal(await page.evaluate(()=>window.__test.cluster.status),'unknown');await noWrites(page);
@@ -182,14 +207,14 @@ try{
    return timestamp;
   };
   const before=await refreshAt('/api/environments');
-  assert.equal(await page.locator('[data-job-key="local:run"] .badge').textContent(),'排队中');
+  assert.equal(await page.locator('[data-job-key="local:run"] .aml-status-badge').textContent(),'排队中');
   assert.equal(await page.getByTestId('job-observation-local').evaluate(element=>element.classList.contains('stale')),false);
   assert.equal(await page.getByTestId('job-observation-cluster').locator('small').textContent(),before);
   assert.match(await page.getByTestId('manual-refresh-feedback').textContent(),/部分记录未刷新/);
   await refreshAt('/api/cluster-runs');
   await page.waitForFunction(()=>document.querySelector('[data-testid="job-observation-cluster"]').classList.contains('stale'));
   assert.equal(await page.locator('.job-record').count(),2);
-  assert.equal(await page.locator('[data-job-key="cluster:run"] .badge').textContent(),'状态未知');
+  assert.equal(await page.locator('[data-job-key="cluster:run"] .aml-status-badge').textContent(),'状态未知');
   assert.equal(await page.getByTestId('job-observation-cluster').locator('small').textContent(),before);
   await noWrites(page);await page.screenshot({path:path.join(out,'jobs-partial-offline.png')});
  });
@@ -205,7 +230,7 @@ try{
   assert(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='worker.request'&&call.data.target==='/api/runs').length)>localBefore);
   assert.equal(await page.getByTestId('job-observation-local').evaluate(element=>element.classList.contains('stale')),false);
   await page.evaluate(()=>window.__test.failedSources=[]);await page.getByRole('button',{name:'同步记录',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-testid="job-observation-cluster"]').classList.contains('stale'));
-  assert.equal(await page.locator('[data-job-key="local:run"] .badge').textContent(),'排队中');await noWrites(page);
+  assert.equal(await page.locator('[data-job-key="local:run"] .aml-status-badge').textContent(),'排队中');await noWrites(page);
  });
  await check('final-css-large-center-long-history-no-horizontal-overflow',async page=>{
   await page.setViewportSize({width:1200,height:760});await seeded(page,{legacy:true,large:true,longTitles:true});await connect(page);
@@ -224,7 +249,7 @@ try{
   await conversation.scrollIntoViewIfNeeded();
   const historyBox=await history.boundingBox(),conversationBox=await conversation.boundingBox();assert(conversationBox.y>=historyBox.y&&conversationBox.y+conversationBox.height<=historyBox.y+historyBox.height);
   await page.locator('.conversation-row').first().locator('.conversation-menu-trigger').click();const remove=page.locator('.conversation-popover .conversation-delete');assert.equal(await remove.isVisible(),true);assert.equal(await remove.isEnabled(),true);const removeBox=await remove.boundingBox();assert(removeBox.x>=0&&removeBox.x+removeBox.width<=page.viewportSize().width);
-  await remove.click();await page.getByRole('dialog',{name:'删除对话',exact:true}).waitFor();if(await page.locator('.toast').count())await page.locator('.toast button[aria-label="关闭"]').click();await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click();assert.equal(await page.evaluate(()=>window.__test.calls.some(call=>call.method==='conversation.delete')),false);
+  await remove.click();await page.getByRole('dialog',{name:'删除对话',exact:true}).waitFor();if(await page.getByTestId('global-diagnostic-toast').count())await page.getByTestId('global-diagnostic-toast').getByRole('button',{name:'关闭通知'}).click();await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click();assert.equal(await page.evaluate(()=>window.__test.calls.some(call=>call.method==='conversation.delete')),false);
   await noWrites(page);await page.screenshot({path:path.join(out,'final-css-large-center-long-history.png')});
  });
  await check('large-type-narrow-navigation-and-expanded-empty-queue-wrap',async page=>{
