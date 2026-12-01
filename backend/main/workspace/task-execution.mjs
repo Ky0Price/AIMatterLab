@@ -4,7 +4,7 @@ import {taskOperation} from './task-operations.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {executionNotStartedPrefix} from '../../../contracts/compute/run-operation-receipt.mjs';
 
-const immutableRun=run=>({...Object.fromEntries(['id','kind','project_id','cluster_id','nonce','directory','engine','snapshots','inputs','parameters','resources','max_seconds','command','environment_snapshot','private_cv_versions'].map(key=>[key,run[key]])),cluster:run.cluster?Object.fromEntries(Object.entries(run.cluster).filter(([key])=>!['probe','connection_check'].includes(key))):null});
+const immutableRun=run=>({...Object.fromEntries(['id','kind','project_id','cluster_id','nonce','directory','engine','snapshots','inputs','parameters','resources','local_resources','local_purpose','environment_id','gpu','max_seconds','command','environment_snapshot','private_cv_versions'].map(key=>[key,run[key]])),cluster:run.cluster?Object.fromEntries(Object.entries(run.cluster).filter(([key])=>!['probe','connection_check'].includes(key))):null});
 const unsubmitted=error=>error?.message?.startsWith(executionNotStartedPrefix)?error:Error(executionNotStartedPrefix+String(error?.message||error),{cause:error});
 const authRequired=error=>['needs_human_auth','needs_worker_update'].includes(error?.workerFailure?.code||error?.message);
 export async function executeTask(records,worker,value,localReview){

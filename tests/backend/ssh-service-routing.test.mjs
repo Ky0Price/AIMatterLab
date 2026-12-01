@@ -9,6 +9,8 @@ import {EventEmitter} from "node:events";
 import ts from "typescript";
 import {connectionServiceFixture as _imp_0_fixture} from "../helpers/ssh-connection-service-fixture.mjs";
 import {createSshServiceRegistration} from "../../backend/main/compute/ssh-service-registration.mjs";
+import {SSH_WORKER_HISTORY,sshSourceId} from "../../backend/main/compute/worker-service-version.mjs";
+import {stableSshWorkerBinding} from "../../contracts/compute/task-worker-binding.mjs";
 import {Catalog} from "../../backend/main/workspace/catalog.mjs";
 
 await __describe("ssh-endpoint", async () => {
@@ -197,6 +199,52 @@ test('a hashless changed host, endpoint, runtime, profile identity or configurat
 });
 function fixture(){const values=new Map();let current=structuredClone(profile),legacy=null;const catalog={get:(kind,id)=>values.get(kind+':'+id),put:(kind,id,value)=>values.set(kind+':'+id,structuredClone(value))};const profiles={read:({id,version})=>{assert.equal(id,current.id);if(version!==undefined&&version!==current.version)throw Error('compute_profile_changed');return structuredClone(current);},list:()=>[structuredClone(current)]};return {values,registry:createSshServiceRegistration({catalog,profiles,legacyBinding:()=>legacy,now:()=>123456}),setProfile:value=>current=value,setLegacy:value=>legacy=value};}
 const request={profileId:profile.id,profileVersion:1};
+test('independent runtime replacement preserves the original hosted schedule source across desktop restart',t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'studio-schedule-upgrade-'));
+ let catalog=new Catalog(directory);
+ t.after(()=>{catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+ const profiles={read:()=>profile,list:()=>[profile]};
+ const oldId=sshSourceId(stableSshWorkerBinding({...health,kind:'ssh',...request}));
+ const workspace={workspaceId:'owned-workspace',resourceId:'owned-target',hostIdentity:health.hostIdentity};
+ const receipt={status:'ready',count:2};
+ createSshServiceRegistration({catalog,profiles}).remember(profile,health,receipt);
+ assert.equal(catalog.get(SSH_WORKER_HISTORY,oldId),null);
+ const next={...health,runtime:health.root+'/runtimes/'+'b'.repeat(20),runtimeId:'b'.repeat(20),job_record_schema:1};
+ const registry=createSshServiceRegistration({catalog,profiles,resolveHistoricalWorkspace:proof=>{
+  assert.deepEqual(proof,{...request,sourceId:oldId,hostIdentity:health.hostIdentity});
+  return workspace;
+ }});
+ registry.remember(profile,next,receipt);
+ catalog.db.close();
+ catalog=new Catalog(directory);
+ assert.deepEqual(catalog.get(SSH_WORKER_HISTORY,oldId),{...request,sourceId:oldId,root:health.root,hostIdentity:health.hostIdentity,
+  workspaceId:workspace.workspaceId,resourceId:workspace.resourceId,jobRecordSchema:1});
+ const latest=createSshServiceRegistration({catalog,profiles}).read(request).registration;
+ assert.equal(latest.runtimeId,next.runtimeId);
+});
+test('independent upgrades never infer schedule ownership across a format, host or unverified workspace',()=>{
+ for(const [change,lookups] of [[{job_record_schema:2},0],[{hostIdentity:{...health.hostIdentity,uid:1001}},0],[{},1]]){
+  const values=new Map();
+  const catalog={get:(kind,id)=>values.get(kind+':'+id),put:(kind,id,value)=>values.set(kind+':'+id,value)};
+  let calls=0;
+  const registry=createSshServiceRegistration({catalog,profiles:{read:()=>profile,list:()=>[profile]},
+   resolveHistoricalWorkspace:()=>{calls++;return null;}});
+  registry.remember(profile,health,{status:'ready',count:1});
+  registry.remember(profile,{...health,runtime:'/owned/runtimes/'+'b'.repeat(20),runtimeId:'b'.repeat(20),...change},{status:'ready',count:1});
+  assert.equal(calls,lookups);
+  assert.ok(![...values.keys()].some(key=>key.startsWith(SSH_WORKER_HISTORY+':')));
+ }
+});
+test('refreshing the same SSH runtime preserves its known job format for the next upgrade',()=>{
+ const f=fixture(),ready={status:'ready',count:1};
+ f.registry.remember(profile,{...health,job_record_schema:2},ready);
+ f.registry.remember(profile,health,ready);
+ assert.equal(f.registry.read(request).registration.job_record_schema,2);
+ const conflicting={...health,job_record_schema:1};
+ assert.throws(()=>f.registry.validateReuse(profile,conflicting),/ssh_service_registration_identity_changed/);
+ assert.throws(()=>f.registry.remember(profile,conflicting,ready),/ssh_service_registration_identity_changed/);
+ assert.equal(f.registry.read(request).registration.job_record_schema,2);
+});
 test('verified identity with no catalog is reusable setup evidence with a warning, never a claimed tool count',()=>{const f=fixture(),v=f.registry.remember(profile,health,{status:'warning',count:0});assert.equal(v.status,'configured');assert.deepEqual(v.registration.tools,{status:'legacy_not_recorded'});assert.deepEqual(v.registration.toolWarnings,['tools_unavailable']);assert.equal(f.registry.validateReuse(profile,health).runtimeId,health.runtimeId);f.registry.markMaintenance(profile,'tools_unavailable');assert.equal(f.registry.read(request).status,'configured');assert.throws(()=>f.registry.validateReuse(profile,{...health,root:'/unrelated'}),/identity_changed/);});
 test('no setup evidence remains unconfigured and does not grant a channel',()=>{const f=fixture();assert.deepEqual(f.registry.read(request),{status:'unconfigured',...request});assert.equal(f.values.size,0);assert.throws(()=>f.registry.validateReuse(profile),/registration_required/);});
 test('verified setup persists only bounded public evidence across controller recreation and never live state',()=>{const f=fixture(),view=f.registry.remember(profile,{...health,tokens:{admin:'PRIVATE'},sessionId:'PRIVATE-SESSION'},{status:'ready',count:4,tools:[{token:'PRIVATE'}]});assert.equal(view.status,'configured');const text=JSON.stringify([...f.values.values()]);for(const forbidden of ['PRIVATE','sessionId','ownerEpoch','serviceId','workflowReady','activation','fixture.invalid'])assert(!text.includes(forbidden),forbidden);assert.deepEqual(f.registry.validateReuse(profile),view.registration);assert.equal(f.registry.list()[0].status,'configured');});

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {decodeWslOutput,isWslAccessDenied,probeWslAccess} from '../../desktop/platform/wsl-access.mjs';
 import {runWorkerTests,workerTestPreflight} from '../../scripts/test-worker.mjs';
@@ -44,6 +46,7 @@ test('normal Windows context uses the explicitly selected installed distro witho
  let invocation;
  const result=runWorkerTests({platform:'win32',env,args:[],cwd:'D:\\studio',preflight,spawnTarget:(...args)=>{calls++;invocation=args;return child;}});
  assert.equal(result.child,child);assert.equal(calls,1);
+ assert.equal(invocation[2].cwd,path.resolve('D:\\studio','backend/worker'));
  assert.equal(invocation[0],'wsl.exe');assert.deepEqual(invocation[1].slice(0,5),['-d','Debian','--','python3','-m']);
  assert.equal(invocation[2].env,env);assert.equal(invocation[2].windowsHide,true);
  const blocked=workerTestPreflight({platform:'win32',env:{STUDIO_WSL_DISTRO:'Missing'},probe:()=>({status:0,stdout:'Ubuntu\n'})});
@@ -55,10 +58,52 @@ test('native Linux test path stays native and preflight-only never invokes Pytho
  assert.deepEqual(probeWslAccess({platform:'linux',probe:()=>{probes++;}}),{status:'allowed',reason:'not_windows'});
  assert.equal(probes,0);
  const child=new EventEmitter();
- assert.equal(runWorkerTests({platform:'linux',args:[],cwd:process.cwd(),spawnTarget:(...args)=>{spawns++;invocation=args;return child;}}).child,child);
+ assert.equal(runWorkerTests({platform:'linux',env:{VIRTUAL_ENV:'/active/environment'},args:[],cwd:process.cwd(),spawnTarget:(...args)=>{spawns++;invocation=args;return child;}}).child,child);
  assert.equal(invocation[0],'python3');assert.equal(invocation[1][4],path.resolve('backend/worker/tests'));
+ assert.equal(invocation[2].cwd,path.resolve('backend/worker'));
  const messages=[];
  assert.equal(runWorkerTests({platform:'linux',args:['--preflight-only'],spawnTarget:()=>{spawns++;},write:value=>messages.push(value)}).exitCode,0);
  assert.equal(spawns,1);assert.equal(messages[0].reason,'not_windows');
  assert.equal(runWorkerTests({args:['--preflight-only','--anything'],preflight:()=>{throw Error('must not probe');},write:()=>{}}).exitCode,2);
+});
+
+test('Windows selects a verified Linux interpreter in the chosen distribution and preserves explicit failures',t=>{
+ const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'studio-worker-test-python-'));
+ t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));
+ const venv=path.join(cwd,'.studio','worker-test-venv');
+ fs.mkdirSync(venv,{recursive:true});fs.writeFileSync(path.join(venv,'pyvenv.cfg'),'version = 3.14.4\n');
+ const probes=[],starts=[],messages=[];
+ let receipt={status:0,stdout:'linux 3.14\n'};
+ const base={cwd,platform:'win32',args:[],preflight:()=>({status:'allowed'}),
+  probePython:(file,argv)=>{probes.push([file,argv]);return receipt;},
+  spawnTarget:(file,argv)=>{starts.push([file,argv]);return {};},write:value=>messages.push(value)};
+ const run=extra=>runWorkerTests({...base,env:{STUDIO_WSL_DISTRO:'Debian',...extra}});
+ assert(run({}).child);
+ assert.match(starts[0][1][3],/\/\.studio\/worker-test-venv\/bin\/python$/);
+ assert.deepEqual(probes[0][1].slice(0,4),starts[0][1].slice(0,4));
+ const explicit='/opt/scientific fixtures/bin/python';
+ assert(run({STUDIO_WORKER_TEST_PYTHON:explicit}).child);
+ assert.deepEqual(starts[1][1].slice(0,5),['-d','Debian','--',explicit,'-m']);
+ receipt={status:0,stdout:'linux 3.11\n'};
+ assert(run({}).child);assert.equal(starts[2][1][3],'python3');
+ receipt={status:1,stdout:''};
+ assert.equal(run({STUDIO_WORKER_TEST_PYTHON:explicit}).exitCode,2);
+ receipt={status:0,stdout:'win32 3.14\n'};
+ assert.equal(run({STUDIO_WORKER_TEST_PYTHON:explicit}).exitCode,2);
+ const count=probes.length;
+ assert.equal(run({STUDIO_WORKER_TEST_PYTHON:'C:\\Python\\python.exe'}).exitCode,2);
+ assert.equal(probes.length,count);assert.equal(starts.length,3);
+ assert(messages.every(message=>message.reason==='worker_test_python_unavailable'));
+});
+
+test('native tests prefer the explicit interpreter, then the active shell, then the repository venv',t=>{
+ const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'studio-native-test-python-'));
+ t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));
+ const root=path.join(cwd,'.studio','worker-test-venv'),python=path.join(root,'bin','python');
+ fs.mkdirSync(path.dirname(python),{recursive:true});
+ fs.writeFileSync(path.join(root,'pyvenv.cfg'),'version = 3.14.4\n');fs.writeFileSync(python,'',{mode:0o755});
+ const choose=env=>runWorkerTests({cwd,env,platform:'linux',args:[],spawnTarget:file=>({file})}).child.file;
+ assert.equal(choose({}),python);
+ assert.equal(choose({VIRTUAL_ENV:'/home/test/env'}),'python3');
+ assert.equal(choose({VIRTUAL_ENV:'/home/test/env',STUDIO_WORKER_TEST_PYTHON:'/opt/selected/python'}),'/opt/selected/python');
 });

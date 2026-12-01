@@ -1,6 +1,7 @@
 import {useId} from 'react';
 import {Activity,CircleHelp,Cpu,LogIn,Package} from 'lucide-react';
 import {t} from '../../ui/i18n';
+import {evidenceLabel} from './roadmap-tool-evidence';
 import {companionHeight,portY,type GraphNode,type RoadmapDrawing} from './roadmap-layout';
 import type {Caption} from './roadmap-caption';
 
@@ -42,7 +43,8 @@ export function RoadmapGraphic({graph,mini=false,selected}:{graph:RoadmapDrawing
      {!mini&&<>
       {step&&<rect className="roadmap-chip" x={10} y={h/2-13} width={26} height={26} rx={6}/>}
       <Icon className="roadmap-glyph" x={step?14:12} y={h/2-9} size={18} strokeWidth={1.8}/>
-      <Name name={node.caption} x={step?43:37} y={h/2}/>
+      <Name name={node.caption} x={step?43:37} y={node.evidence?h/2-8:h/2}/>
+      {node.evidence&&<text className={'roadmap-tool-status '+node.evidence.status} x={w/2} y={h-6} textAnchor="middle" data-testid={'tool-evidence-'+node.key.slice(5)}>{t(evidenceLabel(node.evidence))}</text>}
       {node.issues.length>0&&kind!=='missing'&&<g className="roadmap-issue" transform={`translate(${w-8} ${kind==='output'?h-2:2})`}>
        <circle r="5.5"/><path d="M0 -2.5v2.6 M0 2v.5"/></g>}
      </>}

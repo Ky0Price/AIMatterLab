@@ -469,10 +469,10 @@ test('desktop main wiring orders agent.disconnect cleanly, clears stale bindings
  assert.match(source,/onClosed:\s*connectionId=>\{[\s\S]*?computeResource\.clearConnection\?\.\(connectionId\)/);
  assert.match(source,/handle\('compute\.profiles\.remove'[\s\S]*?managedResources\?\.forgetProfile[\s\S]*?computeResource\.clearProfile/);
  assert.match(source,/computeResource\.clearLegacyTerminal\?\.\(\)/);
- for(const route of ['compute\\.connection\\.connect','worker\\.connect']){
-  const match=source.match(new RegExp(`handle\\('${route}'[\\s\\S]*?\\}\\);`));
-  assert(match,`expected ${route} handler`);
-  assert.match(match[0],/state\.status!=='unavailable'&&state\.alive!==false/);
-  assert.match(match[0],/computeResource\.clear\(\{selectionId:state\.selectionId\}\)/);
- }
+ assert.match(source,/handle\('compute\.connection\.connect',value=>connectToLocalResource\(\(\)=>computeConnection\.connect\(value\)\)\)/);
+ assert.match(source,/handle\('worker\.connect',\(\)=>connectToLocalResource\(async\(\)=>\{/);
+ const localConnect=source.match(/async function connectToLocalResource\(connect\) \{([\s\S]*?)\r?\n\}/);
+ assert(localConnect,'expected shared local connection handler');
+ assert.match(localConnect[1],/state\.selectionId!==before\.selection\.selectionId\|\|state\.status!=='unavailable'&&state\.alive!==false/);
+ assert.match(localConnect[1],/computeResource\.clear\(\{selectionId:state\.selectionId\}\)/);
 });

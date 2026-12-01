@@ -143,11 +143,10 @@ export function createFollowUpQueue({
 
  function savedReplacement(record) {
   const {provider,threadId} = record;
-  if (provider !== 'codex') return null;
   const receipt = catalog.get('retired-conversation-context', ownerKey(provider, threadId));
   const nextId = receipt?.replacementThreadId;
   if (receipt?.provider !== provider || receipt.threadId !== threadId || !identifier(nextId) || nextId === threadId ||
-      !['verified-empty-recovery', 'explicit-missing-history-recovery'].includes(receipt.reason)) return null;
+      !(receipt.reason === 'explicit-missing-history-recovery' || provider === 'codex' && receipt.reason === 'verified-empty-recovery')) return null;
   const key = ownerKey(provider,nextId);
   const next = catalog.get('conversation', key);
   if (next?.provider !== provider || next.threadId !== nextId || (next.projectId ?? null) !== receipt.projectId ||

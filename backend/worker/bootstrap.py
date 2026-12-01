@@ -10,6 +10,7 @@ import http.client
 import socket
 import threading
 from pathlib import Path
+from studio_worker.infrastructure.job_compatibility import JOB_RECORD_SCHEMA, persisted_format, remember_format, reserve_update
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--root", default="~/.local/state/gpu-sampling-studio")
@@ -160,41 +161,51 @@ def health():
             controller.close()
 
 
-value = health()
-expected_runtime = str(Path(__file__).resolve().parent)
-if value and value['health'].get('runtime') != expected_runtime:
+def stop_old_controller():
     # Replace only the authenticated, same-root controller. Detached runners survive.
     candidates = []
     for process in Path('/proc').iterdir():
         if not process.name.isdigit():
             continue
-        try:
-            argv = (process / 'cmdline').read_bytes().decode().split('\0')
-            if ('studio_worker.server' in argv and '--root' in argv and '--port' in argv
-                    and argv[argv.index('--root')+1] == str(root)
-                    and argv[argv.index('--port')+1] == str(args.port)
-                    and process.stat().st_uid == os.getuid()):
-                candidates.append(int(process.name))
-        except (OSError, UnicodeError, IndexError):
-            continue
+        record = _process_record(process)
+        if record and record[0][1:] == ['-m', 'studio_worker.server', '--root', str(root), '--port', str(args.port)]:
+            candidates.append((process, record))
     if len(candidates) != 1:
         raise RuntimeError('Cannot verify old worker controller identity; upgrade blocked')
-    os.kill(candidates[0], signal.SIGTERM)
+    process, record = candidates[0]
+    if _process_record(process) != record:
+        raise RuntimeError('Old worker controller changed; upgrade blocked')
+    os.kill(int(process.name), signal.SIGTERM)
     for _ in range(50):
         time.sleep(.1)
-        if not health():
-            break
-    else:
-        raise RuntimeError('Old worker controller did not stop; upgrade blocked')
-    value = None
+        try:
+            state = (process / 'stat').read_bytes().decode().rsplit(')', 1)[1].split()
+            stopped = state[19] != record[1] or state[0] in ('X', 'Z')
+        except FileNotFoundError:
+            stopped = True
+        except (OSError, UnicodeError, IndexError):
+            stopped = False
+        if stopped and not health():
+            return
+    raise RuntimeError('Old worker controller did not stop; upgrade blocked')
+
+
+value = health()
+expected_runtime = str(Path(__file__).resolve().parent)
+previous_format = value['health'].get('job_record_schema', 1) if value else persisted_format(root)
+with reserve_update(root, previous_format, live_controller=bool(value)):
+    if value and value['health'].get('runtime') != expected_runtime:
+        stop_old_controller()
+        value = None
+    if not value:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = expected_runtime
+        env.setdefault("STUDIO_REQUIRE_TOOL_DECLARATIONS", "0")
+        with open(root / "service.log", "ab") as log:
+            subprocess.Popen([sys.executable, "-m", "studio_worker.server", "--root", str(root),
+                              "--port", str(args.port)], env=env, cwd=expected_runtime, stdin=subprocess.DEVNULL,
+                             stdout=log, stderr=log, start_new_session=True)
 if not value:
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parent)
-    env.setdefault("STUDIO_REQUIRE_TOOL_DECLARATIONS", "0")
-    with open(root / "service.log", "ab") as log:
-        subprocess.Popen([sys.executable, "-m", "studio_worker.server", "--root", str(root),
-                          "--port", str(args.port)], env=env, cwd=expected_runtime, stdin=subprocess.DEVNULL,
-                         stdout=log, stderr=log, start_new_session=True)
     for _ in range(50):
         time.sleep(0.1)
         value = health()
@@ -204,4 +215,6 @@ if value and value["health"].get("execution_policy") != "desktop-review-v1":
     raise RuntimeError("Worker does not enforce desktop review; reconnect after upgrade")
 if not value:
     raise RuntimeError("Worker startup failed; inspect " + str(root / "service.log"))
+if value['health'].get('job_record_schema', 1) == JOB_RECORD_SCHEMA:
+    remember_format(root)
 print(json.dumps(value))

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createResourceWorkspace} from '../../backend/main/workspace/resource-workspace.mjs';
+import {hostedWorkspace} from '../../backend/main/compute/managed-ssh-hosting.mjs';
+import {resourceFingerprint} from '../../backend/main/compute/managed-compute-aliases.mjs';
 import {assertWorkerRoute,assertRendererWorkerRoute} from '../../contracts/transport-policy.mjs';
 import {classifyWorkspaceCommand,createWorkspaceTerminalAuthorization} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
 import {developerComputeAccess} from '../../backend/main/compute/developer-compute-access.mjs';
@@ -138,8 +140,23 @@ function fixture(){
   }
   return {root,identity:{...identity},home:'/home/user1',ready:ready.has(root)};
  }},worker,resource:{capture:()=>epoch,assertCurrent:value=>{if(epoch!==value)throw Error('selection changed');},peek:()=>ref},current:()=>current,now:()=>date});
- return {workspace,calls,profile,changeOwner:()=>epoch++,changeAccount:()=>{identity={...identity,account:'user2'};},tomorrow:()=>date+=120000,offline:()=>{online=false;},online:()=>{online=true;}};
+ return {workspace,catalog,calls,profile,changeOwner:()=>epoch++,changeAccount:()=>{identity={...identity,account:'user2'};},tomorrow:()=>date+=120000,offline:()=>{online=false;},online:()=>{online=true;}};
 }
+
+test('legacy SSH source recovery distinguishes the unique original workspace from an ambiguous host',async()=>{
+ const f=fixture(), preview=await f.workspace.preview(ref);
+ const first=await f.workspace.confirm({...ref,confirmationId:preview.confirmationId});
+ const sourceId='a'.repeat(64), input={...ref,hostIdentity:host,sourceId};
+ assert.equal(f.workspace.resolveHistoricalWorkspace(input).workspaceId,first.workspaceId);
+ const changed=await f.workspace.preview({...ref,directory:'/elsewhere'});
+ await f.workspace.confirm({...ref,confirmationId:changed.confirmationId});
+ assert.equal(f.workspace.resolveHistoricalWorkspace(input),null);
+ const saved=f.catalog.get('resource-workspace-registration',first.workspaceId);
+ f.catalog.put('managed-ssh-hosting',ref.profileId,{...ref,targetFingerprint:resourceFingerprint(f.profile),workspace:hostedWorkspace(saved),leases:{owner:{service:{sourceId}}}});
+ assert.equal(f.workspace.resolveHistoricalWorkspace(input).workspaceId,first.workspaceId);
+ assert.equal(f.workspace.resolveHistoricalWorkspace({...input,sourceId:'b'.repeat(64)}),null);
+ assert.equal(f.workspace.resolveHistoricalWorkspace({...input,hostIdentity:{...host,uid:1}}),null);
+});
 
 test('confirmed workspace is the only handoff path; cancellation, account change and selection change fence it',async()=>{
  const f=fixture();

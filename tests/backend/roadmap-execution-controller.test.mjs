@@ -21,14 +21,14 @@ function fixture(){
   calls.push({method,route,body:structuredClone(body)});
   if(route==='/api/health')return worker.connection.health;
   if(route.endsWith('/status'))return hooks.status?hooks.status():structuredClone(state);
-  if(route.endsWith('/preview')||route.endsWith('/snapshot'))return {snapshot_sha256:hooks.preview(),snapshot:hooks.snapshot?.()||{task_id:task.id}};
+  if(route.endsWith('/preview')||route.endsWith('/snapshot'))return {snapshot_sha256:hooks.preview(),snapshot:hooks.snapshot?.()||{task_id:task.id},...hooks.retryReceipt?{retry_receipt:hooks.retryReceipt}:{}};
   if(route.endsWith('/list'))return hooks.states();
   if(route.endsWith('/confirm'))return structuredClone(state);
   assert.fail(route);
  };
  const controller=createRoadmapController({worker,current:()=>owner,getTask:id=>id===task.id?task:null,
   getSettings:()=>({distribution:'Fixture',workerRoot:'/worker',workerPort:8999}),assertIdle:()=>{},
-  catalog:{get:(kind,id)=>index.get(kind==='roadmap-execution-index'?id:kind+':'+id),put:(_kind,id,data)=>index.set(id,structuredClone(data)),list:()=>hooks.attempts||[]},
+  catalog:{get:(kind,id)=>index.get(kind==='roadmap-execution-index'?id:kind+':'+id),put:(_kind,id,data)=>index.set(id,structuredClone(data)),list:kind=>kind==='roadmap-execution-index'?[...index.values()]:hooks.attempts||[]},
   sources:()=>hooks.sources(),sessionWorkspace:task=>hooks.sessionWorkspace(task),
   allocateWorkspace:(...args)=>hooks.allocateWorkspace(...args),confirm:(...args)=>hooks.confirm(...args)});
  const request={taskId:'task',environments:{md:'per-node'}};
@@ -128,6 +128,32 @@ test('one native confirmation binds original intent, current files, revision, sc
  assert.deepEqual(f.calls.at(-1).body,{plan:post.body,snapshot_sha256:review.snapshot_sha256});
 });
 
+test('local formal graph preview and confirmation freeze the project allocation only on a capable worker',async()=>{
+ const f=fixture();
+ Object.assign(f.task.deployment.config,{localPurpose:'compute',resources:{cpus:2,memory_mb:512}});
+ await assert.rejects(f.controller.preview(f.request),/支持硬配额/);
+ assert.equal(f.calls.some(call=>call.route.endsWith('/preview')),false);
+ f.worker.connection.health.local_compute_schema=1;
+ await f.controller.preview(f.request);
+ assert.deepEqual(f.calls.at(-1).body.target.local_resources,{cpus:2,memory_mb:512});
+ await f.controller.confirm(f.approval,{});
+ assert.deepEqual(f.calls.at(-1).body.plan.target.local_resources,{cpus:2,memory_mb:512});
+});
+
+test('retrying the original preflight requires a fresh explicit receipt and human confirmation',async()=>{
+ const f=fixture();
+ f.hooks.retryReceipt='b'.repeat(64);
+ const review=await f.controller.preview(f.request);
+ assert.equal(review.retry_receipt,f.hooks.retryReceipt);
+ await assert.rejects(f.controller.confirm({...f.approval,retryReceipt:'c'.repeat(64)},{}),/回执已变化/);
+ assert.equal(f.calls.some(item=>item.route.endsWith('/confirm')),false);
+ f.hooks.confirm=()=>false;
+ assert.equal(await f.controller.confirm({...f.approval,retryReceipt:review.retry_receipt},{}),null);
+ f.hooks.confirm=()=>true;
+ await f.controller.confirm({...f.approval,retryReceipt:review.retry_receipt},{});
+ assert.equal(f.calls.at(-1).body.retry_receipt,f.hooks.retryReceipt);
+});
+
 test('new graph definitions require an advertised worker capability while old snapshots remain readable',async()=>{
  const f=fixture();f.task.roadmap.steps[0].depends_on=['readiness'];
  f.task.roadmap.steps.push({id:'readiness'});
@@ -195,7 +221,7 @@ test('updating the foreground SSH runtime preserves confirmed graph and snapshot
  assert.deepEqual(f.task.deployment.workerBinding,f.original);
  await assert.rejects(f.controller.preview(f.request),/来源不同/);
  await assert.rejects(f.controller.confirm(f.approval,{}),/来源不同/);
- assert.deepEqual(f.calls.map(({route})=>route),['/api/health','/api/workflow/roadmap/list','/api/health','/api/workflow/roadmap/snapshot']);
+ assert.deepEqual(f.calls.map(({route})=>route),['/api/health','/api/health','/api/workflow/roadmap/list','/api/health','/api/health','/api/workflow/roadmap/snapshot']);
 });
 
 test('a hosted replacement observes only the original SSH storage, even without a foreground connection',async()=>{
@@ -217,6 +243,68 @@ test('a hosted replacement observes only the original SSH storage, even without 
  f.hooks.sources=()=>[{...source,health:{...source.health,hostIdentity:{...source.health.hostIdentity,uid:9}}}];
  await assert.rejects(f.controller.list({taskId:'task'}),/来源尚未核对/);
  assert.equal(calls.length,2);
+});
+
+test('a verified original SSH receipt carries its format through a matching runtime update only',async()=>{
+ const f=sshFixture(),snapshot={taskId:'task',executionId:f.state.id};
+ f.worker.connection.health.job_record_schema=2;
+ await f.controller.confirm(f.approval,{});
+ const original=f.index.get(f.state.id);assert.equal(original.job_record_schema,2);
+ f.connect(f.upgraded);f.worker.connection.health.job_record_schema=2;
+ assert.equal((await f.controller.snapshot(snapshot)).snapshot_sha256,f.state.snapshot_sha256);
+ assert.deepEqual(await f.controller.list({taskId:'task'}),[f.state]);
+ const before=structuredClone(f.index.get(f.state.id));
+ const request=f.worker.request;
+ f.worker.request=async(...args)=>{
+  const result=await request(...args);
+  return args[1]==='/api/health'?{...result,job_record_schema:3}:result;
+ };
+ f.calls.length=0;
+ await assert.rejects(f.controller.list({taskId:'task'}),/作业记录格式/);
+ await assert.rejects(f.controller.snapshot(snapshot),/作业记录格式/);
+ assert(f.calls.every(call=>call.route==='/api/health'));
+ assert.deepEqual(f.index.get(f.state.id),before);
+ f.task.deployment.workerBinding=structuredClone(f.upgraded);
+ await assert.rejects(f.controller.snapshot(snapshot),/作业记录格式/);
+ assert.deepEqual(f.index.get(f.state.id),before);
+});
+
+test('cross-runtime discovery cannot assign new-format rows to a legacy task without matching original receipts',async()=>{
+ const f=sshFixture(),snapshot={taskId:'task',executionId:f.state.id};
+ f.connect(f.upgraded);f.worker.connection.health.job_record_schema=2;
+ await assert.rejects(f.controller.list({taskId:'task'}),/作业记录格式/);
+ await assert.rejects(f.controller.snapshot(snapshot),/作业记录格式/);
+ assert.equal(f.index.size,0);
+ f.worker.connection.health.job_record_schema=1;
+ await f.controller.list({taskId:'task'});
+ const old=f.index.get(f.state.id);delete old.job_record_schema;
+ f.worker.connection.health.job_record_schema=2;
+ await assert.rejects(f.controller.list({taskId:'task'}),/作业记录格式/);
+ await assert.rejects(f.controller.snapshot(snapshot),/作业记录格式/);
+ f.worker.connection.health.job_record_schema=1;
+ assert.equal((await f.controller.snapshot(snapshot)).snapshot_sha256,f.state.snapshot_sha256);
+ assert.equal(Object.hasOwn(old,'job_record_schema'),false);
+});
+
+test('hosted SSH format checks use live pre-dispatch health and refuse unindexed incompatible rows before saving a batch',async()=>{
+ const f=sshFixture(),snapshot={taskId:'task',executionId:f.state.id};
+ f.worker.connection.health.job_record_schema=2;
+ await f.controller.confirm(f.approval,{});
+ const before=structuredClone(f.index.get(f.state.id));f.worker.connection=null;
+ const same={...f.health(f.upgraded),job_record_schema:2},fresh={...same,job_record_schema:3};
+ let calls=0;
+ const otherHash='b'.repeat(64),other={...f.state,id:createHash('sha256').update(JSON.stringify(['task',otherHash])).digest('hex'),snapshot_sha256:otherHash};
+ f.hooks.sources=()=>[{kind:'ssh',binding:f.upgraded,health:same,async request(_method,route,_body,{beforeDispatch}){
+  beforeDispatch(fresh);calls++;
+  return route.endsWith('/list')?[{...f.state,status:'passed'},other]:{snapshot_sha256:f.state.snapshot_sha256,snapshot:{task_id:'task'}};
+ }}];
+ await assert.rejects(f.controller.list({taskId:'task'}),/作业记录格式/);
+ await assert.rejects(f.controller.snapshot(snapshot),/作业记录格式/);
+ assert.equal(calls,0);
+ fresh.job_record_schema=2;
+ await assert.rejects(f.controller.list({taskId:'task'}),/作业记录格式/);
+ assert.equal(calls,1);assert.equal(f.index.size,1);assert.deepEqual(f.index.get(f.state.id),before);
+ assert.equal((await f.controller.snapshot(snapshot)).snapshot_sha256,f.state.snapshot_sha256);
 });
 
 test('original graph readback checks original profile, host, UID and data root separately',async()=>{

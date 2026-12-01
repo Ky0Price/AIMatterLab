@@ -33,7 +33,7 @@ export function filterJobs(jobs,{location='all',status='all',since=0,projectId='
 }
 export function boundJobConversation(job,tasks,conversations,sourceId){
  const kind=job.location==='cluster'?'cluster-run':'run';
- const owners=tasks.filter(task=>(sourceId?task.workerSourceId===sourceId:task.workerSourceId===undefined)&&Array.isArray(task.artifacts)&&task.artifacts.some(artifact=>artifact.id===job.run.id&&artifact.kind===kind));
+ const owners=tasks.filter(task=>(sourceId?task.workerSourceId===sourceId:task.workerSourceId===undefined)&&Array.isArray(task.artifacts)&&task.artifacts.some(artifact=>artifact?.id===job.run.id&&artifact.kind===kind));
  const matches=conversations.filter(conversation=>owners.some(task=>task.id===conversation.taskId&&task.provider===conversation.provider&&task.threadId===conversation.threadId));
  return matches.length===1?matches[0]:null;
 }

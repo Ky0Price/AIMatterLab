@@ -12,6 +12,7 @@ import SshServiceObservation from './SshServiceObservation';
 import {serviceIdentityUnconfirmed} from '../terminal/ssh-service-presentation';
 import {t} from '../../ui/i18n';
 import Notice from '../../ui/Notice';
+import {canReadBundledJobFormat} from '../../../contracts/compute/worker-job-format.mjs';
 
 /** Explicit maintenance uses the authenticated master; active updates retain its verified original shell. */
 export default function IndependentSshServiceSettings({profile,activeResource,onLogin,onClose,onChanged,onBusyChange,suggestedWorkfileRoot,onSchedulerSaved,connectionBusy=false}:{profile:SshComputeProfile;activeResource?:ComputeResourceState|null;onLogin:(profile:SshComputeProfile)=>void|Promise<void>;onClose:()=>void;onChanged?:()=>void;onBusyChange?:(busy:boolean)=>void;suggestedWorkfileRoot?:string;onSchedulerSaved?:(item:{id:string;name?:string})=>void;connectionBusy?:boolean}){
@@ -46,6 +47,7 @@ export default function IndependentSshServiceSettings({profile,activeResource,on
  const canUpdate=canStart||!!authenticated&&!loading&&!busy&&!connectionBusy&&ready&&!!ownService?.attemptId;
  return <section className="ssh-service-settings" data-testid="ssh-service-settings"><div className="compute-resource-editor-title"><Button variant="icon" size="sm" className="icon-button" aria-label={t('返回连接列表')} disabled={busy} onClick={onClose}><ChevronLeft size={18} aria-hidden="true"/></Button><strong>{profile.name} · {t('作业服务设置')}</strong><Button variant="icon" size="sm" className="icon-button" aria-label={t('刷新作业服务设置')} disabled={busy||loading} onClick={()=>void refresh()}><RefreshCw size={15} aria-hidden="true"/></Button></div>
   <LoadingState busy={loading&&!registration} label={t('正在读取')}/>
+  {registration?.registration&&!canReadBundledJobFormat(ownService?.health??registration.registration)&&<Notice severity="warning">{t('此次更新与旧作业格式不兼容。请在原服务上核对所有任务均已完成，再更新。')}</Notice>}
   {registration&&<div className="ssh-service-registration">
    <span>{t('服务登记')}</span><strong data-testid="ssh-service-registration">{t(registration?.status==='configured'?'已登记':registration?.status==='maintenance_required'?'需要维护':'未登记')}</strong>
   </div>}

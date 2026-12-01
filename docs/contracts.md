@@ -2,7 +2,7 @@
 
 ## 项目授权
 
-`Project.policy` 包含 `engines`、`environments`、`gpus`、`max_seconds`、`max_concurrent` 和 `input_roots`。根目录为 Linux 绝对路径，Windows 通过 /mnt/<盘符>/ 映射。作业服务独立强制检查，Agent MCP 凭据不能修改项目或环境。
+`Project.policy` 记录 `engines`、`environments`、`gpus`、`max_seconds`、`max_concurrent` 和 `input_roots`。`local_compute.purpose` 为 `test` 时沿用项目的测试授权，为 `compute` 时还需登记 `cpus` 和 `memory_mb` 两项上限。旧项目缺省为 `test`。根目录为 Linux 绝对路径，Windows 通过 /mnt/<盘符>/ 映射。作业服务独立强制检查，Agent MCP 凭据不能修改项目或环境。
 
 注册环境示例：
 
@@ -30,7 +30,13 @@ loader 变量仅允许 LD_LIBRARY_PATH、LIBRARY_PATH、OMP_NUM_THREADS、MKL_NU
 
 ## 用户审阅与执行
 
-用户可只委托准备草稿，也可授权执行具体运行或冻结流程。桌面的「确认并执行」绑定不可变输入。托管计算工具在主进程核对当前会话、项目、原服务、运行身份及该操作的人类指示，worker 按引擎、资源和时限再次验证。要求走已复核流程的运行沿用原执行入口。MCP 无法更改项目授权。项目的本地 GPU 清单表示可用设备；固定 CPU 阶段按输入、环境、时限和并发数执行。[托管计算入口](../agent/tools/managed-compute-tools.mjs) · [worker 项目授权](../backend/worker/studio_worker/compute/registrations.py)
+轻量测试沿用用户委托及项目已有授权。正式本地算力分别记录项目上限和本次 CPU、内存请求，执行端须能实际约束作业进程。申请 GPU 0 时须核对目标上的对应设备及其授权。纯 CPU 作业可在 GPU 授权清单为空时运行，正式算力的 CPU、内存限额仍生效。[本地测试与正式算力](software-specification.md#本地测试与正式算力)
+
+用户单独委托的脚本可通过获授权的作业服务提交，也可按明确委托通过原终端提交并读回调度器作业号。worker 管理的独立作业与按冻结计算图派发的节点，依持久记录标明各自来源。独立脚本和图节点都按本次执行所需检查输入、程序和资源。目标软件缺少必要依赖时保留原错误，修复后再核对。科学建议随回执保留。[弱校验与 Agent 自主性](software-specification.md#弱校验与-agent-自主性)
+
+worker 软件版本和持久作业格式分别标识。凡属兼容升级，新 worker 必须沿原作业标识接管旧作业，继续调度或监控在途作业，并保留历史回执可查。跨运行时观察须核实同一 SSH 身份、工作区及数据根，并检查当前项目权限，分别记录原提交来源和实际观察来源。遇到无法管理旧作业的更新，切换前警示用户并在原服务确认所有在途任务结束；未知尝试须先查清。只有完成不兼容升级后，新 worker 才无须接管旧作业。[worker 更新与旧作业](software-specification.md#worker-更新与旧作业)
+
+用户可只委托准备草稿，也可授权执行具体运行或冻结流程。桌面的「确认并执行」绑定不可变输入。托管计算工具在主进程核对当前会话、项目、原服务、运行身份及该操作的人类指示，worker 按引擎、资源和时限再次验证。要求走已复核流程的运行沿用原执行入口。MCP 无法更改项目授权。[托管计算入口](../agent/tools/managed-compute-tools.mjs) · [worker 项目授权](../backend/worker/studio_worker/compute/registrations.py)
 
 /api/run/input 读取不可变输入文本及哈希；/api/run/revise 仅允许桌面用户修订未提交草稿。旧版本保留 superseded_by 并停止使用；修订标识绑定原任务、参数和文本修改。修改后的源码保留在项目输入目录，独立运行目录保持不可变。
 
@@ -54,7 +60,7 @@ loader 变量仅允许 LD_LIBRARY_PATH、LIBRARY_PATH、OMP_NUM_THREADS、MKL_NU
 
 inputs 的键是独立运行目录内相对路径，值是授权源文件路径。可包含安全的子目录，不能使用绝对路径、反向遍历或逃逸 symlink。
 
-状态：draft → validating → ready → queued → running → succeeded/failed/cancelled。进程身份不能确认时为 unknown，占用 GPU 队列直到核实，不重复提交。验证状态独立为 passed/failed/blocked/not_run，并附适用范围。
+本地作业从 `draft` 开始。显式验证进入 `validating`，通过后成为 `ready`，失败时回到草稿并保留原因。对支持提交的 `draft` 或 `ready`，worker 核对授权、输入快照与必要执行条件后可以入队（`queued`）。实际运行及终态由启动证据和退出回执确定。进程或提交结果无法确认时标为 `unknown`，保留原尝试和相应资源占用，沿原记录核对。科学验证单独记录 `passed / failed / blocked / not_run`、适用范围及原因。集群作业在分配的执行节点核对启动条件，调度器接单仅证明已经提交。
 
 每个目录含 simulation/（不可变快照）、results/、console.log、validation.json、reproduction.json、退出收据和进程身份。运行命令按 argv 执行。服务托管主进程组和时限；科学 Python 源码属于用户信任的计算输入，并非 OS 容器隔离。
 
@@ -84,7 +90,7 @@ NEP prediction 模式原生只读取 train.xyz 并写出 `*_train.out`。`nep.ev
 
 内置距离 CV 使用零基原子编号、完整三维 PBC、row-cell 最小镜像，单位 Å；bias 能量单位 eV。只有用户显式选择完整 PBC 才生成该模板。自定义 CV 从代码入口接入，邻居/PBC/原子顺序及 CV 数维需自述。
 
-保存后重新加载，通过原 pyGAS validate_model.py 检查真实邻居和 CV/bias/forces/virial ABI，再检查 CUDA 有限差分。默认 fd_step=1e-5 Å、fd_atol=1e-4；报告明确列出被检查原子及 cell 导数 ABI。有限差分不等于引擎动态或重启一致性。MetaD/WTMetaD 建议提供代表性非空历史，列顺序为 bias、CV 0、CV 1…。
+偏置执行须在实际目标环境重新加载所选序列化产物，核对真实邻居及调用所需的 CV/bias/forces/virial 接口。显式选择的 AOTI 产物不兼容时，保留原错误并停止依赖它的调用。数值验证另有回执。适用时使用 pyGAS 验证程序和 CUDA 有限差分，默认 fd_step=1e-5 Å、fd_atol=1e-4，记录实际检查的原子及 cell 导数。尚未执行的数值检查标记为 `not_run`。引擎动态及重启一致性需要相应的运行证据。MetaD/WTMetaD 建议提供代表性非空历史，列顺序为 bias、CV 0、CV 1…。
 
 不将缺失 virial 标签当作零，NEP -1e6 sentinel 被跳过。FES 短运行输出不等于收敛自由能；采样和重加权参数需保留。
 

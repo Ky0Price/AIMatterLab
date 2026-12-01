@@ -11,7 +11,7 @@ import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {createAgentWakeDelivery} from '../../agent/sessions/wake-delivery.mjs';
 import {randomUUID} from 'node:crypto';
-import {scheduleOwnerId} from './schedule-owner.mjs';
+import {scheduleOwnerId} from '../../contracts/compute/schedule-owner.mjs';
 import {resourceSessionWorkspaceTool} from '../../backend/main/workspace/resource-workspace.mjs';
 
 function fields(value,expected) {
@@ -133,7 +133,7 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
       const {run_id:runId,resource_id:resourceId}=args;
       if(!permitsRunAction(scope,action,runId,resourceId,sourceId)&&!runApprovalTurn(scope,{action,runId,resourceId,sourceId}))throw Error('managed_run_user_instruction_required');
     },
-    assertRunSource:({scope,...ref})=>{const actual=authorizeRun(scope,ref);if(!actual)throw Error('managed_compute_original_run_unconfirmed');return actual;},
+    assertRunSource:({scope,...ref})=>authorizeRun(scope,ref),
     captureRunPreparation:scope=>liveHumanTurn(scope)?runIntents.capturePreparation(scope):undefined,
     nextObservationStartedAt:resourceActivity.nextObservationStartedAt,
     onRunObserved:entry=>{

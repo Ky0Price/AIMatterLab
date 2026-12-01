@@ -61,6 +61,8 @@ class RegistrationsMixin:
             policy.setdefault(key, default)
         if not policy["input_roots"] or any(not Path(p).is_absolute() for p in policy["input_roots"]):
             raise ValueError("Explicit absolute input roots required")
+        from studio_worker.compute.local_resources import local_policy
+        local_policy(policy)
         if not _gpu_ids(policy["gpus"]):
             raise ValueError("GPU IDs must be a list of nonnegative integers within the safe integer range")
         if int(policy["max_seconds"]) <= 0 or int(policy["max_concurrent"]) <= 0:
@@ -98,7 +100,7 @@ class RegistrationsMixin:
             return value
         return self.store.put("environment", value)
 
-    def authorize(self, spec):
+    def authorize(self, spec, *, execution=True):
         project = self.store.get("project", spec["project_id"])
         policy = project["policy"]
         if spec["engine"] not in policy["engines"]:
@@ -112,4 +114,10 @@ class RegistrationsMixin:
             raise PermissionError("GPU is not authorized")
         if not 0 < int(spec["max_seconds"]) <= int(policy["max_seconds"]):
             raise PermissionError("Duration exceeds project authorization")
-        return project, self.store.get("environment", spec["environment_id"])
+        environment = self.store.get("environment", spec["environment_id"])
+        if execution:
+            from studio_worker.compute.local_resources import allocation
+            allocation(policy, spec)
+            if spec.get("local_purpose") == "compute" and spec["environment_snapshot"] != environment:
+                raise PermissionError("Registered local compute environment changed; review a new draft on the intended target")
+        return project, environment

@@ -20,7 +20,7 @@ from studio_worker.workspace.layout import directory, new_run_directory
 from studio_worker.workspace.roadmap_tools import TOOLS, accept_goal, file_identity
 from studio_worker.workspace.roadmap_outputs import collect_outputs, exact_file
 from studio_worker.workspace.roadmap_group import bind_group, check_group_tool
-from studio_worker.workspace.roadmap_invocation import freeze_invocation, legacy_parameters, output_format_matches, resolve_tool
+from studio_worker.workspace.roadmap_invocation import freeze_invocation, legacy_parameters, output_format_matches, resolve_tool, unsupported_reason
 from studio_worker.workspace import roadmap_cluster
 
 
@@ -113,7 +113,8 @@ def compile_graph(service, data, *, discover=False):
             raise ValueError('A stable originating conversation is required')
     else:
         require_local_execution(service)
-        exact(target,("project_id","environment_id","gpu","max_seconds"))
+        exact({key: value for key, value in target.items() if key != "local_resources"},
+              ("project_id","environment_id","gpu","max_seconds"))
     if type(target["gpu"]) is not int or type(target["max_seconds"]) is not int:
         raise ValueError("Explicit deployment resources required")
     if not graph["outputs"] or not graph["steps"]:
@@ -168,15 +169,21 @@ def compile_graph(service, data, *, discover=False):
     if len(visited)!=len(graph["steps"]) or set(initial)-used:
         raise ValueError("Resolve steps or initial inputs disconnected from the requested deliverables")
     steps, definitions, resolved, missing = [], {}, {}, []
-    if remote and discover:
+    if discover:
         for source in ordered:
             engine = source['tool']
-            if (engine not in project['policy']['engines'] and private_engine(engine) and
+            reason = unsupported_reason(source, remote)
+            if reason:
+                missing.append({'step_id': source['id'], 'tool': engine, 'reason': reason})
+            elif (remote and engine not in project['policy']['engines'] and private_engine(engine) and
                     not roadmap_cluster.installation_available(service, target, engine, node_envs.get(source['id']))):
                 missing.append({'step_id': source['id'], 'tool': engine, 'reason': 'tool_not_configured'})
-        if missing:
-            raise roadmap_cluster.MissingTools(missing)
+    unavailable = {issue['step_id'] for issue in missing}
     for source in ordered:
+        upstream = {producers[item['resource']][0]['id'] for item in source['inputs'] if item['resource'] in producers}
+        if source['id'] in unavailable or (upstream | set(dependencies[source['id']])) & unavailable:
+            unavailable.add(source['id'])
+            continue
         engine = source["tool"]
         group_node = groups.get(source['id'])
         parameters = step_parameters(source, data['parameters'])
@@ -197,13 +204,15 @@ def compile_graph(service, data, *, discover=False):
             if not discover:
                 raise
             missing.extend(error.steps)
+            unavailable.add(source['id'])
             continue
         check_group_tool(source, group_node, tool)
         definitions[source['id']] = tool
         resolved[source['id']] = (node_target, env, parameters)
-    if missing:
-        raise roadmap_cluster.MissingTools(missing)
+    verified = []
     for source in ordered:
+        if source['id'] not in resolved:
+            continue
         engine = source['tool']
         group_node = groups.get(source['id'])
         node_target, env, parameters = resolved[source['id']]
@@ -231,6 +240,13 @@ def compile_graph(service, data, *, discover=False):
                                        "producer":({"step_id":producers[rid][0]["id"],"port":producers[rid][1]} if rid in producers else None)}
                                 for port,rid in ins.items()},
                       "outputs":{port:{"resource":rid,"name":tool["outputs"][port][0],"format":tool["outputs"][port][1]} for port,rid in outs.items()}})
+        if missing:
+            receipt = {'step_id':source['id'], 'verification_sha256':sha(encoded({'step':steps[-1], 'initial':initial, 'revision':data['revision']}))}
+            if invocation['entry']['kind'] == 'resource_tool':
+                receipt['activation_id'] = invocation['entry']['activation_id']
+            verified.append(receipt)
+    if missing:
+        raise roadmap_cluster.MissingTools(missing, verified)
     return {"schema_version":1,"task_id":data["task_id"],"name":data["name"],"original_request":data["original_request"],
             "revision":data["revision"],"roadmap":graph,"task_parameters":data["parameters"],"target":target,
             "dispatch_authorization_schema":1,
@@ -335,7 +351,7 @@ def assert_bound_run(service,run,context,phase):
     check_run(service,state,node,active,run)
     if phase == 'submitting':
         check_dispatch_inputs(service, state, snapshot, node, active)
-    if phase=="validating":
+    if phase in ("validating", "submitting"):
         check_fresh_outputs(run,node)
 
 
@@ -371,17 +387,67 @@ class RoadmapExecutions:
         try:
             snapshot = compile_graph(self.service,data,discover=True)
         except roadmap_cluster.MissingTools as error:
-            return {'task_id':data['task_id'],'missing_tools':error.steps}
-        return {"snapshot_sha256":sha(encoded(snapshot)),"snapshot":snapshot}
+            return {'task_id':data['task_id'],'missing_tools':error.steps,
+                    **({'verified_steps':error.verified_steps} if error.verified_steps else {})}
+        digest = sha(encoded(snapshot))
+        review = {"snapshot_sha256":digest, "snapshot":snapshot}
+        identifier = sha(encoded([data["task_id"],digest]))
+        if not snapshot["target"].get("cluster_id") and self.store.db_exists("roadmap-state",identifier):
+            receipt = self._retry_receipt(self.store.get("roadmap-state",identifier))
+            if receipt:
+                review["retry_receipt"] = receipt
+        return review
+
+    @staticmethod
+    def _retry_receipt(state):
+        failures = {key: node.get("rejected_check") for key, node in state["nodes"].items() if node["status"] == "failed"}
+        if (state["status"] == "failed" and failures and all(failures.values()) and
+                all(node["status"] in ("passed", "failed") or node["status"] == "blocked" and not node.get("run_id")
+                    for node in state["nodes"].values())):
+            return sha(encoded([state["id"], failures]))
+        return None
+
+    def _retry_preflight(self, state, plan, receipt):
+        from studio_worker.compute.launch_protocol import has_launch_evidence
+        if state.get("last_retry_receipt") == receipt:
+            return state
+        if not isinstance(receipt,str) or self._retry_receipt(state) != receipt:
+            raise ValueError("The failed preflight receipt changed; review the original graph again")
+        if sha(encoded(compile_graph(self.service,plan))) != state["snapshot_sha256"]:
+            raise ValueError("Frozen graph inputs or target changed; review the updated plan")
+        for node in state["nodes"].values():
+            if node["status"] == "failed":
+                run = self.store.run(node["run_id"])
+                check = run.get("execution_check") or {}
+                if run["status"] not in ("draft", "ready") or has_launch_evidence(run) or check != node["rejected_check"]:
+                    raise ValueError("The original run no longer has the rejected, unsubmitted preflight receipt")
+                node.setdefault("previous_preflight_failures", []).append(node.pop("rejected_check"))
+                node.update(status="prepared", reason=None)
+            elif node["status"] == "blocked":
+                node.update(status="pending", reason=None)
+        state.update(status="running", last_retry_receipt=receipt)
+        state.pop("finished_at", None)
+        self.store.put("roadmap-state", state)
+        return state
 
     def confirm(self,data):
         remote = 'cluster_id' in data['plan']['target']
-        exact(data,("plan","snapshot_sha256","workspace_receipt") if remote else ("plan","snapshot_sha256"))
+        fields = ("plan", "snapshot_sha256") + (("workspace_receipt",) if remote else ())
+        if not remote and "retry_receipt" in data:
+            fields += ("retry_receipt",)
+            if not isinstance(data["retry_receipt"], str) or len(data["retry_receipt"]) != 64:
+                raise ValueError("Reviewed preflight retry receipt required")
+        exact(data, fields)
         expected = data["snapshot_sha256"]
         identifier = sha(encoded([token(data["plan"]["task_id"]),expected]))
         with self.service.tool_workflow_lock:
             if self.store.db_exists("roadmap-state",identifier):
-                return self.status({"task_id":data["plan"]["task_id"],"execution_id":identifier})
+                state = self.status({"task_id":data["plan"]["task_id"],"execution_id":identifier})
+                if "retry_receipt" in data:
+                    return self._retry_preflight(state, data["plan"], data["retry_receipt"])
+                return state
+            if "retry_receipt" in data:
+                raise ValueError("No original failed preflight to retry")
             try:
                 snapshot = compile_graph(self.service,data["plan"])
             except roadmap_cluster.MissingTools as error:
@@ -498,11 +564,19 @@ class RoadmapExecutions:
         active.update(status="validating")
         self.store.put("roadmap-state",state)
         validated = self.service.validate(run["id"],_workflow_context=context)
-        if validated["status"]!="ready" or validated["validation"].get("status")!="passed":
-            raise ValueError(validated["validation"].get("message") or "Frozen invocation validation did not pass")
+        finding = validated["validation"]
+        active["validation"] = {key: finding[key] for key in ("status", "message", "scope") if key in finding}
         active.update(status="submitting")
         self.store.put("roadmap-state",state)
-        run = self.service.submit(run["id"],_workflow_context=context)
+        try:
+            run = self.service.submit(run["id"],_workflow_context=context)
+        except Exception as error:
+            if getattr(error, "run_operation_not_started", False):
+                original = self.store.run(run["id"])
+                check = original.get("execution_check") or {}
+                if original["status"] in ("draft","ready") and check.get("status") == "failed" and check != run.get("execution_check"):
+                    active["rejected_check"] = {**check}
+            raise
         active.update(status="submitted",run_status=run["status"])
 
     def _collect(self,state,node,active,run):

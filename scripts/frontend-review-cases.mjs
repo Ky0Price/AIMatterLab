@@ -298,7 +298,7 @@ export async function frontendReviewCases({check,out}){
    const tool=window.__test,original=window.studio.invoke;
    const Component=(await import('/frontend/features/tools/ResourceToolSetup.tsx')).default;
    const resource_id='ssh:site-account-a',target={project_id:'fixture-project',cluster_id:'fixture-cluster',environment_id:'fixture-env',queue_target_id:'fixture-queue',queue:'short',scheduler:'slurm'};
-   const manifest={id:'demo-analysis',name:'Analysis demo',version:'1.2.3',source:{kind:'installed',executable:'/project/existing/analyze.sh'},interpreter:'bash',argv:['{output:result}'],inputs:{},outputs:{result:{filename:'summary.txt',format:'text'}},test:{inputs:{},max_seconds:120}};
+   const manifest={id:'demo-analysis',name:'Analysis demo',version:'1.2.3',description:'Temporary workflow post-processing · fixture-task · report · fixture-project',source:{kind:'installed',executable:'/project/existing/analyze.sh'},interpreter:'bash',argv:['{output:result}'],inputs:{},outputs:{result:{filename:'summary.txt',format:'text'}},test:{inputs:{},max_seconds:120}};
    const planned={id:'agent-plan',resource_id,workspace_id:'fixture-workspace',route:'custom',status:'planned',stage:'review',revision:2,plan_sha256:'a'.repeat(64),manifest,target,install_root:'/project/fixture/AIMatterLab/software/demo-analysis',activity:[]};
    tool.toolSetups=[];tool.toolDiscussions=[];
    window.studio.invoke=async(method,data)=>{
@@ -308,13 +308,13 @@ export async function frontendReviewCases({check,out}){
     if(method==='tools.resource.list')return {setups:tool.toolSetups,targets:[target]};
     if(method==='tools.resource.discover')return {directory:data.directory,truncated:false,candidates:[{id:'script',tool:'Analysis',path:'/project/existing/analyze.sh',sha256:'b'.repeat(64),environment:['module load fixture'],evidence:['source directive'],examples:['/project/existing/analyze.sh'],scheduler:'slurm',count:1}]};
     if(method==='tools.resource.chooseSource')return data.kind==='manual'?{kind:'manual',name:'fixture-guide.txt',size:12,sha256:'d'.repeat(64),text:'Fixture usage'}:{kind:'program',name:'fixture-program.sh',size:15,sha256:'e'.repeat(64),text:'#!/bin/sh\nexit 0',local_source:'fixture-local-source-token'};
-    if(method==='tools.resource.start')return {...planned,status:'active',stage:'active',revision:3,test:{run_id:'fixture-run',job_id:'42',status:'succeeded',outputs:{}},skill:{name:'analysis-demo',status:'saved',sha256:'c'.repeat(64),body:'# Verified fixture skill'}};
+    if(method==='tools.resource.start')return {...planned,status:'active',stage:'active',revision:3,activation_id:'fixture-activation',test:{run_id:'fixture-run',job_id:'42',status:'passed',outputs:{}},skill:{name:'analysis-demo',status:'saved',sha256:'c'.repeat(64),body:'# Verified fixture skill'}};
     throw Error('Unexpected tool setup call '+method);
    };
    tool.openToolSetup=(resume=false)=>{
     if(resume)tool.toolSetups=[planned];
     document.documentElement.dataset.theme='light';
-    window.testRoot.render(React.createElement(Component,{key:String(resume),resourceId:resource_id,profileVersion:7,resourceName:'Same-name fixture',onDiscuss:value=>tool.toolDiscussions.push(value),onClose:()=>{},...(resume?{initialRoute:'custom',newPlanAfter:[]}:{})}));
+    window.testRoot.render(React.createElement(Component,{key:String(resume),resourceId:resource_id,profileVersion:7,resourceName:'Same-name fixture',onDiscuss:value=>tool.toolDiscussions.push(value),onClose:()=>{},...(resume?{initialRoute:'custom',newPlanAfter:[],temporary:{description:manifest.description,projectId:target.project_id,clusterId:target.cluster_id},onBindTemporary:async engine=>{tool.boundEngine=engine;}}:{})}));
    };
    tool.openToolSetup();
   });
@@ -340,9 +340,12 @@ export async function frontendReviewCases({check,out}){
   await receipt.waitFor();
   assert.match(await receipt.innerText(),/fixture-env · slurm short/);
   assert.match(await receipt.innerText(),/summary.txt/);
+  assert.equal(await page.getByTestId('resource-tool-bind-step').count(),0);
   assert.deepEqual(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='tools.resource.start')),[]);
   await page.getByTestId('resource-tool-start').click();
   await page.getByTestId('resource-tool-skill').waitFor();
+  await page.getByTestId('resource-tool-bind-step').click();
+  assert.equal(await page.evaluate(()=>window.__test.boundEngine),'private.demo-analysis');
   assert.deepEqual(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='tools.resource.start').map(call=>call.data)),[{resource_id:'ssh:site-account-a',profile_version:7,setup_id:'agent-plan',revision:2,plan_sha256:'a'.repeat(64)}]);
   await page.getByTestId('resource-tool-skill-content').locator('summary').click();
   assert.match(await receipt.innerText(),/Verified fixture skill/);

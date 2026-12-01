@@ -4,6 +4,8 @@ import {createHash, randomUUID} from 'node:crypto';
 import {posix} from 'node:path';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {absoluteWorkspace, observedIdentity, workspaceCandidate} from '../../../desktop/platform/terminal-service/workspace-probe.mjs';
+import {sameHostedTarget} from '../compute/managed-ssh-hosting.mjs';
+import {resourceFingerprint} from '../compute/managed-compute-aliases.mjs';
 
 const REGISTRATION = 'resource-workspace-registration';
 const DEFAULT = 'resource-workspace-default';
@@ -199,6 +201,19 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if (!active || resourceId && active.resourceId !== resourceId || hostIdentity && !equal(active.hostIdentity, hostOf(hostIdentity))) return null;
     return structuredClone(active);
   }
+  function resolveHistoricalWorkspace({profileId, profileVersion, resourceId, hostIdentity, sourceId}) {
+    const profile = profileFor({profileId, profileVersion});
+    const matches = catalog.list(REGISTRATION).filter(row => row.profileId === profileId && row.targetStamp === targetOf(profile) &&
+      (!resourceId || row.resourceId === resourceId) && equal(row.hostIdentity, hostIdentity));
+    if (matches.length === 1) return registrationOf(matches[0].workspaceId);
+    const hosted = catalog.get('managed-ssh-hosting', profileId);
+    if (!hosted || hosted.profileVersion !== profileVersion || !sourceId ||
+        !(hosted.legacySourceId === sourceId || Object.values(hosted.leases ?? {}).some(lease => lease.service?.sourceId === sourceId))) return null;
+    const matched = matches.find(row => row.workspaceId === hosted.workspace?.workspaceId);
+    const workspace = matched && registrationOf(matched.workspaceId);
+    return workspace && sameHostedTarget(hosted, {profileId,profileVersion,targetFingerprint:resourceFingerprint(profile),
+      workspaceRegistration:workspace}) ? workspace : null;
+  }
   async function registerWithWorker(saved, request) {
     const record = registrationOf(saved?.workspaceId);
     if (!record || !equal(record, saved)) fail('ssh_workspace_changed');
@@ -309,6 +324,6 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if (results.length === 1) return results[0];
     return results.length ? {status: 'multiple', workspaces: results} : {status: 'unassigned'};
   }
-  return {read, preview, confirm, cancel, assertHandoff, resolveHostedResourceWorkspace, registerWithWorker, knownForExecution, forExecution, forSession, forTerminal,
+  return {read, preview, confirm, cancel, assertHandoff, resolveHostedResourceWorkspace, resolveHistoricalWorkspace, registerWithWorker, knownForExecution, forExecution, forSession, forTerminal,
     publicWorkspace, callSessionTool: (args, scope) => { exact(args, [], ['profile_id']); return forSession(args.profile_id === undefined ? {} : {profileId: args.profile_id}, scope); }};
 }

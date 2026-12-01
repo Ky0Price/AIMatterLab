@@ -121,6 +121,20 @@
     --role: var(--danger);
   }
 
+  .roadmap-tool-status {
+    fill: var(--muted);
+    font-size: var(--font-meta);
+    pointer-events: none;
+  }
+
+  .roadmap-tool-status.ready {
+    fill: var(--green);
+  }
+
+  .roadmap-tool-status.needs_setup,.roadmap-tool-status.unsupported {
+    fill: var(--warn);
+  }
+
   .roadmap-bar button,.roadmap-mini,.roadmap-icon {
     border: 0;
     background: transparent;

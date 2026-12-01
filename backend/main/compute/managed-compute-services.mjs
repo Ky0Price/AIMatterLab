@@ -7,6 +7,7 @@ import {sameRegistrationIdentity} from './ssh-service-registration.mjs';
 import {prepareSshServiceResourcesAsync} from './ssh-service-resources.mjs';
 import {sshSourceId,wslSourceId} from './worker-service-version.mjs';
 import {WorkerClient} from './worker.mjs';
+import {canReadBundledJobFormat} from '../../../contracts/compute/worker-job-format.mjs';
 
 const fail=code=>{throw Error(code);};
 const serviceId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value);
@@ -34,7 +35,7 @@ export function createManagedComputeServices({connections,registration,source,tr
   if(!/^[a-f0-9]{20}$/.test(expected?.expected_runtime_id||'')||!(/^[a-f0-9]{64}$/).test(expected?.runtime_manifest_sha256||''))fail('managed_compute_bundled_service_unavailable');
   const remoteRuntimeId=health?.runtimeId,remoteManifestSha256=health?.runtimeManifestSha256;
   const status=remoteRuntimeId!==expected.expected_runtime_id?'different':!remoteManifestSha256?'unconfirmed':remoteManifestSha256===expected.runtime_manifest_sha256?'current':'different';
-  return {status,remoteRuntimeId,remoteManifestSha256,bundledRuntimeId:expected.expected_runtime_id,bundledManifestSha256:expected.runtime_manifest_sha256};
+  return {status,remoteRuntimeId,remoteManifestSha256,bundledRuntimeId:expected.expected_runtime_id,bundledManifestSha256:expected.runtime_manifest_sha256,jobRecordsCompatible:canReadBundledJobFormat(health)};
  }
  async function ssh(resource,profile,assertCurrent,{configure=false,repairMaintenance=false,upgrade,existingOnly=false}={}){
   const ref={connectionId:resource.connectionId},profileRef={profileId:profile.id,profileVersion:profile.version},requestBase={...ref,...profileRef};
@@ -232,6 +233,7 @@ export async function observeManagedWorkerProject(scope,resource,service,assertC
   if(matches.length!==1)return;
   if(matches[0].authoring_only===true)return {access:'authoring_only'};
   const targets=targetsOf(matches[0]);
+  if(resource.kind!=='ssh'&&matches[0].policy.local_compute?.purpose==='compute'&&service.health?.local_compute_schema!==1)return {access:'unobserved',reason:'local_compute_upgrade_required'};
   if(targets)return {targets};
  });
  if(project.access)return project;

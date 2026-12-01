@@ -60,6 +60,7 @@ export async function prepareIsolation(executable,root,baseConfig={},worker,{exe
  const bootstrap={...isolationConfiguration(owned,ambient),...catalog?{model_catalog_json:catalog.path}:{}};
  let paths;try{paths=await probe(executable,overrideArgs({...baseConfig,...bootstrap}),owned.cwd);}catch{throw preparationError('skill_bootstrap_failed','Isolated native skill inventory bootstrap failed');}
  const config={...isolationConfiguration(owned,ambient,paths),web_search:provider==='codex'&&!authenticationOnly?'live':'disabled',...catalog?{model_catalog_json:catalog.path}:{}};
+ if(provider==='codex'&&!authenticationOnly&&known.has('default_mode_request_user_input'))config['features.default_mode_request_user_input']=true;
  if(worker){
   let endpoint;try{endpoint=new URL(worker.url);}catch{throw preparationError('worker_endpoint_unscoped','A scoped AIMatterLab loopback worker is required');}
   const scope='/providers/'+provider;

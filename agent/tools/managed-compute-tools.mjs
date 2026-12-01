@@ -1,7 +1,7 @@
 import {managedServiceTools as definitions} from '../../contracts/agent/managed-compute-capabilities.mjs';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
-import {scheduleOwnerId} from '../../desktop/platform/schedule-owner.mjs';
+import {scheduleOwnerId} from '../../contracts/compute/schedule-owner.mjs';
 import {clusterReceiptConflict,observedClusterJobId,workerRunOperationFailure} from '../../contracts/compute/run-operation-receipt.mjs';
 
 const runActions=new Map([
@@ -134,7 +134,14 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
   const {resource_id:resourceId,run_id:runId,schedule_id:scheduleId}=args;
   const source={resourceId,sourceId};
   const serviceKind={ssh:'cluster-run',wsl:'run'}[service.kind];
-  const anchor=(id,readStatus)=>runKind({task,scope,runId:id,sourceId,resourceId,kind:serviceKind,readStatus});
+  const runScope=(id,originalSourceId,readStatus)=>({task,scope,runId:id,sourceId:originalSourceId,resourceId,kind:serviceKind,readStatus});
+  const anchor=(id,readStatus,originalSourceId=sourceId)=>runKind(runScope(id,originalSourceId,readStatus));
+  function readableRunSource(id,readStatus){
+   if(!service.readSourceIds?.length||assertRunSource?.(runScope(id,sourceId,readStatus)))return sourceId;
+   const matches=[...new Set(service.readSourceIds)].filter(original=>assertRunSource?.(runScope(id,original,readStatus)));
+   if(matches.length!==1)throw deny('Select an exact run linked to this conversation and original service');
+   return matches[0];
+  }
   if(name==='prepare_compute_run'){
    const {kind,spec}=args,cluster=kind==='cluster-run';
    if(cluster?!(service.clusterIds||[]).includes(spec.cluster_id)||spec.environment_id!==undefined||spec.gpu!==undefined:!(service.environmentIds||[]).includes(spec.environment_id)||spec.gpu===undefined||spec.cluster_id!==undefined||spec.resources!==undefined)throw Error('Choose the matching authorized environment or cluster and its required run parameters');
@@ -151,13 +158,15 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
    assertCurrent();return {id:value.id,kind,status:value.status};
   }
   if(name==='read_compute_run_status'||name==='read_compute_run_log'){
-   const readLog=name==='read_compute_run_log',kind=anchor(runId,!readLog);
+   const readLog=name==='read_compute_run_log';
+   const originalSourceId=readableRunSource(runId,!readLog);
+   const kind=anchor(runId,!readLog,originalSourceId);
    operation.run={originalRunId:runId,originalRunKind:kind};
    const value=await callWorker(scope,source,assertCurrent,(readLog?logTools:statusTools)[kind],{run_id:runId,...readLog?{name:args.name,offset:args.offset??0}:{}},dispatch);
-   anchor(runId,!readLog);
+   anchor(runId,!readLog,originalSourceId);
    if(readLog)return value;
    const observation=observedRun(value,{kind,runId,projectId:scope.projectId});
-   await onRunObserved({scope,task,sourceId,resourceId,kind,runId,operation:'status',observationStartedAt:operation.observationStartedAt,observation});assertCurrent();return observation;
+   await onRunObserved({scope,task,sourceId:originalSourceId,observedSourceId:sourceId,resourceId,kind,runId,operation:'status',observationStartedAt:operation.observationStartedAt,observation});assertCurrent();return originalSourceId===sourceId?observation:{...observation,original_source_id:originalSourceId,observed_source_id:sourceId};
   }
   const runAction=runActions.get(name);
   if(runAction){
@@ -187,12 +196,20 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
     next_step:'Read the status of this exact original run before another write.'}:observation;
   }
   const owner={provider:scope.provider,threadId:scope.threadId,taskId:scheduleOwnerId(scope),projectId:scope.projectId};
-  const current=()=>schedules.snapshot().sources.find(source=>source.id===sourceId)?.schedules.filter(item=>scheduleOwner(item,sourceId,owner))||[];
+  const visibleSources=new Set([sourceId,...(service.readSourceIds||[])]);
+  const ownedSchedules=()=>schedules.snapshot().sources
+   .filter(source=>visibleSources.has(source.id))
+   .flatMap(source=>source.schedules.filter(item=>scheduleOwner(item,source.id,owner)));
+  function exactSchedule(id){
+   const matches=ownedSchedules().filter(item=>item.id===id);
+   if(matches.length>1)throw deny('Multiple original sources contain this schedule ID; check the original schedule in the desktop.');
+   return matches[0];
+  }
   const operationFor=beforeScheduleDispatch=>({assertCurrent,request:async(method,target,data)=>{
    assertCurrent();
    const observed=await resources.resolveService(scope,resourceId);
    if(observed?.sourceId!==sourceId)throw deny('The acquired resource changed its original service identity');
-   const result=await resources.serviceRequest(scope,{resourceId,method,target,data,checkCurrent:assertCurrent,beforeScheduleDispatch,onDispatch:dispatch});
+   const result=await resources.serviceRequest(scope,{resourceId,expectedSourceId:sourceId,method,target,data,checkCurrent:assertCurrent,beforeScheduleDispatch,onDispatch:dispatch});
    assertCurrent();
    if(result?.status!==200)throw Error('The original service did not confirm the schedule request');
    return result.data;
@@ -209,28 +226,38 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
     if(scheduleIntent(scope,action,selection)!==intent)throw deny('managed_schedule_task_delegation_required');
    }};
   }
-  if(name==='list_task_schedules')return {schedules:current()};
+  if(name==='list_task_schedules')return {schedules:ownedSchedules()};
   if(!service.supportsManagedSchedules)throw deny('managed_compute_worker_update_required');
   if(name==='task_schedule_status'||name==='stop_task_schedule'){
-   const item=current().find(value=>value.id===scheduleId);
+   const item=exactSchedule(scheduleId);
    if(!item)throw Error('This schedule is not registered to this conversation on the original service');
-   if(item.scope.runId)anchor(item.scope.runId);
+   if(item.scope.runId)anchor(item.scope.runId,true,item.sourceId);
    const stopping=name==='stop_task_schedule';
    const approval=stopping?await confirmSchedule('stop',args,{schedule_id:scheduleId,name:item.name,kind:item.kind,run_id:item.scope.runId}):null;
-   const result=await schedules[stopping?'stop':'status']({sourceId,scheduleId},operationFor(approval?.assert));
+   const result=await schedules[stopping?'stop':'status']({sourceId:item.sourceId,scheduleId},operationFor(approval?.assert));
    assertCurrent();return result;
   }
   const {kind,key:requestedKey,name:displayName,mutation_id:mutationId,expected_revision:expectedRevision,interval_seconds:intervalSeconds,max_runs:maxRuns,expires_at:expiresAt,timeout_seconds:timeoutSeconds,action,script,wake_text:wakeText}=args;
-  const editing=expectedRevision!==undefined||scheduleId!==undefined,previous=editing&&current().find(item=>item.id===scheduleId&&item.revision===expectedRevision);
-  if(editing&&(!previous||previous.kind!==kind||requestedKey!==undefined&&requestedKey!==previous.key||runId!==undefined&&runId!==previous.scope.runId||typeof previous.delegationId!=='string'))throw Error('Read the current schedule and use its exact ID and revision when editing');
+  const editing=expectedRevision!==undefined||scheduleId!==undefined;
+  const previous=editing?exactSchedule(scheduleId):null;
+  // The worker checks mutation replay before revision CAS. Its committed receipt
+  // can already be in the index when the requesting conversation retries.
+  if(editing&&(!previous||expectedRevision===undefined||previous.kind!==kind||requestedKey!==undefined&&requestedKey!==previous.key||runId!==undefined&&runId!==previous.scope.runId||typeof previous.delegationId!=='string'))throw Error('Read the current schedule and use its exact ID and revision when editing');
   const targetRun=runId??previous?.scope.runId??null,key=requestedKey??previous?.key;
-  if(kind!=='wake_agent'||targetRun)anchor(targetRun);
+  if(kind!=='wake_agent'||targetRun){
+   // A run bound only to an older source may recover a lost creation receipt.
+   // The main process checks that binding again and limits the worker to replay.
+   const runSource=previous?.sourceId??readableRunSource(targetRun,false);
+   anchor(targetRun,false,runSource);
+  }
   if(!editing&&(kind==='wake_agent'&&!wakeText||kind==='action'&&!action||kind==='script'&&(!script||!key)))throw Error('Schedule payload does not match the selected operation');
   const effectiveIntent=kind==='action'&&action===undefined&&previous?{...args,action:previous.action}:args;
   const {resource_id:_resource,mutation_id:_mutation,...details}=effectiveIntent;
   const approval=await confirmSchedule('upsert',effectiveIntent,{...details,run_id:targetRun});
   const delegationId=previous?previous.delegationId:approval.intent;
-  const request=Object.fromEntries(Object.entries({sourceId,scope:{...owner,runId:targetRun},kind,key,name:displayName,mutationId,expectedRevision,intervalSeconds,maxRuns,expiresAt,timeoutSeconds,action,script,wakeText,delegationId}).filter(([,value])=>value!==undefined));
+  const planSourceId=previous?.sourceId??sourceId;
+  const request=Object.fromEntries(Object.entries({sourceId:planSourceId,...(previous&&planSourceId!==sourceId?{scheduleId}:{}),
+   scope:{...owner,runId:targetRun},kind,key,name:displayName,mutationId,expectedRevision,intervalSeconds,maxRuns,expiresAt,timeoutSeconds,action,script,wakeText,delegationId}).filter(([,value])=>value!==undefined));
   const result=await schedules.upsert(request,operationFor(approval.assert));
   assertCurrent();return result;
  }

@@ -265,12 +265,19 @@ test('terminal receipt is delivered once to the original conversation and surviv
  const task={id:'task',provider:'codex',threadId:'chat',name:'Density'};catalog.put('agent-task',task.id,task);
  const row={id:'run',task_id:'task',status:'failed',snapshot_sha256:'digest',nodes:{density:{status:'failed'}},goals:[]};
  const updated={...binding,runtime:'/service/updated',runtimeId:'updated'};
- const source={kind:'ssh',profileId:'original',id:sshSourceId(updated),binding:updated,health:{root:'/service',hostIdentity:binding.hostIdentity,roadmap_execution_schema:1},
-  request:async(...args)=>{calls.push(args);return row;}};
+ const health={root:'/service',hostIdentity:binding.hostIdentity,runtime:updated.runtime,runtime_id:updated.runtimeId,roadmap_execution_schema:1};
+ let observed=health;
+ const source={kind:'ssh',profileId:'original',id:sshSourceId(updated),binding:updated,health,
+  request:async(...args)=>{args[3].beforeDispatch(observed);calls.push(args);return row;}};
  let available=[{...source,binding:{...updated,profileId:'another'}},{...source,binding:{...updated,profileVersion:2}}];
  const create=()=>createRoadmapNotifications({catalog,sources:()=>available,emit:e=>events.push(e)});
  await create().sweep();assert.equal(calls.length,0);
- available=[source];await create().sweep();await create().sweep();
+ available=[{...source,health:{...health,job_record_schema:2}}];await create().sweep();
+ assert.equal(calls.length,0);assert.equal(events.length,0);
+ // The cached source matches, but its live heartbeat now reports another format.
+ available=[source];observed={...health,job_record_schema:2};await create().sweep();
+ assert.equal(calls.length,0);assert.equal(events.length,0);
+ observed={...health,job_record_schema:1};await create().sweep();await create().sweep();
  assert.equal(calls.length,1);assert.equal(events.length,1);assert.equal(events[0].params.threadId,'chat');
  assert.match(serviceHistory(catalog,'codex','chat')[0].items[0].text,/density/);
  assert.deepEqual(serviceHistory(catalog,'codex','different'),[]);

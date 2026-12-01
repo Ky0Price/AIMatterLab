@@ -38,6 +38,7 @@ const connectionErrors:Record<string,string>={
  terminal_service_changed:'作业服务通道已变化。请核对原连接的服务状态。',
  ssh_service_channel_in_use:'当前流程已有一条作业服务通道记录。请核对原接入，再选择「用于当前流程」。',
  ssh_service_workflow_unconfirmed:'当前流程的作业服务绑定尚未确认，请核对所选计算资源。',
+ job_format_requires_finished_tasks:'此次更新与旧作业格式不兼容。请在原服务上核对所有任务均已完成，再更新。',
  ssh_service_workflow_target_changed:'此流程已绑定其他计算资源。请打开原资源，或为此资源新建流程。',
  terminal_service_failed:'作业服务检查失败。请在作业服务设置中查看具体阶段和原因。',
  ssh_connection_not_found:'找不到原 SSH 连接。请刷新连接列表并核对原终端。',
@@ -90,7 +91,7 @@ const connectionErrors:Record<string,string>={
  managed_compute_recovery_pending:'原托管连接状态尚待核对，本次 SSH 登录已保留。',
  managed_compute_invalid_request:'托管请求未通过核验。请刷新并核对当前 SSH 连接。',
 };
-export function sshConnectionCode(error:unknown){const value=error as {code?:unknown;message?:unknown}|null;for(const source of [value?.code,value?.message,String(error)]){const code=String(source??'').slice(0,4096).match(/\b(?:ssh_|terminal_|compute_profile_|compute_resource_|managed_compute_)[a-z_]{1,80}\b/)?.[0];if(code)return code;}return '';}
+export function sshConnectionCode(error:unknown){const value=error as {code?:unknown;message?:unknown}|null;for(const source of [value?.code,value?.message,String(error)]){const code=String(source??'').slice(0,4096).match(/\b(?:ssh_|terminal_|compute_profile_|compute_resource_|managed_compute_|job_format_)[a-z_]{1,80}\b/)?.[0];if(code)return code;}return '';}
 export function sshConnectionMessage(error:unknown){return connectionErrors[sshConnectionCode(error)]||'操作结果尚未确认，请刷新原连接；不会自动重连或重发。';}
 export function sshActionLabel(action?:string){return ({'compute.sshConnection.open':'打开登录终端','compute.sshConnection.openShell':'打开终端','compute.sshConnection.completeLogin':'完成原登录','compute.sshConnection.loginStatus':'查看原登录状态','compute.resource.activate':'选择计算资源','compute.managed.publish':'托管 SSH 连接','compute.sshConnection.authInput':'输入登录信息','compute.sshConnection.authRead':'读取登录终端','compute.sshConnection.authResize':'调整登录终端','sharedTerminal.input':'输入终端','sharedTerminal.read':'读取终端','sharedTerminal.resize':'调整终端','sharedTerminal.owner':'交接终端','compute.sshService.connect':'连接作业服务','compute.sshService.owner':'交接作业服务','compute.sshService.check':'核对服务','compute.sshService.disconnect':'停止作业服务','checking_authentication':'检查登录状态','opening_shell':'打开终端'} as Record<string,string>)[action||'']||'连接操作';}
 export function sshStateLabel(value?:string){return ({authenticating:'正在认证',authenticated:'已连接',unavailable:'不可用',closed:'已关闭',requires_review:'需要核对',unsupported:'不支持',pending:'等待认证',verified:'已核验',not_observed:'尚未核验',lost:'认证已失效',connected:'已连接',connecting:'连接中',disconnected:'未连接',disconnecting:'停止中',failed:'失败',unknown:'状态未知',idle:'未连接',ready:'可用'} as Record<string,string>)[value||'unknown']||'状态未知';}

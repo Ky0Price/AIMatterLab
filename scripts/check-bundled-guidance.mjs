@@ -18,6 +18,7 @@ const guidanceModules = [
   'backend/main/tools/public-software-docs.mjs',
   'contracts/tools/release-tool-sources.mjs', 'agent/skills/release-tool-catalog.mjs',
   'agent/providers/dsh-policy.mjs', 'contracts/agent/managed-compute-capabilities.mjs',
+  'agent/providers/contracts.mjs', 'contracts/agent/transcript-sanitizer.mjs',
   'agent/sessions/requests.mjs', 'agent/sessions/conversation-title-reviews.mjs',
   'agent/sessions/resource-routing.mjs', 'agent/sessions/terminal-turn.mjs',
   'agent/skills/skill-context.mjs', 'agent/skills/scientific-context.mjs',

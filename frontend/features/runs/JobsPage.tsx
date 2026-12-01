@@ -13,6 +13,7 @@ import {type Conversation} from '../../../contracts/dto/agent';
 import {type Project} from '../../../contracts/dto/compute';
 import {type Run} from '../../../contracts/dto/runs';
 import './jobs-experience.css';
+import RunOrigin from './RunOrigin';
 export type RecordObservation={at:number|null;stale:boolean;loaded:boolean;paused?:boolean;workerEpoch?:number;sourceId?:string;sourceChanged?:boolean};
 function time(value:number|undefined|null){return typeof value==='number'&&Number.isFinite(value)&&value>0?new Date(value*1000).toLocaleString():t('尚无记录');}
 export default function JobsPage({managed,managedPending=false,focusSchedule,local,cluster,observations,projects,projectId,tasks,conversations,worker,busy,canRefresh=worker,canOpen,servicePhase,readOnly=false,onRefresh,onOpen,onConversation}:{managed?:ManagedSnapshot;managedPending?:boolean;focusSchedule?:{sourceId:string;scheduleId:string;nonce:string}|null;local:Run[];cluster:ClusterJob[];observations:{local:RecordObservation;cluster:RecordObservation};projects:Project[];projectId:string;tasks:any[];conversations:Conversation[];worker:boolean;busy:boolean;canRefresh?:boolean;canOpen?:(location:Job['location'])=>boolean;servicePhase?:'checking'|'ready'|'unavailable';readOnly?:boolean;onRefresh:()=>void;onOpen:(job:Job)=>void;onConversation:(conversation:Conversation)=>void}){
@@ -74,6 +75,7 @@ export default function JobsPage({managed,managedPending=false,focusSchedule,loc
      <StatusBadge status={run.status}/><ArrowUpRight size={15}/>
     </button>
     <div className="job-record-meta">{observed.stale&&<strong className="job-stale">{t(staleLabel)}</strong>}
+     <RunOrigin run={run}/>
      <span>{t('创建时间')} · {time(run.created_at)}</span>
      {conversation?<button className="text-button" disabled={busy} onClick={()=>onConversation(conversation)}><MessageSquare size={14}/>{t('返回会话')} · {conversation.name}</button>:<span>{t('未关联会话')}</span>}
     </div>

@@ -48,14 +48,14 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-12-01T08:01:33Z",
+    "observed_at": "2026-12-01T12:11:03.316Z",
     "rule_input_sha256": "315512903e7901fab118aa295588ead4d70f4d8bfe49ba8d03f97a47c42a1219",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "890c11b7f1c4ab956ccac6b2029f1034765f08ed6d0f4b08ab59b806b9dad20d",
-        "bytes": 106750,
+        "sha256": "0098f5943896f855c329dd62ee7ac21fa8164b4f40914092ab8b3e343edc0b54",
+        "bytes": 107748,
         "observed_source": "AIMatterLab development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
@@ -84,19 +84,23 @@
             1178
           ],
           [
-            1276,
-            1425
+            1194,
+            1235
           ],
           [
-            1426,
-            1504
+            1261,
+            1410
           ],
           [
-            1505,
-            1556
+            1411,
+            1489
+          ],
+          [
+            1490,
+            1541
           ]
         ],
-        "read_scope": "Whole-file byte identity verified. The ranges cover the cited profile, resources, queue policy, validation, submission, observation and cancellation behavior.",
+        "read_scope": "Reviewed scheduler operations, scientific validation and required execution checks in the node archive, run/project/cluster checks on saved collection receipts, metadata listing without transfer, artifact content verification, and polling of queued, running and unknown jobs outside managed schedules.",
         "observed_on": "2026-12-01"
       },
       {
@@ -118,33 +122,37 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/workspace/roadmap_cluster.py",
-        "sha256": "b05364a6c4c7cf933c4e1362404cabb2d671ef34460a5872adfe82838ba23cfc",
-        "bytes": 12269,
-        "observed_source": "AIMatterLab 0.2.15 candidate source, identified by whole-file SHA-256",
+        "sha256": "7df06906eb8b4a2daef2263eae9d60a3c8e58551d3bc90dd799b6222cb4fda51",
+        "bytes": 12333,
+        "observed_source": "development working tree, identified by whole-file SHA-256",
         "role": "confirmed_roadmap_scheduler_target",
         "line_ranges": [
           [
-            17,
-            37
+            11,
+            15
           ],
           [
-            40,
-            63
+            18,
+            38
           ],
           [
-            72,
-            98
+            41,
+            64
           ],
           [
-            115,
-            145
+            73,
+            99
           ],
           [
-            148,
-            204
+            116,
+            146
+          ],
+          [
+            149,
+            205
           ]
         ],
-        "read_scope": "Whole-file byte identity verified. The ranges cover selection and rechecking of the original scheduler allocation before reservation, including the binding used to reconcile the original run.",
+        "read_scope": "Reviewed the missing-tools result carrying verified steps, original scheduler allocation, submission authorization and reconciliation of the original run.",
         "observed_on": "2026-12-01"
       }
     ],

@@ -58,7 +58,7 @@ flowchart LR
 
 ## 配置与命令
 
-复制 `installation/config.example.json` 到忽略目录，填写目标 Linux Python 和源码仓库。Windows 源码构建使用 Node 22.19+、pnpm 11。仅运行基础 worker 时目标 Python 最低为 3.9；选择 PyDyn 或其他科学短例时还需满足对应工具和锁定依赖的要求。Codex 按所需 app-server 协议和实际隔离能力检查兼容性。Kimi / Qwen 优先复用兼容本机程序，缺失时由用户选择下载已锁定的官方 ACP runtime，认证由用户完成。
+复制 `installation/config.example.json` 到忽略目录，填写目标 Linux Python 和源码仓库。Windows 源码构建使用 Node 22.19+、pnpm 11。仅运行基础 worker 时目标 Python 最低为 3.9；选择 PyDyn 或其他科学短例时还需满足对应工具和锁定依赖的要求。Codex 按所需 app-server 协议和实际隔离能力检查兼容性。Kimi 优先复用兼容本机程序，缺失时由用户选择下载已锁定的官方 ACP runtime 并完成认证。当前 Qwen 日常对话使用随包 DSH，在「账号与 API」配置百炼端点、模型和 API Key。
 
 ~~~text
 python scripts/one_prompt.py plan --config .studio/installation/config.json

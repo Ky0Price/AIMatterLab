@@ -43,7 +43,7 @@ export interface StudioIpcMap {
  'chat.evidence.stage':Route<ChatEvidenceStageRequest,import('./chat-attachments').ChatAttachmentRef[]>;
  'chat.evidence.compare':Route<ChatEvidenceRequest,ChatEvidenceDifference|null>;
  'chat.evidence.remember':Route<ChatEvidenceRequest,{revision:string}>;
- 'worker.request':Route<{method:string;target:string;data?:unknown;projectScope?:ResourceWorkspaceReference},unknown>;
+ 'worker.request':Route<{method:string;target:string;data?:unknown;projectScope?:ResourceWorkspaceReference;expectedSourceId?:string},unknown>;
  'codex.envImport.pending':Route<Record<string,never>,CodexEnvImportPrompt|null>;
  'codex.envImport.decide':Route<{requestId:string;mode:CodexEnvImportMode;useModelDefaults?:boolean;useSystemProxy?:boolean},null>;
  'compute.managed.refresh':Route<Record<string,never>,ManagedSnapshot>;
@@ -83,7 +83,7 @@ export interface StudioIpcMap {
  'updates.setAccess':Route<{source:UpdateSource;token:string|null},UpdateAccess>;
  'task.roadmap.preview':Route<{taskId:string;environments:Record<string,string>},RoadmapPreview|RoadmapMissingTools>;
  'task.roadmap.edit':Route<RoadmapEditRequest,TaskRecord>;
- 'task.roadmap.confirm':Route<{taskId:string;snapshotSha256:string;environments:Record<string,string>},RoadmapExecution|null>;
+ 'task.roadmap.confirm':Route<{taskId:string;snapshotSha256:string;environments:Record<string,string>;retryReceipt?:string},RoadmapExecution|null>;
  'task.roadmap.list':Route<{taskId:string},RoadmapExecution[]>;
  'task.roadmap.snapshot':Route<{taskId:string;executionId:string},RoadmapPreview>;
  'task.roadmap.evidence':Route<{conversationId:string;turnId:string},RoadmapEvidence>;

@@ -12,7 +12,6 @@ import time
 import unittest
 
 WORKER = Path(__file__).resolve().parents[1]
-RUNTIME = WORKER.parent / '.studio/v0189/button-audit/c/compute-connection-hil/phase2/pty/runtime'
 if os.name == 'posix':
     sys.path.insert(0, str(WORKER))
     from studio_worker.compute.ssh_auth_pty import process_identity
@@ -22,8 +21,7 @@ class Fixture:
     def __init__(self, case, code=None, packets=(), raw_start=None, owner=False):
         self.case, self.pending, self.frames, self.output = case, bytearray(), [], bytearray()
         self.identity = None
-        RUNTIME.mkdir(parents=True, exist_ok=True)
-        self.directory = tempfile.TemporaryDirectory(prefix='pty-fixture-', dir=RUNTIME)
+        self.directory = tempfile.TemporaryDirectory(prefix='pty-fixture-')
         env = dict(os.environ, PYTHONPATH=str(WORKER), PYTHONDONTWRITEBYTECODE='1')
         argv = [sys.executable, '-u', '-c', code] if code is not None else None
         if owner:
@@ -111,16 +109,32 @@ class Fixture:
 @unittest.skipUnless(os.name == 'posix', 'Linux PTY capability required')
 class PrivatePTY(unittest.TestCase):
     def test_real_controlling_terminal_and_session(self):
-        code = "import json,os; print('TTY='+json.dumps([os.isatty(n) for n in range(3)]+[os.tcgetpgrp(0)==os.getpgrp(),os.getsid(0)==os.getpid()]),flush=True)"
+        import pty
+        master, slave = pty.openpty()
+        try:
+            check_libc = os.isatty(slave)
+        finally:
+            os.close(master)
+            os.close(slave)
+        code = """import fcntl,json,os,termios
+group = os.getpgrp()
+def terminal(fd):
+    fcntl.ioctl(fd,termios.TIOCGWINSZ,bytes(8))
+    return os.tcgetpgrp(fd)==group
+print('TTY='+json.dumps([terminal(n) for n in range(3)]+[terminal(os.open('/dev/tty',os.O_RDONLY)),os.getsid(0)==os.getpid()]))
+print('ISATTY='+json.dumps([os.isatty(n) for n in range(3)]))
+"""
         f = Fixture(self, code)
         f.exited()
         self.assertIn(b'TTY=[true, true, true, true, true]', f.output)
+        if check_libc:
+            self.assertIn(b'ISATTY=[true, true, true]', f.output)
         self.assertEqual(len([x for x in f.frames if x['type']=='started']), 1)
 
     def test_noecho_input_is_private_and_not_copied_to_protocol_metadata(self):
-        code = "import termios; s=termios.tcgetattr(0); s[3]&=~(termios.ECHO|termios.ECHONL); termios.tcsetattr(0,termios.TCSANOW,s); print('READY',flush=True); x=input(); print('COUNT='+str(len(x)),flush=True)"
+        code = "print('READY',flush=True); x=input(); print('COUNT='+str(len(x)),flush=True)"
         f = Fixture(self, code)
-        f.until(lambda:b'READY' in f.output)
+        f.until(lambda:b'READY' in f.output.splitlines())
         secret = 'SYNTHETIC_PRIVATE_INPUT_7291'
         f.send({'type':'input','data':secret+'\n'})
         f.exited()

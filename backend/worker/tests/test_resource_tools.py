@@ -14,6 +14,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+from linux_capabilities import fixture_ssh_identity, workspace_isolation_limitation
 
 from studio_worker.compute.service import Service
 from studio_worker.compute.ssh_service import scheduler_profile
@@ -41,9 +42,8 @@ class ResourceToolsTest(unittest.TestCase):
         self.addCleanup(service.close)
         service.ssh_service_mode=True
         (service.root/'ssh-service.json').write_text(json.dumps({'schema_version':1,'profile_id':'tool-fixture','role':'ssh-login-service'}))
-        identity=lambda root:{'root':str(root),'hostname':'fixture','uid':os.getuid(),'machineId':'resource-tool-test'}
         for target in ('studio_worker.compute.ssh_service.identity','studio_worker.workspace.resource_workspace.identity'):
-            substitute = patch(target,identity)
+            substitute = patch(target,fixture_ssh_identity)
             substitute.start()
             self.addCleanup(substitute.stop)
         self.scheduler = IsolatedSchedulerTransport(self.root,'slurm')
@@ -86,8 +86,8 @@ printf '%s;fixture\\n' "$$"
     def start(self, row):
         self.call('start',{**self.ref(row),'revision':row['revision'],'plan_sha256':row['plan_sha256']})
 
-    def wait(self, row, statuses):
-        deadline = time.monotonic()+10
+    def wait(self, row, statuses, timeout=10):
+        deadline = time.monotonic()+timeout
         while time.monotonic()<deadline:
             latest = self.call('status',self.ref(row))
             if latest['status'] in statuses:
@@ -108,8 +108,93 @@ printf '%s;fixture\\n' "$$"
                     for name in ('validation.stderr','console.log','exit.json') if (directory/name).is_file()]}
         self.fail((receipt['status'],diag))
 
+    def wait_for_activation(self, setup, timeout=10):
+        limitation = workspace_isolation_limitation()
+        receipt = self.wait(setup, ('active', 'failed'), timeout)
+        if limitation:
+            self.assertEqual(receipt['status'], 'failed', receipt)
+            self.assertIn(receipt['stage'], ('build', 'test'), receipt)
+            directory = Path(receipt[receipt['stage']]['directory'])
+            self.assertEqual(json.loads((directory/'exit.json').read_text())['exit_code'], 125)
+            self.assertIn('confinement is unavailable', (directory/'validation.stderr').read_text())
+            self.skipTest(limitation)
+        return receipt
+
     def submission_count(self):
         return len(self.scheduler.calls.read_text().splitlines()) if self.scheduler.calls.is_file() else 0
+
+    def test_temporary_postprocessor_requires_activation_and_project_permission_before_graph_review(self):
+        from studio_worker.workspace.roadmap_execution import RoadmapExecutions
+        task_id, step_id, project_id = 'temporary-test', 'summarize', 'research'
+        program = self.root/'summary.py'
+        program.write_text("from pathlib import Path\nimport sys\nPath(sys.argv[2]).write_text(Path(sys.argv[1]).read_text().upper())\n")
+        manifest = {'id':'temporary-summary','name':'Uppercase text','version':'1',
+                    'description':f'Temporary workflow post-processing · {task_id} · {step_id}',
+                    'source':{'kind':'installed','executable':str(program)},'interpreter':'python',
+                    'argv':['{input:source}','{output:summary}'],
+                    'inputs':{'source':{'filename':'source.txt','format':'text'}},
+                    'outputs':{'summary':{'filename':'summary.txt','format':'text'}},
+                    'test':{'inputs':{'source':{'text':'example'}},'outputs':{'summary':{'sha256':sha(b'EXAMPLE')}},'max_seconds':30}}
+        input_file = self.workspace/'workfile'/'data.txt'
+        input_file.write_text('actual input')
+        step = {'id':step_id,'label':'Summarize','tool':'other.summary','inputs':[{'port':'source','resource':'data'}],
+                'outputs':[{'port':'summary','resource':'result'}]}
+        plan = {'task_id':task_id,'name':'Temporary tool','original_request':'Summarize source','revision':1,
+                'roadmap':{'schema_version':1,'inputs':['data'],'outputs':['result'],'steps':[step],
+                           'resources':[{'id':'data','label':'Source','field':'file'},{'id':'result','label':'Summary'}]},
+                'parameters':{'file':str(input_file)},'target':{'cluster_id':'slurm1','project_id':project_id,
+                'gpu':0,'resources':{'cpus':1,'gpus':0,'memory_mb':32},'max_seconds':30,'conversation':{'provider':'codex','thread_id':'postprocess'}}}
+        executor = RoadmapExecutions(self.service)
+        self.assertEqual(executor.preview(plan)['missing_tools'][0]['reason'],'unsupported_graph_tool')
+        draft = self.plan('custom',manifest)
+        self.assertEqual(self.submission_count(),0)
+        self.start(draft)
+        active = self.wait_for_activation(draft)
+        self.assertEqual(active['status'],'active',active)
+        self.assertEqual(active['manifest']['description'],manifest['description'])
+        self.assertEqual(active['target']['project_id'],project_id)
+        self.assertEqual(active['test']['outputs']['summary']['sha256'],sha(b'EXAMPLE'))
+        step['tool'] = 'private.' + active['manifest']['id']
+        with self.assertRaises(PermissionError):
+            executor.preview(plan)
+        project = self.service.store.get('project',project_id)
+        project['policy']['engines'].append(step['tool'])
+        self.service.register_project(project)
+        snapshot = executor.preview(plan)['snapshot']
+        self.assertEqual(snapshot['steps'][0]['entry']['activation_id'], active['activation_id'])
+        plan['roadmap']['steps'].append({**step,'id':'unavailable','tool':'other.analysis',
+                                        'outputs':[{'port':'summary','resource':'other-result'}]})
+        plan['roadmap']['resources'].append({'id':'other-result','label':'Other result'})
+        plan['roadmap']['outputs'].append('other-result')
+        partial = executor.preview(plan)
+        self.assertEqual(partial['verified_steps'][0]['activation_id'], active['activation_id'])
+        self.assertEqual(partial['missing_tools'][0]['step_id'], 'unavailable')
+        self.assertNotIn('snapshot_sha256', partial)
+        self.assertEqual(self.submission_count(),1)
+
+    def test_activation_requires_a_confined_allocation_and_verified_outputs(self):
+        protected = self.root/'outside-allocation'
+        script = self.root/'check.sh'
+        script.write_text("set -e\nprintf changed > " + shlex.quote(str(protected)) +
+                          "\nprintf '{\"result\":\"ok\"}\\n' > \"$1\"\n")
+        definition = deepcopy(self.definition)
+        definition['source'] = {'kind':'installed','executable':str(script)}
+        setup = self.plan('custom', definition)
+        self.start(setup)
+        receipt = self.wait(setup, ('active', 'failed'))
+        self.assertEqual(receipt['status'], 'failed', receipt)
+        self.assertEqual(receipt['stage'], 'test', receipt)
+        self.assertFalse(protected.exists())
+        directory = Path(receipt['test']['directory'])
+        exit_code = json.loads((directory/'exit.json').read_text())['exit_code']
+        if workspace_isolation_limitation():
+            self.assertEqual(exit_code, 125)
+            self.assertIn('confinement is unavailable', (directory/'validation.stderr').read_text())
+        else:
+            self.assertNotIn(exit_code, (0, 125))
+            self.assertIn('outside-allocation', (directory/'console.log').read_text())
+        self.assertFalse((directory/'simulation/report.json').exists())
+        self.assertNotIn('activation_id', receipt)
 
     def test_first_project_can_see_registered_scheduler_before_any_authorization_exists(self):
         self.assertEqual(self.before_project['targets'],[])
@@ -139,7 +224,7 @@ printf '%s;fixture\\n' "$$"
             self.call('start',{**self.ref(pending),'revision':pending['revision'],'plan_sha256':pending['plan_sha256']},admin=False)
         self.assertEqual(self.submission_count(),0)
         self.start(pending)
-        active=self.wait(pending,('active','failed'))
+        active=self.wait_for_activation(pending)
         self.assertEqual(active['status'],'active',active)
         self.assertEqual(active['test']['outputs']['report']['checks'],{key:'passed' for key in ('min_bytes','contains','json','json_keys')})
         skill=self.call('skill',self.ref(active))
@@ -187,7 +272,7 @@ printf '%s;fixture\\n' "$$"
         self.call('upload-chunk',{**ticket,'offset':offset,'chunk':base64.b64encode(self.script[offset:]).decode(),
                                   'chunk_sha256':sha(self.script[offset:])})
         self.call('upload-finish',ticket)
-        active=self.wait(row,('active','failed'))
+        active=self.wait_for_activation(row)
         self.assertEqual(active['status'],'active',active)
         self.assertEqual(self.submission_count(),1)
         self.assertEqual((Path(active['install_root'])/'example.sh').read_bytes(),self.script)
@@ -208,7 +293,8 @@ printf '%s;fixture\\n' "$$"
         pending=self.wait(setup,('needs_file','failed'))
         self.assertEqual(pending['status'],'needs_file',pending)
         self.call('supply-remote',{**self.ref(pending),'revision':pending['revision'],'path':str(archive)})
-        active=self.wait(setup,('active','failed'))
+        # The fixture runs two scheduler allocations before publishing activation.
+        active=self.wait_for_activation(setup,timeout=10+definition['build']['max_seconds']+definition['test']['max_seconds'])
         self.assertEqual(active['status'],'active',active)
         self.assertEqual(active['build']['status'],'passed')
         self.assertEqual(self.submission_count(),2)
@@ -244,7 +330,7 @@ printf '%s;fixture\\n' "$$"
             self.assertEqual(waiting['supply'],'git')
             self.assertEqual(self.submission_count(),0)
             self.call('supply-remote',{**self.ref(waiting),'revision':waiting['revision'],'path':str(archive)})
-            row=self.wait(setup,('active','failed'))
+            row=self.wait_for_activation(setup)
         self.assertEqual(row['status'],'active',row)
         persisted=self.service.store.get(SETUP,row['id'])
         self.assertEqual(persisted['git']['method'],'workspace-package')
@@ -286,7 +372,7 @@ printf '%s;fixture\\n' "$$"
         definition['test']['outputs']={'report':{'contains':str(runtime),'json_keys':['prefix']}}
         setup=self.plan('custom',definition)
         self.start(setup)
-        row=self.wait(setup,('active','failed'))
+        row=self.wait_for_activation(setup)
         self.assertEqual(row['status'],'active',row)
         invocation=resolve_invocation(self.service,'private.example',{},project_id='research',environment_id='cluster:slurm1')
         self.assertEqual(invocation['argv'][0],python)
@@ -335,7 +421,7 @@ printf '%s;fixture\\n' "$$"
         with self.assertRaisesRegex(ValueError,'already has a different reviewed plan'):
             self.plan('custom',definition,onboarding={**onboarding,'package_version':'e'*64})
         self.start(setup)
-        active=self.wait(setup,('active','failed'))
+        active=self.wait_for_activation(setup)
         self.assertEqual(active['status'],'active',active)
         self.assertEqual(active['test']['onboarding'],onboarding)
         self.assertIn(onboarding['package_version'],self.call('skill',self.ref(active))['body'])
@@ -495,7 +581,7 @@ printf '%s;fixture\\n' "$$"
 
         setup_a = self.plan('custom', def_a, 'suite-a-setup-01', onboarding=ob_a)
         self.start(setup_a)
-        active_a = self.wait(setup_a, ('active', 'failed'))
+        active_a = self.wait_for_activation(setup_a)
         self.assertEqual(active_a['status'], 'active', active_a)
 
         # Cannot plan calc.b under calc.a's function-scoped ID (tool_onboarding blocks mismatch).
@@ -684,7 +770,7 @@ printf '%s;fixture\\n' "$$"
         staging.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(bundle, staging / 'package.release')
         self.start(setup)
-        active = self.wait(setup, ('active', 'failed'))
+        active = self.wait_for_activation(setup)
         self.assertEqual(active['status'], 'active', active)
 
         # Clean invocation resolves while helper.py is untouched.

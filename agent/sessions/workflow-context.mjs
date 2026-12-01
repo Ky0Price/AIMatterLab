@@ -1,13 +1,13 @@
+import {PROVIDERS} from '../providers/contracts.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {AsyncLocalStorage} from 'node:async_hooks';
-const providers=new Set(['codex','kimi','qwen','deepseek','compatible']);
 const keys=['threadId','taskId','projectId','environmentId','inputRoot'];
 function identity(value,label,nullable=false){if(value===null&&nullable)return null;if(typeof value!=='string'||!value||value.length>(label==='inputRoot'?4096:200)||value.includes('\0'))throw Error('Invalid '+label);return value;}
 /** Selection tickets are created only by the sender-validated main process. */
 export function createAgentWorkflowContext({records,activeTasks,selectedProvider}){
  let serial=0,selectionRevision=0,current=null;
  function owner(provider,threadId,initialProjectId=null){
-  if(!providers.has(provider))throw Error('Invalid provider');
+  if(!PROVIDERS.includes(provider))throw Error('Invalid provider');
   identity(threadId,'threadId',true);
   if(threadId===null)return {threadId:null,taskId:null,projectId:null,environmentId:null,inputRoot:null};
   if(records.deleted(provider,threadId))throw Error('Conversation was deleted');

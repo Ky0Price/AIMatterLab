@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from studio_worker.compute import workspace_confinement
+from linux_capabilities import workspace_isolation_limitation
 from studio_worker.compute.service import Service
 from studio_worker.compute.ssh_service import scheduler_profile
 from studio_worker.infrastructure.util import digest
@@ -106,7 +107,8 @@ class ClusterRoadmapTest(unittest.TestCase):
         command = [sys.executable, '-I', str(Path(workspace_confinement.__file__).resolve()),
                    str(directory), str(directory), 'fixture:', '/bin/true']
         probe = subprocess.run(command, cwd=directory, env=scheduler.env, capture_output=True, text=True, timeout=15)
-        if probe.returncode == 125:
+        if workspace_isolation_limitation():
+            self.assertEqual(probe.returncode, 125, probe.stderr)
             self.assertIn('AIMatterLab workspace confinement is unavailable on this host.', probe.stderr)
             return False
         self.assertEqual(probe.returncode, 0, probe.stderr)

@@ -1,3 +1,4 @@
+import {PROVIDERS} from '../providers/contracts.mjs';
 import rawFs from 'node:fs/promises';
 import {resolveReadPolicy} from './read-policy.mjs';
 import {policyIo} from './policy-io.mjs';
@@ -5,7 +6,6 @@ import {constants} from 'node:fs';
 import path from 'node:path';
 import {toolValueResult} from "../tools/tool-failure.mjs";
 import {createHash} from 'node:crypto';
-const PROVIDERS=new Set(['codex','kimi','qwen','deepseek','compatible']);
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const safeRelative=value=>typeof value==='string'&&value.length>0&&/^[A-Za-z0-9_./-]+$/.test(value)&&!value.includes('\\')&&!path.posix.isAbsolute(value)&&value.split('/').every(part=>part!==''&&part!=='.'&&part!=='..');
 const inside=(root,file)=>{const relative=path.relative(root,file);return relative!==''&&!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative);};
@@ -40,7 +40,7 @@ export class ScientificSkillRouter {
   }
  }
  async allowed(provider,skill){
-  if(!PROVIDERS.has(provider))throw Error('Unsupported authenticated provider');
+  if(!PROVIDERS.includes(provider))throw Error('Unsupported authenticated provider');
   // Legacy pyGAS consent is resolved by the owner callback; it never grants other families.
   return skill.source==='studio'||await this.consent(provider,skill.source)===true;
  }
@@ -59,7 +59,7 @@ export class ScientificSkillRouter {
   return route.skills;
  }
  async catalog(provider,{scope={provider},policy}={}){
-  if(!PROVIDERS.has(provider))throw Error('Unsupported authenticated provider');
+  if(!PROVIDERS.includes(provider))throw Error('Unsupported authenticated provider');
   const functions=[];
   for(const route of this.routes.values()){
    const skills=await this.skillsForRead(route,provider,scope,policy);
@@ -75,7 +75,7 @@ export class ScientificSkillRouter {
  async read(provider,functionId,documentId,{scope={provider},policy}={}){
   policy??=await resolveReadPolicy({resolveGuidance:this.resolveGuidance,assertScope:this.assertScope},scope);
   await policy.revalidate();const fs=policyIo(rawFs,policy,{asynchronous:true});
-  if(!PROVIDERS.has(provider))throw Error('Unsupported authenticated provider');
+  if(!PROVIDERS.includes(provider))throw Error('Unsupported authenticated provider');
   const route=this.routes.get(functionId);if(!route)throw Error('Choose a listed function_id');
   const allDocumentIds=this.documentIds(functionId);
   const grantRead=policy.hasReadGrant();

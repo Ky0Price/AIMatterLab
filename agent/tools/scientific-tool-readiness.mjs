@@ -1,7 +1,7 @@
+import {PROVIDERS} from '../providers/contracts.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {assertTaskWorker} from '../../contracts/compute/task-worker-binding.mjs';
 import {DEFINITION_ONLY_TOOLS,sharedTerminalToolAllowed} from "./definition-scope.mjs";
-const providers=new Set(['codex','kimi','qwen','deepseek','compatible']);
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const hostedServiceTools=['list_compute_resources','acquire_compute_resource','inspect_compute_service'];
 
@@ -38,7 +38,7 @@ export async function scientificToolReadiness({worker,codex,workflowContext,reco
  try{
   if(worker.connecting||worker.restoring)return {status:'blocked',count:0,message:'计算连接正在核对；可以继续聊天，请等待核对完成。',checkedAt:Date.now()};
   const snapshot=()=>{
-   if(!providers.has(provider)||selectedProvider()!==provider)throw Error('Selected Agent provider changed during the scientific tool check');
+   if(!PROVIDERS.includes(provider)||selectedProvider()!==provider)throw Error('Selected Agent provider changed during the scientific tool check');
    const context=structuredClone(workflowContext.current());
    if(context&&(context.provider!==provider||!Number.isSafeInteger(context.serial)||context.serial<1))throw Error('A trusted current conversation is required for the scientific tool check');
    let task=null;

@@ -15,22 +15,45 @@ import sys
 import threading
 import time
 from pathlib import Path
-from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES, HOTHAM_PREDICTION_MODES, SCIENTIFIC, process_env
+from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES, SCIENTIFIC, process_env
 from studio_worker.infrastructure.store import Store
 from studio_worker.compute.runtime_service import RuntimeServiceMixin
 from studio_worker.compute.run_rejection import run_preflight
+from studio_worker.compute.local_resources import allocation, formal_check
 from studio_worker.infrastructure.util import alive, atomic_json, contained, digest, identity, leaf, run_json
 
 TERMINAL = ("succeeded", "failed", "cancelled")
 
 
+def _reviewed_continuation(metadata, snapshots):
+    metadata = deepcopy(metadata)
+    hashes = {item["name"]: item["sha256"] for item in snapshots}
+    if hashes.get("run.in") != metadata["input"]["sha256"]:
+        metadata["velocity_initialization"] = "not_checked"
+    if hashes.get("model.xyz") != metadata["checkpoint"]["sha256"]:
+        metadata["checkpoint"]["source_name"] = None
+        metadata["velocity_initialization"] = "not_checked"
+    if "model.xyz" in hashes:
+        metadata["checkpoint"]["sha256"] = hashes["model.xyz"]
+    if "run.in" in hashes:
+        metadata["input"]["sha256"] = hashes["run.in"]
+    return metadata
+
+
 class RunsMixin:
-    def prepare(self, spec, *, _workflow_context=None):
+    def prepare(self, spec, *, _workflow_context=None, _review=None):
         from studio_worker.compute.ssh_service import require_local_execution
         require_local_execution(self)
         spec = dict(spec)
+        if "local_purpose" in spec or "id" in spec:
+            raise ValueError("Local run identity and purpose are worker-owned")
         if "continuation_metadata" in spec:
             raise ValueError("Continuation metadata is worker-owned")
+        if set(spec) & {"revision_of", "review_changes", "review_edit_hash"}:
+            raise ValueError("Revision identity and review receipts are worker-owned; use the desktop revision route")
+        if _review is not None:
+            review_parent, review_changes, edit_hash = _review
+            spec["revision_of"] = review_parent["id"]
         if set(spec) & {'studio_workflow_binding', 'workflow_execution_id', 'workflow_step_id', 'workflow_context', 'workflow_directory', '_workflow_context'}:
             raise PermissionError('Workflow run binding is worker-owned')
         if _workflow_context is not None:
@@ -45,6 +68,7 @@ class RunsMixin:
             raise ValueError("Explicit inputs required")
         spec["max_seconds"] = int(spec["max_seconds"])
         project, environment = self.authorize(spec)
+        requested = allocation(project["policy"], spec)
         if spec.get("workflow_id"):
             workflow = self.store.get("workflow", spec["workflow_id"])
             if workflow["project_id"] != project["id"]: raise PermissionError("Workflow belongs to another project")
@@ -58,11 +82,15 @@ class RunsMixin:
             if parent["project_id"] != project["id"] or parent["status"] not in TERMINAL:
                 raise PermissionError("Invalid continuation parent")
             roots.append(parent["directory"])
-        if spec.get("revision_of"):
-            previous = self.store.run(spec["revision_of"])
+        inherited_inputs = {}
+        if _review is not None:
+            previous = review_parent
             if previous["project_id"] != project["id"] or previous["status"] not in ("draft", "ready"):
                 raise PermissionError("Only an unsubmitted run in the same project can be revised")
             roots.append(previous["directory"])
+            simulation = Path(previous["directory"]) / "simulation"
+            inherited_inputs = {asset["name"]: asset for asset in previous["snapshots"]
+                                if spec["inputs"].get(asset["name"]) == str(simulation / asset["name"])}
         request_hash = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
         with self.store.lock:
             previous = self.store.by_key(spec["project_id"], spec["idempotency_key"])
@@ -114,8 +142,11 @@ class RunsMixin:
                     (directory / "results" / name).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(path, destination)
                     shutil.copyfile(destination, directory / "results" / name)
-                    snapshots.append({"name": name, "source": str(path), "sha256": digest(destination),
-                                      "size": destination.stat().st_size})
+                    snapshot = {"name": name, "source": str(path), "sha256": digest(destination),
+                                "size": destination.stat().st_size}
+                    if name in inherited_inputs and snapshot["sha256"] != inherited_inputs[name]["sha256"]:
+                        raise ValueError("Reviewed input snapshot changed: " + name)
+                    snapshots.append(snapshot)
                     destination.chmod(0o444)
                 check_fresh_gpumd = spec["engine"] in ("gpumd.md", "gpumd.sampling") and not spec.get("parent_run")
                 input_contract = (Adapter(spec["engine"]).input_contract(spec, directory / "simulation")
@@ -131,8 +162,19 @@ class RunsMixin:
                        "seed_note": "See immutable engine inputs; unspecified RNG defaults are not inferred",
                        "created_at": time.time(), "updated_at": time.time(),
                        "environment_snapshot": environment, "identity": None}
+                run["local_purpose"] = "compute" if requested else "test"
+                if requested:
+                    run["local_resources"] = requested
+                if _review is not None:
+                    run.update(review_changes=review_changes, review_edit_hash=edit_hash)
+                    if review_parent.get("continuation_metadata"):
+                        run["continuation_metadata"] = _reviewed_continuation(review_parent["continuation_metadata"], snapshots)
                 atomic_json(directory / "reproduction.json", run)
-                self.store.add_run(run); persisted = True
+                if _review is None:
+                    self.store.add_run(run)
+                else:
+                    self.store.add_run(run, supersede=review_parent)
+                persisted = True
                 if spec.get("workflow_id") and _workflow_context is None:
                     workflow=self.store.get("workflow",spec["workflow_id"])
                     workflow["run_ids"].append(run["id"])
@@ -141,15 +183,19 @@ class RunsMixin:
             except Exception:
                 # A new workflow intent may already have a durable run row. Preserve its
                 # directory for exact by-key reconciliation; never erase unknown evidence.
-                if _workflow_context is None and not persisted: shutil.rmtree(directory)
+                if _workflow_context is None and not persisted:
+                    durable = self.store.by_key(spec["project_id"], spec["idempotency_key"])
+                    if durable is None or durable["id"] != identifier:
+                        shutil.rmtree(directory)
                 raise
 
     def revise(self, identifier, changes, edits):
+        from studio_worker.compute.launch_protocol import has_launch_evidence
         with self.store.lock:
             parent = self.store.run(identifier)
-            if (parent.get("studio_workflow_binding") or {}).get("schema_version")==2:
-                raise PermissionError("A confirmed graph invocation cannot be revised in place")
-            allowed = ("name","engine","environment_id","gpu","max_seconds","inputs","parameters")
+            if parent.get("studio_workflow_binding"):
+                raise PermissionError("Use the owning workflow to review a bound invocation")
+            allowed = ("name","engine","environment_id","gpu","max_seconds","inputs","parameters","local_resources")
             spec = {k:parent[k] for k in ("project_id",*allowed) if k in parent}
             if any(k not in allowed and k != "idempotency_key" for k in changes):
                 raise ValueError("Unsupported review field")
@@ -157,21 +203,35 @@ class RunsMixin:
             # Continuation ancestry is worker-owned, never a renderer review field.
             if parent.get("parent_run"):
                 spec["parent_run"] = parent["parent_run"]
-            spec.update(revision_of=parent["id"], origin=parent.get("origin","desktop"),
-                idempotency_key=changes["idempotency_key"])
+            spec.update(origin=parent.get("origin","desktop"), idempotency_key=changes["idempotency_key"])
             if not isinstance(edits,dict):
                 raise ValueError("Explicit text edits required")
             prepared = self.store.by_key(spec["project_id"], spec["idempotency_key"])
             edit_hash = hashlib.sha256(json.dumps(edits, sort_keys=True).encode()).hexdigest()
             if prepared:
+                if prepared.get("revision_of") == identifier and (
+                        "review_changes" not in prepared or "review_edit_hash" not in prepared):
+                    raise ValueError(f"Incomplete legacy review receipt for {prepared['id']}; compare its frozen "
+                                     f"inputs with original {identifier} before explicitly choosing a draft")
                 if prepared.get("revision_of") != identifier or prepared.get("review_changes") != changes or prepared.get("review_edit_hash") != edit_hash:
                     raise ValueError("Idempotency key already used for different reviewed inputs")
+                if parent.get("superseded_by") != prepared["id"]:
+                    # A pre-atomic worker could persist the review receipt and stop before retiring its parent.
+                    if parent["status"] not in ("draft", "ready") or has_launch_evidence(parent) or parent.get("superseded_by"):
+                        raise ValueError("Original run changed after the saved review; inspect both run records")
+                    self.authorize(prepared)
+                    if self.store.compare_update(parent, status="cancelled", superseded_by=prepared["id"],
+                                                 cancel_reason="review_revision") is None:
+                        raise ValueError("The original draft changed during review; reload its current state")
                 return prepared
-            if parent["status"] not in ("draft", "ready"):
+            if parent["status"] not in ("draft", "ready") or has_launch_evidence(parent):
                 raise ValueError("Submitted inputs cannot be revised")
             inputs = dict(spec["inputs"])
+            simulation = Path(parent["directory"]) / "simulation"
+            for name in inputs:
+                if inputs[name] == parent["inputs"].get(name) or inputs[name] == f"{parent['directory']}/simulation/{name}":
+                    inputs[name] = str(simulation / name)
             staging = self.root / "projects" / parent["project_id"] / "inputs" / ("review-"+secrets.token_hex(12))
-            staging.mkdir(parents=True)
             retained = False
             try:
                 for name,content in edits.items():
@@ -183,28 +243,14 @@ class RunsMixin:
                     target.write_text(content,encoding="utf-8")
                     inputs[name] = str(target)
                 spec["inputs"] = inputs
-                run = self.prepare(spec)
+                run = self.prepare(spec, _review=(parent, changes, edit_hash))
                 retained = True
-                if parent.get("continuation_metadata"):
-                    metadata = deepcopy(parent["continuation_metadata"])
-                    snapshots = {item["name"]: item for item in run["snapshots"]}
-                    if snapshots.get("run.in", {}).get("sha256") != metadata["input"]["sha256"]:
-                        metadata["velocity_initialization"] = "not_checked"
-                    if snapshots.get("model.xyz", {}).get("sha256") != metadata["checkpoint"]["sha256"]:
-                        metadata["checkpoint"]["source_name"] = None
-                        metadata["velocity_initialization"] = "not_checked"
-                    if "model.xyz" in snapshots:
-                        metadata["checkpoint"]["sha256"] = snapshots["model.xyz"]["sha256"]
-                    if "run.in" in snapshots:
-                        metadata["input"]["sha256"] = snapshots["run.in"]["sha256"]
-                    self.store.update(run, continuation_metadata=metadata)
-                self.store.update(run, review_changes=changes, review_edit_hash=edit_hash)
-                atomic_json(Path(run["directory"])/"reproduction.json",run)
-                self.store.update(parent,status="cancelled",superseded_by=run["id"],cancel_reason="review_revision")
                 return run
             finally:
-                if not retained:
-                    shutil.rmtree(staging)
+                if not retained and staging.exists():
+                    durable = self.store.by_key(parent["project_id"], changes["idempotency_key"])
+                    if not durable or not any(staging in Path(source).parents for source in durable["inputs"].values()):
+                        shutil.rmtree(staging)
 
     def verify_snapshot(self, run):
         executable = run.get("executable_snapshot")
@@ -238,7 +284,9 @@ class RunsMixin:
             current_probe = None
             if run["engine"] == "pydyn.md" or key not in self.provenance:
                 try:
-                    current_probe = Adapter(run["engine"]).probe(run["environment_snapshot"])
+                    current_probe = (formal_check("probe", run, self.root)
+                                     if run.get("local_purpose") == "compute" else
+                                     Adapter(run["engine"]).probe(run["environment_snapshot"]))
                 except Exception as exc:
                     current_probe = {"status":"blocked", "error":str(exc)}
                 self.provenance[key] = current_probe
@@ -250,8 +298,9 @@ class RunsMixin:
             if run["engine"] == "pydyn.md":
                 # Reuse only this invocation's fresh observation, never cached provenance.
                 options["probe_report"] = current_probe
-            report = Adapter(run["engine"]).validate(run, run["environment_snapshot"],
-                                                     Path(run["directory"]) / "results", **options)
+            report = (formal_check("validate", run, self.root, options)
+                      if run.get("local_purpose") == "compute" else
+                      Adapter(run["engine"]).validate(run, run["environment_snapshot"], Path(run["directory"]) / "results", **options))
             if run.get('studio_workflow_binding'):
                 with self.store.lock:
                     assert_bound_run(self, run, _workflow_context, 'validating')
@@ -277,31 +326,18 @@ class RunsMixin:
             if run["status"] not in ("draft", "ready"):
                 raise ValueError("Only an unsubmitted input snapshot can be submitted")
             self.verify_snapshot(run)
-            if run["engine"] in ("gpumd.md", "gpumd.sampling") and run.get("parent_run"):
-                Adapter(run["engine"]).input_contract(run, Path(run["directory"]) / "simulation")
-            # Scientific/parameter findings do not grant permission and do not
-            # revoke it. Serialized bias compatibility remains mandatory.
-            required = (run["engine"].endswith("sampling") or run["engine"] in ("bias.validate", "pydyn.md")
-                        or run["engine"] in HOTHAM_PREDICTION_MODES)
-        check = {"status":"not_run", "required":False, "scope":"No serialized bias artifact for this engine"}
-        if required:
-            try:
-                adapter = Adapter(run["engine"])
-                if run["engine"] == "pydyn.md":
-                    observed = adapter.probe(run["environment_snapshot"])
-                    report = {**adapter.pydyn_import_contract(run["environment_snapshot"], observed), "provenance":observed}
-                elif run["engine"] in HOTHAM_PREDICTION_MODES:
-                    report = adapter.hotham_mode_contract(run["environment_snapshot"], Path(run["directory"]) / "results")
-                else:
-                    report = adapter.validate(run, run["environment_snapshot"],
-                        Path(run["directory"]) / "results", execution_only=True)
-                    if report.get("artifact_status") != "passed":
-                        raise ValueError("Serialized artifact/target check did not confirm compatibility")
-                check = {"status":"passed", "required":True, "checked_at":time.time(), "report":report}
-            except Exception as exc:
-                with run_preflight(), self.store.lock:
-                    self.store.update(self.store.run(identifier), execution_check={"status":"failed", "required":True, "message":str(exc), "checked_at":time.time()})
-                    raise
+        try:
+            report = (formal_check("execution", run, self.root)
+                      if run.get("local_purpose") == "compute" else
+                      Adapter(run["engine"]).execution_check(run, run["environment_snapshot"], Path(run["directory"]) / "results"))
+            check = {"status":"passed", "required":True, "checked_at":time.time(), "report":report}
+        except Exception as exc:
+            with run_preflight(), self.store.lock:
+                current = self.store.run(identifier)
+                if current["status"] in ("draft", "ready"):
+                    self.store.update(current, execution_check={"status":"failed", "required":True,
+                                                               "message":str(exc), "checked_at":time.time()})
+                raise
         with self.store.lock:
             with run_preflight():
                 current = self.store.run(identifier)
@@ -319,7 +355,7 @@ class RunsMixin:
         with self.store.lock:
             with run_preflight():
                 run = self.store.run(identifier)
-                self.authorize(run)
+                self.authorize(run, execution=False)
                 if require_known and (run['status'] not in ('queued', 'running') or run.get('cancel_requested')):
                     raise ValueError('Original run status does not confirm a cancellable job')
                 from studio_worker.compute.launch_protocol import has_launch_evidence
@@ -348,7 +384,7 @@ class RunsMixin:
         """Human recovery only: never infer completion from missing process files."""
         from studio_worker.compute.launch_protocol import recovery_proof
         run = self.store.run(identifier)
-        self.authorize(run)
+        self.authorize(run, execution=False)
         if run["status"] == "unknown":
             self.reconcile_run(run)
         with self.store.database_access():
@@ -440,6 +476,8 @@ class RunsMixin:
         else:
             raise ValueError("This engine does not declare a checkpoint continuation")
         spec = {key:run[key] for key in ("project_id","environment_id","engine","gpu","max_seconds")}
+        if "local_resources" in run:
+            spec["local_resources"] = run["local_resources"]
         child_parameters = deepcopy({**run.get("parameters",{}),**parameters})
         gpumd = run["engine"] in ("gpumd.md", "gpumd.sampling")
         if gpumd:

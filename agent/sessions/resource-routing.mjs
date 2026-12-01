@@ -1,3 +1,4 @@
+import {PROVIDERS} from '../providers/contracts.mjs';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {sameWorkerBinding} from '../../contracts/compute/task-worker-binding.mjs';
 import {MCP_CONTEXT_KEYS} from '../tools/provider-scope.mjs';
@@ -42,7 +43,7 @@ export function createAgentResourceRouting({worker,terminal,resource,sharedTermi
   const port=resource(),ticket=port?.capture();return {selection:ticket?.selection||null,assertCurrent:()=>{if(port!==resource())throw Error('compute_resource_selection_changed');if(ticket)port.assertCurrent(ticket);}};
  }
  function prepareHandoff({provider,capability,connectionId,attemptId,sessionId}){
-  if(!['codex','kimi','qwen','deepseek','compatible'].includes(provider)||!['service','terminal'].includes(capability))throw Error('compute_resource_handoff_invalid');
+  if(!PROVIDERS.includes(provider)||!['service','terminal'].includes(capability))throw Error('compute_resource_handoff_invalid');
   const selected=connection(),state=selectedService(),ticket=capture();if(!selected||selected.connectionId!==connectionId||capability==='service'&&(!readyService()||state.attemptId!==attemptId)||capability==='terminal'&&(typeof sessionId!=='string'||!sessionId))throw Error('compute_resource_handoff_changed');
   // This is discovery routing inside a human handoff, never a usage grant.
   const origin=agents()?.sessionIdentity?.(provider);

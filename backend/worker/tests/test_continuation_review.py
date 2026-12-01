@@ -1,4 +1,6 @@
 import copy
+import json
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -27,6 +29,102 @@ class ContinuationReview(unittest.TestCase):
     def child(self):
         p=self.parent();q={'checkpoint_files':['restart.xyz'],'continuation_run_in':str(self.inputs/'run.in'),'idempotency_key':'child'}
         return p,self.service.resume(p['id'],q)
+
+    def reopen_worker(self):
+        self.service.close()
+        self.service.store.db.close()
+        self.service = Service(self.root/'worker', schedule=False)
+
+    def test_interrupted_revision_rolls_back_child_and_events_then_can_retry(self):
+        _, parent = self.child()
+        store = self.service.store
+        events = store.events()
+        changes = {'idempotency_key': 'atomic-review', 'max_seconds': 30}
+        edits = {'run.in': 'potential nep.txt\nrun 30\n'}
+        with store.database_access(), store.db:
+            store.db.execute("""CREATE TEMP TRIGGER interrupt_review BEFORE UPDATE ON runs
+                                BEGIN SELECT RAISE(ABORT, 'interrupted review'); END""")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'interrupted review'):
+            self.service.revise(parent['id'], changes, edits)
+        self.reopen_worker()
+        store = self.service.store
+        self.assertEqual(store.run(parent['id']), parent)
+        self.assertIsNone(store.by_key(parent['project_id'], changes['idempotency_key']))
+        self.assertEqual(store.events(), events)
+        revised = self.service.revise(parent['id'], changes, edits)
+        self.assertEqual(store.run(parent['id'])['superseded_by'], revised['id'])
+        self.assertEqual(revised['review_changes'], changes)
+        self.assertEqual(len(store.events()), len(events) + 2)
+
+    def test_lost_revision_reply_preserves_inputs_and_idempotent_receipt_after_restart(self):
+        _, parent = self.child()
+        changes = {'idempotency_key': 'lost-review'}
+        edits = {'run.in': 'potential nep.txt\nrun 2\n'}
+        add_run = self.service.store.add_run
+        def lose_reply(*args, **kwargs):
+            add_run(*args, **kwargs)
+            raise ConnectionError('reply lost after commit')
+        with patch.object(self.service.store, 'add_run', side_effect=lose_reply), self.assertRaises(ConnectionError):
+            self.service.revise(parent['id'], changes, edits)
+        self.reopen_worker()
+        store = self.service.store
+        events = store.events()
+        revised = self.service.revise(parent['id'], changes, edits)
+        self.assertEqual(store.run(parent['id'])['superseded_by'], revised['id'])
+        self.assertEqual(json.loads((Path(revised['directory'])/'reproduction.json').read_text()), revised)
+        self.assertEqual(Path(revised['inputs']['run.in']).read_text(), edits['run.in'])
+        self.assertEqual(self.service.input_file(revised['id'], 'run.in')['text'], edits['run.in'])
+        with self.assertRaisesRegex(ValueError, 'different reviewed inputs'):
+            self.service.revise(parent['id'], changes, {})
+        self.assertEqual(store.events(), events)
+
+    def test_parent_submitted_during_revision_cannot_be_retired(self):
+        _, parent = self.child()
+        changes = {'idempotency_key': 'concurrent-review'}
+        store = self.service.store
+        add_run = store.add_run
+        def concurrent_submission(*args, **kwargs):
+            store.update(store.run(parent['id']), status='queued')
+            return add_run(*args, **kwargs)
+        with patch.object(store, 'add_run', side_effect=concurrent_submission), self.assertRaisesRegex(ValueError, 'changed during review'):
+            self.service.revise(parent['id'], changes, {})
+        self.assertEqual(store.run(parent['id'])['status'], 'queued')
+        self.assertIsNone(store.by_key(parent['project_id'], changes['idempotency_key']))
+
+    def test_legacy_complete_receipt_only_finishes_an_unsubmitted_parent(self):
+        _, parent = self.child()
+        changes = {'idempotency_key': 'legacy-review'}
+        revised = self.service.revise(parent['id'], changes, {})
+        store = self.service.store
+        for state in ('queued', 'unknown', 'running', 'succeeded'):
+            original = store.update(store.run(parent['id']), status=state, superseded_by=None)
+            with self.assertRaisesRegex(ValueError, 'inspect both run records'):
+                self.service.revise(parent['id'], changes, {})
+            self.assertEqual(store.run(parent['id']), original)
+        store.update(store.run(parent['id']), status='draft')
+        launch = Path(parent['directory']) / 'launch.json'
+        launch.write_text('{}')
+        with self.assertRaisesRegex(ValueError, 'inspect both run records'):
+            self.service.revise(parent['id'], changes, {})
+        launch.unlink()
+        self.assertEqual(self.service.revise(parent['id'], changes, {}), revised)
+        self.assertEqual(store.run(parent['id'])['superseded_by'], revised['id'])
+
+    def test_incomplete_legacy_receipt_preserves_both_runs(self):
+        _, parent = self.child()
+        changes = {'idempotency_key': 'incomplete-review'}
+        revised = self.service.revise(parent['id'], changes, {})
+        store = self.service.store
+        original = store.update(store.run(parent['id']), status='draft', superseded_by=None)
+        del revised['review_changes']
+        del revised['review_edit_hash']
+        from studio_worker.infrastructure.store import encoded
+        with store.database_access(), store.db:
+            store.db.execute("UPDATE runs SET data=? WHERE id=?", (encoded(revised), revised['id']))
+        with self.assertRaisesRegex(ValueError, f"Incomplete legacy review receipt for {revised['id']}"):
+            self.service.revise(parent['id'], changes, {})
+        self.assertEqual(store.run(parent['id']), original)
+        self.assertEqual(store.run(revised['id']), revised)
     def test_review_keeps_owned_terminal_parent_and_immediate_revision_chain(self):
         p,c=self.child();changes={'max_seconds':30,'idempotency_key':'review1'}
         r=self.service.revise(c['id'],changes,{})

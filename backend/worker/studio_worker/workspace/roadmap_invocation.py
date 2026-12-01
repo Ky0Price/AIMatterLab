@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 
 from studio_worker.tools.adapters import Adapter, run_process_env
+from studio_worker.compute.bound_cluster import private_engine
 from studio_worker.tools.package_contract import encoded, sha
 from studio_worker.workspace import roadmap_cluster
 from studio_worker.workspace.roadmap_tools import (
@@ -51,6 +52,17 @@ def components(step):
     # Legacy placement only contributes a label and role to the effective binding.
     return [{'id': 'legacy-' + side, 'role': role, **step.get('runtime_labels', {}).get(side, {})}
             for side, role in step.get('runtime', {}).items()]
+
+
+def unsupported_reason(step, remote):
+    engine = step['tool']
+    attached = components(step)
+    if any(item['role'] != 'potential' or engine != 'gpumd.md' for item in attached) or (
+            'components' in step and len(attached) > 1):
+        return 'unsupported_in_process_components'
+    if engine not in TOOLS and not (remote and private_engine(engine)):
+        return 'unsupported_graph_tool'
+    return None
 
 
 def native_md(filenames, inputs, outputs, initial, parameters):
@@ -114,8 +126,6 @@ def resolve_tool(service, step, parameters, target, environment, registered):
         try:
             version = native_version(engine, environment)
         except (ValueError, FileNotFoundError) as error:
-            if 'cluster_id' not in target:
-                raise
             raise roadmap_cluster.MissingTools([{'step_id': step['id'], 'tool': engine, 'reason': str(error)}]) from error
         return {**TOOLS[engine], 'version': version}
     if 'cluster_id' not in target:
@@ -130,8 +140,7 @@ def resolve_tool(service, step, parameters, target, environment, registered):
 def freeze_invocation(step, tool, inputs, outputs, initial, parameters, target, environment):
     engine = step['tool']
     attached = components(step)
-    if any(item['role'] != 'potential' or engine != 'gpumd.md' for item in attached) or (
-            'components' in step and len(attached) > 1):
+    if unsupported_reason(step, 'cluster_id' in target) == 'unsupported_in_process_components':
         raise ValueError('This workflow adapter does not bind the declared in-process components on ' + step['id'])
     filenames = {port: tool['inputs'][port][0] for port in inputs}
     if 'activationId' in tool:

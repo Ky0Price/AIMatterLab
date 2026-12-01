@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
+import {scheduleOwnerId} from '../../contracts/compute/schedule-owner.mjs';
 
 function fixture({runIntent,protectedTask=false,supportsManagedSchedules=true,workerObservation}={}){
  let current=true,delegation='original-delegation';
@@ -103,6 +104,90 @@ test('schedule list and exact edit keep scope and the original human delegation 
  assert.equal(result.delegationId,'original-delegation');assert.equal(result.scope.runId,'run-b');
  await assert.rejects(f.tools.call('attach_task_schedule',{...edit,schedule_id:'other-owner'},f.scope),/exact ID and revision/);
  assert.equal(f.mutations.length,1);
+});
+
+test('a restarted owner lists its original schedules and sends exact status, stop and edits through the acquired service',async()=>{
+ const f=fixture(),original=f.schedules.snapshot().sources[0].schedules[0],requests=[];
+ const sourceId='replacement',resource_id='ssh:target-b',schedule_id=original.id;
+ const sources=[
+  {id:sourceId,schedules:[{...original,id:'new-plan',sourceId}]},
+  {id:original.sourceId,schedules:[original,...['provider','threadId','projectId','taskId'].map(key=>({
+   ...original,id:'other-'+key,scope:{...original.scope,[key]:'another-owner'}
+  })),{...original,id:'wrong-index',sourceId:'unrelated'}]},
+  {id:'unrelated',schedules:[{...original,id:'other-server',sourceId:'unrelated'}]}
+ ];
+ const forward=action=>(data,op)=>op.request('POST','/api/managed-schedules/'+action,data);
+ const tools=createManagedComputeTools({
+  resources:{...f.resources,resolveService:async()=>({sourceId,readSourceIds:[original.sourceId],kind:'ssh',supportsManagedSchedules:true}),
+   async serviceRequest(_scope,request){request.checkCurrent();request.beforeScheduleDispatch?.();requests.push(request);return {status:200,data:request.data};}},
+  schedules:{snapshot:()=>({sources}),status:forward('status'),stop:forward('stop'),upsert:forward('upsert')},assertWorkflow:f.assertWorkflow,
+  assertRunSource:({runId,sourceId})=>runId===original.scope.runId&&sourceId===original.sourceId?'cluster-run':null,
+  assertScheduleIntent:()=> 'new-user-delegation'
+ });
+ assert.deepEqual((await tools.call('list_task_schedules',{resource_id},f.scope)).schedules.map(item=>item.id),['new-plan',schedule_id]);
+ for(const tool of ['task_schedule_status','stop_task_schedule']){
+  await assert.rejects(tools.call(tool,{resource_id,schedule_id:'other-threadId'},f.scope),/not registered/);
+  await tools.call(tool,{resource_id,schedule_id},f.scope);
+ }
+ const edit={resource_id,schedule_id,kind:'poll',expected_revision:3,mutation_id:'edit-on-original',max_runs:5};
+ await tools.call('attach_task_schedule',edit,f.scope);
+ assert.deepEqual(requests.map(r=>[r.target,r.expectedSourceId,r.data.sourceId,r.data.scheduleId]),[
+  ['/api/managed-schedules/status',sourceId,original.sourceId,schedule_id],
+  ['/api/managed-schedules/stop',sourceId,original.sourceId,schedule_id],
+  ['/api/managed-schedules/upsert',sourceId,original.sourceId,schedule_id]
+ ]);
+ assert.equal(requests[2].data.expectedRevision,3);
+ assert.equal(requests[2].data.delegationId,original.delegationId);
+ assert.deepEqual(requests[2].data.scope,original.scope);
+ original.revision=4;
+ await tools.call('attach_task_schedule',edit,f.scope);
+ assert.deepEqual(requests[3].data,requests[2].data);
+ const {expected_revision:_,...unversioned}=edit;
+ await assert.rejects(tools.call('attach_task_schedule',unversioned,f.scope),/exact ID and revision/);
+ sources[0].schedules.push({...original,sourceId});
+ for(const tool of ['task_schedule_status','stop_task_schedule','attach_task_schedule']){
+  await assert.rejects(tools.call(tool,tool==='attach_task_schedule'?edit:{resource_id,schedule_id},f.scope),/Multiple original sources/);
+ }
+ assert.equal(requests.length,4);
+});
+
+test('a lost creation receipt on an original run is looked up through the current service without creating on a historical source',async()=>{
+ const f=fixture(),original=f.schedules.snapshot().sources[0].schedules[0],sourceId='replacement',requests=[];
+ const knownRunSources=new Set([original.sourceId]);
+ const tools=createManagedComputeTools({
+  resources:{...f.resources,resolveService:async()=>({sourceId,kind:'ssh',readSourceIds:[original.sourceId,'another-verified-source'],supportsManagedSchedules:true}),
+   async serviceRequest(_scope,request){request.beforeScheduleDispatch();requests.push(request);return {status:200,data:request.data};}},
+  schedules:{snapshot:()=>({sources:[]}),upsert:(data,op)=>op.request('POST','/api/managed-schedules/upsert',data)},
+  assertWorkflow:f.assertWorkflow,assertScheduleIntent:()=> 'request-turn',
+  assertRunSource:({sourceId,runId})=>knownRunSources.has(sourceId)&&runId===original.scope.runId?'cluster-run':null,
+ });
+ const create={resource_id:'ssh:target-b',kind:'poll',run_id:original.scope.runId,mutation_id:'lost-reply',max_runs:3};
+ await tools.call('attach_task_schedule',create,f.scope);
+ assert.equal(requests[0].expectedSourceId,sourceId);
+ assert.deepEqual(requests[0].data,{sourceId,scope:original.scope,kind:'poll',mutationId:'lost-reply',maxRuns:3,delegationId:'request-turn'});
+ knownRunSources.add('another-verified-source');
+ await assert.rejects(tools.call('attach_task_schedule',create,f.scope),/exact run/);
+ assert.equal(requests.length,1);
+});
+
+test('a reopened ordinary conversation can stop its original wake and explicitly delegate a new wake on the current source',async()=>{
+ const f=fixture(),scope={...f.scope,taskId:null},owner={...f.schedules.snapshot().sources[0].schedules[0].scope,
+  taskId:scheduleOwnerId(scope),runId:null};
+ const old={id:'old-wake',sourceId:'original',scope:owner,kind:'wake_agent',delegationId:'original-turn'};
+ const granted=[];
+ const tools=createManagedComputeTools({
+  resources:{...f.resources,resolveService:async()=>({sourceId:'current',readSourceIds:['original'],supportsManagedSchedules:true}),
+   async serviceRequest(_scope,request){request.beforeScheduleDispatch();return {status:200,data:request.data};}},
+  schedules:{snapshot:()=>({sources:[{id:'original',schedules:[old,{...old,id:'workflow-wake',scope:{...owner,taskId:'task-a'}}]}]}),
+   stop:(data,op)=>op.request('POST','/api/managed-schedules/stop',data),upsert:(data,op)=>op.request('POST','/api/managed-schedules/upsert',data)},
+  assertScheduleIntent:(context,operation)=>{assert.equal(context,scope);granted.push(operation);return 'fresh-human-turn';}
+ });
+ const target={resource_id:'ssh:target-b'};
+ assert.deepEqual((await tools.call('list_task_schedules',target,scope)).schedules.map(row=>row.id),[old.id]);
+ assert.deepEqual(await tools.call('stop_task_schedule',{...target,schedule_id:old.id},scope),{sourceId:'original',scheduleId:old.id});
+ const created=await tools.call('attach_task_schedule',{...target,kind:'wake_agent',wake_text:'check progress',mutation_id:'wake-2'},scope);
+ assert.equal(created.sourceId,'current');assert.equal(created.delegationId,'fresh-human-turn');assert.deepEqual(created.scope,owner);
+ assert.deepEqual(granted,['stop','stop','upsert','upsert']);
 });
 
 test('an edit checks the saved action subtype and current delegation before sending it',async()=>{

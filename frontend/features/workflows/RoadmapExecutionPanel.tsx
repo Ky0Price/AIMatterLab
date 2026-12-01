@@ -10,13 +10,14 @@ import {deploymentApi} from '../../api/deployment-client';
 import {t} from '../../ui/i18n';
 import type {ToolWorkflowFocus} from './useToolWorkflowNavigation';
 
+import {evidenceReason,stepEvidence,type ToolEvidence} from './roadmap-tool-evidence';
 const request:TypedInvoke=invoke;
 const stateNames:Record<string,string>={pending:'等待输入',running:'运行中',queued:'排队中',submitted:'已提交',succeeded:'已成功退出',passed:'通过',failed:'失败',unknown:'待核对',blocked:'受阻',needs_review:'待人工验收',unavailable:'尚无产物',cancelled:'已取消'};
 const stateText=(key:string)=>t(stateNames[key]||key);
 const portStatus={observed:'已观察文件',missing:'文件缺失',invalid:'解析或完整性检查失败'};
 const consumptionStatus={passed:'消费证明通过',failed:'消费证明检查失败',unobserved:'未记录消费证明'};
 
-type Props={taskId:string;revision:string;connected:boolean;disabled:boolean;configured:boolean;onRun:(id:string)=>void;focus?:ToolWorkflowFocus;
+type Props={onEvidence?:(steps:Record<string,ToolEvidence>)=>void;taskId:string;revision:string;connected:boolean;disabled:boolean;configured:boolean;onRun:(id:string)=>void;focus?:ToolWorkflowFocus;
  nodes:{id:string;label:string}[];environments:{id:string;name:string}[];defaultEnvironment?:string;projectId?:string;cluster?:boolean;toolSetupRevision?:string;onMissingTool?:(tool:string)=>void;onMissingToolQuestion?:(tool?:string)=>void};
 function Snapshot({review}:{review:RoadmapPreview}){
  const {snapshot}=review;
@@ -29,6 +30,7 @@ function Snapshot({review}:{review:RoadmapPreview}){
    {!!node.depends_on?.length&&<p>{t('先决步骤')} · {node.depends_on.map(id=>snapshot.steps.find(step=>step.id===id)?.label||id).join('、')}</p>}
    {!!node.components?.length&&<p>{t('同次执行内调用')} · {node.components.map(component=>(component.label||component.id)+' ('+component.role+')').join('、')}</p>}
    <p>{t('计算环境')} · {node.environment.id} · {node.environment_sha256}</p>
+   {node.target?.local_resources&&<p>CPU · {node.target.local_resources.cpus} · {t('内存 · MiB')} · {node.target.local_resources.memory_mb}</p>}
    {node.target?.resources&&<p>{t('队列 / 分区')} · {node.target.resources.queue||node.target.resources.queue_target_id||t('调度器默认队列')}
     {node.target.resources.cpus!==undefined&&<> · {node.target.resources.cpus} CPU</>}{node.target.resources.gpus!==undefined&&<> · {node.target.resources.gpus} GPU</>}
     {node.target.resources.memory_mb!==undefined&&<> · {node.target.resources.memory_mb} MiB</>}{node.target.resources.qos&&<> · QoS {node.target.resources.qos}</>}{node.target.resources.account&&<> · {t('计费账号')} {node.target.resources.account}</>}</p>}
@@ -63,6 +65,7 @@ function StepReceipt({id,node,onRun}:{id:string;node:RoadmapNodeReceipt;onRun:Pr
   {node.run_status&&<p>{t('实际作业状态')} · {stateText(node.run_status)}
    {typeof node.exit?.exit_code==='number'&&<> · {t('退出码')} {node.exit.exit_code}</>}</p>}
   {node.directory&&<Disclosure summary={t('工作目录')}><code>{node.directory}</code></Disclosure>}
+  {node.validation?.status==='failed'&&node.validation.message&&<p>{t('验证发现')} · {node.validation.message}</p>}
   {!node.outputs&&node.reason&&<p>{node.reason}</p>}
   {!node.outputs&&node.run_status==='succeeded'&&<p>{t('未记录逐端口观察')}</p>}
   {outputs.map(([port,output])=><Disclosure className="roadmap-port-receipt" key={port} data-testid={'roadmap-output-'+id+'-'+port}
@@ -76,7 +79,7 @@ function StepReceipt({id,node,onRun}:{id:string;node:RoadmapNodeReceipt;onRun:Pr
    {id}.{item.port} · {item.bytes_read} B · <code>{item.sha256}</code></p>)}
  </div>;
 }
-export default function RoadmapExecutionPanel({taskId,revision,connected,disabled,configured,onRun,focus,nodes,environments,defaultEnvironment,projectId,cluster=false,toolSetupRevision,onMissingTool,onMissingToolQuestion}:Props){
+export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connected,disabled,configured,onRun,focus,nodes,environments,defaultEnvironment,projectId,cluster=false,toolSetupRevision,onMissingTool,onMissingToolQuestion}:Props){
  const [open,setOpen]=useState(false),[review,setReview]=useState<RoadmapPreview|null>(null),[history,setHistory]=useState<RoadmapExecution[]|null>(null),[historyError,setHistoryError]=useState('');
  const [missing,setMissing]=useState<RoadmapMissingTools['missing_tools']>([]),[queueOptions,setQueueOptions]=useState<{id:string;name:string}[]>([]);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[reload,setReload]=useState(0);
@@ -84,9 +87,16 @@ export default function RoadmapExecutionPanel({taskId,revision,connected,disable
  const canReadHistory=connected||cluster;
  const overrides=Object.fromEntries(Object.entries(selected).filter(([key,id])=>id&&nodes.some(node=>node.id===key)));
  const scope=JSON.stringify([taskId,revision,connected,overrides,toolSetupRevision]),owner=useRef(scope);owner.current=scope;
+ const evidencePreview=useRef<{scope:string;result:RoadmapPreview}|null>(null);
+ const historyScope=useRef('');
+ const observePreview=evidencePreview.current?.scope===scope;
  const live=useRef(true),operation=useRef(false),root=useRef<HTMLDetailsElement>(null);
  useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
- useEffect(()=>{setReview(null);setMissing([]);setError('');},[scope]);
+ useEffect(()=>{evidencePreview.current=null;setReview(null);setMissing([]);setError('');onEvidence?.({});},[scope]);
+ useEffect(()=>{
+  const remembered=evidencePreview.current;
+  if(remembered?.scope===scope&&historyScope.current===scope&&history)onEvidence?.(stepEvidence(remembered.result,history));
+ },[history,scope]);
  useEffect(()=>{
   if(!cluster||!open||!connected||!defaultEnvironment)return;
   let disposed=false;
@@ -103,28 +113,31 @@ export default function RoadmapExecutionPanel({taskId,revision,connected,disable
  },[cluster,open,connected,taskId,defaultEnvironment,projectId]);
  useEffect(()=>{if(focus){setOpen(true);root.current?.scrollIntoView({block:'center'});}},[focus?.nonce]);
  useEffect(()=>{
-  if(!open||!canReadHistory)return;
+  if((!open&&!observePreview)||!canReadHistory)return;
   let disposed=false,timer:ReturnType<typeof setTimeout>|undefined;
   async function read(){
    setHistoryError('');
    try{
     const rows=await request('task.roadmap.list',{taskId});
-    if(disposed)return;setHistory(rows);
+    if(disposed||owner.current!==scope)return;historyScope.current=scope;setHistory(rows);
     if(rows.some(row=>row.status==='running'||row.status==='unknown'))timer=setTimeout(read,3000);
    }catch(e){if(!disposed)setHistoryError(String((e as Error).message||e));}
   }
   void read();return()=>{disposed=true;if(timer)clearTimeout(timer);};
- },[taskId,open,connected,canReadHistory,reload]);
+ },[scope,taskId,open,observePreview,connected,canReadHistory,reload]);
  async function act(submit:boolean){
   if(operation.current||owner.current!==scope||disabled||!connected||!configured)return;
   const expected=owner.current;operation.current=true;setBusy(true);setError('');
   try{
+   if(!submit){evidencePreview.current=null;onEvidence?.({});}
    if(submit&&review){
-    const row=await request('task.roadmap.confirm',{taskId,snapshotSha256:review.snapshot_sha256,environments:overrides});
+    const row=await request('task.roadmap.confirm',{taskId,snapshotSha256:review.snapshot_sha256,environments:overrides,...review.retry_receipt?{retryReceipt:review.retry_receipt}:{}});
     if(live.current&&expected===owner.current&&row){setHistory(previous=>[row,...(previous||[]).filter(value=>value.id!==row.id)]);setReview(null);setReload(x=>x+1);}
    }else{
     const value=await request('task.roadmap.preview',{taskId,environments:overrides});if(live.current&&expected===owner.current){
-     if('missing_tools' in value){setReview(null);setMissing(value.missing_tools);onMissingToolQuestion?.(value.missing_tools[0]?.tool);}
+     if('snapshot' in value)evidencePreview.current={scope:expected,result:value};
+     onEvidence?.(stepEvidence(value,historyScope.current===expected?history||[]:[]));
+     if('missing_tools' in value){setReview(null);setMissing(value.missing_tools);onMissingToolQuestion?.(value.missing_tools.find(item=>item.reason==='tool_not_configured')?.tool);}
      else{setMissing([]);setReview(value);onMissingToolQuestion?.();}
     }
    }
@@ -136,10 +149,10 @@ export default function RoadmapExecutionPanel({taskId,revision,connected,disable
   {configured&&<Disclosure summary={<>{t(cluster?'各步骤的队列与环境':'各步骤的计算环境')}</>}>{nodes.map(node=><label key={node.id}>{node.label} <select disabled={busy||disabled} value={selected[node.id]||''} onChange={event=>setSelected({...selected,[node.id]:event.target.value})}>
    <option value="">{t(cluster?'部署队列':'部署环境')} · {defaultEnvironment}</option>{(cluster?queueOptions:environments).map(env=><option key={env.id} value={env.id}>{env.name} · {env.id}</option>)}</select></label>)}</Disclosure>}
   <div className="button-row"><Button variant={review?'secondary':'primary'} data-testid="roadmap-preview" data-guide-target="roadmap-preview" disabled={busy||disabled||!connected||!configured} onClick={()=>void act(false)}>{t('核对执行快照')}</Button>
-   {review&&<Button variant="primary"  data-testid="roadmap-confirm" data-guide-target="roadmap-confirm" disabled={busy||disabled||!connected||!configured} onClick={()=>void act(true)}>{t('确认并执行整张图')}</Button>}
+   {review&&<Button variant="primary"  data-testid="roadmap-confirm" data-guide-target="roadmap-confirm" disabled={busy||disabled||!connected||!configured} onClick={()=>void act(true)}>{t(review.retry_receipt?'重新检查并提交原草稿':'确认并执行整张图')}</Button>}
    <Button  disabled={!canReadHistory||busy} onClick={()=>setReload(x=>x+1)}>{t('刷新回执')}</Button></div>
   {error&&<Notice compact severity="error" >{error}</Notice>}
-  {missing.length>0&&<Notice severity="warning" className="roadmap-missing-tools" data-testid="roadmap-missing-tools"><strong>{t('流程缺少工具')}</strong><ul>{missing.map(item=><li key={item.step_id}>{nodes.find(node=>node.id===item.step_id)?.label||item.step_id} · {item.tool}<p>{item.reason==='tool_not_configured'?t('此工具尚未在当前资源上配置。'):item.reason}</p>{onMissingTool&&<Button  type="button" disabled={busy} data-testid="roadmap-missing-tool-setup" onClick={()=>onMissingTool(item.tool)}>{t('让 Agent 配置')}</Button>}</li>)}</ul><button className="text-button" type="button" onClick={()=>{setMissing([]);onMissingToolQuestion?.();}}>{t('稍后')}</button></Notice>}
+  {missing.length>0&&<Notice severity="warning" className="roadmap-missing-tools" data-testid="roadmap-missing-tools"><strong>{t('流程缺少工具')}</strong><ul>{missing.map(item=><li key={item.step_id}>{nodes.find(node=>node.id===item.step_id)?.label||item.step_id} · {item.tool}<p>{t(evidenceReason(item.reason))}</p>{onMissingTool&&item.reason==='tool_not_configured'&&<Button  type="button" disabled={busy} data-testid="roadmap-missing-tool-setup" onClick={()=>onMissingTool(item.tool)}>{t('让 Agent 配置')}</Button>}</li>)}</ul><button className="text-button" type="button" onClick={()=>{setMissing([]);onMissingToolQuestion?.();}}>{t('稍后')}</button></Notice>}
   {review&&<Snapshot review={review}/>}
   {open&&canReadHistory&&!history&&!historyError&&<LoadingState label={t('正在读取执行回执…')}/>}
   {historyError&&<ErrorState title={t('暂时无法读取执行回执')} retained={t('本地修改仍保留。')} details={<pre>{historyError}</pre>} action={<Button disabled={!canReadHistory||busy} onClick={()=>setReload(x=>x+1)}>{t('重试')}</Button>}/>}

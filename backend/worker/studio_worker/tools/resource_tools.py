@@ -841,7 +841,7 @@ class ResourceTools:
         if row['status'] not in ('acquiring', 'testing', 'unknown'):
             return
         with self.store.lock:
-            if row['id'] in self.workers:
+            if self.service.stop_event.is_set() or row['id'] in self.workers:
                 return
 
             def work():

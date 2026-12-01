@@ -7,6 +7,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from linux_capabilities import fixture_ssh_identity, workspace_isolation_limitation
 
 from studio_worker.infrastructure.store import Store
 from studio_worker.compute.cluster import batch_script
@@ -21,6 +22,9 @@ class ResourceWorkspaceTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.service = self.worker()
+        identity = patch.object(workspace, 'identity', fixture_ssh_identity)
+        identity.start()
+        self.addCleanup(identity.stop)
         self.registration = self.register(self.root / 'workspace')
 
     def worker(self):
@@ -100,6 +104,9 @@ class ResourceWorkspaceTests(unittest.TestCase):
             workspace.register(self.service, wrong)
 
     def test_bound_scheduler_validation_and_program_have_distinct_write_roots(self):
+        limitation = workspace_isolation_limitation()
+        if limitation:
+            self.skipTest(limitation)
         remote = self.root / 'allocation'
         (remote / '.studio').mkdir(parents=True)
         (remote / 'simulation').mkdir()
@@ -116,8 +123,6 @@ class ResourceWorkspaceTests(unittest.TestCase):
                'bound_invocation':{'owner':{'kind':'configuration','id':'fixture'}},'command':[sys.executable,'-c',program]}
         validation.write_text('from pathlib import Path\nPath("execution-check.json").write_text("validated")\n')
         result = subprocess.run(['/bin/bash', '-c', batch_script(run)], cwd=remote, timeout=25, capture_output=True)
-        if result.returncode == 125:
-            self.skipTest('Local Linux does not support unprivileged workspace confinement')
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((remote/'simulation/inside.txt').read_text(), 'computed')
         self.assertEqual((remote/'execution-check.json').read_text(), 'validated')

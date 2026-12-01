@@ -27,7 +27,7 @@ Windows 工作区版可以在设置右侧点“检查更新”。发现正式新
 5. 确认 Agent 显示「科学工具通道已连接」。这表示工具连接可用；具体环境、输入和执行配置仍须另行核对。连接异常时点击「修复工具连接」。
 6. 多步骤计算、需要审阅输入或准备复用配方时，可开启「任务规划模式」。同一会话流程可直接改参数和定位缺项，接着复核实际文件、配置部署、选择项目和环境并执行。worker 记录验证和提交回执。日志、结果文件、曲线和轨迹在任务记录中打开。[托管 SSH 使用方式](docs/ssh-cluster-management.md#托管-ssh-的日常用法)
 
-Kimi/Qwen CLI 单独发现和安装。在需要相应 CLI 的入口，应用先检查本机环境，用户可在缺失时选择下载并查看安装进度。
+Qwen 的日常会话通过随包 DSH 接入阿里云百炼 API。Kimi 使用 ACP。需要 CLI 的入口单独检查本机安装，用户可在缺失时选择下载。
 
 在「工具与资源 → 第三方工具包」登记声明、配置环境并生成执行技能。「技能库 → 工具包与执行环境」也可打开同一面板。当前内置配置器支持固定 CPU `installation.check` 参考；登记其他工具的定义不代表其安装、测试或执行适配已经通过。
 
@@ -112,6 +112,15 @@ node scripts/startup-smoke.mjs
 node scripts/studio-acceptance.mjs
 pnpm protocol
 ```
+
+worker 的结构构建、NEB 几何和 HotHam 测试使用 ASE 与 PyYAML。在仓库根目录，用所选 WSL 发行版或原生 Linux 的 Python 准备一次测试环境。
+
+```sh
+python3 -m venv .studio/worker-test-venv
+.studio/worker-test-venv/bin/python -m pip install -r backend/worker/requirements-test.txt
+```
+
+`pnpm test:worker` 会使用该环境。在原生 Linux 中，已激活的 Python 环境优先。也可用 `STUDIO_WORKER_TEST_PYTHON` 显式指定解释器。从 Windows 启动时填写所选 WSL 发行版内的 Linux 路径。离线安装可在上面的 pip 命令中加入 `--no-index --find-links /path/to/wheels`，使用与测试 Python 及平台匹配的 wheels。
 
 Windows 可先运行 `node scripts/test-worker.mjs --preflight-only`，只读核对当前执行上下文能否访问所选 WSL 发行版；`STUDIO_WSL_DISTRO` 仍显式选择发行版，默认 Ubuntu。权限拒绝会报告 `wsl_access_denied` 并停止在 worker 启动之前，不替换为 Windows 测试。WSL 发行版按 Windows 账户登记；正常桌面可以访问而代理宿主被拒绝时，应核对实际进程身份及宿主权限，不能从继承的 `USERNAME`、目录写权限或桌面令牌检查推断 WSL 已可用。预检通过只证明当前账户的枚举能力，不代表 Python、引擎或科学验证通过。
 

@@ -41,6 +41,7 @@ const errorMessages:Record<string,string>={
  storage_unavailable:'远端无法写入作业服务文件。请核对可用空间、配额和文件系统状态。',
  worker_start_timeout:'远端作业服务启动确认超时，启动结果尚未确认。',
  worker_start_failed:'远端作业服务未能启动。请核对远端 Python 和服务状态。',
+ job_format_requires_finished_tasks:'此次更新与旧作业格式不兼容。请在原服务上核对所有任务均已完成，再更新。',
  worker_identity_unavailable:'无法确认远端作业服务身份，已停止接入。',
  worker_health_invalid:'远端健康检查与预期服务不一致，已停止接入。',
  service_request_unconfirmed:'未收到完整的服务请求结果。请核对已有状态，不会自动重发请求。',

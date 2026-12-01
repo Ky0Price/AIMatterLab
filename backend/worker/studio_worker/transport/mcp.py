@@ -122,6 +122,10 @@ def _tool_definitions():
         if name == "prepare_run":
             schema["properties"]["spec"] = {"type":"object", "required":["project_id","environment_id","engine","gpu","max_seconds","inputs","idempotency_key"],
                 "properties":{"project_id":{"type":"string"},"environment_id":{"type":"string"},"engine":{"type":"string","enum":list(ENGINES)},"gpu":{"type":"integer","minimum":0},"max_seconds":{"type":"integer","minimum":1},"inputs":{"type":"object","additionalProperties":{"type":"string"}},"idempotency_key":{"type":"string"},"parameters":{"type":"object"},"name":{"type":"string"}}}
+            schema["properties"]["spec"]["properties"]["local_resources"] = {
+                "type":"object", "required":["cpus","memory_mb"], "additionalProperties":False,
+                "description":"Per-job allocation in a project registered for formal local compute.",
+                "properties":{key:{"type":"integer","minimum":1} for key in ("cpus","memory_mb")}}
         if name=="prepare_cluster_run":
             schema["properties"]["spec"]={"type":"object","required":["project_id","cluster_id","engine","max_seconds","inputs","resources","idempotency_key"],
                 "properties":{"project_id":{"type":"string"},"cluster_id":{"type":"string"},"engine":{"type":"string","enum":list(ENGINES)},"max_seconds":{"type":"integer","minimum":1},

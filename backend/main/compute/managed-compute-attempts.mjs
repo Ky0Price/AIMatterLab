@@ -36,11 +36,11 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
   inFlight.add(attemptId);
   return row;
  }
- function update(row,state,status,jobId){
+ function update(row,state,status,jobId,observedSourceId=row.sourceId){
   const current=read(row);
   if(current?.attemptId!==row.attemptId||current.state!=='unconfirmed')return;
   const {reconciliationEvidence:priorConflict,...original}=current;
-  const changed={...original,state,...status?{status}:{},...observedClusterJobId(jobId)?{jobId}:{},resolvedAt:now()};
+  const changed={...original,observedSourceId,state,...status?{status}:{},...observedClusterJobId(jobId)?{jobId}:{},resolvedAt:now()};
   save(changed);onChange(changed);
  }
  function observed(scope,ref,run){
@@ -82,7 +82,7 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
    const current=read(ref);
    if(!current||current.attemptId!==row.attemptId||run?.id!==row.runId||run.project_id!==scope.projectId)return;
    if(recordConflict(current,run))return;
-   if(observed(scope,current,run)&&current.state==='unconfirmed')update(current,'observed',run.status,run.job_id);
+   if(observed(scope,current,run)&&current.state==='unconfirmed')update(current,'observed',run.status,run.job_id,ref.observedSourceId??ref.sourceId);
   };
  }
  function originalAttempt(scope,ref){

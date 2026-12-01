@@ -22,6 +22,20 @@ function assertRoadmapSchema(health){
  if(health?.roadmap_execution_schema!==1)throw Error('此作业服务尚未提供流程图执行接口。');
 }
 
+export function canReadSshRoadmapReceipt(original,originalFormat,actual,format){
+ return Number.isSafeInteger(format)&&format>=1&&sameSshWorkerData(original,actual)&&
+  (equal(original,actual)||(originalFormat??1)===format);
+}
+
+export function observedSshRoadmapFormat(original,actual,health){
+ assertRoadmapSchema(health);
+ if(!sameSshWorkerData(original,{...actual,root:health.root,hostIdentity:health.hostIdentity})||
+  health.runtime!==actual.runtime||(health.runtime_id??health.runtimeId)!==actual.runtimeId)throw Error('原流程的 SSH 作业服务来源尚未核对。');
+ const format=health.job_record_schema??1;
+ if(!Number.isSafeInteger(format)||format<1)throw Error('作业记录格式尚未核对。');
+ return format;
+}
+
 function assertGraphDefinition(health,plan){
  const semantic=plan.roadmap.steps.some(step=>step.depends_on!==undefined||step.components!==undefined||
   plan.roadmap.tool_group&&step.tool.startsWith('private.'));
@@ -62,6 +76,7 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
   const config=task.deployment?.config;
   const remote=worker.identity?.kind==='ssh';
   if(!task.roadmap||config?.target!==(remote?'cluster':'local')||!task.deployment.workerBinding||!sameWorkerBinding(task.deployment.workerBinding,worker))throw Error('请先保存所选计算资源，并连接此流程的原作业服务。');
+  if(config.localPurpose==='compute'&&(remote||!config.projectId||worker.connection?.health?.local_compute_schema!==1))throw Error('正式本地计算需要已授权项目及支持硬配额的本地作业服务。');
   const existing=remote&&task.workspaceChoice==='pending'?sessionWorkspace(task):null;
   if(task.workspaceChoice==='pending'&&!existing)throw Error('请先选择此流程的工作区。');
   let parameters=structuredClone(task.parameters);
@@ -80,7 +95,7 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
    ...(group?{tool_group:group}:{}),node_environments:structuredClone(environments),
    roadmap:structuredClone(task.roadmap),parameters,target:{project_id:config.projectId,gpu:config.gpu??0,max_seconds:config.maxSeconds,
     ...(remote?{cluster_id:config.targetId,resources:Object.fromEntries(Object.entries(config.resources).filter(([key,v])=>v!==''&&(!config.queueSelection||!['queue','account'].includes(key)))),
-      conversation:{provider:task.provider,thread_id:task.threadId}}:{environment_id:config.targetId})}};
+      conversation:{provider:task.provider,thread_id:task.threadId}}:{environment_id:config.targetId,...config.localPurpose==='compute'?{local_resources:{cpus:config.resources.cpus,memory_mb:config.resources.memory_mb}}:{}})}};
  }
  async function authorizePlan(task,source,guard){
   if(source.target.project_id)return source;
@@ -100,28 +115,49 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
   return ticket;
  }
  const post=(route,data)=>worker.request('POST',roadmapPath(route),data);
- async function observation(taskId){
+ async function observation(taskId,execution){
   const expected=structuredClone(taskWorkerSource(owned(taskId))),owner=structuredClone(current()),binding=expected?.binding;
   const guard=()=>{
    if(!equal(current(),owner)||!equal(taskWorkerSource(owned(taskId)),expected))throw Error('此流程的会话或作业服务来源已变化。');
   };
+  // Only the original runtime can establish a new format for an execution.
+  // Old index entries and previously unindexed 0.2.15 executions used format 1.
+  function compatibleFormat(actual,format,id){
+   if(!isSshWorkerBinding(binding))return true;
+   const rows=(id?[catalog.get(index,id)]:catalog.list(index)).filter(row=>row?.task_id===taskId&&sameSshWorkerData(row.worker_binding,binding));
+   return rows.length?rows.some(row=>canReadSshRoadmapReceipt(row.worker_binding,row.job_record_schema,actual,format)):canReadSshRoadmapReceipt(binding,1,actual,format);
+  }
+  function assertFormat(actual,format,id){
+   if(!compatibleFormat(actual,format,id))throw Error('原流程的作业记录格式与当前运行时不兼容，请使用原作业服务查看。');
+  }
+  function sourceFormat(actual,health){
+   guard();
+   const format=observedSshRoadmapFormat(binding,actual,health);
+   assertFormat(actual,format,execution);
+   return format;
+  }
   let foreground;
   if(isSshWorkerBinding(binding)){
    try{foreground=scope.currentBinding();}catch{/* A separately hosted service can still read the original receipts. */}
    if(!equal(binding,foreground)||worker.connection?.health?.roadmap_execution_schema!==1){
-    const hosted=sources().find(source=>source.kind==='ssh'&&source.health?.roadmap_execution_schema===1&&sameSshWorkerData(binding,source.binding));
+    const candidates=sources().filter(source=>source.kind==='ssh'&&source.health?.roadmap_execution_schema===1&&sameSshWorkerData(binding,source.binding));
+    const hosted=candidates.find(source=>equal(source.binding,binding))||
+     candidates.find(source=>compatibleFormat(source.binding,source.health.job_record_schema??1,execution))||
+     (!sameSshWorkerData(binding,foreground)&&candidates[0]);
     if(hosted){
-     const beforeDispatch=health=>{
-      guard();assertRoadmapSchema(health);
-      if(!sameSshWorkerData(binding,{...hosted.binding,root:health.root,hostIdentity:health.hostIdentity}))throw Error('原流程的 SSH 作业服务来源尚未核对。');
-     };
-     return {binding,assert:guard,read:(route,data)=>hosted.request('POST',roadmapPath(route),data,{beforeDispatch,timeoutMs:15000})};
+     let format;
+     const beforeDispatch=health=>{format=sourceFormat(hosted.binding,health);};
+     return {binding,assert:guard,get format(){return format;},check:id=>assertFormat(hosted.binding,format,id),
+      read:(route,data)=>hosted.request('POST',roadmapPath(route),data,{beforeDispatch,timeoutMs:15000})};
     }
    }
   }
   const ticket=sameSshWorkerData(binding,foreground)?await scope.verified(foreground):await start(taskId);
-  const assert=()=>{ticket.assert();guard();assertRoadmapSchema(worker.connection.health);};
-  return {binding:isSshWorkerBinding(binding)?binding:ticket.binding,assert,read:post};
+  // The verified connection ticket pins the transport. Re-read its reported
+  // format for SSH receipts; the bootstrap cache can predate a service update.
+  const format=isSshWorkerBinding(binding)?sourceFormat(ticket.binding,await worker.request('GET','/api/health')):worker.connection.health.job_record_schema??1;
+  const assert=()=>{ticket.assert();guard();assertRoadmapSchema(worker.connection.health);assertFormat(ticket.binding,format,execution);};
+  return {binding:isSshWorkerBinding(binding)?binding:ticket.binding,assert,format,check:id=>assertFormat(ticket.binding,format,id),read:post};
  }
  function storedReceipt(taskId,id,sha256,binding){
   const stored=catalog.get(index,id);
@@ -129,11 +165,11 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
      !equal(stored.worker_binding,binding)&&!sameSshWorkerData(stored.worker_binding,binding)))throw Error('已保存执行回执的来源或快照不一致。');
   return stored;
  }
- function note(taskId,binding,row){
+ function note(taskId,binding,row,format){
   if(row.task_id!==taskId||!hash(row.snapshot_sha256)||row.id!==executionId(taskId,row.snapshot_sha256))throw Error('Unexpected workflow execution receipt');
   const prior=storedReceipt(taskId,row.id,row.snapshot_sha256,binding);
   if(prior&&prior.confirmed_at!==row.confirmed_at)throw Error('已保存执行回执的确认时间不一致。');
-  const receipt=prior?{...prior}:{id:row.id,task_id:taskId,snapshot_sha256:row.snapshot_sha256,worker_binding:binding,confirmed_at:row.confirmed_at};
+  const receipt=prior?{...prior}:{id:row.id,task_id:taskId,snapshot_sha256:row.snapshot_sha256,worker_binding:binding,job_record_schema:format,confirmed_at:row.confirmed_at};
   if(Object.keys(row.initial_private_versions||{}).length)delete receipt.observation;
   else receipt.observation={execution_id:row.id,snapshot_sha256:row.snapshot_sha256,status:row.status,observed_at:Date.now(),
    goals:row.goals.map(goal=>({resource:goal.resource,status:goal.status,producer:goal.artifact?.producer,sha256:goal.artifact?.sha256,
@@ -179,35 +215,37 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
    assertGraphDefinition(worker.connection.health,source);
    const guard=()=>{ticket.assert();if(!equal(plan(deploymentOwner(value.taskId),value.environments),source))throw Error('流程已修改，请重新核对。');};
    const result=await post('preview',await authorizePlan(task,source,guard));guard();
-   if(source.target.cluster_id&&result.task_id===value.taskId&&Array.isArray(result.missing_tools)&&result.missing_tools.length)return result;
+   if(result.task_id===value.taskId&&Array.isArray(result.missing_tools)&&result.missing_tools.length)return result;
    if(!hash(result.snapshot_sha256)||result.snapshot?.task_id!==value.taskId)throw Error('流程快照尚未核对。');
    return result;
   },
   async confirm(value,event){
-   request(value,['taskId','snapshotSha256','environments']);if(!hash(value.snapshotSha256))throw Error('Reviewed snapshot required');
+   request(value,['taskId','snapshotSha256','environments',...Object.hasOwn(value,'retryReceipt')?['retryReceipt']:[]]);if(!hash(value.snapshotSha256)||Object.hasOwn(value,'retryReceipt')&&!hash(value.retryReceipt))throw Error('Reviewed snapshot required');
    assertIdle();const ticket=await start(value.taskId),task=deploymentOwner(value.taskId),source=plan(task,value.environments);
    assertGraphDefinition(worker.connection.health,source);
    const guard=()=>{ticket.assert();assertIdle();if(!equal(plan(deploymentOwner(value.taskId),value.environments),source))throw Error('流程已修改，请重新核对。');};
    const authorized=await authorizePlan(task,source,guard),review=await post('preview',authorized);guard();
    if(review.snapshot_sha256!==value.snapshotSha256||review.snapshot?.task_id!==value.taskId)throw Error('输入、参数或工具版本已变化，请重新核对。');
+   if(value.retryReceipt!==undefined&&value.retryReceipt!==review.retry_receipt)throw Error('失败检查回执已变化，请重新核对。');
    if(!await confirm(review,event))return null;
    guard();
    const workspace=source.target.cluster_id?await allocateWorkspace({task:deploymentOwner(value.taskId),requestId:value.snapshotSha256},guard):null;
    if(source.workspace.choice==='session'&&(workspace?.workspace_id!==source.workspace.id||workspace?.path!==source.workspace.root))
     throw Error('ssh_workspace_changed');
-   guard();const state=await post('confirm',{plan:authorized,snapshot_sha256:value.snapshotSha256,...workspace?{workspace_receipt:workspace}:{}});
+   guard();const state=await post('confirm',{plan:authorized,snapshot_sha256:value.snapshotSha256,...value.retryReceipt?{retry_receipt:value.retryReceipt}:{},...workspace?{workspace_receipt:workspace}:{}});
    ticket.assert();if(state.snapshot_sha256!==value.snapshotSha256)throw Error('Worker confirmed a different snapshot');
-   note(value.taskId,ticket.binding,state);return state;
+   note(value.taskId,ticket.binding,state,worker.connection.health.job_record_schema??1);return state;
   },
   async list(value){
    request(value,['taskId']);const ticket=await observation(value.taskId);ticket.assert();
    const states=await ticket.read('list',{task_id:value.taskId});ticket.assert();
-   for(const state of states)note(value.taskId,ticket.binding,state);
+   for(const state of states)ticket.check(state.id);
+   for(const state of states)note(value.taskId,ticket.binding,state,ticket.format);
    return states;
   },
   async snapshot(value){
    request(value,['taskId','executionId']);if(!hash(value.executionId))throw Error('Invalid execution identity');
-   const ticket=await observation(value.taskId);ticket.assert();
+   const ticket=await observation(value.taskId,value.executionId);ticket.assert();
    const review=await ticket.read('snapshot',{task_id:value.taskId,execution_id:value.executionId});ticket.assert();
    if(review.snapshot?.task_id!==value.taskId||!hash(review.snapshot_sha256)||
       executionId(value.taskId,review.snapshot_sha256)!==value.executionId)throw Error('Unexpected frozen workflow identity');

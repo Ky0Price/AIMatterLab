@@ -103,6 +103,9 @@ class ToolWorkflowLifecycle(unittest.TestCase):
         with self.assertRaises(PermissionError): self.service.prepare(selected['spec'], _workflow_context={})
         for route in ('/api/run/validate', '/api/run/submit'):
             with self.assertRaises(PermissionError): dispatch(self.service, 'POST', route, {'run_id': run['id']}, admin=True)
+        with self.assertRaises(PermissionError):
+            dispatch(self.service, 'POST', '/api/run/revise',
+                     {'run_id': run['id'], 'spec': {'idempotency_key': 'separate-review'}, 'edits': {}}, admin=True)
         self.assertEqual(self.service.store.run(run['id'])['status'], 'draft')
 
     def test_two_real_steps_have_separate_nested_directories_and_explicit_next_step(self):

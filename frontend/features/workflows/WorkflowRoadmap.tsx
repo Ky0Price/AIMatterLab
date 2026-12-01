@@ -11,6 +11,8 @@ import {RoadmapGraphic,roleStyle} from './RoadmapGraphic';
 import RoadmapStepEditor from './RoadmapStepEditor';
 import './workflow-roadmap.css';
 
+import {evidenceLabel,evidenceReason,offersPostprocessor,unchecked,type ToolEvidence} from './roadmap-tool-evidence';
+type SetupTool=(stepId:string,tool:string,temporary:boolean)=>void;
 type Camera={scale:number;x:number;y:number};
 type Hint={text:string;x:number;top:number;bottom:number};
 type Size={width:number;height:number;font:number};
@@ -28,7 +30,7 @@ function NameHint({hint,size,id}:{hint:Hint;size:Size;id:string}){
  return <div ref={ref} id={id} className="roadmap-name-hint" role="tooltip">{hint.text}</div>;
 }
 
-function NodeDetail({node,graph,fields,onField,onDiscuss,close,edit}:{node:GraphNode;graph:RoadmapDrawing;fields:string[];onField:(field:string)=>void;onDiscuss:(text:string)=>void;close:()=>void;edit?:(id:string)=>void}){
+function NodeDetail({node,graph,fields,onField,onDiscuss,close,edit,onSetup}:{onSetup?:SetupTool;node:GraphNode;graph:RoadmapDrawing;fields:string[];onField:(field:string)=>void;onDiscuss:(text:string)=>void;close:()=>void;edit?:(id:string)=>void}){
  const {icon:Icon,label:role}=roleStyle[node.kind];
  const canLocate=node.field&&(fields.includes(node.field)||/^files\.\d+$/.test(node.field)&&fields.includes('files'));
  const ports=(side:'inputs'|'outputs')=>node[side].map(({port,resource})=><li key={port}>
@@ -38,6 +40,18 @@ function NodeDetail({node,graph,fields,onField,onDiscuss,close,edit}:{node:Graph
    <Tooltip asChild content={t('关闭节点详情')}><Button variant="icon" size="sm" tooltip={false} type="button" className="roadmap-icon" aria-label={t('关闭节点详情')} onClick={close}><X size={16}/></Button></Tooltip></div>
   <div className="roadmap-detail-body">
    <p>{[node.kind==='step'?t(role):'',node.subtitle,node.key.slice(node.key.indexOf(':')+1)].filter(Boolean).join(' · ')}</p>
+   {node.evidence&&<div className="roadmap-node-evidence"><strong>{t(evidenceLabel(node.evidence))}</strong>
+    {node.evidence.status==='ready'&&<p>{t(node.evidence.activation?'原目标已通过登记时的最小测试。本次作业仍需通过启动检查。':'已核对适配器、程序与输入。目标节点将在启动时检查实际运行环境。')}</p>}
+    {node.evidence.activation&&<p>{t('工具激活凭据')} · <code>{node.evidence.activation}</code></p>}
+    {node.evidence.receipt&&<p>{t('执行条件核对凭据')} · <code>{node.evidence.receipt}</code></p>}
+    {node.evidence.reason&&<p>{t(evidenceReason(node.evidence.reason))}</p>}
+    {['needs_setup','unsupported'].includes(node.evidence.status)&&<div className="button-row">
+     <Button onClick={()=>onDiscuss([node.label,node.subtitle,t(node.evidence?.reason==='unsupported_in_process_components'?'请核对这个同进程组件组合的原生适配器、版本和目标环境联合测试。先说明可选方案，等我选择后再配置。':'请核对此工具在原计算目标上的配置和可用操作。先列出方案和测试范围，等我选择后再配置。')].join(' · '))}>{t('询问 Agent 可选方案')}</Button>
+     {onSetup&&node.evidence.status==='needs_setup'&&node.subtitle.startsWith('private.')&&<Button onClick={()=>onSetup(node.key.slice(5),node.subtitle,false)}>{t('配置已有工具')}</Button>}
+     {onSetup&&node.offersPostprocessor&&<Button onClick={()=>onSetup(node.key.slice(5),node.subtitle,true)}>{t('登记临时后处理工具')}</Button>}
+     {!onSetup&&node.evidence.reason==='unsupported_graph_tool'&&<p>{t('临时资源工具通过已授权的托管 SSH 队列登记并测试。')}</p>}
+    </div>}
+   </div>}
    {!!node.issues.length&&<p className="roadmap-detail-issues">{node.issues.join(' · ')}</p>}
    {node.notes.map((note,i)=><p key={i}>{note}</p>)}
    {(['inputs','outputs'] as const).map(side=>node[side].length>0&&<div className="roadmap-detail-ports" key={side}>
@@ -53,7 +67,7 @@ function NodeDetail({node,graph,fields,onField,onDiscuss,close,edit}:{node:Graph
  </aside>;
 }
 
-function RoadmapCanvas({graph,bar,collapse,fields,onField,onDiscuss,edit}:{graph:RoadmapDrawing;bar:ReactNode;collapse:ReactNode;fields:string[];onField:(field:string)=>void;onDiscuss:(text:string)=>void;edit?:(id:string)=>void}){
+function RoadmapCanvas({graph,bar,collapse,fields,onField,onDiscuss,edit,onSetup}:{onSetup?:SetupTool;graph:RoadmapDrawing;bar:ReactNode;collapse:ReactNode;fields:string[];onField:(field:string)=>void;onDiscuss:(text:string)=>void;edit?:(id:string)=>void}){
  const svg=useRef<SVGSVGElement>(null),hintId=useId();
  const [size,setSize]=useState<Size>({width:640,height:184,font:18});
  const [view,setView]=useState<Camera|'fit'|null>(null),[active,setActive]=useState(false),[selection,select]=useState('');
@@ -152,12 +166,12 @@ function RoadmapCanvas({graph,bar,collapse,fields,onField,onDiscuss,edit}:{graph
   </svg>
   {hint&&<NameHint hint={hint} size={size} id={hintId}/>}
  </div>
- {selected&&<NodeDetail node={selected} graph={graph} fields={fields} onField={onField} onDiscuss={onDiscuss} edit={edit}
+ {selected&&<NodeDetail onSetup={onSetup} node={selected} graph={graph} fields={fields} onField={onField} onDiscuss={onDiscuss} edit={edit}
   close={()=>{select('');svg.current?.querySelector<SVGElement>('[data-node-key="'+CSS.escape(selected.key)+'"]')?.focus({preventScroll:true});setHint(null);}}/>}
  </>;
 }
 
-export default function WorkflowRoadmap({taskId,name,roadmap,parameters,group,boundGroup,fields,onField,onPlan,onDiscuss,onSaved,editDisabled=false}:{taskId:string;name:string;roadmap?:Roadmap;parameters:Record<string,unknown>;group?:ToolGroupRecord;boundGroup?:ToolGroupRecord;fields:string[];onField:(field:string)=>void;onPlan:()=>void;onDiscuss:(text:string)=>void;onSaved?:()=>void|Promise<void>;editDisabled?:boolean}){
+export default function WorkflowRoadmap({taskId,name,roadmap,parameters,evidence,onSetup,group,boundGroup,fields,onField,onPlan,onDiscuss,onSaved,editDisabled=false}:{evidence?:Record<string,ToolEvidence>;onSetup?:SetupTool;taskId:string;name:string;roadmap?:Roadmap;parameters:Record<string,unknown>;group?:ToolGroupRecord;boundGroup?:ToolGroupRecord;fields:string[];onField:(field:string)=>void;onPlan:()=>void;onDiscuss:(text:string)=>void;onSaved?:()=>void|Promise<void>;editDisabled?:boolean}){
  const savedPreference=readPreference('studio.roadmap.collapsed.'+taskId,true);
  const manualCollapse=useRef(savedPreference==='0'||savedPreference==='1');
  const [collapsed,setCollapsed]=useState(()=>savedPreference==='1');
@@ -165,13 +179,22 @@ export default function WorkflowRoadmap({taskId,name,roadmap,parameters,group,bo
  const [source,setSource]=useState('');
  const [editing,setEditing]=useState('');
  const groupKey=group?.version?group.id+'@'+group.version:'',showGroup=!!groupKey&&source===groupKey;
- const graph=useMemo(()=>{
+ const drawing=useMemo(()=>{
   if(showGroup&&group)return layoutFrozenGroup(group.compiled,group.definition_text??undefined);
   if(roadmap&&(boundGroup||group))try{return layoutRoadmap(withFrozenGroupPrerequisites(roadmap,boundGroup||group),parameters);}catch(error){
    const drawing=layoutRoadmap(roadmap,parameters);drawing.findings.push((error as Error).message);return drawing;
   }
   const plan=roadmap||legacyRoadmap(parameters);return plan?layoutRoadmap(plan,parameters,roadmap?'task':'legacy'):null;
  },[showGroup,group,boundGroup,roadmap,parameters]);
+ const graph=useMemo(()=>{
+  if(!drawing||showGroup||!roadmap)return drawing;
+  const choices=new Set(roadmap.steps.filter(step=>offersPostprocessor(roadmap,step)).map(step=>step.id));
+  return {...drawing,nodes:drawing.nodes.map(node=>{
+   if(node.kind!=='step')return node;
+   const id=node.key.slice(5);
+   return {...node,evidence:evidence?.[id]||unchecked,offersPostprocessor:choices.has(id)};
+  })};
+ },[drawing,showGroup,roadmap,evidence]);
  const header=useRef<HTMLElement>(null),toggleRef=useRef<HTMLButtonElement>(null),restoreFocus=useRef(false);
  useLayoutEffect(()=>{
   const element=header.current,parent=element?.parentElement;if(!element||!parent)return;
@@ -214,7 +237,7 @@ export default function WorkflowRoadmap({taskId,name,roadmap,parameters,group,bo
     {graph?.nodes.length?<svg aria-hidden="true" viewBox={`0 0 ${graph.width} ${graph.height}`}><RoadmapGraphic graph={graph} mini/></svg>:<span>{t('计算流程图')}</span>}<ChevronDown size={15}/></button></Tooltip>}
   </div>
   {!collapsed&&<section className="workflow-roadmap" aria-label={t('计算流程图')} data-testid="workflow-roadmap">
-   {graph?.nodes.length?<RoadmapCanvas key={showGroup?groupKey:'task'} graph={graph} fields={fields} bar={bar} collapse={collapse} onField={onField} onDiscuss={onDiscuss} edit={onSaved&&roadmap&&!showGroup&&!editDisabled?setEditing:undefined}/>:<><div className="roadmap-bar">{bar}{collapse}</div><p className="roadmap-empty">{t('待定义初始输入、工具执行和目标产物。')}</p></>}
+   {graph?.nodes.length?<RoadmapCanvas onSetup={showGroup?undefined:onSetup} key={showGroup?groupKey:'task'} graph={graph} fields={fields} bar={bar} collapse={collapse} onField={onField} onDiscuss={onDiscuss} edit={onSaved&&roadmap&&!showGroup&&!editDisabled?setEditing:undefined}/>:<><div className="roadmap-bar">{bar}{collapse}</div><p className="roadmap-empty">{t('待定义初始输入、工具执行和目标产物。')}</p></>}
    {editedStep&&roadmap&&onSaved&&<RoadmapStepEditor key={editedStep.id} taskId={taskId} plan={roadmap} step={editedStep} close={()=>setEditing('')} onSaved={onSaved} disabled={editDisabled}/>}
    {showFindings&&graph&&<div className="roadmap-findings" role="region" aria-label={t('待明确')}><ul>{graph.findings.map((message,index)=><li key={index}>{message}</li>)}</ul></div>}
   </section>}

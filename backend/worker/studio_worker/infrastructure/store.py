@@ -383,7 +383,7 @@ class Store:
             ).fetchall()
         return [json.loads(row[0]) for row in rows]
 
-    def add_run(self, run):
+    def add_run(self, run, *, supersede=None):
         with self.database_access():
             try:
                 self.db.execute("INSERT INTO runs VALUES(?,?,?,?,?)",
@@ -391,6 +391,18 @@ class Store:
                                  run["request_hash"], encoded(run)))
                 self.db.execute("INSERT INTO events(run,time,data) VALUES(?,?,?)",
                                 (run["id"], time.time(), encoded({"state": run["status"]})))
+                if supersede is not None:
+                    if (supersede["status"] not in ("draft", "ready") or supersede.get("launch_claim")
+                            or supersede["project_id"] != run["project_id"] or supersede["id"] != run["revision_of"]):
+                        raise ValueError("Only the reviewed, unsubmitted draft can be superseded")
+                    parent = {**supersede, "status": "cancelled", "superseded_by": run["id"],
+                              "cancel_reason": "review_revision", "updated_at": time.time()}
+                    changed = self.db.execute("UPDATE runs SET data=? WHERE id=? AND data=?",
+                                              (encoded(parent), parent["id"], encoded(supersede))).rowcount
+                    if not changed:
+                        raise ValueError("The original draft changed during review; reload its current state")
+                    self.db.execute("INSERT INTO events(run,time,data) VALUES(?,?,?)",
+                                    (parent["id"], parent["updated_at"], encoded({"state": "cancelled"})))
                 self.db.commit()
             except Exception:
                 self.db.rollback()
@@ -439,23 +451,13 @@ class Store:
         Compare against the exact previously read row so cancellation or another
         scheduler's claim cannot be overwritten by a stale queued snapshot.
         """
-        if run.get("status") != "queued" or run.get("launch_claim"):
-            return None
-        with self.database_access():
-            updated = {**run, "status": "unknown", "launch_claim": claim,
-                       "launch_error": "Supervisor launch has not yet been confirmed", "updated_at": time.time()}
-            try:
-                changed = self.db.execute("UPDATE runs SET data=? WHERE id=? AND data=?",
-                                          (encoded(updated), run["id"], encoded(run))).rowcount
-                if not changed:
-                    self.db.rollback()
-                    return None
-                self.db.execute("INSERT INTO events(run,time,data) VALUES(?,?,?)",
-                                (run["id"], time.time(), encoded({"state": "unknown"})))
-                self.db.commit()
-            except Exception:
-                self.db.rollback()
-                raise
+        with self.lock:
+            if run.get("status") != "queued" or run.get("launch_claim"):
+                return None
+            updated = self.compare_update(run, status="unknown", launch_claim=claim,
+                                          launch_error="Supervisor launch has not yet been confirmed")
+            if updated is None:
+                return None
             run.update(updated)
             return run
 

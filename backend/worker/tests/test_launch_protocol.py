@@ -507,21 +507,53 @@ class LaunchProtocol(unittest.TestCase):
             self.assertFalse(poll.read(self.directory, {}, 0))
             with self.assertRaises(CancellationUnavailable): poll.read(self.directory, {}, 2)
 
+    def supervise_until_timeout(self, child, clock, send_signal):
+        def tick(seconds):
+            clock[0] += seconds
+        with patch.object(runner.signal, "signal"), patch.object(runner, "identity", return_value=OBSERVED), patch.object(
+                runner.subprocess, "Popen", return_value=child), patch.object(runner.time, "monotonic", side_effect=lambda: clock[0]), patch.object(
+                runner.time, "sleep", side_effect=tick), patch.object(runner.os, "killpg", create=True, side_effect=send_signal), patch.object(
+                launch_protocol, "cancellation_requested", side_effect=sqlite3.OperationalError("database is locked")):
+            runner.supervise(self.directory)
+        return json.loads((self.directory / "exit.json").read_text())
+
     def test_transient_read_errors_do_not_disable_time_limit_or_immediately_kill(self):
         self.claimed()
         clock, signals = [0.0], []
         class WaitingChild(_Child):
             returncode = -15
             def poll(self): return -15 if signals else None
-        def tick(seconds): clock[0] += seconds
-        with patch.object(runner.signal, "signal"), patch.object(runner, "identity", return_value=OBSERVED), patch.object(
-                runner.subprocess, "Popen", return_value=WaitingChild()), patch.object(runner.time, "monotonic", side_effect=lambda: clock[0]), patch.object(
-                runner.time, "sleep", side_effect=tick), patch.object(runner.os, "killpg", create=True, side_effect=lambda pid, sig: signals.append(sig)), patch.object(
-                launch_protocol, "cancellation_requested", side_effect=sqlite3.OperationalError("database is locked")):
-            runner.supervise(self.directory)
+        receipt = self.supervise_until_timeout(WaitingChild(), clock, lambda pid, sig: signals.append(sig))
         self.assertEqual(signals, [runner.signal.SIGTERM])
         self.assertGreaterEqual(clock[0], 10)
-        self.assertEqual(json.loads((self.directory / "exit.json").read_text())["reason"], "time_limit")
+        self.assertEqual(receipt["reason"], "time_limit")
+
+    def test_slow_child_receives_one_escalation_and_its_exit_is_reaped(self):
+        self.claimed()
+        clock, signals = [0.0], []
+        class SlowExit(_Child):
+            returncode = None
+            def poll(self):
+                if clock[0] >= 18:
+                    self.returncode = -9
+                return self.returncode
+            def wait(self):
+                clock[0] = 18
+                return self.poll()
+        receipt = self.supervise_until_timeout(SlowExit(), clock, lambda pid, sig: signals.append((sig, clock[0])))
+        self.assertEqual([sig for sig, _ in signals], [runner.signal.SIGTERM, runner.signal.SIGKILL])
+        self.assertGreaterEqual(signals[1][1] - signals[0][1], 5)
+        self.assertEqual((receipt["exit_code"], receipt["reason"]), (-9, "time_limit"))
+
+    def test_group_disappearing_before_signal_preserves_exit_code_and_timeout(self):
+        self.claimed()
+        child = _Child()
+        child.returncode = None
+        def already_exited(pid, sig):
+            child.returncode = 0
+            raise ProcessLookupError("child already exited")
+        receipt = self.supervise_until_timeout(child, [0.0], already_exited)
+        self.assertEqual((receipt["exit_code"], receipt["reason"]), (0, "time_limit"))
 
     def test_poll_retry_still_observes_cancel_and_integrity_errors_fail_closed(self):
         for failure, expected_signal, expected_reason in (

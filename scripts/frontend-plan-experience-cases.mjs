@@ -4,6 +4,57 @@ import path from 'node:path';
 
 export async function frontendPlanExperienceCases({check,out}){
  const shot=(page,name)=>page.screenshot({path:path.join(out,name+'.png'),fullPage:true});
+ await check('experience-roadmap-node-evidence-and-user-choice',async page=>{
+  await page.evaluate(()=>{
+   const f=window.__test, original=window.studio.invoke;
+   const steps=[['analysis','private.analysis'],['report','other.report'],['md','gpumd.md']].map(([id,tool])=>({id,tool,label:id,
+    inputs:[{resource:'input',port:'input'}],outputs:[{resource:id+'-out',port:'out'}],...(id==='md'?{components:[{id:'online',role:'bias'}]}:{})}));
+   const task={id:'roadmap-options',name:'Tool evidence',workflowVersion:2,provider:'codex',threadId:'fixture',parameterRevision:1,updatedAt:1,
+    deployment:{workerBinding:{kind:'ssh',profileId:'fixture',profileVersion:1},config:{target:'cluster',projectId:'p',targetId:'q'}},
+    parameters:{file:'/fixture/input'},artifacts:[],roadmap:{schema_version:1,inputs:['input'],outputs:steps.map(s=>s.id+'-out'),
+     resources:[{id:'input',label:'Fixture input',field:'file'},...steps.map(s=>({id:s.id+'-out',label:s.id+' output'}))],steps}};
+   let checked=false;f.toolChoices=[];
+   window.studio.invoke=async(method,data)=>{
+    if(method==='task.roadmap.list')return f.executionHistory||[];
+    if(method==='task.deployment.context')return {taskId:task.id,projects:[],clusters:[]};
+    if(method==='task.roadmap.preview'){
+     if(f.nativeStep)return {snapshot_sha256:'c'.repeat(64),snapshot:{task_id:task.id,name:task.name,original_request:'Native check',initial:{},goals:[],target:{cluster_id:'q',max_seconds:60},steps:[{...f.nativeStep,version:{version:'e'.repeat(64)},entry:{kind:'native_adapter'},environment:{id:'q'},environment_sha256:'f'.repeat(64),inputs:{},outputs:{},argv:['gpumd'],parameters:{}}]}};
+     f.calls.push({method,data});const verified=checked;checked=true;
+     return {task_id:task.id,verified_steps:verified?[{step_id:'analysis',verification_sha256:'b'.repeat(64),activation_id:'a'.repeat(64)}]:[],
+      missing_tools:[...verified?[]:[{step_id:'analysis',tool:'private.analysis',reason:'tool_not_configured'}],
+       {step_id:'report',tool:'other.report',reason:'unsupported_graph_tool'},{step_id:'md',tool:'gpumd.md',reason:'unsupported_in_process_components'}]};
+    }
+    return original(method,data);
+   };
+   f.drawToolGraph=()=>window.renderTest('AgentTaskPage',{worker:true,runSourceScope:'original',environments:[],task,onError:e=>{throw e;},onReview(){},onRefresh(){},
+    onAgent:text=>f.toolChoices.push(text),onMissingTool:(_task,tool,step)=>f.toolChoices.push([tool,step||'existing'])});
+   f.invalidateToolGraph=()=>{task.parameterRevision++;return f.drawToolGraph();};
+   f.useNativeStep=()=>{f.nativeStep={...steps[2],components:[]};task.roadmap={...task.roadmap,steps:[f.nativeStep],outputs:['md-out']};return f.invalidateToolGraph();};
+   f.recordLoaderFailure=()=>{f.executionHistory=[{id:'d'.repeat(64),task_id:task.id,snapshot_sha256:'c'.repeat(64),status:'failed',confirmed_at:1,goals:[],nodes:{md:{status:'failed',reason:'target loader unavailable'}}}];};
+   return f.drawToolGraph();
+  });
+  const label=id=>page.getByTestId('tool-evidence-'+id),node=id=>page.locator('[data-node-key="step:'+id+'"]');
+  assert.equal(await label('md').textContent(),'执行能力待核对');
+  await page.getByTestId('roadmap-execution').locator('summary').first().click();
+  await page.getByTestId('roadmap-preview').click();await page.getByTestId('roadmap-missing-tools').waitFor();
+  assert.equal(await label('analysis').textContent(),'工具配置不足');assert.equal(await label('md').textContent(),'此图适配器未支持');
+  await node('md').press('Enter');assert.equal(await page.getByRole('button',{name:'登记临时后处理工具'}).count(),0);
+  await page.getByRole('button',{name:'询问 Agent 可选方案'}).click();
+  await node('report').press('Enter');await page.getByRole('button',{name:'登记临时后处理工具'}).click();
+  await node('analysis').press('Enter');await page.getByRole('button',{name:'配置已有工具'}).click();
+  const choices=await page.evaluate(()=>window.__test.toolChoices);
+  assert.match(choices[0],/联合测试.*等我选择/);assert.deepEqual(choices.slice(1),[['other.report','report'],['private.analysis','existing']]);
+  await page.getByTestId('roadmap-preview').click();await page.waitForFunction(()=>document.querySelector('[data-testid="tool-evidence-analysis"]').textContent==='已实测 · 可派发');
+  assert.equal(await page.getByTestId('roadmap-confirm').count(),0);
+  await page.evaluate(()=>window.__test.invalidateToolGraph());await page.waitForFunction(()=>document.querySelector('[data-testid="tool-evidence-analysis"]').textContent==='执行能力待核对');
+  await page.evaluate(()=>window.__test.useNativeStep());
+  await page.getByTestId('roadmap-preview').click();await page.waitForFunction(()=>document.querySelector('[data-testid="tool-evidence-md"]').textContent==='可派发 · 待检查');
+  await node('md').press('Enter');await page.getByText('已核对适配器、程序与输入。目标节点将在启动时检查实际运行环境。',{exact:true}).waitFor();
+  await page.evaluate(()=>window.__test.recordLoaderFailure());await page.getByRole('button',{name:'刷新回执',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('[data-testid="tool-evidence-md"]').textContent==='执行能力待核对');
+  assert.match(await page.locator('.roadmap-node-detail').innerText(),/target loader unavailable/);
+  assert.equal(await page.evaluate(()=>window.__test.calls.some(call=>call.method==='task.roadmap.confirm'||call.method==='tools.resource.start')),false);
+ });
  async function app(page,{theme='dark',large=false}={}){
   await page.evaluate(async({theme,large})=>{
    const f=window.__test,original=window.studio.invoke;

@@ -4,6 +4,7 @@ import {inspect} from 'node:util';
 import {createComputeConnection,installedWslDistributions,parseWslDistributions} from "../../backend/main/compute/compute-connection.mjs";
 import {computeConnectionCommandMatches} from "../../frontend/features/compute/compute-connection-command.mjs";
 import {WSL_ACCESS_DENIED_MESSAGE} from '../../desktop/platform/wsl-access.mjs';
+import {WorkerClient} from '../../backend/main/compute/worker.mjs';
 
 import {assertWorkerRoute} from "../../contracts/transport-policy.mjs";
 const defer=()=>{let resolve;return {promise:new Promise(done=>{resolve=done;}),resolve:value=>resolve(value)};};
@@ -88,7 +89,14 @@ test('inactive original service starts only saved distro/root/port and main-owne
  const f=fixture(),result=await run(f,await f.api.plan());assert.equal(result.mode,'started');const start=f.calls.find(call=>call[0]==='start');assert.deepEqual([start[1].distribution,start[1].workerRoot,start[1].workerPort,start[2]],['Saved Distro','/original/service',8888,'/bundled/worker']);assert(!f.calls.some(call=>['saveSettings','remember','bindSources'].includes(call[0])));
 });
 test('a wrong current worker is detached, not killed, then the existing original source is restored',async()=>{
- const f=fixture({existing:true});f.attach({distribution:'Default',workerRoot:'/wrong/service',workerPort:9000});const p=await f.api.plan(),result=await run(f,p);assert.equal(result.connection,'connected');assert.equal(f.worker.identity.root,'/original/service');assert.equal(f.calls.filter(call=>call[0]==='detach').length,1);assert(!f.calls.some(call=>call[0]==='start'));
+ // Match the production close lifecycle, including its invalidation of earlier connection intents.
+ const f=fixture({existing:true});
+ f.worker.resetTransport=f.worker.close;
+ f.worker.close=WorkerClient.prototype.close;
+ f.attach({distribution:'Default',workerRoot:'/wrong/service',workerPort:9000});
+ const p=await f.api.plan(),result=await run(f,p);
+ assert.equal(result.connection,'connected');assert.equal(f.worker.identity.root,'/original/service');
+ assert.equal(f.calls.filter(call=>call[0]==='detach').length,1);assert(!f.calls.some(call=>call[0]==='start'));
 });
 test('missing legacy port can reuse verified original service but cannot bootstrap from global fallback',async()=>{
  const f=fixture({legacy:true}),result=await run(f,await f.api.plan());assert.equal(result.error.code,'legacy_port_unknown');assert(!f.calls.some(call=>call[0]==='start'));

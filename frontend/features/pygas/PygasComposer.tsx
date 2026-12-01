@@ -4,7 +4,7 @@ import Disclosure from '../../ui/Disclosure';
 import Notice from '../../ui/Notice';
 import {EmptyState, ErrorState} from '../../ui/States';
 import {useEffect,useRef,useState} from 'react';
-import type {CanonicalGraph,CatalogEntry,ComposerProps,DataValue,FrameworkNodeKind,GraphNode,OrderingReview,ParamDefinition,ParameterEditor} from './pygas-composer-types';
+import type {CanonicalGraph,CatalogEntry,ComposerProps,FrameworkNodeKind,GraphNode,OrderingReview,ParamDefinition} from './pygas-composer-types';
 import {adoptManagedOutputName,appendFrameworkNode,catalogGraphContract,changeCompilerGraphMode,catalogProblem,collectorScalarSources,compatibleSources,connectInput,editorFor,effectiveValue,entryFor,fitsEditor,hasData,keyOf,kinds,moveCollectorEdge,nodeMissing,portsFor,updateParam} from './pygas-composer-state';
 import {reorderCVBlocks} from './pygas-reorder';
 import './pygas-composer.css';
@@ -18,7 +18,7 @@ export default function PygasComposer({onOrderingReview,ownerKey,catalog,sourceR
  const [query,setQuery]=useState(''),[kind,setKind]=useState<(typeof kinds)[number]>('cv'),[selected,setSelected]=useState(graph.nodes[0]?.id||''),[open,setOpen]=useState<Record<string,boolean>>({}),[saveError,setSaveError]=useState(''),[ordering,setOrdering]=useState<OrderingReview|null>(null);
  const root=useRef<HTMLDivElement>(null),saveSequence=useRef(0),scope=useRef('');const owner=JSON.stringify([ownerKey,currentSHA,catalog.source?.files]);if(scope.current!==owner){scope.current=owner;saveSequence.current++;}
  useEffect(()=>{setOrdering(null);},[ownerKey,JSON.stringify(catalog.source?.files)]);
- const zh=language==='zh-CN',locale={language};
+ const locale={language};
  const problem=catalogProblem(catalog,sourceReceipt);
  if(problem)return <ErrorState className="pg-composer" data-testid="pygas-composer-error" title={t("参数库或来源回执不匹配，已停止编辑。", locale)} retained={t("本地修改仍保留。", locale)} details={<pre>{problem}</pre>}/>;
  const graphContract=catalogGraphContract(catalog,graph.mode);

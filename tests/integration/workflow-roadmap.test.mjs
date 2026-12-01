@@ -89,6 +89,11 @@ test('a human roadmap edit validates the owning conversation, base draft and com
  assert.equal(saved.parameterRevision,1);assert.deepEqual(saved.roadmap.steps[2].components,request.components);
  assert.equal(saved.roadmap.steps[2].runtime,undefined);
  assert.throws(()=>records.editRoadmap(request,owner),/roadmap changed/);
+ const bind={taskId:task.id,stepId:'msd',base:saved.roadmap,tool:'private.workflow-postprocessing'};
+ const bound=records.editRoadmap(bind,owner);
+ assert.equal(bound.roadmap.steps.find(step=>step.id==='msd').tool,bind.tool);
+ assert.equal(bound.parameterRevision,2);assert.equal(bound.review.status,'not_run');
+ assert.throws(()=>records.editRoadmap(bind,owner),/roadmap changed/);
 });
 
 test('task tool results, parameter edits and full subsequent turns retain the same planning context',()=>{

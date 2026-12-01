@@ -1,4 +1,4 @@
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -14,7 +14,31 @@ export function workerTestPreflight({platform=process.platform,env=process.env,p
  return result;
 }
 
-export function runWorkerTests({platform=process.platform,env=process.env,cwd=repository,args=process.argv.slice(2),preflight=workerTestPreflight,spawnTarget=spawn,write=value=>console.log(JSON.stringify(value))}={}){
+function workerTestPython({platform,env,cwd,probePython}){
+ const selected=env.STUDIO_WORKER_TEST_PYTHON,windows=platform==='win32';
+ if(!selected&&!windows&&(env.VIRTUAL_ENV||env.CONDA_PREFIX))return 'python3';
+ const local=path.resolve(cwd,'.studio','worker-test-venv');
+ const configuration=path.join(local,'pyvenv.cfg');
+ if(!selected&&!fs.existsSync(configuration))return 'python3';
+ const candidate=selected||path.join(local,'bin','python');
+ if(!windows){
+  if(selected)return selected;
+  try{fs.accessSync(candidate,fs.constants.X_OK);return candidate;}catch{return 'python3';}
+ }
+ const python=selected||linuxPath(candidate);
+ if(/[\\]|^[A-Za-z]:|\.exe$/i.test(python))return null;
+ // A venv stored on the Windows drive may point at an interpreter available
+ // in a different distribution. Check the exact executable in this one.
+ const version=selected?null:/^version\s*=\s*(\d+\.\d+)/m.exec(fs.readFileSync(configuration,'utf8'))?.[1];
+ const check=probePython('wsl.exe',['-d',env.STUDIO_WSL_DISTRO||'Ubuntu','--',python,'-I','-c',
+  'import sys; print(sys.platform, ".".join(map(str, sys.version_info[:2])))'],
+  {encoding:'utf8',windowsHide:true,timeout:10000});
+ const runtime=check.status===0&&/^linux (\d+\.\d+)$/.exec(check.stdout.trim());
+ if(runtime&&(!version||version===runtime[1]))return python;
+ return selected?null:'python3';
+}
+
+export function runWorkerTests({platform=process.platform,env=process.env,cwd=repository,args=process.argv.slice(2),preflight=workerTestPreflight,spawnTarget=spawn,probePython=spawnSync,write=value=>console.log(JSON.stringify(value))}={}){
  const pattern=args.length===1&&args[0].startsWith('--pattern=')?args[0].slice(10):null;
  if(args.length&&!(args.length===1&&['--preflight-only','--list'].includes(args[0]))&&!(pattern&&/^test_[A-Za-z0-9_*?-]+\.py$/.test(pattern))){
   write({status:'blocked',reason:'invalid_preflight_arguments',message:'Usage: node scripts/test-worker.mjs [--preflight-only | --list | --pattern=test_name.py]'});
@@ -28,9 +52,11 @@ export function runWorkerTests({platform=process.platform,env=process.env,cwd=re
   write(result);return {exitCode:result.status==='allowed'?0:2};
  }
  const command=['-m','unittest','discover','-s',platform==='win32'?linuxPath(tests):tests,...pattern?['-p',pattern]:[],'-v'];
- const file=platform==='win32'?'wsl.exe':'python3';
- const argv=platform==='win32'?['-d',env.STUDIO_WSL_DISTRO||'Ubuntu','--','python3',...command]:command;
- return {child:spawnTarget(file,argv,{cwd,env,stdio:'inherit',windowsHide:true})};
+ const python=workerTestPython({platform,env,cwd,probePython});
+ if(!python){write({status:'blocked',reason:'worker_test_python_unavailable',message:'请核对 STUDIO_WORKER_TEST_PYTHON 指向所选 WSL 发行版中可用的 Linux Python。'});return {exitCode:2};}
+ const file=platform==='win32'?'wsl.exe':python;
+ const argv=platform==='win32'?['-d',env.STUDIO_WSL_DISTRO||'Ubuntu','--',python,...command]:command;
+ return {child:spawnTarget(file,argv,{cwd:path.dirname(tests),env,stdio:'inherit',windowsHide:true})};
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){

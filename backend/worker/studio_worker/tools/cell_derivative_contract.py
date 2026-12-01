@@ -72,6 +72,19 @@ def derive(service,run):
  return result
 
 
+def _producer_observation(service, run, producer, operation, payload, timeout):
+ environment = producer['environment_snapshot']
+ if run.get('local_purpose') == 'compute':
+  from studio_worker.compute.local_resources import formal_check
+  # An observed producer may use another registered interpreter. This proof
+  # must stay within the consumer's allocation and current project grant.
+  bounded = {**run, 'environment_id':producer['environment_id'], 'environment_snapshot':environment}
+  return formal_check('producer-observation', bounded, service.root,
+                      {'operation':operation, 'payload':payload, 'timeout':timeout})
+ return run_json(environment['executables']['python'], SCIENTIFIC, operation, payload,
+                 process_env(environment), timeout=timeout)
+
+
 def _derive(service,run):
  p=run['parameters'];directory=Path(run['directory'])/'results';target=contained(directory/p['bias_file'],[directory])
  if target.suffix!='.pt':return None
@@ -111,7 +124,7 @@ def _derive(service,run):
   private_group=None
   if private:
    from studio_worker.tools.custom_formula import referenced_atoms
-   structure=run_json(producer['environment_snapshot']['executables']['python'],SCIENTIFIC,'structure',{'path':str(original/atoms),'frame':0},process_env(producer['environment_snapshot']),timeout=20)
+   structure=_producer_observation(service,run,producer,'structure',{'path':str(original/atoms),'frame':0},20)
    count=structure['n_atoms'];item=private[0]['approved_item'];allowed=item['spec']['atom_selection'];referenced=referenced_atoms(item['spec'],item['parameter_values'],count)
    if declared!=allowed:raise ValueError('Private producer/consumer CV atom group differs from its exact human-approved formula group')
    private_group={'kind':'approved_private_formula_group','atom_selection':allowed,'referenced_atoms':referenced,'structure_atoms':count,**{key:item[key]for key in('spec_sha256','code_sha256','parameters_sha256')}}
@@ -122,7 +135,7 @@ def _derive(service,run):
    receipt=extend(receipt,private)
    if header.get('catalog_files')!=receipt['source']['files']:raise ValueError('Private producer catalog/source bindings changed')
    if any(binding.get('inputs',{}).get(entry['binding']['module_file'])!=entry['binding']['code_sha256']for entry in private):raise ValueError('Private producer source does not bind its exact module snapshot')
-  rebuilt=run_json(producer['environment_snapshot']['executables']['python'],SCIENTIFIC,'render_pygas',{'source_root':str(root),'graph':graph,'catalog_files':receipt['source']['files'],'structure_path':str(original/atoms),'input_sha256':binding.get('inputs',{}),'private_custom_cvs':[entry['approved_item']for entry in(private or[])]},process_env(producer['environment_snapshot']),timeout=90)
+  rebuilt=_producer_observation(service,run,producer,'render_pygas',{'source_root':str(root),'graph':graph,'catalog_files':receipt['source']['files'],'structure_path':str(original/atoms),'input_sha256':binding.get('inputs',{}),'private_custom_cvs':[entry['approved_item']for entry in(private or[])]},90)
   if rebuilt['plan']['cv_size']!=1 or p.get('cv_size')!=1 or rebuilt['source'].partition('\n')[2]!=body:raise ValueError('Producer source differs from current actual canonical renderer; affine proof blocked')
   for asset in producer['snapshots']:
    if digest(contained(original/asset['name'],[original]))!=asset['sha256']:raise ValueError('Producer input changed during source verification')

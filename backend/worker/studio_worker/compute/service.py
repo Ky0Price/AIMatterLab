@@ -58,9 +58,8 @@ class Service(RegistrationsMixin, RunInputsMixin, RunsMixin, SchedulerMixin, Run
         self._tool_workflow_token = object()
         self.processes = {}
         self.provenance = {}
-        for run in self.store.runs():
-            if run["status"] == "validating":
-                self.store.update(run, status="draft", validation={"status":"blocked","message":"Service restarted during validation; validate again"})
+        for run in self.store.runs_by_status("validating"):
+            self.store.update(run, status="draft", validation={"status":"blocked","message":"Service restarted during validation; validate again"})
         if schedule:
             self.scheduler = threading.Thread(target=self.loop, daemon=True)
             self.scheduler.start()

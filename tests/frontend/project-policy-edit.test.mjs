@@ -10,6 +10,17 @@ for(const change of [rows=>rows[0].policy.gpus.push(1),rows=>rows[0].unknown_top
 for(const phase of ['open','save'])test('Authoring-only refused at '+phase+' without upgrade',async()=>{const f=fixture();if(phase==='save'){const spec=await draft(f);spec.name='Changed';f.mutate(rows=>rows[0].authoring_only=true);await assert.rejects(f.api.save(spec),/authoring_only/);}else{f.mutate(rows=>rows[0].authoring_only=true);await assert.rejects(f.api.open(),/authoring_only/);}assert.equal(f.writes.length,0);});
 for(const property of ['id','authoring_only','unknown_top'])test('Editable JSON cannot supply '+property,async()=>{const f=fixture(),spec=await draft(f);spec.name='Changed';spec[property]=property==='id'?'other':true;await assert.rejects(f.api.save(spec),/invalid_fields/);assert.equal(f.writes.length,0);});
 test('Unknown policy JSON cannot replace preserved future fields',async()=>{const f=fixture(),spec=await draft(f);spec.policy.future_policy={keep:false};await assert.rejects(f.api.save(spec),/invalid_fields/);assert.equal(f.writes.length,0);});
+test('Local purpose changes persist under the original project identity with explicit hard limits',async()=>{
+ const f=fixture(),spec=await draft(f);
+ for(const invalid of [{purpose:'compute'},{purpose:'compute',cpus:1,memory_mb:0},{purpose:'test',cpus:10}]){
+  await assert.rejects(f.api.save({...spec,policy:{...spec.policy,local_compute:invalid}}),/invalid_fields/);
+ }
+ spec.policy.local_compute={purpose:'compute',cpus:4,memory_mb:2048};
+ assert.deepEqual((await f.api.save(spec)).policy.local_compute,spec.policy.local_compute);
+ const next=fixture();next.mutate(rows=>{rows[0].policy.local_compute=spec.policy.local_compute;});
+ const reduced=await draft(next);reduced.policy.local_compute={purpose:'test'};
+ assert.deepEqual((await next.api.save(reduced)).policy.local_compute,{purpose:'test'});
+});
 test('An explicit zero-GPU edit retains the same project, environments and other policy fields',async()=>{
  const f=fixture(),spec=await draft(f),before=f.rows()[0];
  spec.policy.gpus=[];

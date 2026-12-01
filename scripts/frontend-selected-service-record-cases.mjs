@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
-async function selectedServiceApp(page,{unavailable=false}={}){
- await page.evaluate(async unavailable=>{
+async function selectedServiceApp(page,{unavailable=false,linked=false}={}){
+ await page.evaluate(async ({unavailable,linked})=>{
   const f=window.__test,original=window.studio.invoke;f.recordSource='A';f.recordAvailable=!unavailable;f.recordIdentityOverride=null;f.recordHolds={};f.recordErrors=[];
   f.recordChat={id:'codex:record-observer',provider:'codex',threadId:'record-observer',name:'Read existing history',projectId:null,taskId:null};localStorage.setItem('studio.conversation',f.recordChat.id);localStorage.setItem('studio.section','runs');
   f.recordResource=id=>({schemaVersion:2,selectionId:'selection-'+id,kind:'ssh-connection',connectionId:'connection-'+id,profileId:'profile-'+id,profileVersion:1,sessionId:null,status:'selected',connectionStatus:'authenticated',authentication:'verified',operator:'agent',alive:true,workflowReady:true,agentReady:true,capabilities:{terminal:{status:'ready'},service:{status:'connected',workflowReady:true,agentReady:true}}});
   f.recordStatus=id=>({status:'connected',checkedAt:1,sourceKind:'ssh',connectionId:'connection-'+id,profileId:'profile-'+id,profileVersion:1,sourceId:f.recordIdentityOverride||(id==='A'?'a':'b').repeat(64),serviceVersion:'different'});
-  f.history=id=>({...f.run,id:'history-'+id,name:'History '+id,status:'draft',project_id:'saved-project',environment_id:'saved-env',directory:'/saved/'+id,inputs:{'run.py':'/saved/run.py'}});
-  f.clusterHistory=id=>({...f.history(id),id:'cluster-history-'+id,name:'Cluster history '+id,kind:'cluster-run',cluster:{scheduler:'slurm'},cluster_id:'cluster',resources:{cpus:1},snapshots:[],script:'# Saved script only',validation:{status:'not_run'},scientific_validation:{status:'not_run'},job_id:null});
+  f.history=id=>({...f.run,id:'history-'+id,name:'History '+id,status:'draft',project_id:'saved-project',environment_id:'saved-env',directory:'/saved/'+id,inputs:{'run.py':'/saved/run.py'},...(linked?{studio_workflow_binding:{schema_version:2,workflow_id:'original-task',step_id:'first'}}:{})});
+  f.clusterHistory=id=>({...f.history(id),studio_workflow_binding:undefined,id:'cluster-history-'+id,name:'Cluster history '+id,kind:'cluster-run',cluster:{scheduler:'slurm'},cluster_id:'cluster',resources:{cpus:1},snapshots:[],script:'# Saved script only',validation:{status:'not_run'},scientific_validation:{status:'not_run'},job_id:null});
+  const origin={...f.recordChat,id:'codex:original',threadId:'original',taskId:'original-task',name:'Original workflow'};
+  const task={id:origin.taskId,provider:origin.provider,threadId:origin.threadId,name:'Saved workflow',workflowVersion:2,workerSourceId:'a'.repeat(64),parameters:{},artifacts:[{id:'history-A',kind:'run'},{id:'cluster-history-A',kind:'cluster-run'}]};
   window.studio.invoke=async(method,data)=>{
-   if(method==='conversation.list')return [f.recordChat];if(method==='conversation.select'||method==='conversation.remember')return f.recordChat;
-   if(method==='task.list')return [];
+   if(method==='conversation.list')return linked?[f.recordChat,origin]:[f.recordChat];
+   if(method==='conversation.select'){f.calls.push({method,data});return data.id===origin.id?origin:f.recordChat;}
+   if(method==='conversation.remember')return data?.threadId===origin.threadId?origin:f.recordChat;
+   if(method==='task.list')return linked?[task]:[];
    if(method==='worker.restore'){f.calls.push({method,data});return {status:'disconnected',reason:'project_missing',conversationId:f.recordChat.id,checkedAt:1};}
    if(method==='worker.status'){f.calls.push({method,data});return f.recordAvailable?f.recordStatus(f.recordSource):{status:'unknown',checkedAt:1};}
    if(method==='compute.resource.status')return f.recordResource(f.recordSource);
@@ -24,12 +28,25 @@ async function selectedServiceApp(page,{unavailable=false}={}){
    }
    return original(method,data);
   };return window.renderTest('App');
- },unavailable);
+ },{unavailable,linked});
  await page.getByText('Preserved Agent history',{exact:true}).waitFor();await page.locator('.composer textarea').fill('Keep my unsent history question');await page.locator('nav [data-testid="navigate-runs"]:visible').click();await page.getByTestId('jobs-page').waitFor();
 }
 const assertNoExecutionMutations=async page=>assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['worker.connect','compute.sshConnection.open','compute.resource.activate','compute.profiles.save','task.execute','task.authoring.bindWorker'].includes(c.method)||c.method==='agent.rpc'&&c.data?.method==='turn/start'||c.method==='worker.request'&&/\/(submit|cancel|resume|revise|validate|prepare)$/.test(c.data?.target||'')).length),0);
 
 export async function frontendSelectedServiceRecordCases({check,out}){
+ for(const location of ['local','cluster'])await check('experience-job-details-return-to-origin-'+location,async page=>{
+  await selectedServiceApp(page,{linked:true});
+  const key=location==='cluster'?'cluster:cluster-history-A':'local:history-A';
+  await page.locator('[data-job-key="'+key+'"] .job-record-open').click();
+  const link=page.getByTestId('detail-origin-conversation');
+  const heading=page.locator(location==='local'?'.detail-heading':'.cluster-review .page-heading');
+  assert.equal(await heading.getByTestId('run-origin').innerText(),location==='local'?'计算流程图作业':'独立作业');
+  assert.match(await link.innerText(),/Original workflow/);
+  await link.click();
+  await page.waitForFunction(()=>window.__test.calls.some(call=>call.method==='conversation.select'&&call.data.id==='codex:original'));
+  await page.getByTestId('agent-task-page').getByText('Saved workflow',{exact:true}).first().waitFor();
+  await assertNoExecutionMutations(page);
+ });
  for(const width of [1024,1366])await check('selected-service-records-experience-workbench-'+width,async page=>{
   await page.setViewportSize({width,height:768});await selectedServiceApp(page);
   await page.waitForFunction(()=>document.querySelector('.job-record-open')?.disabled===false);

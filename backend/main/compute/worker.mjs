@@ -158,6 +158,7 @@ export class WorkerClient {
  async request(method, target, data) {
   try{assertWorkerRoute(method,target);}catch(error){throw requestRejected(error.message);}
   if (!this.connection) throw requestRejected('Connect the WSL worker first');
+  if(method==='POST'&&target==='/api/projects'&&data?.policy?.local_compute?.purpose==='compute'&&this.connection.health?.local_compute_schema!==1)throw requestRejected('此作业服务尚不支持正式本地计算配额，请更新作业服务。');
   if(this.relay){
    let dispatched=false,result;
    try{result=await this.forward(method,target,data,false,method==='GET'?12000:245000,()=>{dispatched=true;});}

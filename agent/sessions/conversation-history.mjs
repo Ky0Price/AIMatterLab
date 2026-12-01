@@ -4,7 +4,7 @@ import {conversationText,historyTextItem} from '../../contracts/agent/conversati
 import {redactTranscriptText,sanitizeProtocolTranscript} from '../../contracts/agent/transcript-sanitizer.mjs';
 import {titleReviewToolName} from '../../contracts/agent/conversation-title.mjs';
 import {attachmentHeader,chatAttachmentRefs} from '../../contracts/agent/chat-attachments.mjs';
-import {serviceHistory} from './wake-delivery.mjs';
+import {desktopNotificationTurns,nativeTurnTime,serviceHistory} from './wake-delivery.mjs';
 
 const pageSize=30, maxMatches=60;
 const bookmarkKind='conversation-bookmarks';
@@ -31,10 +31,14 @@ export function stableHistoryTurns(turns){
    while(reserved.has(id))id=':'+id;
   }
   seen.add(id);
-  const items=new Map();
+  const items=new Map(),reservedItems=new Set((turn?.items||[]).map(item=>item?.id));
   for(const [index,item] of (turn?.items||[]).entries()){
    if(!item||typeof item.type!=='string')continue;
-   const itemId=exactId(item.id)?item.id:'legacy-item:'+index;
+   let itemId=item.id;
+   if(!exactId(itemId)){
+    itemId='legacy-item:'+index;
+    while(reservedItems.has(itemId))itemId=':'+itemId;
+   }
    items.set(itemId,{...items.get(itemId),...item,id:itemId});
   }
   return {...turn,id,items:[...items.values()]};
@@ -175,7 +179,13 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   if(value==null)return {};
   if(typeof value!=='string'||value.length>4096)throw Error('Invalid history cursor');
   let cursor;try{cursor=JSON.parse(value);}catch{throw Error('Invalid history cursor');}
-  if(!Array.isArray(cursor)||cursor.length!==3||cursor[0]!==owner.id||!['local','native'].includes(cursor[1])||typeof cursor[2]!=='string'||!cursor[2])throw Error('Invalid history cursor');
+  if(!Array.isArray(cursor)||cursor.length!==3||cursor[0]!==owner.id)throw Error('Invalid history cursor');
+  if(cursor[1]==='timeline'){
+   const state=cursor[2];
+   if(!Array.isArray(state)||state.length!==3||!state.every(id=>id===null||typeof id==='string'&&id.length>0))throw Error('Invalid history cursor');
+   return {kind:'timeline',value:state};
+  }
+  if(!['local','native'].includes(cursor[1])||typeof cursor[2]!=='string'||!cursor[2])throw Error('Invalid history cursor');
   return {kind:cursor[1],value:cursor[2]};
  }
  function present(owner,turns,before,atLatest,live){
@@ -202,17 +212,56 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   const turns=stableHistoryTurns(value.turns),older=value.hasEarlier?cursorFor(owner,'local',turns[0]?.id):null;
   return present(owner,turns,older,!before,agents.historySession(provider,threadId));
  }
- function nativeDisplay(owner,value,previous){
+ function nativeTurns(owner,value){
   const {provider,threadId}=owner,live=agents.historySession(provider,threadId);
   const merged=value.turns.map(turn=>turn.id===live?.turn?.id?{...turn,...live.turn,items:[...new Map([...turn.items,...live.turn.items].map(item=>[item.id,item])).values()]}:turn);
-  const turns=serviceHistory(catalog,provider,threadId,merged,{appendUnmatched:false});
-  return present(owner,turns,cursorFor(owner,'native',value.cursor),!previous,live);
+  return serviceHistory(catalog,provider,threadId,merged,{appendUnmatched:false});
+ }
+ function nativeDisplay(owner,value,previous){
+  return present(owner,nativeTurns(owner,value),cursorFor(owner,'native',value.cursor),!previous,agents.historySession(owner.provider,owner.threadId));
+ }
+ async function timelinePage(owner,notes,state){
+  let [start,turnId,noteId]=state??[null,null,notes[0]?.id??null];
+  let raw,turns=[];
+  // Resume at the first unconsumed identity. An append can shift a raw
+  // provider page, including the latest page whose cursor is null.
+  const visited=new Set();
+  if(!state||start||turnId){
+   do{
+    if(visited.has(start))throw Error('Invalid provider history cursor');
+    visited.add(start);
+    raw=await nativePage(owner,start);
+    turns=nativeTurns(owner,raw).reverse();
+    if(!turnId)break;
+    const index=turns.findIndex(turn=>turn.id===turnId);
+    if(index>=0){turns=turns.slice(index);break;}
+    if(!raw.cursor)throw Error('History changed; reopen the latest page');
+    start=raw.cursor;
+   }while(true);
+  }
+  let n=noteId===null?notes.length:notes.findIndex(note=>note.id===noteId),i=0;
+  if(n<0)throw Error('History changed; reopen the latest page');
+  const page=[];
+  while(page.length<pageSize){
+   // A later provider page may precede the remaining notes.
+   if(!turns[i]&&raw?.cursor)break;
+   if(notes[n]&&(!turns[i]||notes[n].items[0].createdAt>=nativeTurnTime(turns[i])))page.push(notes[n++]);
+   else if(turns[i])page.push(turns[i++]);
+   else break;
+  }
+  const pending=turns[i]?.id??null,cursor=pending?start:raw?.cursor??null,nextNote=notes[n]?.id??null;
+  const before=pending||cursor||nextNote?cursorFor(owner,'timeline',[cursor,pending,nextNote]):null;
+  return present(owner,page.reverse(),before,!state,agents.historySession(owner.provider,owner.threadId));
  }
  async function page(value){
   if(!recordShape(value,['conversationId','before']))throw Error('Invalid history page request');
   const owner=conversation(value.conversationId),cursor=readCursor(owner,value.before);
-  if(cursor.kind!=='local')return mode(owner,async()=>nativeDisplay(owner,await nativePage(owner,cursor.value),cursor.value),async()=>{
-   if(cursor.kind==='native')throw Error('History changed; reopen the latest page');
+  if(cursor.kind!=='local')return mode(owner,async()=>{
+   const notes=desktopNotificationTurns(catalog,owner.provider,owner.threadId);
+   if(cursor.kind==='timeline'||!cursor.kind&&notes.length)return timelinePage(owner,notes,cursor.value);
+   return nativeDisplay(owner,await nativePage(owner,cursor.value),cursor.value);
+  },async()=>{
+   if(cursor.kind)throw Error('History changed; reopen the latest page');
    const saved=savedPage(owner);
    if(saved)return saved;
    const turns=await localTurns(owner);
@@ -226,10 +275,12 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
  }
  async function nativeFind(owner,turnId,itemsView='summary'){
   let cursor,atLatest=true;
+  const visited=new Set();
   do{
    const value=await nativePage(owner,cursor,itemsView);
    if(value.turns.some(turn=>turn.id===turnId))return {...value,atLatest};
-   if(value.cursor&&value.cursor===cursor)throw Error('Invalid provider history cursor');
+   if(value.cursor&&visited.has(value.cursor))throw Error('Invalid provider history cursor');
+   visited.add(value.cursor);
    cursor=value.cursor;atLatest=false;
   }while(cursor);
   return null;
@@ -239,6 +290,20 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   const anchor=anchorRequest(value),owner=conversation(anchor.conversationId),live=liveTurn(owner,anchor.turnId);
   if(live?.items.some(item=>!anchor.itemId||item.id===anchor.itemId))return page({conversationId:owner.id});
   return mode(owner,async()=>{
+   const notes=desktopNotificationTurns(catalog,owner.provider,owner.threadId);
+   if(notes.length){
+    let state;
+    const visited=new Set();
+    do{
+     const found=await timelinePage(owner,notes,state);
+     if(found.turns.some(turn=>turn.id===anchor.turnId))return found;
+     if(!found.before)break;
+     if(visited.has(found.before))throw Error('Invalid provider history cursor');
+     visited.add(found.before);
+     state=readCursor(owner,found.before).value;
+    }while(state);
+    throw Error('This history location is no longer available');
+   }
    const found=await nativeFind(owner,anchor.turnId);
    if(!found)throw Error('This history location is no longer available');
    return nativeDisplay(owner,found,!found.atLatest);
@@ -251,13 +316,15 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
  }
  async function nativeItems(owner,turnId,onItem,{limit=25,sortDirection='asc'}={}){
   let cursor;
+  const visited=new Set();
   do{
    const result=await nativeList('thread/items/list',{threadId:owner.threadId,...turnId?{turnId}:{},limit,sortDirection,...cursor?{cursor}:{}});
    const {response}=result;limit=result.limit;
    if(!Array.isArray(response?.data)||response.data.length>limit||response.data.some(entry=>!exactId(entry.turnId)||turnId&&entry.turnId!==turnId||!entry.item))throw Error('Invalid provider history items');
    assertUnchanged(owner);
    for(const entry of response.data)if(onItem(entry)===false)return true;
-   if(response.nextCursor&&(typeof response.nextCursor!=='string'||response.nextCursor===cursor))throw Error('Invalid provider item cursor');
+   if(response.nextCursor!=null&&(typeof response.nextCursor!=='string'||visited.has(response.nextCursor)))throw Error('Invalid provider item cursor');
+   visited.add(response.nextCursor);
    cursor=response.nextCursor;
   }while(cursor);
   return false;
@@ -283,6 +350,10 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   return found?.id??null;
  }
  async function exactTurn(owner,turnId,{full=false}={}){
+  if(turnId.startsWith('service:')){
+   const note=desktopNotificationTurns(catalog,owner.provider,owner.threadId).find(turn=>turn.id===turnId);
+   if(note)return note;
+  }
   const live=liveTurn(owner,turnId);
   if(live?.status==='inProgress')return live;
   return mode(owner,async()=>{
@@ -303,11 +374,15 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   return sanitizeProtocolTranscript({turn:{id:anchor.turnId,items:[item]}}).turn.items[0];
  }
  async function freshIndex(owner){
-  return mode(owner,async()=>{
-   const all=[];
-   try{await nativeItems(owner,null,({turnId,item})=>{all.push(...indexedRows([{id:turnId,items:[item]}]));});return all.reverse();}
-   catch(error){if(!unsupported(error))throw error;return indexedRows(await localTurns(owner)).reverse();}
-  },async()=>indexedRows(await localTurns(owner)).reverse());
+  if(nativeEnabled(owner)){
+   const all=[],notes=desktopNotificationTurns(catalog,owner.provider,owner.threadId),noteIds=new Set(notes.map(turn=>turn.id));
+   try{await nativeItems(owner,null,({turnId,item})=>{
+    if(item.type!=='serviceMessage'||!noteIds.has(item.id))all.push(...indexedRows([{id:turnId,items:[item]}]));
+   });
+    return [...indexedRows(notes),...all.reverse()];}
+   catch(error){if(!unsupported(error))throw error;}
+  }
+  return indexedRows(await localTurns(owner)).reverse();
  }
  function index(owner){
   const stamp=revisions.get(owner.id)||0,cached=indices.get(owner.id);
@@ -372,6 +447,7 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   const work=(async()=>{
    const turn=await exactTurn(owner,anchor.turnId);
    if(!turn||anchor.itemId&&!turn.items.some(item=>item.id===anchor.itemId))throw Error('This history location is no longer available');
+   if(turn.id.startsWith('service:')&&turn.items.every(item=>item.type==='serviceMessage'))throw Error('Select a user message or reply with text');
    if(turn.status==='inProgress')throw Error('Wait until this reply reaches a terminal state');
    let thread,excerpt,kind='fork';
    if(value.revision===undefined&&nativeEnabled(owner)&&!turn.id.startsWith('legacy-turn:')){

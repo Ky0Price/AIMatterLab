@@ -7,12 +7,14 @@ import {prepareSshServiceResourcesAsync,shippedSshServiceManifest} from './ssh-s
 import {safeSshServiceError,safeSshServicePhase,safeSshServiceProgress} from './ssh-service-state.mjs';
 import {sameRegistrationIdentity} from './ssh-service-registration.mjs';
 import {assertTaskWorker} from '../../../contracts/compute/task-worker-binding.mjs';
+import {checkJobFormatUpdate} from '../../../contracts/compute/worker-job-format.mjs';
 const object=v=>!!v&&typeof v==='object'&&!Array.isArray(v),id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(v);
 const fail=code=>{throw Error(code);};
 const exact=(v,keys,required=keys)=>{if(!object(v)||Object.keys(v).some(k=>!keys.includes(k))||required.some(k=>!Object.hasOwn(v,k)))fail('ssh_service_invalid_request');};
 export function normalizeSshServiceHealth(value){
  const v=value?.health||value?.service?.health||value?.service||value,h=v?.hostIdentity||v?.host_identity||{hostname:v?.hostname,uid:v?.uid,machineId:v?.machineId},runtimeId=v?.runtimeId||v?.runtime_id;
  if(!object(v)||v.name!=='gpu-sampling-studio'||v.execution_policy!=='desktop-review-v1'||typeof v.root!=='string'||!v.root.startsWith('/')||typeof v.runtime!=='string'||!v.runtime.startsWith('/')||!(/^[a-f0-9]{20}$/).test(runtimeId||'')||typeof h.hostname!=='string'||!h.hostname||h.hostname.length>255||!Number.isSafeInteger(h.uid)||h.uid<0||typeof h.machineId!=='string'||!h.machineId||h.machineId.length>256||!Number.isInteger(v.port)||v.port<1024||v.port>65535)fail('ssh_service_identity_unavailable');
+ if(v.job_record_schema!==undefined&&(!Number.isSafeInteger(v.job_record_schema)||v.job_record_schema<1))fail('ssh_service_identity_unavailable');
  const report={name:v.name,version:v.version,root:v.root,runtime:v.runtime,execution_policy:v.execution_policy,port:v.port,runtimeId,hostIdentity:{hostname:h.hostname,uid:h.uid,machineId:h.machineId},transport:'ssh-connection',ssh_service:true};
  if(v.locations!==undefined){try{report.locations=checkedSshLocations(v.locations);}catch{fail('ssh_service_identity_unavailable');}}
  const manifest=v.runtimeManifestSha256||v.runtime_manifest_sha256;if(manifest!==undefined){if(!/^[a-f0-9]{64}$/.test(manifest)||manifest.slice(0,20)!==runtimeId)fail('ssh_service_identity_unavailable');report.runtimeManifestSha256=manifest;}
@@ -177,7 +179,9 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
   const ticket=resource.capture(),owner=structuredClone(current()),previousGrant=hasCurrentGrant(scope(owner)?.provider)?grant:null,previousGrantIntent=grantIntent;
   const previousIdentity=structuredClone(worker.identity);
   const fresh=()=>{resource.assertCurrent(ticket);if(!equal(owner,current()))fail('ssh_service_context_changed');profiles.read({id:data.profileId,version:data.profileVersion});};
-  updatingGrant=previousGrant;const operation=(async()=>{fresh();const origin=await connections.prepareServiceUpdate({connectionId:owned.connectionId,serviceId:owned.serviceId});fresh();origin.assertCurrent();if(record!==owned||owned.status!=='connected')fail('ssh_service_context_changed');const mayRestoreGrant=previousGrant&&grant===previousGrant&&hasCurrentGrant(previousGrant.provider);
+  updatingGrant=previousGrant;const operation=(async()=>{fresh();
+   await checkJobFormatUpdate(owned.health,()=>worker.request('GET','/api/maintenance/job-activity'));fresh();
+   const origin=await connections.prepareServiceUpdate({connectionId:owned.connectionId,serviceId:owned.serviceId});fresh();origin.assertCurrent();if(record!==owned||owned.status!=='connected')fail('ssh_service_context_changed');const mayRestoreGrant=previousGrant&&grant===previousGrant&&hasCurrentGrant(previousGrant.provider);
    const closed=await disconnect({connectionId:owned.connectionId,attemptId:owned.attemptId});if(closed.status!=='disconnected'||closed.serviceActive!==false)return closed;
    fresh();origin.assertCurrent();updateOrigins.add(origin);const result=await connect(data,{terminalSessionId:origin.sessionId,conversationChannel:origin.conversationChannel===true,updateOrigin:origin});fresh();origin.assertCurrent();
    if(result.workflowReady&&onRuntimeUpdated&&previousIdentity?.runtimeId!==worker.identity?.runtimeId){

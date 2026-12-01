@@ -107,6 +107,33 @@ test('upsert receipts must match the requested key and delegation as well as the
   assert.equal((await controller.upsert(data)).key, 'morning');
 });
 
+test('a replacement indexes only the original delegation and accepts its exact authorized mutation receipt', async t => {
+  const f = fixture(t), controller = f.create();
+  const live = f.source('replacement','new-channel');
+  const original = {...f.source('origin','new-channel'), profileId:live.profileId, existingSchedulesOnly:true};
+  f.state.sources = [live,original];
+  const row = plan({key:'poll',delegationId:'turn'});
+  f.state.schedules = [row];
+  f.state.runs = [
+    {id:scope.runId,projectId:scope.projectId}, {id:'child',projectId:scope.projectId,scheduleId:row.id},
+    {id:'unrelated',projectId:scope.projectId}, {id:'other-project',projectId:'elsewhere',scheduleId:row.id},
+  ];
+  await f.start(controller);
+  assert.deepEqual(controller.snapshot().sources.find(entry=>entry.id==='origin').runs.map(run=>run.id),[scope.runId,'child']);
+  const data={sourceId:'replacement',kind:'poll',scope,key:'poll',delegationId:'turn',mutationId:'lost-reply'};
+  const replay=await controller.upsert(data,scoped(async()=>structuredClone(row)));
+  assert.equal(replay.id,row.id);
+  assert.equal(controller.snapshot().sources.find(entry=>entry.id==='replacement').schedules.length,0);
+  await assert.rejects(controller.upsert({...data,sourceId:'origin'}),/not_in_original_source/);
+  const edit={...data,sourceId:'origin',scheduleId:row.id,expectedRevision:row.revision};
+  const edited={...row,revision:2,stateRevision:2};
+  assert.equal((await controller.upsert(edit,scoped(async()=>edited))).revision,2);
+  assert.equal((await controller.upsert(edit,scoped(async()=>edited))).revision,2);
+  const wrong={...original,profileId:'other-workspace'};
+  f.state.sources=[live,wrong];
+  await assert.rejects(controller.upsert(data,scoped(async()=>row)),/unverified_reply/);
+});
+
 test('only a due budget or an active receipt dispatches after normal discovery', async t => {
   const f = fixture(t);
   f.state.sources = [f.source()];

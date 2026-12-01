@@ -25,6 +25,35 @@ function historyBridge(provider='qwen'){
 }
 function update(bridge,sessionUpdate,values={}){bridge.update({sessionId:'session',update:{sessionUpdate,...values}});}
 
+test('Kimi ACP native question forms return selected labels and arrays in the original elicitation response',()=>{
+ const {bridge,events}=historyBridge('kimi'),sent=[];
+ bridge.send=value=>sent.push(value);
+ bridge.activeTurns.set('session','turn');
+ const oneOf=['Energy','Trajectory'].map(label=>({const:label,title:label,description:'Review '+label}));
+ try{
+  const params={mode:'form',sessionId:'session',toolCallId:'native/ask',
+   message:'Which result?\nWhich frames?',requestedSchema:{type:'object',required:['q0','q1'],properties:{
+    q0:{type:'string',title:'Result',oneOf},q1:{type:'array',title:'Frames',minItems:1,items:{anyOf:oneOf}}
+   }}};
+  bridge.receive({id:31,method:'elicitation/create',params});
+  const question=events.at(-1);
+  assert.equal(question.method,'item/tool/requestUserInput');assert.equal(question.id,31);
+  assert.equal(question.params.threadId,'session');assert.equal(question.params.turnId,'turn');
+  assert.deepEqual(question.params.questions.map(q=>[q.id,q.question,q.multiSelect]),[['q0','Which result?',false],['q1','Which frames?',true]]);
+  assert.throws(()=>bridge.respond(31,{answers:{q0:{answers:['unknown']}}}),/Select the offered/);
+  assert.equal(sent.length,0);
+  bridge.respond(31,{answers:{q0:{answers:['Trajectory']},q1:{answers:['Trajectory','Energy']}}});
+  assert.deepEqual(sent,[{id:31,result:{action:'accept',content:{q0:'Trajectory',q1:['Energy','Trajectory']}}}]);
+  assert.throws(()=>bridge.respond(31,{}),/resolved/);
+  bridge.receive({id:33,method:'elicitation/create',params});
+  assert.equal(events.at(-1).params.canDismiss,true);
+  bridge.respond(33,{action:'cancel'});assert.deepEqual(sent.at(-1),{id:33,result:{action:'cancel'}});
+  bridge.receive({id:32,method:'session/request_permission',params:{sessionId:'session',toolCall:{title:'AskUserQuestion',toolCallId:'other',content:[{type:'content',content:{type:'text',text:'Which run?'}}]},options:[{optionId:'q0_opt_0',name:'Existing',kind:'allow_once'}]}});
+  assert.equal(events.at(-1).params.message,'Which run?');bridge.respond(32,{optionId:'q0_opt_0'});
+  assert.deepEqual(sent.at(-1),{id:32,result:{outcome:{outcome:'selected',optionId:'q0_opt_0'}}});
+ }finally{bridge.close();}
+});
+
 test('ACP thread/read retains tool input, failure receipts and original turn ordering',async()=>{
  const {bridge,events}=historyBridge();try{
   update(bridge,'user_message_chunk',{content:{type:'text',text:'prepare an input'}});

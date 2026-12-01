@@ -17,6 +17,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from linux_capabilities import fixture_ssh_identity
 
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE))
@@ -130,6 +131,9 @@ class ManifestTests(unittest.TestCase):
 class SameHostTests(unittest.TestCase):
     def setUp(self):
         from studio_worker.compute.service import Service
+        host = patch('studio_worker.compute.ssh_service.identity', fixture_ssh_identity)
+        host.start()
+        self.addCleanup(host.stop)
         self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name)
         self.data = self.root / 'service'; self.data.mkdir()
         (self.data / 'ssh-service.json').write_text(json.dumps({'schema_version': 1, 'profile_id': 'fixture', 'role': 'ssh-login-service'}))
@@ -206,7 +210,16 @@ class SameHostTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == 'posix', 'Linux owned daemon integration')
 class DaemonTests(unittest.TestCase):
+    def test_missing_host_identity_refuses_ssh_service(self):
+        from studio_worker.compute.ssh_service import identity
+        with patch.object(Path, 'read_text', return_value='\n'):
+            with self.assertRaisesRegex(ValueError, 'host identity unavailable'):
+                identity('/owned')
+
     def test_real_staged_worker_reuses_owned_socket_and_does_not_export_tokens(self):
+        machine = Path('/etc/machine-id')
+        if not machine.exists() or not machine.read_text().strip():
+            self.skipTest('Real SSH service requires a stable /etc/machine-id on this host')
         value = payload()
         with socket.socket() as reserve:
             reserve.bind(('127.0.0.1', 0)); value['port'] = reserve.getsockname()[1]

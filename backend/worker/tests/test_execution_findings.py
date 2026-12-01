@@ -44,6 +44,17 @@ class ExecutionFindings(unittest.TestCase):
         self.assertTrue(submitted['execution_check']['required'])
         self.assertEqual(submitted['execution_check']['status'],'passed')
 
+    def test_broken_python_driver_is_reported_before_submission_and_a_corrected_snapshot_can_run(self):
+        (self.inputs/'run.py').write_text("if :\n")
+        broken = self.prepare()
+        with self.assertRaisesRegex(ValueError, "Python driver cannot compile.*run.py"):
+            self.service.submit(broken['id'])
+        actual = self.service.store.run(broken['id'])
+        self.assertEqual(actual['status'], 'draft')
+        self.assertIn('line 1', actual['execution_check']['message'])
+        fixed = self.service.revise(broken['id'], {'idempotency_key':'repaired'}, {'run.py':"print('fixture')\n"})
+        self.assertEqual(self.service.submit(fixed['id'])['status'], 'queued')
+
     def test_existing_project_authorization_is_still_required(self):
         from studio_worker.transport.http_handler import error_result
         from studio_worker.transport.mcp import mcp_tool_call
@@ -253,7 +264,7 @@ class ExecutionFindings(unittest.TestCase):
             self.assertNotIn('report', check)
             self.assertIn('execution-check.json', {item['path'] for item in manifest['omitted_outputs']})
 
-    def test_export_distinguishes_unrecorded_evidence_from_a_recorded_not_run_check(self):
+    def test_export_distinguishes_unrecorded_evidence_from_checked_execution_prerequisites(self):
         _, run = self.native_run(); request = {'run_id':run['id']}
         legacy = dispatch(self.service, 'POST', '/api/run/export', request, True)
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(legacy['base64']))) as archive:
@@ -261,7 +272,8 @@ class ExecutionFindings(unittest.TestCase):
             self.assertNotIn('execution_check', execution)
             self.assertNotIn('provenance', execution)
         submitted = dispatch(self.service, 'POST', '/api/run/submit', request, True)
-        self.assertEqual(submitted['execution_check']['status'], 'not_run')
+        self.assertEqual(submitted['execution_check']['status'], 'passed')
+        self.assertEqual(submitted['execution_check']['report']['native_runtime']['status'], 'not_run')
         observed = dispatch(self.service, 'POST', '/api/run/export', request, True)
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(observed['base64']))) as archive:
             execution = json.loads(archive.read('reproduction.json'))['execution']

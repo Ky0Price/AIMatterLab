@@ -264,7 +264,12 @@ class ToolWorkflows:
                     step.update(status=run['status'], run_status=run['status'], reason=None)
                     return self._response(self._save(execution))
             except Exception as error:
-                phase = step['status']; step.update(status='unknown' if phase == 'submitting' else 'stale' if isinstance(error, StaleWorkflow) else 'failed', reason=str(error)[:2000])
+                phase = step['status']
+                if phase == 'submitting':
+                    status = 'prepared' if getattr(error, 'run_operation_not_started', False) else 'unknown'
+                else:
+                    status = 'stale' if isinstance(error, StaleWorkflow) else 'failed'
+                step.update(status=status, reason=str(error)[:2000])
                 self._save(execution); raise
 
     def _refresh(self, execution):

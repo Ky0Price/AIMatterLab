@@ -1,5 +1,7 @@
 """Private single-thread PTY helper. JSONL pipes only; no transcript or shell."""
 import base64
+import array
+import errno
 import fcntl
 import json
 import os
@@ -40,6 +42,29 @@ def emit(value):
 
 def _signal_stop(_number, _frame):
     raise _Stop()
+
+
+def _private_terminal(fd):
+    """Disable input echo before any authentication input is accepted."""
+    echo = termios.ECHO | termios.ECHONL
+    try:
+        settings = termios.tcgetattr(fd)
+        settings[3] &= ~echo
+        termios.tcsetattr(fd, termios.TCSANOW, settings)
+        if termios.tcgetattr(fd)[3] & echo:
+            raise OSError('Private terminal echo remains enabled')
+    except termios.error as error:
+        # Some Linux libc versions use a newer ioctl which WSL 1 lacks.
+        # TCGETS/TCSETS preserve the native kernel termios on x86-64 and arm64.
+        if error.args[0] != errno.ENOTTY or sys.platform != 'linux' or os.uname().machine not in ('x86_64','aarch64'):
+            raise
+        flags = array.array('I', [0] * 16)
+        fcntl.ioctl(fd, termios.TCGETS, flags)
+        flags[3] &= ~echo
+        fcntl.ioctl(fd, termios.TCSETS, flags)
+        fcntl.ioctl(fd, termios.TCGETS, flags)
+        if flags[3] & echo:
+            raise OSError('Private terminal echo remains enabled')
 
 
 def _first_line(descriptor):
@@ -116,18 +141,31 @@ def main():
             any(not isinstance(x, str) or len(x) > 8192 or '\0' in x for x in argv) or
             not argv[0].startswith('/')):
         raise _Stop()
-    pid, master = pty.fork()
+    setup_read, setup_write = os.pipe()
+    try:
+        pid, master = pty.fork()
+    except BaseException:
+        os.close(setup_read)
+        os.close(setup_write)
+        raise
     if pid == 0:
         try:
+            os.close(setup_read)
             for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
                 signal.signal(number, signal.SIG_DFL)
+            _private_terminal(0)
+            os.write(setup_write, b'1')
+            os.close(setup_write)
             os.execv(argv[0], argv)
         finally:
             os._exit(127)
+    os.close(setup_write)
     child_identity = process_identity(pid)
     queued = bytearray()
     try:
-        if not child_identity:
+        with os.fdopen(setup_read,'rb', buffering=0) as ready:
+            private = ready.read(1) == b'1'
+        if not private or not child_identity:
             raise _Stop()
         os.set_blocking(master, False)
         emit({'type': 'started', 'identity': child_identity})

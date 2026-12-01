@@ -125,7 +125,7 @@ import {registerConversationHistory} from './platform/conversation-history-route
 import {providerId} from '../agent/providers/contracts.mjs';
 import { WorkerClient } from "../agent/tools/worker-client.mjs";
 import {readWorkerStatus} from '../backend/main/compute/worker-status.mjs';
-import {bindBundledWorkerRuntimeId,taskForRecordIndex} from "../backend/main/compute/worker-service-version.mjs";
+import {bindBundledWorkerRuntimeId,taskForRecordIndex,requestClusterDetailFromSource} from "../backend/main/compute/worker-service-version.mjs";
 import {restoreTaskWorker} from '../backend/main/compute/worker-restore.mjs';
 import {updateDraftWorker} from '../backend/main/workspace/update-draft-worker.mjs';
 import {createBaseWorkspace,baseWorkspaceTool} from '../backend/main/workspace/base-workspace.mjs';
@@ -391,7 +391,8 @@ for(const action of ['preview','confirm','list','snapshot','evidence'])handle('t
 const lastCompute=catalog.get('worker-binding','last-explicit');
 const computeProfiles=createComputeProfiles({catalog,guideRoot:path.join(app.getPath('userData'),'ssh-service-environments'),initialWsl:lastCompute?.kind!=='ssh'&&validExplicitBinding(lastCompute,settings)?{distribution:lastCompute.distribution,root:lastCompute.root,port:lastCompute.port,intent:lastCompute.intent||'standard'}:undefined});
 for(const profile of computeProfiles.list())resourceActivity.style(profile);
-const serviceRegistration=createSshServiceRegistration({catalog,profiles:computeProfiles,legacyBinding:()=>catalog.get('worker-binding','last-explicit')});
+const serviceRegistration=createSshServiceRegistration({catalog,profiles:computeProfiles,legacyBinding:()=>catalog.get('worker-binding','last-explicit'),
+ resolveHistoricalWorkspace:proof=>resourceWorkspace.resolveHistoricalWorkspace(proof)});
 handle('compute.profiles.list',value=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length)throw Error('Invalid connection listing');return {profiles:computeProfiles.list(),serviceRegistrations:serviceRegistration.list().map(({profileId,profileVersion,status})=>({profileId,profileVersion,status})),inUseProfileIds:[...new Set([...(sharedTerminal?.inUseProfileIds()||[]),...(managedResources?.snapshot().filter(row=>row.kind==='ssh').map(row=>row.profileId)||[])])],...worker.connection&&!worker.connecting&&!worker.restoring&&worker.identity&&worker.identity.kind!=='ssh'&&worker.connectionTarget?{activeLocal:{distribution:worker.identity.distribution,root:worker.identity.root,requestedRoot:worker.connectionTarget.requestedRoot,port:worker.connectionTarget.port}}:{},defaults:{distribution:settings.distribution,root:settings.workerRoot,port:settings.workerPort,ssh_client:process.platform==='win32'?path.join(process.env.SystemRoot||'C:\\Windows','System32','OpenSSH','ssh.exe'):'/usr/bin/ssh'}};});
 handle('compute.profiles.read',value=>computeProfiles.read(value));
 function selectedSshBinding(profile){const owner=workflowContext.current(),task=owner?.taskId?taskRecords.read(owner.taskId):null;return task?taskWorkerSource(task)?.binding:owner?.taskId?null:globalSshBindingForProfile(profile,catalog.get('worker-binding','last-explicit'));}
@@ -485,9 +486,11 @@ handle('compute.sshService.disconnect',async value=>{conversationTerminals.servi
 handle('compute.resource.status',async value=>{const result=await computeResource.status(value);return result.kind==='ssh-connection'&&result.authentication==='verified'?{...result,canAcquireConversationTerminal:conversationTerminals.canAcquire(agents.active)}:result;});
 async function publishComputeResourceChange(before,result,preservedConnectionId){
  const after=computeResource.capture();
+ if((result.selectionId??null)!==(after.selection?.selectionId??null))throw Error('compute_resource_selection_changed');
  if(before.revision!==after.revision||JSON.stringify(before.selection)!==JSON.stringify(after.selection)){
   if(before.selection?.connectionId)conversationTerminals.detachConnection(before.selection.connectionId);
   await sshService.resourceChanged(preservedConnectionId);
+  computeResource.assertCurrent(after);
   for(const provider of ['codex','kimi','qwen','deepseek','compatible']){worker.revokeProvider(provider);terminalMcp?.revokeProvider(provider);}
  }
  emit('studio:event',{method:'studio/computeResourceChanged',params:result});
@@ -795,7 +798,27 @@ handle('compute.setup',async data=>configureCompute(data||{}));
 const computeConnection=createComputeConnection({worker,profiles:computeProfiles,records:taskRecords,catalog,settings:()=>settings,selection:()=>workflowContext.current(),selectionEpoch:()=>workflowContext.revision(),source:()=>({path:workerSource,id:worker.bundledRuntimeId}),beforeSwitch:assertLegacyWorkerIdle,bindFreshSources:bindSources,saveSettings:target=>{settings=catalog.put('settings','main',{...settings,distribution:target.distribution,workerRoot:target.workerRoot,workerPort:target.workerPort});},remember:(target,evidence)=>{const value={version:1,distribution:worker.identity?.distribution,root:worker.identity?.root,port:target.workerPort,intent:evidence.intent||'standard',settingsSignature:workerSettingsSignature(settings),checkedAt:evidence.checkedAt,...evidence.serviceVersion==='current'?{sourceIdentity:{runtimeId:worker.bundledRuntimeId}}:{}};if(!validExplicitBinding(value,settings)||worker.connection?.health?.root!==value.root||worker.connectionTarget?.port!==value.port)throw Error('Verified connection receipt changed');catalog.put('worker-binding','last-explicit',value);},onConnected:view=>{emit('studio:event',{method:'studio/workerConnected',params:{}});void managedWorkbench.publishLocal(worker,view?.profileId).catch(()=>emit('studio:event',{method:'studio/managedActivity'}));}});
 handle('compute.connection.plan',value=>computeConnection.plan(value));
 handle('compute.connection.status',value=>computeConnection.status(value));
-handle('compute.connection.connect',async value=>{assertLegacyWorkerIdle();if(computeResource.peek()){const state=typeof computeResource.status==='function'?await computeResource.status({}):null;if(!state||state.status!=='unavailable'&&state.alive!==false)throw Error('请先在连接设置明确选择本地计算资源；后台 SSH 通道会保留。');if(state.selectionId&&computeResource.peek()?.selectionId===state.selectionId){computeResource.clear({selectionId:state.selectionId});emit('studio:event',{method:'studio/computeResourceChanged'});}}await sshService.resourceChanged();return computeConnection.connect(value);});
+async function connectToLocalResource(connect) {
+ assertLegacyWorkerIdle();
+ const before=computeResource.capture();
+ if(before.selection){
+  const state=await computeResource.status({});
+  computeResource.assertCurrent(before);
+  if(state.selectionId!==before.selection.selectionId||state.status!=='unavailable'&&state.alive!==false)
+   throw Error('请先在连接设置明确选择本地计算资源；后台 SSH 通道会保留。');
+  assertLegacyWorkerIdle();
+  const cleared=computeResource.clear({selectionId:state.selectionId});
+  const local=computeResource.capture();
+  await publishComputeResourceChange(before,cleared);
+  computeResource.assertCurrent(local);
+ }else{
+  await sshService.resourceChanged();
+  computeResource.assertCurrent(before);
+ }
+ assertLegacyWorkerIdle();
+ return connect();
+}
+handle('compute.connection.connect',value=>connectToLocalResource(()=>computeConnection.connect(value)));
 handle('compute.connection.cancel',value=>computeConnection.cancel(value));
 const sshConnection=createSshConnection({worker,selection:()=>workflowContext.current(),revision:()=>workflowContext.revision(),sourceScope:request=>sshTaskSource(taskRecords,()=>workflowContext.current(),request),assertSource:request=>assertSshSource(sshTaskSource(taskRecords,()=>workflowContext.current(),request),worker),validateRunReceipt:(request,receipt)=>{const proof=sshTaskSource(taskRecords,()=>workflowContext.current(),request);assertSshSource(proof,worker);if(proof?.preparedProject&&proof.preparedProject!==receipt.projectId)throw Error('original_run_changed');},beforeStart:assertIdleAgent,observeWorker:()=>readWorkerStatus(worker,()=>settings)});
 handle('ssh.auth.plan',(value,event)=>sshConnection.plan(value,event));
@@ -809,12 +832,16 @@ handle('ssh.tunnel.plan',(value,event)=>sshConnection.tunnelPlan(value,event));
 handle('ssh.tunnel.start',(value,event)=>sshConnection.tunnelStart(value,event));
 handle('ssh.tunnel.status',(value,event)=>sshConnection.tunnelStatus(value,event));
 handle('ssh.tunnel.close',(value,event)=>sshConnection.tunnelClose(value,event));
-handle('worker.connect',async()=>{assertLegacyWorkerIdle();if(computeResource.peek()){const state=typeof computeResource.status==='function'?await computeResource.status({}):null;if(!state||state.status!=='unavailable'&&state.alive!==false)throw Error('请先在连接设置明确选择本地计算资源；后台 SSH 通道会保留。');if(state.selectionId&&computeResource.peek()?.selectionId===state.selectionId){computeResource.clear({selectionId:state.selectionId});emit('studio:event',{method:'studio/computeResourceChanged'});}}await sshService.resourceChanged();const target={...settings},result=await worker.connect(target,workerSource),receipt=explicitWorkerReceipt(worker,target);await bindSources();await rememberExplicitWorker({catalog,worker,settings:()=>settings},receipt);discoverCompute();await managedWorkbench.publishLocal(worker);emit('studio:event',{method:'studio/workerConnected',params:{}});return result;});
+handle('worker.connect',()=>connectToLocalResource(async()=>{const target={...settings},result=await worker.connect(target,workerSource),receipt=explicitWorkerReceipt(worker,target);await bindSources();await rememberExplicitWorker({catalog,worker,settings:()=>settings},receipt);discoverCompute();await managedWorkbench.publishLocal(worker);emit('studio:event',{method:'studio/workerConnected',params:{}});return result;}));
 handle('worker.status',()=>readWorkerStatus(worker,()=>settings));
 handle('worker.restore',value=>restoreTaskWorker({records:taskRecords,catalog,worker,settings:()=>settings,selection:()=>workflowContext.current(),selectionEpoch:()=>workflowContext.revision(),selectedResource:()=>computeResource.peek()},value));
 handle('task.authoring.bindWorker',value=>{assertIdleAgent();return bindLegacyAuthoringWorker({records:taskRecords,worker,selection:()=>workflowContext.current(),settings:()=>settings},value).then(taskForRecordIndex);});
-handle('worker.request',async({method,target,data,projectScope}) => {
+handle('worker.request',async({method,target,data,projectScope,expectedSourceId}) => {
   assertRendererWorkerRoute(method,target);
+  if(expectedSourceId!==undefined){
+    if(projectScope!==undefined)throw Error('Invalid scoped worker request');
+    return requestClusterDetailFromSource(worker,method,target,data,expectedSourceId);
+  }
   const route=new URL(target,'http://127.0.0.1').pathname;
   if(projectScope!==undefined){
     const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(value);

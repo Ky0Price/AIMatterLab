@@ -110,7 +110,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  new Function('require','module','exports','localStorage','window','document','crypto','setInterval','clearInterval','requestAnimationFrame','cancelAnimationFrame',compiled)(require,module,module.exports,storage,window,document,{randomUUID},()=>1,()=>{},()=>1,()=>{});
  function render(){cursor=0;dirty=false;tree=module.exports.App();}
  async function flush(){for(let i=0;i<20;i++){while(pending.length)pending.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
- function all(node){if(Array.isArray(node))return node.flatMap(all);if(!node||typeof node!=='object')return [];return [node,...all(node.props?.children)];}
+ function all(node){if(Array.isArray(node))return node.flatMap(all);if(!node||typeof node!=='object')return [];return [node,...all(node.props?.summary),...all(node.props?.children)];}
  function find(predicate){const node=all(tree).find(predicate);if(!node)throw Error('App fixture node not found');return node;}
  function text(node){if(Array.isArray(node))return node.map(text).join('');if(node===null||node===undefined||typeof node==='boolean')return '';if(typeof node!=='object')return String(node);return text(node.props?.children);}
  function emit(event){for(const listener of [...listeners])listener(event);}

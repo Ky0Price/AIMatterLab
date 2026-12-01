@@ -11,6 +11,35 @@ export async function frontendChatExperienceCases({check,out}){
  async function narrow(page){await page.evaluate(()=>{const root=document.getElementById('root');root.style.width='320px';root.style.maxWidth='320px';root.style.height='720px';root.style.margin='0 auto';const style=document.documentElement.style;style.setProperty('--ui-min-font','18px');style.setProperty('--ui-scale',String(18/13));style.setProperty('--chat-font-size','28px');return window.chatRender({width:320});});}
  async function readableLayout(page){const layout=await page.evaluate(()=>{const panel=document.querySelector('.agent-panel'),composer=document.querySelector('.composer'),input=composer.querySelector('textarea'),root=document.getElementById('root'),proposal=document.querySelector('.agent-prompt-proposal');return {width:panel.getBoundingClientRect().width,inputHeight:input.getBoundingClientRect().height,inputFont:parseFloat(getComputedStyle(input).fontSize),composerBottom:composer.getBoundingClientRect().bottom,rootBottom:root.getBoundingClientRect().bottom,proposalHeight:proposal?.getBoundingClientRect().height||0,overflow:[panel,composer,proposal].filter(Boolean).map(node=>node.scrollWidth-node.clientWidth)};});assert.equal(Math.round(layout.width),320);assert(layout.inputHeight>=108,'large chat text must retain two complete editable lines');assert(layout.inputFont>=28);assert(layout.composerBottom<=layout.rootBottom+1);assert(layout.proposalHeight<=320);assert(layout.overflow.every(value=>value<=2));}
 
+ await check('chat-kimi-multiple-choice-composer',async page=>{
+  await setup(page);
+  await page.evaluate(()=>{
+   const threadId='fixture-thread',conversation={id:'kimi:'+threadId,provider:'kimi',threadId,name:'Kimi choice test',projectId:null,taskId:null};
+   window.__test.conversation=conversation;
+   const original=window.studio.invoke;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='agent.respond'){window.__chat.rpc.push(data);return {};}
+    if(method==='agent.rpc'&&['thread/read','thread/resume'].includes(data.method)){
+     return {thread:{id:threadId,turns:[]},studioSession:{threadId,busy:true,turnId:'turn',requests:[{provider:'kimi',id:19,method:'item/tool/requestUserInput',
+      params:{threadId,turnId:'turn',canDismiss:true,questions:[{id:'q0',question:'Which frames?',multiSelect:true,options:[{label:'First'},{label:'Last'}]}]}}]}};
+    }
+    return original(method,data);
+   };
+   return window.chatRender({sessionSelection:{nonce:'kimi',conversation}});
+  });
+  const card=page.getByTestId('agent-question-request'),first=card.getByRole('checkbox',{name:/First/}),last=card.getByRole('checkbox',{name:/Last/});
+  await last.click();await first.click();assert(await first.isChecked());assert(await last.isChecked());
+  assert.deepEqual(await page.evaluate(()=>window.__chat.rpc),[]);
+  await card.getByTestId('agent-question-submit').click();
+  await page.waitForFunction(()=>window.__chat.rpc.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.__chat.rpc[0]),{provider:'kimi',threadId:'fixture-thread',id:19,result:{answers:{q0:{answers:['First','Last']}}}});
+  await page.evaluate(()=>window.__test.events.forEach(listener=>listener({provider:'kimi',id:20,method:'item/tool/requestUserInput',
+   params:{threadId:'fixture-thread',turnId:'turn',canDismiss:true,questions:[{id:'q0',question:'Choose again?',options:[{label:'Review'}]}]}})));
+  await page.getByTestId('agent-question-dismiss').click();
+  await page.waitForFunction(()=>window.__chat.rpc.length===2);
+  assert.deepEqual(await page.evaluate(()=>window.__chat.rpc[1]),{provider:'kimi',threadId:'fixture-thread',id:20,result:{action:'cancel'}});
+ });
+
  await check('chat-experience-follow-up-steer-queue-stop-and-continue',async page=>{
   await setup(page);
   const first={provider:'codex',threadId:'fixture-thread'},second={provider:'codex',threadId:'other-thread'};

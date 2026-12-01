@@ -9,8 +9,9 @@ from studio_worker.workspace.roadmap_outputs import collect_outputs
 
 
 class MissingTools(ValueError):
-    def __init__(self, steps):
+    def __init__(self, steps, verified_steps=()):
         self.steps = steps
+        self.verified_steps = verified_steps
         super().__init__('Configure the tools used by these steps on this resource')
 
 

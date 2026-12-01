@@ -4,6 +4,43 @@ import {deferred,memoryStorage} from '../helpers/agent-hooks.mjs';
 import {runDetailHarness as harness} from '../helpers/run-detail-hooks.mjs';
 const collect=h=>h.calls.filter(c=>c.target==='/api/run/collect');
 
+test('an older pending continuation is linked deliberately and a same-ID job on another worker never inherits it',async t=>{
+ const storage=memoryStorage(),raw=JSON.stringify({key:'original-attempt',parameters:{checkpoint_files:['original.xyz']}});
+ storage.setItem('studio.resume.r',raw);
+ const h=harness({storage,props:{sourceScope:'worker-A'},request:async()=>({id:'continued'})});t.after(h.unmount);await h.flush();
+ assert.equal(h.button('续算').props.disabled,true);
+ const bind=h.button('已核对，将旧记录关联到此作业').props.onClick;
+ h.render({sourceScope:'worker-B'});await h.flush();bind();await h.flush();
+ assert.equal(storage.getItem('studio.resume.r'),raw);
+ h.click('旧记录属于其他作业，保留原记录');await h.flush();h.click('续算');await h.flush();
+ assert(h.button('创建续算草稿'));assert.equal(storage.getItem('studio.resume.r'),raw);
+ h.render({sourceScope:'worker-A'});await h.flush();h.click('已核对，将旧记录关联到此作业');await h.flush();
+ assert.deepEqual(h.calls,[]);assert.equal(storage.getItem('studio.resume.r'),null);
+ h.render({sourceScope:'worker-B'});await h.flush();h.click('续算');await h.flush();
+ assert(h.button('创建续算草稿'));assert(!h.text().includes('original.xyz'));
+ h.render({sourceScope:'worker-A'});await h.flush();h.click('续算');await h.flush();h.click('重试同一续算请求');await h.flush();
+ assert.equal(h.calls.length,1);assert.equal(h.calls[0].data.parameters.idempotency_key,'original-attempt');
+});
+
+test('changing the owner of a same-ID job starts its log at zero and clears the original output',async t=>{
+ let body='old source';const h=harness({observeLogs:true,props:{sourceScope:'worker-A'},request:async(_target,{offset})=>offset?{offset,text:''}:{offset:10,text:body}});
+ t.after(h.unmount);await h.flush();assert.match(h.text(),/old source/);
+ body='new source';h.render({sourceScope:'worker-B'});await h.flush();
+ assert.match(h.text(),/new source/);assert.doesNotMatch(h.text(),/old source/);
+ assert.equal(h.calls.filter(call=>call.data.offset===0).length,2);
+});
+
+test('a slow structure preview cannot replace the newly selected frame or accept an invalid index',async t=>{
+ const gate=deferred(),h=harness({request:async target=>target.endsWith('/collect')?{run:'r',artifacts:[{name:'trajectory.xyz',size:12}]}:target.endsWith('/file')?{text:'frame'}:gate.promise});
+ t.after(h.unmount);await h.flush();h.click('结果');await h.flush();h.nodes().find(n=>n.type==='button'&&h.text(n).startsWith('trajectory.xyz')).props.onClick();await h.flush();
+ h.click('结构预览');await h.flush();
+ const input=()=>h.nodes().find(node=>node.props?.className==='frame-input');
+ input().props.onChange({target:{value:'2'}});await h.flush();gate.resolve({atoms:['frame zero']});await h.flush();
+ assert(!h.nodes().some(node=>node.props?.data?.atoms?.includes('frame zero')));
+ input().props.onChange({target:{value:'-1'}});await h.flush();assert.equal(h.button('结构预览').props.disabled,true);
+ h.button('结构预览').props.onClick();await h.flush();assert.equal(h.calls.filter(call=>call.target==='/api/inspect').length,1);
+});
+
 test('read-only history allows observations while submit, validate, cancel, reconcile and resume handlers reject writes',async()=>{
  for(const status of ['draft','running','unknown','succeeded']){
   const h=harness({props:{readOnly:true,run:{id:'r',name:'Read-only saved run',engine:'gpumd.md',status,project_id:'p',environment_id:'e',directory:'/owned/r',parameters:{},validation:{},command:[],inputs:{},created_at:1}},request:async()=>({run:'r',artifacts:[]})});

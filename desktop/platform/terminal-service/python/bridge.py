@@ -373,6 +373,8 @@ def health_checked(legacy, root, runtime, port, phase):
     try:
         result = subprocess.run([sys.executable, '-B', str(runtime / 'bootstrap.py'), '--root', str(root), '--port', str(port)],
                                 cwd=str(runtime), env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=25)
+        if result.returncode and b'RuntimeError: job_format_requires_finished_tasks' in result.stderr:
+            fail('job_format_requires_finished_tasks', 'starting_worker')
         failed = result.returncode != 0 or len(result.stdout) > 131072 or len(result.stderr) > 131072
     except subprocess.TimeoutExpired:
         fail('worker_start_timeout', 'starting_worker')

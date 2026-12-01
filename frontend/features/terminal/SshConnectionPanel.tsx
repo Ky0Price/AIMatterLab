@@ -2,6 +2,7 @@ import {EmptyState,LoadingState} from '../../ui/States';
 import Disclosure from '../../ui/Disclosure';
 import Button from '../../ui/Button';
 import Tooltip from '../../ui/Tooltip';
+import Notice from '../../ui/Notice';
 import {useEffect,useRef,useState,type FocusEvent,type KeyboardEvent} from 'react';
 import {Check,Ellipsis,RefreshCw,Server,Settings2,TriangleAlert} from 'lucide-react';
 import {useManagedResources} from '../compute/useManagedResources';
@@ -729,6 +730,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
       action={<Button data-testid="ssh-open-shell" disabled={busy||loginBusy} onClick={()=>void openShell()}>{t('打开终端')}</Button>}/>)}
   {ready&&runtime?.status==='different'&&<Disclosure className="ssh-runtime-difference" data-testid="ssh-service-version-difference" data-guide-target="ssh-service-version" summary={t('作业服务版本不同')}>
    <p>{t('远端版本')} · <code>{runtime.remoteRuntimeId}</code>{runtime.remoteManifestSha256&&<> · <code>{runtime.remoteManifestSha256}</code></>}</p>
+   {runtime.jobRecordsCompatible===false&&<Notice severity="warning">{t('此次更新与旧作业格式不兼容。请在原服务上核对所有任务均已完成，再更新。')}</Notice>}
    <p>{t('随包版本')} · <code>{runtime.bundledRuntimeId}</code>{runtime.bundledManifestSha256&&<> · <code>{runtime.bundledManifestSha256}</code></>}</p>
    <button type="button" className="button" data-testid="ssh-managed-service-update" disabled={busy||servicePending||!!serviceReadIssue||!runtime.remoteRuntimeId} onClick={()=>void maintainService(true)}>{t('更新此连接的作业服务')}</button>
   </Disclosure>}

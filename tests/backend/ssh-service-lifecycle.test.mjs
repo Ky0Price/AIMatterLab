@@ -96,7 +96,7 @@ function resourceHandler(method,calls){
  const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8'),tree=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);let callback,idleGuard,changeResource,publishResource;
  function visit(node){if(ts.isFunctionDeclaration(node)&&node.name?.text==='assertLegacyWorkerIdle')idleGuard=node.getText(tree);if(ts.isFunctionDeclaration(node)&&node.name?.text==='changeComputeResource')changeResource=node.getText(tree);if(ts.isFunctionDeclaration(node)&&node.name?.text==='publishComputeResourceChange')publishResource=node.getText(tree);if(ts.isCallExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==='handle'){const route=node.arguments[0];if(route&&ts.isBinaryExpression(route)&&ts.isStringLiteral(route.left)&&route.left.text==='compute.resource.'&&ts.isIdentifier(route.right)&&route.right.text==='method')callback=node.arguments[1].getText(tree);}ts.forEachChild(node,visit);}visit(tree);assert(callback);assert(idleGuard);assert(changeResource);assert(publishResource);
  let revision=0,selection={schemaVersion:2,kind:'ssh-connection',connectionId:'A',profileId:'profile-A',profileVersion:1};
- const computeResource={capture:()=>({revision,selection}),activate:async v=>{calls.push(['activate',v]);selection=v;revision++;return v;},clear:async v=>{calls.push(['clear',v]);selection=null;revision++;return v;}},sshService={resourceChanged:async()=>calls.push(['detach-local-only']),disconnect:()=>assert.fail('Resource selection cannot disconnect remote service')};
+ const computeResource={assertCurrent:ticket=>assert.equal(ticket.revision,revision),capture:()=>({revision,selection}),activate:async v=>{calls.push(['activate',v]);selection=v;revision++;return v;},clear:async v=>{calls.push(['clear',v]);selection=null;revision++;return {selectionId:null};}},sshService={resourceChanged:async()=>calls.push(['detach-local-only']),disconnect:()=>assert.fail('Resource selection cannot disconnect remote service')};
  const ports={method,agents:{turnStates:()=>[],active:'codex'},sshService,computeResource,
   conversationTerminals:{detachConnection:id=>calls.push(['detach-legacy-shells',id])},worker:{revokeProvider:p=>calls.push(['revoke-service',p])},
   terminalMcp:{revokeProvider:p=>calls.push(['revoke-shell-scope',p])},emit:()=>{},scientificTools:async()=>({})};
@@ -137,7 +137,7 @@ function mount(route,{selected,resourceStatus,service,worker,serviceStatus='conn
  scopes.bind(gateway);scopes.bindContext(peer.provider,{threadId:peer.threadId},{sessionId:peer.sessionId});
  const lease=scopes.connection(peer.provider,gateway,peer.sessionId);
  const peerScope=()=>scopes.authenticate({pathname:new URL(lease.url).pathname+'/mcp',host:new URL(lease.url).host,authorization:'Bearer '+lease.tokens.mcp});
- const computeResource={peek:()=>selection,...resourceStatus?{status:async()=>resourceStatus}:{},capture:()=>({revision,selection:structuredClone(selection)}),clear:({selectionId})=>{assert.equal(selectionId,selection.selectionId);calls.push('explicit-clear');selection=null;revision++;return {status:'none'};}};
+ const computeResource={peek:()=>selection,status:async()=>typeof resourceStatus==='function'?resourceStatus():resourceStatus??{...selection,status:'selected'},assertCurrent:ticket=>{if(ticket.revision!==revision)throw Error('compute_resource_selection_changed');},capture:()=>({revision,selection:structuredClone(selection)}),clear:({selectionId})=>{assert.equal(selectionId,selection.selectionId);calls.push('explicit-clear');selection=null;revision++;return {status:'none'};}};
  const ports={
   computeResource,
   sshService:service||{peek:()=>({status:serviceStatus}),resourceChanged:async()=>calls.push('resource-changed'),disconnect:()=>assert.fail('Resource selection cannot stop SSH')},
@@ -154,8 +154,8 @@ function mount(route,{selected,resourceStatus,service,worker,serviceStatus='conn
   emit:()=>calls.push('emit'),handle:(name,handler)=>handlers.set(name,handler)
  };
  if(worker){worker.connect=async()=>{calls.push('connect-worker');return 'worker';};}
- const run=new Function(...Object.keys(ports),idleGuard.getText(tree)+'\n'+publishResourceFn.getText(tree)+'\n'+changeResourceFn.getText(tree)+'\n'+resourceRegistrations()+'\nreturn ('+callback(route)+');')(...Object.values(ports));
- return {calls,run,peerScope,selection:()=>selection,clear:()=>handlers.get('compute.resource.clear')({selectionId:selection.selectionId})};
+ const run=new Function(...Object.keys(ports),idleGuard.getText(tree)+'\n'+findFunction(tree,'connectToLocalResource').getText(tree)+'\n'+publishResourceFn.getText(tree)+'\n'+changeResourceFn.getText(tree)+'\n'+resourceRegistrations()+'\nreturn ('+callback(route)+');')(...Object.values(ports));
+ return {calls,run,peerScope,selection:()=>selection,select:next=>{selection=next;revision++;},clear:()=>handlers.get('compute.resource.clear')({selectionId:selection.selectionId})};
 }
 for(const route of ['compute.connection.connect','worker.connect'])for(const state of ['connected','unknown','legacy'])test('actual '+route+' requires explicit resource clear for selected '+state+' SSH and never stops it',async()=>{
  const selected=state==='legacy'?{schemaVersion:1,kind:'ssh-terminal',sessionId:'legacy',selectionId:'selected'}:{schemaVersion:2,kind:'ssh-connection',connectionId:'owned',selectionId:'selected'},f=mount(route,{selected,serviceStatus:state});await assert.rejects(f.run({}),/明确选择本地计算资源.*后台 SSH 通道会保留/);assert.deepEqual(f.calls,['idle']);assert.equal(f.selection(),selected);
@@ -180,6 +180,28 @@ for(const route of ['compute.connection.connect','worker.connect'])test('actual 
  assert(f.calls.includes('emit'));
 });
 
+for(const route of ['compute.connection.connect','worker.connect']){
+ for(const phase of ['observation','release','clear'])test(route+' preserves an SSH selection made during '+phase,async()=>{
+  const previous={kind:'ssh-connection',selectionId:'old',connectionId:'A'};
+  const replacement={kind:'ssh-connection',selectionId:'new',connectionId:'B'};
+  const gate=Promise.withResolvers();
+  const entered=Promise.withResolvers();
+  const f=mount(route,phase==='observation'
+   ?{selected:previous,resourceStatus:()=>gate.promise}
+   :{...phase==='clear'?{selected:previous,resourceStatus:{...previous,status:'unavailable'}}:{},
+      service:{resourceChanged:()=>{entered.resolve();return gate.promise;}}});
+  const pending=f.run({});
+  if(phase!=='observation')await entered.promise;
+  f.select(replacement);
+  gate.resolve({...previous,status:'unavailable'});
+  await assert.rejects(pending,/selection_changed/);
+  assert.deepEqual(f.selection(),replacement);
+  assert(!f.calls.includes('connect-worker')&&!f.calls.includes('connect-profile'));
+  assert.equal(f.calls.includes('explicit-clear'),phase==='clear');
+  assert(!f.calls.includes('emit'));
+ });
+}
+
 test('the actual switch guard refuses to detach a worker while its pinned conversation is busy',async()=>{
  const selected={schemaVersion:2,kind:'ssh-connection',connectionId:'owned',selectionId:'selected'};
  const f=mount('worker.connect',{selected,usesLegacyWorker:true});
@@ -193,6 +215,20 @@ await __describe("ssh-service-update", async () => {
 const test = __node_test;
 const fixture = _imp_0_fixture;
 const request=(extra={})=>({connectionId:'A',profileId:'profile-A',profileVersion:1,requestId:'explicit-update',mode:'update',expectedAttemptId:'attempt-A',...extra});
+
+test('incompatible foreground maintenance leaves the verified service open while jobs remain',async t=>{
+ const f=fixture(t),forward=f.connections.serviceRequest;
+ f.connections.serviceRequest=async packet=>{
+  if(packet.target==='/api/maintenance/job-activity')return {status:200,data:{job_record_schema:2,unfinished:true}};
+  const reply=await forward(packet);
+  if(packet.target==='/api/health')return {...reply,data:{...reply.data,job_record_schema:2,job_activity_schema:1}};
+  return reply;
+ };
+ await f.connect();origin(f);
+ await assert.rejects(f.service.connect(request()),/job_format_requires_finished_tasks/);
+ assert.equal(f.calls.filter(entry=>entry.close).length,0);
+ assert.equal(f.service.peek().workflowReady,true);
+});
 
 test('explicit service update carries the same unsubmitted draft to its verified replacement runtime only',async t=>{
  const owner={provider:'codex',threadId:'thread',taskId:'flow',projectId:'draft-flow',inputRoot:'/owned/A/projects/draft-flow/inputs',serial:1};

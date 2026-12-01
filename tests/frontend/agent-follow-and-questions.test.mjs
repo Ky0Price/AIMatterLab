@@ -71,6 +71,30 @@ test('Agent masks secret answers and clears them after success or server resolut
  }finally{h.unmount();}
 });
 
+test('Kimi multi-select waits for explicit submit, keeps choices on navigation and returns the original labels',async()=>{
+ const h=agentHarness({props:{sessionSelection:{nonce:'kimi',conversation:conversation('kimi','questions')}},
+  override:(method,data,standard)=>method==='agent.respond'?{}:standard(method,data)});
+ try{
+  await h.flush();
+  const questions=[question('q0',{isOther:false}),question('q1',{isOther:false,multiSelect:true})];
+  h.emit({...request('kimi-choice',questions),provider:'kimi'});await h.flush();
+  choose(h,'kimi-choice',1);await h.flush();
+  choose(h,'kimi-choice',1);await h.flush();choose(h,'kimi-choice',0);await h.flush();
+  assert(choices(h,'kimi-choice').every(node=>node.props.role==='checkbox'&&node.props['aria-checked']));
+  choose(h,'kimi-choice',0);await h.flush();assert.equal(choices(h,'kimi-choice')[0].props['aria-checked'],false);
+  within(panel(h,'kimi-choice'),'agent-question-previous').props.onClick();await h.flush();
+  within(panel(h,'kimi-choice'),'agent-question-next').props.onClick();await h.flush();
+  assert.equal(choices(h,'kimi-choice')[1].props['aria-checked'],true);
+  choose(h,'kimi-choice',0);await h.flush();assert.equal(responses(h).length,0);
+  submit(h,'kimi-choice').props.onClick();await h.flush();
+  assert.deepEqual(responses(h)[0].data,{provider:'kimi',threadId:'questions',id:'kimi-choice',result:{answers:{q0:{answers:['Option B']},q1:{answers:['Option A (Recommended)','Option B']}}}});
+  const dismiss=request('kimi-dismiss',questions);dismiss.params.canDismiss=true;
+  h.emit({...dismiss,provider:'kimi'});await h.flush();
+  within(panel(h,'kimi-dismiss'),'agent-question-dismiss').props.onClick();await h.flush();
+  assert.deepEqual(responses(h)[1].data.result,{action:'cancel'});
+ }finally{h.unmount();}
+});
+
 test('DeepSeek displays a composer question and restores the draft after cancellation',async()=>{
  const h=agentHarness({props:{sessionSelection:{nonce:'deepseek-questions',conversation:conversation('deepseek','questions')}}});
  try{

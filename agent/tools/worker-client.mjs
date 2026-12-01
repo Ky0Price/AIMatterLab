@@ -1,3 +1,4 @@
+import {PROVIDERS} from '../providers/contracts.mjs';
 /** Provider-scoped MCP composition over the compute transport; no implicit project grants. */
 import http from 'node:http';
 import {validDshToolCallId} from '../../contracts/compute/run-operation-receipt.mjs';
@@ -14,7 +15,7 @@ setLocalTools(definitions,handler){this.localDefinitions=definitions;this.localH
 setProjectSkills(skills){this.projectSkills=skills;}
 setScopedTools(definitions,handler){this.scopedDefinitions=definitions;this.scopedHandler=handler;}
 bindProviderContext(provider,context,options={}){
-  if(!['codex','kimi','qwen','deepseek','compatible'].includes(provider))throw Error('Unsupported provider');
+  if(!PROVIDERS.includes(provider))throw Error('Unsupported provider');
   const normalized=providerContext(context);this.providerContexts.set(options.sessionId??provider,{provider,context:normalized});
   if(!this.connection)return {context:normalized,epoch:null,changed:true,rotated:false};
   this.providerScopes.bind(this.connection);return this.providerScopes.bindContext(provider,normalized,options);

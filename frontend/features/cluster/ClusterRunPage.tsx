@@ -12,6 +12,7 @@ import type {ClusterRun} from '../../../contracts/dto/runs';
 import {t} from '../../ui/i18n';
 import {EvidenceSelection,evidencePreSelection,type EvidenceLineRange} from '../conversations/EvidenceSelection';
 import ClusterResults from './ClusterResults';
+import RunOrigin from '../runs/RunOrigin';
 import {ClusterObservationStatus,observationDelay,usePageVisibility} from './cluster-observation';
 import './cluster.css';
 
@@ -33,13 +34,13 @@ function runConnectionAction(error:unknown):RunConnectionAction|null{
  return null;
 }
 
-async function readClusterRun(id:string,current:()=>boolean,inspect=false){
+async function readClusterRun(id:string,current:()=>boolean,expectedSourceId:string|undefined,inspect=false){
  if(!current())throw Error('cluster_source_changed');
  const result=inspect
-  ? await api<ClusterConnectionObservation>('POST','/api/cluster/status',{run_id:id})
-  : await api<ClusterConnectionObservation>('POST','/api/cluster/observation',{run_id:id}).catch(async error=>{
+  ? await api<ClusterConnectionObservation>('POST','/api/cluster/status',{run_id:id},undefined,expectedSourceId)
+  : await api<ClusterConnectionObservation>('POST','/api/cluster/observation',{run_id:id},undefined,expectedSourceId).catch(async error=>{
    if(!current()||!/unknown route|not found|404|unsupported.*route/i.test(String(error)))throw error;
-   const rows=await api<ClusterConnectionObservation[]>('GET','/api/cluster-runs');
+   const rows=await api<ClusterConnectionObservation[]>('GET','/api/cluster-runs',undefined,undefined,expectedSourceId);
    const prior=rows.find(row=>row.id===id);
    if(!prior)throw error;
    return prior;
@@ -48,12 +49,13 @@ async function readClusterRun(id:string,current:()=>boolean,inspect=false){
  return result;
 }
 
-export default function ClusterRunPage({id,sourceId='',workerGeneration=0,connected=true,visible=true,readOnly=false,onError,onAgent,onOpenConnections}:{
- id:string;sourceId?:string;workerGeneration?:number;connected?:boolean;visible?:boolean;readOnly?:boolean;
+export default function ClusterRunPage({id,conversationLink,sourceId='',workerGeneration=0,connected=true,visible=true,readOnly=false,onError,onAgent,onOpenConnections}:{
+ conversationLink?:(id:string)=>React.ReactNode;id:string;sourceId?:string;workerGeneration?:number;connected?:boolean;visible?:boolean;readOnly?:boolean;
  onError:(e:unknown)=>void;onAgent:(text:string)=>void;onOpenConnections?:(source:{runId:string})=>void;
 }){
  const confirm=useConfirm(),askingAction=useRef(false);
  const source=sourceId||`generation:${workerGeneration}`;
+ const expectedSourceId=/^[a-f0-9]{64}$/.test(sourceId)?sourceId:undefined;
  const scopeFor=(runId:string)=>JSON.stringify([source,runId]);
  const origin=scopeFor(id);
  const [revision,setRevision]=useState<{origin:string;id:string}|null>(null);
@@ -117,7 +119,7 @@ export default function ClusterRunPage({id,sourceId='',workerGeneration=0,connec
   const visibility=watch.current,epoch=readEpoch.current;
   const active=()=>current()&&watch.current===visibility&&readEpoch.current===epoch&&inspection.current!==target&&operation.current!==target;
   let accepted:ClusterConnectionObservation|null=null,seenFailures=0;
-  const reader=new ObservedRead(()=>readClusterRun(activeId,active),state=>{
+  const reader=new ObservedRead(()=>readClusterRun(activeId,active,expectedSourceId),state=>{
    if(!active())return;
    if(state.value&&state.value!==accepted){
     accepted=state.value;
@@ -141,12 +143,12 @@ export default function ClusterRunPage({id,sourceId='',workerGeneration=0,connec
   setChecking(target);
   const active=()=>current()&&inspection.current===target;
   try{
-   const next=await readClusterRun(activeId,active,withLogs);
+   const next=await readClusterRun(activeId,active,expectedSourceId,withLogs);
    if(!active())return;
    accept(next);
    if(withLogs&&next.job_id){
     try{
-     const data=await api<{text:string}>('POST','/api/cluster/log',{run_id:activeId});
+     const data=await api<{text:string}>('POST','/api/cluster/log',{run_id:activeId},undefined,expectedSourceId);
      if(!active())return;
      if(typeof data?.text!=='string')throw Error('invalid_cluster_log');
      setOutput({scope,text:data.text});
@@ -218,7 +220,7 @@ export default function ClusterRunPage({id,sourceId='',workerGeneration=0,connec
  </div>;
  const logReadFailed=failedLog===scope;
  const verifyJobAndLogs=<Button disabled={!connected||inspecting||busy} onClick={()=>void inspect(true)}>{t('核对作业与日志')}</Button>;
- return <div className="page cluster-review" data-testid="cluster-review"><div className="page-heading"><div><span className="eyebrow">{run.cluster.scheduler} · {run.engine}</span><h1>{run.name}</h1><p>{t('审阅运行参数与完整提交脚本。科学检查结果供参考。适用的执行检查须在计算节点通过，作业才会启动引擎。')}</p></div><span className="tag">{run.status}</span></div>
+ return <div className="page cluster-review" data-testid="cluster-review"><div className="page-heading"><div><span className="eyebrow"><RunOrigin run={run}/> · {run.cluster.scheduler} · {run.engine}</span><h1>{run.name}</h1><p>{t('审阅运行参数与完整提交脚本。科学检查结果供参考。适用的执行检查须在计算节点通过，作业才会启动引擎。')}</p></div><span className="tag">{run.status}</span>{conversationLink?.(activeId)}</div>
  {observed}
  {recovery}
  {run.cancellation&&['running','queued','unknown'].includes(run.status)&&<Notice compact   data-testid="cluster-cancellation-receipt">
@@ -243,7 +245,7 @@ export default function ClusterRunPage({id,sourceId='',workerGeneration=0,connec
    logReadFailed?<ErrorState title="日志连接暂不可用" action={verifyJobAndLogs}/>:<EmptyState title="暂无运行日志" body="核对作业与日志"/>}
  </section>
  {edit&&<Button variant="primary"  disabled={!canWrite||busy} onClick={revise}>{t('保存修订并预览脚本')}</Button>}
- <ClusterResults key={scope} run={run} connected={connected} workerGeneration={workerGeneration} onError={onError}/>
+ <ClusterResults key={scope} run={run} sourceId={sourceId} connected={connected&&!awaitingCurrent} workerGeneration={workerGeneration} readOnly={readOnly} onError={onError}/>
  <ActionBar status={<StatusBadge status={run.status}/>}>
   <Button  onClick={()=>onAgent(t('检查集群任务 {id} 的已记录参数和日志。只读监控，不重提 unknown 任务。').replace('{id}',run.id))}><Sparkles size={15}/>{t('让 Agent 分析')}</Button>
   {['draft','ready'].includes(run.status)?<Button variant={edit?'secondary':'primary'} disabled={!canWrite||busy||edit} onClick={()=>void requestAction('submit')}><Play size={15}/>{t('审阅完成，提交到集群')}</Button>

@@ -22,6 +22,8 @@ const messages:Record<RoadmapFinding['code'],string>={
  no_outputs:'待定义目标产物',input_needed:'待提供',ambiguous_file:'有同名文件，需指定来源',confirm:'待确认',no_source:'缺少来源',unused_input:'未连到目标产物',unused_step:'未连到目标产物',unused_resource:'未关联到端口或目标',
 };
 export type GraphNode={
+ offersPostprocessor?:boolean;
+ evidence?:import('./roadmap-tool-evidence').ToolEvidence;
  key:string;kind:'input'|'step'|'output'|'missing';label:string;caption:Caption;subtitle:string;issues:string[];notes:string[];
  x:number;y:number;width:number;height:number;column:number;inputs:RoadmapPort[];outputs:RoadmapPort[];
  field?:string;confirm?:boolean;requirements?:string[];outputPitch?:number;
@@ -94,7 +96,7 @@ export function layoutRoadmap(plan:WorkflowRoadmap,parameters:Record<string,unkn
   const prerequisites=step.depends_on?.map(id=>stepLabels.get(id)||id);
   nodes.push({key:'step:'+step.id,kind:'step',label:step.label,caption:name,subtitle:step.tool,issues:notesFor(step.id,true),
    notes:prerequisites?.length?[t('先决步骤')+' · '+prerequisites.join('、')]:[],
-   x:0,y:0,width:Math.max(94,name.width+55,...modules.map(m=>m.caption.width*.8+28)),height:Math.max(44,name.lines.length*19+16,portHeight),
+   x:0,y:0,width:Math.max(source==='task'?150:94,name.width+55,...modules.map(m=>m.caption.width*.8+28)),height:Math.max(44,name.lines.length*19+16,portHeight)+(source==='task'?18:0),
    column:depths[step.id],inputs:step.inputs,outputs:step.outputs,outputPitch,runtime:Object.keys(runtime).length?runtime:undefined,components});
  });
  plan.outputs.forEach(id=>boundary(id,'output',finalColumn));

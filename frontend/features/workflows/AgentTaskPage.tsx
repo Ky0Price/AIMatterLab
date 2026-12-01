@@ -13,6 +13,7 @@ import {stepMatchesQuery} from "./task-step-search.mjs";
 import {legacyAuthoringBindingEligible,taskWorkerSource} from "../../../contracts/compute/task-worker-binding.mjs";
 
 import WorkspacePanel from './WorkspacePanel';
+import type {ToolEvidence} from './roadmap-tool-evidence';
 import WorkflowRoadmap from './WorkflowRoadmap';
 import WorkflowEntrySummary from './WorkflowEntrySummary';
 import {keyWorkflowFields,workflowMissingTargets} from './workflow-entry-summary.mjs';
@@ -40,7 +41,6 @@ import {Sparkles,ArrowUpRight,Play,ChevronDown,RefreshCw} from 'lucide-react';
 import {partitionFields} from "../../ui/task-fields.mjs";
 import {normalizeSteps,missingRequirements,setParameter,fieldMissing,parameterValue,workflowMissing} from "../../../contracts/workflows/task-fields.mjs";
 
-import {invoke} from '../../api/studio';
 import {taskApi} from '../../api/task-client';
 import {toolGroups} from '../../api/tools';
 import {api} from '../../api/worker';
@@ -60,7 +60,8 @@ import RunDetail from "../runs/RunDetail";
 import PygasTaskComposer,{taskHasComposition,type CompositionState} from "../pygas/PygasTaskComposer";
 import {getLanguage,t} from "../../ui/i18n";
 import {useTaskPygasDirty} from "../pygas/pygas-local-draft";
-export default function AgentTaskPage({worker,task,environments,onReconnect,onBindDraft,onError,onRun,onCluster,onSetup,onReview,onRefresh,onDeploy,navigationBusy=false,toolWorkflowFocus,onOpenWorkflow,viewActive=true,onAgent,customCvInvoke,customProvider,onCustomDiscussion,importAsset,onMissingTool,onMissingToolQuestion,toolSetupRevision}:{customCvInvoke?:CustomCvInvoke;customProvider?:CustomProvider;onCustomDiscussion?:(request:{taskId:string;reason:'formula'|'stable_phase';includePrivate:boolean;entryId?:string})=>void;importAsset?:(request:{taskId:string})=>Promise<CompositionAssetImportResult>;onDeploy?:(id:string)=>void;navigationBusy?:boolean;toolWorkflowFocus?:ToolWorkflowFocus;onOpenWorkflow?:(runId:string)=>void;viewActive?:boolean;worker:boolean;onReconnect?:()=>void|Promise<void>;onBindDraft?:(id:string)=>void|Promise<void>;task:any;environments:Environment[];theme:string;onError:(e:unknown)=>void;onRun:(id:string)=>void;onCluster:(id:string)=>void;onSetup:(id:string)=>void;onAgent:(text:string)=>void;onReview:(task:any)=>void;onReplace:(run:Run)=>void;onRefresh:()=>void|Promise<void>;onMissingTool?:(task:any,tool:string)=>void;onMissingToolQuestion?:(task:any,tool?:string)=>void;toolSetupRevision?:string}){
+export default function AgentTaskPage({worker,runSourceScope,task,environments,onReconnect,onBindDraft,onError,onRun,onCluster,onSetup,onReview,onRefresh,onDeploy,navigationBusy=false,toolWorkflowFocus,onOpenWorkflow,viewActive=true,onAgent,customCvInvoke,customProvider,onCustomDiscussion,importAsset,onMissingTool,onMissingToolQuestion,toolSetupRevision}:{runSourceScope:string;customCvInvoke?:CustomCvInvoke;customProvider?:CustomProvider;onCustomDiscussion?:(request:{taskId:string;reason:'formula'|'stable_phase';includePrivate:boolean;entryId?:string})=>void;importAsset?:(request:{taskId:string})=>Promise<CompositionAssetImportResult>;onDeploy?:(id:string)=>void;navigationBusy?:boolean;toolWorkflowFocus?:ToolWorkflowFocus;onOpenWorkflow?:(runId:string)=>void;viewActive?:boolean;worker:boolean;onReconnect?:()=>void|Promise<void>;onBindDraft?:(id:string)=>void|Promise<void>;task:any;environments:Environment[];theme:string;onError:(e:unknown)=>void;onRun:(id:string)=>void;onCluster:(id:string)=>void;onSetup:(id:string)=>void;onAgent:(text:string)=>void;onReview:(task:any)=>void;onReplace:(run:Run)=>void;onRefresh:()=>void|Promise<void>;onMissingTool?:(task:any,tool:string,temporaryStep?:string)=>void;onMissingToolQuestion?:(task:any,tool?:string)=>void;toolSetupRevision?:string}){
+ const [toolEvidence,setToolEvidence]=useState<{key:string;steps:Record<string,ToolEvidence>}|null>(null);
  const groupId=task.roadmap?.tool_group?.id,groupVersion=task.roadmap?.tool_group?.version;
  const [boundGroup,setBoundGroup]=useState<ToolGroupRecord>();
  useEffect(()=>{
@@ -85,6 +86,7 @@ export default function AgentTaskPage({worker,task,environments,onReconnect,onBi
  const legacyBinding=!!onBindDraft&&legacyAuthoringBindingEligible(task);
  async function reconnect(){if(reconnecting||(!onReconnect&&!onBindDraft))return;setReconnecting(true);try{if(legacyBinding&&onBindDraft)await onBindDraft(task.id);else await onReconnect?.();}finally{if(alive.current)setReconnecting(false);}}
  const [parameters,setParameters]=useState<Record<string,any>>(()=>outbox.apply(task.parameters||{})),[saving,setSaving]=useState(false),[busy,setBusy]=useState(false),[saveError,setSaveError]=useState(()=>outbox.pendingCount>0),[run,setRun]=useState<Run|ClusterRun|null>(null),[open,setOpen]=useState<Record<string,boolean>>({});
+ const toolEvidenceKey=JSON.stringify([task.id,task.parameterRevision,parameters,task.deployment,task.roadmap,worker,runSourceScope,toolSetupRevision,stageUnsaved,!!compositionUnsaved]);
  const pageRef=useRef<HTMLDivElement>(null),previewSequence=useRef(0),previewOwner=useRef('');
  const [localReviewOpen,setLocalReviewOpen]=useState(false),[localReviewNonce,setLocalReviewNonce]=useState(0);const localReviewStatus=useLocalReviewStatus(task,worker,localReviewNonce),localReady=currentLocalReview(task,localReviewStatus);
  useEffect(()=>{setLocalReviewOpen(false);},[task.id]);
@@ -103,9 +105,11 @@ export default function AgentTaskPage({worker,task,environments,onReconnect,onBi
  const artifact=task.artifacts?.filter((a:any)=>['run','cluster-run'].includes(a.kind)).at(-1);
  useEffect(()=>{setOpen(old=>{let changed=false;const next={...old};for(const step of normalizeSteps(task.steps?.length?task.steps:task.plan?.map((s:any)=>s.step)||[],task.parameters||{},task.missingFields||[])){if(!(step.id in next)){next[step.id]=false;changed=true;}}return changed?next:old;});},[task.id,task.updatedAt]);
  useEffect(()=>{setParameters(outbox.apply(task.parameters||{}));},[task.id,task.updatedAt]);
- const [runObservation,setRunObservation]=useState<ReadObservation<Run|ClusterRun>|null>(null),runReader=useRef<ObservedRead<Run|ClusterRun>|null>(null),workerRef=useRef(worker);workerRef.current=worker;
- useEffect(()=>{setRun(null);setRunObservation(null);if(!artifact)return;const reader=new ObservedRead(async()=>{const value=await api<Run|ClusterRun>('POST',artifact.kind==='cluster-run'?'/api/cluster/status':'/api/run/status',{run_id:artifact.id});if(value?.id!==artifact.id)throw Error('Unexpected run identity');return value;},value=>{setRunObservation(value);if(value.value)setRun(value.value);});runReader.current=reader;reader.setConnected(workerRef.current);return()=>{reader.dispose();if(runReader.current===reader)runReader.current=null;};},[task.id,artifact?.id,artifact?.kind]);
- useEffect(()=>{runReader.current?.setConnected(worker);},[worker]);
+ const boundRunScope=task.workerSourceId?JSON.stringify(['worker-source',task.workerSourceId]):runSourceScope;
+ const runConnected=worker&&boundRunScope===runSourceScope;
+ const [runObservation,setRunObservation]=useState<ReadObservation<Run|ClusterRun>|null>(null),runReader=useRef<ObservedRead<Run|ClusterRun>|null>(null),workerRef=useRef(runConnected);workerRef.current=runConnected;
+ useEffect(()=>{setRun(null);setRunObservation(null);if(!artifact)return;const reader=new ObservedRead(async()=>{const value=await api<Run|ClusterRun>('POST',artifact.kind==='cluster-run'?'/api/cluster/status':'/api/run/status',{run_id:artifact.id});if(value?.id!==artifact.id)throw Error('Unexpected run identity');return value;},value=>{setRunObservation(value);if(value.value)setRun(value.value);});runReader.current=reader;reader.setConnected(workerRef.current);return()=>{reader.dispose();if(runReader.current===reader)runReader.current=null;};},[task.id,boundRunScope,artifact?.id,artifact?.kind]);
+ useEffect(()=>{runReader.current?.setConnected(runConnected);},[runConnected]);
  async function flush(){
   setSaving(outbox.pendingCount>0);try{const saved=await outbox.flush(changes=>taskApi.edit({id:task.id,changes}));if(alive.current){setParameters(outbox.apply(saved?.parameters||latest.current.parameters||{}));setSaveError(false);}return saved;
   }catch(error){if(alive.current){setSaveError(true);onError(error);}throw error;}finally{if(alive.current)setSaving(false);}
@@ -180,7 +184,7 @@ export default function AgentTaskPage({worker,task,environments,onReconnect,onBi
   else if(/^files\.\d+$/.test(path))locateRoadmapField('files');
  }
  return <div ref={pageRef} className="page agent-task-page" data-testid="agent-task-page">
- <WorkflowRoadmap key={task.id} taskId={task.id} name={task.name} roadmap={task.roadmap} parameters={parameters}
+ <WorkflowRoadmap evidence={toolEvidence?.key===toolEvidenceKey?toolEvidence.steps:undefined} onSetup={clusterRoadmap&&onMissingTool?(step,tool,temporary)=>onMissingTool(task,tool,temporary?step:undefined):undefined} key={task.id} taskId={task.id} name={task.name} roadmap={task.roadmap} parameters={parameters}
   boundGroup={boundGroup?.id===groupId&&boundGroup?.version===groupVersion?boundGroup:undefined}
   group={worker&&frozenGroup?.taskId===task.id&&frozenGroup?.workspaceId===task.workspace?.id?frozenGroup?.record:undefined}
   fields={steps.flatMap(step=>step.fields.map(field=>field.key))} onField={locateRoadmapField} onDiscuss={onAgent}
@@ -188,7 +192,7 @@ export default function AgentTaskPage({worker,task,environments,onReconnect,onBi
   onPlan={()=>onAgent(t('请根据当前需求从目标产物倒推，在同一计算流程保存流程图，标出每次工具执行、输入来源和仍需我确认或提供的内容。'))}/>
  <WorkflowEntrySummary roadmap={task.roadmap} missing={missingTargets} requirementCount={requirements.length} manualEdits={task.manualEdits} onField={locateField} onRequirements={locateRequirements}/>
  {overviewFields.length>0&&<section className="workflow-key-parameters" data-testid="workflow-key-parameters" aria-label={t('关键参数')}><div className="workflow-summary-heading"><h3>{t('关键参数')}</h3><HelpTip label={t('关键参数')} content={t('点击参数定位并修改')}/></div><div className="workflow-summary-grid">{overviewFields.map(({step,field})=><button type="button" key={field.key} className={fieldMissing(field,parameters)?'parameter-needs-input':''} onClick={()=>locateField(step.id,field.key)}><span>{t(parameterDisplayLabel(field,task.manualEdits))}{field.unit&&' · '+field.unit}</span><strong>{fieldMissing(field,parameters)?t('待补充'):fieldSummary(field)}</strong></button>)}</div></section>}
- {task.roadmap?.steps?.length>0&&<RoadmapExecutionPanel key={task.id} taskId={task.id} revision={JSON.stringify([task.parameterRevision,task.deployment?.revision,task.roadmap])}
+ {task.roadmap?.steps?.length>0&&<RoadmapExecutionPanel onEvidence={steps=>setToolEvidence({key:toolEvidenceKey,steps})} key={task.id} taskId={task.id} revision={toolEvidenceKey}
   nodes={task.roadmap.steps} environments={environments} defaultEnvironment={task.deployment?.config?.targetId} projectId={task.deployment?.config?.projectId}
   connected={worker} disabled={!!(busy||saving||saveError||navigationBusy||stageUnsaved||compositionUnsaved||state.locked)} configured={clusterRoadmap||task.deployment?.config?.target==='local'}
   cluster={clusterRoadmap} onRun={clusterRoadmap?onCluster:onRun} onMissingTool={clusterRoadmap&&onMissingTool?tool=>onMissingTool(task,tool):undefined} onMissingToolQuestion={clusterRoadmap&&onMissingToolQuestion?tool=>onMissingToolQuestion(task,tool):undefined} toolSetupRevision={toolSetupRevision} focus={toolWorkflowFocus?.roadmap?toolWorkflowFocus:undefined}/>}
@@ -231,7 +235,7 @@ export default function AgentTaskPage({worker,task,environments,onReconnect,onBi
   {'kind' in run&&<p>{t('输入契约验证')} · {run.validation?.status||'not_run'}</p>}
   <p>{t('计算节点预检')} · {('kind' in run?run.scientific_validation?.status:run.validation?.scientific_status)||'not_run'}{run.validation?.message&&' · '+run.validation.message}</p>
   {!('kind' in run)&&<p>{t('输入契约检查')} · {run.validation?.status||'not_run'}{run.validation?.scope&&' · '+run.validation.scope}</p>}
-  {!('kind' in run)&&!['draft','ready'].includes(run.status)&&<RunDetail connected={worker} viewActive={viewActive} run={run} onError={onError} onRefresh={onRefresh} onOpenRun={onRun} onOpenWorkflow={onOpenWorkflow}/>}
+  {!('kind' in run)&&!['draft','ready'].includes(run.status)&&<RunDetail sourceScope={boundRunScope} connected={runConnected} viewActive={viewActive} run={run} onError={onError} onRefresh={onRefresh} onOpenRun={onRun} onOpenWorkflow={onOpenWorkflow}/>}
  </section>}
  </div>;
 }

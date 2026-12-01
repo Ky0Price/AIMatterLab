@@ -109,15 +109,16 @@ export class TaskRecords{
   return this.save(task);
  }
  editRoadmap(value,owner,readGroup){
-  const allowed=['taskId','stepId','base','depends_on','components'];
+  const allowed=['taskId','stepId','base','tool','depends_on','components'];
   if(!value||Object.keys(value).some(key=>!allowed.includes(key))||typeof value.stepId!=='string'||
-     !['depends_on','components'].some(key=>Object.hasOwn(value,key)))throw Error('Invalid roadmap edit');
+     !['tool','depends_on','components'].some(key=>Object.hasOwn(value,key)))throw Error('Invalid roadmap edit');
   const task=this.read(value.taskId);
   if(task.workflowVersion!==2||!task.threadId||owner?.taskId!==task.id||owner.provider!==task.provider||owner.threadId!==task.threadId||
      this.deleted(task.provider,task.threadId))throw Error('Open the conversation that owns this roadmap');
   if(!task.roadmap||!isDeepStrictEqual(task.roadmap,value.base))throw Error('The roadmap changed. Reopen the step and review the latest draft');
   const next=structuredClone(task.roadmap),step=next.steps.find(item=>item.id===value.stepId);
   if(!step)throw Error('Unknown roadmap step');
+  if(Object.hasOwn(value,'tool'))step.tool=value.tool;
   if(Object.hasOwn(value,'depends_on'))step.depends_on=value.depends_on;
   if(Object.hasOwn(value,'components')){
    step.components=value.components;

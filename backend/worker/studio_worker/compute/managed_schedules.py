@@ -6,8 +6,8 @@ import time
 
 from studio_worker.compute.managed_child import checked_target, prepare_child
 from studio_worker.compute.managed_schedule_policy import (
-    MAX_BUDGET, SCHEDULE_KINDS, UPSERT_KEYS, fields, fingerprint, identifier, normalize_scope, plan_snapshot,
-    project_parent, project_run, schedule_plan,
+    MAX_BUDGET, SCHEDULE_KINDS, TAKEOVER_KEYS, UPSERT_KEYS, fields, fingerprint, identifier,
+    normalize_scope, plan_snapshot, previous_sources, project_parent, project_run, schedule_plan,
 )
 
 
@@ -46,7 +46,7 @@ class ManagedSchedules:
         return self.store.objects_by_source(SCHEDULE, source)
 
     def _public(self, row):
-        internal = ('script', 'wakeText', 'parent', 'action')
+        internal = ('script', 'wakeText', 'parent', 'action', 'budgetSourceId')
         summary = {**{key: value for key, value in row.items() if key not in internal}, **plan_snapshot(row)}
         summary['delegationCount'] = self._budget(row)['count']
         if summary['status'] not in ('scheduled', 'running') or summary['count'] >= summary['maxRuns']:
@@ -54,7 +54,7 @@ class ManagedSchedules:
         return summary
 
     def _budget(self, row):
-        key = fingerprint([row['sourceId'], self._task_scope(row), row['delegationId']])
+        key = fingerprint([row.get('budgetSourceId', row['sourceId']), self._task_scope(row), row['delegationId']])
         return self.store.get(DELEGATION, key) if self.store.db_exists(DELEGATION, key) else {'id': key, 'count': 0}
 
     def _put(self, row, *records):
@@ -106,6 +106,60 @@ class ManagedSchedules:
         records = ((SCHEDULE, row), (PLAN_IDENTITY, {'id': identity, 'owner': schedule_id}))
         return {**owner, 'scheduleId': schedule_id}, records
 
+    def _delegation_source(self, record, previous):
+        sources = {row.get('budgetSourceId', row['sourceId'])
+                   for source in [record['sourceId'], *previous] for row in self._rows(source)
+                   if row['delegationId'] == record['delegationId'] and self._task_scope(row) == self._task_scope(record)}
+        if len(sources) > 1:
+            raise ValueError('Multiple original delegation budgets exist; select the original schedule')
+        return next(iter(sources), record['sourceId'])
+
+    def _original_plan(self, source, schedule_id, identity):
+        row = self._read(source, schedule_id)
+        if row['id'] != schedule_id or [row['scope'], row['kind'], row['key'], row['delegationId']] != identity:
+            raise ValueError('The saved original schedule no longer matches the requested scope and plan')
+        return row
+
+    def _upsert_owner(self, data, scope, kind, key, delegation, previous):
+        source, mutation = data['sourceId'], identifier(data['mutationId'])
+        expected = data.get('expectedRevision')
+        existing_only, replay_only = data.get('existingOnly', False), data.get('replayOnly', False)
+        if type(existing_only) is not bool or type(replay_only) is not bool or existing_only and replay_only:
+            raise ValueError('Invalid managed schedule takeover request')
+        identity = [scope, kind, key, delegation]
+        schedule_id = fingerprint([source, *identity])
+        if existing_only:
+            if data.get('scheduleId') != schedule_id or type(expected) is not int or expected < 1:
+                raise ValueError('Read the exact original schedule and its revision before editing')
+        elif 'scheduleId' in data:
+            raise ValueError('A schedule ID requires an existing original schedule')
+        payload = {k: v for k, v in data.items() if k not in TAKEOVER_KEYS}
+        request_hash = fingerprint(payload)
+        mutation_id = fingerprint([schedule_id, mutation])
+        old = self._original_plan(source, schedule_id, identity) if self.store.db_exists(SCHEDULE, schedule_id) else None
+        if existing_only and old is None:
+            raise ValueError('The requested original schedule does not exist')
+        matches, historical = [], False
+        origins = [source] if existing_only else [source, *previous]
+        if replay_only:
+            origins = previous
+        for origin in origins:
+            candidate = schedule_id if origin == source else fingerprint([origin, *identity])
+            receipt_id = mutation_id if origin == source else fingerprint([candidate, mutation])
+            if self.store.db_exists(MUTATION, receipt_id):
+                receipt = self.store.get(MUTATION, receipt_id)
+                original_hash = request_hash if origin == source else fingerprint({**payload, 'sourceId': origin})
+                if receipt['scheduleId'] != candidate or receipt['requestSha256'] != original_hash:
+                    raise ValueError('Managed schedule mutation was already used for another request')
+                matches.append(self._original_plan(origin, candidate, identity))
+            elif origin != source and self.store.db_exists(SCHEDULE, candidate):
+                historical = True
+        if len(matches) > 1:
+            raise ValueError('Multiple original mutation receipts exist; select the original schedule')
+        if not matches and (historical or replay_only):
+            raise ValueError('Read the original schedule and use its exact ID and revision before editing')
+        return schedule_id, mutation_id, request_hash, old, matches[0] if matches else None
+
     def upsert(self, data):
         fields(data, UPSERT_KEYS, ('sourceId', 'scope', 'kind', 'mutationId'))
         source, kind = identifier(data['sourceId']), data['kind']
@@ -114,15 +168,11 @@ class ManagedSchedules:
         scope = normalize_scope(data['scope'], kind)
         key = identifier(data['key']) if kind == 'script' else identifier(data.get('key', kind))
         delegation = identifier(data.get('delegationId', scope['taskId']))
-        schedule_id = fingerprint([source, scope, kind, key, delegation])
-        mutation_id = fingerprint([schedule_id, identifier(data['mutationId'])])
-        request_hash = fingerprint(data)
+        previous = previous_sources(data, source)
         with self.store.lock:
-            old = self._read(source, schedule_id) if self.store.db_exists(SCHEDULE, schedule_id) else None
-            if self.store.db_exists(MUTATION, mutation_id):
-                if self.store.get(MUTATION, mutation_id)['requestSha256'] != request_hash:
-                    raise ValueError('Managed schedule mutation was already used for another request')
-                return self._public(old)
+            schedule_id, mutation_id, request_hash, old, replay = self._upsert_owner(data, scope, kind, key, delegation, previous)
+            if replay is not None:
+                return self._public(replay)
             expected = data.get('expectedRevision')
             if (expected is not None and (type(expected) is not int or expected < 0) or
                     (old['revision'] if old else None) != expected):
@@ -141,9 +191,13 @@ class ManagedSchedules:
             if kind == 'action' and plan['action']['type'] == 'read_log' and reference['kind'] != 'cluster':
                 raise ValueError('The scheduled log action requires an original Slurm or LSF run')
             record = old or self._new_schedule(schedule_id, source, scope, kind, key, delegation, reference, plan, now)
+            if not old:
+                budget_source = self._delegation_source(record, previous)
+                if budget_source != source:
+                    record['budgetSourceId'] = budget_source
             if self._budget(record)['count'] >= MAX_BUDGET:
                 raise ValueError('The original delegation has used its 336 execution credits')
-            identity = fingerprint([source, scope, kind, delegation, plan.get('script', {}).get('sha256'),
+            identity = fingerprint([record.get('budgetSourceId', source), scope, kind, delegation, plan.get('script', {}).get('sha256'),
                                     plan.get('script', {}).get('language'), plan.get('action'), plan.get('wakeText')])
             if self.store.db_exists(PLAN_IDENTITY, identity) and self.store.get(PLAN_IDENTITY, identity)['owner'] != schedule_id:
                 raise ValueError('This control action or script already belongs to a logical schedule in this delegation')
@@ -601,12 +655,14 @@ class ManagedSchedules:
                     self._schedule_state(row, now)
                     self._put(row)
 
-    def _step(self, source, skip):
+    def _step(self, source, skip, previous):
         now = self.clock()
         with self.store.lock:
             schedules = self._rows(source)
             candidates = []
             busy = {self._task_scope(row) for row in schedules if row['active']}
+            for origin in previous:
+                busy.update(self._task_scope(row) for row in self._rows(origin) if row['active'])
             for row in schedules:
                 active = row['active']
                 if row['id'] in skip:
@@ -634,8 +690,9 @@ class ManagedSchedules:
             self._execute(row)
 
     def pump(self, data):
-        fields(data, ('sourceId', 'resume', 'skipScheduleIds'), ('sourceId',))
+        fields(data, ('sourceId', 'resume', 'skipScheduleIds', 'previousSourceIds'), ('sourceId',))
         source = identifier(data['sourceId'])
+        previous = previous_sources(data, source)
         resume, skip = data.get('resume', False), data.get('skipScheduleIds', [])
         if type(resume) is not bool or not isinstance(skip, list) or len(skip) > 1024:
             raise ValueError('Invalid desktop dispatch control')
@@ -644,7 +701,7 @@ class ManagedSchedules:
             self._skip_missed(source, skip)
         if self._pump_lock.acquire(blocking=False):
             try:
-                self._step(source, skip)
+                self._step(source, skip, previous)
                 with self.store.lock:
                     # A sibling may have spent the last shared credit during this dispatch.
                     for row in self._rows(source):

@@ -322,6 +322,58 @@ class ClusterTransfer(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.clusters.result_file(run['id'], 'console.log')
 
+    def test_reopen_collections_lists_only_saved_metadata_and_deduplicates_files(self):
+        run, _ = self.terminal()
+        scope = {"run_id": run["id"], "project_id": run["project_id"], "cluster_id": run["cluster_id"]}
+        request = {**scope, "list": True}
+        def read():
+            return dispatch(self.service, "POST", "/api/cluster/result", request, admin=True)
+        self.assertEqual(read(), {**scope, "files": []})
+        self.clusters.collect(run["id"], ["console.log"])
+        collection = self.clusters.collect(run["id"], ["console.log", "simulation/thermo.out"])
+        expected = [{key: asset[key] for key in ("id", "name", "size", "sha256")} for asset in collection["files"]]
+        self.service.close()
+        self.service.store.db.close()
+        self.service = Service(self.root/"service", schedule=False)
+        self.clusters = self.service.clusters
+        with (patch.object(self.clusters, "transport", side_effect=AssertionError("No SSH")),
+              patch.object(self.service.store, "list", side_effect=AssertionError("No global inventory")),
+              patch.object(Path, "read_bytes", side_effect=AssertionError("No result body")),
+              patch("studio_worker.cluster.digest", side_effect=AssertionError("No file hashing"))):
+            self.assertEqual(read(), {**scope, "files": expected})
+        for payload in ({"run_id": run["id"], "list": True}, {**request, "list": 1},
+                        {**request, "name": "console.log"}):
+            with self.assertRaises(ValueError):
+                dispatch(self.service, "POST", "/api/cluster/result", payload, admin=True)
+
+    def test_metadata_and_preview_require_the_original_authorized_project_and_cluster(self):
+        run, _ = self.terminal()
+        self.clusters.collect(run["id"], ["console.log"])
+        scope = {"run_id": run["id"], "project_id": run["project_id"], "cluster_id": run["cluster_id"]}
+        def read(arguments):
+            return dispatch(self.service, "POST", "/api/cluster/result", arguments, admin=True)
+        with patch.object(self.clusters, "transport", side_effect=AssertionError("No SSH")):
+            self.assertEqual(read({**scope, "name":"console.log"})["text"], "fixture complete\n")
+            for mode in ({"list": True}, {"name": "console.log"}):
+                for key in ("project_id", "cluster_id"):
+                    with self.assertRaises(PermissionError):
+                        read({**scope, **mode, key: "other"})
+            project = self.service.store.get("project", scope["project_id"])
+            project["policy"]["clusters"] = []
+            self.service.store.put("project", project)
+            for mode in ({"list": True}, {"name": "console.log"}):
+                with self.assertRaises(PermissionError):
+                    read({**scope, **mode})
+
+    def test_collection_pointer_cannot_mix_records_from_another_run(self):
+        original, _ = self.terminal()
+        saved = self.clusters.collect(original["id"], ["console.log"])
+        other, _ = self.terminal(idempotency_key="independent")
+        self.clusters.save(other, collection_ids=[saved["manifest"]["id"]])
+        request = {"run_id": other["id"], "project_id": other["project_id"], "cluster_id": other["cluster_id"], "list": True}
+        with self.assertRaisesRegex(ValueError, "Collection receipt differs"):
+            dispatch(self.service, "POST", "/api/cluster/result", request, admin=True)
+
     def test_terminal_collection_hashes_default_whitelist_and_stable_asset_ids(self):
         run, directory = self.terminal(directory_name='pilot')
         (directory/'simulation'/'not-a-default.secret').write_text('fixture unselected')

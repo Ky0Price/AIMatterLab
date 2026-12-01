@@ -383,7 +383,8 @@ class ToolConfigurationContract(unittest.TestCase):
         # Import before instrumentation: module loading itself is not guidance I/O.
         from studio_worker.tools.guidance_state import guidance_state
         from studio_worker.server import mcp_tool_call
-        with patch.object(ToolConfigurations, 'status', side_effect=AssertionError('No runtime validation')), patch.object(ToolConfigurations, 'read', side_effect=AssertionError('No skill body')), patch.object(ToolConfigurations, 'execute', side_effect=AssertionError('No execution')), patch.object(Path, 'stat', side_effect=AssertionError('No stat')), patch.object(Path, 'open', side_effect=AssertionError('No open')), patch.object(Path, 'read_text', side_effect=AssertionError('No guide text')), patch.object(Path, 'read_bytes', side_effect=AssertionError('No guide bytes')), patch.object(Path, 'resolve', side_effect=AssertionError('No filesystem resolution')):
+        # Acquire the WSL 1 SQLite file lock before checking for guidance file access.
+        with self.service.store.database_access(), patch.object(ToolConfigurations, 'status', side_effect=AssertionError('No runtime validation')), patch.object(ToolConfigurations, 'read', side_effect=AssertionError('No skill body')), patch.object(ToolConfigurations, 'execute', side_effect=AssertionError('No execution')), patch.object(Path, 'stat', side_effect=AssertionError('No stat')), patch.object(Path, 'open', side_effect=AssertionError('No open')), patch.object(Path, 'read_text', side_effect=AssertionError('No guide text')), patch.object(Path, 'read_bytes', side_effect=AssertionError('No guide bytes')), patch.object(Path, 'resolve', side_effect=AssertionError('No filesystem resolution')):
             metadata = dispatch(self.service, 'POST', '/api/tool-guidance/state', {}, admin=True)
         self.assertEqual(len(metadata['configurations']), 1)
         self.assertEqual(metadata['configurations'][0]['configuration_id'], record['id'])

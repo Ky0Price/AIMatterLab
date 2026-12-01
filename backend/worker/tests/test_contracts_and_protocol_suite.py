@@ -733,7 +733,8 @@ class ToolGuidanceState(unittest.TestCase):
         self.store = _s9_Store(self.root)
         self.service.store = self.store
         self.addCleanup(self.store.db.close)
-        with _s9_patch.object(_s9_Path, 'stat', side_effect=AssertionError('No path stat')), _s9_patch.object(_s9_Path, 'open', side_effect=AssertionError('No file open')), _s9_patch.object(_s9_Path, 'read_text', side_effect=AssertionError('No guide text')), _s9_patch.object(_s9_Path, 'read_bytes', side_effect=AssertionError('No guide bytes')), _s9_patch.object(_s9_Path, 'resolve', side_effect=AssertionError('No filesystem resolution')):
+        # Take the WSL1 database file lock before forbidding reads of guidance files.
+        with self.store.database_access(), _s9_patch.object(_s9_Path, 'stat', side_effect=AssertionError('No path stat')), _s9_patch.object(_s9_Path, 'open', side_effect=AssertionError('No file open')), _s9_patch.object(_s9_Path, 'read_text', side_effect=AssertionError('No guide text')), _s9_patch.object(_s9_Path, 'read_bytes', side_effect=AssertionError('No guide bytes')), _s9_patch.object(_s9_Path, 'resolve', side_effect=AssertionError('No filesystem resolution')):
             result = _s9_dispatch(self.service, 'POST', '/api/tool-guidance/state', {}, admin=True)
         self.assertEqual(result, before)
         self.assertEqual(len(result['archived_resources']), 6)

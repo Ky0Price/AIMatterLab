@@ -74,7 +74,7 @@ export class DshBridge extends EventEmitter{
  constructor({root,catalog,credential,worker,executable,instructions=STUDIO_INSTRUCTIONS,fetchApi=fetch,host=dshRuntime,sessionProfileId}={}){
   super();Object.assign(this,{root,catalog,getCredential:credential,getWorker:worker,executable,instructions,fetchApi,host,sessionProfileId});this.provider='deepseek';this.pending=new Map();this.questions=new Map();this.activeTurns=new Map();this.unconfirmedTurns=new Map();this.sessions=new Map();this.loaded=new Set();this.models=[];this.next=0;this.lifecycle=0;this.current=null;
  }
- event(method,params,id){this.emit('event',this.cleanProtocol({provider:'deepseek',method,params,...id===undefined?{}:{id}}));}
+ event(method,params,id){this.emit('event',this.cleanProtocol({provider:this.provider,method,params,...id===undefined?{}:{id}}));}
  cleanValue(value){return sanitizeTranscript(value,[this.getCredential()?.apiKey,this.getWorker()?.tokens?.mcp]);}
  cleanProtocol(value,options){return sanitizeProtocolTranscript(value,[this.getCredential()?.apiKey,this.getWorker()?.tokens?.mcp],options);}
  clean(value){return redact(String(value),[this.getCredential()?.apiKey,this.getWorker()?.tokens?.mcp]);}

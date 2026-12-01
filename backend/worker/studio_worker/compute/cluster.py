@@ -1206,7 +1206,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
         validate = """import sys,json,os
 from pathlib import Path
 sys.path.insert(0,str(Path('.studio').resolve()))
-from studio_worker.tools.adapters import Adapter, HOTHAM_PREDICTION_MODES
+from studio_worker.tools.adapters import Adapter
 from studio_worker.util import atomic_json,digest,contained
 r=json.load(open('.studio/run.json'))
 environment=r['environment_snapshot']
@@ -1228,29 +1228,14 @@ try:
  atomic_json('validation.json',report)
 except Exception as e:
  atomic_json('validation.json',{'status':'failed','message':str(e)})
-if r['engine'].endswith('sampling') or r['engine']=='bias.validate':
- try:
-  required=report if (report or {}).get('artifact_status')=='passed' else Adapter(r['engine']).validate(r,environment,Path('simulation').resolve(),probe_report=observed,execution_only=True)
-  if required.get('artifact_status')!='passed':raise ValueError('Serialized artifact/target compatibility was not confirmed')
-  atomic_json('execution-check.json',{'status':'passed','required':True,'report':required})
- except Exception as e:
-  atomic_json('execution-check.json',{'status':'failed','required':True,'message':str(e)})
-  raise
-elif r['engine']=='pydyn.md':
- try:
-  adapter=Adapter(r['engine'])
-  required=adapter.pydyn_import_contract(environment,observed or adapter.probe(environment))
-  atomic_json('execution-check.json',{'status':'passed','required':True,'report':required})
- except Exception as e:
-  atomic_json('execution-check.json',{'status':'failed','required':True,'message':str(e)})
-  raise
-elif r['engine'] in HOTHAM_PREDICTION_MODES:
- try:
-  mode=report or Adapter(r['engine']).hotham_mode_contract(environment,Path('simulation').resolve())
-  atomic_json('execution-check.json',{'status':'passed','required':True,'report':mode})
- except Exception as e:
-  atomic_json('execution-check.json',{'status':'failed','required':True,'message':str(e)})
-  raise
+try:
+ adapter=Adapter(r['engine'])
+ adapter.prepare(r,environment)
+ required=adapter.execution_check(r,environment,Path('simulation').resolve(),observed=observed,validation=report)
+ atomic_json('execution-check.json',{'status':'passed','required':True,'report':required})
+except Exception as e:
+ atomic_json('execution-check.json',{'status':'failed','required':True,'message':str(e)})
+ raise
 """
         if r.get('bound_invocation'):
             validate = COMPUTE_CHECK + ('\n' + validate if r['engine'] in ENGINES else '')
@@ -1581,6 +1566,10 @@ print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':presen
             raise ValueError("Local collection path is outside this run")
         return path
 
+    @staticmethod
+    def _result_asset_id(run_id, name):
+        return hashlib.sha256(("cluster-result:" + run_id + ":" + name).encode()).hexdigest()[:24]
+
     def collect(self, identifier, names=None):
         """Recover bounded terminal-run files; this never submits or runs a job."""
         run = self.raw(identifier)
@@ -1633,12 +1622,11 @@ print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':presen
                 results.mkdir(exist_ok=True)
                 destination = results/collection_id
                 self._local_directory(destination, results)
-                existing = {a["id"]:a for a in self.store.list("artifact")}
                 artifacts, files = [], []
                 for name, meta in sorted(observed.items()):
-                    asset_id = hashlib.sha256(("cluster-result:"+run["id"]+":"+name).encode()).hexdigest()[:24]
-                    old = existing.get(asset_id)
-                    if old:
+                    asset_id = self._result_asset_id(run["id"], name)
+                    if self.store.db_exists("artifact", asset_id):
+                        old = self.store.get("artifact", asset_id)
                         if old.get("run_id") != run["id"] or old.get("sha256") != meta["sha256"] or old.get("size") != meta["size"]:
                             raise ValueError("Collected artifact content conflicts with its recorded identity")
                         file = self._local_directory(old["path"], results)
@@ -1653,7 +1641,7 @@ print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':presen
                                                 "scientific_validation":run.get("scientific_validation", {"status":"not_run"})}}
                     artifacts.append(artifact)
                     files.append({"name":name, "size":meta["size"], "sha256":meta["sha256"], "artifact_id":asset_id})
-                previous = next((m for m in self.store.list("cluster-collection") if m["id"] == collection_id), None)
+                previous = self.store.get("cluster-collection", collection_id) if self.store.db_exists("cluster-collection", collection_id) else None
                 record = previous or {"id":collection_id, "run_id":run["id"], "project_id":run["project_id"], "cluster_id":run["cluster_id"],
                                       "files":files, "missing":missing, "created_at":time.time(), "transfer_status":"passed", "scope":"hash-verified file retrieval only"}
                 atomic_json(staging/"collection.json", record)
@@ -1676,11 +1664,43 @@ print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':presen
             if staging.exists():
                 shutil.rmtree(staging)
 
-    def result_file(self, identifier, name):
-        run=self.raw(identifier);self.allowed(run["project_id"],run["cluster_id"])
-        assets=[a for a in self.store.list("artifact") if a.get("run_id")==identifier and a.get("kind")=="cluster-result" and a["name"]==name]
-        if not assets:raise ValueError("Collect the selected recorded result first")
-        asset=assets[0];root=Path(run["directory"])/"results";target=contained(asset["path"],[root])
+    def _result_run(self, identifier, project_id, cluster_id):
+        run = self.raw(identifier)
+        self.allowed(run["project_id"], run["cluster_id"])
+        if (run["id"] != identifier or project_id is not None and project_id != run["project_id"]
+                or cluster_id is not None and cluster_id != run["cluster_id"]):
+            raise PermissionError("Collected results belong to a different run, project or cluster")
+        return run
+
+    def list_results(self, identifier, project_id, cluster_id):
+        with self.store.lock:
+            run = self._result_run(identifier, project_id, cluster_id)
+            scope = {"run_id": identifier, "project_id": run["project_id"], "cluster_id": run["cluster_id"]}
+            files = {}
+            for collection_id in run.get("collection_ids", []):
+                record = self.store.get("cluster-collection", collection_id)
+                if record["id"] != collection_id or any(record.get(key) != value for key, value in scope.items()):
+                    raise ValueError("Collection receipt differs from the selected run, project or cluster")
+                for entry in record["files"]:
+                    name = entry["name"]
+                    item = {"id": entry["artifact_id"], "name": name, "size": entry["size"], "sha256": entry["sha256"]}
+                    if item["id"] != self._result_asset_id(identifier, name) or name in files and files[name] != item:
+                        raise ValueError("Collection receipts disagree about the selected run's artifact")
+                    files[name] = item
+            return {**scope, "files": [files[name] for name in sorted(files)]}
+
+    def result_file(self, identifier, name, *, project_id=None, cluster_id=None):
+        run = self._result_run(identifier, project_id, cluster_id)
+        self.service.input_name(name)
+        asset_id = self._result_asset_id(identifier, name)
+        try:
+            asset = self.store.get("artifact", asset_id)
+        except ValueError as error:
+            raise ValueError("Collect the selected recorded result first") from error
+        if (asset["id"] != asset_id or asset.get("kind") != "cluster-result" or asset.get("name") != name
+                or asset.get("run_id") != identifier or asset.get("project_id") != run["project_id"]):
+            raise ValueError("Collected artifact differs from the selected run")
+        root=Path(run["directory"])/"results";target=contained(asset["path"],[root])
         if not target.is_file() or target.is_symlink() or digest(target)!=asset["sha256"]:raise ValueError("Collected result changed")
         result={"name":name,"size":asset["size"],"sha256":asset["sha256"],"artifact_id":asset["id"]}
         if asset["size"]>2*1024*1024:return {**result,"preview_available":False,"reason":"Result exceeds text preview bound"}
@@ -1723,23 +1743,18 @@ print('__STUDIO_JSON__'+json.dumps(out))
         if now - self.last_poll < 15:
             return
         self.last_poll = now
-        runs = self.store.list("cluster-run")
-        active = {r["id"] for r in runs if r["status"] in ("queued", "running", "unknown") and
-                  not (r.get("managed_child") or r.get("managed_schedule_parent"))}
+        runs = self.store.objects_by_status("cluster-run", "queued", "running", "unknown")
+        active = [r["id"] for r in runs if not (r.get("managed_child") or r.get("managed_schedule_parent"))]
+        active_ids = set(active)
         for identifier in list(self._next_poll):
-            if identifier not in active:
+            if identifier not in active_ids:
                 self._next_poll.pop(identifier, None)
                 self._unknown_backoff.pop(identifier, None)
-        for r in runs:
-            status = r["status"]
-            if r.get("managed_child") or r.get("managed_schedule_parent"):
-                continue
-            if status not in ("queued", "running", "unknown"):
-                continue
-            if now < self._next_poll.get(r["id"], 0):
+        for identifier in active:
+            if now < self._next_poll.get(identifier, 0):
                 continue
             try:
-                observed = self.poll(r["id"])
+                observed = self.poll(identifier)
                 state = observed.get("status") if isinstance(observed, dict) else None
             except Exception:
                 state = "unknown"
@@ -1747,8 +1762,8 @@ print('__STUDIO_JSON__'+json.dumps(out))
             # reset as soon as a poll produces a real state again.
             delay = 15
             if state == "unknown":
-                delay = min(300, self._unknown_backoff.get(r["id"], 15) * 2)
-                self._unknown_backoff[r["id"]] = delay
+                delay = min(300, self._unknown_backoff.get(identifier, 15) * 2)
+                self._unknown_backoff[identifier] = delay
             else:
-                self._unknown_backoff.pop(r["id"], None)
-            self._next_poll[r["id"]] = time.time() + delay
+                self._unknown_backoff.pop(identifier, None)
+            self._next_poll[identifier] = time.time() + delay

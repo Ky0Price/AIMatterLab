@@ -19,6 +19,7 @@ import {createAgentResourceRouting} from '../../agent/sessions/resource-routing.
 import {createAgentRequests} from '../../agent/sessions/requests.mjs';
 import {workspaceAgentInstructions} from '../../agent/context/agent-settings.mjs';
 import {desktopFollowUpQueue} from '../../desktop/platform/follow-up-queue.mjs';
+import {scheduleOwnerId} from '../../contracts/compute/schedule-owner.mjs';
 
 class FakeBridge extends EventEmitter{
  constructor(provider){super();this.provider=provider;this.activeTurns=new Set();this.messages=new Map();this.calls=[];this.approvals=new Map();}
@@ -453,6 +454,10 @@ test('one wake is admitted in its own idle conversation and reconciled with nati
  assert.equal(await wake(delivery),false);
  assert.equal(dispatched,0);
  a.finish('alpha');
+ const task=f.records.bound('codex','alpha');
+ f.catalog.put('agent-task',task.id,{...task,authoring:{projectId:'new-project'}});
+ assert.equal(await wake(delivery),'discarded');
+ f.catalog.put('agent-task',task.id,task);
  assert.equal(await wake(delivery),true);assert.equal(await wake(delivery),true);
  assert.equal(dispatched,1);assert.equal(f.context.current().threadId,'beta');
  assert.equal(f.agents.turnOrigin('codex','alpha'),'service');
@@ -460,6 +465,29 @@ test('one wake is admitted in its own idle conversation and reconciled with nati
  assert.deepEqual(history.flatMap(turn=>turn.items).map(({id,text,type})=>[id,text,type]),[['service:delivery-1',delivery.text,'serviceMessage']]);
  assert.equal(f.events.filter(event=>event.method==='studio/serviceNotification').length,1);
  assert.equal(serviceHistory(f.catalog,'codex','beta').length,0);
+});
+
+test('a scheduled wake in ordinary chat uses its project-bound conversation owner and never creates a workflow',async t=>{
+ const f=fixture();t.after(()=>f.agents.close());
+ const chat={provider:'codex',threadId:'plain',projectId:'project-alpha',taskId:null};
+ f.catalog.put('conversation','codex:plain',{...chat,id:'codex:plain'});
+ await f.select('codex','beta');
+ const bridge=await f.activate(chat.provider,chat.threadId);
+ const dispatch=productionRequests(f,{recordUserTurn:()=>assert.fail('A scheduled wake cannot create human authorization')});
+ const wake=createAgentWakeDelivery({catalog:f.catalog,agents:f.agents,dispatch});
+ const delivery={id:'plain-due',scheduleId:'plain-plan',text:'Read the scheduled observation.',
+  scope:{...chat,taskId:scheduleOwnerId(chat)}};
+ assert.equal(await wake({...delivery,scope:{...delivery.scope,taskId:'unrelated-workflow'}}),'discarded');
+ f.catalog.put('conversation','codex:plain',{...chat,projectId:'other-project',id:'codex:plain'});
+ assert.equal(await wake(delivery),'discarded');
+ f.catalog.put('conversation','codex:plain',{...chat,id:'codex:plain'});
+ assert.equal(await wake(delivery),true);
+ assert.equal(await wake(delivery),true);
+ assert.equal(f.catalog.get('agent-service-notification',delivery.id).status,'acknowledged');
+ assert.equal(bridge.calls.filter(([method])=>method==='turn/start').length,1);
+ assert.equal(f.agents.turnOrigin('codex','plain'),'service');
+ assert.equal(f.records.bound('codex','plain'),undefined);
+ assert.equal(f.context.current().threadId,'beta');
 });
 
 test('the relocated personal library reaches new native conversations without restarting active sessions',async t=>{

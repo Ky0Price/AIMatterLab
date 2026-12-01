@@ -30,10 +30,9 @@ export function readApiHistory(catalog,provider,id,{liveSession,secrets=[]}={}){
 }
 /** DSH owns protocol adaptation, reasoning dispatch and the native tool loop. */
 export class ApiModelBridge extends DshBridge{
- constructor({provider,profiles,...options}){super(options);this.provider=provider;this.profiles=profiles;this.selection=null;this.boundCredentials=new Map();}
+ constructor({provider,profiles,interactiveQuestions=true,...options}){super(options);this.provider=provider;this.interactiveQuestions=interactiveQuestions;this.profiles=profiles;this.selection=null;this.boundCredentials=new Map();}
  cleanValue(value){return sanitizeTranscript(value,[...this.boundCredentials.values(),this.getCredential()?.apiKey,this.getWorker()?.tokens?.mcp]);}
  cleanProtocol(value,options){return sanitizeProtocolTranscript(value,[...this.boundCredentials.values(),this.getCredential()?.apiKey,this.getWorker()?.tokens?.mcp],options);}
- event(method,params){this.emit('event',this.cleanProtocol({provider:this.provider,method,params}));}
  choose(key){const selected=this.profiles.resolve(this.provider,key||this.model);if(this.selection&&this.selection.profile.id!==selected.profile.id)this.modelInfos=[];this.selection=selected;this.model=selected.key;return this.model;}
  modelCatalog(){return {data:this.profiles.list(this.provider).flatMap(profile=>{
   const launched=this.process&&profile.id===this.launchProfileId&&this.launchIdentity===this.profiles.identity(profile.id);
@@ -56,13 +55,13 @@ export class ApiModelBridge extends DshBridge{
   if(this.process&&this.contextKey===contextKey)return this.info;if(this.activeTurns.size)throw Error('请先停止当前回复再切换模型');
   if(this.unconfirmedTurns.size)throw Error('上一轮回复的结果仍待核对。请等待原回执，或明确断开并重连服务。');
   if(this.process||this.pending.size||this.isolationWaiter)this.stop({notify:false,preserveStart:true});
-  const generation=this.lifecycle,runtime=this.host.resolve({executable:this.executable}),profile=prepareApiDshProfile(this.root,runtime,worker,this.instructions,{profile:credential,provider:this.provider,sessionProfileId:this.sessionProfileId});
+  const generation=this.lifecycle,runtime=this.host.resolve({executable:this.executable}),profile=prepareApiDshProfile(this.root,runtime,worker,this.instructions,{profile:credential,provider:this.provider,sessionProfileId:this.sessionProfileId,interactiveQuestions:this.interactiveQuestions});
   let readyResolve,readyReject;const ready=new Promise((resolve,reject)=>{readyResolve=resolve;readyReject=reject;}),waiter={resolve:readyResolve,reject:readyReject};this.isolationWaiter=waiter;
   const child=this.host.spawn(runtime.file,[...runtime.args,...profile.args],{cwd:profile.cwd,env:profile.env});this.process=child;this.contextKey=contextKey;this.loaded.clear();
   child.stdin?.on('error',()=>{if(this.process===child)this.stop({reason:'transport_error'});});child.stderr.on('data',()=>this.emit('diagnostic','DSH API adapter diagnostic (private contents withheld)'));child.on('error',()=>{if(this.process===child)this.stop({reason:'transport_error'});});child.on('exit',()=>{if(this.process===child)this.stop({reason:'transport_closed'});});
   this.framer=createJsonlFramer({maxBytes:4*1024*1024,onFrame:line=>{if(this.process===child)try{this.receive(JSON.parse(line));}catch{this.emit('diagnostic','Invalid DSH protocol frame (private contents withheld)');this.stop({reason:'malformed_protocol'});}},onOversize:()=>this.stop({reason:'oversized_frame'})});child.stdout.on('data',chunk=>{if(this.process===child)this.framer.feed(chunk);});
   const timer=setTimeout(()=>readyReject(Error('模型运行组件隔离检查超时')),30000);
-  try{const [info,isolation]=await Promise.all([this.raw('initialize',{cwd:profile.cwd,provider:profile.route,model:selected.model.id,...effort?{reasoningEffort:effort}:{},maxTokens:Math.min(selected.model.maxTokens||8192,32768),approvalRequests:true}),ready]);
+  try{const [info,isolation]=await Promise.all([this.raw('initialize',{cwd:profile.cwd,provider:profile.route,model:selected.model.id,...effort?{reasoningEffort:effort}:{},maxTokens:Math.min(selected.model.maxTokens||8192,32768),approvalRequests:true,capabilities:{userQuestions:this.interactiveQuestions}}),ready]);
    if(info?.serverInfo?.name!=='deepseek-harness-sdk-runtime'||generation!==this.lifecycle||this.process!==child||isolation?.status!=='verified'||this.profiles.identity(selected.profile.id)!==identity)throw Error('服务商配置已变化或模型隔离检查失败');
    this.modelInfos=isolation.models||[];this.launchIdentity=identity;this.launchProfileId=selected.profile.id;this.effort=effort;this.info={transport:'dsh-sdk-jsonl',agentInfo:{name:'DeepSeek Harness · API',version:runtime.version},studioIsolation:isolation};return this.info;
   }catch(error){if(this.process===child)this.stop({notify:false});throw Error(this.cleanValue(error.message));}finally{clearTimeout(timer);if(this.isolationWaiter===waiter)this.isolationWaiter=null;}

@@ -593,6 +593,149 @@ class ManagedScheduleTest(unittest.TestCase):
         self.assertEqual((final['status'], final['count']), ('stopped', 1))
         self.assertIsNone(final['active'])
 
+    def controlled(self, action, data, admin=True):
+        return dispatch(self.service, 'POST', '/api/managed-schedules/' + action, data, admin)
+
+    def test_takeover_replays_only_the_original_committed_mutation_after_restart(self):
+        self.assertEqual(dispatch(self.service, 'GET', '/api/health', {}, True)['managed_schedule_takeover_schema'], 1)
+        create = {'sourceId': 'old', 'kind': 'poll', 'scope': self.scope, 'key': 'check',
+                  'delegationId': 'explicit', 'mutationId': 'original', 'intervalSeconds': 5}
+        original = self.controlled('upsert', create)
+        self.close()
+        self.open()
+        retry = {**create, 'sourceId': 'new', 'previousSourceIds': ['old']}
+        for request in [retry, {**retry, 'replayOnly': True}]:
+            self.assertEqual(self.controlled('upsert', request), original)
+        with self.assertRaisesRegex(ValueError, 'another request'):
+            self.controlled('upsert', {**retry, 'intervalSeconds': 7})
+        with self.assertRaisesRegex(ValueError, 'original schedule'):
+            self.controlled('upsert', {**retry, 'mutationId': 'fresh'})
+        with self.assertRaisesRegex(ValueError, 'original schedule'):
+            self.controlled('upsert', {**retry, 'replayOnly': True, 'key': 'different', 'mutationId': 'fresh'})
+        edit = {**create, 'scheduleId': original['id'], 'expectedRevision': 1, 'existingOnly': True,
+                'mutationId': 'edit', 'intervalSeconds': 7}
+        for bad in [{'scheduleId': 'other'}, {'key': 'other'}, {'sourceId': 'new'}, {'expectedRevision': 0},
+                    {'expectedRevision': True}, {'existingOnly': False}, {'replayOnly': True}]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.controlled('upsert', {**edit, **bad})
+        missing = {**edit, 'sourceId': 'new', 'scheduleId': fingerprint(['new', self.scope, 'poll', 'check', 'explicit'])}
+        with self.assertRaisesRegex(ValueError, 'does not exist'):
+            self.controlled('upsert', missing)
+        revised = self.controlled('upsert', edit)
+        self.assertEqual((revised['id'], revised['sourceId'], revised['revision']), (original['id'], 'old', 2))
+        self.assertEqual(self.controlled('upsert', edit), revised)
+        edited_retry = {k: v for k, v in edit.items() if k not in ('existingOnly', 'scheduleId')}
+        edited_retry.update(sourceId='new', previousSourceIds=['old'])
+        self.assertEqual(self.controlled('upsert', edited_retry), revised)
+        self.assertEqual(self.controlled('list', {'sourceId': 'new'}), [])
+        self.assertEqual(len(self.service.store.list('managed-schedule-mutation')), 2)
+        for action, payload in [('upsert', retry), ('upsert', edit), ('pump', {'sourceId': 'new', 'previousSourceIds': ['old']})]:
+            with self.subTest(action=action), self.assertRaises(PermissionError):
+                self.controlled(action, payload, admin=False)
+        for aliases in ['old', ['old', 'new'], ['old', 'old'], [None]]:
+            with self.subTest(aliases=aliases), self.assertRaises(ValueError):
+                self.controlled('upsert', {**retry, 'previousSourceIds': aliases})
+        stored = self.service.store.get('managed-schedule', original['id'])
+        self.service.store.put('managed-schedule', {**stored, 'scope': {**stored['scope'], 'threadId': 'other'}})
+        for payload in [retry, edit]:
+            with self.assertRaisesRegex(ValueError, 'no longer matches'):
+                self.controlled('upsert', payload)
+
+    def test_new_plans_share_the_original_delegation_cap_and_script_identity_across_versions(self):
+        original = self.script()
+        old = self.service.store.get('managed-schedule', original['id'])
+        program = old['script']['text']
+        new = {'sourceId': 'new', 'previousSourceIds': ['source-a'], 'scope': self.scope,
+               'kind': 'script', 'key': 'other', 'mutationId': 'second', 'intervalSeconds': 2}
+        with self.assertRaisesRegex(ValueError, 'already belongs'):
+            self.controlled('upsert', {**new, 'script': {'language': 'bash', 'text': program}})
+        action = {**new, 'kind': 'action', 'action': {'type': 'status'}}
+        second = self.controlled('upsert', action)
+        # Another desktop can omit its predecessor list. The current namespace
+        # already contains a plan that shares the original delegation budget.
+        no_aliases = {key: value for key, value in action.items() if key != 'previousSourceIds'}
+        with self.assertRaisesRegex(ValueError, 'already belongs'):
+            self.controlled('upsert', {**no_aliases, 'key': 'another-copy'})
+        third = self.controlled('upsert', {**new, 'kind': 'wake_agent', 'sourceId': 'newer',
+            'previousSourceIds': ['new', 'source-a'], 'scope': {**self.scope, 'runId': None}, 'wakeText': 'wake'})
+        for plan in [second, third]:
+            stored = self.service.store.get('managed-schedule', plan['id'])
+            self.assertEqual(stored['budgetSourceId'], 'source-a')
+            self.assertEqual(self.schedules._budget(stored)['id'], self.schedules._budget(old)['id'])
+        with self.assertRaisesRegex(ValueError, 'already belongs'):
+            self.controlled('upsert', {**action, 'sourceId': 'newer', 'previousSourceIds': ['new', 'source-a'], 'key': 'copy'})
+        budget = self.schedules._budget(old)
+        self.service.store.put(DELEGATION, {**budget, 'count': 335})
+        self.time = 1002
+        self.controlled('pump', {'sourceId': 'new', 'previousSourceIds': ['source-a']})
+        self.controlled('pump', {'sourceId': 'source-a', 'previousSourceIds': ['new']})
+        self.assertEqual(self.status(original)['delegationCount'], 336)
+        self.assertEqual((self.status(original)['status'], self.status(original)['count']), ('exhausted', 0))
+        with self.assertRaisesRegex(ValueError, '336'):
+            self.controlled('upsert', {**new, 'kind': 'wake_agent', 'wakeText': 'another plan'})
+
+    def test_ambiguous_historical_owners_do_not_choose_a_receipt_or_budget(self):
+        data = {'sourceId': 'old', 'kind': 'poll', 'key': 'watch', 'scope': self.scope, 'mutationId': 'shared'}
+        for origin in ['old', 'parallel']:
+            self.controlled('upsert', {**data, 'sourceId': origin})
+        merged = {**data, 'sourceId': 'current', 'previousSourceIds': ['old', 'parallel']}
+        with self.assertRaisesRegex(ValueError, 'Multiple original mutation receipts'):
+            self.controlled('upsert', merged)
+        with self.assertRaisesRegex(ValueError, 'Multiple original delegation budgets'):
+            self.controlled('upsert', {**merged, 'kind': 'action', 'action': {'type': 'status'}})
+        self.assertEqual(self.controlled('list', {'sourceId': 'current'}), [])
+
+    def test_concurrent_takeover_mutations_share_one_plan_one_receipt_and_one_due_round(self):
+        from concurrent.futures import ThreadPoolExecutor
+        start = threading.Barrier(2)
+        def submit(source, previous):
+            start.wait(timeout=5)
+            return self.controlled('upsert', {'sourceId': source, 'previousSourceIds': [previous], 'kind': 'poll',
+                'scope': self.scope, 'key': 'observe', 'mutationId': 'lost-reply', 'intervalSeconds': 2})
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            requests = [workers.submit(submit, 'second', 'first'), workers.submit(submit, 'first', 'second')]
+            rows = [result.result(timeout=5) for result in requests]
+        self.assertEqual(rows[0], rows[1])
+        self.assertEqual(len(self.service.store.list('managed-schedule-mutation')), 1)
+        self.assertEqual(len(self.service.store.list('managed-schedule')), 1)
+        source = rows[0]['sourceId']
+        other = 'second' if source == 'first' else 'first'
+        self.time = 1002
+        self.calls.clear()
+        entered, release = threading.Event(), threading.Event()
+        def hold_poll(_payload):
+            entered.set()
+            self.assertTrue(release.wait(5))
+        self.before_poll = hold_poll
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            actual = workers.submit(self.controlled, 'pump', {'sourceId': source, 'previousSourceIds': [other]})
+            try:
+                self.assertTrue(entered.wait(5))
+                restored = workers.submit(self.controlled, 'pump', {'sourceId': other, 'previousSourceIds': [source]})
+                self.assertEqual(restored.result(timeout=5)['schedules'], [])
+            finally:
+                release.set()
+            actual.result(timeout=5)
+        self.assertEqual(len(self.service.store.list(ROUND)), 1)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_pump_observes_an_active_historical_round_but_only_its_owner_can_maintain_it(self):
+        old = self.script()
+        new = self.controlled('upsert', {'sourceId': 'new', 'previousSourceIds': ['source-a'], 'scope': self.scope,
+            'kind': 'poll', 'intervalSeconds': 2, 'mutationId': 'new-poll'})
+        self.time = 1002
+        self.pump(previousSourceIds=['new'])
+        active = self.status(old)['active']
+        self.assertTrue(active['childId'])
+        self.time = active['deadlineAt']
+        self.calls.clear()
+        self.controlled('pump', {'sourceId': 'new', 'previousSourceIds': ['source-a']})
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.controlled('status', {'sourceId': 'new', 'scheduleId': new['id']})['count'], 0)
+        self.assertEqual(self.status(old)['active']['id'], active['id'])
+        self.pump(previousSourceIds=['new'])
+        self.assertEqual(self.cancelled, {active['jobId']})
+
     def test_task_slot_and_lifetime_hard_cap_apply_to_sibling_plans(self):
         poll = self.upsert(intervalSeconds=3, maxRuns=336)
         different = self.upsert('action', action={'type': 'status'}, intervalSeconds=2, maxRuns=336)

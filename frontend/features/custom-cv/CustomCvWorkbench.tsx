@@ -9,7 +9,7 @@ import {clearSessionDraft,readSessionDraft,useSessionDraft,writeSessionDraft} fr
 import {customCvChoiceKey,customCvDraftKey,customDraftDifferences,customDraftMatches,type CustomCvDraft} from './custom-cv-drafts';
 import StructuredValue from "../pygas/PygasStructuredValue";
 import type {ParameterEditor} from "../pygas/pygas-composer-types";
-import type {Expected,FormulaSpec,ParamValue,WorkbenchProps} from './custom-cv-types';
+import type {FormulaSpec,ParamValue,WorkbenchProps} from './custom-cv-types';
 import {approvals,missingSpec,missingValues,numericalCurrent,same} from './custom-cv-state';
 import './custom-cv.css';
 import {HelpTip} from '../../ui/Tooltip';

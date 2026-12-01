@@ -21,11 +21,12 @@ import {Badge,Modal} from "../../ui/Dialogs";
 import {Chart,Structure,CodeEditor} from "../../ui/widgets";
 import {EvidenceSelection,evidencePreSelection,type EvidenceLineRange} from '../conversations/EvidenceSelection';
 import './jobs-experience.css';
+import RunOrigin from './RunOrigin';
 const terminal=(status:string)=>['succeeded','failed','cancelled'].includes(status);
 const cancellable=(status:string,bound:boolean)=>status==='queued'||status==='running'||status==='unknown'&&!bound;
 const initialResumeParameters='{}';
 type ResumeDiscard={identity:string;raw:string};
-export default function RunDetail({run,connected=true,readOnly=false,viewActive=true,onRefresh,onError,onOpenRun,onOpenWorkflow}:{run:Run;connected?:boolean;readOnly?:boolean;viewActive?:boolean;onRefresh:()=>void|Promise<void>;onError:(e:unknown)=>void;onOpenRun?:(id:string)=>void;onOpenWorkflow?:(runId:string)=>void}){
+export default function RunDetail({run,conversationLink,sourceScope,connected=true,readOnly=false,viewActive=true,onRefresh,onError,onOpenRun,onOpenWorkflow}:{conversationLink?:(id:string)=>React.ReactNode;run:Run;sourceScope:string;connected?:boolean;readOnly?:boolean;viewActive?:boolean;onRefresh:()=>void|Promise<void>;onError:(e:unknown)=>void;onOpenRun?:(id:string)=>void;onOpenWorkflow?:(runId:string)=>void}){
  const confirm=useConfirm(),askingAction=useRef(false);
  const readOnlyRef=useRef(readOnly);readOnlyRef.current=readOnly;
   const viewActiveRef=useRef(viewActive);viewActiveRef.current=viewActive;
@@ -44,16 +45,20 @@ export default function RunDetail({run,connected=true,readOnly=false,viewActive=
   const [resumePending,setResumePending]=useState(false),[resumeIssue,setResumeIssue]=useState<{identity:string;raw:string|null}|null>(null);
   const [discardResume,setDiscardResume]=useState<ResumeDiscard|null>(null),discardResumeRef=useRef<ResumeDiscard|null>(null);
  const continuation=runContinuation(run.engine,run.parameters?.mode),continuationRef=useRef(continuation);continuationRef.current=continuation;
- const identity=JSON.stringify([run.id,run.project_id,run.environment_id,run.directory]);
+ const identity=JSON.stringify([sourceScope,run.id,run.project_id,run.environment_id,run.directory]);
   const actionRevision=JSON.stringify([identity,run.name,run.updated_at,run.status,run.engine,run.gpu,run.max_seconds,run.inputs,run.parameters,run.cancellation,run.studio_workflow_binding]);
   const latestAction=useRef({revision:actionRevision,lock});latestAction.current={revision:actionRevision,lock};
-  const resumeStorageKey='studio.resume.'+run.id;
+  const legacyResumeKey='studio.resume.'+run.id;
+  const resumeStorageKey=sourceScope?'studio.resume.v2.'+identity:legacyResumeKey;
+  const [legacyResume,setLegacyResume]=useState<{identity:string;raw:string}|null>(null);
+  const unrelatedLegacy=useRef<{identity:string;raw:string}|null>(null);
   const unreadableResume=resumeIssue?.identity===identity?resumeIssue:null;
   const resumeStorageError=unreadableResume!==null;
   const corruptResume=unreadableResume?.raw;
   const discardConfirmation=viewActive&&!readOnly&&!workflowBound&&discardResume?.identity===identity?discardResume:null;
  const collection=useRef({identity,connected,epoch:0,sequence:0,loaded:false,pending:false});
  const collectionStatus=useRef({identity,status:run.status}),terminalLogRead=useRef(false);
+ const validFrame=Number.isSafeInteger(frame)&&frame>=0;
  const [collectionState,setCollectionState]=useState('idle'),[collectionError,setCollectionError]=useState('');
  if(collection.current.identity!==identity||collection.current.connected!==connected){collection.current={identity,connected,epoch:collection.current.epoch+1,sequence:0,loaded:false,pending:false};}
  function clearArtifactPreview(){fileSeq.current++;previewSeq.current++;setSelected('');setText('');setImage('');setStructure(null);setAnalysis(null);setFrame(0);setLoadingFile(false);setFileError('');setFileRange(null);}
@@ -66,12 +71,16 @@ export default function RunDetail({run,connected=true,readOnly=false,viewActive=
 
   function readResumeRecord(){
    resumeAttempt.current=null;cachedResume.current=null;
-   setResumePending(false);setResumeParameters(initialResumeParameters);setResumeIssue(null);
+   setResumePending(false);setResumeParameters(initialResumeParameters);setResumeIssue(null);setLegacyResume(null);
    if(workflowBound||readOnly)return false;
    let raw:string|null=null;
    try{
     raw=localStorage.getItem(resumeStorageKey);cachedResume.current=raw;
-    if(raw===null)return true;
+    if(raw===null){
+     const legacy=unassignedLegacyResume();
+     if(legacy!==null){setLegacyResume({identity,raw:legacy});return false;}
+     return true;
+    }
     const attempt=JSON.parse(raw);
     if(!attempt||typeof attempt.key!=='string'||!attempt.key||!attempt.parameters||typeof attempt.parameters!=='object'||Array.isArray(attempt.parameters))throw Error('续算请求记录无效，请先人工核对已有草稿');
     resumeAttempt.current=attempt;
@@ -80,6 +89,18 @@ export default function RunDetail({run,connected=true,readOnly=false,viewActive=
    }catch(error){setResumeIssue({identity,raw});onError(error);return false;}
   }
   function closeResumeDiscard(){discardResumeRef.current=null;setDiscardResume(null);}
+  function resolveLegacyResume(raw:string,belongsHere:boolean){
+   if(!canDiscardResume()||!connectedRef.current||!sourceScope)return;
+   try{
+    if(localStorage.getItem(legacyResumeKey)===raw&&localStorage.getItem(resumeStorageKey)===null){
+     if(belongsHere){
+      localStorage.setItem(resumeStorageKey,raw);
+      localStorage.removeItem(legacyResumeKey);
+     }else unrelatedLegacy.current={identity,raw};
+    }
+    readResumeRecord();
+   }catch(error){onError(error);}
+  }
   useEffect(()=>{setResume(null);closeResumeDiscard();readResumeRecord();},[identity,workflowBound,readOnly]);
   useEffect(()=>{if(!viewActive){setResume(null);closeResumeDiscard();}},[viewActive]);
 
@@ -103,7 +124,7 @@ export default function RunDetail({run,connected=true,readOnly=false,viewActive=
   },{delay:2000});
   logReader.current=reader;reader.setConnected(connectedRef.current);
   return()=>{disposed=true;reader.dispose();if(logReader.current===reader)logReader.current=null;};
- },[run.id,workflowBound]);
+ },[identity,workflowBound]);
  useEffect(()=>{if(!connected||!terminal(run.status))terminalLogRead.current=false;logReader.current?.setConnected(connected&&!terminalLogRead.current);},[connected,run.status]);
  useEffect(()=>{if(run.status!=='ready')setLock('');},[run.status]);
  async function action(name:string){
@@ -155,20 +176,28 @@ export default function RunDetail({run,connected=true,readOnly=false,viewActive=
  async function openFile(name:string){
   if(!connected||!mounted.current)return;const key=JSON.stringify([identity,name]);if(fileFlight.current?.key===key&&fileFlight.current.sequence===fileSeq.current)return;
   const seq=++fileSeq.current,flight={key,sequence:seq};fileFlight.current=flight;previewSeq.current++;
-  setSelected(name);setStructure(null);setImage('');setText('');setFileRange(null);setFileEvidenceRange(null);setFileError('');setLoadingFile(true);
+  setSelected(name);if(name!==selected)setFrame(0);setStructure(null);setImage('');setText('');setFileRange(null);setFileEvidenceRange(null);setFileError('');setLoadingFile(true);
   try{const r=await api('POST','/api/run/file',{run_id:run.id,name});if(seq!==fileSeq.current)return;setText(r.text||"");setImage(r.image||"");if(Number.isSafeInteger(r.offset)&&Number.isSafeInteger(r.size))setFileRange({offset:r.offset,size:r.size});}
   catch(e){if(seq!==fileSeq.current)return;setFileError(e instanceof Error?e.message:String(e));if(!['产物','结构'].includes(tabRef.current))onError(e);}
   finally{if(fileFlight.current===flight)fileFlight.current=null;if(seq===fileSeq.current)setLoadingFile(false);}
  }
  async function preview(){
-  if(!connected||!mounted.current)return;const key=JSON.stringify([identity,selected,frame]);if(previewFlight.current?.key===key&&previewFlight.current.sequence===previewSeq.current)return;
+  if(!connected||!mounted.current||!validFrame)return;const key=JSON.stringify([identity,selected,frame]);if(previewFlight.current?.key===key&&previewFlight.current.sequence===previewSeq.current)return;
   const seq=++previewSeq.current,name=selected,flight={key,sequence:seq};previewFlight.current=flight;setPreviewLoading({identity,sequence:seq});
-  try{const value=await api('POST','/api/inspect',{project_id:run.project_id,environment_id:run.environment_id,path:run.directory+'/results/'+name,kind:'structure',frame});if(seq!==previewSeq.current)return;setStructure(value);setTab('结构');}catch(e){if(seq===previewSeq.current)onError(e);}finally{if(previewFlight.current===flight)previewFlight.current=null;if(seq===previewSeq.current)setPreviewLoading(null);}
+  try{const value=await api('POST','/api/inspect',{project_id:run.project_id,environment_id:run.environment_id,path:run.directory+'/results/'+name,kind:'structure',frame});if(seq!==previewSeq.current)return;setStructure(value);if(['产物','结构'].includes(tabRef.current))setTab('结构');}catch(e){if(seq===previewSeq.current)onError(e);}finally{if(previewFlight.current===flight)previewFlight.current=null;if(seq===previewSeq.current)setPreviewLoading(null);}
+ }
+ function unassignedLegacyResume(){
+  const raw=sourceScope?localStorage.getItem(legacyResumeKey):null,ignored=unrelatedLegacy.current;
+  return ignored?.identity===identity&&ignored.raw===raw?null:raw;
+ }
+ function resumeRecordChanged(){
+  return localStorage.getItem(resumeStorageKey)!==cachedResume.current||
+   cachedResume.current===null&&unassignedLegacyResume()!==null;
  }
  function openContinuation(){
   if(readOnlyRef.current||workflowRunRef.current.bound||!viewActiveRef.current||collection.current.identity!==identity)return;
   try{
-   if(localStorage.getItem(resumeStorageKey)!==cachedResume.current&&!readResumeRecord())return;
+   if(resumeRecordChanged()&&!readResumeRecord())return;
    setResume(identity);
   }catch(error){onError(error);}
  }
@@ -177,7 +206,7 @@ export default function RunDetail({run,connected=true,readOnly=false,viewActive=
   if(!continuationRef.current.allowed){onError(Error(tr(continuationRef.current.reason!)));return;}
   const flight=Symbol();workingRef.current=flight;setWorkingLabel(tr('正在创建续算草稿…'));setWorking(true);
   try{
-   if(localStorage.getItem(resumeStorageKey)!==cachedResume.current){
+   if(resumeRecordChanged()){
     if(readResumeRecord())onError(Error(tr('本地续算记录已变化，请重新打开续算。')));
     setResume(null);return;
    }
@@ -217,10 +246,17 @@ export default function RunDetail({run,connected=true,readOnly=false,viewActive=
  const resultTab=['产物','曲线','结构','评估'].includes(tab),primaryTab=resultTab?'结果':tab==='验证'?'概览':tab;
  const partialFile=fileRange&&fileRange.offset<fileRange.size?<Notice compact   data-testid="artifact-partial-preview">{tr('部分预览：仅显示文件前缀，曲线不代表完整结果。')} {fileRange.offset.toLocaleString()} / {fileRange.size.toLocaleString()} bytes</Notice>:null;
  return <div className="run-detail">
-  <div className="detail-heading"><div><h2>{run.name}</h2><p className="run-identity"><code>{run.engine}</code><code>{run.id}</code></p></div><Badge status={run.status}/></div>
+  <div className="detail-heading"><div><h2>{run.name}</h2><p className="run-identity"><RunOrigin run={run}/><code>{run.engine}</code><code>{run.id}</code></p></div><Badge status={run.status}/>{conversationLink?.(run.id)}</div>
   {workflowBound&&<Notice compact announce={false}  data-testid="tool-workflow-run-readonly"><span>{tr('此运行由工具组步骤管理；审阅与执行请返回所属步骤。')}</span>{onOpenWorkflow&&<Button  data-testid="open-tool-workflow-step" onClick={()=>onOpenWorkflow(run.id)}>{tr('返回所属工具组步骤')}</Button>}</Notice>}
   {!workflowBound&&run.superseded_by&&<Notice compact announce={false} >{tr('此草稿已被审阅版本替换')}<Button  onClick={()=>onOpenRun?.(run.superseded_by!)}>{tr('打开审阅版本')}</Button></Notice>}
   {readOnly&&<Notice compact   data-testid="run-readonly-observation">{tr('运行记录可查看；提交、续算等操作需匹配原服务与权限。')}</Notice>}
+  {!readOnly&&!workflowBound&&legacyResume?.identity===identity&&<Notice compact severity="warning">
+   {tr('旧版续算记录只保存了作业号。请核对原服务与作业目录后，再将该记录关联到此作业。')}
+   <p><code>{sourceScope}</code> · <code>{run.directory}</code> · <code>{run.id}</code></p>
+   <Disclosure summary={tr('查看本地续算记录')}><pre>{legacyResume.raw}</pre></Disclosure>
+   <div className="button-row"><Button disabled={working||!viewActive||!connected} onClick={()=>resolveLegacyResume(legacyResume.raw,true)}>{tr('已核对，将旧记录关联到此作业')}</Button>
+    <Button disabled={working||!viewActive||!connected} onClick={()=>resolveLegacyResume(legacyResume.raw,false)}>{tr('旧记录属于其他作业，保留原记录')}</Button></div>
+  </Notice>}
   {!readOnly&&!workflowBound&&unreadableResume&&<Notice compact severity="error"  >{tr('续算请求记录无法读取；先核对已有草稿，禁止自动创建新请求。')}
    {typeof corruptResume==='string'&&<><Disclosure summary={<>{tr('查看本地续算记录')}</>}><pre>{corruptResume}</pre></Disclosure><Button  disabled={working||!viewActive} onClick={()=>openResumeDiscard(corruptResume)}>{tr('已核对，清除损坏记录')}</Button></>}
   </Notice>}
@@ -233,7 +269,7 @@ export default function RunDetail({run,connected=true,readOnly=false,viewActive=
    {cancellable(run.status,workflowBound)&&<Button disabled={readOnly||!connected||working} onClick={()=>void action('cancel')}><Square size={13}/>{tr("取消")}</Button>}
    {!workflowBound&&run.status==='unknown'&&<Button  disabled={readOnly||!connected||working} onClick={()=>void action('reconcile')}>{tr('核对停止状态')}</Button>}
    <Button  disabled={!connected||collectionState==='loading'} onClick={()=>void collect()}><Files size={14}/>{tr("收集产物")}</Button>
-   {!workflowBound&&<Button tooltip={continuation.reason?tr(continuation.reason):undefined}   disabled={readOnly||!connected||!continuation.allowed||working||resumeStorageError||!!run.superseded_by||!['succeeded','failed','cancelled'].includes(run.status)} onClick={openContinuation}><RotateCw size={14}/>{tr("续算")}</Button>}
+   {!workflowBound&&<Button tooltip={continuation.reason?tr(continuation.reason):undefined}   disabled={readOnly||!connected||!continuation.allowed||working||resumeStorageError||legacyResume?.identity===identity||!!run.superseded_by||!['succeeded','failed','cancelled'].includes(run.status)} onClick={openContinuation}><RotateCw size={14}/>{tr("续算")}</Button>}
    <Button variant="icon" size="sm" disabled={!connected} disabledReason={tr('作业服务未连接')} aria-label={tr("导出不可变输入与复现记录 ZIP")} onClick={()=>void auxiliaryAction(tr('正在导出运行记录…'),async()=>{await invoke('export',{run});})}><Download size={16} aria-hidden="true"/></Button>
   </div>
   <div className="detail-meta"><span>{tr('GPU 编号')} {run.gpu}</span><span>{tr("上限")}{run.max_seconds}s</span><span>{tr("输入已快照")}</span><span>{new Date(run.created_at*1000).toLocaleString()}</span></div>
@@ -260,7 +296,7 @@ export default function RunDetail({run,connected=true,readOnly=false,viewActive=
     :collectionState==='passed'&&!files.length?<EmptyState data-testid="artifact-observation" title="尚无产物" body={tr('当前结果目录为空。')}/>
     :<div data-testid="artifact-observation"/>}
    <div className="artifacts-layout"><div className="file-list">{files.map(f=><button key={f.name} className={selected===f.name?'active':''} disabled={!connected} onClick={()=>void openFile(f.name)}><Files size={13}/><span>{f.name}</span><small>{(f.size/1024).toFixed(1)} KB</small></button>)}{collectionState==='idle'&&!files.length&&<p className="muted">{tr('点击“收集产物”读取实际文件。')}</p>}</div><div className="artifact-preview">
-   {selected&&<div className="toolbar"><span>{selected}</span><Button  onClick={()=>setTab('曲线')}>{tr("曲线")}</Button>{/\.(xyz|traj)$/.test(selected)&&<><input className="frame-input" type="number" min={0} aria-label="frame" value={frame} onChange={e=>setFrame(Number(e.target.value))}/><Button  disabled={!connected} onClick={()=>void preview()}>{tr("结构预览")}</Button></>}</div>}
+   {selected&&<div className="toolbar"><span>{selected}</span><Button  onClick={()=>setTab('曲线')}>{tr("曲线")}</Button>{/\.(xyz|traj)$/i.test(selected)&&<><input className="frame-input" type="number" min={0} aria-label="frame" value={frame} onChange={e=>{previewSeq.current++;setStructure(null);setFrame(Number(e.target.value));}}/><Button disabled={!connected||!validFrame} disabledReason={validFrame?undefined:tr('结构帧序号必须为非负整数。')} onClick={()=>void preview()}>{tr("结构预览")}</Button></>}</div>}
    {partialFile}{loadingFile?<LoadingState label={tr('正在读取文件…')}/>
     :fileError?<ErrorState title="无法读取产物文件" retained={tr('保留当前文件选择。')} details={<pre>{fileError}</pre>}
      action={<Button disabled={!connected} disabledReason={tr('作业服务未连接')} onClick={()=>void openFile(selected)}>{tr('重新读取文件')}</Button>}/>

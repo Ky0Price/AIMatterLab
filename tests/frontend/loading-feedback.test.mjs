@@ -11,7 +11,7 @@ function mount(file,initial,dispatch=async()=>{}){
  const useRef=initial=>{const i=cursor++;return hooks[i]??(hooks[i]={current:initial});};
  const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((value,j)=>!Object.is(value,old.deps[j]))){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
  const jsx=(type,props)=>({type,props});
- const api=(method,target,data)=>{calls.push({method,target,data});return dispatch(target,data);};
+ const api=async(method,target,data,_scope,expectedSourceId)=>{calls.push({method,target,data,expectedSourceId});return dispatch(target,data);};
  const require=name=>fixtureControlModule(name)??(name==='react'?{useState,useRef,useEffect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='lucide-react'?new Proxy({},{get:(_,key)=>key}):name.endsWith('/i18n')||name==='./i18n'?{t:value=>value}:name.endsWith('/worker')?{api}:name.endsWith('/LoadingFeedback')?{default:'LoadingFeedback'}:{});
  const compiled=ts.transpileModule(fs.readFileSync(new URL('../../frontend/'+file,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,module={exports:{}};
  const FakeDate=new Proxy(Date,{get:(target,key)=>key==='now'?()=>now:Reflect.get(target,key)});
@@ -48,6 +48,32 @@ test('result collection gives immediate feedback and blocks repeated clicks befo
  try{await h.flush();const click=h.button('回收结果').props.onClick;click();click();await h.flush();assert.equal(h.calls.length,1);assert(h.button('回收中…').props.disabled);assert(h.find(node=>node.props?.label==='正在回收并校验结果…').props.busy);
   gate.resolve(collection);await h.flush();assert.match(h.text(),/回收完成/);assert.equal(h.button('回收结果').props.disabled,false);
  }finally{h.unmount();}
+});
+
+test('reopened read-only history lists and previews existing files only for the verified service and project',async t=>{
+ const run={id:'r',project_id:'p',cluster_id:'c',collection_ids:['manifest'],status:'succeeded'},identity={run_id:'r',project_id:'p',cluster_id:'c'};
+ const source='a'.repeat(64),other='b'.repeat(64),late=deferred(),file=collection.files[0];
+ let lists=0;
+ const h=mount('features/cluster/ClusterResults.tsx',{run,sourceId:source,readOnly:true},(_target,data)=>{
+  if(data.list)return ++lists===1?{...identity,files:[file]}:late.promise;
+  return {name:file.name,size:file.size,sha256:file.sha256,artifact_id:file.id,text:'existing file'};
+ });
+ t.after(h.unmount);await h.flush();const collect=h.button('回收结果');
+ assert.equal(collect.props.disabled,true);collect.props.onClick();const inspect=h.button(/^a\.txt/).props.onClick;inspect();await h.flush();
+ assert.deepEqual(h.calls.map(call=>[call.target,call.data,call.expectedSourceId]),[
+  ['/api/cluster/result',{...identity,list:true},source],['/api/cluster/result',{...identity,name:file.name},source]]);
+ assert.match(h.text(),/existing file/);h.render({sourceId:other});inspect();await h.flush();
+ assert.doesNotMatch(h.text(),/existing file|a\.txt/);h.render({connected:false});await h.flush();
+ late.resolve({...identity,files:[file]});await h.flush();assert.doesNotMatch(h.text(),/existing file|a\.txt/);assert.equal(h.calls.length,3);
+});
+
+test('downgrading cluster access clears writable observations and rejects old callbacks and mismatched lists',async t=>{
+ const run={id:'r',project_id:'p',cluster_id:'c',collection_ids:['manifest'],status:'succeeded'};
+ const h=mount('features/cluster/ClusterResults.tsx',{run,sourceId:'a'.repeat(64)},(target,data)=>target.endsWith('/collect')?collection:{run_id:'r',project_id:'other',cluster_id:'c',files:[{...collection.files[0],name:'foreign.log'}]});
+ t.after(h.unmount);await h.flush();const collect=h.button('回收结果').props.onClick;collect();await h.flush();const inspect=h.button(/^a\.txt/).props.onClick;
+ h.render({readOnly:true});collect();inspect();await h.flush();
+ assert.doesNotMatch(h.text(),/a\.txt|foreign\.log/);assert.match(h.text(),/未能读取已登记/);
+ assert.equal(h.calls.filter(call=>call.target.endsWith('/collect')).length,1);assert(!h.calls.some(call=>call.data.name));
 });
 
 for(const outcome of ['success','failure'])test('a superseded result preview '+outcome+' cannot replace the selected file or report an old error',async()=>{

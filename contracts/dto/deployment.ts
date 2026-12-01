@@ -3,7 +3,7 @@ import type {Environment,Project,ProjectAuthorizationSpec} from './compute';
 
 export interface DeploymentDraftConfig {
  target:'local'|'cluster';projectId?:string;targetId:string;inputSource:'local'|'remote';directoryName:string;
- maxSeconds:number;gpu:number;queueSelection?:'policy';
+ maxSeconds:number;gpu:number;localPurpose?:'compute';queueSelection?:'policy';
  resources:{cpus:number;gpus:number;memory_mb:number;queue:string;account:string;qos?:string;queue_target_id?:string};
 }
 export interface DeploymentContext {

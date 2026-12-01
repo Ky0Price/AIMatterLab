@@ -849,10 +849,11 @@ test('human first-use setup opens one private service on its published host with
  await assert.rejects(manager.configureService({...ref,connectionId:'conn-B'}),/resource_unavailable/);
 });
 
-test('hosted reuse reports manifest differences before an explicit in-place service update',async t=>{
+for(const breaking of [false,true])test('hosted reuse checks '+(breaking?'incompatible':'compatible')+' job data before an explicit in-place update',async t=>{
  const f=fixture(t), ref={connectionId:'conn-A',profileId:'A',profileVersion:1}, calls=[];
  const a='a'.repeat(64),b='b'.repeat(64),hostIdentity={hostname:'fixture',uid:1000,machineId:'fixture-id'};
- const health=hash=>({name:'gpu-sampling-studio',execution_policy:'desktop-review-v1',root:'/fixture/data',port:34567,
+ let unfinished=true;
+ const health=hash=>({name:'gpu-sampling-studio',execution_policy:'desktop-review-v1',root:'/fixture/data',port:34567,...breaking&&hash===a?{job_record_schema:2,job_activity_schema:1}:{},
   runtime:'/fixture/data/runtimes/'+hash.slice(0,20),runtimeId:hash.slice(0,20),runtimeManifestSha256:hash,hostIdentity});
  const channel=(hash,id)=>({...ref,serviceId:id,status:'connected',serviceActive:true,channelKind:'private',service:health(hash)});
  let registered=health(a), observed=channel(a,'service-old');
@@ -862,14 +863,19 @@ test('hosted reuse reports manifest differences before an explicit in-place serv
   async closeService(data){assert.equal(data.serviceId,'service-old');calls.push('close');return observed={...ref,status:'disconnected',serviceActive:false};},
   async openService(data,bootstrap){assert.equal(data.connectionId,ref.connectionId);assert.equal(bootstrap.payload.expected_runtime_id,b.slice(0,20));
    calls.push('update');observed=channel(b,'service-new');},
-  async privateServiceRequest(value){return {status:200,data:value.target==='/api/health'?observed.service:{jsonrpc:'2.0',id:value.data.id,result:{tools:[{name:'fixture'}]}}};},
+  async privateServiceRequest(value){if(value.target==='/api/maintenance/job-activity')return {status:200,data:{job_record_schema:2,unfinished}};return {status:200,data:value.target==='/api/health'?observed.service:{jsonrpc:'2.0',id:value.data.id,result:{tools:[{name:'fixture'}]}}};},
  });
  const services=createManagedComputeServices({connections:f.connections,registration,prepareResources:async(_source,options)=>({payload:{port:34567,
   expected_runtime_id:options.expectedRuntimeId||b.slice(0,20),runtime_manifest_sha256:b}})});
  const manager=f.make({services});t.after(()=>manager.stop());
  await manager.publish(ref);await manager.refreshService({connectionId:ref.connectionId});
  const check=await manager.serviceStatus(ref);
- assert.deepEqual(check.runtimeComparison,{status:'different',remoteRuntimeId:a.slice(0,20),remoteManifestSha256:a,bundledRuntimeId:b.slice(0,20),bundledManifestSha256:b});
+ assert.deepEqual(check.runtimeComparison,{status:'different',jobRecordsCompatible:!breaking,remoteRuntimeId:a.slice(0,20),remoteManifestSha256:a,bundledRuntimeId:b.slice(0,20),bundledManifestSha256:b});
+ if(breaking){
+  await assert.rejects(manager.updateService({...ref,expectedRuntimeId:a.slice(0,20),bundledRuntimeId:b.slice(0,20)}),/job_format_requires_finished_tasks/);
+  assert.equal((await manager.serviceStatus(ref)).workflowReady,true);assert.deepEqual(calls,[]);
+  unfinished=false;
+ }
  assert.deepEqual(calls,[]);
  const request={...ref,expectedRuntimeId:a.slice(0,20),bundledRuntimeId:b.slice(0,20)};
  await assert.rejects(manager.updateService({...request,expectedRuntimeId:'c'.repeat(20)}),/changed/);
@@ -1069,7 +1075,7 @@ test('the original-tool reader keeps only its newest authorized cluster observat
  await assert.rejects(read(),/context_changed/);assert.equal(reads.length,8);
 });
 
-test('ordinary chat blocks replay after restart until an authorized original service observation',async t=>{
+for(const runtimeChanged of [false,true])test('ordinary chat reconciles a lost submission after restart with '+(runtimeChanged?'a compatible replacement worker':'the original worker'),async t=>{
  const fixtureData=fixture(t),rows=new Map(),writes=[],reads=[];
  const catalog={
   get:(kind,id)=>structuredClone(rows.get(kind)?.get(id)),
@@ -1077,13 +1083,15 @@ test('ordinary chat blocks replay after restart until an authorized original ser
   put(kind,id,value){if(!rows.has(kind))rows.set(kind,new Map());rows.get(kind).set(id,structuredClone(value));return value;},
  };
  let current=true,authorized=true,runStatus='draft',turnId='original-request',statusGate,provedNotStarted=true;
+ const originalSource='a'.repeat(64),replacementSource='c'.repeat(64);
+ let currentSource=originalSource,format=1;
  const owner={...fixtureData.owner,taskId:null,checkCurrent:()=>current};
  const run={id:'run-a',project_id:'project',cluster_id:'cluster-A',kind:'cluster-run'};
  const hostIdentity={hostname:'fixture',uid:100,machineId:'fixture'};
  const workers={async ssh(resource){
   const cluster={id:'cluster-'+resource.profileId,version:1,transport_kind:'ssh-service-local'};
-  const health={managed_submit_monitor_schema:1};
-  return {id:'worker-'+resource.profileId,binding:{kind:'ssh',root:'/fixture/worker',hostIdentity},health,async verify(){},
+  const health={managed_submit_monitor_schema:1,get job_record_schema(){return format;}};
+  return {id:resource.profileId==='A'?currentSource:'b'.repeat(64),binding:{kind:'ssh',root:'/fixture/worker',hostIdentity},health,async verify(){},
    async forward(_method,target,data,_mcp,_timeout,check){
     check?.(health);
     if(target==='/api/projects')return {status:200,data:authorized?[{id:'project',policy:{clusters:[cluster.id]}}]:[]};
@@ -1101,13 +1109,16 @@ test('ordinary chat blocks replay after restart until an authorized original ser
    }};
  }};
  const activity=createConversationActivity({catalog});
- activity.recordRun({scope:owner,sourceId:'worker-A',runId:run.id,kind:run.kind});
+ activity.recordRun({scope:owner,sourceId:originalSource,runId:run.id,kind:run.kind});
  const choices=['A','B'];
  async function launch(){
   const attempts=createComputeSubmitAttempts({catalog});
   const owns=(scope,ref)=>activity.runKind(scope,ref.sourceId,ref.runId)||
    (ref.readStatus&&attempts.originalAttempt(scope,{kind:run.kind,...ref})?.kind);
-  const manager=fixtureData.make({services:workers,authorizeRun:(scope,ref)=>owns(scope,ref)===ref.kind,authorizeRunAction:()=>true,
+  const workspace=id=>({resourceId:'verified-'+id,workspaceId:'work-'+id,profileId:id,root:'/work',account:'fixture',hostIdentity});
+  const manager=fixtureData.make({services:workers,selectionCatalog:catalog,resourceWorkspace:{
+   assertHandoff:async ref=>workspace(ref.profileId),publicWorkspace:value=>value,
+   resolveHostedResourceWorkspace:(_id,ref)=>workspace(ref.profileId)},authorizeRun:(scope,ref)=>owns(scope,ref)===ref.kind,authorizeRunAction:()=>true,
    submitAttempts:attempts,runTurnIdentity:()=>turnId,runChatTurnIdentity:()=>'visible-turn'});
   t.after(()=>manager.stop());
   for(const id of choices){
@@ -1135,21 +1146,22 @@ test('ordinary chat blocks replay after restart until an authorized original ser
  const toolCallId='dsh-call-'+'a'.repeat(64);
  await assert.rejects(first.call('submit_compute_run','A',toolCallId),error=>error.operationDispatched===true);
  const loadCall=()=>catalog.get('managed-compute-tool-attempt',toolCallId);
- assert.equal(loadCall().chatTurnId,'visible-turn');assert.equal(loadCall().sourceId,'worker-A');
+ assert.equal(loadCall().chatTurnId,'visible-turn');assert.equal(loadCall().sourceId,originalSource);
  assert.deepEqual(writes,[run.id,run.id]);
  assert.match(first.view(owner.threadId),/needs_original_observation/);
  const [saved]=first.attempts.list(owner);
  assert.equal(saved.turnId,'original-request');
  assert.equal(saved.resourceId,'ssh:A');
- assert.equal(saved.sourceId,'worker-A');
+ assert.equal(saved.sourceId,originalSource);
  await first.manager.stop();
 
  turnId='later-request';
+ if(runtimeChanged)currentSource=replacementSource;
  const reopened=await launch();
  reopened.records.event({provider:owner.provider,method:'thread/compacted',params:{threadId:owner.threadId}});
  assert.match(reopened.view(owner.threadId),new RegExp(saved.attemptId));
  assert.doesNotMatch(reopened.view('unrelated-thread'),/run-a/);
- await assert.rejects(reopened.call('submit_compute_run'),/action_unconfirmed/);
+ await assert.rejects(reopened.call('submit_compute_run'),runtimeChanged?/original service/:/action_unconfirmed/);
  const flow=reopened.records.create({provider:owner.provider,threadId:owner.threadId,projectId:owner.projectId,planningMode:true,request:'Review my workflow'});
  owner.taskId=flow.id;
  fixtureData.turn(owner,'Check original job at 材料中心','planning-request',reopened.manager);
@@ -1178,14 +1190,28 @@ test('ordinary chat blocks replay after restart until an authorized original ser
  await assert.rejects(observeCard(withOtherSource),/run_source_changed/);
  const withMutation=(scope,request)=>reopened.manager.serviceRequest(scope,{...request,data:{...request.data,params:{...request.data.params,name:'submit_cluster_run'}}});
  await assert.rejects(observeCard(withMutation),/invalid_request/);
- assert.deepEqual(await observeCard(),{state:'observed',observedSourceId:'worker-A',jobId:'9137'});
- assert.equal((await reopened.call('read_compute_run_status')).job_id,'9137');
+ if(runtimeChanged){
+  format=2;
+  await assert.rejects(observeCard(),/run_source_changed/);
+  await assert.rejects(reopened.call('read_compute_run_status'),/original service/);
+  assert.equal(reopened.attempts.list(owner).length,1);
+  format=1;
+ }
+ assert.deepEqual(await observeCard(),{state:'observed',observedSourceId:currentSource,jobId:'9137'});
+ const recovered=await reopened.call('read_compute_run_status');
+ assert.equal(recovered.job_id,'9137');
+ if(runtimeChanged){
+  assert.equal(recovered.original_source_id,originalSource);
+  assert.equal(recovered.observed_source_id,replacementSource);
+  assert.equal(reopened.attempts.originalAttempt(owner,saved).observedSourceId,replacementSource);
+  assert.equal(loadCall().sourceId,originalSource);assert.equal(loadCall().observedSourceId,replacementSource);
+ }
  assert.deepEqual(reopened.attempts.list(owner),[]);
  assert.match(reopened.view(owner.threadId),/"jobId":"9137"/);assert.equal(loadCall().jobId,'9137');assert.equal(loadCall().state,'observed');
  await assert.rejects(reopened.call('submit_compute_run'),/original service/);
  owner.taskId=null;
  fixtureData.turn(owner,'Check original job at 材料中心','final-request',reopened.manager);
- await assert.rejects(reopened.call('submit_compute_run'),/state_unconfirmed/);
+ await assert.rejects(reopened.call('submit_compute_run'),runtimeChanged?/original service/:/state_unconfirmed/);
  assert.deepEqual(writes,[run.id,run.id]);
  assert.deepEqual(reads,[run.id,run.id,run.id,run.id]);
 });
@@ -1194,6 +1220,82 @@ test('a saved display name containing example remains selectable in a concrete q
  assert.equal(requestsComputeName('不要查示例甲的队列','示例甲'),false);
  assert.equal(requestsComputeName('如果查看示例甲的队列','示例甲'),false);
  assert.equal(requestsComputeName('check queues on example','example'),true);
+});
+
+test('a verified replacement resumes existing schedules and limits each historical request to its delegated identity',async t=>{
+ const f=fixture(t),entries=new Map(),calls=[];
+ const catalog={get:(kind,id)=>entries.get(kind+'/'+id),
+  put:(kind,id,value)=>entries.set(kind+'/'+id,structuredClone(value)),
+  list:kind=>[...entries].filter(([key])=>key.startsWith(kind+'/')).map(([,value])=>value)};
+ const original='a'.repeat(64),current='b'.repeat(64);
+ const hostIdentity={hostname:'login',uid:1001,machineId:'machine'};
+ const workspace={workspaceId:'work-A',resourceId:'host-A',profileId:'A',root:'/work',hostIdentity};
+ const cluster={id:'queue',version:1,transport_kind:'ssh-service-local'},root='/worker';
+ let sourceId=original,active=workspace,authorized=true,legacy=false,replySource=original;
+ const health={managed_schedule_schema:1,managed_schedule_takeover_schema:1,job_record_schema:1};
+ const services={async ssh(){
+  return {id:sourceId,generation:sourceId,binding:{root,hostIdentity},health,async verify(){},
+   async forward(_method,target,data,_mcp,_timeout,before){
+    before?.(health);
+    if(target==='/api/projects')return {status:200,data:authorized?[{id:'project',policy:{clusters:['queue']}}]:[]};
+    if(target==='/api/clusters')return {status:200,data:[cluster]};
+    if(target==='/api/cluster/profile')return {status:200,data:{...cluster,service_binding:{root,...hostIdentity}}};
+    calls.push({target,data});return {status:200,data:{sourceId:replySource}};
+   }};
+ }};
+ async function open(){
+  const resourceWorkspace={assertHandoff:async()=>workspace,publicWorkspace:row=>row,resolveHostedResourceWorkspace:()=>active,
+   resolveHistoricalWorkspace:()=>legacy?workspace:null};
+  const manager=f.make({selectionCatalog:catalog,resourceWorkspace,services,
+   authorizeRun:(_scope,run)=>run.sourceId===original&&run.runId==='parent',
+   authorizeSchedule:(scope,ref)=>scope.threadId===f.owner.threadId&&ref.sourceId===original&&ref.scheduleId==='original-plan'});
+  t.after(()=>manager.stop());await f.publish('A','conn-A',manager);await manager.refreshService({connectionId:'conn-A'});
+  return manager;
+ }
+ const first=await open();await first.stop();sourceId=current;
+ const manager=await open();
+ f.turn(f.owner,'使用材料中心','review',manager);await manager.acquire(f.owner,{resourceId:'ssh:A'});
+ const sources=()=>manager.listSources({scheduleReady:true});
+ const alias=sources().find(row=>row.id===original),live=sources().find(row=>row.id===current);
+ assert.equal(alias.existingSchedulesOnly,true);
+ assert.deepEqual(manager.listSources().map(row=>row.id),[current]);
+ const target=action=>'/api/managed-schedules/'+action;
+ await alias.request('POST',target('pump'),{sourceId:original});
+ assert.deepEqual(calls.at(-1).data,{sourceId:original,previousSourceIds:[current]});
+ await live.request('POST',target('pump'),{sourceId:current});
+ assert.deepEqual(calls.at(-1).data,{sourceId:current,previousSourceIds:[original]});
+ for(const [action,ref] of [['upsert',original],['stop',current],['pump',current]]){
+  await assert.rejects(alias.request('POST',target(action),{sourceId:ref}),/invalid_request/);
+ }
+ const request=(action,data)=>manager.serviceRequest(f.owner,{resourceId:'ssh:A',expectedSourceId:current,method:'POST',target:target(action),data});
+ const owner={provider:f.owner.provider,threadId:f.owner.threadId,taskId:f.owner.taskId,projectId:f.owner.projectId,runId:'parent'};
+ const plan={sourceId:original,scheduleId:'original-plan'};
+ await request('status',plan);await request('stop',plan);
+ await assert.rejects(request('stop',{...plan,scheduleId:'other-plan'}),/project_grant_required/);
+ await assert.rejects(request('upsert',{sourceId:original,scope:owner}),/project_grant_required/);
+ const edit={...plan,scope:owner,expectedRevision:1};
+ await request('upsert',edit);
+ assert.deepEqual(calls.at(-1).data,{...edit,existingOnly:true});
+ const fresh={sourceId:current,scope:owner};
+ await request('upsert',fresh);
+ assert.deepEqual(calls.at(-1).data,{...fresh,previousSourceIds:[original],replayOnly:true});
+ replySource=current;await assert.rejects(request('upsert',fresh),/service_changed/);
+ await assert.rejects(request('upsert',{...fresh,previousSourceIds:[original]}),/invalid_request/);
+ const before=calls.length;
+ health.managed_schedule_takeover_schema=0;
+ await assert.rejects(request('upsert',edit),/worker_update_required/);
+ assert.equal(calls.length,before);
+ assert.equal(await manager.eligibleForWake(f.owner,original),true);
+ authorized=false;assert.equal(await manager.eligibleForWake(f.owner,original),false);authorized=true;
+ const history=catalog.get('managed-ssh-runtime-history',original);
+ delete history.workspaceId;
+ assert.deepEqual(sources().map(row=>row.id),[current]);legacy=true;
+ assert.equal(sources().some(row=>row.id===original),true);
+ active={...workspace,workspaceId:'other-workspace'};
+ await assert.rejects(manager.eligibleForWake(f.owner,original),/service_changed/);
+ await assert.rejects(alias.request('POST',target('pump'),{sourceId:original}),/service_changed/);
+ active=workspace;health.job_record_schema=2;
+ assert.deepEqual(sources().map(row=>row.id),[current]);
 });
 
 test('configureService repairs maintenance_required or broken cache on matching host and refuses host mismatch',async t=>{
@@ -1226,8 +1328,9 @@ test('configureService repairs maintenance_required or broken cache on matching 
  };
  const f=fixture(t,{selectionCatalog:catalog});
  const account=f.stored.get('A').username;
+ const workspace={workspaceId:'2'.repeat(64),resourceId:'1'.repeat(64),root:'/owned/A',account,hostIdentity};
  const resourceWorkspace={
-  assertHandoff:async()=>({workspaceId:'2'.repeat(64),resourceId:'1'.repeat(64),root:'/owned/A',account,hostIdentity}),
+  assertHandoff:async()=>workspace,resolveHistoricalWorkspace:()=>workspace,
   publicWorkspace:row=>({workspaceId:row.workspaceId,root:row.root}),
  };
  Object.assign(f.connections,{
@@ -1264,12 +1367,13 @@ test('configureService repairs maintenance_required or broken cache on matching 
  assert.equal(manager.snapshot()[0].serviceStatus,'configuration_required');
  await assert.rejects(manager.configureService({connectionId:'conn-A',profileId:'A',profileVersion:1}),/ssh_service_registration_identity_changed/);
  assert.equal(manager.snapshot()[0].serviceStatus,'configuration_required');
+ assert.deepEqual(catalog.list('managed-ssh-runtime-history'),[]);
 
  setup={status:'maintenance_required',reason:'runtime_missing',registration:structuredClone(base)};
  const repaired=await manager.configureService({connectionId:'conn-A',profileId:'A',profileVersion:1});
  assert.equal(repaired.serviceStatus,'ready');
  assert.equal(opens.at(-1).reuseOnly,false);
- assert(catalog.list('managed-ssh-runtime-history').some(row=>row.profileId==='A'));
+ assert.deepEqual(catalog.list('managed-ssh-runtime-history').map(row=>row.sourceId),manager.listSources().map(source=>source.id));
 
  nextBundledId=cacheRepairedRuntimeId;
  failReuseError='worker_cache_invalid';

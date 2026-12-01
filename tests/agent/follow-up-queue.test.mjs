@@ -74,12 +74,12 @@ function fixture(t){
   if(states.get(key(provider,threadId))===turnId)states.delete(key(provider,threadId));
   scope.run({provider,threadId},()=>queue.observe({provider,method:'turn/completed',params:{threadId,turn:{id:turnId,status}}}));
  }
- function commitReplacement({reason='explicit-missing-history-recovery',projectId='project-codex:A',provider='codex'}={}){
+ function commitReplacement({owner='codex',reason='explicit-missing-history-recovery',projectId='project-'+owner+':A',provider=owner}={}){
   const catalog=databases.at(-1);
   catalog.transaction(()=>{
-   catalog.put('conversation','codex:B',{id:'codex:B',provider:'codex',threadId:'B',projectId});
-   catalog.put('retired-conversation-context','codex:A',{provider,threadId:'A',replacementThreadId:'B',projectId:'project-codex:A',taskId:null,reason,uploadsRetained:true});
-   catalog.remove('conversation','codex:A');
+   catalog.put('conversation',key(owner,'B'),{id:key(owner,'B'),provider:owner,threadId:'B',projectId});
+   catalog.put('retired-conversation-context',key(owner,'A'),{provider,threadId:'A',replacementThreadId:'B',projectId:'project-'+owner+':A',taskId:null,reason,uploadsRetained:true});
+   catalog.remove('conversation',key(owner,'A'));
   });
  }
  const request=(action,extra={},provider='codex',threadId='A')=>queue.request({provider,threadId,action,...extra});
@@ -213,6 +213,19 @@ test('restart reconciles a committed replacement before it was announced, with n
  receipt.resolve();await tick();assert.equal(f.calls.length,1);
 });
 
+test('restart restores a DeepSeek queue to its explicitly recovered conversation and leaves it paused',async t=>{
+ const f=fixture(t);
+ f.start('deepseek','A','original');
+ await f.enqueue(text('one','restore my draft'),'original','deepseek','A');
+ f.commitReplacement({owner:'deepseek'});
+ f.close();f.states.clear();f.open();await tick();
+ const {queue}=await f.request('read',{},'deepseek','B');
+ assert.equal(queue.pause,'changed');
+ assert.deepEqual(queue.items.map(item=>item.text),['restore my draft']);
+ assert.deepEqual((await f.request('read',{},'deepseek','A')).queue.items,[]);
+ assert.deepEqual(f.calls,[]);
+});
+
 for(const foreign of [{reason:'private-definition'},{projectId:'other-project'},{provider:'deepseek'}])test('restart never applies an unrelated replacement receipt '+JSON.stringify(foreign),async t=>{
  const f=fixture(t);
  f.start('codex','A','original');
@@ -281,9 +294,9 @@ test('studio/conversationDeleted cancels active in-flight queue delivery, clears
  assert.equal(queue.isBusy('codex','A'),true);
  events.length=0;
  queue.observe({provider:'codex',method:'studio/conversationDeleted',params:{threadId:'A'}});
- assert.equal(catalog.get('conversation-follow-up-queue','codex:A'),null);
+ assert.equal(catalog.get('agent-follow-up-queue','codex:A'),null);
  gate.resolve();
  await tick();
  assert.equal(queue.isBusy('codex','A'),false);
- assert.deepEqual(events.filter(event=>event.method==='studio/followUpQueue'&&event.params.threadId==='A'&&event.params.items?.length>0),[]);
+ assert.deepEqual(events.filter(event=>event.method==='studio/agentQueueChanged'&&event.params.threadId==='A'&&event.params.items?.length>0),[]);
 });

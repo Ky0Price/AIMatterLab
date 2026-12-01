@@ -20,7 +20,7 @@ import './agent.css';
 import './codex-version-notice.css';
 import {tr} from "../../ui/i18n";
 import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore,type RefObject} from 'react';
-import {PencilLine,Square,Plus,Sparkles,Check,Shield,Settings2,History,PanelRightClose} from 'lucide-react';
+import {PencilLine,Square,Plus,Sparkles,Shield,Settings2,History,PanelRightClose} from 'lucide-react';
 import {t} from "../../ui/i18n";
 import {type ChatMessageActions,type ChatMessageValue} from './ChatMessage';
 import ConversationMessages from './ConversationMessages';
@@ -498,7 +498,6 @@ export default function Agent({terminalDraft,historyTarget,onOpenHistoryLocation
   }
  },[historyJump?.nonce,historyConversationId,historyLoad,hidden,messages,paging]);
  useEffect(()=>()=>saveReadingPosition(),[]);
- const rpc=(method:string,params?:any)=>invoke<any>('agent.rpc',{provider:providerRef.current,method,params});
  useEffect(()=>{
   const initialSeq=selectionSeq.current;void invoke('state').then(state=>{if(initialSeq!==selectionSeq.current||providerTouched.current)return;const selected=(drafts.owner().threadId||drafts.text()?drafts.owner().provider:state.settings?.agentProvider||'codex') as AgentProvider;selectDraft(selected,drafts.owner().provider===selected?drafts.owner().threadId:null);setProvider(selected);providerRef.current=selected;setThreads([]);const a=selected==='codex'?state.settings?.agent||{}:state.settings?.agentProviders?.[selected]||{};setContextWindow(a.contextWindow?.toString()||'');setCompactLimit(a.compactLimit?.toString()||'');setEffort(storedPreference('studio.effort.'+selected)||a.effort||'');}).catch(()=>{});
   mounted.current=true;
@@ -953,7 +952,10 @@ export default function Agent({terminalDraft,historyTarget,onOpenHistoryLocation
   if(draft?.request!==request||draft.pending||draft.progress.index!==index)return;
   const next=update(draft.progress);
   if(!submit){draft.progress=next;redrawQuestions(value=>value+1);return;}
-  const questions=composerQuestionItems(request),finished=(id:string)=>{const answer=next.answers[id];return answer&&(answer.kind==='skipped'||answer.value.trim());};
+  const questions=composerQuestionItems(request),finished=(id:string)=>{
+   const answer=next.answers[id];
+   return answer&&(answer.kind==='skipped'||(answer.kind==='multiple'?answer.values.length>0:!!answer.value.trim()));
+  };
   if(!finished(questions[index].id))return;
   const nextIndex=index<questions.length-1?index+1:questions.findIndex(question=>!finished(question.id));
   draft.progress=nextIndex<0?next:{...next,index:nextIndex,highlight:undefined};
@@ -962,7 +964,11 @@ export default function Agent({terminalDraft,historyTarget,onOpenHistoryLocation
   if(request.method==='studio/question'){
    const answer=next.answers[questions[0].id];void respond(request,answer.kind==='choice'?{optionId:answer.value}:{});return;
   }
-  const answers=Object.fromEntries(questions.flatMap(({id})=>{const answer=next.answers[id];return answer.kind==='skipped'?[]:[[id,{answers:[answer.kind==='text'?answer.value.trim():answer.value]}]];}));
+  const answers=Object.fromEntries(questions.flatMap(({id})=>{
+   const answer=next.answers[id];
+   if(answer.kind==='skipped')return [];
+   return [[id,{answers:answer.kind==='multiple'?answer.values:[answer.kind==='text'?answer.value.trim():answer.value]}]];
+  }));
   void respond(request,{answers});
  }
  async function respond(request:RpcEvent,result:any){
@@ -1349,6 +1355,7 @@ export default function Agent({terminalDraft,historyTarget,onOpenHistoryLocation
    {composerQuestion&&questionDraft?<div className="agent-composer-questions">
     <ComposerQuestion key={requestScope(composerQuestion)} request={composerQuestion} questions={composerQuestionItems(composerQuestion)} progress={questionDraft.progress}
      pending={questionDraft.pending||stopStatus==='waiting'||stopStatus==='stopping'} active={!hidden}
+     onDismiss={composerQuestion.provider==='kimi'&&composerQuestion.params?.canDismiss===true?()=>void respond(composerQuestion,{action:'cancel'}):undefined}
      stopControl={stopControl}
      onChange={(index,update)=>changeQuestion(composerQuestion,index,update)}
      onSubmit={(index,update)=>changeQuestion(composerQuestion,index,update||((current)=>current),true)}/>

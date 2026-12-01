@@ -61,6 +61,25 @@ test('A replaced resource catalog cannot create a deployment scope for a stale c
  assert.deepEqual(calls,[['GET','/api/environments']]);
 });
 
+test('Formal local deployment sends the selected resource allocation and rejects an old worker before preparation',async()=>{
+ const req={...config,localPurpose:'compute'},grant={...project,policy:{...project.policy,local_compute:{purpose:'compute',cpus:2,memory_mb:4096}}};
+ const calls=[],{records,task}=fixture();
+ const worker={connection:{health:{root:'/worker'}},identity:{distribution:'fixture',root:'/worker'},request:async(method,route,data)=>{
+  calls.push([method,route,data]);
+  if(route==='/api/projects')return [grant];
+  if(route==='/api/authoring/adopt')return {paths:{}};
+  if(route==='/api/runs/prepare')return {id:'run',project_id:'compute',engine:'gpumd.md',status:'draft',snapshots:[]};
+  throw Error(route);
+ }};
+ assert.equal(deploymentProjectIssue(project,req,'gpumd.md').code,'local-purpose');
+ assert.equal(deploymentProjectIssue(grant,{...req,resources:{cpus:4,memory_mb:1024}},'gpumd.md').code,'local-resources');
+ saveDeployment(records,{taskId:task.id,value:req},null,worker);
+ await assert.rejects(prepareDeployment(records,worker,{taskId:task.id}),/不支持/);
+ assert.deepEqual(calls.map(([,route])=>route),['/api/projects']);
+ worker.connection.health.local_compute_schema=1;
+ await prepareDeployment(records,worker,{taskId:task.id});
+ assert.deepEqual(calls.at(-1)[2].spec.local_resources,{cpus:1,memory_mb:4096});
+});
 test('Draft workspaces are never compute projects, even with permissive legacy fields',()=>{
  assert.equal(deploymentProjectIssue({...project,authoring_only:true},config,'gpumd.md').code,'compute-project-required');
  assert.equal(deploymentProjectIssue(project,config,'gpumd.md'),null);

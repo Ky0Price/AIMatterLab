@@ -47,6 +47,37 @@ class RoadmapExecutionTest(unittest.TestCase):
         digest=self.api.preview(self.body)["snapshot_sha256"]
         return self.api.confirm({"plan":self.body,"snapshot_sha256":digest})
 
+    def test_mixed_tool_evidence_includes_only_frozen_independent_steps(self):
+        for step_id, tool, dependencies in [('unavailable', 'analysis.example', []),
+                                               ('dependent', 'trajectory.density', ['unavailable'])]:
+            node = copy.deepcopy(self.graph['steps'][0])
+            node.update(id=step_id, tool=tool, depends_on=dependencies)
+            node['outputs'][0]['resource'] = step_id + '-out'
+            self.graph['resources'].append({'id':step_id+'-out', 'label':step_id, 'basis':'user'})
+            self.graph['outputs'].append(step_id+'-out')
+            self.graph['steps'].append(node)
+        preview = self.api.preview(self.body)
+        self.assertEqual(preview['missing_tools'], [{'step_id':'unavailable','tool':'analysis.example','reason':'unsupported_graph_tool'}])
+        self.assertEqual([item['step_id'] for item in preview['verified_steps']], ['first'])
+        self.assertRegex(preview['verified_steps'][0]['verification_sha256'], '^[0-9a-f]{64}$')
+        self.assertNotIn('snapshot_sha256', preview)
+        with self.assertRaises(ValueError):
+            self.api.confirm({'plan':self.body, 'snapshot_sha256':'a'*64})
+        self.assertEqual(self.service.store.runs(), [])
+        self.graph['steps'][1]['tool'] = 'trajectory.density'
+        self.assertEqual(len(self.api.preview(self.body)['snapshot']['steps']), 3)
+
+    def test_preview_distinguishes_an_unsupported_online_bias_and_missing_executable(self):
+        node = self.graph['steps'][0]
+        node.update(tool='gpumd.md', components=[{'id':'bias','role':'bias'}])
+        self.assertEqual(self.api.preview(self.body)['missing_tools'][0]['reason'], 'unsupported_in_process_components')
+        node.update(tool='trajectory.density')
+        del node['components']
+        with patch('studio_worker.workspace.roadmap_invocation.native_version',side_effect=FileNotFoundError('Missing executable')):
+            preview = self.api.preview(self.body)
+            self.assertEqual(preview['missing_tools'], [{'step_id':'first','tool':'trajectory.density','reason':'Missing executable'}])
+            self.assertNotIn('snapshot', preview)
+
     def finish(self,key):
         for _ in range(200):
             self.api.advance(key)
@@ -154,6 +185,20 @@ class RoadmapExecutionTest(unittest.TestCase):
         with self.assertRaises(PermissionError):self.service.submit(original)
         with self.assertRaises(PermissionError):self.service.revise(original,{}, {})
 
+    def test_formal_graph_freezes_cpu_memory_and_rejects_a_test_project_or_excess_request(self):
+        self.body['target']['local_resources'] = {'cpus':2,'memory_mb':512}
+        with self.assertRaisesRegex(PermissionError, 'formal local'):
+            self.api.preview(self.body)
+        project = self.service.store.get('project','project')
+        project['policy']['local_compute'] = {'purpose':'compute','cpus':2,'memory_mb':256}
+        self.service.register_project(project)
+        with self.assertRaisesRegex(PermissionError,'exceeds'):
+            self.api.preview(self.body)
+        self.body['target']['local_resources']['memory_mb'] = 128
+        approved = self.approve()
+        snapshot = self.api.snapshot({'task_id':'task','execution_id':approved['id']})['snapshot']
+        self.assertEqual(snapshot['steps'][0]['target']['local_resources'],{'cpus':2,'memory_mb':128})
+
     def test_per_step_target_keeps_project_authorization(self):
         self.body["node_environments"]={"first":"unapproved"}
         with self.assertRaises(PermissionError):self.api.preview(self.body)
@@ -192,14 +237,20 @@ class RoadmapExecutionTest(unittest.TestCase):
         del first['runtime']
         validate_roadmap(self.graph,field_key)
 
-    def test_failed_validation_or_a_preexisting_result_cannot_pass(self):
-        state=self.approve()
-        with patch.object(self.service,"validate",return_value={"status":"draft","validation":{"status":"failed","message":"bad control"}}):
+    def test_advisory_finding_still_requires_execution_and_fresh_goal_evidence(self):
+        from studio_worker.tools.adapters import Adapter
+        original = Adapter.validate
+        def advisory(adapter, *args, **options):
+            if options.get('execution_only'):
+                return original(adapter, *args, **options)
+            raise ValueError('optional analysis finding')
+        state = self.approve()
+        with patch.object(Adapter, 'validate', advisory):
             self.api.advance(state["id"])
-        failed=self.api.status({"task_id":"task","execution_id":state["id"]})
-        self.assertEqual(failed["nodes"]["first"]["reason"],"bad control")
-        self.assertEqual(self.service.store.runs()[0]["status"],"draft")
-        self.assertEqual(failed["goals"][0]["checks"],[{"requirement":"two frames","status":"unavailable"}])
+        queued = self.api.status({"task_id":"task","execution_id":state["id"]})
+        self.assertEqual(queued["nodes"]["first"]["validation"]["message"], "optional analysis finding")
+        self.assertEqual(self.service.store.runs()[0]["status"], "queued")
+        self.assertEqual(self.finish(state["id"])["status"], "passed")
         self.body["revision"]=2
         new=self.approve()
         self.api.advance(new["id"])
@@ -209,6 +260,29 @@ class RoadmapExecutionTest(unittest.TestCase):
         failed=self.finish(new["id"])
         self.assertEqual(failed["status"],"failed")
         self.assertIn("already exists",failed["nodes"]["first"]["reason"])
+
+    def test_hard_target_failure_is_located_and_corrected_graph_can_retry(self):
+        from studio_worker.tools.adapters import Adapter
+        state = self.approve()
+        with patch.object(Adapter, "runtime_check", side_effect=ValueError("registered target loader unavailable")):
+            self.api.advance(state["id"])
+        failed = self.api.status({"task_id":"task","execution_id":state["id"]})
+        self.assertEqual(failed["nodes"]["first"]["reason"], "registered target loader unavailable")
+        original = self.service.store.run(failed["nodes"]["first"]["run_id"])
+        self.assertEqual((original["status"], original["execution_check"]["status"]), ("draft","failed"))
+        ordinary = {"plan":self.body, "snapshot_sha256":state["snapshot_sha256"]}
+        self.assertEqual(self.api.confirm(ordinary)["status"], "failed")
+        receipt = self.api.preview(self.body)["retry_receipt"]
+        with self.assertRaisesRegex(ValueError, "receipt changed"):
+            self.api.confirm({**ordinary, "retry_receipt":"0"*64})
+        retry = {**ordinary, "retry_receipt":receipt}
+        self.assertEqual(self.api.confirm(retry)["status"], "running")
+        completed = self.finish(state["id"])
+        self.assertEqual(completed["status"], "passed")
+        self.assertEqual(completed["nodes"]["first"]["run_id"], original["id"])
+        self.assertEqual(completed["nodes"]["first"]["previous_preflight_failures"][0],original["execution_check"])
+        self.assertEqual(self.api.confirm(retry)["status"], "passed")
+        self.assertEqual(len(self.service.store.runs()), 1)
 
     def test_private_versions_survive_the_initial_frozen_copy(self):
         bindings={"code_sha256":"c"*64,"parameters_sha256":"a"*64,"spec_sha256":"b"*64}

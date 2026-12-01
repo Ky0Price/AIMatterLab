@@ -7,7 +7,7 @@ import path from 'node:path';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {TaskRecords} from '../../agent/sessions/task-records.mjs';
 import {ConversationAgentHub} from '../../agent/providers/conversation-agent-hub.mjs';
-import {createConversationHistory} from '../../agent/sessions/conversation-history.mjs';
+import {createConversationHistory,stableHistoryTurns} from '../../agent/sessions/conversation-history.mjs';
 import {assertRpc} from '../../contracts/transport-policy.mjs';
 import {constrainedRequest} from '../../desktop/platform/codex-isolation.mjs';
 import {replayMessages} from '../../frontend/features/conversations/message-mapping.mjs';
@@ -31,6 +31,28 @@ const turns=(length,term=4)=>Array.from({length},(_,index)=>({
   {id:'old-tool',type:'mcpToolCall',tool:'submit_cluster_run',status:'completed',result:{content:[{type:'text',text:JSON.stringify({job_id:index===term?'job-77099':'other-'+(index+1),diagnostic:'tool-output-hidden-'+('z'.repeat(1500))})}]}},
  ],
 }));
+
+test('legacy entries without an item ID cannot overwrite genuine items on the same turn',()=>{
+ const [turn]=stableHistoryTurns([{items:[
+  {type:'userMessage',text:'First message'},
+  {id:'legacy-item:0',type:'agentMessage',text:'Second message'},
+ ]}]);
+ assert.deepEqual(turn.items.map(item=>item.text),['First message','Second message']);
+ assert.notEqual(turn.items[0].id,turn.items[1].id);
+});
+
+test('native history lookup and search stop when the provider cycles through cursors',async t=>{
+ const calls=[];
+ const {records,history}=fixture(t,async(method,params)=>{
+  calls.push(method);
+  assert(calls.length<=6,'cursor cycle resulted in repeated reads');
+  return {data:[],nextCursor:params.cursor==='first'?'second':'first'};
+ });
+ const chat=records.remember({provider:'codex',threadId:'cyclic-history'});
+ await assert.rejects(history.locate({conversationId:chat.id,turnId:'missing'}),/Invalid provider history cursor/);
+ assert.deepEqual(await history.search({conversationId:chat.id,query:'missing'}),{matches:[],unavailable:1});
+ assert.deepEqual(calls,[...Array(3).fill('thread/turns/list'),...Array(3).fill('thread/items/list')]);
+});
 
 test('local DSH first page, stable before cursor, precise Chinese and job searches, deletion and reversible archive',async t=>{
  const {catalog,records,history,agents}=fixture(t),chat=records.remember({provider:'deepseek',threadId:'saved-dsh',projectId:'research',name:'温度扫描'});
@@ -99,6 +121,50 @@ test('native Codex uses the real cursor sequence and bounded exact fork while so
  assert.equal(output.conversation.projectId,null);assert.equal(output.conversation.taskId,null);assert.equal(records.conversation('codex','source').taskId,'original-task');
  assert.equal(catalog.list('agent-service-notification').length,0);
  assert(calls.every(call=>['thread/turns/list','thread/fork'].includes(call.method)));
+});
+
+test('Codex paginates desktop notices in event order, survives a concurrent append, and restores a notice bookmark',async t=>{
+ const source=turns(61).map((turn,index)=>({...turn,startedAt:1000+index}));
+ const {records,catalog,history}=fixture(t,async(method,params)=>{
+  if(method==='thread/items/list')return {data:[],nextCursor:null};
+  assert.equal(method,'thread/turns/list');
+  const end=params.cursor?source.findIndex(turn=>turn.id===params.cursor):source.length;
+  const start=Math.max(0,end-params.limit);
+  return {data:source.slice(start,end).reverse(),nextCursor:start?source[start].id:null};
+ });
+ const chat=records.remember({provider:'codex',threadId:'notices'}),conversationId=chat.id;
+ function add(id,time){
+  catalog.put('agent-service-notification',id,{id,provider:'codex',threadId:chat.threadId,text:'Run notice '+id,createdAt:time});
+ }
+ add('earliest',999000);add('middle',1030000);add('latest',1061000);
+ source[7].items.push({type:'serviceMessage',id:'service:middle',text:'Run notice middle'});
+ for(let index=0;index<34;index++)add('burst-'+index,1040500+index);
+ // A native scheduled wake is shown at its native turn, never as a second local row.
+ const wake={id:'wake',scheduleId:'scheduled',provider:'codex',threadId:chat.threadId,text:'Scheduled event',createdAt:1031000};
+ catalog.put('agent-service-notification',wake.id,wake);
+ source[31].items=[{type:'userMessage',id:'native-wake',content:[{type:'text',text:'[AIMatterLab scheduled service notification wake]\nhello'}]}];
+ const initial=await history.page({conversationId});
+ assert.equal(initial.turns.length,30);assert.equal(initial.turns.at(-1).id,'service:latest');
+ source.push({id:'turn-62',startedAt:1062,status:'completed',items:[]});add('new',1063000);
+ let page=initial,all=page.turns;
+ while(page.before){
+  page=await history.page({conversationId,before:page.before});
+  assert(page.turns.length<=30);all=[...page.turns,...all];
+ }
+ const ids=all.map(turn=>turn.id);
+ assert.equal(ids.length,98);assert.equal(new Set(ids).size,ids.length);
+ assert.equal(ids[0],'service:earliest');assert.equal(ids.at(-1),'service:latest');
+ assert.equal(ids[ids.indexOf('turn-31')+1],'service:middle');
+ assert.equal(all.flatMap(turn=>turn.items).filter(item=>item.id==='service:middle').length,1);
+ assert.equal(ids[ids.indexOf('turn-41')+1],'service:burst-0');
+ assert.equal(ids[ids.indexOf('service:burst-33')+1],'turn-42');
+ assert.deepEqual(all.find(turn=>turn.id==='turn-32').items,[{id:'service:wake',type:'serviceMessage',text:'Scheduled event'}]);
+ assert(!ids.includes('turn-62')&&!ids.includes('service:new'));
+ const match=(await history.search({conversationId,query:'Run notice middle'})).matches[0];
+ const anchor={conversationId,turnId:match.turnId,itemId:match.itemId};
+ assert((await history.locate(anchor)).turns.some(turn=>turn.id===anchor.turnId));
+ assert.equal((await history.setBookmark({...anchor,bookmarked:true}))[0].snippet,'Run notice middle');
+ await assert.rejects(history.branch(anchor),/Select a user message/);
 });
 
 test('Codex queue reconciliation reads one native item per frame and needs an exact client ID and a terminal turn',async t=>{

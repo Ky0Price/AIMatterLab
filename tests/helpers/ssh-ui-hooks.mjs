@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
 import {fixtureNotice} from './frontend-component-loader.mjs';
+import * as workerJobFormat from '../../contracts/compute/worker-job-format.mjs';
 const compile=file=>ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const helper={exports:{}};new Function('module','exports',compile(new URL('../../frontend/features/compute/ssh-connection-types.ts',import.meta.url)))(helper,helper.exports);
 const presentation={exports:{}};new Function('module','exports',compile(new URL('../../frontend/features/terminal/ssh-service-presentation.ts',import.meta.url)))(presentation,presentation.exports);
@@ -15,6 +16,7 @@ export function sshUiHarness(file,{props={},invoke}={}){
  const jsx=(type,props)=>[fixtureNotice,fixtureEmptyState,fixtureLoadingState].includes(type)?type(props):({type,props}),module={exports:{}};
  const call=async(method,data)=>{calls.push({method,data});return invoke(method,data);};
  const require=name=>{
+  if(name.endsWith('/worker-job-format.mjs'))return workerJobFormat;
   if(name.endsWith('ResourceWorkspaceReview'))return {default:'ResourceWorkspaceReview',sameWorkspaceTarget:(a,b)=>['connectionId','profileId','profileVersion'].every(key=>a[key]===b[key]),previewResourceWorkspace:async({connectionId,profileId,profileVersion})=>{
     const ref={connectionId,profileId,profileVersion};calls.push({method:'compute.resourceWorkspace.preview',data:ref});
     if(currentProps.workspacePreviewError)throw currentProps.workspacePreviewError;

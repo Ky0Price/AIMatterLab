@@ -1,5 +1,6 @@
 """Detached supervisor: completion receipts survive worker and desktop closure."""
 import argparse
+from contextlib import ExitStack
 import json
 import os
 import signal
@@ -8,6 +9,7 @@ import sys
 import time
 from pathlib import Path
 from studio_worker.infrastructure.util import atomic_json, identity
+from studio_worker.compute.local_resources import AllocationCleanupUnconfirmed
 from studio_worker.compute.launch_protocol import (child_launch_gate, claim_supervisor, uses_launch_protocol,
                                                    CancellationPoll, CancellationUnavailable)
 
@@ -20,12 +22,20 @@ def supervise(directory, expected_launch=None):
         # A second supervisor cannot overwrite identity/exit evidence or start
         # another child, even if the first supervisor crashed before Popen.
         return
-    child, stopped = None, False
+    child, stopped, stopping_at = None, False, None
+    def signal_group(sig):
+        try:
+            os.killpg(child.pid, sig)
+        except ProcessLookupError:
+            # The group exited after poll(). Reap the child for its actual status.
+            pass
+
     def stop(_signal, _frame):
-        nonlocal stopped
+        nonlocal stopped, stopping_at
         stopped = True
-        if child and child.poll() is None:
-            os.killpg(child.pid, signal.SIGTERM)
+        if stopping_at is None and child is not None and child.poll() is None:
+            stopping_at = time.monotonic()
+            signal_group(signal.SIGTERM)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     observed = identity(os.getpid())
@@ -33,23 +43,33 @@ def supervise(directory, expected_launch=None):
         observed = {**observed, "launch_claim": launch["claim"]}
     atomic_json(directory / "identity.json", observed)
     started, code, reason = time.time(), -1, None
+    cleanup_unconfirmed = False
     try:
         if stopped:
             raise RuntimeError("Cancelled before child launch")
-        with open(directory / "console.log", "ab", buffering=0) as output:
-            with child_launch_gate(directory, launch):
+        with ExitStack() as scope, open(directory / "console.log", "ab", buffering=0) as output:
+            command, environment = launch["command"], launch["environment"]
+            with child_launch_gate(directory, launch) as connection:
                 if stopped:
                     raise InterruptedError("Cancelled before child launch")
-                child = subprocess.Popen(launch["command"], cwd=directory / "results",
-                                         env=launch["environment"], stdout=output, stderr=output,
+                if launch.get("local_compute"):
+                    from studio_worker.compute.local_resources import confined_launch, resource_scope
+                    from studio_worker.compute.launch_protocol import read_claimed_run
+                    from studio_worker.tools.adapters import allocated_gpu
+                    run = read_claimed_run(connection, directory, launch)
+                    group = scope.enter_context(resource_scope(run, launch["store_root"], connection))
+                    command, environment = scope.enter_context(confined_launch(
+                        group, command, environment, directory / "results", allocated_gpu(run)))
+                child = subprocess.Popen(command, cwd=directory / "results",
+                                         env=environment, stdout=output, stderr=output,
                                          stdin=subprocess.DEVNULL, start_new_session=True)
                 observed_child = identity(child.pid)
                 if gated and observed_child:
                     observed_child = {**observed_child, "launch_claim": launch["claim"]}
                 atomic_json(directory / "child.json", observed_child)
             if stopped:
-                os.killpg(child.pid, signal.SIGTERM)
-            deadline, stopping_at = time.monotonic() + launch["max_seconds"], None
+                stop(signal.SIGTERM, None)
+            deadline = time.monotonic() + launch["max_seconds"]
             cancellation = CancellationPoll()
             while child.poll() is None:
                 if gated and not stopped:
@@ -66,23 +86,25 @@ def supervise(directory, expected_launch=None):
                 if time.monotonic() > deadline and not stopped:
                     reason = "time_limit"
                     stop(signal.SIGTERM, None)
-                if stopped:
-                    if stopping_at is None:
-                        stopping_at = time.monotonic()
-                    if time.monotonic() - stopping_at > 5:
-                        os.killpg(child.pid, signal.SIGKILL)
+                if stopping_at is not None and time.monotonic() - stopping_at >= 5:
+                    signal_group(signal.SIGKILL)
+                    child.wait()
+                    break
                 time.sleep(0.1)
             code = child.returncode
     except BaseException as exc:
         if isinstance(exc, InterruptedError):
             stopped = True
+        cleanup_unconfirmed = isinstance(exc, AllocationCleanupUnconfirmed)
         reason = str(exc)
+        code = -1
         if child and child.poll() is None:
-            os.killpg(child.pid, signal.SIGKILL)
+            signal_group(signal.SIGKILL)
             child.wait()
     finally:
         atomic_json(directory / "exit.json", {"exit_code": code, "cancelled": stopped,
                     "reason": reason, "started_at": started, "ended_at": time.time(),
+                    **({"local_allocation_cleanup":"unknown"} if cleanup_unconfirmed else {}),
                     **({"launch_claim": launch["claim"]} if gated else {})})
 
 

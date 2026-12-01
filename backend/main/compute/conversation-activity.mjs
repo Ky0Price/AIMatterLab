@@ -44,7 +44,7 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
     const history = catalog.get(HISTORY, key) || {provider:scope.provider,threadId:scope.threadId,profileIds:[]};
     if (!history.profileIds.includes(resource.profileId)) catalog.put(HISTORY, key, {...history,profileIds:[...history.profileIds,resource.profileId]});
   }
-  function recordRun({scope,sourceId,resourceId,kind,runId,observation,operation,observationStartedAt}) {
+  function recordRun({scope,sourceId,observedSourceId=sourceId,resourceId,kind,runId,observation,operation,observationStartedAt}) {
     if (!scope?.provider || !scope.threadId || !scope.projectId || !sourceId || !runId || !['run','cluster-run'].includes(kind)) throw Error('managed_run_identity_invalid');
     const id=runKey(scope,sourceId,runId), previous=catalog.get(RUNS,id);
     if(previous&&previous.kind!==kind)throw Error('managed_run_identity_changed');
@@ -55,7 +55,7 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
       const status=observation.status,jobId=observedClusterJobId(observation.job_id)?observation.job_id:undefined;
       const at=Math.floor(now()*1000);
       const conflict=observation.reconciliation_evidence?.conflict;
-      catalog.put(RUNS,id,{...row,lastObservation:{resourceId,status:conflict?'unknown':status,...jobId&&!conflict?{jobId}:{},
+      catalog.put(RUNS,id,{...row,lastObservation:{resourceId,status:conflict?'unknown':status,...observedSourceId!==sourceId?{observedSourceId}:{},...jobId&&!conflict?{jobId}:{},
        ...conflict?{reconciliationConflict:conflict}:{},operation,at,startedAt:observationStartedAt}});
     }else if(!previous)catalog.put(RUNS,id,row);
   }

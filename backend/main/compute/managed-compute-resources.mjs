@@ -1,7 +1,8 @@
 import {managedResourceTools} from '../../../contracts/agent/managed-compute-capabilities.mjs';
 import {randomUUID} from 'node:crypto';
 import {schedulerInspectionPath,schedulerObservation} from '../../../contracts/compute/scheduler-observation.mjs';
-import {scheduleOwnerId} from '../../../desktop/platform/schedule-owner.mjs';
+import {scheduleOwnerId} from '../../../contracts/compute/schedule-owner.mjs';
+import {checkJobFormatUpdate} from '../../../contracts/compute/worker-job-format.mjs';
 import path from 'node:path';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {terminalToolInput,sharedTerminalTools} from './shared-terminal.mjs';
@@ -12,7 +13,7 @@ import {MANAGED_SSH_SHELL_CAPACITY} from '../../../desktop/platform/terminal-ser
 import {safeSshServiceError,safeSshServicePhase,safeSshServiceProgress} from './ssh-service-state.mjs';
 import {createManagedSshHosting,hostedLeaseKey,sameHostedTarget} from './managed-ssh-hosting.mjs';
 import {stableSshWorkerBinding} from '../../../contracts/compute/task-worker-binding.mjs';
-import {sshSourceId} from './worker-service-version.mjs';
+import {sshSourceId,SSH_WORKER_HISTORY,rememberSshWorkerData} from './worker-service-version.mjs';
 import {workerRunOperationFailure} from '../../../contracts/compute/run-operation-receipt.mjs';
 
 const rejectedBeforeDispatch=new Set(['managed_compute_invalid_request','managed_compute_user_instruction_required',
@@ -43,7 +44,6 @@ const runMutations=new Map([
  ['submit_run',['submit','run']],['submit_cluster_run',['submit','cluster-run']],
  ['cancel_run',['cancel','run']],['cancel_cluster_run',['cancel','cluster-run']],
 ]);
-const workerHistory='managed-ssh-runtime-history';
 
 function exact(value,keys,required=[]){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key))||required.some(key=>!Object.hasOwn(value,key)))fail('managed_compute_invalid_request');
@@ -150,7 +150,6 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   if(!services||resource.preparing)return resource.preparing;
   if(resource.service&&!upgrade)return Promise.resolve(resource.service);
   const original=resource.service;
-  const priorSetup=resource.kind==='ssh'&&(configure||repairMaintenance)?serviceRegistration?.read({profileId:resource.profileId,profileVersion:resource.profileVersion}):null;
   if(upgrade)resource.service=null;
   resource.serviceStatus='preparing';
   const fresh=()=>current(resource);
@@ -158,14 +157,9 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    try{
     const service=await (resource.kind==='ssh'?services.ssh(resource,resource.profile,fresh,{configure,repairMaintenance,upgrade,existingOnly}):services.wsl(resource,resource.receipt,fresh));
     try{fresh();}catch(error){service.close?.();throw error;}
-    if(resource.kind==='ssh'&&priorSetup?.registration&&resource.workspaceRegistration&&selectionCatalog?.put&&priorSetup.registration.runtimeId!==service.health?.runtimeId){
-     try{
-      const priorBinding=stableSshWorkerBinding({kind:'ssh',profileId:resource.profileId,profileVersion:resource.profileVersion,...priorSetup.registration});
-      const priorId=sshSourceId(priorBinding);
-      selectionCatalog.put(workerHistory,priorId,{sourceId:priorId,profileId:resource.profileId,
-       resourceId:resource.workspaceRegistration.resourceId,root:priorBinding.root,hostIdentity:priorBinding.hostIdentity});
-     }catch{}
-    }
+    if(resource.kind==='ssh'&&service.binding)rememberSshWorkerData(selectionCatalog,{sourceId:service.id,
+     profileId:resource.profileId,profileVersion:resource.profileVersion,workspace:resource.workspaceRegistration,
+     root:service.binding.root,hostIdentity:service.binding.hostIdentity,jobRecordSchema:service.health?.job_record_schema});
     resource.service=service;resource.serviceStatus='ready';delete resource.serviceError;delete resource.serviceFailure;
     return service;
    }catch(error){
@@ -369,14 +363,12 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   if(resourceWorkspace)resource.workspaceRegistration=await resourceWorkspace.assertHandoff(ref,()=>current(resource));
   const original=resource.service;
   if(resource.preparing||!original||original.canUpdate?.()!==true||[...leases.values()].some(lease=>lease.resource===resource&&busy(lease.scope)))fail('managed_compute_channel_busy');
-  await original.verify();current(resource);
+  const health=await original.verify();current(resource);
+  await checkJobFormatUpdate(health,async()=>{
+   const response=await original.forward('GET','/api/maintenance/job-activity',undefined,false,10000,()=>current(resource));
+   return response?.status===200?response.data:null;
+  });current(resource);
   if(resource.service!==original||original.canUpdate()!==true)fail('managed_compute_service_changed');
-  if(resource.workspaceRegistration&&selectionCatalog?.put){
-   // The data root and account are independent of the service executable.
-   // Retain the previously verified source for this project's historical reads.
-   selectionCatalog.put(workerHistory,original.id,{sourceId:original.id,profileId:resource.profileId,
-    resourceId:resource.workspaceRegistration.resourceId,root:original.binding.root,hostIdentity:original.binding.hostIdentity});
-  }
   const next=await prepareService(resource,{upgrade:{expectedRuntimeId,bundledRuntimeId,generation:original.generation}});
   current(resource);
   if(!next||next===original||next.health?.runtimeId!==bundledRuntimeId)fail(resource.serviceError||'managed_compute_service_changed');
@@ -1237,15 +1229,41 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    try{current(resource);}catch{continue;}
    const service=resource.service;
    if(!service||resource.serviceStatus!=='ready'||scheduleReady&&service.health?.managed_schedule_schema!==1)continue;
-   sources.push({id:service.id,generation:service.generation,profileId:resource.profileId,kind:resource.kind,binding:structuredClone(service.binding),health:structuredClone(service.health),async request(method,path,data,{beforeDispatch,timeoutMs}={}){
+   const pumpData=(target,data)=>{
+    if(!scheduleReady||target!=='/api/managed-schedules/pump')return data;
+    if(Object.hasOwn(data??{},'previousSourceIds'))fail('managed_compute_invalid_request');
+    if(service.health.managed_schedule_takeover_schema!==1)return data;
+    const sources=[service.id,...historicalReadSources(resource,service)].filter(sourceId=>sourceId!==data.sourceId);
+    return sources.length?{...data,previousSourceIds:sources}:data;
+   };
+   const activeSource={id:service.id,generation:service.generation,profileId:resource.profileId,kind:resource.kind,binding:structuredClone(service.binding),health:structuredClone(service.health),async request(method,path,data,{beforeDispatch,timeoutMs}={}){
+    if(scheduleReady&&path.startsWith('/api/managed-schedules/')&&(method!=='POST'||data?.sourceId!==service.id))fail('managed_compute_invalid_request');
     if(path==='/api/managed-schedules/observe-once'){
      const fields=['sourceId','scheduleId','requestId'];exact(data,fields,fields);
      if(method!=='POST'||data.sourceId!==service.id)fail('managed_compute_invalid_request');
     }
-    const response=await anchored(resource,service,method,path,data,false,timeoutMs,beforeDispatch);
+    const response=await anchored(resource,service,method,path,pumpData(path,data),false,timeoutMs,beforeDispatch);
     if(response.status!==200)throw Error(response.data?.error||'managed_compute_worker_request_failed');
     return response.data;
-   }});
+   }};
+   sources.push(activeSource);
+   if(!scheduleReady)continue;
+   for(const sourceId of historicalReadSources(resource,service)){
+    const check=()=>{
+     current(resource);
+     if(resource.service!==service||!historicalReadSources(resource,service).includes(sourceId))fail('managed_compute_service_changed');
+    };
+    // This handle can continue a delegation stored on the worker, never create one.
+    sources.push({...activeSource,id:sourceId,existingSchedulesOnly:true,async request(method,target,data){
+     check();
+     if(method!=='POST'||data?.sourceId!==sourceId||
+        !/^\/api\/managed-schedules\/(?:pump|snapshot|ack|status|stop|observe-once)$/.test(target))fail('managed_compute_invalid_request');
+     const response=await anchored(resource,service,method,target,pumpData(target,data),false,undefined,check);
+     check();
+     if(response.status!==200)throw Error(response.data?.error||'managed_compute_worker_request_failed');
+     return response.data;
+    }});
+   }
   }
   return sources;
  }
@@ -1299,26 +1317,39 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const {lease,service,grant}=await resolveLease(scope,resourceId,'service'),resource=lease.resource;
   assertLease(scope,lease);
   if(!service||resource.service!==service)fail('managed_compute_service_changed');
-  return {sourceId:service.id,resourceId:resource.resourceId,profileId:resource.profileId,kind:resource.kind,
+  return {sourceId:service.id,resourceId:resource.resourceId,profileId:resource.profileId,kind:resource.kind,readSourceIds:historicalReadSources(resource,service),
    supportsManagedSchedules:service.health?.managed_schedule_schema===1,
    ...id(scope.projectId)&&service.health?.root?.startsWith('/')?{projectInputRoot:path.posix.join(service.health.root,'projects',scope.projectId,'inputs')}:{},...grant};
+ }
+
+ function historicalReadSources(resource,service){
+  const workspace=resource.workspaceRegistration;
+  if(resource.kind!=='ssh'||!workspace?.workspaceId||!equal(workspace.hostIdentity,service.binding?.hostIdentity))return [];
+  if(resourceWorkspace?.resolveHostedResourceWorkspace&&resourceWorkspace.resolveHostedResourceWorkspace(workspace.resourceId,
+     {profileId:resource.profileId,hostIdentity:workspace.hostIdentity})?.workspaceId!==workspace.workspaceId)return [];
+  const format=service.health?.job_record_schema??1;
+  return (selectionCatalog?.list?.(SSH_WORKER_HISTORY)||[]).filter(old=>
+   old.profileId===resource.profileId&&(old.profileVersion===undefined||old.profileVersion===resource.profileVersion)&&old.resourceId===workspace.resourceId&&
+   old.root===service.binding.root&&equal(old.hostIdentity,service.binding.hostIdentity)&&
+   (old.jobRecordSchema??1)===format&&old.sourceId!==service.id&&/^[a-f0-9]{64}$/.test(old.sourceId)&&
+   (old.workspaceId===workspace.workspaceId||old.workspaceId===undefined&&
+     resourceWorkspace?.resolveHistoricalWorkspace?.({...old,profileVersion:resource.profileVersion})?.workspaceId===workspace.workspaceId)
+  ).map(old=>old.sourceId);
  }
 
  async function assertRun(scope,resource,service,runId,kind,{readOnly=false,readStatus=false}={}){
   if(!id(runId)||kind==='run'&&resource.kind==='ssh'||kind==='cluster-run'&&resource.kind!=='ssh')fail('managed_compute_run_source_changed');
   if(authorizeRun){
    const permits=(sourceId,forStatus=false)=>authorizeRun(scope,{sourceId,resourceId:resource.resourceId,runId,kind,readStatus:forStatus});
-   if(await permits(service.id,readStatus)===true)return;
-   if(readOnly&&resource.workspaceRegistration){
-    const history=selectionCatalog?.list?.(workerHistory)||[];
-    for(const old of history){
-     if(old.profileId!==resource.profileId||old.resourceId!==resource.workspaceRegistration.resourceId||old.root!==service.binding.root||
-        !equal(old.hostIdentity,service.binding.hostIdentity)||old.sourceId===service.id||!/^[a-f0-9]{64}$/.test(old.sourceId||''))continue;
-     if(await permits(old.sourceId)===true)return;
-    }
+   if(await permits(service.id,readStatus)===true)return service.id;
+   if(readOnly){
+    const matches=[];
+    for(const sourceId of historicalReadSources(resource,service))if(await permits(sourceId,readStatus)===true)matches.push(sourceId);
+    if(matches.length===1)return matches[0];
    }
    fail('managed_compute_run_source_changed');
   }else if(!originalBindingMatches(taskSource(scope),service.binding))fail('managed_compute_run_source_changed');
+  return service.id;
  }
 
  async function runMutation(scope,lease,service,data,action,kind,check){
@@ -1411,9 +1442,12 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const originalStatus=data.expectedRunSourceId!==undefined;
   if(originalStatus&&(!id(data.expectedRunSourceId)||data.method!=='POST'||data.target!=='/mcp'||data.mcp!==true||data.data?.method!=='tools/call'||
       !['run_status','cluster_run_status'].includes(data.data.params?.name)))fail('managed_compute_invalid_request');
-  const check=()=>{assertLease(scope,lease);assertResourceIntent(scope,resource);data.checkCurrent?.();};
-  const payload=data.data;
-  let finishRunObservation;
+  const check=()=>{
+   assertLease(scope,lease);assertResourceIntent(scope,resource);data.checkCurrent?.();
+   if(originalStatus&&service.id!==data.expectedRunSourceId&&!historicalReadSources(resource,service).includes(data.expectedRunSourceId))fail('managed_compute_run_source_changed');
+  };
+  let payload=data.data,finishRunObservation;
+  let previousSourceIds=[],historicalTarget=false,takeoverUpsert=false;
   if(data.method!=='POST'||!service)fail('managed_compute_private_service_unavailable');
   if(data.mcp===true){
    if(data.target!=='/mcp'||!['initialize','tools/list','tools/call'].includes(payload?.method))fail('managed_compute_invalid_request');
@@ -1427,32 +1461,61 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     }else if(['read_log','run_status','cluster_run_status','cluster_read_log'].includes(name)){
      const kind=name.startsWith('cluster_')?'cluster-run':'run';
      const readStatus=name==='run_status'||name==='cluster_run_status';
-     if(originalStatus&&data.expectedRunSourceId!==service.id)fail('managed_compute_run_source_changed');
-     await assertRun(scope,resource,service,args?.run_id,kind,{readOnly:true,readStatus});
+     const originalSourceId=await assertRun(scope,resource,service,args?.run_id,kind,{readOnly:true,readStatus});
+     if(originalStatus&&originalSourceId!==data.expectedRunSourceId)fail('managed_compute_run_source_changed');
      if(readStatus)finishRunObservation=submitAttempts?.captureRead(scope,{
-      sourceId:service.id,resourceId:resource.resourceId,runId:args.run_id,kind,
+      sourceId:originalSourceId,observedSourceId:service.id,resourceId:resource.resourceId,runId:args.run_id,kind,
      });
     }else fail('managed_compute_invalid_request');
    }
   }else{
-   if(!/^\/api\/managed-schedules\/(?:upsert|stop|status)$/.test(data.target)||payload?.sourceId!==service.id)fail('managed_compute_invalid_request');
+   if(!/^\/api\/managed-schedules\/(?:upsert|stop|status)$/.test(data.target)||!payload||
+      ['previousSourceIds','existingOnly','replayOnly'].some(field=>Object.hasOwn(payload,field)))fail('managed_compute_invalid_request');
+   previousSourceIds=historicalReadSources(resource,service);
+   historicalTarget=payload.sourceId!==service.id;
+   if(historicalTarget&&!previousSourceIds.includes(payload.sourceId))fail('managed_compute_invalid_request');
    if(service.health?.managed_schedule_schema!==1)fail('managed_compute_worker_update_required');
    if(data.target.endsWith('/upsert')){
     if(payload.scope?.projectId!==scope.projectId||payload.scope?.taskId!==scheduleOwnerId(scope)||payload.scope?.threadId!==scope.threadId||payload.scope?.provider!==scope.provider)fail('managed_compute_project_grant_required');
-    if(payload.scope.runId)await assertRun(scope,resource,service,payload.scope.runId,resource.kind==='ssh'?'cluster-run':'run');
+    if(historicalTarget){
+     if(!id(payload.scheduleId)||!Number.isSafeInteger(payload.expectedRevision)||
+        !await authorizeSchedule?.(scope,{sourceId:payload.sourceId,scheduleId:payload.scheduleId}))fail('managed_compute_project_grant_required');
+     payload={...payload,existingOnly:true};
+    }else{
+     if(payload.scope.runId){
+      const original=await assertRun(scope,resource,service,payload.scope.runId,resource.kind==='ssh'?'cluster-run':'run',{readOnly:true});
+      if(original!==service.id){previousSourceIds=[original];payload={...payload,replayOnly:true};}
+     }
+     if(previousSourceIds.length)payload={...payload,previousSourceIds};
+    }
+    takeoverUpsert=historicalTarget||!!previousSourceIds.length;
    }else if(!authorizeSchedule||!await authorizeSchedule(scope,payload))fail('managed_compute_project_grant_required');
   }
   check();
+  const checkScheduleSource=()=>{
+   if(data.mcp!==true&&(historicalTarget||takeoverUpsert)){
+    const active=historicalReadSources(resource,service);
+    if((historicalTarget?[payload.sourceId]:previousSourceIds).some(sourceId=>!active.includes(sourceId)))fail('managed_compute_service_changed');
+   }
+  };
   const beforeDispatch=health=>{
    check();
    if(data.mcp!==true&&health?.managed_schedule_schema!==1)fail('managed_compute_worker_update_required');
+   if(takeoverUpsert&&health?.managed_schedule_takeover_schema!==1)fail('managed_compute_worker_update_required');
+   checkScheduleSource();
    if(data.mcp!==true)data.beforeScheduleDispatch?.();
     data.onDispatch?.();
   };
   let verified;
   try{
    const response=await anchored(resource,service,data.method,data.target,payload,data.mcp===true,data.timeoutMs,beforeDispatch);
-   check();verified=response;return originalStatus?{...response,observedSourceId:service.id}:response;
+   check();
+   checkScheduleSource();
+   if(takeoverUpsert&&response.status===200){
+    const permitted=historicalTarget?[payload.sourceId]:payload.replayOnly?previousSourceIds:[payload.sourceId,...previousSourceIds];
+    if(!permitted.includes(response.data?.sourceId))fail('managed_compute_service_changed');
+   }
+   verified=response;return originalStatus?{...response,observedSourceId:service.id}:response;
   }finally{finishRunObservation?.(verified,payload.id);}
  }
 
@@ -1503,8 +1566,16 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
 
  async function eligibleForWake(scope,sourceId){
   liveScope(scope);
-  const resource=[...resources.values()].find(item=>item.service?.id===sourceId);
-  return !!resource&&await eligibleProject(scope,resource);
+  const matches=()=>[...resources.values()].filter(item=>saved(item)&&item.serviceStatus==='ready'&&item.service&&
+   (item.service.id===sourceId||historicalReadSources(item,item.service).includes(sourceId)));
+  const candidates=matches(),resource=candidates[0],service=resource?.service;
+  // A false decision discards and acknowledges a wake. An unavailable route or
+  // unreadable policy keeps the original delivery pending for a later check.
+  if(candidates.length!==1)fail('managed_compute_service_changed');
+  const authorized=await eligibleProject(scope,resource,{required:true});
+  const checked=matches();
+  if(resource.service!==service||checked.length!==1||checked[0]!==resource)fail('managed_compute_service_changed');
+  return authorized;
  }
 
  function remove(resource,{preserve=false,detach=false}={}){

@@ -81,7 +81,11 @@ export function createComputeConnection({worker,records,catalog,settings,selecti
     if(observed.serviceVersion!=='current'){beforeSwitch();guard(p);stage(p,'updating_service');mode='updated';await start();}
    }else if(observed?.status!=='connected'){
     beforeSwitch();guard(p);
-    if(worker.connection){worker.close();p.workerEpoch=worker.connectionEpoch||0;}
+    if(worker.connection){
+     worker.close();
+     p.workerEpoch=worker.connectionEpoch||0;
+     p.workerIntent=worker.bindingIntent||0;
+    }
     stage(p,'restoring');
     // Existing helper proves the expanded root before attaching. Tokens stay main-owned.
     let existing=await worker.readExisting(p.target);guard(p);let restoreTarget=p.target;
