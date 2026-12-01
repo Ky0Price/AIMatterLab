@@ -1039,7 +1039,7 @@ test('the original-tool reader keeps only its newest authorized cluster observat
  const selected=()=>({context,revision});
  const reads=[];
  const service=(scope,request)=>{
-  assert.equal(request.expectedSourceId,ref.sourceId);assert.equal(request.resourceId,ref.resourceId);
+  assert.equal(request.expectedRunSourceId,ref.sourceId);assert.equal(request.resourceId,ref.resourceId);
   assert.equal(request.data.params.name,'cluster_run_status');assert.deepEqual(request.data.params.arguments,{run_id:ref.runId});
   const receipt=attempts.captureRead(scope,ref),gate=Promise.withResolvers();
   reads.push(evidence=>gate.resolve(evidence));
@@ -1173,6 +1173,12 @@ test('ordinary chat blocks replay after restart until an authorized original ser
  await assert.rejects(stale,/context_changed/);
  assert.equal(reopened.attempts.list(owner).length,1);
  statusGate=undefined;current=true;
+ const observeCard=(forward=reopened.manager.serviceRequest)=>reopened.attempts.observeToolRun(toolCallId,()=>({context:owner,revision:1}),forward);
+ const withOtherSource=(scope,request)=>reopened.manager.serviceRequest(scope,{...request,expectedRunSourceId:'wrong-source'});
+ await assert.rejects(observeCard(withOtherSource),/run_source_changed/);
+ const withMutation=(scope,request)=>reopened.manager.serviceRequest(scope,{...request,data:{...request.data,params:{...request.data.params,name:'submit_cluster_run'}}});
+ await assert.rejects(observeCard(withMutation),/invalid_request/);
+ assert.deepEqual(await observeCard(),{state:'observed',observedSourceId:'worker-A',jobId:'9137'});
  assert.equal((await reopened.call('read_compute_run_status')).job_id,'9137');
  assert.deepEqual(reopened.attempts.list(owner),[]);
  assert.match(reopened.view(owner.threadId),/"jobId":"9137"/);assert.equal(loadCall().jobId,'9137');assert.equal(loadCall().state,'observed');
@@ -1181,7 +1187,7 @@ test('ordinary chat blocks replay after restart until an authorized original ser
  fixtureData.turn(owner,'Check original job at 材料中心','final-request',reopened.manager);
  await assert.rejects(reopened.call('submit_compute_run'),/state_unconfirmed/);
  assert.deepEqual(writes,[run.id,run.id]);
- assert.deepEqual(reads,[run.id,run.id,run.id]);
+ assert.deepEqual(reads,[run.id,run.id,run.id,run.id]);
 });
 test('a saved display name containing example remains selectable in a concrete queue request',()=>{
  assert.equal(requestsComputeName('查示例甲的队列','示例甲'),true);

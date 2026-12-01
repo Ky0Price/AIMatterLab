@@ -101,14 +101,14 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
   checkCurrent();
   const scope={...selected.context,checkCurrent:current};
   const rpcId=randomUUID(),name=row.kind==='cluster-run'?'cluster_run_status':'run_status';
-  const response=await serviceRequest(scope,{resourceId:row.resourceId,expectedSourceId:row.sourceId,method:'POST',target:'/mcp',mcp:true,
+  const response=await serviceRequest(scope,{resourceId:row.resourceId,expectedRunSourceId:row.sourceId,method:'POST',target:'/mcp',mcp:true,
    data:{jsonrpc:'2.0',id:rpcId,method:'tools/call',params:{name,arguments:{run_id:row.runId}}},timeoutMs:20000,checkCurrent});
   checkCurrent();
   const run=workerRunFromMcpReply(response,rpcId);
   if(run?.id!==row.runId||run.project_id!==row.projectId||(row.kind==='cluster-run'?run.kind!==undefined&&run.kind!=='cluster-run':run.kind==='cluster-run'))throw Error('未能核对原作业，请检查原计算服务。');
   // The service records only the newest read. A late response must return that durable result.
   const updated=read(row);
-  return {state:updated.state,...updated.reconciliationEvidence?{reconciliationEvidence:updated.reconciliationEvidence}:{},
+  return {state:updated.state,...response.observedSourceId?{observedSourceId:response.observedSourceId}:{},...updated.reconciliationEvidence?{reconciliationEvidence:updated.reconciliationEvidence}:{},
    ...updated.state==='observed'&&observedClusterJobId(updated.jobId)?{jobId:updated.jobId}:{}};
  }
  function history(scope){

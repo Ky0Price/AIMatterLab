@@ -12,7 +12,7 @@ export async function frontendDshHistoryCases({check,out}){
    f.chat={id:'deepseek:'+threadId,provider:'deepseek',threadId,name:'Submission recovery'};f.turns=[{id:turnId,status:'failed',items}];
    localStorage.setItem('studio.conversation',f.chat.id);
    window.studio.invoke=async(method,data)=>{
-    if(method==='compute.managed.observeToolRun'){f.originalRead=data;return {state:'observed',jobId:'314'};}
+    if(method==='compute.managed.observeToolRun'){f.originalRead=data;return {state:'observed',jobId:'314',observedSourceId:'verified-serving-source'};}
     if(method==='conversation.list')return [f.chat];
     if(method==='conversation.select'||method==='conversation.remember')return f.chat;
     if(method==='worker.restore')return {status:'disconnected',reason:'project_missing',conversationId:f.chat.id,checkedAt:1};
@@ -51,6 +51,16 @@ export async function frontendDshHistoryCases({check,out}){
   await page.evaluate(async()=>{window.testRoot.render(null);await new Promise(resolve=>requestAnimationFrame(resolve));return window.renderTest('App');});
   await badge('lost','待核对').waitFor();await page.getByText('314, 315',{exact:true}).waitFor();
   await page.screenshot({path:path.join(out,'original-tool-receipts.png')});
+  await page.evaluate(async()=>{
+   const f=window.__test;
+   window.testRoot.render(null);await new Promise(resolve=>requestAnimationFrame(resolve));
+   return window.renderTest('Agent',{width:620,planningMode:false,onPlanningModeChange(){},context:'{}',onError(){},
+    selectedLocalConversation:f.chat,sessionSelection:{nonce:1,conversation:f.chat},
+    onOpenOriginalRun:(id,ref,verifiedSourceId)=>{f.openedOriginal={id,sourceId:ref.sourceId,verifiedSourceId};}});
+  });
+  await page.getByTestId('agent-open-original-run').click();
+  await page.waitForFunction(()=>!!window.__test.openedOriginal);
+  assert.deepEqual(await page.evaluate(()=>window.__test.openedOriginal),{id:'run-one',sourceId:originalRun.sourceId,verifiedSourceId:'verified-serving-source'});
  });
  await check('dsh-history-experience-repeated-sdk-id-preserves-two-turns-live-and-replay',async page=>{
   // Run the actual Node-side adapter against controlled SDK frames. The renderer

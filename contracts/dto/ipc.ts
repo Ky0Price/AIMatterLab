@@ -48,7 +48,7 @@ export interface StudioIpcMap {
  'codex.envImport.decide':Route<{requestId:string;mode:CodexEnvImportMode;useModelDefaults?:boolean;useSystemProxy?:boolean},null>;
  'compute.managed.refresh':Route<Record<string,never>,ManagedSnapshot>;
  'compute.managed.snapshot':Route<Record<string,never>,ManagedSnapshot>;
- 'compute.managed.observeToolRun':Route<{toolCallId:string},{state:'observed'|'unconfirmed'|'not_started';jobId?:string;reconciliationEvidence?:{conflict:string;job_ids?:string[]}}>;
+ 'compute.managed.observeToolRun':Route<{toolCallId:string},{state:'observed'|'unconfirmed'|'not_started';jobId?:string;observedSourceId?:string;reconciliationEvidence?:{conflict:string;job_ids?:string[]}}>;
  'compute.managed.publish':Route<{connectionId:string;profileId:string;profileVersion:number},PublishedSshResource>;
  'compute.managed.configureService':Route<{connectionId:string;profileId:string;profileVersion:number},PublishedSshResource>;
  'compute.managed.serviceStatus':Route<ResourceWorkspaceReference,ManagedSshServiceStatus>;

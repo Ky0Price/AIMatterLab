@@ -1192,7 +1192,7 @@ export function App(){
  const matchingConversations=conversations.filter(conversation=>conversationMatches(conversation,conversationSearch,projects.find(project=>project.id===conversation.projectId)?.name||''));
  const shownConversations=matchingConversations.filter(conversation=>!conversation.archived),archivedConversations=matchingConversations.filter(conversation=>conversation.archived),recentConversations=conversations.filter(conversation=>!conversation.archived).slice(0,4);
  const assetWorkerScope=JSON.stringify([settings.distribution,settings.workerRoot,settings.workerPort,workerHydrationEpoch.current]);
- async function openChatOriginalRun(id:string,ref?:import('../features/conversations/tool-activity.mjs').OriginalToolRun){
+ async function openChatOriginalRun(id:string,ref?:import('../features/conversations/tool-activity.mjs').OriginalToolRun,verifiedSourceId?:string){
   if(!ref){openWorkflowRun(id,'cluster',activeFlow);return;}
   const epoch=workerHydrationEpoch.current,selection=conversationSelectionSeq.current;
   const location=ref.kind==='cluster-run'?'cluster':'local';
@@ -1200,7 +1200,8 @@ export function App(){
    const status=await readWorkerStatus();
    if(!mounted.current||epoch!==workerHydrationEpoch.current||selection!==conversationSelectionSeq.current)return;
    const record=allJobs.find(job=>job.location===location&&job.run.id===id&&job.run.project_id===ref.projectId);
-   if(status.status!=='connected'||status.sourceId!==ref.sourceId||recordObservations[location].sourceId!==ref.sourceId||!record||!canOpenRecord(location))throw Error(t('请先连接此作业的原计算服务并刷新作业记录。'));
+   const sourceId=ref.toolCallId?verifiedSourceId:ref.sourceId;
+   if(!sourceId||status.status!=='connected'||status.sourceId!==sourceId||recordObservations[location].sourceId!==sourceId||!record||!canOpenRecord(location))throw Error(t('请先连接此作业的原计算服务并刷新作业记录。'));
    await openJob(record);
   }catch(error){onError(error);}
  }

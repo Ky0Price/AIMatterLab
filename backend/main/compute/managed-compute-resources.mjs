@@ -1405,9 +1405,12 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
  }
 
  async function serviceRequest(scope,data){
-  exact(data,['resourceId','expectedSourceId','method','target','data','mcp','timeoutMs','checkCurrent','beforeScheduleDispatch','onDispatch','signal','toolCallId'],['resourceId','method','target']);
+  exact(data,['resourceId','expectedSourceId','expectedRunSourceId','method','target','data','mcp','timeoutMs','checkCurrent','beforeScheduleDispatch','onDispatch','signal','toolCallId'],['resourceId','method','target']);
   const {lease,service,grant}=await resolveLease(scope,data.resourceId,'service'),resource=lease.resource;
   if(data.expectedSourceId!==undefined&&service?.id!==data.expectedSourceId)fail('managed_compute_service_changed');
+  const originalStatus=data.expectedRunSourceId!==undefined;
+  if(originalStatus&&(!id(data.expectedRunSourceId)||data.method!=='POST'||data.target!=='/mcp'||data.mcp!==true||data.data?.method!=='tools/call'||
+      !['run_status','cluster_run_status'].includes(data.data.params?.name)))fail('managed_compute_invalid_request');
   const check=()=>{assertLease(scope,lease);assertResourceIntent(scope,resource);data.checkCurrent?.();};
   const payload=data.data;
   let finishRunObservation;
@@ -1424,6 +1427,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     }else if(['read_log','run_status','cluster_run_status','cluster_read_log'].includes(name)){
      const kind=name.startsWith('cluster_')?'cluster-run':'run';
      const readStatus=name==='run_status'||name==='cluster_run_status';
+     if(originalStatus&&data.expectedRunSourceId!==service.id)fail('managed_compute_run_source_changed');
      await assertRun(scope,resource,service,args?.run_id,kind,{readOnly:true,readStatus});
      if(readStatus)finishRunObservation=submitAttempts?.captureRead(scope,{
       sourceId:service.id,resourceId:resource.resourceId,runId:args.run_id,kind,
@@ -1448,7 +1452,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   let verified;
   try{
    const response=await anchored(resource,service,data.method,data.target,payload,data.mcp===true,data.timeoutMs,beforeDispatch);
-   check();verified=response;return response;
+   check();verified=response;return originalStatus?{...response,observedSourceId:service.id}:response;
   }finally{finishRunObservation?.(verified,payload.id);}
  }
 
