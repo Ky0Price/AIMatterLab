@@ -1,4 +1,5 @@
 import {EventEmitter} from 'node:events';
+import {observeAdapterInput,observeAdapterPromise,trackNormalizedTurnInputs} from '../sessions/turn-input-manifest.mjs';
 import {ATTACHMENT_FRAME_BYTES,createJsonlFramer} from './jsonl-frames.mjs';
 import {randomUUID} from 'node:crypto';
 import {CLI_VERSIONS} from './contracts.mjs';
@@ -114,7 +115,7 @@ export class AcpBridge extends EventEmitter{
   }
   const pending=this.pending.get(message.id);if(!pending)return;clearTimeout(pending.timer);this.pending.delete(message.id);
   if(pending.timedOut){pending.onLateResponse?.(message);return;}
-  if(message.error){const error=Error(this.clean(message.error.message||'ACP request failed'));error.code=message.error.code;error.data=this.clean(message.error.data);pending.reject(error);}else pending.resolve(message.result??{});
+  if(message.error){const error=Error(this.clean(message.error.message||'ACP request failed'));error.code=message.error.code;error.providerReplyRejected=true;error.data=this.clean(message.error.data);pending.reject(error);}else pending.resolve(message.result??{});
  }
  serverRequest(message){
   const {method,params:p={},id}=message;
@@ -279,6 +280,7 @@ export class AcpBridge extends EventEmitter{
     if(!this.supportsImages())throw Error('当前 Kimi 连接只接受文字。请移除图片后重试。');
     return {type:'image',mimeType:selected.mimeType,data:selected.data};
    });
+   trackNormalizedTurnInputs(params.input,prompt);
    const startToken={},dispatchGeneration=this.lifecycle;this.pendingStarts.set(s.id,startToken);
    try{
    await this.setChoice(s,'model',params.model);await this.setChoice(s,'thought_level',params.effort);
@@ -297,11 +299,13 @@ export class AcpBridge extends EventEmitter{
     if(this.activeTurns.get(s.id)===id)this.activeTurns.delete(s.id);
     if(s.current===turn)s.current=null;
    };
+   const observation=observeAdapterInput({threadId:s.id,turnId:id,adapter:'acp',input:prompt});
    const operation=this.raw('session/prompt',{sessionId:s.id,prompt},this.promptTimeoutMs,{onTimeout:()=>{
     if(!current())return;this.flushStreams(s.id);this.isolatedSessions.set(s.id,{turnId:id,reason:'prompt_timeout'});this.cancelInteractions(s.id);
     try{this.notify('session/cancel',{sessionId:s.id});}catch{}
-   },onLateResponse:message=>{if(current()&&this.isolatedSessions.get(s.id)?.turnId===id){this.isolatedSessions.delete(s.id);turn.cancellationPending=false;turn.lateReceipt=this.clean(message.error?{status:'failed',error:message.error}:{stopReason:message.result?.stopReason});this.event('studio/sessionReady',{threadId:s.id,turnId:id,message:'The previous turn receipt arrived. No message or job was replayed.'});}}});
+   },onLateResponse:message=>{observation?.(message.error?'rejected':'acknowledged',id);if(current()&&this.isolatedSessions.get(s.id)?.turnId===id){this.isolatedSessions.delete(s.id);turn.cancellationPending=false;turn.lateReceipt=this.clean(message.error?{status:'failed',error:message.error}:{stopReason:message.result?.stopReason});this.event('studio/sessionReady',{threadId:s.id,turnId:id,message:'The previous turn receipt arrived. No message or job was replayed.'});}}});
    this.event('turn/started',{threadId:s.id,turn:{id}});
+   observeAdapterPromise(operation,observation,id);
    operation.then(result=>{
     if(!current())return;releaseTurn();
     Object.assign(turn,{status:result.stopReason==='cancelled'?'cancelled':'completed',stopReason:result.stopReason});this.event('turn/completed',{threadId:s.id,turn:{id,status:turn.status,stopReason:result.stopReason,modelOutputReceived:turn.items.some(item=>item.type==='agentMessage'&&item.text.trim())}});

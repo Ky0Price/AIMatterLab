@@ -126,6 +126,38 @@ async function evidenceFixture(page,out,withTask){
 }
 
 export async function frontendChatEvidenceCases({check,out}){
+ await check('experience-completion-notification-opens-original-scientific-evidence',async page=>{
+  const id='service:roadmap-'+'a'.repeat(64);
+  await page.evaluate(id=>{
+   const f=window.__test,prior=window.studio.invoke,owner={id:'codex:evidence',provider:'codex',threadId:'evidence',projectId:null,taskId:null,name:'Saved result',updatedAt:1};
+   window.studio.conversationHistory=true;localStorage.setItem('studio.conversation',owner.id);
+   f.evidenceRequests=[];
+   window.studio.invoke=async(method,data)=>{
+    if(method==='conversation.list')return [owner];
+    if(method==='conversation.select')return owner;
+    if(method==='agent.rpc'&&['thread/read','thread/resume'].includes(data.method))return {thread:{id:owner.threadId,name:owner.name,turns:[]}};
+    if(method==='conversation.history.page')return {conversation:owner,before:null,atLatest:true,bookmarks:[],turns:[{id:'notification',status:'completed',items:[{id,type:'serviceMessage',text:'Workflow finished'}]}]};
+    if(method==='task.roadmap.evidence'){
+     f.evidenceRequests.push(data);
+     return {executionId:'frozen-run',snapshotSha256:'a'.repeat(64),sourceId:'original-service',observedAt:100,readAt:200,
+      nodes:[{id:'analysis',label:'Analysis',tool:'reader',runId:'original-run',jobId:'172',exitCode:0,consumed:[],consumption:'unobserved',calls:[],
+       outputs:[{port:'curve',resource:'result',status:'observed',path:'/work/curve',size:16,sha256:'b'.repeat(64)}]}],
+      goals:[{resource:'result',label:'Curve',status:'failed',checks:[{requirement:'min samples',fact:'samples',op:'ge',expected:4,observed:2,status:'failed'}]}]};
+    }
+    return prior(method,data);
+   };
+   return window.renderTest('App');
+  },id);
+  const open=page.getByText('查看原流程执行证据',{exact:true});await open.waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.__test.evidenceRequests),[]);
+  await open.click();await page.getByText('Analysis · reader',{exact:true}).click();
+  await page.getByText('original-run',{exact:true}).waitFor();await page.getByText('/work/curve',{exact:true}).waitFor();
+  const panel=page.locator('details').filter({has:open}).first();assert.match(await panel.innerText(),/退出码 · 0/);
+  assert.match(await panel.innerText(),/未记录消费证明/);
+  await panel.getByText('科学验收 · Curve · 失败',{exact:true}).click();
+  assert.match(await panel.innerText(),/samples ≥ 4/);assert.match(await panel.innerText(),/实测值 · 2/);
+  assert.deepEqual(await page.evaluate(()=>window.__test.evidenceRequests),[{conversationId:'codex:evidence',turnId:id}]);
+ });
  await check('chat-experience-evidence-editor-sends-selected-lines-and-reopens-immutable-history',async page=>{
   const fixture=await evidenceFixture(page,out,false);
   try{

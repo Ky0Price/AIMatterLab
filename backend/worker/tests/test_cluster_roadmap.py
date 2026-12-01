@@ -256,6 +256,110 @@ class ClusterRoadmapTest(unittest.TestCase):
                 run, _ = self.fail_allocation(api, scheduler, query, submitted, job_id, supported)
                 self.assertIsNone(run.get('error'))
 
+    def test_queue_recovers_original_job_after_restart_with_damaged_receipts(self):
+        for family in ('slurm', 'lsf'):
+            with self.subTest(family=family), self.fixture(family, lose_submit_reply=True) as (root, scheduler):
+                with self.worker(root, scheduler) as original:
+                    query, run, job_id, _ = self.submit_graph(original, root, family, scheduler)
+                    self.assertEqual((run['status'], run['job_id']), ('unknown', None))
+                directory = Path(run['remote_directory'])
+                # The scheduler log was written by bsub/sbatch while the original
+                # worker was alive. The replacement worker only issues queries.
+                label = run['job_name']
+                queue = 'bjobs' if family == 'lsf' else 'squeue'
+                row = (f'Job <{job_id}>, Job Name <{label}>, Status <RUN>' if family == 'lsf'
+                       else f'{job_id}|RUNNING|{label}')
+                scheduler.install_command(queue, 'echo ' + shlex.quote(row) + '\n')
+                for filename in ('.submission-receipt.json', 'exit.json', 'validation.json', 'execution-check.json'):
+                    (directory / filename).write_text('{"partial":')
+                with self.worker(root, scheduler) as restarted:
+                    found = restarted.clusters.poll(run['id'])
+                    self.assertEqual((found['status'], found['job_id']), ('running', job_id))
+                    self.assertEqual(found['job_id_source'], 'scheduler_queue')
+                    evidence = found['reconciliation_evidence']
+                    self.assertEqual([evidence[key] for key in ('submission','exit','validation','execution_check')], ['invalid'] * 4)
+                    self.assertEqual(evidence['queue'], 'verified')
+                    scheduler.install_command(queue, 'exit 2\n')
+                    scheduler.install_command('sacct', 'exit 2\n')
+                    (directory / 'exit.json').write_text(json.dumps({'nonce':run['nonce'], 'job_id':job_id, 'exit_code':0}))
+                    done = restarted.clusters.poll(run['id'])
+                    self.assertEqual((done['status'], done['job_id']), ('succeeded', job_id))
+                    self.assertEqual(done['job_id_source'], 'scheduler_queue')
+                    self.assertEqual(done['reconciliation_evidence']['exit'], 'verified')
+                    (directory / 'exit.json').unlink()
+                    self.assertEqual(restarted.clusters.submit(run['id'])['status'], 'succeeded')
+                    self.assertEqual(restarted.clusters.poll(run['id']), done)
+                    self.assertEqual(RoadmapExecutions(restarted).status(query)['nodes']['analyze']['run_id'], run['id'])
+                self.assertEqual(scheduler.submit_requests, 1)
+                self.assertEqual(scheduler.calls.read_text().splitlines(), [f'{job_id}\t{directory}'])
+
+    def test_foreign_and_contradictory_receipts_cannot_replace_pinned_job(self):
+        for family in ('slurm', 'lsf'):
+            with self.subTest(family=family), self.fixture(family) as (root, scheduler), self.worker(root, scheduler) as api:
+                _, run, job_id, _ = self.submit_graph(api, root, family, scheduler)
+                receipt = Path(run['remote_directory']) / '.submission-receipt.json'
+                accepted = json.loads(receipt.read_text())
+                receipt.write_text(json.dumps({**accepted, 'id':'foreign-run', 'job_id':'999999'}))
+                foreign = api.clusters.poll(run['id'])
+                self.assertEqual((foreign['job_id'], foreign['reconciliation_evidence']['submission']), (job_id, 'foreign'))
+                receipt.write_text(json.dumps({**accepted, 'job_id':'999999'}))
+                (receipt.parent / 'exit.json').write_text(json.dumps({'nonce':run['nonce'],'exit_code':0}))
+                conflicted = api.clusters.poll(run['id'])
+                evidence = conflicted['reconciliation_evidence']
+                self.assertEqual((conflicted['job_id'], conflicted['status'], evidence['conflict']), (job_id, 'unknown', 'job_id_mismatch'))
+                self.assertEqual(set(evidence['job_ids']), {job_id, '999999'})
+                self.assertFalse(conflicted['identity_verified'])
+                receipt.write_text(json.dumps(accepted))
+                self.assertEqual(api.clusters.poll(run['id'])['status'], 'unknown')
+                self.assertEqual(api.clusters.submit(run['id'])['job_id'], job_id)
+                self.assertEqual(scheduler.submit_requests, 1)
+
+    def test_exit_published_during_queue_lookup_can_independently_recover_job(self):
+        for family in ('slurm', 'lsf'):
+            with self.subTest(family=family), self.fixture(family, lose_submit_reply=True) as (root, scheduler):
+                with self.worker(root, scheduler) as api:
+                    _, run, job_id, _ = self.submit_graph(api, root, family, scheduler)
+                directory = Path(run['remote_directory'])
+                (directory / '.submission-receipt.json').unlink()
+                receipt = json.dumps({'nonce':run['nonce'],'job_id':job_id,'exit_code':7})
+                queue = 'bjobs' if family == 'lsf' else 'squeue'
+                scheduler.install_command(queue, 'echo ' + shlex.quote(receipt) + ' > '
+                                          + shlex.quote(str(directory / 'exit.json')) + '\nexit 2\n')
+                with self.worker(root, scheduler) as api:
+                    recovered = api.clusters.poll(run['id'])
+                    self.assertEqual((recovered['status'], recovered['job_id']), ('failed', job_id))
+                    self.assertEqual(recovered['job_id_source'], 'exit_receipt')
+                    self.assertEqual(recovered['exit']['exit_code'], 7)
+                    self.assertEqual(api.clusters.submit(run['id'])['job_id'], job_id)
+                    self.assertEqual(scheduler.submit_requests, 1)
+
+    def test_terminal_disagreements_survive_queue_expiry(self):
+        for family in ('slurm', 'lsf'):
+            with self.subTest(family=family), self.fixture(family, lose_submit_reply=True) as (root, scheduler):
+                with self.worker(root, scheduler) as api:
+                    _, run, job_id, _ = self.submit_graph(api, root, family, scheduler)
+                directory = Path(run['remote_directory'])
+                (directory / '.submission-receipt.json').unlink()
+                exit_record = {'nonce':run['nonce'], 'job_id':job_id, 'exit_code':0}
+                (directory / 'exit.json').write_text(json.dumps(exit_record))
+                name = run['job_name']
+                queue = 'bjobs' if family == 'lsf' else 'squeue'
+                failed = (f'Job <{job_id}>, Job Name <{name}>, Status <EXIT>' if family == 'lsf'
+                          else f'{job_id}|FAILED|{name}')
+                scheduler.install_command(queue, 'echo ' + shlex.quote(failed) + '\n')
+                with self.worker(root, scheduler) as restarted:
+                    conflict = restarted.clusters.poll(run['id'])
+                    self.assertEqual(conflict['status'], 'unknown')
+                    self.assertEqual(conflict['reconciliation_evidence']['conflict'], 'terminal_outcome_mismatch')
+                    scheduler.install_command(queue, 'exit 2\n')
+                    self.assertEqual(restarted.clusters.poll(run['id'])['status'], 'unknown')
+                    (directory / 'exit.json').write_text(json.dumps({**exit_record, 'exit_code':1}))
+                    scheduler.install_command(queue, 'echo ' + shlex.quote(failed) + '\n')
+                    settled = restarted.clusters.poll(run['id'])
+                    self.assertEqual((settled['status'], settled['job_id']), ('failed', job_id))
+                    self.assertNotIn('conflict', settled['reconciliation_evidence'])
+                    self.assertEqual(scheduler.submit_requests, 1)
+
     def test_slurm_and_lsf_reconcile_the_original_receipt_without_resubmitting(self):
         missing_reply = 'Submission reply unavailable; reconcile only, never resubmit'
         for family in ('slurm', 'lsf'):

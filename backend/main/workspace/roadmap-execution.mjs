@@ -8,6 +8,8 @@ import {validateRoadmap,withRoadmapPrerequisites} from '../../../contracts/workf
 import {linuxPath} from '../../../contracts/transport-policy.mjs';
 import {validDeployment} from '../../../contracts/compute/deployment.mjs';
 import {ensureWorkflowDeploymentScope} from './workflow-deployment-scope.mjs';
+import {readTurnInputManifest} from '../../../agent/sessions/turn-input-manifest.mjs';
+import {projectRoadmapEvidence} from './roadmap-evidence.mjs';
 
 const hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const executionId=(taskId,sha256)=>createHash('sha256').update(JSON.stringify([taskId,sha256])).digest('hex');
@@ -140,6 +142,38 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
   completed?.(getTask(taskId),row);
  }
  return {
+  async evidence(value){
+   const {conversationId,turnId}=value||{},owner=current();
+   if(!value||!equal(Object.keys(value).sort(),['conversationId','turnId'])||
+      ![conversationId,turnId].every(id=>typeof id==='string'&&id.length>0&&id.length<=512)||
+      !owner?.taskId||owner.provider+':'+owner.threadId!==conversationId)throw Error('请先打开此回执所属的会话。');
+   const taskId=owned(owner.taskId).id;
+   let ref;
+   if(/^service:roadmap-[a-f0-9]{64}$/.test(turnId)){
+    const id=turnId.slice('service:roadmap-'.length),noteId='roadmap-'+id;
+    const note=catalog.get('agent-service-notification',noteId);
+    if(note?.id===noteId&&note.taskId===taskId&&note.provider===owner.provider&&note.threadId===owner.threadId){
+     ref={executionId:id,snapshotSha256:catalog.get(index,id)?.snapshot_sha256,observedAt:note.createdAt};
+    }
+   }else{
+    const manifest=readTurnInputManifest(catalog,{provider:owner.provider,threadId:owner.threadId,turnId});
+    if(manifest?.delivery==='acknowledged'&&manifest.workflow?.taskId===taskId)ref=manifest.executionObservation;
+   }
+   if(!hash(ref?.snapshotSha256)||executionId(taskId,ref.snapshotSha256)!==ref.executionId||
+      !Number.isFinite(ref.observedAt))throw Error('此消息尚无已核对的流程执行引用。');
+   const ticket=await observation(taskId);ticket.assert();
+   const original=storedReceipt(taskId,ref.executionId,ref.snapshotSha256,ticket.binding);
+   if(!original)throw Error('未找到原流程执行回执。');
+   const query={task_id:taskId,execution_id:ref.executionId};
+   const state=await ticket.read('status',query);ticket.assert();
+   if(state?.id!==ref.executionId||state.task_id!==taskId||state.snapshot_sha256!==ref.snapshotSha256||
+      state.confirmed_at!==original.confirmed_at)throw Error('作业服务返回了不同的执行回执。');
+   if(Object.keys(state.initial_private_versions||{}).length)throw Error('此执行含私有输入，请在所属流程的授权视图中查看。');
+   const review=await ticket.read('snapshot',query);ticket.assert();
+   if(review.snapshot_sha256!==ref.snapshotSha256||review.snapshot?.task_id!==taskId)throw Error('冻结流程与原始回执不一致。');
+   return projectRoadmapEvidence({binding:original.worker_binding,snapshot:review.snapshot,state,
+    observedAt:ref.observedAt,attempts:catalog.list('managed-compute-tool-attempt'),owner});
+  },
   async preview(value){
    request(value,['taskId','environments']);const ticket=await start(value.taskId),task=deploymentOwner(value.taskId),source=plan(task,value.environments);
    assertGraphDefinition(worker.connection.health,source);

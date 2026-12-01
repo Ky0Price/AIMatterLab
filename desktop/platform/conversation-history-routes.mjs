@@ -18,6 +18,7 @@ export function registerConversationHistory({handle,catalog,records,agents,creat
  handle('conversation.history.page',history.page);
  handle('conversation.history.locate',history.locate);
  handle('conversation.history.detail',history.detail);
+ handle('conversation.history.inputs',history.inputs);
  handle('conversation.history.search',history.search);
  handle('conversation.history.bookmark',history.setBookmark);
  handle('conversation.history.archive',history.archive);

@@ -24,9 +24,11 @@ test('desktop scientific guides require a current thread and discard a revoked r
 
 test('actual MCP distinguishes local preflight, worker rejection and a lost dispatched run reply',async t=>{
  let mode='preflight',dispatches=0;
+ const toolCallId='dsh-call-'+'b'.repeat(64);
  const runId='original-run',resourceId='ssh:original';
  const resources={owns:()=>false,tools:()=>[],resolveService:async()=>({sourceId:'original-worker'}),
   async serviceRequest(_scope,request){
+   assert.equal(request.toolCallId,request.data.params.name==='submit_cluster_run'?toolCallId:undefined);
    if(mode==='preflight')throw Error('managed_compute_project_grant_required');
    request.checkCurrent();request.onDispatch();dispatches++;
    if(mode==='lost')throw Error('Worker request timed out');
@@ -42,7 +44,7 @@ test('actual MCP distinguishes local preflight, worker rejection and a lost disp
  const connection=endpoint.providerConnection('codex',sessionId);
  const call=async name=>{
   const response=await fetch(connection.url+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+connection.tokens.mcp,'Content-Type':'application/json'},
-   body:JSON.stringify(rpc('tools/call',{name,arguments:{resource_id:resourceId,run_id:runId}}))});
+   body:JSON.stringify(rpc('tools/call',{name,arguments:{resource_id:resourceId,run_id:runId},_meta:{studioToolCallId:toolCallId}}))});
   const result=(await response.json()).result;assert.equal(result.isError,true);return JSON.parse(result.content[0].text);
  };
  const rejected=await call('submit_compute_run');

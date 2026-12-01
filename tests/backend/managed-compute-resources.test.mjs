@@ -1027,6 +1027,48 @@ test('a restart preserves event ordering even with a clock behind the last persi
  assert.equal(reopened.modelObservations(entry.scope)[0].status,'succeeded');
 });
 
+test('the original-tool reader keeps only its newest authorized cluster observation, including conflicts after confirmation',async()=>{
+ const rows=new Map(),catalog={get:(kind,id)=>rows.get(kind+id),put:(kind,id,row)=>rows.set(kind+id,row)};
+ const attempts=createComputeSubmitAttempts({catalog}),ref={sourceId:'source-A',resourceId:'ssh:A',kind:'cluster-run',runId:'reused-string'};
+ const owner={provider:'deepseek',threadId:'original-chat',projectId:'original-project'},call='dsh-call-'+'1'.repeat(64);
+ const row=attempts.begin(owner,ref,'human-intent',call,'visible-turn');
+ attempts.finish(row,undefined);
+ const run={id:ref.runId,project_id:owner.projectId,kind:ref.kind,status:'unknown',job_id:'521'};
+ const conflict={conflict:'job_id_mismatch',job_ids:['521','522']};
+ let context=owner,revision=1;
+ const selected=()=>({context,revision});
+ const reads=[];
+ const service=(scope,request)=>{
+  assert.equal(request.expectedSourceId,ref.sourceId);assert.equal(request.resourceId,ref.resourceId);
+  assert.equal(request.data.params.name,'cluster_run_status');assert.deepEqual(request.data.params.arguments,{run_id:ref.runId});
+  const receipt=attempts.captureRead(scope,ref),gate=Promise.withResolvers();
+  reads.push(evidence=>gate.resolve(evidence));
+  return gate.promise.then(evidence=>{
+   const id=request.data.id,response={status:200,data:{jsonrpc:'2.0',id,result:{content:[{type:'text',text:JSON.stringify({...run,reconciliation_evidence:evidence})}]}}};
+   let verified;try{request.checkCurrent();verified=response;return response;}finally{receipt(verified,id);}
+  });
+ };
+ const read=()=>attempts.observeToolRun(call,selected,service);
+ const old=read(),newer=read();
+ reads[1](conflict);assert.deepEqual(await newer,{state:'unconfirmed',reconciliationEvidence:conflict});
+ reads[0]();assert.deepEqual(await old,{state:'unconfirmed',reconciliationEvidence:conflict});
+ const initial=read();reads[2]();assert.deepEqual(await initial,{state:'observed',jobId:'521'});
+ const delayed=read(),latest=read();
+ reads[3]();await delayed;reads[4](conflict);
+ assert.deepEqual(await latest,{state:'unconfirmed',reconciliationEvidence:conflict});
+ const saved=catalog.get('managed-compute-tool-attempt',call);
+ assert.equal(saved.jobId,'521');assert.deepEqual(saved.reconciliationEvidence,conflict);
+ assert.throws(()=>attempts.begin(owner,ref,'another'),/unconfirmed/);
+ const stale=read(),restored=read();
+ reads[6]();assert.deepEqual(await restored,{state:'observed',jobId:'521'});
+ reads[5](conflict);assert.deepEqual(await stale,{state:'observed',jobId:'521'});
+ const changed=read();revision++;reads[7](conflict);await assert.rejects(changed,/context_changed/);
+ context={...owner,projectId:'other'};
+ await assert.rejects(read(),/context_changed/);assert.equal(reads.length,8);
+ context=owner;attempts.begin(owner,ref,'new authorized attempt','dsh-call-'+'2'.repeat(64),'new-visible-turn');
+ await assert.rejects(read(),/context_changed/);assert.equal(reads.length,8);
+});
+
 test('ordinary chat blocks replay after restart until an authorized original service observation',async t=>{
  const fixtureData=fixture(t),rows=new Map(),writes=[],reads=[];
  const catalog={
@@ -1066,7 +1108,7 @@ test('ordinary chat blocks replay after restart until an authorized original ser
   const owns=(scope,ref)=>activity.runKind(scope,ref.sourceId,ref.runId)||
    (ref.readStatus&&attempts.originalAttempt(scope,{kind:run.kind,...ref})?.kind);
   const manager=fixtureData.make({services:workers,authorizeRun:(scope,ref)=>owns(scope,ref)===ref.kind,authorizeRunAction:()=>true,
-   submitAttempts:attempts,runTurnIdentity:()=>turnId});
+   submitAttempts:attempts,runTurnIdentity:()=>turnId,runChatTurnIdentity:()=>'visible-turn'});
   t.after(()=>manager.stop());
   for(const id of choices){
    await fixtureData.publish(id,'conn-'+id,manager);
@@ -1082,15 +1124,18 @@ test('ordinary chat blocks replay after restart until an authorized original ser
   const records=new TaskRecords(catalog,()=>{},{computeState:scope=>({attempts:attempts.list(scope),observations:activity.modelObservations(scope,attempts.history(scope))})});
   records.remember({provider:owner.provider,threadId:owner.threadId,projectId:owner.projectId,intent:'Submit one independent job'});
   const view=threadId=>records.prepareTurn(owner.provider,{threadId,input:[{type:'text',text:'Check the submission'}]}).input.at(-1).text;
-  return {attempts,records,view,manager,call:(name,id='A')=>tools.call(name,{
+  return {attempts,records,view,manager,call:(name,id='A',toolCallId)=>tools.call(name,{
    resource_id:'ssh:'+id,run_id:run.id,...name==='read_compute_run_log'?{name:'queue.out'}:{},
-  },owner)};
+  },owner,{toolCallId})};
  }
  const first=await launch();
  await assert.rejects(first.call('submit_compute_run'),error=>error.workerFailure.operation_state==='not_started');
  assert.deepEqual(first.attempts.list(owner),[]);
  provedNotStarted=false;
- await assert.rejects(first.call('submit_compute_run'),error=>error.operationDispatched===true);
+ const toolCallId='dsh-call-'+'a'.repeat(64);
+ await assert.rejects(first.call('submit_compute_run','A',toolCallId),error=>error.operationDispatched===true);
+ const loadCall=()=>catalog.get('managed-compute-tool-attempt',toolCallId);
+ assert.equal(loadCall().chatTurnId,'visible-turn');assert.equal(loadCall().sourceId,'worker-A');
  assert.deepEqual(writes,[run.id,run.id]);
  assert.match(first.view(owner.threadId),/needs_original_observation/);
  const [saved]=first.attempts.list(owner);
@@ -1130,7 +1175,7 @@ test('ordinary chat blocks replay after restart until an authorized original ser
  statusGate=undefined;current=true;
  assert.equal((await reopened.call('read_compute_run_status')).job_id,'9137');
  assert.deepEqual(reopened.attempts.list(owner),[]);
- assert.match(reopened.view(owner.threadId),/"jobId":"9137"/);
+ assert.match(reopened.view(owner.threadId),/"jobId":"9137"/);assert.equal(loadCall().jobId,'9137');assert.equal(loadCall().state,'observed');
  await assert.rejects(reopened.call('submit_compute_run'),/original service/);
  owner.taskId=null;
  fixtureData.turn(owner,'Check original job at 材料中心','final-request',reopened.manager);

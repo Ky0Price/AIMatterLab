@@ -2,7 +2,9 @@ import {EventEmitter} from 'node:events';
 import {createHash,randomUUID} from 'node:crypto';
 import {dshRuntime} from '../../desktop/platform/dsh-runtime.mjs';
 import {createJsonlFramer} from './jsonl-frames.mjs';
-import {DSH_CONTROL_METHOD,DSH_QUESTION_TOOL} from './dsh-policy.mjs';
+import {DSH_CONTROL_METHOD,DSH_QUESTION_TOOL,dshToolCallId} from './dsh-policy.mjs';
+import {observedClusterJobId,toolAttemptNamespace,validDshToolCallId} from '../../contracts/compute/run-operation-receipt.mjs';
+import {inventoryDigest,observeAdapterInput,observeAdapterPromise,trackNormalizedTurnInputs} from '../sessions/turn-input-manifest.mjs';
 import {DEEPSEEK_URL,redact} from './contracts.mjs';
 import {STUDIO_INSTRUCTIONS} from '../context/agent-settings.mjs';
 import {sanitizeTranscript,sanitizeProtocolTranscript,createTranscriptStream} from '../../contracts/agent/transcript-sanitizer.mjs';
@@ -14,9 +16,10 @@ const textOf=content=>(content||[]).filter(v=>v.type==='text'&&typeof v.text==='
 const safeId=id=>typeof id==='string'&&id.length>0&&id.length<=200&&!/[\x00-\x1f]/.test(id);
 const prefix='mcp__gpusampling__';
 function markUnconfirmedTools(turn){
- const missing=(turn.items||[]).filter(item=>item.type==='mcpToolCall'&&item.status==='inProgress');
+ const missing=(turn.items||[]).filter(item=>item.type==='mcpToolCall'&&(['inProgress','proposed'].includes(item.status)||
+  item.status==='failed'&&item.result?.isError===true&&item.result.content?.length===1&&item.result.content[0].text==='Unconfirmed operation; inspect its existing state before continuing.'));
  for(const item of missing){
-  item.status='failed';item.result={isError:true,content:[{type:'text',text:'Unconfirmed operation; inspect its existing state before continuing.'}]};
+  item.status='unknown';
  }
  return missing;
 }
@@ -34,13 +37,30 @@ export function normalizeDshPublicTurns(threadId,turns){
  }
  return copy;
 }
-export function dshPublicThread(session,provider){
- return {id:session.id,provider,name:session.name||'',preview:session.name||'',turns:normalizeDshPublicTurns(session.id,session.turns),updatedAt:session.updatedAt};
+function applySubmitObservation(item,provider,threadId,turn,catalog){
+ if(item.tool!=='submit_compute_run'||!validDshToolCallId(item.toolCallId)||!catalog)return item;
+ const row=catalog.get(toolAttemptNamespace,item.toolCallId);
+ let args=item.arguments;
+ if(typeof args==='string'){if(args.length>8192)return item;try{args=JSON.parse(args);}catch{return item;}}
+ if(!row||row.toolCallId!==item.toolCallId||row.provider!==provider||row.threadId!==threadId||row.chatTurnId!==turn.id||
+    row.toolName!==item.tool||row.resourceId!==args?.resource_id||row.runId!==args?.run_id||
+    !['run','cluster-run'].includes(row.kind)||!safeId(row.sourceId)||!safeId(row.projectId)||!safeId(row.attemptId))return item;
+ const originalRun={sourceId:row.sourceId,resourceId:row.resourceId,projectId:row.projectId,runId:row.runId,kind:row.kind,attemptId:row.attemptId,toolCallId:row.toolCallId};
+ if(row.reconciliationEvidence)return {...item,status:'unknown',originalRun:{...originalRun,reconciliationEvidence:row.reconciliationEvidence}};
+ if(row.state==='not_started')return {...item,status:'notStarted',originalRun};
+ if(row.state==='observed'&&row.kind==='cluster-run'&&observedClusterJobId(row.jobId))
+  return {...item,status:'submitted',originalRun:{...originalRun,jobId:row.jobId}};
+ return {...item,...row.state==='unconfirmed'&&item.status!=='inProgress'?{status:'unknown'}:{},originalRun};
+}
+export function dshPublicThread(session,provider,catalog){
+ const turns=normalizeDshPublicTurns(session.id,session.turns);
+ for(const turn of turns)turn.items=(turn.items||[]).map(item=>applySubmitObservation(item,provider,session.id,turn,catalog));
+ return {id:session.id,provider,name:session.name||'',preview:session.name||'',turns,updatedAt:session.updatedAt};
 }
 export function markInterruptedDshTurns(turns){
  for(const turn of turns||[]){
   if(turn.status==='inProgress'){turn.status='failed';turn.error={message:'Previous reply was interrupted; it was not automatically replayed.'};}
-  if(turn.status==='failed'||turn.status==='cancelled')markUnconfirmedTools(turn);
+  if(['completed','failed','cancelled'].includes(turn.status))markUnconfirmedTools(turn);
  }
 }
 export function dshLegacyContext(turns){
@@ -152,6 +172,13 @@ export class DshBridge extends EventEmitter{
    const p=message.params,s=this.byNative(p?.sessionId),active=s&&this.activeTurns.get(s.id);if(!active||typeof p.text!=='string'||p.turn!==undefined&&p.turn!==active.nativeTurn)return;
    const turn=active.turn,id=dshPublicItemId(s.id,turn.id,'agentMessage',p.attemptId??'assistant');active.streams??=new Map();let stream=active.streams.get(id);if(!stream){stream=createTranscriptStream(()=>[this.getCredential()?.apiKey,this.getWorker()?.tokens?.mcp]);active.streams.set(id,stream);}const delta=stream.push(p.text);if(!delta)return;let item=turn.items.find(i=>i.id===id);if(!item){item={id,type:'agentMessage',text:''};turn.items.push(item);}item.text+=delta;this.event('item/agentMessage/delta',{threadId:s.id,turnId:turn.id,itemId:id,delta});return;
   }
+  if(message.method==='studio/dshToolOutcome'){
+   const p=message.params,s=this.byNative(p?.sessionId),active=s&&(this.activeTurns.get(s.id)||this.unconfirmedTurns.get(s.id));
+   if(!active||!validDshToolCallId(p.toolCallId)||!['unknown','notStarted'].includes(p.state))return;
+   const item=active.turn.items.find(item=>item.toolCallId===p.toolCallId&&['submit_compute_run','submit_cluster_run','submit_run'].includes(item.tool));
+   if(item){item.workerOutcome=p.state;item.status=p.state;this.save(s);this.event('studio/toolReceipt',{threadId:s.id,turnId:active.turn.id,item:applySubmitObservation(item,this.provider,s.id,active.turn,this.catalog)});}
+   return;
+  }
   if(message.method==='session.event')this.sessionEvent(message.params);
  }
  requestUserChoice({id:rpcId,params}){
@@ -179,8 +206,8 @@ export class DshBridge extends EventEmitter{
   if(event.type==='turn/start'&&Number.isSafeInteger(nativeTurn)&&origin.nativeTurn===undefined)origin.nativeTurn=nativeTurn;
   if(Number.isSafeInteger(nativeTurn)&&origin.nativeTurn!==undefined&&origin.nativeTurn!==nativeTurn)return;
   if(event.type==='turn/end')origin.terminal=this.cleanValue(event.data?.reason);
-  if(!active)return;
-  const data=this.cleanProtocol(event.data||{},{kind:'dsh-event-data'}),turn=active.turn;
+  if(!active&&event.type!=='tool/result')return;
+  const data=this.cleanProtocol(event.data||{},{kind:'dsh-event-data'}),turn=origin.turn;
   if(event.type==='assistant/message'){
    const message=data.message||{},text=textOf(message.content),streamId=data.stream?.attemptId;let item=streamId!==undefined&&turn.items.find(i=>i.id===dshPublicItemId(s.id,turn.id,'agentMessage',streamId));
    // DSH commits the authoritative message after live text; replace its matching stream item.
@@ -189,12 +216,26 @@ export class DshBridge extends EventEmitter{
    active.streams?.delete(item.id);item.completed=true;if(text.trim())active.output=true;this.event('item/completed',{threadId:s.id,turnId:turn.id,item});
    for(const block of message.content||[])if(block.type==='tool-call'){
     const name=block.name||block.toolName;if(typeof name!=='string'||!name.startsWith(prefix)||name===DSH_QUESTION_TOOL)continue;
-    const tool={id:dshPublicItemId(s.id,turn.id,'mcpToolCall',block.id),type:'mcpToolCall',server:'gpusampling',tool:name.slice(prefix.length),arguments:block.arguments,status:'inProgress'};turn.items.push(tool);this.event('item/started',{threadId:s.id,turnId:turn.id,item:tool});
+    const toolCallId=dshToolCallId(sessionId,data.turn,data.step,block.id);
+    const id=dshPublicItemId(s.id,turn.id,'mcpToolCall',toolCallId||block.id);
+    if(turn.items.some(item=>item.id===id))continue;
+    const tool={id,type:'mcpToolCall',server:'gpusampling',tool:name.slice(prefix.length),arguments:block.arguments,status:'proposed',...toolCallId?{toolCallId}:{}};
+    turn.items.push(tool);this.event('item/started',{threadId:s.id,turnId:turn.id,item:tool});
    }
   }
-  if(event.type==='tool/result'){
-   const message=data.message||{},id=message.source?.callId||message.toolCallId,item=turn.items.find(i=>i.type==='mcpToolCall'&&i.id===dshPublicItemId(s.id,turn.id,'mcpToolCall',id));
-   if(item){item.status=message.isError?'failed':'completed';item.result={content:(message.content||[]).filter(v=>v.type==='text'),isError:!!message.isError};this.event('item/completed',{threadId:s.id,turnId:turn.id,item});}
+  if(event.type==='tool/call'||event.type==='tool/result'){
+   const message=data.message||{},callId=data.callId??message.source?.callId??message.toolCallId,identity=dshToolCallId(sessionId,data.turn,data.step,callId);
+   const item=turn.items.find(i=>i.type==='mcpToolCall'&&i.id===dshPublicItemId(s.id,turn.id,'mcpToolCall',identity||callId));
+   if(item&&event.type==='tool/call'&&item.status==='proposed'){
+    item.status='inProgress';this.event('item/started',{threadId:s.id,turnId:turn.id,item});
+   }
+   if(item&&event.type==='tool/result'){
+    const code=data.error?.code;
+    if(code==='TOOL_NOT_STARTED'||code==='TOOL_OUTCOME_UNKNOWN')item.recoveryCode=code;
+    item.status=item.recoveryCode==='TOOL_NOT_STARTED'?'notStarted':item.workerOutcome||(item.recoveryCode==='TOOL_OUTCOME_UNKNOWN'?'unknown':message.isError?'failed':'completed');
+    item.result={content:(message.content||[]).filter(v=>v.type==='text'),isError:!!message.isError};
+    this.event(active?'item/completed':'studio/toolReceipt',{threadId:s.id,turnId:turn.id,item:applySubmitObservation(item,this.provider,s.id,turn,this.catalog)});
+   }
   }
   if(event.type==='todo/write'&&Array.isArray(data.todos)){
    const plan=data.todos.slice(0,24).flatMap(todo=>typeof todo?.content==='string'&&['pending','in_progress','completed'].includes(todo.status)
@@ -210,7 +251,12 @@ export class DshBridge extends EventEmitter{
   s.updatedAt=Date.now();this.save(s);
  }
  save(s){this.catalog.put(KIND,s.id,this.cleanProtocol(s));}
- publicThread(s){return this.cleanProtocol(dshPublicThread(s,this.provider));}
+ refreshToolReceipt(row){
+  const session=this.sessions.get(row.threadId),turn=session?.turns.find(t=>t.id===row.chatTurnId);
+  const item=turn?.items.find(value=>value.toolCallId===row.toolCallId);
+  if(item)this.event('studio/toolReceipt',{threadId:session.id,turnId:turn.id,item:applySubmitObservation(item,this.provider,session.id,turn,this.catalog)});
+ }
+ publicThread(s){return this.cleanProtocol(dshPublicThread(s,this.provider,this.catalog));}
  session(id){
   if(!safeId(id))throw Error('Invalid DeepSeek conversation');let s=this.sessions.get(id);if(s)return s;
   s=this.catalog.get(KIND,id);
@@ -228,7 +274,30 @@ export class DshBridge extends EventEmitter{
   markInterruptedDshTurns(session.turns);
   this.sessions.set(session.id,session);this.save(session);return session;
  }
- async ensureSession(s){if(this.loaded.has(s.id))return;if(s.nativeStarted)await this.raw('session/resume',{sessionId:s.nativeId});this.loaded.add(s.id);}
+ async ensureSession(s){
+  if(this.loaded.has(s.id))return;
+  if(s.nativeStarted){
+   await this.raw('session/resume',{sessionId:s.nativeId});
+   const pending=new Map();
+   for(const turn of s.turns||[])for(const item of turn.items||[])if(item.status==='unknown'&&validDshToolCallId(item.toolCallId)&&!item.recoveryCode)pending.set(item.toolCallId,{turn,item});
+   const ids=[...pending.keys()];
+   for(let start=0;start<ids.length;start+=128){
+    let reply;
+    try{reply=await this.raw(DSH_CONTROL_METHOD,{action:'toolReceipts',sessionId:s.nativeId,toolCallIds:ids.slice(start,start+128)});}
+    catch{break;} // An unavailable journal leaves the operation uncertain.
+    for(const {toolCallId,status,code} of reply?.receipts||[]){
+     const record=pending.get(toolCallId);
+     if(!record)continue;
+     const {turn,item}=record;
+     if(['TOOL_NOT_STARTED','TOOL_OUTCOME_UNKNOWN'].includes(code))item.recoveryCode=code;
+     item.status=code==='TOOL_NOT_STARTED'?'notStarted':code==='TOOL_OUTCOME_UNKNOWN'?'unknown':status==='completed'?'completed':'failed';
+     this.event('studio/toolReceipt',{threadId:s.id,turnId:turn.id,item:applySubmitObservation(item,this.provider,s.id,turn,this.catalog)});
+    }
+   }
+   if(ids.length)this.save(s);
+  }
+  this.loaded.add(s.id);
+ }
  async request(method,params={},_timeout,{assertCurrent=()=>{}}={}){
   assertCurrent();if(!this.process)throw Error('请先连接 DeepSeek Harness');
   if(method==='model/list')return this.models.length?this.modelCatalog():this.modelList();
@@ -259,12 +328,16 @@ export class DshBridge extends EventEmitter{
     content:text,text:textOf(text)
    })]},active={turn,output:false};
    s.turns.push(turn);s.model=model;s.effort=effort;s.legacyContextPending=false;s.nativeStarted=true;s.name||=text.map(i=>i.text).join(' ').trim().slice(0,60);s.updatedAt=Date.now();this.activeTurns.set(s.id,active);this.save(s);
+   const contentBlocks=[...historical?[{type:'text',text:historical}]:[],...input];
+   const toolSet=inventoryDigest(this.info?.studioIsolation?.tools);
+   const observation=observeAdapterInput({threadId:s.id,turnId:turn.id,adapter:'dsh',input:contentBlocks,tools:toolSet&&{scope:'dsh-guarded-names',...toolSet}});
    const latePrompt=reply=>{
     if(this.unconfirmedTurns.get(s.id)!==active)return;
+    observation?.(reply.error?'rejected':'acknowledged',turn.id);
     if(reply.error)this.settleTurn(s,active,'failed',this.clean(reply.error.message));
     else{active.prompt=Promise.resolve(reply.result);this.watchTurn(s,active);}
    };
-   active.prompt=this.raw('session/prompt',{sessionId:s.nativeId,contentBlocks:[...historical?[{type:'text',text:historical}]:[],...input]},undefined,latePrompt);
+   active.prompt=observeAdapterPromise(this.raw('session/prompt',{sessionId:s.nativeId,contentBlocks},undefined,latePrompt),observation,turn.id);
    this.event('turn/started',{threadId:s.id,turn:{id:turn.id}});
    try{await active.prompt;}
    catch(error){this.turnRequestError(s,active,error);throw error;}
@@ -292,6 +365,7 @@ export class DshBridge extends EventEmitter{
    return selected;
   });
   if(text.reduce((length,item)=>length+item.text.length,0)>1000000+attachmentLimits.count*attachmentLimits.textBytes)throw Error('Invalid DeepSeek text input');
+  trackNormalizedTurnInputs(value,input);
   return {input,text};
  }
  async steerTurn({threadId,expectedTurnId,clientUserMessageId=randomUUID(),input},assertCurrent){
@@ -368,7 +442,7 @@ export class DshBridge extends EventEmitter{
   active.streams?.clear();this.activeTurns.delete(s.id);turn.status=status;
   for(const [id,request]of this.questions)if(request.turn===turn)this.resolveUserChoice(id,request);
   if(message)turn.error={message:this.clean(message)};
-  if(status!=='completed')for(const item of markUnconfirmedTools(turn))this.event('item/completed',{threadId:s.id,turnId:turn.id,item});
+  for(const item of markUnconfirmedTools(turn))this.event('item/completed',{threadId:s.id,turnId:turn.id,item:applySubmitObservation(item,this.provider,s.id,turn,this.catalog)});
   s.updatedAt=Date.now();this.save(s);
   this.event('studio/sessionInfo',{thread:this.publicThread(s)});
   this.event('turn/completed',{threadId:s.id,turn:{id:turn.id,status,stopReason:status==='completed'?'end_turn':status,modelOutputReceived:status==='completed'&&active.output,...turn.operationState?{operationState:turn.operationState}:{},...turn.error?{error:turn.error}:{}}});

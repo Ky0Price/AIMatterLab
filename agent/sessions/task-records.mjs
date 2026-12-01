@@ -19,5 +19,5 @@ export class TaskRecords extends WorkspaceTaskRecords{
   if(attempts.length||observations.length||pending.length)prepared.interaction.conversationState={attempts,observations,pending};
   return prepared;
  }
- prepareTurn(provider,value){return formatPreparedTaskTurn(this.prepareTurnState(provider,value));}
+ prepareTurn(provider,value,onPrepared){return formatPreparedTaskTurn(this.prepareTurnState(provider,value),onPrepared);}
 }

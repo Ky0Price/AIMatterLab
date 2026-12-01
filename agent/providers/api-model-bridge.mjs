@@ -24,7 +24,7 @@ function legacySession(catalog,provider,id){
 export function readApiHistory(catalog,provider,id,{liveSession,secrets=[]}={}){
  checkThreadId(id);
  const session=liveSession||storedSession(catalog,provider,id)||legacySession(catalog,provider,id);
- const thread=sanitizeProtocolTranscript(dshPublicThread(session,provider),secrets);
+ const thread=sanitizeProtocolTranscript(dshPublicThread(session,provider,catalog),secrets);
  if(!liveSession)markInterruptedDshTurns(thread.turns);
  return {thread};
 }

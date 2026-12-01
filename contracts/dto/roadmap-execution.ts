@@ -3,6 +3,16 @@ import type {RoadmapComponent,RoadmapResource,WorkflowRoadmap} from '../workflow
 export interface RoadmapEditRequest {taskId:string;stepId:string;base:WorkflowRoadmap;depends_on?:string[];components?:RoadmapComponent[]}
 
 export interface Producer {step_id:string;port:string;run_id:string}
+export interface RoadmapEvidence {
+ taskId:string;executionId:string;snapshotSha256:string;sourceId:string|null;observedAt:number;readAt:number;
+ nodes:{id:string;label:string;tool:string;runId:string|null;jobId:string|null;status:string|null;exitCode:number|null;
+  consumption:'passed'|'failed'|'unobserved';consumed:{port:string;resource:string;path:string;sha256:string;bytesRead:number;producer:Producer|null}[];
+  outputs:{port:string;resource:string;status:'observed'|'missing'|'invalid'|'unobserved';sha256?:string;size?:number;path?:string}[];
+  calls:{toolCallId:string;turnId:string;toolName:string}[]}[];
+ goals:{resource:string;label:string;status:'passed'|'failed'|'needs_review'|'unavailable';
+  artifact:{sha256:string;size:number;producer:Producer|null}|null;
+  checks:{requirement:string;status:string;fact?:string;op?:string;expected?:unknown;observed?:unknown}[]}[];
+}
 export interface RoadmapAsset {resource:string;path:string;sha256:string;size:number;producer?:Producer;facts?:Record<string,unknown>}
 export interface FrozenInvocation {
  id:string;label:string;tool:string;argv:string[];registered_function?:{package_version:string;function_id:string}|null;version:{version:string;executable_sha256:string};environment:{id:string};environment_sha256:string;

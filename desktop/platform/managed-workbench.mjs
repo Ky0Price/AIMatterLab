@@ -27,7 +27,10 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
   const named=notice=>({...notice,resourceName:resourceActivity.label(notice.profileId)||notice.profileId});
   const attention=createMonitorAttention({catalog,announce:notice=>announce(named(notice))});
   const updated=()=>{if(schedules)attention.reconcile(schedules.snapshot().sources);notify();};
-  const submitAttempts=createComputeSubmitAttempts({catalog,onChange:notify});
+  const submitAttempts=createComputeSubmitAttempts({catalog,onChange:row=>{
+    notify();
+    if(row?.toolCallId)agents.bridge?.(row.provider,row.threadId)?.refreshToolReceipt?.(row);
+  }});
   function authorizeRun(scope,{sourceId,runId,kind,resourceId,readStatus}) {
     const task=records.bound(scope.provider,scope.threadId);
     if(!scope.threadId||!scope.projectId||(task?.id??null)!==(scope.taskId??null))return null;
@@ -59,7 +62,7 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
   const resources=createManagedComputeResources({terminal,profiles,selectionCatalog:catalog,aliases:createManagedComputeAliases({projectSkills}),
     services:createManagedComputeServices({connections:terminal.connections,registration,source:workerSource,transportSource:sshTransportSource}),
     resourceWorkspace,serviceRegistration:registration,terminalAuthorization,developerCompute,onConnectionLost,onConnectionReplaced,
-    submitAttempts,runTurnIdentity:runIntents.turnIdentity,
+    submitAttempts,runTurnIdentity:runIntents.turnIdentity,runChatTurnIdentity:scope=>agents.historySession?.(scope.provider,scope.threadId)?.turn?.id,
     restoreOwner:({provider,threadId})=>{
       if(records.deleted(provider,threadId)||!records.conversation(provider,threadId)&&!records.bound(provider,threadId))return null;
       return workflow.currentFor(provider,threadId);
@@ -170,6 +173,10 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
   handle('compute.console.attachLocal',value=>consoleView.attachLocal(value));
   handle('compute.console.detachLocal',value=>consoleView.detachLocal(value));
   handle('compute.managed.snapshot',value=>{fields(value,[]);return snapshot();});
+  handle('compute.managed.observeToolRun',async value=>{
+    fields(value,['toolCallId']);
+    return submitAttempts.observeToolRun(value.toolCallId,()=>workflow.selectedOwner(),resources.serviceRequest);
+  });
   handle('compute.managed.refresh',async value=>{fields(value,[]);await schedules.refresh();return snapshot();});
   handle('compute.managed.publish',value=>resources.publish(value));
   handle('compute.managed.configureService',value=>resources.configureService(value));

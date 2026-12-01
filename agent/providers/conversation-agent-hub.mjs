@@ -364,7 +364,7 @@ export class ConversationAgentHub extends EventEmitter{
   const page=catalog.historyPage?.(kind,threadId,before,limit);
   if(!page||page.metadata.threadId!==threadId||page.metadata.harness!=='dsh'||page.metadata.schemaVersion!==1||
      page.metadata.provider!==provider&&!(provider==='deepseek'&&page.metadata.provider===null))return null;
-  const {turns}=sanitizeProtocolTranscript(dshPublicThread({id:threadId,turns:page.turns},provider));
+  const {turns}=sanitizeProtocolTranscript(dshPublicThread({id:threadId,turns:page.turns},provider,catalog));
   markInterruptedDshTurns(turns);
   return {turns,hasEarlier:page.hasEarlier};
  }
@@ -376,7 +376,7 @@ export class ConversationAgentHub extends EventEmitter{
    if(native&&(native.schemaVersion!==1||native.harness!=='dsh'||native.id!==threadId))throw Error('Unsupported DeepSeek Harness history');
    const saved=native||catalog.get('deepseek-history',threadId);
    if(!saved||saved.id!==undefined&&saved.id!==threadId||saved.provider!==undefined&&saved.provider!==provider)throw Error('DeepSeek conversation history is unavailable');
-   const thread=live?bridge.publicThread(live):sanitizeProtocolTranscript(dshPublicThread({...saved,id:threadId},provider));
+   const thread=live?bridge.publicThread(live):sanitizeProtocolTranscript(dshPublicThread({...saved,id:threadId},provider,catalog));
    if(!live)markInterruptedDshTurns(thread.turns);
    return thread;
   }

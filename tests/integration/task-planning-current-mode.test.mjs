@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readTurnInputManifest} from '../../agent/sessions/turn-input-manifest.mjs';
 import {TaskRecords} from '../../agent/sessions/task-records.mjs';
 import {createAgentRequests} from '../../agent/sessions/requests.mjs';
 import {createAgentWorkflowContext} from '../../agent/sessions/workflow-context.mjs';
@@ -44,6 +45,16 @@ function assertMode(turn,value){
  return text;
 }
 
+test('ordinary agent turn start never persists free text or objects as input history request IDs',async()=>{
+ const f=fixture(),uuid='590a9154-b92e-4f63-b38b-cf457f6cf55b',privateText='private message\nfrom user';
+ for(const clientUserMessageId of [{raw:privateText},'a'.repeat(300),'sk-example-private-content',uuid]){
+  const {turn}=await f.send(false,{clientUserMessageId});
+  const row=readTurnInputManifest(f.runtime.catalog,{provider:'codex',threadId:'thread',turnId:turn.id});
+  assert.match(row.requestId,/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i);
+  if(clientUserMessageId===uuid)assert.equal(row.requestId,uuid);
+  else{assert.notDeepEqual(row.requestId,clientUserMessageId);assert.doesNotMatch(JSON.stringify(row),/private message|from user|sk-example|a{300}/);}
+ }
+});
 test('actual request path changes chat to planning to existing workflow without a second task or execution',async()=>{
  const f=fixture();await f.send(false);assert.doesNotMatch(assertMode(lastTurn(f),false),/missing non-file scientific parameters/);assert.equal(f.records.tasks().length,0);assert.equal(f.workerCalls.length,0);
  const task=f.create();await f.send(true,{studioTaskId:task.id});const planning=assertMode(lastTurn(f),true);

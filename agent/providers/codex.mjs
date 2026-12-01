@@ -1,6 +1,7 @@
 import {managedComputeCapabilities} from '../../contracts/agent/managed-compute-capabilities.mjs';
 import {codexRuntime} from '../../desktop/platform/codex-runtime.mjs';
 import {createHash} from 'node:crypto';
+import {observeAdapterInput,observeAdapterPromise,observeMcpInventory,trackNormalizedTurnInputs} from '../sessions/turn-input-manifest.mjs';
 import { EventEmitter } from 'node:events';
 import { ATTACHMENT_FRAME_BYTES, createJsonlFramer } from './jsonl-frames.mjs';
 import path from 'node:path';
@@ -229,6 +230,7 @@ export class CodexBridge extends EventEmitter {
   async isolatedRequest(method,params,timeout,assertCurrent=()=>{}){
     if(!this.isolationReady||!this.isolation)throw Error('Codex isolation has not been verified');
     const child=this.process,generation=this.lifecycle;if(method==='turn/start'&&this.isolation.catalog)params={...params,model:params.model??this.threadModels.get(params.threadId)??this.isolation.defaultModel};const scoped=this.host.constrainedRequest(method,params,this.isolation);
+    if(method==='turn/start')trackNormalizedTurnInputs(params.input,scoped.input);
     if(method==='thread/fork'){
       const result=await this.rawRequest(method,scoped,timeout);assertCurrent();
       if(this.process!==child||this.lifecycle!==generation)throw Error('Codex isolation changed during the branch action');
@@ -236,7 +238,7 @@ export class CodexBridge extends EventEmitter {
       return result;
     }
     if(['thread/start','thread/resume','turn/start','turn/steer'].includes(method)){
-      const summary=await this.host.verifyIsolation((...args)=>this.rawRequest(...args),this.isolation,['turn/start','turn/steer'].includes(method)?{threadId:params.threadId}:{});
+      const summary=await this.host.verifyIsolation((...args)=>this.rawRequest(...args),this.isolation,['turn/start','turn/steer'].includes(method)?{threadId:params.threadId,onToolInventory:names=>observeMcpInventory(params.threadId,names)}:{});
       if(this.process!==child||this.lifecycle!==generation||!this.isolationReady)throw Error('Codex isolated context changed before dispatch');this.recordIsolationSummary(summary);
     }
     assertCurrent();const result=await this.rawRequest(method,scoped,timeout);assertCurrent();
@@ -253,11 +255,12 @@ export class CodexBridge extends EventEmitter {
   }
   rawRequest(method, params = {}, timeout = 120000) {
     const id = this.next++;
-    return new Promise((resolve, reject) => {
+    const observation=method==='turn/start'&&observeAdapterInput({threadId:params.threadId,adapter:'codex',input:params.input});
+    return observeAdapterPromise(new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(method + ' timed out')); }, timeout);
       this.pending.set(id, { resolve, reject, timer, method });
       try { this.send({ id, method, params }); } catch (e) { clearTimeout(timer); this.pending.delete(id); reject(e); }
-    });
+    }),observation);
   }
   async answerResourceCatalog(message){
     const child=this.process,generation=this.lifecycle,isolation=this.isolation;

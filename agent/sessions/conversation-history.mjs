@@ -1,3 +1,4 @@
+import {forgetTurnInputManifests,turnInputHistory} from './turn-input-manifest.mjs';
 import {createHash} from 'node:crypto';
 import {conversationText,historyTextItem} from '../../contracts/agent/conversation-history.mjs';
 import {redactTranscriptText,sanitizeProtocolTranscript} from '../../contracts/agent/transcript-sanitizer.mjs';
@@ -66,7 +67,8 @@ function pageTurn(turn){
   // The tool card can describe its operation and status while its output stays
   // in the main process until the user expands the individual card.
   const {id,type,tool,status,query,command,exitCode}=item;
-  return [{id,type,tool,status,query,command,exitCode,studioDetail:true}];
+  return [{id,type,tool,status,query,command,exitCode,...item.recoveryCode?{recoveryCode:item.recoveryCode}:{},
+   ...item.originalRun?{originalRun:item.originalRun}:{},studioDetail:true}];
  });
  return {id:turn.id,status:turn.status,items};
 }
@@ -102,6 +104,7 @@ function snippet(text,index=0){return (index>45?'…':'')+clip(text.slice(Math.m
 
 export function createConversationHistory({catalog,records,agents,nativeRequest,restoreTitle}){
  const indices=new Map(),revisions=new Map(),localFallback=new Set(),forks=new Map();
+ function inputs(value){return turnInputHistory(catalog,conversation(value?.conversationId),value);}
  function conversation(id){
   if(!exactId(id))throw Error('Invalid conversation');
   const value=catalog.get('conversation',id);
@@ -114,7 +117,11 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   return current;
  }
  function invalidate(id){indices.delete(id);revisions.set(id,(revisions.get(id)||0)+1);}
- function forget(id){indices.delete(id);revisions.delete(id);localFallback.delete(id);}
+ function forget(id){
+  indices.delete(id);revisions.delete(id);localFallback.delete(id);
+  const separator=id.indexOf(':');
+  if(separator>0&&catalog.get('deleted-conversation',id))forgetTurnInputManifests(catalog,id.slice(0,separator),id.slice(separator+1));
+ }
  function observe(event){
   const {provider,method,params={}}=event;
   if(provider&&params.threadId&&['turn/completed','studio/serviceNotification','studio/conversationContextChanged'].includes(method))invalidate(provider+':'+params.threadId);
@@ -397,5 +404,5 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   forks.set(key,work);
   try{return await work;}finally{forks.delete(key);}
  }
- return {page,locate,detail,search,archive,setBookmark,branch,observe,forget,confirmDelivery};
+ return {page,locate,detail,inputs,search,archive,setBookmark,branch,observe,forget,confirmDelivery};
 }

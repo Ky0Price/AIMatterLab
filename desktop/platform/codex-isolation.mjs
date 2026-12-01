@@ -112,19 +112,19 @@ export function constrainedRequest(method,params,isolation){
  if(/^(command|fs|process|config\/.*write|externalAgentConfig|skills\/config\/write|mcpServer\/tool\/call|mcpServer\/resource\/read)/.test(method))throw Error('Native privileged RPC is unavailable in AIMatterLab isolation');return params;
 }
 export function assertInstructionSources(response,isolation){if(response?.cwd!==undefined&&canonical(response.cwd)!==canonical(isolation.cwd)||!Array.isArray(response?.instructionSources)||response.instructionSources.some(p=>canonical(p)!==canonical(isolation.instructions)))throw Error('Unexpected native instruction source');}
-export async function verifyIsolation(request,isolation,{threadId}={}){
+export async function verifyIsolation(request,isolation,{threadId,onToolInventory}={}){
  const config=(await request('config/read',{includeLayers:false,cwd:isolation.cwd})).config;assertEffectiveConfiguration(config,isolation);if(isolation.catalog)isolation.defaultModel=config.model;
  const skills=await request('skills/list',{cwds:[isolation.cwd],forceReload:true});skillPaths(skills);if(skills.data.some(entry=>entry.skills.some(skill=>skill.enabled!==false)))throw Error('Native skills remain enabled');
- let cursor=null,count=0,studioTools=0;const warnings=new Set();
+ let cursor=null,count=0,studioTools=0;const warnings=new Set(),toolNames=[];
  for(let page=0;page<8;page++){
   const value=await request('mcpServerStatus/list',{limit:100,detail:'full',...cursor?{cursor}:{},...threadId?{threadId}:{}});if(!Array.isArray(value?.data))throw Error('Invalid effective MCP inventory');
   for(const server of value.data){
    const tools=Object.keys(server.tools||{}),resources=[...(server.resources||[]),...(server.resourceTemplates||[])];
    if(server.name!=='gpusampling'||!isolation.worker){if(tools.length||resources.length)throw Error('Unscoped MCP capabilities are exposed');}
-   else{if(resources.length)throw Error('Unscoped AIMatterLab MCP resources are exposed');if(server.toolsError)warnings.add('studio_tool_inventory_unavailable');if(threadId&&Object.hasOwn(server,'runtimeStatus')&&server.runtimeStatus!=='connected')warnings.add('studio_tool_runtime_unavailable');studioTools+=tools.length;}
+   else{if(resources.length)throw Error('Unscoped AIMatterLab MCP resources are exposed');if(server.toolsError)warnings.add('studio_tool_inventory_unavailable');if(threadId&&Object.hasOwn(server,'runtimeStatus')&&server.runtimeStatus!=='connected')warnings.add('studio_tool_runtime_unavailable');studioTools+=tools.length;if(onToolInventory)toolNames.push(...tools);}
    count++;
   }
-  cursor=value.nextCursor;if(!cursor){if(isolation.worker&&!studioTools)warnings.add('studio_tool_inventory_unavailable');return {status:'verified',ambientServersDisabled:isolation.ambientCount,nativeSkillsEnabled:0,studioTools,servers:count,...warnings.size?{warnings:[...warnings]}:{}};}
+  cursor=value.nextCursor;if(!cursor){if(isolation.worker&&!studioTools)warnings.add('studio_tool_inventory_unavailable');if(!warnings.size)onToolInventory?.(toolNames);return {status:'verified',ambientServersDisabled:isolation.ambientCount,nativeSkillsEnabled:0,studioTools,servers:count,...warnings.size?{warnings:[...warnings]}:{}};}
  }
  throw Error('MCP inventory exceeds bounded verification');
 }

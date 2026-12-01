@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 
-function fixture({runIntent,protectedTask=false,supportsManagedSchedules=true}={}){
+function fixture({runIntent,protectedTask=false,supportsManagedSchedules=true,workerObservation}={}){
  let current=true,delegation='original-delegation';
  const scope={provider:'codex',threadId:'thread-a',taskId:'task-a',projectId:'project-a',inputRoot:'/worker/inputs',checkCurrent:()=>current};
  const owner={provider:scope.provider,threadId:scope.threadId,taskId:scope.taskId,projectId:scope.projectId,runId:'run-b'};
@@ -20,6 +20,7 @@ function fixture({runIntent,protectedTask=false,supportsManagedSchedules=true}={
    if(params.name.startsWith('validate'))Object.assign(result,{status:'ready',validation:{status:'passed',paths:['/unrelated']}});
    if(params.name.startsWith('submit'))Object.assign(result,{status:'queued',job_id:'90017'});
    if(params.name.startsWith('cancel'))Object.assign(result,{cancel_requested:true,cancellation:{status:'requested'}});
+   if(workerObservation)Object.assign(result,workerObservation);
    return {status:200,data:{jsonrpc:'2.0',id,result:{isError:false,content:[{type:'text',text:JSON.stringify(result)}]}}};
   }
  };
@@ -137,6 +138,19 @@ test('validate, submit and cancel dispatch the original authorized worker operat
  assert.deepEqual(f.serviceCalls.map(x=>x.data.params),['validate','submit','cancel'].map(action=>({name:action+'_cluster_run',arguments:{run_id:'run-b'}})));
  assert.deepEqual(f.observed.map(entry=>[entry.runId,entry.operation,entry.observation.status]),[['run-b','validate','ready'],['run-b','submit','queued'],['run-b','cancel','running']]);
  assert(seen.every(([id,,run])=>id==='thread-a'&&run==='run-b'));
+});
+
+test('submit and read retain conflicting scheduler job IDs only as unconfirmed evidence',async()=>{
+ const args={resource_id:'ssh:target-b',run_id:'run-b'};
+ for(const conflict of ['job_id_mismatch','terminal_outcome_mismatch','scheduler_state_mismatch']){
+  const f=fixture({runIntent:()=>true,workerObservation:{status:'unknown',job_id:'521',reconciliation_evidence:{conflict,job_ids:['521','522']}}});
+  for(const name of ['submit_compute_run','read_compute_run_status']){
+   const result=await f.tools.call(name,args,f.scope);
+   assert.equal(result.status,'unknown');assert.equal(result.operation_state,'unconfirmed');assert.equal(result.automatic_retry,false);
+   assert.equal(result.job_id,null);assert.equal(result.submission_state,undefined);
+   assert.deepEqual(result.reconciliation_evidence,{conflict,job_ids:['521','522']});
+  }
+ }
 });
 
 test('managed execution rejects missing human intent, wrong sources and runs with a separate graph review path',async()=>{

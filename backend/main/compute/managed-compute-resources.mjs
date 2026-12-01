@@ -54,7 +54,7 @@ const tools=managedResourceTools(sharedTerminalTools);
  * `publishWsl`, `confirmAlias` and `recordUserTurn` are trusted desktop entry points. */
 export function createManagedComputeResources({terminal,profiles,aliases,services,selectionCatalog,taskSource=()=>null,restoreOwner,
  authorizeTerminal=()=>false,authorizeSchedule,authorizeRun,authorizeRunAction,requestRunApproval,requestTerminalApproval,offerResourcePicker=false,onAcquired=()=>{},onChange=()=>{},
- submitAttempts,runTurnIdentity,
+ submitAttempts,runTurnIdentity,runChatTurnIdentity,
  onConnectionLost=()=>{},onConnectionReplaced=()=>{},resourceWorkspace,serviceRegistration,terminalAuthorization,developerCompute,
  terminalPolicyRevision=()=>0,busy=()=>false,now=Date.now,uuid=randomUUID}){
  const resources=new Map(),leases=new Map(),publishing=new Map(),scheduledSweeps=new Map(),pendingAcquisitions=new Set();
@@ -1372,7 +1372,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     check();
     if(approvalCurrent?approvalCurrent()!==true:!authorized())fail('managed_compute_run_intent_required');
     requireCapability(observed);
-    if(action==='submit')attempt=submitAttempts?.begin(scope,ref,runTurnIdentity?.(scope));
+    if(action==='submit')attempt=submitAttempts?.begin(scope,ref,runTurnIdentity?.(scope),data.toolCallId,runChatTurnIdentity?.(scope));
     // The worker has its own durable reservation under its Store lock. This
     // app also suppresses uncertain duplicate actions before they reach it.
     if(action==='cancel'||action==='submit'&&!submitAttempts)dispatchedRunActions.add(attemptKey);
@@ -1405,7 +1405,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
  }
 
  async function serviceRequest(scope,data){
-  exact(data,['resourceId','expectedSourceId','method','target','data','mcp','timeoutMs','checkCurrent','beforeScheduleDispatch','onDispatch','signal'],['resourceId','method','target']);
+  exact(data,['resourceId','expectedSourceId','method','target','data','mcp','timeoutMs','checkCurrent','beforeScheduleDispatch','onDispatch','signal','toolCallId'],['resourceId','method','target']);
   const {lease,service,grant}=await resolveLease(scope,data.resourceId,'service'),resource=lease.resource;
   if(data.expectedSourceId!==undefined&&service?.id!==data.expectedSourceId)fail('managed_compute_service_changed');
   const check=()=>{assertLease(scope,lease);assertResourceIntent(scope,resource);data.checkCurrent?.();};
@@ -1445,10 +1445,11 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    if(data.mcp!==true)data.beforeScheduleDispatch?.();
     data.onDispatch?.();
   };
-  const response=await anchored(resource,service,data.method,data.target,payload,data.mcp===true,data.timeoutMs,beforeDispatch);
-  check();
-  finishRunObservation?.(response,payload.id);
-  return response;
+  let verified;
+  try{
+   const response=await anchored(resource,service,data.method,data.target,payload,data.mcp===true,data.timeoutMs,beforeDispatch);
+   check();verified=response;return response;
+  }finally{finishRunObservation?.(verified,payload.id);}
  }
 
  function confirmAlias(scope,data){

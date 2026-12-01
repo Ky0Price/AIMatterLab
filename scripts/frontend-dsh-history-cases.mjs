@@ -2,6 +2,56 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 export async function frontendDshHistoryCases({check,out}){
+ await check('dsh-tool-receipts-live-and-restored',async page=>{
+  const threadId='receipt-thread',turnId='receipt-turn',tool='submit_compute_run';
+  const originalRun={runId:'run-one',resourceId:'ssh:A',kind:'cluster-run',projectId:'fixture-project',sourceId:'original-source',attemptId:'submit-one',toolCallId:'dsh-call-'+'1'.repeat(64)};
+  const item=(id,status,extra={})=>({id,type:'mcpToolCall',server:'gpusampling',tool,status,...extra});
+  const items=[item('unstarted','notStarted',{recoveryCode:'TOOL_NOT_STARTED'}),item('lost','unknown',{recoveryCode:'TOOL_OUTCOME_UNKNOWN',originalRun})];
+  await page.evaluate(async({threadId,turnId,items})=>{
+   const f=window.__test,invoke=window.studio.invoke;f.settings.agentProvider='deepseek';
+   f.chat={id:'deepseek:'+threadId,provider:'deepseek',threadId,name:'Submission recovery'};f.turns=[{id:turnId,status:'failed',items}];
+   localStorage.setItem('studio.conversation',f.chat.id);
+   window.studio.invoke=async(method,data)=>{
+    if(method==='compute.managed.observeToolRun'){f.originalRead=data;return {state:'observed',jobId:'314'};}
+    if(method==='conversation.list')return [f.chat];
+    if(method==='conversation.select'||method==='conversation.remember')return f.chat;
+    if(method==='worker.restore')return {status:'disconnected',reason:'project_missing',conversationId:f.chat.id,checkedAt:1};
+    if(method==='agent.rpc'&&['thread/read','thread/resume'].includes(data.method))return {thread:{id:threadId,turns:f.turns},model:'fixture-model'};
+    return invoke(method,data);
+   };
+   return window.renderTest('App');
+  },{threadId,turnId,items});
+  const badge=(id,label)=>page.locator('[data-message-id="'+id+'"] .activity-heading').getByText(label,{exact:true});
+  await badge('unstarted','未开始').waitFor();await badge('lost','待核对').waitFor();
+  await page.getByTestId('agent-open-original-run').click();
+  await page.waitForFunction(()=>!!window.__test.originalRead);
+  assert.deepEqual(await page.evaluate(()=>window.__test.originalRead),{toolCallId:originalRun.toolCallId});
+  const group=page.getByTestId('tool-group');
+  if(!(await group.evaluate(el=>el.open)))await group.locator('summary').first().click();
+  await badge('lost','已提交').waitFor();await page.getByText('314',{exact:true}).waitFor();
+  const submitted=item('lost','submitted',{originalRun:{...originalRun,jobId:'314'}});
+  await page.evaluate(({threadId,turnId,submitted})=>{
+   window.__test.turns[0].items[1]=submitted;
+   for(const fn of window.__test.events)fn({provider:'deepseek',method:'studio/toolReceipt',params:{threadId,turnId,item:submitted}});
+  },{threadId,turnId,submitted});
+  // The warning group may collapse once every uncertain operation is reconciled.
+  if(!(await group.evaluate(el=>el.open)))await group.locator('summary').first().click();
+  await badge('lost','已提交').waitFor();await page.getByText('314',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.execute'||c.data?.method==='turn/start').length),0);
+  await page.evaluate(async()=>{window.testRoot.render(null);await new Promise(resolve=>requestAnimationFrame(resolve));return window.renderTest('App');});
+  await group.waitFor();if(!(await group.evaluate(el=>el.open)))await group.locator('summary').first().click();
+  await badge('unstarted','未开始').waitFor();await badge('lost','已提交').waitFor();
+  await page.getByText('314',{exact:true}).waitFor();
+  const conflicted=item('lost','unknown',{originalRun:{...originalRun,reconciliationEvidence:{conflict:'job_id_mismatch',job_ids:['314','315']}}});
+  await page.evaluate(({threadId,turnId,conflicted})=>{
+   window.__test.turns[0].items[1]=conflicted;
+   for(const fn of window.__test.events)fn({provider:'deepseek',method:'studio/toolReceipt',params:{threadId,turnId,item:conflicted}});
+  },{threadId,turnId,conflicted});
+  await badge('lost','待核对').waitFor();await page.getByText('314, 315',{exact:true}).waitFor();
+  await page.evaluate(async()=>{window.testRoot.render(null);await new Promise(resolve=>requestAnimationFrame(resolve));return window.renderTest('App');});
+  await badge('lost','待核对').waitFor();await page.getByText('314, 315',{exact:true}).waitFor();
+  await page.screenshot({path:path.join(out,'original-tool-receipts.png')});
+ });
  await check('dsh-history-experience-repeated-sdk-id-preserves-two-turns-live-and-replay',async page=>{
   // Run the actual Node-side adapter against controlled SDK frames. The renderer
   // receives its real public events; no provider module enters the renderer.

@@ -2,7 +2,7 @@ import {managedServiceTools as definitions} from '../../contracts/agent/managed-
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {scheduleOwnerId} from '../../desktop/platform/schedule-owner.mjs';
-import {observedClusterJobId,workerRunOperationFailure} from '../../contracts/compute/run-operation-receipt.mjs';
+import {clusterReceiptConflict,observedClusterJobId,workerRunOperationFailure} from '../../contracts/compute/run-operation-receipt.mjs';
 
 const runActions=new Map([
  ['validate_compute_run','validate'],['submit_compute_run','submit'],['cancel_compute_run','cancel']
@@ -30,6 +30,11 @@ function observedRun(value,{kind,runId,projectId}){
  if(kind==='cluster-run'&&value.kind!==undefined&&value.kind!=='cluster-run'||kind==='run'&&value.kind==='cluster-run')throw Error('The worker returned a different run kind');
  const bounded=value=>typeof value==='string'&&value.length>0&&value.length<=128?value:null;
  const connection=value.connection_action;
+ const evidence=kind==='cluster-run'&&clusterReceiptConflict(value);
+ if(evidence){
+  return {id:value.id,kind,status:'unknown',job_id:null,reconciliation_evidence:evidence,
+   operation_state:'unconfirmed',automatic_retry:false,next_step:'Check the conflicting receipts on this original worker before another write.'};
+ }
  return {id:value.id,kind,status:value.status,job_id:bounded(value.job_id),
   ...(record(value.validation)?{validation:{status:bounded(value.validation.status)}}:{}),
   ...(record(value.execution_check)?{execution_check:{status:bounded(value.execution_check.status),required:value.execution_check.required===true}}:{}),
@@ -86,9 +91,9 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
   if(!Object.entries(inputs).every(([name,file])=>relative(name)&&relative(file)&&selected.has(file)))throw Error('Run inputs must be selected or generated for this exact workflow');
   return inputs;
  }
- async function callWorker(scope,{resourceId,sourceId},assertCurrent,name,args,dispatch,signal){
+ async function callWorker(scope,{resourceId,sourceId},assertCurrent,name,args,dispatch,signal,toolCallId){
   const rpcId='managed-run-operation',data={jsonrpc:'2.0',id:rpcId,method:'tools/call',params:{name,arguments:args}};
-  const response=await resources.serviceRequest(scope,{resourceId,expectedSourceId:sourceId,method:'POST',target:'/mcp',mcp:true,data,timeoutMs:20000,checkCurrent:assertCurrent,onDispatch:dispatch,...signal?{signal}:{}});
+  const response=await resources.serviceRequest(scope,{resourceId,expectedSourceId:sourceId,method:'POST',target:'/mcp',mcp:true,data,timeoutMs:20000,checkCurrent:assertCurrent,onDispatch:dispatch,...signal?{signal}:{},...toolCallId?{toolCallId}:{}});
   assertCurrent();
   const failure=workerRunOperationFailure(response,rpcId);
   if(failure)throw Object.assign(Error(failure.message),{workerFailure:failure});
@@ -97,14 +102,14 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
   if(typeof text!=='string'||Buffer.byteLength(text)>256*1024)throw Error('The worker reply exceeds the run tool limit');
   try{return JSON.parse(text);}catch{throw Error('The worker returned an invalid run receipt');}
  }
- async function call(name,args,scope,{signal}={}){
+ async function call(name,args,scope,{signal,toolCallId}={}){
   if(resources.owns(name)){
    const receipt=await resources.callTool(name,args,scope,{signal});
    if(name!=='acquire_compute_resource'||receipt.status!=='choice_required'||!requestResourceChoice)return receipt;
    const confirm=resources.bindComputeChoice(scope,receipt.candidates.map(candidate=>candidate.resourceId));
    return requestResourceChoice(scope,receipt,{access:args.access,signal,confirm});
   }
-  const operation={dispatched:false,readOnly:readOnlyTools.has(name),run:null,observationStartedAt:0};
+  const operation={dispatched:false,readOnly:readOnlyTools.has(name),run:null,observationStartedAt:0,toolCallId};
   try{return await perform(name,args,scope,operation,signal);}catch(error){
    throw Object.assign(error,{operationDispatched:operation.dispatched,readOnlyOperation:operation.readOnly,...operation.run});
   }
@@ -167,7 +172,7 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
    checkOperation();
    let value;
    try{
-    value=await callWorker(scope,source,checkOperation,runAction+(kind==='cluster-run'?'_cluster_run':'_run'),{run_id:runId},dispatch,signal);
+    value=await callWorker(scope,source,checkOperation,runAction+(kind==='cluster-run'?'_cluster_run':'_run'),{run_id:runId},dispatch,signal,runAction==='submit'?operation.toolCallId:undefined);
    }catch(error){
     if(runAction==='submit'&&kind==='cluster-run')void schedules.refresh?.(sourceId).catch(()=>{});
     throw error;
@@ -175,6 +180,7 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
    const observation=observedRun(value,{kind,runId,projectId:scope.projectId});
    await onRunObserved({scope,task,sourceId,resourceId,kind,runId,operation:runAction,observationStartedAt:operation.observationStartedAt,observation});
    assertCurrent();
+   if(observation.reconciliation_evidence?.conflict)return observation;
    if(runAction==='submit'&&kind==='cluster-run'&&observation.status==='unknown'&&observedClusterJobId(observation.job_id))
     return {...observation,submission_state:'confirmed',automatic_retry:false,next_step:'Read the scheduler state of this exact original run.'};
    return observation.status==='unknown'?{...observation,operation_state:'unconfirmed',automatic_retry:false,

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {validDshToolCallId} from '../../contracts/compute/run-operation-receipt.mjs';
 import {randomBytes} from 'node:crypto';
 import {McpProviderScopes} from "./provider-scope.mjs";
 import {toolFailure,toolValueResult,validRpcRequest,validToolCall,validToolResponse} from './tool-failure.mjs';
@@ -86,7 +87,8 @@ export class TerminalMcp {
      res.once('close',close);
      try{
       if(res.destroyed)close();
-      result=toolValueResult(await this.desktopTools.call(name,args,scope,{signal:controller.signal}));
+      const toolCallId=body.params._meta?.studioToolCallId;
+      result=toolValueResult(await this.desktopTools.call(name,args,scope,{signal:controller.signal,...validDshToolCallId(toolCallId)?{toolCallId}:{}}));
      }finally{res.off('close',close);}
     }else if(this.projectSkills?.owns(name)){
      result=toolValueResult(await this.projectSkills.call(name,args,scope));

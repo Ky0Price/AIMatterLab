@@ -1,11 +1,11 @@
 import {managedComputeCapabilities} from '../../contracts/agent/managed-compute-capabilities.mjs';
 // Loaded only by the official DSH CLI in AIMatterLab's isolated profile.
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 
 function providerToolSchema(tool){const schema=structuredClone(tool.inputSchema);if(tool.name==='present_task'){const items=schema.properties?.steps?.items,object=items?.anyOf?.find(v=>v.type==='object');if(object)schema.properties.steps.items=object;}return schema;}
 
 export const name='studio-dsh-policy';
-export const inject=['tools','systemPrompt','appReady','llm','agents'];
+export const inject=['tools','systemPrompt','appReady','llm','agents','sessionPersistence'];
 const READ=new Set(['search_software_docs','read_software_docs','search_scientific_literature','project_skill_catalog','read_project_skill','write_project_skill','describe_engine','inspect_compute_resource','compute_readiness','discover_local_environments','read_project_input','read_pygas_workflow','read_custom_cv','scientific_skill_catalog','read_scientific_skill','diagnose_tools','suggest_parameters','search_materials_project','list_source_projects','inspect_source_project','inspect_pygas_catalog','inspect_environment_api','collect_cluster_artifacts','read_cluster_input','read_cluster_result','read_cluster_skill','cluster_browse','list_clusters','probe_cluster','cluster_run_status','cluster_read_log','list_workflows','list_projects','list_environments','list_runs','probe_environment','read_runtime_guide','run_status','read_log','collect_artifacts','inspect_asset','read_run_input','read_artifact','list_shared_terminals','read_shared_terminal','write_shared_terminal']);
 const DRAFT=new Set(['copy_project_inputs','find_local_input_files','import_workflow_input','draft_local_environment','propose_custom_cv','import_materials_project','create_structure','render_pygas_workflow','present_task','draft_cluster_setup','prepare_cluster_run','create_workflow','prepare_run','resume_run','write_project_input']);
 const EXECUTE=new Set(['validate_run','submit_run','cancel_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run','reconcile_run']);
@@ -13,6 +13,10 @@ const MANAGED=new Set(managedComputeCapabilities.dshVisible);
 const prefix='mcp__gpusampling__';
 export const DSH_QUESTION_TOOL=prefix+'ask_user_question';
 export const DSH_CONTROL_METHOD='studio/dshControl';
+export function dshToolCallId(sessionId,turn,step,callId){
+ if(typeof sessionId!=='string'||!Number.isSafeInteger(turn)||!Number.isSafeInteger(step)||typeof callId!=='string'||!callId)return;
+ return 'dsh-call-'+createHash('sha256').update(JSON.stringify([sessionId,turn,step,callId])).digest('hex');
+}
 const questionSchema={type:'object',additionalProperties:false,required:['question','options'],properties:{
  question:{type:'string',minLength:1,maxLength:1500,description:'Direct question in the user’s language.'},
  options:{type:'array',minItems:2,maxItems:20,items:{type:'object',additionalProperties:false,required:['label'],properties:{
@@ -33,19 +37,42 @@ function steerDshAgent(agent,text){
 function installTurnControl(ctx,steer){
  const openTurns=new WeakMap();
  ctx.on('session/event',(session,event)=>{
-  if(event.type==='turn/start')openTurns.set(session,{turn:event.data.turn,stopping:false});
+  if(event.type==='turn/start')openTurns.set(session,{turn:event.data.turn,stopping:false,calls:new Map()});
+  const active=openTurns.get(session),data=event.data;
+  if(active&&data?.turn===active.turn&&event.type==='tool/call')active.calls.set(data.callId,dshToolCallId(String(session.id),data.turn,data.step,data.callId));
+  if(active&&event.type==='tool/result')active.calls.delete(data.message?.source?.callId);
   if(event.type==='turn/end'&&openTurns.get(session)?.turn===event.data.turn)openTurns.delete(session);
  });
  if(typeof process.send!=='function')return openTurns;
  // The pinned SDK does not expose cancellation over stdio. The parent-only
  // IPC channel can reach the existing Agent without adding a model tool.
- const receive=request=>{
+ const receive=async request=>{
   if(request?.method!==DSH_CONTROL_METHOD||!Number.isSafeInteger(request.id))return;
   const {action,sessionId,turn,text}=request.params||{};
   const response={jsonrpc:'2.0',id:request.id};
   try{
-   if(!['interrupt','steer'].includes(action)||typeof sessionId!=='string'||!Number.isSafeInteger(turn))throw Error('Invalid turn control');
+   if(typeof sessionId!=='string')throw Error('Invalid session');
    const agent=ctx.agents.roots().find(candidate=>String(candidate.session.id)===sessionId);
+   if(action==='toolReceipts'&&agent){
+    const ids=request.params.toolCallIds;
+    if(!Array.isArray(ids)||ids.length>128||ids.some(id=>!/^dsh-call-[a-f0-9]{64}$/.test(id)))throw Error('Invalid recovery selection');
+    const wanted=new Set(ids),receipts=[];
+    // Resume has already committed the official SDK's interrupted-turn closers.
+    const handle=await ctx.sessionPersistence.open(agent.session.id,'read');
+    try{
+     const {events}=await handle.read(0);
+     for(const {type,data,surfaceOp} of events){
+      if(type!=='tool/result'||surfaceOp!=='append')continue;
+      const id=dshToolCallId(sessionId,data.turn,data.step,data.message?.source?.callId);
+      if(!wanted.delete(id))continue;
+      const code=data.error?.code;
+      receipts.push({toolCallId:id,status:data.message.isError?'failed':'completed',...['TOOL_NOT_STARTED','TOOL_OUTCOME_UNKNOWN'].includes(code)?{code}:{}});
+     }
+    }finally{await handle.close();}
+    response.result={receipts};
+    process.stdout.write(JSON.stringify(response)+'\n');return;
+   }
+   if(!['interrupt','steer'].includes(action)||!Number.isSafeInteger(turn))throw Error('Invalid turn control');
    const active=agent&&openTurns.get(agent.session);
    const applied=active?.turn===turn&&(action!=='steer'||!active.stopping);
    if(applied){
@@ -83,12 +110,13 @@ export async function apply(ctx,config){
 }
 
 async function installPolicy(ctx,config){
- const expected=new Set();let next=0;
+ const expected=new Set(),openTurns=installTurnControl(ctx,steerDshAgent);let next=0;
  const rpc=async(method,params,signal)=>{
   if(!config.workerUrl)throw Error('Scientific tools are unavailable');
-  const response=await fetch(config.workerUrl,{method:'POST',headers:{Authorization:'Bearer '+process.env.GSS_MCP_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:++next,method,params}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(240000)]):AbortSignal.timeout(20000),redirect:'error'});
+  const id=++next;
+  const response=await fetch(config.workerUrl,{method:'POST',headers:{Authorization:'Bearer '+process.env.GSS_MCP_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id,method,params}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(240000)]):AbortSignal.timeout(20000),redirect:'error'});
   if(!response.ok)throw Object.assign(Error('AIMatterLab tool service HTTP '+response.status),{httpStatus:response.status});
-  const value=await response.json();if(value.error)throw Error('AIMatterLab tool service rejected the request');return value.result;
+  const value=await response.json();if(value.jsonrpc!=='2.0'||value.id!==id||value.error)throw Error('AIMatterLab tool service rejected the request');return value.result;
  };
  if(config.workerUrl||config.interactiveQuestions){
   const [{createMcpToolDefinition},{validateJsonSchemaValue}]=await Promise.all([import(config.mcpModule),import(config.toolsModule)]);
@@ -112,7 +140,21 @@ async function installPolicy(ctx,config){
     const violations=validateJsonSchemaValue(schema,args,'arguments');if(violations.length)throw Error(violations.join('; '));
     if(!dshToolAllowed(tool.name,config.workflow))throw Error('This operation is unavailable in the current AIMatterLab conversation');
     if(tool.name==='present_task'&&args.task_id!==config.taskId)throw Error('The proposal belongs to another workflow');
-    return rpc('tools/call',{name:tool.name,arguments:args},exec.signal);
+    const toolCallId=openTurns.get(exec.agent?.session)?.calls?.get(exec.callId);
+    const submission=['submit_compute_run','submit_cluster_run','submit_run'].includes(tool.name);
+    const outcome=state=>{if(submission&&toolCallId)send('studio/dshToolOutcome',{sessionId:String(exec.agent.session.id),toolCallId,state});};
+    let result;
+    try{result=await rpc('tools/call',{name:tool.name,arguments:args,...toolCallId?{_meta:{studioToolCallId:toolCallId}}:{}},exec.signal);}
+    catch(error){outcome('unknown');throw error;}
+    if(submission&&result?.isError===true&&result.content?.length===1){
+     const block=result.content[0];
+     if(block?.type==='text'&&typeof block.text==='string'&&block.text.length<=256*1024){
+      let error;try{error=JSON.parse(block.text);}catch{}
+      if(error?.automatic_retry===false&&error.operation_state==='not_started')outcome('notStarted');
+      else if(error?.operation_state==='unconfirmed')outcome('unknown');
+     }
+    }
+    return result;
    }}));
   }
  }
@@ -121,7 +163,6 @@ async function installPolicy(ctx,config){
  const instructions=config.interactiveQuestions?config.instructions+'\n\nUse '+DSH_QUESTION_TOOL+' for a choice between plausible queues, approaches, or other next steps when the user’s preference is needed. For an ambiguous hosted compute resource, call acquire_compute_resource. AIMatterLab opens the resource picker while the tool waits. A submitted option explicitly choosing a listed resource in a general question also identifies the target. Continue the original acquisition using target_selected.retry. Use a custom answer to guide the next action.':config.instructions;
  ctx.systemPrompt.section({name:'studio:instructions',order:0,text:instructions,interpolate:false,complete:true});
  ctx.on('system-prompt/assemble',async(assembly,context,next)=>{inventory(context.scope,context.toolSet);return next();});
- const openTurns=installTurnControl(ctx,steerDshAgent);
  ctx.on('agent/assistant-stream',({agent,frame})=>{
   const active=openTurns.get(agent.session);
   if(active&&frame.type==='chunk'&&frame.chunk?.type==='text-delta')send('studio/dshText',{sessionId:String(agent.session.id),turn:active.turn,attemptId:frame.attemptId,text:frame.chunk.text});

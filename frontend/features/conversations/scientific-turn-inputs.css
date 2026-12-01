@@ -1,0 +1,4 @@
+.turn-input-manifest { margin: .35rem 0 .75rem; color: var(--muted); font-size: .85em; }
+.turn-input-manifest summary { cursor: pointer; width: fit-content; }
+.turn-input-manifest dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem .8rem; margin: .65rem 0; }
+.turn-input-manifest dd { margin: 0; overflow-wrap: anywhere; user-select: text; }

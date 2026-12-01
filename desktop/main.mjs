@@ -387,7 +387,7 @@ const roadmapExecutions=createRoadmapController({worker,catalog,groups:toolGroup
     ...snapshot.goals.map(goal=>goal.label+' · '+(goal.requirements||[]).join(' / ')),review.snapshot_sha256].join('\n')});
   trusted(event);return result.response===1;
  }});
-for(const action of ['preview','confirm','list','snapshot'])handle('task.roadmap.'+action,(data,event)=>roadmapExecutions[action](data,event));
+for(const action of ['preview','confirm','list','snapshot','evidence'])handle('task.roadmap.'+action,(data,event)=>roadmapExecutions[action](data,event));
 const lastCompute=catalog.get('worker-binding','last-explicit');
 const computeProfiles=createComputeProfiles({catalog,guideRoot:path.join(app.getPath('userData'),'ssh-service-environments'),initialWsl:lastCompute?.kind!=='ssh'&&validExplicitBinding(lastCompute,settings)?{distribution:lastCompute.distribution,root:lastCompute.root,port:lastCompute.port,intent:lastCompute.intent||'standard'}:undefined});
 for(const profile of computeProfiles.list())resourceActivity.style(profile);

@@ -3,6 +3,44 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 export async function frontendConversationHistoryCases({check,out}){
+ await check('scientific-turn-inputs-acknowledged-history',async page=>{
+  await page.evaluate(()=>{
+   window.studio.conversationHistory=true;
+   const f=window.__test,prior=window.studio.invoke;
+   const owner={id:'deepseek:inputs-chat',provider:'deepseek',threadId:'inputs-chat',name:'修订回看',updatedAt:1,projectId:null,taskId:null};
+   const peer={...owner,id:'deepseek:other-chat',threadId:'other-chat',name:'另一个历史会话'};
+   const receipt={provider:'deepseek',threadId:owner.threadId,turnId:'same-turn',requestId:'receipt-original',attemptId:'attempt-1',delivery:'acknowledged',adapter:'dsh',workflow:{taskId:'task-original',parameterRevision:4},executionObservation:{executionId:'execution-original',snapshotSha256:'c'.repeat(64),observedAt:5},resources:[],skills:[],files:[],inputs:[{kind:'text',bytes:5,sha256:'e'.repeat(64)}],tools:{scope:'dsh-guarded-names',count:2,sha256:'a'.repeat(64),names:['mcp__gpusampling__read_log','mcp__gpusampling__run_status']}};
+   f.inputCalls=[];
+   window.studio.invoke=async(method,data)=>{
+    if(method==='conversation.list')return [owner,peer];
+    if(method==='conversation.select')return data.new?{fresh:true}:data.id===owner.id?owner:peer;
+    if(method==='conversation.activity.list')return [];
+    if(method==='conversation.history.page')return {conversation:data.conversationId===owner.id?owner:peer,turns:[{id:'same-turn',status:'completed',items:[{id:'same-item',type:'agentMessage',text:data.conversationId===owner.id?'原流程答复':'其他答复'}]}],atLatest:true,before:null,bookmarks:[]};
+    if(method==='conversation.history.inputs'){
+     f.inputCalls.push({method,data});if(data.attemptId){
+      if(data.conversationId!==owner.id||data.attemptId!==receipt.attemptId)return null;
+      if(f.legacyInputTools){const {names,...tools}=receipt.tools;return {...receipt,tools};}
+      return receipt;
+     }
+     return {conversationId:data.conversationId,entries:data.conversationId===owner.id&&data.turnIds.includes('same-turn')?[{attemptId:receipt.attemptId,turnId:'same-turn'}]:[],unlinked:[]};
+    }
+    if(method==='task.roadmap.evidence'){f.inputCalls.push({method,data});throw Error('隔离夹具的原服务已断开');}
+    return prior(method,data);
+   };
+   localStorage.setItem('studio.conversation',owner.id);return window.renderTest('App');
+  });
+  const manifest=page.locator('.turn-input-manifest');await manifest.locator('summary').click();
+  await manifest.getByText('适配器已确认',{exact:false}).waitFor();await manifest.getByText('task-original',{exact:false}).waitFor();
+  assert.match(await manifest.innerText(),/参数修订 4/);await manifest.getByText('查看工具名称').click();await manifest.getByText('mcp__gpusampling__run_status',{exact:true}).waitFor();
+  await manifest.getByText('查看原流程执行证据').click();
+  await manifest.getByText('隔离夹具的原服务已断开',{exact:false}).waitFor();
+  await page.screenshot({path:path.join(out,'scientific-turn-inputs.png')});
+  const calls=await page.evaluate(()=>window.__test.inputCalls);assert.deepEqual(calls.filter(row=>row.method==='task.roadmap.evidence').map(row=>row.data),[{conversationId:'deepseek:inputs-chat',turnId:'same-turn'}]);
+  await page.getByText('另一个历史会话',{exact:true}).first().click();await page.getByText('其他答复',{exact:true}).waitFor();assert.equal(await manifest.count(),0);
+  await page.evaluate(()=>{window.__test.legacyInputTools=true;});
+  await page.getByText('修订回看',{exact:true}).first().click();await page.getByText('原流程答复',{exact:true}).waitFor();await manifest.locator('summary').first().click();await manifest.getByText('receipt-original').waitFor();
+  await manifest.getByText('此记录只含工具数量和摘要').waitFor();assert.equal(await manifest.getByText('查看工具名称').count(),0);
+ });
  await check('conversation-history-experience-pagination-search-branch-archive',async page=>{
   await page.evaluate(()=>{
    window.studio.conversationHistory=true;

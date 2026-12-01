@@ -15,11 +15,11 @@ test('reading interrupted API history resolves orphaned tool indicators without 
  row.turns=[{id:'original',status:'inProgress',items:[{id:'tool',type:'mcpToolCall',status:'inProgress'}]}];
  catalog.put('api-dsh-history',thread.id,row);bridge.sessions.clear();
  const restored=(await bridge.request('thread/read',{threadId:thread.id})).thread.turns[0];
- assert.equal(restored.status,'failed');assert.equal(restored.items[0].status,'failed');
- assert.match(restored.items[0].result.content[0].text,/Unconfirmed/);
+ assert.equal(restored.status,'failed');assert.equal(restored.items[0].status,'unknown');
+ assert.equal(restored.items[0].result,undefined);
  assert.equal(catalog.get('api-dsh-history',thread.id).turns[0].items[0].status,'inProgress');assert(!bridge.sessions.has(thread.id));
  await bridge.request('thread/resume',{threadId:thread.id});
- assert.equal(catalog.get('api-dsh-history',thread.id).turns[0].items[0].status,'failed');assert.equal(calls.length,before);
+ assert.equal(catalog.get('api-dsh-history',thread.id).turns[0].items[0].status,'unknown');assert.equal(calls.length,before);
 });
 
 test('keyless loopback API completes a real DSH turn without storing a fabricated credential',{timeout:60000},async t=>{

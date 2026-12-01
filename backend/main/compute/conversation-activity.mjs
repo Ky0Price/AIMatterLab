@@ -54,7 +54,9 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
        observationStartedAt>(previous?.lastObservation?.startedAt||0)){
       const status=observation.status,jobId=observedClusterJobId(observation.job_id)?observation.job_id:undefined;
       const at=Math.floor(now()*1000);
-      catalog.put(RUNS,id,{...row,lastObservation:{resourceId,status,...jobId?{jobId}:{},operation,at,startedAt:observationStartedAt}});
+      const conflict=observation.reconciliation_evidence?.conflict;
+      catalog.put(RUNS,id,{...row,lastObservation:{resourceId,status:conflict?'unknown':status,...jobId&&!conflict?{jobId}:{},
+       ...conflict?{reconciliationConflict:conflict}:{},operation,at,startedAt:observationStartedAt}});
     }else if(!previous)catalog.put(RUNS,id,row);
   }
   function runsFor(scope){return catalog.list(RUNS).filter(r=>['provider','threadId','projectId','taskId'].every(k=>(r[k]??null)===(scope[k]??null)));}

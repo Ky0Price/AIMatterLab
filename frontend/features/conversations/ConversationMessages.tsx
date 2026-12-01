@@ -1,7 +1,9 @@
 import Disclosure from '../../ui/Disclosure';
 import Button from '../../ui/Button';
 import ChatMessage,{connectionAction,originalRunHint,type ChatMessageValue,type ChatMessageActions} from './ChatMessage';
-import {memo} from 'react';
+import {Fragment,memo} from 'react';
+import ScientificTurnInputs,{useTurnInputIndex} from './ScientificTurnInputs';
+import ExecutionEvidence from './ExecutionEvidence';
 import type {ConversationBookmark} from '../../../contracts/dto/conversation-history';
 import {ChevronRight,Wrench} from 'lucide-react';
 import {t} from '../../ui/i18n';
@@ -11,7 +13,11 @@ const bookmarkKey=(message:{turnId?:string;itemId?:string})=>JSON.stringify([mes
 
 type Props={messages:ChatMessageValue[];language:string;actions:ChatMessageActions;disabled:boolean;canOriginalRun:boolean;canCluster:boolean;canCompute:boolean;bookmarked?:ReadonlySet<string>;toolGroupOpen?:Record<string,boolean>;onToolGroupToggle?:(key:string,open:boolean)=>void};
 
-export default memo(function ConversationMessages({messages,bookmarks,...props}:Omit<Props,'bookmarked'>&{bookmarks?:ConversationBookmark[]}){
+export default memo(function ConversationMessages({messages,bookmarks,conversationId=null,...props}:Omit<Props,'bookmarked'>&{bookmarks?:ConversationBookmark[];conversationId?:string|null}){
+ const {index,update}=useTurnInputIndex(conversationId,messages.flatMap(m=>m.turnId?[m.turnId]:[]));
+ const attempts=new Map(index?.entries.map(e=>[e.turnId,e.attemptId]));
+ const anchors=new Map<string,ChatMessageValue>();
+ for(const m of messages)if(m.turnId&&(m.role==='agent'&&m.text.trim()||m.role==='user'&&!anchors.has(m.turnId)))anchors.set(m.turnId,m);
  const bookmarked=bookmarks&&new Set(bookmarks.map(bookmarkKey));
  const groups:ChatMessageValue[][]=[];
  for(const message of messages){
@@ -24,12 +30,15 @@ export default memo(function ConversationMessages({messages,bookmarks,...props}:
  }
  return <>{groups.map(group=>group[0].role==='tool'
   ?<ToolGroup key={messageKey(group[0])} messages={group} {...props} bookmarked={bookmarked}/>
-  :<ChatMessage key={messageKey(group[0])} message={group[0]} {...props} bookmarked={bookmarked?.has(bookmarkKey(group[0]))}/>
- )}</>;
+  :<Fragment key={messageKey(group[0])}><ChatMessage message={group[0]} {...props} bookmarked={bookmarked?.has(bookmarkKey(group[0]))}/>
+   {conversationId&&group[0].turnId&&anchors.get(group[0].turnId)===group[0]&&attempts.has(group[0].turnId)&&<ScientificTurnInputs key={JSON.stringify([conversationId,attempts.get(group[0].turnId)])} conversationId={conversationId} turnId={group[0].turnId} attemptId={attempts.get(group[0].turnId)!} update={update}/>}
+   {conversationId&&group[0].role==='service'&&/^service:roadmap-[a-f0-9]{64}$/.test(group[0].id)&&<ExecutionEvidence conversationId={conversationId} turnId={group[0].id}/>}
+  </Fragment>
+ )}{conversationId&&index?.unlinked.map(attempt=><ScientificTurnInputs key={JSON.stringify([conversationId,attempt.attemptId])} conversationId={conversationId} attemptId={attempt.attemptId} update={update} summary={t('尚未关联答复的请求')+' · '+new Date(attempt.createdAt).toLocaleString()}/>)}</>;
 });
 
 const sharedTerminalTools=new Set(['list_shared_terminals','read_shared_terminal','write_shared_terminal']);
-const states=[['running','处理中'],['failed','失败'],['unknown','待核对'],['blocked','待补充'],['completed','已完成']];
+const states=[['proposed','已提议'],['running','处理中'],['notStarted','未开始'],['failed','失败'],['unknown','待核对'],['blocked','待补充'],['submitted','已提交'],['completed','已完成']];
 function toolName(message:ChatMessageValue){return message.toolName||message.text.split('\n',1)[0];}
 type HoistedAction={key:string;label:string;disabled?:boolean;onClick:()=>void;testId?:string};
 
@@ -40,8 +49,8 @@ function hoistedGroupActions(messages:ChatMessageValue[],props:Omit<Props,'messa
   const artifact=message.activity?.artifact;
   if(artifact?.kind==='task-parameters'&&artifact.id)push({key:'workflow:'+artifact.id,label:t('打开计算流程'),onClick:()=>props.actions.workflow(artifact.id),testId:'tool-group-open-workflow'});
   else if(artifact?.engine&&artifact.id)push({key:'run:'+artifact.id,label:t('打开模块草稿'),onClick:()=>props.actions.run(artifact.id),testId:'tool-group-open-run'});
-  const original=originalRunHint(message.activity?.details),connection=connectionAction(message.activity?.details);
-  if(original&&props.canOriginalRun)push({key:'orig:'+original,label:t('打开原作业'),disabled:props.disabled,onClick:()=>props.actions.originalRun(original),testId:'tool-group-open-original-run'});
+  const ref=message.activity?.originalRun,original=ref?.runId||originalRunHint(message.activity?.details),connection=connectionAction(message.activity?.details);
+  if(original&&props.canOriginalRun)push({key:JSON.stringify(['orig',ref?.sourceId,original]),label:t('打开原作业'),disabled:props.disabled,onClick:()=>props.actions.originalRun(original,ref),testId:'tool-group-open-original-run'});
   else if(!original&&connection==='cluster'&&props.canCluster)push({key:'cluster',label:t('打开集群连接'),disabled:props.disabled,onClick:props.actions.cluster,testId:'tool-group-open-cluster'});
   if(connection==='compute'&&props.canCompute)push({key:'compute',label:t('核对作业服务更新'),disabled:props.disabled,onClick:props.actions.compute,testId:'tool-group-open-compute'});
  }

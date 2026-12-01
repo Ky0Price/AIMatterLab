@@ -1,5 +1,6 @@
 /** Provider-scoped MCP composition over the compute transport; no implicit project grants. */
 import http from 'node:http';
+import {validDshToolCallId} from '../../contracts/compute/run-operation-receipt.mjs';
 import {WorkerClient as ComputeWorkerClient} from '../../backend/main/compute/worker.mjs';
 import {environmentApiFailure} from '../../backend/main/compute/environment-api-read.mjs';
 import {McpProviderScopes,providerContext} from './provider-scope.mjs';
@@ -77,7 +78,8 @@ async prepareToolProxy(connection){
      res.once('close',close);
      try{
       if(res.destroyed)close();
-      const value=await handler(body.params.name,body.params.arguments||{},scope,{signal:controller.signal});
+      const toolCallId=body.params._meta?.studioToolCallId;
+      const value=await handler(body.params.name,body.params.arguments||{},scope,{signal:controller.signal,...validDshToolCallId(toolCallId)?{toolCallId}:{}});
       dispatched=true;
       return toolValueResult(value);
      }finally{res.off('close',close);}

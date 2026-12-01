@@ -484,7 +484,13 @@ def batch_script(run):
     python = shlex.quote(p["environment"]["executables"]["python"])
 
     remote_path='"$HOME"/'+shlex.quote(remote[2:]) if remote.startswith("~/") else shlex.quote(remote)
-    receipt="import json,os,sys;json.dump({'nonce':"+repr(run["nonce"])+",'exit_code':int(sys.argv[1])},open('exit.tmp','w'));os.replace('exit.tmp','exit.json')"
+    scheduler_variable = 'LSB_JOBID' if p['scheduler'] == 'lsf' else 'SLURM_JOB_ID'
+    header += ['readonly _STUDIO_RECEIPT_JOB_ID="${%s:-}"' % scheduler_variable, 'export _STUDIO_RECEIPT_JOB_ID']
+    receipt = ("import json,os,re,sys; job=os.environ.get('_STUDIO_RECEIPT_JOB_ID',''); "
+               "record={'nonce':" + repr(run["nonce"]) + ",'exit_code':int(sys.argv[1])}; "
+               "record.update({'job_id':job} if re.fullmatch('[0-9]+',job) else {}); "
+               "stream=open('exit.tmp','w'); json.dump(record,stream); stream.flush(); "
+               "os.fsync(stream.fileno()); stream.close(); os.replace('exit.tmp','exit.json')")
     exports=["export "+key+"="+shlex.quote(str(value)) for key,value in p["environment"].get("variables",{}).items()]
     paths=list(p["environment"].get("repositories",{}).values())
     if paths:exports.append("export PYTHONPATH="+shlex.quote(":".join(paths))+':'+chr(36)+'{PYTHONPATH:-}')
@@ -1280,6 +1286,9 @@ elif r['engine'] in HOTHAM_PREDICTION_MODES:
             if r.get("superseded_by"):raise ValueError("Review and submit the revised snapshot")
             if r["status"] in ("queued","running","unknown",*TERMINAL):
                 return None,None
+            if r.get('submit_attempted') or r.get('job_id'):
+                self.save(r, status='unknown')
+                return None,None
             if r["status"] not in ("draft","ready"):
                 raise ValueError("Only an unsubmitted input snapshot can be submitted")
             if roadmap_bound(r):
@@ -1325,7 +1334,27 @@ with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()),mode='r:gz') as t:
   q=(d/member.name).resolve()
   if d not in q.parents or member.issym() or member.islnk() or not member.isfile():raise ValueError('Unsafe input archive')
  t.extractall(d,filter='data') if sys.version_info>=(3,12) else t.extractall(d)
-(d/'.submit-attempt').write_text(p['nonce'])
+def publish(name, content):
+    import errno, tempfile
+    fd, tmp = tempfile.mkstemp(dir=d)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, d/name)
+        directory_fd = os.open(d, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        except OSError as exc:
+            if exc.errno not in (errno.EINVAL, errno.ENOTSUP):
+                raise
+        finally:
+            os.close(directory_fd)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+publish('.submit-attempt',p['nonce'])
 cmd=['bsub','-env','none'] if p['scheduler']=='lsf' else ['sbatch','--parsable','job.sh']
 with open(d/'job.sh','rb') as script:
  result=subprocess.run(cmd,cwd=d,stdin=script if p['scheduler']=='lsf' else subprocess.DEVNULL,capture_output=True)
@@ -1334,7 +1363,10 @@ import re
 match=re.search(r'Job <([0-9]+)>',out) if p['scheduler']=='lsf' else re.match(r'^([0-9]+)(?:;[A-Za-z0-9_.-]+)?\\s*$',out.strip())
 if result.returncode or not match:raise RuntimeError('Submission uncertain; reconcile without retry')
 record={'id':p['id'],'nonce':p['nonce'],'job_id':match.group(1)}
-(d/'.submission-receipt.json').write_text(json.dumps(record))
+try:
+    publish('.submission-receipt.json',json.dumps(record))
+except OSError:
+    record['submission_receipt_saved'] = False
 print('__STUDIO_JSON__'+json.dumps(record))
 """
         # Local archive construction makes no scheduler call. A failure here leaves
@@ -1364,12 +1396,21 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 self.save(r,status="unknown",submit_attempted=True)
         try:
             result=parse_output(self.transport(p).run(python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"nonce":r["nonce"],"scheduler":p["scheduler"]}),data=data,timeout=timeout))
-            if result.get("nonce")!=r["nonce"] or not re.fullmatch(r"[0-9]+",result.get("job_id","")):
+            if result.get("id",r["id"])!=r["id"] or result.get("nonce")!=r["nonce"] or not re.fullmatch(r"[0-9]+",result.get("job_id","")):
                 raise ValueError("Invalid scheduler receipt")
             with self.store.lock:
                 current=self.raw(identifier)
-                if current["status"] not in TERMINAL:
+                evidence = dict(current.get('reconciliation_evidence') or {})
+                if current.get('job_id') and current['job_id'] != result['job_id']:
+                    evidence.update(conflict='job_id_mismatch',job_ids=sorted({current['job_id'],result['job_id']}))
+                    changes = {} if current['status'] in TERMINAL else {'status':'unknown','identity_verified':False}
+                    self.save(current,reconciliation_evidence=evidence,**changes)
+                elif not evidence.get('conflict'):
                     changes={"job_id":result["job_id"]}
+                    if not current.get('job_id'):
+                        changes['job_id_source'] = 'submission_reply'
+                    if result.get('submission_receipt_saved') is False:
+                        changes['reconciliation_evidence'] = {**evidence, 'submission':'unavailable', 'reply':'verified'}
                     if current["status"]=="unknown" and not current.get("exit"):
                         changes["status"]="queued"
                     self.save(current,**changes)
@@ -1396,70 +1437,53 @@ print('__STUDIO_JSON__'+json.dumps(record))
             token=secrets.token_hex(16)
             self.save(r,observation_token=token,identity_verified=False)
         p=r["cluster_snapshot"]
-        source="""
-import pathlib,re,subprocess
-d=pathlib.Path(p['root']).expanduser().resolve()/p.get('directory',p['id']);out={'job_id':p.get('job_id'),'state':'unknown'}
-receipt=d/'.submission-receipt.json'
-if receipt.exists():
- v=json.load(open(receipt))
- if v.get('nonce')==p['nonce'] and re.fullmatch(r'[0-9]+',str(v.get('job_id',''))):out['job_id']=str(v['job_id'])
-if not out['job_id'] and (d/'.submit-attempt').exists() and (d/'.submit-attempt').read_text()==p['nonce']:
- if p['scheduler']=='lsf':
-  found=subprocess.run(['bjobs','-a','-J',p['name'],'-l'],capture_output=True,text=True,timeout=15)
-  import re
-  matches=re.findall(r'Job\\s*<([0-9]+)>',found.stdout)
- else:
-  found=subprocess.run(['squeue','-h','--name',p['name'],'-o','%i|%j'],capture_output=True,text=True,timeout=15)
-  matches=[row.split('|')[0] for row in found.stdout.splitlines() if row.split('|')[-1].strip()==p['name']]
- if len(matches)==1 and re.fullmatch(r'[0-9]+',matches[0]):out['job_id']=matches[0]
-if (d/'exit.json').exists():
- v=json.load(open(d/'exit.json'))
- if v.get('nonce')==p['nonce'] and type(v.get('exit_code')) is int:out['exit']=v
-if (d/'validation.json').exists():out['validation']=json.load(open(d/'validation.json'))
-if (d/'execution-check.json').exists():out['execution_check']=json.load(open(d/'execution-check.json'))
-if out['job_id']:
- if p['scheduler']=='lsf':cmd=['bjobs','-a','-l',out['job_id']]
- else:cmd=['squeue','-h','-j',out['job_id'],'-o','%i|%T|%j']
- result=subprocess.run(cmd,capture_output=True,text=True,timeout=15)
- rows=[x.strip().split('|') for x in result.stdout.splitlines() if x.strip()]
- if p['scheduler']=='lsf':
-  import re
-  text=re.sub(r'\\n\\s+','',result.stdout)
-  jid=re.search(r'Job\\s*<([0-9]+)>',text);name=re.search(r'Job Name\\s*<([^>]+)>',text);state=re.search(r'Status\\s*<([^>]+)>',text)
-  rows=[[jid.group(1),state.group(1),''.join(name.group(1).split())]] if jid and name and state else []
- if p['scheduler']=='slurm' and not rows:
-  result=subprocess.run(['sacct','-X','-n','-P','-j',out['job_id'],'--format=JobIDRaw,State,JobName%80'],capture_output=True,text=True,timeout=15)
-  rows=[x.strip().split('|') for x in result.stdout.splitlines() if x.strip()]
- for row in rows:
-  if len(row)>=3 and row[0].strip()==out['job_id'] and row[2].strip()==p['name']:
-   out['scheduler_state']=row[1].strip().split()[0];out['identity_verified']=True
-   if p['scheduler']=='lsf' and out['scheduler_state']=='EXIT' and re.search(r'(?:^|;)\\s*TERM_OWNER\\s*:',result.stdout,re.MULTILINE):
-    out['cancelled_by_owner']=True
-print('__STUDIO_JSON__'+json.dumps(out))
-"""
+        source = Path(__file__).with_name("scheduler_observation.py").read_text(encoding="utf-8")
+        source += "\nprint('__STUDIO_JSON__'+json.dumps(observe(p)))"
         try:
-            script=python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"nonce":r["nonce"],"job_id":r["job_id"],"scheduler":p["scheduler"],"name":r["job_name"]})
+            script=python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"nonce":r["nonce"],"job_id":r["job_id"],"scheduler":p["scheduler"],"name":r["job_name"],
+                                           "query_timeout":min(12, max(.1, ((timeout or 40) - 3) / 2))})
             transport=self.transport(p)
             result=parse_output(transport.run(script) if timeout is None else transport.run(script,timeout=timeout))
             with self.store.lock:
                 current=self.raw(identifier)
                 if current.get("observation_token")!=token or current["status"] in TERMINAL:
                     return self.run(identifier)
-                state=result.get("scheduler_state","unknown").upper()
+                verified = result.get("identity_verified") is True
+                state=result.get("scheduler_state","unknown").upper() if verified else "UNKNOWN"
+                evidence = dict(result.get('reconciliation_evidence') or {})
+                if current.get('job_id') and result.get('job_id') and current['job_id'] != result['job_id']:
+                    evidence.update(conflict='job_id_mismatch',job_ids=sorted({current['job_id'],result['job_id']}))
+                previous = current.get('reconciliation_evidence') or {}
+                if previous.get('conflict') == 'job_id_mismatch':
+                    evidence.update(conflict='job_id_mismatch',job_ids=previous['job_ids'])
                 mapped={"PEND":"queued","PENDING":"queued","RUN":"running","RUNNING":"running","PSUSP":"queued","USUSP":"queued","SSUSP":"queued","CONFIGURING":"queued","COMPLETING":"running","EXIT":"failed","FAILED":"failed","TIMEOUT":"failed","OUT_OF_MEMORY":"failed","CANCELLED":"cancelled"}
                 status=mapped.get(state,"unknown")
                 receipt=result.get("exit") or current.get("exit")
                 validation=result.get("validation",current.get("scientific_validation"))
+                if receipt and ((mapped.get(state) in ('failed','cancelled') and receipt['exit_code'] == 0)
+                                or (state in ('DONE','COMPLETED') and receipt['exit_code'] != 0)):
+                    evidence.setdefault('conflict','terminal_outcome_mismatch')
+                    evidence['scheduler_state'] = state
+                    evidence['exit_code'] = receipt['exit_code']
+                if previous.get('conflict') == 'terminal_outcome_mismatch' and not evidence.get('conflict'):
+                    # Expired queue history or a missing exit file cannot resolve a disagreement.
+                    if not result.get('exit') or state not in ('FAILED','TIMEOUT','OUT_OF_MEMORY','CANCELLED','EXIT','DONE','COMPLETED'):
+                        for key in ('conflict', 'scheduler_state', 'exit_code'):
+                            evidence[key] = previous[key]
+                if evidence.get('conflict'):
+                    self.save(current,status='unknown',identity_verified=False,reconciliation_evidence=evidence)
+                    return self.run(identifier)
                 if receipt:
                     status="succeeded" if receipt["exit_code"]==0 else "failed"
                 if (state=="CANCELLED" or result.get("cancelled_by_owner") is True) and (receipt or {}).get("exit_code")!=0:
                     status="cancelled"
-                verified = result.get("identity_verified") is True
-                job_id = result.get("job_id") or current["job_id"]
+                job_id = current["job_id"] or result.get("job_id")
                 # Recovering the original ID confirms submission even if its queue state is unknown.
                 if job_id and current.get("error") == _SUBMISSION_REPLY_UNAVAILABLE:
                     current.pop("error")
-                self.save(current,status=status,job_id=job_id,scheduler_state=state,connection_action=None,
+                if not current['job_id'] and job_id and result.get('job_id_source'):
+                    current['job_id_source'] = result['job_id_source']
+                self.save(current,status=status,job_id=job_id,scheduler_state=state,connection_action=None,reconciliation_evidence=evidence,
                           scientific_validation=validation,execution_check=result.get('execution_check',current.get('execution_check')),exit=receipt,identity_verified=verified,
                           observed_at=time.time() if verified or receipt else current.get('observed_at'))
         except Exception as error:

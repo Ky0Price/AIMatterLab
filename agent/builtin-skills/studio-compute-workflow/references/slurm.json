@@ -27,14 +27,16 @@
     "zh-CN": [
       "以已保存SSH连接、实际Slurm分区和资源探测为准，不把官网示例当本集群配置。",
       "科学参数与资源部署分离；保留真实job id、提交脚本和退出证据；连接中断为未知，不重提。",
-      "此版本确认的流程固定原队列和资源。派发时复核当前授权、环境、硬限额和已审阅的付费条件。其他队列授权或排序变化可以继续使用仍获准的原队列。"
+      "此版本确认的流程固定原队列和资源。派发时复核当前授权、环境、硬限额和已审阅的付费条件。其他队列授权或排序变化可以继续使用仍获准的原队列。",
+      "提交回执缺失或损坏时，按原运行和提交尝试核对队列与退出证据；作业号或状态冲突时保留待核对。"
     ],
     "en": [
       "Use actual selected profile queue/partition/account/resources and sbatch syntax.",
       "Submission receipt/job ID is queued/submitted evidence, not running or scientific success.",
       "Verify compute-node runtime/artifact and input transfer separately from login-node probe.",
       "Keep original run/job identity on disconnect; reconcile unknown and never auto-resubmit.",
-      "A Roadmap confirmed with this version pins its queue and resources. Dispatch rechecks current authorization, environment, hard limits and reviewed paid terms. Changes to other queue grants or order can proceed when the pinned queue remains authorized."
+      "A Roadmap confirmed with this version pins its queue and resources. Dispatch rechecks current authorization, environment, hard limits and reviewed paid terms. Changes to other queue grants or order can proceed when the pinned queue remains authorized.",
+      "After a missing or damaged submission receipt, reconcile the original attempt against the scheduler and exit record. Keep conflicting job identities or states unresolved."
     ]
   },
   "display_policy": {
@@ -47,14 +49,14 @@
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
     "observed_at": "2026-12-01T08:01:33Z",
-    "rule_input_sha256": "f033d32a67276cd2b52f2e3c0d318a13213d7d3c8c8d4ab0695b530af6f46c1c",
+    "rule_input_sha256": "315512903e7901fab118aa295588ead4d70f4d8bfe49ba8d03f97a47c42a1219",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "0b05d76f3c26b3ad0e054ba20da8f631ae8146b8e3f4a1b96639d2146956b712",
-        "bytes": 105104,
-        "observed_source": "AIMatterLab 0.2.15 candidate source, identified by whole-file SHA-256",
+        "sha256": "890c11b7f1c4ab956ccac6b2029f1034765f08ed6d0f4b08ab59b806b9dad20d",
+        "bytes": 106750,
+        "observed_source": "AIMatterLab development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
           [
@@ -82,20 +84,36 @@
             1178
           ],
           [
-            1270,
-            1383
+            1276,
+            1425
           ],
           [
-            1385,
-            1479
+            1426,
+            1504
           ],
           [
-            1481,
-            1531
+            1505,
+            1556
           ]
         ],
         "read_scope": "Whole-file byte identity verified. The ranges cover the cited profile, resources, queue policy, validation, submission, observation and cancellation behavior.",
         "observed_on": "2026-12-01"
+      },
+      {
+        "source_id": "studio-worker",
+        "path": "studio_worker/compute/scheduler_observation.py",
+        "sha256": "3295a927ed1427952b9210e6f7ad4394fd76f8529b02cfc558abf54b952c1fa5",
+        "bytes": 6792,
+        "observed_source": "AIMatterLab development source, identified by whole-file SHA-256",
+        "observed_on": "2026-12-01",
+        "role": "scheduler_queue_and_original_receipt_reconciliation",
+        "line_ranges": [
+          [
+            1,
+            148
+          ]
+        ],
+        "read_scope": "Original attempt, atomic receipts, scheduler identity, exit and conflicting observations."
       },
       {
         "source_id": "studio-worker",
