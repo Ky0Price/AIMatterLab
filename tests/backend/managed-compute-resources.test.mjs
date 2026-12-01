@@ -474,6 +474,26 @@ test('capacity and connection loss are isolated per host and idle retirement lea
  assert.equal(f.shells.size,0);
 });
 
+test('a first manual publication retries a timed-out proof once on its exact SSH connection',async t=>{
+ const calls=[],registration={root:'/host/AIMatterLab',workspaceId:'a'.repeat(64)};
+ const f=fixture(t,{resourceWorkspace:{async assertHandoff(ref,check){
+  check();calls.push(['workspace',ref.connectionId]);return registration;
+ },publicWorkspace:value=>value}});
+ const state=f.connections.state;
+ f.connections.state=async value=>{
+  const {connectionId}=value;
+  calls.push(['proof',connectionId]);
+  if(calls.length===1||connectionId==='conn-B')throw Error('ssh_control_timeout');
+  return state(value);
+ };
+ const [published,duplicate]=await Promise.all([f.publish('A'),f.publish('A')]);
+ assert.equal(published.connectionId,'conn-A');
+ assert.deepEqual(duplicate,published);
+ await assert.rejects(f.publish('B'),/ssh_control_timeout/);
+ assert.deepEqual(calls,[['proof','conn-A'],['proof','conn-A'],['workspace','conn-A'],['proof','conn-B'],['proof','conn-B']]);
+ assert.deepEqual(f.manager.snapshot().map(value=>value.connectionId),['conn-A']);
+});
+
 test('an uncertain SSH proof leaves a published resource and its existing lease intact',async t=>{
  const f=fixture(t),{manager,owner}=f;
  await Promise.all([f.publish('A'),f.publish('B')]);

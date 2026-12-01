@@ -39,3 +39,7 @@
 本地候选 ZIP 的 SHA-256 为 `5f235cd8694ac97928fe8b45d90d7c963987a77c8a8b034278f840f967c77678`，未签名 NSIS 为 `06e6aff7c59efafb64d73e4ffea5ba27b6265d20bbcfe3e53d7b25fd3a99df77`。GitHub 上的 Windows 正式更新仍为 0.2.14。[0.2.14 发行页](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.2.14)
 
 原始证据保存在忽略目录 `.studio/validation/0.2.15/`。`cross-version` 保存跨版本读回，`snakemake` 保存 CLI、完整内核和 worker 的实际回执，`package-final-review` 保存两包的独立提取、Git blob 比对、签名状态与文件清单。
+
+## 发布后的 SSH 工作区交接修复
+
+2026-12-01 在 `46a896b` 的基础上验证首次工作区确认超时恢复。87 项后端与集成用例及 9 项 HTTP 预算测试通过。隔离 Electron 用例通过：目录已显示后，模拟目录确认和托管回执分别超时，同一窗口可沿原路径继续交接。原始记录见 `validation/local/ssh-workspace-0215-node.txt` 和 `validation/local/first-ssh-workspace-handoff-0215/results.json`。11 月 23 日在旧源码上取得的 Windows OpenSSH 回环结果保留在 `validation/local/ssh-first-workspace-confirm-loopback.txt`。

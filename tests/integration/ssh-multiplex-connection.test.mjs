@@ -47,6 +47,24 @@ test('shell close, service STOP and service unknown never kill the independent m
 test('master proof loss disables children without a reconnect or a second authentication',async t=>{
  const f=fixture(t),c=await f.ready(),ref={connectionId:c.connectionId};await f.manager.openShell({...ref,requestId:'one'});f.broken(true);const state=await f.manager.state(ref);assert.equal(state.status,'unavailable');assert.equal(state.authentication,'lost');assert.equal(f.processes[1].killed,true);await assert.rejects(f.manager.openShell({...ref,requestId:'two'}),/unconfirmed/);assert.equal(f.calls.filter(v=>v==='allocate').length,1);assert.equal(f.processes.length,2);
 });
+test('WSL directory commands get their own execution deadline and report timeout or refusal separately',async t=>{
+ const f=fixture(t),c=await f.ready(),ref={connectionId:c.connectionId,profileId:profile.id,profileVersion:1};
+ const budgets=[];
+ let timedOut=true;
+ f.host.workspace=createMultiplexHost({platform:'win32',async run(_file,args,{timeout}){
+  assert.deepEqual(args.slice(0,3),['--distribution',profile.distribution,'--exec']);
+  budgets.push(timeout);
+  if(timedOut)throw new TerminalFault('ssh_control_timeout');
+  return {code:255,stderr:'exec request failed on channel 0'};
+ }}).workspace;
+ await assert.rejects(f.manager.workspace({...ref,mode:'preview'}),{code:'ssh_workspace_timeout'});
+ await assert.rejects(f.manager.runWorkspaceCommand({...ref,mode:'read',root:'/workspace',cwd:'/workspace',args:['pwd'],
+  identity:{account:'fixture',uid:1000,hostname:'fixture-host',machineId:'fixture-machine'}}),{code:'ssh_control_timeout'});
+ timedOut=false;
+ await assert.rejects(f.manager.workspace({...ref,mode:'preview'}),{code:'ssh_exec_unavailable'});
+ assert.deepEqual(budgets,[30000,10000,30000]);
+ assert.equal(f.manager.list().connections[0].status,'authenticated');
+});
 test('confirmation completing after explicit connection close cannot revive authenticated state',async t=>{
  const f=fixture(t),c=await f.open(),ref={connectionId:c.connectionId};let release;f.gate(new Promise(r=>{release=r;}));const pending=f.manager.confirm(ref);await f.manager.close(ref);release();await assert.rejects(pending,/connection_changed/);assert.equal((await f.manager.state(ref)).status,'closed');assert.equal(f.processes.length,1);
 });

@@ -9,6 +9,7 @@ const REGISTRATION = 'resource-workspace-registration';
 const DEFAULT = 'resource-workspace-default';
 const SESSION = 'resource-workspace-session';
 const refFields = ['connectionId', 'profileId', 'profileVersion'];
+const confirmationUnknown = new Set(['ssh_workspace_unconfirmed', 'ssh_workspace_timeout', 'ssh_control_timeout', 'ssh_control_unavailable', 'ssh_channel_unavailable', 'terminal_unavailable']);
 const identifier = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(value);
 const hash = (...values) => createHash('sha256').update(JSON.stringify(values)).digest('hex');
 const fail = code => { throw Error(code); };
@@ -160,15 +161,31 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
   async function confirm(value) {
     const intent = challenge(value), profile = profileFor(value);
     intent.guard();
+    const assertProfileCurrent = () => {
+      if (profiles.read({id: profile.id}).version !== profile.version) fail('ssh_workspace_changed');
+    };
+    assertProfileCurrent();
     if (intent.operation) return intent.operation;
     if (!intent.found || intent.found.conflict || (defaultFor(profile.id)?.workspaceId ?? null) !== intent.previous) fail('ssh_workspace_changed');
     const fresh = () => {
       intent.guard();
+      assertProfileCurrent();
       if (challenges.get(value.connectionId) !== intent || (defaultFor(profile.id)?.workspaceId ?? null) !== intent.previous) fail('ssh_workspace_changed');
     };
+    const {root: directory, identity: expected} = intent.found;
+    const checked = async (mode) => {
+      const found = await probe(value, fresh, {mode, directory, ...mode === 'confirm' ? {expected} : {}});
+      if (!equal(found.identity, expected) || found.root !== directory) fail('ssh_workspace_changed');
+      return found;
+    };
     intent.operation = (async () => {
-      const found = await probe(value, fresh, {mode: 'confirm', directory: intent.found.root, expected: intent.found.identity});
-      if (!equal(found.identity, intent.found.identity) || found.root !== intent.found.root) fail('ssh_workspace_changed');
+      // A lost receipt may follow successful directory creation. On explicit retry,
+      // read the original target before considering any further writes.
+      let found = intent.recheck ? separateDirectories(value, await checked('preview')) : null;
+      if (!found || !found.ready && !found.conflict) {
+        if (now() > intent.expiresAt) fail('ssh_workspace_changed');
+        found = await checked('confirm');
+      }
       if (found.conflict) return view(value, profile, found, intent.source, {status: 'confirmation_required'});
       if (!found.ready) fail('ssh_workspace_unconfirmed');
       const resourceId = resourceOf(profile.id, found.identity), workspaceId = hash(resourceId, found.root);
@@ -179,7 +196,15 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
       emit();
       return view(value, profile, found, 'confirmed', {status: 'confirmed', resourceId, workspaceId});
     })();
-    return intent.operation;
+    try {
+      return await intent.operation;
+    } catch (error) {
+      if (confirmationUnknown.has(error.message)) {
+        intent.recheck = true;
+        intent.operation = null;
+      }
+      throw error;
+    }
   }
   async function assertHandoff(ref, assertCurrent = () => {}) {
     const profile = profileFor(ref), saved = defaultFor(profile.id);

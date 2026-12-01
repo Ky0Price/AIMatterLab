@@ -184,7 +184,9 @@ def main():
         counts = [(root / name / "server.log").read_text().count("Accepted publickey for") for name in ("a","b")]
         logs = [(root / name / "server.log").read_text() for name in ("a","b")]
         conditions = ["bad ownership", "Connection from", "Accepted key", "Failed publickey", "account is locked", "Connection closed", "Disconnected", "session: forced-command"]
-        print(json.dumps({"authentications":counts, "workersStopped":workers, "localWorkerStopped":stop_local(), "observations":[{key:log.count(key) for key in conditions if key in log} for log in logs]}), flush=True)
+        workspace = pathlib.Path(targets[0]["home"]) / "AIMatterLab"
+        native_workspace = {name: (workspace / name).is_dir() for name in ("workfile", "software")}
+        print(json.dumps({"authentications":counts, "nativeWorkspace":native_workspace, "workersStopped":workers, "localWorkerStopped":stop_local(), "observations":[{key:log.count(key) for key in conditions if key in log} for log in logs]}), flush=True)
 
 
 if __name__ == "__main__":

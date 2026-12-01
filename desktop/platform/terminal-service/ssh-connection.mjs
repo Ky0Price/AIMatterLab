@@ -17,6 +17,8 @@ const text=(value,max=4096)=>typeof value==='string'&&value.length<=max&&!/[\0\r
 export const sshLoginName=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})?$/;
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const workspaceCommandTimeout=10000;
+const workspaceProbeTimeout=30000;
 const helperPath=fileURLToPath(new URL('./ssh-multiplex-helper.py',import.meta.url));
 const DEFAULT_ENV=()=>Object.fromEntries(['SystemRoot','WINDIR','ComSpec','ProgramData','PATH','PATHEXT','TEMP','TMP','USERPROFILE','HOME','USER','LOGNAME','LANG','LC_ALL','SSH_AUTH_SOCK'].filter(k=>typeof process.env[k]==='string').map(k=>[k,process.env[k]]));
 function windowsToLinux(value){if(!/^[A-Za-z]:[\\/]/.test(value))fail('ssh_linux_client_namespace_required');return '/mnt/'+value[0].toLowerCase()+'/'+value.slice(3).replaceAll('\\','/');}
@@ -89,9 +91,10 @@ export function createMultiplexHost({platform=process.platform,cwd=process.cwd()
   close:(profile,proof,master)=>helper('close',profile,{proof,master}),
   observeClosed:(profile,proof,master)=>helper('closed',profile,{proof,master}),
   cleanup:(profile,proof)=>helper('cleanup',profile,{proof}),
-  async workspace(profile,proof,command){
+  async workspace(profile,proof,command,{timeout=workspaceCommandTimeout}={}){
    const argv=multiplexArgs(multiplexProfile(profile),proof.socket,{command}),t=transport(profile);
-   const result=await (t.prefix.length?run(t.file,[...t.prefix,...argv],{timeout:10000,limit:32768}):run(argv[0],argv.slice(1),{timeout:10000,limit:32768}));
+   const options={timeout,limit:32768};
+   const result=await (t.prefix.length?run(t.file,[...t.prefix,...argv],options):run(argv[0],argv.slice(1),options));
    if(result.code!==0&&/exec request (?:failed|refused)|exec request[^\r\n]*(?:denied|not allowed)/i.test(result.stderr))fail('ssh_exec_unavailable');
    if(result.code!==0&&/session (?:open|request) (?:failed|refused)|administratively prohibited/i.test(result.stderr))fail('ssh_channel_refused');
    if(result.code!==0)fail('ssh_workspace_unconfirmed');
@@ -244,30 +247,41 @@ export function createSshConnections({pty,sessions,now=Date.now,host=createMulti
   r.managedShells??=managedSshShells({now,verified:()=>verified(r),createSession:()=>channelSession(r,{connectionId:r.id})});
   return r.managedShells[operation](request);
  }
- async function runWorkspace(r,{command,decode}){
+ async function runWorkspace(r,{command,decode},{directoryProbe=false}={}){
   const generation=r.generation;
   const check=()=>{if(closing||generation!==r.generation||r.closeRequested||r.status!=='authenticated'||r.profileUpdate)fail('ssh_connection_changed');};
-  await verified(r);
-  check();
+  async function verifyWorkspace(){
+   try{await verified(r);}catch(error){
+    if(!directoryProbe||!controlTimedOut(error))throw error;
+    // A timeout is inconclusive. Renew only the proof on the same connection.
+    check();
+    await verified(r);
+   }
+   check();
+  }
+  const timeout=directoryProbe?workspaceProbeTimeout:workspaceCommandTimeout;
+  await verifyWorkspace();
   let output;
   if(r.native){
    const channel=await r.native.openChannel(command,{pty:false,check});
    output=await new Promise((resolve,reject)=>{
     let collected='';
-    const timer=setTimeout(()=>abort(),10000);
-    function abort(){clearTimeout(timer);try{channel.kill();}catch{}reject(new TerminalFault('ssh_workspace_unconfirmed',409));}
+    const timer=setTimeout(()=>abort(directoryProbe?'ssh_workspace_timeout':'ssh_workspace_unconfirmed'),timeout);
+    function abort(code='ssh_workspace_unconfirmed'){clearTimeout(timer);reject(new TerminalFault(code,409));try{channel.kill();}catch{}}
     channel.onData(data=>{collected+=data;if(Buffer.byteLength(collected)>32768)abort();});
     channel.onExit(event=>{clearTimeout(timer);if(event.exitCode===0)resolve(collected);else abort();});
    });
-  }else output=await host.workspace(r.profile,r.proof,command);
-  await verified(r);
-  check();
+  }else{
+   try{output=await host.workspace(r.profile,r.proof,command,{timeout});}
+   catch(error){if(directoryProbe&&controlTimedOut(error))fail('ssh_workspace_timeout',409);throw error;}
+  }
+  await verifyWorkspace();
   return decode(output);
  }
  function workspace(value){
   exact(value,['connectionId','profileId','profileVersion','mode','directory','expected'],['connectionId','profileId','profileVersion','mode']);
   const {connectionId,profileId,profileVersion,...options}=value;
-  return runWorkspace(ref({connectionId,profileId,profileVersion}),workspaceProbeCommand(options));
+  return runWorkspace(ref({connectionId,profileId,profileVersion}),workspaceProbeCommand(options),{directoryProbe:true});
  }
  function runWorkspaceCommand(value){
   exact(value,['connectionId','profileId','profileVersion','root','cwd','identity','mode','args']);

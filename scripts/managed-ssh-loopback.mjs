@@ -16,13 +16,15 @@ import {createSshServiceRegistration} from '../backend/main/compute/ssh-service-
 
 if(process.platform!=='win32')throw Error('Run this check on the Windows desktop with a WSL distribution');
 const options=process.argv.slice(2),withServices=options.includes('--services');
-const [distribution,server,library]=options.filter(value=>value!=='--services');
+const dropConfirmPing=options.includes('--drop-workspace-confirm-ping');
+const [distribution,server,library]=options.filter(value=>!['--services','--drop-workspace-confirm-ping'].includes(value));
 if(!distribution)throw Error('Supply the local WSL test distribution and optionally an isolated sshd binary and its library directory');
 const temp=await mkdtemp(path.join(os.tmpdir(),'aimatter-managed-'));
 const windowsKey=path.join(temp,'client'),nativeHosts=path.join(temp,'known_hosts');
 const programs=path.join(process.env.SystemRoot,'System32','OpenSSH');
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let fixture,reader,lines,resourceDirectory,nativeTerminal;
+let workspaceConfirm;
 const managers=[];
 try {
   execFileSync(path.join(programs,'ssh-keygen.exe'),['-q','-t','ed25519','-N','','-f',windowsKey],{windowsHide:true});
@@ -44,9 +46,25 @@ try {
     if(!reachable)await delay(200);
   }
   assert.equal(reachable,true,'Windows localhost did not receive the isolated WSL SSH banner');
+  const profileRef=target=>({connectionId:target.connectionId,profileId:target.profile.id,profileVersion:target.profile.version});
   for(const [index,target] of targets.entries()){
     const native=index===0,host=createMultiplexHost({knownHostsFile:native?nativeHosts:known});
-    const terminalFactory=native?{spawn(...args){nativeTerminal=pty.spawn(...args);return nativeTerminal;}}:pty;
+    const terminalFactory=native?{spawn(...args){
+      nativeTerminal=pty.spawn(...args);
+      if(dropConfirmPing){
+        const write=nativeTerminal.write.bind(nativeTerminal);
+        nativeTerminal.write=data=>{
+          if(workspaceConfirm&&data.startsWith('[')){
+            const [operation]=JSON.parse(data);
+            if(operation==='exec')workspaceConfirm.execCount++;
+            // Withhold one request so the relay's output sequence stays intact.
+            if(operation==='ping'&&workspaceConfirm.execCount>0&&++workspaceConfirm.postExecPings===1)return;
+          }
+          return write(data);
+        };
+      }
+      return nativeTerminal;
+    }}:pty;
     const manager=createSshConnections({pty:terminalFactory,sessions:new Map(),host});managers.push(manager);
     const requestId=randomUUID(),id=randomUUID();
     const profile={id,version:1,kind:'ssh',name:native?'Fixture native':'Fixture WSL',mode:'key',ssh_client:native?path.join(programs,'ssh.exe'):'/usr/bin/ssh',
@@ -65,8 +83,29 @@ try {
     assert.equal(result.login.status,'complete',JSON.stringify({route:native?'native':'wsl',...result.login,fault}));
     target.connectionId=opened.connectionId;
     target.profile=profile;
+    if(native){
+      const reference=profileRef(target);
+      const preview=await manager.workspace({...reference,mode:'preview'});
+      assert.equal(preview.root,target.home+'/AIMatterLab');
+      assert.equal(preview.home,target.home);
+      assert.equal(preview.identity.account,target.username);
+      assert.equal(preview.ready,false);
+      assert.equal(preview.conflict,undefined);
+      if(dropConfirmPing)workspaceConfirm={execCount:0,postExecPings:0};
+      let confirmed,proof;
+      try {
+        confirmed=await manager.workspace({...reference,mode:'confirm',directory:preview.root,expected:preview.identity});
+      } finally {
+        proof=workspaceConfirm;
+        workspaceConfirm=undefined;
+        if(proof)console.log('Native workspace confirmation control evidence',JSON.stringify(proof));
+      }
+      if(dropConfirmPing)assert.deepEqual(proof,{execCount:1,postExecPings:2});
+      assert.deepEqual(confirmed,{...preview,ready:true});
+      assert.deepEqual(await manager.workspace({...reference,mode:'preview',directory:confirmed.root}),confirmed);
+      console.log('PASS native SSH cold workspace preview, one confirmation and same-directory observation');
+    }
   }
-  const profileRef=target=>({connectionId:target.connectionId,profileId:target.profile.id,profileVersion:target.profile.version});
   const session=(index,threadId)=>({...profileRef(targets[index]),leaseId:randomUUID(),scope:{provider:'codex',threadId}});
   const alpha=session(0,'managed-alpha'),beta=session(0,'managed-beta'),other=session(1,'managed-alpha');
   const [a,b,c]=await Promise.all([managers[0].managedShell(alpha,'open'),managers[0].managedShell(beta,'open'),managers[1].managedShell(other,'open')]);
@@ -238,6 +277,7 @@ try {
   const final=await lines.next();
   const receipt=JSON.parse(final.value);
   assert.deepEqual(receipt.authentications,[1,1]);
+  assert.deepEqual(receipt.nativeWorkspace,{workfile:true,software:true});
   if(withServices){assert.deepEqual(receipt.workersStopped,[1,1]);assert.equal(receipt.localWorkerStopped,true);}
   console.log('PASS two SSH servers, native and WSL, one authentication per server, exclusive terminals, stable reacquisition, per-connection capacity, isolated shell state and peer survival');
 } finally {

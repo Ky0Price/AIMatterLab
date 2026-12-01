@@ -113,6 +113,7 @@ export async function frontendSshReloginCases({check,out}){
    const preview={...ref,schemaVersion:2,resourceName:'Fixture gateway',root,account:'fixture',hostname:'node-two',
     directories:[root+'/workfile',root+'/software'],status:'confirmation_required',confirmationId:'fixture-review'};
    f.handoffCalls=[];f.gatewaySelection='';f.manualVerified=false;f.pathConfirmed=false;
+   let confirmAttempts=0,publishAttempts=0;
    window.studio.invoke=async(method,data)=>{
     const state=f.manualVerified?verified:pending;
     if(method==='compute.sshConnection.list')return {connections:[state]};
@@ -136,9 +137,14 @@ export async function frontendSshReloginCases({check,out}){
      if(data.directory!==root)throw Error('Wrong fixture directory');
      return preview;
     }
-    if(method==='compute.resourceWorkspace.confirm'){f.pathConfirmed=true;return {...preview,status:'confirmed',confirmationId:undefined};}
+    if(method==='compute.resourceWorkspace.confirm'){
+     if(data.confirmationId!==preview.confirmationId)throw Error('Workspace confirmation changed');
+     if(++confirmAttempts===1)throw Error('ssh_workspace_timeout');
+     f.pathConfirmed=true;return {...preview,status:'confirmed',confirmationId:undefined};
+    }
     if(method==='compute.managed.publish'){
      if(!f.pathConfirmed)throw Error('Unconfirmed fixture work area');
+     if(++publishAttempts===1)throw Error('ssh_control_timeout');
      return {...ref,resourceId:'ssh:'+ref.profileId,kind:'ssh',name:'Fixture gateway'};
     }
     return original(method,data);
@@ -164,11 +170,15 @@ export async function frontendSshReloginCases({check,out}){
   await review.getByTestId('resource-workspace-preview').click();
   await review.getByText('fixture@node-two',{exact:true}).waitFor();
   await review.getByTestId('resource-workspace-confirm').click();
+  await review.getByText('目录确认结果待核对。再次确认会先检查原目录。',{exact:true}).waitFor();
+  await review.getByRole('button',{name:'确认并交接',exact:true}).click();
+  await review.getByText('目录已确认。可在原 SSH 连接上点击「继续交接」。',{exact:true}).waitFor();
+  await review.getByRole('button',{name:'继续交接',exact:true}).click();
   await page.getByTestId('ssh-managed-status').waitFor();
   await page.getByTestId('ssh-open-shell').waitFor();
   const calls=await page.evaluate(()=>window.__test.handoffCalls);
   assert.deepEqual(calls.map(call=>call.method),['compute.sshConnection.completeLogin','compute.resourceWorkspace.preview',
-   'compute.resourceWorkspace.preview','compute.resourceWorkspace.confirm','compute.managed.publish']);
+   'compute.resourceWorkspace.preview','compute.resourceWorkspace.confirm','compute.resourceWorkspace.confirm','compute.managed.publish','compute.managed.publish']);
   assert(calls.every(call=>call.data.connectionId==='fixture-connection'));
   assert.equal(await page.evaluate(()=>window.__test.loginError),undefined);
  });

@@ -219,7 +219,14 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     const active=resources.get(resourceId);
     if(hosting.get(data.profileId)!==hosted||active&&active!==previous)fail('managed_compute_profile_already_published');
    };
-   if(await connectionState(data)!=='authenticated')fail('managed_compute_authentication_required');
+    let proof;
+    try{proof=await connectionState(publication.data);}
+    catch(error){
+     if(restore||previous||hosted||error.message!=='ssh_control_timeout')throw error;
+     checkPublication();
+     proof=await connectionState(publication.data);
+    }
+    if(proof!=='authenticated')fail('managed_compute_authentication_required');
    checkPublication();
    const prior=previous??hosted, replacing=prior&&prior.connectionId!==data.connectionId;
    if(replacing){

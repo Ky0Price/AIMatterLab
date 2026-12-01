@@ -18,7 +18,7 @@ import {useToast} from '../../ui/Toast';
 import type {PublishedSshResource} from '../../../contracts/dto/managed-compute';
 import type {ComputeResourceState,ManagedSshServiceStatus,ResourceWorkspaceReference,SharedTerminalResizeRequest} from '../../../contracts/dto/compute';
 import type {AgentProvider,Conversation} from '../../../contracts/dto/agent';
-import {verifiedSshConnection,verifiedSshService,sshConnectionCode,sshConnectionMessage,sshActionLabel,sshStateLabel,type SshConnectionState,type IndependentSshService} from '../compute/ssh-connection-types';
+import {verifiedSshConnection,verifiedSshService,sshConnectionCode,sshConnectionMessage,sshWorkspaceMessage,workspaceReceiptPending,sshActionLabel,sshStateLabel,type SshConnectionState,type IndependentSshService} from '../compute/ssh-connection-types';
 import ResourceWorkspaceReview,{previewResourceWorkspace,sameWorkspaceTarget,type WorkspacePreview} from '../compute/ResourceWorkspaceReview';
 
 type Shell={sessionId:string;serviceGrantPending?:boolean;conversationName?:string;humanInputSequence?:number;outputWait?:boolean;awaitingConversation?:boolean;conversationTerminal?:boolean;currentConversation?:boolean;connectionId?:string;resource?:{kind:string;connectionId?:string;profileId?:string;profileVersion?:number};name:string;owner:'human'|'agent';ownerEpoch:number;alive:boolean|null;expired?:boolean;output?:string;cursor?:number;dropped?:boolean};
@@ -172,7 +172,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  const [geometry,setGeometry]=useState<GeometryDiagnostic|null>(null);
  const managed=useManagedResources();
  const [publication,setPublication]=useState<PublishedSshResource|null>(null);
- const [workspaceReview,setWorkspaceReview]=useState<{target:ResourceWorkspaceReference;preview?:WorkspacePreview;initialError?:string;scope:string;nonce:string;changing:boolean}|null>(null);
+ const [workspaceReview,setWorkspaceReview]=useState<{target:ResourceWorkspaceReference;preview?:WorkspacePreview;initialError?:string;resumeHandoff?:boolean;scope:string;nonce:string;changing:boolean}|null>(null);
  const workspaceGuideOpened=useRef('');
  const [inventoryError,setInventoryError]=useState<{id:string;scope:string;code:string}|null>(null);
  const [serviceReadError,setServiceReadError]=useState<{id:string;scope:string;code:string}|null>(null);
@@ -345,9 +345,11 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    }catch(error){
     if(!live())return;
     const code=sshConnectionCode(error);
-    if(preview&&!code.startsWith('ssh_workspace_')&&!['ssh_exec_unavailable','ssh_channel_refused','ssh_remote_terminal_unavailable','ssh_control_timeout'].includes(code))throw error;
-    const initialError=code==='ssh_control_timeout'?t('工作区核对超时。可在原 SSH 连接上重试目录检查。'):t(sshConnectionMessage(error));
-    setWorkspaceReview({...review,...preview&&sameWorkspaceTarget(preview,connection)?{preview}:{},initialError});
+    if(preview&&!code.startsWith('ssh_workspace_')&&!workspaceReceiptPending(error)&&!['ssh_exec_unavailable','ssh_channel_refused','ssh_remote_terminal_unavailable'].includes(code))throw error;
+    const currentPreview=preview&&sameWorkspaceTarget(preview,connection)?preview:undefined;
+    const handoff=!changing&&currentPreview?.status==='confirmed'&&!currentPreview.conflict;
+    const initialError=t(sshWorkspaceMessage(error,handoff?'handoff':'preview'));
+    setWorkspaceReview({...review,preview:currentPreview,initialError,resumeHandoff:handoff&&workspaceReceiptPending(error)});
    }
    if(!changing&&lessonTarget)onHandoffLesson?.('ssh-workspace',lessonTarget);
   },'publish');
@@ -732,7 +734,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    <p>{t('随包版本')} · <code>{runtime.bundledRuntimeId}</code>{runtime.bundledManifestSha256&&<> · <code>{runtime.bundledManifestSha256}</code></>}</p>
    <button type="button" className="button" data-testid="ssh-managed-service-update" disabled={busy||servicePending||!!serviceReadIssue||!runtime.remoteRuntimeId} onClick={()=>void maintainService(true)}>{t('更新此连接的作业服务')}</button>
   </Disclosure>}
-   {workspaceReview&&currentWorkspaceReview(workspaceReview)&&<ResourceWorkspaceReview key={workspaceReview.nonce+workspaceReview.target.connectionId} target={workspaceReview.target} resourceName={profileName} initial={workspaceReview.preview} initialError={workspaceReview.initialError} changing={workspaceReview.changing}
+   {workspaceReview&&currentWorkspaceReview(workspaceReview)&&<ResourceWorkspaceReview key={workspaceReview.nonce+workspaceReview.target.connectionId} target={workspaceReview.target} resourceName={profileName} initial={workspaceReview.preview} initialError={workspaceReview.initialError} resumeHandoff={workspaceReview.resumeHandoff} changing={workspaceReview.changing}
    isCurrent={()=>currentWorkspaceReview(workspaceReview)} onClose={()=>{setWorkspaceReview(null);if(!workspaceReview.changing&&lessonTarget)onHandoffLesson?.('ssh-login',lessonTarget);}} onConfirmed={async receipt=>{
     if(!workspaceReview.changing)await publish(()=>currentWorkspaceReview(workspaceReview));
     if(currentWorkspaceReview(workspaceReview)){setWorkspaceReview(null);setNotice(t('远端总工作区')+' · '+receipt.root);void refresh();}
