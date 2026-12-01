@@ -1,5 +1,5 @@
 import {providerId} from '../providers/contracts.mjs';
-import {scheduleOwnerId} from '../../contracts/compute/schedule-owner.mjs';
+import {scheduleOwnerId} from '../../desktop/platform/schedule-owner.mjs';
 
 const namespace='agent-service-notification';
 const identifier=value=>typeof value==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(value);

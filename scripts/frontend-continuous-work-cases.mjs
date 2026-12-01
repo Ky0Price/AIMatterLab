@@ -163,7 +163,11 @@ export async function frontendContinuousWorkCases({check,out}){
    await page.evaluate(()=>{
     window.__test.run={...window.__test.run,status:'failed'};
     localStorage.setItem('studio.section','runs');
-    localStorage.setItem('studio.resume.run','{malformed');
+    const {settings,run}=window.__test;
+    const scope=JSON.stringify(['global-source',settings.distribution,settings.workerRoot,settings.workerPort]);
+    const identity=JSON.stringify([scope,run.id,run.project_id,run.environment_id,run.directory]);
+    window.__test.invalidResumeKey='studio.resume.v2.'+identity;
+    localStorage.setItem(window.__test.invalidResumeKey,'{malformed');
     return window.renderTest('App');
    });
    await page.locator('[data-job-key="local:run"] .job-record-open').click();
@@ -188,7 +192,7 @@ export async function frontendContinuousWorkCases({check,out}){
    await page.setViewportSize({width:1100,height:800});
    await open.waitFor();
    assert.equal(await dialog.count(),0);
-   assert.equal(await page.evaluate(()=>localStorage.getItem('studio.resume.run')),'{malformed');
+   assert.equal(await page.evaluate(()=>localStorage.getItem(window.__test.invalidResumeKey)),'{malformed');
    assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.data?.target==='/api/run/resume').length),0);
   });
  await check('continuous-work-embedded-run-without-workflow-navigator',async page=>{

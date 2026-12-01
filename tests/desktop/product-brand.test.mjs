@@ -36,7 +36,7 @@ test('actual renderer product-label slots use the canonical name without scannin
  const app=read('frontend/app/App.tsx');
  assert.match(app,/<strong>\{product.name\}<\/strong>/);
  assert.match(app,/className="sidebar-title">\s*<Tooltip[^>]+>\s*<button className="quick-search" aria-label=/);
- assert.match(read('frontend/features/settings/SettingsPage.tsx'),/className="font-preview">[^\n]*\{product.name\}/);
+ assert.match(read('frontend/features/settings/SettingsPage.tsx'),/className="settings-type-body">\{product\.name\}/);
  assert.match(read('frontend/features/conversations/ChatMessage.tsx'),/className="message-role">\{tr\(m.role==='user'\?'你':m.role==='service'\?'服务通知':m.role==='plan'\?'本轮计划':product\.name\)\}/);
  assert.equal(retiredProductLabel(PRODUCT_NAME),false);
  assert.equal(PRODUCT.legacyPackageName,'gpu-sampling-studio');

@@ -11,7 +11,7 @@ import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {createAgentWakeDelivery} from '../../agent/sessions/wake-delivery.mjs';
 import {randomUUID} from 'node:crypto';
-import {scheduleOwnerId} from '../../contracts/compute/schedule-owner.mjs';
+import {scheduleOwnerId} from './schedule-owner.mjs';
 import {resourceSessionWorkspaceTool} from '../../backend/main/workspace/resource-workspace.mjs';
 
 function fields(value,expected) {

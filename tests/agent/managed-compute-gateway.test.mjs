@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
-import {scheduleOwnerId} from '../../contracts/compute/schedule-owner.mjs';
+import {scheduleOwnerId} from '../../desktop/platform/schedule-owner.mjs';
 
 function fixture({runIntent,protectedTask=false,supportsManagedSchedules=true,workerObservation}={}){
  let current=true,delegation='original-delegation';

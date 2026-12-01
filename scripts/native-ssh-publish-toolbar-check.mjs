@@ -154,7 +154,7 @@ try {
     </script></body></html>`);
   server = await createServer({root, configFile:false, plugins:[react()], logLevel:'error',
     cacheDir:path.join(outputRoot, 'vite'), optimizeDeps:{entries:[harness]}, server:{host:'127.0.0.1', port:0,
-      hmr:false, fs:{allow:[root, sourceRoot, path.resolve(root,'../../node_modules')]}, watch:{ignored:['**/.studio/**','**/validation/**']}}});
+      hmr:false, fs:{allow:[root, sourceRoot, path.resolve(root,'../../node_modules')]}, watch:null,hmr:false}});
   await server.listen();
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
   if (browserMode) {
@@ -213,12 +213,14 @@ try {
       };
       const pane = bounds(panel);
       const terminal = bounds(panel.querySelector('.shared-terminal-host'));
+      const strip = panel.querySelector('.ssh-status-strip');
+      const statusStripHeight = strip ? bounds(strip).height : 0;
       const grid = bounds(panel.querySelector('.xterm-screen'));
       const size = window.sshFixture.resizes.at(-1);
       const visibleHeight = value => Math.max(0, Math.min(pane.y + pane.height, value.y + value.height) - Math.max(pane.y, value.y));
       const visibleGridHeight = visibleHeight(grid);
       const rowHeight = grid.height / size.rows;
-      return {panel:pane, terminal, grid, rowHeight, visibleTerminalHeight:visibleHeight(terminal), visibleGridHeight,
+      return {panel:pane, terminal, grid, statusStripHeight, rowHeight, visibleTerminalHeight:visibleHeight(terminal), visibleGridHeight,
         visibleRows:Math.floor(visibleGridHeight / rowHeight),
         toolbars:[...panel.querySelectorAll('.shared-terminal-toolbar')].map(bounds),
         scrollWidth:panel.scrollWidth, scrollHeight:panel.scrollHeight, size};
@@ -234,7 +236,7 @@ try {
   async function assertOneLine(geometry, controls) {
     assert.equal(geometry.toolbars.length, 1, JSON.stringify(geometry));
     const [toolbar] = geometry.toolbars;
-    assert.ok(toolbar.height <= 44 && geometry.terminal.height >= geometry.panel.height - 45, JSON.stringify(geometry));
+    assert.ok(toolbar.height <= 44 && Math.abs(geometry.panel.height - geometry.terminal.height - toolbar.height - geometry.statusStripHeight) <= 2, JSON.stringify(geometry));
     assert.equal(geometry.scrollWidth, geometry.panel.width, JSON.stringify(geometry));
     assert.equal(geometry.scrollHeight, geometry.panel.height, JSON.stringify(geometry));
     assert.equal(geometry.visibleRows, geometry.size.rows, JSON.stringify(geometry));
@@ -327,7 +329,8 @@ try {
     assert.equal(await readDetail.innerText(), 'terminal_session_exited');
     await measure('06-narrow-read-diagnostic', 440, 300, 'light');
     readError = false;
-    await details.waitFor({state:'hidden'});
+    await readDetail.waitFor({state:'detached'});
+    assert.equal(await panel.getByTestId('ssh-read-observation').count(), 0);
     assert.deepEqual(await errors(), [publishError]);
   }
 

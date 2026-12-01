@@ -1,7 +1,7 @@
 import {managedServiceTools as definitions} from '../../contracts/agent/managed-compute-capabilities.mjs';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
-import {scheduleOwnerId} from '../../contracts/compute/schedule-owner.mjs';
+import {scheduleOwnerId} from '../../desktop/platform/schedule-owner.mjs';
 import {clusterReceiptConflict,observedClusterJobId,workerRunOperationFailure} from '../../contracts/compute/run-operation-receipt.mjs';
 
 const runActions=new Map([
@@ -10,7 +10,7 @@ const runActions=new Map([
 const byName=new Map(definitions.map(value=>[value.name,value.inputSchema]));
 const readOnlyTools=new Set(definitions.filter(tool=>tool.annotations.readOnlyHint).map(tool=>tool.name));
 const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
-function valid(value,rules){
+function valid(value,rules,field='arguments'){
  if(rules.enum)return rules.enum.includes(value);
  if(rules.type==='string')return typeof value==='string'&&value.length>=rules.minLength&&value.length<=rules.maxLength&&!value.includes('\0');
  if(rules.type==='integer')return Number.isSafeInteger(value)&&value>=rules.minimum&&value<=rules.maximum;
@@ -18,7 +18,9 @@ function valid(value,rules){
  if(!record(value)||rules.maxProperties&&Object.keys(value).length>rules.maxProperties)return false;
  if(rules.additionalProperties===true)return true;
  if(rules.additionalProperties?.type==='string')return Object.entries(value).every(([key,item])=>key.length<=512&&typeof item==='string'&&item.length<=4096);
- return rules.required.every(key=>Object.hasOwn(value,key))&&Object.entries(value).every(([key,item])=>Object.hasOwn(rules.properties,key)&&valid(item,rules.properties[key]));
+ const missing=rules.required.find(key=>!Object.hasOwn(value,key));
+ if(missing)throw deny('Invalid managed compute tool arguments: missing '+field+'.'+missing);
+ return Object.entries(value).every(([key,item])=>Object.hasOwn(rules.properties,key)&&valid(item,rules.properties[key],field+'.'+key));
 }
 const logTools={run:'read_log','cluster-run':'cluster_read_log'};
 const statusTools={run:'run_status','cluster-run':'cluster_run_status'};

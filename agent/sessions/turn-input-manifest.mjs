@@ -3,7 +3,8 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {createHash,randomUUID} from 'node:crypto';
 
 const dispatchScope=new AsyncLocalStorage();
-const kind='scientific-turn-input',turnKind='scientific-turn-input-by-turn';
+import {manifestKind as kind,turnIndexKind as turnKind} from '../../contracts/agent/turn-input-index.mjs';
+export {readTurnInputManifest} from '../../contracts/agent/turn-input-index.mjs';
 const key=(...parts)=>JSON.stringify(parts);
 const pendingKind=(provider,threadId)=>kind+'-unlinked:'+digest(key(provider,threadId));
 const ownerKind=(provider,threadId)=>kind+'-owner:'+digest(key(provider,threadId));
@@ -15,12 +16,6 @@ const sha=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)?value:nul
 const n=value=>Number.isSafeInteger(value)&&value>=0?value:null;
 const storedId=(provider,threadId,attemptId)=>key(provider,threadId,attemptId);
 
-export function readTurnInputManifest(catalog,{provider,threadId,turnId}){
- const entry=catalog.get(turnKind,key(provider,threadId,turnId));
- if(!entry||entry.turnId!==turnId||entry.threadId!==threadId||entry.provider!==provider)return null;
- const row=catalog.get(kind,storedId(provider,threadId,entry.attemptId));
- return row?.turnId===turnId&&row.provider===provider&&row.threadId===threadId?row:null;
-}
 export function turnInputHistory(catalog,owner,request){
  const {provider,threadId}=owner;
  if(Object.hasOwn(request,'attemptId')){

@@ -23,7 +23,14 @@ window.studio={onEvent:fn=>{f.events.push(fn);return()=>{f.events=f.events.filte
  if(method==='state')return {settings:structuredClone(f.settings),threads:[],ssh:[]};
  if(method==='settings'){Object.assign(f.settings,data);return structuredClone(f.settings);}
  if(method==='conversation.list')return structuredClone(f.conversations);
- if(method==='conversation.groups')return structuredClone(f.groups);
+ if(['codex.envImport.pending','compute.managed.snapshot','updates.status','conversation.activity.list'].includes(method)){
+      if(data&&Object.keys(data).length)throw Error('Unexpected startup query parameters');
+      if(method==='codex.envImport.pending')return null;
+      if(method==='compute.managed.snapshot')return {resources:[],conversations:[],sources:[],notices:[]};
+      if(method==='updates.status')return {phase:'disabled',currentVersion:'local-fixture',sequence:0};
+      return [];
+    }
+    if(method==='conversation.groups')return structuredClone(f.groups);
  if(method==='conversation.organize')return changed(data.id,{pinned:data.pinned,groupId:data.groupId});
  if(method==='conversation.rename')return changed(data.id,{name:data.name});
  if(method==='conversation.delete'){f.conversations=f.conversations.filter(c=>c.id!==data.id);return {id:data.id,taskIds:[]};}

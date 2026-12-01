@@ -85,7 +85,10 @@ export async function frontendWorkerUpgradeCases({check,out}){
   });
   const panel=page.getByTestId('roadmap-execution');
   await page.getByTestId('workflow-offline').waitFor();await panel.locator(':scope > summary').click();
-  await panel.getByRole('alert').filter({hasText:'Fixture SSH service is starting'}).waitFor();
+  const historyError=panel.locator('.aml-error-state');
+  await historyError.getByRole('alert').filter({hasText:'暂时无法读取执行回执'}).waitFor();
+  await historyError.locator('summary').click();
+  await historyError.getByText('Fixture SSH service is starting',{exact:true}).waitFor();
   assert.equal(await panel.getByText('这张流程图暂无执行回执。',{exact:true}).count(),0);
   await page.evaluate(()=>{window.__test.historyOnline=true;});
   await panel.getByRole('button',{name:'刷新回执',exact:true}).click();

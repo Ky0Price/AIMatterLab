@@ -19,7 +19,7 @@ import {createAgentResourceRouting} from '../../agent/sessions/resource-routing.
 import {createAgentRequests} from '../../agent/sessions/requests.mjs';
 import {workspaceAgentInstructions} from '../../agent/context/agent-settings.mjs';
 import {desktopFollowUpQueue} from '../../desktop/platform/follow-up-queue.mjs';
-import {scheduleOwnerId} from '../../contracts/compute/schedule-owner.mjs';
+import {scheduleOwnerId} from '../../desktop/platform/schedule-owner.mjs';
 
 class FakeBridge extends EventEmitter{
  constructor(provider){super();this.provider=provider;this.activeTurns=new Set();this.messages=new Map();this.calls=[];this.approvals=new Map();}

@@ -17,7 +17,7 @@ function mainRoutes({records,catalog,worker,workflowContext={current:()=>({})},a
   visit(parsed);assert.equal(declarations.length,2);assert.equal(registrations.length,1);
   const nativeWindow=id=>({isDestroyed:()=>false,webContents:{id,isDestroyed:()=>false,getURL:()=> 'file:///studio/index.html'}});
   const context={
-    registerWorkspaceTaskRoutes,taskRecords:records,catalog,worker,workflowContext,agents,dialog,authoringAuthorization:null,
+    registerWorkspaceTaskRoutes,taskRecords:records,catalog,worker,workflowContext,agents,dialog,authoringAuthorization:null,toolGroups:null,
     ipcMain:{handle:(name,handler)=>{assert(!handlers.has(name),'Duplicate route '+name);handlers.set(name,handler);}},
     window:nativeWindow(7),shuttingDown:false,settings:{distribution:'Global',workerRoot:'/global',workerPort:9999},
     localReview:undefined,assertIdleAgent:()=>{},emit:()=>{},
@@ -58,7 +58,7 @@ function workflowFixture(){
 }
 
 test('registered workspace/task operations keep the actual main sender and shutdown boundary',async()=>{
-  const f=fixture();assert.equal(f.handlers.size,23);
+  const f=fixture();assert.equal(f.handlers.size,24);assert(f.handlers.has('studio:task.roadmap.edit'));
   for(const changed of [
     {sender:{id:8,isDestroyed:()=>false}},
     {senderFrame:{parent:{},url:'file:///studio/index.html'}},

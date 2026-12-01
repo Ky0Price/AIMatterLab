@@ -35,7 +35,7 @@ const source=fs.readFileSync(process.env.STUDIO_AGENT_SOURCE?path.resolve(proces
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const compileView=name=>ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/conversations/'+name+'.tsx',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const chatCompiled=compileView('ChatMessage'),messagesCompiled=compileView('ConversationMessages'),composerCompiled=compileView('Composer'),questionsCompiled=compileView('ComposerQuestion');
-const fileModules=Object.fromEntries(['read-chat-file.ts','chat-file-text.ts','ChatFiles.tsx'].map(file=>[
+const fileModules=Object.fromEntries(['read-chat-file.ts','chat-file-text.ts','ChatFiles.tsx','ScientificTurnInputs.tsx','ExecutionEvidence.tsx'].map(file=>[
  './'+file.replace(/\.tsx?$/,''),ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/conversations/'+file,import.meta.url),'utf8'),
   {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,
 ]));

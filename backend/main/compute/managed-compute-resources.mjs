@@ -1,7 +1,7 @@
 import {managedResourceTools} from '../../../contracts/agent/managed-compute-capabilities.mjs';
 import {randomUUID} from 'node:crypto';
 import {schedulerInspectionPath,schedulerObservation} from '../../../contracts/compute/scheduler-observation.mjs';
-import {scheduleOwnerId} from '../../../contracts/compute/schedule-owner.mjs';
+import {scheduleOwnerId} from '../../../desktop/platform/schedule-owner.mjs';
 import {checkJobFormatUpdate} from '../../../contracts/compute/worker-job-format.mjs';
 import path from 'node:path';
 import {isDeepStrictEqual as equal} from 'node:util';

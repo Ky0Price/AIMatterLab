@@ -8,7 +8,7 @@ import {validateRoadmap,withRoadmapPrerequisites} from '../../../contracts/workf
 import {linuxPath} from '../../../contracts/transport-policy.mjs';
 import {validDeployment} from '../../../contracts/compute/deployment.mjs';
 import {ensureWorkflowDeploymentScope} from './workflow-deployment-scope.mjs';
-import {readTurnInputManifest} from '../../../agent/sessions/turn-input-manifest.mjs';
+import {readTurnInputManifest} from '../../../contracts/agent/turn-input-index.mjs';
 import {projectRoadmapEvidence} from './roadmap-evidence.mjs';
 
 const hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);

@@ -21,6 +21,7 @@ async function fixture(options={}){
   const stateWaiters=[];test.releaseState=()=>{test.stateReady=true;for(const resolve of stateWaiters)resolve({settings:test.settings,threads:[],ssh:[]});};
   window.studio={onEvent:fn=>{test.events.push(fn);return()=>{test.events=test.events.filter(f=>f!==fn);};},invoke:async(method,data)=>{
    test.trace.push({method,data,ready:test.bridgeReady});
+   if(method==='compute.managed.snapshot')return {resources:[],conversations:[],sources:[],notices:[]};
    if(method==='state')return test.stateReady?{settings:test.settings,threads:[],ssh:[]}:new Promise(resolve=>stateWaiters.push(resolve));
    if(method==='conversation.list')return cfg.owner?[conversation]:[];if(method==='conversation.select')return conversation;if(method==='conversation.groups'||method==='workflow.list')return [];
    if(method==='task.list')return cfg.owner==='task'?[task]:[];

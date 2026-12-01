@@ -39,10 +39,23 @@ function sha256(bytes){return createHash('sha256').update(bytes).digest('hex');}
 async function fileSha256(file){const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);return hash.digest('hex');}
 function samePath(actual,expected){assert.equal(typeof actual,'string','Expected the runtime path for '+expected);assert.equal(path.relative(expected,actual),'');}
 const requests=[],held=new Map();
+const examples=['Fixture first question','Fixture guidance for this reply','Fixture after this turn','Fixture continue after stop',...(attachments?['last line 221']:[])];
 const server=createServer(async(req,res)=>{
  let raw='';for await(const chunk of req)raw+=chunk;
- if(req.url!=='/v1/chat/completions'){res.writeHead(404);res.end();return;}
- const {messages,model}=JSON.parse(raw);
+ if(req.method!=='POST'||req.url!=='/v1/chat/completions'){res.writeHead(404);res.end();return;}
+ let body;
+ try{body=JSON.parse(raw);}catch{res.writeHead(400);res.end();return;}
+ const {messages,model}=body??{};
+ // DSH can send the prompt, attachments and desktop context as adjacent user messages.
+ const current=Array.isArray(messages)?messages.slice(messages.findLastIndex(message=>message?.role==='assistant')+1):[];
+ const parts=current.filter(message=>message?.role==='user').flatMap(message=>Array.isArray(message.content)?message.content:[{type:'text',text:message.content}]);
+ const lines=parts.filter(part=>part?.type==='text'&&typeof part.text==='string')
+  .flatMap(part=>part.text.split(/\r?\n|(?=\[AIMatterLab (?:hosted compute resources|workspace context)\])/));
+ const expected=examples[requests.length];
+ if(model!=='local-turn-fixture'||!expected||!lines.includes(expected)){
+  if(lines[0]!=='Wrong example')console.error('Unmatched example', {model,expected,exampleLines:lines.filter(line=>/Fixture |last line 221/.test(line)).map(line=>line.slice(0,160)),parts:parts.map(part=>part?.type)});
+  res.writeHead(422);res.end('Unmatched local conversation example');return;
+ }
  const n=requests.push(messages);
  res.writeHead(200,{'content-type':'text/event-stream'});
  const write=(delta,reason)=>res.write('data: '+JSON.stringify({id:'response-'+n,object:'chat.completion.chunk',created:n,model,choices:[{index:0,delta,finish_reason:reason}],...(reason?{usage:{prompt_tokens:17,completion_tokens:8,total_tokens:25}}:{})})+'\n\n');
@@ -52,6 +65,8 @@ const server=createServer(async(req,res)=>{
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port,target=origin+'/v1';
+const invalid=await fetch(target+'/chat/completions',{method:'POST',body:JSON.stringify({model:'local-turn-fixture',messages:[{role:'user',content:'Wrong example'}]})});
+assert.equal(invalid.status,422);assert.equal(requests.length,0);
 const envKeys=new Set(['systemroot','windir','systemdrive','comspec','pathext','os','number_of_processors','processor_architecture','programfiles','programfiles(x86)','programw6432']);
 const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>envKeys.has(key.toLowerCase())));
 const system=env.SystemRoot||env.SYSTEMROOT||process.env.SystemRoot;

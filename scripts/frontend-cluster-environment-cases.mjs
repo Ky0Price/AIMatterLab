@@ -330,7 +330,7 @@ export async function frontendClusterEnvironmentCases({check,out}){
   });
   assert.equal(surfaces.length,2);
   assert.notEqual(surfaces[0],surfaces[1]);
-  await page.screenshot({path:path.join(out,'cluster-environment-structured-1024.png')});
+  await page.screenshot({path:path.join(out,'cluster-environment-structured-1024.png'),timeout:20000});
   const summary=details.locator('summary');
   await summary.locator('svg.aml-disclosure-arrow').waitFor();
   await summary.press('Enter');

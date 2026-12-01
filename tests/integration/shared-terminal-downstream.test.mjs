@@ -24,8 +24,8 @@ test('DSH policy registers terminal-only MCP inventory cleanly and rejects unapp
  process.env.GSS_MCP_TOKEN='synthetic-token';
  globalThis.fetch=async(_url,options)=>{
   const body=JSON.parse(options.body);calls.push(body);
-  if(body.method==='tools/list')return Response.json({result:{tools:sharedTerminalTools}});
-  return Response.json({result:{content:[{type:'text',text:'PUBLIC FIXTURE OUTPUT'}]}});
+  if(body.method==='tools/list')return Response.json({jsonrpc:'2.0',id:body.id,result:{tools:sharedTerminalTools}});
+  return Response.json({jsonrpc:'2.0',id:body.id,result:{content:[{type:'text',text:'PUBLIC FIXTURE OUTPUT'}]}});
  };
  try{
   await applyDshPolicy({tools:{register:def=>registered.push(def),guard:fn=>{guard=fn;},schemas:()=>registered},systemPrompt:{section(){}},on(){},effect(){},appReady:{onReady(){}},llm:{},agents:{}},{workerUrl:'http://127.0.0.1:8767/mcp',mcpModule,toolsModule,workflow:true,instructions:'Fixture',models:[]});

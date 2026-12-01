@@ -72,7 +72,7 @@ async function logFixture(page,connected=true){
   const test=window.__test,original=window.studio.invoke;test.logCalls=[];test.logChunks=[{offset:7,text:'α log\n'}];
   test.readLog=()=>Promise.resolve(test.logChunks.shift()||{offset:test.lastOffset||0,text:''});
   window.studio.invoke=async(method,data)=>{if(method==='worker.request'&&data.target==='/api/run/log'){test.calls.push({method,data});test.logCalls.push(structuredClone(data.data));const response=await test.readLog(data.data);test.lastOffset=response.offset;return response;}return original(method,data);};
-  window.__runProps={run:{...test.run,status:'succeeded'},connected,onError:error=>test.errors=(test.errors||[]).concat(String(error)),onRefresh:()=>{test.refreshes=(test.refreshes||0)+1;}};
+  window.__runProps={run:{...test.run,status:'running'},connected,onError:error=>test.errors=(test.errors||[]).concat(String(error)),onRefresh:()=>{test.refreshes=(test.refreshes||0)+1;}};
   return window.renderTest('RunDetail',window.__runProps);
  },connected);
 }
@@ -93,7 +93,7 @@ try{
   await page.evaluate(()=>window.__test.readLog=()=>Promise.resolve({offset:14,text:'second\n'}));await page.getByTestId('run-log-observation').getByRole('button',{name:'重新查询',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.console').textContent==='α log\nsecond\n');assert.equal(await count(page),5);assert.equal(await page.evaluate(()=>window.__test.logCalls.at(-1).offset),7);await onlyLogRequests(page);
  });
  await check('log-disconnect-stops-and-reconnect-retains-offset-discards-late-response',async page=>{
-  await logFixture(page,false);await page.clock.runFor(10000);assert.equal(await count(page),0);assert.equal(await page.getByTestId('run-log-observation').getByRole('button').isDisabled(),true);for(const name of ['收集产物','续算','导出不可变输入与复现记录 ZIP'])assert.equal(await page.getByRole('button',{name,exact:true}).isDisabled(),true);assert.equal(await page.getByRole('button',{name:'提交计算',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'取消',exact:true}).count(),0);
+  await logFixture(page,false);await page.clock.runFor(10000);assert.equal(await count(page),0);assert.equal(await page.getByTestId('run-log-observation').getByRole('button').isDisabled(),true);for(const name of ['收集产物','续算','导出不可变输入与复现记录 ZIP','取消'])assert.equal(await page.getByRole('button',{name,exact:true}).isDisabled(),true);assert.equal(await page.getByRole('button',{name:'提交计算',exact:true}).count(),0);assert.equal(await page.evaluate(()=>window.__test.calls.some(call=>call.data?.target==='/api/run/cancel')),false);
   await page.evaluate(()=>window.renderTest('RunDetail',{...window.__runProps,connected:true}));await page.waitForFunction(()=>document.querySelector('.console').textContent==='α log\n');
   await page.evaluate(()=>window.__test.readLog=()=>new Promise(resolve=>window.__finishLate=resolve));await page.clock.runFor(2000);await page.waitForFunction(()=>typeof window.__finishLate==='function');
   await page.evaluate(()=>window.renderTest('RunDetail',{...window.__runProps,connected:false}));await page.getByTestId('run-log-observation').waitFor();await page.evaluate(()=>window.__finishLate({offset:999,text:'LATE WRONG'}));await page.clock.runFor(10000);assert.equal(await count(page),2);assert.equal(await page.locator('.console').textContent(),'α log\n');

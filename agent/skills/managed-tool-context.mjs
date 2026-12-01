@@ -87,7 +87,7 @@ export async function managedToolSkillContext({selection,record,policy,scope,lim
   const inspected=new Set();for(const candidate of [spec.logical,...spec.redirects.map(link=>link.path),spec.canonical]){
    const parts=candidate.split('/');for(let i=1;i<=parts.length;i++){
     const relative=parts.slice(0,i).join('/');if(inspected.has(relative))continue;inspected.add(relative);const file=absolute(relative),paths=[...spec.paths,file],stat=await checked(paths,()=>fs.lstat(file)),registered=rows.get(relative);
-    if(registered?.kind==='symlink'){if(!stat.isSymbolicLink()||await checked(paths,()=>fs.readlink(file))!==registered.target)fail('link_mapping_changed');}
+    if(registered?.kind==='symlink'){if(!stat.isSymbolicLink()||(await checked(paths,()=>fs.readlink(file))).split(path.sep).join('/')!==registered.target)fail('link_mapping_changed');}
     else if(stat.isSymbolicLink())fail('undeclared_redirect');
    }
   }

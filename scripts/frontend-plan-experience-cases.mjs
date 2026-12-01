@@ -95,7 +95,7 @@ export async function frontendPlanExperienceCases({check,out}){
   await dialog.getByRole('button',{name:'Agent',exact:true}).click();
   const mode=dialog.getByTestId('agent-approval-mode'),workspace=dialog.getByTestId('developer-compute-workspace');
   const save=dialog.getByRole('button',{name:'保存设置',exact:true});
-  const saved=page.getByTestId('settings-save-feedback').getByRole('status').filter({hasText:'设置已保存'});
+  const saved=page.getByTestId('settings-save-feedback').last().getByRole('status').filter({hasText:'设置已保存'});
   const writes=()=>page.evaluate(()=>window.__test.calls.filter(c=>c.method==='settings').map(c=>[c.data.agentApprovalMode,c.data.developerComputeWorkspaceId]));
   assert.equal(await mode.inputValue(),'manual');
   assert.equal(await workspace.count(),0);
@@ -157,7 +157,7 @@ export async function frontendPlanExperienceCases({check,out}){
     return window.React.createElement(Agent,{sessionSelection,selectedLocalConversation:owner,workspaceProfileId:'original-profile',
      projectId:'another-workbench-project',planningMode,onPlanningModeChange:setPlanningMode,onError:error=>{test.planningError=String(error);},context:'{}'});
    }
-   window.testRoot.render(window.React.createElement(Host));
+   window.renderWithProviders(window.React.createElement(Host));
   });
   await page.getByText('Original discussion retained',{exact:true}).waitFor();
   const workspace=page.getByTestId('agent-session-workspace');

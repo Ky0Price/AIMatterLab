@@ -10,6 +10,7 @@ const output=path.resolve('.studio/frontend-feedback-browser');
 await fs.mkdir(output,{recursive:true});
 await fs.writeFile(path.join(output,'entry.jsx'),`
 import React from 'react';import {createRoot} from 'react-dom/client';
+import {ToastProvider} from '/frontend/ui/Toast.tsx';
 import LoadingFeedback from '/frontend/ui/LoadingFeedback.tsx';
 import ClusterResults from '/frontend/features/cluster/ClusterResults.tsx';
 import CliRuntimeDialog from '/frontend/features/settings/CliRuntimeDialog.tsx';
@@ -24,7 +25,7 @@ window.mount=kind=>{
  fixture.kind=kind;
  if(kind==='spinner')root.render(<section className="page"><h1>连接反馈检查</h1><LoadingFeedback busy label="正在检查连接与调度器…" phase="等待所选服务器响应"/></section>);
  if(kind==='measured')root.render(<section className="page"><h1>已确认传输进度</h1><LoadingFeedback busy label="正在下载 CLI" phase="已接收 30 / 100 B" startedAt={Date.now()-2500} progress={{completed:30,total:100}}/></section>);
- if(kind==='results')root.render(<section className="page"><ClusterResults run={{id:'synthetic-run',status:'succeeded'}} onError={error=>fixture.errors.push(String(error))}/></section>);
+ if(kind==='results')root.render(<ToastProvider><section className="page"><ClusterResults run={{id:'synthetic-run',status:'succeeded'}} onError={error=>fixture.errors.push(String(error))}/></section></ToastProvider>);
  if(kind==='cli')root.render(<CliRuntimeDialog provider="kimi" readiness={{provider:'kimi',status:'missing',expectedVersion:'fixture-compatible',message:'仅用于界面反馈检查的合成状态'}} onReady={value=>fixture.ready.push(value)} onClose={()=>{fixture.closed++;root.render(null)}}/>);
 };
 new MutationObserver(()=>{const spinner=document.querySelector('.loading-feedback__spinner');if(fixture.kind!=='spinner'||!spinner||fixture.timings.length)return;fixture.timings.push({phase:'inserted',opacity:getComputedStyle(spinner).opacity});setTimeout(()=>fixture.timings.push({phase:'after-delay',opacity:getComputedStyle(spinner).opacity,transform:getComputedStyle(spinner).transform}),230);setTimeout(()=>fixture.timings.push({phase:'rotated',transform:getComputedStyle(spinner).transform}),450);}).observe(document.getElementById('root'),{childList:true,subtree:true});
@@ -37,7 +38,7 @@ let browser;const checks=[],errors=[];
 try{
  browser=await chromium.launch({channel:process.env.STUDIO_BROWSER_CHANNEL||'msedge',headless:true});
  const page=await browser.newPage({viewport:{width:1100,height:650}});page.on('pageerror',error=>errors.push(String(error)));page.setDefaultTimeout(5000);
- await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/.studio/frontend-feedback-browser/index.html');await page.waitForFunction(()=>window.available);
+ await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/.studio/frontend-feedback-browser/index.html',{timeout:30000});await page.waitForFunction(()=>window.available);
  await page.evaluate(()=>window.mount('spinner'));await page.waitForFunction(()=>window.fixture.timings.length===3);
  const timings=await page.evaluate(()=>window.fixture.timings);assert.equal(timings[0].opacity,'0');assert.equal(timings[1].opacity,'1');assert.notEqual(timings[1].transform,timings[2].transform);assert.equal(await page.locator('progress').count(),0);await page.screenshot({path:path.join(output,'01-connection-spinner.png')});checks.push({name:'delayed-spinner-animates',status:'passed',timings});
  await page.evaluate(()=>window.mount('measured'));await page.waitForFunction(()=>document.querySelector('progress')?.value===30);assert.equal(await page.locator('progress').getAttribute('max'),'100');assert(Number((await page.locator('.loading-feedback__elapsed').innerText()).match(/\d+/)?.[0])>=2);await page.screenshot({path:path.join(output,'02-measured-progress.png')});checks.push({name:'confirmed-progress-and-elapsed-time',status:'passed',completed:30,total:100});

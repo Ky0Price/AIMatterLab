@@ -79,7 +79,7 @@ function nativeHarness(config){
  fs.mkdirSync(config.profile);fs.mkdirSync(config.sessionData);fs.mkdirSync(config.appData);
  app.setPath('appData',config.appData);app.setPath('userData',config.profile);app.setPath('sessionData',config.sessionData);
  // Observe real registrations and replies. Forbidden routes fail before external work.
- const allowed=new Set(['studio:diagnostics.performance','studio:compute.managed.snapshot','studio:updates.status','studio:state','studio:conversation.list','studio:conversation.groups','studio:conversation.select','studio:task.list','studio:workflow.list','studio:worker.restore','studio:worker.status','studio:compute.resource.status','studio:scientific.skills','studio:skills.catalog','studio:tools.packages.list','studio:tools.configurations.list','studio:tools.configurations.context']);
+ const allowed=new Set(['studio:codex.envImport.pending','studio:conversation.activity.list','studio:diagnostics.performance','studio:compute.managed.snapshot','studio:updates.status','studio:state','studio:conversation.list','studio:conversation.groups','studio:conversation.select','studio:task.list','studio:workflow.list','studio:worker.restore','studio:worker.status','studio:compute.resource.status','studio:scientific.skills','studio:skills.catalog','studio:tools.packages.list','studio:tools.configurations.list','studio:tools.configurations.context']);
  const register=ipcMain.handle.bind(ipcMain);
  ipcMain.handle=(channel,handler)=>register(channel,async(event,...args)=>{
   const row={id:receipt.ipc.length+1,channel,startedAt:Date.now(),argumentKeys:args[0]&&typeof args[0]==='object'?Object.keys(args[0]):[]};receipt.ipc.push(row);
@@ -118,11 +118,11 @@ function nativeHarness(config){
  const snapshot=()=>evaluate(`(()=>{
   const text=document.querySelector('.agent-panel .composer textarea'),plan=document.querySelector('[data-testid="agent-planning-mode"]'),send=document.querySelector('.agent-panel .composer .send');
   const drafts=Object.fromEntries(Object.keys(localStorage).filter(key=>key.startsWith('studio.composer.v1.')).sort().map(key=>[key,localStorage.getItem(key)]));
-  return {ready:!!(text&&plan&&send&&document.querySelector('.shell')),prompt:text?.value,planning:plan?.checked,planningDisabled:plan?.disabled,inputBusy:text?.getAttribute('aria-busy'),sendDisabled:send?.disabled,section:localStorage.getItem('studio.section'),selectedConversation:localStorage.getItem('studio.conversation'),drafts,skills:!!document.querySelector('[data-testid="skills-workbench"]'),bridge:typeof window.studio?.invoke,node:typeof window.require,process:typeof window.process,connectPresent:!!document.querySelector('[data-testid="agent-connect"]'),toast:document.querySelector('.toast[role="alert"]')?.textContent||''};
+  return {ready:!!(text&&plan&&send&&document.querySelector('.shell')),prompt:text?.value,planning:plan?.checked,planningDisabled:plan?.disabled,inputBusy:text?.getAttribute('aria-busy'),sendDisabled:send?.disabled||send?.getAttribute('aria-disabled')==='true',section:localStorage.getItem('studio.section'),selectedConversation:localStorage.getItem('studio.conversation'),drafts,skills:!!document.querySelector('[data-testid="skills-workbench"]'),bridge:typeof window.studio?.invoke,node:typeof window.require,process:typeof window.process,connectPresent:!!document.querySelector('[data-testid="agent-connect"]'),toast:document.querySelector('.toast[role="alert"]')?.textContent||''};
  })()`);
  const record=(name,details)=>{receipt.checks.push({name,status:'passed',...details});save();};
  async function click(selector){
-  return evaluate(`(()=>{const node=document.querySelector(${JSON.stringify(selector)});if(!node||node.disabled||!node.getClientRects().length||getComputedStyle(node).visibility==='hidden')throw Error('Native control unavailable: '+${JSON.stringify(selector)});node.click();return true;})()`);
+  return evaluate(`(()=>{const node=[...document.querySelectorAll(${JSON.stringify(selector)})].find(element=>element.getClientRects().length);if(!node||node.disabled||!node.getClientRects().length||getComputedStyle(node).visibility==='hidden')throw Error('Native control unavailable: '+${JSON.stringify(selector)});node.click();return true;})()`);
  }
  async function type(text){
   await evaluate(`(()=>{const node=document.querySelector('.agent-panel .composer textarea');if(!node)throw Error('Composer absent');node.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(node,${JSON.stringify(text)});node.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:${JSON.stringify(text)}}));})()`);
@@ -147,11 +147,11 @@ function nativeHarness(config){
   const empty=await evaluate(`Promise.all(['conversation.list','task.list','workflow.list'].map(method=>window.studio.invoke(method))).then(values=>values.map(value=>value.length))`);assert.deepEqual(empty,[0,0,0]);
   record('fresh isolated native main/preload with secure renderer',{version:app.getVersion(),renderer,preloadBinding:config.preloadBinding,mainSha256:config.mainSha256,realBridgeAndTypedIpcRoundtrip:true,emptyConversationTaskWorkflowCounts:empty});
   const draft='Native acceptance: preserve this unsent blank draft.';const edited=await type(draft);assert.equal(edited.sendDisabled,true);record('real React input updates a durable unsent blank draft',{sendDisabled:true});
-  await click('.quick-search');
+  await click('button[aria-keyshortcuts="Control+K"]');
   await until('skill library command',()=>evaluate(`!!document.querySelector('.command-list')`));
   await evaluate(`(()=>{const node=[...document.querySelectorAll('.command-list button')].find(button=>['技能库','Skill library','Skills library','Skills','Skill Library'].includes(button.textContent.trim()));if(!node||node.disabled)throw Error('Skill library command absent');node.click();})()`);
   await until('actual skills route',async()=>{const value=await snapshot();return value.skills&&value.section==='skills'&&value;});
-  await click('[data-testid="navigate-home"]');await click('.quick-search');
+  await click('[data-testid="navigate-home"]');await click('button[aria-keyshortcuts="Control+K"]');
   await until('real command palette',()=>evaluate(`!!document.querySelector('.command-list')`));
   await evaluate(`(()=>{const node=[...document.querySelectorAll('.command-list button')].find(button=>['工作区','Workspace'].includes(button.textContent.trim()));if(!node||node.disabled)throw Error('Workspace return command absent');node.click();})()`);
   const returned=await until('real workspace route return',async()=>{const value=await snapshot();return value.section==='home'&&!value.skills&&value.prompt===draft&&value;});assert.equal(returned.planning,false);assert.equal(returned.sendDisabled,true);assert(!returned.toast);record('skills navigation and command-palette workspace return preserve unsent draft',{section:returned.section,draftRetained:true,sendDisabled:true});

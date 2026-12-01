@@ -28,11 +28,12 @@
  }
 
  @supports (inset-block-end: anchor(top)) {
+  .composer { anchor-name: --aml-composer; }
   .app-toast-region {
    position-anchor: --aml-action-bar;
    inset-block-end: max(
     calc(var(--statusbar-height) + var(--space-4)),
-    min(65dvh, calc(anchor(top, 0px) + var(--space-3)))
+    min(65dvh, calc(max(anchor(top, 0px), anchor(--aml-composer top, 0px)) + var(--space-3)))
    );
   }
  }

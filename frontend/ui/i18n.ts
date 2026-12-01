@@ -1,6 +1,8 @@
 import {workflowEnglish} from './workflow-i18n';
 
 const english:Record<string,string> = {
+ '快照摘要':'Snapshot digest','作业服务来源':'Job service source','原始作业':'Original job',
+ '对话轮次':'Conversation turn','未记录':'Not recorded','技能':'Skills',
  '独立作业':'Independent job',
  '计算流程图作业':'Workflow graph job',
  '工具工作流作业':'Tool workflow job',

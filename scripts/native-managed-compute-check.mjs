@@ -61,6 +61,7 @@ try {
       application = await _electron.launch({executablePath,args:[nativeMain],timeout:20000,
         env:{...process.env,STUDIO_MANAGED_FIXTURE_PROFILE:profile,STUDIO_MANAGED_FIXTURE_WIDTH:String(width),STUDIO_MANAGED_FIXTURE_HEIGHT:String(height)}});
       page = await application.firstWindow();
+      await page.setViewportSize({width,height});
       page.setDefaultTimeout(8000);
       const pageErrors = [];
       page.on('pageerror',error => pageErrors.push(String(error)));

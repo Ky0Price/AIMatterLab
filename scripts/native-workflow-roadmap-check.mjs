@@ -85,7 +85,7 @@ try{
   [drawing.locator('.roadmap-handoff').filter({hasText:'位移序列'}),'位移序列',plan.resources[5].label],
  ];
  for(const [item,short,full] of names){
-  assert.equal(await item.locator('text').textContent(),short);
+  assert.equal(await item.locator('text:not(.roadmap-tool-status)').textContent(),short);
   await item.hover();await hint.waitFor();assert.equal(await hint.textContent(),full);
   await header.locator('h1').hover();await hint.waitFor({state:'hidden'});
   await item.focus();await hint.waitFor();assert.equal(await hint.textContent(),full);
@@ -211,7 +211,7 @@ try{
  await drawing.getByRole('button',{name:/待明确/}).click();assert.match(await drawing.locator('.roadmap-findings').innerText(),/待定义目标产物/);
  checks.push('legacy files preserve both full paths on hover, distinguish matching basenames and preserve unknown outputs');
  await open(longId);assert.equal(await drawing.locator('.roadmap-node.step').count(),32);
- const firstBox=await node('step:s0').locator('text').boundingBox();
+ const firstBox=await node('step:s0').locator('.node-label').boundingBox();
  assert(firstBox.height>=12);
  await node('output:r32').focus();await hint.waitFor();assert.equal(await hint.textContent(),'产物 32');
  await drawing.getByRole('button',{name:'适应全图',exact:true}).click();
