@@ -28,13 +28,15 @@
     "zh-CN": [
       "以实际LSF bsub/bjobs/bqueues接口和核查过的提交模板为准。",
       "IBM中英文bsub页面获取失败须保留状态，使用可核查官方支持文档与实际命令输出。",
-      "排队/断线不自动判失败，按真实job id恢复观测，未知不重提。"
+      "排队/断线不自动判失败，按真实job id恢复观测，未知不重提。",
+      "此版本确认的流程固定原队列和资源。派发时复核当前授权、环境、硬限额和已审阅的付费条件。其他队列授权或排序变化可以继续使用仍获准的原队列。"
     ],
     "en": [
       "Use bsub/bjobs/bkill through the selected versioned profile; use actual site resource/GPU policy.",
       "Preserve explicit SSH username and profile; never infer the local Windows username for a remote connection.",
       "PEND/RUN/DONE/EXIT and exit/output evidence are distinct; preserve unknown on unreachable scheduler.",
-      "Never embed credentials/endpoints into published skills/tutorials."
+      "Never embed credentials/endpoints into published skills/tutorials.",
+      "A Roadmap confirmed with this version pins its queue and resources. Dispatch rechecks current authorization, environment, hard limits and reviewed paid terms. Changes to other queue grants or order can proceed when the pinned queue remains authorized."
     ]
   },
   "display_policy": {
@@ -46,44 +48,88 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-10-22T12:13:27.310726+00:00",
-    "rule_input_sha256": "bfa362b686de33a9e47ae08915320705db88e725e1c64139bbd5c7a9d00c895f",
+    "observed_at": "2026-12-01T08:01:33Z",
+    "rule_input_sha256": "6c81d7756a3509510a0aa2fc2851179669a740e9577898b5ec52dac8568e2dde",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "c13b0946f04e95c5c2e1122271eb3a8b96742e45fdc44b6327f61ceebc11bb6a",
-        "bytes": 103867,
-        "observed_source": "development working tree, identified by whole-file SHA-256",
+        "sha256": "0b05d76f3c26b3ad0e054ba20da8f631ae8146b8e3f4a1b96639d2146956b712",
+        "bytes": 105104,
+        "observed_source": "AIMatterLab 0.2.15 candidate source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
           [
-            421,
-            464
+            285,
+            297
           ],
           [
-            754,
-            775
+            299,
+            341
           ],
           [
-            1247,
-            1357
+            435,
+            476
           ],
           [
-            1359,
-            1397
+            606,
+            709
           ],
           [
-            1421,
-            1438
+            775,
+            814
           ],
           [
-            1455,
-            1500
+            1144,
+            1178
+          ],
+          [
+            1270,
+            1383
+          ],
+          [
+            1385,
+            1479
+          ],
+          [
+            1481,
+            1531
           ]
         ],
-        "read_scope": "Whole-file byte identity verified. Ranges locate supporting source; rule assertions remain limited to reviewed symbols, not a full source audit or runtime execution.",
-        "observed_on": "2026-11-28"
+        "read_scope": "Whole-file byte identity verified. The ranges cover the cited profile, resources, queue policy, validation, submission, observation and cancellation behavior.",
+        "observed_on": "2026-12-01"
+      },
+      {
+        "source_id": "studio-worker",
+        "path": "studio_worker/workspace/roadmap_cluster.py",
+        "sha256": "b05364a6c4c7cf933c4e1362404cabb2d671ef34460a5872adfe82838ba23cfc",
+        "bytes": 12269,
+        "observed_source": "AIMatterLab 0.2.15 candidate source, identified by whole-file SHA-256",
+        "role": "confirmed_roadmap_scheduler_target",
+        "line_ranges": [
+          [
+            17,
+            37
+          ],
+          [
+            40,
+            63
+          ],
+          [
+            72,
+            98
+          ],
+          [
+            115,
+            145
+          ],
+          [
+            148,
+            204
+          ]
+        ],
+        "read_scope": "Whole-file byte identity verified. The ranges cover selection and rechecking of the original scheduler allocation before reservation, including the binding used to reconcile the original run.",
+        "observed_on": "2026-12-01"
       }
     ],
     "primary_references": [
@@ -123,7 +169,8 @@
       "installation": "No grant, install, branch change or submission is authorized by this reference. Do not attach install bodies on normal calculation turns.",
       "science": "No convergence, physical validity, safe production defaults or artifact compatibility is established by this source receipt."
     },
-    "language_policy": "Rule summaries are AIMatterLab-authored CN/EN. Do not claim unavailable official Chinese manuals."
+    "language_policy": "Rule summaries are AIMatterLab-authored CN/EN. Do not claim unavailable official Chinese manuals.",
+    "rule_input_encoding": "UTF-8 JSON.stringify(rules), in document key order"
   },
   "parameter_emission_policy": {
     "keys": "Planning labels are not automatically valid config keywords. Serialize only the actual matched parser/API schema.",

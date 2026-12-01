@@ -229,7 +229,10 @@ export function validatePackageRuntime({appDir,platform,arch}={}){
  if(dshVersion){
   if(['@deepseek-ai/dsh-sdk-minimal','@deepseek-ai/dsh-mcp-client','@deepseek-ai/dsh-llm-pi-ai'].some(name=>app.devDependencies?.[name]!==dshVersion))throw Error('Official DSH runtime versions disagree');
   dsh=validateStagedDshRuntime(path.join(runtime,'dsh'),{expectedVersion:dshVersion,expectedEsbuildVersion:app.devDependencies?.esbuild,requireBundle:true,platform,arch});
-  file(appDir,'agent/providers/dsh-policy.mjs');
+  for(const name of ['agent/providers/dsh-policy.mjs','contracts/agent/managed-compute-capabilities.mjs']){
+   file(appDir,name);
+   if(!app.build?.extraResources?.some(item=>item.from===name&&item.to==='studio-dsh/'+name))throw Error('Missing standalone DSH resource: '+name);
+  }
  }
  return {...release,electronVersion,platform,arch,runtimePackages:packages.size,dependencyEdges,omittedOptional,distAssets,sourceFiles,nativePackage:native,nativeFiles,...dsh?{dsh}: {}};
 }

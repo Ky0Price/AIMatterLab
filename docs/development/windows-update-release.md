@@ -31,7 +31,7 @@
    node --test tests/agent/scientific-context.test.mjs tests/agent/scientific-skill-router.test.mjs tests/agent/skill-context.test.mjs tests/agent/harness-guidance.test.mjs tests/contracts/engine-enum-consistency.test.mjs
    ```
 
-3. **复核待发布成品。** Windows 打包的 `afterPack` 会运行以下检查。再对本版安装器和便携 ZIP 分别隔离提取，在每份包含 `resources/` 的应用目录运行同一命令。若按需提取，须包含 `app.asar`、`app.asar.unpacked/worker/`、`studio-skills/`、`studio-dsh/dsh-policy.mjs` 以及 `studio-tools/localize-skill.mjs`，并保留它们在 `resources/` 下的相对位置。保留版本、程序资源和技能文件摘要、路由数、覆盖文档数。检查从该包 ASAR 提取并加载实际读取模块，核对外置技能目录、DeepSeek 策略和本地化脚本。混合路由先验证未共享时的结果，再用隔离的上游公开技能样本验证内置正文和引用。若要验证实际第三方技能内容，另用明确登记的源码核对，并记录范围。
+3. **复核待发布成品。** Windows 打包的 `afterPack` 会运行以下检查。再对本版安装器和便携 ZIP 分别隔离提取，在每份包含 `resources/` 的应用目录运行同一命令。若按需提取，须包含 `app.asar`、`app.asar.unpacked/worker/`、`studio-skills/`、`studio-dsh/agent/providers/dsh-policy.mjs`、`studio-dsh/contracts/agent/managed-compute-capabilities.mjs` 以及 `studio-tools/localize-skill.mjs`，并保留它们在 `resources/` 下的相对位置。保留版本、程序资源和技能文件摘要、路由数、覆盖文档数。检查从该包 ASAR 提取并加载实际读取模块，核对外置技能目录、DeepSeek 策略和本地化脚本。混合路由先验证未共享时的结果，再用隔离的上游公开技能样本验证内置正文和引用。若要验证实际第三方技能内容，另用明确登记的源码核对，并记录范围。
 
    ```powershell
    node scripts/check-bundled-guidance.mjs <成品展开目录>

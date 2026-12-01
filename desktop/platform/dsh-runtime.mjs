@@ -37,7 +37,7 @@ export function resolveDshRuntime({resourcesPath=packagedResources,projectRoot=a
   const mcpModule=path.join(modules,'@deepseek-ai','dsh-mcp-client','lib','index.js');let toolsModule;
   try{toolsModule=createRequire(fs.realpathSync(mcpModule)).resolve('@deepseek-ai/dsh-tools');}catch{throw Error('官方 DeepSeek Harness 组件不完整；请重新配置模型运行组件');}
   if(!fs.existsSync(mcpModule)||!fs.existsSync(toolsModule))throw Error('官方 DeepSeek Harness 组件不完整；请重新配置模型运行组件');
-  return {file:process.execPath,args:['--expose-internals',entry],version:pkg.version,modules,mcpModule:pathToFileURL(mcpModule).href,toolsModule:pathToFileURL(toolsModule).href,policyPath:resourcesPath?path.join(resourcesPath,'studio-dsh','dsh-policy.mjs'):sourcePolicyPath};
+  return {file:process.execPath,args:['--expose-internals',entry],version:pkg.version,modules,mcpModule:pathToFileURL(mcpModule).href,toolsModule:pathToFileURL(toolsModule).href,policyPath:resourcesPath?path.join(resourcesPath,'studio-dsh','agent','providers','dsh-policy.mjs'):sourcePolicyPath};
  }
  throw Error('尚未配置官方 DeepSeek Harness；请运行 AIMatterLab 配置或重新安装包含模型运行组件的完整包');
 }

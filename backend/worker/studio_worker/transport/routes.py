@@ -153,6 +153,7 @@ def dispatch(service, method, path, data, admin=False):
         if path == "/api/health":
             value = {"name": "gpu-sampling-studio", "product_name": "AIMatterLab", "version": "0.18.8", "root": str(service.root), "runtime":str(WORKER_ROOT), "execution_policy":"desktop-review-v1", "tool_configuration_schema":1, "tool_workflow_schema":1, "managed_schedule_schema":1, "managed_run_action_schema":1, "managed_submit_monitor_schema":1}
             value["roadmap_execution_schema"]=1
+            value["roadmap_definition_schema"]=2
             if getattr(service, 'ssh_service_mode', False):
                 value["resource_tool_schema"] = 1
                 value["resource_tool_definition_schema"] = 1

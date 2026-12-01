@@ -1,3 +1,4 @@
+import {managedComputeSetupNames} from '../../../contracts/agent/managed-compute-capabilities.mjs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
@@ -80,13 +81,13 @@ const manifest={
  description:'Tool definition and bounded test for desktop review. Supply inputs and outputs as maps keyed by port name.',
 };
 const definitions=[
- input('list_resource_tools','List tool setup progress and scheduler targets for the acquired SSH resource and current project. Active entries include their exact environment, execution skill, and minimal test job.',{resource_id}),
- input('discover_resource_tool_scripts','Scan an exact directory on the acquired SSH resource. AIMatterLab asks for confirmation when the directory needs a user decision. Report script groups and representative file hashes for the user to select.',{resource_id,directory:text}),
- input('plan_resource_tool_setup','Save an editable resource tool setup for desktop review. The desktop starts installation or the allocation test after review. Use exact resource and scheduler IDs from list_resource_tools and read the bundled setup guide.',{
+ input(managedComputeSetupNames.list,'List tool setup progress and scheduler targets for the acquired SSH resource and current project. Active entries include their exact environment, execution skill, and minimal test job.',{resource_id}),
+ input(managedComputeSetupNames.discover,'Scan an exact directory on the acquired SSH resource. AIMatterLab asks for confirmation when the directory needs a user decision. Report script groups and representative file hashes for the user to select.',{resource_id,directory:text}),
+ input(managedComputeSetupNames.plan,'Save an editable resource tool setup for desktop review. The desktop starts installation or the allocation test after review. Use exact resource and scheduler IDs from list_resource_tools and read the bundled setup guide.',{
   resource_id,route:{enum:['fresh','existing','custom']},cluster_id:text,environment_id:text,queue_target_id:text,prior_run_id:{type:'string',pattern:'^[a-f0-9]{24}$'},
   manifest,selected_definition,candidate:{...object({path:text,sha256:setup_id}),description:'For the existing route, use the reviewed script path as manifest.source.executable and supply the digest of that same file.'}
  },['resource_id','route','cluster_id','environment_id','manifest'],false),
- input('read_resource_tool_setup','Read one verified tool setup for the acquired resource and project. Recover transfer and test progress here. Read the saved execution skill using read_project_skill with scope=resource.',{resource_id,setup_id}),
+ input(managedComputeSetupNames.read,'Read one verified tool setup for the acquired resource and project. Recover transfer and test progress here. Read the saved execution skill using read_project_skill with scope=resource.',{resource_id,setup_id}),
 ];
 const names=new Set(definitions.map(tool=>tool.name));
 const terminalStates=new Set(['active','failed','needs_file','planned']);
@@ -429,8 +430,8 @@ export function createResourceToolController({resources,workspaces,skills,develo
  async function call(name,args,scope,{signal}={}){
   if(!names.has(name)||!args||scope.checkCurrent?.()!==true)throw Error('Invalid resource tool arguments');
   const key=ownerKey(scope),turn=turns.get(key)??rememberTurn(key,'');
-  const selected=await resolveSkills(scope,args.resource_id,name==='list_resource_tools'||name==='discover_resource_tool_scripts',
-   name==='plan_resource_tool_setup'?turn:undefined);
+  const selected=await resolveSkills(scope,args.resource_id,name===managedComputeSetupNames.list||name===managedComputeSetupNames.discover,
+   name===managedComputeSetupNames.plan?turn:undefined);
   const project_id=scope.projectId;
   const workspace_id=selected.registration.workspaceId;
   const development=developerCompute?.allows(scope,workspace_id)===true;
@@ -445,7 +446,7 @@ export function createResourceToolController({resources,workspaces,skills,develo
     throw Object.assign(Error('operation_declined_by_user'),{operationNotStarted:true});
    check();
   }:null;
-  if(name==='discover_resource_tool_scripts'){
+  if(name===managedComputeSetupNames.discover){
    fields(args,['resource_id','directory']);
    const scan={context:scanContext(selected,project_id??null),representatives:null};
    const remembered=turn.directoryInstruction;
@@ -460,7 +461,7 @@ export function createResourceToolController({resources,workspaces,skills,develo
    }
    return result;
   }
-  if(development&&name==='list_resource_tools'&&!project_id){
+  if(development&&name===managedComputeSetupNames.list&&!project_id){
    fields(args,['resource_id']);await selected.register();
    const result=await selected.call('list',{workspace_id});
    return {resource_id:args.resource_id,workfile_root:result.workfile_root,
@@ -469,7 +470,7 @@ export function createResourceToolController({resources,workspaces,skills,develo
     }))};
   }
   if(!project_id)throw Error('Select the authorized project for this resource');
-  if(name==='plan_resource_tool_setup'){
+  if(name===managedComputeSetupNames.plan){
    fields(args,['resource_id','manifest','route','cluster_id','environment_id'],['candidate','queue_target_id','prior_run_id','selected_definition']);
    const needsIntent=!development&&!setupRequest.test(user);
    if(needsIntent&&!review)throw Object.assign(Error('A current user request for tool setup is required before drafting'),{operationNotStarted:true});
@@ -499,7 +500,7 @@ export function createResourceToolController({resources,workspaces,skills,develo
    binding?.check();
    return plan(selected,{...args,manifest:setupManifest,request_id:randomUUID(),project_id},onboarding);
   }
-  if(name==='read_resource_tool_setup'){
+  if(name===managedComputeSetupNames.read){
    fields(args,['resource_id','setup_id']);
    const result=await browse(selected,args.setup_id,{publishSkill:false});
    if(result.target.project_id!==project_id)throw Error('This setup is outside the current resource project');

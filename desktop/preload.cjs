@@ -21,7 +21,7 @@ for(const name of [
  'models.profiles.list','models.profiles.save','models.profiles.remove','models.profiles.discover','models.profiles.test',
  'diagnostics.performance',
  'conversation.history.page','conversation.history.locate','conversation.history.detail','conversation.history.search','conversation.history.bookmark','conversation.history.archive','conversation.history.branch',
- 'task.roadmap.preview','task.roadmap.confirm','task.roadmap.list','task.roadmap.snapshot',
+ 'task.roadmap.edit','task.roadmap.preview','task.roadmap.confirm','task.roadmap.list','task.roadmap.snapshot',
  'compute.profiles.remove',
  'compute.sshService.connect','compute.sshService.status','compute.sshService.disconnect',
  'compute.sshService.scheduler','compute.sshService.registration','compute.sshService.check',

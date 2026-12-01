@@ -1,3 +1,4 @@
+import {managedResourceTools} from '../../../contracts/agent/managed-compute-capabilities.mjs';
 import {randomUUID} from 'node:crypto';
 import {schedulerInspectionPath,schedulerObservation} from '../../../contracts/compute/scheduler-observation.mjs';
 import {scheduleOwnerId} from '../../../desktop/platform/schedule-owner.mjs';
@@ -20,7 +21,6 @@ const rejectedBeforeDispatch=new Set(['managed_compute_invalid_request','managed
  'managed_compute_project_grant_required','managed_compute_terminal_not_supported','managed_compute_command_not_supported']);
 const fail=code=>{throw Object.assign(Error(code),rejectedBeforeDispatch.has(code)?{operationNotStarted:true}:{});};
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value);
-const string={type:'string',minLength:1,maxLength:128};
 const leaseKey=(scope,resourceId)=>JSON.stringify([scope.provider,scope.threadId,resourceId]);
 const ownerOf=scope=>({provider:scope.provider,threadId:scope.threadId});
 const projectOf=scope=>scope.projectId??null;
@@ -48,31 +48,13 @@ const workerHistory='managed-ssh-runtime-history';
 function exact(value,keys,required=[]){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key))||required.some(key=>!Object.hasOwn(value,key)))fail('managed_compute_invalid_request');
 }
-function tool(name,description,properties,required=[],readOnlyHint=false){
- return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint}};
-}
-const terminalTools=sharedTerminalTools.map((item,index)=>({...item,
- name:['list_compute_terminals','read_compute_terminal','write_compute_terminal'][index],
- description:[
-  'List SSH PTYs acquired by this conversation from published AIMatterLab compute resources.',
-  'Read the acquired conversation PTY using the returned sequence cursor. Scoped command output is in the write_compute_terminal enter receipt.',
-  'Run a delegated command from this conversation’s verified SSH workspace. Stage the batch with type, then send enter once. Read output and exit_code from the enter receipt. A standalone cd persists for the lease. Each batch has a fresh shell, so combine environment setup and execution. Interrupt clears staged input while idle. A protected operation displays the exact batch for desktop approval. Prefer the registered worker for tracked jobs. An explicitly requested independent scheduler job may also use this terminal. Record its scheduler receipt and reconcile an uncertain submission before retry.',
- ][index],
-}));
-const tools=Object.freeze([
- tool('list_compute_resources','List resources hosted by AIMatterLab. A listed SSH resource is authenticated. commandAvailable describes its scoped command entry; canAcquire describes conversation access. Acquire the needed capability before using the resource.',{},[],true),
- tool('acquire_compute_resource','Acquire the requested capability for this conversation. Use one selector: resource_id, profile_id, or the alias the human used. For SSH, command is the default where available, terminal opens an interactive channel, and service uses the registered worker. In a live chat, an unresolved target opens the AIMatterLab resource picker. Follow target_selected.retry after the user chooses. An ordinary chat can acquire access with the user’s delegation.',{resource_id:string,profile_id:string,alias:string,access:{type:'string',enum:['command','terminal','service']}}),
- tool('run_compute_command','Run a delegated command or batch on the acquired SSH command lease. A bounded read such as ls, cat, or find can inspect any path the SSH account can read, including outside the workspace. Reuse the request_id for an identical read. Check the original receipt before retrying a write or submission whose outcome is unknown. A standalone cd changes this conversation’s command directory. Environment changes apply to the current batch. Protected operations use desktop review. Read output, exit_code, cwd, job_id and approval_status when returned. Prefer the worker for tracked workflows and jobs.',{
-  resource_id:string,request_id:string,command:{type:'string',minLength:1,maxLength:8192}
- },['resource_id','request_id','command']),
- tool('release_compute_resource','Release this conversation’s command, terminal and service lease on this resource.',{resource_id:string},['resource_id']),
- ...terminalTools,
-]);
+const tools=managedResourceTools(sharedTerminalTools);
 
 /** App-owned active resources, independent of every renderer selection. `publish`,
  * `publishWsl`, `confirmAlias` and `recordUserTurn` are trusted desktop entry points. */
 export function createManagedComputeResources({terminal,profiles,aliases,services,selectionCatalog,taskSource=()=>null,restoreOwner,
  authorizeTerminal=()=>false,authorizeSchedule,authorizeRun,authorizeRunAction,requestRunApproval,requestTerminalApproval,offerResourcePicker=false,onAcquired=()=>{},onChange=()=>{},
+ submitAttempts,runTurnIdentity,
  onConnectionLost=()=>{},onConnectionReplaced=()=>{},resourceWorkspace,serviceRegistration,terminalAuthorization,developerCompute,
  terminalPolicyRevision=()=>0,busy=()=>false,now=Date.now,uuid=randomUUID}){
  const resources=new Map(),leases=new Map(),publishing=new Map(),scheduledSweeps=new Map(),pendingAcquisitions=new Set();
@@ -1322,11 +1304,11 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    ...id(scope.projectId)&&service.health?.root?.startsWith('/')?{projectInputRoot:path.posix.join(service.health.root,'projects',scope.projectId,'inputs')}:{},...grant};
  }
 
- async function assertRun(scope,resource,service,runId,kind,{readOnly=false}={}){
+ async function assertRun(scope,resource,service,runId,kind,{readOnly=false,readStatus=false}={}){
   if(!id(runId)||kind==='run'&&resource.kind==='ssh'||kind==='cluster-run'&&resource.kind!=='ssh')fail('managed_compute_run_source_changed');
   if(authorizeRun){
-   const permits=(sourceId)=>authorizeRun(scope,{sourceId,resourceId:resource.resourceId,runId,kind});
-   if(await permits(service.id)===true)return;
+   const permits=(sourceId,forStatus=false)=>authorizeRun(scope,{sourceId,resourceId:resource.resourceId,runId,kind,readStatus:forStatus});
+   if(await permits(service.id,readStatus)===true)return;
    if(readOnly&&resource.workspaceRegistration){
     const history=selectionCatalog?.list?.(workerHistory)||[];
     for(const old of history){
@@ -1351,12 +1333,14 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const capability=monitoredSubmit?'managed_submit_monitor_schema':action==='cancel'?'managed_run_action_schema':null;
   const requireCapability=health=>{if(capability&&health?.[capability]!==1)fail('managed_compute_worker_update_required');};
   requireCapability(service.health);
-  const runKey=JSON.stringify([service.id,runId]),attemptKey=JSON.stringify([runKey,action]);
+  const runKey=JSON.stringify([service.id,kind,runId]),attemptKey=JSON.stringify([runKey,action]);
   if(activeRunActions.has(runKey))fail('managed_compute_run_busy');
+  if(action==='submit')submitAttempts?.assertAvailable(ref);
   if(dispatchedRunActions.has(attemptKey))fail('managed_compute_run_action_unconfirmed');
   activeRunActions.add(runKey);
+  let attempt,responseForAttempt;
   try{
-   const grant=await projectGrant(scope,resource,{required:true});
+   let grant=await projectGrant(scope,resource,{required:true});
    if(!grant)fail('managed_compute_project_grant_required');
    // Observation is passive. In particular, cluster/status can poll the
    // scheduler and cannot substitute for the current immutable worker record.
@@ -1377,15 +1361,21 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    if(!authorized()&&requestRunApproval){
     approvalCurrent=await requestRunApproval(scope,ref,run,view(resource),{signal:data.signal});
     check();
-    if(approvalCurrent&&!equal(await observe(),run))fail('managed_compute_run_state_unconfirmed');
+    if(approvalCurrent){
+     grant=await projectGrant(scope,resource,{required:true});
+     check();
+     if(!grant)fail('managed_compute_project_grant_required');
+     if(!equal(await observe(),run))fail('managed_compute_run_state_unconfirmed');
+    }
    }
    const beforeDispatch=observed=>{
     check();
     if(approvalCurrent?approvalCurrent()!==true:!authorized())fail('managed_compute_run_intent_required');
     requireCapability(observed);
+    if(action==='submit')attempt=submitAttempts?.begin(scope,ref,runTurnIdentity?.(scope));
     // The worker has its own durable reservation under its Store lock. This
     // app also suppresses uncertain duplicate actions before they reach it.
-    if(action!=='validate')dispatchedRunActions.add(attemptKey);
+    if(action==='cancel'||action==='submit'&&!submitAttempts)dispatchedRunActions.add(attemptKey);
     data.onDispatch?.();
    };
    const confirmedRejection=response=>{
@@ -1399,21 +1389,28 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
      scope:{provider:scope.provider,threadId:scope.threadId,taskId:scheduleOwnerId(scope),projectId:scope.projectId,runId}};
     const response=await anchored(resource,service,'POST','/api/cluster/submit',{run_id:runId,managed_monitor},false,data.timeoutMs,beforeDispatch);
     check();
+    responseForAttempt=response;
     if(response.status!==200)return confirmedRejection(response);
     return {status:200,data:{jsonrpc:'2.0',id:data.data.id,result:{isError:false,content:[{type:'text',text:JSON.stringify(response.data)}]}}};
    }
    const payload=action==='cancel'?{...data.data,params:{...data.data.params,arguments:{run_id:runId,require_known:true}}}:data.data;
    const response=await anchored(resource,service,'POST','/mcp',payload,true,data.timeoutMs,beforeDispatch);
    check();
+   responseForAttempt=response;
    return confirmedRejection(response);
-  }finally{activeRunActions.delete(runKey);}
+  }finally{
+   activeRunActions.delete(runKey);
+   submitAttempts?.finish(attempt,responseForAttempt,{monitoredSubmit,rpcId:data.data.id});
+  }
  }
 
  async function serviceRequest(scope,data){
-  exact(data,['resourceId','method','target','data','mcp','timeoutMs','checkCurrent','beforeScheduleDispatch','onDispatch','signal'],['resourceId','method','target']);
+  exact(data,['resourceId','expectedSourceId','method','target','data','mcp','timeoutMs','checkCurrent','beforeScheduleDispatch','onDispatch','signal'],['resourceId','method','target']);
   const {lease,service,grant}=await resolveLease(scope,data.resourceId,'service'),resource=lease.resource;
+  if(data.expectedSourceId!==undefined&&service?.id!==data.expectedSourceId)fail('managed_compute_service_changed');
   const check=()=>{assertLease(scope,lease);assertResourceIntent(scope,resource);data.checkCurrent?.();};
   const payload=data.data;
+  let finishRunObservation;
   if(data.method!=='POST'||!service)fail('managed_compute_private_service_unavailable');
   if(data.mcp===true){
    if(data.target!=='/mcp'||!['initialize','tools/list','tools/call'].includes(payload?.method))fail('managed_compute_invalid_request');
@@ -1425,7 +1422,12 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
      if(!grant||spec?.project_id!==scope.projectId||remote!==(resource.kind==='ssh')||
          !(remote?grant.clusterIds.includes(spec?.cluster_id):grant.environmentIds.includes(spec?.environment_id)))fail('managed_compute_project_grant_required');
     }else if(['read_log','run_status','cluster_run_status','cluster_read_log'].includes(name)){
-     await assertRun(scope,resource,service,args?.run_id,name.startsWith('cluster_')?'cluster-run':'run',{readOnly:true});
+     const kind=name.startsWith('cluster_')?'cluster-run':'run';
+     const readStatus=name==='run_status'||name==='cluster_run_status';
+     await assertRun(scope,resource,service,args?.run_id,kind,{readOnly:true,readStatus});
+     if(readStatus)finishRunObservation=submitAttempts?.captureRead(scope,{
+      sourceId:service.id,resourceId:resource.resourceId,runId:args.run_id,kind,
+     });
     }else fail('managed_compute_invalid_request');
    }
   }else{
@@ -1444,7 +1446,9 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     data.onDispatch?.();
   };
   const response=await anchored(resource,service,data.method,data.target,payload,data.mcp===true,data.timeoutMs,beforeDispatch);
-  check();return response;
+  check();
+  finishRunObservation?.(response,payload.id);
+  return response;
  }
 
  function confirmAlias(scope,data){

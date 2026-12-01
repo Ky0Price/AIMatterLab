@@ -4,6 +4,7 @@ import {createVerifiedWorkerScope} from '../compute/verified-worker-scope.mjs';
 import {assertConfirmedDeployment,assertDeploymentWorker} from './deployment-state.mjs';
 import {isSshWorkerBinding,sameSshWorkerData,sameWorkerBinding,taskWorkerSource} from '../../../contracts/compute/task-worker-binding.mjs';
 import {parameterValue,setParameter} from '../../../contracts/workflows/task-fields.mjs';
+import {validateRoadmap,withRoadmapPrerequisites} from '../../../contracts/workflows/roadmap.mjs';
 import {linuxPath} from '../../../contracts/transport-policy.mjs';
 import {validDeployment} from '../../../contracts/compute/deployment.mjs';
 import {ensureWorkflowDeploymentScope} from './workflow-deployment-scope.mjs';
@@ -19,17 +20,25 @@ function assertRoadmapSchema(health){
  if(health?.roadmap_execution_schema!==1)throw Error('此作业服务尚未提供流程图执行接口。');
 }
 
+function assertGraphDefinition(health,plan){
+ const semantic=plan.roadmap.steps.some(step=>step.depends_on!==undefined||step.components!==undefined||
+  plan.roadmap.tool_group&&step.tool.startsWith('private.'));
+ if(semantic&&health?.roadmap_definition_schema!==2)throw Error('此作业服务尚不支持步骤依赖、语义组件或资源私有工具组。请使用支持此定义的作业服务来核对。');
+}
+
 function registeredGroup(ref,groups,packages){
  const group=groups.read(ref);
  if(!equal(ref,{id:group.id,version:group.version})||!group.definition_text)throw Error('Unknown frozen tool group');
- const features={};
+ const features=Object.create(null);
  for(const step of group.compiled.steps){
   const pkg=packages.read({package_id:step.tool_id,package_version:step.package_version});
   const feature=pkg.manifest.functions.find(item=>item.id===step.function_id);
   if(!feature||feature.engine!==step.engine||pkg.package_version!==step.package_version)throw Error('Frozen tool function changed');
-  features[step.id]={package_version:pkg.package_version,source_commit:pkg.source_commit,manifest_sha256:pkg.manifest_sha256,
+  features[step.id]={package_version:pkg.package_version,function_id:feature.id,source_commit:pkg.source_commit,manifest_sha256:pkg.manifest_sha256,
     engine:feature.engine,command:feature.operation.command,entrypoint_sha256:pkg.files?.find(item=>item.path===feature.entrypoint)?.sha256||null,
-    parameters:step.parameters};
+    inputs:Object.fromEntries(feature.inputs.map(port=>[port.id,{type:port.type,format:port.format}])),
+    outputs:Object.fromEntries(feature.outputs.map(port=>[port.id,{type:port.type,format:port.format}])),
+    parameter_ids:feature.parameters.map(param=>param.id),parameters:step.parameters};
  }
  return {definition_text:group.definition_text,features};
 }
@@ -60,11 +69,13 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
    if(Array.isArray(value))parameters=setParameter(parameters,input.field,value.map(path=>typeof path==='string'&&path?linuxPath(path):path));
   }
   if(!environments||typeof environments!=='object'||Array.isArray(environments)||Object.entries(environments).some(([key,id])=>!task.roadmap.steps.some(step=>step.id===key)||typeof id!=='string'||!id.length||id.length>128))throw Error('Invalid per-node environment selection');
+  const group=task.roadmap.tool_group?registeredGroup(task.roadmap.tool_group,groups,packages):null;
+  if(group)validateRoadmap(withRoadmapPrerequisites(task.roadmap,JSON.parse(group.definition_text).steps));
   return {task_id:task.id,name:task.name,original_request:task.request||task.name,
    workspace:existing?{choice:'session',id:existing.workspace_id,root:existing.path}:{
     choice:task.workspaceChoice??null,id:task.workspace?.id??null,root:task.workspace?.root??null},
    revision:{parameters:task.parameterRevision||0,deployment:task.deployment.revision},
-   ...(task.roadmap.tool_group?{tool_group:registeredGroup(task.roadmap.tool_group,groups,packages)}:{}),node_environments:structuredClone(environments),
+   ...(group?{tool_group:group}:{}),node_environments:structuredClone(environments),
    roadmap:structuredClone(task.roadmap),parameters,target:{project_id:config.projectId,gpu:config.gpu??0,max_seconds:config.maxSeconds,
     ...(remote?{cluster_id:config.targetId,resources:Object.fromEntries(Object.entries(config.resources).filter(([key,v])=>v!==''&&(!config.queueSelection||!['queue','account'].includes(key)))),
       conversation:{provider:task.provider,thread_id:task.threadId}}:{environment_id:config.targetId})}};
@@ -131,6 +142,7 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
  return {
   async preview(value){
    request(value,['taskId','environments']);const ticket=await start(value.taskId),task=deploymentOwner(value.taskId),source=plan(task,value.environments);
+   assertGraphDefinition(worker.connection.health,source);
    const guard=()=>{ticket.assert();if(!equal(plan(deploymentOwner(value.taskId),value.environments),source))throw Error('流程已修改，请重新核对。');};
    const result=await post('preview',await authorizePlan(task,source,guard));guard();
    if(source.target.cluster_id&&result.task_id===value.taskId&&Array.isArray(result.missing_tools)&&result.missing_tools.length)return result;
@@ -140,6 +152,7 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
   async confirm(value,event){
    request(value,['taskId','snapshotSha256','environments']);if(!hash(value.snapshotSha256))throw Error('Reviewed snapshot required');
    assertIdle();const ticket=await start(value.taskId),task=deploymentOwner(value.taskId),source=plan(task,value.environments);
+   assertGraphDefinition(worker.connection.health,source);
    const guard=()=>{ticket.assert();assertIdle();if(!equal(plan(deploymentOwner(value.taskId),value.environments),source))throw Error('流程已修改，请重新核对。');};
    const authorized=await authorizePlan(task,source,guard),review=await post('preview',authorized);guard();
    if(review.snapshot_sha256!==value.snapshotSha256||review.snapshot?.task_id!==value.taskId)throw Error('输入、参数或工具版本已变化，请重新核对。');

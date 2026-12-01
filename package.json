@@ -1,7 +1,7 @@
 {
   "name": "aimatterlab",
   "productName": "AIMatterLab",
-  "version": "0.2.14",
+  "version": "0.2.15",
   "private": true,
   "type": "module",
   "main": "desktop/entry.mjs",
@@ -68,7 +68,7 @@
     "beforeBuild": "scripts/package-runtime.mjs",
     "afterPack": "scripts/workspace-installer-files.mjs",
     "directories": {
-      "output": "release/v0.2.14"
+      "output": "release/v0.2.15"
     },
     "files": [
       "dist/**",
@@ -166,7 +166,11 @@
       },
       {
         "from": "agent/providers/dsh-policy.mjs",
-        "to": "studio-dsh/dsh-policy.mjs"
+        "to": "studio-dsh/agent/providers/dsh-policy.mjs"
+      },
+      {
+        "from": "contracts/agent/managed-compute-capabilities.mjs",
+        "to": "studio-dsh/contracts/agent/managed-compute-capabilities.mjs"
       },
       {
         "from": "agent/builtin-skills",

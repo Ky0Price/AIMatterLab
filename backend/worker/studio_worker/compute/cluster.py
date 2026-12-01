@@ -282,6 +282,20 @@ def policy_digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
+def queue_dispatch_identity(target, policy):
+    if target is None:
+        return None
+    identity = {'id': target['id'], 'usage_class': target['usage_class']}
+    if target['usage_class'] == 'paid':
+        identity['conditions'] = policy['paid']['conditions']
+    return identity
+
+
+def roadmap_bound(run):
+    owner = (run.get('bound_invocation') or {}).get('owner') or {}
+    return owner.get('schema_version') == 2 and 'execution_id' in owner and 'snapshot_sha256' in owner
+
+
 def profile(value):
     p = dict(value)
     if isinstance(p.get("import_review"), dict) and p["import_review"].get("requires_review") is True:
@@ -682,8 +696,15 @@ class Clusters:
             return
         spec = {**run, "resources":{**run["resources"], "queue_target_id":run["queue_target_snapshot"]["id"]}}
         resolved, actual, target, policy = self.select_queue_target(project, current, spec)
-        if (target != run["queue_target_snapshot"] or policy_digest(policy) != run.get("queue_policy_digest") or
-                policy != run.get("queue_policy_snapshot") or actual != run["resources"] or
+        previous_policy = run.get('queue_policy_snapshot')
+        if roadmap_bound(run) and previous_policy is not None:
+            # The roadmap pins this target. Other grants and selection order
+            # are irrelevant; select_queue_target enforces today's limits.
+            compatible = (policy_digest(previous_policy) == run.get('queue_policy_digest') and
+                          queue_dispatch_identity(target, policy) == queue_dispatch_identity(run['queue_target_snapshot'], previous_policy))
+        else:
+            compatible = policy_digest(policy) == run.get('queue_policy_digest') and policy == previous_policy
+        if (target != run["queue_target_snapshot"] or not compatible or actual != run["resources"] or
                 any(resolved[key] != run["cluster_snapshot"][key] for key in ("environment", "activation", "limits", "queue"))):
             raise ValueError("Queue target or project queue policy changed; create a new reviewed draft")
 
@@ -1246,7 +1267,7 @@ elif r['engine'] in HOTHAM_PREDICTION_MODES:
                 add(".studio/studio_worker/"+name,data)
         return buffer.getvalue()
 
-    def submit(self, identifier, *, managed=None, timeout=90, monitor=None):
+    def submit(self, identifier, *, managed=None, timeout=90, monitor=None, _roadmap_context=None):
         scheduler = getattr(self.service, 'managed_schedules', None)
 
         def reviewed():
@@ -1261,6 +1282,9 @@ elif r['engine'] in HOTHAM_PREDICTION_MODES:
                 return None,None
             if r["status"] not in ("draft","ready"):
                 raise ValueError("Only an unsubmitted input snapshot can be submitted")
+            if roadmap_bound(r):
+                from studio_worker.workspace.roadmap_cluster import assert_bound_submission
+                assert_bound_submission(self.service, r, _roadmap_context)
             if r.get("managed_child"):
                 if scheduler is None or not scheduler.can_submit_child(r, managed):
                     raise PermissionError("Only the owning due schedule may submit this child")

@@ -92,10 +92,11 @@ class SchedulerMixin:
                 self.verify_snapshot(run)
                 link = run.get("studio_workflow_binding") or {}
                 if link.get("schema_version")==2:
-                    from studio_worker.workspace.roadmap_execution import RoadmapContext, records, check_version, check_run, check_fresh_outputs
+                    from studio_worker.workspace.roadmap_execution import RoadmapContext, records, check_version, check_run, check_fresh_outputs, check_dispatch_inputs
                     state,snapshot,node,active = records(self,RoadmapContext(link["execution_id"],link["step_id"],self._tool_workflow_token))
                     check_version(self,snapshot,node)
                     check_run(self,state,node,active,run)
+                    check_dispatch_inputs(self,state,snapshot,node,active)
                     check_fresh_outputs(run,node)
                 directory = Path(run["directory"])
                 token = secrets.token_hex(24)
@@ -120,6 +121,8 @@ class SchedulerMixin:
                     current_project = self.store.get("project", current["project_id"])
                     if current_project.get("revision", 0) != project.get("revision", 0):
                         continue
+                    if link.get('schema_version') == 2 and self.store.get('environment', current['environment_id']) != node['environment']:
+                        raise ValueError('Confirmed registered environment changed')
                     current_busy = self.store.runs_by_status("running", "unknown")
                     if ((allocated_gpu(current) is not None and any(allocated_gpu(value) == allocated_gpu(current) for value in current_busy)) or
                             sum(value["project_id"] == current["project_id"] for value in current_busy) + sum(

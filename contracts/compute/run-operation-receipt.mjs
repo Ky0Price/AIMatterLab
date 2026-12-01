@@ -1,6 +1,7 @@
 const failureStatuses=new Set(['blocked','failed','needs_human_auth','needs_worker_update','unknown']);
 const operationStates=new Set(['not_started','read_started','unconfirmed']);
 export const executionNotStartedPrefix='execution_not_started: ';
+export const observedClusterJobId=value=>typeof value==='string'&&/^[0-9]{1,40}$/.test(value);
 
 export function runOperationFailure(value){
  if(!failureStatuses.has(value?.status)||!operationStates.has(value.operation_state)||

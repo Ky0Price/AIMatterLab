@@ -18,6 +18,7 @@ import WorkflowEntrySummary from './WorkflowEntrySummary';
 import {keyWorkflowFields,workflowMissingTargets} from './workflow-entry-summary.mjs';
 import RoadmapExecutionPanel from './RoadmapExecutionPanel';
 import type {FrozenGroupView} from './roadmap-layout';
+import type {ToolGroupRecord} from '../../../contracts/dto/tools';
 import type {ToolWorkflowFocus} from "./useToolWorkflowNavigation";
 import ConsumerArtifactPicker from './ConsumerArtifactPicker';
 import ConsumerStageEditor from './ConsumerStageEditor';
@@ -41,6 +42,7 @@ import {normalizeSteps,missingRequirements,setParameter,fieldMissing,parameterVa
 
 import {invoke} from '../../api/studio';
 import {taskApi} from '../../api/task-client';
+import {toolGroups} from '../../api/tools';
 import {api} from '../../api/worker';
 import {type Environment} from '../../../contracts/dto/compute';
 import {type Run,type ClusterRun} from '../../../contracts/dto/runs';
@@ -59,6 +61,14 @@ import PygasTaskComposer,{taskHasComposition,type CompositionState} from "../pyg
 import {getLanguage,t} from "../../ui/i18n";
 import {useTaskPygasDirty} from "../pygas/pygas-local-draft";
 export default function AgentTaskPage({worker,task,environments,onReconnect,onBindDraft,onError,onRun,onCluster,onSetup,onReview,onRefresh,onDeploy,navigationBusy=false,toolWorkflowFocus,onOpenWorkflow,viewActive=true,onAgent,customCvInvoke,customProvider,onCustomDiscussion,importAsset,onMissingTool,onMissingToolQuestion,toolSetupRevision}:{customCvInvoke?:CustomCvInvoke;customProvider?:CustomProvider;onCustomDiscussion?:(request:{taskId:string;reason:'formula'|'stable_phase';includePrivate:boolean;entryId?:string})=>void;importAsset?:(request:{taskId:string})=>Promise<CompositionAssetImportResult>;onDeploy?:(id:string)=>void;navigationBusy?:boolean;toolWorkflowFocus?:ToolWorkflowFocus;onOpenWorkflow?:(runId:string)=>void;viewActive?:boolean;worker:boolean;onReconnect?:()=>void|Promise<void>;onBindDraft?:(id:string)=>void|Promise<void>;task:any;environments:Environment[];theme:string;onError:(e:unknown)=>void;onRun:(id:string)=>void;onCluster:(id:string)=>void;onSetup:(id:string)=>void;onAgent:(text:string)=>void;onReview:(task:any)=>void;onReplace:(run:Run)=>void;onRefresh:()=>void|Promise<void>;onMissingTool?:(task:any,tool:string)=>void;onMissingToolQuestion?:(task:any,tool?:string)=>void;toolSetupRevision?:string}){
+ const groupId=task.roadmap?.tool_group?.id,groupVersion=task.roadmap?.tool_group?.version;
+ const [boundGroup,setBoundGroup]=useState<ToolGroupRecord>();
+ useEffect(()=>{
+  if(!groupId||!groupVersion)return;
+  let current=true;
+  void toolGroups.read(groupId,groupVersion).then(record=>{if(current)setBoundGroup(record);},()=>{if(current)setBoundGroup(undefined);});
+  return ()=>{current=false;};
+ },[groupId,groupVersion]);
  const compositionOwner=task.id+':'+(task.composition?.graphPath||'auto'),hasComposition=taskHasComposition(task);
  const clusterRoadmap=task.deployment?.config?.target==='cluster'&&taskWorkerSource(task)?.binding.kind==='ssh';
  const noGraphPlanning=task.workflowVersion===2&&task.parameters?.engine==='pygas.build'&&typeof task.threadId==='string'&&!!task.threadId.trim()&&!hasComposition&&Array.isArray(task.parameters.files)&&task.parameters.files.length===0&&!task.inputBinding&&!(task.artifacts||[]).length;
@@ -171,8 +181,10 @@ export default function AgentTaskPage({worker,task,environments,onReconnect,onBi
  }
  return <div ref={pageRef} className="page agent-task-page" data-testid="agent-task-page">
  <WorkflowRoadmap key={task.id} taskId={task.id} name={task.name} roadmap={task.roadmap} parameters={parameters}
+  boundGroup={boundGroup?.id===groupId&&boundGroup?.version===groupVersion?boundGroup:undefined}
   group={worker&&frozenGroup?.taskId===task.id&&frozenGroup?.workspaceId===task.workspace?.id?frozenGroup?.record:undefined}
   fields={steps.flatMap(step=>step.fields.map(field=>field.key))} onField={locateRoadmapField} onDiscuss={onAgent}
+  onSaved={task.workflowVersion===2?onRefresh:undefined} editDisabled={!!(busy||saving||navigationBusy)}
   onPlan={()=>onAgent(t('请根据当前需求从目标产物倒推，在同一计算流程保存流程图，标出每次工具执行、输入来源和仍需我确认或提供的内容。'))}/>
  <WorkflowEntrySummary roadmap={task.roadmap} missing={missingTargets} requirementCount={requirements.length} manualEdits={task.manualEdits} onField={locateField} onRequirements={locateRequirements}/>
  {overviewFields.length>0&&<section className="workflow-key-parameters" data-testid="workflow-key-parameters" aria-label={t('关键参数')}><div className="workflow-summary-heading"><h3>{t('关键参数')}</h3><HelpTip label={t('关键参数')} content={t('点击参数定位并修改')}/></div><div className="workflow-summary-grid">{overviewFields.map(({step,field})=><button type="button" key={field.key} className={fieldMissing(field,parameters)?'parameter-needs-input':''} onClick={()=>locateField(step.id,field.key)}><span>{t(parameterDisplayLabel(field,task.manualEdits))}{field.unit&&' · '+field.unit}</span><strong>{fieldMissing(field,parameters)?t('待补充'):fieldSummary(field)}</strong></button>)}</div></section>}

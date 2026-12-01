@@ -127,21 +127,37 @@ def _verify_files(version):
             raise ValueError('The tested executable or supporting file changed: ' + str(install_root))
 
 
-def resolve_invocation(service, tool_id, parameters, *, environment_id=None, cluster_id=None, activation_id=None):
-    """Resolve an active template from the original worker, account, and environment."""
+def resolve_invocation(service, tool_id, parameters, *, project_id, environment_id=None, cluster_id=None, activation_id=None,
+                       queue=None, queue_target_id=None, registered_function=None):
+    """Resolve an active template for the project and its authenticated resource."""
+    if not isinstance(project_id, str) or not project_id:
+        raise ValueError('The reviewed project is required to resolve a resource tool')
     if not isinstance(tool_id, str) or not tool_id.startswith('private.') or not SLUG.fullmatch(tool_id[8:]):
         return None
     rows = sorted(service.store.list(ACTIVE), key=lambda row: row['activated_at'], reverse=True)
     matched = []
     for row in rows:
         target = row['target']
-        if (row['engine'] != tool_id or environment_id is not None and target['environment_id'] != environment_id or
+        if (row['engine'] != tool_id or target.get('project_id') != project_id or
+                environment_id is not None and target['environment_id'] != environment_id or
                 cluster_id is not None and target['cluster_id'] != cluster_id or
+                queue is not None and target['queue'] != queue or
+                (queue is not None or queue_target_id is not None) and target.get('queue_target_id') != queue_target_id or
                 activation_id is not None and row['id'] != activation_id):
             continue
-        verified_workspace(service, row['resource_id'], row['workspace_id'])
-        profile = service.store.get('cluster', target['cluster_id'])
-        assert_binding(service, profile)
+        if registered_function and any((row['version'].get('onboarding') or {}).get(key) != value
+                                       for key, value in registered_function.items()):
+            continue
+        try:
+            verified_workspace(service, row['resource_id'], row['workspace_id'])
+            profile = service.store.get('cluster', target['cluster_id'])
+            assert_binding(service, profile)
+        except (OSError, ValueError, RuntimeError):
+            if activation_id is not None:
+                raise
+            continue
+        if target.get('scheduler') and target['scheduler'] != profile['scheduler']:
+            continue
         effective = profile
         if target.get('queue_target_id'):
             effective = next((queue for queue in profile.get('queue_targets', [])
@@ -165,7 +181,10 @@ def resolve_invocation(service, tool_id, parameters, *, environment_id=None, clu
     return {'activationId':row['id'], 'catalogueSha256':row['catalogue_sha256'],
             'inputs':{key:(item['filename'],item['format']) for key,item in definition['inputs'].items()},
             'outputs':{key:(item['filename'],item['format']) for key,item in definition['outputs'].items()},
-            'argv':argv, 'version':row['version']}
+            'argv':argv, 'version':row['version'], 'target':dict(row['target']),
+            'resource_id':row['resource_id'], 'workspace_id':row['workspace_id'],
+            'definition_sha256':fingerprint(definition), 'template':definition['argv'],
+            'interpreter':definition.get('interpreter')}
 
 
 def registered_engines(service):

@@ -6,8 +6,9 @@ import {conversationTitle,validConversationName} from "../../../contracts/agent/
 
 import {isDeepStrictEqual} from 'node:util';
 import {normalizeSteps,workflowMissing,setParameter,parameterValue,fieldPath} from "../../../contracts/workflows/task-fields.mjs";
-import {analyzeRoadmap,validateRoadmap} from "../../../contracts/workflows/roadmap.mjs";
+import {analyzeRoadmap,validateRoadmap,withRoadmapPrerequisites} from "../../../contracts/workflows/roadmap.mjs";
 import {visibleUserText} from '../../../contracts/agent/user-message.mjs';
+import {redactTranscriptText} from '../../../contracts/agent/transcript-sanitizer.mjs';
 import {bindWorkflowInputFields} from '../../../contracts/workflows/task-input-fields.mjs';
 import {engineContracts} from '../../../contracts/tools/engine-contracts.mjs';
 
@@ -16,6 +17,10 @@ export function structuredResult(value){
 }
 function workflowSnapshotDigest(workflow){
  return createHash('sha256').update(JSON.stringify(workflow)).digest('hex');
+}
+function modelMissingFields(task){
+ const saved=Array.isArray(task.missingFields)?task.missingFields.filter(value=>typeof value==='string'):[];
+ try{return workflowMissing(task.steps||[],task.parameters||{},saved);}catch{return saved;}
 }
 export class TaskRecords{
  constructor(catalog,publish){this.catalog=catalog;this.publish=publish;this.active=new Map();this.turns=new Map();this.cache=new Map();this.deliveredWorkflowSnapshots=new Map();this.pendingSnapshots=new Map();}
@@ -103,6 +108,34 @@ export class TaskRecords{
   }
   return this.save(task);
  }
+ editRoadmap(value,owner,readGroup){
+  const allowed=['taskId','stepId','base','depends_on','components'];
+  if(!value||Object.keys(value).some(key=>!allowed.includes(key))||typeof value.stepId!=='string'||
+     !['depends_on','components'].some(key=>Object.hasOwn(value,key)))throw Error('Invalid roadmap edit');
+  const task=this.read(value.taskId);
+  if(task.workflowVersion!==2||!task.threadId||owner?.taskId!==task.id||owner.provider!==task.provider||owner.threadId!==task.threadId||
+     this.deleted(task.provider,task.threadId))throw Error('Open the conversation that owns this roadmap');
+  if(!task.roadmap||!isDeepStrictEqual(task.roadmap,value.base))throw Error('The roadmap changed. Reopen the step and review the latest draft');
+  const next=structuredClone(task.roadmap),step=next.steps.find(item=>item.id===value.stepId);
+  if(!step)throw Error('Unknown roadmap step');
+  if(Object.hasOwn(value,'depends_on'))step.depends_on=value.depends_on;
+  if(Object.hasOwn(value,'components')){
+   step.components=value.components;
+   delete step.runtime;delete step.runtime_labels;
+  }
+  const roadmap=validateRoadmap(next);
+  if(roadmap.tool_group&&readGroup){
+   let group;
+   try{group=readGroup(roadmap.tool_group);}catch{/* The saved reference can be restored independently of its conversation draft. */}
+   if(group)validateRoadmap(withRoadmapPrerequisites(roadmap,group.definition.steps));
+  }
+  if(isDeepStrictEqual(roadmap,task.roadmap))return task;
+  task.roadmap=roadmap;
+  task.parameterRevision=(task.parameterRevision||0)+1;
+  task.manualRoadmapRevision=task.parameterRevision;
+  task.review={status:'not_run'};
+  return this.save(task);
+ }
  /** Prepare owned workflow state before model-facing formatting. */
  prepareTurnState(provider,value){
   const {planningMode=false,studioTaskId,reviewMode=false,...params}=value;
@@ -119,6 +152,10 @@ export class TaskRecords{
   const workflow=task?{
    id:task.id,workflowVersion:task.workflowVersion,parameterRevision:task.parameterRevision,
    parameters:task.parameters,steps:task.steps,artifacts:task.artifacts,composition:task.composition,
+   originalRequest:typeof task.request==='string'?redactTranscriptText(task.request).slice(0,4000):undefined,
+   manualEdits:task.manualEdits||{},
+   missingFields:modelMissingFields(task),
+   reviewStatus:task.review?.status,
    ...(roadmap?{roadmap:task.roadmap,roadmapFindings:roadmap.findings,roadmapOrder:roadmap.order}:{}),
    ...(executionObservation?{executionObservation}:{}),
    ...(task.inputBinding?{inputBinding:{parameters:inputControlParameters(task.inputBinding.parameters)}}:{}),
@@ -214,7 +251,7 @@ export class TaskRecords{
      }
      parameters=protectGraphMirrors(task,parameters);
      if(task.workflowVersion===2)parameters=bindWorkflowInputFields(item.steps,parameters);
-     if(roadmap)task.roadmap=roadmap;
+     if(roadmap&&(!task.manualRoadmapRevision||(!turn.reviewMode&&task.manualRoadmapRevision<=turn.revision)))task.roadmap=roadmap;
      if(!isDeepStrictEqual(parameters,task.parameters)||!isDeepStrictEqual(item.steps,task.steps)){task.parameterRevision=(task.parameterRevision||0)+1;task.review={status:'not_run'};}
      task.name=item.name;task.parameters=parameters;task.steps=item.steps;task.plan=item.steps.map(v=>({step:typeof v==='string'?v:v.title,assistantStatus:'proposed'}));task.missingFields=workflowMissing(task.steps,parameters,item.missing_fields||[]);
      const c=this.conversation(provider,p.threadId);

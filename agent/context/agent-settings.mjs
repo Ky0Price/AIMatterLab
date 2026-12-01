@@ -39,6 +39,7 @@ const workspaceGuideFingerprints=[
  [4479,'3ff529bc45a11e2a6d7b2689476646bd2e06137c0967deff61d2c5bc6bcb3fe9'], // workspace guide used by the post-0.2.8 candidate
  [4524,'eb45f442be4d7c52c48401904bb0545e7fa80546837fbc99e9c3fcf2eb89550f'], // 0.2.10 runtime guide
  [4548,'cac10826fc5d297ddf7d9b6608c260905a25020b84402630a755fcfe84d71fea'], // 0.2.13 runtime guide
+ [4520,'2251d80fb083f5eb92eade9fe989a969b5c715df6cfa9e46bf1fbcd50445a146'], // 0.2.14 runtime guide
 ].sort(([leftLength],[rightLength])=>rightLength-leftLength);
 
 function workspaceNotes(text) {

@@ -9,7 +9,7 @@ import {isWorkspaceContext,visibleUserText} from "../../contracts/agent/user-mes
 
 import {ensureTaskAuthoring} from '../../backend/main/workspace/task-authoring.mjs';
 import {isConversationDraft} from '../../backend/main/workspace/workflow-draft-tool.mjs';
-import {formatPreparedTaskTurn} from '../context/task-turn-context.mjs';
+import {formatPreparedTaskTurn,formatConversationState} from '../context/task-turn-context.mjs';
 import {toolGuidanceTarget} from '../../backend/main/compute/tool-guidance-target.mjs';
 import {terminalOnlyTurn} from './terminal-turn.mjs';
 import {definitionContextMatches,ensureDefinitionContext} from './private-conversation-context.mjs';
@@ -135,7 +135,7 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
    if(ownedDraft){
     const workflow={...prepared.interaction.workflow,artifacts:[]};
     params=formatPreparedTaskTurn({params:{...prepared.params,input},interaction:{...prepared.interaction,workflow}});
-   }else params={...prepared.params,input:[...input,{type:'text',text:mode+taskContext}]};
+   }else params={...prepared.params,input:[...input,{type:'text',text:mode+taskContext+formatConversationState(prepared.interaction.conversationState)}]};
   }else params=taskRecords.prepareTurn(provider,params);
   check();await synchronize();
   if(definitionOnly)params=currentPrivateTurn(params,bound,{review:privateReview,planningMode:turnFlags.planningMode});

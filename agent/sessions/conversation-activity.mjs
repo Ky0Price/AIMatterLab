@@ -102,6 +102,9 @@ export function createConversationActivity({catalog,exists,publish=()=>{},termin
  function resolved(provider,threadId,id){
   if(live.get(key(provider,threadId))?.pending.delete(String(id)))publish();
  }
+ function pendingFor(provider,threadId){
+  return snapshot().find(row=>row.provider===provider&&row.threadId===threadId)?.pending??[];
+ }
  function event({provider,method,id,params={}}){
   const {threadId,turnId}=params;
   if(!knownOwner(provider,threadId))return;
@@ -167,5 +170,5 @@ export function createConversationActivity({catalog,exists,publish=()=>{},termin
    turn.tool=tool;publish();
   }
  }
- return {snapshot,markRead,event,resolved,forget};
+ return {snapshot,markRead,event,resolved,forget,pendingFor};
 }

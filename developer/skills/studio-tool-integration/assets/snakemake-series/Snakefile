@@ -1,0 +1,29 @@
+import hashlib
+import json
+import math
+from pathlib import Path
+from statistics import mean
+
+
+rule observe:
+    input: "series.txt"
+    output: "observations.json"
+    run:
+        raw = Path(input[0]).read_bytes()
+        values = [float(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+        if not values or not all(math.isfinite(value) for value in values):
+            raise ValueError("Expected at least one finite observation")
+        facts = {"values": values,
+                 "input_sha256": hashlib.sha256(raw).hexdigest(), "bytes_read": len(raw)}
+        Path(output[0]).write_text(json.dumps(facts, allow_nan=False), encoding="utf-8")
+
+
+rule summarize:
+    input: "observations.json"
+    output: "summary.json"
+    run:
+        facts = json.loads(Path(input[0]).read_text(encoding="utf-8"))
+        values = facts.pop("values")
+        facts["count"] = len(values)
+        facts["mean"] = mean(values)
+        Path(output[0]).write_text(json.dumps(facts, allow_nan=False) + "\n", encoding="utf-8")

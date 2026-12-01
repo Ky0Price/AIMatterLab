@@ -1,3 +1,5 @@
+import {observedClusterJobId} from '../../../contracts/compute/run-operation-receipt.mjs';
+
 /** Desktop index of resource use. Run states and execution receipts belong to their original worker. */
 const STYLE = 'compute-resource-style';
 const HISTORY = 'conversation-compute-history';
@@ -7,6 +9,12 @@ const paletteSize = 12;
 const scopeKey = (provider, threadId) => JSON.stringify([provider, threadId]);
 
 export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
+  let lastObservationStartedAt;
+  function nextObservationStartedAt(){
+    lastObservationStartedAt??=catalog.list(RUNS).reduce((latest,row)=>Math.max(latest,row.lastObservation?.startedAt||0),0);
+    lastObservationStartedAt=Math.max(Math.floor(now()*1000),lastObservationStartedAt+1);
+    return lastObservationStartedAt;
+  }
   function style(profile) {
     const profileId = profile.profileId || profile.id;
     const previous = catalog.get(STYLE, profileId);
@@ -36,13 +44,28 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
     const history = catalog.get(HISTORY, key) || {provider:scope.provider,threadId:scope.threadId,profileIds:[]};
     if (!history.profileIds.includes(resource.profileId)) catalog.put(HISTORY, key, {...history,profileIds:[...history.profileIds,resource.profileId]});
   }
-  function recordRun({scope,sourceId,kind,runId}) {
+  function recordRun({scope,sourceId,resourceId,kind,runId,observation,operation,observationStartedAt}) {
     if (!scope?.provider || !scope.threadId || !scope.projectId || !sourceId || !runId || !['run','cluster-run'].includes(kind)) throw Error('managed_run_identity_invalid');
     const id=runKey(scope,sourceId,runId), previous=catalog.get(RUNS,id);
     if(previous&&previous.kind!==kind)throw Error('managed_run_identity_changed');
-    if(!previous)catalog.put(RUNS,id,{provider:scope.provider,threadId:scope.threadId,taskId:scope.taskId??null,projectId:scope.projectId,sourceId,runId,kind});
+    const row=previous??{provider:scope.provider,threadId:scope.threadId,taskId:scope.taskId??null,projectId:scope.projectId,sourceId,runId,kind};
+    if(observation?.id===runId&&observation.kind===kind&&typeof resourceId==='string'&&
+       /^[a-z_]{1,64}$/.test(observation.status||'')&&Number.isSafeInteger(observationStartedAt)&&observationStartedAt>0&&
+       observationStartedAt>(previous?.lastObservation?.startedAt||0)){
+      const status=observation.status,jobId=observedClusterJobId(observation.job_id)?observation.job_id:undefined;
+      const at=Math.floor(now()*1000);
+      catalog.put(RUNS,id,{...row,lastObservation:{resourceId,status,...jobId?{jobId}:{},operation,at,startedAt:observationStartedAt}});
+    }else if(!previous)catalog.put(RUNS,id,row);
   }
   function runsFor(scope){return catalog.list(RUNS).filter(r=>['provider','threadId','projectId','taskId'].every(k=>(r[k]??null)===(scope[k]??null)));}
+  function modelObservations(scope,attempts=[]){
+    if(!scope.projectId)return [];
+    const prior=new Set(attempts.map(row=>runKey(row,row.sourceId,row.runId)));
+    return catalog.list(RUNS).filter(row=>row.lastObservation&&
+     (['provider','threadId','projectId','taskId'].every(field=>(row[field]??null)===(scope[field]??null))||prior.has(runKey(row,row.sourceId,row.runId))))
+      .sort((a,b)=>b.lastObservation.startedAt-a.lastObservation.startedAt)
+      .slice(0,12).map(({runId,kind,sourceId,lastObservation:{startedAt,...observation}})=>({runId,kind,sourceId,...observation}));
+  }
   function runKind(scope,sourceId,runId) {
     return catalog.get(RUNS,runKey(scope,sourceId,runId))?.kind;
   }
@@ -110,5 +133,5 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
     }
     return {resources,conversations:[...conversations.values()],sources:sources.map(source=>({...source,name:styles.get(source.profileId)?.label||source.kind}))};
   }
-  return {style,label:profileId=>catalog.get(STYLE,profileId)?.label,acquired,recordRun,runKind,runsFor,snapshot,forget(provider,threadId){catalog.remove(HISTORY,scopeKey(provider,threadId));}};
+  return {style,label:profileId=>catalog.get(STYLE,profileId)?.label,acquired,recordRun,runKind,runsFor,nextObservationStartedAt,modelObservations,snapshot,forget(provider,threadId){catalog.remove(HISTORY,scopeKey(provider,threadId));}};
 }

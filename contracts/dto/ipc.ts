@@ -12,7 +12,7 @@ import type {Run,ClusterRun} from './runs';
 import type {TaskEditRequest,TaskExecuteRequest,TaskInputReadRequest,TaskInputReadResult,TaskLinkRunRequest} from './workspace';
 import type {DeploymentContext,DeploymentDraftRequest,DeploymentSaveRequest,DeploymentProjectRequest,TaskRecord} from './deployment';
 import type {ToolWorkflowContext,ToolWorkflowCreate,ToolWorkflowReference,ToolWorkflowPrepare,ToolWorkflowExecute,ToolWorkflowRead,ToolWorkflowIndex,ToolWorkflowLocation} from './tool-workflows';
-import type {RoadmapPreview,RoadmapExecution,RoadmapMissingTools} from './roadmap-execution';
+import type {RoadmapEditRequest,RoadmapPreview,RoadmapExecution,RoadmapMissingTools} from './roadmap-execution';
 import type {ResourceToolRef,ResourceToolSetupRef,ResourceToolSetup,ResourceToolPlan,ResourceToolReview,ResourceToolFileRequest,ResourceToolDiscovery,ResourceToolLibrary,ResourceToolSourcePick} from './resource-tools';
 
 type Route<Request,Response>={request:Request;response:Response};
@@ -79,6 +79,7 @@ export interface StudioIpcMap {
  'updates.accessStatus':Route<Record<string,never>,UpdateAccess>;
  'updates.setAccess':Route<{source:UpdateSource;token:string|null},UpdateAccess>;
  'task.roadmap.preview':Route<{taskId:string;environments:Record<string,string>},RoadmapPreview|RoadmapMissingTools>;
+ 'task.roadmap.edit':Route<RoadmapEditRequest,TaskRecord>;
  'task.roadmap.confirm':Route<{taskId:string;snapshotSha256:string;environments:Record<string,string>},RoadmapExecution|null>;
  'task.roadmap.list':Route<{taskId:string},RoadmapExecution[]>;
  'task.roadmap.snapshot':Route<{taskId:string;executionId:string},RoadmapPreview>;

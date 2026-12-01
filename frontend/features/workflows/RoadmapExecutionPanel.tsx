@@ -4,15 +4,17 @@ import {EmptyState, ErrorState, LoadingState} from '../../ui/States';
 import Button from '../../ui/Button';
 import {useEffect,useRef,useState} from 'react';
 import type {TypedInvoke} from '../../../contracts/dto/ipc';
-import type {RoadmapExecution,RoadmapMissingTools,RoadmapPreview} from '../../../contracts/dto/roadmap-execution';
+import type {RoadmapExecution,RoadmapMissingTools,RoadmapNodeReceipt,RoadmapPreview} from '../../../contracts/dto/roadmap-execution';
 import {invoke} from '../../api/studio';
 import {deploymentApi} from '../../api/deployment-client';
 import {t} from '../../ui/i18n';
 import type {ToolWorkflowFocus} from './useToolWorkflowNavigation';
 
 const request:TypedInvoke=invoke;
-const stateNames:Record<string,string>={pending:'等待输入',running:'运行中',submitted:'已提交',passed:'通过',failed:'失败',unknown:'待核对',blocked:'受阻',needs_review:'待人工验收',unavailable:'尚无产物',cancelled:'已取消'};
+const stateNames:Record<string,string>={pending:'等待输入',running:'运行中',queued:'排队中',submitted:'已提交',succeeded:'已成功退出',passed:'通过',failed:'失败',unknown:'待核对',blocked:'受阻',needs_review:'待人工验收',unavailable:'尚无产物',cancelled:'已取消'};
 const stateText=(key:string)=>t(stateNames[key]||key);
+const portStatus={observed:'已观察文件',missing:'文件缺失',invalid:'解析或完整性检查失败'};
+const consumptionStatus={passed:'消费证明通过',failed:'消费证明检查失败',unobserved:'未记录消费证明'};
 
 type Props={taskId:string;revision:string;connected:boolean;disabled:boolean;configured:boolean;onRun:(id:string)=>void;focus?:ToolWorkflowFocus;
  nodes:{id:string;label:string}[];environments:{id:string;name:string}[];defaultEnvironment?:string;projectId?:string;cluster?:boolean;toolSetupRevision?:string;onMissingTool?:(tool:string)=>void;onMissingToolQuestion?:(tool?:string)=>void};
@@ -23,6 +25,9 @@ function Snapshot({review}:{review:RoadmapPreview}){
   {snapshot.workspace?.choice==='session'&&<p>{t('工作目录')} · <code dir="ltr">{snapshot.workspace.root}</code></p>}
   {snapshot.steps.map(node=><Disclosure key={node.id} summary={<>{node.label} · {node.tool} · {node.version.version.slice(0,12)}</>}>
    <p>{t('工具版本')} · {node.version.version}</p>{node.registered_function&&<p>{node.registered_function.function_id} · {node.registered_function.package_version}</p>}
+   {node.entry&&<p>{t(node.entry.kind==='native_adapter'?'原生执行适配':'已在资源上验证的工具入口')}{node.entry.kind==='resource_tool'&&<> · {node.entry.activation_id}</>}</p>}
+   {!!node.depends_on?.length&&<p>{t('先决步骤')} · {node.depends_on.map(id=>snapshot.steps.find(step=>step.id===id)?.label||id).join('、')}</p>}
+   {!!node.components?.length&&<p>{t('同次执行内调用')} · {node.components.map(component=>(component.label||component.id)+' ('+component.role+')').join('、')}</p>}
    <p>{t('计算环境')} · {node.environment.id} · {node.environment_sha256}</p>
    {node.target?.resources&&<p>{t('队列 / 分区')} · {node.target.resources.queue||node.target.resources.queue_target_id||t('调度器默认队列')}
     {node.target.resources.cpus!==undefined&&<> · {node.target.resources.cpus} CPU</>}{node.target.resources.gpus!==undefined&&<> · {node.target.resources.gpus} GPU</>}
@@ -33,6 +38,7 @@ function Snapshot({review}:{review:RoadmapPreview}){
    {Object.entries(node.outputs).map(([port,output])=><p key={port}>{port} → {output.resource} · {output.name}</p>)}</Disclosure>)}
   {Object.values(snapshot.initial).map(input=><p key={input.resource}>{input.resource} · {input.path} · {input.sha256}</p>)}
   {snapshot.goals.map(goal=><div key={goal.id}><strong>{goal.label}</strong>{goal.requirements?.map((line,i)=><p key={i}>{line} · {goal.checks?.filter(c=>c.requirement===line).map(c=>c.fact+' '+c.op+' '+c.value).join(' / ')||t('待人工验收')}</p>)}</div>)}
+  {snapshot.project_policy_sha256&&<p>{t('确认时的项目策略摘要')} · <code>{snapshot.project_policy_sha256}</code></p>}
   <p>SHA-256 · {review.snapshot_sha256}</p>
  </div>;
 }
@@ -46,6 +52,29 @@ function FrozenSnapshot({taskId,id,reload}:{taskId:string;id:string;reload:numbe
  },[open,taskId,id,review,reload]);
  return <Disclosure onToggle={e=>setOpen(e.currentTarget.open)} summary={<>{t('查看已冻结快照')}</>}>
   {error&&<Notice compact severity="error" >{error}</Notice>}{review&&<Snapshot review={review}/>}</Disclosure>;
+}
+function StepReceipt({id,node,onRun}:{id:string;node:RoadmapNodeReceipt;onRun:Props['onRun']}){
+ const runId=node.run_id;
+ const outputs=Object.entries(node.outputs||{});
+ return <div className="roadmap-step-receipt" data-testid={'roadmap-step-receipt-'+id}>
+  <div className="roadmap-receipt-heading"><strong>{id}</strong><span>{stateText(node.status)}</span>
+   {runId&&<button className="text-button" onClick={()=>onRun(runId)}>{node.job_id||runId}</button>}
+  </div>
+  {node.run_status&&<p>{t('实际作业状态')} · {stateText(node.run_status)}
+   {typeof node.exit?.exit_code==='number'&&<> · {t('退出码')} {node.exit.exit_code}</>}</p>}
+  {node.directory&&<Disclosure summary={t('工作目录')}><code>{node.directory}</code></Disclosure>}
+  {!node.outputs&&node.reason&&<p>{node.reason}</p>}
+  {!node.outputs&&node.run_status==='succeeded'&&<p>{t('未记录逐端口观察')}</p>}
+  {outputs.map(([port,output])=><Disclosure className="roadmap-port-receipt" key={port} data-testid={'roadmap-output-'+id+'-'+port}
+   summary={<>{port} → {output.resource} · {t(portStatus[output.status])}</>}>
+   {output.error&&<p>{output.error}</p>}
+   {output.sha256&&<><p><code dir="ltr">{output.path}</code></p><p>{output.format} · {output.size} B · <code>{output.sha256}</code></p></>}
+  </Disclosure>)}
+  {node.consumption&&<p data-testid={'roadmap-consumption-'+id}>{t(consumptionStatus[node.consumption.status])}
+   {node.consumption.error&&<> · {node.consumption.error}</>}</p>}
+  {node.consumed?.map(item=><p key={item.port}>{t('实际读取')} · {item.producer&&<>{item.producer.run_id} · {item.producer.step_id}.{item.producer.port} → </>}
+   {id}.{item.port} · {item.bytes_read} B · <code>{item.sha256}</code></p>)}
+ </div>;
 }
 export default function RoadmapExecutionPanel({taskId,revision,connected,disabled,configured,onRun,focus,nodes,environments,defaultEnvironment,projectId,cluster=false,toolSetupRevision,onMissingTool,onMissingToolQuestion}:Props){
  const [open,setOpen]=useState(false),[review,setReview]=useState<RoadmapPreview|null>(null),[history,setHistory]=useState<RoadmapExecution[]|null>(null),[historyError,setHistoryError]=useState('');
@@ -117,9 +146,8 @@ export default function RoadmapExecutionPanel({taskId,revision,connected,disable
   {history?.map(row=><section className="roadmap-receipt" key={row.id} aria-label={t('执行回执')} data-guide-target="roadmap-results"><h4>{stateText(row.status)} · {row.id.slice(0,12)}</h4>
    {row.directory&&<Disclosure summary={<>{t('本次运行目录')}</>}><code>{row.directory}</code></Disclosure>}
    <FrozenSnapshot taskId={taskId} id={row.id} reload={reload}/>
-   {Object.entries(row.nodes).map(([id,node])=><div key={id} className="roadmap-step-receipt"><div className="roadmap-receipt-heading"><strong>{id}</strong><span>{stateText(node.status)}</span>{node.run_id&&<button className="text-button" onClick={()=>onRun(node.run_id!)}>{node.job_id||node.run_id}</button>}</div>
-    {node.directory&&<Disclosure summary={<>{t('工作目录')}</>}><code>{node.directory}</code></Disclosure>}
-    {node.reason&&<p>{node.reason}</p>}{node.consumed?.map(item=><p key={item.port}>{t('实际读取')} · {item.producer&&<>{item.producer.run_id} · {item.producer.step_id}.{item.producer.port} → </>}{id}.{item.port} · {item.bytes_read} B · {item.sha256}</p>)}</div>)}
+   {row.project_policy_sha256&&<Disclosure summary={t('确认时的项目策略摘要')}><code>{row.project_policy_sha256}</code></Disclosure>}
+   {Object.entries(row.nodes).map(([id,node])=><StepReceipt key={id} id={id} node={node} onRun={onRun}/>)}
    {row.goals.map(goal=><Disclosure key={goal.resource} summary={<>{goal.label} · {stateText(goal.status)}</>}>{goal.artifact&&<p>{goal.artifact.path} · {goal.artifact.sha256}</p>}
     {goal.checks.map((check,i)=><p key={i}>{check.requirement} · {stateText(check.status)} {check.observed!==undefined&&JSON.stringify(check.observed)}</p>)}</Disclosure>)}
   </section>)}

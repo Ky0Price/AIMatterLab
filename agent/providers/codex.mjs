@@ -1,3 +1,4 @@
+import {managedComputeCapabilities} from '../../contracts/agent/managed-compute-capabilities.mjs';
 import {codexRuntime} from '../../desktop/platform/codex-runtime.mjs';
 import {createHash} from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -24,11 +25,6 @@ function nativeCatalogDiscovery(item){
   return item.server==='codex'&&resourceCatalogFields.has(item.tool)&&
     validCatalogSelection(item.arguments)&&item.arguments.server==null;
 }
-const managedToolApprovals=[
-  'list_compute_resources','acquire_compute_resource','release_compute_resource','run_compute_command',
-  'list_compute_terminals','read_compute_terminal','write_compute_terminal','inspect_compute_service',
-  'prepare_compute_run','read_compute_run_status','read_compute_run_log','validate_compute_run','submit_compute_run','cancel_compute_run',
-];
 const accountRequestMessages=Object.freeze({
   'account/read':'账户状态读取失败，请刷新账户状态后重试。',
   'account/login/start':'登录失败，请重新登录。',
@@ -127,7 +123,7 @@ export class CodexBridge extends EventEmitter {
       for(const tool of ['write_shared_terminal','scientific_skill_catalog','read_scientific_skill','inspect_pygas_catalog','read_runtime_guide','read_custom_cv','import_materials_project','create_structure','render_pygas_workflow','propose_custom_cv','present_task','draft_cluster_setup','prepare_cluster_run','prepare_run','resume_run','write_project_input','create_workflow','validate_run','submit_run','cancel_run','reconcile_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run'])
         args.push('-c','mcp_servers.gpusampling.tools.'+tool+'.approval_mode="approve"');
       // These are transport prompts. The main-owned tool still verifies the lease and operation.
-      if(this.managedApprovalAttached)for(const tool of managedToolApprovals)
+      if(this.managedApprovalAttached)for(const tool of managedComputeCapabilities.codexDesktopApproval)
         args.push('-c','mcp_servers.gpusampling.tools.'+tool+'.approval_mode="approve"');
       env.GSS_MCP_TOKEN = worker.tokens.mcp;
     }

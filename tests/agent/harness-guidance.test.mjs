@@ -122,6 +122,7 @@ test('workspace upgrades remove the longest shipped guide and preserve custom no
  // This fixture came from the 0.1.12 setup executable. Its last paragraph
  // was appended to the otherwise identical guide shipped with 0.1.11.
  const guide012=fs.readFileSync(new URL('../fixtures/workspace-guide-v0.1.12.md',import.meta.url),'utf8').trim();
+ const guide0214=fs.readFileSync(new URL('../fixtures/workspace-guide-v0.2.14.md',import.meta.url),'utf8').replaceAll('\r\n','\n').trim();
  const guide011=guide012.slice(0,guide012.lastIndexOf('\n\n'));
  const oldTail=guide012.slice(guide011.length).trim();
  const notes='## My diffraction notes\n\n    Preserve this indentation.\n\nRead the powder-indexing skill.';
@@ -131,7 +132,7 @@ test('workspace upgrades remove the longest shipped guide and preserve custom no
   assert.equal(workspaceAgentInstructions({directory}),expected);
   assert.equal(fs.readFileSync(file,'utf8'),body);
  }
- for(const guide of [guide011,guide012]){
+ for(const guide of [guide011,guide012,guide0214]){
   check(guide+'\n');
   check([guide,notes].join('\n\n').replaceAll('\n','\r\n')+'\r\n',notes);
  }

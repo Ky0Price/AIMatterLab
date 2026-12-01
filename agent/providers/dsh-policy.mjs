@@ -1,3 +1,4 @@
+import {managedComputeCapabilities} from '../../contracts/agent/managed-compute-capabilities.mjs';
 // Loaded only by the official DSH CLI in AIMatterLab's isolated profile.
 import {randomUUID} from 'node:crypto';
 
@@ -8,10 +9,7 @@ export const inject=['tools','systemPrompt','appReady','llm','agents'];
 const READ=new Set(['search_software_docs','read_software_docs','search_scientific_literature','project_skill_catalog','read_project_skill','write_project_skill','describe_engine','inspect_compute_resource','compute_readiness','discover_local_environments','read_project_input','read_pygas_workflow','read_custom_cv','scientific_skill_catalog','read_scientific_skill','diagnose_tools','suggest_parameters','search_materials_project','list_source_projects','inspect_source_project','inspect_pygas_catalog','inspect_environment_api','collect_cluster_artifacts','read_cluster_input','read_cluster_result','read_cluster_skill','cluster_browse','list_clusters','probe_cluster','cluster_run_status','cluster_read_log','list_workflows','list_projects','list_environments','list_runs','probe_environment','read_runtime_guide','run_status','read_log','collect_artifacts','inspect_asset','read_run_input','read_artifact','list_shared_terminals','read_shared_terminal','write_shared_terminal']);
 const DRAFT=new Set(['copy_project_inputs','find_local_input_files','import_workflow_input','draft_local_environment','propose_custom_cv','import_materials_project','create_structure','render_pygas_workflow','present_task','draft_cluster_setup','prepare_cluster_run','create_workflow','prepare_run','resume_run','write_project_input']);
 const EXECUTE=new Set(['validate_run','submit_run','cancel_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run','reconcile_run']);
-const MANAGED=new Set(['list_compute_resources','acquire_compute_resource','release_compute_resource','run_compute_command','list_compute_terminals','read_compute_terminal','write_compute_terminal','inspect_compute_service','prepare_compute_run','read_compute_run_status','read_compute_run_log','validate_compute_run','submit_compute_run','cancel_compute_run','list_task_schedules','task_schedule_status','attach_task_schedule','stop_task_schedule']);
-// The desktop resource controller checks the acquired resource and current project.
-// Planning a tool creates a reviewable draft. Starting it is a human-only action.
-for(const tool of ['list_resource_tools','discover_resource_tool_scripts','plan_resource_tool_setup','read_resource_tool_setup'])MANAGED.add(tool);
+const MANAGED=new Set(managedComputeCapabilities.dshVisible);
 const prefix='mcp__gpusampling__';
 export const DSH_QUESTION_TOOL=prefix+'ask_user_question';
 export const DSH_CONTROL_METHOD='studio/dshControl';
@@ -22,7 +20,7 @@ const questionSchema={type:'object',additionalProperties:false,required:['questi
  }}}
 }};
 const questionDescription='Ask the user to choose one option in the chat input area. Give distinct labels and optional short descriptions. A custom answer is also available. Wait for the submitted answer and continue the same task. Use when their choice is needed, not when the request already determines an option. Do not request credentials or use this tool to change authorization.';
-export function dshToolAllowed(name,workflow){return READ.has(name)||MANAGED.has(name)||['review_conversation_title','read_session_workspace','setup_base_workspace','draft_local_environment','draft_cluster_setup'].includes(name)||workflow===true&&(DRAFT.has(name)||EXECUTE.has(name));}
+export function dshToolAllowed(name,workflow){return READ.has(name)||MANAGED.has(name)||['review_conversation_title','setup_base_workspace','draft_local_environment','draft_cluster_setup'].includes(name)||workflow===true&&(DRAFT.has(name)||EXECUTE.has(name));}
 export function checkDshInventory(names,expected){if(!Array.isArray(names)||names.some(n=>typeof n!=='string'||!expected.has(n))||names.length!==expected.size||new Set(names).size!==expected.size)throw Error('DSH tool inventory differs from the verified AIMatterLab capability set');return names;}
 function send(method,params){process.stdout.write(JSON.stringify({jsonrpc:'2.0',method,params})+'\n');}
 const textResult=value=>({content:[{type:'text',text:JSON.stringify(value)}]});

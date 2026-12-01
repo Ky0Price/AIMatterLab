@@ -30,8 +30,9 @@ export function RoadmapGraphic({graph,mini=false,selected}:{graph:RoadmapDrawing
  };
  return <>
   <defs><marker id={arrow} markerWidth="5" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L5 3 L0 6Z" fill="context-stroke"/></marker></defs>
-  {graph.edges.map((edge,i)=><path key={i} d={edge.path} data-full-name={mini?undefined:graph.labels.get(edge.resource)}
-   className={'roadmap-edge'+(selected===edge.from||selected===edge.to?' highlighted':'')+(edge.from.startsWith('missing:')?' unresolved':'')} markerEnd={'url(#'+arrow+')'}/>)}
+  {graph.edges.map((edge,i)=><path key={i} d={edge.path} data-edge-kind={edge.kind}
+   data-full-name={mini?undefined:edge.kind==='data'?graph.labels.get(edge.resource):edge.label}
+   className={'roadmap-edge'+(edge.kind==='order'?' ordering':'')+(selected===edge.from||selected===edge.to?' highlighted':'')+(edge.from.startsWith('missing:')?' unresolved':'')} markerEnd={'url(#'+arrow+')'}/>)}
   {graph.nodes.map(node=>{
    const {kind,width:w,height:h}=node,step=kind==='step',Icon=roleStyle[kind].icon;
    return <g key={node.key} transform={`translate(${node.x} ${node.y})`}>
@@ -57,6 +58,16 @@ export function RoadmapGraphic({graph,mini=false,selected}:{graph:RoadmapDrawing
      const center=y+(top?-1:1)*(10+height/2);
      return <g key={side} className="roadmap-runtime" data-side={side} {...target(full,node.key,'同次执行内调用')}>
       <path className="runtime-link" d={`M${w/2} ${y}v${top?-10:10}`}/><circle cx={w/2} cy={y} r={2}/>
+      <rect x={(w-width)/2} y={center-height/2} width={width} height={height} rx={height/2}/>
+      {!mini&&<><Activity x={(w-width)/2+5} y={center-6} size={12}/><Name small name={name} x={(w-width)/2+21} y={center}/></>}
+     </g>;
+    })}
+    {node.components?.map((component,index,all)=>{
+     const {caption:name,label:full}=component;
+     const y=h+all.slice(0,index).reduce((offset,item)=>offset+companionHeight(item.caption),0);
+     const height=companionHeight(name)-12,width=name.width*.8+26,center=y+10+height/2;
+     return <g key={component.id} className="roadmap-runtime" data-component-role={component.role} {...target(full,node.key,'同次执行内调用')}>
+      <path className="runtime-link" d={`M${w/2} ${y}v10`}/><circle cx={w/2} cy={y} r={2}/>
       <rect x={(w-width)/2} y={center-height/2} width={width} height={height} rx={height/2}/>
       {!mini&&<><Activity x={(w-width)/2+5} y={center-6} size={12}/><Name small name={name} x={(w-width)/2+21} y={center}/></>}
      </g>;

@@ -347,7 +347,10 @@ handle('materials.status',()=>materials.status());
 handle('materials.key',({apiKey,remove=false})=>remove?materials.clear():materials.save(apiKey));
 handle('materials.search',({query})=>materials.search(query));
 handle('materials.import',value=>materials.import(value));
-taskRecords=new TaskRecords(catalog,event=>emit('studio:event',event));
+taskRecords=new TaskRecords(catalog,event=>emit('studio:event',event),{
+ computeState:owner=>managedWorkbench?.conversationComputeState(owner)??{},
+ pendingItems:(provider,threadId)=>chatActivity.pendingFor(provider,threadId),
+});
 const titleReviews=new ConversationTitleReviews(taskRecords,(text,{provider,threadId})=>{
  const bridge=agents.bridge(provider,threadId);
  return bridge?.cleanValue?.(text)??bridge?.clean?.(text)??redactTranscriptText(text,bridge?.transcriptSecrets);
@@ -380,7 +383,8 @@ const roadmapExecutions=createRoadmapController({worker,catalog,groups:toolGroup
   const result=await dialog.showMessageBox(window,{type:'question',buttons:en?['Cancel','Freeze and run']:['取消','冻结并执行'],defaultId:0,cancelId:0,
    message:en?'Run the reviewed workflow?':'按照已核对的流程执行？',detail:[snapshot.name,snapshot.original_request,snapshot.target.project_id+' / '+(snapshot.target.cluster_id||snapshot.target.environment_id),
     ...snapshot.workspace?.choice==='session'?[snapshot.workspace.root]:[],
-    snapshot.steps.map(node=>node.label+' ('+node.tool+')').join(' → '),...snapshot.goals.map(goal=>goal.label+' · '+(goal.requirements||[]).join(' / ')),review.snapshot_sha256].join('\n')});
+    ...snapshot.steps.map(node=>node.id+' · '+node.label+' ('+node.tool+')'+(node.depends_on?.length?' · '+(en?'Prerequisite steps':'先决步骤')+' '+node.depends_on.join(', '):'')),
+    ...snapshot.goals.map(goal=>goal.label+' · '+(goal.requirements||[]).join(' / ')),review.snapshot_sha256].join('\n')});
   trusted(event);return result.response===1;
  }});
 for(const action of ['preview','confirm','list','snapshot'])handle('task.roadmap.'+action,(data,event)=>roadmapExecutions[action](data,event));
@@ -688,7 +692,7 @@ agents.on('event',event=>{
  if(threadId&&event.method==='turn/completed')setImmediate(()=>conversationTerminals.finishDeferredService(event.provider,threadId));
 });
 registerWorkspaceTaskRoutes({
- records:taskRecords,catalog,worker,workflowContext,agents,handle,assertIdle:assertIdleAgent,authoringAuthorization,
+ records:taskRecords,catalog,worker,workflowContext,agents,handle,assertIdle:assertIdleAgent,authoringAuthorization,groups:toolGroups,
  getSettings:()=>settings,getLocalReview:()=>localReview,emit,
  chooseFile:async()=>{const value=await dialog.showOpenDialog(window,{properties:['openFile']});return value.canceled?null:value.filePaths[0];},
 });

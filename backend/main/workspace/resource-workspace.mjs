@@ -1,3 +1,4 @@
+import {managedComputeSetupNames} from '../../../contracts/agent/managed-compute-capabilities.mjs';
 /** Desktop records for the SSH account's confirmed root and actual session directories. */
 import {createHash, randomUUID} from 'node:crypto';
 import {posix} from 'node:path';
@@ -38,7 +39,7 @@ function receiptView(receipt, status) {
 }
 
 export const resourceSessionWorkspaceTool = {
-  name: 'read_session_workspace',
+  name: managedComputeSetupNames.workspace,
   description: 'Find the actual confirmed workfile path for this conversation on its compute resource. A conversation receives a directory when the first calculation workflow is confirmed. Returns the last confirmed path if offline. Pass a saved profile_id to select among this conversation’s resources. Does not create files or issue a job.',
   annotations: {readOnlyHint: true},
   inputSchema: {type: 'object', properties: {profile_id: {type: 'string', minLength: 1, maxLength: 200}}, additionalProperties: false},

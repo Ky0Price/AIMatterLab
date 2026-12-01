@@ -10,6 +10,7 @@ import {createHash} from 'node:crypto';
 import {Catalog} from "../../backend/main/workspace/catalog.mjs";
 import {createToolPackageRegistry} from "../../backend/main/tools/package-registry.mjs";
 import {managedToolSkillContext} from "../../agent/skills/managed-tool-context.mjs";
+import {bindResourceToolDefinition, functionToolId} from '../../backend/main/compute/resource-tool-definition.mjs';
 import {createReadPolicy,legacyGuidanceFacts} from "../../agent/skills/read-policy.mjs";
 
 const skill=fileURLToPath(new URL("../../developer/skills/studio-tool-integration",import.meta.url)),sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -64,6 +65,29 @@ test('standalone validation enforces optional defaults and actual inspection che
 
 test('the generator refuses an existing destination without modifying author files',t=>{
  const h=fixture(t);h.create();const before=sha(fs.readFileSync(path.join(h.output,'tool.json'))),rejected=h.run('create-cpu-reference.mjs','--output',h.output);assert.equal(rejected.status,1);assert.match(rejected.stderr,/already exists/);assert.equal(sha(fs.readFileSync(path.join(h.output,'tool.json'))),before);
+});
+
+test('both Snakemake functions register with independent ports and bind the exact Snakefile', t => {
+ const h=fixture(t,{fromZip:true});
+ const root=path.join(h.root,'snakemake-series-package');
+ const generated=h.run('create-snakemake-reference.mjs','--output',root);
+ assert.equal(generated.status,0,generated.stderr);
+ const record=h.registry.register({package_root:root});
+ assert.equal(record.tests.status,'not_run');
+ for(const feature of record.manifest.functions){
+  const action=feature.id.split('.')[1], port=feature.outputs[0];
+  const target=record.manifest.tests.cases.find(value=>value.function_id===feature.id);
+  const selection={package_ref:record.package_version,function_id:feature.id,test_case_id:target.id};
+  const draft={id:functionToolId(record.package_id,feature.id),interpreter:'python',
+   source:{kind:'git',commit:record.source_commit,executable:'series.py'},support_files:['Snakefile'],
+   inputs:{series:{filename:'series.txt',format:'text'}},outputs:{[port.id]:{filename:target.expected_outputs[0].path,format:port.format}},
+   argv:[action,'{input:series}','{output:'+port.id+'}'],test:{outputs:{[port.id]:{min_bytes:2}}}};
+  const binding=bindResourceToolDefinition(record,selection,draft);
+  assert.equal(binding.support.Snakefile,sha(fs.readFileSync(path.join(root,'source','Snakefile'))));
+  assert.equal(binding.source_commit,record.source_commit);
+  assert.throws(()=>bindResourceToolDefinition(record,selection,{...draft,argv:[action]}),/arguments differ/);
+ }
+ assert.equal(h.run('create-snakemake-reference.mjs','--output',root).status,1);
 });
 
 test('generated delivery Markdown links connect the registered snapshot to complete bounded manual/test context',async t=>{

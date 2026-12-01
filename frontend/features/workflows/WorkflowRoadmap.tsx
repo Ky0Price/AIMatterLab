@@ -6,8 +6,9 @@ import type {ToolGroupRecord} from '../../../contracts/dto/tools';
 import {t} from '../../ui/i18n';
 import {readPreference,writePreference} from '../../ui/preference-storage';
 import Tooltip from '../../ui/Tooltip';
-import {layoutFrozenGroup,layoutRoadmap,legacyRoadmap,type GraphNode,type RoadmapDrawing} from './roadmap-layout';
+import {layoutFrozenGroup,layoutRoadmap,legacyRoadmap,withFrozenGroupPrerequisites,type GraphNode,type RoadmapDrawing} from './roadmap-layout';
 import {RoadmapGraphic,roleStyle} from './RoadmapGraphic';
+import RoadmapStepEditor from './RoadmapStepEditor';
 import './workflow-roadmap.css';
 
 type Camera={scale:number;x:number;y:number};
@@ -27,7 +28,7 @@ function NameHint({hint,size,id}:{hint:Hint;size:Size;id:string}){
  return <div ref={ref} id={id} className="roadmap-name-hint" role="tooltip">{hint.text}</div>;
 }
 
-function NodeDetail({node,graph,fields,onField,onDiscuss,close}:{node:GraphNode;graph:RoadmapDrawing;fields:string[];onField:(field:string)=>void;onDiscuss:(text:string)=>void;close:()=>void}){
+function NodeDetail({node,graph,fields,onField,onDiscuss,close,edit}:{node:GraphNode;graph:RoadmapDrawing;fields:string[];onField:(field:string)=>void;onDiscuss:(text:string)=>void;close:()=>void;edit?:(id:string)=>void}){
  const {icon:Icon,label:role}=roleStyle[node.kind];
  const canLocate=node.field&&(fields.includes(node.field)||/^files\.\d+$/.test(node.field)&&fields.includes('files'));
  const ports=(side:'inputs'|'outputs')=>node[side].map(({port,resource})=><li key={port}>
@@ -42,15 +43,17 @@ function NodeDetail({node,graph,fields,onField,onDiscuss,close}:{node:GraphNode;
    {(['inputs','outputs'] as const).map(side=>node[side].length>0&&<div className="roadmap-detail-ports" key={side}>
     <strong>{t(side==='inputs'?'输入端口':'输出端口')}</strong><ul>{ports(side)}</ul></div>)}
    {node.runtime&&<p>{[t('同次执行内调用'),...Object.values(node.runtime).map(m=>m.id===m.label?m.label:m.label+' ('+m.id+')')].join(' · ')}</p>}
+   {!!node.components?.length&&<p>{[t('同次执行内调用'),...node.components.map(item=>item.label+' ('+item.role+')')].join(' · ')}</p>}
   </div>
-  {(canLocate||node.confirm)&&<div className="roadmap-detail-actions">
+  {(canLocate||node.confirm||edit&&node.kind==='step')&&<div className="roadmap-detail-actions">
+   {edit&&node.kind==='step'&&<Button type="button" onClick={()=>edit(node.key.slice(5))}>{t('编辑步骤依赖与组件')}</Button>}
    {canLocate&&<Button type="button"  onClick={()=>onField(node.field!)}>{t('定位参数')}</Button>}
    {node.confirm&&<Button type="button"  onClick={()=>onDiscuss([t(node.kind==='output'?'我确认把以下产物列入当前计算流程的交付目标':'我确认当前计算流程需要以下初始输入'),node.label+' ('+node.key+')',...(node.requirements||[])].join(' · '))}>{t('在对话中确认')}</Button>}
   </div>}
  </aside>;
 }
 
-function RoadmapCanvas({graph,bar,collapse,fields,onField,onDiscuss}:{graph:RoadmapDrawing;bar:ReactNode;collapse:ReactNode;fields:string[];onField:(field:string)=>void;onDiscuss:(text:string)=>void}){
+function RoadmapCanvas({graph,bar,collapse,fields,onField,onDiscuss,edit}:{graph:RoadmapDrawing;bar:ReactNode;collapse:ReactNode;fields:string[];onField:(field:string)=>void;onDiscuss:(text:string)=>void;edit?:(id:string)=>void}){
  const svg=useRef<SVGSVGElement>(null),hintId=useId();
  const [size,setSize]=useState<Size>({width:640,height:184,font:18});
  const [view,setView]=useState<Camera|'fit'|null>(null),[active,setActive]=useState(false),[selection,select]=useState('');
@@ -149,22 +152,26 @@ function RoadmapCanvas({graph,bar,collapse,fields,onField,onDiscuss}:{graph:Road
   </svg>
   {hint&&<NameHint hint={hint} size={size} id={hintId}/>}
  </div>
- {selected&&<NodeDetail node={selected} graph={graph} fields={fields} onField={onField} onDiscuss={onDiscuss}
+ {selected&&<NodeDetail node={selected} graph={graph} fields={fields} onField={onField} onDiscuss={onDiscuss} edit={edit}
   close={()=>{select('');svg.current?.querySelector<SVGElement>('[data-node-key="'+CSS.escape(selected.key)+'"]')?.focus({preventScroll:true});setHint(null);}}/>}
  </>;
 }
 
-export default function WorkflowRoadmap({taskId,name,roadmap,parameters,group,fields,onField,onPlan,onDiscuss}:{taskId:string;name:string;roadmap?:Roadmap;parameters:Record<string,unknown>;group?:ToolGroupRecord;fields:string[];onField:(field:string)=>void;onPlan:()=>void;onDiscuss:(text:string)=>void}){
+export default function WorkflowRoadmap({taskId,name,roadmap,parameters,group,boundGroup,fields,onField,onPlan,onDiscuss,onSaved,editDisabled=false}:{taskId:string;name:string;roadmap?:Roadmap;parameters:Record<string,unknown>;group?:ToolGroupRecord;boundGroup?:ToolGroupRecord;fields:string[];onField:(field:string)=>void;onPlan:()=>void;onDiscuss:(text:string)=>void;onSaved?:()=>void|Promise<void>;editDisabled?:boolean}){
  const savedPreference=readPreference('studio.roadmap.collapsed.'+taskId,true);
  const manualCollapse=useRef(savedPreference==='0'||savedPreference==='1');
  const [collapsed,setCollapsed]=useState(()=>savedPreference==='1');
  const [showFindings,setShowFindings]=useState(false);
  const [source,setSource]=useState('');
+ const [editing,setEditing]=useState('');
  const groupKey=group?.version?group.id+'@'+group.version:'',showGroup=!!groupKey&&source===groupKey;
  const graph=useMemo(()=>{
-  if(showGroup&&group)return layoutFrozenGroup(group.compiled);
+  if(showGroup&&group)return layoutFrozenGroup(group.compiled,group.definition_text??undefined);
+  if(roadmap&&(boundGroup||group))try{return layoutRoadmap(withFrozenGroupPrerequisites(roadmap,boundGroup||group),parameters);}catch(error){
+   const drawing=layoutRoadmap(roadmap,parameters);drawing.findings.push((error as Error).message);return drawing;
+  }
   const plan=roadmap||legacyRoadmap(parameters);return plan?layoutRoadmap(plan,parameters,roadmap?'task':'legacy'):null;
- },[showGroup,group,roadmap,parameters]);
+ },[showGroup,group,boundGroup,roadmap,parameters]);
  const header=useRef<HTMLElement>(null),toggleRef=useRef<HTMLButtonElement>(null),restoreFocus=useRef(false);
  useLayoutEffect(()=>{
   const element=header.current,parent=element?.parentElement;if(!element||!parent)return;
@@ -189,6 +196,7 @@ export default function WorkflowRoadmap({taskId,name,roadmap,parameters,group,fi
  function toggle(){
   manualCollapse.current=true;writePreference('studio.roadmap.collapsed.'+taskId,collapsed?'0':'1',true);restoreFocus.current=true;setCollapsed(!collapsed);setShowFindings(false);
  }
+ const editedStep=editing&&!showGroup?roadmap?.steps.find(step=>step.id===editing):undefined;
  const bar=<><h2>{t('计算流程图')}</h2>
   {graph&&graph.nodes.length>0&&<ul className="roadmap-legend" aria-label={t('节点类型')}>
    {(['input','step','output'] as const).filter(kind=>graph.nodes.some(node=>node.kind===kind||(kind==='input'&&node.kind==='missing'))).map(kind=>{
@@ -206,7 +214,8 @@ export default function WorkflowRoadmap({taskId,name,roadmap,parameters,group,fi
     {graph?.nodes.length?<svg aria-hidden="true" viewBox={`0 0 ${graph.width} ${graph.height}`}><RoadmapGraphic graph={graph} mini/></svg>:<span>{t('计算流程图')}</span>}<ChevronDown size={15}/></button></Tooltip>}
   </div>
   {!collapsed&&<section className="workflow-roadmap" aria-label={t('计算流程图')} data-testid="workflow-roadmap">
-   {graph?.nodes.length?<RoadmapCanvas key={showGroup?groupKey:'task'} graph={graph} fields={fields} bar={bar} collapse={collapse} onField={onField} onDiscuss={onDiscuss}/>:<><div className="roadmap-bar">{bar}{collapse}</div><p className="roadmap-empty">{t('待定义初始输入、工具执行和目标产物。')}</p></>}
+   {graph?.nodes.length?<RoadmapCanvas key={showGroup?groupKey:'task'} graph={graph} fields={fields} bar={bar} collapse={collapse} onField={onField} onDiscuss={onDiscuss} edit={onSaved&&roadmap&&!showGroup&&!editDisabled?setEditing:undefined}/>:<><div className="roadmap-bar">{bar}{collapse}</div><p className="roadmap-empty">{t('待定义初始输入、工具执行和目标产物。')}</p></>}
+   {editedStep&&roadmap&&onSaved&&<RoadmapStepEditor key={editedStep.id} taskId={taskId} plan={roadmap} step={editedStep} close={()=>setEditing('')} onSaved={onSaved} disabled={editDisabled}/>}
    {showFindings&&graph&&<div className="roadmap-findings" role="region" aria-label={t('待明确')}><ul>{graph.findings.map((message,index)=><li key={index}>{message}</li>)}</ul></div>}
   </section>}
  </header>;

@@ -144,10 +144,10 @@ printf '%s;fixture\\n' "$$"
         self.assertEqual(active['test']['outputs']['report']['checks'],{key:'passed' for key in ('min_bytes','contains','json','json_keys')})
         skill=self.call('skill',self.ref(active))
         self.assertEqual(sha(skill['body'].encode()),skill['sha256'])
-        invocation=resolve_invocation(self.service,'private.example',{},environment_id='cluster:slurm1',cluster_id='slurm1')
+        invocation=resolve_invocation(self.service,'private.example',{},project_id='research',environment_id='cluster:slurm1',cluster_id='slurm1')
         self.assertEqual(invocation['outputs'],{'report':('report.json','json')})
         self.assertEqual(invocation['argv'][1:], [candidate['path'],'report.json'])
-        self.assertIsNone(resolve_invocation(self.service,'private.example',{},environment_id='somewhere-else'))
+        self.assertIsNone(resolve_invocation(self.service,'private.example',{},project_id='research',environment_id='somewhere-else'))
         with self.assertRaises(PermissionError):
             self.call('status',{**self.ref(active),'resource_id':'f'*64})
         setup=self.plan('existing',definition,'fixture-02',candidate=pick,prior_run_id=active['test']['run_id'])
@@ -288,11 +288,13 @@ printf '%s;fixture\\n' "$$"
         self.start(setup)
         row=self.wait(setup,('active','failed'))
         self.assertEqual(row['status'],'active',row)
-        invocation=resolve_invocation(self.service,'private.example',{},environment_id='cluster:slurm1')
+        invocation=resolve_invocation(self.service,'private.example',{},project_id='research',environment_id='cluster:slurm1')
         self.assertEqual(invocation['argv'][0],python)
 
     def test_activated_private_tool_feeds_a_scientific_node_across_worker_restart(self):
+        from studio_worker.tools import trajectory_density
         from studio_worker.workspace import resource_workspace
+        from studio_worker.workspace.group_contract import group_version
         from studio_worker.workspace.roadmap_execution import RoadmapExecutions
         fixture = ('1\nTime=1 Lattice="2 0 0 0 2 0 0 0 2" pbc="T T T" '
                    'Properties=species:S:1:pos:R:3\nH 0 0 0\n')
@@ -346,7 +348,48 @@ printf '%s;fixture\\n' "$$"
         project['policy']['engines']+=['private.write-frames','trajectory.density']
         self.service.register_project(project)
 
+        standalone=executor.preview(plan)
+        private=standalone['snapshot']['steps'][0]
+        self.assertEqual(private['entry']['activation_id'], active['activation_id'])
+        self.assertEqual(private['entry']['test_target']['environment_id'], 'cluster:slurm1')
+        self.assertEqual(private['entry']['ports']['outputs'], {'frames':['frames.xyz','extxyz']})
+        self.assertEqual(private['argv'][-2:], [str(program), 'frames.xyz'])
+
+        group_definition = {'schema_version':1, 'id':'trajectory-pipeline', 'name':'Trajectory pipeline', 'inputs':[],
+            'steps':[
+                {'id':'write', 'tool_id':'write-frames', 'function_id':'structure.fixture',
+                 'package_version':onboarding['package_version'], 'inputs':{}},
+                {'id':'analyze', 'tool_id':'density', 'function_id':'density', 'package_version':'b'*64,
+                 'inputs':{'trajectory':{'step_id':'write','port_id':'frames'}}},
+            ], 'outputs':[{'id':'series','step_id':'analyze','port_id':'density'}]}
+        text = json.dumps(group_definition)
+        graph['tool_group'] = {'id':group_definition['id'], 'version':group_version(text)}
+        plan['tool_group'] = {'definition_text':text, 'features':{
+            'write':{key:onboarding[key] for key in ('function_id','package_version','source_commit','manifest_sha256')} | {
+                'engine':'installation.check', 'command':['{python}','{entrypoint}','{frames}'],
+                'entrypoint_sha256':onboarding['entrypoint'], 'inputs':{},
+                'outputs':{'frames':{'type':'file','format':'extxyz'}}, 'parameters':{}, 'parameter_ids':[]},
+            'analyze':{'engine':'trajectory.density', 'function_id':'density', 'package_version':'b'*64,
+                'source_commit':'d'*40, 'manifest_sha256':'e'*64, 'entrypoint_sha256':file_receipt(trajectory_density.__file__)['sha256'],
+                'command':['{python}','-I','{entrypoint}'], 'inputs':{'trajectory':{'type':'file','format':'extxyz'}},
+                'outputs':{'density':{'type':'file','format':'density.csv'}}, 'parameters':{}, 'parameter_ids':[]},
+        }}
+        changed = deepcopy(plan)
+        changed['tool_group']['features']['write']['command'][-1] = 'different.xyz'
+        with self.assertRaisesRegex(ValueError, 'equivalent registered executable adapter'):
+            executor.preview(changed)
+        changed = deepcopy(plan)
+        changed['tool_group']['features']['write']['outputs']['frames']['format'] = 'json'
+        with self.assertRaisesRegex(ValueError, 'file ports differ'):
+            executor.preview(changed)
+        changed = deepcopy(plan)
+        changed['tool_group']['features']['write']['entrypoint_sha256'] = 'f'*64
+        self.assertEqual(executor.preview(changed)['missing_tools'][0]['step_id'],'write')
         preview=executor.preview(plan)
+        grouped=preview['snapshot']['steps'][0]
+        self.assertEqual(grouped['argv'], private['argv'])
+        self.assertEqual(grouped['entry'], private['entry'])
+        self.assertEqual(grouped['registered_function']['function_id'], 'structure.fixture')
         workspace=resource_workspace.session(self.service,{**self.source,'date':'2026-11-20',**owner},allocate=True)
         request={'plan':plan,'snapshot_sha256':preview['snapshot_sha256'],'workspace_receipt':workspace}
         state=executor.confirm(request)
@@ -356,7 +399,7 @@ printf '%s;fixture\\n' "$$"
         self.start(update)
         newer=self.wait(update,('active','failed'))
         self.assertEqual(newer['status'],'active',newer)
-        self.assertEqual(resolve_invocation(self.service,'private.write-frames',{})['activationId'],newer['activation_id'])
+        self.assertEqual(resolve_invocation(self.service,'private.write-frames',{},project_id='research')['activationId'],newer['activation_id'])
 
         executor.advance(identifier)
         state=executor.confirm(request)
@@ -478,14 +521,14 @@ printf '%s;fixture\\n' "$$"
 
         # Formal invocation enforces required params, declared default (300, NOT test 500), and strict integer type.
         with self.assertRaisesRegex(ValueError, 'Missing required parameter: steps'):
-            resolve_invocation(self.service, 'private.' + id_a, {}, environment_id='cluster:slurm1')
+            resolve_invocation(self.service, 'private.' + id_a, {}, project_id='research', environment_id='cluster:slurm1')
         with self.assertRaisesRegex(ValueError, 'Unknown or incompatible parameter: steps'):
-            resolve_invocation(self.service, 'private.' + id_a, {'steps': 1.5}, environment_id='cluster:slurm1')
+            resolve_invocation(self.service, 'private.' + id_a, {'steps': 1.5}, project_id='research', environment_id='cluster:slurm1')
         with self.assertRaisesRegex(ValueError, 'Unknown or incompatible parameter: steps'):
-            resolve_invocation(self.service, 'private.' + id_a, {'steps': True}, environment_id='cluster:slurm1')
-        inv_a = resolve_invocation(self.service, 'private.' + id_a, {'steps': 4}, environment_id='cluster:slurm1')
+            resolve_invocation(self.service, 'private.' + id_a, {'steps': True}, project_id='research', environment_id='cluster:slurm1')
+        inv_a = resolve_invocation(self.service, 'private.' + id_a, {'steps': 4}, project_id='research', environment_id='cluster:slurm1')
         self.assertEqual(inv_a['argv'][-3:], ['4', '300', 'report.json'])
-        inv_b = resolve_invocation(self.service, 'private.' + id_b, {}, environment_id='cluster:slurm1')
+        inv_b = resolve_invocation(self.service, 'private.' + id_b, {}, project_id='research', environment_id='cluster:slurm1')
         self.assertEqual(inv_b['activationId'], active_b['activation_id'])
 
         # Legacy flat integer defaults also reject floats like 1.5.
@@ -504,10 +547,104 @@ printf '%s;fixture\\n' "$$"
         colliding['activated_at'] = time.time() + 10
         self.service.store.put(ACTIVE, colliding)
         with self.assertRaisesRegex(ValueError, 'Multiple functions share engine'):
-            resolve_invocation(self.service, 'private.' + id_a, {'steps': 4}, environment_id='cluster:slurm1')
+            resolve_invocation(self.service, 'private.' + id_a, {'steps': 4}, project_id='research', environment_id='cluster:slurm1')
         # An explicit frozen activation_id still resolves cleanly.
-        frozen = resolve_invocation(self.service, 'private.' + id_a, {'steps': 4}, environment_id='cluster:slurm1', activation_id=active_a['activation_id'])
+        frozen = resolve_invocation(self.service, 'private.' + id_a, {'steps': 4}, project_id='research',
+                                    environment_id='cluster:slurm1', activation_id=active_a['activation_id'])
         self.assertEqual(frozen['activationId'], active_a['activation_id'])
+
+    def test_roadmap_binds_exact_private_function_and_rechecks_the_frozen_target(self):
+        # Exercise stored activation resolution and graph review independently of the scheduler kernel.
+        from studio_worker.tools.resource_tools import ACTIVE, _closure, environment_hash
+        from studio_worker.workspace.group_contract import group_version
+        from studio_worker.workspace.roadmap_execution import RoadmapExecutions
+        from studio_worker.workspace.roadmap_invocation import verify_resource_invocation
+        program = self.root / 'active.py'
+        program.write_text('print(1)\n')
+        manifest = {'argv':['{param:frames}', '{output:report}'], 'interpreter':'python', 'inputs':{},
+                    'parameters':{'frames':1}, 'outputs':{'report':{'filename':'report.json','format':'json'}}}
+        onboarding = {'package_id':'fixture', 'function_id':'report', 'package_version':sha(b'fixture-package'),
+                      'manifest_sha256':sha(b'fixture-manifest'), 'source_commit':'c'*40, 'entrypoint':file_receipt(program)['sha256']}
+        profile = self.service.store.get('cluster','slurm1')
+        prefix, version = _closure(str(program), file_receipt(program), {}, 'python', profile, [])
+        activation_id = sha(b'reviewed fixture')
+        record = {**self.source, 'id':activation_id, 'engine':'private.fixture--report',
+                  'target':{'project_id':'research','cluster_id':'slurm1','environment_id':'cluster:slurm1','queue':'short','scheduler':'slurm'},
+                  'environment_sha256':environment_hash(profile), 'version':{**version,'version':'1','activation_id':activation_id,'onboarding':onboarding},
+                  'manifest':manifest, 'catalogue_sha256':sha(b'fixture catalogue'), 'activated_at':1, 'command_prefix':prefix}
+        self.service.store.put(ACTIVE,record)
+        other_id = sha(b'different version fixture')
+        self.service.store.put(ACTIVE,{**record,'id':other_id,'activated_at':2,'version':{**record['version'],
+            'activation_id':other_id,'onboarding':{**onboarding,'package_version':sha(b'other package version')}}})
+        project = self.service.store.get('project','research')
+        project['policy']['engines'].append(record['engine'])
+        self.service.register_project(project)
+        other_project = 'other-research'
+        self.service.register_project({'id':other_project,'name':'Other fixture project','policy':deepcopy(project['policy'])})
+        foreign_id = sha(b'other project fixture')
+        self.service.store.put(ACTIVE,{**record,'id':foreign_id,'activated_at':3,
+            'target':{**record['target'],'project_id':other_project},
+            'version':{**record['version'],'activation_id':foreign_id}})
+        other_queue_id = sha(b'other legacy queue fixture')
+        self.service.store.put(ACTIVE,{**record,'id':other_queue_id,'activated_at':4,
+            'target':{**record['target'],'queue':'other'},
+            'version':{**record['version'],'activation_id':other_queue_id}})
+        stale_workspace_id = sha(b'activation with old workspace')
+        self.service.store.put(ACTIVE,{**record,'id':stale_workspace_id,'activated_at':5,
+            'workspace_id':sha(b'no longer registered fixture workspace'),
+            'version':{**record['version'],'activation_id':stale_workspace_id}})
+        step = {'id':'report','tool':record['engine'],'label':'Report','inputs':[],'outputs':[{'port':'report','resource':'report'}]}
+        roadmap = {'schema_version':1,'resources':[{'id':'report','label':'Report'}],'inputs':[],'steps':[step],'outputs':['report']}
+        plan = {'task_id':'fixture','name':'Fixture','original_request':'Review the report','revision':1,'roadmap':roadmap,'parameters':{},
+                'target':{'cluster_id':'slurm1','project_id':'research','gpu':0,'max_seconds':10,'resources':{'cpus':1,'memory_mb':32,'gpus':0},
+                          'conversation':{'provider':'codex','thread_id':'fixture'}}}
+        api = RoadmapExecutions(self.service)
+        standalone = api.preview(plan)['snapshot']['steps'][0]
+        self.assertEqual(standalone['entry']['activation_id'],other_id)
+        self.assertEqual(standalone['entry']['resource_id'],self.source['resource_id'])
+        self.assertEqual(standalone['entry']['workspace_id'],self.source['workspace_id'])
+        foreign_plan = {**plan,'target':{**plan['target'],'project_id':other_project}}
+        self.assertEqual(api.preview(foreign_plan)['snapshot']['steps'][0]['entry']['activation_id'],foreign_id)
+        other_queue_plan = {**plan,'target':{**plan['target'],'resources':{**plan['target']['resources'],'queue':'other'}}}
+        self.assertEqual(api.preview(other_queue_plan)['snapshot']['steps'][0]['entry']['activation_id'],other_queue_id)
+        self.assertIsNone(resolve_invocation(self.service,record['engine'],{},project_id='research',queue='short',activation_id=other_queue_id))
+        self.assertIsNone(resolve_invocation(self.service,record['engine'],{},project_id='research',queue_target_id='opt-in-short'))
+        with self.assertRaisesRegex(ValueError,'Unknown resource-workspace'):
+            resolve_invocation(self.service,record['engine'],{},project_id='research',queue='short',activation_id=stale_workspace_id)
+        self.assertIsNone(resolve_invocation(self.service,record['engine'],{},project_id='research',activation_id=foreign_id))
+        verify_resource_invocation(self.service,{**standalone,'entry':None},standalone['environment'])
+        definition = {'schema_version':1,'id':'report','name':'Fixture','inputs':[],
+                      'steps':[{'id':'report','tool_id':'fixture','function_id':'report','package_version':onboarding['package_version'],
+                                'inputs':{},'parameters':{'frames':2}}],
+                      'outputs':[{'id':'report','step_id':'report','port_id':'report'}]}
+        definition_text = json.dumps(definition)
+        roadmap['tool_group'] = {'id':'report','version':group_version(definition_text)}
+        feature = {key:onboarding[key] for key in ('package_version','source_commit','manifest_sha256','function_id')}
+        feature.update(engine='installation.check',entrypoint_sha256=onboarding['entrypoint'],
+                       command=['{python}','{entrypoint}','{frames}','{report}'],inputs={},outputs={'report':{'type':'file','format':'json'}},
+                       parameters={'frames':2},parameter_ids=['frames'])
+        plan['tool_group'] = {'definition_text':definition_text,'features':{'report':feature}}
+        node = api.preview(plan)['snapshot']['steps'][0]
+        self.assertEqual(node['entry']['activation_id'],activation_id)
+        self.assertEqual(node['argv'],[*prefix,'2','report.json'])
+        self.assertEqual(node['entry']['ports']['outputs'],{'report':['report.json','json']})
+        verify_resource_invocation(self.service,node,node['environment'])
+        with self.assertRaisesRegex(ValueError,'activation, ports or command changed'):
+            verify_resource_invocation(self.service,{**node,'target':foreign_plan['target']},node['environment'])
+        changed = deepcopy(plan)
+        changed['tool_group']['features']['report']['command'][-1] = 'another-report.json'
+        with self.assertRaisesRegex(ValueError,'equivalent registered executable adapter'):
+            api.preview(changed)
+        changed = deepcopy(plan)
+        changed['tool_group']['features']['report']['outputs']['report']['format'] = 'csv'
+        with self.assertRaisesRegex(ValueError,'file ports differ'):
+            api.preview(changed)
+        with self.assertRaisesRegex(ValueError,'activation, ports or command changed'):
+            verify_resource_invocation(self.service,{**node,'argv':[*prefix,'1','report.json']},node['environment'])
+        self.service.store.put(ACTIVE,{**record,'target':{**record['target'],'queue':'different'}})
+        with self.assertRaisesRegex(ValueError,'activation, ports or command changed'):
+            verify_resource_invocation(self.service,node,node['environment'])
+        self.assertEqual(self.submission_count(),0)
 
     def test_git_blob_cross_platform_crlf_and_undeclared_helper_tampering(self):
         git = shutil.which('git')
@@ -551,7 +688,7 @@ printf '%s;fixture\\n' "$$"
         self.assertEqual(active['status'], 'active', active)
 
         # Clean invocation resolves while helper.py is untouched.
-        resolved = resolve_invocation(self.service, 'private.helper-tool', {}, environment_id='cluster:slurm1')
+        resolved = resolve_invocation(self.service, 'private.helper-tool', {}, project_id='research', environment_id='cluster:slurm1')
         self.assertIsNotNone(resolved)
         self.assertTrue(resolved['version'].get('install_tree_sha256'))
 
@@ -559,7 +696,7 @@ printf '%s;fixture\\n' "$$"
         install_root = Path(active['install_root'])
         (install_root / 'helper.py').write_bytes(b'VALUE = 999\n')
         with self.assertRaisesRegex(ValueError, 'supporting file changed'):
-            resolve_invocation(self.service, 'private.helper-tool', {}, environment_id='cluster:slurm1')
+            resolve_invocation(self.service, 'private.helper-tool', {}, project_id='research', environment_id='cluster:slurm1')
 
 
 class ExecutionSkillProvenanceTest(unittest.TestCase):

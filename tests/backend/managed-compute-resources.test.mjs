@@ -14,6 +14,9 @@ import {assertRendererWorkerRoute} from '../../contracts/transport-policy.mjs';
 import {developerComputeAccess} from '../../backend/main/compute/developer-compute-access.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools.mjs';
+import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
+import {createConversationActivity} from '../../backend/main/compute/conversation-activity.mjs';
+import {TaskRecords} from '../../agent/sessions/task-records.mjs';
 
 const profile=(id,name)=>({id,kind:'ssh',version:1,name,host:'private-'+id+'.invalid',username:'private-user',port:22,
  ssh_client:'/usr/bin/ssh',distribution:'Private WSL',mode:'interactive',identity_file:'/secret/key',proxy_jump:[],via:[]});
@@ -880,7 +883,7 @@ test('hosted reuse reports manifest differences before an explicit in-place serv
 
 test('run mutations check exact source, active project grant, user intent and known canonical state before dispatch',async t=>{
  const dispatched=[],runStates=new Map(),f=fixture(t),held=deferred(),entered=deferred();
- let authorized=false,monitorAvailable=true,authenticated=false,approve;
+ let authorized=false,monitorAvailable=true,authenticated=false,projectGranted=true,approve;
  const workerBinding={kind:'ssh',root:'/fixture/worker',hostIdentity:{hostname:'fixture',uid:100,machineId:'fixture'}};
  const services={async ssh(resource){
   const id=resource.profileId,clusterId='cluster-'+id,cluster={id:clusterId,version:1,transport_kind:'ssh-service-local'};
@@ -889,7 +892,7 @@ test('run mutations check exact source, active project grant, user intent and kn
    async forward(method,target,data,mcp,_timeout,check){
     const observed=monitorAvailable?health:{...health,managed_submit_monitor_schema:undefined};
     check?.(observed);
-    if(target==='/api/projects')return {status:200,data:[{id:'project',policy:{clusters:[clusterId]}}]};
+    if(target==='/api/projects')return {status:200,data:projectGranted?[{id:'project',policy:{clusters:[clusterId]}}]:[]};
     if(target==='/api/clusters')return {status:200,data:[cluster]};
     if(target==='/api/cluster/profile')return {status:200,data:{...cluster,service_binding:{root:workerBinding.root,...workerBinding.hostIdentity}}};
     if(target==='/api/cluster/observation')return {status:200,data:structuredClone(runStates.get(data.run_id))};
@@ -921,6 +924,10 @@ test('run mutations check exact source, active project grant, user intent and kn
  const mutation=(id,name,runId='run-'+id,extra)=>manager.serviceRequest(f.owner,{resourceId:'ssh:'+id,method:'POST',target:'/mcp',mcp:true,
   data:{jsonrpc:'2.0',id:'fixture',method:'tools/call',params:{name,arguments:{run_id:runId,...extra}}}});
  runStates.set('run-A',{id:'run-A',project_id:'project',cluster_id:'cluster-A',status:'draft'});
+ await assert.rejects(manager.serviceRequest(f.owner,{resourceId:'ssh:A',expectedSourceId:'replaced-worker',
+  method:'POST',target:'/mcp',mcp:true,onDispatch:()=>assert.fail('Rebound service did not match the expected source'),
+  data:{jsonrpc:'2.0',id:'fixture',method:'tools/call',params:{name:'cluster_run_status',arguments:{run_id:'run-A'}}},
+ }),/service_changed/);
  await assert.rejects(mutation('A','submit_cluster_run'),/run_intent_required/);
  authorized=true;
  await assert.rejects(mutation('B','submit_cluster_run','run-A'),/run_source_changed/);
@@ -966,6 +973,170 @@ test('run mutations check exact source, active project grant, user intent and kn
  approve=()=>()=>true;
  assert.equal((await mutation('A','validate_cluster_run',run.id)).status,200);
  assert.equal(dispatched.at(-1).arguments.run_id,run.id);
+ const beforeRevocation=dispatched.length,review=deferred(),decision=deferred();
+ approve=()=>{review.resolve();return decision.promise;};
+ const revoked=assert.rejects(mutation('A','validate_cluster_run',run.id),/project_grant_required/);
+ await review.promise;
+ projectGranted=false;
+ decision.resolve(()=>true);
+ await revoked;
+ assert.equal(dispatched.length,beforeRevocation);
+});
+
+test('a local run and a cluster run with the same worker-side string keep distinct attempts',()=>{
+ const rows=new Map();
+ const catalog={get:(_kind,id)=>rows.get(id),put:(_kind,id,value)=>rows.set(id,value),list:()=>[...rows.values()]};
+ const attempts=createComputeSubmitAttempts({catalog});
+ const scope={provider:'codex',threadId:'same-conversation',projectId:'same-project'};
+ const common={sourceId:'source-both',resourceId:'resource-exact',runId:'same-id'};
+ const local={...common,kind:'run'},remote={...common,kind:'cluster-run'};
+ const one=attempts.begin(scope,local,'local-turn'),two=attempts.begin(scope,remote,'cluster-turn');
+ assert.notEqual(one.attemptId,two.attemptId);
+ assert.throws(()=>attempts.assertAvailable(local),/unconfirmed/);
+ assert.equal(attempts.captureRead(scope,local),undefined);
+ attempts.finish(one,undefined);
+ attempts.captureRead(scope,local)({status:200,data:{jsonrpc:'2.0',id:'read',result:{
+  content:[{type:'text',text:JSON.stringify({id:'same-id',project_id:'same-project',status:'queued'})}],
+ }}},'read');
+ attempts.assertAvailable(local);
+ assert.throws(()=>attempts.assertAvailable(remote),/unconfirmed/);
+ assert.deepEqual(attempts.list(scope).map(row=>row.kind),['cluster-run']);
+ attempts.finish(two,undefined);
+ const read=(jobId)=>({status:200,data:{jsonrpc:'2.0',id:'read',result:{
+  content:[{type:'text',text:JSON.stringify({id:'same-id',project_id:'same-project',kind:'cluster-run',status:'unknown',job_id:jobId})}],
+ }}});
+ attempts.captureRead(scope,remote)(read(null),'read');
+ assert.equal(attempts.list(scope).length,1);
+ attempts.captureRead(scope,remote)(read('9137'),'read');
+ assert.deepEqual(attempts.list(scope),[]);
+ assert.equal(attempts.originalAttempt(scope,remote).status,'unknown');
+});
+
+test('a restart preserves event ordering even with a clock behind the last persisted observation',()=>{
+ const rows=new Map();
+ const catalog={get:(_kind,id)=>rows.get(id),put:(_kind,id,value)=>rows.set(id,value),list:()=>[...rows.values()]};
+ const entry={scope:{provider:'codex',threadId:'original-thread',projectId:'project'},kind:'run',
+  sourceId:'original-service',resourceId:'wsl:local',runId:'exact-run',operation:'status'};
+ const receipt=(status,observationStartedAt)=>({...entry,observationStartedAt,observation:{id:'exact-run',kind:'run',status}});
+ const first=createConversationActivity({catalog,now:()=>2000});
+ first.recordRun(receipt('queued',first.nextObservationStartedAt()));
+ const reopened=createConversationActivity({catalog,now:()=>1000});
+ const delayed=reopened.nextObservationStartedAt(),latest=reopened.nextObservationStartedAt();
+ reopened.recordRun(receipt('succeeded',latest));
+ reopened.recordRun(receipt('running',delayed));
+ assert.equal(reopened.modelObservations(entry.scope)[0].status,'succeeded');
+});
+
+test('ordinary chat blocks replay after restart until an authorized original service observation',async t=>{
+ const fixtureData=fixture(t),rows=new Map(),writes=[],reads=[];
+ const catalog={
+  get:(kind,id)=>structuredClone(rows.get(kind)?.get(id)),
+  list:kind=>[...(rows.get(kind)?.values()||[])].map(value=>structuredClone(value)),
+  put(kind,id,value){if(!rows.has(kind))rows.set(kind,new Map());rows.get(kind).set(id,structuredClone(value));return value;},
+ };
+ let current=true,authorized=true,runStatus='draft',turnId='original-request',statusGate,provedNotStarted=true;
+ const owner={...fixtureData.owner,taskId:null,checkCurrent:()=>current};
+ const run={id:'run-a',project_id:'project',cluster_id:'cluster-A',kind:'cluster-run'};
+ const hostIdentity={hostname:'fixture',uid:100,machineId:'fixture'};
+ const workers={async ssh(resource){
+  const cluster={id:'cluster-'+resource.profileId,version:1,transport_kind:'ssh-service-local'};
+  const health={managed_submit_monitor_schema:1};
+  return {id:'worker-'+resource.profileId,binding:{kind:'ssh',root:'/fixture/worker',hostIdentity},health,async verify(){},
+   async forward(_method,target,data,_mcp,_timeout,check){
+    check?.(health);
+    if(target==='/api/projects')return {status:200,data:authorized?[{id:'project',policy:{clusters:[cluster.id]}}]:[]};
+    if(target==='/api/clusters')return {status:200,data:[cluster]};
+    if(target==='/api/cluster/profile')return {status:200,data:{...cluster,service_binding:{root:'/fixture/worker',...hostIdentity}}};
+    if(target==='/api/cluster/observation')return {status:200,data:{...run,status:runStatus}};
+    if(target==='/api/cluster/submit'){
+     writes.push(data.run_id);
+     if(provedNotStarted)return {status:500,data:{status:'needs_human_auth',code:'needs_human_auth',message:'Fixture auth required',operation_state:'not_started'}};
+     return {status:502,data:{fixture:'lost reply'}};
+    }
+    assert.equal(data.params.name,'cluster_run_status');reads.push(data.params.arguments.run_id);
+    if(statusGate){const {entered,reply}=statusGate;entered.resolve();await reply.promise;}
+    return {status:200,data:{jsonrpc:'2.0',id:data.id,result:{content:[{type:'text',text:JSON.stringify({...run,status:runStatus,...runStatus==='queued'?{job_id:'9137'}:{}})}]}}};
+   }};
+ }};
+ const activity=createConversationActivity({catalog});
+ activity.recordRun({scope:owner,sourceId:'worker-A',runId:run.id,kind:run.kind});
+ const choices=['A','B'];
+ async function launch(){
+  const attempts=createComputeSubmitAttempts({catalog});
+  const owns=(scope,ref)=>activity.runKind(scope,ref.sourceId,ref.runId)||
+   (ref.readStatus&&attempts.originalAttempt(scope,{kind:run.kind,...ref})?.kind);
+  const manager=fixtureData.make({services:workers,authorizeRun:(scope,ref)=>owns(scope,ref)===ref.kind,authorizeRunAction:()=>true,
+   submitAttempts:attempts,runTurnIdentity:()=>turnId});
+  t.after(()=>manager.stop());
+  for(const id of choices){
+   await fixtureData.publish(id,'conn-'+id,manager);
+   await manager.refreshService({connectionId:'conn-'+id});
+  }
+  fixtureData.turn(owner,'Use 材料中心 and 图形中心',turnId,manager);
+  for(const id of choices)await manager.acquire(owner,{resourceId:'ssh:'+id});
+  const tools=createManagedComputeTools({resources:manager,schedules:{},assertWorkflow:scope=>({id:scope.taskId}),nextObservationStartedAt:activity.nextObservationStartedAt,
+   assertRunSource:ref=>owns(ref.scope,ref),assertRunIntent:()=>true,onRunObserved:entry=>{
+    const original=entry.operation==='status'&&attempts.originalAttempt(entry.scope,entry);
+    activity.recordRun(original?{...entry,scope:{...entry.scope,taskId:original.taskId}}:entry);
+   }});
+  const records=new TaskRecords(catalog,()=>{},{computeState:scope=>({attempts:attempts.list(scope),observations:activity.modelObservations(scope,attempts.history(scope))})});
+  records.remember({provider:owner.provider,threadId:owner.threadId,projectId:owner.projectId,intent:'Submit one independent job'});
+  const view=threadId=>records.prepareTurn(owner.provider,{threadId,input:[{type:'text',text:'Check the submission'}]}).input.at(-1).text;
+  return {attempts,records,view,manager,call:(name,id='A')=>tools.call(name,{
+   resource_id:'ssh:'+id,run_id:run.id,...name==='read_compute_run_log'?{name:'queue.out'}:{},
+  },owner)};
+ }
+ const first=await launch();
+ await assert.rejects(first.call('submit_compute_run'),error=>error.workerFailure.operation_state==='not_started');
+ assert.deepEqual(first.attempts.list(owner),[]);
+ provedNotStarted=false;
+ await assert.rejects(first.call('submit_compute_run'),error=>error.operationDispatched===true);
+ assert.deepEqual(writes,[run.id,run.id]);
+ assert.match(first.view(owner.threadId),/needs_original_observation/);
+ const [saved]=first.attempts.list(owner);
+ assert.equal(saved.turnId,'original-request');
+ assert.equal(saved.resourceId,'ssh:A');
+ assert.equal(saved.sourceId,'worker-A');
+ await first.manager.stop();
+
+ turnId='later-request';
+ const reopened=await launch();
+ reopened.records.event({provider:owner.provider,method:'thread/compacted',params:{threadId:owner.threadId}});
+ assert.match(reopened.view(owner.threadId),new RegExp(saved.attemptId));
+ assert.doesNotMatch(reopened.view('unrelated-thread'),/run-a/);
+ await assert.rejects(reopened.call('submit_compute_run'),/action_unconfirmed/);
+ const flow=reopened.records.create({provider:owner.provider,threadId:owner.threadId,projectId:owner.projectId,planningMode:true,request:'Review my workflow'});
+ owner.taskId=flow.id;
+ fixtureData.turn(owner,'Check original job at 材料中心','planning-request',reopened.manager);
+ assert.equal(reopened.attempts.list(owner)[0].attemptId,saved.attemptId);
+ assert.deepEqual(reopened.attempts.list({...owner,projectId:'another-project'}),[]);
+ assert.match(reopened.view(owner.threadId),new RegExp(saved.attemptId));
+ await assert.rejects(reopened.call('read_compute_run_status','B'),/original service/);
+ await assert.rejects(reopened.call('read_compute_run_log'),/original service/);
+ assert.equal((await reopened.call('read_compute_run_status')).status,'draft');
+ assert.match(reopened.view(owner.threadId),/needs_original_observation/);
+
+ authorized=false;
+ await assert.rejects(reopened.call('read_compute_run_status'),/grant_required/);
+ assert.equal(reopened.attempts.list(owner).length,1);
+ authorized=true;
+ runStatus='queued';
+ statusGate={entered:deferred(),reply:deferred()};
+ const stale=reopened.call('read_compute_run_status');
+ await statusGate.entered.promise;
+ current=false;statusGate.reply.resolve();
+ await assert.rejects(stale,/context_changed/);
+ assert.equal(reopened.attempts.list(owner).length,1);
+ statusGate=undefined;current=true;
+ assert.equal((await reopened.call('read_compute_run_status')).job_id,'9137');
+ assert.deepEqual(reopened.attempts.list(owner),[]);
+ assert.match(reopened.view(owner.threadId),/"jobId":"9137"/);
+ await assert.rejects(reopened.call('submit_compute_run'),/original service/);
+ owner.taskId=null;
+ fixtureData.turn(owner,'Check original job at 材料中心','final-request',reopened.manager);
+ await assert.rejects(reopened.call('submit_compute_run'),/state_unconfirmed/);
+ assert.deepEqual(writes,[run.id,run.id]);
+ assert.deepEqual(reads,[run.id,run.id,run.id]);
 });
 test('a saved display name containing example remains selectable in a concrete queue request',()=>{
  assert.equal(requestsComputeName('查示例甲的队列','示例甲'),true);

@@ -28,7 +28,7 @@ export function createWorkflowDraft({records,catalog,worker,workflowContext,auth
 
 /** Register application operations through the host's existing trusted IPC port. */
 export function registerWorkspaceTaskRoutes({
-  handle,records,catalog,worker,workflowContext,agents,assertIdle,authoringAuthorization,
+  handle,records,catalog,worker,workflowContext,agents,assertIdle,authoringAuthorization,groups,
   getSettings,getLocalReview=()=>undefined,chooseFile,emit=()=>{},
 }){
   handle('task.create',value=>createWorkflowDraft({records,catalog,worker,workflowContext,authoringAuthorization},value));
@@ -70,6 +70,7 @@ export function registerWorkspaceTaskRoutes({
   handle('task.pygas.save',value=>saveTaskPygas(records,worker,value));
   handle('task.pygas.normalize',value=>saveTaskPygas(records,worker,value,true));
   handle('task.edit',value=>records.edit(value));
+  handle('task.roadmap.edit',value=>records.editRoadmap(value,workflowContext.current(),groups?.read));
   handle('task.execute',value=>executeTask(records,worker,value,getLocalReview()));
   handle('task.linkRun',async({taskId,runId,kind,expectedPrepared})=>{
     if(!['run','cluster-run'].includes(kind)||typeof runId!=='string')throw Error('Invalid run reference');

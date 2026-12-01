@@ -23,6 +23,17 @@ node scripts/tool-configuration-integration.mjs --repo-root "$PWD" \
 
 0.1.0 支持按 `tool.json` v1 登记外部开发者的工具定义。上述自动安装与执行示例使用随版本交付的固定串行 CPU `installation.check` 适配器。接入新的运行方式时，需实现相应适配并验证它在目标环境的产物。
 
+### 托管 Snakemake 工作流
+
+从开发者 ZIP 的 `studio-tool-integration` 目录执行以下命令，生成带固定源码提交的两步数列分析工具包。
+
+```powershell
+node scripts/create-snakemake-reference.mjs --output ../snakemake-series-package
+node scripts/check-manifest.mjs ../snakemake-series-package/tool.json
+```
+
+在「工具与资源 → 第三方工具包」检查并登记目录。配置支持便携工具的托管 SSH 作业服务时，分别选择 `series.preview` 或 `series.run` 及其样例，在目标资源绑定有 Snakemake 的 Python，把 `Snakefile` 列入支持文件。预览和执行各有原始作业回执，规则使用父作业分配的一颗 CPU。分析产物记录均值、样本数、读取字节数和输入摘要。独立终端也可用同一注册版本和已授权的环境按[工具手册](skills/studio-tool-integration/assets/snakemake-series/manual.md)运行。
+
 ## 工具接入 skill
 
 入口：[studio-tool-integration](skills/studio-tool-integration/SKILL.md)。

@@ -14,11 +14,24 @@ test('frozen group bindings use compiled ports and final product aliases',()=>{
  assert(second.notes.includes(packageVersion));assert.equal(drawing.nodes.find(node=>node.kind==='output').label,'final');
  assert.deepEqual(drawing.findings,[]);
 });
-test('ordering-only frozen CPU reference edges remain ordering notes',()=>{
+test('ordering-only frozen CPU reference edges have a distinct connection and prerequisite note',()=>{
  const graph=layoutFrozenGroup(groupRecord().compiled);
  assert.equal(graph.nodes.filter(node=>node.kind==='step').length,2);
- assert.equal(graph.edges.length,1);assert.equal(graph.edges[0].from,'step:step-2');
+ assert.deepEqual(graph.edges.map(({from,to,kind})=>[from,to,kind]),[
+  ['step:step-2','output:r1','data'],['step:step-1','step:step-2','order']]);
  assert(graph.nodes.find(node=>node.key==='step:step-2').notes.some(note=>note.includes('step-1')));
+});
+
+test('component roles do not affect precedence or create resource handoffs',()=>{
+ const plan=structuredClone(fixture),md=plan.steps.find(step=>step.id==='md');
+ delete md.runtime;delete md.runtime_labels;
+ md.components=[{id:'nep',role:'potential',label:'NEP model'}];
+ plan.steps.push({id:'precheck',tool:'example.check',label:'Precheck',inputs:[],outputs:[]});
+ md.depends_on=['precheck'];
+ const graph=layoutRoadmap(plan,{}),node=graph.nodes.find(item=>item.key==='step:md');
+ assert.equal(node.column,2);assert.equal(node.components[0].role,'potential');
+ assert(graph.edges.some(edge=>edge.kind==='order'&&edge.from==='step:precheck'&&edge.to===node.key));
+ assert(!graph.handoffs.some(handoff=>handoff.from==='step:precheck'));
 });
 test('explicit selection offers exactly the inspected frozen group and disconnect clears the preview',async()=>{
  const views=[],h=toolWorkflowsHarness({properties:{onFrozenGroup:value=>views.push(value)}});

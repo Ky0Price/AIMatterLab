@@ -1,12 +1,11 @@
 """Bind one workflow graph to the scheduler on its authenticated SSH resource."""
 from pathlib import Path
-import time
-
 from studio_worker.compute.ssh_service import assert_binding
 from studio_worker.compute.bound_cluster import private_engine
+from studio_worker.compute.cluster import queue_dispatch_identity
 from studio_worker.tools.package_contract import sha, encoded
 from studio_worker.workspace.layout import directory
-from studio_worker.workspace.roadmap_tools import TOOLS, FORMATS, consumed, file_identity
+from studio_worker.workspace.roadmap_outputs import collect_outputs
 
 
 class MissingTools(ValueError):
@@ -15,13 +14,13 @@ class MissingTools(ValueError):
         super().__init__('Configure the tools used by these steps on this resource')
 
 
-def cluster_target(service, target, engine, selected):
+def cluster_target(service, target, engine, selected, *, legacy_policy_digest=False):
     cluster_id = target['cluster_id']
     project, profile = service.clusters.allowed(target['project_id'], cluster_id)
     if profile.get('transport_kind') != 'ssh-service-local':
         raise PermissionError('Select a scheduler registered on the original job service')
     assert_binding(service, profile)
-    if engine not in project['policy']['engines'] or not 0 < target['max_seconds'] <= project['policy']['max_seconds']:
+    if project.get('authoring_only') or engine not in project['policy']['engines'] or not 0 < target['max_seconds'] <= project['policy']['max_seconds']:
         raise PermissionError('Project authorization does not cover this tool or duration')
     resources = dict(target['resources'])
     if selected:
@@ -33,26 +32,32 @@ def cluster_target(service, target, engine, selected):
     env_id = queue['id'] if queue else 'cluster:' + cluster_id
     node_target = {'project_id':project['id'], 'cluster_id':cluster_id, 'resources':allocation,
                    'profile_version':profile['version'], 'max_seconds':target['max_seconds'],
-                   'gpu':target['gpu'], 'queue_policy_sha256':sha(encoded(policy)),
+                   'gpu':target['gpu'], 'queue_policy_sha256':sha(encoded(policy if legacy_policy_digest else queue_dispatch_identity(queue, policy))),
                    'queue_activation_sha256':sha(encoded(resolved.get('activation', '')))}
     return node_target, {**resolved['environment'], 'id':env_id}
 
 
-def declared_tool(service, engine, parameters, env_id, cluster_id, *, activation_id=None):
+def declared_tool(service, engine, parameters, env_id, target, *, activation_id=None, registered_function=None):
     if not private_engine(engine):
         return None
     from studio_worker.tools.resource_tools import resolve_invocation
-    return resolve_invocation(service, engine, parameters, environment_id=env_id, cluster_id=cluster_id, activation_id=activation_id)
+    resources = target['resources']
+    return resolve_invocation(service, engine, parameters, project_id=target['project_id'],
+                              environment_id=env_id, cluster_id=target['cluster_id'],
+                              queue=resources.get('queue'), queue_target_id=resources.get('queue_target_id'),
+                              activation_id=activation_id, registered_function=registered_function)
 
 
 def installation_available(service, target, engine, selected):
     _, profile = service.clusters.allowed(target['project_id'],target['cluster_id'])
     assert_binding(service, profile)
     environment_id = selected or target['resources'].get('queue_target_id')
+    selectors = {'queue_target_id': environment_id} if environment_id else {}
     if 'queue_targets' not in profile:
         environment_id = 'cluster:' + profile['id']
+        selectors = {'queue':target['resources'].get('queue', profile.get('queue'))}
     try:
-        return declared_tool(service,engine,None,environment_id,profile['id']) is not None
+        return declared_tool(service,engine,None,environment_id,{**target, 'resources':selectors}) is not None
     except (FileNotFoundError, ValueError):
         return False
 
@@ -64,45 +69,85 @@ def execution_root(service, state):
     return directory(base, 'runs/' + state['id'])
 
 
-def check_target(service, snapshot, node):
+def check_target(service, snapshot, node, *, original_queue_policy=None):
+    from studio_worker.workspace.roadmap_execution import check_input_authorization
+    from studio_worker.workspace.roadmap_invocation import verify_native_invocation, verify_resource_invocation
+    legacy = 'dispatch_authorization_schema' not in snapshot
     target, env = cluster_target(service, snapshot['target'], node['tool'],
                                  node['target']['resources'].get('queue_target_id'))
     project = service.store.get('project', target['project_id'])
-    if target != node['target'] or env != node['environment'] or sha(encoded(project['policy'])) != snapshot['project_policy_sha256']:
-        raise ValueError('The confirmed allocation, environment or project policy changed')
+    check_input_authorization(service, snapshot, node, project)
+    if legacy and target['resources'].get('queue_target_id'):
+        profile = service.store.get('cluster', target['cluster_id'])
+        selected = next(entry for entry in profile['queue_targets'] if entry['id'] == target['resources']['queue_target_id'])
+        if selected['usage_class'] == 'paid':
+            frozen_digest = node['target']['queue_policy_sha256']
+            if (original_queue_policy is not None and sha(encoded(original_queue_policy)) == frozen_digest
+                    and sha(encoded(queue_dispatch_identity(selected, original_queue_policy))) == target['queue_policy_sha256']):
+                target['queue_policy_sha256'] = frozen_digest
+            else:
+                # A pending historical step retains only the full hash of paid terms.
+                target, env = cluster_target(service, snapshot['target'], node['tool'], selected['id'], legacy_policy_digest=True)
+        else:
+            target['queue_policy_sha256'] = node['target']['queue_policy_sha256']
+    if target != node['target'] or env != node['environment']:
+        raise ValueError('The confirmed allocation, environment or queue terms changed')
     if private_engine(node['tool']):
-        tool = declared_tool(service, node['tool'], node['parameters'], env['id'], target['cluster_id'],
-                             activation_id=node['version'].get('activation_id'))
-        if not tool or tool['version'] != node['version'] or tool['argv'] != node['argv'] or tool.get('activation') != node.get('activation'):
-            raise ValueError('The confirmed tool installation or template changed')
+        verify_resource_invocation(service, node, env)
     else:
-        from studio_worker.workspace.roadmap_tools import tool_identity
-        if tool_identity(node['tool'], env) != node['version']:
-            raise ValueError('The confirmed tool installation changed')
+        verify_native_invocation(node, env)
+
+
+def check_exit(run):
+    receipt = run.get('exit') or {}
+    if (run['status'] != 'succeeded' or not run.get('job_id') or not run.get('submit_attempted')
+            or receipt.get('nonce') != run['nonce'] or type(receipt.get('exit_code')) is not int or receipt['exit_code'] != 0):
+        raise ValueError('The original scheduler job and its successful exit receipt are required')
+    if (run.get('execution_check') or {}).get('status') != 'passed':
+        raise ValueError('Tool and inputs must pass validation in the original compute allocation')
 
 
 def collect(state, node, active, run):
-    receipt = run.get('exit') or {}
-    if not run.get('job_id') or receipt.get('nonce') != run['nonce'] or receipt.get('exit_code') != 0:
-        raise ValueError('The original scheduler job and its successful exit receipt are required')
-    root = Path(run['remote_directory']) / 'simulation'
-    produced = {}
-    for port, ref in node['outputs'].items():
-        path = root / ref['name']
-        if path.resolve(strict=True) != path or not path.is_file():
-            raise ValueError('Missing or replaced workflow output: ' + port)
-        observer = FORMATS.get(ref['format'])
-        observed = observer(path) if observer else {**file_identity(path), 'facts':{}}
-        produced[ref['resource']] = {**ref, **observed, 'path':str(path), 'observed_at':time.time(),
-            'producer':{'step_id':node['id'], 'port':port, 'run_id':run['id']}}
-    if node['tool'] in TOOLS:
-        active['consumed'] = consumed(run, active['inputs'], produced.values(), output_root=root)
-    state['artifacts'].update(produced)
-    active.update(status='passed', run_status=run['status'])
+    check_exit(run)
+    collect_outputs(state, node, active, run, Path(run['remote_directory']) / 'simulation')
+
+
+def check_bound_run(state, node, active, run):
+    from studio_worker.workspace.roadmap_execution import binding
+    bound = run.get('bound_invocation') or {}
+    target = node['target']
+    inputs = {item['name']: item for item in active['inputs'].values()}
+    expected_root = Path(state['directory']) / 'steps' / node['id']
+    owner = binding(state, node)
+    if (bound.get('owner') != owner or run.get('studio_workflow_binding') != owner or run.get('command') != node['argv']
+            or bound.get('argv') != node['argv'] or bound.get('version') != node['version'] or bound.get('activation') != node.get('activation')
+            or bound.get('inputs') != inputs or bound.get('root') != str(expected_root) or run.get('parameters') != node['parameters']
+            or active.get('run_id') not in (None, run['id']) or run['engine'] != node['tool']
+            or run['idempotency_key'] != 'roadmap:' + sha(encoded([state['id'], node['id']]))
+            or any(run[key] != target[key] for key in ('project_id', 'cluster_id', 'resources', 'max_seconds'))
+            or Path(run['remote_directory']) != expected_root / run['id']
+            or run['cluster_snapshot']['version'] != target['profile_version']
+            or sha(encoded(run['cluster_snapshot'].get('activation', ''))) != target['queue_activation_sha256']
+            or {**run['cluster_snapshot']['environment'], 'id': node['environment']['id']} != node['environment']):
+        raise ValueError('Scheduler run is not the invocation frozen for this step')
+    snapshots = {item['name']: (item['source'], item['sha256'], item['size']) for item in run['snapshots']}
+    if snapshots != {name: (item['path'], item['sha256'], item['size']) for name, item in inputs.items()}:
+        raise ValueError('Scheduler input snapshot differs from its bound producer')
+
+
+def assert_bound_submission(service, run, context):
+    from studio_worker.workspace.roadmap_execution import records, check_dispatch_inputs
+    state, snapshot, node, active = records(service, context)
+    if active['status'] != 'submitting':
+        raise PermissionError('Confirmed roadmap submission phase required')
+    check_bound_run(state, node, active, run)
+    check_target(service, snapshot, node, original_queue_policy=run.get('queue_policy_snapshot'))
+    check_dispatch_inputs(service, state, snapshot, node, active)
 
 
 def advance(controller, state, snapshot, node, active):
-    from studio_worker.workspace.roadmap_execution import binding
+    from studio_worker.workspace.roadmap_execution import RoadmapContext, binding
+    from studio_worker.workspace.roadmap_invocation import check_prepared_inputs
     service = controller.service
     clusters = service.clusters
     key = 'roadmap:' + sha(encoded([state['id'], node['id']]))
@@ -118,11 +163,7 @@ def advance(controller, state, snapshot, node, active):
             return
         check_target(service, snapshot, node)
         inputs = controller._build(state, snapshot, node)
-        if node['tool'] == 'gpumd.md':
-            from studio_worker.workspace.roadmap_tools import md_velocity_source
-            observed = md_velocity_source(inputs['structure']['path'], node['native_controls'])
-            if node['velocity_initialization']['source'] != 'upstream_structure' and observed != node['velocity_initialization']:
-                raise ValueError('The MD velocity initialization changed')
+        check_prepared_inputs(node, inputs)
         active.update(status='preparing', inputs=inputs)
         controller.store.put('roadmap-state', state)
         target = node['target']
@@ -133,23 +174,26 @@ def advance(controller, state, snapshot, node, active):
             inputs={v['name']:v for v in inputs.values()}, output_root=directory(execution_root(service,state),'steps/'+node['id']),
             owner=owner, activation=node.get('activation'))
         run = clusters.raw(record['id'])
-    bound = run.get('bound_invocation') or {}
-    if bound.get('owner') != owner or run.get('command') != node['argv'] or run['idempotency_key'] != key:
-        raise ValueError('Scheduler run is not the invocation frozen for this step')
+    check_bound_run(state, node, active, run)
     active.update(run_id=run['id'], run_status=run['status'], job_id=run.get('job_id'), directory=run['remote_directory'])
+    exit_code = (run.get('exit') or {}).get('exit_code')
+    if type(exit_code) is int:
+        active['exit'] = {'exit_code': exit_code}
     if run['status'] in ('draft', 'ready'):
-        check_target(service, snapshot, node)
-        if run.get('submit_attempted'):
+        if run.get('submit_attempted') or active['status'] == 'unknown':
             active.update(status='unknown', reason='Submission already attempted; reconcile its receipt')
             return
         # Clusters.submit durably reserves a unique attempt before contacting the scheduler.
-        active.update(status='prepared')
+        active.update(status='submitting')
         controller.store.put('roadmap-state', state)
         try:
-            result = clusters.submit(run['id'])
+            context = RoadmapContext(state['id'], node['id'], service._tool_workflow_token)
+            result = clusters.submit(run['id'], _roadmap_context=context)
         except PermissionError as error:
             if str(error) != 'Project concurrency limit reached':
                 raise
+            active.update(status='prepared')
+            controller.store.put('roadmap-state', state)
             return
         active.update(status='unknown' if result['status']=='unknown' else 'submitted', run_status=result['status'], job_id=result.get('job_id'))
     elif run['status'] == 'succeeded':

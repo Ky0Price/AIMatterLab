@@ -41,6 +41,14 @@ def validate_roadmap(value, field_key):
             field_key(step["parameter_field"])
         if step.get("runtime_labels", {}).keys() - step.get("runtime", {}).keys():
             raise ValueError("A runtime label needs a component on the same port")
+        if "components" in step and ("runtime" in step or "runtime_labels" in step):
+            raise ValueError("Use one roadmap component representation on " + step["id"])
+        _unique([item["id"] for item in step.get("components", [])], "component on " + step["id"])
+        dependencies = step.get("depends_on", [])
+        _unique(dependencies, "prerequisite on " + step["id"])
+        for dependency in dependencies:
+            if dependency not in steps:
+                raise ValueError("Unknown roadmap prerequisite " + dependency)
         for side in (step["inputs"], step["outputs"]):
             _unique([binding["port"] for binding in side], "port on " + step["id"])
             if any(binding["resource"] not in known for binding in side):
@@ -61,6 +69,8 @@ def validate_roadmap(value, field_key):
         for binding in steps[step_id]["inputs"]:
             if binding["resource"] in producer:
                 visit(producer[binding["resource"]])
+        for dependency in steps[step_id].get("depends_on", []):
+            visit(dependency)
         visiting.remove(step_id)
         visited.add(step_id)
 

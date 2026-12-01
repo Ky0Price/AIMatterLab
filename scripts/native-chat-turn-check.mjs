@@ -101,14 +101,14 @@ async function assertPackagedHarness(){
  const sdk=JSON.parse(await fs.readFile(path.join(dshDirectory,'node_modules','@deepseek-ai','dsh','package.json'),'utf8'));
  assert.equal(sdk.version,runtime.version);
  const adapter=path.join(dshDirectory,'node_modules','@deepseek-ai','dsh-llm-pi-ai','lib','index.js');
- const policy=path.join(path.dirname(archive),'studio-dsh','dsh-policy.mjs');
+ const policy=path.join(path.dirname(archive),'studio-dsh','agent','providers','dsh-policy.mjs');
  for(const id of processes){
   const config=JSON.parse(await fs.readFile(path.join(modelRoot,'processes',id,'profiles','studio','cordis.patch.yml'),'utf8'))[0].insert;
   samePath(config.find(plugin=>plugin.id==='models').name,adapter);
   samePath(config.find(plugin=>plugin.id==='studio-policy').name,policy);
   samePath(config.find(plugin=>plugin.id==='attachments').config.dshHome,modelRoot);
  }
- return {version:runtime.version,adapterSha256:await fileSha256(adapter),policySha256:await fileSha256(policy)};
+ return {version:runtime.version,adapterSha256:await fileSha256(adapter),policySha256:await fileSha256(policy),capabilitiesSha256:await fileSha256(path.join(path.dirname(archive),'studio-dsh','contracts','agent','managed-compute-capabilities.mjs'))};
 }
 async function checkConversation(){
  phase='startup';

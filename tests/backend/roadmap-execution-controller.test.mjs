@@ -60,6 +60,17 @@ test('one native confirmation binds original intent, current files, revision, sc
  assert.deepEqual(f.calls.at(-1).body,{plan:post.body,snapshot_sha256:review.snapshot_sha256});
 });
 
+test('new graph definitions require an advertised worker capability while old snapshots remain readable',async()=>{
+ const f=fixture();f.task.roadmap.steps[0].depends_on=['readiness'];
+ f.task.roadmap.steps.push({id:'readiness'});
+ await assert.rejects(f.controller.preview(f.request),/尚不支持步骤依赖/);
+ assert(f.calls.every(call=>!call.route.endsWith('/preview')));
+ assert.equal((await f.controller.snapshot({taskId:'task',executionId:f.state.id})).snapshot_sha256,f.state.snapshot_sha256);
+ f.worker.connection.health.roadmap_definition_schema=2;
+ await f.controller.preview(f.request);
+ assert.deepEqual(f.calls.at(-1).body.roadmap.steps[0].depends_on,['readiness']);
+});
+
 test('an existing SSH session directory satisfies the draft workspace step and is frozen at approval',async()=>{
  const f=sshFixture(),receipt={workspace_id:'original-workspace',path:'/fixture/AIMatterLab/workfile/2026-11-20/task-1'};
  f.task.workspaceChoice='pending';

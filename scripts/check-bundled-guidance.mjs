@@ -17,7 +17,8 @@ const guidanceModules = [
   'agent/context/private-task-context.mjs', 'agent/context/task-turn-context.mjs',
   'backend/main/tools/public-software-docs.mjs',
   'contracts/tools/release-tool-sources.mjs', 'agent/skills/release-tool-catalog.mjs',
-  'agent/providers/dsh-policy.mjs', 'agent/sessions/requests.mjs', 'agent/sessions/conversation-title-reviews.mjs',
+  'agent/providers/dsh-policy.mjs', 'contracts/agent/managed-compute-capabilities.mjs',
+  'agent/sessions/requests.mjs', 'agent/sessions/conversation-title-reviews.mjs',
   'agent/sessions/resource-routing.mjs', 'agent/sessions/terminal-turn.mjs',
   'agent/skills/skill-context.mjs', 'agent/skills/scientific-context.mjs',
   'agent/skills/scientific-skill-router.mjs', 'agent/skills/scientific-skills.mjs',
@@ -162,9 +163,11 @@ export async function verifyBundledGuidance({projectDir = projectRoot, appOutDir
   for (const [name, item] of source) assert.equal(documents.get(name).sha256, item.sha256, 'Different packaged skill: ' + name);
   const map = JSON.parse(readAsar(mapPath));
   const contracts = checkSkillContracts({projectDir, map, documents});
-  for (const [file, shipped] of [['installation/tool-sources.json', 'tool-sources.json'], ['agent/providers/dsh-policy.mjs', 'studio-dsh/dsh-policy.mjs'], ['scripts/localize-skill.mjs', 'studio-tools/localize-skill.mjs']]) {
+  for (const [file, shipped] of [['installation/tool-sources.json', 'tool-sources.json'], ['agent/providers/dsh-policy.mjs', 'studio-dsh/agent/providers/dsh-policy.mjs'], ['contracts/agent/managed-compute-capabilities.mjs', 'studio-dsh/contracts/agent/managed-compute-capabilities.mjs'], ['scripts/localize-skill.mjs', 'studio-tools/localize-skill.mjs']]) {
     assert(fs.readFileSync(path.join(projectDir, file)).equals(fs.readFileSync(path.join(resources, shipped))), 'Different packaged file: ' + shipped);
   }
+  const {dshToolAllowed} = await import(pathToFileURL(path.join(resources, 'studio-dsh/agent/providers/dsh-policy.mjs')).href);
+  assert(dshToolAllowed('submit_compute_run', false) && !dshToolAllowed('submit_run', false), 'Standalone DSH compute visibility differs from the desktop contract');
   return isolatedCheck(async temporary => {
     const studioRoot = path.join(temporary, 'app');
     // Node outside Electron cannot import ASAR modules. Load the exact extracted

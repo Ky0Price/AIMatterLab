@@ -2,7 +2,7 @@
 
 AIMatterLab 是基于 GPU Sampling Studio 的科学计算桌面工作台。用户与 Agent 共同编写可检查的输入，在明确选择的计算环境中执行，并从作业记录回看结果。除了已有的 PyDyn、GPUMD、pyGAS、NEP 和 HotPP 工作流，第三方开发者也可以通过版本化工具包扩展工作台。
 
-[更新日志](CHANGELOG.md) · [0.2.14 变更与验证记录](docs/releases/aimatterlab-0.2.14.md) · [软件规范](docs/software-specification.md) · [代码架构](docs/architecture.md) · [第三方开发者接入](developer/README.md)
+[更新日志](CHANGELOG.md) · [0.2.15 变更与验证记录](docs/releases/aimatterlab-0.2.15.md) · [软件规范](docs/software-specification.md) · [代码架构](docs/architecture.md) · [第三方开发者接入](developer/README.md)
 
 要安装 GPU-Sampling、pyGAS、PyDyn、TorchNEP、HotPP 或 HotHam，可以在「工具与资源 → 第三方工具包 → 随版本收录的源码仓库」复制克隆命令，再按工具仓库提供的说明安装。源码和桌面版都随附这份[工具仓库清单](installation/tool-sources.json)。
 
@@ -12,7 +12,7 @@ HotHam 的交付入口为 `aimlab-tools/SKILL.md`。安装与文档测试已有�
 
 ## 启动
 
-0.2.14 修复继承项目工作区后的草稿保存，以及草稿含外部文件路径时的工作区关联。Windows x64 签名安装器见 [0.2.14 发行页](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.2.14)。
+0.2.15 源码支持按端口追踪产物、区分先后约束与进程内组件，开发者示例提供受作业配额管理的 Snakemake 预览与执行。本版 Windows 签名更新待发布机恢复。已发布的 0.2.14 安装器仍可使用。[0.2.15 验证记录](docs/releases/aimatterlab-0.2.15.md) · [0.2.14 安装器](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.2.14)
 
 首次安装时选择一个可写目录，升级时选择原工作区。完成后可从桌面快捷方式或工作区根目录的 `AIMatterLab.exe` 启动。源码放在 `sources/`，用户缓存和技能默认放在 `user-cache/`。[项目提示词和用户技能](docs/project-skill-workspace.md)
 

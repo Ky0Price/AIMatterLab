@@ -3,6 +3,51 @@ import path from 'node:path';
 
 export async function frontendWorkflowExperienceCases({check,out}){
  const snapshot=(page,name)=>page.screenshot({path:path.join(out,name+'.png'),fullPage:true});
+ await check('roadmap-per-port-and-consumption-receipt',async page=>{
+  await page.evaluate(async()=>{
+   const {setLanguage}=await import('/frontend/ui/i18n.ts');
+   const {default:Panel}=await import('/frontend/features/workflows/RoadmapExecutionPanel.tsx');
+   await import('/frontend/features/workflows/workflow-roadmap.css');
+   setLanguage('en');
+   const inputs={task_id:'fixture',confirmed_at:1,snapshot_sha256:'b'.repeat(64),goals:[]};
+   const source={step_id:'md',port:'trajectory',run_id:'original-md-run'};
+   const rows=[{...inputs,id:'current',status:'failed',project_policy_sha256:'b'.repeat(64),nodes:{
+    md:{status:'failed',run_status:'succeeded',exit:{exit_code:0},run_id:source.run_id,job_id:'42',
+     outputs:{trajectory:{status:'observed',resource:'coordinates',format:'extxyz',path:'/fixture/longrunartifactdirectory/'.repeat(9)+'dump.xyz',sha256:'a'.repeat(64),size:482,producer:source,observed_at:2},
+      thermodynamics:{status:'missing',resource:'thermodynamics',format:'gpumd.thermo',path:'/fixture/thermo.out',error:'Thermodynamics fixture is missing',producer:{...source,port:'thermodynamics'},observed_at:2}},
+     consumption:{status:'unobserved'}},
+    density:{status:'passed',run_status:'succeeded',run_id:'density-run',consumption:{status:'passed'},
+     outputs:{},consumed:[{port:'trajectory',producer:source,sha256:'a'.repeat(64),bytes_read:482,samples:2}]},
+    rejected:{status:'failed',run_status:'succeeded',run_id:'rejected-run',outputs:{},consumption:{status:'failed',error:'Frozen input hash differs'}}}},
+    {...inputs,id:'historical',status:'passed',nodes:{historic:{status:'passed',run_status:'succeeded',run_id:'historic-run',consumed:[{port:'trajectory',sha256:'c'.repeat(64),bytes_read:100,samples:1}]}}}];
+   window.studio.invoke=async(method,data)=>{window.__test.calls.push({method,data});if(method==='task.roadmap.list')return structuredClone(rows);throw Error('Unexpected fixture IPC '+method);};
+   document.getElementById('root').style.cssText='width:360px;max-width:100%;margin:auto;padding:8px';
+   window.renderWithProviders(React.createElement(Panel,{taskId:'fixture',revision:'current',connected:true,
+    disabled:false,configured:true,defaultEnvironment:'fixture',environments:[],nodes:[],onRun:id=>window.__test.selectedRun=id}));
+  });
+  const panel=page.getByTestId('roadmap-execution');
+  await panel.locator(':scope > summary').click();
+  const md=page.getByTestId('roadmap-step-receipt-md');
+  await md.getByText('Actual job status · Exited successfully · Exit code 0').waitFor();
+  assert.match(await md.locator('.roadmap-receipt-heading').innerText(),/Failed/);
+  const trajectory=page.getByTestId('roadmap-output-md-trajectory');
+  const thermo=page.getByTestId('roadmap-output-md-thermodynamics');
+  await trajectory.getByText('trajectory → coordinates · File observed').click();
+  await thermo.getByText('thermodynamics → thermodynamics · File missing').focus();
+  await page.keyboard.press('Enter');
+  await thermo.getByText('Thermodynamics fixture is missing').waitFor();
+  assert.match(await trajectory.innerText(),/482 B/);
+  assert(await trajectory.evaluate(node=>node.scrollWidth-node.clientWidth<=1));
+  assert.match(await page.getByTestId('roadmap-step-receipt-density').innerText(),/original-md-run · md\.trajectory → density\.trajectory · 482 B/);
+  assert.match(await page.getByTestId('roadmap-consumption-rejected').innerText(),/Consumption receipt failed verification · Frozen input hash differs/);
+  const historical=page.getByTestId('roadmap-step-receipt-historic');
+  assert.match(await historical.innerText(),/No per-port observations recorded[\s\S]*Bytes consumed · historic\.trajectory · 100 B/);
+  assert.equal(await historical.getByTestId('roadmap-consumption-historic').count(),0);
+  await md.getByRole('button',{name:'42'}).click();
+  assert.equal(await page.evaluate(()=>window.__test.selectedRun),'original-md-run');
+  assert.deepEqual(await page.evaluate(()=>window.__test.calls),[{method:'task.roadmap.list',data:{taskId:'fixture'}}]);
+  await snapshot(page,'roadmap-per-port-and-consumption-receipt');
+ });
  await check('workflow-experience-entry-summary-direct-field-and-review-links',async page=>{
   await page.evaluate(async()=>{
    const {default:roadmap}=await import('/tests/fixtures/workflow-roadmap.json');
