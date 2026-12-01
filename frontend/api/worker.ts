@@ -1,7 +1,7 @@
 import {invoke} from './studio';
 import type {ResourceWorkspaceReference,WorkerStatus} from '../../contracts/dto/compute';
 
-export const api=<T=any>(method:string,target:string,data?:unknown,projectScope?:ResourceWorkspaceReference)=>invoke<T>('worker.request',{method,target,data,...projectScope?{projectScope}:{}});
+export const api=<T=any>(method:string,target:string,data?:unknown,scope?:ResourceWorkspaceReference|string)=>invoke<T>('worker.request',{method,target,data,...typeof scope==='string'?{expectedSourceId:scope}:scope?{projectScope:scope}:{}});
 
 export const readWorkerStatus=()=>invoke<WorkerStatus>('worker.status');
 

@@ -610,6 +610,10 @@
     color: var(--su-accent);
   }
 
+  .setup-screen [data-control=disclosure][aria-expanded=true]>svg:last-child {
+    transform: rotate(90deg);
+  }
+
   .setup-links {
     margin-top: var(--space-4);
   }

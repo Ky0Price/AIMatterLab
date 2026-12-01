@@ -38,6 +38,10 @@ export function workerServiceVersionEvidence(worker){
 }
 
 export const sshSourceId=binding=>crypto.createHash('sha256').update(JSON.stringify(['studio-worker-source-v2',binding])).digest('hex');
+export function assertWorkerRecordSource(worker,sourceId){
+ if(typeof sourceId!=='string'||!/^[a-f0-9]{64}$/.test(sourceId)||workerObservationEvidence(worker).sourceId!==sourceId)
+  throw Error('作业服务已切换，请重新打开原作业。');
+}
 export function wslSourceId(binding){
  const {distribution,root,port}=binding||{};
  if(typeof distribution!=='string'||!distribution||typeof root!=='string'||!root.startsWith('/')||!Number.isInteger(port)||port<1024||port>65535)return null;

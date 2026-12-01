@@ -54,18 +54,21 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if (profile.kind !== 'ssh' || profile.id !== profileId || profile.version !== profileVersion) fail('ssh_workspace_changed');
     return profile;
   };
-  const registrationOf = workspaceId => {
-    const saved = catalog.get(REGISTRATION, workspaceId);
+  const registrationKey = (profileId, workspaceId) => hash('ssh-workspace-alias', profileId, workspaceId);
+  const registrationOf = (workspaceId, profileId) => {
+    const saved = profileId && catalog.get(REGISTRATION, registrationKey(profileId, workspaceId)) || catalog.get(REGISTRATION, workspaceId);
     if (!saved) return null;
+    if (profileId && saved.profileId !== profileId) return null;
     if (!absoluteWorkspace(saved.root) || saved.workspaceId !== workspaceId || !identifier(saved.profileId) ||
         !observedIdentity({...saved.hostIdentity, account: saved.account}) ||
-        saved.resourceId !== resourceOf(saved.profileId, {...saved.hostIdentity, account: saved.account}) ||
+        !identifier(saved.serviceNamespace ?? saved.profileId) ||
+        saved.resourceId !== resourceOf(saved.serviceNamespace ?? saved.profileId, {...saved.hostIdentity, account: saved.account}) ||
         workspaceId !== hash(saved.resourceId, saved.root) || !equal(saved.directories, layout(saved.root))) fail('ssh_workspace_record_invalid');
     return saved;
   };
   function defaultFor(profileId) {
     const active = catalog.get(DEFAULT, profileId);
-    return active && registrationOf(active.workspaceId);
+    return active && registrationOf(active.workspaceId, profileId);
   }
   function read(value) {
     exact(value, ['profileId', 'profileVersion']);
@@ -105,11 +108,20 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
       return {...found, conflict: found.root};
     return found;
   }
+  function namespace(profile, found, saved) {
+    if (found.service?.namespace && ['existing','offline'].includes(found.service.status)) return found.service.namespace;
+    if (saved && saved.root === found.root && equal(saved.hostIdentity, hostOf(found.identity)) && saved.account === found.identity.account)
+      return saved.serviceNamespace ?? profile.id;
+    return found.service?.status === 'new'
+      ? 'ws-' + hash(found.identity.hostname, found.identity.uid, found.identity.machineId, found.identity.account, found.root)
+      : profile.id;
+  }
   const view = (ref, profile, found, source, extra = {}) => ({
     ...Object.fromEntries(refFields.map(key => [key, ref[key]])), resourceName: profile.name,
     account: found.identity.account, hostname: found.identity.hostname, root: found.root,
     directories: layout(found.root), checkedAt: now(), source, ...extra,
     ...(found.conflict ? {conflict: found.conflict} : {}),
+    ...(found.service?.status === 'existing' ? {existingServiceRoot: found.service.root} : {}),
   });
   async function preview(value) {
     exact(value, refFields, ['directory']);
@@ -124,17 +136,17 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     };
     const storedRoot = saved?.targetStamp === targetOf(profile) ? saved.root : undefined;
     let found = await probe(value, fresh, {mode: 'preview', directory: value.directory ?? storedRoot});
-    let resourceId = resourceOf(profile.id, found.identity);
+    let resourceId = resourceOf(namespace(profile, found, saved), found.identity);
     let source = value.directory === undefined ? 'suggested' : 'custom';
-    if (value.directory === undefined && storedRoot && saved.resourceId !== resourceId) {
+    if (value.directory === undefined && storedRoot && (!equal(saved.hostIdentity, hostOf(found.identity)) || saved.account !== found.identity.account)) {
       found = await probe(value, fresh, {mode: 'preview'});
-      resourceId = resourceOf(profile.id, found.identity);
+      resourceId = resourceOf(namespace(profile, found, saved), found.identity);
     }
     if (value.directory === undefined && (!storedRoot || saved.resourceId !== resourceId)) {
       const legacy = legacyRoot(profile, found.identity);
       if (legacy) {
         found = await probe(value, fresh, {mode: 'preview', directory: legacy});
-        resourceId = resourceOf(profile.id, found.identity);
+        resourceId = resourceOf(namespace(profile, found, saved), found.identity);
         source = 'legacy';
       }
     }
@@ -188,10 +200,15 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
       }
       if (found.conflict) return view(value, profile, found, intent.source, {status: 'confirmation_required'});
       if (!found.ready) fail('ssh_workspace_unconfirmed');
-      const resourceId = resourceOf(profile.id, found.identity), workspaceId = hash(resourceId, found.root);
+      const selectedNamespace = namespace(profile, intent.found, defaultFor(profile.id));
+      if (found.service?.namespace && selectedNamespace !== found.service.namespace ||
+          intent.found.service?.status !== 'existing' && found.service?.association === 'review') fail('ssh_workspace_changed');
+      const resourceId = resourceOf(selectedNamespace, found.identity), workspaceId = hash(resourceId, found.root);
       const saved = {...publicWorkspace({resourceId, workspaceId, profileId: profile.id, account: found.identity.account, root: found.root,
-        directories: layout(found.root), checkedAt: now(), hostIdentity: hostOf(found.identity)}), hostIdentity: hostOf(found.identity), targetStamp: targetOf(profile)};
-      const save = () => { catalog.put(REGISTRATION, workspaceId, saved); catalog.put(DEFAULT, profile.id, {workspaceId}); };
+        directories: layout(found.root), checkedAt: now(), hostIdentity: hostOf(found.identity)}), hostIdentity: hostOf(found.identity), targetStamp: targetOf(profile),
+        ...(selectedNamespace !== profile.id ? {serviceNamespace: selectedNamespace} : {})};
+      const key = selectedNamespace === profile.id ? workspaceId : registrationKey(profile.id, workspaceId);
+      const save = () => { catalog.put(REGISTRATION, key, saved); catalog.put(DEFAULT, profile.id, {workspaceId}); };
       if (catalog.transaction) catalog.transaction(save); else save();
       emit();
       return view(value, profile, found, 'confirmed', {status: 'confirmed', resourceId, workspaceId});
@@ -214,20 +231,36 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
       if (!equal(profile, profileFor(ref)) || defaultFor(profile.id)?.workspaceId !== saved.workspaceId) fail('ssh_workspace_changed');
     };
     const found = await probe(ref, guard, {mode: 'preview', directory: saved.root});
-    if (!found.ready || found.conflict || found.root !== saved.root || resourceOf(profile.id, found.identity) !== saved.resourceId) fail('ssh_workspace_confirmation_required');
-    return structuredClone(saved);
+    if (!found.ready || found.conflict || found.root !== saved.root || resourceOf(namespace(profile,found,saved), found.identity) !== saved.resourceId) fail('ssh_workspace_confirmation_required');
+    const serviceNamespace=saved.serviceNamespace??profile.id;
+    const serviceObservation=found.service?.status==='new'
+      ? {...found.service,namespace:serviceNamespace,root:posix.join(found.home,'.local/state/gpu-sampling-studio/ssh-services',serviceNamespace)}
+      : found.service;
+    return {...structuredClone(saved), ...serviceObservation ? {serviceObservation} : {}};
   }
   function resolveHostedResourceWorkspace(resourceId, {profileId, hostIdentity} = {}) {
     if (!resourceId && !profileId) return null;
     const active = profileId ? defaultFor(profileId) :
-      catalog.list(DEFAULT).map(({workspaceId}) => registrationOf(workspaceId)).find(row => row?.resourceId === resourceId);
+      catalog.list(DEFAULT).map(({workspaceId,id}) => registrationOf(workspaceId,id)).find(row => row?.resourceId === resourceId);
     if (!active || resourceId && active.resourceId !== resourceId || hostIdentity && !equal(active.hostIdentity, hostOf(hostIdentity))) return null;
     return structuredClone(active);
   }
+  async function forService(ref, guard, registered) {
+    const saved=read({profileId:ref.profileId,profileVersion:ref.profileVersion});
+    if(saved.status==='confirmed')return assertHandoff(ref,guard);
+    if(registered)return null;
+    const found=await probe(ref,guard,{mode:'preview'});
+    if(found.service?.status==='existing'&&found.service.namespace===ref.profileId)return {
+      profileId:ref.profileId,hostIdentity:hostOf(found.identity),serviceObservation:found.service,
+    };
+    if(found.service&&found.service.status!=='new')fail('ssh_workspace_confirmation_required');
+    return null;
+  }
   async function registerWithWorker(saved, request) {
-    const record = registrationOf(saved?.workspaceId);
-    if (!record || !equal(record, saved)) fail('ssh_workspace_changed');
-    const data = {resource_id: saved.resourceId, workspace_id: saved.workspaceId, profile_id: saved.profileId,
+    const record = registrationOf(saved?.workspaceId, saved?.profileId);
+    const {serviceObservation, ...persisted} = saved;
+    if (!record || !equal(record, persisted)) fail('ssh_workspace_changed');
+    const data = {resource_id: saved.resourceId, workspace_id: saved.workspaceId, profile_id: saved.serviceNamespace ?? saved.profileId,
       root: saved.root, account: saved.account, host_identity: saved.hostIdentity};
     const response = await request('POST', '/api/resource-workspace/register', data);
     if (!equal(response, {id: saved.workspaceId, ...data})) fail('ssh_workspace_unconfirmed');
@@ -237,7 +270,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     const profile = profileFor(ref), active = defaultFor(profile.id);
     if (!active || active.targetStamp !== targetOf(profile) || scope.checkCurrent?.() !== true) fail('ssh_workspace_confirmation_required');
     const row = catalog.get(SESSION, hash(active.resourceId, scope.provider, scope.threadId));
-    const saved = row ? registrationOf(row.workspaceId) : active;
+    const saved = row ? registrationOf(row.workspaceId, profile.id) : active;
     if (!saved || saved.resourceId !== active.resourceId) fail('ssh_workspace_changed');
     return {workspaceId:saved.workspaceId, root:saved.root,
       path:row?.receipt ? verifiedReceipt(row.receipt, saved, scope).path : saved.root,
@@ -266,7 +299,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if (!active) fail('ssh_workspace_confirmation_required');
     const key = hash(active.resourceId, task.provider, task.threadId);
     const prior = catalog.get(SESSION, key);
-    const saved = prior ? registrationOf(prior.workspaceId) : active;
+    const saved = prior ? registrationOf(prior.workspaceId, identity.profileId) : active;
     if (!saved || active.resourceId !== saved.resourceId) fail('ssh_workspace_changed');
     return {key, saved, prior};
   }
@@ -288,7 +321,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
       provider: task.provider, thread_id: task.threadId, date});
     // A previous desktop may have claimed the original workspace. The running
     // worker's recorded path is authoritative, using a known old registration.
-    const bound = receipt?.workspace_id === saved.workspaceId ? saved : registrationOf(receipt?.workspace_id);
+    const bound = receipt?.workspace_id === saved.workspaceId ? saved : registrationOf(receipt?.workspace_id, saved.profileId);
     if (!bound || bound.resourceId !== saved.resourceId) fail('ssh_workspace_unconfirmed');
     verifiedReceipt(receipt, bound, task);
     catalog.put(SESSION, key, {provider: task.provider, threadId: task.threadId, profileId: bound.profileId,
@@ -310,7 +343,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     const candidates = matched.length ? matched : rows;
     const results = [];
     for (const row of candidates) {
-      const saved = registrationOf(row.workspaceId);
+      const saved = registrationOf(row.workspaceId, row.profileId);
       if (!saved || saved.resourceId !== row.resourceId) continue;
       let receipt = row.receipt, status = 'last_confirmed';
       if (identity?.kind === 'ssh' && identity.profileId === saved.profileId && equal(hostOf(identity.hostIdentity), saved.hostIdentity)) {
@@ -334,6 +367,6 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if (results.length === 1) return results[0];
     return results.length ? {status: 'multiple', workspaces: results} : {status: 'unassigned'};
   }
-  return {read, preview, confirm, cancel, assertHandoff, resolveHostedResourceWorkspace, registerWithWorker, knownForExecution, forExecution, forSession, forTerminal,
+  return {read, preview, confirm, cancel, assertHandoff, forService, resolveHostedResourceWorkspace, registerWithWorker, knownForExecution, forExecution, forSession, forTerminal,
     publicWorkspace, callSessionTool: (args, scope) => { exact(args, [], ['profile_id']); return forSession(args.profile_id === undefined ? {} : {profileId: args.profile_id}, scope); }};
 }

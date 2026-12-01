@@ -17,7 +17,8 @@ import * as selectedServiceRecords from '../../frontend/features/runs/selected-s
 
 import {memoryStorage} from './agent-hooks.mjs';
 import {loadConversationSelection} from './conversation-selection-hooks.mjs';
-import {fixtureStateNode,fixtureStates} from './frontend-component-loader.mjs';
+import {fixtureStateNode,fixtureStates,frontendComponentLoader} from './frontend-component-loader.mjs';
+const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
 const source=fs.readFileSync(new URL('../../frontend/app/App.tsx',import.meta.url),'utf8');
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const connectionUi={exports:{}};new Function('module','exports',ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/compute/ssh-connection-types.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(connectionUi,connectionUi.exports);
@@ -72,6 +73,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../ui/Button')return {default:'button'};
   if(name==='../ui/States')return fixtureStates;
   if(name==='../features/settings/appearance-defaults')return {recommendedMinimumFontSize:13};
+  if(name==='../features/settings/approval-options')return approvalOptions;
   if(name==='./workspace-shortcuts')return {shortcutLabel:value=>value};
   if(name==='./useWorkspaceLayout')return layout.exports;
   if(name.endsWith('/SoftwareUpdate'))return {useWorkspaceUpdate:()=>({state:{phase:'disabled'}})};
@@ -86,7 +88,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../api/compute-resources')return loadNavigation('frontend/api/compute-resources.ts');
   if(name==='../api/conversation-history')return {hasConversationHistory:()=>window.studio?.conversationHistory===true};
   if(name==='react/jsx-runtime')return {jsx:fixtureStateNode,jsxs:fixtureStateNode,Fragment:'fragment'};
-  if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:managedResources,conversations:managedConversations,sources:[]})};
+  if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:typeof managedResources==='function'?managedResources():managedResources,conversations:managedConversations,sources:[]})};
   if(name==="../features/conversations/useConversationActivity")return {useConversationActivity:()=>[],nextConversationAttention:()=>undefined,activityKey:({provider,threadId})=>provider+':'+threadId};
   if(name==='../features/conversations/EvidenceSelection')return {EvidenceConversation:{Provider:'EvidenceConversation.Provider'},EvidenceSelection:'EvidenceSelection'};
   if(name==="../features/conversations/ConversationResourceStatus")return {__esModule:true,default:'ConversationResourceStatus'};
@@ -107,7 +109,9 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  const module={exports:{}},document={documentElement:{dataset:{},style:{setProperty(){}}},addEventListener(){},removeEventListener(){},querySelector(){return null;}};
  const window={innerWidth:width,dispatchEvent(){},addEventListener(){},removeEventListener(){},studio:{invoke,onEvent:fn=>{listeners.push(fn);return()=>listeners.splice(listeners.indexOf(fn),1);}}};
  const layout={exports:{}};new Function('require','exports','window',layoutCompiled)(require,layout.exports,window);
- new Function('require','module','exports','localStorage','window','document','crypto','setInterval','clearInterval','requestAnimationFrame','cancelAnimationFrame',compiled)(require,module,module.exports,storage,window,document,{randomUUID},()=>1,()=>{},()=>1,()=>{});
+ let intervalId=0;
+ const intervals=new Map(),addInterval=(callback,delay)=>{const id=++intervalId;intervals.set(id,{callback,delay});return id;};
+ new Function('require','module','exports','localStorage','window','document','crypto','setInterval','clearInterval','requestAnimationFrame','cancelAnimationFrame',compiled)(require,module,module.exports,storage,window,document,{randomUUID},addInterval,id=>intervals.delete(id),()=>1,()=>{});
  function render(){cursor=0;dirty=false;tree=module.exports.App();}
  async function flush(){for(let i=0;i<20;i++){while(pending.length)pending.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
  function all(node){if(Array.isArray(node))return node.flatMap(all);if(!node||typeof node!=='object')return [];return [node,...all(node.props?.children)];}
@@ -119,5 +123,6 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  function openSettings(){find(node=>node.type==='button'&&node.props?.['aria-label']==='设置').props.onClick();render();return find(node=>node.type==='./SettingsPage').props;}
  function unmount(){disposed=true;for(const hook of hooks)hook?.cleanup?.();}
  function replayStrictEffects(){while(pending.length)pending.shift()();for(const hook of hooks)if(hook?.fn)hook.cleanup?.();for(const hook of hooks)if(hook?.fn)hook.cleanup=hook.fn();}
- render();return {calls,settings,find,text,flush,emit,connect,openSettings,unmount,storage,render,replayStrictEffects,notifications};
+ function tickInterval(delay){for(const interval of [...intervals.values()])if(interval.delay===delay)interval.callback();}
+ render();return {calls,settings,find,text,flush,emit,connect,openSettings,unmount,storage,render,replayStrictEffects,notifications,tickInterval};
 }

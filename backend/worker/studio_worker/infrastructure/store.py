@@ -8,6 +8,7 @@ import time
 from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from time import monotonic, sleep
+from studio_worker.infrastructure.run_state import RunRevisionConflict, updated_run_state
 
 SCHEMA_VERSION = 2
 
@@ -383,7 +384,7 @@ class Store:
             ).fetchall()
         return [json.loads(row[0]) for row in rows]
 
-    def add_run(self, run):
+    def add_run(self, run, *, superseding=None):
         with self.database_access():
             try:
                 self.db.execute("INSERT INTO runs VALUES(?,?,?,?,?)",
@@ -391,6 +392,15 @@ class Store:
                                  run["request_hash"], encoded(run)))
                 self.db.execute("INSERT INTO events(run,time,data) VALUES(?,?,?)",
                                 (run["id"], time.time(), encoded({"state": run["status"]})))
+                if superseding is not None:
+                    parent = updated_run_state(superseding, {"status": "cancelled", "superseded_by": run["id"],
+                                                             "cancel_reason": "review_revision"})
+                    replaced = self.db.execute("UPDATE runs SET data=? WHERE id=? AND data=?",
+                                               (encoded(parent), parent["id"], encoded(superseding))).rowcount
+                    if not replaced:
+                        raise RunRevisionConflict("The revision parent changed; reload its current state")
+                    self.db.execute("INSERT INTO events(run,time,data) VALUES(?,?,?)",
+                                    (parent["id"], parent["updated_at"], encoded({"state": parent["status"]})))
                 self.db.commit()
             except Exception:
                 self.db.rollback()
@@ -420,7 +430,7 @@ class Store:
                 if (current.get("child_start_intent") is not None and
                         changes.get("child_start_intent", current["child_start_intent"]) != current["child_start_intent"]):
                     raise ValueError("Committed child start evidence cannot be replaced")
-                updated = {**current, **changes, "updated_at": time.time()}
+                updated = updated_run_state(current, changes)
                 self.db.execute("UPDATE runs SET data=? WHERE id=?", (encoded(updated), run["id"]))
                 if "status" in changes:
                     self.db.execute("INSERT INTO events(run,time,data) VALUES(?,?,?)",
@@ -442,8 +452,8 @@ class Store:
         if run.get("status") != "queued" or run.get("launch_claim"):
             return None
         with self.database_access():
-            updated = {**run, "status": "unknown", "launch_claim": claim,
-                       "launch_error": "Supervisor launch has not yet been confirmed", "updated_at": time.time()}
+            updated = updated_run_state(run, {"status": "unknown", "launch_claim": claim,
+                                              "launch_error": "Supervisor launch has not yet been confirmed"})
             try:
                 changed = self.db.execute("UPDATE runs SET data=? WHERE id=? AND data=?",
                                           (encoded(updated), run["id"], encoded(run))).rowcount
@@ -462,7 +472,7 @@ class Store:
     def compare_update(self, run, **changes):
         """Update only the exact observed run, without stealing another claim."""
         with self.database_access():
-            updated = {**run, **changes, "updated_at": time.time()}
+            updated = updated_run_state(run, changes)
             try:
                 changed = self.db.execute("UPDATE runs SET data=? WHERE id=? AND data=?",
                                           (encoded(updated), run["id"], encoded(run))).rowcount

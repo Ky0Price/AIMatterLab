@@ -16,6 +16,35 @@ const health={name:'gpu-sampling-studio',execution_policy:'desktop-review-v1',ro
  hostIdentity:{hostname:'remote',uid:1001,machineId:'machine'},runtimeManifestSha256:'a'.repeat(64)};
 const tools={status:'ready',count:2};
 
+test('a second desktop only attaches the original observed runtime and refuses ambiguous, offline or substituted identities',async()=>{
+ const remoteId='first-desktop',remoteRoot='/home/fixture/.local/state/gpu-sampling-studio/ssh-services/'+remoteId;
+ const remote={...health,root:remoteRoot,runtime:remoteRoot+'/runtimes/'+health.runtimeId};
+ const profileB={...profile,id:'second-desktop',version:4};
+ const refB={connectionId:'second-login',profileId:profileB.id,profileVersion:4};
+ for(const issue of ['compatible','ambiguous','offline','wrong-host','wrong-root']){
+  const entries=new Map(),launches=[],profiles={read:()=>profileB,list:()=>[profileB]};
+  const registration=createSshServiceRegistration({catalog:{get:(k,id)=>entries.get(k+id),put:(k,id,v)=>entries.set(k+id,v)},profiles});
+  const actual={...remote,...issue==='wrong-root'?{root:'/unexpected'}:issue==='wrong-host'?{hostIdentity:{...remote.hostIdentity,uid:1002}}:{}};
+  const view=()=>launches.length?{...refB,status:'connected',serviceActive:true,channelKind:'private',serviceId:'second-channel',service:actual}:{...refB,status:'idle',serviceActive:false};
+  const service=createManagedComputeServices({registration,connections:{serviceState:async()=>view(),openService:async(data,bundle)=>{launches.push(bundle);return view();},
+   privateServiceRequest:async({target,data})=>({status:200,data:target==='/api/health'?actual:target==='/mcp'?{id:data.id,result:{tools:[{name:'present_task'}]}}:[]})},
+   prepareResources:async(_source,options)=>{assert.equal(options.profileId,remoteId);assert.equal(options.expectedRuntimeId,remote.runtimeId);assert.equal(options.reuseOnly,true);
+    return {payload:{expected_runtime_id:remote.runtimeId,port:remote.port,files:[]}};}});
+  const observation={status:['ambiguous','offline'].includes(issue)?issue:'existing',namespace:remoteId,root:remoteRoot,port:remote.port,runtimeId:remote.runtimeId};
+  const resource={...refB,workspaceRegistration:{serviceNamespace:remoteId,hostIdentity:health.hostIdentity,serviceObservation:observation}};
+  const attach=()=>service.ssh(resource,profileB,()=>{},{configure:true});
+  if(issue==='compatible'){
+   const attached=await attach();assert.equal(attached.binding.profileId,profileB.id);assert.equal(attached.binding.profileVersion,4);
+   assert.equal(attached.health.root,remoteRoot);assert.equal(launches[0].reuseOnly,true);assert.equal(launches[0].startCached,undefined);
+   assert.equal(registration.read({profileId:profileB.id,profileVersion:4}).registration.root,remoteRoot);
+  }else{
+   await assert.rejects(attach,/discovery_unconfirmed|existing_offline|identity_changed/);
+   if(['ambiguous','offline'].includes(issue))assert.equal(launches.length,0);
+   assert.equal(entries.size,0);
+  }
+ }
+});
+
 async function fixture(t,{manifest=true,legacy=false}={}){
  const entries=new Map(),requests=[];
  let now=1000,withdrawn=false;

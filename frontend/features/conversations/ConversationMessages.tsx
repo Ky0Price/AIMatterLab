@@ -2,17 +2,14 @@ import Disclosure from '../../ui/Disclosure';
 import Button from '../../ui/Button';
 import ChatMessage,{connectionAction,originalRunHint,type ChatMessageValue,type ChatMessageActions} from './ChatMessage';
 import {memo} from 'react';
-import type {ConversationBookmark} from '../../../contracts/dto/conversation-history';
-import {ChevronRight,Wrench} from 'lucide-react';
+import {Wrench} from 'lucide-react';
 import {t} from '../../ui/i18n';
 import {toolLabel} from './tool-activity.mjs';
 import {messageKey} from './message-mapping.mjs';
-const bookmarkKey=(message:{turnId?:string;itemId?:string})=>JSON.stringify([message.turnId,message.itemId]);
 
-type Props={messages:ChatMessageValue[];language:string;actions:ChatMessageActions;disabled:boolean;canOriginalRun:boolean;canCluster:boolean;canCompute:boolean;bookmarked?:ReadonlySet<string>;toolGroupOpen?:Record<string,boolean>;onToolGroupToggle?:(key:string,open:boolean)=>void};
+type Props={messages:ChatMessageValue[];language:string;actions:ChatMessageActions;disabled:boolean;canOriginalRun:boolean;canCluster:boolean;canCompute:boolean;toolGroupOpen?:Record<string,boolean>;onToolGroupToggle?:(key:string,open:boolean)=>void};
 
-export default memo(function ConversationMessages({messages,bookmarks,...props}:Omit<Props,'bookmarked'>&{bookmarks?:ConversationBookmark[]}){
- const bookmarked=bookmarks&&new Set(bookmarks.map(bookmarkKey));
+export default memo(function ConversationMessages({messages,...props}:Props){
  const groups:ChatMessageValue[][]=[];
  for(const message of messages){
   // Tool-only provider responses can include an empty assistant item. Keep its
@@ -23,8 +20,8 @@ export default memo(function ConversationMessages({messages,bookmarks,...props}:
   else groups.push([message]);
  }
  return <>{groups.map(group=>group[0].role==='tool'
-  ?<ToolGroup key={messageKey(group[0])} messages={group} {...props} bookmarked={bookmarked}/>
-  :<ChatMessage key={messageKey(group[0])} message={group[0]} {...props} bookmarked={bookmarked?.has(bookmarkKey(group[0]))}/>
+  ?<ToolGroup key={messageKey(group[0])} messages={group} {...props}/>
+  :<ChatMessage key={messageKey(group[0])} message={group[0]} {...props}/>
  )}</>;
 });
 
@@ -63,13 +60,12 @@ function ToolGroup({messages,toolGroupOpen,onToolGroupToggle,...props}:Props){
  const hoisted=!open?hoistedGroupActions(messages,props):[];
  return <div className="tool-group-block">
   <Disclosure className="tool-group" data-testid="tool-group" data-severity={severity} open={open} onToggle={event=>{const next=event.currentTarget.open;if(next!==Boolean(open))onToolGroupToggle?.(groupKey,next);}} summaryProps={{"data-message-id": `tool-group:${first.id}`, "data-turn-id": first.turnId, "title": status}} summary={<>
-    <ChevronRight className="tool-group-chevron" size={14} aria-hidden="true"/>
     <span className="tool-group-copy">
      <span className="tool-group-label"><Wrench size={14} aria-hidden="true"/><span>{label}</span></span>
      <span className="tool-group-status">{status}</span>
     </span>
    </>}>
-   <div className="tool-group-content">{messages.map(message=><ChatMessage key={messageKey(message)} message={message} {...props} bookmarked={props.bookmarked?.has(bookmarkKey(message))}/>)}</div>
+   <div className="tool-group-content">{messages.map(message=><ChatMessage key={messageKey(message)} message={message} {...props}/>)}</div>
   </Disclosure>
   {hoisted.length>0&&<div className="tool-group-actions" data-testid="tool-group-actions">{hoisted.map(action=><Button key={action.key} type="button"  data-testid={action.testId} disabled={action.disabled} onClick={action.onClick}>{action.label}</Button>)}</div>}
  </div>;

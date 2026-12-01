@@ -16,12 +16,14 @@ import {t} from '../../ui/i18n';
 import {useConfirm} from '../../ui/ConfirmDialog';
 import {useToast} from '../../ui/Toast';
 import type {PublishedSshResource} from '../../../contracts/dto/managed-compute';
+import type {UpdateState} from '../../../contracts/dto/update';
 import type {ComputeResourceState,ManagedSshServiceStatus,ResourceWorkspaceReference,SharedTerminalResizeRequest} from '../../../contracts/dto/compute';
 import type {AgentProvider,Conversation} from '../../../contracts/dto/agent';
 import {verifiedSshConnection,verifiedSshService,sshConnectionCode,sshConnectionMessage,sshWorkspaceMessage,workspaceReceiptPending,sshActionLabel,sshStateLabel,type SshConnectionState,type IndependentSshService} from '../compute/ssh-connection-types';
 import ResourceWorkspaceReview,{previewResourceWorkspace,sameWorkspaceTarget,type WorkspacePreview} from '../compute/ResourceWorkspaceReview';
 
 type Shell={sessionId:string;serviceGrantPending?:boolean;conversationName?:string;humanInputSequence?:number;outputWait?:boolean;awaitingConversation?:boolean;conversationTerminal?:boolean;currentConversation?:boolean;connectionId?:string;resource?:{kind:string;connectionId?:string;profileId?:string;profileVersion?:number};name:string;owner:'human'|'agent';ownerEpoch:number;alive:boolean|null;expired?:boolean;output?:string;cursor?:number;dropped?:boolean};
+type PendingAction='workspace'|'publish'|'terminal';
 export type SshEnvironmentHelpTarget={id:string;version:number;name:string;connectionId?:string};
 export type HandoffLessonStage='ssh-login'|'ssh-workspace'|'ssh-service-observe';
 type Props={resourceScope?:string;activeResource?:ComputeResourceState|null;visible:boolean;request:{nonce:string;profileId?:string;version?:number;profileName?:string;connectionId?:string;sessionId?:string;exact?:true;reviewWorkspace?:'handoff'|'change'};canShare:boolean;provider?:AgentProvider;onError:(error:unknown)=>void;onConversationPrepared?:(conversation:Conversation)=>void;onResourceChange?:(state:ComputeResourceState,label?:string)=>void;onConfigureSsh?:(ref?:{profileId:string;profileVersion:number;section?:"service"|"environment"},connectionId?:string,sessionId?:string)=>void;onServiceEnvironmentHelp?:(target:SshEnvironmentHelpTarget)=>void;onHandoffLesson?:(stage:HandoffLessonStage,target:SshEnvironmentHelpTarget)=>void;onUseForWorkflow?:(ref:ResourceWorkspaceReference)=>Promise<unknown>;onPlainSsh?:()=>void};
@@ -159,18 +161,20 @@ function ChannelTerminal({connection,shell,visible,resourceScope='',onGeometry,i
   };
  },[connection.connectionId,shell?.sessionId]);
  useEffect(()=>{syncSize.current?.();syncRead.current?.();},[connection.connectionId,connection.status,shell?.sessionId,shell?.ownerEpoch,shell?.awaitingConversation,resourceScope,visible]);
- useEffect(()=>{if(view.current){view.current.options.disableStdin=!visible||(shell?shell.owner!=='human'||!!shell.awaitingConversation||shell.alive!==true||!!shell.expired:connection.status!=='authenticating');}},[visible,shell?.sessionId,shell?.owner,shell?.awaitingConversation,shell?.ownerEpoch,shell?.alive,shell?.expired,connection.connectionId,connection.status]);
- return <div className="shared-terminal-host" data-guide-target={shell?'ssh-shell':'ssh-terminal'} tabIndex={-1} ref={host} role="region" aria-label={t(shell?'SSH 终端':'SSH 登录终端')} onPointerDown={()=>view.current?.focus()}/>;
+ const canType=visible&&(shell?shell.owner==='human'&&!shell.awaitingConversation&&shell.alive===true&&!shell.expired:connection.status==='authenticating');
+ useEffect(()=>{if(view.current)view.current.options.disableStdin=!canType;},[canType,connection.connectionId,shell?.sessionId]);
+ return <div className="shared-terminal-host" data-terminal-paste={canType&&!inputState.locked?JSON.stringify([connection.connectionId,shell?.sessionId,shell?.ownerEpoch,resourceScope,inputState.observationEpoch]):undefined} data-guide-target={shell?'ssh-shell':'ssh-terminal'} tabIndex={-1} ref={host} role="region" aria-label={t(shell?'SSH 终端':'SSH 登录终端')} onPointerDown={()=>view.current?.focus()}/>;
 }
 
 export default function SshConnectionPanel({visible,request,provider,resourceScope='',activeResource,onError,onResourceChange,onConfigureSsh,onServiceEnvironmentHelp,onHandoffLesson,onUseForWorkflow,onPlainSsh}:Props){
- const [connections,setConnections]=useState<SshConnectionState[]>([]),[listedNonce,setListedNonce]=useState(''),[selected,setSelected]=useState(''),[shells,setShells]=useState<Shell[]>([]),[shellId,setShellId]=useState(''),[service,setService]=useState<ObservedService|null>(null),[pendingAction,setPendingAction]=useState<'publish'|'terminal'|null>(null),[notice,setNotice]=useState(''),[diagnostic,setDiagnostic]=useState<Diagnostic|null>(null),[loginState,setLoginState]=useState<LoginState|null>(null),[loginBusy,setLoginBusy]=useState(false);
+ const [connections,setConnections]=useState<SshConnectionState[]>([]),[listedNonce,setListedNonce]=useState(''),[selected,setSelected]=useState(''),[shells,setShells]=useState<Shell[]>([]),[shellId,setShellId]=useState(''),[service,setService]=useState<ObservedService|null>(null),[pendingAction,setPendingAction]=useState<PendingAction|null>(null),[notice,setNotice]=useState(''),[diagnostic,setDiagnostic]=useState<Diagnostic|null>(null),[loginState,setLoginState]=useState<LoginState|null>(null),[loginBusy,setLoginBusy]=useState(false);
  const confirm=useConfirm(),toast=useToast(),askingToClose=useRef(false);
  const listed=listedNonce===request.nonce;
  const busy=pendingAction!==null;
  const [readDiagnostic,setReadDiagnostic]=useState<ShellReadDiagnostic|null>(null);
  const [geometry,setGeometry]=useState<GeometryDiagnostic|null>(null);
  const managed=useManagedResources();
+ const [desktopUpdate,setDesktopUpdate]=useState<UpdateState['phase']|null>(null);
  const [publication,setPublication]=useState<PublishedSshResource|null>(null);
  const [workspaceReview,setWorkspaceReview]=useState<{target:ResourceWorkspaceReference;preview?:WorkspacePreview;initialError?:string;resumeHandoff?:boolean;scope:string;nonce:string;changing:boolean}|null>(null);
  const workspaceGuideOpened=useRef('');
@@ -179,6 +183,8 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  const moreDetails=useRef<HTMLDetailsElement>(null),statusDetails=useRef<HTMLDetailsElement>(null);
  useEffect(()=>{closeDisclosure(moreDetails.current);closeDisclosure(statusDetails.current);},[visible,request.nonce]);
  const alive=useRef(true),flight=useRef(false),generation=useRef(0),operations=useRef(0),reads=useRef(0),lastError=useRef(''),startedRequest=useRef(''),authInput=useRef<ChannelInput>({pending:Promise.resolve(),locked:false,observationEpoch:0}),shellInput=useRef<ChannelInput>({pending:Promise.resolve(),locked:false,observationEpoch:0}),latest=useRef({selected,request,resourceScope,visible});latest.current={selected,request,resourceScope,visible};
+ const shellOpening=useRef<{connectionId:string;requestId:string;pending:boolean}|undefined>(undefined);
+ const [openingShell,setOpeningShell]=useState(false);
  const login=useRef(newLoginFlow(request.nonce));
  const loginAttempts=useRef(new Map<string,LoginAttempt>());
  const inventory=useRef<InventoryRefresh|null>(null);
@@ -215,7 +221,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  function accept(value:SshConnectionState){if(!verifiedSshConnection(value))throw Error('Invalid SSH connection response');setConnections(old=>{const prior=old.find(item=>item.connectionId===value.connectionId);return prior&&prior.revision>value.revision?old:[value,...old.filter(item=>item.connectionId!==value.connectionId)];});}
  function report(error:unknown,fallbackAction='connection'){
   const action=error&&typeof error==='object'&&'action' in error&&typeof error.action==='string'?error.action:fallbackAction;
-  const serviceCode=action===workflowAction?serviceRejectedCode(error):'';
+  const serviceCode=[workflowAction,'compute.managed.configureService','compute.managed.updateService'].includes(action)?serviceRejectedCode(error):'';
   const code=serviceCode||sshConnectionCode(error)||(action===workflowAction?'ssh_service_workflow_unconfirmed':'terminal_operation_failed');
   const message=t(serviceCode?serviceErrorMessage(serviceCode):action==='compute.managed.publish'&&code==='ssh_connection_changed'?'托管回执与当前 SSH 连接不匹配。请刷新并核对原连接。':sshConnectionMessage({code}));
   setDiagnostic({code,action,message,connectionId:login.current.connectionId,requestId:login.current.requestId,...action===workflowAction?{workflowScope:latest.current.resourceScope}:{}});
@@ -317,7 +323,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    if(current()&&!observingHandoff&&!shellInput.current.locked)setInventoryError({id,scope,code:sshConnectionCode(error)||'terminal_unavailable'});
   }finally{view.pending=false;}
  }
- async function action(run:(current:()=>boolean)=>Promise<void>,kind:'publish'|'terminal'='terminal'){if(flight.current||!sameTerminalRequest(viewRequest.current,latest.current.request))return;flight.current=true;const operation=++operations.current;reads.current++;setPendingAction(kind);setNotice('');setDiagnostic(null);lastError.current='';const ticket=generation.current,id=latest.current.selected,requested=latest.current.request;const current=()=>alive.current&&ticket===generation.current&&latest.current.selected===id&&sameTerminalRequest(requested,latest.current.request);try{await run(current);}catch(error){if(current())report(error);}finally{if(operation===operations.current){flight.current=false;if(alive.current){setPendingAction(null);void refresh();}}}}
+ async function action(run:(current:()=>boolean)=>Promise<void>,kind:PendingAction='terminal'){if(flight.current||!sameTerminalRequest(viewRequest.current,latest.current.request))return;flight.current=true;const operation=++operations.current;reads.current++;setPendingAction(kind);setNotice('');setDiagnostic(null);lastError.current='';const ticket=generation.current,id=latest.current.selected,requested=latest.current.request;const current=()=>alive.current&&ticket===generation.current&&latest.current.selected===id&&sameTerminalRequest(requested,latest.current.request);try{await run(current);}catch(error){if(current())report(error);}finally{if(operation===operations.current){flight.current=false;if(alive.current){setPendingAction(null);void refresh();}}}}
  function currentWorkspaceReview(review:NonNullable<typeof workspaceReview>){
   const observed=observedConnection.current,target=latest.current;
   return alive.current&&target.visible&&target.resourceScope===review.scope&&target.request.nonce===review.nonce&&!!observed&&observed.status==='authenticated'&&observed.authentication==='verified'&&sameWorkspaceTarget(observed,review.target);
@@ -340,7 +346,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
     preview=await previewResourceWorkspace(connection);
     if(!live())return;
     if(!sameWorkspaceTarget(preview,connection))throw Error('ssh_workspace_changed');
-    if(!changing&&preview.status==='confirmed'&&!preview.conflict){await publish(live);return;}
+    if(!changing&&preview.status==='confirmed'&&!preview.conflict){setPendingAction('publish');await publish(live);return;}
     setWorkspaceReview({...review,preview});
    }catch(error){
     if(!live())return;
@@ -352,7 +358,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
     setWorkspaceReview({...review,preview:currentPreview,initialError,resumeHandoff:handoff&&workspaceReceiptPending(error)});
    }
    if(!changing&&lessonTarget)onHandoffLesson?.('ssh-workspace',lessonTarget);
-  },'publish');
+  },'workspace');
  }
  useEffect(()=>{
   const flow=login.current;
@@ -505,14 +511,24 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  },[visible,selected,request.nonce,request.profileId,request.version]);
  async function openShell(){
   if(!connection||!ready)return;
-  await action(async current=>{
-   const value=await sshInvoke<Shell|{session:Shell}>('compute.sshConnection.openShell',{connectionId:connection.connectionId,requestId:crypto.randomUUID()});
+  const {connectionId}=connection, original=shellOpening.current;
+  if(original?.connectionId===connectionId&&original.pending)return;
+  const attempt=original?.connectionId===connectionId?original:{connectionId,requestId:crypto.randomUUID(),pending:false};
+  shellOpening.current=attempt;attempt.pending=true;setOpeningShell(true);
+  const current=()=>alive.current&&latest.current.selected===connectionId&&sameTerminalRequest(request,latest.current.request);
+  try{
+   const value=await sshInvoke<Shell|{session:Shell}>('compute.sshConnection.openShell',{connectionId,requestId:attempt.requestId});
    if(!current())return;
    const next='session' in value?value.session:value;
-   if(!next.sessionId||(next.connectionId||next.resource?.connectionId)!==connection.connectionId)throw Error('Shell connection identity differs');
-    login.current.shellChosen=true;exactShell.current=undefined;
-    setShells(old=>[...old.filter(item=>item.sessionId!==next.sessionId),next]);setShellId(next.sessionId);
-  });
+   if(!next.sessionId||(next.connectionId||next.resource?.connectionId)!==connectionId)throw Error('ssh_connection_changed');
+   reads.current++;login.current.shellChosen=true;exactShell.current=undefined;
+   setShells(old=>[...old.filter(item=>item.sessionId!==next.sessionId),next]);setShellId(next.sessionId);
+   setDiagnostic(old=>old?.action==='compute.sshConnection.openShell'?null:old);
+   if(shellOpening.current===attempt)shellOpening.current=undefined;
+  }catch(error){
+   if(sshConnectionCode(error)!=='terminal_shell_open_unknown'&&shellOpening.current===attempt)shellOpening.current=undefined;
+   if(current())report(error,'compute.sshConnection.openShell');
+  }finally{attempt.pending=false;if(alive.current&&(!shellOpening.current||shellOpening.current===attempt))setOpeningShell(false);}
  }
  async function closeShell(){if(!shell)return;await action(async current=>{const result=await sshInvoke<{closed:boolean}>('sharedTerminal.close',{sessionId:shell.sessionId});if(!current())return;if(result?.closed!==true)throw Error('Shell close unconfirmed');setShells(old=>old.filter(item=>item.sessionId!==shell.sessionId));setShellId('');await refreshResource(current);});}
  async function refreshResource(current:()=>boolean){const value=await sshInvoke<ComputeResourceState>('compute.resource.status',{});if(current())onResourceChange?.(value,t('SSH 基础连接'));}
@@ -521,8 +537,8 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
   const {connectionId}=connection,ticket=generation.current;
   askingToClose.current=true;
   try{
-   if(!await confirm({title:t('关闭 SSH 连接'),target:request.profileName?request.profileName+' · '+connectionId:connectionId,
-    consequence:t('此连接上的 Shell 和服务通道将关闭。远端已提交作业继续运行。'),confirmLabel:t('关闭 SSH 连接'),tone:'danger',testId:'ssh-connection-close-confirm'}))return;
+   if(!await confirm({title:t('断开 SSH 主连接'),target:request.profileName?request.profileName+' · '+connectionId:connectionId,
+    consequence:t('此连接上的 Shell 和服务通道将关闭。远端已提交作业继续运行。'),confirmLabel:t('断开主连接'),tone:'danger',testId:'ssh-connection-close-confirm'}))return;
   }finally{askingToClose.current=false;}
   if(!alive.current||ticket!==generation.current||!latest.current.visible||latest.current.resourceScope!==resourceScope||latest.current.selected!==connectionId||!sameTerminalRequest(request,latest.current.request)||latestConnection.current?.connectionId!==connectionId||latestConnection.current.status==='closed')return;
   await action(async current=>{
@@ -557,8 +573,16 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  const serviceIssue=ready?ownService?.error?.code:undefined;
  const canRepairEnvironment=!!serviceIssue&&['python_start_failed','python_unsupported','sqlite_unavailable','environment_activation_failed','python_response_timeout'].includes(serviceIssue);
  const runtime=ownService?.runtimeComparison;
+ const newerWorker=runtime?.release?.order==='remote_newer';
+ async function checkDesktopUpdate(){
+  setDesktopUpdate('checking');
+  try{const result=await invoke<UpdateState>('updates.check',{});if(alive.current)setDesktopUpdate(result.phase);}
+  catch{if(alive.current)setDesktopUpdate('error');}
+ }
+ const desktopUpdateControl=<><Button data-testid="ssh-check-desktop-update" disabled={desktopUpdate==='checking'} onClick={()=>void checkDesktopUpdate()}>{t('检查本地桌面更新')}</Button>
+  {desktopUpdate&&<span role="status">{t(desktopUpdate==='current'?'当前已是最新版本。':desktopUpdate==='available'||desktopUpdate==='ready'?'有新版本可用。':desktopUpdate==='checking'?'正在检查更新…':desktopUpdate==='disabled'?'安装到 Windows 工作区后可检查更新。':desktopUpdate==='unpublished'?'发布源暂未提供可访问的更新清单。':desktopUpdate==='error'?'检查或安装更新失败。':'请在设置的更新页查看进度。')}</span>}</>;
  async function maintainService(update=false){
-  if(!connection||connection.connectionId!==latest.current.selected||!latest.current.visible||!ready||!hosted||update&&(!runtime?.remoteRuntimeId||runtime.status!=='different'))return;
+  if(!connection||connection.connectionId!==latest.current.selected||!latest.current.visible||!ready||!hosted||update&&(newerWorker||!runtime?.remoteRuntimeId||runtime.status!=='different'))return;
   await action(async current=>{
    const base={connectionId:connection.connectionId,profileId:connection.profileId,profileVersion:connection.profileVersion};
    const next=update&&runtime?.remoteRuntimeId?await managedSshServices.update({...base,expectedRuntimeId:runtime.remoteRuntimeId,bundledRuntimeId:runtime.bundledRuntimeId}):await sshInvoke<PublishedSshResource>('compute.managed.configureService',base);
@@ -607,6 +631,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    content:<>
     {reviewService&&<p data-testid="ssh-service-identity-notice">{t(shell?.alive===true?'SSH 认证有效；作业服务身份尚未核对，当前终端保留。':'SSH 认证有效；作业服务身份尚未核对。')}</p>}
     {serviceIssue&&<p>{t(serviceErrorMessage(serviceIssue))}</p>}
+    {serviceIssue==='worker_protocol_incompatible'&&desktopUpdateControl}
     {serviceWarning&&<p>{t('工具清单待核对，可继续由 Agent 协助配置环境。')}</p>}
     {serviceIssue&&!canRepairEnvironment&&onServiceEnvironmentHelp&&lessonTarget&&<button type="button" className="button" data-testid="ssh-service-agent-help" data-guide-target="ssh-service-repair" onClick={()=>onServiceEnvironmentHelp(lessonTarget)}>{t('让 Agent 配置')}</button>}
     {serviceIssue&&onConfigureSsh&&<button type="button" className="button" data-testid="ssh-service-review" onClick={()=>configure('service')}>{t('核对作业服务')}</button>}
@@ -632,7 +657,8 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  const canClose=!!connection&&connection.status!=='closed';
  const chooseConnection=!request.exact&&viewCurrent&&!selected&&listed&&candidates.length>1;
  const publishing=pendingAction==='publish';
- const publicationLabel=t(publishing?'正在托管…':manualHandoff?'登录完成，交由 AIMatterLab 管理':'交由 AIMatterLab 管理');
+ const reviewingWorkspace=pendingAction==='workspace';
+ const publicationLabel=t(reviewingWorkspace?'正在核对目录…':publishing?'正在托管…':manualHandoff?'登录完成，交由 AIMatterLab 管理':'交由 AIMatterLab 管理');
  const loginTip=loginState?.status==='failed'?t('原登录未完成，请核对提示后继续。'):loginState?.status==='checking'?t('正在检查原登录，请稍候。'):
   manualHandoff?t('请在私有终端完成验证，按网关提示选择资产和登录节点。看到节点的命令提示符后再交接。'):
   connectionStatus==='authenticating'?t('请在原终端完成密码或验证码输入。'):null;
@@ -667,10 +693,10 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
     <span className="ssh-connection-state" data-state={connectionStatus} data-testid="ssh-connection-status" role="status" title={statusLabel}>{statusLabel}</span>
    </div>
     {(ready||manualHandoff)&&(hosted?<span className="ssh-managed-status" data-testid="ssh-managed-status" role="status" title={t('已由 AIMatterLab 管理')}><Check size={16} aria-hidden="true"/>{t('已托管')}</span>:
-     <button type="button" className="button primary ssh-host-action" data-testid="ssh-publish-resource" data-guide-target={ready?'ssh-handoff':undefined} disabled={busy||loginBusy} aria-label={publicationLabel} aria-busy={publishing} onClick={()=>manualHandoff?void confirmHandoff():void publishConnection()}>
-     {publishing?<RefreshCw size={15} aria-hidden="true"/>:<Server size={15} aria-hidden="true"/>}
+      <button type="button" className="button primary ssh-host-action" data-testid="ssh-publish-resource" data-guide-target={ready?'ssh-handoff':undefined} disabled={busy||loginBusy} aria-label={publicationLabel} aria-busy={reviewingWorkspace||publishing} onClick={()=>manualHandoff?void confirmHandoff():void publishConnection()}>
+      {reviewingWorkspace||publishing?<RefreshCw size={15} aria-hidden="true"/>:<Server size={15} aria-hidden="true"/>}
      <span className="ssh-host-label" aria-hidden="true">{publicationLabel}</span>
-      <span className="ssh-host-short-label" aria-hidden="true">{t(publishing?'正在托管…':manualHandoff?'交接':'托管')}</span>
+       <span className="ssh-host-short-label" aria-hidden="true">{t(reviewingWorkspace?'正在核对':publishing?'正在托管…':manualHandoff?'交接':'托管')}</span>
     </button>)}
    {canContinue&&<button type="button" className="button ssh-recovery-action" data-testid="ssh-login-continue" data-guide-target="ssh-continue" disabled={busy||loginBusy} onClick={()=>void continueLogin()}>{t('继续原登录')}</button>}
    {canRelogin&&<button type="button" className="button ssh-recovery-action" data-testid="ssh-login-retry" disabled={busy} onClick={()=>void open(true)}>{t(openIssue?'重试':'重新登录')}</button>}
@@ -685,10 +711,10 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
        <strong>{t('已打开的终端')}</strong>
        {candidates.map((value,index)=><Tooltip key={value.connectionId} asChild content={value.connectionId}><button type="button" className="button" disabled={busy} onClick={()=>menuAction(()=>{generation.current++;resumeConnection(value);})}>{t('终端')} {index+1} · {t(sshStateLabel(value.status))} · {value.connectionId.slice(0,8)}</button></Tooltip>)}
       </>}
-     {ready&&shell&&<button type="button" className="button" data-testid="ssh-open-shell" disabled={busy} onClick={()=>menuAction(()=>void openShell())}>{t('另开终端')}</button>}
+     {ready&&shell&&<button type="button" className="button" data-testid="ssh-open-shell" disabled={openingShell} onClick={()=>menuAction(()=>void openShell())}>{t('另开终端')}</button>}
       {ready&&shell&&<button type="button" className="button danger" data-testid="ssh-shell-close" disabled={busy} onClick={()=>menuAction(()=>void closeShell())}>{t('关闭终端')}</button>}
       {ready&&hosted&&<button type="button" className="button" data-testid="ssh-workspace-change" disabled={busy} onClick={()=>menuAction(()=>void publishConnection(true))}>{t('更换远端总工作区')}</button>}
-      {canClose&&<button type="button" className="button danger" data-testid="ssh-connection-close" disabled={busy} onClick={()=>menuAction(()=>void closeConnection())}>{t('关闭 SSH 连接')}</button>}
+      {canClose&&<button type="button" className="button danger" data-testid="ssh-connection-close" disabled={busy} onClick={()=>menuAction(()=>void closeConnection())}>{t('断开主连接')}</button>}
      </div>
     </Disclosure>}
    </div>
@@ -721,18 +747,21 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    {canUseForWorkflow&&<button type="button" className="button ssh-details-toggle" data-testid="ssh-use-for-workflow" data-guide-target="ssh-use-for-workflow" disabled={busy} onClick={useForWorkflow}>{t('用于当前流程')}</button>}
   </div>:null}
    {ready&&selectableShells.length>1&&<div className="ssh-shell-tabs" data-testid="ssh-shell-actions" role="group" aria-label={t('选择终端')}>
-    {selectableShells.map(item=><button type="button" key={item.sessionId} className="button" aria-pressed={item.sessionId===shellId} disabled={busy} onClick={()=>{login.current.shellChosen=true;exactShell.current=undefined;setShellId(item.sessionId);}}>{shellLabel(item)}</button>)}
+    {selectableShells.map(item=><button type="button" key={item.sessionId} data-control="choice" className="button" aria-pressed={item.sessionId===shellId} disabled={busy} onClick={()=>{login.current.shellChosen=true;exactShell.current=undefined;setShellId(item.sessionId);}}>{shellLabel(item)}</button>)}
   </div>}
    {!connection&&!notice&&(!listed||busy)&&<LoadingState className="shared-terminal-empty" label={t('正在打开终端…')}/>}
    {connection&&(connection.status==='authenticating'||sameLogin&&connection.retainedAuthOutput)&&<ChannelTerminal key={'auth:'+selected} connection={connection} visible={visible} resourceScope={resourceScope} onGeometry={setGeometry} inputState={authInput.current} onConnection={acceptAuthObservation} onShell={()=>{}} onError={report}/>}
   {ready&&(shell?<ChannelTerminal key={'shell:'+shell.sessionId} connection={connection} shell={shell} visible={visible} resourceScope={resourceScope} onGeometry={setGeometry} inputState={shellInput.current} onConnection={accept} onShell={next=>setShells(old=>old.map(item=>item.sessionId===next.sessionId&&item.ownerEpoch===next.ownerEpoch?{...item,...next}:item))} onError={report} onReadError={reportRead} onReadSuccess={confirmRead}/>:
      <EmptyState className="shared-terminal-empty" title="SSH 已登录。"
       body={connection.terminalSessionIds.length>0&&login.current.restoreShell?<LoadingState label={t('正在打开终端…')}/>:t('选择终端')}
-      action={<Button data-testid="ssh-open-shell" disabled={busy||loginBusy} onClick={()=>void openShell()}>{t('打开终端')}</Button>}/>)}
+      action={<Button data-testid="ssh-open-shell" disabled={openingShell} onClick={()=>void openShell()}>{t('打开终端')}</Button>}/>)}
   {ready&&runtime?.status==='different'&&<Disclosure className="ssh-runtime-difference" data-testid="ssh-service-version-difference" data-guide-target="ssh-service-version" summary={t('作业服务版本不同')}>
+   {newerWorker?<p>{t('远端作业服务版本高于本地随包版本，兼容功能可继续使用。')} <code>{runtime.release?.remoteVersion} &gt; {runtime.release?.bundledVersion}</code></p>:
+    <p>{t('当前桌面已连接此版本。需要与远端版本配套的功能时，请更新本地桌面。')}</p>}
    <p>{t('远端版本')} · <code>{runtime.remoteRuntimeId}</code>{runtime.remoteManifestSha256&&<> · <code>{runtime.remoteManifestSha256}</code></>}</p>
    <p>{t('随包版本')} · <code>{runtime.bundledRuntimeId}</code>{runtime.bundledManifestSha256&&<> · <code>{runtime.bundledManifestSha256}</code></>}</p>
-   <button type="button" className="button" data-testid="ssh-managed-service-update" disabled={busy||servicePending||!!serviceReadIssue||!runtime.remoteRuntimeId} onClick={()=>void maintainService(true)}>{t('更新此连接的作业服务')}</button>
+   {desktopUpdateControl}
+   {!newerWorker&&<button type="button" className="button" data-testid="ssh-managed-service-update" disabled={busy||servicePending||!!serviceReadIssue||!runtime.remoteRuntimeId} onClick={()=>void maintainService(true)}>{t(runtime.release?.order==='bundled_newer'?'更新此连接的作业服务':'切换到本地随包的服务构建')}</button>}
   </Disclosure>}
    {workspaceReview&&currentWorkspaceReview(workspaceReview)&&<ResourceWorkspaceReview key={workspaceReview.nonce+workspaceReview.target.connectionId} target={workspaceReview.target} resourceName={profileName} initial={workspaceReview.preview} initialError={workspaceReview.initialError} resumeHandoff={workspaceReview.resumeHandoff} changing={workspaceReview.changing}
    isCurrent={()=>currentWorkspaceReview(workspaceReview)} onClose={()=>{setWorkspaceReview(null);if(!workspaceReview.changing&&lessonTarget)onHandoffLesson?.('ssh-login',lessonTarget);}} onConfirmed={async receipt=>{

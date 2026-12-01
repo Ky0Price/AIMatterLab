@@ -2,6 +2,66 @@ import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 export async function frontendLayoutExperienceCases({check,out}){
+ await check('control-language-shell-toggle-anchors-and-dock-state',async page=>{
+  const positions=[];
+  await page.evaluate(()=>{
+   localStorage.setItem('studio.sidebarVisible','true');
+   localStorage.setItem('studio.bottomExpanded','false');
+   return window.renderTest('App');
+  });
+  const nav=page.getByTestId('toggle-navigation'),sidebar=page.locator('nav.sidebar'),dock=page.getByTestId('toggle-bottom-panel');
+  const queue=page.locator('.bottom-tabs').getByRole('button',{name:/运行队列/});
+  const terminal=page.locator('.bottom-tabs').getByRole('button',{name:'终端',exact:true});
+  const focused=locator=>locator.evaluate(el=>document.activeElement===el);
+  async function roundTrip(control,visible,initial,width){
+   const before=await control.boundingBox();
+   const point={x:before.x+before.width/2,y:before.y+before.height/2};
+   await page.mouse.click(point.x,point.y);
+   await visible.waitFor({state:initial?'hidden':'visible'});
+   const after=await control.boundingBox();
+   assert.deepEqual(after,before);
+   assert.equal(await control.getAttribute('aria-expanded'),String(!initial));
+   assert.equal(await focused(control),true);
+   await page.mouse.click(point.x,point.y);
+   await visible.waitFor({state:initial?'visible':'hidden'});
+   assert.equal(await control.getAttribute('aria-expanded'),String(initial));
+   positions.push({control:await control.getAttribute('data-testid'),width,before,after});
+  }
+  for(const width of [1440,1180]){
+   await page.setViewportSize({width,height:800});
+   await sidebar.waitFor();
+   assert.equal(await nav.evaluate(el=>getComputedStyle(el).getPropertyValue('-webkit-app-region')),'no-drag');
+   await roundTrip(nav,sidebar,true,width);
+   await page.getByTestId('navigate-runs').focus();
+   await page.keyboard.press('Control+b');await sidebar.waitFor({state:'hidden'});
+   assert.equal(await focused(nav),true);
+   await nav.press('Space');await sidebar.waitFor();
+   assert.equal(await focused(nav),true);
+   await roundTrip(dock,page.locator('#workspace-queue'),false,width);
+  }
+  for(const view of [queue,terminal])assert.equal(await view.getAttribute('aria-pressed'),'false');
+  await terminal.press('Enter');await page.locator('#workspace-terminal').waitFor();
+  assert.equal(await terminal.getAttribute('aria-pressed'),'true');
+  await queue.click();await page.locator('#workspace-queue').waitFor();
+  assert.equal(await terminal.getAttribute('aria-pressed'),'false');
+  assert.equal(await queue.getAttribute('aria-pressed'),'true');
+  await page.locator('.dock-new-terminal').focus();
+  await page.keyboard.press('Control+j');await page.locator('#workspace-queue').waitFor({state:'hidden'});
+  assert.equal(await focused(dock),true);
+  assert.equal(await queue.getAttribute('aria-pressed'),'false');
+  await page.setViewportSize({width:640,height:760});
+  await page.locator('.navigation-rail').waitFor();
+  assert.equal(await nav.isVisible(),false);
+  const history=page.getByTestId('open-conversation-history');
+  await history.focus();await page.keyboard.press('Control+b');
+  const dialog=page.getByRole('dialog',{name:'历史会话',exact:true});
+  await dialog.waitFor();await dialog.press('Escape');
+  await dialog.waitFor({state:'detached'});assert.equal(await focused(history),true);
+  await page.getByTestId('show-workspace').click();
+  await roundTrip(dock,page.locator('#workspace-queue'),false,640);
+  await fs.writeFile(path.join(out,'shell-control-positions.json'),JSON.stringify(positions,null,2));
+  assert(!await page.evaluate(()=>window.__test.calls.some(call=>call.method==='sharedTerminal.open'||call.method==='task.execute')));
+ });
  await check('review-pinned-tools-sidebar-directory-and-reload',async page=>{
   await page.setViewportSize({width:1366,height:768});
   await page.evaluate(()=>{localStorage.setItem('studio.pinnedTools','["unknown"]');return window.renderTest('App');});
@@ -16,15 +76,57 @@ export async function frontendLayoutExperienceCases({check,out}){
   await page.reload();await page.waitForFunction(()=>window.renderTest);
   await page.evaluate(()=>window.renderTest('App'));
   await sidebar.getByRole('button',{name:'分子动力学引擎'}).waitFor();
+  await page.getByTestId('navigate-tools').click();
+  const directory=page.getByTestId('directory-pinned-tools');
+  await directory.getByTestId('open-tool-md').waitFor();
+  assert.equal(await page.getByTestId('open-tool-md').count(),1);
+  assert.equal(await sidebar.count(),0);
   await page.setViewportSize({width:640,height:720});
   await page.locator('.workspace-shell.single-panel').waitFor();
   await page.locator('.navigation-rail:not([hidden])').getByTestId('navigate-tools').click();
-  const directory=page.getByTestId('directory-pinned-tools');
   await directory.getByRole('button',{name:'分子动力学引擎'}).click();
   assert.equal(await pin.getAttribute('aria-pressed'),'true');
   await pin.click();await page.getByTestId('navigate-tools').click();
   assert.equal(await directory.count(),0);
   assert.equal(await page.evaluate(()=>localStorage.getItem('studio.pinnedTools')),'[]');
+ });
+ await check('review-home-actions-follow-visible-sidebar-and-queue',async page=>{
+  await page.setViewportSize({width:1440,height:960});
+  await page.evaluate(()=>{
+   const f=window.__test,prior=window.studio.invoke;
+   const chats=[['pinned','Pinned discussion',{pinned:true}],['grouped','Experiment notes',{groupId:'experiment'}],['ungrouped','Ungrouped discussion',{}]]
+    .map(([id,name,organization])=>({id:'codex:'+id,threadId:id,provider:'codex',name,taskId:null,projectId:null,updatedAt:1,...organization}));
+   f.chatGroups=[{id:'experiment',name:'Experiment group'}];
+   f.run={...f.run,name:'Active local job',status:'running'};
+   f.responses={'/api/cluster-runs':()=>[{...f.run,name:'Completed cluster job',kind:'cluster-run',status:'succeeded'}]};
+   window.studio.invoke=(method,data)=>method==='conversation.list'?Promise.resolve(chats):prior(method,data);
+   localStorage.setItem('studio.section','home');localStorage.setItem('studio.sidebarVisible','true');localStorage.setItem('studio.bottomExpanded','false');
+   return window.renderTest('App');
+  });
+  const home=page.locator('.home-page'),sidebar=page.locator('.sidebar'),bottom=page.getByTestId('toggle-bottom-panel');
+  const action=(scope,name)=>scope.getByRole('button',{name,exact:true});
+  for(const name of ['Pinned discussion','Experiment notes','Ungrouped discussion']){
+   await action(sidebar,name).waitFor();await home.getByText(name,{exact:true}).waitFor();assert.equal(await action(home,name).count(),0);
+  }
+  const group=sidebar.locator('details.conversation-project').filter({hasText:'Experiment group'});
+  await group.locator('summary').press('Enter');
+  await action(home,'Experiment notes').waitFor();assert.equal(await action(sidebar,'Experiment notes').count(),0);
+  await group.locator('summary').press('Enter');
+  await action(sidebar,'Experiment notes').waitFor();await action(home,'Experiment notes').waitFor({state:'detached'});
+  const search=sidebar.getByRole('textbox',{name:'搜索会话',exact:true});
+  await search.fill('Experiment notes');await action(home,'Pinned discussion').waitFor();await action(home,'Ungrouped discussion').waitFor();
+  await search.fill('');await action(sidebar,'Pinned discussion').waitFor();await action(home,'Pinned discussion').waitFor({state:'detached'});
+  const local='local:run',cluster='cluster:run';
+  const run=(kind,tag='button')=>home.locator(tag+'[data-job-key="'+kind+'"]');
+  await run(local).waitFor();await run(cluster).waitFor();assert.equal(await run(local).isEnabled(),true);
+  await bottom.press('Enter');
+  await run(local,'div').waitFor();await run(cluster).waitFor();
+  assert.equal(await page.locator('.queue-strip').getByRole('button',{name:/Active local job/}).isEnabled(),true);
+  await bottom.press('Enter');await run(local).waitFor();
+  await page.setViewportSize({width:640,height:760});
+  await page.locator('.workspace-shell.single-panel').waitFor();
+  await page.getByTestId('show-workspace').click();
+  await action(home,'Experiment notes').waitFor();await action(home,'Pinned discussion').waitFor();await run(local).waitFor();
  });
  await check('review-narrow-panels-restore-focus-caret-and-scroll',async page=>{
   await page.setViewportSize({width:640,height:600});
@@ -38,6 +140,7 @@ export async function frontendLayoutExperienceCases({check,out}){
    return window.renderTest('App');
   });
   await page.getByTestId('navigate-tools').click();
+  await page.getByTestId('tool-directory-resources').locator('summary').click();
   const field=page.getByTestId('open-tool-hamiltonian');
   await field.focus();
   const scrollTop=await page.locator('.workspace-content').evaluate(el=>{el.scrollTop=68;return el.scrollTop;});
@@ -77,7 +180,7 @@ export async function frontendLayoutExperienceCases({check,out}){
   });
   assert.deepEqual(observed,{exact:true,lines:20000,spans:1,selection:'step 19998\nstep 19999'});
  });
- async function app(page){await page.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='compute.resource.status'?{schemaVersion:1,kind:'none',selectionId:null}:method==='compute.profiles.list'?{profiles:[],defaults:{}}:method==='sharedTerminal.list'?{sessions:[]}:original(method,data);localStorage.setItem('studio.bottomExpanded','true');localStorage.setItem('studio.bottom','190');return window.renderTest('App');});await page.getByTestId('toggle-bottom-panel').waitFor();if(await page.locator('.sidebar').isVisible())await page.locator('.sidebar-title').getByRole('button',{name:/^(收起导航|Collapse navigation)$/}).click();}
+ async function app(page){await page.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='compute.resource.status'?{schemaVersion:1,kind:'none',selectionId:null}:method==='compute.profiles.list'?{profiles:[],defaults:{}}:method==='sharedTerminal.list'?{sessions:[]}:original(method,data);localStorage.setItem('studio.bottomExpanded','true');localStorage.setItem('studio.bottom','190');return window.renderTest('App');});await page.getByTestId('toggle-bottom-panel').waitFor();if(await page.locator('.sidebar').isVisible())await page.getByTestId('toggle-navigation').click();}
  await check('third-layout-pointer-preview-and-single-commit',async page=>{
   await page.setViewportSize({width:1440,height:900});
   await page.evaluate(async()=>{

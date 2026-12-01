@@ -32,9 +32,8 @@ test('narrow global toolbar reveals Agent and reachable rail returns to same pag
   await h.flush();h.find(n=>n.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();
   const selection=agent(h).props.sessionSelection;assert.equal(selection.conversation.taskId,task.id);assert.equal(selection.conversation.threadId,bound.threadId);
   assert(shell(h).props.className.includes('single-panel'));assert.equal(agent(h).props.hidden,true);
-  h.find(n=>n.type==='button'&&n.props?.['aria-label']==='切换 Agent 面板').props.onClick();await h.flush();assert.equal(agent(h).props.hidden,false);assert.equal(shell(h).props['data-primary-panel'],'agent');
-  // The toolbar is now hidden with main-column. Use the always-visible rail.
-  h.find(n=>n.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();
+  h.find(n=>n.props?.['data-testid']==='show-agent').props.onClick();await h.flush();assert.equal(agent(h).props.hidden,false);assert.equal(shell(h).props['data-primary-panel'],'agent');
+  h.find(n=>n.props?.['data-testid']==='show-workspace').props.onClick();await h.flush();
   assert.equal(agent(h).props.hidden,true);assert.equal(shell(h).props['data-primary-panel'],'workspace');assert.equal(storage.getItem('studio.section'),'runs');assert.equal(agent(h).props.sessionSelection,selection);assert.equal(storage.getItem('studio.conversation'),bound.id);
  }finally{h.unmount();}
 });

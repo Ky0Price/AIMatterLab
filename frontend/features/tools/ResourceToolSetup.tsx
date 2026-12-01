@@ -223,16 +223,16 @@ function ResourceToolSetupPanel({resourceId,profileVersion,resourceName,initialR
  return <section className="resource-tool-setup" data-testid="resource-tool-setup" data-guide-target="resource-tool-setup">
   <p className="resource-tool-scope"><strong>{resourceName}</strong><code title={resourceId}>{resourceId}</code>{missingTool&&<span>{t('流程缺少工具')} · {missingTool}</span>}</p>
   <div className="resource-tool-routes" role="group" aria-label={t('工具接入方式')}>
-   {routes.map(([key,Icon])=><Button type="button"  aria-pressed={route===key} disabled={!!pending} data-testid={'resource-tool-'+key} key={key} onClick={()=>switchRoute(key)}><Icon size={17}/><span><strong>{t(routeLabels[key])}</strong><small>{t(routeDetails[key])}</small></span></Button>)}
+   {routes.map(([key,Icon])=><Button type="button" data-control="choice" aria-pressed={!receipt&&route===key} disabled={!!pending} data-testid={'resource-tool-'+key} key={key} onClick={()=>switchRoute(key)}><Icon size={17}/><span><strong>{t(routeLabels[key])}</strong><small>{t(routeDetails[key])}</small></span></Button>)}
   </div>
   {setups.length>0&&<Disclosure open={!route&&!receipt} summary={<>{t('此资源的工具与配置记录')}</>}><ul className="resource-tool-list">{setups.map(row=><li key={row.id}>
-   <button type="button" className="text-button" disabled={!!pending} onClick={()=>{selectSetup(row.id);setRoute(row.route);setError('');}}>{row.manifest.name} · {row.manifest.version}</button><span>{t(statuses[row.status])}</span></li>)}</ul></Disclosure>}
+   <button type="button" data-control="row" aria-current={receipt?.id===row.id||undefined} className="text-button" disabled={!!pending} onClick={()=>{selectSetup(row.id);setRoute(row.route);setError('');}}>{row.manifest.name} · {row.manifest.version}</button><span>{t(statuses[row.status])}</span></li>)}</ul></Disclosure>}
   {route&&!receipt&&<>
    {!targets.length&&library&&<EmptyState title={t('没有可用的测试目标')} body={t('没有可用的测试目标。请先在该资源登记调度器、计算环境和项目授权。')} action={onConfigureTarget&&<Button data-testid="resource-tool-configure-scheduler" type="button" disabled={!!pending} onClick={()=>onConfigureTarget('scheduler')}>{t('打开此资源的调度器设置')}</Button>}/>}
    {!targets.length&&library&&onConfigureTarget&&<Button data-testid="resource-tool-configure-project" type="button" disabled={!!pending} onClick={()=>onConfigureTarget('project')}>{t('设置项目授权')}</Button>}
    {route==='existing'&&<section className="resource-tool-discovery" data-guide-target="resource-tool-discover" aria-label={t('查找已有脚本')}>
     <label>{t('远端脚本目录')}<input data-testid="resource-tool-scan-path" value={directory} onChange={event=>{setDirectory(event.currentTarget.value);setDiscovery(null);setCandidateId('');}} disabled={!!pending}/></label>
-    <Button type="button"  data-testid="resource-tool-scan" disabled={!!pending||!directory.trim()} onClick={()=>void act('正在只读扫描…',discover)}><FolderSearch size={16}/>{t('扫描脚本')}</Button>
+    <Button type="button" data-testid="resource-tool-scan" loading={action==='正在只读扫描…'} disabled={!!pending&&action!=='正在只读扫描…'||!directory.trim()} onClick={()=>void act('正在只读扫描…',discover)}><FolderSearch size={16}/>{t('扫描脚本')}</Button>
     {discovery&&<fieldset disabled={!!pending}><legend>{t('选择代表脚本')}</legend>
      {!discovery.candidates.length&&<p>{t('在此目录中没有找到可登记的脚本。')}</p>}
      {discovery.candidates.map(row=><label className="resource-tool-candidate" key={row.id}>
@@ -313,8 +313,9 @@ function ResourceToolSetupPanel({resourceId,profileVersion,resourceName,initialR
     {receipt.status==='active'&&receipt.skill?.status!=='saved'&&<Button type="button"  data-testid="resource-tool-save-skill" disabled={!!pending} onClick={()=>apply('skill')}>{t('补写执行技能')}</Button>}
     {receipt.status==='active'&&missingTool&&onConfigureTarget&&<Button type="button"  disabled={!!pending} onClick={()=>onConfigureTarget('project')}>{t('核对原流程的项目授权')}</Button>}
     {receipt.status==='active'&&<Button type="button" disabled={!!pending} data-testid="resource-tool-return" onClick={onClose}>{t('返回原工作页')}</Button>}
-    {receipt.skill?.status==='saved'&&(!('body' in receipt.skill)||!receipt.skill.body)&&<Button type="button"  disabled={!!pending} onClick={()=>apply('status')}>{t('查看执行技能')}</Button>}
-    <Button type="button"  data-testid="resource-tool-refresh" disabled={!!pending} onClick={()=>apply('status')}>{t('核对原配置回执')}</Button>
+    <Button type="button" data-testid="resource-tool-refresh" disabled={!!pending} onClick={()=>apply('status')}>
+     {t(receipt.skill?.status==='saved'&&(!('body' in receipt.skill)||!receipt.skill.body)?'读取配置回执和执行技能':'核对原配置回执')}
+    </Button>
    </div>
   </section>}
   {pending&&<LoadingState label={t(pending)}/>}{error&&<ErrorState title={t('暂时无法核对资源工具')} retained={t('本地修改仍保留。')} details={<pre>{error}</pre>} action={<Button disabled={!!pending} onClick={()=>void updateLibrary(true)}>{t('刷新状态')}</Button>}/>}

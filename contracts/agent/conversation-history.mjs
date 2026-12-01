@@ -15,3 +15,8 @@ export function conversationText(item){
 export function historyTextItem(item){
  return ['userMessage','agentMessage','serviceMessage','plan','contextCompaction'].includes(item?.type);
 }
+
+export function conversationTurnTitle(text){
+ const title=text.replace(/[\s\x00-\x1f\x7f]+/g,' ').trim();
+ return title.length<=120?title:title.slice(0,120).replace(/[\ud800-\udbff]$/,'').trimEnd()+'…';
+}

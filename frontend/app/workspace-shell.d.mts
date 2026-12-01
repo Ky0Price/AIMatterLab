@@ -1,6 +1,6 @@
 import {type Conversation} from '../../contracts/dto/agent';
 import {type Run,type ClusterRun} from '../../contracts/dto/runs';
-export const toolGroups:{id:string;label:string;tools:string[];pages:string[]}[];
+export const toolGroups:{id:string;label:string;tools:string[];pages:string[];collapsible?:boolean}[];
 export function initialBottomExpanded(read:(key:string)=>string|null):boolean;
 export function conversationMatches(conversation:Conversation,query:string,projectName?:string):boolean;
 export function computeProjectForSelection(projectId:string,task?:any):string;

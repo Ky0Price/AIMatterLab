@@ -77,8 +77,8 @@ export async function frontendClusterOnboardingCases({check,out}){
   await mountGuide(page,{language:'en',font:20,start:'ready'});
   const guide=page.getByTestId('setup-assistant');
   await guide.getByTestId('setup-first-resource-tool').click();
-  await guide.getByTestId('setup-tool-fresh').click();
   const dialog=page.getByRole('dialog',{name:'Set up resource tools',exact:true});
+  await dialog.getByTestId('resource-tool-fresh').click();
   await dialog.getByTestId('resource-tool-target').waitFor();
   const spotlight=page.locator('.guide-spotlight[data-ready="true"][data-target="resource-tool-setup"][data-docked="true"]');
   await spotlight.waitFor();
@@ -111,9 +111,7 @@ export async function frontendClusterOnboardingCases({check,out}){
    const later=guide.getByRole('button',{name:labels.later,exact:true});
    await visibleInWindow(later);await later.press('Enter');
    await guide.getByRole('heading',{name:labels.ready,exact:true}).waitFor();
-   await guide.getByTestId('setup-first-resource-tool').press('Enter');
-   await Promise.all(['fresh','existing','custom'].map(value=>guide.getByTestId('setup-tool-'+value).waitFor()));
-   const opener=guide.getByTestId('setup-tool-'+route);
+   const opener=guide.getByTestId('setup-first-resource-tool');
    await visibleInWindow(opener);await opener.press('Enter');
 
    const spotlight=page.getByTestId('guide-spotlight'),dismiss=spotlight.getByRole('button',{name:labels.dismiss,exact:true});
@@ -122,6 +120,7 @@ export async function frontendClusterOnboardingCases({check,out}){
    await dismiss.focus();await page.keyboard.press('Tab');
    assert.equal(await dialog.evaluate(el=>el.contains(document.activeElement)&&!document.activeElement?.closest('.guide-spotlight')),true);
    await page.keyboard.press('Escape');await spotlight.waitFor({state:'hidden'});
+   await dialog.getByTestId('resource-tool-'+route).press('Enter');
    await dialog.getByTestId('resource-tool-target').waitFor();
    assert.equal(await dialog.getByTestId('resource-tool-'+route).getAttribute('aria-pressed'),'true');
    assert.match(await dialog.innerText(),/Fixture research cluster/);
@@ -135,7 +134,7 @@ export async function frontendClusterOnboardingCases({check,out}){
    assert.equal(await page.evaluate(()=>document.activeElement?.closest('[data-testid="resource-tool-manual"]')?.tagName==='DETAILS'&&document.activeElement.tagName==='SUMMARY'),true,await page.evaluate(()=>document.activeElement?.outerHTML.slice(0,200)));
    await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
    await page.getByTestId('setup-lesson').press('Enter');await opener.waitFor();
-   await page.waitForFunction(testId=>document.activeElement?.getAttribute('data-testid')===testId,'setup-tool-'+route);
+   await page.waitForFunction(()=>document.activeElement?.getAttribute('data-testid')==='setup-first-resource-tool');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    await noDispatch(page);
   });
@@ -144,10 +143,11 @@ export async function frontendClusterOnboardingCases({check,out}){
  await check('cluster-novice-experience-empty-library-scan-errors-and-scheduler-return',async page=>{
   await page.setViewportSize({width:630,height:720});
   await mountGuide(page,{start:'ready',empty:true,fail:true});
-  await page.getByTestId('setup-first-resource-tool').click();await page.getByTestId('setup-tool-existing').click();
+  await page.getByTestId('setup-first-resource-tool').click();
   const spotlight=page.getByTestId('guide-spotlight');
   await spotlight.getByRole('button',{name:'关闭提示',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'配置资源工具',exact:true}),failure=dialog.getByRole('alert');
+  await dialog.getByTestId('resource-tool-existing').click();
   await failure.getByText('Fixture tool library temporarily unavailable').waitFor();
   await failure.getByRole('button',{name:'刷新状态'}).click();
   await dialog.getByText(/没有可用的测试目标/).waitFor();
@@ -179,10 +179,10 @@ export async function frontendClusterOnboardingCases({check,out}){
  await check('cluster-novice-experience-unconfigured-first-use',async page=>{
   await page.setViewportSize({width:630,height:720});
   await mountGuide(page,{start:'ready',withoutProfile:true,language:'en',theme:'light'});
-  await page.getByTestId('setup-first-resource-tool').click();await page.getByTestId('setup-tool-custom').click();
+  await page.getByTestId('setup-first-resource-tool').click();
   const console=page.getByTestId('compute-resource-console');await console.waitFor();
   await console.getByText('No saved compute connections',{exact:true}).waitFor();
-  await page.getByTestId('setup-lesson').click();await page.getByTestId('setup-tool-custom').waitFor();
+  await page.getByTestId('setup-lesson').click();await page.getByTestId('setup-first-resource-tool').waitFor();
   assert.equal(await page.getByTestId('resource-tool-setup').count(),0);
   await noDispatch(page);
  });
@@ -191,9 +191,10 @@ export async function frontendClusterOnboardingCases({check,out}){
   await page.setViewportSize({width:1024,height:768});
   await mountGuide(page,{start:'ready',font:24,empty:true,readySsh:true});
   await page.waitForFunction(()=>window.__test.calls.some(c=>c.method==='worker.request'&&c.data.method==='GET'&&c.data.target==='/api/projects'));
-  await page.getByTestId('setup-first-resource-tool').click();await page.getByTestId('setup-tool-fresh').click();
+  await page.getByTestId('setup-first-resource-tool').click();
   await page.getByTestId('guide-spotlight').getByRole('button',{name:'关闭提示',exact:true}).click();
   const tools=page.getByRole('dialog',{name:'配置资源工具',exact:true});
+  await tools.getByTestId('resource-tool-fresh').click();
   await tools.getByTestId('resource-tool-description').fill('Install the reviewed fixture program.');
   await tools.getByTestId('resource-tool-configure-project').click();
   const projectList=page.getByTestId('project-management');await projectList.getByTestId('new-project').click();
@@ -291,23 +292,23 @@ export async function frontendClusterOnboardingCases({check,out}){
   const input=page.getByTestId('resource-workspace-path'),confirm=page.getByTestId('resource-workspace-confirm'),preview=page.getByTestId('resource-workspace-preview');
   const spotlight=page.getByTestId('guide-spotlight');
   const highlighted=target=>page.waitForFunction(target=>document.querySelector('.guide-spotlight[data-ready="true"]')?.dataset.target===target,target);
-  await highlighted('ssh-workspace-path');
+  await highlighted('ssh-workspace-confirm');
   assert.equal(await confirm.isEnabled(),true);
+  assert.equal(await preview.innerText(),'重新核对');
   assert.deepEqual(await page.evaluate(()=>window.__workspaceInput.calls),[]);
   await input.click();
   assert.equal(await input.evaluate(element=>element===document.activeElement),true);
   await input.fill('~/custom');
-  assert.equal(await confirm.isDisabled(),true);
-  assert.equal(await confirm.getAttribute('data-guide-target'),null);
-  await preview.click();
+  assert.equal(await confirm.count(),0);
+  await highlighted('ssh-workspace-path');
+  await input.press('Enter');
   await page.getByText('/home/fixture/custom',{exact:true}).waitFor();
   await highlighted('ssh-workspace-confirm');
   assert.equal(await input.getAttribute('data-guide-target'),null);
   assert.equal(await preview.getAttribute('data-guide-target'),null);
   await input.fill('~/another');
   await highlighted('ssh-workspace-path');
-  assert.equal(await confirm.isDisabled(),true);
-  assert.equal(await confirm.getAttribute('data-guide-target'),null);
+  assert.equal(await confirm.count(),0);
   await input.fill('~/custom');
   await preview.click();
   await highlighted('ssh-workspace-confirm');

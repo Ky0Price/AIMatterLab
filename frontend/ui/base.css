@@ -22,6 +22,7 @@
 
   button {
     border: 0;
+    border-radius: var(--radius-xs);
     background: none;
     cursor: pointer;
     color: inherit;

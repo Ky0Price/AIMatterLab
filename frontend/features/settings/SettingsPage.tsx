@@ -2,6 +2,7 @@ import {SoftwareUpdate,useWorkspaceUpdate} from "./SoftwareUpdate";
 import product from "../../../contracts/product.json";
 import {MaterialsProjectSettings} from "../assets/MaterialsProject";
 import DeveloperComputeOptions from './DeveloperComputeOptions';
+import {configuredApprovalMode} from './approval-options';
 import {useEffect,useRef,useState} from 'react';
 import {PanelsTopLeft,Palette,Languages,Brain,Server,BookOpen,Save,RefreshCw} from 'lucide-react';
 import {invoke} from '../../api/studio';
@@ -29,9 +30,18 @@ export default function SettingsPage({updates,settings,layoutKey='agentLayout',o
  const layoutLabel=t(layoutKey==='agentLayout'?'会话与计算流程':'工具、资源与运行记录');
  const [category,setCategory]=useState('appearance'),[saving,setSaving]=useState(false);
  const {show}=useToast();
- const [portDraft,setPortDraft]=useState<number|''|null>(null),[portInvalid,setPortInvalid]=useState(false);
- const [approvalTargetInvalid,setApprovalTargetInvalid]=useState(false);
- const approvalMode=settings.agentApprovalMode??(settings.developerComputeWorkspaceId?'full':'manual');
+ const [portDraft,setPortDraft]=useState<number|''|null>(null);
+ const [invalid,setInvalid]=useState<{field:'port'|'idle'|'approval'}|null>(null);
+ const content=useRef<HTMLDivElement>(null);
+ useEffect(()=>{
+  if(!invalid)return;
+  const field=content.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+  if(!field)return;
+  for(let details=field.closest('details');details;details=details.parentElement?.closest('details')??null)details.open=true;
+  field.focus();
+ },[invalid]);
+ const portInvalid=invalid?.field==='port';
+ const approvalMode=configuredApprovalMode(settings);
  const savedSettings=useRef(settings);
  const port=portDraft===''?undefined:portDraft??settings.workerPort;
  const dirty=portDraft!==null||JSON.stringify(settings)!==JSON.stringify(savedSettings.current);
@@ -39,15 +49,15 @@ export default function SettingsPage({updates,settings,layoutKey='agentLayout',o
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;saveSequence.current++;};},[]);
  function patch(changes:Partial<Settings>){revision.current++;if(changes.language)setLanguage(changes.language);onChange({...settings,...changes});}
  function editPort(value:number|undefined){
-  setPortInvalid(false);
+  if(portInvalid)setInvalid(null);
   if(value!==undefined&&validPort(value)){setPortDraft(null);patch({workerPort:value});return;}
   setPortDraft(value??'');revision.current++;
  }
  async function save(){
   if(savingRef.current)return;
-  if(port===undefined||!validPort(port)){setPortInvalid(true);setCategory('connections');return;}
-  if(approvalMode==='full'&&!settings.developerComputeWorkspaceId){setApprovalTargetInvalid(true);setCategory('agent');return;}
-  if(settings.terminalIdleMinutes!==undefined&&(!Number.isInteger(settings.terminalIdleMinutes)||settings.terminalIdleMinutes<1||settings.terminalIdleMinutes>1440)){onError(new Error(t('终端空闲时长须为 1 到 1440 分钟。')));return;}
+  if(port===undefined||!validPort(port)){setInvalid({field:'port'});setCategory('connections');return;}
+  if(approvalMode==='full'&&!settings.developerComputeWorkspaceId){setInvalid({field:'approval'});setCategory('agent');return;}
+  if(settings.terminalIdleMinutes!==undefined&&(!Number.isInteger(settings.terminalIdleMinutes)||settings.terminalIdleMinutes<1||settings.terminalIdleMinutes>1440)){setInvalid({field:'idle'});setCategory('connections');return;}
   const next:Settings={...settings,fontSize:fit(settings.fontSize,12,24),editorFontSize:fit(settings.editorFontSize,10,28),terminalFontSize:fit(settings.terminalFontSize,10,24),minimumFontSize:fit(settings.minimumFontSize,11,18),chatFontSize:fit(settings.chatFontSize,12,28)};
   const sequence=++saveSequence.current,submittedRevision=revision.current,submittedSettings=settings;
   savingRef.current=true;onSavingChange?.(true);setSaving(true);
@@ -67,10 +77,10 @@ export default function SettingsPage({updates,settings,layoutKey='agentLayout',o
  }
  return <div className="settings-layout">
   <nav className="settings-nav" aria-label={t('设置')}>{categories.map(([id,label,Icon])=>
-   <button key={id} className={category===id?'active':''} aria-current={category===id?'page':undefined} onClick={()=>setCategory(id)}>
+   <button key={id} data-control="navigation" className={category===id?'active':''} aria-current={category===id?'page':undefined} onClick={()=>setCategory(id)}>
     <Icon size={17} aria-hidden="true"/><span>{t(label)}</span>
    </button>)}</nav>
-  <div className="settings-content">
+  <div className="settings-content" ref={content}>
    <div className="settings-section">
     <div className="settings-heading"><h2>{t(categories.find(c=>c[0]===category)?.[1]||'设置')}</h2></div>
     {category==='updates'&&updates&&<SoftwareUpdate {...updates}/>}
@@ -116,9 +126,9 @@ export default function SettingsPage({updates,settings,layoutKey='agentLayout',o
      <select id="settings-language" value={settings.language||'zh-CN'} onChange={e=>patch({language:e.target.value as Settings['language']})}><option value="zh-CN">简体中文</option><option value="en">English</option></select>
     </div>}
     {category==='agent'&&<>
-     <DeveloperComputeOptions mode={approvalMode} workspaceId={settings.developerComputeWorkspaceId} invalid={approvalTargetInvalid} disabled={saving}
-      onModeChange={agentApprovalMode=>{setApprovalTargetInvalid(false);patch({agentApprovalMode,developerComputeWorkspaceId:agentApprovalMode==='full'?settings.developerComputeWorkspaceId:null});}}
-      onWorkspaceChange={developerComputeWorkspaceId=>{setApprovalTargetInvalid(false);patch({developerComputeWorkspaceId});}}/>
+     <DeveloperComputeOptions mode={approvalMode} workspaceId={settings.developerComputeWorkspaceId} invalid={invalid?.field==='approval'} disabled={saving}
+      onModeChange={agentApprovalMode=>{if(invalid?.field==='approval')setInvalid(null);patch({agentApprovalMode,developerComputeWorkspaceId:agentApprovalMode==='full'?settings.developerComputeWorkspaceId:null});}}
+      onWorkspaceChange={developerComputeWorkspaceId=>{if(invalid?.field==='approval')setInvalid(null);patch({developerComputeWorkspaceId});}}/>
      <Notice>{t('普通聊天可在项目授权范围内提交你明确委托的独立作业。多步工作流可在参数面板审阅和执行。')}</Notice>
      <Disclosure className="settings-advanced" variant="detail" summary={t('服务商高级配置')}>
       <div className="settings-form-grid">
@@ -136,7 +146,10 @@ export default function SettingsPage({updates,settings,layoutKey='agentLayout',o
     </div>}
     {category==='connections'&&<>
      <button className="button" data-testid="settings-connect-resources" disabled={saving||!onOpenComputeResources} onClick={onOpenComputeResources}>{t('管理计算资源')}</button>
-     <label className="settings-field">{t('会话终端空闲时长（分钟）')}<NumberSettingInput testId="terminal-idle-minutes" min={1} max={1440} value={settings.terminalIdleMinutes??60} onChange={value=>patch({terminalIdleMinutes:value})}/></label>
+     <div className="settings-field"><label htmlFor="settings-terminal-idle">{t('会话终端空闲时长（分钟）')}</label>
+      <NumberSettingInput id="settings-terminal-idle" testId="terminal-idle-minutes" min={1} max={1440} errorId={invalid?.field==='idle'?'settings-idle-error':undefined} value={settings.terminalIdleMinutes??60} onChange={value=>{if(invalid?.field==='idle')setInvalid(null);patch({terminalIdleMinutes:value});}}/>
+      {invalid?.field==='idle'&&<span id="settings-idle-error" className="field-error" role="alert">{t('终端空闲时长须为 1 到 1440 分钟。')}</span>}
+     </div>
      <Disclosure className="settings-advanced" variant="section" summary={t('默认本地服务与已有集群')} forceOpen={portInvalid}>
       <div className="button-row">
        <button className="button" data-testid="settings-connect-local" disabled={saving||!onOpenLocalCompute} onClick={onOpenLocalCompute}>{t('本地 WSL')}</button>

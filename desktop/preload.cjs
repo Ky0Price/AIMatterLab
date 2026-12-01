@@ -13,6 +13,7 @@ for(const name of [
  'compute.resourceWorkspace.read','compute.resourceWorkspace.preview','compute.resourceWorkspace.confirm','compute.resourceWorkspace.cancel','compute.resourceWorkspace.session',
  'compute.managed.serviceStatus','compute.managed.updateService',
  'compute.managed.useForWorkflow',
+ 'compute.managed.runRecords','compute.managed.readRun',
  'compute.terminalApproval.pending','compute.terminalApproval.decide',
  'conversation.approvals','conversation.revokeApproval',
  'updates.status','updates.check','updates.download','updates.install','updates.run','updates.accessStatus','updates.setAccess',
@@ -20,7 +21,7 @@ for(const name of [
  'agent.cli.inspect','agent.cli.choose','agent.cli.install','agent.cli.cancel',
  'models.profiles.list','models.profiles.save','models.profiles.remove','models.profiles.discover','models.profiles.test',
  'diagnostics.performance',
- 'conversation.history.page','conversation.history.locate','conversation.history.detail','conversation.history.search','conversation.history.bookmark','conversation.history.archive','conversation.history.branch',
+ 'conversation.history.page','conversation.history.directory','conversation.history.locate','conversation.history.detail','conversation.history.search','conversation.history.archive',
  'task.roadmap.edit','task.roadmap.preview','task.roadmap.confirm','task.roadmap.list','task.roadmap.snapshot',
  'compute.profiles.remove',
  'compute.sshService.connect','compute.sshService.status','compute.sshService.disconnect',
@@ -35,6 +36,89 @@ for(const name of [
  'tools.groups.compile','tools.groups.save','tools.groups.read','tools.groups.list',
  'tools.configurations.context','tools.configurations.list','tools.configurations.createProject','tools.configurations.plan','tools.configurations.execute','tools.configurations.status','tools.configurations.activate','tools.configurations.read','tools.configurations.bind','tools.configurations.grant'
 ])methods.add(name);
+
+let pendingComposerPastes=0, composerPaste, keyboardPasteTarget=null;
+
+function guardComposerPaste(event){
+  if (!event.isTrusted || !pendingComposerPastes) return;
+  if (event.target===keyboardPasteTarget){keyboardPasteTarget=null;return;}
+  const current=composerPaste?.accepts(event);
+  pendingComposerPastes--;
+  composerPaste?.finish();
+  if (!current){event.preventDefault();event.stopImmediatePropagation();}
+}
+
+async function nativeComposerPaste(event,input){
+  if (event.pointerType==='touch' || !document.hasFocus() || input.disabled || input.readOnly) return;
+  event.preventDefault();
+  if (composerPaste) return;
+  if (input!==document.activeElement) input.focus({preventScroll:true});
+  if (input!==document.activeElement) return;
+  const scope=input.dataset.composerPaste, value=input.value, start=input.selectionStart, end=input.selectionEnd;
+  const finish=()=>{
+    if (composerPaste?.finish!==finish) return;
+    composerPaste=undefined;
+    clearTimeout(expiration);
+    observer.disconnect();
+    input.removeEventListener('blur',finish);
+    window.removeEventListener('blur',finish);
+  };
+  const observer=new MutationObserver(finish);
+  observer.observe(input,{attributes:true,attributeFilter:['data-composer-paste']});
+  // An empty or unsupported clipboard can yield no event. Release the target,
+  // while still guarding any native event delivered after its authorization.
+  const expiration=setTimeout(finish,1000);
+  composerPaste={finish,accepts:paste=>
+    !observer.takeRecords().length && input.isConnected && !input.disabled && !input.readOnly && document.hasFocus() &&
+    input===document.activeElement && paste.target===input && input.dataset.composerPaste===scope &&
+    input.value===value && input.selectionStart===start && input.selectionEnd===end};
+  pendingComposerPastes++;
+  input.addEventListener('blur',finish,{once:true});
+  window.addEventListener('blur',finish,{once:true});
+  try {
+    // A native paste preserves the editing transaction and the clipboard's file list.
+    if (await ipcRenderer.invoke('composer:paste')) return;
+  } catch {}
+  pendingComposerPastes=Math.max(0,pendingComposerPastes-1);
+  finish();
+}
+
+if (globalThis.window && window===window.top){
+  window.addEventListener('paste',guardComposerPaste,true);
+  window.addEventListener('keydown',event=>{
+    if (pendingComposerPastes && event.isTrusted &&
+        ((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='v'||event.shiftKey&&event.key==='Insert')) keyboardPasteTarget=event.target;
+  },true);
+  window.addEventListener('keyup',()=>{keyboardPasteTarget=null;},true);
+}
+// xterm focuses its helper textarea on contextmenu. Route text through its
+// normal paste event so bracketed paste and the terminal's input checks apply.
+if (globalThis.window && window===window.top) window.addEventListener('contextmenu', async event=>{
+  if (!event.isTrusted || event.button!==2) return;
+  const composer=event.target.closest?.('textarea[data-composer-paste]');
+  if (composer?.dataset.composerPaste) return nativeComposerPaste(event,composer);
+  const host=event.target.closest?.('[data-terminal-paste]');
+  const input=host?.querySelector('.xterm-helper-textarea');
+  if (!input || input!==document.activeElement) return;
+  event.preventDefault();
+  const scope=host.dataset.terminalPaste;
+  let blurred=false;
+  const onBlur=()=>{blurred=true;};
+  input.addEventListener('blur',onBlur,{once:true});
+  try {
+    /** @type {string|null} */
+    const text=await ipcRenderer.invoke('terminal:pasteText');
+    if (!text || blurred || !input.isConnected || !document.hasFocus() ||
+        input!==document.activeElement || host.dataset.terminalPaste!==scope) return;
+    const data=new DataTransfer();
+    data.setData('text/plain',text);
+    input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+  } catch {
+    // The window may close before the clipboard reply arrives.
+  } finally {
+    input.removeEventListener('blur',onBlur);
+  }
+});
 contextBridge.exposeInMainWorld('studio',{
   conversationHistory:true,
   invoke:(method,data)=>{

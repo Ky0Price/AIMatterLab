@@ -30,6 +30,92 @@ async function selectedServiceApp(page,{unavailable=false}={}){
 const assertNoExecutionMutations=async page=>assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['worker.connect','compute.sshConnection.open','compute.resource.activate','compute.profiles.save','task.execute','task.authoring.bindWorker'].includes(c.method)||c.method==='agent.rpc'&&c.data?.method==='turn/start'||c.method==='worker.request'&&/\/(submit|cancel|resume|revise|validate|prepare)$/.test(c.data?.target||'')).length),0);
 
 export async function frontendSelectedServiceRecordCases({check,out}){
+ await check('selected-service-records-experience-external-job-updates-without-a-local-workflow',async page=>{
+  await page.evaluate(async()=>{
+   Object.defineProperty(document,'visibilityState',{value:'visible',configurable:true});
+   const f=window.__test,original=window.studio.invoke;
+   const ref={connectionId:'shared-connection',profileId:'shared-profile',profileVersion:1},sourceId='d'.repeat(64),generation='shared-channel';
+   const other={connectionId:'other-connection',profileId:'other-profile',profileVersion:1},otherId='e'.repeat(64);
+   const service={...ref,kind:'ssh',resourceId:'ssh:shared-profile',name:'Shared compute',serviceReady:true,serviceStatus:'ready'};
+   const otherService={...service,...other,resourceId:'ssh:other-profile',name:'Other compute'};
+   f.externalRun={...f.run,id:'external-job',name:'External cluster job',kind:'cluster-run',status:'running',created_at:Date.now()/1000,job_id:'1729',
+    cluster:{scheduler:'slurm'},cluster_id:'cluster',resources:{cpus:1},snapshots:[],script:'# Owned fixture',scientific_validation:{status:'not_run'}};
+   f.externalDraft={...f.externalRun,id:'external-draft',name:'Existing remote draft',status:'ready',job_id:null,action_revision:8};
+   const otherDraft={...f.externalDraft,name:'Other workspace draft'};
+   f.foreground=false;
+   f.showSecondService=false;
+   localStorage.removeItem('studio.conversation');
+   localStorage.setItem('studio.section','runs');
+   window.studio.invoke=async(method,data)=>{
+    if(method==='compute.managed.snapshot')return {resources:[service,...f.showSecondService?[otherService]:[]],conversations:[],sources:[]};
+    if(method==='compute.resource.status')return f.foreground?
+     {...ref,schemaVersion:2,selectionId:'shared-selection',kind:'ssh-connection',status:'selected',authentication:'verified',alive:true,workflowReady:true}:
+     {schemaVersion:1,kind:null,status:'none'};
+    if(method==='conversation.list'||method==='task.list')return [];
+    if(method==='worker.restore'||method==='worker.status')return f.foreground?
+     {...ref,status:'connected',sourceKind:'ssh',sourceId,serviceVersion:'current',checkedAt:1}:{status:'disconnected',checkedAt:1};
+    if(method==='compute.managed.useForWorkflow'){
+     if(Object.entries(ref).some(([key,value])=>data[key]!==value))throw Error('Unexpected workflow resource');
+     f.calls.push({method,data});f.foreground=true;
+     return {...ref,status:'connected',workflowReady:true};
+    }
+    if(method==='worker.request'&&data.target==='/api/cluster/submit'){
+     f.calls.push({method,data});
+     if(!f.foreground||data.data.run_id!==f.externalDraft.id||data.data.expected_revision!==8)throw Error('Unexpected submission dispatch');
+     f.externalDraft={...f.externalDraft,status:'queued',job_id:'1730',action_revision:9};
+     return f.externalDraft;
+    }
+    if(method==='compute.managed.runRecords'||method==='compute.managed.readRun'){
+     f.calls.push({method,data});
+     const second=data.connectionId===other.connectionId,selected=second?other:ref,identity=second?otherId:sourceId,channel=second?'other-channel':generation;
+     if(Object.entries(selected).some(([key,value])=>data[key]!==value))throw Error('Unexpected observation resource');
+     const records=second?[otherDraft]:[f.externalRun,f.externalDraft];
+     if(method==='compute.managed.runRecords')return {sourceId:identity,generation:channel,serviceVersion:'current',local:[],cluster:records};
+     const record=records.find(row=>row.id===data.runId);
+     if(data.sourceId!==identity||data.generation!==channel||!record)throw Error('Unexpected observation run');
+     return data.operation==='log'?{text:'Owned external job output'}:record;
+    }
+    return original(method,data);
+   };
+   await window.renderTest('App');
+  });
+  const record=page.locator('[data-job-key="cluster:external-job"] .job-record-open');
+  await record.getByText('运行中',{exact:true}).waitFor();
+  const select=page.getByLabel('作业服务',{exact:true});
+  assert.equal(await select.inputValue(),'shared-connection');
+  await page.evaluate(()=>{window.__test.externalRun={...window.__test.externalRun,status:'succeeded'};});
+  await record.getByText('已完成',{exact:true}).waitFor({timeout:15000});
+  await record.click();
+  await page.getByRole('heading',{name:'External cluster job',exact:true}).waitFor();
+  await page.getByRole('button',{name:'核对作业与日志',exact:true}).click();
+  await page.getByText('Owned external job output',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__test.calls.some(c=>c.method==='worker.request'&&/\/api\/(runs|cluster)/.test(c.data.target))),false);
+  await assertNoExecutionMutations(page);
+  const openJobs=()=>page.locator('nav [data-testid="navigate-runs"]:visible').click();
+  const submit=page.getByRole('button',{name:'审阅完成，提交到集群',exact:true});
+  const draft=page.locator('[data-job-key="cluster:external-draft"] .job-record-open');
+  await openJobs();await draft.click();await submit.waitFor();
+  assert.equal(await submit.isDisabled(),true);
+  await openJobs();
+  await page.getByRole('button',{name:'用于当前流程',exact:true}).click();
+  await page.getByRole('button',{name:'用于当前流程',exact:true}).waitFor({state:'hidden'});
+  await draft.click();await submit.waitFor();
+  assert.equal(await submit.isEnabled(),true);
+  await submit.click();
+  await page.getByTestId('confirm-cluster-run-submit').click();
+  await page.getByText('Job ID · 1730',{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.__test.calls.filter(c=>c.data?.target==='/api/cluster/submit').map(c=>[c.data.data.run_id,c.data.data.expected_revision])),[['external-draft',8]]);
+  await openJobs();
+  await page.evaluate(()=>{
+   const f=window.__test;f.showSecondService=true;
+   f.events.forEach(fn=>fn({method:'studio/managedActivity'}));
+  });
+  await select.locator('option[value="other-connection"]').waitFor({state:'attached'});
+  await select.selectOption('other-connection');
+  await draft.getByText('Other workspace draft',{exact:true}).click();
+  await submit.waitFor();
+  assert.equal(await submit.isDisabled(),true);
+ });
  for(const width of [1024,1366])await check('selected-service-records-experience-workbench-'+width,async page=>{
   await page.setViewportSize({width,height:768});await selectedServiceApp(page);
   await page.waitForFunction(()=>document.querySelector('.job-record-open')?.disabled===false);
@@ -85,11 +171,11 @@ export async function frontendSelectedServiceRecordCases({check,out}){
  });
  await check('selected-service-records-experience-switch-race-and-wrong-source-click',async page=>{
   await selectedServiceApp(page);await page.waitForFunction(()=>!document.querySelector('.job-record-open')?.disabled);await page.evaluate(()=>window.__test.recordHolds.A=[]);await page.getByRole('button',{name:'同步记录',exact:true}).click();await page.waitForFunction(()=>window.__test.recordHolds.A.length===2);
-  await page.evaluate(()=>{const f=window.__test;f.recordSource='B';f.recordHolds.B=[];f.events.forEach(fn=>fn({method:'studio/computeResourceChanged'}));});await page.getByText('其他作业服务的上次记录',{exact:true}).first().waitFor();assert.equal(await page.locator('.job-record-open').first().isDisabled(),true);await page.waitForFunction(()=>window.__test.recordHolds.B.length===2);await page.evaluate(()=>{const f=window.__test,held=f.recordHolds.B;delete f.recordHolds.B;held.forEach(done=>done());});await page.getByText('History B',{exact:true}).waitFor();await page.waitForFunction(()=>!document.querySelector('.job-record-open')?.disabled);await page.evaluate(()=>{const f=window.__test,held=f.recordHolds.A;delete f.recordHolds.A;held.forEach(done=>done());});await page.waitForTimeout(100);assert.equal(await page.getByText('History A',{exact:true}).count(),0);
-  await page.evaluate(()=>window.__test.recordIdentityOverride='c'.repeat(64));const before=await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/run/status').length);await page.locator('.job-record-open').filter({has:page.getByText('History B',{exact:true})}).click();await page.getByText('当前作业服务尚未核对或不可用；可同步记录重新检查。',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/run/status').length),before);assert.equal(await page.getByTestId('run-readonly-observation').count(),0);await assertNoExecutionMutations(page);await page.screenshot({path:path.join(out,'selected-service-source-mismatch.png')});
+  await page.evaluate(()=>{const f=window.__test;f.recordSource='B';f.recordHolds.B=[];f.events.forEach(fn=>fn({method:'studio/computeResourceChanged'}));});await page.waitForFunction(()=>window.__test.recordHolds.B.length===2);assert.equal(await page.locator('.job-record-open').count(),0);await page.evaluate(()=>{const f=window.__test,held=f.recordHolds.B;delete f.recordHolds.B;held.forEach(done=>done());});await page.getByText('History B',{exact:true}).waitFor();await page.waitForFunction(()=>!document.querySelector('.job-record-open')?.disabled);await page.evaluate(()=>{const f=window.__test,held=f.recordHolds.A;delete f.recordHolds.A;held.forEach(done=>done());});await page.waitForTimeout(100);assert.equal(await page.getByText('History A',{exact:true}).count(),0);
+  await page.evaluate(()=>window.__test.recordIdentityOverride='c'.repeat(64));const before=await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/run/status').length);await page.locator('.job-record-open').filter({has:page.getByText('History B',{exact:true})}).click();await page.getByText('当前作业服务尚未核对或不可用；可同步记录重新检查。',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/run/status').length),before);assert.equal(await page.getByTestId('run-readonly-observation').count(),0);await assertNoExecutionMutations(page);await page.screenshot({path:path.join(out,'selected-service-source-mismatch.png'),timeout:15000});
  });
  await check('selected-service-records-experience-unavailable-is-truthful-and-readonly-recheck',async page=>{
-  await selectedServiceApp(page,{unavailable:true});await page.getByText('当前作业服务尚未核对或不可用；可同步记录重新检查。',{exact:true}).waitFor();assert.equal(await page.locator('.job-record-open').count(),0);assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.request'&&['/api/runs','/api/cluster-runs'].includes(c.data.target)).length),0);const sync=page.getByRole('button',{name:'同步记录',exact:true});assert.equal(await sync.isEnabled(),true);await sync.click();await page.getByText('当前作业服务尚未核对或不可用；可同步记录重新检查。',{exact:true}).waitFor();await assertNoExecutionMutations(page);assert.equal(await page.locator('.composer textarea').inputValue(),'Keep my unsent history question');await page.screenshot({path:path.join(out,'selected-service-unavailable.png')});
+  await selectedServiceApp(page,{unavailable:true});await page.getByText('当前作业服务尚未核对或不可用；可同步记录重新检查。',{exact:true}).waitFor();assert.equal(await page.locator('.job-record-open').count(),0);assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.request'&&['/api/runs','/api/cluster-runs'].includes(c.data.target)).length),0);const sync=page.getByRole('button',{name:'同步记录',exact:true});assert.equal(await sync.isEnabled(),true);await sync.click();await page.getByText('当前作业服务尚未核对或不可用；可同步记录重新检查。',{exact:true}).waitFor();await assertNoExecutionMutations(page);assert.equal(await page.locator('.composer textarea').inputValue(),'Keep my unsent history question');await page.screenshot({path:path.join(out,'selected-service-unavailable.png'),timeout:15000});
  });
  await check('selected-service-records-experience-event-storm-and-stale-same-source-open',async page=>{
   await selectedServiceApp(page);await page.waitForFunction(()=>!document.querySelector('.job-record-open')?.disabled);const calls=await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.status'||c.method==='worker.request'&&['/api/runs','/api/cluster-runs'].includes(c.data.target)).length);

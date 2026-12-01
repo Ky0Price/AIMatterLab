@@ -1,6 +1,6 @@
 import Button from '../../ui/Button';
 import Disclosure from '../../ui/Disclosure';
-import {EmptyState, ErrorState, LoadingState} from '../../ui/States';
+import {EmptyState, ErrorState} from '../../ui/States';
 import {useToast} from '../../ui/Toast';
 import {useEffect,useRef,useState} from 'react';
 import {BookOpen,RefreshCw,Save,ChevronRight} from 'lucide-react';
@@ -33,11 +33,27 @@ export default function SkillsWorkbench({provider,settings,onSaved,onSelect,sele
  const [draft,setDraft]=useState(settings),[target,setTarget]=useState<AgentProvider>(provider),[dirty,setDirty]=useState(false),[saving,setSaving]=useState(false),[configure,setConfigure]=useState(false),[diagnostic,setDiagnostic]=useState<any>(null);
  const [refreshedAt,setRefreshedAt]=useState<number|null>(null);
  const [configLoaded,setConfigLoaded]=useState(false);const changesRef=useRef<Partial<Settings>>({});const dirtyRef=useRef(false);
- const request=useRef(0),providerRef=useRef(provider);providerRef.current=provider;const mounted=useRef(true);
+ const request=useRef(0),activeRead=useRef(false),providerRef=useRef(provider);providerRef.current=provider;const mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;request.current++;};},[]);
  useEffect(()=>{if(!dirty){setDraft(settings);setSourceText((settings.sourceRoots||[]).join('\n'));setSkillText((settings.skillRoots||[]).join('\n'));}},[settings]);
- useEffect(()=>{setCatalog(null);setTarget(provider);void refresh();},[provider]);
- async function refresh(manual=false){if(providerRef.current!==provider)return;const seq=++request.current,owner=provider;setLoading(true);setErrors([]);setRefreshedAt(null);const results=await Promise.allSettled([invoke<ScientificSkillCatalog>('scientific.skills',{provider:owner}),invoke<any[]>('skills.catalog'),invoke<{settings:Settings}>('state')]);if(!mounted.current||seq!==request.current||providerRef.current!==owner)return;const next:string[]=[];if(results[0].status==='fulfilled'){try{setCatalog(boundedCatalog(results[0].value));}catch(error){next.push(String(error));}}else next.push(t('功能目录读取失败')+': '+String(results[0].reason));if(results[1].status==='fulfilled'){try{setLocal(boundedLocal(results[1].value));}catch(error){next.push(String(error));}}else next.push(t('本地技能读取失败')+': '+String(results[1].reason));if(results[2].status==='fulfilled'){setConfigLoaded(true);if(!dirtyRef.current){const value=results[2].value.settings;setDraft(value);setSourceText((value.sourceRoots||[]).join('\n'));setSkillText((value.skillRoots||[]).join('\n'));}}else next.push(t('资源设置读取失败')+': '+String(results[2].reason));setErrors(next);setRefreshedAt(next.length?null:Date.now());setLoading(false);if(manual&&!next.length)toast.show({message:t('已刷新')});}
+ useEffect(()=>{setCatalog(null);setTarget(provider);setRefreshedAt(null);void refresh();},[provider]);
+ async function refresh(manual=false){
+  if(providerRef.current!==provider||manual&&activeRead.current)return;
+  const seq=++request.current,owner=provider;activeRead.current=true;setLoading(true);setErrors([]);
+  const results=await Promise.allSettled([invoke<ScientificSkillCatalog>('scientific.skills',{provider:owner}),invoke<any[]>('skills.catalog'),invoke<{settings:Settings}>('state')]);
+  if(!mounted.current||seq!==request.current||providerRef.current!==owner)return;
+  const next:string[]=[];
+  if(results[0].status==='fulfilled'){try{setCatalog(boundedCatalog(results[0].value));}catch(error){next.push(String(error));}}
+  else next.push(t('功能目录读取失败')+': '+String(results[0].reason));
+  if(results[1].status==='fulfilled'){try{setLocal(boundedLocal(results[1].value));}catch(error){next.push(String(error));}}
+  else next.push(t('本地技能读取失败')+': '+String(results[1].reason));
+  if(results[2].status==='fulfilled'){
+   setConfigLoaded(true);
+   if(!dirtyRef.current){const value=results[2].value.settings;setDraft(value);setSourceText((value.sourceRoots||[]).join('\n'));setSkillText((value.skillRoots||[]).join('\n'));}
+  }else next.push(t('资源设置读取失败')+': '+String(results[2].reason));
+  activeRead.current=false;setErrors(next);setLoading(false);
+  if(!next.length){setRefreshedAt(Date.now());if(manual)toast.show({message:t('已刷新')});}
+ }
  function patch(value:Partial<Settings>){dirtyRef.current=true;changesRef.current={...changesRef.current,...value};setDraft(old=>({...old,...value}));setDirty(true);}
  function consent(source:string){return source==='pygas'?draft.pygasSkillProviders||[]:draft.scientificSkillProviders?.[source]||[];}
  function toggle(source:string,enabled:boolean){const values=enabled?[...new Set([...consent(source),target])]:consent(source).filter(p=>p!==target);if(source==='pygas')patch({pygasSkillProviders:values});else patch({scientificSkillProviders:{...draft.scientificSkillProviders,[source]:values}});}
@@ -46,19 +62,19 @@ export default function SkillsWorkbench({provider,settings,onSaved,onSelect,sele
  const groups=[...new Set(routes.map(group))];
  return <div className="page skills-workbench" data-testid="skills-workbench">
   <div className="page-heading">
-   <h1>{t('科学资源与技能')}</h1><Button disabled={loading} onClick={()=>void refresh(true)}><RefreshCw size={15}/>{t(loading?'读取中…':'刷新资源')}</Button>
+   <h1>{t('科学资源与技能')}</h1><Button data-testid="refresh-scientific-resources" loading={loading} onClick={()=>void refresh(true)}>{!loading&&<RefreshCw size={15}/>}
+    {t(loading?'正在读取资源…':errors.length?'重试读取资源':'刷新资源')}</Button>
   </div>
+  {errors.length>0&&<ErrorState data-testid="scientific-resources-error" title={t('暂时无法读取全部科学资源')} retained={t('本地修改仍保留。')} details={<ul>{errors.map((error,index)=><li key={index}>{error}</li>)}</ul>}/>}
   <div className="skill-catalog-meta">
    <div className="skill-automatic"><BookOpen size={15}/><Tooltip content={t('目录和共享许可不代表已载入；实际引用记录显示在对应对话中。')}>{t('当前 Agent 服务商')} · <strong>{provider==='deepseek'?'DeepSeek API':provider}</strong></Tooltip></div>
    <span className="muted" data-testid="resource-refresh-status">{refreshedAt!==null&&<>{t('已刷新')} · {new Date(refreshedAt).toLocaleTimeString()}</>}</span>
   </div>
-  {errors.length>0&&<ErrorState data-testid="scientific-resources-error" title={t('暂时无法读取全部科学资源')} retained={t('本地修改仍保留。')} details={<ul>{errors.map((error,index)=><li key={index}>{error}</li>)}</ul>} action={<Button disabled={loading} onClick={()=>void refresh(true)}>{t('重试')}</Button>}/>}
   <section className="skill-functions">
    <div className="skill-section-heading">
     <h2><Tooltip content={t('描述目标即可。Agent 按当前任务选择对应指导，无需逐个勾选技能。')}>{t('按功能查看指导')}</Tooltip></h2>
     <input aria-label={t('查找任务或工具')} value={query} onChange={e=>setQuery(e.target.value)} placeholder={t('例如：重加权、NEB、HotPP…')}/>
    </div>
-   {loading&&<LoadingState label={t('读取中…')}/>}
    {!loading&&catalog&&!routes.length&&<EmptyState title={t('没有匹配的功能')} body={t(query?'例如：重加权、NEB、HotPP…':'任务指导暂不可用')} action={query&&<Button onClick={()=>setQuery('')}>{t('清除搜索')}</Button>}/>}
    {groups.map(name=>{
     const members=routes.filter(route=>group(route)===name);

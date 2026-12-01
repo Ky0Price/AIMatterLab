@@ -25,7 +25,7 @@ export function Disclosure({
   }, [forceOpen]);
 
   const trigger = (
-    <summary {...summaryProps}>
+    <summary data-control="disclosure" {...summaryProps}>
       <ChevronDown className="aml-disclosure-arrow" size={16} aria-hidden="true" />
       {summary}
     </summary>

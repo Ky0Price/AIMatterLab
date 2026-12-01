@@ -135,16 +135,17 @@ export async function frontendSshReloginCases({check,out}){
     if(method==='compute.resourceWorkspace.preview'){
      if(!data.directory)throw Error('ssh_workspace_unconfirmed');
      if(data.directory!==root)throw Error('Wrong fixture directory');
+      await new Promise(resolve=>{f.finishWorkspacePreview=resolve;});
      return preview;
     }
     if(method==='compute.resourceWorkspace.confirm'){
      if(data.confirmationId!==preview.confirmationId)throw Error('Workspace confirmation changed');
-     if(++confirmAttempts===1)throw Error('ssh_workspace_timeout');
+      if(++confirmAttempts===1){await new Promise(resolve=>{f.finishWorkspaceConfirmation=resolve;});throw Error('ssh_workspace_timeout');}
      f.pathConfirmed=true;return {...preview,status:'confirmed',confirmationId:undefined};
     }
     if(method==='compute.managed.publish'){
      if(!f.pathConfirmed)throw Error('Unconfirmed fixture work area');
-     if(++publishAttempts===1)throw Error('ssh_control_timeout');
+      if(++publishAttempts===1){await new Promise(resolve=>{f.finishWorkspaceHandoff=resolve;});throw Error('ssh_control_timeout');}
      return {...ref,resourceId:'ssh:'+ref.profileId,kind:'ssh',name:'Fixture gateway'};
     }
     return original(method,data);
@@ -165,14 +166,29 @@ export async function frontendSshReloginCases({check,out}){
   const review=page.getByTestId('resource-workspace-review');
   await review.getByRole('alert').getByText('远端工作区需要核对',{exact:true}).waitFor();
   assert.equal(await page.getByTestId('ssh-login-error').count(),0);
-  assert.equal(await review.getByTestId('resource-workspace-confirm').isDisabled(),true);
+  const preview=review.getByTestId('resource-workspace-preview'),confirm=review.getByTestId('resource-workspace-confirm');
+  assert.equal(await confirm.count(),0);
+  assert.equal(await preview.innerText(),'重试核对目录');
+  async function finishStage(button,label,gate){
+   await review.getByRole('button',{name:label,exact:true}).waitFor();
+   assert.equal(await button.getAttribute('aria-busy'),'true');
+   await page.waitForFunction(gate=>typeof window.__test[gate]==='function',gate);
+   await page.evaluate(gate=>window.__test[gate](),gate);
+  }
   await review.getByTestId('resource-workspace-path').fill('/fixture/node-two/workspace');
-  await review.getByTestId('resource-workspace-preview').click();
+  await preview.click();
+  await finishStage(preview,'正在核对目录…','finishWorkspacePreview');
   await review.getByText('fixture@node-two',{exact:true}).waitFor();
-  await review.getByTestId('resource-workspace-confirm').click();
+  assert.equal(await preview.innerText(),'重新核对');
+  await confirm.click();
+  await finishStage(confirm,'正在确认目录…','finishWorkspaceConfirmation');
   await review.getByText('目录确认结果待核对。再次确认会先检查原目录。',{exact:true}).waitFor();
-  await review.getByRole('button',{name:'确认并交接',exact:true}).click();
+  assert.equal(await preview.count(),0);
+  await review.getByRole('button',{name:'重试确认',exact:true}).click();
+  await finishStage(confirm,'正在交接…','finishWorkspaceHandoff');
   await review.getByText('目录已确认。可在原 SSH 连接上点击「继续交接」。',{exact:true}).waitFor();
+  assert.equal(await preview.count(),0);
+  assert.equal(await review.getByText('目录已确认',{exact:true}).count(),1);
   await review.getByRole('button',{name:'继续交接',exact:true}).click();
   await page.getByTestId('ssh-managed-status').waitFor();
   await page.getByTestId('ssh-open-shell').waitFor();
@@ -253,7 +269,7 @@ export async function frontendSshReloginCases({check,out}){
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='compute.managed.publish'||call.method==='compute.resourceWorkspace.confirm').length),0);
   await page.getByTestId('ssh-publish-resource').click();
   await page.getByTestId('resource-workspace-path').fill('/project/fixture/AIMatterLab');
-  assert.equal(await page.getByTestId('resource-workspace-confirm').isDisabled(),true);
+  assert.equal(await page.getByTestId('resource-workspace-confirm').count(),0);
   await page.getByTestId('resource-workspace-preview').click();
   await page.getByTestId('resource-workspace-resolved').getByText('/project/fixture/AIMatterLab').waitFor();
   await page.getByTestId('resource-workspace-confirm').click();

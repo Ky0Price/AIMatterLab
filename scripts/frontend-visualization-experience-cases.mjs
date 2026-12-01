@@ -10,13 +10,18 @@ export async function frontendVisualizationExperienceCases({check,out}){
    const {MaterialsProjectSearch}=await import('/frontend/features/assets/MaterialsProject.tsx');
    document.getElementById('root').style.cssText='padding:24px;color:var(--text);background:var(--bg);height:100vh;overflow:auto';
    window.__test.mpCalls=[];const original=window.studio.invoke;
-   window.studio.invoke=async(method,data)=>{if(method==='materials.search'){window.__test.mpCalls.push(data);return {documents:[{material_id:'mp-demo',formula:'CuNi',n_atoms:2,symmetry:{symbol:'synthetic'}}]};}return original(method,data);};
+   window.studio.invoke=async(method,data)=>{if(method==='materials.search'){window.__test.mpCalls.push(data);if(window.__test.mpCalls.length===1)throw Error('Synthetic search unavailable');return {documents:[{material_id:'mp-demo',formula:'CuNi',n_atoms:2,symmetry:{symbol:'synthetic'}}]};}return original(method,data);};
    window.testRoot.render(window.React.createElement(MaterialsProjectSearch,{worker:true,workerScope:'synthetic',projectId:'project',environments:[{id:'env-a',name:'Environment A'},{id:'env-b',name:'Environment B'}],onSaved:()=>{},onError:error=>{throw error;}}));
   });
-  await page.getByPlaceholder('Li3PS4 / mp-149').fill('CuNi');await page.getByRole('button',{name:'搜索结构',exact:true}).click();
+  const query=page.getByPlaceholder('Li3PS4 / mp-149'),action=page.getByRole('search').getByRole('button');
+  await query.fill('CuNi');const actionBefore=await action.boundingBox();await query.press('Enter');
+  await page.getByRole('button',{name:'重新搜索',exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:/^(重新搜索|搜索结构)$/}).count(),1);
+  const actionAfter=await action.boundingBox();assert.equal(actionAfter.y,actionBefore.y);
+  assert.equal(await query.inputValue(),'CuNi');await action.click();
   await page.getByText('CuNi · mp-demo',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'导入并校验',exact:true}).isEnabled(),false);
   for(const id of ['env-a','env-b']){await page.getByLabel('检查环境',{exact:true}).selectOption(id);assert.equal(await page.getByText('CuNi · mp-demo',{exact:true}).isVisible(),true);assert.equal(await page.getByRole('button',{name:'导入并校验',exact:true}).isEnabled(),true);}
-  assert.equal(await page.evaluate(()=>window.__test.mpCalls.length),1);
+  assert.equal(await page.evaluate(()=>window.__test.mpCalls.length),2);
   await page.screenshot({path:path.join(out,'experience-materials-search-before-environment.png')});
  });
  await check('experience-structure-view-survives-frame-and-reopen',async page=>{

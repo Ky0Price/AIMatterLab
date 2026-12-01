@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-export async function frontendModelProviderCases({check,out}){
+export async function frontendModelProviderCases({check,out,chooseComposerModel}){
  await check('model-providers-list-loading-failure-retry-and-empty',async page=>{
   await page.evaluate(()=>{
    const invoke=window.studio.invoke;
@@ -49,20 +49,20 @@ export async function frontendModelProviderCases({check,out}){
    const connect=page.getByTestId('agent-connect');
    if(!await connect.isVisible())await page.getByTestId('agent-options').click();
    await connect.click();
-   const model=page.getByTestId('agent-model'),effort=page.getByTestId('agent-effort');
+   const model=page.getByTestId('composer-model');
    await page.locator('.composer textarea').fill('Synthetic selection check');
    const send=page.getByRole('button',{name:'发送',exact:true});
    if(scenario!=='matched'){
     const review=page.getByTestId('codex-model-defaults-review');await review.waitFor();
     assert.match(await review.innerText(),scenario==='missing-model'?/unlisted/:/unlisted-effort/);
     assert(await send.isDisabled());
-    await model.selectOption('native-model');await effort.selectOption('high');
-    await review.getByRole('button',{name:'确认使用所选配置'}).click();
+    await chooseComposerModel(page,'native-model','high');
     await review.waitFor({state:'detached'});
    }
    await page.waitForFunction(()=>localStorage.getItem('studio.codex.appliedDefaults')==='fixture-import');
-   assert.equal(await model.inputValue(),'native-model');
-   assert.equal(await effort.inputValue(),'high');
+   assert.equal(await model.getAttribute('data-model'),'native-model');
+   assert.equal(await model.getAttribute('data-effort'),'high');
+   assert.equal(await page.evaluate(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start')),false);
    await send.click();
    await page.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start'));
    const turn=await page.evaluate(()=>window.__test.calls.find(c=>c.method==='agent.rpc'&&c.data.method==='turn/start').data.params);
@@ -191,6 +191,12 @@ export async function frontendModelProviderCases({check,out}){
   assert.equal(await visionToggle.isChecked(),true);
   await textToggle.press('Space');
   await visionToggle.press('Space');
+  await page.getByTestId('provider-name').fill('Edited local fixture');
+  const currentRow=page.getByTestId('provider-row-fixture-local');
+  assert.equal(await currentRow.getAttribute('data-control'),'row');
+  await currentRow.press('Enter');
+  assert.equal(await page.getByTestId('provider-name').inputValue(),'Edited local fixture');
+  assert.equal(await textToggle.isChecked(),true);
   await page.getByTestId('save-api-provider').click();
   await page.waitForFunction(()=>window.__localModelFixture.saved.revision===2);
   assert.deepEqual(await page.evaluate(()=>window.__localModelFixture.saved.models.map(model=>model.input)),[['text','image'],['text']]);
@@ -379,6 +385,124 @@ export async function frontendModelProviderCases({check,out}){
  });
 
  await check('model-providers-composer-model-and-reasoning-selection',async page=>{
-  await page.evaluate(()=>{const original=window.studio.invoke;window.__modelTurns=[];window.studio.invoke=async(method,data)=>{if(method==='agent.rpc'&&data.method==='model/list'||method==='agent.rpc'&&data.method==='model/select')return {data:[{id:'api:a:model-a',model:'api:a:model-a',displayName:'Model A',providerName:'Provider A',profileId:'a',isDefault:true,supportedReasoningEfforts:[{reasoningEffort:'off'},{reasoningEffort:'high'}],defaultReasoningEffort:'off'},{id:'api:a:model-b',model:'api:a:model-b',displayName:'Model B',providerName:'Provider A',profileId:'a',supportedReasoningEfforts:[]},{id:'api:b:model-c',model:'api:b:model-c',displayName:'Model C',providerName:'Provider B',profileId:'b',supportedReasoningEfforts:[]}]};if(method==='agent.rpc'&&data.method==='turn/start')window.__modelTurns.push(data.params);return original(method,data);};return window.renderTest('Agent',{planningMode:false,onPlanningModeChange(){},context:'{}',onError:error=>window.__test.modelError=String(error)});});await page.getByTestId('agent-options').click();await page.getByTestId('agent-provider').selectOption('qwen');await page.getByTestId('agent-connect').click();await page.waitForFunction(()=>document.querySelector('[data-testid=agent-model]')||document.querySelector('[data-testid=composer-model]'));if(await page.getByTestId('agent-options').getAttribute('aria-expanded')==='true')await page.getByTestId('agent-options').click();await page.getByTestId('composer-model').waitFor();await page.getByTestId('composer-effort').selectOption('high');await page.getByTestId('composer-model').selectOption('api:a:model-b');await page.waitForFunction(()=>document.querySelector('[data-testid=composer-effort]')?.disabled);await page.getByTestId('composer-model').selectOption('api:a:model-a');await page.getByTestId('composer-effort').selectOption('high');await page.locator('.composer textarea').fill('Synthetic model selection question');await page.getByRole('button',{name:'发送',exact:true}).click();await page.waitForFunction(()=>window.__modelTurns.length===1);const turn=await page.evaluate(()=>window.__modelTurns[0]);assert.equal(turn.model,'api:a:model-a');assert.equal(turn.effort,'high');await page.evaluate(()=>window.__test.events.forEach(fn=>fn({provider:'qwen',method:'turn/completed',params:{threadId:'fixture-thread',turn:{id:'fixture-turn',status:'completed'}}})));await page.waitForFunction(()=>!document.querySelector('[data-testid=composer-model]').disabled);assert.equal(await page.locator('[data-testid=composer-model] option[value="api:b:model-c"]').isDisabled(),true);await page.screenshot({path:path.join(out,'composer-model-effort.png')});
+  await page.evaluate(async()=>{
+   const original=window.studio.invoke,test=window.__test;
+   const {default:Agent}=await import('/frontend/features/conversations/Agent.tsx');
+   test.modelSelections=[];
+   window.studio.invoke=async(method,data)=>{
+    if(method==='agent.rpc'&&['model/list','model/select'].includes(data.method)){
+     if(data.method==='model/select')test.modelSelections.push(data.params.model);
+     return {data:[
+      {id:'api:a:model-a',model:'api:a:model-a',displayName:'Model A with a long catalog name',providerName:'Provider A',profileId:'a',isDefault:true,
+       supportedReasoningEfforts:[{reasoningEffort:'off'},{reasoningEffort:'high'}],defaultReasoningEffort:'off'},
+      {id:'api:a:model-b',model:'api:a:model-b',displayName:'Model B',providerName:'Provider A',profileId:'a',supportedReasoningEfforts:[]},
+      {id:'api:b:model-c',model:'api:b:model-c',displayName:'Model C',providerName:'Provider B',profileId:'b',supportedReasoningEfforts:[]},
+     ]};
+    }
+    return original(method,data);
+   };
+   document.documentElement.dataset.theme='dark';
+   function Host(){
+    const [planningMode,onPlanningModeChange]=window.React.useState(false);
+    return window.React.createElement(Agent,{planningMode,onPlanningModeChange,context:'{}',onError:error=>test.modelError=String(error)});
+   }
+   window.renderWithProviders(window.React.createElement(Host));
+  });
+  await page.getByTestId('agent-options').click();
+  await page.getByTestId('agent-provider').selectOption('qwen');
+  await page.getByTestId('agent-connect').click();
+  const composer=page.locator('.composer'),textarea=composer.locator('textarea'),toolbar=composer.locator('.composer-bottom');
+  const planning=toolbar.getByTestId('agent-planning-mode'),trigger=toolbar.getByTestId('composer-model');
+  const menu=page.getByTestId('composer-model-menu'),efforts=page.getByTestId('composer-effort');
+  const row=model=>menu.locator(`button[data-model="${model}"]`);
+  const selection=effort=>efforts.locator(`button[data-effort="${effort}"]`);
+  const turns=()=>page.evaluate(()=>window.__test.calls.filter(c=>c.method==='agent.rpc'&&c.data.method==='turn/start').map(c=>c.data.params));
+  const modelA='api:a:model-a',modelB='api:a:model-b';
+  const withinViewport=locator=>locator.evaluate(element=>{
+   const {top,right,bottom,left}=element.getBoundingClientRect();
+   return left>=-1&&right<=innerWidth+1&&top>=-1&&bottom<=innerHeight+1;
+  });
+  const focused=locator=>locator.evaluate(element=>document.activeElement===element);
+  await trigger.waitFor();
+  assert.equal(await trigger.getAttribute('data-model'),modelA);
+  assert.equal(await trigger.getAttribute('data-effort'),'off');
+  assert.equal(await page.getByTestId('agent-model').count(),0);
+  assert.equal(await page.getByTestId('agent-effort').count(),0);
+  assert.doesNotMatch(await composer.innerText(),/Enter\s*发送|Shift\+Enter/);
+  const attached=await toolbar.getByTestId('chat-file-add').boundingBox();
+  const planBox=await planning.locator('xpath=ancestor::label[1]').boundingBox();
+  assert(attached&&planBox,'The attachment and planning controls are visible');
+  assert(planBox.x>=attached.x+attached.width-1&&planBox.x-attached.x-attached.width<24);
+  assert(Math.abs(planBox.y+planBox.height/2-attached.y-attached.height/2)<4);
+  await planning.press('Space');
+  assert.equal(await planning.isChecked(),true);
+  await planning.press('Space');
+  assert.equal(await planning.isChecked(),false);
+  assert.deepEqual(await turns(),[]);
+
+  await trigger.press('Enter');
+  await menu.waitFor();
+  assert.equal(await focused(row(modelA)),true);
+  await page.keyboard.press('ArrowRight');
+  await efforts.waitFor();
+  assert.equal(await selection('off').getAttribute('aria-checked'),'true');
+  await page.keyboard.press('Escape');
+  await efforts.waitFor({state:'hidden'});
+  assert.equal(await focused(row(modelA)),true);
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+  assert.equal(await focused(trigger),true);
+
+  await trigger.click();
+  await row(modelB).hover();
+  assert.equal(await row(modelB).getAttribute('role'),'menuitemradio');
+  assert.equal(await efforts.count(),0);
+  await row(modelB).click();
+  await page.locator(`[data-testid="composer-model"][data-model="${modelB}"]`).waitFor();
+  assert.equal(await trigger.getAttribute('data-effort'),'');
+  await menu.waitFor({state:'hidden'});
+  await trigger.click();
+  await row(modelA).hover();
+  await efforts.waitFor();
+  assert.equal(await trigger.getAttribute('data-model'),modelB);
+  assert.deepEqual(await page.evaluate(()=>window.__test.modelSelections),[modelB]);
+  assert.equal(await withinViewport(menu),true);
+  assert.equal(await withinViewport(efforts),true);
+  await page.screenshot({path:path.join(out,'composer-model-effort.png'),animations:'disabled'});
+  await selection('high').click();
+  await page.locator(`[data-testid="composer-model"][data-model="${modelA}"][data-effort="high"]`).waitFor();
+  await menu.waitFor({state:'hidden'});
+  await efforts.waitFor({state:'hidden'});
+  assert.deepEqual(await page.evaluate(()=>window.__test.modelSelections),[modelB,modelA]);
+
+  await page.setViewportSize({width:430,height:740});
+  await page.evaluate(()=>{document.documentElement.dataset.theme='light';});
+  await toolbar.scrollIntoViewIfNeeded();
+  assert.equal(await withinViewport(toolbar),true);
+  assert.equal(await toolbar.evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
+  assert.equal(await trigger.locator('.composer-model-effort').evaluate(element=>element.scrollWidth<=element.clientWidth+1),true,
+   'A long model name leaves enough room for the current effort');
+  await textarea.fill('Synthetic model selection');
+  await trigger.press('Enter');await menu.waitFor();await page.keyboard.press('ArrowRight');
+  await efforts.waitFor();
+  assert.equal(await selection('high').getAttribute('aria-checked'),'true');
+  assert.equal(await withinViewport(menu),true);
+  assert.equal(await withinViewport(efforts),true);
+  await page.screenshot({path:path.join(out,'composer-model-effort-narrow-light.png'),animations:'disabled'});
+  await textarea.click();await menu.waitFor({state:'detached'});await efforts.waitFor({state:'detached'});
+  await textarea.press('End');await textarea.press('Shift+Enter');await textarea.pressSequentially('continuation');
+  assert.equal(await textarea.inputValue(),'Synthetic model selection\ncontinuation');
+  assert.deepEqual(await turns(),[]);
+  await textarea.press('Enter');
+  await page.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start'));
+  const [turn]=await turns();
+  assert.equal(turn.model,modelA);
+  assert.equal(turn.effort,'high');
+  assert.equal(turn.planningMode,false);
+  assert.doesNotMatch(await composer.innerText(),/Enter\s*排队|Shift\+Enter/);
+  await page.evaluate(()=>window.__test.events.forEach(fn=>fn({provider:'qwen',method:'turn/completed',params:{threadId:'fixture-thread',turn:{id:'fixture-turn',status:'completed'}}})));
+  await trigger.click();
+  assert.equal(await row('api:b:model-c').isDisabled(),true);
+  assert.equal(await page.evaluate(()=>window.__test.modelError),undefined);
  });
 }

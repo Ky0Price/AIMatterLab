@@ -45,7 +45,31 @@ test('a route change during preparation retains the draft instead of sending ove
 await __describe("model-selection", async () => {
 const test = __node_test;
 const catalog=[{id:'api:a:one',model:'api:a:one',profileId:'a',isDefault:true,supportedReasoningEfforts:[{reasoningEffort:'off'},{reasoningEffort:'high'}],defaultReasoningEffort:'off'},{id:'api:a:two',model:'api:a:two',profileId:'a',supportedReasoningEfforts:[{reasoningEffort:'off'},{reasoningEffort:'high'}],defaultReasoningEffort:'off'}];
-test('reasoning preferences are remembered independently for each configured model',async()=>{const storage=memoryStorage();storage.setItem('studio.effort.qwen.api:a:one','high');storage.setItem('studio.effort.qwen.api:a:two','off');const h=agentHarness({storage,override:async(method,data,standard)=>method==='state'?{settings:{agentProvider:'qwen'}}:method==='agent.rpc'&&['model/list','model/select'].includes(data.method)?{data:catalog}:standard(method,data)});try{await h.flush();h.click('agent-connect');await h.flush();assert.equal(h.find(v=>v.props?.['data-testid']==='composer-effort').props.value,'high');h.find(v=>v.props?.['data-testid']==='composer-model').props.onChange({target:{value:'api:a:two'}});await h.flush();assert.equal(h.find(v=>v.props?.['data-testid']==='composer-effort').props.value,'off');h.find(v=>v.props?.['data-testid']==='composer-model').props.onChange({target:{value:'api:a:one'}});await h.flush();assert.equal(h.find(v=>v.props?.['data-testid']==='composer-effort').props.value,'high');assert.deepEqual(h.errors,[]);}finally{h.unmount();}});
+test('reasoning preferences are remembered independently for each configured model',async()=>{
+ const storage=memoryStorage(),one='api:a:one',two='api:a:two';
+ const menu=h=>h.find(node=>node.type==='./ComposerModelMenu').props;
+ const open=async()=>{
+  const h=agentHarness({storage,override:async(method,data,standard)=>method==='state'?{settings:{agentProvider:'qwen'}}:
+   method==='agent.rpc'&&['model/list','model/select'].includes(data.method)?{data:catalog}:standard(method,data)});
+  await h.flush();h.click('agent-connect');await h.flush();return h;
+ };
+ const h=await open();
+ try{
+  menu(h).onSelect(one,'high');await h.flush();
+  assert.equal(menu(h).effort,'high');
+  menu(h).onSelect(two,'off');await h.flush();
+  assert.equal(menu(h).model,two);assert.equal(menu(h).effort,'off');
+  assert.equal(storage.getItem('studio.effort.qwen.'+one),'high');
+  assert.equal(storage.getItem('studio.effort.qwen.'+two),'off');
+  assert.deepEqual(h.errors,[]);
+ }finally{h.unmount();}
+ for(const [model,effort] of [[one,'high'],[two,'off']]){
+  storage.setItem('studio.model.qwen',model);
+  const reopened=await open();
+  try{assert.equal(menu(reopened).model,model);assert.equal(menu(reopened).effort,effort);}
+  finally{reopened.unmount();}
+ }
+});
 });
 
 await __describe("provider-login-experience", async () => {
@@ -182,7 +206,13 @@ test('real resources component reports refresh completion for empty catalogs wit
  h.refresh();await h.flush();assert.match(h.text(h.status()),/已刷新/);assert.deepEqual(h.toasts,[{message:'已刷新'}]);assert(!h.calls.some(c=>c.method==='settings'));h.unmount();
 });
 test('partial catalog results retain errors and do not announce success',async()=>{
- const h=harness(m=>m==='scientific.skills'?Promise.reject(Error('catalog unavailable')):undefined);await h.flush();assert.equal(h.text(h.status()),'');assert.match(h.text(h.find(n=>n.props?.title==='暂时无法读取全部科学资源').props.details),/功能目录读取失败/);assert.equal(h.toasts.length,0);h.unmount();
+ let unavailable=true;
+ const h=harness(m=>m==='scientific.skills'&&unavailable?Promise.reject(Error('catalog unavailable')):undefined);
+ await h.flush();assert.equal(h.text(h.status()),'');assert.equal(h.toasts.length,0);
+ const error=h.find(n=>n.props?.title==='暂时无法读取全部科学资源'),retry=h.find(n=>n.props?.['data-testid']==='refresh-scientific-resources');
+ assert.match(h.text(error.props.details),/功能目录读取失败/);assert(!error.props.action);assert.equal(h.text(retry),'重试读取资源');
+ unavailable=false;retry.props.onClick();retry.props.onClick();await h.flush();
+ assert.equal(h.calls.filter(call=>call.method==='scientific.skills').length,2);assert.match(h.text(h.status()),/已刷新/);h.unmount();
 });
 test('late old-provider refresh cannot announce completion in the new provider',async()=>{
  const old=deferred(),next=deferred();const h=harness((m,d)=>m==='scientific.skills'?(d.provider==='codex'?old.promise:next.promise):undefined);await h.flush();h.props.provider='kimi';h.render();await h.flush();old.resolve({schema_version:1,functions:[]});await h.flush();assert.equal(h.text(h.status()),'');next.resolve({schema_version:1,functions:[]});await h.flush();assert.match(h.text(h.status()),/已刷新/);h.unmount();

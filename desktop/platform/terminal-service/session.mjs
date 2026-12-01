@@ -5,6 +5,7 @@ import {createHash,randomUUID,randomBytes} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 import {deltaBundle} from './worker-delta.mjs';
 import {decodeGzipResponse} from './response-codec.mjs';
+import {isRunObservationRequest,runObservationRequestPrefix} from './run-observation-request.mjs';
 import {serviceLaunch,validateServiceEnvironment} from './service-launch.mjs';
 export class TerminalFault extends Error{constructor(code,status=400){super(code);this.code=code;this.status=status;}}
 // The bundled node-pty ConPTY DLL waits for a final console byte to drain its
@@ -21,7 +22,7 @@ const MAX_RING=512*1024,CHUNK=16384,MAX_READ_CHUNKS=512;
 export function terminalOutputChunks(text){const out=[];let current='',bytes=0;for(const c of text){const n=Buffer.byteLength(c);if(bytes+n>CHUNK){out.push(current);current='';bytes=0;}current+=c;bytes+=n;}if(current)out.push(current);return out;}
 const SERVICE_PREFIX='__STUDIO_SERVICE_V1__:',MAX_INSTALL=16*1024*1024,MAX_REPLY=8*1024*1024;
 const SERVICE_PHASES=new Set(['preparing_environment','waiting_python','checking_cache','transferring_transport','transferring_worker','preparing_runtime','starting_worker','checking_health','ready','stopping','returning_terminal']);
-const REMOTE_ERRORS=new Set(['environment_activation_failed','python_start_failed','python_unsupported','sqlite_unavailable','tty_unavailable','invalid_hello','protocol_failed','transport_hash_mismatch','transport_cache_invalid','worker_hash_mismatch','worker_cache_invalid','namespace_unsafe','permission_denied','storage_unavailable','worker_start_timeout','worker_start_failed','worker_identity_unavailable','worker_health_invalid','service_request_unconfirmed','internal_error']);
+const REMOTE_ERRORS=new Set(['worker_protocol_incompatible','environment_activation_failed','python_start_failed','python_unsupported','sqlite_unavailable','tty_unavailable','invalid_hello','protocol_failed','transport_hash_mismatch','transport_cache_invalid','worker_hash_mismatch','worker_cache_invalid','namespace_unsafe','permission_denied','storage_unavailable','worker_start_timeout','worker_start_failed','worker_identity_unavailable','worker_health_invalid','service_request_unconfirmed','internal_error']);
 REMOTE_ERRORS.add('maintenance_required');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const version=value=>Array.isArray(value)&&value.length===3&&value.every(n=>Number.isInteger(n)&&n>=0&&n<=65535);
@@ -94,7 +95,7 @@ function serviceHealth(value){
  if(value.bridge_capabilities!==undefined&&(!Array.isArray(value.bridge_capabilities)||value.bridge_capabilities.length>1||value.bridge_capabilities.some(item=>item!=='scheduler-inspection-v1')))fail('service_identity_failed',502);
  if(value.runtime_manifest_sha256!==undefined&&(!/^[a-f0-9]{64}$/.test(value.runtime_manifest_sha256)||value.runtime_manifest_sha256.slice(0,20)!==value.runtime_id)||value.runtime_source_scope!==undefined&&!['observed-legacy-cache','verified-cached-manifest','shipped-manifest'].includes(value.runtime_source_scope))fail('service_identity_failed',502);
  let locations;if(value.locations!==undefined){try{locations=checkedSshLocations(value.locations);}catch{fail('service_identity_failed',502);}}
- return {...locations?{locations}:{},...Object.fromEntries(['name','execution_policy','root','runtime','runtime_id','hostname','uid','machineId','port','transport_kind'].map(key=>[key,value[key]])),...value.bridge_capabilities?{bridge_capabilities:[...value.bridge_capabilities]}:{},...value.runtime_manifest_sha256?{runtime_manifest_sha256:value.runtime_manifest_sha256}:{},...value.runtime_source_scope?{runtime_source_scope:value.runtime_source_scope}:{}};
+ return {...locations?{locations}:{},...Object.fromEntries(['name','execution_policy','root','runtime','runtime_id','hostname','uid','machineId','port','transport_kind'].map(key=>[key,value[key]])),...value.bridge_capabilities?{bridge_capabilities:[...value.bridge_capabilities]}:{},...value.runtime_manifest_sha256?{runtime_manifest_sha256:value.runtime_manifest_sha256}:{},...value.runtime_source_scope?{runtime_source_scope:value.runtime_source_scope}:{},.../^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(value.worker_package_version||'')?{worker_package_version:value.worker_package_version}:{}};
 }
 /** A private machine lane on this exact SSH PTY. No second process or login. */
 function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,available,publish,timeouts={},privateServiceChannel=false}){
@@ -202,9 +203,17 @@ function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,a
   if(kind==='RESPONSE'&&s.phase==='connected'){
    const item=s.pending.get(id);if(!item)return;if(!Number.isInteger(value.status)||value.status<100||value.status>599||!Object.hasOwn(value,'data'))fail('service_protocol_failed',502);
    clearTimeout(item.timer);s.pending.delete(id);const result=structuredClone(value),bytes=Buffer.byteLength(JSON.stringify(result));
-   // Keep the digest ledger after dropping a large old reply: an old request ID
-   // may be refused, but must never become eligible for execution again.
-   item.promise=s.cachedBytes+bytes<=MAX_REPLY?Promise.resolve(result):null;if(item.promise)s.cachedBytes+=bytes;
+    // Completed observations have a bounded receipt window. Mutation IDs remain
+    // bound even after their response bytes are discarded.
+    if(item.observation){
+     s.completedObservations.push(id);
+     if(s.completedObservations.length>64){
+      const oldest=s.completedObservations.shift();
+      s.cachedBytes-=s.requests.get(oldest).cachedBytes;s.requests.delete(oldest);
+     }
+    }
+    item.promise=s.cachedBytes+bytes<=MAX_REPLY?Promise.resolve(result):null;
+    item.cachedBytes=item.promise?bytes:0;s.cachedBytes+=item.cachedBytes;
    item.resolve(result);item.resolve=null;item.reject=null;return;
   }
   if(kind==='COMPRESSED_BEGIN'){
@@ -313,7 +322,7 @@ function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,a
   const nonce=randomBytes(32).toString('hex');let launch;try{launch=serviceLaunch((v2?'python3 -I -u -c ':'python3 -u -c ')+shellQuote(launcher)+' '+shellQuote(nonce),nonce,environment);}catch{fail('invalid_request');}
   available();if(kind!=='ssh')fail('service_requires_ssh',409);if(active())fail('service_active',423);if(request.ownerEpoch!==epoch())fail('owner_changed',409);if(starts.size>=16)fail('request_limit',429);
   flushPublic();reserve(request);buffer='';noise=0;fragments.clear();fragmentBytes=0;
-  const s=current={id:randomUUID(),requestId:request.requestId,active:true,status:'connecting',phase:'bootstrap',publicPhase:'waiting_python',borrowed:request.borrowed===true,v2,hello,workerPayload:v2?payload:null,transportBytes,workerPacked,nonce,install:v2?null:install,installSha:hash(install),count:Math.ceil(install.length/2048),sent:0,acked:0,cachedBytes:0,pending:new Map(),requests:new Map()};
+  const s=current={id:randomUUID(),requestId:request.requestId,active:true,status:'connecting',phase:'bootstrap',publicPhase:'waiting_python',borrowed:request.borrowed===true,v2,hello,workerPayload:v2?payload:null,transportBytes,workerPacked,nonce,install:v2?null:install,installSha:hash(install),count:Math.ceil(install.length/2048),sent:0,acked:0,cachedBytes:0,pending:new Map(),requests:new Map(),completedObservations:[]};
   const promise=new Promise((resolve,reject)=>{s.startResolve=resolve;s.startReject=reject;});promise.catch(()=>{});starts.set(request.requestId,{digest,promise});
   if(environment)s.publicPhase='preparing_environment';
   if(v2)s.firstTimer=setTimeout(()=>fault('python_response_timeout'),Math.min(environment?30000:15000,timeouts.start??120000));
@@ -329,10 +338,12 @@ function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,a
   if(value.timeoutMs!==undefined&&(!Number.isInteger(value.timeoutMs)||value.timeoutMs<250||value.timeoutMs>245000))fail('invalid_request');
   if(!serviceId(value.requestId)||!['GET','POST'].includes(value.method)||typeof value.mcp!=='boolean'||!bounded(value.target,8192)||!value.target.startsWith(value.mcp?'/mcp':'/api/')||value.target.startsWith('//')||/[\r\n#\\]/.test(value.target)||value.mcp&&value.target!=='/mcp')fail('invalid_request');
   const s=current;if(!s?.active||s.status!=='connected'||s.phase!=='connected')fail('service_unavailable',409);if(value.serviceId!==s.id)fail('service_changed',409);
+  const observation=value.requestId.startsWith(runObservationRequestPrefix);
+  if(observation&&!isRunObservationRequest(value.method,value.target,value.mcp))fail('invalid_request');
   const packet={method:value.method,target:value.target,...Object.hasOwn(value,'data')?{data:value.data}:{},mcp:value.mcp};let encoded;try{encoded=JSON.stringify(packet);}catch{fail('invalid_request');}if(Buffer.byteLength(encoded)>4*1024*1024)fail('request_too_large',413);
   const digest=createHash('sha256').update(encoded).digest('hex'),previous=s.requests.get(value.requestId);if(previous){if(previous.digest!==digest)fail('request_changed',409);if(!previous.promise)fail('service_reply_unavailable',409);return previous.promise;}
   if(s.requests.size>=4096)fail('request_limit',429);if(s.pending.size>=8)fail('service_busy',429);
-  let item;const promise=new Promise((resolve,reject)=>{item={resolve,reject};});promise.catch(()=>{});item.digest=digest;item.promise=promise;s.requests.set(value.requestId,item);s.pending.set(value.requestId,item);
+  let item;const promise=new Promise((resolve,reject)=>{item={resolve,reject,observation};});promise.catch(()=>{});item.digest=digest;item.promise=promise;s.requests.set(value.requestId,item);s.pending.set(value.requestId,item);
   item.timer=setTimeout(()=>fault('service_request_unknown'),Math.min(value.timeoutMs??245000,timeouts.request??245000));write('REQUEST',value.requestId,packet);return promise;
  }
  function stop(value){

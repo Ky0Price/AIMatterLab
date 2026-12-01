@@ -20,7 +20,8 @@ function checkedHealth(value){
  const health=value?.health||value,host=health?.hostIdentity||{hostname:health?.hostname,uid:health?.uid,machineId:health?.machineId},runtimeId=health?.runtimeId||health?.runtime_id,runtimeManifestSha256=health?.runtimeManifestSha256??health?.runtime_manifest_sha256;
  if(!object(health)||health.name!=='gpu-sampling-studio'||health.execution_policy!=='desktop-review-v1'||!absolute(health.root)||!absolute(health.runtime)||!/^[a-f0-9]{20}$/.test(runtimeId||'')||!Number.isInteger(health.port)||health.port<1024||health.port>65535||!object(host)||!text(host.hostname,255)||!Number.isSafeInteger(host.uid)||host.uid<0||!text(host.machineId,256))fail('ssh_service_registration_invalid');
  if(runtimeManifestSha256!==undefined&&(!/^[a-f0-9]{64}$/.test(runtimeManifestSha256)||!runtimeManifestSha256.startsWith(runtimeId)))fail('ssh_service_registration_invalid');
- return {...health.locations!==undefined?{locations:checkedSshLocations(health.locations)}:{},hostIdentity:{hostname:host.hostname,uid:host.uid,machineId:host.machineId},root:health.root,runtime:health.runtime,runtimeId,...runtimeManifestSha256!==undefined?{runtimeManifestSha256}:{},port:health.port};
+ const release=health.workerPackageVersion;
+ return {...health.locations!==undefined?{locations:checkedSshLocations(health.locations)}:{},hostIdentity:{hostname:host.hostname,uid:host.uid,machineId:host.machineId},root:health.root,runtime:health.runtime,runtimeId,...runtimeManifestSha256!==undefined?{runtimeManifestSha256}:{},port:health.port,...typeof release==='string'&&/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(release)?{workerPackageVersion:release}:{}};
 }
 function stored(value){
  if(!object(value)||value.schemaVersion!==SCHEMA||!id(value.profileId)||!Number.isSafeInteger(value.configuredAtProfileVersion)||value.configuredAtProfileVersion<1||!/^[a-f0-9]{64}$/.test(value.configurationSignature||'')||!Number.isSafeInteger(value.revision)||value.revision<1||!Number.isFinite(value.checkedAt)||value.checkedAt<=0)fail('ssh_service_registration_invalid');
@@ -65,6 +66,7 @@ export function createSshServiceRegistration({catalog,profiles,legacyBinding=()=
   if(sameIdentity&&previous.runtimeManifestSha256!==undefined){
    if(observed.runtimeManifestSha256!==undefined&&observed.runtimeManifestSha256!==previous.runtimeManifestSha256)fail('ssh_service_registration_identity_changed');
    observed.runtimeManifestSha256=previous.runtimeManifestSha256;
+   if(previous.workerPackageVersion&&!observed.workerPackageVersion)observed.workerPackageVersion=previous.workerPackageVersion;
   }
   const sameHost=previous?.profileId===profile.id&&previous.configurationSignature===signature(profile)&&previous.root===observed.root&&equal(previous.hostIdentity,observed.hostIdentity);
   if(sameHost){const locations=mergeSshLocations(previous.locations,observed.locations);if(locations)observed.locations=locations;}

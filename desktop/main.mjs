@@ -83,7 +83,7 @@ import {createServiceHandoff} from '../agent/sessions/service-handoff.mjs';
 import {createTaskCustomCv} from "../backend/main/workspace/task-custom-cv.mjs";
 import {currentPairTool,readCurrentPair} from "../agent/tools/current-pair-tool.mjs";
 import {importTaskAsset} from "../backend/main/workspace/task-asset-import.mjs";
-import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, safeStorage, net, screen, nativeImage, session } from 'electron';
+import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, safeStorage, net, screen, nativeImage, session, clipboard } from 'electron';
 
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -125,7 +125,7 @@ import {registerConversationHistory} from './platform/conversation-history-route
 import {providerId} from '../agent/providers/contracts.mjs';
 import { WorkerClient } from "../agent/tools/worker-client.mjs";
 import {readWorkerStatus} from '../backend/main/compute/worker-status.mjs';
-import {bindBundledWorkerRuntimeId,taskForRecordIndex} from "../backend/main/compute/worker-service-version.mjs";
+import {assertWorkerRecordSource,bindBundledWorkerRuntimeId,taskForRecordIndex} from "../backend/main/compute/worker-service-version.mjs";
 import {restoreTaskWorker} from '../backend/main/compute/worker-restore.mjs';
 import {updateDraftWorker} from '../backend/main/workspace/update-draft-worker.mjs';
 import {createBaseWorkspace,baseWorkspaceTool} from '../backend/main/workspace/base-workspace.mjs';
@@ -223,6 +223,24 @@ function trusted(event) {
   if(!window || event.sender.id!==window.webContents.id || event.senderFrame?.parent ||
       event.senderFrame?.url!==window.webContents.getURL()) throw new Error('Untrusted IPC sender');
 }
+// Private preload channel. The renderer has no callable clipboard-reading API.
+/** @param {Electron.IpcMainInvokeEvent} event @returns {Promise<string|null>} */
+async function readTerminalPasteText(event) {
+  trusted(event);
+  if (shuttingDown || !window.isFocused()) return null;
+  return clipboard.readText();
+}
+ipcMain.handle('terminal:pasteText',readTerminalPasteText);
+/** @param {Electron.IpcMainInvokeEvent} event @returns {boolean} */
+function pasteIntoComposer(event) {
+  trusted(event);
+  const {sender,senderFrame}=event;
+  if (shuttingDown || window.isDestroyed() || sender.isDestroyed() || !window.isFocused() || !sender.isFocused() || !senderFrame ||
+      sender.focusedFrame?.frameToken!==senderFrame.frameToken) return false;
+  sender.paste();
+  return true;
+}
+ipcMain.handle('composer:paste',pasteIntoComposer);
 function handle(name, fn) { ipcMain.handle('studio:'+name,async(event,data) => { if(shuttingDown||!window||window.isDestroyed()||window.webContents.isDestroyed()||event.sender.isDestroyed())return null;trusted(event); try{return await fn(data||{},event);}catch(error){if(shuttingDown)return null;throw error;} }); }
 function updateAction(action) {
   return request=>{
@@ -416,7 +434,7 @@ sharedTerminal=createSharedTerminal({worker,profiles:computeProfiles,encryption:
 // Schema 1 remains readable; selecting a real new connection archives it in a
 // versioned transition rather than discarding saved state on desktop startup.
 computeResource=createComputeResourceBinding({catalog,profiles:computeProfiles,terminal:sharedTerminal,connections:sharedTerminal.connections,current:()=>workflowContext.selectedOwner(),serviceState:connectionId=>sshService?.peek(connectionId?{connectionId}:{})});
-sshService=createSshService({worker,connections:sharedTerminal.connections,profiles:computeProfiles,resource:computeResource,registration:serviceRegistration,source:workerSource,transportSource:sshTransportSource,preferredRuntimeId:profile=>preferredSshRuntime(profile,selectedSshBinding(profile),catalog.get('ssh-runtime-preference',profile.id)),current:()=>workflowContext.current(),assertIdle:()=>{assertIdleAgent();agents.assertContextIdle();},publish:()=>{emit('studio:event',{method:'studio/sshServiceChanged',params:sshService?.peek()||{status:'disconnected'}});},onRuntimeUpdated:update=>updateDraftWorker(taskRecords,worker,update),remember:(identity,health)=>{catalog.put('worker-binding','last-explicit',{...identity,port:health.port,health,checkedAt:Date.now(),sourceIdentity:{runtimeId:health.runtimeId}});}});
+sshService=createSshService({worker,connections:sharedTerminal.connections,profiles:computeProfiles,resource:computeResource,registration:serviceRegistration,workspaceFor:(ref,guard,registered)=>resourceWorkspace.forService(ref,guard,registered),source:workerSource,transportSource:sshTransportSource,preferredRuntimeId:profile=>preferredSshRuntime(profile,selectedSshBinding(profile),catalog.get('ssh-runtime-preference',profile.id)),current:()=>workflowContext.current(),assertIdle:()=>{assertIdleAgent();agents.assertContextIdle();},publish:()=>{emit('studio:event',{method:'studio/sshServiceChanged',params:sshService?.peek()||{status:'disconnected'}});},onRuntimeUpdated:update=>updateDraftWorker(taskRecords,worker,update),remember:(identity,health)=>{catalog.put('worker-binding','last-explicit',{...identity,port:health.port,health,checkedAt:Date.now(),sourceIdentity:{runtimeId:health.runtimeId}});}});
 conversationTerminals=createConversationTerminals({terminal:sharedTerminal,service:sshService,registration:serviceRegistration,
  resource:computeResource,current:()=>workflowContext.current(),conversationName:(provider,threadId)=>taskRecords.conversation(provider,threadId)?.name,idleMinutes:()=>settings.terminalIdleMinutes,
  busy:scope=>agents.isBusy(scope.provider,scope.threadId),
@@ -813,9 +831,12 @@ handle('worker.connect',async()=>{assertLegacyWorkerIdle();if(computeResource.pe
 handle('worker.status',()=>readWorkerStatus(worker,()=>settings));
 handle('worker.restore',value=>restoreTaskWorker({records:taskRecords,catalog,worker,settings:()=>settings,selection:()=>workflowContext.current(),selectionEpoch:()=>workflowContext.revision(),selectedResource:()=>computeResource.peek()},value));
 handle('task.authoring.bindWorker',value=>{assertIdleAgent();return bindLegacyAuthoringWorker({records:taskRecords,worker,selection:()=>workflowContext.current(),settings:()=>settings},value).then(taskForRecordIndex);});
-handle('worker.request',async({method,target,data,projectScope}) => {
+handle('worker.request',async({method,target,data,projectScope,expectedSourceId}) => {
   assertRendererWorkerRoute(method,target);
   const route=new URL(target,'http://127.0.0.1').pathname;
+  if(method==='POST'&&worker.identity?.kind==='ssh'&&['/api/cluster/cancel','/api/cluster/revise'].includes(route)&&worker.connection?.health?.run_action_revision_schema!==1){
+   throw Error('当前远端作业服务无法核对并发取消或修订。请核对桌面与作业服务版本后重试。');
+  }
   if(projectScope!==undefined){
     const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(value);
     if(target!=='/api/projects'||!['GET','POST'].includes(method)||!projectScope||typeof projectScope!=='object'||Object.keys(projectScope).sort().join(',')!=='connectionId,profileId,profileVersion'||
@@ -831,6 +852,7 @@ handle('worker.request',async({method,target,data,projectScope}) => {
   if(method==='POST'&&route==='/api/structures/create')return createStructureWithAuthoringContext({records:taskRecords,worker,selection:()=>workflowContext.current()},data);
   if(method==='POST'&&['/api/clusters','/api/cluster/test'].includes(route)&&requiresCurrentSshWorker(route==='/api/cluster/test'?data?.connection:data))await requireCurrentSshWorker(worker,()=>readWorkerStatus(worker,()=>settings));
   if(method==='POST'&&['/api/cluster/probe','/api/cluster/browse'].includes(route)&&data?.cluster_id){const connection=worker.connection,epoch=worker.connectionEpoch,observed=await readWorkerStatus(worker,()=>settings);if(observed.status!=='connected'||observed.serviceVersion!=='current'){const profile=await worker.request('POST','/api/cluster/profile',{cluster_id:data.cluster_id});if(worker.connection!==connection||worker.connectionEpoch!==epoch||requiresCurrentSshWorker(profile))throw Error('needs_worker_update');}}
+  if(expectedSourceId!==undefined)assertWorkerRecordSource(worker,expectedSourceId);
   const result=await worker.request(method,target,data);
   if(method==='POST'&&['/api/cluster/submit','/api/runs/submit','/api/run/submit','/api/cluster/cancel','/api/run/cancel'].includes(target))
     void readWorkerStatus(worker,()=>settings).then(status=>status.sourceId&&managedSchedules?.refresh(status.sourceId)).catch(()=>{});

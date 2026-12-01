@@ -191,18 +191,18 @@ export async function frontendChatExperienceCases({check,out}){
    const {createElement:h,useState}=window.React;
    const rows=Array.from({length:120},(_,i)=>({id:'row-'+i,itemId:'row-'+i,turnId:String(i),role:'user',text:'Message '+i}));
    let traversals=0;
-   const messages=new Proxy(rows,{get(target,property,receiver){
+   const track=rows=>new Proxy(rows,{get(target,property,receiver){
     if(property===Symbol.iterator)traversals++;
     return Reflect.get(target,property,receiver);
    }});
-   const actions={bookmark(){}};
+   const actions={};
    window.__test.transcriptTraversals=()=>traversals;
    function Fixture(){
-    const [draft,setDraft]=useState(''),[bookmarks,setBookmarks]=useState([]);
+    const [draft,setDraft]=useState(''),[messages,setMessages]=useState(()=>track(rows));
     return h('section',null,
      h('input',{'aria-label':'Draft',value:draft,onChange:event=>setDraft(event.target.value)}),
-     h('button',{onClick:()=>setBookmarks([{turnId:'0',itemId:'row-0'}])},'Bookmark first'),
-     h(Messages,{messages,language:'zh-CN',actions,disabled:false,canOriginalRun:false,canCluster:false,canCompute:false,bookmarks}));
+     h('button',{onClick:()=>setMessages(track([...rows,{id:'new-row',turnId:'120',role:'user',text:'New transcript row'}]))},'Append transcript row'),
+     h(Messages,{messages,language:'zh-CN',actions,disabled:false,canOriginalRun:false,canCluster:false,canCompute:false}));
    }
    window.testRoot.render(h(Fixture));
   });
@@ -212,8 +212,8 @@ export async function frontendChatExperienceCases({check,out}){
   assert(initial>0);
   await page.getByRole('textbox',{name:'Draft'}).pressSequentially('new draft');
   assert.equal(await page.evaluate(()=>window.__test.transcriptTraversals()),initial);
-  await page.getByRole('button',{name:'Bookmark first'}).click();
-  await first.getByRole('button',{name:'移除书签'}).waitFor();
+  await page.getByRole('button',{name:'Append transcript row'}).click();
+  await page.getByText('New transcript row',{exact:true}).waitFor();
   assert((await page.evaluate(()=>window.__test.transcriptTraversals()))>initial);
  });
 
@@ -224,7 +224,7 @@ export async function frontendChatExperienceCases({check,out}){
    // Agent reads activity.provider in its render, even for activity from a different provider.
    return window.chatRender({activity:{get provider(){window.__chat.agentRenders++;return 'kimi';}}});
   });
-  const composer=page.getByRole('textbox',{name:'对话草稿'});
+  const composer=page.getByRole('textbox',{name:'会话输入框'});
   const send=page.getByRole('button',{name:'发送',exact:true});
   const notice=page.locator('.agent-send-notice');
   const renderCount=()=>page.evaluate(()=>window.__chat.agentRenders);
@@ -277,7 +277,7 @@ export async function frontendChatExperienceCases({check,out}){
  await check('chat-experience-composer-ime-commits-before-send',async page=>{
   await setup(page);
   await page.getByTestId('agent-connect').click();
-  const composer=page.getByRole('textbox',{name:'对话草稿'});
+  const composer=page.getByRole('textbox',{name:'会话输入框'});
   await composer.focus();
   await composer.evaluate(input=>{
    window.__chat.imeEvents=[];

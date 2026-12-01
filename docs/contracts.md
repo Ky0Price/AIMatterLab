@@ -56,6 +56,8 @@ inputs 的键是独立运行目录内相对路径，值是授权源文件路径�
 
 状态：draft → validating → ready → queued → running → succeeded/failed/cancelled。进程身份不能确认时为 unknown，占用 GPU 队列直到核实，不重复提交。验证状态独立为 passed/failed/blocked/not_run，并附适用范围。
 
+跨桌面操作使用 worker 返回的 `action_revision`。支持此契约的 worker 在健康响应中声明 `run_action_revision_schema: 1`。桌面提交、取消或修订时在请求顶层携带观察到的 `expected_revision`，包含有效值零。worker 用作业及目标身份核对并发变更；重复提交已派发作业可读回原回执，状态冲突则返回 `run_revision_conflict`。同一项目和作业类型中，创建请求重复使用同一幂等键但改变内容时返回 `run_idempotency_conflict`。取消已发出或送达情况未知时按原作业核对。项目授权使用独立的 `revision`；过期表单保存冲突时应重新读取当前授权。[多桌面并发验收](software-specification.md#多台桌面同时使用一个远程工作区)
+
 每个目录含 simulation/（不可变快照）、results/、console.log、validation.json、reproduction.json、退出收据和进程身份。运行命令按 argv 执行。服务托管主进程组和时限；科学 Python 源码属于用户信任的计算输入，并非 OS 容器隔离。
 
 ## 引擎输入

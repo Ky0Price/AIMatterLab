@@ -102,9 +102,11 @@ export async function frontendSettingsExperienceCases({check,out}){
   async function openPort(){await connections.click();for(const title of ['默认本地服务与已有集群','作业服务高级配置']){const summary=dialog.locator('summary').filter({hasText:title});if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();}}
   await openPort();await port.fill('');await port.press('Tab');assert.equal(await port.inputValue(),'');
   await dialog.getByRole('button',{name:'外观',exact:true}).click();await openPort();assert.equal(await port.inputValue(),'');
+  await dialog.getByRole('button',{name:'外观',exact:true}).click();
   await dialog.getByRole('button',{name:'保存设置',exact:true}).click();
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='settings').length),0);
   await dialog.getByRole('alert').filter({hasText:'作业服务端口须为'}).waitFor();assert.equal(await port.getAttribute('aria-invalid'),'true');
+  assert.equal(await port.evaluate(el=>el===document.activeElement),true);
   await port.fill('19191');await dialog.getByRole('button',{name:'保存设置',exact:true}).press('Enter');
   await page.waitForFunction(()=>window.__test.settings.workerPort===19191);
   const toast=page.getByTestId('settings-save-feedback');
@@ -143,6 +145,12 @@ export async function frontendSettingsExperienceCases({check,out}){
   const dialog=page.getByRole('dialog');
   await dialog.getByRole('button',{name:'计算连接',exact:true}).click();
   const idle=page.getByTestId('terminal-idle-minutes');
+  await idle.fill('0');
+  await dialog.getByRole('button',{name:'外观',exact:true}).click();
+  await dialog.getByRole('button',{name:'保存设置',exact:true}).click();
+  await dialog.getByRole('alert').filter({hasText:'终端空闲时长须为'}).waitFor();
+  assert.equal(await idle.getAttribute('aria-invalid'),'true');
+  assert.equal(await idle.evaluate(el=>el===document.activeElement),true);
   await idle.fill('');
   assert.equal(await idle.inputValue(),'');
   await idle.pressSequentially('30');

@@ -281,7 +281,8 @@ export function createSshConnections({pty,sessions,now=Date.now,host=createMulti
  function workspace(value){
   exact(value,['connectionId','profileId','profileVersion','mode','directory','expected'],['connectionId','profileId','profileVersion','mode']);
   const {connectionId,profileId,profileVersion,...options}=value;
-  return runWorkspace(ref({connectionId,profileId,profileVersion}),workspaceProbeCommand(options),{directoryProbe:true});
+  const record=ref({connectionId,profileId,profileVersion});
+  return runWorkspace(record,workspaceProbeCommand(options,profileId,record.profile.serviceEnvironment?.python),{directoryProbe:true});
  }
  function runWorkspaceCommand(value){
   exact(value,['connectionId','profileId','profileVersion','root','cwd','identity','mode','args']);

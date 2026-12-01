@@ -1,5 +1,6 @@
 """Versioned SSH transport; the separately pinned worker runtime stays unchanged."""
 import base64
+from collections import deque
 import gzip
 import threading
 import hashlib
@@ -393,6 +394,10 @@ def health_checked(legacy, root, runtime, port, phase):
 
 
 def verified_health(value,root,runtime):
+    if (isinstance(value, dict) and value.get('name') == 'gpu-sampling-studio' and value.get('root') == str(root)
+            and value.get('runtime') == str(runtime) and value.get('worker_role') == 'ssh-login-service'
+            and value.get('execution_policy') not in (None, 'desktop-review-v1')):
+        fail('worker_protocol_incompatible', 'checking_health')
     if (not isinstance(value, dict) or value.get('name') != 'gpu-sampling-studio'
             or value.get('root') != str(root) or value.get('runtime') != str(runtime)
             or value.get('execution_policy') != 'desktop-review-v1' or value.get('worker_role') != 'ssh-login-service'
@@ -440,10 +445,19 @@ def forward(legacy, root, port, value, timeout=245):
         connection.close()
 
 
+def run_observation_request(value):
+    if not isinstance(value, dict) or value.get('mcp') is not False:
+        return False
+    method, target = value.get('method'), value.get('target')
+    return ((method == 'GET' and target in ('/api/health', '/api/runs', '/api/cluster-runs'))
+            or (method == 'POST' and target in ('/api/cluster/observation', '/api/run/log')))
+
+
 def relay_lane(payload, nonce, send, restore, legacy, root, port, health, encoding):
     """Transport framing only; every request retains the pinned socket-owner proof."""
     lock, stopped, slots = threading.Lock(), threading.Event(), threading.Semaphore(8)
     seen = set()
+    completed_observations = deque()
 
     def fragmented(kind, identifier, value):
         raw = json.dumps(value, separators=(',', ':'), allow_nan=False).encode()
@@ -466,11 +480,11 @@ def relay_lane(payload, nonce, send, restore, legacy, root, port, health, encodi
     safe = {key: health[key] for key in ('name', 'root', 'runtime', 'execution_policy', 'hostname', 'uid', 'machineId', 'home')}
     safe.update(runtime_id=payload['expected_runtime_id'], port=port, transport_kind='ssh-service', ssh_service=True,
                 bridge_capabilities=['scheduler-inspection-v1'])
-    for key in ('runtime_manifest_sha256','runtime_source_scope','locations'):
+    for key in ('runtime_manifest_sha256','runtime_source_scope','worker_package_version','locations'):
         if key in health: safe[key] = health[key]
     fragmented('READY', '-', safe)
 
-    def request(identifier, value):
+    def request(identifier, value, observation):
         try:
             try:
                 if isinstance(value, dict) and value.get('target') == SCHEDULER_INSPECTION:
@@ -493,6 +507,11 @@ def relay_lane(payload, nonce, send, restore, legacy, root, port, health, encodi
             fragmented('RESPONSE', identifier, result)
         finally:
             slots.release()
+            if observation:
+                with lock:
+                    completed_observations.append(identifier)
+                    if len(completed_observations) > 64:
+                        seen.remove(completed_observations.popleft())
 
     try:
         while True:
@@ -514,11 +533,15 @@ def relay_lane(payload, nonce, send, restore, legacy, root, port, health, encodi
                     restore()
                     send('STOPPED', identifier, {}, True)
                 return
+            observation = identifier.startswith('observe-run-')
             if (kind != 'REQUEST' or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', identifier)
-                    or identifier in seen or len(seen) >= 8192 or not slots.acquire(blocking=False)):
+                    or observation and not run_observation_request(value) or not slots.acquire(blocking=False)):
                 fail('protocol_failed', 'request')
-            seen.add(identifier)
-            threading.Thread(target=request, args=(identifier, value), daemon=True).start()
+            with lock:
+                if identifier in seen or len(seen) >= 8192:
+                    fail('protocol_failed', 'request')
+                seen.add(identifier)
+            threading.Thread(target=request, args=(identifier, value, observation), daemon=True).start()
     finally:
         with lock:
             stopped.set()
@@ -603,6 +626,13 @@ def run(hello, nonce, read, send, phase, restore, original_termios=None):
             fail('worker_cache_invalid' if cached else 'namespace_unsafe', 'preparing_runtime')
         health = health_checked(legacy, root, runtime, hello['port'], phase)
     health['locations'] = location_evidence(legacy, root, hello['port'])
+    # This metadata belongs to the actual hash-checked worker distribution.
+    # Older runtimes and non-numeric versions still use the capability handshake.
+    project = re.search(rb'(?ms)^\[project\][ \t]*\r?\n(.*?)(?=^\[|\Z)', files.get('pyproject.toml', b''))
+    if project and re.search(rb'''(?m)^name\s*=\s*["']gpusampling-worker["']\s*$''', project[1]):
+        version = re.search(rb'''(?m)^version\s*=\s*["']([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})["']\s*$''', project[1])
+        if version:
+            health['worker_package_version'] = version[1].decode('ascii')
     health['runtime_manifest_sha256'] = digest_files(files)
     health['runtime_source_scope'] = ('observed-legacy-cache' if hello.get('cache_only') and hello.get('worker_manifest_sha256') is None else 'verified-cached-manifest' if hello.get('cache_only') else 'shipped-manifest')
     legacy['validate_payload'] = lambda _payload: files

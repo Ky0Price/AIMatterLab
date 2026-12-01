@@ -52,7 +52,7 @@ export default function ModelProviders({provider,disabled=false,onConfigured=()=
   }).finally(()=>{if(run===epoch.current)setLoading(false);});
   return()=>{mounted.current=false;epoch.current++;};
  },[provider,readAttempt]);
- function edit(profile:ModelProfile){if(flight.current||disabled)return;mark();revision.current=0;setDraft(structuredClone(profile));setKey('');setConfirmRemove(false);}
+ function edit(profile:ModelProfile){if(flight.current||disabled||draft?.id===profile.id)return;mark();revision.current=0;setDraft(structuredClone(profile));setKey('');setConfirmRemove(false);}
  function patch(value:Partial<ModelProfile>){if(!draft||flight.current||disabled)return;mark();const endpointChanged=value.baseUrl!==undefined&&value.baseUrl!==draft.baseUrl||value.api!==undefined&&value.api!==draft.api||value.authMode!==undefined&&value.authMode!==draft.authMode;setDraft({...draft,...value,...endpointChanged?{sharePublicGuides:false}:{}});}
  function modelPatch(index:number,value:Partial<ApiModel>){if(!draft)return;const models=draft.models.map((model,at)=>at===index?{...model,...value}:model);patch({models});}
  async function perform(kind:ModelAction,action:()=>Promise<void>){
@@ -91,7 +91,7 @@ export default function ModelProviders({provider,disabled=false,onConfigured=()=
    {readError!==null&&!draft&&<ErrorState title={t('无法读取服务商配置。')} details={readError&&<pre>{readError}</pre>}
     action={<Button variant="primary" onClick={()=>setReadAttempt(n=>n+1)}>{t('重新读取')}</Button>}/>}
    {profiles.length>0&&<div className="model-provider-list">{profiles.map(profile=>
-    <button className={'model-provider-row '+(draft?.id===profile.id?'selected':'')} key={profile.id} data-guide-target="api-profile" data-testid={'provider-row-'+profile.id} onClick={()=>edit(profile)} disabled={locked} aria-pressed={draft?.id===profile.id}>
+    <button type="button" data-control="row" className={'model-provider-row '+(draft?.id===profile.id?'selected':'')} key={profile.id} data-guide-target="api-profile" data-testid={'provider-row-'+profile.id} onClick={()=>edit(profile)} disabled={locked} aria-pressed={draft?.id===profile.id}>
      <KeyRound size={16} aria-hidden="true"/>
      <span><strong>{profile.name}</strong><small>{profile.models.length} {t('个模型')} · {profile.requiresApiKey===false&&!profile.credentialStored?t('本机服务无需密钥'):profile.credentialStored?t('已保存密钥'):t('未保存密钥')}</small></span>
      <ChevronDown size={16} aria-hidden="true"/>
@@ -137,7 +137,7 @@ export default function ModelProviders({provider,disabled=false,onConfigured=()=
      aria-label={t('保存服务商配置')}>{actionLabel('save','保存服务商配置')}</Button>
     <Button variant={!choosing&&canFinish&&!onClose?'primary':'secondary'} data-testid="test-api-provider" disabled={locked||dirty}
      disabledReason={t(locked?'正在处理…':'有未保存修改；保存后再验证连接。')} onClick={()=>void test()}>{actionLabel('test','验证 API 连接')}</Button>
-    {draft.revision&&<button type="button" className="button" onClick={()=>setConfirmRemove(true)}>{t('移除服务商')}</button>}
+    {draft.revision&&<button type="button" data-control="danger" className="button" onClick={()=>setConfirmRemove(true)}>{t('移除服务商')}</button>}
    </div>
    {dirty&&draft.revision&&<Notice severity="warning">{t('有未保存修改；保存后再验证连接。')}</Notice>}
    {confirmRemove&&<ConfirmDialog title={t('移除服务商')} target={draft.name} tone="danger" confirmLabel={t('确认移除')}

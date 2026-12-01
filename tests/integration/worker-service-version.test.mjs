@@ -1,11 +1,13 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';
-import {bindBundledWorkerRuntimeId,bundledWorkerRuntimeId,taskForRecordIndex,workerServiceVersionEvidence,workerObservationEvidence} from "../../backend/main/compute/worker-service-version.mjs";
+import {assertWorkerRecordSource,bindBundledWorkerRuntimeId,bundledWorkerRuntimeId,taskForRecordIndex,workerServiceVersionEvidence,workerObservationEvidence} from "../../backend/main/compute/worker-service-version.mjs";
 import {readWorkerStatus} from "../../backend/main/compute/worker-status.mjs";
 const digest='a'.repeat(20),other='b'.repeat(20),root='/fixture/worker';
 test('verified draft source is opaque, stable across runtime updates and isolated across ports and roots',()=>{
  const worker=verifiedWorker();worker.connectionTarget={port:8767};const source=workerObservationEvidence(worker).sourceId;assert.match(source,/^[a-f0-9]{64}$/);
+ assert.doesNotThrow(()=>assertWorkerRecordSource(worker,source));
  worker.connection.health.runtime=root+'/runtimes/'+other;assert.equal(workerObservationEvidence(worker).sourceId,source);
  worker.connectionTarget.port=8768;assert.notEqual(workerObservationEvidence(worker).sourceId,source);
+ assert.throws(()=>assertWorkerRecordSource(worker,source),/作业服务已切换/);
  worker.identity={...worker.identity,root:'/other'};assert.equal(workerObservationEvidence(worker).sourceId,undefined);
  worker.connection.health.root='/other';assert.notEqual(workerObservationEvidence(worker).sourceId,source);
 });

@@ -11,6 +11,44 @@ const managedCalls=h=>h.calls.filter(c=>c.method==='compute.managed.publish');
 const legacyCalls=h=>h.calls.filter(c=>['compute.resource.activate','sharedTerminal.owner','compute.sshService.owner','compute.sshService.connect','agent.rpc'].includes(c.method));
 const snapshot=resource=>({resources:[resource],conversations:[],sources:[]});
 
+test('a newer compatible declared worker release offers the desktop update check while retaining its service and shell',async()=>{
+ const h=await selected({override:method=>{
+  if(method==='compute.sshService.status')return {...service,runtimeComparison:{status:'different',remoteRuntimeId:'a'.repeat(20),bundledRuntimeId:'b'.repeat(20),
+    release:{order:'remote_newer',remoteVersion:'3.0.0',bundledVersion:'1.8.0'}}};
+  if(method==='updates.check')return {phase:'available',currentVersion:'0.2.15'};
+ }});
+ try{
+  assert.equal(channel(h).props.shell.owner,'human');assert(h.id('ssh-worker-ready'));
+  assert(!h.find(n=>n.props?.['data-testid']==='ssh-managed-service-update'));
+  h.click('ssh-check-desktop-update');await h.flush();
+  assert.equal(h.calls.filter(row=>row.method==='updates.check').length,1);
+  assert(!h.calls.some(row=>['updates.run','compute.managed.updateService','compute.managed.configureService'].includes(row.method)));
+  assert.match(JSON.stringify(h.id('ssh-service-version-difference')),/有新版本可用/);
+ }finally{h.unmount();}
+});
+
+for(const code of ['worker_protocol_incompatible','ssh_service_existing_offline','connection_unconfirmed'])test('an authenticated SSH login opens the human shell while its service reports '+code,async()=>{
+ const attempts=[];
+ let opened=false;
+ const h=await selected({override:(method,data)=>{
+  if(method==='compute.sshConnection.list')return {connections:[{...connection,terminalSessionIds:opened?[shell.sessionId]:[]}]};
+  if(method==='sharedTerminal.list')return {sessions:opened?[shell]:[]};
+  if(method==='compute.sshService.status')return {...service,status:'failed',serviceActive:false,workflowReady:false,error:{code}};
+  if(method==='compute.sshConnection.openShell'){
+   attempts.push(data.requestId);
+   if(attempts.length===1)throw Error('terminal_shell_open_unknown');
+   opened=true;return shell;
+  }
+ }});
+ try{
+  h.click('ssh-open-shell');await h.flush();
+  h.click('ssh-open-shell');await h.flush();
+  assert.equal(attempts.length,2);assert.equal(attempts[0],attempts[1]);
+  assert.equal(channel(h).props.shell.owner,'human');assert.equal(channel(h).props.inputState.locked,false);
+  assert(!h.calls.some(call=>['compute.managed.configureService','compute.sshService.connect','compute.sshConnection.open'].includes(call.method)));
+ }finally{h.unmount();}
+});
+
 test('native login waits for human handoff and a workspace failure stays within workspace review',async()=>{
  const pending={...connection,status:'authenticating',authentication:'pending',terminalSessionIds:[],serviceIds:[],
   loginRequestId:'exact-login',capabilities:{multiplex:false,manualHandoff:true}};

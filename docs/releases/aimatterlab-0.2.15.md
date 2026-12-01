@@ -40,6 +40,50 @@
 
 原始证据保存在忽略目录 `.studio/validation/0.2.15/`。`cross-version` 保存跨版本读回，`snakemake` 保存 CLI、完整内核和 worker 的实际回执，`package-final-review` 保存两包的独立提取、Git blob 比对、签名状态与文件清单。
 
+## 2026-12-01 按钮精简本地试用版
+
+**紧凑输入栏。** 任务规划移到附件旁，模型和推理强度通过一个分级菜单选择。手动审批、自动审批和限定工作区的完全权限共用底栏入口。passed：133 项相关前端检查、9 个隔离 Electron 场景；针对窄窗模型标签和完全权限保存按钮的两项最终复验通过。输入栏证据在 `validation/local/compact-composer-20261201/`。
+
+**多桌面并发。** 两个独立 HTTP 客户端连接同一本机 Linux worker 和临时 SQLite 库，使用计数调度器夹具。passed：同一请求并发准备返回同一作业，显式独立请求生成不同作业，提交只触发一次派发。两端读到同一作业号和排队、运行、取消状态；旧状态取消被拒，取消回执丢失后重试仍仅发出一次取消。桌面撤权后另一端的过期保存和提交均被拒。17 项存储测试通过。原始回执在同目录的 `two-http-clients.txt` 和 `store-final.txt`。生产调度器及用户现场报错为 not_run。[验收契约](../software-specification.md#多台桌面同时使用一个远程工作区)
+
+**同日的会话与粘贴更新。** 在消息正文里选中一段文字，点击悬浮的「添加到会话」，所选内容会追加到当前会话的输入框。左侧短线按用户提问排列，可用鼠标或键盘跳转到已载入或较早的历史回合。会话输入框支持右键原生粘贴，可输入的本地及 SSH 终端使用各自的粘贴流程。此构建的应用归档 SHA-256 为 `c46ed1ad9c2d19c3e834a726d656302e70f232fbd9dc835fbdcd3e86ad73b1db`。
+
+此更新的 174 项相关测试通过。隔离 Electron 复验了鼠标划选、保存现有输入、切换会话、窄窗浮层位置和跨页目录定位。Windows 右键专项用固定文本验证选区替换、终端多行粘贴和只读终端阻止输入。原始记录在 `validation/local/conversation-outline-20261201/` 和 `validation/local/clipboard-interaction-20261201/`。
+
+同日另制终端右键粘贴试用包，应用归档 SHA-256 为 `9c15d884d615cba6ed24087f1302f7faaa6c88f1e9e3f78f2ab90b8f0a48ff0a`。passed：TypeScript、28 项相关测试、独立 Electron 窗口内的物理右键事件与多行括号粘贴、只读终端忽略右键，以及成品隔离启动。交互验证使用自备剪贴板文本，确认 Windows 的 `Shift + Insert` 可触发原生粘贴事件。真实 SSH 认证为 not_run。交互回执存于 `validation/local/terminal-rightclick-20261201/result.json`。
+
+以 `e4c2190` 的工作树构建 Windows x64 应用，沿用 0.2.15 版本号。试用入口为桌面或开始菜单的 `AIMatterLab (UI Preview)`。首页与导航按当前窗格去重，SSH 目录操作随回执阶段变化，读取失败可原位重试，部署面板区分仅保存、准备快照与实际运行。应用归档 SHA-256 为 `c6415056f3e2da6d37d23b828ddefa1c2b86a3ab259910d3795635e3e2355141`。
+
+| 验证范围 | 结果 | 观察 |
+| --- | --- | --- |
+| 合并后的组件与相关集成测试 | passed | 15 个测试文件共 460 项通过，覆盖导航、会话、读取重试、SSH、队列与部署等。 |
+| 本机 Electron 交互 | passed | 21 个不同场景的最终检查均通过。包括深浅主题控件反差与按下反馈、窄窗去重和焦点、搜索历史、SSH 确认及托管超时、跳至指定集群队列，以及原作业待核对时防止重复提交。资源和服务回执使用隔离夹具。 |
+| 构建、内置指导与本地安装 | passed | TypeScript 与 Vite 构建成功。源码和应用包均通过指导检查，覆盖 59 份文档与 42 条读取路线。包内 147 份前端构建文件与本地输出逐字节一致。已安装程序通过隔离启动，并从桌面快捷方式打开日常配置的主窗口。 |
+| 正式签名分发、真实集群与科学执行 | not_run | 本次交付为当前 Windows 用户的本地试用安装。 |
+
+本机验收记录保存在 `validation/local/ui-preview-20261201/`，其中 `native-summary.json` 按场景保留历次检查和最终结果。
+
 ## 发布后的 SSH 工作区交接修复
+
+### 两台桌面接入同一 SSH 工作区
+
+Windows 本地试用包的应用归档 SHA-256 为 `d08d5bbcd86e8669de3af72dd5d374c9433f6d1d40382c02b9a9f7faa5eb6a24`。passed：构建、已安装程序隔离启动、包内 147 个前端构建文件及 34 个改动的运行时源文件逐字节核对；打包后的 59 份内置指导及 42 条读取路线通过检查。安装和校验回执保存在 `validation/local/compact-composer-20261201/`。本地试用包未签名。
+
+**桌面同步与操作。** 运行记录可以读取已托管 SSH 服务上的作业及日志。选中原服务并用于当前流程后，人工提交和取消携带打开作业时看到的服务身份和作业修订。passed：隔离 Electron 中，第二台桌面从空索引看到远端作业由运行变为完成；只读时提交按钮禁用，取得原服务权限后点击确认仅发送一次带修订的请求；切换到另一来源的同号作业会重新核对权限。离线重试只读取记录。界面试验采用模拟 IPC，真实 SSH 和 worker 的验证另列。证据在 `validation/local/cross-desktop-run-records-followup/` 和 `validation/local/cross-desktop-run-records-unavailable/`。
+
+原实现用本机 SSH 配置 ID 确定远端服务目录、默认端口及工作区登记。两台桌面各自保存同一登录时会得到不同 ID。现在桌面在 SSH 已认证的账号下检查已选目录及 worker 持久登记，核对主机、UID、原服务目录、进程端口、运行时与实际连接的健康回执，再按当前桌面的配置记录接入。历史服务尚无目录登记时，工作区确认界面会展示可唯一识别的运行中服务目录。多个候选需要人工核对。兼容构建沿原运行时连接。
+
+| 验证范围 | 结果 | 观察 |
+| --- | --- | --- |
+| 真实回环 SSH 双桌面 | passed | Windows OpenSSH 与 WSL OpenSSH 使用独立桌面目录、不同配置 ID 和版本 1、4，登录同一临时 sshd、打开人用 PTY、确认工作区并接入同一 root、端口及完整运行时摘要。A 准备授权项目的作业，B 验证并提交，A 读回同一 worker 作业 ID 及夹具调度 ID 4242。两次认证结束后只清理了一个 worker。 |
+| Linux worker 和桌面协议 | passed | 两个独立私有桥双向读写同一文件，原 worker PID 和进程启动时间一致，B 未上传 worker。不同执行协议和错误的远端根目录返回不同诊断。源端 223 项相关回归通过，另以 44 项终端组件回归覆盖新增的离线、不兼容和未知回执三种打开终端情形。 |
+| 较新但兼容的 worker | passed | 从两端经完整摘要验证的运行时读取同名 worker 包的 `pyproject.toml`。回环夹具把 A 的包版本设为 98.76.54，B 随包版本为 0.13.0；双方保留同一执行协议。B 实测判定远端较新，继续访问已有 worker、验证及提交原作业。组件测试确认界面仅提供“检查本地桌面更新”，点击调用 `updates.check`，保留人用终端。114 项相关回归、全项目 TypeScript 及前端样式检查通过。相同包版本或历史版本无可比较元数据时只报告构建差异。 |
+| 用户生产集群、实际队列计算 | not_run | 回环测试使用临时目录和本机调度器夹具。现场的 `terminal unavailable` 缺少对应操作日志。可确认的一条触发路径是打开 Shell 的原 5 秒 HTTP 时限短于原生 relay 与 PTY 握手预算。 |
+
+原始记录在 `validation/local/ssh-two-desktops-20261201.txt`、`validation/local/ssh-two-desktops-worker-20261201.txt`、`validation/local/ssh-two-desktops-node-20261201.txt` 和 `validation/local/ssh-two-desktops-ui-20261201.txt`。
+
+较新包版本的两端回环与组件验证记录在 `validation/local/ssh-two-desktops-release-20261201.txt` 和 `validation/local/ssh-two-desktops-release-node-20261201.txt`。公开更新源的新版本供应取决于实际发布状态。
+
+### 首次确认的超时恢复
 
 2026-12-01 在 `46a896b` 的基础上验证首次工作区确认超时恢复。87 项后端与集成用例及 9 项 HTTP 预算测试通过。隔离 Electron 用例通过：目录已显示后，模拟目录确认和托管回执分别超时，同一窗口可沿原路径继续交接。原始记录见 `validation/local/ssh-workspace-0215-node.txt` 和 `validation/local/first-ssh-workspace-handoff-0215/results.json`。11 月 23 日在旧源码上取得的 Windows OpenSSH 回环结果保留在 `validation/local/ssh-first-workspace-confirm-loopback.txt`。

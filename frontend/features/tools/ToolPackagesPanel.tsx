@@ -45,13 +45,6 @@ export default function ToolPackagesPanel({provider,onSelect}:{provider:AgentPro
  ] as const;
  const primary=stages.find(([available])=>available)?.[1];
  const variant=(action:typeof stages[number][1])=>primary===action?'primary':'secondary';
- function recover(){
-  const source=state.configurationSource;
-  if(configuration)state.status();
-  else if(source)state.chooseConfiguration(source.configuration_id);
-  else if(state.selected&&!record)state.selectPackage(state.selected,state.version||undefined);
-  else void state.refresh();
- }
  return <section className="tool-packages-panel" data-testid="tool-packages-panel">
   <header className="skill-section-heading">
    <h2><Tooltip content={t('登记保存工具声明和源码快照。真实环境的安装与测试通过后，再生成该环境的执行技能。')}>{t('工具包与执行环境')}</Tooltip></h2>
@@ -68,7 +61,8 @@ export default function ToolPackagesPanel({provider,onSelect}:{provider:AgentPro
    </li>)}</ul>
   </Disclosure>
   {(state.busy||state.loading)&&<LoadingState label={state.busy?t(state.busy)+'…':t('正在读取工具包元数据…')}/>}
-  {state.error&&<ErrorState data-testid="tool-package-error" title={t('暂时无法读取或更新工具包')} retained={t('本地修改仍保留。')} details={<pre>{state.error}</pre>} action={<Button disabled={working||state.loading} onClick={recover}>{t('刷新状态')}</Button>}/>}
+  {state.error&&<ErrorState data-testid="tool-package-error" title={t('暂时无法读取或更新工具包')} retained={t('本地修改仍保留。')} details={<pre>{state.error}</pre>}
+   action={state.selected&&!record&&<Button disabled={working||state.loading} onClick={()=>state.selectPackage(state.selected,state.version||undefined)}>{t('重试读取工具包')}</Button>}/>}
   {state.notice&&<Notice compact announce={false} data-testid="tool-package-notice">{t(state.notice)}</Notice>}
   {!state.loading&&!working&&!state.error&&!record&&!candidate&&!state.packages.length&&<EmptyState title={t('没有已登记的工具包')} body={t('选择并检查工具包')}/>}
   {candidate&&<div className="tool-package-candidate" data-testid="tool-package-candidate"><h3>{t('检查结果')} · {candidate.inspection.manifest.name}</h3><p>{t('定义检查通过；安装与功能测试未运行。')}</p><p className="mono">{candidate.root}</p>{declaration(candidate.inspection)}<div className="button-row"><Button variant={variant('register')} disabled={working||!canRegister} onClick={()=>state.changePackage('register')}>{t('登记此工具包')}</Button>{samePackage&&<><Button variant={variant('update')} disabled={working||!canUpdate} onClick={()=>state.changePackage('update')}>{t('更新为此版本')}</Button><Button variant={variant('relocate')} disabled={working||!canRelocate} onClick={()=>state.changePackage('relocate')}>{t('仅更新包位置')}</Button></>}</div>{registeredCandidate&&!samePackage&&<p>{t('此工具已登记。先在上方选择同一工具，再检查新版本或新位置。')}</p>}</div>}

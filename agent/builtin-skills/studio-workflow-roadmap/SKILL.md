@@ -16,4 +16,4 @@ When a chat enters planning, carry forward its approved inputs, project and veri
 - [Roadmap contract and example](references/roadmap-contract.md) covers stored resource IDs, labels, ports and file bindings.
 - [Execution review and receipts](references/execution-receipts.md) covers a checkable output, a native trajectory handoff and frozen producer/consumer evidence.
 
-For a supported graph the desktop offers **按流程图执行 → 核对执行快照 → 确认并执行整张图**. Draft-only ends at saved plans. Reconcile an unknown job using its recorded identities before retrying.
+For a supported graph the desktop offers **执行整张流程图 → 核对执行快照 → 确认并执行整张图**. Draft-only ends at saved plans. Reconcile an unknown job using its recorded identities before retrying.

@@ -1,7 +1,7 @@
 import {EmptyState,ErrorState,LoadingState} from '../../ui/States';
 import Disclosure from '../../ui/Disclosure';
-import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {ArrowUpRight,ChevronRight,PlugZap,Plus,RefreshCw,Server,Terminal} from 'lucide-react';
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {ArrowUpRight,ChevronRight,PlugZap,Plus,Server,Terminal} from 'lucide-react';
 import type {StudioMethod,StudioRequest,StudioResponse} from '../../../contracts/dto/ipc';
 import type {ComputeConsoleChannel,ComputeConsoleResource,ComputeConsoleSnapshot,ComputeConsoleTerminal,ComputeLinkStatus} from '../../../contracts/dto/managed-compute';
 import {invoke} from '../../api/studio';
@@ -73,6 +73,7 @@ export default function ComputeResourceConsole({projectId,onConnections,onConnec
   const [selection,setSelection] = useState<Pick<ComputeConsoleResource,'key'|'profileId'|'profileVersion'>|null>(null);
   const [probing,setProbing] = useState(false), [running,setRunning] = useState(false);
   const [error,setError] = useState(''), [feedback,setFeedback] = useState('');
+  const readError=useRef(error),refreshButton=useRef<HTMLButtonElement>(null),restoreRefreshFocus=useRef(false);
   const confirm=useConfirm(),toast=useToast(),asking=useRef(false),latest=useRef(snapshot);latest.current=snapshot;
   const mounted = useRef(false), probe = useRef<Promise<void>|null>(null), readTicket = useRef(0), operation = useRef(false);
 
@@ -80,12 +81,18 @@ export default function ComputeResourceConsole({projectId,onConnections,onConnec
     if (probe.current) { await probe.current; if (!refresh || !mounted.current) return; }
     const ticket = ++readTicket.current;
     const request = async () => {
+      let nextError='';
       try {
         const next = await typed(refresh ? 'compute.console.refresh' : 'compute.console.snapshot',{});
         if (!Array.isArray(next?.resources)||!Array.isArray(next.standalone)||!Array.isArray(next.projects)) throw Error('invalid_compute_console_snapshot');
-        if (mounted.current && ticket === readTicket.current) { setReceipt({snapshot:next,readAt:Date.now()});setError(''); }
+        if (mounted.current && ticket === readTicket.current) setReceipt({snapshot:next,readAt:Date.now()});
       } catch {
-        if (mounted.current && ticket === readTicket.current) setError('无法读取计算资源状态。');
+        nextError='无法读取计算资源状态。';
+      }
+      if (mounted.current && ticket === readTicket.current && nextError!==readError.current) {
+        readError.current=nextError;
+        restoreRefreshFocus.current=!!refreshButton.current&&refreshButton.current===document.activeElement;
+        setError(nextError);
       }
     };
     if (!refresh) { await request();return; }
@@ -94,6 +101,10 @@ export default function ComputeResourceConsole({projectId,onConnections,onConnec
     try { await pending; }
     finally { if(probe.current===pending){probe.current=null;if(mounted.current)setProbing(false);} }
   }
+  useLayoutEffect(()=>{
+    if(restoreRefreshFocus.current)refreshButton.current?.focus();
+    restoreRefreshFocus.current=false;
+  },[error]);
   useEffect(() => {
     let active=true;
     mounted.current = true;
@@ -153,24 +164,25 @@ export default function ComputeResourceConsole({projectId,onConnections,onConnec
   useEffect(()=>{
     if(selected&&(selected.key!==selection?.key||selected.profileId!==selection.profileId||selected.profileVersion!==selection.profileVersion))setSelection({key:selected.key,profileId:selected.profileId,profileVersion:selected.profileVersion});
   },[selected?.key,selected?.profileId,selected?.profileVersion]);
+  const refreshStatus=<Button ref={refreshButton} data-testid="compute-console-refresh" loading={probing} onClick={()=>{if(!probe.current)void load(true);}}>{t(probing?'正在读取状态…':error?'重试读取状态':'刷新状态')}</Button>;
   return <main className="page compute-console" data-testid="compute-resource-console" data-observation={stale?'stale':snapshot?.observation}>
     <header className="compute-console-heading">
       <div><h1>{t('计算资源')}</h1><Checked at={snapshot?.checkedAt??receipt?.readAt} label={snapshot?.checkedAt==null?'最近读取':undefined}/></div>
       <div className="compute-console-actions">
-        <button type="button" className="button" data-testid="compute-console-refresh" disabled={probing} onClick={()=>void load(true)}><RefreshCw size={15} className={probing?'is-refreshing':undefined}/>{t(probing?'正在核对':'刷新状态')}</button>
+        {!error&&refreshStatus}
         <button type="button" className={rows.length?'button':'button primary'} onClick={onConnections}><Plus size={16}/>{t('添加或配置连接')}</button>
       </div>
     </header>
     {error && (stale
-      ? <Notice severity="warning" data-testid="compute-console-read-error" action={<Button variant="ghost" disabled={probing} onClick={()=>void load(true)}>{t('重试')}</Button>}>{t('暂时无法获取最新状态；保留最近观测。')}</Notice>
-      : <ErrorState title={error} data-testid="compute-console-read-error" action={<Button disabled={probing} onClick={()=>void load(true)}>{t('重试')}</Button>}/>)}
+      ? <Notice severity="warning" data-testid="compute-console-read-error" action={refreshStatus}>{t('暂时无法获取最新状态；保留最近观测。')}</Notice>
+      : <ErrorState title={error} data-testid="compute-console-read-error" action={refreshStatus}/>)}
     {!stale && snapshot?.observation==='partial' && <Notice severity="warning">{t('部分终端状态暂时无法核对。')}</Notice>}
     {feedback && <Notice>{feedback}</Notice>}
     {!snapshot && !error && <LoadingState label={t('正在读取计算资源…')}/>}
     {foreground && <section className="compute-console-standalone compute-console-foreground">
       <LinkCard title="工作台当前 WSL 服务" observation={foreground.service}>
         <span>{foreground.distribution} · :{foreground.port}</span>
-        <button type="button" className="text-button compute-console-danger" disabled={running} onClick={()=>void ask({
+        <button type="button" data-control="danger" className="text-button compute-console-danger" disabled={running} onClick={()=>void ask({
           title:t('断开本地作业服务'),target:foreground.distribution+' · :'+foreground.port,confirmLabel:t('断开服务连接'),
           consequence:t('断开当前工作台连接。服务进程及已提交作业继续运行。'),
           current:next=>next.foregroundLocal?.foregroundEpoch===foreground.foregroundEpoch,
@@ -183,7 +195,7 @@ export default function ComputeResourceConsole({projectId,onConnections,onConnec
       <nav className="compute-console-resources" aria-label={t('计算资源')}>
         {rows.map(row => {
           const state = (row.master ?? row.service).status;
-          return <button type="button" key={row.key} aria-current={selected.key===row.key?'true':undefined} data-resource-key={row.key}
+          return <button type="button" data-control="row" key={row.key} aria-current={selected.key===row.key?'true':undefined} data-resource-key={row.key}
             onClick={()=>{setSelection({key:row.key,profileId:row.profileId,profileVersion:row.profileVersion});setFeedback('');}}>
             {row.kind==='ssh'?<Terminal size={17}/>:<Server size={17}/>}
             <span><strong>{row.name}</strong><small>{row.kind==='ssh'?'SSH':'WSL'}{row.connectionId?' · '+short(row.connectionId):''}</small></span>
@@ -280,7 +292,7 @@ function ResourceDetail({resource,snapshot,initialProjectId,running,stale,run,co
       {resource.master && <LinkCard title="SSH 认证主连接" observation={resource.master}>
         {active && !resource.managedId && resource.current && ssh && <button type="button" className="text-button" disabled={running} onClick={()=>onWorkspace?onWorkspace('handoff'):onOpenTerminal()}>{t('交给工作台管理')}</button>}
         {active && resource.managedId && <small>{t('工作台托管中')}</small>}
-        {ssh && resource.canDisconnect && <Button variant="ghost" className="compute-console-danger" disabled={running||busy} disabledReason={runningHint} onClick={openDisconnect}>{t('断开主连接')}</Button>}
+        {ssh && resource.canDisconnect && <Button variant="ghost" data-control="danger" className="compute-console-danger" disabled={running||busy} disabledReason={runningHint} onClick={openDisconnect}>{t('断开主连接')}</Button>}
       </LinkCard>}
       {resource.kind==='ssh' && <div className="compute-console-link"><strong>{t('人工终端')}</strong>
         {resource.terminals.length ? <TerminalList terminals={resource.terminals} onOpen={onOpenTerminal}/> : <span className="muted">{t(active?'暂无人工终端':'终端待核对')}</span>}
@@ -288,7 +300,7 @@ function ResourceDetail({resource,snapshot,initialProjectId,running,stale,run,co
       <LinkCard title={resource.kind==='wsl'?'本地 WSL 作业服务':resource.service.kind==='borrowed'?'借用终端的作业服务':'私有作业服务'} observation={resource.service}>
         {resource.kind==='ssh'&&resource.current&&active&&ssh&&resource.managedId&&resource.service.status==='online'&&onUseForWorkflow&&<button type="button" className="text-button" data-testid="compute-console-use-workflow" disabled={running} onClick={()=>void run(onUseForWorkflow,'当前流程已连接此作业服务')}>{t('用于当前流程')}</button>}
         {resource.kind==='wsl' && resource.localGeneration && resource.foregroundEpoch == null && <small>{t('独立服务连接')}</small>}
-        {resource.kind==='wsl' && link && <Button variant="ghost" className="compute-console-danger" disabled={running||busy} disabledReason={runningHint} onClick={openDisconnect}>{t('断开服务连接')}</Button>}
+        {resource.kind==='wsl' && link && <Button variant="ghost" data-control="danger" className="compute-console-danger" disabled={running||busy} disabledReason={runningHint} onClick={openDisconnect}>{t('断开服务连接')}</Button>}
         {resource.kind==='ssh' && resource.current && active && !!ssh && !!resource.managedId && !preparing && resource.service.status!=='online' && <button type="button" className="text-button" disabled={running} onClick={()=>void run(()=>typed('compute.managed.configureService',ssh),'已核对作业服务')}>{t('准备作业服务')}</button>}
         {resource.kind==='ssh' && resource.current && active && resource.service.status!=='online' && <button type="button" className="text-button" onClick={()=>onConfigure('service')}>{t('服务配置')}</button>}
       </LinkCard>
@@ -317,7 +329,7 @@ function ResourceDetail({resource,snapshot,initialProjectId,running,stale,run,co
           <div className="compute-console-channel-state"><Status status={channel.status} label={channelLabels[channel.status]}/><Checked at={channel.checkedAt}/></div>
           <div className="compute-console-actions">
             {channel.conversationId && <button type="button" className="text-button" onClick={()=>onOpenConversation(channel)}>{t('打开会话')}<ArrowUpRight size={13}/></button>}
-            {channel.leaseId && <Button variant="ghost" className="compute-console-danger" disabled={running||channel.busy||channel.status==='releasing'} disabledReason={channel.busy?t('该通道正在被会话使用。'):undefined} onClick={()=>release(channel)}>{t('释放')}</Button>}
+            {channel.leaseId && <Button variant="ghost" data-control="danger" className="compute-console-danger" disabled={running||channel.busy||channel.status==='releasing'} disabledReason={channel.busy?t('该通道正在被会话使用。'):undefined} onClick={()=>release(channel)}>{t('释放')}</Button>}
           </div>
         </li>)}</ul>}
     </section>
@@ -328,7 +340,7 @@ function ResourceDetail({resource,snapshot,initialProjectId,running,stale,run,co
         <option value="">{t('选择项目')}</option>{snapshot.projects.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
       </select></label>
       {project && <div className="compute-console-actions"><span className="muted">{t(post===true?'项目已明确允许':post===false?'项目已明确禁止':'项目未设置终端授权')}</span>
-        {[true,false].map(allowed=><button type="button" key={String(allowed)} className="button" disabled={running||post===allowed}
+        {[true,false].map(allowed=><button type="button" key={String(allowed)} data-control="choice" aria-pressed={post===allowed} className="button" disabled={running||post===allowed}
           onClick={()=>void run(()=>typed('compute.console.projectAccess',{...ssh,projectId:project.id,allowed}),'项目终端授权已保存')}>{t(allowed?'允许终端':'禁止终端')}</button>)}
       </div>}
     </Disclosure>}

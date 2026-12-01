@@ -101,9 +101,14 @@ async function connect(page){await page.evaluate(()=>window.studio.invoke('worke
 async function openToolsThroughSkills(page){
  await page.locator('.primary-navigation').getByTestId('navigate-tools').click();
  const directory=page.getByTestId('tools-directory');
- await directory.getByRole('button',{name:'技能库',exact:true}).click();
+ const resources=directory.getByTestId('tool-directory-resources');
+ await resources.waitFor();
+ assert.equal(await resources.getAttribute('open'),null);
+ await resources.locator('summary').click();
+ await resources.getByRole('button',{name:'技能库',exact:true}).click();
  await page.getByTestId('skills-workbench').waitFor();
- await page.locator('.skill-navigation').getByTestId('navigate-tools').click();
+ await page.locator('.skill-navigation').getByRole('button',{name:'工具关系图',exact:true}).waitFor();
+ await page.locator('.primary-navigation').getByTestId('navigate-tools').click();
  await directory.waitFor();
 }
 async function noWrites(page){assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.execute'||call.method==='agent.rpc'&&call.data.method==='turn/start'||call.method==='worker.request'&&call.data.method!=='GET'&&!['/api/run/status','/api/cluster/status','/api/run/log','/api/cluster/log'].includes(call.data.target)).length),0);}

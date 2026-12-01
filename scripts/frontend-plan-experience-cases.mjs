@@ -30,6 +30,91 @@ export async function frontendPlanExperienceCases({check,out}){
  }
  const nav=(page,id)=>page.locator('[data-testid="navigate-'+id+'"]:visible');
 
+ await check('compact-composer-approval-target',async page=>{
+  const workspaceId='c'.repeat(64),pendingId='d'.repeat(64);
+  await page.evaluate(({workspaceId,pendingId})=>{
+   const test=window.__test,original=window.studio.invoke;
+   test.initialRun=JSON.stringify(test.run);
+   window.studio.invoke=async(method,data)=>{
+    if(method==='compute.managed.snapshot')return {resources:[
+     {resourceId:'ssh:verified',profileId:'verified',kind:'ssh',name:'Verified fixture',
+      workspace:{account:'tester',hostname:'verified.invalid',root:'/fixture/verified',workspaceId}},
+     {resourceId:'ssh:pending',profileId:'pending',kind:'ssh',name:'Pending fixture',verificationPending:true,
+      workspace:{account:'tester',hostname:'pending.invalid',root:'/fixture/pending',workspaceId:pendingId}},
+    ],conversations:[],sources:[]};
+    if(method==='conversation.select'&&data.new)return {fresh:true};
+    return original(method,data);
+   };
+   return window.renderTest('App');
+  },{workspaceId,pendingId});
+  await page.getByTestId('agent-connect').click();
+  const toolbar=page.locator('.composer-bottom');
+  const model=toolbar.getByTestId('composer-model');
+  const modelMenu=page.getByTestId('composer-model-menu');
+  await model.waitFor();
+  assert.equal(await model.getAttribute('data-model'),'fixture-model');
+  assert.equal(await model.getAttribute('data-effort'),'');
+  await model.click();
+  const fixed=modelMenu.getByRole('menuitemradio');
+  await fixed.waitFor();
+  assert.equal(await fixed.count(),1);
+  assert.equal(await fixed.getAttribute('aria-checked'),'true');
+  assert.equal(await page.getByTestId('composer-effort').count(),0);
+  await page.keyboard.press('Escape');
+  await modelMenu.waitFor({state:'hidden'});
+
+  const trigger=toolbar.getByTestId('composer-approval');
+  const approval=page.getByTestId('composer-approval-menu');
+  const mode=value=>approval.getByTestId('composer-approval-'+value);
+  const writes=()=>page.evaluate(()=>window.__test.calls.filter(c=>c.method==='settings'&&Object.hasOwn(c.data,'agentApprovalMode')).map(c=>c.data));
+  assert.match(await trigger.getAttribute('aria-label'),/手动审批/);
+  await trigger.press('Enter');
+  await approval.waitFor();
+  await mode('auto').press('Enter');
+  await approval.waitFor({state:'hidden'});
+  assert.match(await trigger.getAttribute('aria-label'),/自动审批/);
+  assert.deepEqual(await writes(),[{agentApprovalMode:'auto',developerComputeWorkspaceId:null}]);
+
+  const composer=page.locator('.composer textarea');
+  await composer.fill('Keep the unsent draft while changing approval mode.');
+  await trigger.click();
+  await mode('full').click();
+  const workspace=approval.getByTestId('composer-approval-workspace'),save=approval.getByTestId('composer-approval-save');
+  await workspace.locator(`option[value="${workspaceId}"]`).waitFor({state:'attached'});
+  assert.deepEqual(await workspace.locator('option').evaluateAll(options=>options.map(option=>option.value)),['',workspaceId]);
+  assert.equal(await workspace.inputValue(),'');
+  assert.equal(await save.isDisabled(),true);
+  assert.equal(await save.evaluate(button=>{
+   const bounds=button.getBoundingClientRect(),menu=button.closest('[data-testid="composer-approval-menu"]').getBoundingClientRect();
+   return bounds.top>=menu.top-1&&bounds.bottom<=Math.min(menu.bottom,innerHeight)+1;
+  }),true,'The target form shows its save action in the default conversation pane');
+  assert.equal((await writes()).length,1);
+  assert.match(await trigger.getAttribute('aria-label'),/自动审批/);
+  await shot(page,'compact-composer-approval-workspace');
+  await workspace.selectOption(workspaceId);
+  await save.press('Escape');
+  await approval.waitFor({state:'hidden'});
+  assert.equal((await writes()).length,1);
+  assert.match(await trigger.getAttribute('aria-label'),/自动审批/);
+  await trigger.click();
+  await mode('full').click();
+  assert.equal(await workspace.inputValue(),'');
+  await workspace.selectOption(workspaceId);
+  await save.click();
+  await approval.waitFor({state:'hidden'});
+  assert.match(await trigger.getAttribute('aria-label'),/完全权限/);
+  assert.deepEqual((await writes()).at(-1),{agentApprovalMode:'full',developerComputeWorkspaceId:workspaceId});
+
+  await trigger.click();
+  await mode('manual').click();
+  await approval.waitFor({state:'hidden'});
+  assert.match(await trigger.getAttribute('aria-label'),/手动审批/);
+  assert.deepEqual((await writes()).at(-1),{agentApprovalMode:'manual',developerComputeWorkspaceId:null});
+  assert.equal((await writes()).length,3);
+  assert.equal(await composer.inputValue(),'Keep the unsent draft while changing approval mode.');
+  await noExecution(page);
+ });
+
  await check('settings-agent-approval-modes',async page=>{
   await app(page);
   await page.evaluate(()=>{
@@ -169,13 +254,13 @@ export async function frontendPlanExperienceCases({check,out}){
   assert.equal(await page.locator('.composer textarea').inputValue(),'Unsent first conversation draft');
   assert.equal(await page.locator('.chat-scroll').evaluate(node=>node.scrollTop),before);
   assert.equal(await page.locator('.composer textarea').count(),1);
-  await page.getByTestId('agent-history').click();const dialog=page.getByRole('dialog',{name:'历史会话',exact:true});
+  await page.getByTestId('open-conversation-history').click();const dialog=page.getByRole('dialog',{name:'历史会话',exact:true});
   await dialog.locator('.conversation-item').filter({hasText:'Saved second'}).click();await page.locator('.chat-scroll').getByText(/second saved message 0/).waitFor();
   await page.locator('.composer textarea').fill('Second conversation draft');
-  await page.getByTestId('agent-history').click();await dialog.locator('.conversation-item').filter({hasText:'Saved first'}).click();
+  await page.getByTestId('open-conversation-history').click();await dialog.locator('.conversation-item').filter({hasText:'Saved first'}).click();
   await page.waitForFunction(()=>document.querySelector('.composer textarea')?.value==='Unsent first conversation draft');
   await page.getByRole('button',{name:'收起助手',exact:true}).click();assert.equal(await page.locator('.agent-panel').isVisible(),false);
-  await page.getByRole('button',{name:'切换 Agent 面板',exact:true}).click();assert.equal(await page.locator('.composer textarea').inputValue(),'Unsent first conversation draft');
+  await page.getByTestId('expand-assistant').click();assert.equal(await page.locator('.composer textarea').inputValue(),'Unsent first conversation draft');
   await noExecution(page);await shot(page,'plan-dark-history-and-navigation');
  });
 
@@ -188,7 +273,7 @@ export async function frontendPlanExperienceCases({check,out}){
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   const panels=await page.locator('.agent-panel').isVisible();assert.equal(panels,true);
   if(width>=1024){assert.equal(await page.locator('.main-column').isVisible(),true);if(width===1024)assert.equal(await page.locator('.sidebar').isVisible(),false);}
-  else{await page.getByTestId('show-workspace').click();assert.equal(await page.locator('.main-column').isVisible(),true);await page.getByTestId('show-agent').click();await page.getByRole('button',{name:'收起助手',exact:true}).click();await nav(page,'runs').click();await page.getByRole('button',{name:'切换 Agent 面板',exact:true}).click();assert.equal(await page.locator('.agent-panel').isVisible(),true);}
+  else{await page.getByTestId('show-workspace').click();assert.equal(await page.locator('.main-column').isVisible(),true);await page.getByTestId('show-agent').click();assert.equal(await page.getByRole('button',{name:'收起助手',exact:true}).count(),0);await nav(page,'runs').click();await page.getByTestId('show-agent').click();assert.equal(await page.locator('.agent-panel').isVisible(),true);}
   const input=await page.locator('.composer textarea').boundingBox();assert(input&&input.x>=0&&input.x+input.width<=width+1&&input.y+input.height<=768,'composer remains reachable');
   if(width===1366){await page.getByRole('button',{name:'收起导航',exact:true}).click();assert.equal(await page.locator('.sidebar').isVisible(),false);await page.getByRole('button',{name:'展开导航',exact:true}).click();assert.equal(await page.locator('.sidebar').isVisible(),true);}
   await noExecution(page);await shot(page,'plan-'+width+'-'+theme);
@@ -207,9 +292,23 @@ export async function frontendPlanExperienceCases({check,out}){
   await page.evaluate(()=>{const f=window.__test;f.run={...f.run,engine:'nep.train',status:'succeeded'};f.initialRun=JSON.stringify(f.run);f.responses={
    '/api/run/collect':()=>({run:f.run.id,artifacts:[{name:'force.out',size:40}]}),'/api/run/file':()=>({text:'1 2\n2 3\n3 4\n',offset:12,size:12}),'/api/inspect':()=>({status:'not_run',scope:'synthetic regression fixture'})};
    return window.renderTest('RunDetail',{run:f.run,connected:true,onRefresh:()=>{},onError:e=>{throw e;}});});
-  await page.getByRole('tab',{name:'结果',exact:true}).click();await page.locator('.file-list').getByRole('button').click();await page.getByRole('button',{name:'曲线',exact:true}).first().click();assert.equal(await page.getByRole('tab',{name:'结果',exact:true}).getAttribute('aria-selected'),'true');
-  await page.getByRole('button',{name:'文件',exact:true}).click();assert.match(await page.locator('.file-list .active').innerText(),/force.out/);
-  await page.getByRole('button',{name:'评估指标',exact:true}).click();assert.equal(await page.getByRole('tab',{name:'结果',exact:true}).getAttribute('aria-selected'),'true');assert.match(await page.locator('.report').innerText(),/not_run/);
+  const tab=name=>page.getByRole('tab',{name,exact:true});
+  await tab('日志').focus();await page.keyboard.press('ArrowRight');
+  assert.equal(await tab('结果').evaluate(node=>node===document.activeElement),true);
+  assert.equal(await tab('日志').getAttribute('aria-selected'),'true');
+  assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.data?.target==='/api/run/collect').length),0);
+  await page.keyboard.press('End');assert.equal(await tab('输入').evaluate(node=>node===document.activeElement),true);
+  await page.keyboard.press('Home');await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Enter');await page.locator('.file-list').getByRole('button').click();
+  assert.equal(await page.getByRole('tabpanel',{name:'结果',exact:true}).getAttribute('id'),await tab('结果').getAttribute('aria-controls'));
+  const curve=page.getByRole('button',{name:'曲线',exact:true});
+  assert.equal(await curve.count(),1);await curve.click();assert.equal(await page.getByRole('tab',{name:'结果',exact:true}).getAttribute('aria-selected'),'true');
+  await page.getByRole('button',{name:'文件',exact:true}).click();assert.match(await page.locator('.file-list [aria-current=true]').innerText(),/force.out/);
+  await page.evaluate(()=>window.__test.responses['/api/inspect']=()=>new Promise(resolve=>{window.finishEvaluation=()=>resolve({status:'not_run'});}));
+  await page.getByRole('button',{name:'评估指标',exact:true}).click();await tab('日志').click();
+  await page.evaluate(()=>window.finishEvaluation());await page.getByText('正在读取评估指标…',{exact:true}).waitFor({state:'detached'});
+  assert.equal(await tab('日志').getAttribute('aria-selected'),'true');
+  await tab('结果').click();await page.getByRole('button',{name:'评估',exact:true}).click();assert.match(await page.locator('.report').innerText(),/not_run/);
   await page.getByRole('tab',{name:'概览',exact:true}).click();assert.match(await page.locator('.run-overview').innerText(),/env/);await page.getByRole('tab',{name:'输入',exact:true}).click();assert.match(await page.locator('.input-record').innerText(),/300/);await noExecution(page);
  });
 

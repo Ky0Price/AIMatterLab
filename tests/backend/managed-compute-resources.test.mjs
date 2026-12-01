@@ -17,6 +17,7 @@ import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {createConversationActivity} from '../../backend/main/compute/conversation-activity.mjs';
 import {TaskRecords} from '../../agent/sessions/task-records.mjs';
+import {registerManagedRunRecords} from '../../desktop/platform/managed-run-records.mjs';
 
 const profile=(id,name)=>({id,kind:'ssh',version:1,name,host:'private-'+id+'.invalid',username:'private-user',port:22,
  ssh_client:'/usr/bin/ssh',distribution:'Private WSL',mode:'interactive',identity_file:'/secret/key',proxy_jump:[],via:[]});
@@ -97,6 +98,42 @@ function fixture(t,options={}){
  return {manager,make,owner,stored,states,profiles,connections,projectSkills,aliases,calls,shells,acquisitions,publish,turn,
   pauseOpen(){openGate=deferred();return openGate;},time:value=>{now=value;}};
 }
+
+test('desktop record reads work from a hosted service and fence replaced workspaces without a conversation lease',async t=>{
+ const id='a'.repeat(64),runtimeId='b'.repeat(20),calls=[],gate=deferred(),entered=deferred();
+ let hold=false,status='queued';
+ const workspace={resourceId:'workspace-resource',workspaceId:'first-workspace',root:'/owned',hostIdentity:{hostname:'fixture'}};
+ let activeWorkspace=workspace;
+ const service={id,generation:'channel-A',health:{runtimeId},async verify(){return this.health;},
+  async forward(method,target,data,_mcp,_timeout,beforeDispatch){
+   beforeDispatch?.();
+   calls.push({method,target,data});
+   if(hold&&target==='/api/cluster-runs'){entered.resolve();await gate.promise;}
+   return {status:200,data:target==='/api/runs'?[]:target==='/api/cluster-runs'?[{id:'external-run',status}]:
+    target==='/api/cluster/log'?{text:'existing job log'}:{id:'external-run',status}};
+  }};
+ const {manager,publish}=fixture(t,{services:{ssh:async()=>service},resourceWorkspace:{
+  assertHandoff:async()=>workspace,publicWorkspace:value=>value,resolveHostedResourceWorkspace:()=>activeWorkspace}});
+ await publish('A');await manager.refreshService({connectionId:'conn-A'});
+ const routes=new Map();registerManagedRunRecords({handle:(name,fn)=>routes.set(name,fn),desktopRunSource:manager.desktopRunSource,bundledRuntimeId:()=>runtimeId});
+ const ref={connectionId:'conn-A',profileId:'A',profileVersion:1},read=routes.get('compute.managed.runRecords'),observe=routes.get('compute.managed.readRun');
+ assert.deepEqual(await read(ref),{sourceId:id,generation:'channel-A',serviceVersion:'current',local:[],cluster:[{id:'external-run',status:'queued'}]});
+ status='succeeded';
+ assert.deepEqual((await read(ref)).cluster,[{id:'external-run',status:'succeeded'}]);
+ const receipt={...ref,sourceId:id,generation:'channel-A',kind:'cluster',runId:'external-run'};
+ assert.deepEqual(await observe({...receipt,operation:'log'}),{text:'existing job log'});
+ const readCount=calls.length;
+ assert.equal(await read({...ref,connectionId:'conn-B'}),null);
+ for(const request of [{...receipt,operation:'submit'},{...receipt,operation:'log',generation:'previous-channel'},{...receipt,operation:'log',runtimePath:'/owned'}])
+  await assert.rejects(observe(request),/invalid_managed_run_observation|managed_compute_service_changed/);
+ assert.equal(calls.length,readCount);
+ hold=true;
+ const inFlight=read(ref);
+ await entered.promise;
+ activeWorkspace={...workspace,workspaceId:'second-workspace',root:'/other'};
+ gate.resolve();
+ await assert.rejects(inFlight,/ssh_workspace_changed/);
+});
 
 test('a missing SSH capability grant is confirmed in the conversation before opening a scoped shell',async t=>{
  const requested=deferred(),decision=deferred();let denied=false;
@@ -907,7 +944,7 @@ test('run mutations check exact source, active project grant, user intent and kn
  const workerBinding={kind:'ssh',root:'/fixture/worker',hostIdentity:{hostname:'fixture',uid:100,machineId:'fixture'}};
  const services={async ssh(resource){
   const id=resource.profileId,clusterId='cluster-'+id,cluster={id:clusterId,version:1,transport_kind:'ssh-service-local'};
-  const health=id==='A'?{managed_run_action_schema:1,managed_submit_monitor_schema:1}:{};
+  const health=id==='A'?{managed_run_action_schema:1,managed_submit_monitor_schema:1,run_action_revision_schema:1}:{};
   return {id:'worker-'+id,binding:workerBinding,health,async verify(){},
    async forward(method,target,data,mcp,_timeout,check){
     const observed=monitorAvailable?health:{...health,managed_submit_monitor_schema:undefined};
@@ -967,8 +1004,9 @@ test('run mutations check exact source, active project grant, user intent and kn
  await assert.rejects(mutation('A','submit_cluster_run'),/run_busy/);
  held.resolve();assert.equal((await first).status,502);
  await assert.rejects(mutation('A','submit_cluster_run'),/action_unconfirmed/);
- runStates.get('run-A').status='running';runStates.get('run-A').job_id='123';
+ runStates.get('run-A').status='running';runStates.get('run-A').job_id='123';runStates.get('run-A').action_revision=4;
  assert.equal((await mutation('A','cancel_cluster_run')).status,200);
+ assert.equal(dispatched.at(-1).arguments.expected_revision,4);
  runStates.set('run-confirmed-A',{id:'run-confirmed-A',project_id:'project',cluster_id:'cluster-A',status:'ready'});
  const confirmed=await mutation('A','submit_cluster_run','run-confirmed-A');
  assert.deepEqual(confirmed,{status:200,data:{jsonrpc:'2.0',id:'fixture',result:{isError:false,content:[{type:'text',text:JSON.stringify({...runStates.get('run-confirmed-A'),status:'queued',job_id:'456'})}]}}});

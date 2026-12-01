@@ -72,9 +72,14 @@ export async function frontendClusterEnvironmentCases({check,out}){
   await cluster.getByRole('heading',{name:'集群连接与托管',exact:true}).waitFor();
   await cluster.getByRole('button',{name:'连接 WSL 作业服务',exact:true}).waitFor();
   const readiness=cluster.getByTestId('cluster-connection-health');
-  assert.equal(await readiness.locator('button[data-state="unknown"]').count(),4);
+  assert.equal(await readiness.locator('button[data-state="unknown"]').count(),3);
+  assert.equal(await readiness.getByTestId('cluster-ready-ssh').getAttribute('aria-current'),'step');
   await readiness.getByTestId('cluster-ready-queues').click();
   await cluster.getByTestId('cluster-queue-settings').waitFor();
+  assert.equal(await readiness.getByTestId('cluster-ready-queues').getAttribute('aria-current'),'step');
+  await readiness.getByRole('button',{name:'环境探测',exact:true}).click();
+  await cluster.getByRole('button',{name:'定位科学环境',exact:true}).press('Enter');
+  assert.equal(await cluster.getByRole('region',{name:'科学环境',exact:true}).evaluate(node=>node===document.activeElement),true);
   await readiness.getByTestId('cluster-ready-ssh').click();
   const guide=cluster.locator('[data-guide-target="cluster-host"]');
   assert.equal(await guide.getAttribute('aria-expanded'),'false');
@@ -85,6 +90,45 @@ export async function frontendClusterEnvironmentCases({check,out}){
    call.method==='worker.connect'||call.method==='worker.request'||
    call.method.startsWith('ssh.auth.')||call.method==='compute.connection.connect')),[]);
  });
+
+  await check('deployment-queue-settings-focuses-the-selected-cluster',async page=>{
+   await page.evaluate(()=>{
+    localStorage.setItem('studio.agent','false');
+    localStorage.setItem('studio.section','deployment');
+    const f=window.__test,invoke=window.studio.invoke;
+    const limits={cpus:4,gpus:0,memory_mb:1024};
+    const selected={id:'fixture-selected',version:4,name:'Selected queue cluster',scheduler:'slurm',host:'fixture.invalid',username:'fixture',
+     port:22,ssh_client:'/usr/bin/ssh',auth_mode:'key',remote_root:'/fixture/runs',limits,queue_targets:[],environment:{executables:{python:'/fixture/python'}}};
+    const other={...selected,id:'fixture-first',name:'Other queue cluster'};
+    f.task={id:'queue-settings-fixture',name:'Fixture queue workflow',workflowVersion:2,parameterRevision:1,provider:'codex',threadId:'queue-fixture-chat',
+     projectId:f.project.id,parameters:{engine:'pydyn.md'},review:{status:'ready',parameterRevision:1},deployment:{revision:1,
+      config:{target:'cluster',targetId:selected.id,queueSelection:'policy',inputSource:'local',directoryName:'fixture',maxSeconds:60,gpu:0,resources:limits}}};
+    f.workerStatus={status:'connected',sourceId:'fixture-queue-worker',serviceVersion:'current',checkedAt:Date.now()};
+    f.responses={
+     '/api/clusters':request=>{if(request.method!=='GET')throw Error('Unexpected cluster write');return [other,selected];},
+     '/api/cluster/profile':request=>{if(request.data.cluster_id!==selected.id)throw Error('Unexpected cluster selection');return selected;},
+     '/api/engines':()=>[],
+    };
+    window.studio.invoke=async(method,data)=>{
+     if(method==='task.list')return [f.task];
+     if(method==='worker.restore')return {...f.workerStatus,...data};
+     return invoke(method,data);
+    };
+    return window.renderTest('App');
+   });
+   await page.getByRole('button',{name:/Fixture queue workflow/}).click();
+   await page.getByTestId('deployment-page').getByRole('button',{name:'队列设置',exact:true}).press('Enter');
+   const cluster=page.getByTestId('cluster-settings'),queues=cluster.getByRole('region',{name:'队列与环境',exact:true});
+   await queues.waitFor();
+   await page.waitForFunction(()=>document.querySelector('[data-testid="cluster-settings"] select')?.value==='fixture-selected');
+   assert.equal(await cluster.getByTestId('cluster-ready-queues').getAttribute('aria-current'),'step');
+   assert.equal(await queues.evaluate(node=>node===document.activeElement),true);
+   assert.equal(await cluster.getByTestId('ssh-host').count(),0);
+   const calls=await page.evaluate(()=>window.__test.calls);
+   assert.deepEqual(calls.filter(call=>call.method==='worker.request'&&call.data.target==='/api/cluster/profile').map(call=>call.data.data.cluster_id),['fixture-selected']);
+   assert(!calls.some(call=>['task.execute','task.deployment.save','task.deployment.prepare','compute.sshConnection.open'].includes(call.method)||
+    call.method==='worker.request'&&['/api/cluster/submit','/api/cluster/probe'].includes(call.data.target)));
+  });
 
  await check('cluster-readiness-saved-failure-reopen-and-refresh',async page=>{
   await page.evaluate(()=>{

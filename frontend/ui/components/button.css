@@ -39,7 +39,7 @@
     color: var(--on-danger);
   }
   .aml-button:is([data-variant=ghost], [data-variant=icon]) {
-    border-color: transparent;
+    border-color: var(--hairline-strong);
     background: transparent;
     color: var(--muted);
   }
@@ -69,5 +69,31 @@
   @keyframes aml-button-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
     .aml-button-spinner { animation: none; }
+  }
+}
+
+/* A separate tint keeps feature-specific fills, borders and selected states visible.
+   It also gives native text, row and toolbar buttons feedback without changing their size. */
+@layer feedback {
+  :where(button, [role=button], summary):not(:where(.monaco-editor *, .xterm *, :disabled, [aria-disabled=true])) {
+    --control-tint: var(--control-rest-tint, color-mix(in srgb, currentColor 8%, transparent));
+    background-image: linear-gradient(var(--control-tint), var(--control-tint));
+  }
+
+  :where(button.primary, .aml-button[data-variant=primary], .aml-button[data-variant=danger]) {
+    --control-tint: transparent;
+  }
+
+  :where(button, [role=button], summary):not(:where(.monaco-editor *, .xterm *, :disabled, [aria-disabled=true])):hover {
+    --control-tint: color-mix(in srgb, currentColor 14%, transparent);
+  }
+
+  :where(button, [role=button], summary):not(:where(.monaco-editor *, .xterm *, :disabled, [aria-disabled=true])):active {
+    --control-tint: color-mix(in srgb, currentColor 24%, transparent);
+  }
+
+  :where(button, [role=button], summary):not(:where(.monaco-editor *, .xterm *)):focus-visible {
+    outline: var(--focus-outline);
+    outline-offset: 2px;
   }
 }

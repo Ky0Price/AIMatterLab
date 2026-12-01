@@ -1,6 +1,10 @@
-import type {ComputeResourceState,WorkerStatus} from '../../../contracts/dto/compute';
-export type SelectedRecordScope={key:string;connectionId?:string;profileId?:string;profileVersion?:number};
-export type RecordServiceObservation={phase:'checking'|'ready'|'unavailable';sourceId?:string;scopeKey?:string;serviceVersion?:'current'|'different'|'unconfirmed'};
-export function selectedRecordScope(resource:ComputeResourceState|null|undefined,selectionEpoch:number):SelectedRecordScope|null;
+import type {ComputeResourceState,ResourceWorkspaceReference,WorkerStatus} from '../../../contracts/dto/compute';
+import type {ManagedResource} from '../../../contracts/dto/managed-compute';
+import type {ManagedRunRecords} from '../../../contracts/dto/runs';
+export type HostedRunService=ResourceWorkspaceReference & {name:string;ready:boolean};
+export type SelectedRecordScope={key:string;reference:ResourceWorkspaceReference;workerFallback:boolean};
+export type RecordServiceObservation={phase:'checking'|'ready'|'unavailable';sourceId?:string;generation?:string;scopeKey?:string;serviceVersion?:'current'|'different'|'unconfirmed'};
+export function hostedRunServices(resources:ManagedResource[]):HostedRunService[];
+export function selectedRecordScope(resource:ComputeResourceState|null|undefined,selectionEpoch:number,hosted?:ResourceWorkspaceReference|null):SelectedRecordScope|null;
 export function matchesSelectedRecordService(status:WorkerStatus,scope:SelectedRecordScope):boolean;
-export function readSelectedServiceRecords(options:{scope:SelectedRecordScope;current:()=>boolean;readStatus:()=>Promise<WorkerStatus>;read:(target:string)=>Promise<any[]>;onSource?:(sourceId:string)=>void}):Promise<{phase:'unavailable';sourceChanged?:boolean}|{phase:'ready';sourceId:string;serviceVersion:'current'|'different'|'unconfirmed';records:PromiseSettledResult<any[]>[]}|null>;
+export function readSelectedServiceRecords(options:{scope:SelectedRecordScope;current:()=>boolean;readHosted?:(ref:ResourceWorkspaceReference)=>Promise<ManagedRunRecords|null>;readStatus:()=>Promise<WorkerStatus>;read:(target:string,sourceId:string)=>Promise<any[]>}):Promise<{phase:'unavailable';sourceChanged?:boolean}|{phase:'ready';sourceId:string;generation?:string;serviceVersion:'current'|'different'|'unconfirmed';records:({status:'fulfilled';value:any[]}|{status:'rejected'})[]}|null>;

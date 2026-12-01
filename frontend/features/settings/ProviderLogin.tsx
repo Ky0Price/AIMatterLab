@@ -182,7 +182,7 @@ function LegacyProviderLogin({provider,onClose,onConfigured,onTested,onAccountSt
    {testError!=null&&<InlineDiagnostic error={testError} summary={t('API 连接测试未完成。')}/>}
   </div>}
   {((provider==='codex'&&status.account)||(['qwen','deepseek','compatible'].includes(provider)&&status.credentialStored))&&<div className="account-remove">
-   <button className="button" disabled={busy||testing} onClick={()=>setConfirmRemove(true)}>{t(provider==='codex'?'退出 Codex 登录':'移除 API 凭据')}</button>
+   <button data-control="danger" className="button" disabled={busy||testing} onClick={()=>setConfirmRemove(true)}>{t(provider==='codex'?'退出 Codex 登录':'移除 API 凭据')}</button>
    {confirmRemove&&<ConfirmDialog title={t(provider==='codex'?'退出 Codex 登录':'移除 API 凭据')} target={provider==='codex'?'Codex':t('API 凭据')} tone="danger"
     consequence={t(provider==='codex'?'退出 AIMatterLab 的 Codex 登录；本机 Codex 的登录、对话和计算记录保留。':'移除本机保存的密钥；对话和计算记录保留，不会撤销平台上的密钥。')}
     confirmLabel={t(provider==='codex'?'退出登录':'确认移除')} pending={removing} onCancel={()=>{if(!operation.current)setConfirmRemove(false);}} onConfirm={()=>void remove()}/>}

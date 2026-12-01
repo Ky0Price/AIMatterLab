@@ -29,14 +29,16 @@
       "以实际LSF bsub/bjobs/bqueues接口和核查过的提交模板为准。",
       "IBM中英文bsub页面获取失败须保留状态，使用可核查官方支持文档与实际命令输出。",
       "排队/断线不自动判失败，按真实job id恢复观测，未知不重提。",
-      "此版本确认的流程固定原队列和资源。派发时复核当前授权、环境、硬限额和已审阅的付费条件。其他队列授权或排序变化可以继续使用仍获准的原队列。"
+      "此版本确认的流程固定原队列和资源。派发时复核当前授权、环境、硬限额和已审阅的付费条件。其他队列授权或排序变化可以继续使用仍获准的原队列。",
+      "多台桌面操作同一作业时，先核对原 worker、项目和作业号。沿用同一次提交的请求标识；状态冲突先刷新，取消送达情况未知时查原调度记录。"
     ],
     "en": [
       "Use bsub/bjobs/bkill through the selected versioned profile; use actual site resource/GPU policy.",
       "Preserve explicit SSH username and profile; never infer the local Windows username for a remote connection.",
       "PEND/RUN/DONE/EXIT and exit/output evidence are distinct; preserve unknown on unreachable scheduler.",
       "Never embed credentials/endpoints into published skills/tutorials.",
-      "A Roadmap confirmed with this version pins its queue and resources. Dispatch rechecks current authorization, environment, hard limits and reviewed paid terms. Changes to other queue grants or order can proceed when the pinned queue remains authorized."
+      "A Roadmap confirmed with this version pins its queue and resources. Dispatch rechecks current authorization, environment, hard limits and reviewed paid terms. Changes to other queue grants or order can proceed when the pinned queue remains authorized.",
+      "When multiple desktops operate on one job, verify its worker, project and run ID. Reuse the original submission identity. Refresh stale observations and reconcile an uncertain cancellation with the scheduler."
     ]
   },
   "display_policy": {
@@ -48,55 +50,83 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-12-01T08:01:33Z",
-    "rule_input_sha256": "6c81d7756a3509510a0aa2fc2851179669a740e9577898b5ec52dac8568e2dde",
+    "observed_at": "2026-12-01T14:49:37Z",
+    "rule_input_sha256": "1ba9b419527d525f6334f84aabe4d63d640c6a7a8a1ffc6650b35e98865ed22f",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "0b05d76f3c26b3ad0e054ba20da8f631ae8146b8e3f4a1b96639d2146956b712",
-        "bytes": 105104,
+        "sha256": "a2e06368dc898c30f0815e7e14beacf8b9fb89199f4663912fdca0c825c0dd62",
+        "bytes": 107338,
         "observed_source": "AIMatterLab 0.2.15 candidate source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
           [
-            285,
-            297
+            287,
+            293
           ],
           [
-            299,
-            341
+            301,
+            359
           ],
           [
-            435,
-            476
+            437,
+            453
           ],
           [
-            606,
-            709
+            456,
+            479
           ],
           [
-            775,
-            814
+            608,
+            612
           ],
           [
-            1144,
-            1178
+            614,
+            636
           ],
           [
-            1270,
-            1383
+            638,
+            689
           ],
           [
-            1385,
-            1479
+            691,
+            711
           ],
           [
-            1481,
-            1531
+            777,
+            816
+          ],
+          [
+            942,
+            1095
+          ],
+          [
+            1152,
+            1186
+          ],
+          [
+            1188,
+            1200
+          ],
+          [
+            1278,
+            1397
+          ],
+          [
+            1399,
+            1496
+          ],
+          [
+            1498,
+            1532
+          ],
+          [
+            1534,
+            1559
           ]
         ],
-        "read_scope": "Whole-file byte identity verified. The ranges cover the cited profile, resources, queue policy, validation, submission, observation and cancellation behavior.",
+        "read_scope": "Verified adapter code for queue authorization, input and request identity, reservation, progress reconciliation and single cancellation dispatch across clients.",
         "observed_on": "2026-12-01"
       },
       {

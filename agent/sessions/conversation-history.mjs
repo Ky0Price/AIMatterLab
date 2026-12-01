@@ -1,11 +1,11 @@
 import {createHash} from 'node:crypto';
-import {conversationText,historyTextItem} from '../../contracts/agent/conversation-history.mjs';
+import {conversationText,conversationTurnTitle,historyTextItem} from '../../contracts/agent/conversation-history.mjs';
 import {redactTranscriptText,sanitizeProtocolTranscript} from '../../contracts/agent/transcript-sanitizer.mjs';
 import {titleReviewToolName} from '../../contracts/agent/conversation-title.mjs';
 import {attachmentHeader,chatAttachmentRefs} from '../../contracts/agent/chat-attachments.mjs';
 import {serviceHistory} from './wake-delivery.mjs';
 
-const pageSize=30, maxMatches=60;
+const pageSize=30, directoryPageSize=100, maxMatches=60;
 const bookmarkKind='conversation-bookmarks';
 const exactId=value=>typeof value==='string'&&value.length>0&&value.length<=240&&!/[\x00-\x1f]/.test(value);
 const rowKey=({turnId,itemId})=>JSON.stringify([turnId,itemId??null]);
@@ -49,6 +49,19 @@ function legacyAcpTurns(turns){
   }
   return groups;
  });
+}
+
+function mergeLiveItems(turn,live){
+ return {...turn,...live,items:[...new Map([...turn.items,...live.items].map(item=>[item.id,item])).values()]};
+}
+
+function directoryEntry(turn){
+ for(const item of turn.items){
+  if(item.type!=='userMessage')continue;
+  const title=conversationTurnTitle(conversationText(item));
+  const content=Array.isArray(item.content)?item.content:[];
+  if(title||content.some(part=>['image','localImage'].includes(part?.type))||chatAttachmentRefs(content).length)return {turnId:turn.id,title};
+ }
 }
 
 function pageTurn(turn){
@@ -149,9 +162,9 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
    }
   }
  }
- async function nativePage(owner,cursor,itemsView='summary'){
+ async function nativePage(owner,cursor,itemsView='summary',limitRequested=pageSize){
   const {threadId}=owner;
-  const {response,limit}=await nativeList('thread/turns/list',{threadId,limit:pageSize,sortDirection:'desc',itemsView,...cursor?{cursor}:{}});
+  const {response,limit}=await nativeList('thread/turns/list',{threadId,limit:limitRequested,sortDirection:'desc',itemsView,...cursor?{cursor}:{}});
   if(!Array.isArray(response?.data)||response.data.length>limit||response.data.some(turn=>!exactId(turn?.id))||response.nextCursor!=null&&typeof response.nextCursor!=='string')throw Error('Invalid provider history page');
   assertUnchanged(owner);
   return {turns:stableHistoryTurns(response.data.slice().reverse()),cursor:response.nextCursor||null};
@@ -197,7 +210,7 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
  }
  function nativeDisplay(owner,value,previous){
   const {provider,threadId}=owner,live=agents.historySession(provider,threadId);
-  const merged=value.turns.map(turn=>turn.id===live?.turn?.id?{...turn,...live.turn,items:[...new Map([...turn.items,...live.turn.items].map(item=>[item.id,item])).values()]}:turn);
+  const merged=value.turns.map(turn=>turn.id===live?.turn?.id?mergeLiveItems(turn,live.turn):turn);
   const turns=serviceHistory(catalog,provider,threadId,merged,{appendUnmatched:false});
   return present(owner,turns,cursorFor(owner,'native',value.cursor),!previous,live);
  }
@@ -216,6 +229,38 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   const turns=await localTurns(owner),end=turns.findIndex(turn=>turn.id===cursor.value);
   if(end<0)throw Error('History changed; reopen the latest page');
   return localPage(owner,turns,end,false);
+ }
+ function presentDirectory(owner,turns,before,atLatest){
+  assertUnchanged(owner);
+  const live=atLatest?agents.historySession(owner.provider,owner.threadId)?.turn:undefined;
+  const entries=turns.map(turn=>directoryEntry(turn.id===live?.id?mergeLiveItems(turn,live):turn)).filter(Boolean);
+  if(live&&!turns.some(turn=>turn.id===live.id)){
+   const entry=directoryEntry(live);
+   if(entry)entries.push(entry);
+  }
+  return {entries,before};
+ }
+ async function directory(value){
+  if(!recordShape(value,['conversationId','before']))throw Error('Invalid history directory request');
+  const owner=conversation(value.conversationId),cursor=readCursor(owner,value.before);
+  const local=async()=>{
+   if(cursor.kind==='native')throw Error('History changed; reopen the directory');
+   const saved=agents.readSavedHistoryPage?.(owner.provider,owner.threadId,cursor.value,directoryPageSize);
+   if(saved){
+    const turns=stableHistoryTurns(saved.turns),before=saved.hasEarlier?cursorFor(owner,'local',turns[0]?.id):null;
+    return presentDirectory(owner,turns,before,!cursor.value);
+   }
+   const turns=await localTurns(owner),end=cursor.value?turns.findIndex(turn=>turn.id===cursor.value):turns.length;
+   if(end<0)throw Error('History changed; reopen the directory');
+   const start=Math.max(0,end-directoryPageSize),before=start?cursorFor(owner,'local',turns[start].id):null;
+   return presentDirectory(owner,turns.slice(start,end),before,!cursor.value);
+  };
+  if(cursor.kind==='local')return local();
+  return mode(owner,async()=>{
+   const page=await nativePage(owner,cursor.value,'summary',directoryPageSize);
+   if(page.cursor&&page.cursor===cursor.value)throw Error('Invalid provider history cursor');
+   return presentDirectory(owner,page.turns,cursorFor(owner,'native',page.cursor),!cursor.value);
+  },local);
  }
  async function nativeFind(owner,turnId,itemsView='summary'){
   let cursor,atLatest=true;
@@ -397,5 +442,5 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   forks.set(key,work);
   try{return await work;}finally{forks.delete(key);}
  }
- return {page,locate,detail,search,archive,setBookmark,branch,observe,forget,confirmDelivery};
+ return {page,directory,locate,detail,search,archive,setBookmark,branch,observe,forget,confirmDelivery};
 }

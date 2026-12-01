@@ -36,6 +36,7 @@ export default function ComputeConnectionChooser({preferredKind,onLocal,onSsh,on
  const toast=useToast();
  const [listing,setListing]=useState<Listing|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[distributions,setDistributions]=useState<string[]>([]);
  const [references,setReferences]=useState<ExistingSshReference[]|null>(null);
+ const [pendingAction,setPendingAction]=useState<'import'|'save'|'save-login'|null>(null);
  const [inventoryState,setInventoryState]=useState<'idle'|'loading'|'ready'|'empty'|'failed'>('idle');
  const inventorySequence=useRef(0),distributionEdited=useRef(false);
  const [removal,setRemoval]=useState<ComputeProfile|null>(null),[removalError,setRemovalError]=useState(''),[removalFailed,setRemovalFailed]=useState(false);
@@ -70,7 +71,7 @@ export default function ComputeConnectionChooser({preferredKind,onLocal,onSsh,on
  function create(kind:'wsl'|'ssh'){openDraft(draftFor(kind,listing?.defaults));}
  async function importSsh(ref?:string){
   if(operation.current||!listing)return;
-  operation.current=true;setBusy(true);setError('');
+  operation.current=true;setBusy(true);setError('');if(!ref)setPendingAction('import');
   try{
    if(!ref){
     const values=await invoke<ExistingSshReference[]>('ssh.existing');
@@ -84,7 +85,7 @@ export default function ComputeConnectionChooser({preferredKind,onLocal,onSsh,on
    const imported:Draft={...draftFor('ssh',listing.defaults),name:value.name,host:value.host,username:value.username,port:String(value.port),mode:'key',ssh_client:value.ssh_client,identity_file:value.identity_file,proxy_jump:value.proxy_jump.join('\n'),via:value.via.join('\n')};
    setDraft(imported);dirty.current=true;setReferences(null);setNotice(t('连接仅填入表单，尚未保存或授权'));updateInventory(imported);
   }catch(e){if(mounted.current)setError(e instanceof Error?e.message:String(e));}
-  finally{operation.current=false;if(mounted.current)setBusy(false);}
+  finally{operation.current=false;if(mounted.current){setBusy(false);setPendingAction(null);}}
  }
  function patch(value:Partial<Draft>){
   if(value.ssh_client!==undefined&&draft&&linuxClient(value.ssh_client)!==linuxClient(draft.ssh_client))updateInventory({...draft,...value});
@@ -108,10 +109,10 @@ export default function ComputeConnectionChooser({preferredKind,onLocal,onSsh,on
  function openService(profile:SshComputeProfile){return leaveDraft(()=>{inventorySequence.current++;dirty.current=false;setDraft(null);setServiceProfile(profile);setError('');setNotice('');});}
  function closeService(){if(busy)return;setServiceProfile(null);void load();}
  async function save(loginAfter=false){if(!draft||operation.current)return;const port=Number(draft.port);if(!draft.name.trim()||!Number.isInteger(port)||port<1||port>65535||draft.kind==='wsl'&&(!draft.distribution.trim()||!draft.root.trim()||port<1024)||draft.kind==='ssh'&&(!draft.host.trim()||!draft.username.trim()||!draft.ssh_client.trim())){setError(t('请填写连接名称和必填字段，并核对端口。'));return;}
-  operation.current=true;setBusy(true);setError('');const own=draft;let reloadServiceSummary=false;
+  operation.current=true;setBusy(true);setPendingAction(loginAfter?'save-login':'save');setError('');const own=draft;let reloadServiceSummary=false;
   try{const shared={...own.id?{id:own.id}:{},expectedVersion:own.version,kind:own.kind,name:own.name.trim()},data=own.kind==='wsl'?{...shared,distribution:own.distribution.trim(),root:own.root.trim(),port,intent:own.intent}:{...shared,host:own.host.trim(),username:own.username.trim(),port,ssh_client:own.ssh_client.trim(),identity_file:own.identity_file.trim(),proxy_jump:lines(own.proxy_jump),via:lines(own.via),mode:own.mode,...own.ssh_client.startsWith('/')&&!/^\/mnt\/[a-z]\//i.test(own.ssh_client)&&own.distribution.trim()?{distribution:own.distribution.trim()}:{},...own.serviceEnvironmentSaved||own.servicePython.trim()!=='python3'||own.serviceActivation.trim()?{serviceEnvironment:{python:own.servicePython.trim(),activation:own.serviceActivation}}:{}};const value=await invoke<ComputeProfile>('compute.profiles.save',data);if(!mounted.current||editor.current!==own)return;dirty.current=false;setDraft(null);setListing(old=>old?{...old,profiles:[value,...old.profiles.filter(p=>p.id!==value.id)]}:old);toast.show({message:t('连接已保存')});onProfileSaved?.(value,own.version);if(loginAfter&&value.kind==='ssh'&&!blocked.current)await onSsh(value);
    reloadServiceSummary=own.kind==='ssh';
-  }catch(e){if(mounted.current)setError(message(e));}finally{operation.current=false;if(mounted.current){setBusy(false);if(reloadServiceSummary)void load();}}}
+  }catch(e){if(mounted.current)setError(message(e));}finally{operation.current=false;if(mounted.current){setBusy(false);setPendingAction(null);if(reloadServiceSummary)void load();}}}
  async function connect(profile:ComputeProfile,plain=false){if(operation.current||connectionBusy)return;operation.current=true;setBusy(true);setError('');try{const current=await invoke<ComputeProfile>('compute.profiles.read',{id:profile.id,version:profile.version});if(!mounted.current)return;if(blocked.current){setError(t('当前操作尚未完成，请稍后连接。'));return;}if(current.kind==='wsl')await onLocal(current);else await onSsh(current,plain?{plain:true}:undefined);}catch(e){if(mounted.current)setError(message(e));}finally{operation.current=false;if(mounted.current)setBusy(false);}}
  const inUse=(profile:ComputeProfile)=>profile.kind==='ssh'&&(Array.isArray(listing?.inUseProfileIds)?listing.inUseProfileIds.includes(profile.id):(activeResource?.kind==='ssh-terminal'||activeResource?.kind==='ssh-connection')&&activeResource.profileId===profile.id);
  function beginRemoval(profile:ComputeProfile){if(operation.current||loading||removal)return;if(inUse(profile)){setError(t('请先断开该 SSH 连接，再删除保存项。'));return;}setRemoval(profile);setRemovalError('');setRemovalFailed(false);setNotice('');setError('');}
@@ -126,8 +127,10 @@ export default function ComputeConnectionChooser({preferredKind,onLocal,onSsh,on
   {serviceProfile?<SshServiceSettings profile={serviceProfile} suggestedWorkfileRoot={suggestedWorkfileRoot} onSchedulerSaved={onSchedulerSaved} activeResource={activeResource} onLogin={profile=>connect(profile)} onClose={closeService} onChanged={onServiceChange} onBusyChange={setBusy} connectionBusy={connectionBusy}/>:!draft?<>
    <div className="compute-resource-add">
     {preferredKind!=='ssh'&&<button className="button" data-testid="compute-choice-local" data-guide-target="add-wsl" disabled={loading||busy} onClick={()=>create('wsl')}><Plus size={14}/>{t('添加本地 WSL')}</button>}
-    {preferredKind!=='wsl'&&<button className="button" data-testid="compute-choice-ssh" data-guide-target="add-ssh" disabled={loading||busy} onClick={()=>create('ssh')}><Plus size={14}/>{t('添加 SSH 集群')}</button>}
-    {preferredKind==='ssh'&&<button className="button" data-testid="compute-import-ssh" disabled={loading||busy} onClick={()=>void importSsh()}>{t('导入已有连接')}</button>}
+     {preferredKind!=='wsl'&&<>
+      <Button data-testid="compute-import-ssh" loading={pendingAction==='import'} disabled={loading||busy&&pendingAction!=='import'} onClick={()=>void importSsh()}>{t(pendingAction==='import'?'正在查找 SSH 连接…':'导入已有 SSH')}</Button>
+      <Button data-testid="compute-choice-ssh" data-guide-target="add-ssh" disabled={loading||busy} onClick={()=>create('ssh')}><Plus size={14} aria-hidden="true"/>{t('手动填写 SSH')}</Button>
+     </>}
     {onOpenResourceConsole&&<button type="button" className="button" data-testid="open-compute-resource-console" disabled={busy} onClick={onOpenResourceConsole}><Server size={15}/>{t('计算资源总览')}</button>}
     <Button variant="icon" size="sm" className="icon-button compute-resource-refresh" aria-label={t('刷新连接列表')} disabled={loading||busy} onClick={()=>void load()}><RefreshCw size={15} aria-hidden="true"/></Button>
    </div>
@@ -139,7 +142,7 @@ export default function ComputeConnectionChooser({preferredKind,onLocal,onSsh,on
     <div className="compute-resource-item-actions">
      {profile.kind==='ssh'&&<button className="button" data-testid="compute-profile-service" disabled={busy} onClick={()=>openService(profile)}>{t('作业服务')}</button>}
      <Button variant="icon" size="sm" className="icon-button" aria-label={t('编辑连接')+' '+profile.name} disabled={busy} onClick={()=>edit(profile)}><Pencil size={15} aria-hidden="true"/></Button>
-     <Button variant="icon" className="icon-button" data-testid="compute-profile-delete" data-profile-id={profile.id} aria-label={t('删除保存的连接')+' '+profile.name} disabledReason={inUse(profile)?t('请先断开该 SSH 连接，再删除保存项。'):undefined} disabled={busy||connectionBusy||!!inUse(profile)} onClick={()=>beginRemoval(profile)}><Trash2 size={15} aria-hidden="true"/></Button>
+     <Button variant="icon" size="sm" data-control="danger" className="icon-button" data-testid="compute-profile-delete" data-profile-id={profile.id} aria-label={t('删除保存的连接')+' '+profile.name} disabledReason={inUse(profile)?t('请先断开该 SSH 连接，再删除保存项。'):undefined} disabled={busy||connectionBusy||!!inUse(profile)} onClick={()=>beginRemoval(profile)}><Trash2 size={15} aria-hidden="true"/></Button>
      <Tooltip asChild content={choice?.connectionId||''}><button className={visibleProfiles.length===1?'button primary':'button'} data-guide-target={profile.kind==='ssh'?'saved-ssh':'saved-wsl'} disabled={busy||connectionBusy} onClick={()=>void connect(profile)}>{t(choice?.label||'连接')}</button></Tooltip>
     </div>
    </li>;})}</ul>}
@@ -151,7 +154,11 @@ export default function ComputeConnectionChooser({preferredKind,onLocal,onSsh,on
    {draft.kind==='ssh'&&<Disclosure open={initialEdit?.section==='environment'?true:undefined} variant="section" summary={t('高级：Python 环境')}><section className="compute-service-environment" data-testid="compute-service-environment"><h4>{t('作业服务 Python 环境')}</h4><p className="muted">{t('可使用已有 Conda 或虚拟环境。保存后，下次接入此连接的作业服务时自动使用。')}</p><label>{t('Python 名称或绝对路径')}<input data-testid="compute-service-python" autoComplete="off" value={draft.servicePython} disabled={busy} onChange={e=>patch({servicePython:e.target.value})} placeholder="python3"/></label><label>{t('环境激活命令（可选）')}<textarea data-testid="compute-service-activation" rows={3} autoComplete="off" value={draft.serviceActivation} disabled={busy} onChange={e=>patch({serviceActivation:e.target.value})} placeholder={t('例如：source ~/miniconda3/etc/profile.d/conda.sh，然后 conda activate studio')}/></label><small>{t('需要受支持的 Python 版本及 SQLite。仅填写环境激活命令，不要填写密码或令牌。')}</small>{environmentProfile&&onServiceEnvironmentHelp&&<button type="button" className="button" data-testid="compute-service-agent-help" disabled={busy||connectionBusy} onClick={()=>void leaveDraft(()=>onServiceEnvironmentHelp(environmentProfile),()=>!blocked.current)}>{t('请 Agent 协助配置')}</button>}</section></Disclosure>}
    {environmentProfile&&<Disclosure data-testid="compute-base-workspace-advanced" variant="section" summary={t('高级：基础工作区')}><BaseWorkspaceSettings profile={environmentProfile} resource={activeResource} busy={busy||connectionBusy||dirty.current}/></Disclosure>}
    {environmentProfile&&<Disclosure variant="section" summary={t('高级：作业服务维护')}><button type="button" className="button" data-testid="compute-editor-service" disabled={busy} onClick={()=>openService(environmentProfile)}>{t('打开作业服务设置')}</button></Disclosure>}
-   <div className="button-row compute-resource-footer"><button type="button" className="button" disabled={busy} onClick={back}>{t('取消')}</button><button type="submit" className={draft.kind==='ssh'&&!draft.id?'button':'button primary'} disabled={busy}>{t(busy?'保存中…':'保存连接')}</button>{draft.kind==='ssh'&&!draft.id&&<button type="button" className="button primary" data-testid="compute-save-login" disabled={busy||connectionBusy} onClick={()=>void save(true)}>{t('保存并登录')}</button>}</div>
+    <div className="button-row compute-resource-footer">
+     <Button disabled={busy} onClick={back}>{t('取消')}</Button>
+     <Button type="submit" variant={draft.kind==='ssh'&&!draft.id?'secondary':'primary'} loading={pendingAction==='save'} disabled={busy&&pendingAction!=='save'}>{t(pendingAction==='save'?'保存中…':'保存连接')}</Button>
+     {draft.kind==='ssh'&&!draft.id&&<Button variant="primary" data-testid="compute-save-login" loading={pendingAction==='save-login'} disabled={connectionBusy||busy&&pendingAction!=='save-login'} onClick={()=>void save(true)}>{t(pendingAction==='save-login'?'正在保存并登录…':'保存并登录')}</Button>}
+    </div>
   </form>}
   {error&&(draft||listing||serviceProfile)&&<Notice className="compute-resource-error" severity="error" compact>{error}</Notice>}{notice&&<Notice compact>{notice}</Notice>}
  </div></Modal>{removal&&<ConfirmDialog title={t('删除保存的连接')} tone="danger" target={removal.name}

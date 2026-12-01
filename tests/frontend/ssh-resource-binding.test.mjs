@@ -1,7 +1,7 @@
 // Actual Agent/App + typed renderer clients. Only IPC answers are fixtures.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {agentHarness,deferred} from '../helpers/agent-hooks.mjs';
+import {agentHarness,deferred,memoryStorage} from '../helpers/agent-hooks.mjs';
 import {appWorkerHarness,completeComputeGuide} from '../helpers/app-worker-hooks.mjs';
 import {requestsComputeName} from '../../backend/main/compute/managed-compute-intent.mjs';
 
@@ -112,6 +112,114 @@ test('stale or unavailable SSH terminal does not create a thread or fabricate a 
 
 test('App displays actual SSH resource separately from the disconnected managed worker without activation or reconnect',async()=>{
  const selected=resource(),h=appWorkerHarness({override:(method,data,standard)=>method==='compute.resource.status'?selected:['worker.status','worker.restore'].includes(method)?{status:'disconnected',checkedAt:1}:standard(method,data)});await h.flush();const agent=h.find(n=>n.type==='./Agent').props;assert.equal(agent.computeConnected,false);assert.equal(agent.computeResource.connectionId,'connection-A');assert.match(h.text(h.find(n=>n.props?.['data-testid']==='active-ssh-resource')),/SSH.*已连接.*终端.*已关闭.*作业服务.*未连接/);assert.throws(()=>h.find(n=>n.props?.className==='connect-banner'));const footer=h.text(h.find(n=>n.type==='footer'));assert.match(footer,/SSH.*已连接.*终端/);assert.doesNotMatch(footer,/WSL 未连接|认证成功|已登录/);assert(!h.calls.some(c=>c.method==='compute.resource.activate'||c.method==='worker.connect'||c.method==='sharedTerminal.open'));h.unmount();
+});
+
+test('a newly hosted SSH service shows external jobs and their current state in Jobs and the queue',async()=>{
+ const restore={status:'disconnected',checkedAt:1},source='a'.repeat(64);
+ const hosted={kind:'ssh',name:'Shared worker',resourceId:'ssh:saved-ssh',connectionId:'connection-A',profileId:'saved-ssh',profileVersion:3,serviceReady:true};
+ const storage=memoryStorage();storage.setItem('studio.section','runs');
+ let picked=cleared(),status=restore,rows=[],pending=null;
+ const h=appWorkerHarness({storage,managedResources:[hosted],override:(method,data,standard)=>{
+  if(method==='compute.resource.status')return picked;
+  if(method==='worker.status')return status;
+  if(method==='worker.restore')return restore;
+  if(method==='compute.managed.runRecords')return pending?.promise??{sourceId:source,generation:'channel-A',serviceVersion:'current',local:[],cluster:rows};
+  if(method==='compute.managed.readRun')return {id:data.runId,status:rows[0].status};
+  if(method==='compute.managed.useForWorkflow'){
+   picked=serviceGranted();status={status:'connected',sourceId:source,sourceKind:'ssh',connectionId:hosted.connectionId,profileId:hosted.profileId,profileVersion:hosted.profileVersion};
+   return {status:'connected',workflowReady:true,connectionId:hosted.connectionId,profileId:hosted.profileId,profileVersion:hosted.profileVersion};
+  }
+  return standard(method,data);
+ }});
+ const jobs=()=>h.find(node=>node.type==='./JobsPage').props;
+ try{
+  await h.flush();
+  assert.equal(jobs().serviceSelection.connectionId,hosted.connectionId);
+  assert.deepEqual(jobs().cluster,[]);
+  rows=[{id:'external-job',name:'Job from another desktop',engine:'gpumd.md',project_id:'project',status:'running',job_id:'1729'}];
+  h.tickInterval(10000);await h.flush();
+  assert.equal(jobs().worker,true);
+  assert.equal(jobs().cluster[0].status,'running');
+  assert.match(h.text(h.find(node=>node.props?.className==='queue-strip')),/Job from another desktop/);
+  assert.equal(jobs().readOnly,true);
+  jobs().onOpen({key:'cluster:external-job',location:'cluster',run:rows[0]});await h.flush();
+  const detail=()=>h.find(node=>node.type==='./ClusterRunPage').props;
+  assert.equal(detail().id,'external-job');assert.equal(detail().readOnly,true);
+  assert.deepEqual(await detail().readRun({kind:'cluster',operation:'observation',runId:'external-job'}),{id:'external-job',status:'running'});
+  assert(!h.calls.some(call=>call.method==='worker.request'||call.method==='compute.managed.useForWorkflow'));
+  pending=deferred();h.tickInterval(10000);await h.flush();
+  assert.equal(detail().connected,true);
+  rows=[{...rows[0],status:'succeeded'}];
+  const response=pending;
+  pending=null;
+  response.resolve({sourceId:source,generation:'channel-A',serviceVersion:'current',local:[],cluster:rows});
+  await h.flush();
+  assert.equal(jobs().cluster[0].status,'succeeded');
+  assert.doesNotMatch(h.text(h.find(node=>node.props?.className==='queue-strip')),/Job from another desktop/);
+  h.find(node=>node.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();
+  jobs().serviceSelection.onUse();await h.flush();
+  assert.equal(jobs().readOnly,false);
+ }finally{h.unmount();}
+});
+
+test('the Jobs service picker ignores late rows from another SSH workspace even when it uses the same run ID',async()=>{
+ const A={kind:'ssh',name:'Workspace A',resourceId:'ssh:A',connectionId:'connection-A',profileId:'A',profileVersion:1,serviceReady:true};
+ const B={...A,name:'Workspace B',resourceId:'ssh:B',connectionId:'connection-B',profileId:'B'};
+ const late=deferred(),entered=deferred(),storage=memoryStorage();storage.setItem('studio.section','runs');
+ const reply=(id,name)=>({sourceId:id.repeat(64),generation:'channel-'+id,serviceVersion:'current',local:[],
+  cluster:[{id:'same-id',name,status:'running',engine:'gpumd.md',project_id:'project'}]});
+ const h=appWorkerHarness({storage,managedResources:[A,B],override:(method,data,standard)=>{
+  if(['worker.status','worker.restore'].includes(method))return {status:'disconnected',checkedAt:1};
+  if(method!=='compute.managed.runRecords')return standard(method,data);
+  if(data.connectionId===A.connectionId){entered.resolve();return late.promise;}
+  return reply('b',B.name+' run');
+ }});
+ const jobs=()=>h.find(node=>node.type==='./JobsPage').props;
+ try{
+  await h.flush();
+  jobs().serviceSelection.onSelect(A.connectionId);await h.flush();
+  await entered.promise;
+  jobs().serviceSelection.onSelect(B.connectionId);await h.flush();
+  assert.deepEqual(jobs().cluster.map(row=>row.name),['Workspace B run']);
+  late.resolve(reply('a','Workspace A run'));await h.flush();
+  assert.deepEqual(jobs().cluster.map(row=>row.name),['Workspace B run']);
+  jobs().serviceSelection.onSelect('');await h.flush();
+  assert.deepEqual(jobs().cluster,[]);
+  const count=h.calls.filter(call=>call.method==='compute.managed.runRecords').length;
+  h.tickInterval(10000);await h.flush();
+  assert.equal(h.calls.filter(call=>call.method==='compute.managed.runRecords').length,count);
+ }finally{h.unmount();}
+});
+
+test('an unavailable hosted service keeps its last observation and does not adopt another workspace',async()=>{
+ const A={kind:'ssh',name:'Original workspace',resourceId:'ssh:A',connectionId:'connection-A',profileId:'A',profileVersion:1,serviceReady:true};
+ const B={...A,name:'Other workspace',resourceId:'ssh:B',connectionId:'connection-B',profileId:'B'};
+ const storage=memoryStorage();storage.setItem('studio.section','runs');
+ let resources=[A],runStatus='running';
+ const h=appWorkerHarness({storage,managedResources:()=>resources,override:(method,data,standard)=>{
+  if(['worker.status','worker.restore'].includes(method))return {status:'disconnected',checkedAt:1};
+  if(method==='compute.managed.runRecords')return {sourceId:'a'.repeat(64),generation:'channel-A',serviceVersion:'current',local:[],
+   cluster:[{id:'old-job',name:'Last remote job',status:runStatus,engine:'gpumd.md',project_id:'project'}]};
+  return standard(method,data);
+ }});
+ const jobs=()=>h.find(node=>node.type==='./JobsPage').props;
+ const reads=()=>h.calls.filter(call=>call.method==='compute.managed.runRecords').map(call=>call.data.connectionId);
+ try{
+  await h.flush();
+  assert.equal(jobs().cluster[0].status,'running');
+  resources=[{...A,serviceReady:false,verificationPending:true}];h.render();await h.flush();
+  assert.equal(jobs().servicePhase,'unavailable');assert.equal(jobs().observations.cluster.stale,true);
+  assert.equal(jobs().cluster[0].name,'Last remote job');assert.equal(jobs().canOpen('cluster'),false);
+  resources=[B];h.render();await h.flush();
+  assert.equal(jobs().serviceSelection.connectionId,A.connectionId);
+  assert.equal(jobs().canOpen('cluster'),false);
+  const before=reads();
+  h.tickInterval(10000);await h.flush();
+  assert.deepEqual(reads(),before);
+  runStatus='failed';resources=[A,B];h.render();await h.flush();
+  assert.equal(jobs().cluster[0].status,'failed');assert.equal(jobs().observations.cluster.stale,false);
+  assert(reads().every(id=>id===A.connectionId));
+ }finally{h.unmount();}
 });
 
 test('App footer reflects selected SSH Agent ownership, unknown state and exit without changing worker connectivity',async()=>{

@@ -113,12 +113,13 @@ export async function frontendResourceConsoleCases({check}) {
     const console=page.getByTestId('compute-resource-console'),refresh=console.getByTestId('compute-console-refresh');
     const local=console.locator('[data-resource-key="wsl:profile-local:3"]');
     await local.waitFor();
-    await page.waitForFunction(()=>!document.querySelector('[data-testid="compute-console-refresh"]').disabled);
+    await page.waitForFunction(()=>document.querySelector('[data-testid="compute-console-refresh"]:not([aria-busy="true"])'));
     await page.evaluate(()=>{
       const f=window.__test,standard=window.studio.invoke,local=f.consoleSnapshot.resources[2];
       local.localGeneration=null;local.service.status='offline';
       window.studio.invoke=async(method,data)=>{
         if(f.failConsoleRead&&['compute.console.snapshot','compute.console.refresh'].includes(method))throw Error('Synthetic status failure');
+        if(f.holdConsoleRead&&method==='compute.console.refresh')await new Promise(resolve=>{f.finishConsoleRead=resolve;});
         return standard(method,data);
       };
     });
@@ -131,6 +132,8 @@ export async function frontendResourceConsoleCases({check}) {
     await refresh.click();
     const error=console.getByTestId('compute-console-read-error');
     await error.waitFor();
+    assert.equal(await refresh.count(),1);
+    assert.equal(await console.locator('.compute-console-heading').getByTestId('compute-console-refresh').count(),0);
     assert.match(await error.innerText(),/暂时无法获取最新状态；保留最近观测。/);
     assert.equal(await console.getAttribute('data-observation'),'stale');
     assert.equal(await local.getAttribute('aria-current'),'true');
@@ -138,10 +141,15 @@ export async function frontendResourceConsoleCases({check}) {
     assert.equal(await attach.isDisabled(),true);
     await capture('compute-resource-console-stale-read');
     await page.evaluate(()=>{
-      const f=window.__test;f.failConsoleRead=false;f.consoleSnapshot.checkedAt+=1000;
+      const f=window.__test;f.failConsoleRead=false;f.holdConsoleRead=true;f.consoleSnapshot.checkedAt+=1000;
     });
-    await error.getByRole('button',{name:'重试',exact:true}).click();
+    await error.getByRole('button',{name:'重试读取状态',exact:true}).press('Enter');
+    const reading=error.getByRole('button',{name:'正在读取状态…',exact:true});
+    await reading.waitFor();assert.equal(await reading.getAttribute('aria-busy'),'true');
+    await page.waitForFunction(()=>typeof window.__test.finishConsoleRead==='function');
+    await page.evaluate(()=>{window.__test.holdConsoleRead=false;window.__test.finishConsoleRead();});
     await error.waitFor({state:'detached'});
+    assert.equal(await refresh.evaluate(node=>node===document.activeElement),true);
     assert.equal(await console.getAttribute('data-observation'),'complete');
     assert.equal(await local.getAttribute('aria-current'),'true');
     assert.notEqual(await console.locator('.compute-console-heading time').getAttribute('datetime'),timestamp);
@@ -212,7 +220,7 @@ export async function frontendResourceConsoleCases({check}) {
     await capture('compute-resource-console-dark');
 
     const serviceLease=detail.locator('li').filter({hasText:'相变数据核验'});
-    await page.waitForFunction(()=>!document.querySelector('[data-testid="compute-console-refresh"]')?.disabled);
+    await page.waitForFunction(()=>document.querySelector('[data-testid="compute-console-refresh"]:not([aria-busy="true"])'));
     const showServiceWithTerminal=terminalStatus=>page.evaluate(status=>{
       const f=window.__test,resource=f.consoleSnapshot.resources[0];
       const allocation=resource.channels.find(channel=>channel.leaseId==='lease-k');
