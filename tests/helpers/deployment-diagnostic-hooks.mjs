@@ -1,6 +1,6 @@
 // Actual DeploymentPanel hooks with controlled promises; no worker/model/UI process.
 import fs from 'node:fs';
-import {fixtureControlModule,fixtureNotice} from './frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureNotice,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 import ts from 'typescript';
 import * as deployment from "../../contracts/compute/deployment.mjs";
 import * as taskFields from '../../contracts/workflows/task-fields.mjs';
@@ -46,7 +46,9 @@ export function deploymentHarness({initial=deploymentFixture(),override,properti
   throw Error('Unexpected deployment fixture request '+method);
  };
  const invoke=async(method,data)=>{calls.push({method,data});return override?override(method,data,standard):standard(method,data);};
+ const operationDiagnostics=loadOperationDiagnostics(invoke);
  const require=name=>{
+  if(name==='../../api/operation-diagnostics')return operationDiagnostics;
   if(name==='../../ui/Notice')return {default:fixtureNotice};
   const control=fixtureControlModule(name);if(control)return control;
   if(name==='react')return {useState,useRef,useEffect,useMemo};

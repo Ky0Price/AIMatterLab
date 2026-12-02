@@ -191,8 +191,10 @@ def readonly_render_checks(graph,state,receipt,derived,source,directory):
  if not first.startswith(prefix) or not separator:raise ValueError('Saved source lacks the canonical source binding; rerender and review required')
  header=json.loads(first[len(prefix):]);binding=header.get('composition',{})
  if binding.get('schema')!='studio.composition/1' or binding.get('graph_sha256')!=hashlib.sha256(encoded(graph)).hexdigest() or binding.get('body_sha256')!=hashlib.sha256(body.encode('utf8')).hexdigest():raise ValueError('Saved graph/source binding differs; rerender and review required')
- if Path(header.get('root','')).resolve()!=Path(source['root']).resolve():raise ValueError('Saved renderer source differs from the registered pyGAS source')
- required=('base/colvar.py','base/bias.py','base/switch.py','base/neighbor.py','tools/graph_workflow.py','tools/cv_bias_gui_server.py')
+ from studio_worker.tools.pygas_sources import AUTHORING_SOURCES,source_path
+ root=Path(source['root']).resolve()
+ if Path(header.get('root','')).resolve()!=root:raise ValueError('Saved renderer source differs from the registered pyGAS source')
+ required=tuple(source_path(root,name) for name in AUTHORING_SOURCES)
  files=header.get('files',{});current=receipt['source']['files']
  if not isinstance(files,dict) or any(not current.get(name) or files.get(name)!=current[name] for name in required) or any(name in current and current[name]!=sha for name,sha in files.items()):raise ValueError('Saved graph/source uses a stale library contract; rerender and review required')
  if 'catalog_files' in header and header['catalog_files']!=current:raise ValueError('Saved settings/catalog source changed; rerender and review required')

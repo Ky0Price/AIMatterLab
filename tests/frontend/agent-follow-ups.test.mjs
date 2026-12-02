@@ -236,7 +236,7 @@ test('moving a file-only message to a full draft keeps the queue and restores it
   h.click('agent-queued-to-draft');await h.flush();
   assert.equal(h.calls.filter(call=>call.method==='agent.queue'&&call.data.action==='remove').length,0);
   assert(find(h,'agent-queued-message'));
-  assert(h.find(node=>node.props?.children==='每条消息最多添加 8 个附件。'));
+  assert(h.find(node=>typeof node.props?.children==='string'&&/每条消息最多添加 8 个附件。 \[[^\]]+@chat\.queue-remove\]/.test(node.props.children)));
   h.find(node=>node.props?.['aria-label']==='移除附件 '+fill[7].name).props.onClick();
   await h.flush();h.click('agent-queued-to-draft');await h.flush();
   assert.throws(()=>find(h,'agent-queued-message'));

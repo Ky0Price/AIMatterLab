@@ -5,6 +5,7 @@ import DeveloperComputeOptions from './DeveloperComputeOptions';
 import {configuredApprovalMode} from './approval-options';
 import {useEffect,useRef,useState} from 'react';
 import {PanelsTopLeft,Palette,Languages,Brain,Server,BookOpen,Save,RefreshCw} from 'lucide-react';
+import {markOperationError} from '../../api/operation-diagnostics';
 import {invoke} from '../../api/studio';
 import {type Settings} from '../../../contracts/dto/settings';
 import {t,setLanguage} from "../../ui/i18n";
@@ -71,7 +72,7 @@ export default function SettingsPage({updates,settings,layoutKey='agentLayout',o
    if(savedToast.current!==null)dismiss(savedToast.current);
    savedToast.current=show({message:t('设置已保存'),testId:'settings-save-feedback'});
   }catch(e){
-   if(mounted.current&&sequence===saveSequence.current)onError(e);
+   if(mounted.current&&sequence===saveSequence.current)onError(markOperationError('settings.save',e));
   }finally{
    savingRef.current=false;
    if(mounted.current&&sequence===saveSequence.current){onSavingChange?.(false);setSaving(false);}

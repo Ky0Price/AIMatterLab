@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
@@ -33,6 +34,18 @@ export function frontendComponentLoader(overrides = {}, localStorage) {
 
 export function loadFrontendI18n(localStorage) {
  return frontendComponentLoader({}, localStorage)('frontend/ui/i18n.ts');
+}
+
+const operationDiagnosticsSource = fs.readFileSync(new URL('../../frontend/api/operation-diagnostics.ts',import.meta.url),'utf8');
+const operationDiagnosticsCompiled = ts.transpileModule(operationDiagnosticsSource,{compilerOptions:{
+ module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,
+}}).outputText;
+
+export function loadOperationDiagnostics(invoke) {
+ const module = {exports:{}};
+ const resolve = name => name==='./studio' ? {invoke} : require(fileURLToPath(new URL(name,new URL('../../frontend/api/',import.meta.url))));
+ new Function('require','module','exports','window',operationDiagnosticsCompiled)(resolve,module,module.exports,{studio:invoke?{}:undefined});
+ return module.exports;
 }
 
 export function fixtureDisclosure({summary, summaryProps, forceOpen, children, ...props}) {

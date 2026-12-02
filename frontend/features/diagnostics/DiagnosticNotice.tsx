@@ -2,6 +2,7 @@ import type {ReactNode} from 'react';
 import {createDiagnostic,diagnosticContext,diagnosticCurrent,diagnosticPending,diagnosticPhase,diagnosticSeverity,diagnosticSummary,type UiDiagnostic} from "./ui-diagnostics.mjs";
 import {diagnosticRepairRequest,type DiagnosticRepairRequest} from './repair-request.mjs';
 import {sanitizeTranscript} from '../../../contracts/agent/transcript-sanitizer.mjs';
+import {operationErrorReference} from '../../api/operation-diagnostics';
 import Notice from '../../ui/Notice';
 import Disclosure from '../../ui/Disclosure';
 import {t} from "../../ui/i18n";
@@ -14,12 +15,13 @@ export default function DiagnosticNotice({record,historical=false,phase='failed'
   <div className="diagnostic-facts">
    {context&&<p className="diagnostic-context"><span>{context.taskName||t('当前流程')} · {t(({save:'保存部署',prepare:'准备提交草稿',execute:'确认部署并执行'} as Record<string,string>)[context.operation]||context.operation)}</span><span>{context.targetName||t('所选目标')} · {t(context.target==='cluster'?'集群':'本机')} · {t('参数版本')} {context.parameterRevision}</span></p>}
    <small>{record.observedAt?new Date(record.observedAt).toLocaleString():t('来自作业记录')}</small>
+   {record.operationReference&&<small>{t('操作编号')} <code data-testid="diagnostic-operation-reference">{record.operationReference}</code></small>}
   </div>
   <Disclosure summary={t('完整原始诊断')}><pre className="diagnostic-raw">{sanitizeTranscript(record.raw)}</pre>{context&&<pre className="diagnostic-raw">{JSON.stringify(sanitizeTranscript({context,resolution:record.resolution}),null,2)}</pre>}{record.stack&&record.stack!==record.raw&&<pre className="diagnostic-raw">{sanitizeTranscript(record.stack)}</pre>}</Disclosure>
   {onRepair&&<button className="button" data-testid="diagnostic-repair" onClick={onRepair}>{t('交给 Agent 修复')}</button>}
  </Notice>;
 }
-export function InlineDiagnostic({error,summary}:{error:unknown;summary?:string}){return <DiagnosticNotice record={createDiagnostic(error)} summary={summary}/>;}
+export function InlineDiagnostic({error,summary}:{error:unknown;summary?:string}){return <DiagnosticNotice record={createDiagnostic(error,null,'error',operationErrorReference(error))} summary={summary}/>;}
 export function DeploymentDiagnostics({records,task,config,run,onRepair}:{records:UiDiagnostic[];task:any;config:any;run?:any;onRepair?:(request:DiagnosticRepairRequest)=>void}){
  const pending=records.filter(record=>diagnosticPending(diagnosticPhase(record,task)));
  const current=records.filter(record=>diagnosticCurrent(record,task,config)&&!pending.includes(record)).at(-1);

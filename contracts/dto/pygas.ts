@@ -11,7 +11,7 @@ export type FrameworkNodeKind='input'|'collect'|'output'|'reduce';
 
 export interface EmbeddedEditorHint{editor:string;shape?:(number|null)[];options?:(string|null)[];serializer?:string;tensor_dtype?:string;basic?:boolean;units?:string;provenance:{kind:string;sha256:string;source:string}}
 
-export interface ParamDefinition{editor_hint?:EmbeddedEditorHint;name:string;default:string;required:boolean;annotation:string;is_module_param:boolean;type_hint:string;default_is_literal:boolean;default_value:unknown}
+export interface ParamDefinition{editor_hint?:EmbeddedEditorHint;graph_supplied?:'settings.atoms_path';name:string;default:string;required:boolean;annotation:string;is_module_param:boolean;type_hint:string;default_is_literal:boolean;default_value:unknown}
 
 export interface SourceLocation{name:string;line:number;sha256:string}
 
@@ -23,7 +23,7 @@ export interface SettingsField{key:string;location:string;group:string;type:stri
 
 export interface SettingsSchema{status:string;source_files:Record<string,string>;fields:SettingsField[];scope?:string}
 
-export interface CatalogResponse{settings_schema?:SettingsSchema;ports?:{status:string;source_sha256?:string;classes?:Record<string,Ports>;runtime_ports?:Record<string,string>;templates?:Record<string,Record<string,Ports>>;multiple_inputs?:[string,string][];compatible_pairs?:[string,string][];reductions?:string[];reason?:string};schema_version:1;status:string;scope:string;source:SourceReceipt;catalog:Record<LibraryKind,CatalogEntry[]>;validation:string}
+export interface CatalogResponse{settings_schema?:SettingsSchema;ports?:{status:string;source_path?:string;source_sha256?:string;classes?:Record<string,Ports>;runtime_ports?:Record<string,string>;templates?:Record<string,Record<string,Ports>>;multiple_inputs?:[string,string][];compatible_pairs?:[string,string][];reductions?:string[];reason?:string};schema_version:1;status:string;scope:string;source:SourceReceipt;catalog:Record<LibraryKind,CatalogEntry[]>;validation:string}
 
 export interface GraphNode{id:string;kind:string;class_name?:string;params?:Record<string,unknown>;output_size?:number;[name:string]:unknown}
 

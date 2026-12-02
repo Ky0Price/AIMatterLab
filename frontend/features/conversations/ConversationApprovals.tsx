@@ -4,6 +4,7 @@ import Disclosure from '../../ui/Disclosure';
 import Notice from '../../ui/Notice';
 import {t} from '../../ui/i18n';
 import {invoke} from '../../api/studio';
+import {operationErrorMessage} from '../../api/operation-diagnostics';
 import type {ConversationApproval,ConversationApprovalOwner} from '../../../contracts/dto/conversation-approvals';
 import type {TypedInvoke} from '../../../contracts/dto/ipc';
 
@@ -30,7 +31,7 @@ export default function ConversationApprovals({provider,threadId}:ConversationAp
  async function revoke(id:string){
   setRevoking(true);
   try{setRows(await request('conversation.revokeApproval',{provider,threadId,id}));setError('');}
-  catch{setError(t('撤销审批失败，请重试。'));}
+  catch(error){setError(operationErrorMessage('chat.approval-revoke',error,t('撤销审批失败，请重试。')));}
   finally{setRevoking(false);}
  }
  return <Disclosure className="agent-option-section" summary={t('会话审批')} data-testid="conversation-approvals">

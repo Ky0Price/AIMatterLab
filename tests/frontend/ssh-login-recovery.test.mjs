@@ -50,6 +50,41 @@ test('failure before a connection ID exposes an explicit retry with the original
   assert.equal(h.id('ssh-connection-status').props.children,'正在认证');assert(!h.find(n=>n.props?.['data-testid']==='ssh-error-code'));assert.deepEqual(authorizationCalls(h),[]);
  }finally{h.unmount();}
 });
+test('the initiating managed SSH action and explicit retry have different edge IDs',async()=>{
+ let opens=0;
+ const f=fixture({props:{request:{nonce:'request',profileId:'profile',version:1,operationId:'compute.profile-connect'}},
+  open:()=>{if(++opens===1)throw Error('terminal_start_failed PRIVATE_START_DETAIL');
+   return {...pending,status:'unavailable',error:{code:'ssh_master_unavailable'}};}}),{h}=f;
+ try{
+  await h.flush();await h.tick(2000);
+  assert.match(h.id('ssh-error-operation').props.children,/@compute\.profile-connect$/);
+  assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),[
+   {edgeId:'compute.profile-connect',message:'terminal_start_failed'}
+  ]);
+  h.click('ssh-login-retry');await h.flush();
+  assert.match(h.id('ssh-error-operation').props.children,/@terminal\.ssh-retry$/);
+  assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),[
+   {edgeId:'compute.profile-connect',message:'terminal_start_failed'},
+   {edgeId:'terminal.ssh-retry',message:'ssh_master_unavailable'}
+  ]);
+  assert(h.calls.filter(call=>call.method==='compute.sshConnection.open').every(call=>!Object.hasOwn(call.data,'operationId')));
+ }finally{h.unmount();}
+});
+test('explicit SSH authentication confirmation records its safe code and leaves polling unscoped',async()=>{
+ const manual={...pending,capabilities:{...pending.capabilities,manualHandoff:true}};
+ const f=fixture({open:()=>manual,complete:()=>{throw Error('ssh_authentication_unconfirmed PRIVATE_AUTHENTICATION_TEXT');},
+  status:()=>({connection:manual,login:{status:'waiting_authentication'}})}),{h}=f;
+ try{
+  await h.flush();await h.tick(700);
+  assert(!h.calls.some(call=>call.method==='diagnostics.frontendError'));
+  h.click('ssh-publish-resource');await h.flush();
+  assert.match(h.id('ssh-error-operation').props.children,/@terminal\.ssh-confirm-login$/);
+  await h.tick(700);
+  assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),[
+   {edgeId:'terminal.ssh-confirm-login',message:'ssh_authentication_unconfirmed'}
+  ]);
+ }finally{h.unmount();}
+});
 test('an unknown completion is observed read-only and its late exact shell is adopted without another SSH request',async()=>{
  const f=fixture({complete:()=>{throw Error('terminal_login_unknown');}}),{h}=f;
  try{await h.flush();assert.equal(f.postCount(),1);assert.equal(f.errors[0].code,'terminal_login_unknown');assert.equal(f.errors[0].action,'compute.sshConnection.completeLogin');assert.equal(h.id('ssh-error-code').props.children,'terminal_login_unknown');f.setStatus(complete);h.click('ssh-login-refresh');await h.flush();await h.tick(700);assert.equal(shellChannel(h).props.shell.sessionId,shell.sessionId);assert(h.id('ssh-publish-resource'));assert.equal(f.postCount(),1);assert.equal(f.resources.length,0);assert.deepEqual(publishCalls(h),[]);assert(!h.calls.some(c=>['compute.sshConnection.openShell','sharedTerminal.owner','compute.sshService.owner','compute.sshService.connect'].includes(c.method)));assert.equal(h.calls.filter(c=>c.method==='compute.sshConnection.open').length,1);assert(h.calls.filter(c=>c.method==='compute.sshConnection.loginStatus').every(c=>c.data.requestId==='request'));}finally{h.unmount();}

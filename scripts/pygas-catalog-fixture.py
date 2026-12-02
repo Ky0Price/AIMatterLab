@@ -26,7 +26,7 @@ def main():
     hints = json.loads((ROOT / "backend/worker/studio_worker/pygas-editor-hints.json").read_text(encoding="utf-8"))
     files = set(hints["source_files"]) | set(hints["settings_schema"]["source_files"]) | {"tools/cv_bias_gui_server.py"}
     revision = next(row for row in hints["reviewed_revisions"] if row["commit"] == REVISION)
-    for dependencies in revision.get("required_helpers", {}).values():
+    for dependencies in revision.get("dependencies", {}).values():
         files.update(dependencies)
     with tempfile.TemporaryDirectory() as folder:
         for name in sorted(files):

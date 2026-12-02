@@ -7,6 +7,7 @@ import {useConfirm} from '../../ui/ConfirmDialog';
 import {useEffect,useRef,useState} from 'react';
 import {Play,Sparkles} from 'lucide-react';
 import {EmptyState,ErrorState,LoadingState} from '../../ui/States';
+import {markOperationError,type OperationId} from '../../api/operation-diagnostics';
 import {api} from '../../api/worker';
 import {ObservedRead} from '../../api/observed-read.mjs';
 import type {ClusterRun,ManagedRunReader} from '../../../contracts/dto/runs';
@@ -108,10 +109,10 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
   const action=runConnectionAction(error);
   if(action)setConnection({scope,action});
  }
- function reportActionError(error:unknown){
-  const action=runConnectionAction(error);
+ function reportActionError(error:unknown,edgeId:OperationId){
+  const action=runConnectionAction(error),diagnostic=markOperationError(edgeId,error);
   if(action)setConnection({scope,action});
-  else onError(error);
+  else onError(diagnostic);
  }
 
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;inspection.current=null;operation.current=null;};},[]);
@@ -167,7 +168,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
   finally{if(inspection.current===target){inspection.current=null;setChecking(null);}}
  }
 
- async function perform(label:string,action:()=>Promise<ClusterRun>,revising=false){
+ async function perform(edgeId:OperationId,label:string,action:()=>Promise<ClusterRun>,revising=false){
   if(!current()||!writable.current||operation.current===target||askingAction.current)return;
   prioritizeExplicitRead();
   inspection.current=null;
@@ -181,7 +182,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
    if(!next?.id||!revising&&next.id!==activeId)throw Error(t('作业服务返回的记录与所选作业不一致。'));
    if(revising)setRevision({origin,id:next.id});
    accept(next,scopeFor(next.id));
-  }catch(error){if(current())reportActionError(error);}
+  }catch(error){if(current())reportActionError(error,edgeId);}
   finally{if(operation.current===target){operation.current=null;setOperationLabel(null);}}
  }
  async function requestAction(kind:'submit'|'cancel'){
@@ -200,11 +201,11 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
   }finally{askingAction.current=false;}
   if(!canContinue())return;
   const endpoint=submitting?'/api/cluster/submit':'/api/cluster/cancel';
-  await perform(t(submitting?'正在提交到集群…':'正在取消并核对作业…'),()=>api<ClusterRun>('POST',endpoint,{run_id:activeId,...observedRunRevision(run.action_revision)},undefined,expectedSourceId));
+  await perform(submitting?'run.cluster-submit':'run.cluster-cancel',t(submitting?'正在提交到集群…':'正在取消并核对作业…'),()=>api<ClusterRun>('POST',endpoint,{run_id:activeId,...observedRunRevision(run.action_revision)},undefined,expectedSourceId));
  }
  function revise(){
   if(!run||run.superseded_by)return;
-  void perform(t('正在保存修订…'),async()=>{
+  void perform('run.cluster-revise',t('正在保存修订…'),async()=>{
    const value=JSON.parse(revised);
    const changes=Object.fromEntries(['name','engine','max_seconds','resources','inputs','remote_inputs','parameters'].filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]));
    const expected=observedRunRevision(editor?.revision);

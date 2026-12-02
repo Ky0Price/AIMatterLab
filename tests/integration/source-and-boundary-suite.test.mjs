@@ -54,6 +54,35 @@ test('source discovery checks real entry points, de-duplicates, records hashes w
  const list=discoverSources({cwd:path.join(tmp,'studio'),roots:[root,root]});assert.equal(list.length,1);assert.deepEqual(discoverSources({cwd:path.join(tmp,'studio'),roots:[root],ids:[]}),[]);assert.equal(discoverSources({roots:[root],ids:['pygas']}).length,1);assert.equal(list[0].files.length,3);assert.equal(list[0].files[0].sha256.length,64);assert.match(sourceContext(list),/inspect_source_project/);assert.match(sourceContext(list),/render_pygas_workflow/);fs.unlinkSync(path.join(root,'base/colvar.py'));assert.equal(discoverSources({roots:[root]}).length,0);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
+test('source discovery binds packaged pyGAS implementations without compatibility shims',()=>{
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'studio-source-'));
+ try{
+  const root=path.join(tmp,'pygas');
+  const paths=['pyproject.toml','pygas/__init__.py','pygas/base/colvar.py','pygas/tools/graph_workflow.py','pygas/tools/catalog.py'];
+  for(const relative of paths){
+   const target=path.join(root,relative);
+   fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,'fixture');
+  }
+  const [source]=discoverSources({roots:[root],ids:['pygas']});
+  assert.deepEqual(source.files.map(file=>file.name),paths.filter(relative=>relative!=='pygas/__init__.py'));
+  fs.unlinkSync(path.join(root,'pygas/tools/catalog.py'));
+  assert.deepEqual(discoverSources({roots:[root],ids:['pygas']}),[]);
+ }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+test('the composer binds compiler ports to either reviewed source path',async()=>{
+ const source=fs.readFileSync(new URL('../../frontend/features/pygas/pygas-composer-state.ts',import.meta.url),'utf8');
+ const {outputText}=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}});
+ const {catalogGraphContract}=await import('data:text/javascript;base64,'+Buffer.from(outputText).toString('base64'));
+ const catalog=JSON.parse(fs.readFileSync(new URL('../fixtures/pygas-renderer-catalog.json',import.meta.url),'utf8'));
+ const legacy='tools/graph_workflow.py',packaged='pygas/tools/graph_workflow.py';
+ assert.equal(catalogGraphContract(catalog,'metad').source.name,legacy);
+ catalog.ports.source_path=packaged;
+ catalog.source.files[packaged]=catalog.source.files[legacy];
+ delete catalog.source.files[legacy];
+ assert.equal(catalogGraphContract(catalog,'metad').source.name,packaged);
+ catalog.source.files[packaged]='0'.repeat(64);
+ assert.equal(catalogGraphContract(catalog,'metad'),undefined);
+});
 });
 
 await __describe("compute-domain-boundary", async () => {

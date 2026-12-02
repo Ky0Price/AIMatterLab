@@ -67,6 +67,10 @@ pnpm run pack
 
 在「数据资产」使用 ASE 结构工坊生成 bulk/molecule；Agent 工具还可导入文件、创建表面和显式坐标。结果为保存后重新加载检查的 extxyz 资产，附 ASE 版本、配方、参考默认值及轻量预览。让 Agent 读取本地 pyGAS CV 目录，使用真实图编译器生成可执行代码，并在原会话流程中持续修改；代码构建与计算仍需审阅执行。
 
+要在 AIMatterLab 中使用 pyGAS 0.2，请在「设置 → 科学资源与技能」登记 pyGAS 仓库根目录，再打开 CV/Bias 组合编辑器。工作台按登记的源码显示类库、端口和设置，也支持已登记的旧版仓库目录。若更新 pyGAS 后已有组合提示源码变化，打开原组合并重新生成构建源码，核对保存的参数和选用的输入文件，再执行构建和模型验证。
+
+在 pyGAS 0.2 组合图中，`EnvSim` 使用工作流设置选定的结构。旧组合若为 `EnvSim.atoms_path` 单独选择了结构，请先核对两处设置，再清除节点中的旧覆盖值。`EnvSim.ref_path` 继续用于选择参考环境。
+
 「设置 → 数据源」可配置 Materials Project API key，使用系统加密保存。之后在数据资产按化学式/MP-ID 检索、选择目标晶相、经 ASE 校验导入，保留 MP ID/来源/哈希。未配置 key 时真实查询为 blocked，仍可用 ASE。参数建议保留用户条件，标记事实、参考默认值和试算建议；不能从结构确定的科学意图才需要讨论。
 
 两轮改进与验证范围见 [v0.14](docs/releases/v0.14.md)、[v0.15](docs/releases/v0.15.md)。
@@ -103,7 +107,7 @@ pnpm run pack
 
 ## 验证与源码
 
-人工核对按钮、输入框与页签时，可用 `pnpm run review:frontend-fsm` 生成离线状态机画布，按节点或具体转移记录结果。已生成的画布入口和控件分类见[控件走查说明](docs/development/frontend-button-review-20261201.md)。
+人工核对按钮、输入框与页签时，使用[前端状态机画布](developer/frontend-state-machine.html)，按节点或具体连线记录结果。更新前端后，按[前端状态机核验标准](developer/README.md#前端状态机与核验)维护模型并重新生成画布。
 
 ```powershell
 pnpm test

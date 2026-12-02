@@ -16,6 +16,7 @@ import {ObservedRead,type ReadObservation} from "../../api/observed-read.mjs";
 import {useEffect,useId,useRef,useState} from 'react';
 import {appendLogChunks} from './log-buffer.mjs';
 import {Play,Square,ShieldCheck,Download,Files,RotateCw} from 'lucide-react';
+import {markOperationError,operationErrorMessage,type OperationId} from '../../api/operation-diagnostics';
 import {api} from '../../api/worker';
 import {invoke} from '../../api/studio';
 import type {ManagedRunReader,Run} from '../../../contracts/dto/runs';
@@ -138,7 +139,8 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
  },[identity,workflowBound]);
  useEffect(()=>{if(!connected||!terminal(run.status))terminalLogRead.current=false;logReader.current?.setConnected(connected&&!terminalLogRead.current);},[connected,run.status]);
  useEffect(()=>{if(run.status!=='ready')setLock('');},[run.status]);
- async function action(name:string){
+ const actionEdges={validate:'run.validate',submit:'run.submit',cancel:'run.cancel',reconcile:'run.reconcile-stop'} satisfies Record<string,OperationId>;
+ async function action(name:keyof typeof actionEdges){
   const confirms=name==='submit'||name==='cancel';
   const allowed=()=>{
    const current=workflowRunRef.current;
@@ -167,10 +169,14 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
   try{
    if(name==='submit')setLock(run.id);
    const result=await runRequest<Run>(name,{run_id:run.id,...confirms?observedRunRevision(run.action_revision):{}});
-   if(!current())return;setActionMessage(result.reconciliation?.message||result.cancellation?.message||'');
+   if(!current())return;
+   const message=result.reconciliation?.message||result.cancellation?.message||'';
+   const uncertain=result.cancellation?.status==='unconfirmed'||result.reconciliation?.status==='blocked';
+   if(name==='validate'&&result.validation?.status==='failed')onError(markOperationError(actionEdges.validate,result.validation.message||tr('输入验证失败')));
+   setActionMessage(message&&uncertain?operationErrorMessage(actionEdges[name],message):message);
    await onRefresh();
   }catch(e){
-   if(!current())return;onError(e);
+   if(!current())return;onError(markOperationError(actionEdges[name],e));
    if(name==='submit'){
     try{const latest=await runRequest<Run>('status',{run_id:run.id});if(current()&&latest.status==='ready')setLock('');}catch{}
    }
@@ -185,7 +191,7 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
   try{const r=readRun?await readRun<RunArtifactList>({kind:'local',operation:'artifacts',runId:run.id}):
     await runRequest<RunArtifactList>('collect',{run_id:run.id});
    if(!current())return;if(r.run!==run.id||!Array.isArray(r.artifacts))throw Error('产物列表响应与当前作业不匹配');setFiles(r.artifacts);observed.loaded=true;setCollectionState('passed');}
-  catch(e){if(!current())return;setCollectionState('error');setCollectionError(e instanceof Error?e.message:String(e));}
+  catch(e){if(!current())return;setCollectionState('error');setCollectionError(manual?operationErrorMessage('run.refresh-artifacts',e):e instanceof Error?e.message:String(e));}
   finally{if(current())observed.pending=false;}
  }
  async function openFile(name:string){

@@ -24,6 +24,23 @@ export function reviseResources(graph) {
     if (!edge) state.edges.push(edge = {kind, button, to, cases: []});
     edge.cases.push({fromVariant, toVariant, when, gain, src, ...(otherSources?.length?{otherSources}:{})});
   }
+  const graphSupplied=source('features/pygas/PygasComposer.tsx','if(param.graph_supplied)');
+  const clearOverride=source('features/pygas/PygasComposer.tsx','<output>{JSON.stringify(value)}</output><Button');
+  const parameterView=variant('work.pygas_node');
+  const parameterDetails={
+    see:parameterView.see+'。继承工作流结构的参数会显示来源，历史覆盖值显示在该参数旁。',
+    can:parameterView.can+'。可以清除历史覆盖值，让节点沿用工作流结构。',
+    src:source('features/pygas/PygasComposer.tsx','function parameter(node:')
+  };
+  Object.assign(parameterView,parameterDetails);
+  Object.assign(owner.get('work.pygas_node'),parameterDetails);
+  add('work.pygas','work.pygas_node','点击节点 / 定位缺项','nav',
+    '已核对的 pyGAS 目录声明 EnvSim 的 atoms_path 由图提供，用户打开该节点。',
+    '节点显示结构来自工作流设置。已有的参数覆盖会显示原值，没有覆盖时隐藏清除按钮。',graphSupplied);
+  add('work.pygas_node','work.pygas_node','显式使用该数据默认值 / 清除覆盖值','action',
+    '节点继承工作流结构，旧草稿仍含 atoms_path 覆盖值，且当前没有保存操作。',
+    '点击「清除覆盖值」后移除这个节点的旧值，继续使用工作流选定的结构。其余草稿保留，等待用户保存。',clearOverride,
+    [source('features/pygas/PygasComposer.tsx','function unset(')]);
   const applyJson=source('features/compute/ProjectAuthorizationForm.tsx','onClick={applyJson}');
   add('app.projNew','app.projNew','应用 JSON','action','高级 JSON 授权缺少绝对输入目录','点击后显示缺失输入目录的字段错误，保留可编辑的授权草稿。',applyJson);
   add('app.projNew','app.projNew','应用 JSON','action','高级 JSON 授权有效','将 JSON 中的名称和授权范围同步到表单。用户仍可核对并决定是否保存。',applyJson);
@@ -76,10 +93,16 @@ export function reviseResources(graph) {
   const connections = marker => source('features/compute/ComputeConnectionChooser.tsx',marker);
   rename('ops.chooser','添加 SSH 集群','手动填写 SSH',connections('data-testid="compute-choice-ssh"'));
   rename('ops.chooser','导入已有连接','导入已有 SSH',connections('data-testid="compute-import-ssh"'));
+  const connectSaved=connections("'saved-ssh':'saved-wsl'");
+  const sshConnect=owner.get('ops.chooser').edges.find(e=>e.button==='连接／恢复 SSH 连接／查看连接');
+  for(const item of sshConnect.cases)Object.assign(item,{when:'列表显示保存的 SSH 档案，且对应连接按钮可用。',src:connectSaved});
+  add('ops.chooser','ops.wsl.loading','连接本地 WSL','action','列表显示保存的 WSL 档案，且该行的「连接」按钮可用。','按该行的档案 ID 和版本读取连接。收到匹配回执后进入 WSL 连接向导；读取失败时留在选择器并显示原因。',connectSaved);
   const imports = owner.get('ops.chooser').edges.find(e => e.button === '导入已有 SSH');
   for (const c of imports.cases) Object.assign(c,{when:'普通连接选择器或 SSH 引导中，连接列表已就绪。',gain:'只读查询本机已有 SSH 来源，随后选择一项填入表单。'});
   const resources = marker => source('features/compute/ComputeResourceConsole.tsx',marker);
   rename('ops.resources','重试','重试读取状态',resources('const refreshStatus='));
+  Object.assign(variant('ops.resources.readError'),{see:'无法读取计算资源状态。手动刷新失败时显示该操作的报错编号。'});
+  Object.assign(variant('ops.resources.stale'),{see:'保留上次观测；实时状态不可用。手动刷新失败时显示该操作的报错编号。'});
   for (const state of graph.states.filter(s => s.id.startsWith('ops.cluster'))) {
     const step = source('features/cluster/ClusterPage.tsx','data-testid={\'cluster-ready-\'+key}');
     for (const [old,label] of [['SSH 连接／SSH 认证','SSH 连接'],['环境探测／调度器探测','环境探测'],['队列与环境／队列策略','队列与环境']]) rename(state.id,old,label,step);
@@ -274,10 +297,10 @@ export function reviseResources(graph) {
   // Remap baseline receipts for rows replaced or split by the current controls.
   const migrated = new Map([
     ['frontend/features/tools/SkillsWorkbench.tsx:55',skills('data-testid="scientific-resources-error"')],
-    ['frontend/features/compute/ComputeResourceConsole.tsx:88',resources("nextError='无法读取计算资源状态。'")],
+    ['frontend/features/compute/ComputeResourceConsole.tsx:88',resources('nextError={reference:')],
     ['frontend/features/compute/ComputeResourceConsole.tsx:160',resources('const refreshStatus=')],
     ['frontend/features/compute/ComputeResourceConsole.tsx:165',resources('<Notice severity="warning" data-testid="compute-console-read-error"')],
-    ['frontend/features/compute/ComputeResourceConsole.tsx:166',resources('<ErrorState title={error} data-testid="compute-console-read-error"')],
+    ['frontend/features/compute/ComputeResourceConsole.tsx:166',resources('<ErrorState title={\'无法读取计算资源状态。\'+readReference}')],
     ['frontend/features/cluster/ClusterPage.tsx:310',source('features/cluster/ClusterPage.tsx','{moreSections.map')],
     ['frontend/features/onboarding/SetupAssistant.tsx:126',tour],
     ['frontend/features/onboarding/SetupAssistant.tsx:129',tabSrc],

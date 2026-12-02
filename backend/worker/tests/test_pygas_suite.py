@@ -65,21 +65,54 @@ class CatalogTests(unittest.TestCase):
         self.assertNotIn('tools/graph_workflow.py', result['source']['files'])
 
     def test_reviewed_source_keeps_raw_identity_and_rejects_a_changed_helper(self):
-        from studio_worker.tools.pygas_catalog import _reviewed
+        from unittest.mock import patch
+        from studio_worker.tools import pygas_catalog
         root = self.fixture()
+        source = root / 'base' / 'colvar.py'
+        original = source.read_bytes().replace(b'\r\n', b'\n')
+        source.write_bytes(original.replace(b'\n', b'\r\n'))
         helper = root / 'base' / 'linalg.py'
         helper.write_bytes(b"helper\r\n")
         sha = lambda value: hashlib.sha256(value).hexdigest()
-        revision = {'lf_sha256': {'base/colvar.py': sha(b'current\n')},
-                    'required_helpers': {'base/colvar.py': {'base/linalg.py': sha(b'helper\n')}}}
-        observed = {}
-        previous = sha(b'previous\r\n')
-        self.assertTrue(_reviewed('previous\n', previous, 'base/colvar.py', [], root, observed))
-        self.assertTrue(_reviewed('current\r\n', previous, 'base/colvar.py', [revision], root, observed))
-        self.assertEqual(observed['base/linalg.py'], sha(b'helper\r\n'))
-        helper.write_bytes(b'changed\n')
-        self.assertFalse(_reviewed('current\n', previous, 'base/colvar.py', [revision], root, observed))
-        self.assertFalse(_reviewed('unknown\n', previous, 'base/colvar.py', [revision], root, observed))
+        overlay = {
+            'reviewed_revisions': [{
+                'source_files': {'base/colvar.py': sha(original), 'base/linalg.py': sha(b'helper\n')},
+                'dependencies': {'base/colvar.py': ['base/linalg.py']},
+            }],
+            'hints': {'cv': {'RealCV': {'atom_idx': {'editor': 'integer_vector'}}}},
+        }
+        (root / 'pygas-editor-hints.json').write_text(json.dumps(overlay), encoding='utf-8')
+        with patch.object(pygas_catalog, '__file__', str(root / 'tools' / 'pygas_catalog.py')):
+            receipt = _s0_catalog({'root': str(root)})
+            self.assertEqual(receipt['source']['files']['base/linalg.py'], sha(b'helper\r\n'))
+            self.assertEqual(receipt['source']['files']['base/colvar.py'], sha(source.read_bytes()))
+            self.assertEqual(receipt['catalog']['cv'][0]['params'][0]['editor_hint']['editor'], 'integer_vector')
+            helper.write_bytes(b'changed\n')
+            changed = _s0_catalog({'root': str(root)})
+            self.assertNotIn('editor_hint', changed['catalog']['cv'][0]['params'][0])
+            helper.unlink()
+            missing = _s0_catalog({'root': str(root)})
+            self.assertNotIn('editor_hint', missing['catalog']['cv'][0]['params'][0])
+
+    def test_packaged_catalog_reads_real_sources_and_never_falls_back_to_shims(self):
+        root = self.fixture()
+        package = root / 'pygas'
+        package.mkdir()
+        (package / '__init__.py').write_text("raise RuntimeError('MUST NEVER IMPORT')\n", encoding='utf-8')
+        (package / 'base').mkdir()
+        (package / 'tools').mkdir()
+        for path in (root / 'base').glob('*.py'):
+            (package / 'base' / path.name).write_bytes(path.read_bytes())
+        reader = package / 'tools/catalog.py'
+        reader.write_bytes((root / 'tools/cv_bias_gui_server.py').read_bytes())
+        receipt = _s0_catalog({'root': str(root)})
+        self.assertEqual(receipt['catalog']['cv'][0]['source']['name'], 'pygas/base/colvar.py')
+        self.assertEqual(receipt['ports']['source_path'], 'pygas/tools/graph_workflow.py')
+        self.assertIn('pygas/tools/catalog.py', receipt['source']['files'])
+        self.assertNotIn('tools/cv_bias_gui_server.py', receipt['source']['files'])
+        reader.unlink()
+        with self.assertRaisesRegex(ValueError, 'unavailable public catalog file'):
+            _s0_catalog({'root': str(root)})
 
 # --- section: test_pygas_dimensions.py ---
 import sys

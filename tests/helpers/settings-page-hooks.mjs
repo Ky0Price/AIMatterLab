@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 import {deferred} from './agent-hooks.mjs';
-import {frontendComponentLoader} from './frontend-component-loader.mjs';
+import {frontendComponentLoader,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
 
 const compiled=ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/settings/SettingsPage.tsx',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
@@ -12,10 +12,12 @@ export function settingsPageHarness(extraProps={}){
  const useState=initial=>{const i=cursor++;hooks[i]??={value:typeof initial==='function'?initial():initial};return [hooks[i].value,value=>{hooks[i].value=typeof value==='function'?value(hooks[i].value):value;dirty=true;}];};
  const useRef=value=>{const i=cursor++;return hooks[i]??(hooks[i]={current:value});};
  const useEffect=(fn,deps)=>{const i=cursor++;if(!hooks[i]){hooks[i]={};effects.push(()=>hooks[i].cleanup=fn());}};
+ const operationDiagnostics=loadOperationDiagnostics();
  const module={exports:{}};
  new Function('require','module','exports',compiled)(name=>{
   if(name==='react')return {useState,useRef,useEffect};
   if(name==='react/jsx-runtime')return {jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};
+  if(name==='../../api/operation-diagnostics')return operationDiagnostics;
   if(name==='../../api/studio')return {invoke:(method,data)=>{calls.push({method,data});return gate.promise;}};
   if(name==='../../ui/i18n')return {t:value=>value,setLanguage(){}};
   if(name==='../../ui/Button')return {default:'button'};

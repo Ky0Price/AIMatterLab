@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 import {deferred} from "../helpers/agent-hooks.mjs";
+import {loadOperationDiagnostics} from '../helpers/frontend-component-loader.mjs';
+const operationDiagnostics=loadOperationDiagnostics();
 const compile=file=>ts.transpileModule(fs.readFileSync(new URL("../../frontend/features/compute/"+file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const compiled=compile("ComputeConnectionChooser.tsx");
 const connectionTypes={exports:{}};
@@ -21,7 +23,7 @@ function harness({profiles=[local,ssh],override,props={},confirm=()=>true}={}){
   {type:'button',props:{children:'取消',disabled:props.pending,onClick:props.onCancel}},
   {type:'button',props:{children:props.confirmLabel,disabled:props.pending||props.disabled,onClick:props.onConfirm,'data-testid':props.testId}},
  ]}}:type==='Notice'?{type,props:{...props,role:props.severity==='error'?'alert':'status'}}:{type,props};
- new Function('require','module','exports','window',compiled)(name=>name==='react'?{useState:state,useRef:ref,useEffect:effect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==="../../api/studio"?{invoke}:name==="../../ui/i18n"?{t:v=>v}:name==="../../ui/ConfirmDialog"?{useConfirm:()=>confirm,ConfirmDialog:"ConfirmDialog"}:name==='../../ui/Notice'?{default:'Notice'}:name==='../../ui/Button'?{default:'button'}:name==='../../ui/Toast'?{useToast:()=>({show:value=>toasts.push(value)})}:name==="./ssh-connection-types"?connectionTypes.exports:new Proxy({},{get:(_t,k)=>String(k)}),module,module.exports,{});
+ new Function('require','module','exports','window',compiled)(name=>name==='react'?{useState:state,useRef:ref,useEffect:effect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==="../../api/studio"?{invoke}:name==='../../api/operation-diagnostics'?operationDiagnostics:name==="../../ui/i18n"?{t:v=>v}:name==="../../ui/ConfirmDialog"?{useConfirm:()=>confirm,ConfirmDialog:"ConfirmDialog"}:name==='../../ui/Notice'?{default:'Notice'}:name==='../../ui/Button'?{default:'button'}:name==='../../ui/Toast'?{useToast:()=>({show:value=>toasts.push(value)})}:name==="./ssh-connection-types"?connectionTypes.exports:new Proxy({},{get:(_t,k)=>String(k)}),module,module.exports,{});
  function render(changes={}){currentProps={...currentProps,...changes};index=0;dirty=false;tree=module.exports.default({onLocal:p=>connected.push(['local',p]),onSsh:p=>connected.push(['ssh',p]),onClose:()=>connected.push(['close']),...currentProps});}
  const all=n=>Array.isArray(n)?n.flatMap(all):n&&typeof n==='object'?[n,...all(n.props?.children)]:[];
  const find=fn=>{const n=all(tree).find(fn);assert(n,'fixture node missing');return n;};
