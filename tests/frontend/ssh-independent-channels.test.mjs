@@ -99,6 +99,21 @@ async function selected(extra){const h=fixture(extra);await h.flush();return h;}
 test('unconfirmed service health keeps verified SSH and shell, and offers only the exact service settings review',async()=>{const edits=[],h=await selected({props:{onConfigureSsh:value=>edits.push(value)},override:method=>method==='compute.sshService.status'?{...service,status:'unknown',workflowReady:false,error:{code:'worker_health_invalid'}}:undefined});try{assert.equal(channel(h).props.shell.owner,'human');assert(!h.find(n=>n.props?.['data-testid']==='ssh-login-retry'));assert(h.id('ssh-service-identity-notice'));assert(!h.find(n=>n.type==='progress'));h.click('ssh-service-review');await h.flush();assert.deepEqual(edits,[{profileId:'profile',profileVersion:1,section:'service'}]);assert(!h.calls.some(c=>['compute.sshConnection.open','compute.sshService.connect','compute.sshService.disconnect','sharedTerminal.owner'].includes(c.method)));}finally{h.unmount();}});
 
 test('a healthy legacy runtime remains usable and does not block the human shell',async()=>{const h=await selected({override:method=>method==='compute.sshService.status'?{...service,health:{version:'legacy-fixture',runtimeId:'a'.repeat(20)}}:undefined});try{assert(h.id('ssh-worker-ready'));assert.equal(channel(h).props.shell.owner,'human');assert(!h.find(n=>n.props?.['data-testid']==='ssh-service-identity-notice'));assert(!h.calls.some(c=>c.method==='compute.sshService.connect'));}finally{h.unmount();}});
+
+test('a newer SSH worker offers a local update check while keeping the shell and service ready',async()=>{
+ const runtimeComparison={status:'different',remoteRuntimeId:'a'.repeat(20),bundledRuntimeId:'b'.repeat(20),jobRecordsCompatible:false,
+  release:{remoteVersion:'0.2.18',bundledVersion:'0.2.17',order:'remote_newer'}};
+ const h=await selected({override:method=>method==='compute.sshService.status'?{...service,runtimeComparison}:
+  method==='updates.check'?{phase:'available'}:undefined});
+ try{
+  assert(h.id('ssh-worker-ready'));
+  assert.equal(channel(h).props.shell.owner,'human');
+  assert(!h.find(node=>node.props?.['data-testid']==='ssh-managed-service-update'));
+  h.click('ssh-check-desktop-update');await h.flush();
+  assert.equal(h.calls.filter(call=>call.method==='updates.check').length,1);
+  assert(!h.calls.some(call=>['updates.run','compute.managed.updateService','compute.sshService.connect'].includes(call.method)));
+ }finally{h.unmount();}
+});
 test('incomplete inventory shows a warning while the verified service and human shell stay usable',async()=>{const h=await selected({override:method=>method==='compute.sshService.status'?{...service,warnings:['tools_unavailable']}:undefined});try{assert.equal(h.id('ssh-worker-ready').props.children,'作业服务已连接');assert.match(JSON.stringify(h.id('ssh-worker-warning')),/协助配置/);assert.equal(channel(h).props.inputState.locked,false);assert.equal(channel(h).props.shell.owner,'human');assert(!h.find(n=>n.props?.['data-testid']==='ssh-worker-preparing'));}finally{h.unmount();}});
 test('publishing leaves terminal input unlocked and coalesces repeated clicks while awaiting the receipt',async()=>{
  let finish;const h=await selected({override:method=>method==='compute.managed.publish'?new Promise(resolve=>finish=resolve):undefined});

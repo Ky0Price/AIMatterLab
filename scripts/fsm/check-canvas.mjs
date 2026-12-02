@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
 
 // The packaged HTML must work when opened directly, including local attachments and export.
-const input=path.resolve(process.argv[2]);
+const input=path.resolve(process.argv[2]||'developer/frontend-state-machine.html');
 const output=path.resolve(process.argv[3]||'validation/local/fsm-canvas');
 await fs.mkdir(output,{recursive:true});
 const browser=await chromium.launch({channel:process.env.STUDIO_BROWSER_CHANNEL||'msedge',headless:true});
@@ -93,6 +93,28 @@ try{
  await page.locator('#all').click();await page.getByRole('button',{name:'图中定位'}).click();
  const nodesToClick=page.locator('#diagram g.node.chosen rect').first();
  await nodesToClick.click();assert.equal(await page.locator('#detail>code').textContent(),source);
+ const operation=await page.evaluate(()=>{
+  const edge=edges.find(edge=>edge.operationId);
+  return edge&&{id:edge.id,operationId:edge.operationId,version:graph.version};
+ });
+ if(path.basename(input)==='frontend-state-machine.html')assert(operation,'the current canvas indexes a diagnostic operation');
+ if(operation){
+  const {id,operationId,version}=operation,search=page.locator('#search');
+  const reference=version+'@'+operationId;
+  await search.fill('示例报错 ['+reference+']');
+  assert.equal(await page.locator('#index .list button').count(),1);
+  await search.press('Enter');
+  assert.equal(await page.locator('#detail>code').textContent(),id);
+  assert.equal(await page.locator('#detail p code').first().textContent(),reference);
+  const legacyVersion=version==='0.0.0'?'0.0.1':'0.0.0';
+  await search.fill(legacyVersion+'@'+operationId);
+  await search.press('Enter');
+  assert.equal(await page.locator('#detail>code').textContent(),id);
+  assert.match(await page.locator('#notice').textContent(),new RegExp('记录版本 '+legacyVersion));
+  const link=await page.getByRole('link',{name:/操作链接/}).getAttribute('href');
+  await page.goto(pathToFileURL(input).href+link);
+  assert.equal(await page.locator('#detail>code').textContent(),id);
+ }
  await page.setViewportSize({width:640,height:760});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await page.screenshot({path:path.join(output,'narrow-review.png'),fullPage:true});
  assert.deepEqual(errors,[]);

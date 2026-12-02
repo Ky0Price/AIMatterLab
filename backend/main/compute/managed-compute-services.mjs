@@ -2,9 +2,9 @@ import {randomUUID} from 'node:crypto';
 import {schedulerInspectionCapability} from '../../../contracts/compute/scheduler-observation.mjs';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {validTaskWorkerSource, stableSshWorkerBinding} from '../../../contracts/compute/task-worker-binding.mjs';
-import {normalizeSshServiceHealth} from './ssh-connection-service.mjs';
+import {normalizeSshServiceHealth,verifiedLiveSshServiceHealth} from './ssh-connection-service.mjs';
 import {sameRegistrationIdentity} from './ssh-service-registration.mjs';
-import {prepareSshServiceResourcesAsync} from './ssh-service-resources.mjs';
+import {compareWorkerPackageVersions,prepareSshServiceResourcesAsync} from './ssh-service-resources.mjs';
 import {sshSourceId,wslSourceId} from './worker-service-version.mjs';
 import {WorkerClient} from './worker.mjs';
 import {canReadBundledJobFormat} from '../../../contracts/compute/worker-job-format.mjs';
@@ -14,9 +14,6 @@ const fail=code=>{throw Error(code);};
 const serviceId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value);
 const healthPath='/api/health';
 const unwrap=result=>{if(result?.status!==200)fail('managed_compute_worker_request_failed');return result.data;};
-const stableHealth=(verified,observed)=>['root','runtime','runtimeId','port'].every(k=>verified[k]===observed[k])&&
- equal(verified.hostIdentity,observed.hostIdentity)&&
- (!observed.runtimeManifestSha256||verified.runtimeManifestSha256===observed.runtimeManifestSha256);
 const exactConnection=(resource,view)=>view?.connectionId===resource.connectionId&&view.profileId===resource.profileId&&view.profileVersion===resource.profileVersion;
 const sameRepairTarget=(a,b)=>a.root===b.root&&a.port===b.port&&equal(a.hostIdentity,b.hostIdentity);
 const repairableFailureCodes=new Set(['maintenance_required','worker_cache_invalid','worker_hash_mismatch','transport_cache_invalid','transport_hash_mismatch','worker_start_failed','worker_health_invalid','sqlite_unavailable']);
@@ -29,14 +26,16 @@ export function createManagedComputeServices({connections,registration,source,tr
  async function comparison(profile,health){
   let pending=bundled.get(profile.id);
   if(!pending){
-   pending=prepareResources(source,{profileId:profile.id,transportSource,reuseOnly:true,verifiedCacheOnly:true}).then(value=>value.payload);
+   pending=prepareResources(source,{profileId:profile.id,transportSource,reuseOnly:true,verifiedCacheOnly:true,describePackage:true}).then(value=>({...value.payload,workerPackageVersion:value.workerPackageVersion}));
    bundled.set(profile.id,pending);
   }
   let expected;try{expected=await pending;}catch(error){bundled.delete(profile.id);throw error;}
   if(!/^[a-f0-9]{20}$/.test(expected?.expected_runtime_id||'')||!(/^[a-f0-9]{64}$/).test(expected?.runtime_manifest_sha256||''))fail('managed_compute_bundled_service_unavailable');
   const remoteRuntimeId=health?.runtimeId,remoteManifestSha256=health?.runtimeManifestSha256;
   const status=remoteRuntimeId!==expected.expected_runtime_id?'different':!remoteManifestSha256?'unconfirmed':remoteManifestSha256===expected.runtime_manifest_sha256?'current':'different';
-  return {status,remoteRuntimeId,remoteManifestSha256,bundledRuntimeId:expected.expected_runtime_id,bundledManifestSha256:expected.runtime_manifest_sha256,jobRecordsCompatible:canReadBundledJobFormat(health)};
+  const release=remoteManifestSha256?compareWorkerPackageVersions(health.workerPackageVersion,expected.workerPackageVersion):undefined;
+  return {status,remoteRuntimeId,remoteManifestSha256,bundledRuntimeId:expected.expected_runtime_id,bundledManifestSha256:expected.runtime_manifest_sha256,
+   jobRecordsCompatible:canReadBundledJobFormat(health),...release?{release}:{}};
  }
  async function ssh(resource,profile,assertCurrent,{configure=false,repairMaintenance=false,upgrade,existingOnly=false}={}){
   const ref={connectionId:resource.connectionId},profileRef={profileId:profile.id,profileVersion:profile.version},requestBase={...ref,...profileRef};
@@ -75,11 +74,23 @@ export function createManagedComputeServices({connections,registration,source,tr
    return view;
   };
   let view=checkView(await connections.serviceState(ref));
-  const prepareBundled=port=>prepareResources(source,{profileId:namespace,transportSource,...port!==undefined?{port}:{}});
-  const prepare=()=>adopt?prepareResources(source,{profileId:namespace,transportSource,port:observed.port,reuseOnly:true,expectedRuntimeId:observed.runtimeId}):saved&&!upgrade?prepareResources(source,{profileId:namespace,transportSource,port:saved.port,reuseOnly:true,expectedRuntimeId:saved.runtimeId,...saved.runtimeManifestSha256?{expectedRuntimeManifestSha256:saved.runtimeManifestSha256}:{}}):prepareBundled((repair||saved)?.port);
+  const prepareBundled=async(port,previousVersion)=>{
+   const {workerPackageVersion,...bootstrap}=await prepareResources(source,{profileId:namespace,transportSource,
+    ...port!==undefined?{port}:{},...previousVersion?{describePackage:true}:{}});
+   if(compareWorkerPackageVersions(previousVersion,workerPackageVersion)?.order==='remote_newer')fail('ssh_service_desktop_update_available');
+   return bootstrap;
+  };
+  const repairVersion=repair&&(!discovery?.root||discovery.root===repair.root)?repair.workerPackageVersion:undefined;
+  const prepare=()=>{
+   if(adopt)return prepareResources(source,{profileId:namespace,transportSource,port:observed.port,reuseOnly:true,expectedRuntimeId:observed.runtimeId});
+   if(saved&&!upgrade)return prepareResources(source,{profileId:namespace,transportSource,port:saved.port,reuseOnly:true,expectedRuntimeId:saved.runtimeId,
+    ...saved.runtimeManifestSha256?{expectedRuntimeManifestSha256:saved.runtimeManifestSha256}:{}});
+   return prepareBundled((repair||saved)?.port,repairVersion);
+  };
   let bootstrap,upgradeManifest,repairedConfigured=false;
   if(upgrade){
    const versions=await comparison(profile,saved);fresh();
+   if(versions.release?.order==='remote_newer')fail('ssh_service_desktop_update_available');
    if(!saved||versions.status!=='different'||upgrade.expectedRuntimeId!==versions.remoteRuntimeId||upgrade.bundledRuntimeId!==versions.bundledRuntimeId||
       view.status!=='connected'||view.serviceActive!==true||view.channelKind!=='private'||view.serviceId!==upgrade.generation)fail('managed_compute_service_changed');
    bootstrap=await prepare();fresh();
@@ -104,7 +115,7 @@ export function createManagedComputeServices({connections,registration,source,tr
    if(!discovery&&!upgrade&&saved&&repairMaintenance&&view.serviceActive!==true&&equal(saved.hostIdentity,resource.workspaceRegistration?.hostIdentity)&&
       (openError||view.status==='failed'&&repairableFailureCodes.has(view.error?.code))){
     replacingRegistration=true;
-    bootstrap=await prepareBundled(saved.port);
+    bootstrap=await prepareBundled(saved.port,saved.workerPackageVersion);
     fresh();
     await connections.openService({...requestBase,requestId:uuid()},
      {...bootstrap,...profile.serviceEnvironment?{serviceEnvironment:profile.serviceEnvironment}:{}},{conversationChannel:true});
@@ -119,10 +130,9 @@ export function createManagedComputeServices({connections,registration,source,tr
    method,target,mcp,...data!==undefined?{data}:{},...timeoutMs!==undefined?{timeoutMs}:{}});
   // The authenticated bridge READY receipt carries the verified manifest.
   // The worker HTTP health provides the live process and capability evidence.
-  const ready=normalizeSshServiceHealth(view),live=normalizeSshServiceHealth(unwrap(await forward('GET',healthPath,undefined,false,10000)));
+  const ready=normalizeSshServiceHealth(view),live=unwrap(await forward('GET',healthPath,undefined,false,10000));
   fresh();
-  if(!stableHealth(ready,live))fail('managed_compute_service_changed');
-  const health={...ready,...live};
+  const health=verifiedLiveSshServiceHealth(ready,live,{mismatch:'managed_compute_service_changed',requireBridgeManifest:true});
   if(workspace?.hostIdentity&&!equal(workspace.hostIdentity,health.hostIdentity))fail('ssh_service_registration_identity_changed');
   if(discovery?.root&&(health.root!==discovery.root||health.runtime!==health.root+'/runtimes/'+health.runtimeId)||
      observed&&(health.port!==observed.port||!upgrade&&health.runtimeId!==observed.runtimeId))fail('ssh_service_registration_identity_changed');
@@ -145,10 +155,9 @@ export function createManagedComputeServices({connections,registration,source,tr
   const binding=stableSshWorkerBinding({kind:'ssh',profileId:profile.id,profileVersion:profile.version,...health});
   async function verify(){
    fresh();
-   const observed=normalizeSshServiceHealth(unwrap(await forward('GET',healthPath,undefined,false,10000)));
+   const observed=unwrap(await forward('GET',healthPath,undefined,false,10000));
    fresh();
-   if(!stableHealth(health,observed))fail('managed_compute_service_changed');
-   return observed;
+   return verifiedLiveSshServiceHealth(health,observed,{mismatch:'managed_compute_service_changed',requireBridgeManifest:true});
   }
   const schedulerInspection=view.service?.bridge_capabilities?.includes(schedulerInspectionCapability)===true;
   let pending=0;

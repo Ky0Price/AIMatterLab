@@ -17,6 +17,8 @@ import {t} from '../../ui/i18n';
 import {useConfirm} from '../../ui/ConfirmDialog';
 import {useToast} from '../../ui/Toast';
 import type {PublishedSshResource} from '../../../contracts/dto/managed-compute';
+import type {UpdateState} from '../../../contracts/dto/update';
+import {operationErrorMessage} from '../../api/operation-diagnostics';
 import type {ComputeResourceState,ManagedSshServiceStatus,ResourceWorkspaceReference,SharedTerminalResizeRequest} from '../../../contracts/dto/compute';
 import type {AgentProvider,Conversation} from '../../../contracts/dto/agent';
 import {verifiedSshConnection,verifiedSshService,sshConnectionCode,sshConnectionMessage,sshWorkspaceMessage,workspaceReceiptPending,sshActionLabel,sshStateLabel,type SshConnectionState,type IndependentSshService} from '../compute/ssh-connection-types';
@@ -174,6 +176,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  const [readDiagnostic,setReadDiagnostic]=useState<ShellReadDiagnostic|null>(null);
  const [geometry,setGeometry]=useState<GeometryDiagnostic|null>(null);
  const managed=useManagedResources();
+ const [desktopUpdate,setDesktopUpdate]=useState<UpdateState['phase']|null>(null),[desktopUpdateDiagnostic,setDesktopUpdateDiagnostic]=useState('');
  const [publication,setPublication]=useState<PublishedSshResource|null>(null);
  const [workspaceReview,setWorkspaceReview]=useState<{target:ResourceWorkspaceReference;preview?:WorkspacePreview;initialError?:string;resumeHandoff?:boolean;scope:string;nonce:string;changing:boolean}|null>(null);
  const workspaceGuideOpened=useRef('');
@@ -572,8 +575,21 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  const serviceIssue=ready?ownService?.error?.code:undefined;
  const canRepairEnvironment=!!serviceIssue&&['python_start_failed','python_unsupported','sqlite_unavailable','environment_activation_failed','python_response_timeout'].includes(serviceIssue);
  const runtime=ownService?.runtimeComparison;
+ const newerWorker=runtime?.release?.order==='remote_newer';
+ async function checkDesktopUpdate(){
+  setDesktopUpdate('checking');setDesktopUpdateDiagnostic('');
+  const fail=(error:unknown)=>{
+   if(!alive.current)return;
+   setDesktopUpdate('error');
+   setDesktopUpdateDiagnostic(operationErrorMessage('compute.check-desktop-update',error,t('检查或安装更新失败。')));
+  };
+  try{const result=await invoke<UpdateState>('updates.check',{});if(result.phase==='error')fail(Error('desktop_update_check_failed'));else if(alive.current)setDesktopUpdate(result.phase);}
+  catch(error){fail(error);}
+ }
+ const desktopUpdateControl=<><Button data-testid="ssh-check-desktop-update" disabled={desktopUpdate==='checking'} onClick={()=>void checkDesktopUpdate()}>{t('检查本地桌面更新')}</Button>
+  {desktopUpdate&&<span role="status">{desktopUpdateDiagnostic||t(desktopUpdate==='current'?'当前已是最新版本。':desktopUpdate==='available'||desktopUpdate==='ready'?'有新版本可用。':desktopUpdate==='checking'?'正在检查更新…':desktopUpdate==='disabled'?'安装到 Windows 工作区后可检查更新。':desktopUpdate==='unpublished'?'发布源暂未提供可访问的更新清单。':'请在设置的更新页查看进度。')}</span>}</>;
  async function maintainService(update=false){
-  if(!connection||connection.connectionId!==latest.current.selected||!latest.current.visible||!ready||!hosted||update&&(!runtime?.remoteRuntimeId||runtime.status!=='different'))return;
+  if(!connection||connection.connectionId!==latest.current.selected||!latest.current.visible||!ready||!hosted||update&&(newerWorker||!runtime?.remoteRuntimeId||runtime.status!=='different'))return;
   await action(async current=>{
    const base={connectionId:connection.connectionId,profileId:connection.profileId,profileVersion:connection.profileVersion};
    const next=update&&runtime?.remoteRuntimeId?await managedSshServices.update({...base,expectedRuntimeId:runtime.remoteRuntimeId,bundledRuntimeId:runtime.bundledRuntimeId}):await sshInvoke<PublishedSshResource>('compute.managed.configureService',base);
@@ -598,6 +614,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
      <code data-testid="ssh-error-code">{sshConnectionCode(connectionIssue)}</code>
     </div>
     <div className="ssh-diagnostic-actions">
+     {connectionIssue==='ssh_service_desktop_update_available'&&desktopUpdateControl}
      {onConfigureSsh&&<button type="button" className="button" data-testid="ssh-error-edit" onClick={()=>configure()}>{t('编辑此连接')}</button>}
      {connection?.status==='unsupported'&&onPlainSsh&&<button type="button" className="button" data-testid="ssh-use-plain" onClick={onPlainSsh}>{t('打开普通 SSH 终端')}</button>}
     </div>
@@ -622,6 +639,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    content:<>
     {reviewService&&<p data-testid="ssh-service-identity-notice">{t(shell?.alive===true?'SSH 认证有效；作业服务身份尚未核对，当前终端保留。':'SSH 认证有效；作业服务身份尚未核对。')}</p>}
     {serviceIssue&&<p>{t(serviceErrorMessage(serviceIssue))}</p>}
+    {['worker_protocol_incompatible','ssh_service_desktop_update_available'].includes(serviceIssue||'')&&desktopUpdateControl}
     {serviceWarning&&<p>{t('工具清单待核对，可继续由 Agent 协助配置环境。')}</p>}
     {serviceIssue&&!canRepairEnvironment&&onServiceEnvironmentHelp&&lessonTarget&&<button type="button" className="button" data-testid="ssh-service-agent-help" data-guide-target="ssh-service-repair" onClick={()=>onServiceEnvironmentHelp(lessonTarget)}>{t('让 Agent 配置')}</button>}
     {serviceIssue&&onConfigureSsh&&<button type="button" className="button" data-testid="ssh-service-review" onClick={()=>configure('service')}>{t('核对作业服务')}</button>}
@@ -747,10 +765,12 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
       action={<Button data-testid="ssh-open-shell" disabled={openingShell} onClick={()=>void openShell()}>{t('打开终端')}</Button>}/>)}
   {ready&&runtime?.status==='different'&&<Disclosure className="ssh-runtime-difference" data-testid="ssh-service-version-difference" data-guide-target="ssh-service-version" summary={t('作业服务版本不同')}>
    <p>{t('当前桌面已连接此版本。需要与远端版本配套的功能时，请更新本地桌面。')}</p>
-   <p>{t('远端版本')} · <code>{runtime.remoteRuntimeId}</code>{runtime.remoteManifestSha256&&<> · <code>{runtime.remoteManifestSha256}</code></>}</p>
-   {runtime.jobRecordsCompatible===false&&<Notice severity="warning">{t('此次更新与旧作业格式不兼容。请在原服务上核对所有任务均已完成，再更新。')}</Notice>}
-   <p>{t('随包版本')} · <code>{runtime.bundledRuntimeId}</code>{runtime.bundledManifestSha256&&<> · <code>{runtime.bundledManifestSha256}</code></>}</p>
-   <button type="button" className="button" data-testid="ssh-managed-service-update" disabled={busy||servicePending||!!serviceReadIssue||!runtime.remoteRuntimeId} onClick={()=>void maintainService(true)}>{t('更新此连接的作业服务')}</button>
+   {newerWorker&&<p>{t('远端作业服务比本地桌面版本新')}</p>}
+   <p>{t('远端版本')} · <code>{runtime.release?.remoteVersion||runtime.remoteRuntimeId}</code>{runtime.remoteManifestSha256&&<> · <code>{runtime.remoteManifestSha256}</code></>}</p>
+   {!newerWorker&&runtime.jobRecordsCompatible===false&&<Notice severity="warning">{t('此次更新与旧作业格式不兼容。请在原服务上核对所有任务均已完成，再更新。')}</Notice>}
+   <p>{t('随包版本')} · <code>{runtime.release?.bundledVersion||runtime.bundledRuntimeId}</code>{runtime.bundledManifestSha256&&<> · <code>{runtime.bundledManifestSha256}</code></>}</p>
+   {desktopUpdateControl}
+   {!newerWorker&&<button type="button" className="button" data-testid="ssh-managed-service-update" disabled={busy||servicePending||!!serviceReadIssue||!runtime.remoteRuntimeId} onClick={()=>void maintainService(true)}>{t(runtime.release?.order==='bundled_newer'?'更新此连接的作业服务':'切换到本地随包的服务构建')}</button>}
   </Disclosure>}
    {workspaceReview&&currentWorkspaceReview(workspaceReview)&&<ResourceWorkspaceReview key={workspaceReview.nonce+workspaceReview.target.connectionId} target={workspaceReview.target} resourceName={profileName} initial={workspaceReview.preview} initialError={workspaceReview.initialError} resumeHandoff={workspaceReview.resumeHandoff} changing={workspaceReview.changing}
    isCurrent={()=>currentWorkspaceReview(workspaceReview)} onClose={()=>{setWorkspaceReview(null);if(!workspaceReview.changing&&lessonTarget)onHandoffLesson?.('ssh-login',lessonTarget);}} onConfirmed={async receipt=>{

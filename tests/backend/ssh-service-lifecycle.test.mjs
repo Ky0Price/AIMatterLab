@@ -230,6 +230,33 @@ test('incompatible foreground maintenance leaves the verified service open while
  assert.equal(f.service.peek().workflowReady,true);
 });
 
+test('a newer authenticated package stays selected during maintenance and a stopped service is not replaced',async t=>{
+ const runtimeId='a'.repeat(20),manifest='a'.repeat(64);
+ const f=fixture(t,{prepareResources:async(_source,options)=>({payload:{expected_runtime_id:runtimeId},...options.describePackage?{workerPackageVersion:'0.13.0'}:{}})});
+ const open=f.connections.openService,forward=f.connections.serviceRequest;
+ f.connections.openService=async(...args)=>{
+  const opened=await open(...args),service={...opened.service,runtimeManifestSha256:manifest,worker_package_version:'0.20.0'};
+  f.channels.get('A').service=service;
+  return {...opened,service};
+ };
+ f.connections.serviceRequest=async packet=>{
+  const result=await forward(packet);
+  if(packet.target==='/api/health')return {...result,data:{...result.data,runtimeManifestSha256:manifest,worker_package_version:'0.1.0'}};
+  return result;
+ };
+ await f.connect();f.grant();origin(f);
+ assert.equal(f.service.peek().health.workerPackageVersion,'0.20.0');
+ assert.equal(f.registration.read({profileId:'profile-A',profileVersion:1}).registration.workerPackageVersion,'0.20.0');
+ await assert.rejects(f.service.connect(request()),/ssh_service_desktop_update_available/);
+ assert.equal(f.service.peek().workflowReady,true);
+ assert.equal(f.service.peek().operator,'agent');
+ assert.equal(f.calls.filter(entry=>entry.close).length,0);
+ await f.service.disconnect({connectionId:'A',attemptId:'attempt-A'});
+ const stopped=await f.connect('A','update','disconnected-update');
+ assert.equal(stopped.error.code,'ssh_service_desktop_update_available');
+ assert.equal(f.calls.filter(entry=>entry.open).length,1);
+});
+
 test('explicit service update carries the same unsubmitted draft to its verified replacement runtime only',async t=>{
  const owner={provider:'codex',threadId:'thread',taskId:'flow',projectId:'draft-flow',inputRoot:'/owned/A/projects/draft-flow/inputs',serial:1};
  const oldId='a'.repeat(20),newId='b'.repeat(20);let task,updating=false,callback;

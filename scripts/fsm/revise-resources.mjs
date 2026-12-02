@@ -18,11 +18,11 @@ export function reviseResources(graph) {
     owner.set(id, state);
     graph.variantToState[id] = state.id;
   }
-  function add(fromVariant, toVariant, button, kind, when, gain, src) {
+  function add(fromVariant, toVariant, button, kind, when, gain, src, otherSources) {
     const state = owner.get(fromVariant), to = owner.get(toVariant).id;
     let edge = state.edges.find(edge => edge.kind === kind && edge.button === button && edge.to === to);
     if (!edge) state.edges.push(edge = {kind, button, to, cases: []});
-    edge.cases.push({fromVariant, toVariant, when, gain, src});
+    edge.cases.push({fromVariant, toVariant, when, gain, src, ...(otherSources?.length?{otherSources}:{})});
   }
   const applyJson=source('features/compute/ProjectAuthorizationForm.tsx','onClick={applyJson}');
   add('app.projNew','app.projNew','应用 JSON','action','高级 JSON 授权缺少绝对输入目录','点击后显示缺失输入目录的字段错误，保留可编辑的授权草稿。',applyJson);
@@ -156,6 +156,68 @@ export function reviseResources(graph) {
   Object.assign(variant('term.workspace.error'),{label:'路径预览失败或原预览失效',see:'对应阶段的错误原因；没有可用的当前目录确认。',can:'在原连接重试核对当前路径，或编辑路径。',src:preview});
   Object.assign(variant('term.workspace.confirming'),{src:confirm});
   Object.assign(variant('term.workspace.resume'),{see:'目录已确认；托管回执尚待核对，原位置显示继续交接。',src:confirm});
+
+  const app=marker=>source('app/App.tsx',marker);
+  const jobs=marker=>source('features/runs/JobsPage.tsx',marker);
+  const sshPanel=marker=>source('features/terminal/SshConnectionPanel.tsx',marker);
+  const sshSettings=marker=>source('features/compute/IndependentSshServiceSettings.tsx',marker);
+  const records=marker=>source('features/runs/selected-service-records.mjs',marker);
+  const readIndex=app('function refreshSelectedRecords('),changeSource=app('function chooseRecordService(');
+  const invalidate=app('function clearChangedRecordSource('),detailFence=app('async function readManagedRunFor');
+  const sourceFence=anchor('backend/main/compute/worker-service-version.mjs','async function requestFromOriginalSource');
+  const versionCheck=app('data-testid="worker-check-desktop-update"');
+  const index='app.runs',checking='app.runs.sourceChecking',offline='app.runs.sourceUnavailable',
+    stale='app.runs.sourceStale',changed='app.runs.sourceChanged',newer='app.runs.workerNewer';
+  addVariant(index,checking,'正在同步所选服务','作业服务选择仍指向所选连接。首次读显示加载状态。已有同一来源的列表可以保留。','等待原核验回执，或明确选择不同服务。',readIndex);
+  addVariant(index,offline,'所选作业服务暂不可用','仍显示原服务名及此前已读的记录和观测时间；状态待核对。','同步记录以重读原连接，或明确切换服务。此前的记录行暂不可打开。',jobs('const enabled=worker'));
+  addVariant(index,stale,'服务已核对，列表读取异常','保留同来源的上次列表并标出读取失败。','同步列表，或通过原来源核验打开一条记录。',jobs('const staleLabel='));
+  addVariant(index,changed,'原作业来源已变化','返回运行列表，清除原来源的旧详情、列表和观测时间。','核对当前选中的服务，成功读取后才可继续打开记录。',invalidate);
+  addVariant(index,newer,'远端服务版本较新','兼容的远端服务继续提供已核验的作业记录；版本提示提供检查本地桌面更新。','查看记录或检查本地桌面更新。更新远端服务的按钮在此状态不显示。',versionCheck);
+  drop(index,'同步记录 / 重试读取记录');
+  drop(index,'作业服务');
+  drop(index,'服务读取/自动同步返回');
+  for (const from of [index,offline,stale,changed,newer]) {
+    add(from,checking,'同步记录 / 重试读取记录','action','没有重复的同步请求；已选服务即使待核对或暂不可用仍可手动读取。','使用原连接、档案和版本核对来源；同一连接的已在途请求复用。',jobs('const sync=<Button'),[readIndex]);
+    add(from,checking,'作业服务','input','显式选择可用的另一来源或前台来源。','清除旧详情；发起对新选来源的核对，阻止上一次的读取回写。',jobs('serviceSelection.onSelect(event.target.value)'),[changeSource]);
+  }
+  add(checking,index,'原服务返回记录','auto','确认原连接、来源和服务代次，读取结果仍属于当前选择。','更新同一来源的列表及观测时间。',readIndex,[records('read(target,before.sourceId)'),sourceFence]);
+  add(checking,offline,'原服务不可用','auto','轮询或手动同步尚未核实同一服务。','保留匹配原来源的上次结果，标记待核对；手动动作失败可用编号回查。',app('function markRecordServiceUnavailable('),[jobs('data-testid="jobs-source-diagnostic"')]);
+  add(checking,stale,'部分记录读取失败','auto','同一服务可核对，单个列表读取异常。','保留该来源上次读取的列表并标记过期，其他成功列表正常更新。',app('sourceChanged:old[key].loaded'));
+  add(checking,changed,'原工作区或来源变化','auto','收到明确不同或缺失的连接身份，或确认的 SSH 工作区已变。','清空旧记录和详情，等待重新核对。',invalidate,[records('function matchesSelectedRecordService'),detailFence]);
+  add(checking,checking,'收到了旧请求的回执','auto','原请求之后，选中连接、档案版本或读序号已改变。','忽略旧响应；不以同号作业替换新选来源记录。',app('if(!current()||!result)return;'),[detailFence]);
+  add(checking,newer,'兼容的较新服务返回记录','auto','相同来源与服务代次，回执明确记录远端发布版本较新。','正常更新列表，提供检查本地桌面更新。',app("recordService.release?.order==='remote_newer'"));
+  add(newer,'app.updates','检查本地桌面更新','action','原记录仍可读且本地更新检查未在进行。','打开软件更新对话框并检查桌面发布清单。',versionCheck,[app("openUpdates();void updates.act('updates.check'")]);
+  for (const edge of owner.get(index).edges.filter(e=>['本地运行条目','集群运行条目'].includes(e.button))) {
+    for (const option of edge.cases) {
+      option.when='所选运行来源可开；已核对来源身份、作业 ID 和仍有效的连接。';
+      option.src=app('async function openJob(');
+      option.otherSources=[detailFence,sourceFence];
+    }
+  }
+  add('ops.clusterRun',changed,'SSH 工作区变化','auto','打开的详情读取回执确认原工作区已经改变。','清掉旧详情与观测，返回运行记录。',detailFence,[invalidate]);
+  add('work.run',changed,'SSH 工作区变化','auto','打开的详情读取回执确认原工作区已经改变。','清掉旧详情与观测，返回运行记录。',detailFence,[invalidate]);
+  for(const edge of owner.get('chat.message.tools').edges.filter(item=>item.button==='打开原作业')) {
+    for(const entry of edge.cases)Object.assign(entry,{when:'当前会话的结构化回执指向原项目、作业及已经核对的服务来源；列表含该来源的原记录。',
+      gain:'打开该来源中的原作业。不会从当前连接的另一来源按同号查找。',src:app('async function openChatOriginalRun('),otherSources:[detailFence,sourceFence]});
+  }
+  add('ops.clusterRun','ops.clusterRun','打开修订后的作业','nav','替代作业 ID 已由已核验原服务返回，仍可读取该来源。','使用同一来源及代次读取替代作业。',source('features/cluster/ClusterRunPage.tsx','打开修订后的作业'),[detailFence]);
+  for(const [parent,from,to,button,handler,available] of [
+    ['term.ssh.hosted','term.ssh.runtimeDiff','term.ssh.desktopCheck','ssh-check-desktop-update',sshPanel,'较新远端或不同的服务构建已核对。'],
+    ['ops.chooser.service','ops.chooser.service','ops.chooser.serviceDesktopCheck','ssh-service-check-desktop',sshSettings,'原服务报告需更新桌面。'],
+  ]) {
+    const control=handler(`data-testid="${button}"`),request=handler('async function checkDesktopUpdate(');
+    addVariant(parent,to,'本地桌面更新检查','检查中禁止重复点击；完成后在原窗口显示新版、当前、禁用或检查失败。','检查结束后可再次检查；原 SSH 连接和作业服务保留。',control);
+    add(from,to,'检查本地桌面更新','action',available+' 当前没有在途检查。','请求本地更新状态，留在当前窗口。',control,[request]);
+    add(to,to,'检查本地桌面更新','action','上次检查已结束。','在同一窗口再次检查发布清单。',control,[request]);
+    add(to,to,'收到桌面更新检查回执','auto','当前窗口仍存活，已收到正常状态或失败。','显示实际检查结果，保留原连接。',request);
+  }
+  for(const edge of owner.get('term.ssh.hosted').edges.filter(item=>item.button==='更新此连接的作业服务')) {
+    for(const entry of edge.cases)Object.assign(entry,{when:'确认随包发布版本较新，当前服务可维护，运行时身份已核实且无在途请求。',
+      src:sshPanel('async function maintainService(')});
+  }
+  add('term.ssh.runtimeDiff','term.ssh.servicePreparing','切换到本地随包的服务构建','action',
+    '构建确实不同，但没有更高的远端发布版本；当前服务可维护，运行时身份已核实。',
+    '向原连接请求使用已校验的本地随包构建，按原服务条件检查是否可更新。',sshPanel('async function maintainService('));
 
   const settings = marker => source('features/settings/SettingsPage.tsx',marker);
   const save = settings('async function save()'), settingsState = owner.get('app.settings');

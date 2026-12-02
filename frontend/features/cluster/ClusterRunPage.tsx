@@ -188,7 +188,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
   const submitting=kind==='submit';
   const canContinue=()=>current()&&writable.current&&latestAction.current.visible&&(!submitting||!latestAction.current.edit)&&latestAction.current.revision===actionRevision&&operation.current!==target;
   const statuses=submitting?['draft','ready']:cancellableStatuses;
-  if(!run||!statuses.includes(run.status)||askingAction.current||!canContinue())return;
+  if(!run||submitting&&run.superseded_by||!statuses.includes(run.status)||askingAction.current||!canContinue())return;
   const queue=run.queue_target_snapshot?.queue||run.resources?.queue;
   const location=[run.name,run.cluster_id,submitting?queue:run.job_id].filter(Boolean).join(' · ');
   askingAction.current=true;
@@ -203,6 +203,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
   await perform(t(submitting?'正在提交到集群…':'正在取消并核对作业…'),()=>api<ClusterRun>('POST',endpoint,{run_id:activeId,...observedRunRevision(run.action_revision)},undefined,expectedSourceId));
  }
  function revise(){
+  if(!run||run.superseded_by)return;
   void perform(t('正在保存修订…'),async()=>{
    const value=JSON.parse(revised);
    const changes=Object.fromEntries(['name','engine','max_seconds','resources','inputs','remote_inputs','parameters'].filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]));
@@ -241,7 +242,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  {run.queue_target_snapshot&&<section className="card resolved-queue-target" data-testid="resolved-queue-target"><strong>{run.queue_target_snapshot.queue} · {run.queue_target_snapshot.id}</strong><span>{t(run.queue_target_snapshot.usage_class==='owned'?'自有':run.queue_target_snapshot.usage_class==='paid'?'付费':'未知')} · {run.cluster_id} · v{run.queue_profile_version}</span><small>{t('环境')} · {Object.entries(run.queue_target_snapshot.environment.executables).map(([name,path])=>name+' '+path).join(' · ')}</small></section>}
  <section className="card">
   <h3>{t('运行参数')}</h3>
-  {['draft','ready'].includes(run.status)&&<label className="check-label"><input type="checkbox" disabled={!canWrite} checked={edit} onChange={e=>{if(current()&&writable.current)setEditor({scope,text:JSON.stringify(clusterReviewSpec(run),null,2),editing:e.target.checked,revision:run.action_revision});}}/>{t('修改参数并创建新快照')}</label>}
+  {!run.superseded_by&&['draft','ready'].includes(run.status)&&<label className="check-label"><input type="checkbox" disabled={!canWrite} checked={edit} onChange={e=>{if(current()&&writable.current)setEditor({scope,text:JSON.stringify(clusterReviewSpec(run),null,2),editing:e.target.checked,revision:run.action_revision});}}/>{t('修改参数并创建新快照')}</label>}
   <textarea rows={12} className="parameter-json" aria-label={t('运行参数')} readOnly={!canWrite||!edit||busy} value={revised} onChange={e=>setEditor({scope,text:e.target.value,editing:!!edit,revision:editor?.revision})}/>
  </section>
  <section className="card"><h3>{t('将执行的提交脚本')}</h3><pre className="batch-script">{run.script}</pre></section>
@@ -253,11 +254,12 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
    {log?<><pre className="console" onMouseUp={e=>setLogEvidenceRange(evidencePreSelection(e.currentTarget))}>{log}</pre>{(!readRun||!readOnly)&&<EvidenceSelection source={{kind:'log',runId:run.id,target:'cluster'}} text={log} range={logEvidenceRange}/>}</>:
    logReadFailed?<ErrorState title="日志连接暂不可用" action={verifyJobAndLogs}/>:<EmptyState title="暂无运行日志" body="核对作业与日志"/>}
  </section>
- {edit&&<Button variant="primary"  disabled={!canWrite||busy} onClick={revise}>{t('保存修订并预览脚本')}</Button>}
+ {!run.superseded_by&&edit&&<Button variant="primary"  disabled={!canWrite||busy} onClick={revise}>{t('保存修订并预览脚本')}</Button>}
  <ClusterResults key={scope} run={run} readRun={readRun} sourceId={sourceId} connected={connected&&!awaitingCurrent} workerGeneration={workerGeneration} readOnly={readOnly} onError={onError}/>
  <ActionBar status={<StatusBadge status={run.status}/>}>
   {canWrite&&<Button onClick={()=>onAgent(t('检查集群任务 {id} 的已记录参数和日志。只读监控，不重提 unknown 任务。').replace('{id}',run.id))}><Sparkles size={15}/>{t('让 Agent 分析')}</Button>}
-  {['draft','ready'].includes(run.status)?<Button variant={edit?'secondary':'primary'} disabled={!canWrite||busy||edit} onClick={()=>void requestAction('submit')}><Play size={15}/>{t('审阅完成，提交到集群')}</Button>
+  {run.superseded_by?<Button disabled={!connected||busy} onClick={()=>{if(current()&&run.superseded_by)setRevision({origin,id:run.superseded_by});}}>{t('打开修订后的作业')}</Button>
+   :['draft','ready'].includes(run.status)?<Button variant={edit?'secondary':'primary'} disabled={!canWrite||busy||edit} onClick={()=>void requestAction('submit')}><Play size={15}/>{t('审阅完成，提交到集群')}</Button>
    :cancellableStatuses.includes(run.status)?<Button data-control="danger" disabled={!canWrite||busy} onClick={()=>void requestAction('cancel')}>{t('取消已核实作业')}</Button>:null}
  </ActionBar>
  </div>;

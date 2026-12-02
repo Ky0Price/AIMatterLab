@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {createHash} from "node:crypto";
-import {prepareSshServiceResources, prepareSshServiceResourcesAsync} from "../../backend/main/compute/ssh-service-resources.mjs";
+import {compareWorkerPackageVersions,prepareSshServiceResources,prepareSshServiceResourcesAsync} from "../../backend/main/compute/ssh-service-resources.mjs";
 import {bundledWorkerRuntimeId} from "../../backend/main/compute/worker-service-version.mjs";
 import {gunzipSync} from "node:zlib";
 import {deltaBundle} from "../../desktop/platform/terminal-service/worker-delta.mjs";
@@ -39,6 +39,18 @@ test('current-runtime reconciliation computes the full shipped manifest but send
  const digest=createHash('sha256');for(const row of shipped.payload.files){digest.update(row.path);digest.update(Buffer.from(row.base64,'base64'));}const expected=digest.digest('hex');
  assert.deepEqual(cached.payload.files,[]);assert.equal(cached.payload.expected_runtime_id,shipped.payload.expected_runtime_id);assert.equal(cached.payload.runtime_manifest_sha256,expected);assert.equal(cached.payload.port,25252);
  for(const changed of [{reuseOnly:false},{expectedRuntimeId:'a'.repeat(20)},{expectedRuntimeManifestSha256:'a'.repeat(64)},{transportSource:undefined}])assert.throws(()=>prepareSshServiceResources(source,{...options,reuseOnly:true,verifiedCacheOnly:true,...changed}),/resources_invalid/);
+});
+
+test('package release evidence comes from the shipped worker metadata and compares numeric components',t=>{
+ const source=fixture(t),metadata=path.join(source,'pyproject.toml'),options={profileId:'owned-profile',describePackage:true};
+ for(const [name,version,expected] of [['gpusampling-worker','0.10.0','0.10.0'],['gpusampling-worker','0.10.0-rc1',undefined],['different-package','0.10.0',undefined]]){
+  fs.writeFileSync(metadata,`[project]\nname = "${name}"\nversion = "${version}"\n`);
+  assert.equal(prepareSshServiceResources(source,options).workerPackageVersion,expected);
+ }
+ assert.equal(compareWorkerPackageVersions('0.10.0','0.9.99').order,'remote_newer');
+ assert.equal(compareWorkerPackageVersions('0.9.99','0.10.0').order,'bundled_newer');
+ assert.equal(compareWorkerPackageVersions('0.10.0','0.10.0').order,'same');
+ assert.equal(compareWorkerPackageVersions('0.10.0-rc1','0.10.0'),undefined);
 });
 
 test('missing worker entry fails instead of sending a partial install',t=>{const root=fixture(t);fs.unlinkSync(path.join(root,'runtime_resources.py'));assert.throws(()=>prepareSshServiceResources(root,{profileId:'owned-profile'}),/resources_incomplete/);});

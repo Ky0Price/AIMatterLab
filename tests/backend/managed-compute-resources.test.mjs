@@ -17,6 +17,7 @@ import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {createConversationActivity} from '../../backend/main/compute/conversation-activity.mjs';
 import {TaskRecords} from '../../agent/sessions/task-records.mjs';
+import {registerManagedRunRecords} from '../../desktop/platform/managed-run-records.mjs';
 
 const profile=(id,name)=>({id,kind:'ssh',version:1,name,host:'private-'+id+'.invalid',username:'private-user',port:22,
  ssh_client:'/usr/bin/ssh',distribution:'Private WSL',mode:'interactive',identity_file:'/secret/key',proxy_jump:[],via:[]});
@@ -97,6 +98,47 @@ function fixture(t,options={}){
  return {manager,make,owner,stored,states,profiles,connections,projectSkills,aliases,calls,shells,acquisitions,publish,turn,
   pauseOpen(){openGate=deferred();return openGate;},time:value=>{now=value;}};
 }
+
+test('desktop record reads work from a hosted service and fence replaced workspaces without a conversation lease',async t=>{
+ const id='a'.repeat(64),runtimeId='b'.repeat(20),calls=[],gate=deferred(),entered=deferred();
+ let hold=false,status='queued',versionUnavailable=false;
+ const release={remoteVersion:'1.0.0',bundledVersion:'0.13.0',order:'remote_newer'};
+ const workspace={resourceId:'workspace-resource',workspaceId:'first-workspace',root:'/owned',hostIdentity:{hostname:'fixture'}};
+ let activeWorkspace=workspace;
+ const service={id,generation:'channel-A',health:{runtimeId},async verify(){return this.health;},
+  async forward(method,target,data,_mcp,_timeout,beforeDispatch){
+   beforeDispatch?.();
+   calls.push({method,target,data});
+   if(hold&&target==='/api/cluster-runs'){entered.resolve();await gate.promise;}
+   return {status:200,data:target==='/api/runs'?[]:target==='/api/cluster-runs'?[{id:'external-run',status}]:
+    target==='/api/cluster/log'?{text:'existing job log'}:{id:'external-run',status}};
+  }};
+ const {manager,publish}=fixture(t,{services:{ssh:async()=>service,comparison:async()=>{
+  if(versionUnavailable)throw Error('Missing local comparison');
+  return {release};
+ }},resourceWorkspace:{
+  assertHandoff:async()=>workspace,publicWorkspace:value=>value,resolveHostedResourceWorkspace:()=>activeWorkspace}});
+ await publish('A');await manager.refreshService({connectionId:'conn-A'});
+ const routes=new Map();registerManagedRunRecords({handle:(name,fn)=>routes.set(name,fn),desktopRunSource:manager.desktopRunSource,bundledRuntimeId:()=>runtimeId});
+ const ref={connectionId:'conn-A',profileId:'A',profileVersion:1},read=routes.get('compute.managed.runRecords'),observe=routes.get('compute.managed.readRun');
+ assert.deepEqual(await read(ref),{sourceId:id,generation:'channel-A',serviceVersion:'current',local:[],cluster:[{id:'external-run',status:'queued'}],release});
+ status='succeeded';
+ versionUnavailable=true;
+ assert.deepEqual(await read(ref),{sourceId:id,generation:'channel-A',serviceVersion:'current',local:[],cluster:[{id:'external-run',status:'succeeded'}]});
+ const receipt={...ref,sourceId:id,generation:'channel-A',kind:'cluster',runId:'external-run'};
+ assert.deepEqual(await observe({...receipt,operation:'log'}),{text:'existing job log'});
+ const readCount=calls.length;
+ assert.equal(await read({...ref,connectionId:'conn-B'}),null);
+ for(const request of [{...receipt,operation:'submit'},{...receipt,operation:'log',generation:'previous-channel'},{...receipt,operation:'log',runtimePath:'/owned'}])
+  await assert.rejects(observe(request),/invalid_managed_run_observation|managed_compute_service_changed/);
+ assert.equal(calls.length,readCount);
+ hold=true;
+ const inFlight=read(ref);
+ await entered.promise;
+ activeWorkspace={...workspace,workspaceId:'second-workspace',root:'/other'};
+ gate.resolve();
+ await assert.rejects(inFlight,/ssh_workspace_changed/);
+});
 
 test('a missing SSH capability grant is confirmed in the conversation before opening a scoped shell',async t=>{
  const requested=deferred(),decision=deferred();let denied=false;
@@ -869,13 +911,15 @@ test('human first-use setup opens one private service on its published host with
  await assert.rejects(manager.configureService({...ref,connectionId:'conn-B'}),/resource_unavailable/);
 });
 
-for(const breaking of [false,true])test('hosted reuse checks '+(breaking?'incompatible':'compatible')+' job data before an explicit in-place update',async t=>{
+for(const mode of ['legacy','breaking','newer'])test('hosted reuse checks '+mode+' worker evidence before an explicit in-place update',async t=>{
+ const breaking=mode==='breaking',newer=mode==='newer';
  const f=fixture(t), ref={connectionId:'conn-A',profileId:'A',profileVersion:1}, calls=[];
  const a='a'.repeat(64),b='b'.repeat(64),hostIdentity={hostname:'fixture',uid:1000,machineId:'fixture-id'};
  let unfinished=true;
  const health=hash=>({name:'gpu-sampling-studio',execution_policy:'desktop-review-v1',root:'/fixture/data',port:34567,...breaking&&hash===a?{job_record_schema:2,job_activity_schema:1}:{},
   runtime:'/fixture/data/runtimes/'+hash.slice(0,20),runtimeId:hash.slice(0,20),runtimeManifestSha256:hash,hostIdentity});
- const channel=(hash,id)=>({...ref,serviceId:id,status:'connected',serviceActive:true,channelKind:'private',service:health(hash)});
+ const channel=(hash,id)=>({...ref,serviceId:id,status:'connected',serviceActive:true,channelKind:'private',
+  service:{...health(hash),...(newer&&hash===a)?{worker_package_version:'0.20.0'}:{}}});
  let registered=health(a), observed=channel(a,'service-old');
  const registration={validateReuse(){return registered;},read(){return {status:'configured',registration:registered};},remember(_profile,result){registered=result;}};
  Object.assign(f.connections,{
@@ -883,21 +927,36 @@ for(const breaking of [false,true])test('hosted reuse checks '+(breaking?'incomp
   async closeService(data){assert.equal(data.serviceId,'service-old');calls.push('close');return observed={...ref,status:'disconnected',serviceActive:false};},
   async openService(data,bootstrap){assert.equal(data.connectionId,ref.connectionId);assert.equal(bootstrap.payload.expected_runtime_id,b.slice(0,20));
    calls.push('update');observed=channel(b,'service-new');},
-  async privateServiceRequest(value){if(value.target==='/api/maintenance/job-activity')return {status:200,data:{job_record_schema:2,unfinished}};return {status:200,data:value.target==='/api/health'?observed.service:{jsonrpc:'2.0',id:value.data.id,result:{tools:[{name:'fixture'}]}}};},
+  async privateServiceRequest(value){
+   if(value.target==='/api/maintenance/job-activity')return {status:200,data:{job_record_schema:2,unfinished}};
+   if(value.target==='/api/runs')return {status:200,data:[{id:'owned-job',status:'running'}]};
+   if(value.target==='/api/health')return {status:200,data:{...observed.service,worker_package_version:'99.0.0'}};
+   return {status:200,data:{jsonrpc:'2.0',id:value.data.id,result:{tools:[{name:'fixture'}]}}};
+  },
  });
  const services=createManagedComputeServices({connections:f.connections,registration,prepareResources:async(_source,options)=>({payload:{port:34567,
-  expected_runtime_id:options.expectedRuntimeId||b.slice(0,20),runtime_manifest_sha256:b}})});
+  expected_runtime_id:options.expectedRuntimeId||b.slice(0,20),runtime_manifest_sha256:b},workerPackageVersion:'0.13.0'})});
  const manager=f.make({services});t.after(()=>manager.stop());
  await manager.publish(ref);await manager.refreshService({connectionId:ref.connectionId});
  const check=await manager.serviceStatus(ref);
- assert.deepEqual(check.runtimeComparison,{status:'different',jobRecordsCompatible:!breaking,remoteRuntimeId:a.slice(0,20),remoteManifestSha256:a,bundledRuntimeId:b.slice(0,20),bundledManifestSha256:b});
+ const release={remoteVersion:'0.20.0',bundledVersion:'0.13.0',order:'remote_newer'};
+ assert.deepEqual(check.runtimeComparison,{status:'different',jobRecordsCompatible:!breaking,remoteRuntimeId:a.slice(0,20),remoteManifestSha256:a,
+  bundledRuntimeId:b.slice(0,20),bundledManifestSha256:b,...newer?{release}:{}});
+ const request={...ref,expectedRuntimeId:a.slice(0,20),bundledRuntimeId:b.slice(0,20)};
+ if(newer){
+  const source=manager.desktopRunSource(ref);
+  assert.deepEqual((await source.comparison()).release,release);
+  assert.deepEqual(await source.request('GET','/api/runs'),[{id:'owned-job',status:'running'}]);
+  await assert.rejects(manager.updateService(request),/ssh_service_desktop_update_available/);
+  assert.equal((await manager.serviceStatus(ref)).workflowReady,true);assert.deepEqual(calls,[]);
+  return;
+ }
  if(breaking){
   await assert.rejects(manager.updateService({...ref,expectedRuntimeId:a.slice(0,20),bundledRuntimeId:b.slice(0,20)}),/job_format_requires_finished_tasks/);
   assert.equal((await manager.serviceStatus(ref)).workflowReady,true);assert.deepEqual(calls,[]);
   unfinished=false;
  }
  assert.deepEqual(calls,[]);
- const request={...ref,expectedRuntimeId:a.slice(0,20),bundledRuntimeId:b.slice(0,20)};
  await assert.rejects(manager.updateService({...request,expectedRuntimeId:'c'.repeat(20)}),/changed/);
  assert.deepEqual(calls,[]);
  await manager.updateService(request);
@@ -1357,6 +1416,7 @@ test('configureService repairs maintenance_required or broken cache on matching 
  Object.assign(f.connections,{
   serviceState:async()=>state,
   async openService(ref,data){
+   assert.equal(Object.hasOwn(data,'workerPackageVersion'),false);
    opens.push({ref,reuseOnly:Boolean(data.reuseOnly),port:data.port});
    if(data.reuseOnly){
     const code=failReuseError||'worker_start_failed';
@@ -1379,7 +1439,8 @@ test('configureService repairs maintenance_required or broken cache on matching 
   },
  });
  const services=createManagedComputeServices({connections:f.connections,registration,source:'fixture',transportSource:'fixture',
-  prepareResources:async(_source,value)=>({payload:{expected_runtime_id:nextBundledId,port:value?.port??base.port,runtime_manifest_sha256:manifestFor(nextBundledId)}})});
+  prepareResources:async(_source,value)=>({payload:{expected_runtime_id:nextBundledId,port:value?.port??base.port,runtime_manifest_sha256:manifestFor(nextBundledId)},
+   ...value.describePackage?{workerPackageVersion:'0.13.0'}:{}})});
  const manager=f.make({services,serviceRegistration:registration,resourceWorkspace});
  t.after(()=>manager.stop());
 
@@ -1390,8 +1451,13 @@ test('configureService repairs maintenance_required or broken cache on matching 
  assert.equal(manager.snapshot()[0].serviceStatus,'configuration_required');
  assert.deepEqual(catalog.list('managed-ssh-runtime-history'),[]);
 
- setup={status:'maintenance_required',reason:'runtime_missing',registration:structuredClone(base)};
- const repaired=await manager.configureService({connectionId:'conn-A',profileId:'A',profileVersion:1});
+ const ref={connectionId:'conn-A',profileId:'A',profileVersion:1};
+ setup={status:'maintenance_required',reason:'runtime_missing',registration:{...base,workerPackageVersion:'0.20.0'}};
+ const beforeRepair=opens.length;
+ await assert.rejects(manager.configureService(ref),/ssh_service_desktop_update_available/);
+ assert.equal(opens.length,beforeRepair);
+ delete setup.registration.workerPackageVersion;
+ const repaired=await manager.configureService(ref);
  assert.equal(repaired.serviceStatus,'ready');
  assert.equal(opens.at(-1).reuseOnly,false);
  assert.deepEqual(catalog.list('managed-ssh-runtime-history').map(row=>row.sourceId),manager.listSources().map(source=>source.id));
@@ -1402,7 +1468,13 @@ test('configureService repairs maintenance_required or broken cache on matching 
  state={connectionId:'conn-A',profileId:'A',profileVersion:1,status:'failed',serviceActive:false,error:{code:'worker_cache_invalid'}};
  assert.equal(await manager.refreshService({connectionId:'conn-A'}),null);
  assert.equal(manager.snapshot()[0].serviceStatus,'unavailable');
- const repairedCache=await manager.configureService({connectionId:'conn-A',profileId:'A',profileVersion:1});
+ const beforeFallback=opens.length;
+ setup.registration.workerPackageVersion='0.20.0';
+ await assert.rejects(manager.configureService(ref),/ssh_service_desktop_update_available/);
+ assert.deepEqual(opens.slice(beforeFallback).map(value=>value.reuseOnly),[true]);
+ assert.equal((await manager.serviceStatus(ref)).error.code,'ssh_service_desktop_update_available');
+ delete setup.registration.workerPackageVersion;
+ const repairedCache=await manager.configureService(ref);
  assert.equal(repairedCache.serviceStatus,'ready');
  assert.equal(opens.at(-1).reuseOnly,false);
 

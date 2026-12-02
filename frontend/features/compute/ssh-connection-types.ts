@@ -39,6 +39,7 @@ const connectionErrors:Record<string,string>={
  terminal_service_changed:'作业服务通道已变化。请核对原连接的服务状态。',
  ssh_service_channel_in_use:'当前流程已有一条作业服务通道记录。请核对原接入，再选择「用于当前流程」。',
  ssh_service_workflow_unconfirmed:'当前流程的作业服务绑定尚未确认，请核对所选计算资源。',
+ ssh_service_desktop_update_available:'远端作业服务比本地桌面版本新。请检查本地桌面更新。',
  job_format_requires_finished_tasks:'此次更新与旧作业格式不兼容。请在原服务上核对所有任务均已完成，再更新。',
  ssh_service_workflow_target_changed:'此流程已绑定其他计算资源。请打开原资源，或为此资源新建流程。',
  terminal_service_failed:'作业服务检查失败。请在作业服务设置中查看具体阶段和原因。',

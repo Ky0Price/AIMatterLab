@@ -97,7 +97,7 @@ export async function requestClusterDetailFromSource(worker,method,target,data,e
 }
 const localRunRoutes=new Set(['/api/run/submit','/api/run/cancel','/api/run/revise','/api/run/resume',
  '/api/run/status','/api/run/input','/api/run/validate','/api/run/reconcile','/api/run/log','/api/run/collect','/api/run/file']);
-export const isLocalRunRequest=(method,target)=>method==='POST'&&localRunRoutes.has(target);
+export const isLocalRunRequest=(method,target)=>method==='GET'&&target==='/api/runs'||method==='POST'&&localRunRoutes.has(target);
 export function requestLocalRunFromSource(worker,method,target,data,expectedSourceId){
  if(!isLocalRunRequest(method,target))throw Error('Invalid scoped run request');
  return requestFromOriginalSource(worker,method,target,data,expectedSourceId,'run');

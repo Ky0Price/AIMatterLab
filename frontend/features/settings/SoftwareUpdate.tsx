@@ -3,6 +3,7 @@ import {Download,RefreshCw} from 'lucide-react';
 import type {UpdateAccess,UpdateSource,UpdateState} from '../../../contracts/dto/update';
 import {version} from '../../../package.json';
 import {invoke} from '../../api/studio';
+import {operationErrorMessage,type OperationId} from '../../api/operation-diagnostics';
 import {t} from '../../ui/i18n';
 import Tooltip from '../../ui/Tooltip';
 import Notice from '../../ui/Notice';
@@ -24,9 +25,12 @@ export function useWorkspaceUpdate() {
     void invoke<UpdateState>('updates.status',{}).then(next => { if (open) accept(next); }).catch(()=>{});
     return () => { open=false; off(); };
   },[]);
-  async function act(action:Action) {
-    try { accept(await invoke<UpdateState>(action,{})); }
-    catch (error) { setState(previous=>({...previous,phase:'error',detail:String(error)})); }
+  async function act(action:Action,operation?:OperationId) {
+    const failure=(error:unknown)=>operation?operationErrorMessage(operation,error,t('检查或安装更新失败。')):String(error);
+    try {
+      const next=await invoke<UpdateState>(action,{});
+      accept(operation&&next?.phase==='error'?{...next,detail:failure(Error('desktop_update_check_failed'))}:next);
+    } catch (error) { setState(previous=>({...previous,phase:'error',detail:failure(error)})); }
   }
   return {state,act};
 }

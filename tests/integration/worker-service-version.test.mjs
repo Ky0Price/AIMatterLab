@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';
-import {bindBundledWorkerRuntimeId,bundledWorkerRuntimeId,taskForRecordIndex,workerServiceVersionEvidence,workerObservationEvidence} from "../../backend/main/compute/worker-service-version.mjs";
+import {bindBundledWorkerRuntimeId,bundledWorkerRuntimeId,requestLocalRunFromSource,requestClusterDetailFromSource,taskForRecordIndex,workerServiceVersionEvidence,workerObservationEvidence} from "../../backend/main/compute/worker-service-version.mjs";
 import {readWorkerStatus} from "../../backend/main/compute/worker-status.mjs";
 const digest='a'.repeat(20),other='b'.repeat(20),root='/fixture/worker';
 test('verified draft source is opaque, stable across runtime updates and isolated across ports and roots',()=>{
@@ -8,6 +8,27 @@ test('verified draft source is opaque, stable across runtime updates and isolate
  worker.connectionTarget.port=8768;assert.notEqual(workerObservationEvidence(worker).sourceId,source);
  worker.identity={...worker.identity,root:'/other'};assert.equal(workerObservationEvidence(worker).sourceId,undefined);
  worker.connection.health.root='/other';assert.notEqual(workerObservationEvidence(worker).sourceId,source);
+});
+for(const [request,path,changed] of [[requestLocalRunFromSource,'/api/runs','run_source_changed'],
+ [requestClusterDetailFromSource,'/api/cluster-runs','cluster_source_changed']])test('record listing fences the original worker before and after dispatch: '+path,async()=>{
+ const worker=verifiedWorker();worker.connectionTarget={port:8767};
+ const sourceId=workerObservationEvidence(worker).sourceId;
+ let calls=0;
+ worker.request=async(method,route)=>{
+  assert.equal(method,'GET');assert.equal(route,path);calls++;
+  return [{id:'same-job',status:'running'}];
+ };
+ assert.deepEqual(await request(worker,'GET',path,undefined,sourceId),[{id:'same-job',status:'running'}]);
+ worker.connectionTarget.port=8768;
+ await assert.rejects(request(worker,'GET',path,undefined,sourceId),{message:changed});
+ assert.equal(calls,1);
+ worker.connectionTarget.port=8767;
+ worker.request=async()=>{
+  calls++;worker.connectionEpoch++;
+  return [{id:'same-job',status:'succeeded'}];
+ };
+ await assert.rejects(request(worker,'GET',path,undefined,sourceId),{message:changed});
+ assert.equal(calls,2);
 });
 function verifiedWorker(runtime=root+'/runtimes/'+digest){const health={name:'gpu-sampling-studio',root,runtime,execution_policy:'desktop-review-v1'};return{bundledRuntimeId:digest,connection:{health},identity:{distribution:'Fixture',root},connectionEpoch:1,request:async(method,target)=>{assert.equal(method,'GET');assert.equal(target,'/api/health');return {...health};}};}
 test('record indexes use the verified WSL or SSH binding without writing into a saved workflow',()=>{

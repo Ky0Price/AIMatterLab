@@ -28,7 +28,7 @@ figure .preview-shot{display:block;padding:0;border:0;background:transparent;cur
 .snapshot-scroll svg{display:block;width:100%;min-width:240px;height:auto}.snapshot-actions{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
 </style>
 <header><h1>AIMatterLab · 前端状态机</h1><small id="version"></small><div class="tools">
- <label><span class="screen-reader">查找状态、动作或条件</span><input id="search" type="search" placeholder="查找状态、动作或条件"></label>
+ <label><span class="screen-reader">查找状态、动作或报错编号</span><input id="search" type="search" placeholder="查找状态、动作或报错编号"></label>
  <label><span class="screen-reader">模块</span><select id="group"><option value="">全部模块</option></select></label>
  <label><span class="screen-reader">走查筛选</span><select id="review-filter"><option value="">全部记录</option><option value="photo">已有实拍</option><option value="pending">待测</option><option value="passed">通过</option><option value="failed">失败</option></select></label>
  <button id="upload">导入走查记录</button><button id="download">导出走查记录</button><input id="import-file" type="file" accept=".json,application/json" hidden>
@@ -49,11 +49,12 @@ const $=id=>document.getElementById(id);
 const states=graph.states, stateMap=new Map(states.map(s=>[s.id,s]));
 const variantMap=new Map(states.flatMap(s=>(s.variants||[]).map(v=>[v.id,v])));
 const kinds={nav:'导航',action:'操作',input:'输入',close:'关闭 / 返回',auto:'自动事件'};
-const edges=[],edgeMap=new Map(),incoming=new Map(states.map(s=>[s.id,[]])),outgoing=new Map(states.map(s=>[s.id,[]]));
+const edges=[],edgeMap=new Map(),operationMap=new Map(),incoming=new Map(states.map(s=>[s.id,[]])),outgoing=new Map(states.map(s=>[s.id,[]]));
 for(const state of states){
  for(const [index,raw] of (state.edges||[]).entries()){
   const edge={...raw,from:state.id,id:raw.id||state.id+'#'+index};
   edges.push(edge);edgeMap.set(edge.id,edge);outgoing.get(state.id).push(edge);
+  if(edge.operationId)operationMap.set(edge.operationId,edge);
   incoming.get(edge.to)?.push(edge);
  }
 }
@@ -69,7 +70,7 @@ const option=(select,value,text)=>{const opt=append(select,'option',text);opt.va
 const flatText=v=>String(v??'').toLocaleLowerCase();
 const statusNames={pending:'待测',passed:'通过',failed:'失败'};
 const stateSearch=new Map(states.map(s=>[s.id,flatText([s.id,s.label,s.see,s.can,...(s.variants||[]).flatMap(v=>[v.id,v.label,v.see,v.can])].join(' '))]));
-const edgeSearch=new Map(edges.map(e=>[e.id,flatText([e.id,e.from,e.to,stateMap.get(e.from)?.label,stateMap.get(e.to)?.label,e.button,kinds[e.kind],...(e.cases||[]).flatMap(c=>[c.id,c.fromVariant,c.toVariant,c.when,c.gain])].join(' '))]));
+const edgeSearch=new Map(edges.map(e=>[e.id,flatText([e.id,e.operationId,e.from,e.to,stateMap.get(e.from)?.label,stateMap.get(e.to)?.label,e.button,kinds[e.kind],...(e.cases||[]).flatMap(c=>[c.id,c.fromVariant,c.toVariant,c.when,c.gain])].join(' '))]));
 let selection={type:'state',id:states[0]?.id},hitEdges=[],view='detail',near=false,page=0,query='',group='';
 let visibleStates=[],visibleEdges=[],listedStates=[],listedEdges=[],coords=new Map(),boxes=[];
 let camera={x:0,y:0,k:1},frameRequest=0,layoutBounds={x:0,y:0,w:1,h:1};
@@ -82,6 +83,21 @@ const keyOf=(kind,id)=>kind+':'+id;
 const storageKey='aimatterlab.fsm.review.'+(graph.revision||graph.commit||graph.version||'local');
 let reviews=new Map();
 function notify(text){$('notice').textContent=text;}
+function findEdge(reference){
+ const input=reference.trim(),key=input.match(/\[([^\[\]]+)\]$/)?.[1]||input;
+ const parts=key.split('@');
+ if(parts.length===1)return {edge:operationMap.get(key)||edgeMap.get(key)};
+ const [version,id]=parts;
+ if(parts.length!==2||!/^(?:v)?\d+\.\d+\.\d+(?:[-+][\da-z.+-]+)?$/i.test(version))return {};
+ return {edge:operationMap.get(id)||edgeMap.get(id),version:version.replace(/^v/i,'')};
+}
+function openEdge(reference){
+ const {edge,version}=findEdge(reference);
+ if(!edge)return false;
+ select('edge',edge.id);locate();
+ notify(version&&version!==graph.version?'记录版本 '+version+'。当前画布显示 '+graph.version+' 中的同一操作。':'');
+ return true;
+}
 function safeImage(value,local=false){
  if(typeof value!=='string'||!value)return '';
  if(/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(value))return value;
@@ -382,6 +398,9 @@ function renderDetail(){
   snapshot(dest,v||{id:st.id,label:st.label,see:st.see,can:st.can,src:st.src,variants:st.variants,edges:items.map(e=>e.id),incoming:ins.map(e=>e.id)});
   reviewBox(dest,v?'variant':'state',active.id,v?'记录此具体情况':'记录此状态');
  }else{
+  const line=append(dest,'p');
+  if(ed.operationId)line.append('报错编号 ',elem('code',graph.version+'@'+ed.operationId),' · ');
+  const link=append(line,'a','操作链接');link.href='#edge/'+encodeURIComponent(ed.operationId||ed.id);
   if(hitEdges.length>1)edgeList(dest,'点击位置的连线',hitEdges.map(id=>edgeMap.get(id)).filter(Boolean));
   const parallel=(outgoing.get(ed.from)||[]).filter(e=>e.to===ed.to);
   if(parallel.length>1)edgeList(dest,'同一方向的其他动作',parallel.filter(e=>e!==ed));
@@ -398,6 +417,10 @@ function renderDetail(){
     {label:'触发后 · '+item.toVariant,value:(after?.label||ed.to)+' — '+(after?.see||'')},{label:'操作结果',value:item.gain},{label:'源码定位',value:item.src});
   }
   graphicSnapshot(dest,c?'case':'edge',c?.id||ed.id,ed.button,rows);
+  if(ed.operationSources?.length){
+   const sources=section(dest,'操作 ID 在前端的引用');
+   for(const ref of ed.operationSources)sourceSnapshot(sources,ref);
+  }
   for(const item of cases){const sec=section(dest,'触发「'+ed.button+'」');info(sec,[['当前情况',item.fromVariant],['条件',item.when||'界面中的入口可用'],['到达情况',item.toVariant],['结果',item.gain],['源码',item.src]]);sourceSnapshot(sec,item.src);}
   const captures=section(dest,'操作前后实拍'),ev=c?evidence.edges?.[c.id]:evidence.edges?.[ed.id];
   photo(captures,ev?.before,'触发前'+(ev?.fromVariant?' · '+ev.fromVariant:''));photo(captures,ev?.after,'触发后'+(ev?.toVariant?' · '+ev.toVariant:''));if(ev?.description)append(captures,'p',ev.description);
@@ -420,7 +443,7 @@ function renderDetail(){
   }
   if(!c)for(const item of ed.cases||[]){const evidenceRow=evidence.edges?.[item.id];if(evidenceRow?.before||evidenceRow?.after)button(captures,'查看实拍 · '+(item.when||item.fromVariant+' → '+item.toVariant),()=>select('edge',ed.id,item.id));}
   if(destState){const next=outgoing.get(destState.id)||[];edgeList(dest,'到达后可继续',c?next.filter(e=>e.cases.some(n=>n.fromVariant===c.toVariant)):next,c?n=>n.fromVariant===c.toVariant:null);}
-  snapshot(dest,c?{edgeId:ed.id,action:ed.button,from:ed.from,to:ed.to,kind:ed.kind,...c}:ed);
+  snapshot(dest,c?{edgeId:ed.id,operationId:ed.operationId,action:ed.button,from:ed.from,to:ed.to,kind:ed.kind,...c}:ed);
   reviewBox(dest,c?'case':'edge',c?.id||ed.id,c?'记录此具体转移':'记录此连线');
  }
 }
@@ -433,10 +456,16 @@ function renderIndex(){
  append(nav,'span',(page+1)+' / '+pages);button(nav,'下一页',()=>{page++;renderIndex();container.scrollTop=0;}).disabled=page===pages-1;
  const ol=append(container,'ol',undefined,'list');ol.start=page*pageSize+1;rows.slice(page*pageSize,(page+1)*pageSize).forEach(row=>itemButton(ol,row,type));
 }
-function filter(){query=flatText($('search').value.trim());group=$('group').value;page=0;updateGraph(true);if(view==='detail'&&query)setView(listedStates.length?'states':'edges');else if(view!=='detail')renderIndex();}
+function filter(){
+ const input=$('search').value.trim(),{edge}=findEdge(input);
+ query=flatText(edge?.operationId||input);
+ group=$('group').value;page=0;updateGraph(true);
+ if(edge)setView('edges');else if(view==='detail'&&query)setView(listedStates.length?'states':'edges');else if(view!=='detail')renderIndex();
+}
 for(const g of groups)option($('group'),g,graph.groups[g]);
 for(const v of ['detail','states','edges'])$(v+'-tab').onclick=()=>setView(v);
 $('search').oninput=filter;$('group').onchange=filter;$('review-filter').onchange=()=>{filter();if(view==='detail')setView(listedStates.length?'states':'edges');};
+$('search').onkeydown=event=>{if(event.key==='Enter'&&openEdge(event.target.value))event.preventDefault();};
 $('near').onclick=()=>{near=true;updateGraph(true);};
 $('all').onclick=()=>{near=false;group='';query='';$('search').value='';$('group').value='';$('review-filter').value='';page=0;updateGraph(true);if(view!=='detail')renderIndex();};
 $('plus').onclick=()=>zoom(1.35);$('minus').onclick=()=>zoom(1/1.35);$('fit').onclick=fit;
@@ -448,12 +477,12 @@ $('import-file').onchange=async e=>{const file=e.target.files[0];if(!file)return
 }catch(err){notify('导入失败 · '+err.message);}finally{e.target.value='';}};
 $('download').onclick=()=>{const data={format:'aimatterlab-fsm-review-v1',version:graph.version,commit:graph.commit,revision:graph.revision,records:[...reviews]};
  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=elem('a');a.href=url;a.download='aimatterlab-fsm-review.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-$('version').textContent=[graph.version+' 工作副本',graph.coverage?'操作实拍 '+graph.coverage.observedEdges+'/'+graph.coverage.edges:'',graph.date].filter(Boolean).join(' · ');
+$('version').textContent=[graph.version+' 前端状态机',Object.keys(evidence.images||{}).length?'操作实拍 '+graph.coverage.observedEdges+'/'+graph.coverage.edges:'',graph.date].filter(Boolean).join(' · ');
 $('version').title=graph.revision||graph.commit||'';
 function fragment(){
  let raw;try{raw=decodeURIComponent(location.hash.slice(1));}catch{return;}
  const id=raw.replace(/^view\//,'');
- if(edgeMap.has(id)){select('edge',id);locate();return;}
+ if(openEdge(id.replace(/^edge\//,'')))return;
  const parent=graph.variantToState?.[id];
  if(stateMap.has(id)||parent){select('state',parent||id,id!==parent&&parent?id:undefined);locate();}
 }

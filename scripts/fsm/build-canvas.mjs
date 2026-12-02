@@ -3,20 +3,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
+import {appVersion,baselineFile,canvasFile,frontendModules,hash,operationFile,portableInputsDigest,readSource as read,sourceDigest} from './portable-canvas.mjs';
 import {reviseShell} from './revise-shell.mjs';
 import {reviseTask} from './revise-task.mjs';
 import {reviseResources} from './revise-resources.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
-const read=file=>fs.readFileSync(path.join(root,file),'utf8');
-const hash=text=>createHash('sha256').update(text).digest('hex');
-const base=JSON.parse(read('docs/development/frontend-state-machine-20261201.json'));
+const base=JSON.parse(read(baselineFile));
 const graph=structuredClone(base);
 const baseline=base.commit;
+const args=process.argv.slice(2);
+const portable=args.includes('--portable');
+const check=args.includes('--check');
+const requested=args.filter(arg=>arg!=='--portable'&&arg!=='--check');
+assert(!requested.length||!portable,'Portable canvas does not include local evidence directories.');
+assert(!check||portable,'Use --portable --check to verify the checked-in canvas.');
 const git=(...args)=>execFileSync('git',['-c','safe.directory='+path.resolve(root).replaceAll('\\','/'),...args],{cwd:root,encoding:'utf8',maxBuffer:48*1024*1024});
 const sourceFiles=new Map(),oldFiles=new Map(),hunks=new Map();
 const lines=file=>{
@@ -39,7 +43,7 @@ function similarity(a,b){
   return 2*intersection/(a.size+b.size||1);
 }
 let file='';
-for(const line of git('diff','--no-ext-diff','--no-color','--unified=0',baseline,'--','frontend','backend/main/compute/tool-configurations.mjs').split('\n')){
+for(const line of git('diff','--no-ext-diff','--no-textconv','--no-renames','--no-color','--unified=0',baseline,'--','frontend','desktop','backend/main/compute/tool-configurations.mjs').split('\n')){
   if(line.startsWith('diff --git a/')){file=line.slice(13).split(' b/')[0];hunks.set(file,[]);}
   const m=line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
   if(m)hunks.get(file).push([Number(m[1]),Number(m[2]??1),Number(m[3]),Number(m[4]??1)]);
@@ -121,9 +125,21 @@ for(const s of graph.states){
     graph.variantToState[v.id]=s.id;v.order=variants++;source(v.src);
   }
 }
+const transitionKey=({from,kind,button,to})=>JSON.stringify([from,kind,button,to]);
+const operationBindings=new Map();
+for(const [id,transition] of Object.entries(JSON.parse(read(operationFile)))) {
+  assert(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/.test(id),'Invalid frontend operation ID '+id);
+  const key=transitionKey(transition);
+  assert(!operationBindings.has(key),'Multiple frontend operation IDs for '+key);
+  operationBindings.set(key,id);
+}
+const matchedOperations=new Map();
 for(const s of graph.states)for(const e of s.edges){
   assert(states.has(e.to)&&e.cases?.length&&e.button&&Object.hasOwn(graph.semantics.eventKinds,e.kind),'invalid transition '+s.id+' '+e.button);
-  e.id='e-'+hash(JSON.stringify([s.id,e.kind,e.button,e.to])).slice(0,18);
+  const key=transitionKey({...e,from:s.id});
+  e.id='e-'+hash(key).slice(0,18);
+  const operationId=operationBindings.get(key);
+  if(operationId){e.operationId=operationId;matchedOperations.set(operationId,e);}
   assert(!edgeIds.has(e.id),'duplicate grouped transition '+s.id+' '+e.button);edgeIds.add(e.id);
   inc(kinds,e.kind);transitions++;
   for(const c of e.cases){
@@ -138,38 +154,42 @@ for(const s of graph.states)for(const e of s.edges){
     byOperation.get(key).push({case:c,edge:e});
   }
 }
+for(const id of operationBindings.values())assert(matchedOperations.has(id),'Frontend operation has no matching canvas transition: '+id);
 for(const id of [graph.semantics.initial,graph.semantics.historyTarget,...graph.starts])assert(states.has(id),'missing start '+id);
 
-const modules=[],folds=[];
-function inventory(dir){
-  for(const item of fs.readdirSync(path.join(root,dir),{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))){
-    const file=dir+'/'+item.name;
-    if(item.isDirectory()){inventory(file);continue;}
-    if(!/\.(tsx?|mjs|css)$/.test(file))continue;
-    modules.push(file);
-    if(!file.endsWith('.tsx'))continue;
-    const ast=ts.createSourceFile(file,read(file),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
-    function visit(node){
-      if(ts.isJsxElement(node)||ts.isJsxSelfClosingElement(node)){
-        const tag=ts.isJsxElement(node)?node.openingElement:node;
-        if(tag.tagName.getText(ast)==='Disclosure'){
-          const attr=tag.attributes.properties.find(a=>ts.isJsxAttribute(a)&&a.name.getText(ast)==='summary');
-          const start=ast.getLineAndCharacterOfPosition(tag.getStart(ast)).line+1;
-          folds.push({src:file+':'+start,end:ast.getLineAndCharacterOfPosition(node.end).line+1,label:attr?.initializer?.getText(ast)||''});
-        }
+const modules=frontendModules(),folds=[];
+for(const file of modules.filter(file=>!file.endsWith('.css'))){
+  const ast=ts.createSourceFile(file,read(file),ts.ScriptTarget.Latest,true);
+  function visit(node){
+    if(ts.isStringLiteral(node)){
+      const operation=matchedOperations.get(node.text);
+      if(operation){
+        const line=ast.getLineAndCharacterOfPosition(node.getStart(ast)).line+1;
+        const ref=file+':'+line;
+        operation.operationSources??=[];
+        if(!operation.operationSources.includes(ref))operation.operationSources.push(ref);
+        source(ref);
       }
-      ts.forEachChild(node,visit);
+    }else if(ts.isJsxElement(node)||ts.isJsxSelfClosingElement(node)){
+      const tag=ts.isJsxElement(node)?node.openingElement:node;
+      if(tag.tagName.getText(ast)==='Disclosure'){
+        const attr=tag.attributes.properties.find(a=>ts.isJsxAttribute(a)&&a.name.getText(ast)==='summary');
+        const start=ast.getLineAndCharacterOfPosition(tag.getStart(ast)).line+1;
+        folds.push({src:file+':'+start,end:ast.getLineAndCharacterOfPosition(node.end).line+1,label:attr?.initializer?.getText(ast)||''});
+      }
     }
-    visit(ast);
+    ts.forEachChild(node,visit);
   }
+  visit(ast);
 }
-inventory('frontend');
 graph.folds=folds;
 graph.baseCommit=git('rev-parse',baseline).trim();
-const ownedFiles=[...new Set([...modules,...Object.values(graph.sourceSnapshots).filter(entry=>entry.origin==='checkout').map(entry=>entry.file)])].sort();
-graph.sourceDigest=hash(JSON.stringify(ownedFiles.map(file=>[file,hash(read(file).replaceAll('\r\n','\n'))])));
-graph.commit=git('rev-parse','HEAD').trim();
-graph.revision=graph.commit.slice(0,7)+'+'+graph.sourceDigest.slice(0,12);
+graph.version=appVersion();
+graph.sourceDigest=sourceDigest(graph.sourceSnapshots,modules);
+graph.portableInputsDigest=portableInputsDigest(graph.sourceDigest,graph.version);
+if(portable){delete graph.commit;delete graph.date;}
+else graph.commit=git('rev-parse','HEAD').trim();
+graph.revision=graph.version+'+'+graph.portableInputsDigest.slice(0,12);
 graph.baseline={commit:baseline,nodes:base.stats.states,transitions:base.stats.transitions,variants:base.stats.originalStates,cases:base.stats.originalTransitions};
 graph.stats={states:states.size,transitions,variants,cases,kinds,modules:modules.filter(f=>!f.endsWith('.css')).length,tsx:modules.filter(f=>f.endsWith('.tsx')).length,
   sourceAnchors:Object.keys(graph.sourceSnapshots).length,originalStates:variants,originalTransitions:cases,caseKinds,
@@ -179,8 +199,6 @@ graph.stats={states:states.size,transitions,variants,cases,kinds,modules:modules
 const evidence={states:{},nodeSamples:{},edges:{},images:{}};
 const rawDir=path.join(root,'validation/local');
 const output=path.join(rawDir,'fsm-review'),inputFile=path.join(output,'inputs.json');
-const requested=process.argv.slice(2);
-const portable=requested.length===1&&requested[0]==='--portable';
 const runs=portable?[]:requested.length?requested:fs.existsSync(inputFile)?JSON.parse(fs.readFileSync(inputFile,'utf8')).runs:[];
 let receipts=0;
 const scenarioHistory=new Map();
@@ -248,7 +266,7 @@ const visibleImages=new Set([...Object.values(evidence.states).map(v=>v.image),.
 for(const key of Object.keys(evidence.images))if(!visibleImages.has(key))delete evidence.images[key];
 const summary={nodes:states.size,variants,edges:transitions,cases,observedNodes:Object.keys(evidence.nodeSamples).length,observedVariants:Object.keys(evidence.states).length,
  observedEdges:[...edgeIds].filter(id=>evidence.edges[id]).length,observedCases:[...caseIds].filter(id=>evidence.edges[id]).length,
- pictures:Object.keys(evidence.images).length,capturedOperations:receipts,sourceDigest:graph.sourceDigest};
+ pictures:Object.keys(evidence.images).length,capturedOperations:receipts,diagnosticOperations:matchedOperations.size,sourceDigest:graph.sourceDigest};
 summary.byGroup=Object.fromEntries(Object.keys(graph.groups).map(group=>{
   const members=graph.states.filter(s=>s.id.split('.')[0]===group),edges=members.flatMap(s=>s.edges);
   return [group,{nodes:members.length,observedNodes:members.filter(s=>evidence.nodeSamples[s.id]).length,edges:edges.length,observedEdges:edges.filter(e=>evidence.edges[e.id]).length}];
@@ -262,14 +280,20 @@ assert.equal(template.split(marker).length,2);
 const payload=JSON.stringify({graph,evidence}).replaceAll('<','\\u003c');
 const html=template.replace(marker,()=>payload);
 if(portable){
-  fs.writeFileSync(path.join(root,'docs/development/frontend-state-machine-0.2.17.html'),html);
+  const target=path.join(root,canvasFile);
+  if(check){
+    if(!fs.existsSync(target)||fs.readFileSync(target,'utf8')!==html){
+      console.error(`${canvasFile} is stale. Run pnpm run build:frontend-fsm and include the regenerated canvas.`);
+      process.exitCode=1;
+    }else console.log('FRONTEND_FSM_CANVAS_OK '+graph.revision);
+  }else fs.writeFileSync(target,html);
   console.log(JSON.stringify(summary));
-  process.exit(0);
+}else{
+  fs.mkdirSync(output,{recursive:true});
+  fs.writeFileSync(path.join(output,'state-machine.json'),JSON.stringify(graph,null,2)+'\n');
+  fs.writeFileSync(path.join(output,'index.html'),html);
+  fs.writeFileSync(path.join(output,'coverage.json'),JSON.stringify(summary,null,2)+'\n');
+  fs.writeFileSync(inputFile,JSON.stringify({runs},null,2)+'\n');
+  fs.writeFileSync(path.join(output,'native-checks.json'),JSON.stringify(Object.fromEntries(scenarioHistory),null,2)+'\n');
+  console.log(JSON.stringify(summary));
 }
-fs.mkdirSync(output,{recursive:true});
-fs.writeFileSync(path.join(output,'state-machine.json'),JSON.stringify(graph,null,2)+'\n');
-fs.writeFileSync(path.join(output,'index.html'),html);
-fs.writeFileSync(path.join(output,'coverage.json'),JSON.stringify(summary,null,2)+'\n');
-fs.writeFileSync(inputFile,JSON.stringify({runs},null,2)+'\n');
-fs.writeFileSync(path.join(output,'native-checks.json'),JSON.stringify(Object.fromEntries(scenarioHistory),null,2)+'\n');
-console.log(JSON.stringify(summary));

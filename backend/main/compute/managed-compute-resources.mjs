@@ -179,7 +179,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
       catch{/* Preserve the actual unconfirmed or failed remote state. */}
      }
      resource.serviceStatus=['ssh_service_registration_required','ssh_service_maintenance_required','ssh_service_registration_identity_changed'].includes(error.message)?'configuration_required':'unavailable';
-     resource.serviceError=['ssh_service_existing_offline','ssh_service_discovery_unconfirmed','worker_protocol_incompatible','ssh_service_registration_required','ssh_service_maintenance_required','ssh_service_registration_identity_changed','managed_compute_service_changed','terminal_service_active','terminal_service_unknown','ssh_authentication_unconfirmed'].includes(error.message)?error.message:'managed_compute_private_service_unavailable';
+     resource.serviceError=['ssh_service_existing_offline','ssh_service_discovery_unconfirmed','worker_protocol_incompatible','ssh_service_registration_required','ssh_service_maintenance_required','ssh_service_registration_identity_changed','ssh_service_desktop_update_available','managed_compute_service_changed','terminal_service_active','terminal_service_unknown','ssh_authentication_unconfirmed'].includes(error.message)?error.message:'managed_compute_private_service_unavailable';
     }
     return null;
    }finally{
@@ -364,7 +364,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const status=ready?'connected':observed.status==='unknown'?'unknown':resource.preparing?'connecting':
    resource.serviceStatus==='unavailable'||resource.serviceStatus==='configuration_required'?'failed':
    ['idle','failed','unknown','disconnecting','disconnected'].includes(observed.status)?observed.status:'unknown';
-  const error=observed.error||resource.serviceError;
+  const error=resource.serviceError==='ssh_service_desktop_update_available'?resource.serviceError:observed.error||resource.serviceError;
   return {...data,schemaVersion:2,status,operator:'human',workflowReady:ready,serviceActive:observed.serviceActive===true,
    ...phase?{phase}:{},...progress?{progress}:{},...observed.serviceId?{serviceId:observed.serviceId}:{},
    ...observed.attemptId?{attemptId:observed.attemptId}:{},...ready?{health:resource.service.health}:{},
@@ -385,6 +385,10 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    const response=await original.forward('GET','/api/maintenance/job-activity',undefined,false,10000,()=>current(resource));
    return response?.status===200?response.data:null;
   });current(resource);
+  if(services.comparison){
+   const versions=await services.comparison(resource.profile,health);current(resource);
+   if(versions.release?.order==='remote_newer')fail('ssh_service_desktop_update_available');
+  }
   if(resource.service!==original||original.canUpdate()!==true)fail('managed_compute_service_changed');
   const next=await prepareService(resource,{upgrade:{expectedRuntimeId,bundledRuntimeId,generation:original.generation}});
   current(resource);
@@ -1253,7 +1257,9 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    }
   };
   check();
-  return {id:service.id,generation:service.generation,runtimeId:service.health?.runtimeId,check,async request(method,target,data,timeoutMs=12000){
+  return {id:service.id,generation:service.generation,runtimeId:service.health?.runtimeId,check,
+   ...services.comparison?{comparison:()=>services.comparison(resource.profile,service.health)}:{},
+   async request(method,target,data,timeoutMs=12000){
    const response=await anchored(resource,service,method,target,data,false,timeoutMs,check);
    check();
    if(response.status!==200)fail(response.data?.error||'managed_compute_worker_request_failed');

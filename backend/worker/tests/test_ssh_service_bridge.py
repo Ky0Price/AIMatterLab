@@ -2,6 +2,7 @@
 import base64
 import copy
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -31,6 +32,50 @@ def payload():
             'expected_runtime_id': runtime_identity(SOURCE, names),
             'files': [{'path': name, 'sha256': hashlib.sha256((SOURCE / name).read_bytes()).hexdigest(),
                        'base64': base64.b64encode((SOURCE / name).read_bytes()).decode()} for name in names]}
+
+
+class DesktopRelayObservationTests(unittest.TestCase):
+    def test_run_observations_keep_a_bounded_receipt_window_on_the_remote_relay(self):
+        transport_source = SOURCE.parents[1] / 'desktop/platform/terminal-service/python/bridge.py'
+        spec = importlib.util.spec_from_file_location('desktop_ssh_transport', transport_source)
+        transport = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(transport)
+        nonce = 'b' * 64
+        health = {'name': 'gpu-sampling-studio', 'root': '/owned', 'runtime': '/owned/runtime',
+                  'execution_policy': 'desktop-review-v1', 'hostname': 'fixture', 'uid': 1000,
+                  'machineId': 'fixture', 'home': '/owned'}
+        read = {'method': 'GET', 'target': '/api/cluster-runs', 'mcp': False}
+        write = {'method': 'POST', 'target': '/api/cluster/submit', 'data': {'run_id': 'owned'}, 'mcp': False}
+        forwarded = []
+
+        def packet(kind, identifier, value):
+            encoded = base64.b64encode(json.dumps(value).encode()).decode()
+            return (f'{bridge.PREFIX}{nonce}:{kind}:{identifier}:{encoded}\n').encode()
+
+        def forward(_legacy, _root, _port, value):
+            forwarded.append(value['target'])
+            return {'status': 200, 'data': []}
+
+        class InlineThread:
+            def __init__(self, *, target, args, daemon):
+                self.target, self.args = target, args
+
+            def start(self):
+                self.target(*self.args)
+
+        sync = SimpleNamespace(Lock=threading.Lock, Event=threading.Event,
+                               Semaphore=threading.Semaphore, Thread=InlineThread)
+        original = packet('REQUEST', 'original-write', write)
+        stream = original + b''.join(packet('REQUEST', f'observe-run-{index}', read) for index in range(8200))
+        for tail in (original, packet('REQUEST', 'observe-run-0', write)):
+            forwarded.clear()
+            with patch.object(transport, 'sys', SimpleNamespace(stdin=SimpleNamespace(buffer=io.BytesIO(stream + tail)))), \
+                 patch.object(transport, 'threading', sync), patch.object(transport, 'forward', forward):
+                with self.assertRaisesRegex(transport.Failure, 'protocol_failed'):
+                    transport.relay_lane({'expected_runtime_id': 'a' * 20}, nonce, lambda *_: None, lambda: None,
+                                         None, '/owned', 23456, health, False)
+            self.assertEqual(forwarded.count(write['target']), 1)
+            self.assertEqual(forwarded.count(read['target']), 8200)
 
 
 @unittest.skipUnless(os.name == 'posix', 'Linux worker identity contract')
