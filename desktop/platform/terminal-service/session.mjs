@@ -10,6 +10,25 @@ export class TerminalFault extends Error{constructor(code,status=400){super(code
 // The bundled node-pty ConPTY DLL waits for a final console byte to drain its
 // worker. An owned SSH PTY can exit silently, leaving that worker's pipe alive.
 export function drainOwnedConpty(terminal){terminal._agent?._conoutSocketWorker?.dispose?.();}
+const pendingConptyStops=new WeakSet();
+export function terminateOwnedPty(terminal,useConptyDll=false){
+ if(pendingConptyStops.has(terminal))return;
+ if(terminal._isReady!==false||typeof terminal._agent?.kill!=='function')return terminal.kill();
+ // Public kill waits for terminal output, which a silent child may never send.
+ // The output worker must have connected its pipe before the native stop.
+ const stop=()=>{
+  terminal._agent.kill();
+  if(useConptyDll)drainOwnedConpty(terminal);
+ };
+ if(terminal.pid>0)return stop();
+ pendingConptyStops.add(terminal);
+ terminal.once('ready_datapipe',()=>{
+  // A natural exit can win this race. The caller confirms closure from
+  // onExit; a failed stop must leave a subsequent close free to retry.
+  try{if(terminal.pid>0&&terminal._agent.exitCode===undefined)stop();}
+  catch{pendingConptyStops.delete(terminal);}
+ });
+}
 const fail=(code,status)=>{throw new TerminalFault(code,status);};
 const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 export function exact(value,keys,required=keys){if(!object(value)||Object.keys(value).some(k=>!keys.includes(k))||required.some(k=>!Object.hasOwn(value,k)))fail('invalid_request');}
@@ -353,16 +372,32 @@ function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,a
  function dispose(){flushPublic();if(!current)return;fault('service_disconnected');clearTimeout(current.stopTimer);current.stopReject?.(new TerminalFault('service_disconnected',410));current.active=false;current.status='disconnected';}
  return {active,state,start,request,stop,cancelStart,receive,publicOutput,flushPublic,dispose,hideMarker:value=>promptPrefixes.add(value)};
 }
+// Windows ConPTY connects asynchronously. Attach the session's output and exit
+// listeners immediately, and publish it only once the real child PID is known.
+export async function openTerminalSession(options,assertCurrent=()=>{}){
+ const session=createTerminalSession(options);
+ try{
+  const deadline=Date.now()+8000;
+  for(;;){
+   assertCurrent();
+   const {pid,alive}=session.state();
+   if(Number.isSafeInteger(pid)&&pid>0)return session;
+   if(pid!==0||!alive||Date.now()>=deadline)fail('spawn_failed',502);
+   await new Promise(resolve=>setTimeout(resolve,20));
+  }
+ }catch(error){session.dispose();throw error;}
+}
+
 export function createTerminalSession({pty,plan,id=randomUUID(),now=Date.now,serviceTimeouts,connectionId,privateServiceChannel=false,useConptyDll=false}){
  if(typeof privateServiceChannel!=='boolean'||privateServiceChannel&&connectionId!==undefined)fail('invalid_request');
  if(connectionId!==undefined&&(typeof connectionId!=='string'||!/^[a-f0-9-]{36}$/i.test(connectionId)))fail('invalid_request');
- const value=validateOpen(plan);let terminal;try{terminal=pty.spawn(value.launch.file,value.launch.args,{name:'xterm-256color',cols:100,rows:30,cwd:value.launch.cwd,env:value.launch.env??Object.fromEntries(['SystemRoot','WINDIR','ComSpec','PATH','PATHEXT','TEMP','TMP','USERPROFILE'].filter(k=>typeof process.env[k]==='string').map(k=>[k,process.env[k]])),...useConptyDll?{useConptyDll:true}:{}});}catch{fail('spawn_failed',502);}if(!Number.isSafeInteger(terminal.pid)||terminal.pid<=0){try{terminal.kill();}catch{}fail('spawn_failed',502);}
+ const value=validateOpen(plan);let terminal;try{terminal=pty.spawn(value.launch.file,value.launch.args,{name:'xterm-256color',cols:100,rows:30,cwd:value.launch.cwd,env:value.launch.env??Object.fromEntries(['SystemRoot','WINDIR','ComSpec','PATH','PATHEXT','TEMP','TMP','USERPROFILE'].filter(k=>typeof process.env[k]==='string').map(k=>[k,process.env[k]])),...useConptyDll?{useConptyDll:true}:{}});}catch{fail('spawn_failed',502);}if(!Number.isSafeInteger(terminal.pid)||terminal.pid<0){try{terminal.kill();}catch{}fail('spawn_failed',502);}
  const createdAt=now(),expiresAt=createdAt+(value.ttlMs??86400000);let alive=true,exitCode=null,exitSignal=null,owner='human',ownerEpoch=1,scope=null,readFloor=0,sequence=0,ringBytes=0,ring=[],closed=false,dimensions={cols:100,rows:30},borrowing=false;const requests=new Map(),readWaiters=new Set();let humanInputSequence=0,lastHumanInput=null;
  let terminating=false;
  function terminate(){
   if(!alive||terminating)return;
   terminating=true;
-  try{terminal.kill();}catch(error){terminating=false;throw error;}
+  try{terminateOwnedPty(terminal,useConptyDll);}catch(error){terminating=false;throw error;}
  }
  const wakeReaders=()=>{for(const wake of [...readWaiters])wake();};
  const shellMarker='__STUDIO_SHELL_READY_'+randomBytes(12).toString('hex')+'_',shellCounter='STUDIO_PROMPT_'+randomBytes(8).toString('hex');let shellIntegrated=false,shellReady=false,shellTail='',shellSequence=0;

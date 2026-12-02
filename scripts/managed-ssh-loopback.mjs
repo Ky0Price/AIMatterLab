@@ -1,4 +1,5 @@
 // Explicit opt-in acceptance. One native and one WSL SSH master, two test servers, three leased PTYs.
+// Pass --shared-shutdown to close both connections and their active terminals through one manager.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -16,11 +17,13 @@ import {createSshServiceRegistration} from '../backend/main/compute/ssh-service-
 
 if(process.platform!=='win32')throw Error('Run this check on the Windows desktop with a WSL distribution');
 const options=process.argv.slice(2),withServices=options.includes('--services');
-const [distribution,server,library]=options.filter(value=>value!=='--services');
+const withSharedShutdown=options.includes('--shared-shutdown');
+const [distribution,server,library]=options.filter(value=>!['--services','--shared-shutdown'].includes(value));
 if(!distribution)throw Error('Supply the local WSL test distribution and optionally an isolated sshd binary and its library directory');
 const temp=await mkdtemp(path.join(os.tmpdir(),'aimatter-managed-'));
 const windowsKey=path.join(temp,'client'),nativeHosts=path.join(temp,'known_hosts');
 const programs=path.join(process.env.SystemRoot,'System32','OpenSSH');
+const nativeClient=path.join(programs,'ssh.exe');
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let fixture,reader,lines,resourceDirectory,nativeTerminal;
 const managers=[];
@@ -44,12 +47,28 @@ try {
     if(!reachable)await delay(200);
   }
   assert.equal(reachable,true,'Windows localhost did not receive the isolated WSL SSH banner');
+  const nativeHost=createMultiplexHost({knownHostsFile:nativeHosts});
+  const wslHost=createMultiplexHost({knownHostsFile:known});
+  const activeTerminals=new Set();
+  const terminalFactory={spawn(file,...args){
+    const terminal=pty.spawn(file,...args);
+    if(file===nativeClient)nativeTerminal=terminal;
+    if(withSharedShutdown){
+      activeTerminals.add(terminal);
+      terminal.onExit(()=>activeTerminals.delete(terminal));
+    }
+    return terminal;
+  }};
+  const sharedManager=withSharedShutdown?createSshConnections({pty:terminalFactory,sessions:new Map(),host:{
+    ...wslHost,
+    allocate:profile=>(profile.ssh_client===nativeClient?nativeHost:wslHost).allocate(profile)
+  }}):null;
   for(const [index,target] of targets.entries()){
-    const native=index===0,host=createMultiplexHost({knownHostsFile:native?nativeHosts:known});
-    const terminalFactory=native?{spawn(...args){nativeTerminal=pty.spawn(...args);return nativeTerminal;}}:pty;
-    const manager=createSshConnections({pty:terminalFactory,sessions:new Map(),host});managers.push(manager);
+    const native=index===0;
+    const manager=sharedManager??createSshConnections({pty:native?terminalFactory:pty,sessions:new Map(),host:native?nativeHost:wslHost});
+    managers.push(manager);
     const requestId=randomUUID(),id=randomUUID();
-    const profile={id,version:1,kind:'ssh',name:native?'Fixture native':'Fixture WSL',mode:'key',ssh_client:native?path.join(programs,'ssh.exe'):'/usr/bin/ssh',
+    const profile={id,version:1,kind:'ssh',name:native?'Fixture native':'Fixture WSL',mode:'key',ssh_client:native?nativeClient:'/usr/bin/ssh',
       distribution,username:target.username,port:target.port,host:'127.0.0.1',identity_file:native?windowsKey:identity,proxy_jump:[],via:[]};
     const opened=await manager.open({profileId:id,profileVersion:1,requestId,profile});
     let result,authCursor=0,diagnostic='';
@@ -229,20 +248,36 @@ try {
     assert.equal((await localSource.request('GET','/api/health')).root,local.root);
     console.log('PASS two isolated first-use private SSH workers and one verified local WSL worker, independent project registries and local survival');
   }
-  const closed=await managers[0].close({connectionId:alpha.connectionId});
-  assert.equal(closed.closed,true);
-  assert.equal((await managers[0].state(nativeRef)).status,'closed');
-  await command(managers[1],other,"printf 'SURVIVE_%s\\n' ok",'SURVIVE_ok');
-  for(const manager of managers)await manager.closeAll();
+  if(sharedManager){
+    for(const lease of [alpha,beta,other])assert.equal((await sharedManager.managedShell(lease,'state')).alive,true);
+    assert(activeTerminals.size>=3,'Expected native and WSL masters and a WSL shell before shutdown');
+    await sharedManager.closeAll();
+    for(const target of targets){
+      const state=await sharedManager.state(profileRef(target));
+      assert.equal(state.status,'closed');
+      assert.equal(state.closed,true);
+      assert.equal(state.managedShellUsage.occupied,0);
+    }
+    for(const lease of [alpha,beta,other])await assert.rejects(sharedManager.managedShell(lease,'state'),{code:'session_exited'});
+    for(let attempt=0;activeTerminals.size&&attempt<50;attempt++)await delay(100);
+    assert.equal(activeTerminals.size,0,'Windows PTY processes remained after closing both SSH connections');
+  }else{
+    const closed=await managers[0].close({connectionId:alpha.connectionId});
+    assert.equal(closed.closed,true);
+    assert.equal((await managers[0].state(nativeRef)).status,'closed');
+    await command(managers[1],other,"printf 'SURVIVE_%s\\n' ok",'SURVIVE_ok');
+    for(const manager of managers)await manager.closeAll();
+  }
   fixture.stdin.end('stop\n');
   const final=await lines.next();
   const receipt=JSON.parse(final.value);
   assert.deepEqual(receipt.authentications,[1,1]);
   if(withServices){assert.deepEqual(receipt.workersStopped,[1,1]);assert.equal(receipt.localWorkerStopped,true);}
-  console.log('PASS two SSH servers, native and WSL, one authentication per server, exclusive terminals, stable reacquisition, per-connection capacity, isolated shell state and peer survival');
+  const verified='PASS two SSH servers, native and WSL, one authentication per server, exclusive terminals, stable reacquisition, per-connection capacity, isolated shell state';
+  console.log(verified+(sharedManager?' and shutdown of both connections and three active terminal leases through one manager':' and peer survival'));
 } finally {
   await resourceDirectory?.stop();
-  await Promise.allSettled(managers.map(manager=>manager.closeAll()));
+  await Promise.allSettled([...new Set(managers)].map(manager=>manager.closeAll()));
   if(fixture&&!fixture.stdin.destroyed){fixture.stdin.end();const summary=await lines?.next();if(summary?.value)console.log('Fixture diagnostics',summary.value);}
   reader?.close();
   if(path.dirname(temp)!==os.tmpdir()||!path.basename(temp).startsWith('aimatter-managed-'))throw Error('Unexpected fixture workspace');
