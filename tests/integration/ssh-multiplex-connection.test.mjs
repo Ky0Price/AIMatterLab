@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {EventEmitter} from 'node:events';
 import {createSshConnections,multiplexProfile,multiplexArgs,createMultiplexHost} from '../../desktop/platform/terminal-service/ssh-connection.mjs';
 import {startBroker} from '../../desktop/platform/terminal-service/broker.mjs';
 import {createTerminalSession,TerminalFault} from '../../desktop/platform/terminal-service/session.mjs';
@@ -17,6 +18,51 @@ function fixture(t,{leaseMs=30000,closeWaitMs=2000}={}){
  async function ready(){const c=await open();return manager.confirm({connectionId:c.connectionId});}
  return {manager,pty,host,factory,processes,sessions,calls,open,ready,broken:v=>{broken=v;},gate:p=>{gate=p;},unknownStop:()=>{unknownStop=true;},closeFails:v=>closeFails=v,cleanupFails:v=>cleanupFails=v,observedClosed:v=>observedClosed=v,holdKill:v=>killHeld=v};
 }
+
+test('cancelling silent native and WSL logins stops only the selected ConPTY before its first output',{skip:process.platform!=='win32'},async t=>{
+ const stops=[],terminals=[];
+ const pty={spawn(file){
+  const term=Object.assign(new EventEmitter(),{pid:0,_isReady:false,
+   onData(fn){this.on('data',fn);},onExit(fn){this.on('exit',fn);},
+   kill(){stops.push('deferred public kill');},
+   _agent:{kill(){stops.push({file,pid:term.pid});term.emit('exit',{exitCode:0});}},
+   pipeReady(pid){this.pid=pid;this.emit('ready_datapipe');}
+  });
+  terminals.push(term);
+  return term;
+ }};
+ const host={
+  async allocate(p){return p.id==='native'?{native:true,file:process.execPath,args:[],cwd:process.cwd()}:{};},
+  masterLaunch(){return {file:'fixture-wsl-master',args:[],cwd:process.cwd()};},
+  async observeClosed(){return {closed:true};},async cleanup(){}
+ };
+ const manager=createSshConnections({pty,host,sessions:new Map(),closeWaitMs:0});
+ t.after(()=>manager.closeAll());
+ const open=async id=>{
+  const opened=await manager.open({profileId:id,profileVersion:1,requestId:id,profile:{...profile,id}});
+  assert.equal(opened.status,'authenticating');
+  return {connectionId:opened.connectionId};
+ };
+ const native=await open('native'),wsl=await open('wsl');
+ const expectedStops=[];
+ for(const [ref,term,file,pid] of [[native,terminals[0],process.execPath,4101],[wsl,terminals[1],'fixture-wsl-master',4102]]){
+  assert.equal((await manager.close(ref)).closed,false);
+  assert.equal((await manager.close(ref)).closed,false);
+  assert.deepEqual(stops,expectedStops,'No stop before the output pipe connects');
+  term.pipeReady(pid);
+  expectedStops.push({file,pid});
+  assert.equal((await manager.state(ref)).closed,true);
+  assert.deepEqual(stops,expectedStops,'Only the selected process was stopped, once');
+  if(ref===native)assert.equal(manager.authRead(wsl).state.status,'authenticating');
+ }
+ const neverStarted=await open('never-started');
+ assert.equal((await manager.close(neverStarted)).closed,false);
+ terminals[2]._agent.exitCode=2;
+ terminals[2].emit('exit',{exitCode:2});
+ assert.equal((await manager.state(neverStarted)).closed,true);
+ await manager.closeAll();
+ assert.deepEqual(stops,expectedStops,'A failed launch has no child to terminate');
+});
 
 test('slave command fixes false proxy first, batch mode, no config and exact master socket',()=>{
  const p=multiplexProfile(profile),argv=multiplexArgs(p,'/tmp/private/master.sock',{tty:true});assert.deepEqual(argv.slice(0,5),['/usr/bin/ssh','-o','ProxyCommand=/bin/false','-F','/dev/null']);assert(argv.includes('BatchMode=yes'));assert(argv.includes('ControlMaster=no'));assert(argv.includes('-tt'));assert.equal(argv[argv.indexOf('-S')+1],'/tmp/private/master.sock');assert(!argv.includes('-i'));assert(!argv.includes('-J'));assert(!argv.some(v=>v.includes('StrictHostKeyChecking=no')));
@@ -46,6 +92,24 @@ test('shell close, service STOP and service unknown never kill the independent m
 });
 test('master proof loss disables children without a reconnect or a second authentication',async t=>{
  const f=fixture(t),c=await f.ready(),ref={connectionId:c.connectionId};await f.manager.openShell({...ref,requestId:'one'});f.broken(true);const state=await f.manager.state(ref);assert.equal(state.status,'unavailable');assert.equal(state.authentication,'lost');assert.equal(f.processes[1].killed,true);await assert.rejects(f.manager.openShell({...ref,requestId:'two'}),/unconfirmed/);assert.equal(f.calls.filter(v=>v==='allocate').length,1);assert.equal(f.processes.length,2);
+});
+test('WSL directory commands get their own execution deadline and report timeout or refusal separately',async t=>{
+ const f=fixture(t),c=await f.ready(),ref={connectionId:c.connectionId,profileId:profile.id,profileVersion:1};
+ const budgets=[];
+ let timedOut=true;
+ f.host.workspace=createMultiplexHost({platform:'win32',async run(_file,args,{timeout}){
+  assert.deepEqual(args.slice(0,3),['--distribution',profile.distribution,'--exec']);
+  budgets.push(timeout);
+  if(timedOut)throw new TerminalFault('ssh_control_timeout');
+  return {code:255,stderr:'exec request failed on channel 0'};
+ }}).workspace;
+ await assert.rejects(f.manager.workspace({...ref,mode:'preview'}),{code:'ssh_workspace_timeout'});
+ await assert.rejects(f.manager.runWorkspaceCommand({...ref,mode:'read',root:'/workspace',cwd:'/workspace',args:['pwd'],
+  identity:{account:'fixture',uid:1000,hostname:'fixture-host',machineId:'fixture-machine'}}),{code:'ssh_control_timeout'});
+ timedOut=false;
+ await assert.rejects(f.manager.workspace({...ref,mode:'preview'}),{code:'ssh_exec_unavailable'});
+ assert.deepEqual(budgets,[30000,10000,30000]);
+ assert.equal(f.manager.list().connections[0].status,'authenticated');
 });
 test('confirmation completing after explicit connection close cannot revive authenticated state',async t=>{
  const f=fixture(t),c=await f.open(),ref={connectionId:c.connectionId};let release;f.gate(new Promise(r=>{release=r;}));const pending=f.manager.confirm(ref);await f.manager.close(ref);release();await assert.rejects(pending,/connection_changed/);assert.equal((await f.manager.state(ref)).status,'closed');assert.equal(f.processes.length,1);

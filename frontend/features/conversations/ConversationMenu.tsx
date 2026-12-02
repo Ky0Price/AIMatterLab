@@ -82,10 +82,11 @@ export default function ConversationMenu(props:Props){
    const previous=anchorScroll.current.get(scroller);
    if(previous&&(previous.top!==scroller.scrollTop||previous.left!==scroller.scrollLeft))close(!!menu.current?.contains(document.activeElement));
   };
+  const wheel=(event:WheelEvent)=>{if((event.deltaX||event.deltaY)&&!event.ctrlKey&&!menu.current?.contains(event.target as Node))close(!!menu.current?.contains(document.activeElement));};
   const resize=()=>close(!!menu.current?.contains(document.activeElement));
   document.addEventListener('pointerdown',outside,true);document.addEventListener('focusin',focusOutside);
-  document.addEventListener('scroll',scroll,true);window.addEventListener('resize',resize);
-  return()=>{document.removeEventListener('pointerdown',outside,true);document.removeEventListener('focusin',focusOutside);document.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',resize);};
+  document.addEventListener('scroll',scroll,true);document.addEventListener('wheel',wheel,{capture:true,passive:true});window.addEventListener('resize',resize);
+  return()=>{document.removeEventListener('pointerdown',outside,true);document.removeEventListener('focusin',focusOutside);document.removeEventListener('scroll',scroll,true);document.removeEventListener('wheel',wheel,true);window.removeEventListener('resize',resize);};
  },[open]);
 
  function keyDown(event:KeyboardEvent<HTMLDivElement>){
@@ -99,20 +100,20 @@ export default function ConversationMenu(props:Props){
  }
 
  return <>
-  <Button variant="icon" size="sm" tooltip={t(group?'分组菜单':'会话菜单')} ref={trigger} className={'conversation-menu-trigger'+(group?' group-menu-trigger':'')} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open?menuId:undefined} disabled={disabled} onClick={event=>{event.preventDefault();if(open)close(true);else{setProjects(false);setOpen(true);}}} onKeyDown={event=>{if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();lastFocus.current=event.key==='ArrowUp';setProjects(false);setOpen(true);}}}><MoreHorizontal size={16} aria-hidden="true"/></Button>
+  <Button variant="icon" size="sm" tooltipPlacement="right" tooltip={t(group?'分组菜单':'会话菜单')} ref={trigger} className={'conversation-menu-trigger'+(group?' group-menu-trigger':'')} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open?menuId:undefined} disabled={disabled} onClick={event=>{event.preventDefault();if(open)close(true);else{setProjects(false);setOpen(true);}}} onKeyDown={event=>{if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();lastFocus.current=event.key==='ArrowUp';setProjects(false);setOpen(true);}}}><MoreHorizontal size={16} aria-hidden="true"/></Button>
   {open&&createPortal(<div ref={menu} id={menuId} className="conversation-popover" data-dialog-popover={!!dialog||undefined} role="menu" aria-label={label} onKeyDown={keyDown} style={{left:position?.left??0,top:position?.top??0,maxHeight:position?.maxHeight??'calc(100vh - 16px)',visibility:position?'visible':'hidden'}}>
    {projects&&conversation?<>
     <button type="button" role="menuitem" tabIndex={-1} className="conversation-popover-back" onClick={back}><ArrowLeft size={16}/><span>{t('移动到分组')}</span></button>
     <div role="separator" className="conversation-popover-separator"/>
-    {[{id:'',name:t('未分组会话')},...groups].map(group=><button type="button" role="menuitemradio" aria-checked={(conversation.groupId||'')===group.id} tabIndex={-1} key={group.id} disabled={disabled} onClick={()=>act(()=>onOrganize(!!conversation.pinned,group.id||null))}><Folder size={16}/><span title={group.name}>{group.name}</span>{(conversation.groupId||'')===group.id&&<Check size={15} className="conversation-popover-check"/>}</button>)}
-   </>:group?<button type="button" role="menuitem" tabIndex={-1} disabled={disabled||deleting} className="conversation-delete" aria-label={t('删除分组')+' · '+group.name} onClick={()=>act(onDelete)}><Trash2 size={16}/><span>{t('删除分组')}</span></button>:conversation&&<>
+    {[{id:'',name:t('未分组会话')},...groups].map(group=><button type="button" role="menuitemradio" data-control="choice" aria-checked={(conversation.groupId||'')===group.id} tabIndex={-1} key={group.id} disabled={disabled} onClick={()=>act(()=>onOrganize(!!conversation.pinned,group.id||null))}><Folder size={16}/><span title={group.name}>{group.name}</span>{(conversation.groupId||'')===group.id&&<Check size={15} className="conversation-popover-check"/>}</button>)}
+   </>:group?<button type="button" role="menuitem" tabIndex={-1} disabled={disabled||deleting} data-control="danger" className="conversation-delete" aria-label={t('删除分组')+' · '+group.name} onClick={()=>act(onDelete)}><Trash2 size={16}/><span>{t('删除分组')}</span></button>:conversation&&<>
     <button type="button" role="menuitem" tabIndex={-1} disabled={disabled} aria-label={t('重命名会话')+' · '+conversation.name} onClick={()=>act(onRename)}><Pencil size={16}/><span>{t('重命名')}</span></button>
     <button type="button" role="menuitem" tabIndex={-1} disabled={disabled} onClick={()=>act(()=>onOrganize(!conversation.pinned))}><Pin size={16}/><span>{t(conversation.pinned?'取消置顶':'置顶')}</span></button>
     <button type="button" role="menuitem" tabIndex={-1} data-project-action aria-haspopup="menu" disabled={disabled} aria-label={t('移动会话到分组')+' · '+conversation.name} onClick={showProjects}><Folder size={16}/><span>{t('移动到分组')}</span><ChevronRight size={15}/></button>
     {onArchive&&<button type="button" role="menuitem" tabIndex={-1} disabled={deleting} onClick={()=>act(onArchive)}>{conversation.archived?<ArchiveRestore size={16}/>:<Archive size={16}/>}<span>{t(conversation.archived?'恢复归档会话':'归档会话')}</span></button>}
     <div role="separator" className="conversation-popover-separator"/>
-    <button type="button" role="menuitem" tabIndex={-1} disabled={disabled||deleting} className="conversation-delete" aria-label={t('删除对话')+' · '+conversation.name} onClick={()=>act(onDelete)}><Trash2 size={16}/><span>{t('删除对话')}</span></button>
+    <button type="button" role="menuitem" tabIndex={-1} disabled={disabled||deleting} data-control="danger" className="conversation-delete" aria-label={t('删除对话')+' · '+conversation.name} onClick={()=>act(onDelete)}><Trash2 size={16}/><span>{t('删除对话')}</span></button>
    </>}
-  </div>,dialog||document.body)}
+  </div>,dialog??document.body)}
  </>;
 }

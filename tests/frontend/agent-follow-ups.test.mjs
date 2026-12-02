@@ -555,11 +555,10 @@ for(const pending of ['start','steer']){
 test('Enter preference persists and Ctrl or Cmd runs the alternate action',async()=>{
  const storage=memoryStorage(),first=await fixture({storage});
  try{
-  assert.match(JSON.stringify(find(first,'agent-follow-up-shortcuts')),/Ctrl\/Cmd\+Enter 引导/);
+  assert.throws(()=>find(first,'agent-follow-up-shortcuts'),/not found/);
   first.type('Steer with alternate shortcut');enter(first,{ctrlKey:true});await first.flush();
   assert.equal(calls(first,'turn/steer')[0].params.input[0].text,'Steer with alternate shortcut');
   await chooseEnter(first,'steer');
-  assert.match(JSON.stringify(find(first,'agent-follow-up-shortcuts')),/Ctrl\/Cmd\+Enter 排队/);
   first.type('Default Enter now steers');enter(first,{shiftKey:true});enter(first,{nativeEvent:{isComposing:true}});
   assert.equal(calls(first,'turn/steer').length,1);
   enter(first);await first.flush();
@@ -582,7 +581,6 @@ for(const unsupported of ['kimi','skill']){
    if(unsupported==='skill'){h.render({skill:{attachmentId:'fixture-skill',name:'Fixture skill',functionId:'fixture.skill'}});await h.flush();}
    h.type('Send when this turn finishes');enter(h);await h.flush();
    assert.deepEqual(calls(h,'turn/steer'),[]);
-   assert.match(JSON.stringify(find(h,'agent-follow-up-shortcuts')),/Enter 排队 · Shift\+Enter/);
    assert.match(JSON.stringify(find(h,'agent-queued-message')),/Send when this turn finishes/);
   }finally{h.unmount();}
  });

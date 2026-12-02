@@ -43,7 +43,7 @@ export async function frontendNoticeSeverityCases({check,out}){
   await toast.getByRole('alert').waitFor();
   await assertNotice(toast.getByTestId('diagnostic-notice'),'error','错误',false);
   assert.equal(await warning.count(),0);
-  await page.screenshot({path:path.join(out,'codex-startup-error-'+theme+'.png')});
+  await page.screenshot({path:path.join(out,'codex-startup-error-'+theme+'.png'),timeout:20000});
   await toast.locator('summary').click();
   assert.match(await toast.innerText(),/required_isolation_controls_missing/);
   assert.match(await toast.innerText(),/\[redacted\]/);

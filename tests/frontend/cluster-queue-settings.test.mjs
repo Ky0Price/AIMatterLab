@@ -27,6 +27,21 @@ function fixture({override,approved=false,legacy=false,missingPaid=false,paidOve
  function unmount(){disposed=true;for(const h of hooks)h?.cleanup?.();}
  render();return {render,find,id,flush,unmount,calls,agents,errors,validity,toasts,writes,profile,project,readPolicy:()=>module.exports.queuePolicy(profile,project),get props(){return props;}};
 }
+test('an open queue editor cannot restore access another desktop has revoked',async()=>{
+ let authoritative;
+ const h=fixture({approved:true,override:(method,path)=>method==='GET'&&path==='/api/projects'?[authoritative]:undefined});
+ try{
+  authoritative=structuredClone(h.project);
+  const remotePolicy=authoritative.policy.cluster_queue_policies.cluster;
+  remotePolicy.allowed_target_ids=[];remotePolicy.new_submission_order=[];
+  await h.flush();
+  h.id('queue-policy-approve').props.onClick();
+  await h.flush();
+  assert.equal(h.writes().length,0);
+  assert.match(h.errors.join(' '),/最新授权/);
+ }finally{h.unmount();}
+});
+
 test('detected queue fills an unknown, unapproved draft with registered environment, never saves',async()=>{
  const h=fixture();await h.flush();h.find(n=>n.type==="../compute/QueueChoices").props.onChange('detected-only');await h.flush();const added=h.props.profile.queue_targets.at(-1);assert.equal(added.queue,'detected-only');assert.equal(added.usage_class,'unknown');assert.deepEqual(added.environment,h.profile.environment);assert.equal(added.activation,h.profile.activation);assert.equal(added.engines.length,0);assert.equal(h.writes().length,0);assert.equal(h.validity.at(-1),false);assert.equal(h.id('queue-policy-approve').props.disabled,true);h.unmount();
 });

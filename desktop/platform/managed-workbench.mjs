@@ -13,6 +13,7 @@ import {createAgentWakeDelivery} from '../../agent/sessions/wake-delivery.mjs';
 import {randomUUID} from 'node:crypto';
 import {scheduleOwnerId} from './schedule-owner.mjs';
 import {resourceSessionWorkspaceTool} from '../../backend/main/workspace/resource-workspace.mjs';
+import {registerManagedRunRecords} from './managed-run-records.mjs';
 
 function fields(value,expected) {
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==expected.length||
@@ -177,6 +178,7 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
     fields(value,['toolCallId']);
     return submitAttempts.observeToolRun(value.toolCallId,()=>workflow.selectedOwner(),resources.serviceRequest);
   });
+  registerManagedRunRecords({handle,desktopRunSource:resources.desktopRunSource,bundledRuntimeId:()=>worker?.bundledRuntimeId});
   handle('compute.managed.refresh',async value=>{fields(value,[]);await schedules.refresh();return snapshot();});
   handle('compute.managed.publish',value=>resources.publish(value));
   handle('compute.managed.configureService',value=>resources.configureService(value));

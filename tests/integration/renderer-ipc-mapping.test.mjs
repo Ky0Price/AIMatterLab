@@ -42,7 +42,9 @@ function productionChannels(){
    const source=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
    const visit=node=>{if(ts.isVariableDeclaration(node)&&ts.isIdentifier(node.name)&&node.initializer&&ts.isObjectLiteralExpression(node.initializer)&&text.includes('Object.keys('+node.name.text+')'))for(const member of node.initializer.properties){if(member.name&&(ts.isIdentifier(member.name)||ts.isStringLiteral(member.name)))literals.add(member.name.text);}ts.forEachChild(node,visit);};visit(source);
   }
-  for(const match of text.matchAll(/\bhandle\('([^']+)'/g)){
+  // The helper registers studio: methods. Direct ipcMain.handle channels
+  // are checked below only when they belong to that public bridge.
+  for(const match of text.matchAll(/(?<!\.)\bhandle\('([^']+)'/g)){
    let name=match[1];
    if(name==='studio:')continue;
    if(name.startsWith('studio:'))name=name.slice(7);
@@ -76,4 +78,6 @@ test('preload exposes each channel once and rejects unknown channels at runtime'
  assert.equal(new Set(methods).size,methods.length,'duplicate preload channel entries');
  const text=fs.readFileSync(path.join(root,'desktop/preload.cjs'),'utf8');
  assert.match(text,/if\(!methods\.has\(method\)\) return Promise\.reject\(new Error\('Unsupported method'\)\)/);
+ assert(methods.includes('conversation.history.directory'));
+ assert(!methods.includes('conversation.history.bookmark')&&!methods.includes('conversation.history.branch'));
 });

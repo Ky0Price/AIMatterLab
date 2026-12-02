@@ -4,21 +4,18 @@ import ChatMessage,{connectionAction,originalRunHint,type ChatMessageValue,type 
 import {Fragment,memo} from 'react';
 import ScientificTurnInputs,{useTurnInputIndex} from './ScientificTurnInputs';
 import ExecutionEvidence from './ExecutionEvidence';
-import type {ConversationBookmark} from '../../../contracts/dto/conversation-history';
 import {Wrench} from 'lucide-react';
 import {t} from '../../ui/i18n';
 import {runArtifactActionLabel,toolLabel} from './tool-activity.mjs';
 import {messageKey} from './message-mapping.mjs';
-const bookmarkKey=(message:{turnId?:string;itemId?:string})=>JSON.stringify([message.turnId,message.itemId]);
 
-type Props={messages:ChatMessageValue[];language:string;actions:ChatMessageActions;disabled:boolean;canOriginalRun:boolean;canCluster:boolean;canCompute:boolean;bookmarked?:ReadonlySet<string>;toolGroupOpen?:Record<string,boolean>;onToolGroupToggle?:(key:string,open:boolean)=>void};
+type Props={messages:ChatMessageValue[];language:string;actions:ChatMessageActions;disabled:boolean;canOriginalRun:boolean;canCluster:boolean;canCompute:boolean;toolGroupOpen?:Record<string,boolean>;onToolGroupToggle?:(key:string,open:boolean)=>void};
 
-export default memo(function ConversationMessages({messages,bookmarks,conversationId=null,...props}:Omit<Props,'bookmarked'>&{bookmarks?:ConversationBookmark[];conversationId?:string|null}){
+export default memo(function ConversationMessages({messages,conversationId=null,...props}:Props&{conversationId?:string|null}){
  const {index,update}=useTurnInputIndex(conversationId,messages.flatMap(m=>m.turnId?[m.turnId]:[]));
  const attempts=new Map(index?.entries.map(e=>[e.turnId,e.attemptId]));
  const anchors=new Map<string,ChatMessageValue>();
  for(const m of messages)if(m.turnId&&(m.role==='agent'&&m.text.trim()||m.role==='user'&&!anchors.has(m.turnId)))anchors.set(m.turnId,m);
- const bookmarked=bookmarks&&new Set(bookmarks.map(bookmarkKey));
  const groups:ChatMessageValue[][]=[];
  for(const message of messages){
   // Tool-only provider responses can include an empty assistant item. Keep its
@@ -29,8 +26,8 @@ export default memo(function ConversationMessages({messages,bookmarks,conversati
   else groups.push([message]);
  }
  return <>{groups.map(group=>group[0].role==='tool'
-  ?<ToolGroup key={messageKey(group[0])} messages={group} {...props} bookmarked={bookmarked}/>
-  :<Fragment key={messageKey(group[0])}><ChatMessage message={group[0]} {...props} bookmarked={bookmarked?.has(bookmarkKey(group[0]))}/>
+  ?<ToolGroup key={messageKey(group[0])} messages={group} {...props}/>
+  :<Fragment key={messageKey(group[0])}><ChatMessage message={group[0]} {...props}/>
    {conversationId&&group[0].turnId&&anchors.get(group[0].turnId)===group[0]&&attempts.has(group[0].turnId)&&<ScientificTurnInputs key={JSON.stringify([conversationId,attempts.get(group[0].turnId)])} conversationId={conversationId} turnId={group[0].turnId} attemptId={attempts.get(group[0].turnId)!} update={update}/>}
    {conversationId&&group[0].role==='service'&&/^service:roadmap-[a-f0-9]{64}$/.test(group[0].id)&&<ExecutionEvidence conversationId={conversationId} turnId={group[0].id}/>}
   </Fragment>
@@ -77,7 +74,7 @@ function ToolGroup({messages,toolGroupOpen,onToolGroupToggle,...props}:Props){
      <span className="tool-group-status">{status}</span>
     </span>
    </>}>
-   <div className="tool-group-content">{messages.map(message=><ChatMessage key={messageKey(message)} message={message} {...props} bookmarked={props.bookmarked?.has(bookmarkKey(message))}/>)}</div>
+   <div className="tool-group-content">{messages.map(message=><ChatMessage key={messageKey(message)} message={message} {...props}/>)}</div>
   </Disclosure>
   {hoisted.length>0&&<div className="tool-group-actions" data-testid="tool-group-actions">{hoisted.map(action=><Button key={action.key} type="button"  data-testid={action.testId} disabled={action.disabled} onClick={action.onClick}>{action.label}</Button>)}</div>}
  </div>;

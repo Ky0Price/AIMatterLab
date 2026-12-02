@@ -1,10 +1,10 @@
+import {captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 
 export async function frontendCompletionCases({check, connectWorker, openProjectManagement}) {
   await check('experience-completion-settings-toast-pause-and-expiry', async page => {
     await page.setViewportSize({width:1024,height:768});
     await page.emulateMedia({reducedMotion:'reduce'});
-    await page.clock.install();
     await page.evaluate(() => {
       const original = window.studio.invoke;
       window.studio.invoke = async (method, data) => {
@@ -19,6 +19,8 @@ export async function frontendCompletionCases({check, connectWorker, openProject
     await opener.click();
     const dialog = page.getByRole('dialog',{name:'工作台设置'});
     const theme = dialog.locator('.settings-content select').first();
+    await theme.waitFor();
+    await page.clock.install();
     await theme.selectOption('light');
     await dialog.getByRole('button',{name:'保存设置',exact:true}).click();
     await page.waitForFunction(() => typeof window.finishSave === 'function');
@@ -56,18 +58,16 @@ export async function frontendCompletionCases({check, connectWorker, openProject
     const primary = () => draft.locator('button.primary,button[data-variant=primary]');
     assert.equal(await primary().count(),1);
     await primary().filter({hasText:'创建输入快照与草稿'}).waitFor();
-    await json.fill('{');
+    await captureTransition(page,{from:'app.raw',to:'app.rawDirty',button:'编辑完整任务描述',action:async()=>{await json.fill('{');await draft.getByRole('button',{name:'应用 JSON'}).waitFor();}});
     assert.equal(await primary().count(),1);
     assert.equal(await primary().innerText(),'应用 JSON');
-    await primary().press('Enter');
-    assert.equal(await json.getAttribute('aria-invalid'),'true');
+    await captureTransition(page,{from:'app.rawDirty',to:'app.rawDirty',button:'应用 JSON',action:async()=>{await primary().press('Enter');assert.equal(await json.getAttribute('aria-invalid'),'true');}});
     const error = await json.getAttribute('aria-describedby');
     assert.equal(await page.evaluate(id => document.getElementById(id)?.textContent,error),'JSON 语法有误。');
     assert.equal(await page.getByTestId('global-diagnostic-toast').count(),0);
     assert.equal(await draft.getByRole('button',{name:'创建输入快照与草稿',exact:true}).getAttribute('aria-disabled'),'true');
     await json.fill(JSON.stringify({...JSON.parse(valid),name:'Edited native draft'}));
-    await primary().press('Enter');
-    await primary().filter({hasText:'创建输入快照与草稿'}).waitFor();
+    await captureTransition(page,{from:'app.rawDirty',to:'app.raw',button:'应用 JSON',action:async()=>{await primary().press('Enter');await primary().filter({hasText:'创建输入快照与草稿'}).waitFor();}});
     assert.equal(await draft.getByRole('textbox',{name:'计算名称',exact:true}).inputValue(),'Edited native draft');
     assert.equal(await primary().innerText(),'创建输入快照与草稿');
     assert.equal(await json.getAttribute('aria-invalid'),null);
@@ -172,8 +172,8 @@ export async function frontendCompletionCases({check, connectWorker, openProject
       const {default:AssetInspector} = await import('/frontend/features/assets/AssetInspector.tsx');
       window.__test.assetSaves = 0;
       window.__test.responses = {
-        '/api/inspect':() => {throw Error('Synthetic structure unavailable');},
-        '/api/assets':() => ({id:'asset-fixture',name:'fixture.xyz',path:'/fixture/fixture.xyz'}),
+        '/api/inspect':() => new Promise((_,reject)=>{window.failAssetPreview=()=>reject(Error('Synthetic structure unavailable'));}),
+        '/api/assets':() => new Promise(resolve=>{window.finishAssetRegister=()=>resolve({id:'asset-fixture',name:'fixture.xyz',path:'/fixture/fixture.xyz'});}),
       };
       window.renderWithProviders(React.createElement(AssetInspector,{
         worker:true,workerScope:'fixture',projectId:'project',environments:[window.__test.environment],
@@ -183,14 +183,23 @@ export async function frontendCompletionCases({check, connectWorker, openProject
     const path = page.getByTestId('asset-path');
     await page.getByTestId('asset-environment').selectOption('env');
     await path.fill('/fixture/fixture.xyz');
-    await page.getByTestId('asset-preview').click();
+    await captureTransition(page,{from:'work.assets',to:'work.asset_result',button:'预览结构帧 / 重试预览',action:async()=>{
+    await page.getByTestId('asset-preview').click();await page.waitForFunction(()=>Boolean(window.failAssetPreview));
+  }});
     const failure = page.locator('.aml-error-state');
-    await failure.getByRole('alert').filter({hasText:'无法读取结构预览'}).waitFor();
+    await captureTransition(page,{from:'work.asset_result',to:'work.asset_observation',button:'请求读取或响应失败',action:async()=>{
+    await page.evaluate(()=>window.failAssetPreview());await failure.getByRole('alert').filter({hasText:'无法读取结构预览'}).waitFor();
+  }});
     await failure.locator('summary').press('Enter');
     await failure.getByText('Synthetic structure unavailable',{exact:true}).waitFor();
     assert.equal(await path.inputValue(),'/fixture/fixture.xyz');
-    await page.getByTestId('asset-register').click();
+    await captureTransition(page,{from:'work.asset_observation',to:'work.asset_result',button:'登记资产',action:async()=>{
+    await page.getByTestId('asset-register').click();await page.waitForFunction(()=>Boolean(window.finishAssetRegister));
+  }});
+    await captureTransition(page,{from:'work.asset_result',to:'work.asset_registered',button:'当前登记完成',action:async()=>{
+    await page.evaluate(()=>window.finishAssetRegister());await page.getByTestId('asset-register-result').waitFor();
     await page.getByTestId('toast-region').getByRole('status').filter({hasText:'资产已登记。'}).waitFor();
+  }});
     await page.getByTestId('asset-register-result').getByText('fixture.xyz',{exact:true}).waitFor();
     assert.equal(await page.evaluate(() => window.__test.assetSaves),1);
   });

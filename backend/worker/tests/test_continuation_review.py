@@ -1,13 +1,16 @@
 import copy
 import json
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from studio_worker.adapters import Adapter
+from studio_worker.infrastructure.run_state import RunIdempotencyConflict, RunRevisionConflict
 from studio_worker.service import Service
 from studio_worker.server import dispatch
 
@@ -133,6 +136,94 @@ class ContinuationReview(unittest.TestCase):
         r2=self.service.revise(r['id'],{'idempotency_key':'review2'},{});self.assertEqual(r2['parent_run'],p['id']);self.assertEqual(r2['revision_of'],r['id'])
         with self.assertRaisesRegex(ValueError,'Unsupported review field'):self.service.revise(r2['id'],{'parent_run':p['id'],'idempotency_key':'forged'},{})
         with self.assertRaisesRegex(ValueError,'different reviewed inputs'):self.service.revise(c['id'],{**changes,'max_seconds':20},{})
+
+    def test_two_edits_of_one_observed_draft_publish_only_one_revision(self):
+        _, draft = self.child()
+        requests = [{'run_id': draft['id'], 'expected_revision': draft['action_revision'],
+                     'spec': {'name': name, 'idempotency_key': name}} for name in ('edit-a', 'edit-b')]
+
+        def revise(request):
+            try:
+                return dispatch(self.service, 'POST', '/api/run/revise', request, True)
+            except RunRevisionConflict:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            result = list(pool.map(revise, requests))
+        children = [run for run in result if run is not None]
+        self.assertEqual(len(children), 1)
+        child = children[0]
+        self.assertEqual(self.service.store.run(draft['id'])['superseded_by'], child['id'])
+        self.assertEqual(revise(requests[result.index(child)])['id'], child['id'])
+        self.assertEqual(len(self.service.store.runs()), 3)
+
+    def test_continuation_attempts_are_keyed_by_intent_and_survive_missing_original_input(self):
+        parent = self.parent()
+        parameters = {'checkpoint_files': ['restart.xyz'], 'continuation_run_in': str(self.inputs / 'run.in'),
+                      'idempotency_key': 'shared-continuation'}
+
+        def resume(options):
+            return dispatch(self.service, 'POST', '/api/run/resume', {'run_id': parent['id'],
+                'expected_revision': parent['action_revision'], 'parameters': options}, True)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, replay = pool.map(resume, [parameters, parameters])
+        self.assertEqual(first['id'], replay['id'])
+        independent = resume({**parameters, 'idempotency_key': 'independent-continuation'})
+        self.assertNotEqual(independent['id'], first['id'])
+        (Path(parent['directory']) / 'results' / 'restart.xyz').unlink()
+        self.assertEqual(resume(parameters)['id'], first['id'])
+        with self.assertRaises(RunIdempotencyConflict):
+            resume({**parameters, 'checkpoint_files': ['different.xyz']})
+
+    def test_same_local_submission_executes_import_checks_once(self):
+        script = self.inputs / 'run.py'
+        script.write_text("print('fixture; never executed')\n")
+        draft = self.service.prepare({'project_id': self.project['id'], 'environment_id': self.env['id'],
+            'engine': 'pydyn.md', 'gpu': 0, 'max_seconds': 30, 'inputs': {'run.py': str(script)},
+            'idempotency_key': 'shared-local-submit'})
+        request = {'run_id': draft['id'], 'expected_revision': draft['action_revision']}
+        probing, release = threading.Event(), threading.Event()
+
+        def probe(_):
+            probing.set()
+            self.assertTrue(release.wait(5))
+            return {'status': 'passed'}
+
+        def submit():
+            return dispatch(self.service, 'POST', '/api/run/submit', request, True)
+
+        with patch.object(Adapter, 'probe', side_effect=probe) as observations, patch.object(
+                Adapter, 'pydyn_import_contract', return_value={'status': 'passed'}), ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(submit)
+            try:
+                self.assertTrue(probing.wait(5))
+                second = pool.submit(submit)
+                with self.assertRaisesRegex(RunRevisionConflict, 'already in progress'):
+                    second.result(timeout=5)
+            finally:
+                release.set()
+            self.assertEqual(first.result()['id'], submit()['id'])
+            self.assertEqual(self.service.store.run(draft['id'])['status'], 'queued')
+            self.assertEqual(observations.call_count, 1)
+
+    def test_local_cancel_rejects_stale_view_and_records_signal_once(self):
+        _, draft = self.child()
+        queued = self.service.store.update(draft, status='queued')
+        stale_revision = queued['action_revision']
+        running = self.service.store.update(queued, status='running')
+        def cancel(revision):
+            return dispatch(self.service, 'POST', '/api/run/cancel', {'run_id': running['id'],
+                            'expected_revision': revision}, True)
+
+        with patch.object(Adapter, 'cancel', return_value=True) as signal:
+            with self.assertRaises(RunRevisionConflict):
+                cancel(stale_revision)
+            self.assertFalse(self.service.store.run(running['id']).get('cancel_requested'))
+            revision = running['action_revision']
+            cancel(revision)
+            self.assertTrue(cancel(revision)['cancellation']['signal_sent'])
+            self.assertEqual(signal.call_count, 1)
     def test_owned_parent_guards_rechecked_not_added_renderer_authority(self):
         p,c=self.child();other=self.service.register_project({'name':'other','policy':{'input_roots':[str(self.inputs)],'environments':[self.env['id']]}})
         for update in [{'project_id':other['id']},{'project_id':p['project_id'],'status':'running'}]:
@@ -166,9 +257,9 @@ class ContinuationReview(unittest.TestCase):
 
     def test_command_metadata_uses_actual_immutable_snapshot(self):
         p=self.parent();prepare=self.service.prepare
-        def changed_input(spec):
+        def changed_input(spec, **options):
             (self.inputs/'run.in').write_text('potential nep.txt\nvelocity 300\nrun 10\n')
-            return prepare(spec)
+            return prepare(spec, **options)
         self.service.prepare=changed_input
         c=self.service.resume(p['id'],{'checkpoint_files':['restart.xyz'],'continuation_run_in':str(self.inputs/'run.in'),'idempotency_key':'changed-before-snapshot'})
         self.assertEqual(c['continuation_metadata']['velocity_initialization'],'not_checked')
@@ -187,9 +278,9 @@ class ContinuationReview(unittest.TestCase):
 
     def test_actual_snapshot_race_cannot_validate_or_first_dispatch(self):
         p=self.parent();before=copy.deepcopy(self.service.store.run(p['id']));checkpoint=(Path(p['directory'])/'results/restart.xyz').read_bytes();prepare=self.service.prepare
-        def changed(spec):
+        def changed(spec, **options):
             (self.inputs/'run.in').write_text('potential nep.txt\nvelocity 300\nrun 10\n')
-            return prepare(spec)
+            return prepare(spec, **options)
         self.service.prepare=changed
         c=self.service.resume(p['id'],{'checkpoint_files':['restart.xyz'],'continuation_run_in':str(self.inputs/'run.in'),'idempotency_key':'guard-race'})
         self.service.prepare=prepare

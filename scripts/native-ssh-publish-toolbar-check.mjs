@@ -15,8 +15,8 @@ const oldCheckout = argv.find(value => value.startsWith('--baseline='))?.slice('
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sourceRoot = oldCheckout ? path.resolve(oldCheckout) : root;
 const sourceVersion = JSON.parse(await fs.readFile(path.join(sourceRoot, 'package.json'), 'utf8')).version;
-const outputRoot = path.resolve(root, process.env.STUDIO_SSH_TOOLBAR_OUTPUT || path.join('validation', 'local', 'ssh-publish-toolbar',
-  (oldCheckout ? 'baseline-' : 'candidate-') + (browserMode ? 'edge' : 'electron')));
+const outputRoot = process.env.STUDIO_SSH_PUBLISH_TEST_OUT ? path.resolve(process.env.STUDIO_SSH_PUBLISH_TEST_OUT) : path.join(root, 'validation', 'local', 'ssh-publish-toolbar',
+  (oldCheckout ? 'baseline-' : 'candidate-') + (browserMode ? 'edge' : 'electron'));
 await fs.mkdir(outputRoot, {recursive:true});
 const {createManagedComputeResources} = await import(pathToFileURL(path.join(sourceRoot,
   'backend/main/compute/managed-compute-resources.mjs')).href);
@@ -84,6 +84,9 @@ async function invoke(method, data) {
     }
     case 'compute.sshConnection.openShell': return addSession();
     case 'compute.managed.serviceStatus':
+      assert.deepEqual(data, {connectionId, profileId:profile.id, profileVersion:profile.version});
+      return {schemaVersion:2, connectionId, profileId:profile.id, profileVersion:profile.version,
+        status:'disconnected', workflowReady:false};
     case 'compute.sshService.status': return {schemaVersion:2, connectionId, status:'disconnected', workflowReady:false};
     case 'sharedTerminal.list': return {sessions};
     case 'sharedTerminal.read': {
@@ -187,7 +190,8 @@ try {
   await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
   await page.exposeBinding('invokeSshFixture', async (_source, method, data) => invoke(method, data));
   const url = origin + '/' + path.relative(root, harness).split(path.sep).join('/');
-  await page.goto(url);
+  await page.goto(url,{waitUntil:'commit',timeout:30000});
+  await page.getByTestId('ssh-connection-panel').waitFor({timeout:30000});
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
 
   const panel = page.getByTestId('ssh-connection-panel');
@@ -223,6 +227,7 @@ try {
       return {panel:pane, terminal, grid, statusStripHeight, rowHeight, visibleTerminalHeight:visibleHeight(terminal), visibleGridHeight,
         visibleRows:Math.floor(visibleGridHeight / rowHeight),
         toolbars:[...panel.querySelectorAll('.shared-terminal-toolbar')].map(bounds),
+        statusStrips:[...panel.querySelectorAll('.ssh-status-strip')].map(bounds),
         scrollWidth:panel.scrollWidth, scrollHeight:panel.scrollHeight, size};
     });
     assert.equal(geometry.panel.width, width);
@@ -233,10 +238,27 @@ try {
     return geometry;
   }
 
-  async function assertOneLine(geometry, controls) {
-    assert.equal(geometry.toolbars.length, 1, JSON.stringify(geometry));
+  async function assertOneLine(geometry, controls, statusControl) {
+    const evidence = JSON.stringify(geometry);
+    assert.equal(geometry.toolbars.length, 1, evidence);
+    assert.equal(geometry.statusStrips.length, statusControl ? 1 : 0, evidence);
     const [toolbar] = geometry.toolbars;
-    assert.ok(toolbar.height <= 44 && Math.abs(geometry.panel.height - geometry.terminal.height - toolbar.height - geometry.statusStripHeight) <= 2, JSON.stringify(geometry));
+    const [statusStrip] = geometry.statusStrips;
+    assert.ok(toolbar.height > 0 && toolbar.height <= 44, evidence);
+    assert.equal(toolbar.y, geometry.panel.y, evidence);
+    let contentTop = toolbar.y + toolbar.height;
+    if (statusStrip) {
+      assert.equal(statusStrip.y, contentTop, evidence);
+      const box = await statusControl.boundingBox();
+      assert.ok(box && box.x >= statusStrip.x && box.x + box.width <= statusStrip.x + statusStrip.width
+        && box.y >= statusStrip.y && box.y + box.height <= statusStrip.y + statusStrip.height, JSON.stringify({box, statusStrip}));
+      contentTop += statusStrip.height;
+    }
+    // DOMRect components are rounded independently at fractional display scales.
+    const subpixel = 0.25;
+    assert.ok(Math.abs(geometry.terminal.y - contentTop) < subpixel, evidence);
+    const availableHeight = geometry.panel.y + geometry.panel.height - contentTop;
+    assert.ok(Math.abs(geometry.visibleTerminalHeight - availableHeight) < subpixel, evidence);
     assert.equal(geometry.scrollWidth, geometry.panel.width, JSON.stringify(geometry));
     assert.equal(geometry.scrollHeight, geometry.panel.height, JSON.stringify(geometry));
     assert.equal(geometry.visibleRows, geometry.size.rows, JSON.stringify(geometry));
@@ -299,10 +321,12 @@ try {
     assert.equal(manager.snapshot()[0].connectionId, connectionId);
     assert.ok(!(await errors()).some(error => error.code === 'ssh_connection_changed'));
     assert.equal(await panel.getByTestId('ssh-diagnostics').isVisible(), false);
-    await assertOneLine(await measure('03-managed', 1577), [managed, refresh, settings, more]);
+    const prepareService = panel.getByTestId('ssh-service-prepare');
+    await prepareService.waitFor();
+    await assertOneLine(await measure('03-managed', 1577), [managed, refresh, settings, more], prepareService);
     exposeSnapshot = true;
     await page.evaluate(() => window.sshFixture.emit('studio/managedActivity'));
-    await assertOneLine(await measure('04-narrow-managed-light', 440, 300, 'light'), [managed, refresh, settings, more]);
+    await assertOneLine(await measure('04-narrow-managed-light', 440, 300, 'light'), [managed, refresh, settings, more], prepareService);
 
     await settings.click();
     assert.deepEqual(await page.evaluate(() => window.sshFixture.settings), [{profileId:profile.id, profileVersion:1}]);

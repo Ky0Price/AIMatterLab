@@ -68,11 +68,11 @@ try{
    await page.waitForFunction(()=>window.fixture.pending.length>0);await page.evaluate(()=>window.fixture.pending.find(p=>p.method==='task.localReview.status').reject(Error('Synthetic owner or transport failure')));
    if(mode==='deployment')await showReviewDetails(page);
    const notice=page.getByTestId('local-review-status');await notice.filter({hasText:'Synthetic owner or transport failure'}).waitFor();assert.equal(await notice.getAttribute('role'),'alert');assert.equal((await page.locator('body').innerText()).split('无法核对当前人工输入复核状态').length-1,1);
-   if(mode==='deployment')assert(await page.getByTestId('prepare-deployment').isEnabled(),'A failed optional review does not prevent preparing the saved inputs');
+   if(mode==='deployment')assert(await page.getByTestId('prepare-deployment').isEnabled(),'a failed optional review read must not prevent preparation');
    const n=await count(page);await page.waitForTimeout(100);assert.equal(await count(page),n);
   });
   await check(mode+' unknown original run points to reconciliation',mode,async page=>{
-   await ready(page);await update(page,{updatedAt:2,execution:{artifactId:'run',phase:'unknown'}});await settle(page,{...current,status:'stale',authority:null});if(mode==='deployment')await showReviewDetails(page);const notice=page.getByTestId('local-review-status');await notice.filter({hasText:'请核对原作业状态'}).waitFor();assert.equal(await notice.getAttribute('role'),'status');assert(!(await notice.innerText()).includes('请先完成'));
+   await ready(page);await update(page,{updatedAt:2,execution:{artifactId:'run',phase:'unknown'}});await settle(page,{...current,status:'stale',authority:null});const notice=page.getByTestId('local-review-status');if(mode==='deployment'){await page.getByTestId('deployment-active-attempt').waitFor();assert(await page.getByTestId('execute-deployment').isDisabled());await page.locator('.deployment-check-details > summary').click();}await notice.filter({hasText:'请核对原作业状态'}).waitFor();assert.equal(await notice.getAttribute('role'),'status');assert(!(await notice.innerText()).includes('请先完成'));
   });
   await check(mode+' old owner failure is ignored',mode,async page=>{
    await update(page,{updatedAt:2});await page.evaluate(()=>window.fixture.pending.find(p=>p.method==='task.localReview.status').reject(Error('OLD FAILURE')));await ready(page);assert(!(await page.locator('body').innerText()).includes('OLD FAILURE'));

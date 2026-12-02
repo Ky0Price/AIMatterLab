@@ -1,3 +1,5 @@
+import {captureTransition} from './fsm/capture.mjs';
+import {capturePendingCallback} from './fsm/pending-callback.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {createConversationActivity} from '../agent/sessions/conversation-activity.mjs';
@@ -56,7 +58,13 @@ export async function frontendConversationActivityCases({check,out}){
      return value;
     }
     if(method==='conversation.list')return conversations;
-    if(method==='conversation.select')return conversations.find(row=>row.id===data.id);
+    if(method==='conversation.select'){
+     if(test.holdAttentionOwner===data.id)await new Promise(resolve=>{
+      const gate=test.fsmGate={method,data,settled:false};
+      test.releaseAttention=()=>{gate.settled=true;test.holdAttentionOwner=null;resolve();};
+     });
+     return conversations.find(row=>row.id===data.id);
+    }
     if(method==='conversation.remember')return conversations.find(row=>row.threadId===data.threadId);
     if(['conversation.history.page','conversation.history.locate'].includes(method)){
      const conversation=conversations.find(row=>row.id===data.conversationId),id=conversation.threadId;
@@ -87,14 +95,23 @@ export async function frontendConversationActivityCases({check,out}){
   await cRow.locator('[data-status="unknown"]').waitFor();
   assert.equal(await cRow.getByTestId('conversation-unread-result').count(),0);
   assert.deepEqual(acknowledged,[]);
-  await page.getByTestId('next-conversation-attention').click();
+  await cRow.locator('.selected-conversation').waitFor();
+  await page.evaluate(id=>{window.__test.holdAttentionOwner=id;},a.id);
   const question=page.locator('[data-request-id="which-resource"]');
-  await question.waitFor();
-  await page.waitForFunction(()=>document.activeElement?.getAttribute('data-request-id')==='which-resource');
+  const description='已点击下一条待处理，目标问题所属会话的选择请求已发出，尚未返回。旧会话仍选中，侧栏仍显示待处理徽标，未新增定位忙态。';
+  await captureTransition(page,{from:'chat.sidebar',to:'chat.attention.locating',button:'下一条待处理／会话注意力徽标',description,action:async()=>{
+   await page.getByTestId('next-conversation-attention').click();
+   await page.waitForFunction(()=>typeof window.__test.releaseAttention==='function');
+   assert(await cRow.locator('.selected-conversation').isVisible());assert.equal(await question.isVisible(),false);
+   await capturePendingCallback(page,{variant:'chat.attention.locating',method:'conversation.select',data:{id:a.id},description});
+  }});
+  await captureTransition(page,{from:'chat.attention.locating',to:'chat.question.input',button:'问题／审批锚点出现',action:async()=>{
+   await page.evaluate(()=>window.__test.releaseAttention());await question.waitFor();
+   await page.waitForFunction(()=>document.activeElement?.getAttribute('data-request-id')==='which-resource');
+  }});
   const progress=page.getByTestId('agent-turn-activity');
   await progress.waitFor();
-  await progress.locator('summary').click();
-  await progress.getByText('Confirm the target',{exact:true}).waitFor();
+  await captureTransition(page,{from:'chat.turn.activity',to:'chat.turn.activityOpen',button:'本轮进度',action:async()=>{await progress.locator('summary').click();await progress.getByText('Confirm the target',{exact:true}).waitFor();}});
   await page.screenshot({path:path.join(out,'conversation-activity-question.png')});
   await question.getByRole('radio',{name:'Use alpha'}).click();
   await aRow.getByTestId('conversation-waiting-question').waitFor({state:'detached'});

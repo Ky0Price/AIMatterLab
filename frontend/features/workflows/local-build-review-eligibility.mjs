@@ -1,8 +1,8 @@
 import {consumer,localReviewUnsupportedCode} from "../../../contracts/workflows/local-review-eligibility.mjs";
 /** Presentation only. Main remains authoritative for source-matched review. */
 const messages={
- LOCAL_REVIEW_UNSUPPORTED_OPES:'当前 OPES 输入尚不支持本地人工复核。原参数与资产保持不变；可使用下方 AI 复核。',
- LOCAL_REVIEW_UNSUPPORTED_CONSUMER_CONTRACT:'当前选择的 manifest 或 kernel 契约尚不支持本地人工复核；所选输入保持不变，可使用下方 AI 复核。',
+ LOCAL_REVIEW_UNSUPPORTED_OPES:'当前 OPES 输入暂不支持人工核对。',
+ LOCAL_REVIEW_UNSUPPORTED_CONSUMER_CONTRACT:'当前 manifest 或 kernel 契约暂不支持人工核对。',
  LOCAL_REVIEW_PARAMETER_CONFLICT:'当前模式或消费契约存在相互冲突的别名值；请核对原输入，不会自动选取或改写。',
  LOCAL_REVIEW_UNSUPPORTED_CONSUMER_MODE:'请先核对当前消费模式；此模式尚不能进行本地人工输入复核。',
  LOCAL_REVIEW_CONSUMER_PAIR_REQUIRED:'本地人工复核需要同一流程已保存的 Metad 组合图和对应当前构建产物；请先核对来源。'

@@ -4,6 +4,7 @@ import json
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 from studio_worker.compute.run_rejection import rejection_receipt
+from studio_worker.infrastructure.run_state import RunIdempotencyConflict, RunRevisionConflict
 
 
 def error_result(error):
@@ -75,6 +76,8 @@ def handler_factory(service, tokens, *, dispatch, mcp_tool_call, tools):
                 self.respond(200, dispatch(service, method, parsed.path, data, admin=admin))
             except PermissionError as exc:
                 self.respond(403, error_result(exc))
+            except (RunRevisionConflict, RunIdempotencyConflict) as exc:
+                self.respond(409, error_result(exc))
             except (ValueError, KeyError, TypeError) as exc:
                 self.respond(400, error_result(exc))
             except Exception as exc:

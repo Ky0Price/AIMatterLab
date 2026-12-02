@@ -15,6 +15,11 @@ export function clusterReceiptConflict(run,previousJobId){
  return {conflict,...job_ids.length?{job_ids}:{}};
 }
 
+/** Older workers omit action_revision; send only a revision the worker actually observed. */
+export function observedRunRevision(revision){
+ return Number.isSafeInteger(revision)&&revision>=0?{expected_revision:revision}:{};
+}
+
 export function runOperationFailure(value){
  if(!failureStatuses.has(value?.status)||!operationStates.has(value.operation_state)||
     typeof value.code!=='string'||!/^[a-z][a-z0-9_]{0,79}$/.test(value.code)||typeof value.message!=='string')return null;

@@ -4,7 +4,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {randomUUID,timingSafeEqual} from 'node:crypto';
-import {createTerminalSession,TerminalFault,exact} from './session.mjs';
+import {openTerminalSession,TerminalFault,exact} from './session.mjs';
 import {createSshConnections} from './ssh-connection.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function validateInitialization(value){exact(value,['controlToken','instanceId','runtimeRoot','dependencyRoot','port'],['controlToken','instanceId','runtimeRoot','dependencyRoot']);if(typeof value.controlToken!=='string'||! /^[a-f0-9]{64}$/.test(value.controlToken)||typeof value.instanceId!=='string'||!UUID.test(value.instanceId)||typeof value.runtimeRoot!=='string'||!path.isAbsolute(value.runtimeRoot)||value.runtimeRoot.length>4096||/[\0\r\n]/.test(value.runtimeRoot)||typeof value.dependencyRoot!=='string'||!path.isAbsolute(value.dependencyRoot)||value.dependencyRoot.length>4096||/[\0\r\n]/.test(value.dependencyRoot)||value.port!==undefined&&(!Number.isInteger(value.port)||value.port<0||value.port>65535))throw new TerminalFault('invalid_initialization');return structuredClone(value);}
@@ -14,7 +14,7 @@ async function readBody(request,limit=65536){let size=0,parts=[];for await(const
 function authenticated(value,token){if(typeof value!=='string'||!value.startsWith('Bearer '))return false;const provided=Buffer.from(value.slice(7)),expected=Buffer.from(token);return provided.length===expected.length&&timingSafeEqual(provided,expected);}
 export async function startBroker(initialization,{pty,now=Date.now,onShutdown=()=>{},serviceTimeouts,multiplexHost,connectionSessionFactory}={}){
  const config=validateInitialization(initialization);if(!pty){try{const dependency=createRequire(path.join(config.dependencyRoot,'runtime.cjs')),resolved=dependency.resolve('@lydell/node-pty'),relative=path.relative(path.join(config.dependencyRoot,'node_modules'),resolved);if(relative.startsWith('..')||path.isAbsolute(relative))throw Error();pty=dependency('@lydell/node-pty');}catch{failure('pty_unavailable',503);}}
- const sessions=new Map(),connections=createSshConnections({pty,sessions,now,host:multiplexHost,serviceTimeouts,sessionFactory:connectionSessionFactory});let origin,stopping=false;const safeHealth=()=>({instanceId:config.instanceId,pid:process.pid});
+ const sessions=new Map(),shellOpenings={count:0},connections=createSshConnections({pty,sessions,shellOpenings,now,host:multiplexHost,serviceTimeouts,sessionFactory:connectionSessionFactory});let origin,stopping=false;const safeHealth=()=>({instanceId:config.instanceId,pid:process.pid});
  const server=http.createServer(async(request,response)=>{const send=(status,value)=>{if(response.destroyed)return;response.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});response.end(JSON.stringify(value));};try{
   if(stopping)failure('service_stopping',503);
   if(request.headers.host!==new URL(origin).host||request.headers.origin!==undefined||request.socket.remoteAddress!=='127.0.0.1'||!authenticated(request.headers.authorization,config.controlToken))failure('unauthorized',403);
@@ -42,7 +42,15 @@ export async function startBroker(initialization,{pty,now=Date.now,onShutdown=()
   if(request.method==='GET'){if(!sessionRoute||!['state','service/state'].includes(sessionRoute[2]))failure('invalid_method',405);const session=sessions.get(sessionRoute[1]);if(!session)failure('session_not_found',404);return send(200,sessionRoute[2]==='state'?session.state():session.serviceState());}
   if(request.headers['content-type']!=='application/json')failure('invalid_content_type',415);
   const operation=sessionRoute?.[2],value=await readBody(request,operation==='service/start'?24*1024*1024:operation==='service/request'?8*1024*1024:65536);if(stopping)failure('service_stopping',503);
-  if(isOpen){if(sessions.size>=4)failure('session_limit',409);const session=createTerminalSession({pty,plan:value,now,serviceTimeouts});sessions.set(session.state().id,session);return send(200,session.state());}
+  if(isOpen){
+   if(sessions.size+shellOpenings.count>=4)failure('session_limit',409);
+   shellOpenings.count++;
+   try{
+    const session=await openTerminalSession({pty,plan:value,now,serviceTimeouts},()=>{if(stopping)failure('service_stopping',503);});
+    sessions.set(session.state().id,session);
+    return send(200,session.state());
+   }finally{shellOpenings.count--;}
+  }
   if(isShutdown){exact(value,[]);send(200,{stopped:true});await close();onShutdown();return;}
   const session=sessions.get(sessionRoute[1]);if(!session)failure('session_not_found',404);if(['state','service/state'].includes(operation))failure('invalid_method',405);
   if(operation.startsWith('service/')){const method={start:'serviceStart',request:'serviceRequest',stop:'serviceStop',cancel:'serviceCancelStart'}[operation.slice(8)];let result;try{result=await session[method](value);}catch(error){

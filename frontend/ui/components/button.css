@@ -1,4 +1,8 @@
 @layer components {
+  :where(button[data-control=primary],button[data-control=secondary],button[data-control=danger]) {
+    min-block-size: 34px;
+    padding: var(--space-2) var(--space-4);
+  }
   .aml-button {
     position: relative;
     display: inline-flex;
@@ -28,29 +32,8 @@
     padding-inline: var(--space-3);
     font-size: var(--font-meta);
   }
-  .aml-button[data-variant=primary] {
-    border-color: transparent;
-    background: var(--accent-fill);
-    color: var(--on-accent);
-  }
-  .aml-button[data-variant=danger] {
-    border-color: transparent;
-    background: var(--danger-fill);
-    color: var(--on-danger);
-  }
-  .aml-button:is([data-variant=ghost], [data-variant=icon]) {
-    border-color: transparent;
-    background: transparent;
-    color: var(--muted);
-  }
   .aml-button[data-variant=icon] { min-inline-size: 34px; padding: var(--space-2); }
   .aml-button[data-variant=icon][data-size=sm] { min-inline-size: 28px; }
-  .aml-button:enabled:not([aria-disabled=true]):hover { background: var(--fill-hover); color: var(--text); }
-  .aml-button:enabled:not([aria-disabled=true]):active { background: var(--fill-active); }
-  .aml-button[data-variant=primary]:enabled:not([aria-disabled=true]):hover { background: var(--accent-hover); color: var(--on-accent); }
-  .aml-button[data-variant=primary]:enabled:not([aria-disabled=true]):active { background: var(--accent-pressed); color: var(--on-accent); }
-  .aml-button[data-variant=danger]:enabled:not([aria-disabled=true]):hover { background: var(--danger-hover); color: var(--on-danger); }
-  .aml-button[data-variant=danger]:enabled:not([aria-disabled=true]):active { background: var(--danger-pressed); color: var(--on-danger); }
   .aml-button:is(:disabled, [aria-disabled=true]) { opacity: 0.55; cursor: default; }
   .aml-button[aria-busy=true] { cursor: progress; }
   .aml-button:focus-visible {
@@ -69,5 +52,103 @@
   @keyframes aml-button-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
     .aml-button-spinner { animation: none; }
+  }
+}
+
+/* Feature layouts retain their density, icons and wrapping. A control's action
+   determines its surface in all workspaces, including native legacy buttons. */
+@layer controls {
+  :where(button[data-control=primary],button[data-control=secondary],button[data-control=danger],button[data-control=choice],button[data-control=tab],button[role=tab],button.button) {
+    border-radius: var(--radius-xs);
+  }
+  :where(button.button:not([data-control]), button[data-control=secondary]) {
+    border: 1px solid var(--control-border);
+    background-color: var(--raised);
+    color: var(--text);
+    --control-rest-tint: transparent;
+  }
+  :where(button.primary:not([data-control]), button[data-control=primary]) {
+    border: 1px solid transparent;
+    background-color: var(--accent-fill);
+    color: var(--on-accent);
+    font-weight: 600;
+    --control-rest-tint: transparent;
+    --control-hover-tint: transparent;
+    --control-pressed-tint: transparent;
+    &:enabled:not([aria-disabled=true]):hover { background-color: var(--accent-hover); }
+    &:enabled:not([aria-disabled=true]):active { background-color: var(--accent-pressed); }
+  }
+  :where(button.danger:not([data-control]), button[data-control=danger]) {
+    border: 1px solid var(--danger);
+    background-color: var(--danger-bg);
+    color: var(--danger);
+    --control-rest-tint: transparent;
+  }
+  /* The commit button in a destructive confirmation is its primary action. */
+  :where(.aml-button[data-variant=danger]) {
+    background-color: var(--danger-fill);
+    color: var(--on-danger);
+    --control-hover-tint: transparent;
+    --control-pressed-tint: transparent;
+    &:enabled:not([aria-disabled=true]):hover { background-color: var(--danger-hover); }
+    &:enabled:not([aria-disabled=true]):active { background-color: var(--danger-pressed); }
+  }
+  :where(button:is(.icon-button,.text-button):not([data-control]), button:is([data-control=quiet],[data-control=icon])) {
+    border: 1px solid var(--hairline-strong);
+    background-color: var(--fill-subtle);
+    color: var(--text);
+    --control-rest-tint: transparent;
+  }
+  :where(button[data-control=choice], button[data-control=tab], button[role=tab]) {
+    border: 1px solid var(--hairline-strong);
+    background-color: var(--panel);
+    color: var(--muted);
+    --control-rest-tint: transparent;
+  }
+  :where(button[data-control=navigation],button[data-control=row],button[data-control=disclosure],button[role=menuitem],summary[data-control=disclosure]) {
+    --control-rest-tint: var(--fill-subtle);
+  }
+  :where([data-control=choice],[data-control=tab],[role=tab],[data-control=navigation],[data-control=row]):is([aria-pressed=true],[aria-selected=true],[aria-checked=true],[aria-current]:not([aria-current=false])) {
+    background-color: var(--accent-bg);
+    color: var(--accent);
+    --control-rest-tint: transparent;
+  }
+  :where([data-control=choice]):is([aria-pressed=true],[aria-selected=true],[aria-checked=true],[aria-current]:not([aria-current=false])) {
+    border-color: var(--accent);
+  }
+  :where([data-control=tab],[role=tab]):is([aria-selected=true],[aria-pressed=true]) {
+    border-block-end: 1px solid var(--accent);
+    box-shadow: inset 0 -2px var(--accent);
+  }
+  :where([data-control=navigation],[data-control=row])[aria-current]:not([aria-current=false]) {
+    box-shadow: inset 3px 0 var(--accent);
+  }
+  :where(button[data-control], button.button, button[role=tab]):is(:disabled,[aria-disabled=true]) {
+    opacity: var(--control-disabled-opacity,.55);
+    cursor: default;
+  }
+  :where(button[data-control])[aria-busy=true] { cursor: progress; }
+  @media (prefers-reduced-motion: reduce) {
+    :where(button[data-control],button.button,button[role=tab]) { transition: none; }
+  }
+}
+
+@layer feedback {
+  :where(button, [role=button], summary):not(:where(.monaco-editor *, .xterm *, :disabled, [aria-disabled=true])) {
+    --control-tint: var(--control-rest-tint, color-mix(in srgb, currentColor 8%, transparent));
+    background-image: linear-gradient(var(--control-tint), var(--control-tint));
+  }
+
+  :where(button, [role=button], summary):not(:where(.monaco-editor *, .xterm *, :disabled, [aria-disabled=true])):hover {
+    --control-tint: var(--control-hover-tint, color-mix(in srgb, currentColor 14%, transparent));
+  }
+
+  :where(button, [role=button], summary):not(:where(.monaco-editor *, .xterm *, :disabled, [aria-disabled=true])):active {
+    --control-tint: var(--control-pressed-tint, color-mix(in srgb, currentColor 24%, transparent));
+  }
+
+  :where(button, [role=button], summary):not(:where(.monaco-editor *, .xterm *)):focus-visible {
+    outline: var(--focus-outline);
+    outline-offset: 2px;
   }
 }

@@ -22,8 +22,8 @@ export interface ConversationHistoryPage {
  bookmarks:ConversationBookmark[];
  studioSession?:{threadId:string;turnId:string|null;busy:boolean;requests:RpcEvent[]};
 }
+export interface ConversationTurnDirectoryEntry {turnId:string;title:string}
+export interface ConversationTurnDirectoryPage {entries:ConversationTurnDirectoryEntry[];before:string|null}
 export interface ConversationHistorySearchRequest {conversationId?:string;projectId?:string|null;query:string}
 export interface ConversationHistoryMatch extends ConversationAnchor {name:string;snippet:string;archived?:boolean}
 export interface ConversationHistorySearchResult {matches:ConversationHistoryMatch[];unavailable:number}
-export interface ConversationBranchPreview {source:ConversationSource;excerpt:string;revision:string}
-export type ConversationBranchResult={conversation:Conversation;draft?:string}|{preview:ConversationBranchPreview};

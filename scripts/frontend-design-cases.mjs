@@ -2,6 +2,33 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 export async function frontendDesignCases({check,out}) {
+  await check('design-control-language-fields-and-selected-navigation',async page=>{
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.evaluate(()=>window.renderTest('App'));
+    await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click();
+    const dialog=page.getByRole('dialog',{name:'工作台设置',exact:true});
+    const number=dialog.getByTestId('minimum-font'),select=dialog.locator('select').first();
+    const save=dialog.getByRole('button',{name:'保存设置',exact:true}),cancel=dialog.getByRole('button',{name:'取消',exact:true});
+    const surface=node=>{
+      const s=getComputedStyle(node);
+      return [s.backgroundColor,s.borderTopColor,s.borderRadius];
+    };
+    for(const theme of ['dark','light']){
+      await page.evaluate(t=>{document.documentElement.dataset.theme=t;},theme);
+      await page.mouse.move(0,0);await cancel.focus();
+      assert.deepEqual(await number.evaluate(surface),await select.evaluate(surface),'Numeric input and select share the editable field surface');
+      assert.notEqual((await save.evaluate(surface))[0],(await cancel.evaluate(surface))[0],'Primary and secondary actions have distinct fills');
+      const selected=dialog.locator('.settings-nav [aria-current=page]');
+      assert.match(await selected.evaluate(node=>getComputedStyle(node).boxShadow),/inset/);
+      await number.focus();
+      assert.equal(await number.evaluate(node=>getComputedStyle(node).outlineStyle),'solid');
+      const language=dialog.locator('.settings-nav').getByRole('button',{name:'语言',exact:true});
+      await language.press('Enter');
+      assert.equal(await language.getAttribute('aria-current'),'page');
+      await dialog.locator('.settings-nav').getByRole('button',{name:'外观',exact:true}).click();
+      await number.waitFor();
+    }
+  });
   await check('design-default-typography-recommendation-is-previewed',async page=>{
     await page.setViewportSize({width:1024,height:768});
     await page.evaluate(()=>window.renderTest('App'));
@@ -86,8 +113,10 @@ export async function frontendDesignCases({check,out}) {
     await page.getByTestId('show-split-panels').press('Enter');
     await page.locator('.main-column').waitFor();
     await page.getByTestId('navigate-tools').filter({visible:true}).press('Enter');
-    await page.getByRole('heading',{name:'工具',exact:true}).waitFor();
+    await page.getByRole('heading',{name:'工具与资源',exact:true}).waitFor();
     await page.waitForFunction(()=>document.activeElement?.matches('.workspace-content h1'));
+    const resources=page.getByTestId('tool-directory-resources');
+    await resources.locator('summary').click();
     const scroll=page.locator('.workspace-content');
     await scroll.evaluate(node=>{node.scrollTop=120;});
     await page.waitForFunction(()=>document.querySelector('.workspace-content').scrollTop>0);
@@ -95,6 +124,8 @@ export async function frontendDesignCases({check,out}) {
     await page.getByTestId('navigate-runs').filter({visible:true}).press('Enter');
     await page.getByTestId('tools-directory').waitFor({state:'detached'});
     await page.getByTestId('navigate-tools').filter({visible:true}).press('Enter');
+    await resources.locator('summary').waitFor();
+    assert.notEqual(await resources.getAttribute('open'),null);
     await page.waitForFunction(top=>document.querySelector('.workspace-content').scrollTop===top,previous);
     await focusShell();
     await page.keyboard.press('Control+n');
@@ -136,7 +167,7 @@ export async function frontendDesignCases({check,out}) {
     assert.match(await page.locator('.monaco-editor .view-lines').innerText(),/original\s+changed/);
     await tools.click();
     await confirm.getByTestId('confirm-editor-replace').press('Enter');
-    await page.getByRole('heading',{name:'工具',exact:true}).waitFor();
+    await page.getByRole('heading',{name:'工具与资源',exact:true}).waitFor();
   });
 
   await check('design-layout-switches-visible-panes',async page=>{
@@ -163,9 +194,12 @@ export async function frontendDesignCases({check,out}) {
     await shell.locator('nav:visible').getByTestId('navigate-runs').click();
     await expectSplit(false);
     await choose('chat');await expectSplit(true);
-    await shell.locator('.agent-panel-toggle').click();
+    await shell.getByRole('button',{name:'收起助手',exact:true}).click();
     assert.equal(await agent.isVisible(),false);
-    await choose('chat');await expectSplit(true);
+    const expand=shell.getByTestId('expand-assistant');
+    await expand.waitFor();
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='expand-assistant');
+    await expand.press('Enter');await expectSplit(true);
     await page.setViewportSize({width:640,height:720});
     await choose('workflow');await workspace.waitFor();assert.equal(await agent.isVisible(),false);
     await choose('chat');await agent.waitFor();assert.equal(await workspace.isVisible(),false);

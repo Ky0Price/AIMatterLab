@@ -228,12 +228,12 @@ export default function WorkflowRoadmap({taskId,name,roadmap,parameters,evidence
   </ul>}
   {groupKey&&group&&<select aria-label={t('流程图范围')} value={showGroup?groupKey:''} onChange={e=>{setSource(e.target.value);setShowFindings(false);}}>
    <option value="">{t('整个计算流程')}</option><option value={groupKey}>{t('冻结工具组')} · {group.name}</option></select>}
-  {graph&&graph.findings.length>0&&<button type="button" className="roadmap-findings-toggle" aria-expanded={showFindings} onClick={()=>setShowFindings(!showFindings)}><CircleAlert size={14}/>{t('待明确')} {graph.findings.length}</button>}
-  {!roadmap&&!showGroup&&<button type="button" className="roadmap-plan" onClick={onPlan}>{t('在对话中规划')}</button>}</>;
+  {graph&&graph.findings.length>0&&<button data-control="disclosure" type="button" className="roadmap-findings-toggle" aria-expanded={showFindings} onClick={()=>setShowFindings(!showFindings)}><CircleAlert size={14}/>{t('待明确')} {graph.findings.length}</button>}
+  {!roadmap&&!showGroup&&<button data-control="secondary" type="button" className="roadmap-plan" onClick={onPlan}>{t('在对话中规划')}</button>}</>;
  const collapse=<Tooltip asChild content={t('收起计算流程图')}><Button variant="icon" size="sm" tooltip={false} type="button" className="roadmap-collapse" ref={toggleRef} onClick={toggle} aria-expanded={true} aria-label={t('收起计算流程图')}><ChevronUp size={16}/></Button></Tooltip>;
  return <header ref={header} className="workflow-pinned-heading" data-testid="workflow-pinned-heading">
   <div className="roadmap-title-row"><h1 title={name}>{name}</h1>
-   {collapsed&&<Tooltip asChild content={t('展开计算流程图')}><button type="button" ref={toggleRef} className="roadmap-mini" data-testid="roadmap-mini" onClick={toggle} aria-label={t('展开计算流程图')} aria-expanded={false}>
+   {collapsed&&<Tooltip asChild content={t('展开计算流程图')}><button data-control="disclosure" type="button" ref={toggleRef} className="roadmap-mini" data-testid="roadmap-mini" onClick={toggle} aria-label={t('展开计算流程图')} aria-expanded={false}>
     {graph?.nodes.length?<svg aria-hidden="true" viewBox={`0 0 ${graph.width} ${graph.height}`}><RoadmapGraphic graph={graph} mini/></svg>:<span>{t('计算流程图')}</span>}<ChevronDown size={15}/></button></Tooltip>}
   </div>
   {!collapsed&&<section className="workflow-roadmap" aria-label={t('计算流程图')} data-testid="workflow-roadmap">

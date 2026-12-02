@@ -177,10 +177,19 @@ test('cancelling during actual ACP initialize kills and drains the owned process
  const pending=manager.install({provider:'kimi',requestId:'initializing'});await started;assert.deepEqual(manager.cancel({provider:'kimi',requestId:'initializing'}),{cancelled:true});await assert.rejects(pending,error=>error.code==='CLI_RUNTIME_CANCELLED');assert(killed);assert.equal(f.events.at(-1).phase,'cancelled');assert.equal(fs.existsSync(path.join(f.options.root,'selections/kimi.json')),false);
 });
 
-test('Qwen install requires a physical core PTY stage, not linked package-manager directories',async t=>{
- const f=fixture(t),core=path.join(f.directory,'physical-core'),linked=path.join(f.directory,'linked-checkout');
- for(const name of ['@lydell/node-pty','@lydell/node-pty-win32-x64']){
-  const base=path.join(core,'node_modules',name);fs.mkdirSync(base,{recursive:true});fs.writeFileSync(path.join(base,'package.json'),JSON.stringify({name,version:'1.2.0-beta.10'}));fs.writeFileSync(path.join(base,'fixture.js'),'inert physical core fixture; never imported');
+const qwenPtyNames=['@lydell/node-pty','@lydell/node-pty-win32-x64'];
+function stageQwenPty(f,wrapperVersion,nativeVersion=wrapperVersion){
+ for(const [index,name] of qwenPtyNames.entries()){
+  f.write('physical-core/node_modules/'+name+'/package.json',{name,version:index===0?wrapperVersion:nativeVersion});
+  f.write('physical-core/node_modules/'+name+'/fixture.js','inert physical core fixture; never imported');
+ }
+ return path.join(f.directory,'physical-core');
+}
+
+test('Qwen installation requires a physical PTY stage and reuses a verified older install after a core upgrade',async t=>{
+ const f=fixture(t),core=stageQwenPty(f,'1.2.0-beta.10'),linked=path.join(f.directory,'linked-checkout');
+ for(const name of qwenPtyNames){
+  const base=path.join(core,'node_modules',name);
   const target=path.join(linked,'node_modules',name);fs.mkdirSync(path.dirname(target),{recursive:true});fs.symlinkSync(base,target,process.platform==='win32'?'junction':'dir');
  }
  const unsafe=createCliRuntimeManager({...f.options,dependencyRoot:linked});await assert.rejects(unsafe.install({provider:'qwen',requestId:'linked-core'}),/unsafe_directory/);
@@ -188,4 +197,26 @@ test('Qwen install requires a physical core PTY stage, not linked package-manage
  const safe=createCliRuntimeManager({...f.options,dependencyRoot:core}),ready=await safe.install({provider:'qwen',requestId:'physical-core'});
  assert.equal(ready.status,'ready');const runtime=path.dirname(path.dirname(path.dirname(path.dirname(ready.executable))));
  assert.equal(JSON.parse(fs.readFileSync(path.join(runtime,'node_modules/@lydell/node-pty/package.json'),'utf8')).version,'1.2.0-beta.10');
+ stageQwenPty(f,'1.2.0-beta.14');
+ const offline=createCliRuntimeManager({...f.options,dependencyRoot:core,fetchApi:async()=>assert.fail('Already installed Qwen must be reused')});
+ assert.equal((await offline.install({provider:'qwen',requestId:'reuse'})).executable,ready.executable);
+ for(const name of qwenPtyNames)assert.equal(JSON.parse(fs.readFileSync(path.join(runtime,'node_modules',name,'package.json'),'utf8')).version,'1.2.0-beta.10');
 });
+
+test('fresh Qwen install publishes both packages of the supported new PTY version',async t=>{
+ const f=fixture(t),manager=createCliRuntimeManager({...f.options,dependencyRoot:stageQwenPty(f,'1.2.0-beta.14')});
+ const ready=await manager.install({provider:'qwen',requestId:'new-pty'});
+ assert.equal(ready.status,'ready');assert.equal(ready.version,'0.24.7');
+ const modules=path.resolve(path.dirname(ready.executable),'../..');
+ for(const name of qwenPtyNames)assert.deepEqual(JSON.parse(fs.readFileSync(path.join(modules,name,'package.json'),'utf8')),{name,version:'1.2.0-beta.14'});
+});
+
+for(const [wrapper,native] of [['1.2.0-beta.10','1.2.0-beta.14'],['1.2.0-beta.14','1.2.0-beta.10'],['1.2.0-beta.15','1.2.0-beta.15']]){
+ test('Qwen refuses PTY wrapper '+wrapper+' with native package '+native,async t=>{
+  const f=fixture(t),manager=createCliRuntimeManager({...f.options,dependencyRoot:stageQwenPty(f,wrapper,native)});
+  await assert.rejects(manager.install({provider:'qwen',requestId:'invalid-pty'}),/cli_runtime_pty_incompatible/);
+  assert.equal(f.calls.some(call=>call.kind==='spawn'),false);
+  assert.equal(fs.existsSync(path.join(f.options.root,'selections/qwen.json')),false);
+  assert.deepEqual(fs.readdirSync(path.join(f.options.root,'staging')),[]);
+ });
+}

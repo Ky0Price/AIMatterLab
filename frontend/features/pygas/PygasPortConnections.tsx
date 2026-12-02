@@ -93,7 +93,7 @@ export default function PygasPortConnections({graph,node,ports,catalog,contract,
      {(multiple?newSources:allowed).map(source=><option key={endpointKey(source)} value={JSON.stringify(source)}>{label(source)}</option>)}
     </select>
     {!!newSources.length&&<Disclosure className="pg-source-choices" open={sourcePicker===port} onToggle={event=>{const open=event.currentTarget.open;setSourcePicker(previous=>open?port:previous===port?'':previous);}} summary={<>{t("可视化选接", locale)}</>}>
-     {sourcePicker===port&&<div className="pg-source-buttons">{newSources.map(source=><button type="button" key={endpointKey(source)} disabled={disabled}
+     {sourcePicker===port&&<div className="pg-source-buttons">{newSources.map(source=><button data-control="secondary" type="button" key={endpointKey(source)} disabled={disabled}
       onClick={event=>{connect(source);event.currentTarget.closest('.pg-port')?.querySelector('select')?.focus();}}>{preview(source,port)}</button>)}</div>}
     </Disclosure>}
    </div>;

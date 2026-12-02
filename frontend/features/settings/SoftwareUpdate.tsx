@@ -100,7 +100,7 @@ function ReleaseAccess({recheck}:{recheck:()=>Promise<void>}) {
       placeholder={saved?.[source]?t('已保存令牌，可输入新令牌替换'):undefined} disabled={busy} onChange={event=>setToken(event.target.value)}/></label>
     <small>{source==='nju'?t('令牌需要 read_api 权限。'):t('令牌需要此仓库的 Contents 只读权限。')}</small>
     <div className="button-row"><Button disabled={busy||!token.trim()} disabledReason={t(busy?'正在处理…':'请输入访问令牌。')} onClick={()=>void save(token.trim())}>{t('保存并检查')}</Button>
-      {saved?.[source]&&<Button disabled={busy} disabledReason={t('正在处理…')} onClick={()=>void save(null)}>{t('移除令牌')}</Button>}</div>
+      {saved?.[source]&&<Button data-control="danger" disabled={busy} disabledReason={t('正在处理…')} onClick={()=>void save(null)}>{t('移除令牌')}</Button>}</div>
     {error&&<Notice severity="error" compact>{error}</Notice>}
   </Disclosure>;
 }

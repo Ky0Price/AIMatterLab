@@ -15,6 +15,7 @@ const sourceApp=process.env.STUDIO_SETUP_GUIDE_SOURCE_APP?await fs.realpath(proc
 const expectedVersion=process.argv[3]||(!packaged&&JSON.parse(await fs.readFile(path.join(sourceApp,'package.json'),'utf8')).version);
 const executablePath=packaged?await fs.realpath(packaged):await resolveDesktopBinary(),errors=[];
 let application,page,runningVersion;
+const windowSizes=[],primaryChecks=[];
 async function launch(directory=profile){
   application=await electron.launch({executablePath,args:packaged?[]:['.'],cwd:packaged?desktopRoot:sourceApp,env:{...process.env,STUDIO_PROFILE_DIR:directory,STUDIO_DEV_URL:''}});
   const receipt=await application.evaluate(({app})=>({packaged:app.isPackaged,version:app.getVersion()}));
@@ -26,10 +27,15 @@ async function launch(directory=profile){
 }
 async function close(){if(application){await application.close();application=null;}}
 async function resize(width,height){
-  await application.evaluate(({BrowserWindow},size)=>{
+  const content=await application.evaluate(({BrowserWindow},size)=>{
     const win=BrowserWindow.getAllWindows()[0];win.setContentSize(...size);
+    return win.getContentSize();
   },[width,height]);
-  await page.waitForFunction(([w,h])=>window.innerWidth===w&&window.innerHeight===h,[width,height]);
+  assert(Math.abs(content[0]-width)<=2&&Math.abs(content[1]-height)<=2,
+    'Unexpected native content size '+content.join('×')+' for '+width+'×'+height);
+  const viewport=await page.waitForFunction(([w,h])=>Math.abs(window.innerWidth-w)<=1&&Math.abs(window.innerHeight-h)<=1
+    ?[window.innerWidth,window.innerHeight]:null,content);
+  windowSizes.push({requested:[width,height],content,renderer:await viewport.jsonValue()});
 }
 const guide=()=>page.getByTestId('setup-assistant');
 const button=(name)=>guide().getByRole('button',{name,exact:true});
@@ -90,14 +96,24 @@ async function returnFromLesson(destination,title,options={}){
   if(options.keyboard){await back.focus();await page.keyboard.press('Enter');}else await back.click();
   await guide().waitFor();await back.waitFor({state:'detached'});
 }
-async function capture(name){
-  await page.screenshot({path:path.join(run,name+'.png'),animations:'disabled'});
-  const usable=await guide().locator('.setup-primary').evaluate(element=>{
+async function capture(name,{toastText}={}){
+  if(toastText)await page.getByTestId('toast-region').getByText(toastText,{exact:true}).waitFor();
+  const geometry=await guide().locator('.setup-primary').evaluate((element,toastText)=>{
     const bounds=element.getBoundingClientRect();
-    return bounds.left>=0&&bounds.right<=innerWidth&&bounds.bottom<=innerHeight&&bounds.height>=32&&
-      element.contains(document.elementFromPoint(bounds.x+bounds.width/2,bounds.y+bounds.height/2));
-  });
-  assert.ok(usable,'Primary action must remain reachable: '+name);
+    const receiver=document.elementFromPoint(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+    const footer=element.closest('.setup-footer').getBoundingClientRect();
+    const toast=[...document.querySelectorAll('.app-toast-message')].find(message=>message.textContent===toastText);
+    return {bounds:bounds.toJSON(),window:[innerWidth,innerHeight],footerTop:footer.top,
+      toastBottom:toast?.closest('.app-toast').getBoundingClientRect().bottom??null,
+      receiver:receiver?.className?.baseVal??receiver?.className,hit:element.contains(receiver)};
+  },toastText);
+  await page.screenshot({path:path.join(run,name+'.png'),animations:'disabled'});
+  primaryChecks.push({name,...geometry});
+  const {bounds,window:[width,height]}=geometry;
+  assert(bounds.left>=0&&bounds.top>=0&&bounds.right<=width&&bounds.bottom<=height&&bounds.height>=32&&geometry.hit,
+    'Primary action must remain reachable: '+JSON.stringify({name,...geometry}));
+  if(toastText)assert(geometry.toastBottom!==null&&geometry.toastBottom<=geometry.footerTop,
+    'The visible toast must sit above the guide actions: '+JSON.stringify({name,...geometry}));
 }
 try {
   await launch();await resize(1366,768);
@@ -149,13 +165,14 @@ try {
   await page.getByTestId('compute-profile-editor').locator('details').filter({has:page.getByTestId('compute-service-agent-help')}).locator('summary').click();
   await page.getByTestId('compute-service-agent-help').click();
   await returnFromLesson('ssh-service','Prepare the remote job service');
+  await capture('compute-saved-toast',{toastText:'Connection saved'});
   await button('Set up SSH').click();await checkFocus('choose-ssh','Set up SSH');
   await page.locator('.compute-resource-advanced > summary').click();
   await page.getByRole('button',{name:'Open existing cluster settings'}).click();
   await returnFromLesson('ssh-settings','Configure the remote connection');
   await capture('compute-small');
   await button('Continue').click();await heading('Explore your workspace');
-  await button('Set up my first scientific tool').click();
+  await guide().getByTestId('setup-first-resource-tool').getByText('Set up a scientific tool',{exact:true}).waitFor();
   await button('Register an environment').click();await page.locator('.compute-environments').waitFor();
   await returnFromLesson('environments','Register an environment');await heading('Explore your workspace');
   await button('Get tools and install guides').click();const details=page.getByTestId('tool-source-list');await details.waitFor();
@@ -182,7 +199,7 @@ try {
   }
   await returnFromLesson('runs','Inspect run results',{progress:'Tour 5/5'});
   await heading('Explore your workspace');
-  await button('Close tour').click();await button('Check a compute environment').click();
+  await guide().getByRole('button',{name:/Close tour/}).click();await button('Check a compute environment').click();
   await guide().getByRole('combobox').selectOption('reference-md');await button('Prepare check in chat').click();
   await page.waitForFunction(()=>document.querySelector('.agent-panel .composer textarea')?.value.includes('reference-md'));
   assert.equal(await page.getByTestId('agent-provider').inputValue(),'qwen');
@@ -203,10 +220,10 @@ try {
   await button('上一步').click();await button('English').click();
   await button('Skip setup').click();assert.equal((await state()).setupGuide.page,'complete');
   assert.deepEqual(errors,[]);
-  await fs.writeFile(path.join(run,'result.json'),JSON.stringify({status:'passed',version:runningVersion,packaged:Boolean(packaged),profile:'isolated',focusChecks,fallbackChecks,errors},null,2));
+  await fs.writeFile(path.join(run,'result.json'),JSON.stringify({status:'passed',version:runningVersion,packaged:Boolean(packaged),profile:'isolated',focusChecks,fallbackChecks,windowSizes,primaryChecks,errors},null,2));
   console.log('Native setup checks passed. '+run);
 }catch(error){
   if(page&&!page.isClosed())await page.screenshot({path:path.join(run,'failure.png')}).catch(()=>{});
-  await fs.writeFile(path.join(run,'result.json'),JSON.stringify({status:'failed',version:runningVersion,packaged:Boolean(packaged),profile:'isolated',focusChecks,fallbackChecks,errors,failure:error.message},null,2));
+  await fs.writeFile(path.join(run,'result.json'),JSON.stringify({status:'failed',version:runningVersion,packaged:Boolean(packaged),profile:'isolated',focusChecks,fallbackChecks,windowSizes,primaryChecks,errors,failure:error.message},null,2));
   console.error('Native setup check failed. '+run);throw error;
 }finally{await close();}

@@ -409,6 +409,7 @@
   }
 
   .setup-footer {
+    anchor-name: --aml-setup-actions;
     gap: var(--space-3) var(--space-5);
     flex-wrap: wrap;
     border-top: 1px solid var(--su-line);
@@ -608,6 +609,10 @@
     display: grid;
     place-items: center;
     color: var(--su-accent);
+  }
+
+  .setup-screen [data-control=disclosure][aria-expanded=true]>svg:last-child {
+    transform: rotate(90deg);
   }
 
   .setup-links {

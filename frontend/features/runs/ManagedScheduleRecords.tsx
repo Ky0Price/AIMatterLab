@@ -74,7 +74,7 @@ export default function ManagedScheduleRecords({sources,resources,projectId,noti
         plan.stopRequestedAt!=null&&!finished?t(source.connected?'正在停止':'停止待远端确认'):t(statuses[plan.status]||plan.status);
       return <article key={key} className="job-record" ref={current?focusedRow:undefined} tabIndex={current?-1:undefined} data-testid="managed-schedule-record"><div className="job-record-meta">
         <strong>{plan.name||t(kinds[plan.kind]||plan.kind)}</strong><span>{state}</span>
-        {!finished&&<Button className="danger" disabled={pending.has(key)||!!plan.stopRequestedAt} onClick={()=>void stop(source.id,plan)}>{t('终止计划')}</Button>}
+        {!finished&&<Button data-control="danger" className="danger" disabled={pending.has(key)||!!plan.stopRequestedAt} onClick={()=>void stop(source.id,plan)}>{t('终止计划')}</Button>}
       </div><div className="job-record-meta"><span>{t(kinds[plan.kind]||plan.kind)}</span><span>{resource?.name||source.name||source.profileId}</span><span>{plan.scope.provider} · {plan.scope.threadId}</span></div>
       <div className="job-record-meta"><span>{t('剩余次数')} {plan.status==='exhausted'?0:Math.max(0,Math.min(plan.maxRuns-plan.count,336-(plan.delegationCount??plan.count)))} / {plan.maxRuns}</span><span>{t('下次执行')} {displayTime(plan.nextAt)}</span>
         {child&&<span>{t('子作业')} {child.jobId||child.id} · {child.status}</span>}</div>

@@ -1,0 +1,126 @@
+@layer features {
+  .aml-button.composer-model-trigger {
+    flex: 0 1 auto;
+    justify-content: flex-start;
+    gap: var(--space-2);
+    min-inline-size: 0;
+    min-block-size: 28px;
+    padding-inline: var(--space-3);
+    border-color: var(--hairline);
+    background: var(--fill-subtle);
+    color: var(--text);
+    font-size: var(--font-meta);
+    text-align: start;
+    white-space: nowrap;
+    --control-rest-tint: transparent;
+  }
+
+  .aml-button.composer-model-trigger:enabled:not([aria-disabled=true]):is(:hover, [aria-expanded=true]) {
+    border-color: var(--hairline-strong);
+    background: var(--fill-hover);
+  }
+
+  .aml-button.composer-model-trigger:enabled:not([aria-disabled=true]):active {
+    background: var(--fill-active);
+  }
+
+  .composer-model-trigger .composer-model-name,
+  .composer-model-trigger .composer-model-effort {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .composer-model-trigger .composer-model-effort {
+    flex: none;
+    max-inline-size: 8em;
+    color: var(--accent);
+  }
+
+  .composer-model-menu {
+    position: fixed;
+    inset: 0 auto auto 0;
+    z-index: var(--z-popover);
+    inline-size: 224px;
+    max-inline-size: calc(100vw - 16px);
+    max-block-size: calc(100vh - 16px);
+    visibility: hidden;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-2);
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-md);
+    background: var(--panel);
+    box-shadow: var(--shadow-sm);
+    color: var(--text);
+    font-size: var(--font-meta);
+    line-height: 1.25;
+    -webkit-app-region: no-drag;
+  }
+
+  .composer-model-menu[data-positioned=true]:not([aria-hidden=true]) {
+    visibility: visible;
+  }
+
+  .composer-effort-menu {
+    inline-size: 160px;
+  }
+
+  .composer-model-menu > button {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    inline-size: 100%;
+    min-block-size: 30px;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-xs);
+    color: inherit;
+    text-align: start;
+    --control-rest-tint: transparent;
+  }
+
+  .composer-model-menu > button[aria-disabled=true] {
+    color: var(--muted);
+    cursor: default;
+  }
+
+  .composer-model-menu > button[aria-expanded=true] {
+    background: var(--fill-hover);
+  }
+
+  .composer-model-menu > button:focus-visible {
+    box-shadow: inset var(--focus-ring);
+  }
+
+  .composer-model-menu > button > svg {
+    flex: none;
+    color: var(--muted);
+  }
+
+  .composer-model-menu > button > .composer-model-check {
+    color: var(--accent);
+  }
+
+  .composer-model-item-label {
+    display: grid;
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  .composer-model-item-label > span,
+  .composer-model-item-label > small:not(.composer-model-disabled-reason) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .composer-model-item-label small {
+    color: var(--muted);
+    font-size: var(--font-caption);
+  }
+
+  .composer-model-disabled-reason,
+  .composer-effort-menu .composer-model-item-label {
+    overflow-wrap: anywhere;
+  }
+}

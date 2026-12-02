@@ -91,7 +91,7 @@ export async function frontendWorkerUpgradeCases({check,out}){
   await historyError.getByText('Fixture SSH service is starting',{exact:true}).waitFor();
   assert.equal(await panel.getByText('这张流程图暂无执行回执。',{exact:true}).count(),0);
   await page.evaluate(()=>{window.__test.historyOnline=true;});
-  await panel.getByRole('button',{name:'刷新回执',exact:true}).click();
+  await panel.getByRole('button',{name:'重试读取回执',exact:true}).click();
   const receipt=panel.getByRole('region',{name:'执行回执',exact:true});
   await receipt.getByText('通过 · aaaaaaaaaaaa',{exact:true}).waitFor();
   await receipt.getByText('查看已冻结快照',{exact:true}).click();

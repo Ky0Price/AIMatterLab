@@ -84,17 +84,32 @@ const clusterDetailRoutes=new Set([
  'GET /api/cluster-runs','POST /api/cluster/observation','POST /api/cluster/status',
  'POST /api/cluster/log','POST /api/cluster/result','POST /api/cluster/collect',
 ]);
+export const isClusterRunAction=(method,target)=>method==='POST'&&['/api/cluster/submit','/api/cluster/cancel','/api/cluster/revise'].includes(target);
+export function requestClusterActionFromSource(worker,method,target,data,expectedSourceId){
+ if(!isClusterRunAction(method,target))throw Error('Invalid scoped cluster action');
+ return requestFromOriginalSource(worker,method,target,data,expectedSourceId);
+}
 export async function requestClusterDetailFromSource(worker,method,target,data,expectedSourceId){
- if(!clusterDetailRoutes.has(`${method} ${target}`)||typeof expectedSourceId!=='string'||!/^[a-f0-9]{64}$/.test(expectedSourceId)){
+ if(!clusterDetailRoutes.has(`${method} ${target}`)){
   throw Error('Invalid scoped cluster detail request');
  }
+ return requestFromOriginalSource(worker,method,target,data,expectedSourceId);
+}
+const localRunRoutes=new Set(['/api/run/submit','/api/run/cancel','/api/run/revise','/api/run/resume',
+ '/api/run/status','/api/run/input','/api/run/validate','/api/run/reconcile','/api/run/log','/api/run/collect','/api/run/file']);
+export const isLocalRunRequest=(method,target)=>method==='POST'&&localRunRoutes.has(target);
+export function requestLocalRunFromSource(worker,method,target,data,expectedSourceId){
+ if(!isLocalRunRequest(method,target))throw Error('Invalid scoped run request');
+ return requestFromOriginalSource(worker,method,target,data,expectedSourceId,'run');
+}
+async function requestFromOriginalSource(worker,method,target,data,expectedSourceId,kind='cluster'){
+ if(typeof expectedSourceId!=='string'||!/^[a-f0-9]{64}$/.test(expectedSourceId))throw Error('Invalid scoped '+kind+' source');
  const connection=worker.connection,epoch=worker.connectionEpoch;
  const assertSource=()=>{
   if(!connection||worker.connecting||worker.restoring||worker.connection!==connection||worker.connectionEpoch!==epoch||
-     workerObservationEvidence(worker).sourceId!==expectedSourceId)throw Error('cluster_source_changed');
+     workerObservationEvidence(worker).sourceId!==expectedSourceId)throw Error(kind+'_source_changed');
  };
  assertSource();
- const result=await worker.request(method,target,data);
- assertSource();
- return result;
+ try{return await worker.request(method,target,data);}
+ finally{assertSource();}
 }

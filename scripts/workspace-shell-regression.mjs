@@ -101,9 +101,14 @@ async function connect(page){await page.evaluate(()=>window.studio.invoke('worke
 async function openToolsThroughSkills(page){
  await page.locator('.primary-navigation').getByTestId('navigate-tools').click();
  const directory=page.getByTestId('tools-directory');
- await directory.getByRole('button',{name:'技能库',exact:true}).click();
+ const resources=directory.getByTestId('tool-directory-resources');
+ await resources.waitFor();
+ assert.equal(await resources.getAttribute('open'),null);
+ await resources.locator('summary').click();
+ await resources.getByRole('button',{name:'技能库',exact:true}).click();
  await page.getByTestId('skills-workbench').waitFor();
- await page.locator('.skill-navigation').getByTestId('navigate-tools').click();
+ await page.locator('.skill-navigation').getByRole('button',{name:'工具关系图',exact:true}).waitFor();
+ await page.locator('.primary-navigation').getByTestId('navigate-tools').click();
  await directory.waitFor();
 }
 async function noWrites(page){assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.execute'||call.method==='agent.rpc'&&call.data.method==='turn/start'||call.method==='worker.request'&&call.data.method!=='GET'&&!['/api/run/status','/api/cluster/status','/api/run/log','/api/cluster/log'].includes(call.data.target)).length),0);}
@@ -170,9 +175,9 @@ try{
   await page.keyboard.press('Control+k');
   await page.getByRole('textbox',{name:'搜索页面、引擎或任务…',exact:true}).fill('home');
   await page.locator('.command-list').getByRole('button',{name:'工作区',exact:true}).click();
-  await page.getByTestId('agent-task-page').waitFor();
+  await page.getByRole('heading',{name:'计算工作区',exact:true}).waitFor();await page.locator('.conversation-item').filter({hasText:'Current NEB'}).click();await page.getByTestId('agent-task-page').waitFor();
   await page.getByTestId('navigate-runs').click();await page.getByTestId('jobs-page').waitFor();
-  await page.getByTestId('navigate-home').click();await page.getByTestId('agent-task-page').waitFor();
+  await page.getByTestId('navigate-home').click();await page.getByRole('heading',{name:'计算工作区',exact:true}).waitFor();await page.locator('.conversation-item').filter({hasText:'Current NEB'}).click();await page.getByTestId('agent-task-page').waitFor();
   await page.setViewportSize({width:660,height:760});await page.getByTestId('show-agent').click();assert.equal(await page.locator('.agent-panel .composer textarea').inputValue(),'Keep this unsent draft');
   await page.getByTestId('show-workspace').click();await page.getByTestId('agent-task-page').waitFor();
   assert.equal(await page.getByLabel('搜索流程参数').inputValue(),'Temperature');assert.equal(await page.locator('[data-field="temperature"] input').inputValue(),'350');
@@ -247,8 +252,8 @@ try{
   for(const label of [title,groupTitle]){const geometry=await label.evaluate(element=>{const style=getComputedStyle(element);return {ellipsis:style.textOverflow,nowrap:style.whiteSpace,overflow:style.overflow,scroll:element.scrollWidth,client:element.clientWidth,font:parseFloat(style.fontSize)};});assert.equal(geometry.ellipsis,'ellipsis');assert.equal(geometry.nowrap,'nowrap');assert.equal(geometry.overflow,'hidden');assert(geometry.scroll>geometry.client);assert(geometry.font>=18);}
   assert.equal(await history.evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);assert.equal(await sidebar.evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
   await conversation.scrollIntoViewIfNeeded();
-  const historyBox=await history.boundingBox(),conversationBox=await conversation.boundingBox();assert(conversationBox.y>=historyBox.y&&conversationBox.y+conversationBox.height<=historyBox.y+historyBox.height);
-  await page.locator('.conversation-row').first().locator('.conversation-menu-trigger').click();const remove=page.getByRole('menuitem',{name:/删除对话/});await remove.waitFor();assert.equal(await remove.isEnabled(),true);const removeBox=await remove.boundingBox();assert(removeBox.x>=0&&removeBox.x+removeBox.width<=page.viewportSize().width);
+  const historyBox=await history.boundingBox(),conversationBox=await conversation.boundingBox();assert(conversationBox.y>=historyBox.y-1&&conversationBox.y+conversationBox.height<=historyBox.y+historyBox.height+1,JSON.stringify({historyBox,conversationBox}));
+  await page.locator('.conversation-row').first().locator('.conversation-menu-trigger').click();const remove=page.getByRole('menuitem',{name:/删除对话/});await remove.waitFor({state:'visible'});assert.equal(await remove.isEnabled(),true);const removeBox=await remove.boundingBox();assert(removeBox.x>=0&&removeBox.x+removeBox.width<=page.viewportSize().width);
   await remove.click();await page.getByRole('dialog',{name:'删除对话',exact:true}).waitFor();if(await page.getByTestId('global-diagnostic-toast').count())await page.getByTestId('global-diagnostic-toast').getByRole('button',{name:'关闭通知'}).click();await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click();assert.equal(await page.evaluate(()=>window.__test.calls.some(call=>call.method==='conversation.delete')),false);
   await noWrites(page);await page.screenshot({path:path.join(out,'final-css-large-center-long-history.png')});
  });

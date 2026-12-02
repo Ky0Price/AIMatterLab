@@ -17,6 +17,7 @@ import threading
 import time
 from pathlib import Path
 from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES
+from studio_worker.infrastructure.run_state import RunIdempotencyConflict, RunRevisionConflict, require_run_revision, updated_run_state
 from studio_worker.infrastructure.util import atomic_json, contained, digest, leaf
 from studio_worker.workspace.private_lineage import current_rows
 from studio_worker.compute.bound_cluster import COMPUTE_CHECK, bound_batch_body, confinement_source, invocation, job_root, private_engine
@@ -40,6 +41,7 @@ LSF_QUEUE_TOKEN = re.compile(r"^[A-Za-z0-9_.@:/+!-]+$")
 MARKER = "__STUDIO_JSON__"
 TERMINAL = ("succeeded", "failed", "cancelled")
 _SUBMISSION_REPLY_UNAVAILABLE = "Submission reply unavailable; reconcile only, never resubmit"
+_SCHEDULER_IDENTITY_CONFLICT = "Scheduler job identity differs from the original receipt"
 
 TRANSFER_CHUNK = 2 * 1024 * 1024
 TRANSFER_TOTAL = 128 * 1024 * 1024
@@ -943,7 +945,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
             raise ValueError("Local input changed while creating snapshot")
         return before, size
 
-    def _prepare(self, spec, *, bound=None, parent=None):
+    def _prepare(self, spec, *, bound=None, parent=None, expected_revision=None):
         spec = dict(spec)
         if 'bound_invocation' in spec:
             raise ValueError('Invocation bindings are worker-owned')
@@ -951,6 +953,8 @@ print('__STUDIO_JSON__'+json.dumps(out))
             spec['bound_invocation'] = bound
         if "revision_of" in spec:
             raise ValueError("Revision identity is worker-owned; use the desktop revision route")
+        if set(spec) & {"action_revision", "superseded_by", "submit_attempted", "cancel_requested", "cancellation"}:
+            raise ValueError("Run action state is worker-owned")
         if parent is not None:
             spec["revision_of"] = parent["id"]
         if any(key in spec for key in ("queue_target_snapshot", "queue_policy_snapshot", "queue_policy_digest", "queue_profile_version")):
@@ -984,10 +988,10 @@ print('__STUDIO_JSON__'+json.dumps(out))
         if not isinstance(key, str) or not 1 <= len(key) <= 128:
             raise ValueError("Bounded idempotency key required")
         fingerprint = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
-        previous = next((r for r in self.store.list("cluster-run") if r["project_id"] == spec["project_id"] and r["idempotency_key"] == key), None)
+        previous = next((r for r in self.store.list("cluster-run") if r["project_id"] == spec["project_id"] and r.get("idempotency_key") == key), None)
         if previous:
             if previous["request_hash"] != fingerprint:
-                raise ValueError("Idempotency conflict")
+                raise RunIdempotencyConflict("Idempotency conflict: key already used for a different request")
             if "queue_target_snapshot" in previous and previous["status"] in ("draft", "ready"):
                 if p["version"] != previous["cluster_snapshot"]["version"]:
                     raise ValueError("Cluster profile changed; create a new reviewed draft")
@@ -1001,10 +1005,11 @@ print('__STUDIO_JSON__'+json.dumps(out))
             roots = [value['path'] for value in bound['inputs'].values()]
         inherited = {}
         if parent is not None:
+            require_run_revision(parent, expected_revision)
             if parent["project_id"] != project["id"] or parent["status"] not in ("draft", "ready") or parent.get('managed_child'):
                 raise PermissionError("Only an unsubmitted run in the same project may be revised")
             if parent.get("superseded_by"):
-                raise PermissionError("The revision parent changed or was submitted; reload its current run")
+                raise RunRevisionConflict("The revision parent changed; open its current revision")
             roots.append(parent["directory"])
             parent_local, parent_remote = self._revision_input_maps(parent)
             simulation = Path(parent["directory"]) / "simulation"
@@ -1061,7 +1066,8 @@ print('__STUDIO_JSON__'+json.dumps(out))
                    "local_inputs":local_inputs, "resources":r, "cluster_snapshot":p, "status":"draft", "validation":{"status":"not_run"},
                    "scientific_validation":{"status":"not_run"}, "nonce":secrets.token_hex(16),
                    "remote_directory":(bound['root'] if bound else p["remote_root"]).rstrip("/")+"/"+(prefix+"-" if prefix else "")+identifier,
-                   "job_name":"gss-"+identifier, "job_id":None, "created_at":time.time(), "updated_at":time.time()}
+                   "job_name":"gss-"+identifier, "job_id":None, "created_at":time.time(), "updated_at":time.time(),
+                   "action_revision":0}
             if selected_target is not None:
                 run.update(queue_target_snapshot=selected_target, queue_policy_snapshot=selected_policy,
                            queue_policy_digest=policy_digest(selected_policy), queue_profile_version=p["version"])
@@ -1073,6 +1079,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
                 # pre-transfer parent snapshot or publish a stale revision link.
                 if parent:
                     current_parent = self.raw(parent["id"])
+                    require_run_revision(current_parent, expected_revision)
                     if (current_parent["status"] not in ("draft", "ready") or current_parent.get("superseded_by") or
                             current_parent.get("nonce") != parent.get("nonce") or current_parent["snapshots"] != parent["snapshots"]):
                         raise PermissionError("The revision parent changed or was submitted; reload its current run")
@@ -1081,7 +1088,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
                     (directory / "simulation" / snapshot["name"]).chmod(0o444)
                 atomic_json(directory/"run.json", run)
                 if parent:
-                    parent = {**parent, "superseded_by": identifier, "updated_at": time.time()}
+                    parent = updated_run_state(parent, {"superseded_by": identifier})
                     self.store.put_many([("cluster-run", run), ("cluster-run", parent)])
                     persisted = True
                     self.store.event(parent["id"], {"kind": "cluster-run", "state": parent["status"]})
@@ -1128,7 +1135,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
         # Keep the SQLite row and its diagnostic snapshot ordered across HTTP
         # requests and the background monitor (including the shared .tmp file).
         with self.store.lock:
-            r.update(changes,updated_at=time.time())
+            r.update(updated_run_state(r, changes))
             if related:
                 self.store.put_many([("cluster-run", r), *related])
             else:
@@ -1145,6 +1152,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
     def run(self, identifier):
         r = dict(self.raw(identifier))
         r["cluster"] = public(r.pop("cluster_snapshot"))
+        r.setdefault("action_revision", 0)
         return r
 
     def validate(self, identifier):
@@ -1183,19 +1191,19 @@ print('__STUDIO_JSON__'+json.dumps(out))
             self.save(current,status="ready",validation={"status":"passed","scope":"local immutable inputs and scheduler resource contract only; scientific checks run on execution node"})
         return self.run(identifier)
 
-    def revise(self, identifier, changes):
+    def revise(self, identifier, changes, *, expected_revision=None):
         with self.prepare_lock:
             parent = self.raw(identifier)
             if parent.get("managed_child") or parent.get("bound_invocation"):
                 raise PermissionError("Use the owning schedule to edit this operation")
             allowed = ("name", "engine", "max_seconds", "resources", "inputs", "remote_inputs", "directory_name", "parameters")
-            if any(key not in allowed for key in changes):
+            if any(key not in allowed and key != "idempotency_key" for key in changes):
                 raise ValueError("Unsupported revision field")
             spec = {key:parent[key] for key in ("project_id", "cluster_id", *allowed) if key in parent}
             spec["inputs"], spec["remote_inputs"] = self._revision_input_maps(parent)
             spec.update(changes)
-            spec["idempotency_key"] = secrets.token_hex(16)
-            return self._prepare(spec, parent=parent)
+            spec.setdefault("idempotency_key", secrets.token_hex(16))
+            return self._prepare(spec, parent=parent, expected_revision=expected_revision)
 
     def archive(self, r):
         if r.get("managed_child"):
@@ -1258,7 +1266,7 @@ except Exception as e:
                 add(".studio/studio_worker/"+name,data)
         return buffer.getvalue()
 
-    def submit(self, identifier, *, managed=None, timeout=90, monitor=None, _roadmap_context=None):
+    def submit(self, identifier, *, managed=None, timeout=90, monitor=None, expected_revision=None, _roadmap_context=None):
         scheduler = getattr(self.service, 'managed_schedules', None)
 
         def reviewed():
@@ -1268,12 +1276,14 @@ except Exception as e:
                 if scheduler is None:
                     raise PermissionError("Managed submission monitoring is unavailable")
                 scheduler.submit_monitor_owner(r, monitor)
-            if r.get("superseded_by"):raise ValueError("Review and submit the revised snapshot")
+            if r.get("superseded_by"):
+                raise RunRevisionConflict("Review and submit the revised snapshot")
             if r["status"] in ("queued","running","unknown",*TERMINAL):
                 return None,None
             if r.get('submit_attempted') or r.get('job_id'):
                 self.save(r, status='unknown')
                 return None,None
+            require_run_revision(r, expected_revision)
             if r["status"] not in ("draft","ready"):
                 raise ValueError("Only an unsubmitted input snapshot can be submitted")
             if roadmap_bound(r):
@@ -1286,6 +1296,7 @@ except Exception as e:
                 validate_child(self.service, r)
             else:
                 self.validate(identifier)
+                r = self.raw(identifier)
             busy=[x for x in self.store.list("cluster-run") if x["project_id"]==r["project_id"] and x["status"] in ("queued","running","unknown")]
             if len(busy)+sum(x["project_id"]==r["project_id"] and x["status"] in ("running","unknown") for x in self.store.runs())>=project["policy"]["max_concurrent"]:
                 raise PermissionError("Project concurrency limit reached")
@@ -1487,35 +1498,45 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 self.save(current,status="unknown",**changes)
         return self.run(identifier)
 
-    def cancel(self, identifier, *, managed=None, timeout=None, require_known=False):
+    def cancel(self, identifier, *, managed=None, timeout=None, require_known=False, expected_revision=None):
         # Record the user's intent before even the status query can lose its
         # acknowledgement. Polling never proves the cancellation was delivered.
         with self.store.lock:
             with run_preflight():
                 before=self.raw(identifier)
                 self.allowed(before['project_id'],before['cluster_id'])
-                if require_known and (before['status'] not in ('queued', 'running') or before.get('cancel_requested')):
-                    raise ValueError('Original run status does not confirm a cancellable scheduler job')
                 scheduler = getattr(self.service, 'managed_schedules', None)
                 if before.get("managed_child") and (scheduler is None or not scheduler.can_cancel_child(before, managed)):
                     raise PermissionError("Stop the owning schedule to cancel its verified child")
                 if before.get("managed_schedule_parent") and not before.get("managed_child") and scheduler is not None:
                     # The explicit run-cancel action is independent of stopping a schedule.
                     managed = scheduler.explicit_parent_cancel
-                if before['status'] in TERMINAL or identifier in self._cancelling:return self.run(identifier)
-                requested={"status":"requested", "requested_at":(before.get('cancellation') or {}).get('requested_at') or time.time(), "signal_sent":False}
+                previous = before.get("cancellation") or {}
+                if identifier in self._cancelling or (before.get("cancel_requested") and
+                        (expected_revision is None or previous.get("signal_sent") is not False or
+                         previous.get("requested_revision") == expected_revision or before["status"] in TERMINAL)):
+                    return self.run(identifier)
+                require_run_revision(before, expected_revision)
+                if require_known and before['status'] not in ('queued', 'running'):
+                    raise ValueError('Original run status does not confirm a cancellable scheduler job')
+                if before['status'] in TERMINAL:
+                    return self.run(identifier)
+                if before['status'] not in ('queued', 'running', 'unknown'):
+                    raise RunRevisionConflict('Only a submitted scheduler job can be cancelled')
+                requested={"status":"requested", "requested_at":previous.get('requested_at') or time.time(), "signal_sent":False,
+                           "requested_revision":before.get("action_revision", 0)}
             self.save(before,cancel_requested=True,cancellation=requested)
             self._cancelling.add(identifier)
         try:
-            if managed is None and timeout is None and not require_known:
-                return self._cancel_verified_job(identifier,requested)
-            return self._cancel_verified_job(identifier,requested,managed=managed,timeout=timeout,require_known=require_known)
+            return self._cancel_verified_job(identifier, requested, original_job_id=before.get('job_id'),
+                                             managed=managed, timeout=timeout, require_known=require_known)
         finally:
             with self.store.lock:
                 self._cancelling.discard(identifier)
 
-    def _cancel_verified_job(self, identifier, requested, *, managed=None, timeout=None, require_known=False):
-        observed=self.poll(identifier) if managed is None else self.poll(identifier,managed=managed,timeout=timeout)
+    def _cancel_verified_job(self, identifier, requested, *, original_job_id, managed=None, timeout=None, require_known=False):
+        observed = (self.poll(identifier) if managed is None and timeout is None
+                    else self.poll(identifier, managed=managed, timeout=timeout))
         with self.store.lock:
             r=self.raw(identifier)
             self.allowed(r['project_id'],r['cluster_id'])
@@ -1524,6 +1545,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 self.save(r,cancellation={**requested,'status':'unconfirmed','message':'Original scheduler status could not be confirmed; no signal was sent'})
                 raise ValueError('Original scheduler status could not be confirmed')
             if (not r.get("job_id") or not r.get("identity_verified") or not observed.get("identity_verified")
+                    or (original_job_id is not None and r["job_id"] != original_job_id)
                     or r["job_id"]!=observed.get("job_id") or r.get("observation_token")!=observed.get("observation_token")):
                 self.save(r,cancellation={**requested,"status":"unconfirmed","message":"Original scheduler identity is not verified; no cancellation command was sent"})
                 raise ValueError("Cannot cancel an unverified scheduler identity")

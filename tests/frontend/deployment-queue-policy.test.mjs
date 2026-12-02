@@ -59,19 +59,30 @@ function harness({approved=policy,mode,initialTarget='owned'}={}){
  const initial=deploymentFixture('queue-ui');initial.task.deployment.config={...structuredClone(config),...(mode==='policy'?clusterDeploymentChoice(resources,cluster,initialTarget):{})};
  initial.run={...initial.run,kind:'cluster-run',cluster:{scheduler:'slurm'},queue_target_snapshot:cluster.queue_targets[0],queue_profile_version:4};initial.task.deployment.prepared.inputIdentity=snapshotIdentity(initial.task,initial.run);
  const project={id:'project',name:'Fixture project',policy:{engines:['pydyn.md'],environments:[],clusters:['cluster'],gpus:[0],max_seconds:3600,cluster_queue_policies:{cluster:structuredClone(approved)}}};
- const h=deploymentHarness({initial,properties:{projects:[project],onOpenConnections(){}},override:async(method,data,standard)=>{
+ const navigations=[];
+ const h=deploymentHarness({initial,properties:{projects:[project],onQueueSettings:id=>navigations.push(id),onOpenConnections:()=>assert.fail('Queue settings must use their own destination')},override:async(method,data,standard)=>{
   if(method==='task.deployment.context')return {taskId:initial.task.id,projects:[project],environments:[],clusters:[structuredClone(cluster)]};
   if(method==='worker.request'&&data.target==='/api/cluster/status')return structuredClone(initial.run);
   return standard(method,data);
- }});return h;
+ }});return {...h,navigations};
 }
 
 test('mounting an existing manual draft does not migrate it; explicit policy selection saves that same task draft',async()=>{
  const h=harness();await h.flush();assert.equal(h.props.task.deployment.config.resources.queue,'legacy-queue');assert(!h.calls.some(c=>c.method==='task.deployment.draft'));
  assert.equal(h.find(n=>n.props?.['data-testid']==='prepare-deployment').props.disabled,true);
- const select=h.find(n=>n.type==='select'&&n.props['aria-label']==='部署队列环境');select.props.onChange({target:{value:''}});await h.flush();
+ const select=h.find(n=>n.type==='select'&&n.props['aria-label']==='部署队列环境');
+ assert.match(h.text(select),/原手动队列 · legacy-queue/);
+ assert.throws(()=>h.find(n=>n.type==='button'&&h.text(n)==='按资源的队列顺序选择'));
+ const moreActions=()=>h.find(n=>n.props?.['data-testid']==='deployment-more-actions');
+ assert.doesNotMatch(h.text(moreActions()),/队列设置/);
+ assert.match(h.text(h.find(n=>n.props?.['data-testid']==='deployment-queue-issue')),/队列设置/);
+ h.find(n=>n.type==='button'&&h.text(n)==='队列设置').props.onClick();assert.deepEqual(h.navigations,['cluster']);
+ assert(!h.calls.some(c=>c.method==='task.deployment.draft'));
+ select.props.onChange({target:{value:''}});await h.flush();
  const saved=h.servers.get(h.props.task.id).deploymentDraft.config;
  assert.equal(saved.queueSelection,'policy');assert.equal(saved.resources.queue,'');assert.equal(saved.resources.account,'');assert(!('queue_target_id' in saved.resources));
+ assert.match(h.text(moreActions()),/队列设置/);
+ assert.throws(()=>h.find(n=>n.props?.['data-testid']==='deployment-queue-issue'));
  assert(!h.calls.some(c=>c.method==='worker.request'&&c.data.method==='POST'&&c.data.target!=='/api/cluster/status'||/prepare|execute/.test(c.method)));
  h.unmount();
 });

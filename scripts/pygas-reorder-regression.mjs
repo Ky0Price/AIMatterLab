@@ -2,7 +2,7 @@ import {test} from 'node:test';import assert from 'node:assert/strict';import fs
 const {default:ts}=await import('typescript');const path=await import('node:path');const compiled=path.resolve(process.env.STUDIO_PYGAS_REORDER_OUT||'validation/local/pygas-reorder');fs.mkdirSync(compiled,{recursive:true});fs.writeFileSync(path.join(compiled,'package.json'),'{"type":"commonjs"}');
 for(const name of ['pygas-reorder','pygas-composer-state']){const source=fs.readFileSync(path.resolve('frontend/features/pygas/'+name+'.ts'),'utf8');const result=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}});fs.writeFileSync(path.join(compiled,name+'.js'),result.outputText);}
 const require=createRequire(import.meta.url),{reorderCVBlocks:reorder}=require(path.join(compiled,'pygas-reorder.js'));
-const catalogPath=process.env.STUDIO_PYGAS_CATALOG||new URL('../tests/fixtures/pygas-renderer-catalog.json',import.meta.url);
+const catalogPath=process.env.STUDIO_PYGAS_CATALOG||path.resolve('tests/fixtures/pygas-catalog-2a5bf4e4.json');
 const text=fs.readFileSync(catalogPath,'utf8');
 const catalog=JSON.parse(text);fs.writeFileSync(path.join(compiled,'catalog.snapshot.json'),text);
 const clone=value=>structuredClone(value),edge=(source,sourcePort,target,targetPort)=>({source:{node:source,port:sourcePort},target:{node:target,port:targetPort}});

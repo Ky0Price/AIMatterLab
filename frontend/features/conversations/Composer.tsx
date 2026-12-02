@@ -2,7 +2,7 @@ import Notice from '../../ui/Notice';
 import Button from '../../ui/Button';
 import {LoadingState} from '../../ui/States';
 import {ArrowUp,ListPlus,Paperclip} from 'lucide-react';
-import {useId,useImperativeHandle,useRef,useState,useSyncExternalStore,type ReactNode,type RefObject} from 'react';
+import {useImperativeHandle,useRef,useState,useSyncExternalStore,type ReactNode,type RefObject} from 'react';
 import type {ChatAttachmentRef} from '../../../contracts/dto/chat-attachments';
 import {t,tr} from '../../ui/i18n';
 import {ChatFiles} from './ChatFiles';
@@ -34,12 +34,16 @@ type Props={
  skillName?:string;
  onClearSkill:()=>void;
  newWorkflow:boolean;
- children:ReactNode;
+ planningControl:ReactNode;
+ workflowControl?:ReactNode;
+ modelControl?:ReactNode;
+ approvalControl?:ReactNode;
 };
 
-export default function Composer({drafts,inputRef,working,sendDisabledReason,prominent,onEdit,onSend,attachments,followUp,skillName,onClearSkill,newWorkflow,children}:Props){
+export default function Composer({drafts,inputRef,working,sendDisabledReason,prominent,onEdit,onSend,attachments,followUp,skillName,onClearSkill,newWorkflow,planningControl,workflowControl,modelControl,approvalControl}:Props){
  const text=useSyncExternalStore(drafts.subscribe,drafts.text);
- const filePicker=useRef<HTMLInputElement>(null),shortcuts=useId();
+ const owner=useSyncExternalStore(drafts.subscribe,drafts.attachmentOwner);
+ const filePicker=useRef<HTMLInputElement>(null);
  const files=drafts.files(),hasText=!!text.trim();
  const canSubmit=!attachments.imageMismatch&&!attachments.busy&&(hasText||files.length>0);
  const steer=followUp?.steer;
@@ -54,21 +58,26 @@ export default function Composer({drafts,inputRef,working,sendDisabledReason,pro
   <input ref={filePicker} hidden type="file" multiple data-testid="chat-file-picker" onChange={event=>{
    const files=Array.from(event.target.files||[]);event.target.value='';attachments.onImport(files);
   }}/>
-  <textarea ref={inputRef} aria-describedby={shortcuts} data-guide-target="composer" aria-label={t('对话草稿')} aria-busy={working}
+  <textarea ref={inputRef} aria-keyshortcuts="Enter Shift+Enter" data-guide-target="composer" data-composer-paste={JSON.stringify(owner)} aria-label={t('会话输入框')} aria-busy={working}
    value={text} onChange={event=>onEdit(event.target.value)} placeholder={t('输入消息…')}
-   onPaste={event=>{const files=Array.from(event.clipboardData.files);if(files.length){event.preventDefault();attachments.onImport(files);}}}
+   onPaste={event=>{
+    if(owner!==drafts.attachmentOwner()){event.preventDefault();return;}
+    const files=Array.from(event.clipboardData.files);if(files.length){event.preventDefault();attachments.onImport(files);}
+   }}
    onKeyDown={event=>{
     if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.nativeEvent.isComposing&&event.keyCode!==229){
      event.preventDefault();if(!event.repeat)onSend(event.ctrlKey||event.metaKey);
     }
    }}/>
-  {children}
-  <div className="composer-bottom">
+  <LoadingState busy={attachments.busy} inline label={attachmentReading}/>
+  <div className="composer-bottom" data-follow-up={followUp?true:undefined}>
    <Button variant="icon" size="sm" tooltip={t('添加文本、PDF、Office 文档或图片，也可拖入或粘贴')} type="button" className="chat-file-add" data-testid="chat-file-add"
     aria-label={t('添加文件或图片')} disabled={attachments.busy||attachments.pickDisabled}
     disabledReason={attachments.busy?attachmentReading:t('请先恢复当前对话，输入草稿已保留。')} onClick={()=>filePicker.current?.click()}><Paperclip size={17} aria-hidden="true"/></Button>
-   <LoadingState busy={attachments.busy} inline label={attachmentReading}/>
-   <span id={shortcuts} data-testid={followUp?'agent-follow-up-shortcuts':undefined}>{followUp?.hint??t('Enter 发送 · Shift+Enter 换行')}</span>
+   {planningControl}
+   {workflowControl}
+   {approvalControl&&<div className="composer-permissions">{approvalControl}</div>}
+   {modelControl&&<div className="composer-model" data-testid="composer-model-selection">{modelControl}</div>}
    {followUp?<div className="agent-follow-up-actions">
     {steer&&<Button tooltip={steer.title} disabledReason={hasText?steer.title:t('请输入消息后引导。')} data-testid="agent-steer" disabled={!steer.allowed||!hasText} loading={steer.busy} onClick={steer.onSteer}>{t('引导')}</Button>}
     <Button variant={prominent?'primary':'secondary'} tooltip={t('本对话的当前回复完成后发送')} disabledReason={draftBlockedReason||(!followUp.queueAllowed?sendDisabledReason||followUp.hint:undefined)} data-testid="agent-queue" disabled={!followUp.queueAllowed||!canSubmit} onClick={followUp.onQueue}><ListPlus size={15} aria-hidden="true"/>{t('排队')}</Button>

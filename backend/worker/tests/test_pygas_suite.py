@@ -49,9 +49,37 @@ class CatalogTests(unittest.TestCase):
     def test_missing_or_changed_gui_contract_blocks_no_fake_schema(self):
         root = self.fixture()
         p = root / 'tools/cv_bias_gui_server.py'
-        p.write_text(p.read_text().replace('CV_OUTPUT_SIZES', 'CHANGED_API'))
+        p.write_text(p.read_text().replace('FORWARD_ARG_MAP', 'CHANGED_API'))
         with self.assertRaisesRegex(ValueError, 'unsupported'):
             _s0_catalog({'root': str(root)})
+
+    def test_legacy_gui_signatures_remain_readable_with_unknown_width_and_no_graph_renderer(self):
+        root = self.fixture()
+        gui = root / 'tools/cv_bias_gui_server.py'
+        gui.write_text(gui.read_text().replace("CV_OUTPUT_SIZES={'RealCV':1}", ''))
+        result = _s0_catalog({'root': str(root)})
+        self.assertEqual(result['catalog']['cv'][0]['name'], 'RealCV')
+        self.assertIsNone(result['catalog']['cv'][0]['output_size'])
+        self.assertEqual(result['ports']['status'], 'blocked')
+        self.assertEqual(result['settings_schema']['status'], 'blocked')
+        self.assertNotIn('tools/graph_workflow.py', result['source']['files'])
+
+    def test_reviewed_source_keeps_raw_identity_and_rejects_a_changed_helper(self):
+        from studio_worker.tools.pygas_catalog import _reviewed
+        root = self.fixture()
+        helper = root / 'base' / 'linalg.py'
+        helper.write_bytes(b"helper\r\n")
+        sha = lambda value: hashlib.sha256(value).hexdigest()
+        revision = {'lf_sha256': {'base/colvar.py': sha(b'current\n')},
+                    'required_helpers': {'base/colvar.py': {'base/linalg.py': sha(b'helper\n')}}}
+        observed = {}
+        previous = sha(b'previous\r\n')
+        self.assertTrue(_reviewed('previous\n', previous, 'base/colvar.py', [], root, observed))
+        self.assertTrue(_reviewed('current\r\n', previous, 'base/colvar.py', [revision], root, observed))
+        self.assertEqual(observed['base/linalg.py'], sha(b'helper\r\n'))
+        helper.write_bytes(b'changed\n')
+        self.assertFalse(_reviewed('current\n', previous, 'base/colvar.py', [revision], root, observed))
+        self.assertFalse(_reviewed('unknown\n', previous, 'base/colvar.py', [revision], root, observed))
 
 # --- section: test_pygas_dimensions.py ---
 import sys
@@ -59,17 +87,14 @@ from pathlib import Path as _s1_Path
 sys.path.insert(0, str(_s1_Path(__file__).resolve().parents[1]))
 import unittest, copy
 from pathlib import Path as _s1_Path
-from studio_worker.tools.pygas_catalog import catalog as _s1_catalog
+from pygas_fixture import graph_catalog
 from studio_worker.tools.pygas_values import compiler_graph as _s1_compiler_graph, normalize_graph as _s1_normalize_graph
 from studio_worker.tools.pygas_dimensions import validate_dimensions
-_s1_ROOT = _s1_Path(__file__).resolve().parents[4] / 'pygas'
 class DimensionGuard(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if not (_s1_ROOT / 'tools/cv_bias_gui_server.py').is_file():
-            raise unittest.SkipTest('Registered sibling pyGAS source unavailable; source-bound integration not_run')
-        cls.receipt = _s1_catalog({'id': 'pygas', 'root': str(_s1_ROOT)})
+        cls.receipt = graph_catalog()
         cls.cat = cls.receipt['catalog']
 
     def graph(self, **params):
@@ -179,18 +204,14 @@ class DimensionGuard(unittest.TestCase):
 import sys, unittest, copy
 from pathlib import Path as _s2_Path
 sys.path.insert(0, str(_s2_Path(__file__).resolve().parents[1]))
-from studio_worker.tools.pygas_catalog import catalog as _s2_catalog
 from studio_worker.tools.pygas_order import validate_order_change
 from studio_worker.workspace.pygas_composition import draft_graph
 from studio_worker.tools.pygas_settings import validate_settings
-_s2_ROOT = _s2_Path(__file__).resolve().parents[4] / 'pygas'
 class OrderedSourceContract(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if not (_s2_ROOT / 'tools/cv_bias_gui_server.py').is_file():
-            raise unittest.SkipTest('Actual pyGAS sibling unavailable; source-bound integration not_run')
-        cls.receipt = _s2_catalog({'id': 'pygas', 'root': str(_s2_ROOT)})
+        cls.receipt = graph_catalog()
 
     def graph(self):
         edge = lambda node, port, target, tp: {'source': {'node': node, 'port': port}, 'target': {'node': target, 'port': tp}}

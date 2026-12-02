@@ -1,6 +1,6 @@
 import Disclosure from '../../ui/Disclosure';
 import Notice from '../../ui/Notice';
-import {EmptyState, ErrorState, LoadingState} from '../../ui/States';
+import {EmptyState, ErrorState} from '../../ui/States';
 import Button from '../../ui/Button';
 import {useEffect,useRef,useState} from 'react';
 import type {TypedInvoke} from '../../../contracts/dto/ipc';
@@ -82,7 +82,8 @@ function StepReceipt({id,node,onRun}:{id:string;node:RoadmapNodeReceipt;onRun:Pr
 export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connected,disabled,configured,onRun,focus,nodes,environments,defaultEnvironment,projectId,cluster=false,toolSetupRevision,onMissingTool,onMissingToolQuestion}:Props){
  const [open,setOpen]=useState(false),[review,setReview]=useState<RoadmapPreview|null>(null),[history,setHistory]=useState<RoadmapExecution[]|null>(null),[historyError,setHistoryError]=useState('');
  const [missing,setMissing]=useState<RoadmapMissingTools['missing_tools']>([]),[queueOptions,setQueueOptions]=useState<{id:string;name:string}[]>([]);
- const [busy,setBusy]=useState(false),[error,setError]=useState(''),[reload,setReload]=useState(0);
+ const [busyAction,setBusyAction]=useState<'preview'|'confirm'|null>(null),busy=busyAction!==null;
+ const [error,setError]=useState(''),[reload,setReload]=useState(0),[historyPending,setHistoryPending]=useState(false);
  const [selected,setSelected]=useState<Record<string,string>>({});
  const canReadHistory=connected||cluster;
  const overrides=Object.fromEntries(Object.entries(selected).filter(([key,id])=>id&&nodes.some(node=>node.id===key)));
@@ -113,21 +114,22 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
  },[cluster,open,connected,taskId,defaultEnvironment,projectId]);
  useEffect(()=>{if(focus){setOpen(true);root.current?.scrollIntoView({block:'center'});}},[focus?.nonce]);
  useEffect(()=>{
-  if((!open&&!observePreview)||!canReadHistory)return;
+  if((!open&&!observePreview)||!canReadHistory){setHistoryPending(false);return;}
   let disposed=false,timer:ReturnType<typeof setTimeout>|undefined;
   async function read(){
-   setHistoryError('');
+   setHistoryError('');setHistoryPending(true);
    try{
     const rows=await request('task.roadmap.list',{taskId});
     if(disposed||owner.current!==scope)return;historyScope.current=scope;setHistory(rows);
     if(rows.some(row=>row.status==='running'||row.status==='unknown'))timer=setTimeout(read,3000);
    }catch(e){if(!disposed)setHistoryError(String((e as Error).message||e));}
+   finally{if(!disposed)setHistoryPending(false);}
   }
   void read();return()=>{disposed=true;if(timer)clearTimeout(timer);};
  },[scope,taskId,open,observePreview,connected,canReadHistory,reload]);
  async function act(submit:boolean){
   if(operation.current||owner.current!==scope||disabled||!connected||!configured)return;
-  const expected=owner.current;operation.current=true;setBusy(true);setError('');
+  const expected=owner.current;operation.current=true;setBusyAction(submit?'confirm':'preview');setError('');
   try{
    if(!submit){evidencePreview.current=null;onEvidence?.({});}
    if(submit&&review){
@@ -142,20 +144,22 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
     }
    }
   }catch(e){if(live.current&&expected===owner.current){setReview(null);setError(String((e as Error).message||e));setReload(x=>x+1);}}
-  finally{operation.current=false;if(live.current)setBusy(false);}
+  finally{operation.current=false;if(live.current)setBusyAction(null);}
  }
- return <Disclosure className="card roadmap-execution" ref={root} open={open} onToggle={e=>setOpen(e.currentTarget.open)} data-testid="roadmap-execution" summary={<>{t('按流程图执行')}</>}>
+ return <Disclosure className="card roadmap-execution" ref={root} open={open} onToggle={e=>setOpen(e.currentTarget.open)} data-testid="roadmap-execution" summary={<>{t('执行整张流程图')}</>}>
   {!configured&&<p>{t('请先保存所选计算资源。')}</p>}
   {configured&&<Disclosure summary={<>{t(cluster?'各步骤的队列与环境':'各步骤的计算环境')}</>}>{nodes.map(node=><label key={node.id}>{node.label} <select disabled={busy||disabled} value={selected[node.id]||''} onChange={event=>setSelected({...selected,[node.id]:event.target.value})}>
    <option value="">{t(cluster?'部署队列':'部署环境')} · {defaultEnvironment}</option>{(cluster?queueOptions:environments).map(env=><option key={env.id} value={env.id}>{env.name} · {env.id}</option>)}</select></label>)}</Disclosure>}
-  <div className="button-row"><Button variant={review?'secondary':'primary'} data-testid="roadmap-preview" data-guide-target="roadmap-preview" disabled={busy||disabled||!connected||!configured} onClick={()=>void act(false)}>{t('核对执行快照')}</Button>
-   {review&&<Button variant="primary"  data-testid="roadmap-confirm" data-guide-target="roadmap-confirm" disabled={busy||disabled||!connected||!configured} onClick={()=>void act(true)}>{t(review.retry_receipt?'重新检查并提交原草稿':'确认并执行整张图')}</Button>}
-   <Button  disabled={!canReadHistory||busy} onClick={()=>setReload(x=>x+1)}>{t('刷新回执')}</Button></div>
+  <div className="button-row"><Button variant={review?'secondary':'primary'} data-testid="roadmap-preview" data-guide-target="roadmap-preview" loading={busyAction==='preview'} disabled={busy||disabled||!connected||!configured} onClick={()=>void act(false)}>{t(busyAction==='preview'?'正在核对执行快照…':'核对执行快照')}</Button>
+   {review&&<Button variant="primary" data-testid="roadmap-confirm" data-guide-target="roadmap-confirm" loading={busyAction==='confirm'} disabled={busy||disabled||!connected||!configured} onClick={()=>void act(true)}>{t(busyAction==='confirm'?'正在提交整张流程图…':review.retry_receipt?'重新检查并提交原草稿':'确认并执行整张图')}</Button>}</div>
   {error&&<Notice compact severity="error" >{error}</Notice>}
   {missing.length>0&&<Notice severity="warning" className="roadmap-missing-tools" data-testid="roadmap-missing-tools"><strong>{t('流程缺少工具')}</strong><ul>{missing.map(item=><li key={item.step_id}>{nodes.find(node=>node.id===item.step_id)?.label||item.step_id} · {item.tool}<p>{t(evidenceReason(item.reason))}</p>{onMissingTool&&item.reason==='tool_not_configured'&&<Button  type="button" disabled={busy} data-testid="roadmap-missing-tool-setup" onClick={()=>onMissingTool(item.tool)}>{t('让 Agent 配置')}</Button>}</li>)}</ul><button className="text-button" type="button" onClick={()=>{setMissing([]);onMissingToolQuestion?.();}}>{t('稍后')}</button></Notice>}
   {review&&<Snapshot review={review}/>}
-  {open&&canReadHistory&&!history&&!historyError&&<LoadingState label={t('正在读取执行回执…')}/>}
-  {historyError&&<ErrorState title={t('暂时无法读取执行回执')} retained={t('本地修改仍保留。')} details={<pre>{historyError}</pre>} action={<Button disabled={!canReadHistory||busy} onClick={()=>setReload(x=>x+1)}>{t('重试')}</Button>}/>}
+  {open&&<section aria-label={t('执行记录')}>
+  <div className="roadmap-receipt-heading"><h3>{t('执行记录')}</h3>
+   <Button size="sm" loading={historyPending} disabled={!canReadHistory||busy} onClick={()=>setReload(x=>x+1)}>{t(historyPending?'正在读取执行回执…':historyError?'重试读取回执':'刷新回执')}</Button>
+  </div>
+  {historyError&&<ErrorState title={t('暂时无法读取执行回执')} retained={history?.length?t('保留上次读取的执行回执。'):undefined} details={<pre>{historyError}</pre>}/>}
   {history?.map(row=><section className="roadmap-receipt" key={row.id} aria-label={t('执行回执')} data-guide-target="roadmap-results"><h4>{stateText(row.status)} · {row.id.slice(0,12)}</h4>
    {row.directory&&<Disclosure summary={<>{t('本次运行目录')}</>}><code>{row.directory}</code></Disclosure>}
    <FrozenSnapshot taskId={taskId} id={row.id} reload={reload}/>
@@ -164,6 +168,7 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
    {row.goals.map(goal=><Disclosure key={goal.resource} summary={<>{goal.label} · {stateText(goal.status)}</>}>{goal.artifact&&<p>{goal.artifact.path} · {goal.artifact.sha256}</p>}
     {goal.checks.map((check,i)=><p key={i}>{check.requirement} · {stateText(check.status)} {check.observed!==undefined&&JSON.stringify(check.observed)}</p>)}</Disclosure>)}
   </section>)}
-  {open&&history?.length===0&&!historyError&&<EmptyState data-guide-target="roadmap-empty" title={t('暂无执行回执')} body={t('这张流程图暂无执行回执。')}/>}
+  {history?.length===0&&!historyError&&<EmptyState data-guide-target="roadmap-empty" title={t('暂无执行回执')} body={t('这张流程图暂无执行回执。')}/>}
+  </section>}
  </Disclosure>;
 }

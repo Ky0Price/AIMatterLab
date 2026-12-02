@@ -289,22 +289,6 @@
     max-width: 100%;
   }
 
-  .compute-console .is-refreshing {
-    animation: compute-console-refresh 1.1s linear infinite;
-  }
-
-  @keyframes compute-console-refresh {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-
-  @media(prefers-reduced-motion:reduce) {
-    .compute-console .is-refreshing {
-      animation: none;
-    }
-  }
-
   @container(max-width: 720px) {
     .compute-console-grid {
       grid-template-columns: minmax(0,1fr);

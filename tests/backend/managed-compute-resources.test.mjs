@@ -474,6 +474,26 @@ test('capacity and connection loss are isolated per host and idle retirement lea
  assert.equal(f.shells.size,0);
 });
 
+test('a first manual publication retries a timed-out proof once on its exact SSH connection',async t=>{
+ const calls=[],registration={root:'/host/AIMatterLab',workspaceId:'a'.repeat(64)};
+ const f=fixture(t,{resourceWorkspace:{async assertHandoff(ref,check){
+  check();calls.push(['workspace',ref.connectionId]);return registration;
+ },publicWorkspace:value=>value}});
+ const state=f.connections.state;
+ f.connections.state=async value=>{
+  const {connectionId}=value;
+  calls.push(['proof',connectionId]);
+  if(calls.length===1||connectionId==='conn-B')throw Error('ssh_control_timeout');
+  return state(value);
+ };
+ const [published,duplicate]=await Promise.all([f.publish('A'),f.publish('A')]);
+ assert.equal(published.connectionId,'conn-A');
+ assert.deepEqual(duplicate,published);
+ await assert.rejects(f.publish('B'),/ssh_control_timeout/);
+ assert.deepEqual(calls,[['proof','conn-A'],['proof','conn-A'],['workspace','conn-A'],['proof','conn-B'],['proof','conn-B']]);
+ assert.deepEqual(f.manager.snapshot().map(value=>value.connectionId),['conn-A']);
+});
+
 test('an uncertain SSH proof leaves a published resource and its existing lease intact',async t=>{
  const f=fixture(t),{manager,owner}=f;
  await Promise.all([f.publish('A'),f.publish('B')]);
@@ -893,7 +913,7 @@ test('run mutations check exact source, active project grant, user intent and kn
  const workerBinding={kind:'ssh',root:'/fixture/worker',hostIdentity:{hostname:'fixture',uid:100,machineId:'fixture'}};
  const services={async ssh(resource){
   const id=resource.profileId,clusterId='cluster-'+id,cluster={id:clusterId,version:1,transport_kind:'ssh-service-local'};
-  const health=id==='A'?{managed_run_action_schema:1,managed_submit_monitor_schema:1}:{};
+  const health=id==='A'?{managed_run_action_schema:1,managed_submit_monitor_schema:1,run_action_revision_schema:1}:{};
   return {id:'worker-'+id,binding:workerBinding,health,async verify(){},
    async forward(method,target,data,mcp,_timeout,check){
     const observed=monitorAvailable?health:{...health,managed_submit_monitor_schema:undefined};
@@ -953,8 +973,9 @@ test('run mutations check exact source, active project grant, user intent and kn
  await assert.rejects(mutation('A','submit_cluster_run'),/run_busy/);
  held.resolve();assert.equal((await first).status,502);
  await assert.rejects(mutation('A','submit_cluster_run'),/action_unconfirmed/);
- runStates.get('run-A').status='running';runStates.get('run-A').job_id='123';
+ runStates.get('run-A').status='running';runStates.get('run-A').job_id='123';runStates.get('run-A').action_revision=4;
  assert.equal((await mutation('A','cancel_cluster_run')).status,200);
+ assert.equal(dispatched.at(-1).arguments.expected_revision,4);
  runStates.set('run-confirmed-A',{id:'run-confirmed-A',project_id:'project',cluster_id:'cluster-A',status:'ready'});
  const confirmed=await mutation('A','submit_cluster_run','run-confirmed-A');
  assert.deepEqual(confirmed,{status:200,data:{jsonrpc:'2.0',id:'fixture',result:{isError:false,content:[{type:'text',text:JSON.stringify({...runStates.get('run-confirmed-A'),status:'queued',job_id:'456'})}]}}});

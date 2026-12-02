@@ -116,7 +116,7 @@ test('remote workspace registration and allocation use the typed desktop channel
  }
 });
 
-function fixture(){
+function fixture({probe=(_value,run)=>run()}={}){
  const rows=new Map(), calls=[], profile={kind:'ssh',id:ref.profileId,version:ref.profileVersion,name:'Cluster',host:'cluster.example',username:'user1',port:22};
  let identity={...host,account:'user1'}, current={provider:scope.provider,threadId:scope.threadId}, epoch=0, date=realDate, online=true;
  const ready=new Set();
@@ -131,14 +131,17 @@ function fixture(){
   }
   return worker.receipt;
  }};
- const workspace=createResourceWorkspace({catalog,profiles:{read:()=>({...profile})},connections:{async workspace(value){
+ const workspace=createResourceWorkspace({catalog,profiles:{read:({version})=>({...profile,version:version??profile.version})},connections:{async workspace(value,guard){
   calls.push(value);
-  const root=value.directory||'/home/user1/AIMatterLab';
-  if(value.mode==='confirm'){
-   assert.deepEqual(value.expected,identity);
-   ready.add(root);
-  }
-  return {root,identity:{...identity},home:'/home/user1',ready:ready.has(root)};
+  return probe(value,()=>{
+   guard();
+   const root=value.directory||'/home/user1/AIMatterLab';
+   if(value.mode==='confirm'){
+    assert.deepEqual(value.expected,identity);
+    ready.add(root);
+   }
+   return {root,identity:{...identity},home:'/home/user1',ready:ready.has(root)};
+  });
  }},worker,resource:{capture:()=>epoch,assertCurrent:value=>{if(epoch!==value)throw Error('selection changed');},peek:()=>ref},current:()=>current,now:()=>date});
  return {workspace,catalog,calls,profile,changeOwner:()=>epoch++,changeAccount:()=>{identity={...identity,account:'user2'};},tomorrow:()=>date+=120000,offline:()=>{online=false;},online:()=>{online=true;}};
 }
@@ -156,6 +159,19 @@ test('legacy SSH source recovery distinguishes the unique original workspace fro
  assert.equal(f.workspace.resolveHistoricalWorkspace(input).workspaceId,first.workspaceId);
  assert.equal(f.workspace.resolveHistoricalWorkspace({...input,sourceId:'b'.repeat(64)}),null);
  assert.equal(f.workspace.resolveHistoricalWorkspace({...input,hostIdentity:{...host,uid:1}}),null);
+});
+
+test('historical workspace lookup retains the exact local profile for a confirmed shared service',async()=>{
+ const service={status:'existing',namespace:'workspace-owned-by-another-desktop',root:'/remote/existing/service',port:23456,runtimeId:'a'.repeat(20)};
+ const f=fixture({probe:async(_value,run)=>({...await run(),service})});
+ const preview=await f.workspace.preview(ref);
+ const confirmed=await f.workspace.confirm({...ref,confirmationId:preview.confirmationId});
+ const reference={...ref,hostIdentity:host,resourceId:confirmed.resourceId,sourceId:'a'.repeat(64)};
+ const original=f.workspace.resolveHistoricalWorkspace(reference);
+ assert.equal(original.workspaceId,confirmed.workspaceId);
+ assert.equal(original.profileId,ref.profileId);
+ assert.equal(original.serviceNamespace,service.namespace);
+ assert.equal(f.workspace.resolveHistoricalWorkspace({...reference,hostIdentity:{...host,uid:1}}),null);
 });
 
 test('confirmed workspace is the only handoff path; cancellation, account change and selection change fence it',async()=>{
@@ -178,6 +194,48 @@ test('confirmed workspace is the only handoff path; cancellation, account change
  assert.equal(changed.account,'user2');
  f.changeOwner();
  await assert.rejects(()=>f.workspace.confirm({...ref,confirmationId:changed.confirmationId}),/selection changed/);
+});
+
+for(const completed of [true,false])test(`retrying an unconfirmed workspace reads the original root before creating directories (remote completion: ${completed})`,async()=>{
+ let attempts=0;
+ const f=fixture({probe(value,run){
+  if(value.mode==='confirm'&&++attempts===1){
+   if(completed)run();
+   throw Error('ssh_workspace_timeout');
+  }
+  return run();
+ }});
+ const initial=await f.workspace.preview(ref),request={...ref,confirmationId:initial.confirmationId};
+ await Promise.all([assert.rejects(f.workspace.confirm(request),/ssh_workspace_timeout/),assert.rejects(f.workspace.confirm(request),/ssh_workspace_timeout/)]);
+ assert.equal(attempts,1);
+ assert.equal(f.workspace.read({profileId:ref.profileId,profileVersion:ref.profileVersion}).status,'unconfigured');
+
+ const [first,duplicate]=await Promise.all([f.workspace.confirm(request),f.workspace.confirm(request)]);
+ assert.equal(first.status,'confirmed');
+ assert.deepEqual(duplicate,first);
+ assert.deepEqual(await f.workspace.confirm(request),first);
+ assert.deepEqual(f.calls.slice(1).map(({mode,directory})=>[mode,directory]),[
+  ['confirm',initial.root],['preview',initial.root],...completed?[]:[['confirm',initial.root]],
+ ]);
+});
+
+for(const changed of ['account','root','profile version'])test(`an unconfirmed workspace retry refuses a changed ${changed} before another write`,async()=>{
+ let attempts=0,previewed=false;
+ const f=fixture({probe(value,run){
+  if(value.mode==='confirm'&&++attempts===1)throw Error('ssh_workspace_unconfirmed');
+  const found=run();
+  if(value.mode!=='preview'||!previewed)return found;
+  if(changed==='root')return {...found,root:'/different/workspace'};
+  if(changed==='profile version')f.profile.version++;
+  return found;
+ }});
+ const initial=await f.workspace.preview(ref),request={...ref,confirmationId:initial.confirmationId};
+ previewed=true;
+ await assert.rejects(f.workspace.confirm(request),/ssh_workspace_unconfirmed/);
+ if(changed==='account')f.changeAccount();
+ await assert.rejects(f.workspace.confirm(request),/ssh_workspace_changed/);
+ assert.equal(attempts,1);
+ assert.equal(f.workspace.read({profileId:ref.profileId,profileVersion:ref.profileVersion}).status,'unconfigured');
 });
 
 test('allocation starts only on execution and keeps first path and local date after a root change or lost response',async()=>{

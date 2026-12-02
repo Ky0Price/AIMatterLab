@@ -173,11 +173,6 @@
     padding-top: var(--space-3);
   }
 
-  .composer-bottom>span {
-    font-size: var(--font-caption);
-    color: var(--muted);
-  }
-
   .send {
     width: 28px;
     height: 28px;

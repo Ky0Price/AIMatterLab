@@ -22,14 +22,14 @@
   "rules": {
     "zh-CN": [
       "当前为Three.js预览，尚未接入OVITO；不能把OVITO教程功能标为已支持。",
-      "在运行详情的「结果」选择 .xyz 或 .traj 产物，填写从 0 开始的整数帧号并点击「结构预览」。换选文件时从第 0 帧开始。Worker 使用该项目与环境中的 ASE 读取指定帧，每帧最多显示 20,000 个原子。",
-      "产物列表读取失败时保留可用的上次列表。点击「重新读取产物列表」再次读取，已读且为空的结果目录单独显示。",
+      "在已连接且支持结构预览的本地运行详情中打开「结果」，选择 .xyz 或 .traj 产物，填写从 0 开始的整数帧号并点击「结构预览」。换选文件时从第 0 帧开始。Worker 使用该作业的项目与环境读取指定帧，每帧最多显示 20,000 个原子。通过只读作业入口可从已核对的原来源读取产物列表和已有文件。",
+      "首次打开运行详情的「结果」时读取产物列表。「刷新产物列表」原位重读并保留当前视图。读取失败时保留可用的上次列表，点击「重试读取列表」恢复。已读取的空目录有独立提示。",
       "原子按所选帧的顺序和元素颜色显示，图例给出各元素计数，底栏显示总数。悬停或聚焦总数可查看旋转、缩放手势。切换同一产物的帧时保留视角，切换明暗主题时晶胞线随之换色。「重置视角」可重新居中。"
     ],
     "en": [
       "The Three.js preview shows atoms in frame order, a count for each element and a total atom count. A finite 3×3 cell is drawn with theme-aware edges. Changing the frame of the same artifact or switching theme preserves the camera. Hover or focus the total for orbit and zoom instructions. Use Reset view to recenter.",
-      "In the run details Results tab, select a .xyz or .traj artifact, enter a zero-based integer frame number and choose Structure preview. Selecting another file resets the frame to zero. The run’s project and environment determine the ASE reader, which loads up to 20,000 atoms for the selected frame.",
-      "If reading the artifact list fails, the last available list stays visible. Use Reload artifact list to try again. An observed empty result directory has its own state.",
+      "For a connected local run that offers structure previews, open Results, select a .xyz or .traj artifact, enter a zero-based integer frame number and choose Structure preview. Selecting another file resets the frame to zero. The worker uses the run’s project and environment to read the selected frame, up to 20,000 atoms. The read-only job view lists artifacts and opens existing files from the verified original source.",
+      "Opening Results loads the artifact list. Refresh artifact list rereads it in place and preserves the current view. If a read fails, the last available list stays visible. Retry reading artifact list reloads it. An observed empty result directory has its own state.",
       "No whole-trajectory animation, streaming index, OVITO pipeline or automatic scientific analysis is inferred from a visual preview.",
       "OVITO official import and pipeline manuals are design references for a future integration; AIMatterLab does not ship those API capabilities."
     ]
@@ -43,8 +43,8 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-12-01T09:58:40.510Z",
-    "rule_input_sha256": "826af038ddb7e0623590103c46ddb76afe0095098e80dcd9514620f434580701",
+    "observed_at": "2026-12-02T11:02:10.955Z",
+    "rule_input_sha256": "57f644b1644d0539d40bc885fcc963ce9cfb52c699a91d455dfab7a65a22e98a",
     "local_files": [
       {
         "source_id": "studio",
@@ -77,30 +77,38 @@
       {
         "source_id": "studio",
         "path": "frontend/features/runs/RunDetail.tsx",
-        "sha256": "50668ced9aee659460ab65f7f46d09ecbdd3fd41c6219dfcfe210b871906bbb0",
-        "bytes": 34911,
+        "sha256": "d7420b48a0fce98debfc7bf4e679ee854dcd76e1708c6cbe35f58a65ee154e02",
+        "bytes": 36785,
         "role": "available_result_files_and_frame_selection",
         "line_ranges": [
           [
-            61,
-            61
+            38,
+            41
           ],
           [
-            167,
-            188
+            53,
+            56
           ],
           [
-            276,
-            276
+            67,
+            78
           ],
           [
-            289,
-            304
+            178,
+            213
+          ],
+          [
+            313,
+            319
+          ],
+          [
+            334,
+            354
           ]
         ],
-        "read_scope": "Reviewed artifact collection and retry, frame reset on file changes, frame validation, stale reply handling, and the project and environment used for the selected frame.",
-        "observed_on": "2026-12-01",
-        "observed_source": "development working tree, identified by whole-file SHA-256"
+        "read_scope": "Reviewed original-source routing for the artifact list and saved files, in-place refresh and retry, prior data retention, frame choice and stale response handling, and the run project and environment used for the supported local preview.",
+        "observed_on": "2026-12-02",
+        "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256"
       },
       {
         "source_id": "studio-worker",

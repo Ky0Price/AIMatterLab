@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 import {deferred} from './agent-hooks.mjs';
+import {frontendComponentLoader} from './frontend-component-loader.mjs';
+const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
 
 const compiled=ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/settings/SettingsPage.tsx',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 export function settingsPageHarness(extraProps={}){
@@ -19,6 +21,7 @@ export function settingsPageHarness(extraProps={}){
   if(name==='../../ui/Button')return {default:'button'};
   if(name==='../../ui/Toast')return {useToast:()=>({show:options=>toasts.push(options)})};
   if(name==='./appearance-defaults')return {recommendedMinimumFontSize:13};
+  if(name==='./approval-options')return approvalOptions;
   return new Proxy({default:name},{get:(value,key)=>value[key]??key});
  },module,module.exports);
  function render(){cursor=0;dirty=false;tree=module.exports.default({settings,onChange:value=>{settings=value;dirty=true;},onClose(){},onSaved:value=>saved.push(value),onError:value=>errors.push(value),...extraProps});}
