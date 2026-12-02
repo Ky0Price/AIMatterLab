@@ -219,6 +219,8 @@ test('an unavailable hosted service keeps its last observation and does not adop
   assert.deepEqual(reads(),before);
   jobs().onRefresh();await h.flush();
   assert.deepEqual(reads(),[...before,A.connectionId]);
+  assert.match(jobs().recordDiagnostic,/@run\.refresh-records\]/);
+  assert.equal(h.calls.filter(call=>call.method==='diagnostics.frontendError'&&call.data.edgeId==='run.refresh-records').length,1);
   assert.equal(jobs().cluster[0].name,'Last remote job');
   assert.equal(jobs().canOpen('cluster'),false);
   runStatus='failed';resources=[A,B];h.render();await h.flush();

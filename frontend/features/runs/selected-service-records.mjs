@@ -30,13 +30,13 @@ export async function readSelectedServiceRecords({scope,current,readHosted,readS
  }
  if(!scope.workerFallback)return {phase:'unavailable'};
  const before=await readStatus();if(!current())return null;
- if(!matchesSelectedRecordService(before,scope))return {phase:'unavailable'};
+ if(!matchesSelectedRecordService(before,scope))return {phase:'unavailable',...before.status==='connected'?{sourceChanged:true}:{}};
  const records=await Promise.allSettled(['/api/runs','/api/cluster-runs'].map(target=>read(target,before.sourceId)));
  if(!current())return null;
  // A service may be replaced without changing the selected profile. Never label
  // responses from an intervening bridge as the original source's records.
  const after=await readStatus();if(!current())return null;
- if(!matchesSelectedRecordService(after,scope))return {phase:'unavailable'};
- if(after.sourceId!==before.sourceId)return {phase:'unavailable',sourceChanged:true};
+ if(!matchesSelectedRecordService(after,scope)||after.sourceId!==before.sourceId)
+  return {phase:'unavailable',...after.status==='connected'?{sourceChanged:true}:{}};
  return {phase:'ready',sourceId:before.sourceId,serviceVersion:after.serviceVersion||'unconfirmed',records};
 }

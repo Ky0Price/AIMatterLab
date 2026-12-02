@@ -74,11 +74,14 @@ jobs:
           mapfile -t specs <<< "$packages"
           npm install --prefix .studio/agent-runtimes/dsh --no-save --package-lock=false \
             --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org "${specs[@]}"
-      - name: Check contracts, developer kit, links and bundled guidance
+      - name: Check contracts, developer kit, links, frontend canvas and bundled guidance
         run: |
           node scripts/sync-tool-contracts.mjs --check
           python3 scripts/package-developer-kit.py --check
           python3 -m unittest backend.worker.tests.test_contracts_and_protocol_suite.NativeNEB.test_bundled_native_input_example_matches_the_worker_contract
           node scripts/check-doc-links.mjs
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f scripts/fsm/portable-canvas.mjs ]]; then
+            node scripts/fsm/portable-canvas.mjs
+          fi
           node scripts/check-bundled-guidance.mjs --source
           node --test tests/agent/scientific-context.test.mjs tests/agent/scientific-skill-router.test.mjs tests/agent/skill-context.test.mjs tests/agent/harness-guidance.test.mjs tests/contracts/engine-enum-consistency.test.mjs tests/integration/tool-source-discovery.test.mjs

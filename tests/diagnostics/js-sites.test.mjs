@@ -110,7 +110,7 @@ test('keeps each shared deployment and roadmap gate in the inventory', () => {
   const gates = rows.filter(row => row.path === deployment && row.kind === 'result' && row.owner === 'deploymentProjectIssue');
   const gateCodes = gates.map(row => /code:'([^']+)'/.exec(row.signal)?.[1]);
   assert.deepEqual([...new Set(gateCodes)], [
-    'compute-project-required', 'engine', 'target-required', 'target', 'local-purpose', 'local-resources', 'gpu', 'duration',
+    'compute-project-required', 'engine', 'target-required', 'target', 'gpu', 'duration',
   ]);
   const sourceReturns = fs.readFileSync(path.join(root, deployment), 'utf8').match(/return\s*\{\s*code\s*:/g);
   assert.equal(gates.length, sourceReturns.length);

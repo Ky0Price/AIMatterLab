@@ -44,7 +44,7 @@ function visitPage(view){
      [entry.fromVariant,entry.toVariant,entry.when,entry.gain,before.see,after.see].forEach(verifyText);
     }
    }
-   const expectedSources=state?[expected.src]:cases.map(c=>c.src);
+   const expectedSources=state?[expected.src]:[...(owner.operationSources||[]),...cases.map(c=>c.src)];
    const anchors=[...detail.querySelectorAll('details')].filter(d=>d.querySelector('summary')?.textContent.startsWith('源码快照'));
    check(anchors.length===expectedSources.length,'source count mismatch');
    expectedSources.forEach((src,i)=>{

@@ -18,6 +18,7 @@ import {useConfirm} from '../../ui/ConfirmDialog';
 import {useToast} from '../../ui/Toast';
 import type {PublishedSshResource} from '../../../contracts/dto/managed-compute';
 import type {UpdateState} from '../../../contracts/dto/update';
+import {operationErrorMessage} from '../../api/operation-diagnostics';
 import type {ComputeResourceState,ManagedSshServiceStatus,ResourceWorkspaceReference,SharedTerminalResizeRequest} from '../../../contracts/dto/compute';
 import type {AgentProvider,Conversation} from '../../../contracts/dto/agent';
 import {verifiedSshConnection,verifiedSshService,sshConnectionCode,sshConnectionMessage,sshWorkspaceMessage,workspaceReceiptPending,sshActionLabel,sshStateLabel,type SshConnectionState,type IndependentSshService} from '../compute/ssh-connection-types';
@@ -175,7 +176,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  const [readDiagnostic,setReadDiagnostic]=useState<ShellReadDiagnostic|null>(null);
  const [geometry,setGeometry]=useState<GeometryDiagnostic|null>(null);
  const managed=useManagedResources();
- const [desktopUpdate,setDesktopUpdate]=useState<UpdateState['phase']|null>(null);
+ const [desktopUpdate,setDesktopUpdate]=useState<UpdateState['phase']|null>(null),[desktopUpdateDiagnostic,setDesktopUpdateDiagnostic]=useState('');
  const [publication,setPublication]=useState<PublishedSshResource|null>(null);
  const [workspaceReview,setWorkspaceReview]=useState<{target:ResourceWorkspaceReference;preview?:WorkspacePreview;initialError?:string;resumeHandoff?:boolean;scope:string;nonce:string;changing:boolean}|null>(null);
  const workspaceGuideOpened=useRef('');
@@ -576,12 +577,17 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  const runtime=ownService?.runtimeComparison;
  const newerWorker=runtime?.release?.order==='remote_newer';
  async function checkDesktopUpdate(){
-  setDesktopUpdate('checking');
-  try{const result=await invoke<UpdateState>('updates.check',{});if(alive.current)setDesktopUpdate(result.phase);}
-  catch{if(alive.current)setDesktopUpdate('error');}
+  setDesktopUpdate('checking');setDesktopUpdateDiagnostic('');
+  const fail=(error:unknown)=>{
+   if(!alive.current)return;
+   setDesktopUpdate('error');
+   setDesktopUpdateDiagnostic(operationErrorMessage('compute.check-desktop-update',error,t('检查或安装更新失败。')));
+  };
+  try{const result=await invoke<UpdateState>('updates.check',{});if(result.phase==='error')fail(Error('desktop_update_check_failed'));else if(alive.current)setDesktopUpdate(result.phase);}
+  catch(error){fail(error);}
  }
  const desktopUpdateControl=<><Button data-testid="ssh-check-desktop-update" disabled={desktopUpdate==='checking'} onClick={()=>void checkDesktopUpdate()}>{t('检查本地桌面更新')}</Button>
-  {desktopUpdate&&<span role="status">{t(desktopUpdate==='current'?'当前已是最新版本。':desktopUpdate==='available'||desktopUpdate==='ready'?'有新版本可用。':desktopUpdate==='checking'?'正在检查更新…':desktopUpdate==='disabled'?'安装到 Windows 工作区后可检查更新。':desktopUpdate==='unpublished'?'发布源暂未提供可访问的更新清单。':desktopUpdate==='error'?'检查或安装更新失败。':'请在设置的更新页查看进度。')}</span>}</>;
+  {desktopUpdate&&<span role="status">{desktopUpdateDiagnostic||t(desktopUpdate==='current'?'当前已是最新版本。':desktopUpdate==='available'||desktopUpdate==='ready'?'有新版本可用。':desktopUpdate==='checking'?'正在检查更新…':desktopUpdate==='disabled'?'安装到 Windows 工作区后可检查更新。':desktopUpdate==='unpublished'?'发布源暂未提供可访问的更新清单。':'请在设置的更新页查看进度。')}</span>}</>;
  async function maintainService(update=false){
   if(!connection||connection.connectionId!==latest.current.selected||!latest.current.visible||!ready||!hosted||update&&(newerWorker||!runtime?.remoteRuntimeId||runtime.status!=='different'))return;
   await action(async current=>{

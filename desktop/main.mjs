@@ -17,6 +17,7 @@ import {electronUpdateFetch} from './platform/update-http.mjs';
 import {createCliRuntimeManager,migrateBundledCliPaths} from './platform/cli-runtimes.mjs';
 import {cliRuntimeRequest} from '../contracts/agent/cli-runtime.mjs';
 import {createPerformanceTimeline} from './platform/performance.mjs';
+import {createFrontendErrorRecorder} from './platform/frontend-error-log.mjs';
 import {clusterDownloadRequest} from '../contracts/compute/cluster-download.mjs';
 import {installedWorkspace,studioProfileRoot,workspaceSessionDirectory} from './platform/studio-profile.mjs';
 import {createSetupGuide} from './platform/setup-guide.mjs';
@@ -243,6 +244,7 @@ function pasteIntoComposer(event) {
 }
 ipcMain.handle('composer:paste',pasteIntoComposer);
 function handle(name, fn) { ipcMain.handle('studio:'+name,async(event,data) => { if(shuttingDown||!window||window.isDestroyed()||window.webContents.isDestroyed()||event.sender.isDestroyed())return null;trusted(event); try{return await fn(data||{},event);}catch(error){if(shuttingDown)return null;throw error;} }); }
+handle('diagnostics.frontendError',createFrontendErrorRecorder({profileDirectory:app.getPath('userData'),appVersion:app.getVersion()}));
 function updateAction(action) {
   return request=>{
     if(!request||typeof request!=='object'||Array.isArray(request)||Object.keys(request).length)throw Error('Update actions take no arguments');

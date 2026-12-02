@@ -1,0 +1,8 @@
+{
+  "chat.open-original-run": {"from":"chat.message.tools","kind":"nav","button":"打开原作业","to":"ops.clusterRun"},
+  "compute.check-desktop-update": {"from":"app.runs","kind":"action","button":"检查本地桌面更新","to":"app.updates"},
+  "run.open-cluster-record": {"from":"app.runs","kind":"nav","button":"集群运行条目","to":"ops.clusterRun"},
+  "run.open-local-record": {"from":"app.runs","kind":"nav","button":"本地运行条目","to":"work.run"},
+  "run.refresh-records": {"from":"app.runs","kind":"action","button":"同步记录 / 重试读取记录","to":"app.runs"},
+  "run.select-record-source": {"from":"app.runs","kind":"input","button":"作业服务","to":"app.runs"}
+}

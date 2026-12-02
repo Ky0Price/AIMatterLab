@@ -3,8 +3,6 @@
 @import '../ui/tokens.css';
 @import '../ui/base.css';
 @import '../ui/components/legacy-controls.css';
-@import '../ui/components/button.css';
-@import '../ui/components/field.css';
 @import './layout.css';
 @import '../features/conversations/home-layout.css';
 @import '../features/runs/runs-layout.css';

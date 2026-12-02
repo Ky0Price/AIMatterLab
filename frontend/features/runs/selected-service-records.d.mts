@@ -3,7 +3,7 @@ import type {ManagedResource} from '../../../contracts/dto/managed-compute';
 import type {ManagedRunRecords} from '../../../contracts/dto/runs';
 export type HostedRunService=ResourceWorkspaceReference & {name:string;ready:boolean};
 export type SelectedRecordScope={key:string;reference:ResourceWorkspaceReference;workerFallback:boolean};
-export type RecordServiceObservation={phase:'checking'|'ready'|'unavailable';sourceId?:string;generation?:string;scopeKey?:string;serviceVersion?:'current'|'different'|'unconfirmed';release?:ManagedRunRecords['release']};
+export type RecordServiceObservation={phase:'checking'|'ready'|'unavailable';sourceId?:string;generation?:string;scopeKey?:string;serviceVersion?:'current'|'different'|'unconfirmed';release?:ManagedRunRecords['release'];diagnostic?:string;sourceChanged?:boolean};
 export function hostedRunServices(resources:ManagedResource[]):HostedRunService[];
 export function selectedRecordScope(resource:ComputeResourceState|null|undefined,selectionEpoch:number,hosted?:ResourceWorkspaceReference|null):SelectedRecordScope|null;
 export function matchesSelectedRecordService(status:WorkerStatus,scope:SelectedRecordScope):boolean;

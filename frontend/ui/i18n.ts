@@ -1298,6 +1298,8 @@ const english:Record<string,string> = {
 "远端作业服务比本地桌面版本新。请检查本地桌面更新。":"The remote job service is newer than this desktop. Check for desktop updates.",
 "检查本地桌面更新":"Check for desktop updates",
 "当前服务可以继续读取记录。需要新版功能时，请更新本地桌面。":"Run records remain available. Update the desktop to use newer features.",
+"所选作业服务已变化。":"The selected job service changed.",
+"无法核对所选作业服务的记录。":"Could not verify the selected job service records.",
 "切换到本地随包的服务构建":"Switch to the bundled job service build",
 "打开修订后的作业":"Open the revised job",
 "作业服务实现版本尚未核对":"Job service implementation version is unconfirmed",
