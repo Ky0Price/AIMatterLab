@@ -77,7 +77,10 @@ test('a confirmed interrupt keeps partial output and permits a new send before t
   assert.deepEqual(h.errors,[]);
   emit('turn/completed',{turn:{id:'next-turn',status:'failed',error:{message:'Current model failed'}}});
   await h.flush();
-  assert.deepEqual(h.errors,['Current model failed']);
+  assert.deepEqual(h.errors,['Error: Current model failed']);
+  assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),[
+   {edgeId:'chat.send',message:'Current model failed'},
+  ]);
   assert.throws(()=>stop(h));
  }finally{h.unmount();}
 });
@@ -243,7 +246,34 @@ test('Codex willRetry is transient progress, not failed model access or a persis
  h.emit({method:'item/agentMessage/delta',provider:'codex',params:{threadId:'started-thread',turnId:'accepted-turn',itemId:'reply',delta:'actual reply'}});h.emit({method:'turn/completed',provider:'codex',params:{threadId:'started-thread',turn:{id:'accepted-turn',status:'completed'}}});await h.flush();assert.deepEqual(h.errors,[]);assert.throws(()=>stop(h));assert.equal(starts(h).length,1);
  }finally{h.unmount();}
 });
-test('nonretryable Codex errors remain visible',async()=>{const h=await connected();try{h.type('one');h.send();await h.flush();h.emit({method:'error',provider:'codex',params:{threadId:'started-thread',turnId:'accepted-turn',willRetry:false,error:{message:'definitive failure'}}});await h.flush();assert.deepEqual(h.errors,['definitive failure']);assert.equal(starts(h).length,1);}finally{h.unmount();}});
+test('a nonretryable model error inherits the send edge only after an exact turn acknowledgement',async()=>{
+ const ack=deferred(),h=await connected({override:(method,data,standard)=>{
+  if(method==='agent.rpc'&&data.method==='turn/start')return ack.promise;
+  if(method==='agent.rpc'&&data.method==='turn/interrupt')throw Error('interrupt failed');
+  return standard(method,data);
+ }});
+ const error=(message,turnId)=>h.emit({method:'error',provider:'codex',params:{threadId:'started-thread',turnId,willRetry:false,error:{message}}});
+ const reports=()=>h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data);
+ try{
+  h.type('one');h.send();await h.flush();
+  error('unscoped service error');
+  error('unacknowledged turn error','accepted-turn');
+  await h.flush();
+  assert.deepEqual(reports(),[]);
+  ack.resolve({turn:{id:'accepted-turn'}});await h.flush();
+  error('definitive failure','accepted-turn');await h.flush();
+  assert.deepEqual(h.errors,['unscoped service error','unacknowledged turn error','Error: definitive failure']);
+  assert.deepEqual(reports(),[{edgeId:'chat.send',message:'definitive failure'}]);
+  h.click('agent-stop');await h.flush();
+  error('ambiguous service error while stopping','accepted-turn');await h.flush();
+  assert.equal(h.errors.at(-1),'ambiguous service error while stopping');
+  assert.deepEqual(reports(),[
+   {edgeId:'chat.send',message:'definitive failure'},
+   {edgeId:'chat.stop',message:'interrupt failed'},
+  ]);
+  assert.equal(starts(h).length,1);
+ }finally{h.unmount();}
+});
 // Both history-fetch failure modes share one recovery contract, without duplicate setup.
 for(const phase of ['thread/resume','thread/read'])test(phase+' failure offers one explicit recovery and preserves the exact bound draft',async()=>{
  let failed=false;const bound={...conversation('codex','failed-history'),taskId:'owned-fixture-task'};

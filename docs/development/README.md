@@ -83,6 +83,8 @@ WSL 选择使用目标机器实际发行版；SSH 使用用户明确选择的来
 
 按实际改动层选择验证：前端改动检查受影响组件和真实界面；后端改动检查受影响 API、状态、持久化与安全契约；跨层契约检查两端。界面改动、文案、版本递增和观察超时不触发完整软件套件或科学短例。科学执行或数值行为改变且契约测试不足时才运行受影响的有界真实案例。
 
+[前端状态机画布](../../developer/frontend-state-machine.html)是前端核验标准。每次改动前端都要复查并更新受影响的状态、操作、条件、结果和源码定位，用 `pnpm run build:frontend-fsm` 重新生成画布，再运行 `pnpm run check:frontend-fsm`。报错编号的查找及跨版本 ID 维护见[前端状态机与核验](../../developer/README.md#前端状态机与核验)。
+
 修改外部程序的启动参数或环境后，先用不触及真实目标的只读版本查询核对实际客户端启动；固定文本夹具只验证传输与界面，不能代替真实客户端初始化。终端验收须分别记录键盘事件、桥接与真实PTY的证据，不能以有光标或固定输出推断可输入。
 
 真实前端按钮验收、组件/模拟测试、直接 worker 测试与真实科学运行分别记账，不互相代替。保留首失败和修复后结果，使用隔离且 ignored 的 profile/worker 根目录。开发协调规则见 [development loop](skills/studio-development-loop/SKILL.md)。启动异常按 [Windows 启动故障记录](windows-startup-diagnostics.md) 排查，不重复启动失败上下文，不改 sandbox 或 ACL 掩盖问题。

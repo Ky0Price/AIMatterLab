@@ -12,6 +12,7 @@ import {FitAddon} from '@xterm/addon-fit';
 import {readTerminalAppearance} from './terminal-appearance';
 import {serviceErrorMessage,serviceIdentityUnconfirmed,servicePhaseMessage,serviceRejectedCode,serviceTransfer} from './ssh-service-presentation';
 import {invoke} from '../../api/studio';
+import {markOperationError,operationErrorReference,type OperationId} from '../../api/operation-diagnostics';
 import {managedSshServices} from '../../api/compute-resources';
 import {t} from '../../ui/i18n';
 import {useConfirm} from '../../ui/ConfirmDialog';
@@ -28,14 +29,14 @@ type Shell={sessionId:string;serviceGrantPending?:boolean;conversationName?:stri
 type PendingAction='workspace'|'publish'|'terminal';
 export type SshEnvironmentHelpTarget={id:string;version:number;name:string;connectionId?:string};
 export type HandoffLessonStage='ssh-login'|'ssh-workspace'|'ssh-service-observe';
-type Props={resourceScope?:string;activeResource?:ComputeResourceState|null;visible:boolean;request:{nonce:string;profileId?:string;version?:number;profileName?:string;connectionId?:string;sessionId?:string;exact?:true;reviewWorkspace?:'handoff'|'change'};canShare:boolean;provider?:AgentProvider;onError:(error:unknown)=>void;onConversationPrepared?:(conversation:Conversation)=>void;onResourceChange?:(state:ComputeResourceState,label?:string)=>void;onConfigureSsh?:(ref?:{profileId:string;profileVersion:number;section?:"service"|"environment"},connectionId?:string,sessionId?:string)=>void;onServiceEnvironmentHelp?:(target:SshEnvironmentHelpTarget)=>void;onHandoffLesson?:(stage:HandoffLessonStage,target:SshEnvironmentHelpTarget)=>void;onUseForWorkflow?:(ref:ResourceWorkspaceReference)=>Promise<unknown>;onPlainSsh?:()=>void};
+type Props={resourceScope?:string;activeResource?:ComputeResourceState|null;visible:boolean;request:{nonce:string;profileId?:string;version?:number;profileName?:string;connectionId?:string;sessionId?:string;exact?:true;reviewWorkspace?:'handoff'|'change';operationId?:OperationId};canShare:boolean;provider?:AgentProvider;onError:(error:unknown)=>void;onConversationPrepared?:(conversation:Conversation)=>void;onResourceChange?:(state:ComputeResourceState,label?:string)=>void;onConfigureSsh?:(ref?:{profileId:string;profileVersion:number;section?:"service"|"environment"},connectionId?:string,sessionId?:string)=>void;onServiceEnvironmentHelp?:(target:SshEnvironmentHelpTarget)=>void;onHandoffLesson?:(stage:HandoffLessonStage,target:SshEnvironmentHelpTarget)=>void;onUseForWorkflow?:(ref:ResourceWorkspaceReference)=>Promise<unknown>;onPlainSsh?:()=>void};
 type ChannelInput={pending:Promise<void>;locked:boolean;observationEpoch:number};
 type LoginState={status:'waiting_authentication'|'checking'|'complete'|'failed';phase?:'waiting_authentication'|'checking_authentication'|'opening_shell';code?:string};
 type LoginResult={connection:SshConnectionState;shell?:Shell;login?:LoginState};
 type LoginAttempt={completing:boolean;requiresContinue:boolean;completionResult:number};
 type LoginFlow={requestId:string;connectionId:string;awaitingOpen?:boolean;handoffScope?:string;attempt:LoginAttempt;observing:boolean;canCheck:boolean;finished:boolean;restoreShell:boolean;restoredAuthenticated?:boolean;originalShellId?:string;shellChosen?:boolean};
 type InventoryRefresh={ticket:number;read:number;id:string;scope:string;pending:boolean;servicePending:boolean};
-type Diagnostic={code:string;action:string;message:string;connectionId:string;requestId:string;workflowScope?:string};
+type Diagnostic={code:string;action:string;message:string;connectionId:string;requestId:string;workflowScope?:string;reference?:string};
 const workflowAction='compute.managed.useForWorkflow';
 type ShellReadIdentity={connectionId:string;sessionId:string;ownerEpoch:number};
 type ShellReadDiagnostic=ShellReadIdentity&{code:string;message:string};
@@ -221,16 +222,20 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  },[resourceScope,selected,workflowBound]);
  const lessonTarget=connection?{id:connection.profileId,version:connection.profileVersion,name:request.profileName||connection.profileId,connectionId:connection.connectionId}:null;
  function accept(value:SshConnectionState){if(!verifiedSshConnection(value))throw Error('Invalid SSH connection response');setConnections(old=>{const prior=old.find(item=>item.connectionId===value.connectionId);return prior&&prior.revision>value.revision?old:[value,...old.filter(item=>item.connectionId!==value.connectionId)];});}
- function report(error:unknown,fallbackAction='connection'){
+ function report(error:unknown,fallbackAction='connection',edgeId?:OperationId){
   const action=error&&typeof error==='object'&&'action' in error&&typeof error.action==='string'?error.action:fallbackAction;
   const serviceCode=[workflowAction,'compute.managed.configureService','compute.managed.updateService'].includes(action)?serviceRejectedCode(error):'';
   const code=serviceCode||sshConnectionCode(error)||(action===workflowAction?'ssh_service_workflow_unconfirmed':'terminal_operation_failed');
   const message=t(serviceCode?serviceErrorMessage(serviceCode):action==='compute.managed.publish'&&code==='ssh_connection_changed'?'托管回执与当前 SSH 连接不匹配。请刷新并核对原连接。':sshConnectionMessage({code}));
-  setDiagnostic({code,action,message,connectionId:login.current.connectionId,requestId:login.current.requestId,...action===workflowAction?{workflowScope:latest.current.resourceScope}:{}});
+  // Native SSH diagnostics use the safe code even when a failed receipt contains private login context.
+  const scoped=edgeId?markOperationError(edgeId,Error(code)):undefined;
+  const reference=scoped?operationErrorReference(scoped):undefined;
+  setDiagnostic({code,action,message,reference,connectionId:login.current.connectionId,requestId:login.current.requestId,...action===workflowAction?{workflowScope:latest.current.resourceScope}:{}});
   const key=action+':'+code;
   if(lastError.current!==key){
    lastError.current=key;
-   onError(Object.assign(new Error(message),{code,action,phase:action,...latest.current.visible?{presentation:'inline'}:{}}));
+   const presented=new Error(message);
+   onError(Object.assign(scoped??presented,{message,stack:presented.stack,code,action,phase:action,...latest.current.visible?{presentation:'inline'}:{}}));
   }
  }
  const currentRead=(identity:ShellReadIdentity)=>alive.current&&latest.current.selected===identity.connectionId&&observedConnection.current?.connectionId===identity.connectionId&&observedShell.current?.sessionId===identity.sessionId&&observedShell.current.ownerEpoch===identity.ownerEpoch;
@@ -325,7 +330,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    if(current()&&!observingHandoff&&!shellInput.current.locked)setInventoryError({id,scope,code:sshConnectionCode(error)||'terminal_unavailable'});
   }finally{view.pending=false;}
  }
- async function action(run:(current:()=>boolean)=>Promise<void>,kind:PendingAction='terminal'){if(flight.current||!sameTerminalRequest(viewRequest.current,latest.current.request))return;flight.current=true;const operation=++operations.current;reads.current++;setPendingAction(kind);setNotice('');setDiagnostic(null);lastError.current='';const ticket=generation.current,id=latest.current.selected,requested=latest.current.request;const current=()=>alive.current&&ticket===generation.current&&latest.current.selected===id&&sameTerminalRequest(requested,latest.current.request);try{await run(current);}catch(error){if(current())report(error);}finally{if(operation===operations.current){flight.current=false;if(alive.current){setPendingAction(null);void refresh();}}}}
+ async function action(run:(current:()=>boolean)=>Promise<void>,kind:PendingAction='terminal',edgeId?:OperationId,fallbackAction?:string){if(flight.current||!sameTerminalRequest(viewRequest.current,latest.current.request))return;flight.current=true;const operation=++operations.current;reads.current++;setPendingAction(kind);setNotice('');setDiagnostic(null);lastError.current='';const ticket=generation.current,id=latest.current.selected,requested=latest.current.request;const current=()=>alive.current&&ticket===generation.current&&latest.current.selected===id&&sameTerminalRequest(requested,latest.current.request);try{await run(current);}catch(error){if(current())report(error,fallbackAction,edgeId);}finally{if(operation===operations.current){flight.current=false;if(alive.current){setPendingAction(null);void refresh();}}}}
  function currentWorkspaceReview(review:NonNullable<typeof workspaceReview>){
   const observed=observedConnection.current,target=latest.current;
   return alive.current&&target.visible&&target.resourceScope===review.scope&&target.request.nonce===review.nonce&&!!observed&&observed.status==='authenticated'&&observed.authentication==='verified'&&sameWorkspaceTarget(observed,review.target);
@@ -389,16 +394,22 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
   setDiagnostic(previous=>previous?.action==='compute.sshConnection.open'&&previous.requestId===flow.requestId?null:previous);
  }
  async function open(explicit=false){
+  const edgeId=explicit?(connection?.status==='closed'?'terminal.ssh-relogin':'terminal.ssh-retry'):request.operationId;
+  const method='compute.sshConnection.open';
   await action(async current=>{
    if(!request.profileId||!request.version)throw Error('Saved SSH profile required');
    if(explicit&&!login.current.awaitingOpen){login.current=newLoginFlow(crypto.randomUUID());setLoginState(null);setLoginBusy(false);}
    const flow=login.current;
    flow.awaitingOpen=true;
-   const value=await sshInvoke<SshConnectionState>('compute.sshConnection.open',{profileId:request.profileId,profileVersion:request.version,requestId:flow.requestId});
+   const value=await sshInvoke<SshConnectionState>(method,{profileId:request.profileId,profileVersion:request.version,requestId:flow.requestId});
    if(!current())return;
    if(!verifiedSshConnection(value)||value.profileId!==request.profileId||value.profileVersion!==request.version||value.loginRequestId!==undefined&&value.loginRequestId!==flow.requestId)throw Object.assign(Error('compute_profile_changed'),{action:'compute.sshConnection.open'});
    acceptOpen(flow,value);
-  });
+   if(edgeId&&['unavailable','requires_review','unsupported'].includes(value.status)){
+    const code=value.error?.code||(value.status==='unsupported'?'ssh_multiplex_unsupported':value.status==='requires_review'?'ssh_route_requires_review':'terminal_unavailable');
+    report({code},method,edgeId);
+   }
+  },'terminal',edgeId,method);
  }
  function resumeConnection(value:SshConnectionState){
   const flow=newLoginFlow(value.loginRequestId||request.nonce);
@@ -426,7 +437,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
   accept(value);
   if(login.current.connectionId===value.connectionId)clearLoginDiagnostic(login.current,['compute.sshConnection.authRead']);
  }
- function receiveLogin(result:LoginResult,flow:LoginFlow,method:'compute.sshConnection.completeLogin'|'compute.sshConnection.loginStatus'){
+ function receiveLogin(result:LoginResult,flow:LoginFlow,method:'compute.sshConnection.completeLogin'|'compute.sshConnection.loginStatus',edgeId?:OperationId){
   const value=result?.connection,next=result?.shell;
   if(!verifiedSshConnection(value)||value.connectionId!==flow.connectionId||value.profileId!==request.profileId||value.profileVersion!==request.version||value.loginRequestId!==undefined&&value.loginRequestId!==flow.requestId)throw Error('ssh_connection_changed');
   if(observedConnection.current?.connectionId===value.connectionId&&observedConnection.current.revision>value.revision)return;
@@ -437,7 +448,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
   if(method==='compute.sshConnection.loginStatus'&&flow.attempt.completing&&['waiting_authentication','failed'].includes(state.status))return;
   accept(value);setLoginState(state);flow.canCheck=state.status==='waiting_authentication';
   if(state.status==='failed'||state.code)flow.attempt.requiresContinue=true;
-  if(state.code)report({code:state.code},method);
+  if(state.code||edgeId&&state.status==='failed')report({code:state.code},method,edgeId);
   else if(state.status==='waiting_authentication')clearLoginDiagnostic(flow,['compute.sshConnection.loginStatus']);
   if(state.status==='complete'){
    flow.finished=true;
@@ -457,7 +468,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    void refresh();
   }
  }
- async function requestLogin(flow:LoginFlow,method:'compute.sshConnection.completeLogin'|'compute.sshConnection.loginStatus',active:()=>boolean,userConfirmed=false){
+ async function requestLogin(flow:LoginFlow,method:'compute.sshConnection.completeLogin'|'compute.sshConnection.loginStatus',active:()=>boolean,userConfirmed=false,edgeId?:OperationId){
   const write=method==='compute.sshConnection.completeLogin',attempt=flow.attempt;
   if(flow.observing||flow.finished||!active()||write&&attempt.completing)return;
   const previousCompletion=attempt.completionResult;
@@ -467,11 +478,11 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
   setLoginBusy(true);
   try{
    const result=await sshInvoke<LoginResult>(method,{connectionId:flow.connectionId,requestId:flow.requestId,...userConfirmed?{userConfirmed:true}:{}});
-   if(current())receiveLogin(result,flow,method);
+   if(current())receiveLogin(result,flow,method,edgeId);
    if(write){attempt.completionResult++;if(result?.login?.status==='failed'||result?.login?.code)attempt.requiresContinue=true;}
   }catch(error){
    if(write)attempt.requiresContinue=true;
-   if(current()&&(write||!attempt.completing)){flow.canCheck=false;report(error,method);}
+   if(current()&&(write||!attempt.completing)){flow.canCheck=false;report(error,method,edgeId);}
   }finally{
    if(write)attempt.completing=false;else flow.observing=false;
    if(active())setLoginBusy(!flow.finished&&(attempt.completing||flow.observing));
@@ -486,7 +497,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
   input.locked=true;
   try{
    await input.pending.catch(()=>{});
-   if(active())await requestLogin(flow,'compute.sshConnection.completeLogin',active,true);
+   if(active())await requestLogin(flow,'compute.sshConnection.completeLogin',active,true,'terminal.ssh-confirm-login');
   }finally{
    input.locked=false;
   }
@@ -496,7 +507,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
   if(!current()||flight.current||flow.observing||flow.attempt.completing||!canContinue)return;
   flow.attempt.requiresContinue=false;
   setDiagnostic(null);lastError.current='';
-  await requestLogin(flow,'compute.sshConnection.completeLogin',current);
+  await requestLogin(flow,'compute.sshConnection.completeLogin',current,false,'terminal.ssh-continue-login');
  }
  useEffect(()=>{
   if(!visible||!selected||login.current.connectionId!==selected||login.current.finished)return;
@@ -612,6 +623,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
     <div className="ssh-diagnostic-meta">
      {visibleDiagnostic&&<span data-testid="ssh-error-action">{t(sshActionLabel(visibleDiagnostic.action))}</span>}
      <code data-testid="ssh-error-code">{sshConnectionCode(connectionIssue)}</code>
+     {visibleDiagnostic?.reference&&<code data-testid="ssh-error-operation">{visibleDiagnostic.reference}</code>}
     </div>
     <div className="ssh-diagnostic-actions">
      {connectionIssue==='ssh_service_desktop_update_available'&&desktopUpdateControl}

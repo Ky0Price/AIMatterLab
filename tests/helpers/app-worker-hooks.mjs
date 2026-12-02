@@ -17,7 +17,7 @@ import * as selectedServiceRecords from '../../frontend/features/runs/selected-s
 
 import {memoryStorage} from './agent-hooks.mjs';
 import {loadConversationSelection} from './conversation-selection-hooks.mjs';
-import {fixtureDisclosure,fixtureStateNode,fixtureStates,frontendComponentLoader} from './frontend-component-loader.mjs';
+import {fixtureDisclosure,fixtureStateNode,fixtureStates,frontendComponentLoader,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
 const source=fs.readFileSync(new URL('../../frontend/app/App.tsx',import.meta.url),'utf8');
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
@@ -25,8 +25,6 @@ const connectionUi={exports:{}};new Function('module','exports',ts.transpileModu
 const compileRenderer=file=>ts.transpileModule(fs.readFileSync(new URL('../../frontend/'+file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const preferencesCompiled=compileRenderer('ui/preference-storage.ts');
 const layoutCompiled=compileRenderer('app/useWorkspaceLayout.ts');
-const operationsCompiled=compileRenderer('api/operation-diagnostics.ts');
-const packageVersion=JSON.parse(fs.readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version;
 const guideProgressCompiled=ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/onboarding/cluster-guide-progress.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const reviewSource=ts.createSourceFile('RunReview.tsx',fs.readFileSync(new URL('../../frontend/features/runs/RunReview.tsx',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 const taskModuleSource=reviewSource.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='taskModule').getText(reviewSource).replace(/^export /,'');
@@ -59,7 +57,6 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  const invoke=async(method,data)=>{calls.push({method,data});return override?override(method,data,standard):standard(method,data);};
  const conversationSelection=loadConversationSelection({react:{useState,useRef,useEffect},storage});
  const loadedNavigation=new Map();
- const operations={exports:{}};
  const guideProgress={exports:{}};new Function('module','exports','localStorage',guideProgressCompiled)(guideProgress,guideProgress.exports,storage);
  const preferences={exports:{}};new Function('exports','localStorage',preferencesCompiled)(preferences.exports,storage);
  function loadNavigation(file){
@@ -71,8 +68,9 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
    throw Error('Unexpected workflow-navigation dependency '+file+': '+name);
   },module,module.exports,window,{randomUUID});return module.exports;
  }
+ const operationDiagnostics=loadOperationDiagnostics(invoke);
  const require=name=>{
-  if(name==='../api/operation-diagnostics')return operations.exports;
+  if(name==='../api/operation-diagnostics')return operationDiagnostics;
   if(name==='../ui/preference-storage')return preferences.exports;
   if(name==='../ui/ConfirmDialog')return {useConfirm:()=>async()=>true,ConfirmDialog:'./ConfirmDialog'};
   if(name==='../ui/Toast')return {useToast:()=>toast};
@@ -119,7 +117,6 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  };
  const module={exports:{}},document={documentElement:{dataset:{},style:{setProperty(){}}},addEventListener(){},removeEventListener(){},querySelector(){return null;}};
  const window={innerWidth:width,dispatchEvent(){},addEventListener(){},removeEventListener(){},studio:{invoke,onEvent:fn=>{listeners.push(fn);return()=>listeners.splice(listeners.indexOf(fn),1);}}};
- new Function('require','exports','window',operationsCompiled)(name=>name==='./studio'?{invoke}:{version:packageVersion},operations.exports,window);
  const layout={exports:{}};new Function('require','exports','window',layoutCompiled)(require,layout.exports,window);
  let intervalId=0;
  const intervals=new Map(),addInterval=(callback,delay)=>{const id=++intervalId;intervals.set(id,{callback,delay});return id;};

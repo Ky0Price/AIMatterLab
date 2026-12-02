@@ -1,4 +1,4 @@
-import {frontendComponentLoader,loadFrontendI18n} from './frontend-component-loader.mjs';
+import {frontendComponentLoader,loadFrontendI18n,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 import fs from 'node:fs';
 import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
@@ -17,6 +17,6 @@ export function diagnosticComponents(){
   return component.exports;
  }
  const notice=load('../../frontend/ui/Notice.tsx',{'lucide-react':icons,'./i18n':i18n});
- const component=load('../../frontend/features/diagnostics/DiagnosticNotice.tsx',{'./ui-diagnostics.mjs':diagnostics,'./repair-request.mjs':repair,'../../../contracts/agent/transcript-sanitizer.mjs':transcript,'../../ui/i18n':i18n,'../../ui/Notice':notice,'../../ui/Disclosure':frontendComponentLoader()('frontend/ui/Disclosure.tsx')});
+ const component=load('../../frontend/features/diagnostics/DiagnosticNotice.tsx',{'../../api/operation-diagnostics':loadOperationDiagnostics(),'./ui-diagnostics.mjs':diagnostics,'./repair-request.mjs':repair,'../../../contracts/agent/transcript-sanitizer.mjs':transcript,'../../ui/i18n':i18n,'../../ui/Notice':notice,'../../ui/Disclosure':frontendComponentLoader()('frontend/ui/Disclosure.tsx')});
  return {...component,setLanguage:i18n.setLanguage};
 }

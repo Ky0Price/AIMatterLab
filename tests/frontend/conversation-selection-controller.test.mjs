@@ -89,7 +89,9 @@ test('fresh failure and failed rollback retain the exact retry mode and seed wit
 
 test('saved selection failures report through the shell gate while storage failures never block owner changes',async()=>{
  const failure=Error('selection rejected'),errors=[],h=conversationSelectionHarness({ports:{invoke:()=>Promise.reject(failure),onSelectionError:error=>errors.push(error)}});
- await h.current().chooseConversation(conversation('codex','rejected'));assert.deepEqual(errors,[failure]);assert.deepEqual(h.errors,[]);assert.equal(h.current().sessionSelection,undefined);
+ await h.current().chooseConversation(conversation('codex','rejected'));
+ assert.equal(errors.length,1);assert.equal(errors[0].message,failure.message);assert.equal(errors[0].stack,failure.stack);assert.equal(errors[0].cause,failure);
+ assert.deepEqual(h.errors,[]);assert.equal(h.current().sessionSelection,undefined);
  const storage={getItem(){throw Error('unavailable');},setItem(){throw Error('quota');},removeItem(){throw Error('unavailable');}},local=conversationSelectionHarness({storage}),selected=conversation('qwen','local');
  local.current().conversationChanged(selected);local.render();assert.equal(local.current().selectedConversationRef.current,selected);assert.equal(local.current().selectedConversationId,selected.id);local.current().conversationChanged(null);local.render();assert.equal(local.current().selectedConversationRef.current,null);assert.deepEqual(local.errors,[]);
 });

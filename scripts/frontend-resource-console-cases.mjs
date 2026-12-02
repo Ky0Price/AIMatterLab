@@ -180,7 +180,9 @@ export async function frontendResourceConsoleCases({check}) {
     await page.evaluate(()=>{
       const f=window.__test,standard=window.studio.invoke,local=f.consoleSnapshot.resources[2];
       local.localGeneration=null;local.service.status='offline';
+      f.consoleDiagnostics=[];
       window.studio.invoke=async(method,data)=>{
+        if(method==='diagnostics.frontendError'){f.consoleDiagnostics.push(data);return {recorded:true};}
         if(f.failConsoleRead&&['compute.console.snapshot','compute.console.refresh'].includes(method))throw Error('Synthetic status failure');
         if(f.holdConsoleRead&&method==='compute.console.refresh')await new Promise(resolve=>{f.finishConsoleRead=resolve;});
         return standard(method,data);
@@ -198,6 +200,8 @@ export async function frontendResourceConsoleCases({check}) {
     assert.equal(await refresh.count(),1);
     assert.equal(await console.locator('.compute-console-heading').getByTestId('compute-console-refresh').count(),0);
     assert.match(await error.innerText(),/暂时无法获取最新状态；保留最近观测。/);
+    assert.match(await error.innerText(),/@compute\.console-refresh-detail\]/);
+    assert.deepEqual(await page.evaluate(()=>window.__test.consoleDiagnostics),[{edgeId:'compute.console-refresh-detail',message:'Synthetic status failure'}]);
     assert.equal(await console.getAttribute('data-observation'),'stale');
     assert.equal(await local.getAttribute('aria-current'),'true');
     assert.equal(await console.locator('.compute-console-heading time').getAttribute('datetime'),timestamp);

@@ -1,6 +1,23 @@
 # AIMatterLab 开发者接入指南
 
-本目录保存面向其他软件开发者的接入说明和 Agent skill。工具接入以 [软件规范](../docs/software-specification.md) 为依据：满足 AIMatterLab 的工具定义，能够完成安装并通过测试用例。
+本目录保存前端核验标准、外部工具接入指南和 Agent skill。工具接入以 [软件规范](../docs/software-specification.md) 为依据：满足 AIMatterLab 的工具定义，能够完成安装并通过测试用例。
+
+## 前端状态机与核验
+
+在浏览器离线打开[前端状态机画布](frontend-state-machine.html)。用节点核对界面可见内容和可用动作，用连线核对操作前置条件、结果及对应源码。为受影响的连线分别走查正常路径和可触发的失败、恢复分支，可从画布导出记录。实拍用例与证据的组织方式见[控件走查说明](../docs/development/frontend-button-review-20261201.md)。
+
+每次修改前端，先核对受影响的状态、连线、前置条件、结果和源码定位，更新对应模型，再重新生成画布。模型从[历史状态机索引](../docs/development/frontend-state-machine-20261201.json)与[当前修订脚本](../scripts/fsm/)合成。页面或行为变化记入对应的 `scripts/fsm/revise-*.mjs`。从包含历史基线提交的源码工作树运行以下命令，并将模型修改和生成的画布一并纳入改动。
+
+```powershell
+pnpm run build:frontend-fsm
+pnpm run check:frontend-fsm
+```
+
+`check:frontend-fsm` 逐字节核对重新生成的画布，源代码 CI 也会核对画布的输入摘要。`pnpm run review:frontend-fsm` 生成可带隔离实拍的本地走查副本，保存到 `validation/local/fsm-review/`。仓库中的画布发布源码、条件和连线，点击验证结果保存在走查记录中。
+
+已接入报错定位的交互使用 `版本号@操作 ID`，例如 `0.2.17@conversation.rename`。把报错编号、末尾带编号的报错文本，或单独的 `conversation.rename` 粘贴到画布搜索框并按 Enter，即可打开对应连线，查看触发动作和源码。分享交互时可使用连线详情中的「操作链接」。同一个用户动作的 ID 由[操作索引](../contracts/frontend/operation-edges.json)维护，更新控件名称、文案、源码位置或版本号时沿用 ID，并更新索引中的连线定位。新的操作用新 ID。移除操作后，用报错版本对应的 Git 源码查阅当时的画布。桌面主进程把诊断写入该用户配置目录下的 `diagnostics/frontend-errors.jsonl`，包含版本、操作 ID、时间和处理后的报错信息。
+
+在负责该操作的异步调用或 `catch` 中，通过 `markOperationError` 附上操作 ID，或通过 `operationErrorMessage` 生成带编号的提示。启动和独立轮询的错误沿用各自的诊断上下文。接入后复查同一操作的成功和失败路径，并用失败编号回查画布中的连线。 [报错定位实现](../frontend/api/operation-diagnostics.ts)
 
 ## 从示例走通第一次接入
 

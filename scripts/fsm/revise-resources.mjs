@@ -76,10 +76,16 @@ export function reviseResources(graph) {
   const connections = marker => source('features/compute/ComputeConnectionChooser.tsx',marker);
   rename('ops.chooser','添加 SSH 集群','手动填写 SSH',connections('data-testid="compute-choice-ssh"'));
   rename('ops.chooser','导入已有连接','导入已有 SSH',connections('data-testid="compute-import-ssh"'));
+  const connectSaved=connections("'saved-ssh':'saved-wsl'");
+  const sshConnect=owner.get('ops.chooser').edges.find(e=>e.button==='连接／恢复 SSH 连接／查看连接');
+  for(const item of sshConnect.cases)Object.assign(item,{when:'列表显示保存的 SSH 档案，且对应连接按钮可用。',src:connectSaved});
+  add('ops.chooser','ops.wsl.loading','连接本地 WSL','action','列表显示保存的 WSL 档案，且该行的「连接」按钮可用。','按该行的档案 ID 和版本读取连接。收到匹配回执后进入 WSL 连接向导；读取失败时留在选择器并显示原因。',connectSaved);
   const imports = owner.get('ops.chooser').edges.find(e => e.button === '导入已有 SSH');
   for (const c of imports.cases) Object.assign(c,{when:'普通连接选择器或 SSH 引导中，连接列表已就绪。',gain:'只读查询本机已有 SSH 来源，随后选择一项填入表单。'});
   const resources = marker => source('features/compute/ComputeResourceConsole.tsx',marker);
   rename('ops.resources','重试','重试读取状态',resources('const refreshStatus='));
+  Object.assign(variant('ops.resources.readError'),{see:'无法读取计算资源状态。手动刷新失败时显示该操作的报错编号。'});
+  Object.assign(variant('ops.resources.stale'),{see:'保留上次观测；实时状态不可用。手动刷新失败时显示该操作的报错编号。'});
   for (const state of graph.states.filter(s => s.id.startsWith('ops.cluster'))) {
     const step = source('features/cluster/ClusterPage.tsx','data-testid={\'cluster-ready-\'+key}');
     for (const [old,label] of [['SSH 连接／SSH 认证','SSH 连接'],['环境探测／调度器探测','环境探测'],['队列与环境／队列策略','队列与环境']]) rename(state.id,old,label,step);
@@ -274,10 +280,10 @@ export function reviseResources(graph) {
   // Remap baseline receipts for rows replaced or split by the current controls.
   const migrated = new Map([
     ['frontend/features/tools/SkillsWorkbench.tsx:55',skills('data-testid="scientific-resources-error"')],
-    ['frontend/features/compute/ComputeResourceConsole.tsx:88',resources("nextError='无法读取计算资源状态。'")],
+    ['frontend/features/compute/ComputeResourceConsole.tsx:88',resources('nextError={reference:')],
     ['frontend/features/compute/ComputeResourceConsole.tsx:160',resources('const refreshStatus=')],
     ['frontend/features/compute/ComputeResourceConsole.tsx:165',resources('<Notice severity="warning" data-testid="compute-console-read-error"')],
-    ['frontend/features/compute/ComputeResourceConsole.tsx:166',resources('<ErrorState title={error} data-testid="compute-console-read-error"')],
+    ['frontend/features/compute/ComputeResourceConsole.tsx:166',resources('<ErrorState title={\'无法读取计算资源状态。\'+readReference}')],
     ['frontend/features/cluster/ClusterPage.tsx:310',source('features/cluster/ClusterPage.tsx','{moreSections.map')],
     ['frontend/features/onboarding/SetupAssistant.tsx:126',tour],
     ['frontend/features/onboarding/SetupAssistant.tsx:129',tabSrc],

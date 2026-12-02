@@ -52,6 +52,7 @@ import type {SessionSelection} from './useConversationSelection';
 
 import type {ComputeResourceState} from '../../../contracts/dto/compute';
 import {invoke} from '../../api/studio';
+import {markOperationError,operationErrorMessage,type OperationId} from '../../api/operation-diagnostics';
 import {conversationHistory,hasConversationHistory} from '../../api/conversation-history';
 import type {ConversationAnchor,ConversationHistoryPage,ConversationHistoryTarget} from '../../../contracts/dto/conversation-history';
 import MessageSelectionMenu from './MessageSelectionMenu';
@@ -64,7 +65,7 @@ type ModelCall={requestId:string;provider:AgentProvider;model:string;threadId:st
 type Message=ChatMessageValue;
 type DraftSnapshot=ReturnType<ReturnType<typeof createComposerDrafts>['capture']>;
 type FollowUpAction='queue'|'steer';
-type SendFlight={owner:symbol;provider:AgentProvider;threadId:string|null;turnId:string|null;phase:'preparing'|'submitted';cancelled:boolean;interrupting:boolean;interruptSent:boolean;settled:boolean;draftAccepted:boolean;manual:boolean;current:()=>boolean;draft:DraftSnapshot;text:string};
+type SendFlight={owner:symbol;provider:AgentProvider;threadId:string|null;turnId:string|null;acknowledgedTurnId?:string;operation?:OperationId;stopOperation?:OperationId;phase:'preparing'|'submitted';cancelled:boolean;interrupting:boolean;interruptSent:boolean;settled:boolean;draftAccepted:boolean;manual:boolean;current:()=>boolean;draft:DraftSnapshot;text:string};
 type HistoryLoad={provider:AgentProvider;threadId:string;projectId?:string;status:'loading'|'failed';error?:string};
 type HistoryPageOperation='older'|'latest'|'locate';
 type SessionTurn={threadId:string;busy:boolean;turnId:string|null;requests?:RpcEvent[]};
@@ -169,7 +170,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
  const [historyLoad,setHistoryLoad]=useState<HistoryLoad|null>(null);
  const historyEnabled=hasConversationHistory();
  const [savedHistoryPage,setSavedHistoryPage]=useState<ConversationHistoryPage|null>(null);
- const [paging,setPaging]=useState<HistoryPageOperation|null>(null),[latestHistoryFailed,setLatestHistoryFailed]=useState(false);
+ const [paging,setPaging]=useState<HistoryPageOperation|null>(null),[latestHistoryError,setLatestHistoryError]=useState('');
  const historyBottomButton=useRef<HTMLButtonElement>(null);
  const [historyJump,setHistoryJump]=useState<ConversationHistoryTarget & {align?:ScrollLogicalPosition}>();
  const readingFiles=useRef(new Set<unknown>()),previewRequest=useRef(0);
@@ -179,7 +180,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   const scope=drafts.attachmentOwner(),key=JSON.stringify(scope),ticket=++previewRequest.current;
   try{const value=await invoke<ChatAttachmentPreview>('agent.attachments.preview',{...scope,id:file.id});
    if(mounted.current&&ticket===previewRequest.current&&key===JSON.stringify(drafts.attachmentOwner()))setFilePreview({scope:key,value});
-  }catch(error){if(mounted.current&&key===JSON.stringify(drafts.attachmentOwner()))messageCallbacks.current.onError(error);}
+  }catch(error){if(mounted.current&&key===JSON.stringify(drafts.attachmentOwner()))messageCallbacks.current.onError(markOperationError('chat.attachment-preview',error));}
  }
  async function importFiles(selection:File[]){
   const snapshot=drafts.capture(),scope=drafts.attachmentOwner();
@@ -192,7 +193,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
    if(!mounted.current)return;
    const refs=await invoke<ChatAttachmentRef[]>('agent.attachments.import',{...scope,files});
    if(mounted.current&&!drafts.addToSnapshot(snapshot,refs)&&snapshot.entry===drafts.capture().entry)setSendNotice(t('对话已变化。请重新选取附件。'));
-  }catch(error){if(mounted.current&&snapshot.entry===drafts.capture().entry)setSendNotice(error instanceof Error?error.message:String(error));}
+  }catch(error){if(mounted.current&&snapshot.entry===drafts.capture().entry)setSendNotice(operationErrorMessage('chat.attachment-import',error));}
   finally{readingFiles.current.delete(snapshot.entry);if(mounted.current)refreshFiles();}
  }
  const historyOperation=useRef<{kind:HistoryPageOperation}|null>(null);
@@ -215,7 +216,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
      const state=receipt.state==='observed'&&receipt.jobId?'submitted':receipt.state==='unconfirmed'?'unknown':receipt.state==='not_started'?'notStarted':message.activity.state;
      return {...message,activity:{...message.activity,state,originalRun:{...ref,jobId:receipt.jobId,reconciliationEvidence:receipt.reconciliationEvidence},...(state==='submitted'?{summary:'调度器已确认作业号',hint:undefined}:state==='unknown'?{summary:'提交结果待核对',hint:'请先核对原作业或操作记录，避免重复执行。'}:{})}};
     }));
-   }catch(error){if(originalRunReads.current.get(ref.toolCallId)===ticket&&mounted.current)messageCallbacks.current.onError(error);return;}
+   }catch(error){if(originalRunReads.current.get(ref.toolCallId)===ticket&&mounted.current)messageCallbacks.current.onError(markOperationError('chat.open-original-run',error));return;}
    finally{if(originalRunReads.current.get(ref.toolCallId)===ticket)originalRunReads.current.delete(ref.toolCallId);}
   }
   if(!ref?.toolCallId||verifiedSourceId)messageCallbacks.current.onOpenOriginalRun?.(id,ref,verifiedSourceId);
@@ -279,10 +280,10 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   const visible=()=>activeSend.current===flight&&providerRef.current===flight.provider&&threadRef.current===flight.threadId;
   flight.interrupting=true;if(visible())setStopStatus('stopping');
   try{await invoke('agent.rpc',{provider:flight.provider,method:'turn/interrupt',params:{threadId:flight.threadId,turnId:flight.turnId}});flight.interruptSent=true;}
-  catch(error){if(visible()){setStopStatus('unknown');setSendNotice(t('停止结果尚未确认，可再次请求停止。'));messageCallbacks.current.onError(error);}}
+  catch(error){if(visible()){setStopStatus('unknown');setSendNotice(t('停止结果尚未确认，可再次请求停止。'));messageCallbacks.current.onError(flight.stopOperation?markOperationError(flight.stopOperation,error):error);}}
   finally{flight.interrupting=false;}
  }
- async function stopViewedTurn(){
+ async function stopViewedTurn(operation:OperationId){
   const threadId=threadRef.current,turnId=threadId&&displayedTurnId(threadId),selectedProvider=providerRef.current,seq=selectionSeq.current;
   if(!threadId||!turnId||viewedStop.current?.threadId===threadId&&viewedStop.current.turnId===turnId)return;
   const owner={threadId,turnId};
@@ -293,14 +294,15 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
    if(viewedStop.current!==owner)return;
    viewedStop.current=null;
    if(seq===selectionSeq.current&&threadId===threadRef.current&&selectedProvider===providerRef.current&&displayedTurnId(threadId)===turnId){
-    setStopStatus('unknown');setSendNotice(t('停止结果尚未确认，可再次请求停止。'));messageCallbacks.current.onError(error);
+    setStopStatus('unknown');setSendNotice(t('停止结果尚未确认，可再次请求停止。'));messageCallbacks.current.onError(markOperationError(operation,error));
    }
   }
  }
- function stopSend(){
+ function stopSend(operation:OperationId){
   const flight=activeSend.current;
-  if(!flight){void stopViewedTurn();return;}
+  if(!flight){void stopViewedTurn(operation);return;}
   flight.cancelled=true;
+  flight.stopOperation=operation;
   if(flight.phase==='preparing'){
    if(flight.current())drafts.retain(flight.draft,flight.text);
    releaseSend(flight);setBusy(false);setStopStatus(null);showToast({message:t('已取消发送准备，草稿已保留。')});return;
@@ -308,7 +310,17 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   if(!flight.turnId){setStopStatus('waiting');return;}
   void interruptFlight(flight);
  }
- async function retryHistory(){if(!historyLoad||applying||connecting)return;const target=historyLoad,seq=++selectionSeq.current,different=target.provider!==providerRef.current;setHistoryLoad({...target,status:'loading',error:undefined});if(different&&!await selectProvider(target.provider,seq)){if(seq===selectionSeq.current)setHistoryLoad({...target,status:'failed',error:t('连接尚未恢复，请连接服务商后重试。')});return;}if(!API_PROVIDER_GROUPS.includes(target.provider)&&!await connect(false,seq,false,target.threadId)){if(seq===selectionSeq.current)setHistoryLoad({...target,status:'failed',error:t('连接尚未恢复，请连接服务商后重试。')});return;}if(seq===selectionSeq.current)await resume(target.threadId,seq,target.projectId);}
+ async function retryHistory(){
+  if(!historyLoad||applying||connecting)return;
+  const operation='chat.history-reload';
+  const target=historyLoad,seq=++selectionSeq.current,different=target.provider!==providerRef.current;
+  setHistoryLoad({...target,status:'loading',error:undefined});
+  if(different&&!await selectProvider(target.provider,seq,true,operation)||!API_PROVIDER_GROUPS.includes(target.provider)&&!await connect(false,seq,false,target.threadId,operation)){
+   if(seq===selectionSeq.current)setHistoryLoad({...target,status:'failed',error:t('连接尚未恢复，请连接服务商后重试。')});
+   return;
+  }
+  if(seq===selectionSeq.current)await resume(target.threadId,seq,target.projectId,false,false,operation);
+ }
  const [requests,applyRequests]=useState<RpcEvent[]>([]),[answers,setAnswers]=useState<Record<string,Record<string,{value:string;option:boolean}>>>({}),[responding,setResponding]=useState<Set<string>>(new Set());
  const [missingToolProgress,setMissingToolProgress]=useState<{id:string;value:QuestionProgress}|null>(null);
  const missingToolRef=useRef(missingWorkflowToolQuestion);missingToolRef.current=missingWorkflowToolQuestion;
@@ -439,14 +451,14 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   if(anchor.conversationId!==historyConversationId){onOpenHistoryLocation?.(anchor);return;}
   setHistoryJump({...anchor,nonce:crypto.randomUUID()});
  }
- async function loadHistoryPage(kind:HistoryPageOperation,anchor?:ConversationAnchor){
+ async function loadHistoryPage(kind:HistoryPageOperation,anchor?:ConversationAnchor,edge?:OperationId){
   if(!historyConversationId||kind==='older'&&!historyPage?.before||kind!=='locate'&&historyOperation.current)return;
   const operation={kind},current=historyCurrent();
   historyOperation.current=operation;
   const before=kind==='older'?historyPage?.before||undefined:undefined;
   const liveAtStart=kind==='locate'||kind==='latest'?new Map(messages.map(message=>[messageKey(message),message])):null;
   if(kind==='older'){followScroll.current=false;setFollowing(false);saveReadingPosition();}
-  setPaging(kind);setLatestHistoryFailed(false);
+  setPaging(kind);setLatestHistoryError('');
   try{
    const next=anchor?await conversationHistory.locate(anchor):await conversationHistory.page({conversationId:historyConversationId,before});
    if(!current()||operation!==historyOperation.current)return;
@@ -459,8 +471,8 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
    if(kind==='latest')followLatest();
   }catch(error){
    if(current()&&operation===historyOperation.current){
-    if(kind==='latest')setLatestHistoryFailed(true);
-    else{setHistoryJump(undefined);onError(error);}
+    if(kind==='latest')setLatestHistoryError(edge?operationErrorMessage(edge,error,t('最新记录暂时无法读取。')):t('最新记录暂时无法读取。'));
+    else{setHistoryJump(undefined);onError(edge?markOperationError(edge,error):error);}
    }
   }finally{
    if(operation===historyOperation.current){historyOperation.current=null;if(current())setPaging(null);}
@@ -527,7 +539,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
     if(sessionPendingRef.current)return;const p=event.params,c=p.conversation;if(threadRef.current!==p.oldThreadId&&pendingResume.current!==p.oldThreadId)return;
     if(pendingResume.current===p.oldThreadId)pendingResume.current=c.threadId;
     threadRef.current=c.threadId;setThread(c.threadId);setWorkflowId(p.taskId);setTurn(null);observedTurn.current=null;settledTurns.current.clear();viewedStop.current=null;setUsage(null);setRequests([]);setAutoSkillStatus(null);
-    const flight=activeSend.current;if(flight&&flight.threadId===p.oldThreadId){flight.threadId=c.threadId;flight.turnId=null;}
+    const flight=activeSend.current;if(flight&&flight.threadId===p.oldThreadId){flight.threadId=c.threadId;flight.turnId=null;flight.acknowledgedTurnId=undefined;}
     setMessages(old=>old.filter(message=>message.role==='user').slice(-1).map(message=>({...message,files:attachmentsAfterReplacement(message.files,p.uploadsRetained===true)})));
     const call=modelCallRef.current;if(call&&call.threadId===p.oldThreadId){call.threadId=c.threadId;call.turnId=null;call.output=false;setModelCall({...call});}
     setThreads(old=>[{...c,id:c.threadId},...old.filter(row=>row.id!==p.oldThreadId&&row.id!==c.threadId)]);conversationRef.current?.(c,sessionNonceRef.current);return;
@@ -637,10 +649,22 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
     }
     if(interrupted){setSendNotice('');showToast({message:t('已停止当前回复。')});}
     else if(stopping)setSendNotice('');
-    if(!interrupted&&p.turn.error)messageCallbacks.current.onError(p.turn.error.message||p.turn.error);
+    if(!interrupted&&p.turn.error){
+     const operation=!stopping&&flight?.provider===eventProvider&&flight.threadId===p.threadId&&flight.acknowledgedTurnId===id?flight.operation:undefined;
+     const error=p.turn.error.message||p.turn.error;
+     messageCallbacks.current.onError(operation?markOperationError(operation,error):error);
+    }
     return;
    }
-   if(event.method==='error'){if(p.willRetry===true){const call=modelCallRef.current;if(call&&call.threadId===p.threadId&&call.turnId===p.turnId)setRetrying({threadId:p.threadId,turnId:p.turnId});return;}setRetrying(null);const call=modelCallRef.current;if(call&&call.threadId===p.threadId&&call.turnId===p.turnId){call.status='failed';setModelCall({...call});}onError(p.error?.message||JSON.stringify(p));}
+   if(event.method==='error'){
+    const call=modelCallRef.current;
+    if(p.willRetry===true){if(call&&call.threadId===p.threadId&&call.turnId===p.turnId)setRetrying({threadId:p.threadId,turnId:p.turnId});return;}
+    setRetrying(null);
+    if(call&&call.threadId===p.threadId&&call.turnId===p.turnId){call.status='failed';setModelCall({...call});}
+    const flight=activeSend.current,operation=p.turnId&&flight?.provider===eventProvider&&!flight.cancelled&&flight.threadId===p.threadId&&flight.acknowledgedTurnId===p.turnId?flight.operation:undefined;
+    const error=p.error?.message||JSON.stringify(p);
+    onError(operation?markOperationError(operation,error):error);
+   }
    if(event.method==='account/updated')void refreshAccount();
    if(event.method==='studio/codexDisconnected'){leaveDisplayedTurn();setRequests([]);modelCallRef.current=null;setModelCall(null);setConnected(false);setVersionWarning(null);const message=p.code==='STUDIO_CODEX_UNSCOPED_TOOL'?'AIMatterLab 隔离已阻止未授权工具'+(typeof p.tool==='string'&&/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(p.tool)?' · '+p.tool:'')+'；流程与草稿已保留，请显式重连并核对结果后再发送。':'Agent 连接已断开，请重新连接';setTools(previous=>({status:'blocked',count:0,message,...previous.managedTools?{managedCompute:true,managedTools:{status:'not_run',count:0}}:{}}));if(p.code==='STUDIO_CODEX_UNSCOPED_TOOL')messageCallbacks.current.onError(message);}
   });return()=>{mounted.current=false;clearPendingDeltas();selectionSeq.current++;unsubscribe?.();};
@@ -654,9 +678,9 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
  async function importExisting(){
   const selectedProvider=providerRef.current,seq=selectionSeq.current,request=++externalSeq.current;setImportOpen(true);setImportLoading(true);
   const current=()=>request===externalSeq.current&&seq===selectionSeq.current&&selectedProvider===providerRef.current;
-  try{const result=await invoke('agent.rpc',{provider:selectedProvider,method:'thread/list',params:{limit:20}});if(current())setExternalThreads(result.data||[]);}catch(error){if(current())onError(error);}finally{if(current())setImportLoading(false);}
+  try{const result=await invoke('agent.rpc',{provider:selectedProvider,method:'thread/list',params:{limit:20}});if(current())setExternalThreads(result.data||[]);}catch(error){if(current())onError(markOperationError('chat.import-list',error));}finally{if(current())setImportLoading(false);}
  }
-  function connect(repairTools:NonNullable<AgentConnectRequest['repairTools']>=false,seq=selectionSeq.current,showLogin=false,expectedThreadId=threadRef.current):Promise<boolean>{
+ function connect(repairTools:NonNullable<AgentConnectRequest['repairTools']>=false,seq=selectionSeq.current,showLogin=false,expectedThreadId=threadRef.current,operation?:OperationId):Promise<boolean>{
   const selectedProvider=providerRef.current,nonce=sessionNonceRef.current,current=()=>seq===selectionSeq.current&&selectedProvider===providerRef.current&&nonce===sessionNonceRef.current;
   const apiThread=API_PROVIDER_GROUPS.includes(selectedProvider)?expectedThreadId:null;
   const selectedRpc=(method:string,params?:any)=>invoke<any>('agent.rpc',{provider:selectedProvider,method,params});
@@ -701,9 +725,13 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
     if(!current())return false;
     if(providerAccountState(selectedProvider,observed)==='missing'){openAccounts();return false;}
    }
-   if(apiThread)setSendNotice(redactTranscriptText(error instanceof Error?error.message:String(error)));
-   else if(selectedProvider!=='codex'&&authError)setNeedsAuth(true);
-   else onError(error);
+   if(apiThread){
+    const message=redactTranscriptText(error instanceof Error?error.message:String(error));
+    setSendNotice(operation?operationErrorMessage(operation,error,message):message);
+   }else if(selectedProvider!=='codex'&&authError){
+    if(operation)markOperationError(operation,error);
+    setNeedsAuth(true);
+   }else onError(operation?markOperationError(operation,error):error);
    return false;
   }finally{if(connectionOwner.current===owner){connectionOwner.current=null;setConnecting(false);}}
  })();owner.promise=promise;return promise;
@@ -733,23 +761,24 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   if(!selectedLocalConversation&&!sessionSelection?.conversation&&!threadRef.current&&!drafts.text()&&!busy&&!connecting&&!applying&&providerRef.current!==setupProviderChoice.provider)
    void selectProvider(setupProviderChoice.provider,undefined,false);
  },[setupProviderChoice?.nonce]);
- async function selectProvider(value:AgentProvider,selectedSeq?:number,persist=true){
+ async function selectProvider(value:AgentProvider,selectedSeq?:number,persist=true,operation?:OperationId){
   const managed=selectedSeq!==undefined,seq=selectedSeq??++selectionSeq.current;
   if(!managed&&connecting)return false;providerTouched.current=true;
   setRecovery(null);pendingResume.current=null;
   const current=()=>seq===selectionSeq.current;
   setVersionWarning(null);
-  try{setNeedsAuth(false);if(!managed)await invoke('conversation.select',{new:true,provider:value});if(!current())return false;if(persist&&!managed)await invoke('settings',{agentProvider:value});if(!current())return false;}catch(e){if(current())onError(e);return false;}
+  try{setNeedsAuth(false);if(!managed)await invoke('conversation.select',{new:true,provider:value});if(!current())return false;if(persist&&!managed)await invoke('settings',{agentProvider:value});if(!current())return false;}catch(e){if(current())onError(operation?markOperationError(operation,e):e);return false;}
   leaveDisplayedTurn();
   autoReconnectOnNew.current=false;pendingSetupProvider.current=null;modelCallRef.current=null;setModelCall(null);if(!managed)selectDraft(value);providerRef.current=value;setProvider(value);attachmentClearRef.current?.();setAutoSkillStatus(null);setTurn(null);setAnswers({});setTools({status:'not_run',count:0});setConnected(false);setModels([]);setModel('');setThread(null);threadRef.current=null;setThreads([]);setMessages([]);if(!managed)setHistoryLoad(null);setRequests([]);setUsage(null);setAccount(null);setImportOpen(false);setExternalThreads([]);setImportLoading(false);externalSeq.current++;setOptions(false);setLogin(false);setEffort(storedPreference('studio.effort.'+value)||'');setWorkflowId(null);setNewWorkflow(false);if(!managed)conversationRef.current?.(null,sessionNonceRef.current);return true;
  }
  async function selectModel(value:string,level?:string){
+  const operation=level===undefined?'chat.model':'chat.effort';
   const entry=models.find(item=>item.model===value);
   const pending=modelChange.current;
   if(!entry||!connected||busy||connecting||applying||sessionPendingRef.current)return;
   if(pending&&pending.provider===providerRef.current&&pending.sequence===selectionSeq.current&&pending.nonce===sessionNonceRef.current)return;
   if(threadRef.current&&currentModel?.profileId&&entry.profileId!==currentModel.profileId){
-   onError(t('现有对话不能切换 API 服务商，请新建对话以保护历史记录。'));return;
+   onError(markOperationError(operation,t('现有对话不能切换 API 服务商，请新建对话以保护历史记录。')));return;
   }
   if(level!==undefined&&!entry.supportedReasoningEfforts?.some((e:{reasoningEffort:string})=>e.reasoningEffort===level))return;
   const owner=providerRef.current,sequence=selectionSeq.current,nonce=sessionNonceRef.current;
@@ -772,14 +801,14 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
    if(changed){modelCallRef.current=null;setModelCall(null);}
    modelRef.current=value;effortRef.current=nextEffort;
    setModel(value);setEffort(nextEffort);
-   if(level!==undefined&&nextEffort!==level){onError(t('模型支持的推理强度已更新，请重新选择。'));return;}
+   if(level!==undefined&&nextEffort!==level){onError(markOperationError(operation,t('模型支持的推理强度已更新，请重新选择。')));return;}
    if(pendingDefaults)acceptDefaults(value,nextEffort);
-  }catch(error){if(current())onError(error);}
+  }catch(error){if(current())onError(markOperationError(operation,error));}
   finally{
    if(modelChange.current===ticket){modelChange.current=null;if(remoteChange&&mounted.current)setChangingModel(null);}
   }
  }
- async function resume(id:string,seq=++selectionSeq.current,selectedProject=projectId,rebuild=false,readOnly=false){
+ async function resume(id:string,seq=++selectionSeq.current,selectedProject=projectId,rebuild=false,readOnly=false,operation?:OperationId){
   attachmentClearRef.current?.();const selectedProvider=providerRef.current,nonce=sessionNonceRef.current,current=()=>seq===selectionSeq.current&&selectedProvider===providerRef.current&&nonce===sessionNonceRef.current;
   const localApiStored=!rebuild&&(API_PROVIDER_GROUPS.includes(selectedProvider)||historyEnabled&&selectedProvider==='deepseek');
   const localHistory=localApiStored||!rebuild&&historyEnabled&&readOnly;
@@ -836,12 +865,16 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
     setRequests(requests);
    }else if(!active?.busy)forgetQuestions(selectedProvider,id);
    setThread(id);threadRef.current=id;setSavedHistoryPage(page);setMessages(live=>mergeResumedMessages(list,live));setHistoryLoad(null);setWorkflowId(conversation.taskId);setThreads(old=>[{id, name:conversation.name},...old.filter(value=>value.id!==id&&value.id!==originalId)]);setImportOpen(false);conversationRef.current?.(conversation,nonce);
-  }catch(e){if(current()){const error=redactTranscriptText(e instanceof Error?e.message:String(e));if(rebuild)setRecovery({threadId:pendingResume.current||id,error});else setHistoryLoad({provider:selectedProvider,threadId:id,projectId:selectedProject,status:'failed',error});}}finally{if(current()){pendingResume.current=null;selectionPending.current=false;setApplying(false);}}
+  }catch(e){if(current()){
+   const message=redactTranscriptText(e instanceof Error?e.message:String(e));
+   const error=operation?operationErrorMessage(operation,e,message):message;
+   if(rebuild)setRecovery({threadId:pendingResume.current||id,error});else setHistoryLoad({provider:selectedProvider,threadId:id,projectId:selectedProject,status:'failed',error});
+  }}finally{if(current()){pendingResume.current=null;selectionPending.current=false;setApplying(false);}}
  }
  useEffect(()=>{
   if(!sessionSelection||handledSelection.current===sessionSelection.nonce)return;handledSelection.current=sessionSelection.nonce;const seq=++selectionSeq.current;
   leaveDisplayedTurn();
-  historyOperation.current=null;setSavedHistoryPage(null);setPaging(null);setLatestHistoryFailed(false);setHistoryJump(undefined);
+  historyOperation.current=null;setSavedHistoryPage(null);setPaging(null);setLatestHistoryError('');setHistoryJump(undefined);
   if(sessionSelection.conversation){
    const selected=sessionSelection.conversation,owner=drafts.attachmentOwner();
    if(sessionSelection.adoptedDraftId&&owner.provider===selected.provider&&!owner.threadId&&owner.draftId===sessionSelection.adoptedDraftId)drafts.rebind(drafts.capture(),selected.threadId);
@@ -874,6 +907,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   if(pendingDefaults)return;
   const reconnectHistory=localApiThread&&(!connected||!models.length);
   const draft=drafts.capture(),manual=textOverride===undefined,fileRefs=manual?draft.files:[];
+  const operation=manual?(newWorkflow?'chat.send-new-workflow':'chat.send'):undefined;
   if(modelRejectsImages&&fileRefs.some(file=>file.kind==='image')){setSendNotice(t('当前模型仅支持文字，请更换模型或移除图片。'));return;}
   if(readingFiles.current.has(draft.entry))return;
   const text=textOverride??(draft.text.trim()?draft.text:attachmentPrompt(fileRefs));if(needsAuth&&!reconnectHistory){openAccounts();return;}if(!text.trim()||busy||observedTurn.current?.busy||requestsRef.current.some(isUserInputRequest)||sendOwner.current||activeSend.current)return;
@@ -888,7 +922,10 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
    acquiring=turnTerminal&&resource?.kind==='ssh-connection'&&resource.canAcquireConversationTerminal===true&&!sshResourceReady(resource,state);
    if(turnTerminal&&(resource?.status!=='selected'||resource.alive!==true)){setSendNotice(t('所选 SSH 终端不可用，请在终端核对或重新选择。'));return false;}
    if(turnTerminal&&!acquiring&&!sshResourceReady(resource,state)){setSendNotice(t(terminalNotice));return false;}
-   if(!acquiring&&(turnPlanning||workflowId||action.reviewMode)&&state.status==='blocked'&&(state.managedCompute!==true||action.reviewMode)&&(!turnTerminal||turnWorkflowResource)){setSendNotice(t(state.message||'请先修复科学工具连接'));onError(t(state.message||'请先修复科学工具连接'));return false;}
+   if(!acquiring&&(turnPlanning||workflowId||action.reviewMode)&&state.status==='blocked'&&(state.managedCompute!==true||action.reviewMode)&&(!turnTerminal||turnWorkflowResource)){
+    const message=t(state.message||'请先修复科学工具连接');
+    setSendNotice(message);onError(operation?markOperationError(operation,message):message);return false;
+   }
    return true;
   }
   if(!reconnectHistory&&!checkTurnResource())return;
@@ -897,7 +934,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   let route=toolsRef.current.scope;const routeState=(resource:ComputeResourceState|null|undefined)=>resource?.kind==='ssh-connection'?JSON.stringify(route==='terminal-only'?resource.capabilities?.terminal:resource.capabilities?.service):null;let resourceRoute=routeState(resourceRef.current);
   const current=()=>seq===selectionSeq.current&&selectedProvider===providerRef.current&&nonce===sessionNonceRef.current&&resourceSelection===(resourceRef.current?.selectionId||null)&&(waitingForConnection||(resourceRef.current?.kind==='ssh-connection'?acquiring||route===toolsRef.current.scope&&resourceRoute===routeState(resourceRef.current):resourceWorkflow===(resourceRef.current?.workflowReady===true)&&resourceGranted===(resourceRef.current?.agentReady===true)));
   const selectedRpc=(method:string,params?:any)=>invoke<any>('agent.rpc',{provider:selectedProvider,method,params});
-  const owner=Symbol(),flight:SendFlight={owner,provider:selectedProvider,threadId:threadRef.current,turnId:null,phase:'preparing',cancelled:false,interrupting:false,interruptSent:false,settled:false,draftAccepted:false,manual,current,draft,text};
+  const owner=Symbol(),flight:SendFlight={owner,provider:selectedProvider,threadId:threadRef.current,turnId:null,operation,phase:'preparing',cancelled:false,interrupting:false,interruptSent:false,settled:false,draftAccepted:false,manual,current,draft,text};
   sendOwner.current=owner;activeSend.current=flight;
   const preparing=()=>activeSend.current===flight&&current()&&!flight.cancelled;
   let acknowledged=false,optimisticId:string|null=null;
@@ -907,7 +944,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
    let id=threadRef.current;
    let turnModel=model,turnEffort=effort;
    if(reconnectHistory){
-    const ready=await connect(false,seq,false,id);if(!preparing())return;
+    const ready=await connect(false,seq,false,id,operation);if(!preparing())return;
     if(!ready){retainRequest();return;}
     turnModel=modelRef.current;turnEffort=effortRef.current;
     const resource=resourceRef.current,state=toolsRef.current;
@@ -943,7 +980,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
    const r=await selectedRpc('turn/start',{studioTurnRequestId:call.requestId,...fileRefs.length?{studioAttachments:fileRefs.map(file=>file.id)}:{},...attachment&&'functionId' in attachment?{studioSkillId:attachment.functionId}:{},planningMode:turnPlanning,reviewMode:!!action.reviewMode,...taskId?{studioTaskId:taskId}:{},threadId:id,input,model:turnModel||undefined,effort:turnEffort||undefined});
    if(typeof r.turn?.id==='string'&&r.turn.id){
     if(flight.turnId&&flight.turnId!==r.turn.id)throw Error('Agent acknowledged a different turn');
-    acknowledged=true;flight.turnId=r.turn.id;acceptDraft(flight);
+    acknowledged=true;flight.turnId=r.turn.id;flight.acknowledgedTurnId=r.turn.id;acceptDraft(flight);
     if(flight.cancelled)void interruptFlight(flight);
    }
    if(!current()||activeSend.current!==flight){
@@ -965,7 +1002,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
     const call=modelCallRef.current;
     if(call?.provider===selectedProvider&&call.threadId===flight.threadId){call.status='failed';setModelCall({...call});}
    }
-   messageCallbacks.current.onError(error);
+   messageCallbacks.current.onError(operation?markOperationError(operation,error):error);
   }finally{
    if(sendOwner.current===owner)sendOwner.current=null;
    if(activeSend.current===flight&&!acknowledged&&!flight.turnId){releaseSend(flight);setBusy(false);setStopStatus(null);}
@@ -980,7 +1017,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
    else await invoke('settings',{agent:preferences});
    if(!current())return;
    setUsage(null);showToast({message:t('已应用；实际窗口以服务回报为准')});
-  }catch(e){if(current())onError(e);}finally{if(current())setApplying(false);}
+  }catch(e){if(current())onError(markOperationError('chat.context-settings',e));}finally{if(current())setApplying(false);}
  }
  function canRespond(request:RpcEvent){
   const key=requestScope(request),owner=requestOwners.current.get(request)!;
@@ -1002,16 +1039,16 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   redrawQuestions(value=>value+1);
   if(nextIndex>=0)return;
   if(request.method==='studio/question'){
-   const answer=next.answers[questions[0].id];void respond(request,answer.kind==='choice'?{optionId:answer.value}:{});return;
+   const answer=next.answers[questions[0].id];void respond(request,answer.kind==='choice'?{optionId:answer.value}:{},'chat.question');return;
   }
   const answers=Object.fromEntries(questions.flatMap(({id})=>{
    const answer=next.answers[id];
    if(answer.kind==='skipped')return [];
    return [[id,{answers:answer.kind==='multiple'?answer.values:[answer.kind==='text'?answer.value.trim():answer.value]}]];
   }));
-  void respond(request,{answers});
+  void respond(request,{answers},'chat.question');
  }
- async function respond(request:RpcEvent,result:any){
+ async function respond(request:RpcEvent,result:any,operation:OperationId){
    if(!canRespond(request))return;
    const key=requestScope(request),selectedProvider=providerRef.current,selectedThread=threadRef.current,seq=selectionSeq.current,nonce=sessionNonceRef.current;
    const questionId=questionKey(request),question=isUserInputRequest(request)?questionDrafts.current.get(questionId):undefined;
@@ -1023,7 +1060,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
     await invoke('agent.respond',{provider:selectedProvider,threadId:selectedThread,id:request.id,result});
     if(question&&questionDrafts.current.get(questionId)===question){questionDrafts.current.delete(questionId);setRequests(prev=>prev.filter(r=>r!==question.request));}
     if(current()){clearAnswers(key);setRequests(prev=>prev.filter(r=>r!==request));}
-   }catch(e){if(current())onError(e);}finally{
+   }catch(e){if(current())onError(markOperationError(operation,e));}finally{
     responseFlights.current.delete(key);
     if(question&&questionDrafts.current.get(questionId)===question){question.pending=false;redrawQuestions(value=>value+1);}
     if(seq===selectionSeq.current&&nonce===sessionNonceRef.current)setResponding(previous=>{const next=new Set(previous);next.delete(key);return next;});
@@ -1071,8 +1108,11 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   if(mounted.current)acceptQueue(result.queue);
   return result;
  }
- function queueError(error:unknown){
-  if(followUpCurrent())setSendNotice(redactTranscriptText(error instanceof Error?error.message:String(error)));
+ function queueError(error:unknown,operation?:OperationId,existingMessage?:string){
+  if(followUpCurrent()){
+   const message=existingMessage??redactTranscriptText(error instanceof Error?error.message:String(error));
+   setSendNotice(operation?operationErrorMessage(operation,error,message):message);
+  }
  }
  function queueDraftFingerprint(draft:DraftSnapshot){
   const guide=selectedSkill??draft.guide;
@@ -1125,7 +1165,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
     setSendNotice('');setNewWorkflow(false);
    }
   }catch(error){
-   admission.pending=false;queueError(error);
+   admission.pending=false;queueError(error,'chat.queue-enqueue');
   }finally{if(mounted.current)refreshFollowUps();}
  }
 
@@ -1151,24 +1191,28 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
      clientUserMessageId:request.params.clientUserMessageId,justSent:true}]);
     showToast({message:t('引导已发送到当前回复。')});
    }
-  }catch{
-   if(followUpCurrent())setSendNotice(t(settledTurns.current.has(turn)?'当前回复已结束，引导结果待核对，消息已保留。':'引导结果待核对，消息已保留。'));
+  }catch(error){
+   if(followUpCurrent()){
+    const message=t(settledTurns.current.has(turn)?'当前回复已结束，引导结果待核对，消息已保留。':'引导结果待核对，消息已保留。');
+    setSendNotice(operationErrorMessage(item?'chat.queue-steer-item':'chat.queue-steer-draft',error,message));
+   }
   }finally{
    steering.current.delete(queueKey);
    if(mounted.current)refreshFollowUps();
   }
  }
 
- async function queueAction(action:AgentQueueAction,id=queueKey){
+ async function queueAction(action:AgentQueueAction,operation:OperationId,id=queueKey,existingMessage?:string){
   if(!id||!followUpCurrent()||queueOperations.current.has(id))return;
   queueOperations.current.add(id);refreshFollowUps();
   try{return await queueRpc(action);}
-  catch(error){queueError(error);}
+  catch(error){queueError(error,operation,existingMessage);}
   finally{queueOperations.current.delete(id);if(mounted.current)refreshFollowUps();}
  }
 
  async function removeQueued(item:QueuedMessage,restoreText=false){
   if(!thread||!followUpCurrent()||queueOperations.current.has(item.id))return;
+  const operation=item.status==='unconfirmed'?'chat.queue-remove-unconfirmed':'chat.queue-remove';
   if(restoreText){
    if(readingFiles.current.has(drafts.capture().entry))return;
    try{
@@ -1176,18 +1220,19 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
     if(queuedGuide&&skill&&skill.functionId!==queuedGuide.functionId){setSendNotice(t('请先处理草稿中的指导，再移回排队消息。'));return;}
     drafts.appendToDraft(provider,thread,item.text,item.files??[],{requireStorage:true,guide:queuedGuide});
     refreshFiles();
-   }catch(error){queueError(error);return;}
+   }catch(error){queueError(error,operation);return;}
   }
-  const result=await queueAction({action:'remove',id:item.id},item.id);
-  if(restoreText&&followUpCurrent())setSendNotice(result?(item.attachmentReview?t('对话已变化。请重新选取附件。'):''):t('草稿已保留。请核对队列中的原消息。'));
+  const message=restoreText?t('草稿已保留。请核对队列中的原消息。'):undefined;
+  const result=await queueAction({action:'remove',id:item.id},operation,item.id,message);
+  if(restoreText&&result&&followUpCurrent())setSendNotice(item.attachmentReview?t('对话已变化。请重新选取附件。'):'');
  }
  async function saveQueueEdit(item:QueuedMessage){
   if(!queueEdit||queueEdit.owner!==queueKey||queueEdit.id!==item.id)return;
   const text=queueEdit.text.trim()?queueEdit.text:'';
-  if(await queueAction({action:'edit',id:item.id,text},item.id))setQueueEdit(null);
+  if(await queueAction({action:'edit',id:item.id,text},'chat.queue-edit',item.id))setQueueEdit(null);
  }
  async function checkQueuedDelivery(item:QueuedMessage){
-  const result=await queueAction({action:'reconcile',id:item.id},item.id);
+  const result=await queueAction({action:'reconcile',id:item.id},'chat.queue-reconcile',item.id);
   if(result&&followUpCurrent())setSendNotice(t(result.turnId?'已在原对话找到此消息的回执。':'未找到可核对的投递回执，消息仍保留。'));
  }
 
@@ -1211,8 +1256,12 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
  }
  function stopWithQueue(){
   const mainPreparing=queueFlight&&!activeSend.current&&!turn;
-  if(queueItems.length)void queueAction({action:'pause',stop:mainPreparing});
-  if(!mainPreparing)stopSend();
+  if(queueItems.length)void queueAction({action:'pause',stop:mainPreparing},'chat.queue-stop');
+  if(!mainPreparing){
+   const operation=stopStatus==='unknown'?'chat.retry-stop':composerQuestion?'chat.stop-question':
+    activeSend.current?.phase==='submitted'&&!activeSend.current.turnId?'chat.stop-preparing':'chat.stop';
+   stopSend(operation);
+  }
  }
  const stopTitle=t(stopStatus==='waiting'?'确认提交中':stopStatus==='stopping'?'等待停止确认':stopStatus==='unknown'?'再次请求停止':activeSend.current?.phase==='preparing'?'取消发送准备':'中断 Agent，计算作业继续');
  const pendingReason=t(busy?'等待当前回复完成':'正在恢复会话，请稍后发送。');
@@ -1246,7 +1295,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   <div className="agent-configuration" data-testid="agent-configuration" hidden={!options&&connected&&(managedToolState?!managedToolsBlocked:tools.status!=='blocked')}>
    <div id="agent-options-region" role="region" aria-label={t("Agent 选项")} hidden={!options}>
    <div className="agent-primary">
-    <div className="agent-provider"><label>{t("服务商")}<select data-testid="agent-provider" value={provider} disabled={busy||connecting||applying} onChange={e=>void selectProvider(e.target.value as AgentProvider)}><option value="codex">Codex</option><option value="kimi">Kimi</option><option value="qwen">Qwen</option><option value="deepseek">DeepSeek API</option><option value="compatible">{t('自定义 API')}</option></select></label></div>
+    <div className="agent-provider"><label>{t("服务商")}<select data-testid="agent-provider" value={provider} disabled={busy||connecting||applying} onChange={e=>void selectProvider(e.target.value as AgentProvider,undefined,true,'chat.provider')}><option value="codex">Codex</option><option value="kimi">Kimi</option><option value="qwen">Qwen</option><option value="deepseek">DeepSeek API</option><option value="compatible">{t('自定义 API')}</option></select></label></div>
    </div>
    {options&&<div className="agent-options-content" id="agent-options-content" role="region" aria-label={t("Agent 选项")}>
     {thread&&<ConversationApprovals key={provider+':'+thread} provider={provider} threadId={thread}/>}
@@ -1266,29 +1315,29 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
      <Button data-testid="agent-context-apply" disabled={busy||applying} disabledReason={applying?t('应用中…'):pendingReason} loading={applying} onClick={()=>void applyOptions()}>{t('应用上下文设置')}</Button>
     </div>:<p className="muted">{t('此提供方通过协议回报上下文，暂不支持修改预算')}</p>}</section>
     {workflowId&&<section className="agent-option-section"><div className="agent-option-heading"><h4>{t('计算流程')}</h4><HelpTip label={t('计算流程')} content={t('此对话已绑定流程，可直接用自然语言调整')}/></div><Button  data-testid="agent-new-workflow" disabled={busy||applying} onClick={()=>setNewWorkflow(v=>!v)}>{t(newWorkflow?'取消新建流程':'新建流程')}</Button></section>}
-    {connected&&<section className="agent-option-section external-session-import"><button className="text-button" data-testid="agent-import-existing" disabled={busy||applying||connecting||importLoading} onClick={()=>importOpen?setImportOpen(false):void importExisting()}>{t(importOpen?'收起会话导入':'导入已有 Agent 会话')}</button>{importOpen&&<div>{importLoading?<small>{t('读取会话目录中…')}</small>:<><small>{t('仅导入选中的会话，不修改外部记录。')}</small><select aria-label={t('选择外部会话导入')} value="" disabled={busy||applying} onChange={e=>{if(e.target.value)void resume(e.target.value);}}><option value="">{t('请选择')}</option>{externalThreads.filter(value=>!threads.some(known=>known.id===value.id)).map(value=><option key={value.id} value={value.id}>{value.name||value.preview?.slice(0,48)||value.id.slice(0,12)}</option>)}</select></>}</div>}</section>}
+    {connected&&<section className="agent-option-section external-session-import"><button className="text-button" data-testid="agent-import-existing" disabled={busy||applying||connecting||importLoading} onClick={()=>importOpen?setImportOpen(false):void importExisting()}>{t(importOpen?'收起会话导入':'导入已有 Agent 会话')}</button>{importOpen&&<div>{importLoading?<small>{t('读取会话目录中…')}</small>:<><small>{t('仅导入选中的会话，不修改外部记录。')}</small><select aria-label={t('选择外部会话导入')} value="" disabled={busy||applying} onChange={e=>{if(e.target.value)void resume(e.target.value,++selectionSeq.current,projectId,false,false,'chat.import-select');}}><option value="">{t('请选择')}</option>{externalThreads.filter(value=>!threads.some(known=>known.id===value.id)).map(value=><option key={value.id} value={value.id}>{value.name||value.preview?.slice(0,48)||value.id.slice(0,12)}</option>)}</select></>}</div>}</section>}
     <section className="agent-option-section"><h4>{t(terminalSelected?'当前计算资源':managedToolState?'托管计算工具':'科学工具连接')}</h4>
      {managedToolState?<div className="agent-tools-status" data-testid="agent-tools-status" data-status={managedToolState.status} data-scope="managed"><span><i className={'flow-dot '+(managedToolState.status==='ready'?'ready':'missing')}/>{t(managedToolState.status==='ready'?'托管计算工具通道已连接':managedToolState.status==='blocked'?'托管计算工具待修复':'托管计算工具待核对')}</span></div>:<div className="agent-tools-status" data-testid="agent-tools-status" data-status={terminalSelected&&!terminalReady?'blocked':tools.status} data-scope={tools.scope}><span><i className={'flow-dot '+((terminalSelected?terminalReady:tools.status==='ready')?'ready':'missing')}/>{t(terminalSelected?!terminalGranted?(workflowResource?'SSH 作业服务待交接':'SSH 终端待交接'):workflowResource?(terminalReady?'SSH 工作流工具已连接':'请重新连接服务商'):(terminalReady?'共享终端可用':'终端工具待连接'):tools.scope==='terminal-only'?'共享终端可用':tools.status==='ready'?'科学工具通道已连接':tools.status==='blocked'?'科学工具未就绪':'科学工具待连接')}</span>{tools.status==='blocked'&&<small>{t(tools.message||'')}</small>}</div>}
     </section>
-    {managedToolState&&tools.workflowBound&&<section className="agent-option-section"><h4>{t('原流程作业服务')}</h4><div className="agent-tools-status" data-testid="agent-workflow-tools-status" data-status={tools.status} data-scope={tools.scope}><span><i className={'flow-dot '+(tools.status==='ready'?'ready':'missing')}/>{t(tools.scope==='definition-only'?'受限科学工具已连接':tools.scope!=='terminal-only'&&tools.status==='ready'?'流程工具已连接':'流程工具待核对')}</span>{tools.message&&<small>{t(tools.message)}</small>}{tools.status==='blocked'&&computeConnected===false&&onReviewWorker&&<button className="text-button" disabled={busy||connecting||applying} onClick={()=>void Promise.resolve().then(onReviewWorker).catch(onError)}>{t('恢复原作业服务')}</button>}</div></section>}
+    {managedToolState&&tools.workflowBound&&<section className="agent-option-section"><h4>{t('原流程作业服务')}</h4><div className="agent-tools-status" data-testid="agent-workflow-tools-status" data-status={tools.status} data-scope={tools.scope}><span><i className={'flow-dot '+(tools.status==='ready'?'ready':'missing')}/>{t(tools.scope==='definition-only'?'受限科学工具已连接':tools.scope!=='terminal-only'&&tools.status==='ready'?'流程工具已连接':'流程工具待核对')}</span>{tools.message&&<small>{t(tools.message)}</small>}{tools.status==='blocked'&&computeConnected===false&&onReviewWorker&&<button className="text-button" disabled={busy||connecting||applying} onClick={()=>void Promise.resolve().then(onReviewWorker).catch(error=>onError(markOperationError('chat.restore-worker',error)))}>{t('恢复原作业服务')}</button>}</div></section>}
    </div>}
    </div>
-    {!connected&&<Button variant={!composerProminent&&!needsAuth&&!historyHidden&&!recovery?'primary':'secondary'} className="wide" data-testid="agent-connect" onClick={()=>void connect(false,selectionSeq.current,true)}
+    {!connected&&<Button variant={!composerProminent&&!needsAuth&&!historyHidden&&!recovery?'primary':'secondary'} className="wide" data-testid="agent-connect" onClick={()=>void connect(false,selectionSeq.current,true,threadRef.current,'chat.connect')}
      disabled={connecting||applying||busy||historyHidden} disabledReason={connecting?t('正在连接服务商')+' · '+providerLabel:pendingReason}>{connecting?<LoadingState inline label={t('正在连接服务商')+' · '+providerLabel}/>:<><Sparkles size={15} aria-hidden="true"/>{t("连接")} {providerLabel}</>}</Button>}
    {terminalSelected&&!terminalReady&&!canAcquireTerminal&&(connected||computeResource.kind==='ssh-terminal')?
     <Notice compact severity="warning" className="agent-tool-alert" data-testid="agent-ssh-resource-notice">
      {t(terminalNotice)}
-     {terminalGranted&&computeResource.status==='selected'&&computeResource.alive===true&&connected&&<Button variant="ghost" size="sm" className="text-button" data-testid="agent-ssh-reconnect" disabled={busy||connecting||applying} disabledReason={pendingReason} onClick={()=>void connect()}>{t('重新连接服务商')}</Button>}
+     {terminalGranted&&computeResource.status==='selected'&&computeResource.alive===true&&connected&&<Button variant="ghost" size="sm" className="text-button" data-testid="agent-ssh-reconnect" disabled={busy||connecting||applying} disabledReason={pendingReason} onClick={()=>void connect(false,selectionSeq.current,false,threadRef.current,'chat.reconnect')}>{t('重新连接服务商')}</Button>}
     </Notice>:
     showToolConnectionNotice&&
     <Notice compact severity="warning" className="agent-tool-alert">
      {t(tools.status==='blocked'?'科学工具未就绪':'科学工具待连接')}
      {(!toolRepairUsesChooser||showComputeConnectionAction)&&<Button size="sm" data-testid="agent-tool-repair" disabled={busy||connecting} disabledReason={pendingReason}
-      onClick={()=>{if(toolRepairUsesChooser)void Promise.resolve().then(onConnectCompute).catch(onError);else void connect(true);}}>{t(toolRepairUsesChooser?'连接计算资源':'修复工具连接')}</Button>}
+      onClick={()=>{if(toolRepairUsesChooser)void Promise.resolve().then(onConnectCompute).catch(error=>onError(markOperationError('chat.connect-worker',error)));else void connect(true,selectionSeq.current,false,threadRef.current,'chat.repair-tools');}}>{t(toolRepairUsesChooser?'连接计算资源':'修复工具连接')}</Button>}
     </Notice>}
    {managedToolsBlocked&&<Notice compact severity="warning" className="agent-tool-alert" data-testid="agent-managed-tools-notice">
     {t(managedToolState.message||'托管计算工具待修复')}
-    <Button variant="ghost" size="sm" className="text-button" data-testid="agent-managed-tools-repair" disabled={busy||connecting||applying} disabledReason={pendingReason} onClick={()=>void connect('managed')}>{t('修复工具连接')}</Button>
+    <Button variant="ghost" size="sm" className="text-button" data-testid="agent-managed-tools-repair" disabled={busy||connecting||applying} disabledReason={pendingReason} onClick={()=>void connect('managed',selectionSeq.current,false,threadRef.current,'chat.repair-tools')}>{t('修复工具连接')}</Button>
    </Notice>}
   </div>
   {connected&&(tools.inventoryWarning||tools.warning&&(!managedToolState||tools.workflowBound))&&<Notice severity="warning" className="agent-tool-alert" data-testid="agent-tools-warning">{t(tools.inventoryWarning||tools.message||'工具清单待核对，可继续讨论并由 Agent 协助配置环境。')}</Notice>}
@@ -1296,7 +1345,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
    <strong>{t(provider==='codex'?'Codex CLI 版本不同，仍可继续使用。':'CLI 版本与参考版本不同，仍可继续使用。')}</strong><small>{versionNotice.installedVersion} · {t('参考版本')} {versionNotice.baselineVersion}</small>
   </Notice>}
   </div>
-  {recovery&&<Notice className="agent-recovery" severity={recovery.error?'error':'warning'} data-testid="conversation-recovery"><strong>{t('对话连接需要恢复')}</strong><p>{t('旧聊天历史目前无法读取。可为同一流程建立新的空白对话连接，本地流程和作业记录保留。')}</p><Button  disabled={applying||connecting||!connected} onClick={()=>void resume(recovery.threadId,++selectionSeq.current,projectId,true)}>{t('重新建立对话连接')}</Button>{recovery.error&&<p>{recovery.error}</p>}</Notice>}
+  {recovery&&<Notice className="agent-recovery" severity={recovery.error?'error':'warning'} data-testid="conversation-recovery"><strong>{t('对话连接需要恢复')}</strong><p>{t('旧聊天历史目前无法读取。可为同一流程建立新的空白对话连接，本地流程和作业记录保留。')}</p><Button  disabled={applying||connecting||!connected} onClick={()=>void resume(recovery.threadId,++selectionSeq.current,projectId,true,false,'chat.history-rebuild')}>{t('重新建立对话连接')}</Button>{recovery.error&&<p>{recovery.error}</p>}</Notice>}
   {localApiThread&&!connected&&!historyHidden&&!busy&&<Notice severity="info" className="agent-history-state" data-testid="agent-local-history">{t('正在查看本地历史。发送时会核对原 API 配置。')}</Notice>}
   <ConversationTurnActivity activity={activity?.provider===provider&&activity.threadId===thread?activity:undefined}
    notice={attentionTarget?.provider===provider&&attentionTarget.threadId===thread?attentionTarget:undefined}
@@ -1309,7 +1358,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
     messages={messages} scroll={scroll} onJump={stopForOutlineJump}
     onLocate={turnId=>{if(historyConversationId)setHistoryJump({conversationId:historyConversationId,turnId,nonce:crypto.randomUUID(),align:'start'});}}/>}
    <div className="chat-scroll" ref={scroll} role="log" tabIndex={-1} onScroll={observeScroll}>
-   {!historyHidden&&historyPage?.before&&<OlderConversationPage loading={paging==='older'} disabled={!!paging} onLoad={()=>void loadHistoryPage('older')}/>}
+    {!historyHidden&&historyPage?.before&&<OlderConversationPage loading={paging==='older'} disabled={!!paging} onLoad={()=>void loadHistoryPage('older',undefined,'chat.history-older')}/>}
     {!historyHidden&&!busy&&!messages.length&&!requests.length&&<div className="agent-welcome">
      <div className="prompt-hints" role="group" aria-label={t('对话示例')}>
       {['检查我的计算环境','帮我设计一个 pyGAS bias','分析选中任务的运行日志'].map(example=><button data-control="row" key={example} onClick={()=>{
@@ -1331,11 +1380,11 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
     const toolArguments=r.method==='mcpServer/elicitation/request'?elicitationToolArguments(r.params):null;
     return <div key={scope} className="approval" role="alert" data-testid="agent-question-request" data-request-id={String(r.id)} data-request-turn-id={r.params?.turnId} aria-busy={pending}><div><Shield size={15}/>{tr("需要你的决定")}</div><p>{r.params?.reason||r.params?.message||r.method}</p>{r.params?.command&&<pre>{r.params.command}</pre>}
     {toolArguments&&<div className="approval-tool-input"><strong>{t('本次调用参数')}</strong><pre data-testid="approval-tool-input">{toolArguments}</pre></div>}
-    {r.method==='studio/question'?<div className="button-row">{r.params.questionOptions?.map((o:any)=><Button  disabled={pending} key={o.optionId} onClick={()=>void respond(r,{optionId:o.optionId})}>{o.name}</Button>)}<Button  disabled={pending} onClick={()=>void respond(r,{})}>{t('取消')}</Button></div>:
-     r.method==='mcpServer/elicitation/request'?<>{elicitationHasEditableInput(r.params)&&<textarea data-testid="agent-approval-arguments" aria-label={t('审批参数')} placeholder="JSON content" disabled={pending} value={answer(r,'elicitation')||'{}'} onChange={e=>editAnswer(r,'elicitation',e.target.value)}/>}<div className="button-row"><Button variant={approvalVariant} disabled={pending} loading={pending} disabledReason={t('正在处理…')} onClick={()=>{try{void respond(r,{action:'accept',content:JSON.parse(answer(r,'elicitation')||'{}')});}catch(e){onError(e);}}}>{tr("接受")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{action:'decline',content:null})}>{tr("拒绝")}</Button></div></>:
-     r.method==='item/permissions/requestApproval'?<><pre>{JSON.stringify(r.params?.permissions,null,2)}</pre><div className="button-row"><Button variant={approvalVariant} disabled={pending} loading={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{permissions:r.params?.permissions,scope:"turn"})}>{tr("本轮允许所示权限")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{permissions:{},scope:"turn"})}>{tr("拒绝权限请求")}</Button></div></>:
-     ['item/commandExecution/requestApproval','item/fileChange/requestApproval','execCommandApproval','applyPatchApproval'].includes(r.method)?<div className="button-row"><Button variant={approvalVariant} disabled={pending} loading={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{decision:'accept'})}>{tr("允许一次")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{decision:'acceptForSession'})}>{tr("会话内允许")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{decision:'decline'})}>{tr("拒绝")}</Button></div>:
-     <div className="button-row"><Button  disabled={pending} onClick={()=>void respond(r,{decision:'decline'})}>{tr("拒绝")}</Button></div>}
+     {r.method==='studio/question'?<div className="button-row">{r.params.questionOptions?.map((o:any)=><Button  disabled={pending} key={o.optionId} onClick={()=>void respond(r,{optionId:o.optionId},'chat.approval-input')}>{o.name}</Button>)}<Button  disabled={pending} onClick={()=>void respond(r,{},'chat.approval-input')}>{t('取消')}</Button></div>:
+      r.method==='mcpServer/elicitation/request'?<>{elicitationHasEditableInput(r.params)&&<textarea data-testid="agent-approval-arguments" aria-label={t('审批参数')} placeholder="JSON content" disabled={pending} value={answer(r,'elicitation')||'{}'} onChange={e=>editAnswer(r,'elicitation',e.target.value)}/>}<div className="button-row"><Button variant={approvalVariant} disabled={pending} loading={pending} disabledReason={t('正在处理…')} onClick={()=>{try{void respond(r,{action:'accept',content:JSON.parse(answer(r,'elicitation')||'{}')},'chat.approval-elicitation');}catch(e){onError(markOperationError('chat.approval-elicitation',e));}}}>{tr("接受")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{action:'decline',content:null},'chat.approval-elicitation')}>{tr("拒绝")}</Button></div></>:
+      r.method==='item/permissions/requestApproval'?<><pre>{JSON.stringify(r.params?.permissions,null,2)}</pre><div className="button-row"><Button variant={approvalVariant} disabled={pending} loading={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{permissions:r.params?.permissions,scope:"turn"},'chat.approval-permissions')}>{tr("本轮允许所示权限")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{permissions:{},scope:"turn"},'chat.approval-permissions')}>{tr("拒绝权限请求")}</Button></div></>:
+      ['item/commandExecution/requestApproval','item/fileChange/requestApproval','execCommandApproval','applyPatchApproval'].includes(r.method)?<div className="button-row"><Button variant={approvalVariant} disabled={pending} loading={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{decision:'accept'},'chat.approval-decision')}>{tr("允许一次")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{decision:'acceptForSession'},'chat.approval-decision')}>{tr("会话内允许")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{decision:'decline'},'chat.approval-decision')}>{tr("拒绝")}</Button></div>:
+      <div className="button-row"><Button  disabled={pending} onClick={()=>void respond(r,{decision:'decline'},'chat.approval-decision')}>{tr("拒绝")}</Button></div>}
    </div>;})}
    {busy&&(!composerQuestions.length||stopStatus)&&(stopStatus==='unknown'?
     <div className="thinking" data-testid="agent-work-state" role="status">{t('停止结果待确认')}</div>:
@@ -1344,10 +1393,10 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   </div>
   {!hidden&&!historyHidden&&!composerUnbound&&<MessageSelectionMenu key={JSON.stringify([provider,thread,sessionSelection?.nonce])} transcriptRef={scroll} onAdd={addSelectionToConversation}/>}
   {!historyHidden&&(onOlderHistoryPage||!following&&(messages.length>0||requests.length>0))&&<div className="agent-new-messages">
-   {onOlderHistoryPage&&latestHistoryFailed&&<span role="alert">{t('最新记录暂时无法读取。')}</span>}
+    {onOlderHistoryPage&&latestHistoryError&&<span role="alert">{latestHistoryError}</span>}
    <Button ref={historyBottomButton} type="button" data-testid="agent-new-messages" loading={paging==='latest'} disabled={!!paging&&paging!=='latest'}
-    onClick={()=>{if(onOlderHistoryPage)void loadHistoryPage('latest');else{focusHistoryLog();followLatest();}}}>
-    {t(onOlderHistoryPage?paging==='latest'?'正在读取最新记录…':latestHistoryFailed?'重试读取最新记录':'回到最新记录':hasNewMessages?'有新消息 · 回到底部':'回到底部')}
+     onClick={()=>{if(onOlderHistoryPage)void loadHistoryPage('latest',undefined,latestHistoryError?'chat.history-latest':'chat.history-return-latest');else{focusHistoryLog();followLatest();}}}>
+     {t(onOlderHistoryPage?paging==='latest'?'正在读取最新记录…':latestHistoryError?'重试读取最新记录':'回到最新记录':hasNewMessages?'有新消息 · 回到底部':'回到底部')}
    </Button>
   </div>}
   {autoSkillStatus&&autoSkillStatus.threadId===thread&&autoSkillStatus.provider===provider&&<Disclosure className="agent-auto-skills" summary={<>{t(autoSkillStatus.status==='passed'?'本轮已载入任务指导':autoSkillStatus.status==='already_loaded'?'当前会话已有相同指导':autoSkillStatus.status==='permission_required'?'需要公开指导共享许可':autoSkillStatus.status==='prepared'?'指导已准备，等待服务接受':autoSkillStatus.status==='failed'?'指导发送未通过':autoSkillStatus.status==='unknown'?'指导接收状态未知':autoSkillStatus.status==='not_run'?'本轮未载入任务指导':'任务指导暂不可用')} · {(autoSkillStatus.names||[]).length}</>}>{(autoSkillStatus.names||[]).map((name:string)=><div key={name}>{name}</div>)}{autoSkillStatus.source&&<p>{autoSkillStatus.source}</p>}{autoSkillStatus.attachments?.map((a:any)=><p className="skill-loaded-file" key={a.name+a.sha256}>{a.name}<small>SHA256 · {a.sha256} · {a.bytes} bytes</small></p>)}{autoSkillStatus.message&&<p>{autoSkillStatus.message}</p>}</Disclosure>}
@@ -1358,14 +1407,14 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   </Notice>}
   {sessionSelection?.pending&&sessionSelection.error&&<Notice compact severity="error" className="agent-selection-error" action={<Button onClick={()=>onNewConversation?.()}>{t("重试")}</Button>}>{sessionSelection.error}</Notice>}
   {connected&&composerUnbound&&!historyLoad&&!recovery&&!applying&&!connecting&&!sessionSelection?.pending&&<Notice compact className="agent-send-recovery" data-testid="agent-draft-unbound"
-   action={composerOwner.provider===provider&&composerOwner.threadId&&<Button data-testid="agent-restore-draft" disabled={busy} disabledReason={pendingReason} onClick={()=>void resume(composerOwner.threadId!)}>{t('恢复当前对话')}</Button>}>
+    action={composerOwner.provider===provider&&composerOwner.threadId&&<Button data-testid="agent-restore-draft" disabled={busy} disabledReason={pendingReason} onClick={()=>void resume(composerOwner.threadId!,++selectionSeq.current,projectId,false,false,'chat.history-restore-draft')}>{t('恢复当前对话')}</Button>}>
    {t('当前对话尚未恢复，输入草稿已保留。')}
   </Notice>}
   {promptProposal&&promptProposal.provider===composerOwner.provider&&promptProposal.threadId===composerOwner.threadId&&<section className="agent-prompt-proposal" data-testid="agent-prompt-proposal" role="region" aria-label={t('处理新的讨论内容')}><strong>{t('已有未发送草稿，请选择如何加入新内容。')}</strong><Disclosure open={promptProposal.text.length<=280} data-testid="agent-prompt-preview" summary={<>{t('查看待加入内容')}</>}><pre tabIndex={0}>{promptProposal.text}</pre></Disclosure><div className="button-row"><Button variant="primary"  data-testid="agent-prompt-append" onClick={()=>resolvePromptProposal('append')}>{t('追加到草稿')}</Button><Button  data-testid="agent-prompt-replace" onClick={()=>resolvePromptProposal('replace')}>{t('替换草稿')}</Button><Button  data-testid="agent-prompt-cancel" onClick={()=>resolvePromptProposal('cancel')}>{t('保留原稿')}</Button></div></section>}
   <ComposerNotice visible={!composerUnbound} handle={sendNotice}/>
   {!historyHidden&&queueItems.length>0&&<section className="agent-follow-up-queue" data-testid="agent-follow-up-queue" aria-label={t('待发送消息')}>
    <header><strong>{t('待发送消息')} · {queueItems.length}</strong><small role="status">{queueNotice}</small>
-    {queueCanResume&&<button className="text-button" type="button" data-testid="agent-resume-queue" onClick={()=>void queueAction({action:'resume'})}>{t('继续发送队列')}</button>}
+     {queueCanResume&&<button className="text-button" type="button" data-testid="agent-resume-queue" onClick={()=>void queueAction({action:'resume'},'chat.queue-resume')}>{t('继续发送队列')}</button>}
    </header>
    <ul>{queueItems.map((item,index)=>{
     const editing=item.status==='queued'&&queueEdit?.owner===queueKey&&queueEdit.id===item.id?queueEdit:null;
@@ -1384,8 +1433,8 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
        {canSteer&&item.status==='queued'&&item.steerable&&<button type="button" className="text-button" data-testid="agent-queued-steer" disabled={locked} onClick={()=>void steer(item)}>{t('引导当前回复')}</button>}
        {item.status==='queued'&&<>
         <Button variant="icon" size="sm" type="button" className="text-button queue-icon" aria-label={t('编辑排队消息')} data-testid="agent-queued-edit" disabled={locked} disabledReason={t('正在处理…')} onClick={()=>queueKey&&setQueueEdit({owner:queueKey,id:item.id,text:item.text})}><PencilLine size={14} aria-hidden="true"/></Button>
-        {queueItems[index-1]?.status==='queued'&&<Button variant="icon" size="sm" type="button" className="text-button queue-icon" aria-label={t('上移')} data-testid="agent-queued-up" disabled={locked} disabledReason={t('正在处理…')} onClick={()=>void queueAction({action:'move',id:item.id,direction:'up'},item.id)}><ChevronUp size={15} aria-hidden="true"/></Button>}
-        {queueItems[index+1]?.status==='queued'&&<Button variant="icon" size="sm" type="button" className="text-button queue-icon" aria-label={t('下移')} data-testid="agent-queued-down" disabled={locked} disabledReason={t('正在处理…')} onClick={()=>void queueAction({action:'move',id:item.id,direction:'down'},item.id)}><ChevronDown size={15} aria-hidden="true"/></Button>}
+         {queueItems[index-1]?.status==='queued'&&<Button variant="icon" size="sm" type="button" className="text-button queue-icon" aria-label={t('上移')} data-testid="agent-queued-up" disabled={locked} disabledReason={t('正在处理…')} onClick={()=>void queueAction({action:'move',id:item.id,direction:'up'},'chat.queue-move',item.id)}><ChevronUp size={15} aria-hidden="true"/></Button>}
+         {queueItems[index+1]?.status==='queued'&&<Button variant="icon" size="sm" type="button" className="text-button queue-icon" aria-label={t('下移')} data-testid="agent-queued-down" disabled={locked} disabledReason={t('正在处理…')} onClick={()=>void queueAction({action:'move',id:item.id,direction:'down'},'chat.queue-move',item.id)}><ChevronDown size={15} aria-hidden="true"/></Button>}
        </>}
        {item.status==='unconfirmed'&&<button type="button" className="text-button" data-testid="agent-queued-reconcile" disabled={locked} onClick={()=>void checkQueuedDelivery(item)}>{t('核对原回执')}</button>}
        <button type="button" className="text-button" data-testid="agent-queued-to-draft" disabled={locked||fileImportBusy} onClick={()=>void removeQueued(item,true)}>{t('移回草稿')}</button>
@@ -1397,7 +1446,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   </section>}
   {terminalPlanning&&<Notice compact className="agent-tool-alert" data-testid="agent-planning-terminal-notice">
    {t('任务规划已开启；当前仅有终端工具，可先讨论方案。生成可审阅流程需要连接作业服务。')}
-   {onConnectCompute&&showComputeConnectionAction&&!(showToolConnectionNotice&&toolRepairUsesChooser)&&<Button size="sm" data-testid="agent-planning-connect-worker" disabled={busy||connecting||applying} disabledReason={pendingReason} onClick={()=>void Promise.resolve().then(onConnectCompute).catch(onError)}>{t('连接计算资源')}</Button>}
+    {onConnectCompute&&showComputeConnectionAction&&!(showToolConnectionNotice&&toolRepairUsesChooser)&&<Button size="sm" data-testid="agent-planning-connect-worker" disabled={busy||connecting||applying} disabledReason={pendingReason} onClick={()=>void Promise.resolve().then(onConnectCompute).catch(error=>onError(markOperationError('chat.connect-worker',error)))}>{t('连接计算资源')}</Button>}
   </Notice>}
   {localOwner&&sessionWorkspaceProfile&&<SessionWorkspace key={localOwner} profileId={sessionWorkspaceProfile} owner={localOwner} active={!hidden} busy={busy} isCurrent={localCurrent}/>}
   {!historyHidden&&onReviewResourceTool&&<div className="agent-tool-alert"><Button type="button"  data-testid="agent-resource-tool-review" data-guide-target="resource-tool-review" onClick={onReviewResourceTool}>{t('核对准备好的工具配置')}</Button></div>}
@@ -1409,7 +1458,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
    {composerQuestion&&questionDraft?<div className="agent-composer-questions">
     <ComposerQuestion key={requestScope(composerQuestion)} request={composerQuestion} questions={composerQuestionItems(composerQuestion)} progress={questionDraft.progress}
      pending={questionDraft.pending||stopStatus==='waiting'||stopStatus==='stopping'} active={!hidden}
-     onDismiss={composerQuestion.provider==='kimi'&&composerQuestion.params?.canDismiss===true?()=>void respond(composerQuestion,{action:'cancel'}):undefined}
+      onDismiss={composerQuestion.provider==='kimi'&&composerQuestion.params?.canDismiss===true?()=>void respond(composerQuestion,{action:'cancel'},'chat.question'):undefined}
      stopControl={stopControl}
      onChange={(index,update)=>changeQuestion(composerQuestion,index,update)}
      onSubmit={(index,update)=>changeQuestion(composerQuestion,index,update||((current)=>current),true)}/>

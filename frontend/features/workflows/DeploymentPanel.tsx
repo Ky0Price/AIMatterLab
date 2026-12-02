@@ -29,6 +29,7 @@ import {sameDeploymentConfig} from "../../../contracts/compute/deployment-draft.
 
 import {workflowOutbox} from "./draft-outbox.mjs";
 
+import {markOperationError,operationErrorReference,type OperationId} from '../../api/operation-diagnostics';
 import {diagnosticContext,diagnosticCurrent,deploymentDiagnosticJournal,executionNotStarted,type DiagnosticContext} from "../diagnostics/ui-diagnostics.mjs";
 
 import type {DiagnosticRepairRequest} from '../diagnostics/repair-request.mjs';
@@ -67,16 +68,16 @@ export default function DeploymentPanel({task,worker:connected,restoring=false,p
  useEffect(()=>{busyRef.current=false;setBusyAction(null);setRun(null);setReviewedReceipt(null);setPreview(null);setDraftError('');setDraftSaving(false);},[task.id,task.parameterRevision]);
  useEffect(()=>()=>{runSequence.current++;inspectSequence.current++;mutationSequence.current++;},[]);
  function invalidate(){runSequence.current++;inspectSequence.current++;}
- function reportError(error:unknown,context:DiagnosticContext){const record=deploymentDiagnosticJournal.add(error,context);if(alive.current&&latestTask.current.id===context.taskId){setDiagnostics(deploymentDiagnosticJournal.reconcile(latestTask.current));const action=authAction(error);if(action&&diagnosticCurrent(record,latestTask.current,configRef.current))setConnectionNotice({action,scope:connectionKey(latestTask.current,configRef.current)});}}
+ function reportError(error:unknown,context:DiagnosticContext,operation?:OperationId){const diagnostic=operation?markOperationError(operation,error):error;const record=deploymentDiagnosticJournal.add(diagnostic,context,operationErrorReference(diagnostic));if(alive.current&&latestTask.current.id===context.taskId){setDiagnostics(deploymentDiagnosticJournal.reconcile(latestTask.current));const action=authAction(error);if(action&&diagnosticCurrent(record,latestTask.current,configRef.current))setConnectionNotice({action,scope:connectionKey(latestTask.current,configRef.current)});}}
  function errorContext(operation:string,runId?:string){const value=configRef.current,target=(value.target==='cluster'?clusters:environments).find(item=>item.id===value.targetId);return diagnosticContext(latestTask.current,value,operation,runId,target?.name||'');}
- async function flushDraft(reportFailure=true){if(outbox.activeSave)return outbox.activeSave;const taskId=task.id,revision=task.parameterRevision,context=errorContext('save'),owns=()=>alive.current&&latestTask.current.id===taskId&&latestTask.current.parameterRevision===revision;setDraftSaving(true);try{const value=await outbox.flush(args=>deploymentApi.saveDraft(args));if(owns()){setDraftError('');if(value){latestTask.current=value;await onRefresh();}}return value;}catch(error){if(reportFailure)reportError(error,context);if(owns())setDraftError(error instanceof Error?error.message:String(error));throw error;}finally{if(owns())setDraftSaving(false);}}
+ async function flushDraft(reportFailure=true,operation?:OperationId){if(outbox.activeSave)return outbox.activeSave;const taskId=task.id,revision=task.parameterRevision,context=errorContext('save'),owns=()=>alive.current&&latestTask.current.id===taskId&&latestTask.current.parameterRevision===revision;setDraftSaving(true);try{const value=await outbox.flush(args=>deploymentApi.saveDraft(args));if(owns()){setDraftError('');if(value){latestTask.current=value;await onRefresh();}}return value;}catch(error){if(reportFailure)reportError(error,context,operation);if(owns())setDraftError(error instanceof Error?error.message:String(error));throw error;}finally{if(owns())setDraftSaving(false);}}
  useEffect(()=>{if(contextReady&&outbox.pending&&!outbox.activeSave)void flushDraft().catch(()=>{});},[contextReady]);
  function patch(value:any){if(busyRef.current)return;const next={...configRef.current,...value,projectId:value.projectId??(value.target!==undefined||value.targetId!==undefined&&!configRef.current.localPurpose?'':configRef.current.projectId),localPurpose:value.target!==undefined?undefined:'localPurpose' in value?value.localPurpose:configRef.current.localPurpose};try{outbox.stage(next,latestTask.current);configRef.current=next;invalidate();mutationSequence.current++;setConfig(next);setSaved(false);setRun(null);setReviewedReceipt(null);setPreview(null);setDraftError('');if(contextReady)void flushDraft().catch(()=>{});}catch(error){setDraftError(error instanceof Error?error.message:String(error));}}
  function resources(key:string,value:any){patch({resources:{...configRef.current.resources,[key]:value}});}
  function owner(sequence:number){return alive.current&&mutationSequence.current===sequence&&current.current.taskId===task.id&&current.current.parameterRevision===task.parameterRevision;}
  async function persist(sequence:number){if(scienceDraft.pendingCount)throw Error(t('科学参数仍有未保存的修改，请返回流程保存后复核。'));if(isTaskPygasDirty(task.id))throw Error(t('当前流程有未保存的 CV/Bias 修改，请先返回并保存或放弃草稿。'));await flushDraft(false);if(!owner(sequence))return false;const requested={...configRef.current,projectId:keepLegacyProject?configRef.current.projectId:''};const value=await deploymentApi.save({taskId:task.id,value:requested,expectedDraftRevision:Math.max(latestTask.current.deploymentDraft?.revision||0,outbox.ack?.deploymentDraft?.revision||0)});if(!owner(sequence))return false;latestTask.current=value;configRef.current=outbox.current(value);setConfig(configRef.current);setSaved(true);await onRefresh();return owner(sequence);}
- async function save(){if(busyRef.current)return false;const sequence=++mutationSequence.current,context=errorContext('save');invalidate();busyRef.current=true;setBusyLabel(t('正在保存运行设置…'));setBusyAction('save');setReviewedReceipt(null);setPreview(null);try{return await persist(sequence);}catch(error){reportError(error,context);return false;}finally{if(owner(sequence)){busyRef.current=false;setBusyAction(null);}}}
- async function prepare(){if(busyRef.current)return;const sequence=++mutationSequence.current;let context=errorContext('prepare');invalidate();busyRef.current=true;setBusyLabel(t('正在保存运行设置…'));setBusyAction('prepare');setRun(null);setReviewedReceipt(null);setPreview(null);try{if(!await persist(sequence))return;context=errorContext('prepare');setBusyLabel(t('正在准备输入快照…'));const value=await deploymentApi.prepare(task.id);context={...context,runId:value.id,preparedId:value.id};if(!owner(sequence))return;invalidate();setRun(value);await onRefresh();}catch(error){reportError(error,context);}finally{if(owner(sequence)){busyRef.current=false;setBusyAction(null);}}}
+ async function save(){if(busyRef.current)return false;const sequence=++mutationSequence.current,context=errorContext('save');invalidate();busyRef.current=true;setBusyLabel(t('正在保存运行设置…'));setBusyAction('save');setReviewedReceipt(null);setPreview(null);try{return await persist(sequence);}catch(error){reportError(error,context,'deployment.save');return false;}finally{if(owner(sequence)){busyRef.current=false;setBusyAction(null);}}}
+ async function prepare(){if(busyRef.current)return;const sequence=++mutationSequence.current;let context=errorContext('prepare');invalidate();busyRef.current=true;setBusyLabel(t('正在保存运行设置…'));setBusyAction('prepare');setRun(null);setReviewedReceipt(null);setPreview(null);try{if(!await persist(sequence))return;context=errorContext('prepare');setBusyLabel(t('正在准备输入快照…'));const value=await deploymentApi.prepare(task.id);context={...context,runId:value.id,preparedId:value.id};if(!owner(sequence))return;invalidate();setRun(value);await onRefresh();}catch(error){reportError(error,context,'deployment.prepare');}finally{if(owner(sequence)){busyRef.current=false;setBusyAction(null);}}}
  const receipt=run?snapshotIdentity(task,run):null;
  const prepared=!!(saved&&deploymentCurrent(task,localReady?localStatus.value?.authority:undefined)&&run&&run.id===task.deployment?.prepared?.artifactId&&['draft','ready'].includes(run.status));
  async function execute(){
@@ -89,19 +90,21 @@ export default function DeploymentPanel({task,worker:connected,restoring=false,p
    }
    if(!attempt)return;if(!['draft','ready'].includes(attempt.status))throw Error(t('此输入版本已有运行记录；请核对原记录或修改下一版输入。'));const identity=snapshotIdentity(latestTask.current,attempt);if(!identity)throw Error(t('当前输入快照身份不完整，请重新准备。'));
    context=errorContext('execute',attempt.id);setBusyLabel(t('正在核对输入并提交…'));
-   const result=await taskApi.execute({taskId:task.id,artifactId:attempt.id,inputReceipt:identity});if(!owner(sequence))return;context={...context,phase:result.status==='unknown'?'unknown':'confirmed'};setRun(result);await onRefresh();if(owner(sequence))onRun(result.id,'kind' in result?'cluster-run':'run');
-  }catch(error){reportError(error,context);}finally{if(owner(sequence)){busyRef.current=false;setBusyAction(null);}}
+   const result=await taskApi.execute({taskId:task.id,artifactId:attempt.id,inputReceipt:identity});if(!owner(sequence))return;context={...context,phase:result.status==='unknown'?'unknown':'confirmed'};
+   if(result.status==='unknown')reportError(('reconciliation' in result?result.reconciliation?.message:undefined)||t('提交响应未确认，请核对原作业；不会自动重提。'),context,'deployment.execute');
+   setRun(result);await onRefresh();if(owner(sequence))onRun(result.id,'kind' in result?'cluster-run':'run');
+  }catch(error){reportError(error,context,'deployment.execute');}finally{if(owner(sequence)){busyRef.current=false;setBusyAction(null);}}
  }
  const reconcileRunId=task.deployment?.prepared?.artifactId,reconcileTarget=task.deployment?.config?.target;
  const reconcileAvailable=!!reconcileRunId&&worker&&['local','cluster'].includes(reconcileTarget);
  const checkingRun=reconcileAvailable&&runPending?.scope===current.current.scope&&runPending.sequence===runSequence.current;
- async function load(){
+ async function load(operation?:OperationId){
   const id=reconcileRunId,requestScope=current.current.scope;if(!reconcileAvailable||runFlight.current?.scope===requestScope&&runFlight.current.sequence===runSequence.current)return;
   const expectedPrepared={artifactId:id,parameterRevision:task.deployment.prepared.parameterRevision,deploymentRevision:task.deployment.prepared.deploymentRevision},sequence=++runSequence.current,flight={scope:requestScope,sequence};runFlight.current=flight;
   const valid=()=>alive.current&&sequence===runSequence.current&&requestScope===current.current.scope;setRunPending(flight);
   const cluster=reconcileTarget==='cluster';
   try{const value=await api<Run|ClusterRun>('POST',cluster?'/api/cluster/status':'/api/run/status',{run_id:id});if(!valid()||value.id!==id)return;await taskApi.linkRun({taskId:task.id,runId:id,kind:cluster?'cluster-run':'run',expectedPrepared});if(!valid())return;setRun(value);setConnectionNotice(previous=>previous?.action==='auth'&&previous.scope===connectionKey(task,config)?null:previous);await onRefresh();}
-  catch(error){if(valid()){const action=authAction(error);if(action)setConnectionNotice({action,scope:connectionKey(task,config)});else onError(error);}}
+  catch(error){if(valid()){const diagnostic=operation?markOperationError(operation,error):error,action=authAction(error);if(action)setConnectionNotice({action,scope:connectionKey(task,config)});else onError(diagnostic);}}
   finally{if(runFlight.current===flight)runFlight.current=null;if(valid())setRunPending(null);}
  }
 
@@ -113,7 +116,7 @@ export default function DeploymentPanel({task,worker:connected,restoring=false,p
   const id=run.id,sequence=++inspectSequence.current,flight={scope:requestScope,name,sequence};previewFlight.current=flight;
   const valid=()=>alive.current&&sequence===inspectSequence.current&&requestScope===current.current.scope&&runRef.current?.id===id;setPreview(null);setPreviewPending(flight);
   try{const value=await api('POST','kind' in run?'/api/cluster/input':'/api/run/input',{run_id:id,name});if(valid())setPreview({...value,studioPreviewRunId:id,studioPreviewScope:requestScope});}
-  catch(error){if(valid())onError(error);}
+  catch(error){if(valid())onError(markOperationError('deployment.preview-input',error));}
   finally{if(previewFlight.current===flight)previewFlight.current=null;if(valid())setPreviewPending(null);}
  }
 
@@ -185,7 +188,7 @@ export default function DeploymentPanel({task,worker:connected,restoring=false,p
   </div>
  </Disclosure></fieldset>
  {contextReady&&!projectIssue&&configIssue&&<Notice compact  >{configIssue}</Notice>}
- {(draftError||outbox.error)&&<ErrorState data-testid="deployment-draft-error" title={t('部署草稿尚未保存')} retained={t('本机部署修改已保留；保存成功前不能执行。')} details={<InlineDiagnostic error={draftError||outbox.error}/>} action={<Button disabled={!contextReady||draftSaving} onClick={()=>void flushDraft().catch(()=>{})}>{t('重试保存')}</Button>}/>}
+ {(draftError||outbox.error)&&<ErrorState data-testid="deployment-draft-error" title={t('部署草稿尚未保存')} retained={t('本机部署修改已保留；保存成功前不能执行。')} details={<InlineDiagnostic error={draftError||outbox.error}/>} action={<Button disabled={!contextReady||draftSaving} onClick={()=>void flushDraft(true,'deployment.retry-save').catch(()=>{})}>{t('重试保存')}</Button>}/>}
  <Notice compact className="muted"  data-testid="deployment-draft-status">{t(draftSaving?'正在保存部署草稿…':outbox.pending?'部署修改已保留在本机，等待保存。':task.deploymentDraft?'部署草稿已随流程保存。':'')}</Notice>
  {consumerTarget&&!targetConfirmed&&<Notice compact className="deployment-check-summary"  data-testid="deployment-target-advisory">{t('消费端目标尚未人工核对；可继续运行，执行时检查实际产物和目标环境。')}</Notice>}
  {consumerHuman&&saved&&<ConsumerTargetReview taskId={task.id} revision={task.parameterRevision||0} deploymentRevision={task.deployment?.revision||0} workerReady={worker} disabled={compositionDirty||busy} language={getLanguage()} api={consumerTargetApi} onConfirmed={async()=>{await onRefresh();setTargetNonce(n=>n+1);}}/>}
@@ -197,7 +200,7 @@ export default function DeploymentPanel({task,worker:connected,restoring=false,p
    {busyAction!=='prepare'&&<PackageCheck size={15}/>}
    {busyAction==='prepare'?busyLabel:t('准备输入快照')}</Button>
   {reconcileRunId&&<Button variant={reconcileFirst?'primary':'secondary'} data-testid="reconcile-deployment-run" loading={checkingRun}
-   disabled={busy||!reconcileAvailable} onClick={()=>void load()}>{!checkingRun&&<RefreshCw size={15}/>}
+   disabled={busy||!reconcileAvailable} onClick={()=>void load('deployment.reconcile')}>{!checkingRun&&<RefreshCw size={15}/>}
    {t(checkingRun?'正在核对运行状态…':'核对运行状态')}</Button>}
   <Button variant={reconcileFirst?'secondary':'primary'} data-testid="execute-deployment" loading={busyAction==='execute'}
    disabled={reconcileFirst||checkingRun||!canPrepare||!!draftError||!!outbox.error} onClick={()=>void execute()}>

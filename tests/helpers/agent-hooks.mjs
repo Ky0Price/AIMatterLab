@@ -1,6 +1,6 @@
 // Deterministic source-level Agent hook harness. No browser, desktop or model service.
 import fs from 'node:fs';
-import {fixtureControlModule,fixtureDisclosure} from './frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureDisclosure,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 import path from 'node:path';
 import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
@@ -87,6 +87,7 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
   throw Error('Unexpected source fixture call '+method+' '+JSON.stringify(data));
  };
  const invoke=async(method,data)=>{calls.push({method,data});return override?override(method,data,standard):standard(method,data);};
+ const operationDiagnostics=loadOperationDiagnostics(invoke);
  const require=name=>{
   if(name==='react')return {useState,useRef,useEffect,useId,useLayoutEffect:useEffect,useSyncExternalStore,useImperativeHandle,Fragment:'fragment',memo:component=>component};
   if(name==='react/jsx-runtime'){const jsx=(type,props)=>typeof type==='function'?type(props):({type,props});return {jsx,jsxs:jsx,Fragment:'fragment'};}
@@ -124,6 +125,7 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
   if(["./tool-activity.mjs","../../../contracts/agent/user-message.mjs"].includes(name))return activity;
   if(["./workflow-intent.mjs","../../../contracts/workflows/task-fields.mjs","../../ui/task-fields.mjs"].includes(name))return fields;
   if(["../../api/studio","../../api/agent"].includes(name))return {invoke,recoverConversation:data=>invoke('agent.recover',data)};
+  if(name==='../../api/operation-diagnostics')return operationDiagnostics;
   if(name==='../../api/conversation-history')return {hasConversationHistory:()=>false};
   if(name==="../../ui/i18n"||name==='./i18n')return {t:value=>value,tr:value=>value};
   return {default:name};

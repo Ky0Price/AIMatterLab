@@ -1334,6 +1334,7 @@ const english:Record<string,string> = {
 "正在处理当前操作；复核状态尚未确认，请等待并核对原任务记录。":"The current operation is processing. Review status is unconfirmed; wait and check the original task record.",
 "方向键调整32像素；Shift+方向键精调1像素；Home/End移至边界。":"Arrow keys:32px. Shift+Arrow:1px fine adjustment. Home/End:move to bounds.",
 "操作诊断":"Operation diagnostic",
+"操作编号":"Operation reference",
 "原作业状态已核对，以下保留当时诊断供查看。":"The original run status has been reconciled. Its earlier diagnostics remain available below.",
 "历史诊断":"Previous diagnostics",
 "待核对的原尝试":"Original attempt awaiting reconciliation",
