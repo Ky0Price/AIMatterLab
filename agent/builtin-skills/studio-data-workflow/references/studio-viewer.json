@@ -43,7 +43,7 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-12-02T11:02:10.955Z",
+    "observed_at": "2026-12-02T13:29:41.476Z",
     "rule_input_sha256": "57f644b1644d0539d40bc885fcc963ce9cfb52c699a91d455dfab7a65a22e98a",
     "local_files": [
       {
@@ -77,36 +77,36 @@
       {
         "source_id": "studio",
         "path": "frontend/features/runs/RunDetail.tsx",
-        "sha256": "d7420b48a0fce98debfc7bf4e679ee854dcd76e1708c6cbe35f58a65ee154e02",
-        "bytes": 36785,
+        "sha256": "a901262f8fad07a9c567d89606de6be3ad1f95fe661339e0a7f2faff3ac5e494",
+        "bytes": 37528,
         "role": "available_result_files_and_frame_selection",
         "line_ranges": [
           [
-            38,
-            41
+            39,
+            42
           ],
           [
-            53,
-            56
+            54,
+            57
           ],
           [
-            67,
-            78
+            68,
+            79
           ],
           [
-            178,
-            213
+            186,
+            221
           ],
           [
-            313,
-            319
+            319,
+            325
           ],
           [
-            334,
-            354
+            340,
+            360
           ]
         ],
-        "read_scope": "Reviewed original-source routing for the artifact list and saved files, in-place refresh and retry, prior data retention, frame choice and stale response handling, and the run project and environment used for the supported local preview.",
+        "read_scope": "Reviewed original-source routing for the artifact list and saved files, in-place refresh and retry with an operation reference on explicit failure, prior data retention, frame choice and stale response handling, and the run project and environment used for the supported local preview.",
         "observed_on": "2026-12-02",
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256"
       },
