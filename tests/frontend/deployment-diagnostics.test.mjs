@@ -116,12 +116,21 @@ test('unexpected read-only connection failure keeps existing diagnostic handling
  }});await h.flush();assert.equal(h.externalErrors.length,1);assert.equal(h.externalErrors[0],failure);assert.throws(()=>authBanner(h));assert.equal(navigations,0);assert.equal(executions(h).length,0);assert.deepEqual(h.props.task,initial.task);assert.equal(unauthorizedAutomaticCalls(h).length,0);h.unmount();
 });
 
-test('prepared auth navigation identifies the exact original run even when a different cluster is first in the current catalog',async()=>{
- const initial=clusterDeploymentFixture(),requests=[];initial.run.cluster={...initial.run.cluster,version:2};const h=deploymentHarness({initial,properties:{onOpenConnections:source=>requests.push(structuredClone(source))},override:async(method,data,standard)=>{
+test('prepared auth and reconciliation preserve the original run after editing the next draft target',async()=>{
+ const initial=clusterDeploymentFixture(),requests=[];initial.run.cluster={...initial.run.cluster,version:2};initial.task.execution={phase:'unknown',artifactId:initial.run.id};const h=deploymentHarness({initial,properties:{onOpenConnections:source=>requests.push(structuredClone(source))},override:async(method,data,standard)=>{
   if(method==='task.deployment.context'){const context=clusterContext(await standard(method,data));return {...context,clusters:[{id:'cluster-B',name:'First current profile',version:12,queue:'other'},{id:'cluster-A',name:'Edited current profile',version:99,queue:'fixture'}]};}
   if(method==='worker.request'&&data.target==='/api/cluster/status')throw Error('needs_human_auth');
   return standard(method,data);
- }});await h.flush();const before=structuredClone(h.props.task),calls=h.calls.length;assert.match(h.text(authBanner(h)),/核对原作业连接/);assert.equal(requests.length,0);clickConnectionAction(h,'核对原作业连接');await h.flush();assert.deepEqual(requests,[{taskId:initial.task.id,runId:initial.run.id,clusterId:'cluster-A'}]);assert.deepEqual(Object.keys(requests[0]).sort(),['clusterId','runId','taskId']);assert.equal(requests[0].runId,h.props.task.deployment.prepared.artifactId);assert.equal(h.calls.length,calls);assert.deepEqual(h.props.task,before);assert.equal(executions(h).length,0);assert.equal(unauthorizedAutomaticCalls(h).length,0);h.unmount();
+ }});await h.flush();assert.match(h.text(authBanner(h)),/核对原作业连接/);
+ h.find(node=>node.type==='select'&&node.props['aria-label']==='计算位置').props.onChange({target:{value:'local'}});await h.flush();
+ const reconcile=h.find(node=>node.props?.['data-testid']==='reconcile-deployment-run');
+ assert.equal(reconcile.props.variant,'primary');assert.equal(reconcile.props.disabled,false);
+ assert.equal(h.find(node=>node.props?.['data-testid']==='execute-deployment').props.disabled,true);
+ const statuses=h.calls.filter(call=>call.method==='worker.request'&&call.data.target.endsWith('/status'));
+ assert(statuses.length>=2);for(const call of statuses)assert.deepEqual(call.data,{method:'POST',target:'/api/cluster/status',data:{run_id:initial.run.id}});
+ const before=structuredClone(h.props.task),calls=h.calls.length;assert.equal(requests.length,0);clickConnectionAction(h,'核对原作业连接');await h.flush();
+ assert.deepEqual(requests,[{taskId:initial.task.id,runId:initial.run.id,clusterId:'cluster-A'}]);
+ assert.equal(h.calls.length,calls);assert.deepEqual(h.props.task,before);assert.equal(executions(h).length,0);assert.equal(unauthorizedAutomaticCalls(h).length,0);h.unmount();
 });
 test('auth navigation without a prepared run passes only its exact selected cluster and task, never a fabricated run',async()=>{
  const initial=clusterDeploymentFixture(),requests=[];delete initial.task.deployment.prepared;initial.task.artifacts=[];const h=deploymentHarness({initial,properties:{onOpenConnections:source=>requests.push(structuredClone(source))},override:async(method,data,standard)=>{
@@ -148,10 +157,10 @@ test('a late auth rejection cannot hand off the superseded prepared run after th
 
 test('input preview feedback settles and a repeated click cannot dispatch twice before render',async()=>{
  const gate=deferred(),h=deploymentHarness({override:(method,data,standard)=>method==='worker.request'&&data.target==='/api/run/input'?gate.promise:standard(method,data)});
- try{await h.flush();const inspect=h.find(node=>node.type==='button'&&node.props.className==='tool-card').props.onClick;inspect();inspect();await h.flush();assert.equal(h.calls.filter(call=>call.data?.target==='/api/run/input').length,1);assert(h.find(node=>node.props?.label==='正在读取输入预览…').props.busy);gate.resolve({name:'run.py',sha256:'s'.repeat(64),text:'CURRENT INPUT'});await h.flush();assert.equal(h.find(node=>node.props?.label==='正在核对运行状态…').props.busy,false);h.find(node=>node.type==='button'&&node.props.className==='tool-card').props.onClick();await h.flush();assert.equal(h.calls.filter(call=>call.data?.target==='/api/run/input').length,2);assert.deepEqual(h.externalErrors,[]);}finally{h.unmount();}
+ try{await h.flush();const inspect=h.find(node=>node.type==='button'&&node.props.className==='tool-card').props.onClick;inspect();inspect();await h.flush();assert.equal(h.calls.filter(call=>call.data?.target==='/api/run/input').length,1);assert(h.find(node=>node.props?.label==='正在读取输入预览…').props.busy);gate.resolve({name:'run.py',sha256:'s'.repeat(64),text:'CURRENT INPUT'});await h.flush();assert.throws(()=>h.find(node=>node.props?.label==='正在读取输入预览…'&&node.props.busy));h.find(node=>node.type==='button'&&node.props.className==='tool-card').props.onClick();await h.flush();assert.equal(h.calls.filter(call=>call.data?.target==='/api/run/input').length,2);assert.deepEqual(h.externalErrors,[]);}finally{h.unmount();}
 });
 
 test('manual run reconciliation coalesces repeated clicks and clears loading feedback',async()=>{
  let hold=false;const gate=deferred(),h=deploymentHarness({override:(method,data,standard)=>hold&&method==='worker.request'&&data.target==='/api/run/status'?gate.promise:standard(method,data)});
- try{await h.flush();hold=true;const click=h.find(node=>node.props?.['data-testid']==='reconcile-deployment-run').props.onClick,before=h.calls.length;click();click();await h.flush();assert.equal(h.calls.slice(before).filter(call=>call.data?.target==='/api/run/status').length,1);assert(h.find(node=>node.props?.label==='正在核对运行状态…').props.busy);gate.resolve(structuredClone(h.runs.get(h.props.task.deployment.prepared.artifactId)));await h.flush();assert.equal(h.find(node=>node.props?.label==='正在核对运行状态…').props.busy,false);assert.deepEqual(h.externalErrors,[]);}finally{h.unmount();}
+ try{await h.flush();hold=true;const button=()=>h.find(node=>node.props?.['data-testid']==='reconcile-deployment-run'),click=button().props.onClick,before=h.calls.length;click();click();await h.flush();assert.equal(h.calls.slice(before).filter(call=>call.data?.target==='/api/run/status').length,1);assert.equal(button().props.loading,true);assert.equal(h.text(button()),'正在核对运行状态…');gate.resolve(structuredClone(h.runs.get(h.props.task.deployment.prepared.artifactId)));await h.flush();assert.equal(button().props.loading,false);assert.deepEqual(h.externalErrors,[]);}finally{h.unmount();}
 });

@@ -34,10 +34,10 @@ test('unbound conversation reads legacy SSH service history without enabling tas
  }finally{h.unmount();}
 });
 
-test('source switch marks cached rows and late A records cannot replace B records or timestamps',async()=>{
+test('source switch clears old rows and late A records cannot replace B records or timestamps',async()=>{
  const f=fixture(),{h}=f;try{await h.flush();const old=f.jobs().onOpen,a=deferred(),b=deferred();let holdA=true,holdB=true;
   f.state.read=data=>['/api/runs','/api/cluster-runs'].includes(data.target)?f.state.id==='A'&&holdA?a.promise:f.state.id==='B'&&holdB?b.promise:undefined:undefined;
-  f.jobs().onRefresh();await h.flush();f.state.id='B';h.emit({method:'studio/computeResourceChanged'});await h.flush();assert.equal(f.jobs().worker,false);assert.equal(f.jobs().observations.local.sourceChanged,true);
+  f.jobs().onRefresh();await h.flush();f.state.id='B';h.emit({method:'studio/computeResourceChanged'});await h.flush();assert.equal(f.jobs().worker,false);assert.deepEqual(f.jobs().local,[]);assert.equal(f.jobs().observations.local.loaded,false);assert.equal(f.jobs().observations.local.at,null);
   holdB=false;b.resolve([run('B')]);await h.flush();assert.equal(f.jobs().local[0].id,'run-B');const at=f.jobs().observations.local.at;holdA=false;a.resolve([run('A')]);await h.flush();assert.equal(f.jobs().local[0].id,'run-B');assert.equal(f.jobs().observations.local.at,at);
   const before=h.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/run/status').length;old({location:'local',run:run('A'),key:'local:run-A'});await h.flush();assert.equal(h.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/run/status').length,before);noExecutionMutations(h);
  }finally{h.unmount();}
@@ -76,7 +76,7 @@ test('a stale same-source index remains a warning and fresh exact-run observatio
 });
 
 test('verified older service exposes the existing exact service settings upgrade entry without starting an operation',async()=>{
- const f=fixture(),{h}=f;try{await h.flush();const button=h.find(n=>n.props?.['data-testid']==='worker-service-upgrade');let prevented=0;button.props.onClick({preventDefault(){prevented++;},stopPropagation(){prevented++;}});await h.flush();assert.equal(prevented,2);assert.deepEqual({...h.find(n=>n.type==='./ComputeConnectionChooser').props.initialEdit,nonce:'nonce'},{connectionId:undefined,profileId:'profile-A',profileVersion:1,section:'service',sessionId:undefined,nonce:'nonce'});assert.equal(f.jobs().worker,true);noExecutionMutations(h);}finally{h.unmount();}
+ const f=fixture(),{h}=f;try{await h.flush();const button=h.find(n=>n.props?.['data-testid']==='worker-service-upgrade');let prevented=0;button.props.onClick({preventDefault(){prevented++;},stopPropagation(){prevented++;}});await h.flush();assert.equal(prevented,2);assert.deepEqual({...h.find(n=>n.type==='./ComputeConnectionChooser').props.initialEdit,nonce:'nonce'},{connectionId:'connection-A',profileId:'profile-A',profileVersion:1,section:'service',sessionId:undefined,nonce:'nonce'});assert.equal(f.jobs().worker,true);noExecutionMutations(h);}finally{h.unmount();}
 });
 
 test('an upgrade entry captured on A cannot silently open settings for newly selected B',async()=>{

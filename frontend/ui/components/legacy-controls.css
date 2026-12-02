@@ -4,13 +4,15 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-3);
-    min-height: 36px;
+    min-height: 34px;
     background: var(--raised);
     border: 1px solid var(--control-border);
     padding: var(--space-3) var(--space-4);
     border-radius: var(--radius-xs);
     color: var(--text);
-    white-space: nowrap;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
     font-size: var(--font-body);
   }
 
@@ -108,6 +110,7 @@
   }
 
   .modal {
+    position: relative;
     width: 530px;
     max-width: 90vw;
     max-height: 88vh;
@@ -152,7 +155,7 @@
     margin-bottom: var(--space-5);
   }
 
-  .modal-body input,.modal-body select,.modal-body textarea,.card input,.card select,.card textarea {
+  :is(.modal-body,.card) :is(input:not([type=checkbox],[type=radio],[type=hidden],[type=file],[type=range],[type=color]), select, textarea) {
     display: block;
     width: 100%;
     margin-top: var(--space-3);

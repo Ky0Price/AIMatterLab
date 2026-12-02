@@ -132,6 +132,9 @@ def _tool_definitions():
                 "inputs":{"type":"object","additionalProperties":{"type":"string"}},"parameters":{"type":"object"},"name":{"type":"string"},"idempotency_key":{"type":"string"},
                 "resources":{"type":"object","required":["queue","cpus","gpus","memory_mb"],"properties":{"queue":{"type":"string"},"cpus":{"type":"integer","minimum":1},"gpus":{"type":"integer","minimum":0},"memory_mb":{"type":"integer","minimum":1},"account":{"type":"string"}}}}}
         if name=="write_project_input":schema["properties"]["expected_sha256"]={"type":"string","pattern":"^[0-9a-f]{64}$"}
+        if name in ("submit_run", "submit_cluster_run", "cancel_run", "cancel_cluster_run"):
+            schema["properties"]["expected_revision"] = {"type": "integer", "minimum": 0, "maximum": (1 << 53) - 1,
+                "description": "Optional action_revision of the exact run you observed. Read the current run after a conflict."}
         if name=="collect_artifacts":schema["properties"]["names"]={"type":"array","items":{"type":"string"},"maxItems":128,"description":"Optional exact files for stable artifact snapshots; omit for bounded live metadata."}
         if name=="inspect_asset":schema["properties"]["kind"]={"type":"string","enum":["structure","dataset","regression"]}
         if name != "present_task":
@@ -199,11 +202,11 @@ def mcp_tool_call(service, params, *, dispatch):
                    "message":str(exc), "next_step":"Correct the roadmap on this same task. The previous draft is still saved."}
         return {"content":[{"type":"text","text":json.dumps(failure)}], "isError":True}
     except Exception as exc:
-        from studio_worker.compute.ssh_auth import AuthError
         from studio_worker.compute.run_rejection import rejection_receipt
         rejected = rejection_receipt(exc)
         if rejected:
             return {"content": [{"type": "text", "text": json.dumps(rejected, ensure_ascii=False)}], "isError": True}
+        from studio_worker.compute.ssh_auth import AuthError
         if isinstance(exc, AuthError):
             failure = {'status': 'needs_human_auth', 'code': 'needs_human_auth',
                        'message': 'Open private authentication in the desktop cluster connection page.',

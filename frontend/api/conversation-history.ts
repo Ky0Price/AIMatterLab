@@ -8,10 +8,9 @@ function call<M extends HistoryMethod>(method:M,data:StudioRequest<M>){
 export const hasConversationHistory=()=>typeof window!=='undefined'&&window.studio?.conversationHistory===true;
 export const conversationHistory={
  page:(data:StudioRequest<'conversation.history.page'>)=>call('conversation.history.page',data),
+ directory:(data:StudioRequest<'conversation.history.directory'>)=>call('conversation.history.directory',data),
  locate:(data:StudioRequest<'conversation.history.locate'>)=>call('conversation.history.locate',data),
  detail:(data:StudioRequest<'conversation.history.detail'>)=>call('conversation.history.detail',data),
  search:(data:StudioRequest<'conversation.history.search'>)=>call('conversation.history.search',data),
- bookmark:(data:StudioRequest<'conversation.history.bookmark'>)=>call('conversation.history.bookmark',data),
  archive:(data:StudioRequest<'conversation.history.archive'>)=>call('conversation.history.archive',data),
- branch:(data:StudioRequest<'conversation.history.branch'>)=>call('conversation.history.branch',data),
 };

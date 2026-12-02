@@ -22,6 +22,7 @@
 
   button {
     border: 0;
+    border-radius: var(--radius-xs);
     background: none;
     cursor: pointer;
     color: inherit;
@@ -36,7 +37,7 @@
     color: var(--accent);
   }
 
-  input, select, textarea {
+  input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=color],[type=hidden]), select, textarea {
     background: var(--bg);
     border: 1px solid var(--control-border);
     border-radius: var(--radius-xs);
@@ -44,6 +45,10 @@
     color: var(--text);
     padding: var(--space-3) var(--space-4);
     min-width: 0;
+  }
+
+  input:is([type=checkbox],[type=radio],[type=range]) {
+    accent-color: var(--accent-fill);
   }
 
   input::placeholder, textarea::placeholder {

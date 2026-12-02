@@ -5,12 +5,12 @@ import {useEffect,useRef,useState} from 'react';
 import {Download,FileText} from 'lucide-react';import {api} from '../../api/worker';import {t} from "../../ui/i18n";
 import {LoadingState} from '../../ui/States';
 import {EvidenceSelection,evidencePreSelection,type EvidenceLineRange} from '../conversations/EvidenceSelection';
-import type {ClusterRun} from '../../../contracts/dto/runs';
+import type {ClusterRun,ManagedRunReader} from '../../../contracts/dto/runs';
 import './cluster.css';
 type ResultFile={id:string;name:string;size:number;sha256:string};
 type Collection={files:ResultFile[];manifest:{transfer_status:string}};
 type Preview={name:string;text?:string;artifact_id?:string;sha256?:string;size?:number};
-export default function ClusterResults({run,sourceId,connected=true,workerGeneration=0,readOnly=false,onError}:{run:ClusterRun;sourceId?:string;connected?:boolean;workerGeneration?:number;readOnly?:boolean;onError:(e:unknown)=>void}){
+export default function ClusterResults({run,sourceId,connected=true,workerGeneration=0,readOnly=false,readRun,onError}:{run:ClusterRun;sourceId?:string;connected?:boolean;workerGeneration?:number;readOnly?:boolean;readRun?:ManagedRunReader;onError:(e:unknown)=>void}){
  const [evidenceRange,setEvidenceRange]=useState<EvidenceLineRange|null>(null);
  const [busy,setBusy]=useState(false),[collection,setCollection]=useState<Collection|null>(null),[preview,setPreview]=useState<Preview|null>(null),[previewing,setPreviewing]=useState('');
  const [registered,setRegistered]=useState<ResultFile[]>([]),[listError,setListError]=useState(''),[retry,setRetry]=useState(0);
@@ -23,6 +23,7 @@ export default function ClusterResults({run,sourceId,connected=true,workerGenera
  const mayCollect=connected&&!readOnly&&terminal,writable=useRef(mayCollect);writable.current=mayCollect;
  const expectedSourceId=sourceId&&/^[a-f0-9]{64}$/.test(sourceId)?sourceId:undefined;
  const canRead=connected&&!!expectedSourceId&&!!run.project_id&&!!run.cluster_id;
+ const selected={kind:'cluster' as const,runId:run.id,projectId:run.project_id,clusterId:run.cluster_id};
  const collectionIds=JSON.stringify(run.collection_ids||[]);
  const identity={run_id:run.id,project_id:run.project_id,cluster_id:run.cluster_id};
  useEffect(()=>{
@@ -33,7 +34,10 @@ export default function ClusterResults({run,sourceId,connected=true,workerGenera
   if(!canRead||!terminal||collectionIds==='[]')return;
   let active=true;
   setListError('');
-  void api<{run_id:string;project_id:string;cluster_id:string;files:ResultFile[]}>('POST','/api/cluster/result',{...identity,list:true},undefined,expectedSourceId).then(record=>{
+  type RegisteredFiles=typeof identity & {files:ResultFile[]};
+  const request=readRun?readRun<RegisteredFiles>({...selected,operation:'registeredFiles'}):
+   api<RegisteredFiles>('POST','/api/cluster/result',{...identity,list:true},undefined,expectedSourceId);
+  void request.then(record=>{
    if(!active||!current())return;
    if(record.run_id!==run.id||record.project_id!==run.project_id||record.cluster_id!==run.cluster_id||!Array.isArray(record.files))throw Error(t('作业服务返回的记录与所选作业不一致。'));
    setRegistered(record.files);
@@ -52,7 +56,7 @@ export default function ClusterResults({run,sourceId,connected=true,workerGenera
   const sequence=++target.sequence,latest=()=>current()&&target.sequence===sequence;
   target.previewing=file.name;setPreview(null);setEvidenceRange(null);setPreviewing(file.name);
   try{
-   const value=await api<Preview>('POST','/api/cluster/result',{...identity,name:file.name},undefined,expectedSourceId);
+   const value=readRun?await readRun<Preview>({...selected,operation:'registeredFile',name:file.name}):await api<Preview>('POST','/api/cluster/result',{...identity,name:file.name},undefined,expectedSourceId);
    if(!latest())return;
    if(value.name!==file.name||expectedSourceId&&(value.artifact_id!==file.id||value.sha256!==file.sha256||value.size!==file.size))throw Error(t('作业服务返回的记录与所选作业不一致。'));
    setPreview(value);
@@ -71,10 +75,10 @@ export default function ClusterResults({run,sourceId,connected=true,workerGenera
   {showing&&listError&&<Notice severity="warning" action={<Button onClick={()=>setRetry(value=>value+1)}>{t('重试')}</Button>}>{t('未能读取已登记的结果文件。')} {listError}</Notice>}
   {showing&&(collection||files.length>0)&&<>
    <Notice compact data-testid="collection-status">{t(collection?'回收完成':'已登记的结果文件')} · {files.length} {t('个文件')}{collection&&' · '+collection.manifest.transfer_status}</Notice>
-   <div className="cluster-result-list">{files.map(f=><button className="cluster-run-row" key={f.id} disabled={!connected||previewing===f.name} onClick={()=>void inspect(f)}>
+   <div className="cluster-result-list">{files.map(f=><button data-control="row" className="cluster-run-row" key={f.id} disabled={!connected||previewing===f.name} onClick={()=>void inspect(f)}>
     <FileText size={15} aria-hidden="true"/><span><strong>{f.name}</strong><small>{f.size.toLocaleString()} B · SHA256 {f.sha256}</small></span>
    </button>)}</div>
   </>}
-  {showing&&preview&&<Disclosure open summary={<>{preview.name}</>}><pre className="console" onMouseUp={e=>setEvidenceRange(evidencePreSelection(e.currentTarget))}>{preview.text||t('二进制或大文件，请核对文件哈希与来源。')}</pre>{preview.text&&<EvidenceSelection source={{kind:'artifact',runId:run.id,name:preview.name,target:'cluster'}} text={preview.text} range={evidenceRange}/>}</Disclosure>}
+  {showing&&preview&&<Disclosure open summary={<>{preview.name}</>}><pre className="console" onMouseUp={e=>setEvidenceRange(evidencePreSelection(e.currentTarget))}>{preview.text||t('二进制或大文件，请核对文件哈希与来源。')}</pre>{preview.text&&(!readRun||!readOnly)&&<EvidenceSelection source={{kind:'artifact',runId:run.id,name:preview.name,target:'cluster'}} text={preview.text} range={evidenceRange}/>}</Disclosure>}
  </section>;
 }

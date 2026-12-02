@@ -1,3 +1,4 @@
+import {captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -49,6 +50,41 @@ async function accessibilityTree(page){
 }
 
 export async function frontendClusterEnvironmentCases({check,out}){
+ if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-cluster-project-grant',async page=>{
+  const cluster=await openClusterEnvironment(page);
+  await cluster.getByTestId('cluster-ready-ssh').click();
+  await page.evaluate(()=>{const f=window.__test;f.responses['/api/projects']=async request=>{
+   if(request.method==='GET')return [f.project];await new Promise(resolve=>f.finishFixtureGrant=resolve);return request.data;
+  };});
+  const grant=cluster.getByRole('button',{name:'允许当前项目使用此连接'});
+  await captureTransition(page,{from:'ops.cluster',to:'ops.cluster.grantPending',button:'允许当前项目使用此连接',action:async()=>{
+   await grant.click();await page.waitForFunction(()=>!!window.__test.finishFixtureGrant);
+  }});
+  await captureTransition(page,{from:'ops.cluster.grantPending',to:'ops.cluster',button:'保存授权完成／失败',action:async()=>{
+   await page.evaluate(()=>window.__test.finishFixtureGrant());await page.getByTestId('toast-region').getByText('当前项目已获准使用此连接；其它授权保持原样。',{exact:true}).waitFor();
+  }});
+ });
+ if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-cluster-queue-target-policy',async page=>{
+  const cluster=await openClusterEnvironment(page),queue=cluster.getByTestId('cluster-queue-settings');
+  await cluster.getByRole('button',{name:'队列与环境',exact:true}).click();await queue.waitFor();
+  const edge=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
+  await edge('ops.cluster.queues','ops.cluster.queueTarget','添加队列目标',async()=>{await queue.getByTestId('queue-add').click();await queue.getByLabel('目标标识 0',{exact:true}).waitFor();});
+  await edge('ops.cluster.queueTarget','ops.cluster.queueTarget','队列／使用类型／启用',async()=>{
+   await queue.getByLabel('队列 / 分区 0',{exact:true}).fill('sample-cpu');await queue.getByLabel('使用类型 0',{exact:true}).selectOption('owned');
+  });
+  const advanced=queue.locator('summary').filter({hasText:'高级环境配置'});
+  await edge('ops.cluster.queueTarget','ops.cluster.queueTargetAdvanced','高级环境配置',async()=>{await advanced.click();await queue.getByTestId('queue-account-0').waitFor();});
+  await edge('ops.cluster.queueTargetAdvanced','ops.cluster.queueTarget','折叠高级环境',async()=>{await advanced.click();await queue.getByTestId('queue-account-0').waitFor({state:'hidden'});});
+  const paid=queue.locator('summary').filter({hasText:'付费条件与资源上限'});
+  await paid.scrollIntoViewIfNeeded();
+  await edge('ops.cluster.queuePolicy','ops.cluster.queuePaid','付费条件与资源上限',async()=>{await paid.click();await queue.getByTestId('queue-paid-known').waitFor();});
+  await edge('ops.cluster.queuePaid','ops.cluster.queuePaid','允许使用付费队列／已确认费用条件／费用说明及限额',async()=>{
+   await queue.getByTestId('queue-paid-permit').check();await queue.getByTestId('queue-paid-conditions').fill('Synthetic review condition');
+  });
+  await edge('ops.cluster.queuePaid','ops.cluster.queuePolicy','折叠',async()=>{await paid.click();await queue.getByTestId('queue-paid-known').waitFor({state:'hidden'});});
+  await edge('ops.cluster.queuePolicy','ops.cluster.queuePolicy','取消策略修改',()=>queue.getByTestId('queue-policy-cancel').click());
+  assert.equal(await page.evaluate(()=>window.__test.environmentSaves.length),0);
+ });
  await check('cluster-readiness-normal-settings-entry-works-offline',async page=>{
   await page.evaluate(()=>{
    localStorage.setItem('studio.agent','false');
@@ -72,19 +108,76 @@ export async function frontendClusterEnvironmentCases({check,out}){
   await cluster.getByRole('heading',{name:'集群连接与托管',exact:true}).waitFor();
   await cluster.getByRole('button',{name:'连接 WSL 作业服务',exact:true}).waitFor();
   const readiness=cluster.getByTestId('cluster-connection-health');
-  assert.equal(await readiness.locator('button[data-state="unknown"]').count(),4);
-  await readiness.getByTestId('cluster-ready-queues').click();
-  await cluster.getByTestId('cluster-queue-settings').waitFor();
+  assert.equal(await readiness.locator('button[data-state="unknown"]').count(),3);
+  assert.equal(await readiness.getByTestId('cluster-ready-ssh').getAttribute('aria-current'),'step');
+  const edge=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
+  await edge('ops.cluster','ops.cluster.queues','队列与环境',async()=>{
+   await readiness.getByTestId('cluster-ready-queues').click();await cluster.getByTestId('cluster-queue-settings').waitFor();
+  });
+  assert.equal(await readiness.getByTestId('cluster-ready-queues').getAttribute('aria-current'),'step');
+  await edge('ops.cluster.queues','ops.cluster.environment','环境探测',async()=>{
+   await readiness.getByRole('button',{name:'环境探测',exact:true}).click();await cluster.getByRole('button',{name:'定位科学环境',exact:true}).waitFor();
+  });
+  await edge('ops.cluster.environment','ops.cluster.envForm','定位科学环境',()=>cluster.getByRole('button',{name:'定位科学环境',exact:true}).press('Enter'));
+  assert.equal(await cluster.getByRole('region',{name:'科学环境',exact:true}).evaluate(node=>node===document.activeElement),true);
   await readiness.getByTestId('cluster-ready-ssh').click();
   const guide=cluster.locator('[data-guide-target="cluster-host"]');
   assert.equal(await guide.getAttribute('aria-expanded'),'false');
-  await guide.click();
-  assert.equal(await cluster.getByTestId('ssh-host').getAttribute('type'),'text');
+  await edge('ops.cluster','ops.cluster.private','显示私有连接字段',async()=>{
+   await guide.click();assert.equal(await cluster.getByTestId('ssh-host').getAttribute('type'),'text');
+  });
+  await edge('ops.cluster.private','ops.cluster','隐藏私有连接字段',async()=>{
+   await cluster.getByRole('button',{name:'隐藏私有连接字段'}).click();await cluster.getByTestId('ssh-host').waitFor({state:'detached'});
+  });
+  const more=cluster.locator('.settings-advanced>summary').filter({hasText:'更多'});
+  await edge('ops.cluster','ops.cluster.more','更多',async()=>{await more.click();await cluster.getByRole('button',{name:'提交 Skill'}).waitFor();});
+  await edge('ops.cluster.more','ops.cluster.skill','提交 Skill',async()=>{
+   await cluster.getByRole('button',{name:'提交 Skill'}).click();await cluster.getByRole('heading',{name:'版本化集群提交 Skill'}).waitFor();
+  });
   assert.equal(await page.getByTestId('cluster-review').count(),0);
   assert.deepEqual(await page.evaluate(()=>window.__test.calls.filter(call=>
    call.method==='worker.connect'||call.method==='worker.request'||
    call.method.startsWith('ssh.auth.')||call.method==='compute.connection.connect')),[]);
  });
+
+  await check('deployment-queue-settings-focuses-the-selected-cluster',async page=>{
+   await page.evaluate(()=>{
+    localStorage.setItem('studio.agent','false');
+    localStorage.setItem('studio.section','deployment');
+    const f=window.__test,invoke=window.studio.invoke;
+    const limits={cpus:4,gpus:0,memory_mb:1024};
+    const selected={id:'fixture-selected',version:4,name:'Selected queue cluster',scheduler:'slurm',host:'fixture.invalid',username:'fixture',
+     port:22,ssh_client:'/usr/bin/ssh',auth_mode:'key',remote_root:'/fixture/runs',limits,queue_targets:[],environment:{executables:{python:'/fixture/python'}}};
+    const other={...selected,id:'fixture-first',name:'Other queue cluster'};
+    f.task={id:'queue-settings-fixture',name:'Fixture queue workflow',workflowVersion:2,parameterRevision:1,provider:'codex',threadId:'queue-fixture-chat',
+     projectId:f.project.id,parameters:{engine:'pydyn.md'},review:{status:'ready',parameterRevision:1},deployment:{revision:1,
+      config:{target:'cluster',targetId:selected.id,queueSelection:'policy',inputSource:'local',directoryName:'fixture',maxSeconds:60,gpu:0,resources:limits}}};
+    f.workerStatus={status:'connected',sourceId:'fixture-queue-worker',serviceVersion:'current',checkedAt:Date.now()};
+    f.responses={
+     '/api/clusters':request=>{if(request.method!=='GET')throw Error('Unexpected cluster write');return [other,selected];},
+     '/api/cluster/profile':request=>{if(request.data.cluster_id!==selected.id)throw Error('Unexpected cluster selection');return selected;},
+     '/api/engines':()=>[],
+    };
+    window.studio.invoke=async(method,data)=>{
+     if(method==='task.list')return [f.task];
+     if(method==='worker.restore')return {...f.workerStatus,...data};
+     return invoke(method,data);
+    };
+    return window.renderTest('App');
+   });
+   await page.getByRole('button',{name:/Fixture queue workflow/}).click();
+   await page.getByTestId('deployment-page').getByRole('button',{name:'队列设置',exact:true}).press('Enter');
+   const cluster=page.getByTestId('cluster-settings'),queues=cluster.getByRole('region',{name:'队列与环境',exact:true});
+   await queues.waitFor();
+   await page.waitForFunction(()=>document.querySelector('[data-testid="cluster-settings"] select')?.value==='fixture-selected');
+   assert.equal(await cluster.getByTestId('cluster-ready-queues').getAttribute('aria-current'),'step');
+   assert.equal(await queues.evaluate(node=>node===document.activeElement),true);
+   assert.equal(await cluster.getByTestId('ssh-host').count(),0);
+   const calls=await page.evaluate(()=>window.__test.calls);
+   assert.deepEqual(calls.filter(call=>call.method==='worker.request'&&call.data.target==='/api/cluster/profile').map(call=>call.data.data.cluster_id),['fixture-selected']);
+   assert(!calls.some(call=>['task.execute','task.deployment.save','task.deployment.prepare','compute.sshConnection.open'].includes(call.method)||
+    call.method==='worker.request'&&['/api/cluster/submit','/api/cluster/probe'].includes(call.data.target)));
+  });
 
  await check('cluster-readiness-saved-failure-reopen-and-refresh',async page=>{
   await page.evaluate(()=>{
@@ -139,7 +232,8 @@ export async function frontendClusterEnvironmentCases({check,out}){
   assert.equal(await state('ssh','stale').locator('time').getAttribute('datetime'),await page.evaluate(()=>window.__test.firstCheckTime));
   await state('scheduler','stale').waitFor();
   assert.equal(await cluster.getByTestId('cluster-probe-unconfirmed').count(),0);
-  assert.equal(await state('science','configured').isVisible(),true);
+  await cluster.getByTestId('cluster-ready-scheduler').click();
+  await state('science','configured').waitFor();
   await page.screenshot({path:path.join(out,'cluster-check-failed-historical-observations.png')});
 
   await page.getByTestId('navigate-runs').click();
@@ -180,6 +274,7 @@ export async function frontendClusterEnvironmentCases({check,out}){
   assert.match(await indicator('scheduler').innerText(),/登录节点 · Slurm/);
   assert.equal(await indicator('queues').getAttribute('data-state'),'verified');
   assert.match(await indicator('queues').innerText(),/当前项目.*v4/);
+  await indicator('scheduler').click();
   assert.equal(await indicator('science').getAttribute('data-state'),'configured');
   assert.match(await indicator('science').innerText(),/计算节点待验证/);
   await page.screenshot({path:path.join(out,'cluster-readiness-saved-1024.png')});
@@ -190,7 +285,7 @@ export async function frontendClusterEnvironmentCases({check,out}){
   const probe=cluster.getByRole('button',{name:'只读探测',exact:true});
   assert.equal(await probe.getAttribute('data-variant'),'primary');
   assert.equal(await save.getAttribute('data-variant'),'secondary');
-  await indicator('science').press('Enter');
+  await indicator('science').getByRole('button',{name:'定位科学环境'}).press('Enter');
   const editor=cluster.getByRole('region',{name:'科学环境',exact:true});
   await page.waitForFunction(()=>document.activeElement?.classList.contains('cluster-science-environment'));
   assert.equal(await editor.evaluate(node=>document.activeElement===node),true);
@@ -333,7 +428,7 @@ export async function frontendClusterEnvironmentCases({check,out}){
   await page.screenshot({path:path.join(out,'cluster-environment-structured-1024.png'),timeout:20000});
   const summary=details.locator('summary');
   await summary.locator('svg.aml-disclosure-arrow').waitFor();
-  await summary.press('Enter');
+  await captureTransition(page,{from:'ops.cluster.envForm',to:'ops.cluster.envJson',button:'高级 JSON 配置',action:()=>summary.press('Enter')});
   assert.equal(await details.evaluate(node=>node.open),true);
   const text=details.getByRole('textbox',{name:'显式科学环境 · JSON',exact:true});
   const expected={...await page.evaluate(()=>window.__test.originalEnvironment),executables:{python:'/fixture/selected-python',gpumd:'/fixture/gpumd'},repositories:{pydyn:'/fixture/pydyn',gpumd:'/fixture/registered/gpumd'},variables:{OMP_NUM_THREADS:8,LIBRARY_PATH:''}};

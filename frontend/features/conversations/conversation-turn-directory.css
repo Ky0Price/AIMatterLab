@@ -1,0 +1,90 @@
+@layer features {
+  .conversation-transcript {
+    --turn-directory-width: 34px;
+    --turn-directory-line-width: 14px;
+    --turn-directory-line-step: 5px;
+    display: flex;
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .conversation-transcript > .chat-scroll {
+    min-inline-size: 0;
+  }
+
+  .agent-panel .conversation-transcript:has(.conversation-turn-directory) > .chat-scroll {
+    padding-inline-start: max(var(--space-2),calc(var(--chat-inset) - var(--turn-directory-width)));
+  }
+
+  .conversation-turn-directory {
+    display: flex;
+    flex: 0 0 var(--turn-directory-width);
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 0;
+    padding-block: var(--space-3);
+  }
+
+  .conversation-turn-directory-list {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    min-block-size: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+
+  .conversation-turn-directory-entry,
+  .conversation-turn-directory-retry {
+    --control-rest-tint: transparent;
+    display: grid;
+    flex: 0 0 24px;
+    place-items: center;
+    min-block-size: 0;
+    padding: 0;
+    color: var(--muted);
+  }
+
+  .conversation-turn-directory-entry:focus-visible,
+  .conversation-turn-directory-retry:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .conversation-turn-directory-entry {
+    --turn-entry-line-width: var(--turn-directory-line-width);
+  }
+
+  .conversation-turn-directory-entry[data-title-length=short] {
+    --turn-entry-line-width: calc(var(--turn-directory-line-width) - var(--turn-directory-line-step));
+  }
+
+  .conversation-turn-directory-entry[data-title-length=long] {
+    --turn-entry-line-width: calc(var(--turn-directory-line-width) + var(--turn-directory-line-step));
+  }
+
+  .conversation-turn-directory-entry > span {
+    inline-size: var(--turn-entry-line-width);
+    block-size: 2px;
+    border-radius: var(--radius-pill);
+    background: var(--control-border);
+  }
+
+  .conversation-turn-directory-entry:is(:hover,:focus-visible) > span {
+    background: var(--muted);
+  }
+
+  .conversation-turn-directory-entry[aria-current=location] > span {
+    inline-size: calc(var(--turn-entry-line-width) + 4px);
+    background: var(--text);
+  }
+
+  @container conversation-panel (max-width: 520px) {
+    .conversation-transcript {
+      --turn-directory-width: 28px;
+      --turn-directory-line-width: 10px;
+      --turn-directory-line-step: 3px;
+    }
+  }
+}

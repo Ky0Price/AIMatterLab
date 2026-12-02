@@ -1,3 +1,4 @@
+import {captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
@@ -71,9 +72,13 @@ export async function frontendWorkflowExperienceCases({check,out}){
   assert.match(await parameters.innerText(),/snapshot\.xyz[\s\S]*Cu, Ni[\s\S]*128[\s\S]*nep\.txt[\s\S]*310/);
   assert.equal(await summary.evaluate(element=>element.previousElementSibling?.getAttribute('data-testid')),'workflow-pinned-heading');
   await snapshot(page,'workflow-entry-summary');
-  await page.getByLabel('只看缺项').check();await page.getByLabel('搜索流程参数').fill('hidden by query');assert.equal(await page.locator('.visual-flow-step').count(),0);
-  const blocker=summary.getByRole('button',{name:'原生控制选项',exact:true});await blocker.focus();await page.keyboard.press('Enter');
-  await page.waitForFunction(()=>document.activeElement?.closest('[data-field]')?.getAttribute('data-field')==='native.options');
+  await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_inputs_needed',button:'只看缺项 / 搜索流程参数',action:async()=>{
+    await page.getByLabel('只看缺项').check();await page.getByLabel('搜索流程参数').fill('hidden by query');assert.equal(await page.locator('.visual-flow-step').count(),0);
+  }});
+  const blocker=summary.getByRole('button',{name:'原生控制选项',exact:true});await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_inputs_needed',button:'定位缺项 / 点关键参数',action:async()=>{
+    await blocker.focus();await page.keyboard.press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.closest('[data-field]')?.getAttribute('data-field')==='native.options');
+  }});
   assert.equal(await page.locator('[data-field="native.options"] textarea').isVisible(),true);
   assert.equal(await page.getByLabel('搜索流程参数').inputValue(),'');assert.equal(await page.getByLabel('只看缺项').isChecked(),false);
   await summary.getByRole('button',{name:'待确认事项 · 1',exact:true}).click();
@@ -135,7 +140,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
  async function custom(page){await setup(page);await page.evaluate(async()=>{
   const Component=(await import('/frontend/features/custom-cv/CustomCvWorkbench.tsx')).default;window.customProps=window.workflowFixtures.privateCv();window.customCalls=[];
   const callback=name=>(...args)=>{window.customCalls.push({name,args});};window.customCallbacks={onSave:callback('save'),onApproveFormula:callback('formula'),onApproveCode:callback('code'),onValidate:callback('validate'),onAttach:callback('attach'),onSharing:callback('sharing'),onSelect:callback('select'),onDiscuss:callback('discuss'),onReload:callback('reload')};
-  window.mountCustom=patch=>{window.customProps={...window.customProps,...patch};window.testRoot.render(React.createElement(Component,{...window.customProps,...window.customCallbacks}));};window.mountCustom({});
+  window.mountCustom=patch=>{window.customProps={...window.customProps,...patch};window.renderWithProviders(React.createElement(Component,{...window.customProps,...window.customCallbacks}));};window.mountCustom({});
  });await page.getByTestId('custom-cv-workbench').waitFor();}
 
  await check('workflow-experience-plan-keeps-newer-input-and-defers-agent-handoff',async page=>{
@@ -153,10 +158,14 @@ export async function frontendWorkflowExperienceCases({check,out}){
   const name=page.getByLabel('任务名称',{exact:true}),notes=page.getByLabel('补充目标与约束',{exact:true});
   const baseline=await name.inputValue(),discard=page.getByTestId('plan-discard'),toast=page.getByTestId('workflow-plan-discarded');
   await name.fill('Local sampling plan');await notes.fill('Keep this draft note');
-  await discard.click();await toast.waitFor();
+  await captureTransition(page,{from:'work.workflow',to:'work.plan_undo',button:'丢弃本地修改',action:async()=>{
+    await discard.click();await toast.waitFor();
+  }});
   assert.equal(await name.inputValue(),baseline);
-  await toast.getByRole('button',{name:'撤销',exact:true}).focus();await page.keyboard.press('Enter');
-  await toast.waitFor({state:'hidden'});
+  await captureTransition(page,{from:'work.plan_undo',to:'work.workflow',button:'撤销',action:async()=>{
+    await toast.getByRole('button',{name:'撤销',exact:true}).focus();await page.keyboard.press('Enter');
+    await toast.waitFor({state:'hidden'});
+  }});
   assert.equal(await name.inputValue(),'Local sampling plan');assert.equal(await notes.inputValue(),'Keep this draft note');
   await discard.click();await toast.waitFor();
   await name.fill('Newer local name');await toast.waitFor({state:'hidden'});
@@ -282,7 +291,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
    if(window.cvReadDeferred){window.cvReadDeferred=false;return new Promise(resolve=>window.cvResolveRead=resolve);}
    return structuredClone(record);
   };
-  window.mountCvController=taskId=>{window.cvTask=taskId||window.cvTask;window.testRoot.render(React.createElement(Controller,{key:window.cvTask,taskId:window.cvTask,entryId:window.cvRecords[window.cvTask].entry.id,provider:'codex',workerReady:true,invoke:window.cvInvoke,onDiscussion:()=>{throw Error('No provider request is expected');},onStateChange:value=>window.cvStates.push(value)}));};window.mountCvController('task-A');
+  window.mountCvController=taskId=>{window.cvTask=taskId||window.cvTask;window.renderWithProviders(React.createElement(Controller,{key:window.cvTask,taskId:window.cvTask,entryId:window.cvRecords[window.cvTask].entry.id,provider:'codex',workerReady:true,invoke:window.cvInvoke,onDiscussion:()=>{throw Error('No provider request is expected');},onStateChange:value=>window.cvStates.push(value)}));};window.mountCvController('task-A');
  });await page.getByTestId('custom-cv-workbench').waitFor();}
  await check('experience-round2-private-save-unknown-read-confirms-without-resaving',async page=>{
   await privateController(page);await page.getByLabel('custom.parameter.epsilon',{exact:true}).fill('0.25');await page.getByTestId('custom-primary').click();await assertTechnicalError(page,'私有 CV 操作未完成','Synthetic save response unavailable');assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.25');await page.getByTestId('custom-read-saved').click();await page.getByTestId('custom-read-matched').waitFor();assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.25');assert.equal(await page.evaluate(()=>window.cvCalls.filter(call=>call.method==='customCv.saveSpec').length),1);assert.deepEqual(await page.evaluate(()=>window.cvCalls.map(call=>call.method)),['customCv.read','customCv.saveSpec','customCv.read']);await page.waitForFunction(()=>window.cvStates.at(-1)?.dirty===false);await snapshot(page,'experience-round2-private-confirmed-record');
@@ -290,11 +299,17 @@ export async function frontendWorkflowExperienceCases({check,out}){
  await check('experience-round2-private-read-retry-differences-narrow-large-text-keyboard',async page=>{
   await privateController(page);await page.getByLabel('custom.parameter.epsilon',{exact:true}).fill('0.3');await page.evaluate(()=>{window.cvReadFail=true;});await page.getByTestId('custom-read-saved').click();await assertTechnicalError(page,'私有 CV 操作未完成','Synthetic saved record unavailable');assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.3');assert.equal(await page.evaluate(()=>window.cvStates.at(-1).dirty),true);
   await page.evaluate(()=>{window.cvReadFail=false;const entry=window.cvRecords['task-A'].entry;entry.parameterValues={epsilon:.7};entry.expected={...entry.expected,revision:'external-edit'};document.documentElement.style.setProperty('--ui-scale','1.5');document.documentElement.style.setProperty('--ui-min-font','18px');document.getElementById('root').style.cssText='padding:8px;width:390px;max-width:100%;margin:auto;background:var(--bg);color:var(--text)';});
-  await page.getByTestId('custom-read-saved').click();await page.getByTestId('custom-read-different').waitFor();assert.equal(await page.getByTestId('custom-primary').isDisabled(),true);assert.match(await page.locator('.ccv-differences').innerText(),/当前保存版本[\s\S]*0.7[\s\S]*本地输入（未保存）[\s\S]*0.3/);assert.equal(await page.evaluate(()=>window.cvStates.at(-1).dirty),true);
+  await captureTransition(page,{from:'work.cv_formula',to:'work.cv_conflict',button:'保留草稿，核对保存记录',action:async()=>{
+    await page.getByTestId('custom-read-saved').click();await page.getByTestId('custom-read-different').waitFor();
+  }});assert.equal(await page.getByTestId('custom-primary').isDisabled(),true);assert.match(await page.locator('.ccv-differences').innerText(),/当前保存版本[\s\S]*0.7[\s\S]*本地输入（未保存）[\s\S]*0.3/);assert.equal(await page.evaluate(()=>window.cvStates.at(-1).dirty),true);
   await page.getByTestId('custom-read-saved').focus();let reached=false;for(let i=0;i<12;i++){await page.keyboard.press('Tab');if(await page.evaluate(()=>document.activeElement?.getAttribute('data-testid')==='custom-continue-local')){reached=true;break;}}assert(reached,'source reconciliation action is reachable by keyboard');
   const layout=await page.getByTestId('custom-draft-reconcile').evaluate(node=>({width:node.getBoundingClientRect().width,overflow:node.scrollWidth-node.clientWidth,buttons:[...node.querySelectorAll('button')].map(button=>({width:button.getBoundingClientRect().width,text:button.textContent}))}));assert(layout.width<=390);assert(layout.overflow<=1);assert(layout.buttons.every(button=>button.width<=layout.width));await snapshot(page,'experience-round2-private-narrow-large-text');
-  await page.keyboard.press('Enter');assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.3');assert.equal(await page.getByTestId('custom-primary').isEnabled(),true);assert(await page.evaluate(()=>window.cvCalls.every(call=>call.method==='customCv.read')));
-  await page.evaluate(()=>{const entry=window.cvRecords['task-A'].entry;entry.parameterValues={epsilon:.8};entry.expected={...entry.expected,revision:'another-edit'};});await page.getByTestId('custom-read-saved').click();await page.getByTestId('custom-use-saved').click();assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.8');assert(await page.evaluate(()=>window.cvCalls.every(call=>call.method==='customCv.read')));
+  await captureTransition(page,{from:'work.cv_conflict',to:'work.cv_formula',button:'已核对差异，继续编辑本地草稿',action:async()=>{
+    await page.keyboard.press('Enter');assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.3');
+  }});assert.equal(await page.getByTestId('custom-primary').isEnabled(),true);assert(await page.evaluate(()=>window.cvCalls.every(call=>call.method==='customCv.read')));
+  await page.evaluate(()=>{const entry=window.cvRecords['task-A'].entry;entry.parameterValues={epsilon:.8};entry.expected={...entry.expected,revision:'another-edit'};});await page.getByTestId('custom-read-saved').click();await captureTransition(page,{from:'work.cv_conflict',to:'work.cv_formula',button:'使用保存版本，放弃本地修改',action:async()=>{
+    await page.getByTestId('custom-use-saved').click();assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.8');
+  }});assert(await page.evaluate(()=>window.cvCalls.every(call=>call.method==='customCv.read')));
  });
  await check('experience-round2-private-late-read-navigation-keeps-each-task-draft',async page=>{
   await privateController(page);await page.getByLabel('custom.parameter.epsilon',{exact:true}).fill('0.2');await page.evaluate(()=>{window.cvReadDeferred=true;});await page.getByTestId('custom-read-saved').click();await page.waitForFunction(()=>typeof window.cvResolveRead==='function');await page.evaluate(()=>window.mountCvController('task-B'));await page.getByTestId('custom-cv-workbench').waitFor();await page.waitForFunction(()=>document.querySelector('[aria-label="custom.parameter.epsilon"]')?.value==='0.1');await page.getByLabel('custom.parameter.epsilon',{exact:true}).fill('0.3');await page.evaluate(()=>{const result=structuredClone(window.cvRecords['task-A']);result.entry.parameterValues={epsilon:.2};window.cvResolveRead(result);});await page.waitForTimeout(50);assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.3');await page.evaluate(()=>window.mountCvController('task-A'));await page.waitForFunction(()=>document.querySelector('[aria-label="custom.parameter.epsilon"]')?.value==='0.2');assert.equal(await page.getByTestId('custom-read-matched').count(),0);assert(await page.evaluate(()=>window.cvCalls.every(call=>call.method==='customCv.read')));

@@ -49,16 +49,26 @@ export function appConversationRecorder(storage){
 }
 export function agentHarness({storage=memoryStorage(),props={},override}={}){
  const hooks=[],pending=[],events=[],calls=[],errors=[],conversations=[],toasts=[],intervals=new Map();let cursor=0,dirty=false,tree,currentProps,disposed=false,nextInterval=0;
- const useState=initial=>{const index=cursor++;if(!hooks[index])hooks[index]={value:typeof initial==='function'?initial():initial};return [hooks[index].value,next=>{const value=typeof next==='function'?next(hooks[index].value):next;if(!Object.is(value,hooks[index].value)){hooks[index].value=value;dirty=true;}}];};
- const useRef=initial=>{const index=cursor++;return hooks[index]??(hooks[index]={current:initial});};
+ const noticeHooks=new Map();
+ let activeHooks=hooks;
+ const useState=initial=>{const index=cursor++,owner=activeHooks;const state=owner[index]??(owner[index]={value:typeof initial==='function'?initial():initial});return [state.value,next=>{const value=typeof next==='function'?next(state.value):next;if(!Object.is(value,state.value)){state.value=value;dirty=true;}}];};
+ const useRef=initial=>{const index=cursor++;return activeHooks[index]??(activeHooks[index]={current:initial});};
  const useId=()=>`agent-fixture-${cursor++}`;
- const useEffect=(fn,deps)=>{const index=cursor++,previous=hooks[index];if(!previous||!deps||deps.some((value,i)=>!Object.is(value,previous.deps?.[i]))){const record={deps,cleanup:previous?.cleanup};hooks[index]=record;pending.push(()=>{record.cleanup?.();record.cleanup=fn();});}};
+ const useEffect=(fn,deps)=>{const index=cursor++,previous=activeHooks[index];if(!previous||!deps||deps.some((value,i)=>!Object.is(value,previous.deps?.[i]))){const record={deps,cleanup:previous?.cleanup};activeHooks[index]=record;pending.push(()=>{record.cleanup?.();record.cleanup=fn();});}};
  const useSyncExternalStore=(subscribe,snapshot)=>{
   const value=snapshot(),rendered=useRef(value);rendered.current=value;
   useEffect(()=>subscribe(()=>{if(!Object.is(rendered.current,snapshot()))dirty=true;}),[subscribe,snapshot]);
   return value;
  };
  const useImperativeHandle=(ref,create,deps)=>useEffect(()=>{ref.current=create();return()=>{ref.current=null;};},deps);
+ function renderComposerNotice(component,props){
+  // The imperative handle belongs to this mounted child, even as transcript rows change.
+  if(!noticeHooks.has(props.handle))noticeHooks.set(props.handle,[]);
+  const before=activeHooks,index=cursor;
+  activeHooks=noticeHooks.get(props.handle);cursor=0;
+  try{return component(props);}
+  finally{activeHooks=before;cursor=index;}
+ }
  const standard=async(method,data)=>{
   if(method==='state')return {settings:{agentProvider:'codex'}};
   if(['settings','agent.disconnect'].includes(method))return {};
@@ -81,7 +91,7 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
   if(name==='react')return {useState,useRef,useEffect,useId,useLayoutEffect:useEffect,useSyncExternalStore,useImperativeHandle,Fragment:'fragment',memo:component=>component};
   if(name==='react/jsx-runtime'){const jsx=(type,props)=>typeof type==='function'?type(props):({type,props});return {jsx,jsxs:jsx,Fragment:'fragment'};}
   if(name==='./ConversationMessages'){const view={exports:{}};new Function('require','module','exports',messagesCompiled)(require,view,view.exports);return view.exports;}
-  if(name==='./Composer'){const view={exports:{}};new Function('require','module','exports',composerCompiled)(require,view,view.exports);return view.exports;}
+  if(name==='./Composer'){const view={exports:{}};new Function('require','module','exports',composerCompiled)(require,view,view.exports);return {...view.exports,ComposerNotice:props=>renderComposerNotice(view.exports.ComposerNotice,props)};}
   if(name==='./ComposerQuestion'){const view={exports:{}};new Function('require','module','exports',questionsCompiled)(require,view,view.exports);return view.exports;}
   if(name==='./ChatMessage'){const child={exports:{}};new Function('require','module','exports',chatCompiled)(require,child,child.exports);return {...child.exports,default:props=>({type:'./ChatMessage',props:{...props,children:child.exports.default(props)}})};}
   if(Object.hasOwn(fileModules,name)){const child={exports:{}};new Function('require','module','exports',fileModules[name])(require,child,child.exports);return child.exports;}
@@ -131,6 +141,6 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
  function send(){find(node=>node.type==='button'&&node.props?.['aria-label']==='发送').props.onClick();}
  function emit(event){for(const listener of [...events])listener(event);}
  function tick(){for(const callback of [...intervals.values()])callback();}
- function unmount(){disposed=true;for(const hook of hooks)hook?.cleanup?.();}
+ function unmount(){disposed=true;for(const hook of [...hooks,...Array.from(noticeHooks.values()).flat()])hook?.cleanup?.();}
  render();return {render,flush,type,click,send,emit,tick,unmount,find,textarea,storage,calls,errors,conversations,toasts};
 }

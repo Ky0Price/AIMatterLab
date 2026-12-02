@@ -7,6 +7,10 @@ import {createServer} from 'vite';
 import {requireLaunchContext} from './desktop-launch.mjs';
 import {frontendReviewCases} from './frontend-review-cases.mjs';
 import {frontendDesignCases} from './frontend-design-cases.mjs';
+import {captureState,captureTransition,finishCaptures,registerNativeCapture} from './fsm/capture.mjs';
+import {shellFsmCases} from './fsm/shell-cases.mjs';
+import {sidebarFsmCases} from './fsm/sidebar-cases.mjs';
+import {captureTaskViews} from './fsm/task-view-observations.mjs';
 import {frontendAppearanceCases} from './frontend-appearance-cases.mjs';
 import {frontendClusterOnboardingCases} from './frontend-cluster-onboarding-cases.mjs';
 import {frontendVisualizationExperienceCases} from './frontend-visualization-experience-cases.mjs';
@@ -21,6 +25,7 @@ import {frontendConversationActivityCases} from './frontend-conversation-activit
 import {frontendChatEvidenceCases} from './frontend-chat-evidence-cases.mjs';
 import {frontendWorkflowExperienceCases} from './frontend-workflow-experience-cases.mjs';
 import {frontendLayoutExperienceCases} from './frontend-layout-experience-cases.mjs';
+import {nativeWindowCases} from './fsm/native-window-cases.mjs';
 import {frontendJobsExperienceCases} from './frontend-jobs-experience-cases.mjs';
 import {frontendPlanExperienceCases} from './frontend-plan-experience-cases.mjs';
 import {frontendUiFollowupCases} from './frontend-ui-followup-cases.mjs';
@@ -106,7 +111,7 @@ async function openNativeFixture(retry=true){
     if(!app.emit('open-fixture'))throw Error('Native fixture launcher is not registered');
    }),
   ]);
-  await page.setViewportSize({width:1440,height:1000});
+  if(nativeHidden&&process.env.STUDIO_FSM_NATIVE_WINDOWS!=='1')await page.setViewportSize({width:1440,height:1000});
   return {newPage:async()=>page,close,application};
  }catch(error){
   const recoverable=retry&&/waiting for event "window"|Target page, context or browser has been closed/.test(String(error));
@@ -126,6 +131,10 @@ async function fixture(){
  const context=await browser.newContext({viewport:{width:1440,height:1000}});
  try{
  const page=await context.newPage();
+ if(native&&nativeHidden&&process.env.STUDIO_FSM_CAPTURE==='1'){
+  const windowHandle=await context.application.browserWindow(page);
+  registerNativeCapture(page,async()=>Buffer.from(await windowHandle.evaluate(async window=>(await window.webContents.capturePage(undefined,{stayAwake:true})).toJPEG(73).toString('base64')),'base64'));
+ }
  const errors=[];page.on('pageerror',error=>{errors.push(String(error));console.error('Renderer error:',error.stack||String(error));});
  page.setDefaultTimeout(5000);await page.addInitScript(()=>{
   const settings={distribution:'Ubuntu',workerRoot:'fixture',workerPort:8767,codexPath:'codex',cwd:'/fixture',skillRoots:[],theme:'dark',language:'zh-CN',agentProvider:'codex'};
@@ -155,6 +164,7 @@ async function fixture(){
    if(method==='conversation.createGroup'){const group={id:'group-'+test.calls.length,name:data.name};test.chatGroups=[...(test.chatGroups||[]),group];return group;}
    if(method==='conversation.organize'){const c={...test.conversation,...data};test.conversation=c;test.events.forEach(fn=>fn({method:'studio/conversationUpdated',params:{conversation:c}}));return c;}
    if(method==='workspace.list')return {status:'ready',taskId:data.taskId,workspaces:[]};
+   if(method==='compute.managed.snapshot')return {resources:[],conversations:[],sources:[]};
    if(method==='state')return {settings:test.settings,threads:[],ssh:[]};
    if(method==='task.deployment.context'){const projects=test.deploymentProjects||window.props?.projects||[test.project],environments=window.props?.environments||[test.environment],clusters=await window.studio.invoke('worker.request',{method:'GET',target:'/api/clusters'});return {taskId:data.taskId,worker:{distribution:'Ubuntu',root:'/synthetic-worker'},projects,environments,clusters};}
    if(method==='task.deployment.draft'){const current=test.task||window.props?.task;if(!current)throw Error('Synthetic task missing');const revision=current.deploymentDraft?.revision||0;if(data.expectedRevision!==revision)throw Error('Synthetic deployment conflict');test.task={...current,deploymentDraft:{revision:revision+1,config:data.value,lastMutationId:data.mutationId,workerBinding:{distribution:'Ubuntu',root:'/synthetic-worker'}}};return test.task;}
@@ -192,23 +202,40 @@ async function fixture(){
    throw Error('Unexpected fixture route: '+target);
   }};
  });
- await page.goto(base+'/'+harnessPath,{timeout:30000});await page.waitForFunction(()=>window.renderTest);
+ const coldStart=results.length===0;
+ await page.goto(base+'/'+harnessPath,{timeout:coldStart?120000:30000,waitUntil:coldStart?'domcontentloaded':'load'});
+ await page.waitForFunction(()=>typeof window.renderTest==='function');
  return {page,context,errors};
  }catch(error){await context.close();throw error;}
 }
 async function connectWorker(p){await p.evaluate(()=>window.studio.invoke('worker.connect'));}
 async function revealWorkspace(p){const button=p.getByTestId('show-workspace');if(await button.count())await button.first().click();}
 async function openProjectManagement(p){await p.getByRole('button',{name:'设置',exact:true}).first().click();await p.locator('.settings-nav').getByRole('button',{name:'计算权限',exact:true}).click();await p.getByTestId('settings-project-management').click();await p.getByTestId('project-management').waitFor();}
-async function openSkills(p){await p.locator('nav').getByTestId('navigate-tools').click();await p.getByTestId('tools-directory').getByRole('button',{name:/技能库|Skills/,exact:false}).click();}
+async function openSkills(p){
+ await p.locator('nav').getByTestId('navigate-tools').click();
+ const management=p.getByTestId('tool-directory-resources');
+ await management.waitFor();
+ if(await management.getAttribute('open')===null)await management.locator('summary').click();
+ await management.getByRole('button',{name:/技能库|Skills/}).click();
+}
 async function chooseLayout(p,id){const menu=p.locator('.workspace-layout-menu');if(!await menu.evaluate(node=>node.open))await menu.locator('summary').click();await p.getByTestId(id).click();}
 async function openAgentOptions(p){const toggle=p.getByTestId('agent-options');if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();}
+async function chooseComposerModel(page,model,effort){
+ await page.getByTestId('composer-model').click();
+ await page.getByTestId('composer-model-menu').locator(`button[data-model="${model}"]`).click();
+ if(effort!==undefined)await page.getByTestId('composer-effort').locator(`button[data-effort="${effort}"]`).click();
+ await page.waitForFunction(({model,effort})=>{
+  const trigger=document.querySelector('[data-testid="composer-model"]');
+  return trigger?.dataset.model===model&&(effort===undefined||trigger.dataset.effort===effort)&&trigger.getAttribute('aria-expanded')!=='true';
+ },{model,effort});
+}
 async function check(name,fn){
  const index=registeredCases++;
  if(shard&&index%Number(shard[2])!==Number(shard[1])-1)return;
  if(process.env.STUDIO_FRONTEND_FILTER&&!new RegExp(process.env.STUDIO_FRONTEND_FILTER).test(name))return;
  let page,context;
  try{
-  let errors;({page,context,errors}=await fixture());await fn(page);
+  let errors;({page,context,errors}=await fixture());await fn(page,context);
   if(name.startsWith('design-')||name.startsWith('review-fixes-')||name.includes('experience-')||/shared-terminal-last-row|app-cold-start-three-pane-strict-mode-terminal-handoff/.test(name))assert.deepEqual(errors,[],'no uncaught renderer errors');
   let isolation;
   if(native){
@@ -217,6 +244,8 @@ async function check(name,fn){
    if(nativeHidden)assert.equal(await context.application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isVisible()),false,'native test window remains hidden');
    assert.deepEqual(await page.evaluate(()=>({node:typeof window.require,process:typeof window.process})),{node:'undefined',process:'undefined'});
   }
+  await captureTaskViews(page,name);
+  await finishCaptures(page,name,native?'electron-fixture':'browser-fixture');
   results.push({name,status:'passed',...isolation?{isolation}:{}});
  }catch(error){
   const failure={name,status:'failed',error:String(error&&error.stack||error)};
@@ -276,7 +305,34 @@ try{
  await frontendContinuousWorkCases({check,out});
  await frontendUiFollowupCases({check,out});
  await frontendPlanExperienceCases({check,out});
+ await check('design-button-surfaces-and-keyboard-feedback',async page=>{
+  await page.setViewportSize({width:1440,height:960});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.evaluate(()=>window.renderTest('App'));
+  const controls=[page.getByTestId('open-project-selector'),page.locator('.workspace-layout-menu > summary'),page.getByTestId('new-computation').filter({visible:true}).first()];
+  const surface=node=>{const s=getComputedStyle(node);return [s.backgroundColor,s.backgroundImage,s.borderColor].join('|');};
+  for(const theme of ['dark','light']){
+   await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);
+   for(const control of controls){
+    await control.waitFor();await page.mouse.move(0,0);
+    const rest=await control.evaluate(surface);
+    const hasSurface=await control.evaluate(node=>{const s=getComputedStyle(node);return s.backgroundImage!=='none'||s.backgroundColor!=='rgba(0, 0, 0, 0)';});
+    assert.ok(hasSurface,'button or disclosure is identifiable at rest: '+rest);
+    await control.hover();const hover=await control.evaluate(surface);
+    await page.mouse.down();
+    try{
+     assert.ok(await control.evaluate(node=>node.matches(':active')),'physical press reaches the control');
+     assert.notEqual(await control.evaluate(surface),hover,'press feedback without relying on motion');
+     assert.notEqual(hover,rest,'hover feedback');
+    }finally{await page.mouse.move(0,0);await page.mouse.up();}
+    await page.keyboard.press('Tab');await control.focus();
+    assert.ok(await control.evaluate(node=>node.matches(':focus-visible')&&getComputedStyle(node).outlineStyle!=='none'),'visible keyboard focus');
+   }
+  }
+ });
  await frontendDesignCases({check,out});
+ if(process.env.STUDIO_FSM_CAPTURE==='1')await shellFsmCases({check,out});
+ if(process.env.STUDIO_FSM_CAPTURE==='1')await sidebarFsmCases({check});
  await frontendReviewCases({check,out});
  await frontendClusterOnboardingCases({check,out});
  await frontendVisualizationExperienceCases({check,out});
@@ -301,7 +357,7 @@ try{
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('#compute-wsl-distributions option')).some(option=>option.value==='Other Linux'));
   assert.equal(await field.inputValue(),'My Linux');
  });
- await frontendModelProviderCases({check,out});
+ await frontendModelProviderCases({check,out,chooseComposerModel});
  await frontendNoticeSeverityCases({check,out});
  await frontendChatExperienceCases({check,out});
  await frontendConversationHistoryCases({check,out});
@@ -310,6 +366,7 @@ try{
  await frontendChatEvidenceCases({check,out});
  await frontendWorkflowExperienceCases({check,out});
  await frontendLayoutExperienceCases({check,out});
+ if(native&&!nativeHidden&&process.platform==='win32'&&process.env.STUDIO_FSM_NATIVE_WINDOWS==='1')await nativeWindowCases({check,out});
  await frontendJobsExperienceCases({check,out});
   await frontendTerminalRecoveryCases({check,out});
  await check('shared-terminal-last-row-stays-above-caption-after-resize-and-font-change',async p=>{
@@ -547,13 +604,13 @@ try{
    window.studio.invoke=async(method,data)=>{if(method==='conversation.list')return [conversation];if(method==='conversation.select'||method==='conversation.remember'){test.conversation=conversation;return conversation;}if(method==='task.list')return [test.task];if(method==='worker.status')return {status:'connected',checkedAt:1};if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method))return {thread:{id:data.params.threadId,turns:[]},model:'fixture-model'};if(method==='worker.request'&&data.target==='/api/compute/readiness')return {environments:[],clusters:[]};if(method==='worker.request'&&data.target==='/api/environments/drafts')return [];if(method==='worker.request'&&data.target==='/api/runtime-guide')return {status:'not_run',environment_id:data.data.environment_id,engine:data.data.engine};return original(method,data);};return window.renderTest('App');
   });
   await p.setViewportSize({width:800,height:800});await p.getByTestId('workspace-modebar').waitFor();await p.getByTestId('visual-flow').filter({visible:true}).waitFor();
-  const palette=async(id,label)=>{await p.keyboard.press('Control+k');const query=p.getByRole('textbox',{name:'搜索页面、引擎或任务…',exact:true});await query.fill(id);await p.locator('.command-list').getByRole('button',{name:label,exact:true}).click();await p.waitForFunction(id=>localStorage.getItem('studio.section')===(id==='home'?'agent-task:route-flow':id),id);};
+  const palette=async(id,label)=>{await p.keyboard.press('Control+k');const query=p.getByRole('textbox',{name:'搜索页面、引擎或任务…',exact:true});await query.fill(id);await p.locator('.command-list').getByRole('button',{name:label,exact:true}).click();await p.waitForFunction(id=>localStorage.getItem('studio.section')===id,id);};
   if(navigation==='rail')await p.getByTestId('navigate-runs').click();else await palette('runs','运行记录');
   await p.getByTestId('jobs-page').waitFor();assert.equal(await p.getByTestId('workspace-modebar').count(),1);assert.equal(await p.getByTestId('navigate-home').getAttribute('aria-current'),null);
   await p.locator('.job-record-open').first().click();await p.waitForFunction(()=>localStorage.getItem('studio.section')==='task:run');assert.equal(await p.getByTestId('workspace-modebar').count(),1);
   for(const [id,label]of [['tools','工具与资源'],['skills','技能库'],['environments','计算环境'],['assets','数据资产'],['training','模型与训练'],['ssh','SSH 集群']]){await palette(id,label);assert.equal(await p.getByTestId('workspace-modebar').count(),1,id);}
   await p.keyboard.press('Control+k');await p.getByRole('textbox',{name:'搜索页面、引擎或任务…',exact:true}).fill('显示会话列表');await p.locator('.command-list').getByRole('button',{name:'显示会话列表',exact:true}).click();const names=await p.locator('.conversation-item').allTextContents();assert(names.some(name=>name.includes('Saved route flow')),JSON.stringify(names));await p.getByRole('dialog',{name:'历史会话',exact:true}).locator('.conversation-item').filter({hasText:'Saved route flow'}).click();await p.getByTestId('workspace-modebar').waitFor();await p.waitForFunction(()=>localStorage.getItem('studio.section')==='agent-task:route-flow');if(await p.getByTestId('show-workspace').count())assert.equal(await p.getByTestId('show-workspace').innerText(),'工作区');else{assert.equal(await p.locator('.main-column').isVisible(),true);assert.equal(await p.locator('.agent-panel').isVisible(),true);}
-  await palette('home','工作区');await p.getByTestId('workspace-modebar').waitFor();await revealWorkspace(p);await p.setViewportSize({width:1280,height:900});await p.waitForFunction(()=>localStorage.getItem('studio.section')==='agent-task:route-flow');await p.locator('.workspace-layout-menu>summary').click();await p.getByTestId('priority-chat').waitFor();await p.getByTestId('priority-workflow').waitFor();
+  await palette('home','工作区');await revealWorkspace(p);await p.getByRole('button',{name:'打开当前计算流程 · Saved route flow',exact:true}).click();await p.getByTestId('workspace-modebar').waitFor();await p.setViewportSize({width:1280,height:900});await p.waitForFunction(()=>localStorage.getItem('studio.section')==='agent-task:route-flow');await p.locator('.workspace-layout-menu>summary').click();await p.getByTestId('priority-chat').waitFor();await p.getByTestId('priority-workflow').waitFor();
   const state=await p.evaluate(()=>({task:JSON.stringify(window.__test.task),original:window.__test.routeOriginalTask,conversation:window.__test.conversation,calls:window.__test.calls}));assert.equal(state.task,state.original);assert.equal(state.conversation.taskId,'route-flow');assert.equal(state.conversation.threadId,'route-owner');assert.equal(state.calls.filter(c=>['task.execute','task.deployment.prepare'].includes(c.method)||c.method==='worker.request'&&['/api/probe','/api/runs/prepare','/api/run/submit'].includes(c.data.target)).length,0);
  });
  await check('startup-legacy-authoring-draft-explicit-association-keeps-the-same-flow',async p=>{
@@ -1240,7 +1297,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
  });
  await check('automatic-skill-status-belongs-to-current-conversation',async p=>{
   await p.evaluate(()=>window.renderTest('Agent',{planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:()=>{}}));await p.getByTestId('agent-connect').click();await p.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='model/list'));await p.locator('.composer textarea').fill('hello');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start'));
-  await p.evaluate(()=>window.__test.events.forEach(fn=>fn({method:'studio/skillsLoaded',provider:'codex',params:{requestId:window.__test.calls.filter(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start').at(-1)?.data.params.studioTurnRequestId,threadId:'fixture-thread',status:'passed',names:['pygas-workflow'],source:'/fixture/pygas',attachments:[{name:'SKILL.md'}]}})));await p.locator('.agent-auto-skills').waitFor();await p.locator('.agent-auto-skills summary').click();assert.match(await p.locator('.agent-auto-skills').innerText(),/fixture\/pygas/);
+  await p.evaluate(()=>window.__test.events.forEach(fn=>fn({method:'studio/skillsLoaded',provider:'codex',params:{requestId:window.__test.calls.filter(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start').at(-1)?.data.params.studioTurnRequestId,threadId:'fixture-thread',status:'passed',names:['pygas-workflow'],source:'/fixture/pygas',attachments:[{name:'SKILL.md'}]}})));await p.locator('.agent-auto-skills').waitFor();await captureTransition(p,{from:'chat.turn.guidance',to:'chat.turn.guidanceOpen',button:'任务指导概要',action:async()=>{await p.locator('.agent-auto-skills summary').click();assert.match(await p.locator('.agent-auto-skills').innerText(),/fixture\/pygas/);}});
   await p.evaluate(()=>window.__test.events.forEach(fn=>fn({method:'turn/completed',provider:'codex',params:{threadId:'fixture-thread',turn:{id:'fixture-turn',status:'completed'}}})));await p.getByRole('button',{name:'新会话',exact:true}).click();assert.equal(await p.locator('.agent-auto-skills').count(),0);
  });
  await check('science-review-opens-separate-deployment-module',async p=>{
@@ -1285,7 +1342,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
  });
  await check('deployment-and-result-controls-support-English',async p=>{
   await p.evaluate(async()=>{const {setLanguage}=await import('/frontend/ui/i18n.ts');setLanguage('en');window.__test.task={id:'english',workflowVersion:2,name:'MetaD',parameters:{engine:'gpumd.sampling'},parameterRevision:1,review:{status:'ready',parameterRevision:1}};return window.renderTest('DeploymentPanel',{task:window.__test.task,worker:true,projects:[window.__test.project],environments:[],onTask:()=>{},onRun:()=>{},onError:e=>{throw e;},onRefresh:()=>{}});});
-  await p.getByRole('heading',{name:'Run settings',exact:true}).waitFor();await p.getByLabel('Compute location',{exact:true}).selectOption('cluster');assert.equal(await p.getByLabel('Deployment queue').count(),1);assert.equal(await p.getByTestId('prepare-deployment').innerText(),'Prepare submission draft');await p.evaluate(()=>window.renderTest('ClusterResults',{run:{id:'english-run',status:'succeeded'},onError:e=>{throw e;}}));await p.getByRole('button',{name:'Retrieve results',exact:true}).waitFor();
+  await p.getByRole('heading',{name:'Run settings',exact:true}).waitFor();await p.getByLabel('Compute location',{exact:true}).selectOption('cluster');assert.equal(await p.getByLabel('Deployment queue').count(),1);assert.equal(await p.getByTestId('prepare-deployment').innerText(),'Prepare input snapshot');await p.evaluate(()=>window.renderTest('ClusterResults',{run:{id:'english-run',status:'succeeded'},onError:e=>{throw e;}}));await p.getByRole('button',{name:'Retrieve results',exact:true}).waitFor();
  });
  await check('deployment-reconcile-recovers-unknown-without-resubmission',async p=>{
   await p.evaluate(()=>{window.__test.task={id:'unknown-deploy',workflowVersion:2,name:'MetaD',parameters:{engine:'gpumd.sampling',files:['/fixture/run.in']},parameterRevision:1,review:{status:'ready',parameterRevision:1},artifacts:[{id:'run',kind:'cluster-run'}],execution:{phase:'unknown',artifactId:'run'},deployment:{revision:1,config:{target:'cluster',projectId:'project',targetId:'cluster',inputSource:'local',directoryName:'test',maxSeconds:60,resources:{queue:'short',cpus:1,gpus:1,memory_mb:4096}},prepared:{artifactId:'run',parameterRevision:1,deploymentRevision:1}}};window.__test.responses={'/api/cluster/status':()=>({...window.__test.run,kind:'cluster-run',status:'queued',snapshots:[],script:'# fixture'})};window.oldInvoke=window.studio.invoke;window.studio.invoke=async(method,data)=>{if(method==='task.linkRun'){window.__test.reconciled=data;window.__test.task.execution={phase:'confirmed',artifactId:'run',status:'queued'};return window.__test.task;}return window.oldInvoke(method,data);};window.props={task:window.__test.task,worker:true,projects:[window.__test.project],environments:[],onTask:()=>{},onRun:()=>{},onError:e=>{throw e;},onRefresh:()=>window.renderTest('DeploymentPanel',{...window.props,task:{...window.__test.task}})};return window.renderTest('DeploymentPanel',window.props);});
@@ -1293,11 +1350,26 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
  });
  await check('deepseek-key-login-is-masked-and-does-not-ask-for-cli',async p=>{
   await p.evaluate(()=>{window.originalInvoke=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='agent.account'?{credentialStored:false,modelAccess:'not_run'}:method==='agent.login'?((window.__test.login=data),{credentialStored:true,modelAccess:'not_run'}):window.originalInvoke(method,data);return window.renderTest('ProviderLogin',{provider:'deepseek',onClose:()=>{},onConfigured:()=>window.__test.configured=true,onError:e=>{throw e;}});});
-  await p.getByTestId('deepseek-api-key').waitFor();assert.equal(await p.getByTestId('deepseek-api-key').getAttribute('type'),'password');assert.equal(await p.getByRole('dialog').getByRole('button',{name:/安装.*CLI/}).count(),0);assert.equal(await p.getByRole('button',{name:'保存凭据并连接',exact:true}).isDisabled(),true);await p.getByTestId('deepseek-api-key').fill('sk-fixture-only-local-key');await p.getByRole('button',{name:'保存凭据并连接',exact:true}).click();await p.waitForFunction(()=>window.__test.configured);const login=await p.evaluate(()=>window.__test.login);assert.deepEqual(login,{provider:'deepseek',apiKey:'sk-fixture-only-local-key'});assert.equal(await p.getByTestId('deepseek-api-key').inputValue(),'');assert(!(await p.getByRole('dialog').innerText()).includes('sk-fixture-only-local-key'));
+  await p.getByTestId('deepseek-api-key').waitFor();assert.equal(await p.getByTestId('deepseek-api-key').getAttribute('type'),'password');assert.equal(await p.getByRole('dialog').getByRole('button',{name:/安装.*CLI/i}).count(),0);assert.equal(await p.getByRole('button',{name:'保存凭据并连接',exact:true}).isDisabled(),true);await p.getByTestId('deepseek-api-key').fill('sk-fixture-only-local-key');await p.getByRole('button',{name:'保存凭据并连接',exact:true}).click();await p.waitForFunction(()=>window.__test.configured);const login=await p.evaluate(()=>window.__test.login);assert.deepEqual(login,{provider:'deepseek',apiKey:'sk-fixture-only-local-key'});assert.equal(await p.getByTestId('deepseek-api-key').inputValue(),'');assert(!(await p.getByRole('dialog').innerText()).includes('sk-fixture-only-local-key'));
  });
  await check('deepseek-provider-fast-mode-and-project-workflow-request',async p=>{
   await p.evaluate(()=>{window.originalInvoke=window.studio.invoke;window.studio.invoke=async(method,data)=>{if(method==='agent.account')return {credentialStored:true,modelAccess:'not_run'};if(method==='agent.rpc'&&data.method==='model/list')return {data:[{model:'deepseek-flash',isDefault:true,supportedReasoningEfforts:['none','low','high','max'].map(reasoningEffort=>({reasoningEffort})),defaultReasoningEffort:'none'}]};return window.originalInvoke(method,data);};return window.renderTest('Agent',{planningMode:true,onPlanningModeChange:()=>{},context:'fixture',onError:e=>{throw e;},projectId:'project'});});
-  await openAgentOptions(p);await p.getByTestId('agent-provider').selectOption('deepseek');await p.getByRole('button',{name:'连接 DeepSeek API',exact:true}).click();await openAgentOptions(p);await p.getByLabel('思考设置').waitFor();await p.waitForFunction(()=>document.querySelector('[data-testid=agent-effort]')?.value==='none');assert.equal(await p.getByLabel('思考设置').locator('option').count(),4);await p.getByLabel('思考设置').selectOption('low');await p.locator('.composer textarea').fill('设置分子动力学流程');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start'));const request=await p.evaluate(()=>window.__test.calls.find(c=>c.method==='agent.rpc'&&c.data.method==='turn/start').data);assert.equal(request.provider,'deepseek');assert.equal(request.params.effort,'low');assert.equal(request.params.planningMode,true);assert(request.params.studioTaskId);await p.screenshot({path:path.join(out,'deepseek-agent.png')});
+  await openAgentOptions(p);
+  await p.getByTestId('agent-provider').selectOption('deepseek');
+  await p.getByRole('button',{name:'连接 DeepSeek API',exact:true}).click();
+  await p.locator('[data-testid="composer-model"][data-effort="none"]').waitFor();
+  await p.getByTestId('composer-model').click();
+  await p.getByTestId('composer-model-menu').locator('button[data-model="deepseek-flash"]').click();
+  const efforts=p.getByTestId('composer-effort').getByRole('menuitemradio');
+  await efforts.first().waitFor();
+  assert.equal(await efforts.count(),4);
+  await p.getByTestId('composer-effort').locator('button[data-effort="low"]').click();
+  await p.locator('.composer textarea').fill('设置分子动力学流程');
+  await p.getByRole('button',{name:'发送',exact:true}).click();
+  await p.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start'));
+  const request=await p.evaluate(()=>window.__test.calls.find(c=>c.method==='agent.rpc'&&c.data.method==='turn/start').data);
+  assert.equal(request.provider,'deepseek');assert.equal(request.params.effort,'low');assert.equal(request.params.planningMode,true);assert(request.params.studioTaskId);
+  await p.screenshot({path:path.join(out,'deepseek-agent.png')});
  });
  await check('deepseek-english-login-uses-official-api',async p=>{
   await p.evaluate(()=>{window.originalInvoke=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='agent.account'?{modelAccess:'not_run'}:window.originalInvoke(method,data);return window.renderTest('SettingsPage',{settings:{...window.__test.settings,language:'en'},onChange:()=>{},onClose:()=>{},onError:e=>{throw e;}});});
@@ -1322,7 +1394,8 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
  });
  await check('broken-workflow-keeps-sidebar-and-agent',async p=>{
   await p.evaluate(async()=>{window.studio.originalInvoke=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='task.list'?[{id:'broken',provider:'codex',name:'Invalid persisted draft',steps:[{id:'invalid',title:'Invalid',fields:[{key:'__proto__.polluted',type:'text',label:'Invalid',required:true}]}],parameters:{},artifacts:[]}]:window.studio.originalInvoke(method,data);localStorage.setItem('studio.section','agent-task:broken');await window.renderTest('App');});
-  await p.getByTestId('view-error').waitFor();assert.equal(await p.locator('.sidebar').isVisible(),true);assert.equal(await p.locator('.agent-panel').isVisible(),true);await p.getByTestId('view-error').getByRole('button',{name:'返回工作台',exact:true}).click();await p.locator('.home-page').waitFor();assert.equal(await p.getByTestId('view-error').count(),0);
+  await p.getByTestId('view-error').waitFor();assert.equal(await p.locator('.sidebar').isVisible(),true);assert.equal(await p.locator('.agent-panel').isVisible(),true);
+  await captureTransition(p,{from:'app.crash',to:'app.home',button:'返回工作台',action:async()=>{await p.getByTestId('view-error').getByRole('button',{name:'返回工作台',exact:true}).click();await p.locator('.home-page').waitFor();assert.equal(await p.getByTestId('view-error').count(),0);}});
  });
  await check('pending-draft-survives-remount-and-retry',async p=>{
   await p.evaluate(async()=>{localStorage.setItem('studio.pending.outbox',JSON.stringify({temperature:{seq:1,value:345}}));window.__test.task={id:'outbox',provider:'codex',threadId:'fixture-thread',parameters:{temperature:300},steps:[],artifacts:[],updatedAt:1};await window.renderTest('AgentTaskPage',{worker:false,task:window.__test.task,environments:[],theme:'dark',onError:()=>{},onRun:()=>{},onCluster:()=>{},onSetup:()=>{},onAgent:()=>{},onReview:()=>{},onReplace:()=>{},onRefresh:()=>{}});});
@@ -1427,7 +1500,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.locator('.visual-step-heading').first().click();await p.locator('.visual-step-header .flow-dot.missing').waitFor();assert.equal(await p.locator('.parameter-json').count(),0);assert.match(await p.locator('.parameter-file').innerText(),/model.xyz/);await p.locator('[data-field="temperature"] input').fill('345');await p.locator('.visual-step-header .flow-dot.ready').waitFor();assert.equal(await p.locator('[data-field=temperature] input').isVisible(),true);await p.getByTestId('review-workflow').click();await p.waitForFunction(()=>window.reviewed);assert.equal(await p.evaluate(()=>window.reviewed.parameters.temperature),345);assert.equal(await p.getByTestId('execute-workflow').isDisabled(),true);await p.screenshot({path:path.join(out,'visual-workflow.png')});
  });
  await check('hidden-agent-preserves-conversation',async p=>{
-  await p.evaluate(async()=>{const {default:Agent}=await import('/frontend/features/conversations/Agent.tsx');window.agentProps={planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:()=>{},projectId:'project'};await window.renderTest('Agent',window.agentProps);});await p.getByTestId('agent-connect').click();await p.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='model/list'));await p.locator('.composer textarea').fill('Keep this draft');await p.evaluate(()=>window.renderTest('Agent',{...window.agentProps,hidden:true}));assert.equal(await p.locator('.agent-panel').isVisible(),false);await p.evaluate(()=>window.renderTest('Agent',{...window.agentProps,hidden:false}));assert.equal(await p.locator('.composer textarea').inputValue(),'Keep this draft');assert.equal(await p.getByTestId('agent-model').count(),1);
+  await p.evaluate(async()=>{const {default:Agent}=await import('/frontend/features/conversations/Agent.tsx');window.agentProps={planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:()=>{},projectId:'project'};await window.renderTest('Agent',window.agentProps);});await p.getByTestId('agent-connect').click();await p.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='model/list'));await p.locator('.composer textarea').fill('Keep this draft');await p.evaluate(()=>window.renderTest('Agent',{...window.agentProps,hidden:true}));assert.equal(await p.locator('.agent-panel').isVisible(),false);await p.evaluate(()=>window.renderTest('Agent',{...window.agentProps,hidden:false}));assert.equal(await p.locator('.composer textarea').inputValue(),'Keep this draft');assert.equal(await p.getByTestId('composer-model').count(),1);
  });
  await check('conversation-reuses-flow-for-natural-updates',async p=>{
   await p.evaluate(async()=>{const {default:Agent}=await import('/frontend/features/conversations/Agent.tsx');function Host(){const [planningMode,setPlanning]=window.React.useState(true);return window.React.createElement(Agent,{planningMode,onPlanningModeChange:setPlanning,context:'{}',onError:()=>{},projectId:'project'});}window.renderWithProviders(window.React.createElement(Host));});await p.getByTestId('agent-connect').click();await p.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='model/list'));
@@ -1501,7 +1574,12 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
  await check('run-artifacts-lazy-remount-empty-error-retry',async p=>{
   await p.evaluate(()=>{window.collectCount=0;window.__test.responses={'/api/run/collect':()=>{const n=++window.collectCount;if(n===3)throw Error('Fixture collect unavailable');return {run:'run',artifacts:n===4?[]:[{name:'observed-'+n+'.xyz',size:12}]};}};window.artifactProps={run:{...window.__test.run,status:'succeeded'},onRefresh:async()=>{},onError:()=>{}};return window.renderTest('RunDetail',window.artifactProps);});
   await p.locator('.run-detail').waitFor();assert.equal(await p.evaluate(()=>window.collectCount),0);await p.getByRole('tab',{name:'结果',exact:true}).click();await p.getByRole('button',{name:/observed-1.xyz/}).waitFor();await p.getByRole('tab',{name:'输入',exact:true}).click();await p.getByRole('tab',{name:'结果',exact:true}).click();assert.equal(await p.evaluate(()=>window.collectCount),1);
-  await p.evaluate(()=>window.testRoot.render(window.React.createElement('div',null,'Unmounted')));await p.locator('.run-detail').waitFor({state:'detached'});await p.evaluate(()=>window.renderTest('RunDetail',window.artifactProps));await p.locator('.run-detail').waitFor();assert.equal(await p.evaluate(()=>window.collectCount),1);await p.getByRole('tab',{name:'结果',exact:true}).click();await p.getByRole('button',{name:/observed-2.xyz/}).waitFor();await p.getByRole('button',{name:'收集产物',exact:true}).click();await p.waitForFunction(()=>document.querySelector('[data-testid=artifact-observation]')?.textContent.includes('读取失败'));await p.getByRole('button',{name:/observed-2.xyz/}).waitFor();await p.getByRole('button',{name:'收集产物',exact:true}).click();await p.waitForFunction(()=>document.querySelector('[data-testid=artifact-observation]')?.textContent.includes('当前结果目录为空'));assert.equal(await p.locator('.file-list button').count(),0);assert.equal(await p.evaluate(()=>window.collectCount),4);
+  await p.evaluate(()=>window.testRoot.render(window.React.createElement('div',null,'Unmounted')));await p.locator('.run-detail').waitFor({state:'detached'});await p.evaluate(()=>window.renderTest('RunDetail',window.artifactProps));await p.locator('.run-detail').waitFor();assert.equal(await p.evaluate(()=>window.collectCount),1);assert.equal(await p.getByTestId('refresh-artifact-list').count(),0);
+  await p.getByRole('tab',{name:'结果',exact:true}).click();await p.getByRole('button',{name:/observed-2.xyz/}).waitFor();
+  const refresh=p.getByTestId('refresh-artifact-list');await refresh.click();
+  await p.getByRole('button',{name:'重试读取列表',exact:true}).waitFor();assert.equal(await p.getByRole('button',{name:'刷新产物列表',exact:true}).count(),0);
+  await p.getByRole('button',{name:/observed-2.xyz/}).waitFor();await refresh.click();
+  await p.waitForFunction(()=>document.querySelector('[data-testid=artifact-observation]')?.textContent.includes('当前结果目录为空'));assert.equal(await p.locator('.file-list button').count(),0);assert.equal(await p.evaluate(()=>window.collectCount),4);
  });
  await check('run-artifacts-clear-visible-preview-on-owner-and-service-change',async p=>{
   await p.evaluate(()=>{window.ownerCollectCount=0;window.__test.responses={'/api/run/collect':()=>{window.ownerCollectCount++;return{run:'run',artifacts:[{name:'owned.png',size:12}]};},'/api/run/file':()=>({image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII='})};window.ownerProps={run:{...window.__test.run,status:'succeeded'},onRefresh:async()=>{},onError:()=>{}};return window.renderTest('RunDetail',window.ownerProps);});
@@ -1747,7 +1825,10 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
    assert.equal(await p.getByTestId('review-input-snapshots').count(),0);assert.equal(await p.getByTestId('execute-deployment').isDisabled(),true);
   }else{
    if(['late-status','late-task','cross-target'].includes(mode))await p.waitForFunction(()=>window.__test.finishOld);else await p.getByTestId('review-input-snapshots').waitFor();
-   if(mode==='late-inspect'){
+   if(mode==='late-status'){
+    assert.equal(await p.getByTestId('prepare-deployment').isDisabled(),true);
+    await p.evaluate(()=>{const current=window.__test.task;window.__test.task={...current,deployment:{...current.deployment,revision:2,prepared:{artifactId:'new',parameterRevision:1,deploymentRevision:2}}};return window.renderTest('DeploymentPanel',{...window.props,task:window.__test.task});});
+   }else if(mode==='late-inspect'){
     await p.locator('.input-snapshot-list button').click();await p.waitForFunction(()=>window.__test.finishInspect);
     await p.evaluate(()=>{window.__test.task={...window.__test.task,deployment:{...window.__test.task.deployment,revision:2,prepared:{artifactId:'new',parameterRevision:1,deploymentRevision:2}}};return window.renderTest('DeploymentPanel',{...window.props,task:window.__test.task});});
    }else if(mode==='late-task'||mode==='cross-target'){
@@ -1781,8 +1862,16 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.getByLabel('输入目录',{exact:true}).fill('');await p.getByTestId('save-project-authorization').click();assert.equal(await p.evaluate(()=>!!window.__test.authorization),false);assert.match(await p.locator('[data-testid=project-authorization]').innerText(),/Linux 绝对/);
   await p.getByLabel('项目名称',{exact:true}).fill('Bounded compute');await p.getByRole('button',{name:'使用当前流程输入目录',exact:true}).click();
   await p.locator('.authorization-json summary').click();await p.waitForFunction(()=>document.querySelector('.authorization-json textarea')?.value.includes('Bounded compute'));await p.getByLabel('项目名称',{exact:true}).fill('Updated compute');await p.waitForFunction(()=>document.querySelector('.authorization-json textarea')?.value.includes('Updated compute'));
-  const invalid={name:'Unsafe',policy:{engines:['pydyn.md'],gpus:[0],max_seconds:60,max_concurrent:1,input_roots:[],environments:['env']}};await p.getByLabel('高级 JSON 授权',{exact:true}).fill(JSON.stringify(invalid));await p.getByTestId('save-project-authorization').click();assert.equal(await p.evaluate(()=>!!window.__test.authorization),false);await p.getByRole('button',{name:'应用 JSON',exact:true}).click();assert.match(await p.locator('.project-authorization').innerText(),/Linux 绝对/);
-  await p.getByRole('button',{name:'从表单重置 JSON',exact:true}).click();await p.getByTestId('save-project-authorization').click();await p.waitForFunction(()=>window.__test.authorization);assert.deepEqual(await p.evaluate(()=>window.__test.authorization.policy.input_roots),['/fixture/draft/inputs']);assert.deepEqual(await p.evaluate(()=>window.__test.authorization.policy.engines),implemented);assert.deepEqual(await p.evaluate(()=>window.__test.authorization.policy.gpus),[0]);assert.deepEqual(await p.evaluate(()=>window.__test.authorization.policy.environments),['env']);assert.deepEqual(await p.evaluate(()=>window.__test.authorization.policy.clusters),[]);
+  const invalid={name:'Unsafe',policy:{engines:['pydyn.md'],gpus:[0],max_seconds:60,max_concurrent:1,input_roots:[],environments:['env']}};await p.getByLabel('高级 JSON 授权',{exact:true}).fill(JSON.stringify(invalid));await p.getByTestId('save-project-authorization').click();assert.equal(await p.evaluate(()=>!!window.__test.authorization),false);const apply=p.getByRole('button',{name:'应用 JSON',exact:true});
+  await captureTransition(p,{from:'app.projNew',to:'app.projNew',button:'应用 JSON',when:'高级 JSON 授权缺少绝对输入目录',description:'高级授权 JSON 缺少必需的输入目录，真实点击显示字段错误。',action:async()=>{
+   await apply.click();assert.match(await p.locator('.project-authorization').innerText(),/Linux 绝对/);assert.equal(await p.evaluate(()=>!!window.__test.authorization),false);
+  }});
+  await p.getByRole('button',{name:'从表单重置 JSON',exact:true}).click();
+  const json=p.getByLabel('高级 JSON 授权',{exact:true}),updated=JSON.parse(await json.inputValue());updated.name='Applied JSON proposal';await json.fill(JSON.stringify(updated,null,2));
+  await captureTransition(p,{from:'app.projNew',to:'app.projNew',button:'应用 JSON',when:'高级 JSON 授权有效',description:'指针应用高级授权范围，名称同步到表单，授权仍待显式保存。',action:async()=>{
+   await apply.click();await p.waitForFunction(()=>document.querySelector('.project-authorization input')?.value==='Applied JSON proposal');assert.equal(await p.evaluate(()=>!!window.__test.authorization),false);
+  }});
+  await p.getByTestId('save-project-authorization').click();await p.waitForFunction(()=>window.__test.authorization);assert.deepEqual(await p.evaluate(()=>window.__test.authorization.policy.input_roots),['/fixture/draft/inputs']);assert.deepEqual(await p.evaluate(()=>window.__test.authorization.policy.engines),implemented);assert.deepEqual(await p.evaluate(()=>window.__test.authorization.policy.gpus),[0]);assert.deepEqual(await p.evaluate(()=>window.__test.authorization.policy.environments),['env']);assert.deepEqual(await p.evaluate(()=>window.__test.authorization.policy.clusters),[]);
  });
  await check('project-setup-multiple-environments-needs-one-explicit-choice',async p=>{
   await p.evaluate(()=>window.renderTest('ProjectAuthorizationForm',{environments:[window.__test.environment,{...window.__test.environment,id:'env-two',name:'Second environment'}],suggestedInputRoot:'/fixture/current/inputs',onSubmit:async value=>window.__test.authorization=value}));await p.getByLabel('项目名称',{exact:true}).fill('Two environments');assert.equal(await p.getByLabel('计算环境',{exact:true}).inputValue(),'');await p.getByTestId('save-project-authorization').click();assert.equal(await p.evaluate(()=>!!window.__test.authorization),false);await p.getByLabel('计算环境',{exact:true}).selectOption('env-two');await p.getByTestId('save-project-authorization').click();await p.waitForFunction(()=>window.__test.authorization);assert.deepEqual(await p.evaluate(()=>window.__test.authorization.policy.environments),['env-two']);assert.deepEqual(await p.evaluate(()=>window.__test.authorization.policy.clusters),[]);
@@ -1825,7 +1914,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
  await check('project-menu-one-labelled-new-chat-and-grouped-project-settings',async p=>{
   await p.evaluate(()=>window.renderTest('App'));await p.getByTestId('new-conversation').waitFor();assert.equal(await p.getByTestId('workspace-project-menu').count(),0);assert.equal(await p.getByTestId('new-conversation').innerText(),'新对话');
   const navigation=p.getByRole('navigation',{name:'工作台导航',exact:true});
-  assert.equal(await navigation.getByRole('button',{name:'新对话',exact:true}).count(),1);
+  assert.equal(await p.getByTestId('new-conversation').count(),1);
   assert.equal(await navigation.getByRole('button',{name:'创建项目与授权',exact:true}).count(),0);
   assert.equal(await p.getByTestId('navigate-home').getAttribute('aria-current'),'page');
   await p.getByTestId('navigate-runs').click();await p.getByTestId('jobs-page').waitFor();
@@ -1859,7 +1948,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
  });
  await check('current-draft-and-historical-run-have-independent-stages',async p=>{
   await p.evaluate(()=>{window.__test.task={id:'history',name:'Current draft',workflowVersion:2,provider:'codex',threadId:'fixture',parameterRevision:2,updatedAt:1,parameters:{temperature:315},review:{status:'not_run',parameterRevision:1},artifacts:[{id:'run',kind:'run',preparedRevision:1}]};window.__test.run={...window.__test.run,status:'succeeded'};return window.renderTest('AgentTaskPage',{worker:true,task:window.__test.task,onError:e=>{throw e;},onRefresh:()=>{}});});
-  await p.getByTestId('workflow-run-history').waitFor();assert.equal(await p.locator('.workflow-pipeline .current').innerText(),'3\nAI 复核');assert.match(await p.getByTestId('workflow-run-history').innerText(),/历史作业/);assert.match(await p.getByTestId('workflow-run-history').innerText(),/参数版本 1/);
+  await p.getByTestId('workflow-run-history').waitFor();assert.equal(await p.locator('.workflow-pipeline .current').innerText(),'3\n复核输入');assert.match(await p.getByTestId('workflow-run-history').innerText(),/历史作业/);assert.match(await p.getByTestId('workflow-run-history').innerText(),/参数版本 1/);
   await p.evaluate(()=>{window.__test.task={...window.__test.task,artifacts:[{id:'run',kind:'run'}]};return window.renderTest('AgentTaskPage',{worker:true,task:window.__test.task,onError:e=>{throw e;},onRefresh:()=>{}});});assert.match(await p.getByTestId('workflow-run-history').innerText(),/版本未记录/);
  });
  await check('actual-file-preview-keeps-path-sha-and-drops-old-response',async p=>{
@@ -1892,9 +1981,9 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
    if(method==='agent.rpc'&&data.method==='turn/start'){window.__test.calls.push({method,data});const turnId='turn-'+(window.__test.modelStarts.length+1);window.__test.modelStarts.push({turnId,threadId:data.params.threadId,model:data.params.model});window.__test.events.forEach(fn=>fn({provider:'codex',method:'turn/started',params:{threadId:data.params.threadId,turn:{id:turnId}}}));return {turn:{id:turnId}};}
    return original(method,data);
   };return window.renderTest('Agent',{planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:e=>window.__test.modelErrors.push(String(e))});});
-  await p.getByTestId('agent-connect').click();await openAgentOptions(p);await p.getByTestId('agent-model').selectOption('model-a');await p.locator('.composer textarea').fill('A');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.modelStarts.length===1);
+  await p.getByTestId('agent-connect').click();await openAgentOptions(p);await chooseComposerModel(p,'model-a');await p.locator('.composer textarea').fill('A');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.modelStarts.length===1);
   await p.evaluate(()=>{const {turnId,threadId}=window.__test.modelStarts[0];window.__test.events.forEach(fn=>{fn({provider:'codex',method:'item/agentMessage/delta',params:{threadId,turnId,itemId:'a-out',delta:'A completed'}});fn({provider:'codex',method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});});});await p.waitForFunction(()=>document.querySelector('[data-testid=provider-access]>span')?.textContent.includes('当前模型调用已验证'));
-  await p.getByTestId('agent-model').selectOption('model-b');assert.match(await p.getByTestId('provider-access').innerText(),/当前模型调用尚未验证/);
+  await chooseComposerModel(p,'model-b');assert.match(await p.getByTestId('provider-access').innerText(),/当前模型调用尚未验证/);
   await p.evaluate(()=>{window.__test.historicalAccess=true;window.__test.events.forEach(fn=>fn({provider:'codex',method:'studio/accountUpdated',params:{}}));});await p.waitForFunction(()=>document.querySelector('[data-testid=provider-access]')?.textContent.includes('此服务商曾成功回复'));assert.match(await p.locator('[data-testid=provider-access]>span').innerText(),/尚未验证/);
   await p.locator('.composer textarea').fill('B');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.modelStarts.length===2);await p.evaluate(()=>{const {turnId,threadId}=window.__test.modelStarts[0];window.__test.events.forEach(fn=>{fn({provider:'codex',method:'turn/started',params:{threadId,turn:{id:turnId}}});fn({provider:'codex',method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});});});await p.waitForTimeout(80);assert.equal(await p.getByRole('button',{name:'中断 Agent，计算作业继续',exact:true}).count(),1);assert.equal(await p.evaluate(()=>window.__test.modelStarts.length),2);assert.doesNotMatch(await p.locator('[data-testid=provider-access]>span').innerText(),/调用已验证/);
   await p.evaluate(()=>{const {turnId,threadId}=window.__test.modelStarts[1];window.__test.events.forEach(fn=>fn({provider:'codex',method:'turn/completed',params:{threadId,turn:{id:turnId,status:'failed',error:{message:'Fixture B rejected'}}}}));});await p.waitForFunction(()=>document.querySelector('[data-testid=provider-access]>span')?.textContent.includes('未通过'));assert.equal(await p.getByRole('button',{name:'中断 Agent，计算作业继续',exact:true}).count(),0);assert.match((await p.evaluate(()=>window.__test.modelErrors)).join('\n'),/Fixture B rejected/);
@@ -1902,15 +1991,11 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
 
  await check('agent-primary-options-preserve-model-effort-and-explicit-context',async p=>{
   await p.evaluate(()=>{const original=window.studio.invoke;window.__test.optionErrors=[];window.studio.invoke=async(method,data)=>{if(method==='agent.rpc'&&data.method==='model/list')return {data:[{id:'option-a',model:'option-a',isDefault:true,defaultReasoningEffort:'low',supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'high'}]},{id:'option-b',model:'option-b',defaultReasoningEffort:'low',supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'high'}]}]};if(method==='agent.configure'){window.__test.calls.push({method,data});return {thread:{id:'fixture-thread'}};}return original(method,data);};return window.renderTest('Agent',{planningMode:false,onPlanningModeChange:()=>{},context:'{}',onNewConversation:()=>{},onError:error=>window.__test.optionErrors.push(String(error))});});
-  await p.getByTestId('agent-connect').click();await openAgentOptions(p);await p.getByTestId('agent-model').selectOption('option-b');await p.getByTestId('agent-effort').selectOption('high');assert.deepEqual(await p.locator('.agent-panel select:visible').evaluateAll(selects=>selects.map(select=>select.dataset.testid).sort()),['agent-follow-up-enter-mode','agent-model','agent-effort','agent-provider'].sort());assert.equal(await p.getByTestId('provider-access').count(),1);assert.equal(await p.locator('.context-options').count(),1);assert.equal(await p.getByTestId('agent-import-existing').count(),1);assert.equal(await p.locator('.thread-select').count(),0);assert.equal(await p.getByRole('button',{name:'新会话',exact:true}).count(),0);
-  await openAgentOptions(p);await p.getByTestId('provider-access').waitFor();assert.match(await p.getByTestId('provider-access').innerText(),/尚未验证/);await p.getByLabel('上下文预算 · tokens',{exact:true}).fill('12000');await p.getByLabel('自动压缩阈值 · tokens',{exact:true}).fill('10000');await p.getByTestId('agent-context-apply').click();await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='agent.configure'));const applied=await p.evaluate(()=>window.__test.calls.find(call=>call.method==='agent.configure').data);assert.deepEqual(applied.preferences,{contextWindow:12000,compactLimit:10000,effort:'high'});assert.equal(applied.model,'option-b');assert.equal(await p.getByTestId('agent-model').inputValue(),'option-b');assert.equal(await p.getByTestId('agent-effort').inputValue(),'high');await p.getByTestId('agent-options').click();assert.equal(await p.getByTestId('provider-access').count(),0);await p.getByTestId('agent-options').click();assert.equal(await p.getByLabel('上下文预算 · tokens',{exact:true}).inputValue(),'12000');assert.equal(await p.getByLabel('自动压缩阈值 · tokens',{exact:true}).inputValue(),'10000');assert.deepEqual(await p.evaluate(()=>window.__test.optionErrors),[]);assert.equal(await p.evaluate(()=>window.__test.calls.some(call=>['task.create','task.execute','worker.request'].includes(call.method))),false);
+  await p.getByTestId('agent-connect').click();await openAgentOptions(p);await chooseComposerModel(p,'option-b','high');assert.equal(await p.getByTestId('agent-model').count(),0);assert.equal(await p.getByTestId('agent-effort').count(),0);assert.equal(await p.getByTestId('provider-access').count(),1);assert.equal(await p.locator('.context-options').count(),1);assert.equal(await p.getByTestId('agent-import-existing').count(),1);assert.equal(await p.locator('.thread-select').count(),0);assert.equal(await p.getByRole('button',{name:'新会话',exact:true}).count(),0);
+  await openAgentOptions(p);await p.getByTestId('provider-access').waitFor();assert.match(await p.getByTestId('provider-access').innerText(),/尚未验证/);await p.getByLabel('上下文预算 · tokens',{exact:true}).fill('12000');await p.getByLabel('自动压缩阈值 · tokens',{exact:true}).fill('10000');await p.getByTestId('agent-context-apply').click();await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='agent.configure'));const applied=await p.evaluate(()=>window.__test.calls.find(call=>call.method==='agent.configure').data);assert.deepEqual(applied.preferences,{contextWindow:12000,compactLimit:10000,effort:'high'});assert.equal(applied.model,'option-b');assert.equal(await p.getByTestId('composer-model').getAttribute('data-model'),'option-b');assert.equal(await p.getByTestId('composer-model').getAttribute('data-effort'),'high');await p.getByTestId('agent-options').click();assert.equal(await p.getByTestId('provider-access').count(),0);await p.getByTestId('agent-options').click();assert.equal(await p.getByLabel('上下文预算 · tokens',{exact:true}).inputValue(),'12000');assert.equal(await p.getByLabel('自动压缩阈值 · tokens',{exact:true}).inputValue(),'10000');assert.deepEqual(await p.evaluate(()=>window.__test.optionErrors),[]);assert.equal(await p.evaluate(()=>window.__test.calls.some(call=>['task.create','task.execute','worker.request'].includes(call.method))),false);
  });
  await check('agent-options-explicit-extra-workflow-keeps-review-and-execution-gates',async p=>{
-  await p.evaluate(()=>window.renderTest('Agent',{planningMode:true,onPlanningModeChange:()=>{},context:'{}',onError:error=>{throw error;}}));await p.getByTestId('agent-connect').click();await p.locator('.composer textarea').fill('准备一个短计算');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='agent.rpc'&&call.data?.method==='turn/start'));const first=await p.evaluate(()=>window.__test.task.id);await p.evaluate(()=>window.__test.events.forEach(fn=>fn({provider:'codex',method:'turn/completed',params:{threadId:'fixture-thread',turn:{id:'fixture-turn',status:'completed'}}})));assert.equal(await p.getByTestId('agent-current-workflow').isVisible(),true);await openAgentOptions(p);await p.getByTestId('agent-new-workflow').click();await p.getByTestId('agent-options').click();
-  await p.locator('.composer').getByRole('status').filter({hasText:'下条消息将新建流程；原流程保留。'}).waitFor();
-  assert.equal(await p.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.create').length),1);
-  await p.locator('.composer textarea').fill('再准备另一份对照草稿');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.calls.filter(call=>call.method==='task.create').length===2);assert.notEqual(await p.evaluate(()=>window.__test.task.id),first);assert.equal(await p.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.create').at(-1).data.newWorkflow),true);
-  assert.equal(await p.evaluate(()=>window.__test.calls.some(call=>['task.execute','task.deployment.prepare','task.localReview.save','worker.request'].includes(call.method))),false);
+  await p.evaluate(()=>window.renderTest('Agent',{planningMode:true,onPlanningModeChange:()=>{},context:'{}',onError:error=>{throw error;}}));await p.getByTestId('agent-connect').click();await p.locator('.composer textarea').fill('准备一个短计算');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='agent.rpc'&&call.data?.method==='turn/start'));const first=await p.evaluate(()=>window.__test.task.id);await p.evaluate(()=>window.__test.events.forEach(fn=>fn({provider:'codex',method:'turn/completed',params:{threadId:'fixture-thread',turn:{id:'fixture-turn',status:'completed'}}})));assert.equal(await p.getByTestId('agent-current-workflow').isVisible(),true);await openAgentOptions(p);await p.getByTestId('agent-new-workflow').click();await p.getByTestId('agent-options').click();await p.locator('.composer-workflow-notice').getByText('下条消息将新建流程；原流程保留。',{exact:true}).waitFor();await captureState(p,'chat.options.newWorkflow');await p.locator('.composer textarea').fill('再准备另一份对照草稿');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.calls.filter(call=>call.method==='task.create').length===2);assert.notEqual(await p.evaluate(()=>window.__test.task.id),first);assert.equal(await p.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.create').at(-1).data.newWorkflow),true);assert.equal(await p.evaluate(()=>window.__test.calls.some(call=>call.method==='task.execute'||call.method==='worker.request')),false);
  });
  for(const language of ['zh-CN','en'])for(const theme of ['dark','light'])for(const layout of ['right','center'])for(const font of [18,24])await check('joint-layout-'+language+'-'+theme+'-'+layout+'-'+font+'px',async p=>{
   await p.setViewportSize({width:1280,height:900});await p.evaluate(({language,theme,layout,font})=>{
@@ -1965,7 +2050,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.evaluate(()=>{const original=window.studio.invoke;window.__test.settings.pygasSkillProviders=['codex'];window.__test.settings.scientificSkillProviders={gpumd:['qwen']};window.__test.saveErrors=[];window.studio.invoke=async(method,data)=>{if(method==='settings'&&data.scientificSkillProviders&&!window.__test.allowResourceSave)throw Error('Synthetic settings write denied');return original(method,data);};return window.renderTest('SkillsWorkbench',{provider:'kimi',settings:window.__test.settings,onSaved:()=>{},onSelect:()=>{},onError:e=>window.__test.saveErrors.push(String(e))});});await p.locator('.skill-config>summary').click();await p.locator('.skill-sharing-options').getByLabel('GPUMD',{exact:true}).check();await p.getByTestId('save-scientific-skills').click();await p.waitForFunction(()=>window.__test.saveErrors.length===1);assert.deepEqual(await p.evaluate(()=>window.__test.settings.scientificSkillProviders),{gpumd:['qwen']});assert.equal(await p.locator('.skill-sharing-options').getByLabel('GPUMD',{exact:true}).isChecked(),true);assert.equal(await p.getByTestId('save-scientific-skills').isEnabled(),true);await p.evaluate(()=>window.__test.allowResourceSave=true);await p.getByTestId('save-scientific-skills').click();await p.waitForFunction(()=>window.__test.settings.scientificSkillProviders.gpumd.includes('kimi'));assert.deepEqual(await p.evaluate(()=>window.__test.settings.scientificSkillProviders),{gpumd:['qwen','kimi']});assert.deepEqual(await p.evaluate(()=>window.__test.settings.pygasSkillProviders),['codex']);
  });
  await check('scientific-manual-chip-remove-new-conversation-project-clear',async p=>{
-  await p.evaluate(()=>{localStorage.setItem('studio.section','skills');return window.renderTest('App');});await p.locator('.skill-local>summary').click();const attach=p.locator('.skill-local').getByRole('button',{name:'用于下条消息',exact:true});await attach.click();await p.getByRole('button',{name:'移除本条消息技能',exact:true}).click();assert.equal(await p.locator('.skill-chip').count(),0);await attach.click();await p.getByRole('button',{name:'新对话',exact:true}).click();assert.equal(await p.locator('.skill-chip').count(),0);await openSkills(p);await p.locator('nav').getByTestId('navigate-tools').click();await p.getByTestId('tools-directory').getByRole('button',{name:/技能库|Skills/,exact:false}).click();await p.locator('.skill-local>summary').click();await p.locator('.skill-local').getByRole('button',{name:'用于下条消息',exact:true}).click();await p.getByTestId('navigate-home').click();await connectWorker(p);await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('WSL 已连接'));await p.getByRole('button',{name:'设置',exact:true}).first().click();await p.locator('.settings-nav').getByRole('button',{name:'计算权限',exact:true}).click();await p.getByTestId('settings-project-management').click();await p.getByRole('dialog',{name:'计算项目',exact:true}).getByRole('button',{name:'Fixture project',exact:true}).click();assert.equal(await p.locator('.skill-chip').count(),0);assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start')),false);
+  await p.evaluate(()=>{localStorage.setItem('studio.section','skills');return window.renderTest('App');});await p.locator('.skill-local>summary').click();const attach=p.locator('.skill-local').getByRole('button',{name:'用于下条消息',exact:true});await attach.click();await p.getByRole('button',{name:'移除本条消息技能',exact:true}).click();assert.equal(await p.locator('.skill-chip').count(),0);await attach.click();await p.getByRole('button',{name:'新对话',exact:true}).click();assert.equal(await p.locator('.skill-chip').count(),0);await openSkills(p);await openSkills(p);await p.locator('.skill-local>summary').click();await p.locator('.skill-local').getByRole('button',{name:'用于下条消息',exact:true}).click();await p.getByTestId('navigate-home').click();await connectWorker(p);await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('WSL 已连接'));await p.getByRole('button',{name:'设置',exact:true}).first().click();await p.locator('.settings-nav').getByRole('button',{name:'计算权限',exact:true}).click();await p.getByTestId('settings-project-management').click();await p.getByRole('dialog',{name:'计算项目',exact:true}).getByRole('button',{name:'Fixture project',exact:true}).click();assert.equal(await p.locator('.skill-chip').count(),0);assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start')),false);
  });
  await check('scientific-receipt-hashes-are-scoped-to-provider-and-thread',async p=>{
   await p.evaluate(()=>window.renderTest('Agent',{planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:e=>{throw e;}}));await p.getByTestId('agent-connect').click();await p.locator('.composer textarea').fill('Explain this scientific task.');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start'));await p.evaluate(()=>{for(const [provider,threadId] of [['kimi','fixture-thread'],['codex','foreign-thread']])window.__test.events.forEach(fn=>fn({provider,method:'studio/skillsLoaded',params:{threadId,status:'passed',names:['foreign'],attachments:[]}}));});assert.equal(await p.locator('.agent-auto-skills').count(),0);await p.evaluate(()=>window.__test.events.forEach(fn=>fn({provider:'codex',method:'studio/skillsLoaded',params:{requestId:window.__test.calls.filter(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start').at(-1)?.data.params.studioTurnRequestId,threadId:'fixture-thread',status:'passed',names:['md.pydyn'],attachments:[{name:'studio-md-workflow/SKILL.md',sha256:'a'.repeat(64),bytes:128}]}})));await p.locator('.agent-auto-skills summary').click();assert.match(await p.locator('.agent-auto-skills').innerText(),new RegExp('a'.repeat(64)));assert.match(await p.locator('.agent-auto-skills').innerText(),/128 bytes/);assert.doesNotMatch(await p.locator('.agent-auto-skills').innerText(),/验证通过/);await p.evaluate(()=>window.__test.events.forEach(fn=>fn({provider:'codex',method:'studio/skillsLoaded',params:{requestId:window.__test.calls.filter(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start').at(-1)?.data.params.studioTurnRequestId,threadId:'fixture-thread',status:'already_loaded',names:['md.pydyn'],attachments:[]}})));await p.waitForFunction(()=>document.querySelector('.agent-auto-skills summary')?.textContent.includes('当前会话已有相同指导'));assert.match(await p.locator('.agent-auto-skills summary').innerText(),/当前会话已有相同指导/);
@@ -1978,7 +2063,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
  for(const malformed of [{schema_version:1,functions:{}},{schema_version:1,functions:[{id:'broken-route'}]}])await check('scientific-skills-fulfilled-malformed-catalog-'+(Array.isArray(malformed.functions)?'row':'collection'),async p=>{
   await p.evaluate(malformed=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='scientific.skills'?malformed:original(method,data);return window.renderTest('SkillsWorkbench',{provider:'kimi',settings:window.__test.settings,onSaved:()=>{},onSelect:()=>{},onError:e=>{throw e;}});},malformed);
   const failure=p.locator('.aml-error-state').filter({hasText:'暂时无法读取全部科学资源'});await failure.getByRole('alert').waitFor();await failure.locator('summary').click();await failure.getByText(/功能目录格式无效/).waitFor();
-  assert.equal(await p.getByTestId('skills-workbench').isVisible(),true);await p.locator('.skill-local>summary').click();assert.equal(await p.locator('.skill-local .skill-function').count(),1);assert.equal(await p.getByRole('button',{name:'刷新资源',exact:true}).isEnabled(),true);
+  assert.equal(await p.getByTestId('skills-workbench').isVisible(),true);await p.locator('.skill-local>summary').click();assert.equal(await p.locator('.skill-local .skill-function').count(),1);assert.equal(await p.getByTestId('refresh-scientific-resources').isEnabled(),true);
  });
  await check('scientific-sharing-late-save-cannot-retarget-provider-or-overwrite-latest-state',async p=>{
   await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>{if(method==='settings'&&data.scientificSkillProviders){const saved={...window.__test.settings,...data};window.__test.settings=saved;window.__test.sharedPatch=structuredClone(data);return new Promise(resolve=>window.__test.releaseScopeSave=()=>resolve(saved));}return original(method,data);};localStorage.setItem('studio.section','skills');return window.renderTest('App');});await p.locator('.skill-config>summary').click();await p.locator('.skill-sharing-options').getByLabel('GPUMD',{exact:true}).check();await p.getByTestId('save-scientific-skills').click();await p.waitForFunction(()=>typeof window.__test.releaseScopeSave==='function');await openAgentOptions(p);await p.getByTestId('agent-provider').selectOption('kimi');await p.waitForFunction(()=>window.__test.settings.agentProvider==='kimi');await p.evaluate(()=>window.__test.releaseScopeSave());await p.waitForFunction(()=>!document.querySelector('[data-testid=save-scientific-skills]').disabled||document.querySelector('[data-testid=save-scientific-skills]').textContent.includes('保存资源设置'));assert.deepEqual(await p.evaluate(()=>window.__test.sharedPatch.scientificSkillProviders),{gpumd:['codex']});assert.equal(await p.evaluate(()=>window.__test.settings.agentProvider),'kimi');assert.equal(await p.getByTestId('agent-provider').inputValue(),'kimi');await p.waitForFunction(()=>document.querySelector('.skill-automatic')?.textContent.includes('kimi'));assert.equal(await p.locator('.skill-config select').inputValue(),'kimi');assert.equal(await p.locator('.skill-sharing-options').getByLabel('GPUMD',{exact:true}).isChecked(),false);

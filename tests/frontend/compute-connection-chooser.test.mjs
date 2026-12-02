@@ -35,6 +35,21 @@ function harness({profiles=[local,ssh],override,props={},confirm=()=>true}={}){
 }
 const row=(h,id)=>h.find(n=>n.props?.['data-profile-id']===id);
 
+test('direct SSH setup starts in an unsaved editor after defaults load and can return to the filtered list',async()=>{
+ const h=harness({props:{preferredKind:'ssh',initialCreate:'ssh'}});
+ try{
+  await h.flush();
+  assert.equal(h.id('compute-profile-host').props.value,'');
+  assert.equal(h.id('compute-profile-username').props.value,'');
+  assert.equal(h.id('compute-profile-client').props.value,ssh.ssh_client);
+  assert.deepEqual(h.calls.map(c=>c.method),['compute.profiles.list']);
+  assert.deepEqual(h.connected,[]);
+  h.find(n=>n.props?.['aria-label']==='返回连接列表').props.onClick();await h.flush();
+  assert(row(h,ssh.id));assert.throws(()=>row(h,local.id));
+  assert.throws(()=>h.id('compute-profile-editor'));
+ }finally{h.unmount();}
+});
+
 test('dirty connection confirms once and keeps current edits on cancel',async()=>{
  const held=deferred(),questions=[],h=harness({confirm:options=>{questions.push(options);return held.promise;}});
  try{
@@ -197,16 +212,18 @@ test('service settings for an older live connection load only its immutable hist
 test('a mismatched historical profile cannot configure a different connection version',async()=>{const h=harness({props:{initialEdit:{profileId:ssh.id,profileVersion:2,nonce:'wrong-history',section:'service'}},override:(method,data,standard)=>method==='compute.profiles.read'?structuredClone(ssh):standard(method,data)});try{await h.flush();assert(!h.all().some(n=>n.props?.profile&&typeof n.props.onLogin==='function'));assert(h.all().some(n=>n.props?.role==='alert'));assert(!h.calls.some(c=>c.method==='compute.profiles.save'));}finally{h.unmount();}});
 
 test('the login card keeps one SSH login action and shares its service settings entry with the editor',async()=>{const h=harness();try{await h.flush();assert(h.id('compute-profile-service'));assert(!h.all().some(n=>n.props?.['data-testid']==='compute-profile-plain-ssh'));const saved=row(h,ssh.id);assert.equal(h.all(saved).filter(n=>n.type==='button'&&n.props['data-guide-target']==='saved-ssh').length,1);edit(h,ssh.id);await h.flush();assert(h.id('compute-editor-service'));assert.deepEqual(h.connected,[]);}finally{h.unmount();}});
-test('setup imports only the chosen SSH reference into an unsaved form',async()=>{
+test('the ordinary chooser imports only the selected SSH reference into an unsaved form',async()=>{
  const ref='fixture-ref',imported={name:'Example cluster',host:'example.invalid',username:'researcher',port:2222,ssh_client:'/usr/bin/ssh',identity_file:'~/.ssh/example',proxy_jump:['jump.example.invalid'],via:[]};
- const h=harness({profiles:[local,ssh],props:{preferredKind:'ssh'},override:(method,data,standard)=>{
+ const h=harness({profiles:[local,ssh],override:(method,data,standard)=>{
   if(method==='ssh.existing')return [{ref,label:'Example'}];
   if(method==='ssh.import'){assert.deepEqual(data,{ref});return imported;}
   return standard(method,data);
  }});
  try{
   await h.flush();assert.deepEqual(h.calls.map(call=>call.method),['compute.profiles.list']);
-  assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,1);
+  assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,2);
+  assert.equal(h.id('compute-import-ssh').props.children,'导入已有 SSH');
+  assert(h.id('compute-choice-ssh'));
   h.clickId('compute-import-ssh');await h.flush();
   h.find(n=>n.type==='select'&&n.props['aria-label']==='选择连接来源').props.onChange({target:{value:ref}});
   await h.flush();assert.equal(h.id('compute-profile-host').props.value,imported.host);

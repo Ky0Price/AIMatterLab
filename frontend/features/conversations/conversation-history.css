@@ -4,40 +4,21 @@
     border-bottom: 1px solid var(--line);
   }
 
-  .chat-history-actions, .chat-message-actions {
+  .chat-history-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2) var(--space-4);
   }
 
-  .chat-history-actions button, .chat-history-actions summary, .chat-message-actions button {
+  .chat-history-actions button {
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
   }
 
-  .chat-history-actions details {
-    min-width: 0;
-  }
-
-  .chat-history-actions summary {
-    cursor: pointer;
-    font-size: var(--font-body);
-  }
-
   .chat-original-source {
     overflow-wrap: anywhere;
-  }
-
-  .chat-bookmarks {
-    max-height: 145px;
-    overflow: auto;
-  }
-
-  .chat-bookmarks button {
-    display: block;
-    text-align: left;
   }
 
   .older-conversation-page {
@@ -88,29 +69,6 @@
 
   .history-search-results > button span, .history-search-results > p {
     font-size: var(--font-body);
-  }
-
-  .chat-message-actions {
-    margin-top: var(--space-2);
-  }
-
-  .chat-message-actions button {
-    color: var(--muted);
-    font-size: var(--font-body);
-  }
-
-  .chat-message-actions button[aria-pressed=true] {
-    color: var(--accent);
-  }
-
-  .chat-branch-excerpt {
-    max-height: 46vh;
-    overflow: auto;
-    margin-inline: 0;
-    padding: var(--space-4);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    border: 1px solid var(--line);
   }
 
   .message[data-located=true] {

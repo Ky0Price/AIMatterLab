@@ -179,7 +179,7 @@ test('toolbar project selector opens existing project management while global na
  assert.equal(trigger.props['aria-haspopup'],'dialog');
  trigger.props.onClick();await h.flush();
  h.find(n=>n.props?.['data-testid']==='project-management');
- h.find(n=>n.props?.['data-testid']==='navigate-home');h.find(n=>n.props?.['aria-label']==='切换 Agent 面板');h.unmount();
+ h.find(n=>n.props?.['data-testid']==='navigate-home');h.find(n=>n.type==='./Agent'&&typeof n.props.onCollapse==='function');h.unmount();
 });
 
 test('maximize-or-restore accessible control keeps the existing native maximize action',async()=>{

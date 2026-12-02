@@ -1,5 +1,7 @@
 /** Fixed SSH login-host directory observation. No job service is involved. */
 import {randomBytes} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {deflateSync} from 'node:zlib';
 import {posix} from 'node:path';
 import {TerminalFault} from './session.mjs';
 
@@ -83,14 +85,29 @@ fi
 finish "$ready" "$root" -
 `;
 
-export function workspaceProbeCommand({mode, directory, expected}) {
+export function workspaceProbeCommand({mode, directory, expected}, profileId, python='python3') {
   if (!['preview', 'confirm'].includes(mode) || directory !== undefined && !workspaceCandidate(directory) ||
       mode === 'preview' && expected !== undefined || mode === 'confirm' && (!absoluteWorkspace(directory) || !observedIdentity(expected)))
     reject('ssh_workspace_invalid');
   const marker = '__AIM_WORKSPACE_' + randomBytes(20).toString('hex') + '__';
   const args = [mode, directory ?? '', marker];
   if (mode === 'confirm') args.push(expected.account, String(expected.uid), expected.hostname, expected.machineId);
-  const command = ['sh', '-c', quote(script), 'aimatterlab-workspace', ...args.map(quote)].join(' ');
+  let remoteScript = script;
+  if (profileId) {
+    if (!/^[A-Za-z0-9_-]{1,100}$/.test(profileId)) reject('ssh_workspace_invalid');
+    const encoded = deflateSync(readFileSync(new URL('./workspace-service.py', import.meta.url))).toString('base64');
+    const inspect = `import base64,zlib;exec(zlib.decompress(base64.b64decode("${encoded}")))`;
+    remoteScript = script.replace('  exit 0', () => `  if [ "$1" = ok ] || [ "$1" = missing ]; then
+    if [ ! -e "$home/.local/state/gpu-sampling-studio/ssh-services" ] && [ ! -L "$home/.local/state/gpu-sampling-studio/ssh-services" ]; then
+      printf '%s\\n' '{"status":"new"}'
+    else
+      interpreter=${quote(python)}; command -v "$interpreter" >/dev/null 2>&1 || interpreter=python3
+      "$interpreter" -I -c ${quote(inspect)} "$home" "$2" "$account" "$host" "$machine" ${quote(profileId)} "$1" 2>/dev/null || printf '%s\\n' '{"status":"unknown"}'
+    fi
+  fi
+  exit 0`);
+  }
+  const command = ['sh', '-c', quote(remoteScript), 'aimatterlab-workspace', ...args.map(quote)].join(' ');
   function decode(output) {
     const lines = output.split(/\r?\n/);
     const start = lines.indexOf(marker);
@@ -100,7 +117,16 @@ export function workspaceProbeCommand({mode, directory, expected}) {
         !observedIdentity(identity) || !absoluteWorkspace(home) && home !== '/' || !workspaceCandidate(root) ||
         state !== 'conflict' && !absoluteWorkspace(root) || state === 'conflict' && !workspaceCandidate(conflict)) reject('ssh_workspace_unconfirmed');
     if (state === 'changed') reject('ssh_workspace_changed');
-    return {root, home, identity, ready: state === 'ok', ...(state === 'conflict' ? {conflict} : {})};
+    let service;
+    const extra = lines[start + 10];
+    if (profileId && extra?.startsWith('{')) {
+      try { service = JSON.parse(extra); } catch { reject('ssh_workspace_unconfirmed'); }
+      if (!['new','existing','offline','unknown','ambiguous'].includes(service?.status) ||
+          service.namespace !== undefined && !/^[A-Za-z0-9_-]{1,100}$/.test(service.namespace) ||
+          service.root !== undefined && (!service.namespace || service.root !== posix.join(home,'.local/state/gpu-sampling-studio/ssh-services',service.namespace)) ||
+          service.status === 'existing' && (!service.root || !/^[0-9a-f]{20}$/.test(service.runtimeId) || !Number.isInteger(service.port) || service.port < 1024 || service.port > 65535)) reject('ssh_workspace_unconfirmed');
+    }
+    return {root, home, identity, ready: state === 'ok', ...(state === 'conflict' ? {conflict} : {}), ...service ? {service} : {}};
   }
   return {command, decode};
 }

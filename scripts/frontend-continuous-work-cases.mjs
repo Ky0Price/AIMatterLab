@@ -1,3 +1,4 @@
+import {captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {packageRecord,configurationRecord} from '../tests/helpers/tool-packages-components.mjs';
@@ -60,7 +61,7 @@ export async function frontendContinuousWorkCases({check,out}){
   assert.match(draft,/"parameterRevision": 3/);
   assert.match(draft,/"taskId": "repair-task"/);
   assert.equal(await page.evaluate(()=>localStorage.getItem('studio.conversation')),'codex:repair-owner');
-  await page.screenshot({path:path.join(out,'continuous-app-repair-draft.png')});
+  await page.screenshot({path:path.join(out,'continuous-app-repair-draft.png'),timeout:20000});
   await page.evaluate(()=>{window.__test.deferRepairSelection=true;});
   await repair.click();
   await page.waitForFunction(()=>typeof window.__test.releaseRepairSelection==='function');
@@ -146,7 +147,7 @@ export async function frontendContinuousWorkCases({check,out}){
   },theme);
   const english=theme==='light',clearLabel=english?'Checked; clear damaged record':'已核对，清除损坏记录',open=page.getByRole('button',{name:clearLabel,exact:true});
   const dialog=page.getByRole('dialog',{name:english?'Clear damaged local continuation record':'清除损坏的本地续算记录'});
-  await open.click();await dialog.waitFor();
+  await captureTransition(page,{from:'work.run',to:'work.run_resume_repair',button:'已核对，清除损坏记录',action:async()=>{await open.click();await dialog.waitFor();}});
   assert.match(await dialog.innerText(),/Fixture run · run/);assert.equal(await dialog.evaluate(node=>node.closest('html').dataset.theme),theme);
   await page.waitForFunction(expected=>document.activeElement?.textContent===expected,english?'Cancel':'取消');
   await page.screenshot({path:path.join(out,'continuation-repair-'+theme+'.png')});

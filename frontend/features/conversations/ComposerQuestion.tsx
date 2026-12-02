@@ -88,7 +88,7 @@ export default function ComposerQuestion({request,questions,progress,pending,act
   </header>
   <div className="agent-question-body" key={id}>
    {options.length>0&&<div className="agent-question-options" role={question.multiSelect?'group':'radiogroup'} aria-label={label}>
-    {options.map((option,position)=><button type="button" className="agent-question-option" role={question.multiSelect?'checkbox':'radio'} aria-checked={question.multiSelect?checked.includes(option.value):savedOption===position} key={option.value}
+    {options.map((option,position)=><button data-control="choice" type="button" className="agent-question-option" role={question.multiSelect?'checkbox':'radio'} aria-checked={question.multiSelect?checked.includes(option.value):savedOption===position} key={option.value}
       data-testid="agent-question-option" data-choice-index={position} data-highlighted={highlight===position} tabIndex={highlight===position?0:-1}
       autoFocus={focusInAgent&&highlight===position&&!value} disabled={pending} onFocus={()=>onChange(index,current=>({...current,highlight:position}))}
       onClick={event=>{if(event.detail<=1)choose(position);}}>

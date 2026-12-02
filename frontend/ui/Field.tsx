@@ -39,7 +39,7 @@ function FieldDescription({id, children}: {id: string; children: ReactNode}) {
     <div className="aml-field-description">
       <span id={id} ref={text} className="aml-field-description-text" data-expanded={expanded}>{children}</span>
       {(overflow || expanded) && (
-        <button type="button" className="aml-field-more" aria-controls={id} aria-expanded={expanded}
+        <button type="button" data-control="disclosure" className="aml-field-more" aria-controls={id} aria-expanded={expanded}
           onClick={() => setExpanded(current => !current)}>
           {expanded ? t('收起说明') : t('更多说明')}
         </button>

@@ -1,3 +1,4 @@
+import {captureState} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import {zipSync} from 'fflate';
 
@@ -130,6 +131,7 @@ export async function frontendChatFileCases({check}){
   assert.equal(await composer.inputValue(),'Unsent terminal instructions');
   await page.getByTestId('chat-file-chip').getByRole('button',{name:'notes.txt',exact:true}).click();
   await page.getByTestId('chat-file-preview').getByText('Original draft',{exact:true}).waitFor();
+  await captureState(page,'chat.attach.preview','附件预览显示草稿实际上传的原文。');
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='agent.rpc'&&call.data.method==='turn/start').length),0);
  });
 }

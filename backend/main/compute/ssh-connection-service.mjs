@@ -32,7 +32,7 @@ function verifiedLiveHealth(ready,value){
  return {...live,...ready.runtimeManifestSha256?{runtimeManifestSha256:ready.runtimeManifestSha256}:{},
   ...ready.runtimeSourceScope?{runtimeSourceScope:ready.runtimeSourceScope}:{},...ready.locations?{locations:ready.locations}:{}};
 }
-function createConnectionService({worker,connections,profiles,resource,source,transportSource,registration,preferredRuntimeId=()=>undefined,current=()=>null,assertIdle=()=>{},publish=()=>{},remember=()=>{},onRuntimeUpdated,prepareResources=prepareSshServiceResourcesAsync}){
+function createConnectionService({worker,connections,profiles,resource,source,transportSource,registration,workspaceFor,preferredRuntimeId=()=>undefined,current=()=>null,assertIdle=()=>{},publish=()=>{},remember=()=>{},onRuntimeUpdated,prepareResources=prepareSshServiceResourcesAsync}){
  let record=null,connecting=null,stopping=null,updating=null,updatingGrant=null,reattaching=null,selectingHosted=false,serial=0,revision=0,grant=null,grantIntent=0;
  const updates=new Map(),updateOrigins=new WeakSet();
  const authoringGrants=new WeakMap(),scope=v=>v&&typeof v.provider==='string'&&typeof v.threadId==='string'&&v.threadId?{provider:v.provider,threadId:v.threadId,...v.taskId?{taskId:v.taskId}:{}}:null;
@@ -268,17 +268,24 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
     }
    }
    if(existingOnly)fail('ssh_service_unavailable');
+   const workspace=await workspaceFor?.({connectionId:data.connectionId,...reference},fresh,!!saved);fresh();
+   const observed=workspace?.serviceObservation;
+   if(['unknown','ambiguous'].includes(observed?.status))fail('ssh_service_discovery_unconfirmed');
+   const namespace=workspace?.serviceNamespace??data.profileId;
+   if(observed?.namespace&&observed.status!=='new'&&observed.namespace!==namespace)fail('ssh_service_registration_identity_changed');
+   if(observed?.status==='offline'&&!saved)fail('ssh_service_existing_offline');
+   const adopt=mode==='setup'&&observed?.status==='existing';
    const prepare=async()=>{
     checkRegistrationWrite();
     if(reconciling||healthMaintenance)registrationFresh();
-    const expectedRuntimeId=reconciling?undefined:reuse?saved.runtimeId:mode==='update'?undefined:preferredRuntimeId(profile);
-    const value=await prepareResources(source,{profileId:data.profileId,...reuse?{port:saved.port,reuseOnly:true,...reconciling?{verifiedCacheOnly:true}:saved.runtimeManifestSha256?{expectedRuntimeManifestSha256:saved.runtimeManifestSha256}:{}}:{},...transportSource?{transportSource}:{},...expectedRuntimeId?{expectedRuntimeId}:{}});fresh();await authenticated(attempt);fresh();
+    const expectedRuntimeId=adopt?observed.runtimeId:reconciling?undefined:reuse?saved.runtimeId:mode==='update'?undefined:preferredRuntimeId(profile);
+    const value=await prepareResources(source,{profileId:namespace,...adopt?{port:observed.port,reuseOnly:true}:reuse?{port:saved.port,reuseOnly:true,...reconciling?{verifiedCacheOnly:true}:saved.runtimeManifestSha256?{expectedRuntimeManifestSha256:saved.runtimeManifestSha256}:{}}:observed?.port?{port:observed.port}:{},...transportSource?{transportSource}:{},...expectedRuntimeId?{expectedRuntimeId}:{}});fresh();await authenticated(attempt);fresh();
     checkRegistrationWrite();
     if(reconciling||healthMaintenance)registrationFresh();
     if(reconciling){const p=value?.payload;if(!Array.isArray(p?.files)||p.files.length!==0||!/^[a-f0-9]{64}$/.test(p.runtime_manifest_sha256||'')||p.runtime_manifest_sha256.slice(0,20)!==p.expected_runtime_id)fail('ssh_service_resources_invalid');}
     return value;
    };
-   const open=async bootstrap=>{const launch={...bootstrap,...profile.serviceEnvironment?{serviceEnvironment:structuredClone(profile.serviceEnvironment)}:{},...reuse?{reuseOnly:true,...reconciling||healthMaintenance?{startCached:false}:startCached?{startCached:true}:{}}:{}};phase(attempt,launch.serviceEnvironment?'preparing_environment':'waiting_python');attempt.dispatched=true;attempt.active=true;
+   const open=async bootstrap=>{const launch={...bootstrap,...profile.serviceEnvironment?{serviceEnvironment:structuredClone(profile.serviceEnvironment)}:{},...adopt?{reuseOnly:true}:reuse?{reuseOnly:true,...reconciling||healthMaintenance?{startCached:false}:startCached?{startCached:true}:{}}:{}};phase(attempt,launch.serviceEnvironment?'preparing_environment':'waiting_python');attempt.dispatched=true;attempt.active=true;
     const value=await connections.openService({connectionId:data.connectionId,profileId:data.profileId,profileVersion:data.profileVersion,requestId:attempt.attemptId},launch,conversationChannel?{conversationChannel:true}:terminalSessionId?{sessionId:terminalSessionId}:undefined);fresh();applyView(attempt,value);return value;};
    let bootstrap=await prepare(),result;
    if(mode==='setup'&&!terminalSessionId&&!conversationChannel){
@@ -286,8 +293,8 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
     if(live?.status==='connected'&&live.serviceActive===true&&live.attemptId!==attempt.attemptId){
      if(!livePrivate(attempt,live))fail('terminal_service_active');
      const health=normalizeSshServiceHealth(live),expected=bootstrap.payload;
-     if(health.runtimeId!==expected.expected_runtime_id||health.port!==expected.port||!Array.isArray(expected.files)||!expected.files.length||
-      health.runtimeManifestSha256!==shippedSshServiceManifest(expected.files))fail('ssh_service_identity_changed');
+     if(health.runtimeId!==expected.expected_runtime_id||health.port!==expected.port||
+      (adopt?!health.runtimeManifestSha256:!Array.isArray(expected.files)||!expected.files.length||health.runtimeManifestSha256!==shippedSshServiceManifest(expected.files)))fail('ssh_service_identity_changed');
      attempt.attemptId=live.attemptId;attempt.observedActive=true;applyView(attempt,live);result=live;
     }
    }
@@ -303,6 +310,7 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
    }
    if(result.status!=='connected'||result.serviceActive!==true){checkRegistrationWrite();attempt.status=result.serviceActive===false?'failed':'unknown';attempt.error=safeSshServiceError(result.error||'connection_unconfirmed',attempt.phase);if(reuse)maintenance(profile,attempt.error.code);changed();return safe();}if(!id(result.serviceId))fail('ssh_service_identity_unavailable');
    const health=normalizeSshServiceHealth(result),identity={kind:'ssh',version:3,connectionId:data.connectionId,profileId:data.profileId,profileVersion:data.profileVersion,hostIdentity:health.hostIdentity,root:health.root,runtime:health.runtime,runtimeId:health.runtimeId};if(health.runtimeId!==bootstrap.payload.expected_runtime_id)fail('ssh_service_runtime_changed');
+   if(workspace&&!equal(health.hostIdentity,workspace.hostIdentity)||observed?.root&&observed.root!==health.root||adopt&&(observed.root!==health.root||observed.port!==health.port||health.runtime!==health.root+'/runtimes/'+health.runtimeId||!health.runtimeManifestSha256))fail('ssh_service_identity_changed');
    if(reconciling){registrationFresh();await authenticated(attempt);fresh();registrationFresh();if(health.root!==saved.root||health.port!==saved.port||!equal(health.hostIdentity,saved.hostIdentity)||posix.normalize(health.root)!==health.root||health.root.endsWith('/')||health.runtime!==health.root+'/runtimes/'+health.runtimeId||health.runtimeManifestSha256!==bootstrap.payload.runtime_manifest_sha256||health.runtimeSourceScope!=='verified-cached-manifest')fail('ssh_service_identity_changed');}
    else if(saved&&(!sameHealth(health,saved)||healthMaintenance&&saved.runtimeManifestSha256!==undefined&&health.runtimeManifestSha256!==saved.runtimeManifestSha256))fail('ssh_service_identity_changed');attempt.health=health;phase(attempt,'checking_health');
    await attach(attempt,fresh);

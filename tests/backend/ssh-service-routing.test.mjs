@@ -33,11 +33,37 @@ test('Existing imports split user@host without exposing connection details in th
 await __describe("ssh-login-http-budget", async () => {
 const test = __node_test;
 const source=fs.readFileSync(new URL('../../backend/main/compute/shared-terminal.mjs',import.meta.url),'utf8'),tree=ts.createSourceFile('shared-terminal.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),node=tree.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='localRequest');assert(node);
-function transport({timeout=false,abort=false}={}){
- const calls=[],http={request(url,options,onResponse){const req=new EventEmitter();req.write=()=>{};req.end=()=>queueMicrotask(()=>{if(timeout)return req.timer();const response=new EventEmitter();response.statusCode=200;response.destroy=()=>{};onResponse(response);if(abort)return response.emit('aborted');response.emit('data',Buffer.from('{"observed":true}'));response.emit('end');});req.destroy=()=>{req.destroyed=true;};req.setTimeout=(milliseconds,callback)=>{calls.push({url,method:options.method,milliseconds});req.timer=callback;};return req;}};
+function transport({timeout=false,abort=false,refusal}={}){
+ const calls=[],http={request(url,options,onResponse){
+  const req=new EventEmitter();
+  req.write=()=>{};
+  req.end=()=>queueMicrotask(()=>{
+   if(timeout)return req.timer();
+   const response=new EventEmitter();
+   response.statusCode=refusal?409:200;
+   response.destroy=()=>{};
+   onResponse(response);
+   if(abort)return response.emit('aborted');
+   response.emit('data',Buffer.from(JSON.stringify(refusal?{error:refusal}:{observed:true})));
+   response.emit('end');
+  });
+  req.destroy=()=>{req.destroyed=true;};
+  req.setTimeout=(milliseconds,callback)=>{calls.push({url,method:options.method,milliseconds});req.timer=callback;};
+  return req;
+ }};
  const run=new Function('http','descriptorValid','brokerRefusals','return ('+node.getText(tree)+');')(http,()=>true,new Map());return {run,calls};
 }
 const descriptor={origin:'http://127.0.0.1:12345',controlToken:'inert'};
+test('an interactive shell has time for SSH proof, relay launch and channel open, and an unknown receipt preserves its broker',async()=>{
+ const route='/connections/owned/shell/open',data={requestId:'original-shell'},ok=transport();
+ assert.deepEqual(await ok.run(descriptor,'POST',route,data),{observed:true});
+ assert.equal(ok.calls[0].milliseconds,45000);
+ for(const failure of ['timeout','abort']){
+  const result=transport({[failure]:true});
+  await assert.rejects(result.run(descriptor,'POST',route,data),error=>error.message==='terminal_shell_open_unknown'&&error.terminalRejected===true);
+  assert.equal(result.calls.length,1);
+ }
+});
 for(const operation of ['input','resize','owner','close'])test('queued shared-shell '+operation+' keeps the service-exchange budget and preserves its broker on an unknown result',async()=>{const route='/sessions/owned/'+operation,f=transport();assert.deepEqual(await f.run(descriptor,'POST',route,{}),{observed:true});assert.equal(f.calls[0].milliseconds,260000);for(const failure of ['timeout','abort']){const broken=transport({[failure]:true});await assert.rejects(broken.run(descriptor,'POST',route,{}),e=>e.message==='terminal_service_unknown'&&e.terminalRejected===true);assert.equal(broken.calls.length,1);}});
 test('actual main HTTP transport budgets composite login at sixty seconds and admits only bounded fixed status paths',async()=>{
  const f=transport();assert.deepEqual(await f.run(descriptor,'POST','/connections/owned/login/complete',{requestId:'login'}),{observed:true});assert.equal(f.calls[0].milliseconds,60000);
@@ -55,6 +81,20 @@ test('a control proof can outlast a normal status read and a missing proof does 
   await assert.rejects(unknown.run(descriptor,'GET',route),error=>error.message===code&&error.terminalRejected===true);
   assert.equal(unknown.calls.length,1);
  }
+});
+test('directory probes have time for cold relay setup and proof renewal, while commands retain their budget',async()=>{
+ const base='/connections/owned/workspace',f=transport();
+ for(const [route,budget] of [[base,85000],[base+'/command',45000]]){
+  assert.deepEqual(await f.run(descriptor,'POST',route,{}),{observed:true});
+  assert.equal(f.calls.at(-1).milliseconds,budget);
+ }
+ for(const refusal of ['ssh_workspace_timeout','ssh_exec_unavailable']){
+  const rejected=transport({refusal});
+  await assert.rejects(rejected.run(descriptor,'POST',base,{}),error=>error.message===refusal&&error.terminalRejected===true);
+  await assert.rejects(rejected.run(descriptor,'POST',base+'/command',{}),error=>error.message==='ssh_workspace_unconfirmed'&&error.terminalRejected===true);
+ }
+ const unknown=transport({timeout:true});
+ await assert.rejects(unknown.run(descriptor,'POST',base,{}),error=>error.message==='ssh_workspace_unconfirmed'&&error.terminalRejected===true);
 });
 });
 

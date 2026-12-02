@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
+import {registerManagedRunRecords} from '../../desktop/platform/managed-run-records.mjs';
 
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 function mount(file,initial,dispatch=async()=>{}){
@@ -65,6 +66,35 @@ test('reopened read-only history lists and previews existing files only for the 
  assert.match(h.text(),/existing file/);h.render({sourceId:other});inspect();await h.flush();
  assert.doesNotMatch(h.text(),/existing file|a\.txt/);h.render({connected:false});await h.flush();
  late.resolve({...identity,files:[file]});await h.flush();assert.doesNotMatch(h.text(),/existing file|a\.txt/);assert.equal(h.calls.length,3);
+});
+
+test('historical cluster result list and preview use the selected desktop service even when another worker is active',async t=>{
+ const handlers=new Map(),requests=[],sourceId='a'.repeat(64),identity={run_id:'r',project_id:'p',cluster_id:'c'};
+ const ref={profileId:'profile',connectionId:'connection',profileVersion:2};
+ const file=collection.files[0];
+ const source={id:sourceId,generation:'gen',request:async(method,route,data)=>{
+  requests.push({method,route,data});
+  return data.list?{...identity,files:[file]}:{name:file.name,size:file.size,sha256:file.sha256,artifact_id:file.id,text:'original source'};
+ }};
+ registerManagedRunRecords({handle:(name,fn)=>handlers.set(name,fn),desktopRunSource:()=>source});
+ const read=handlers.get('compute.managed.readRun');
+ const readRun=operation=>read({...ref,sourceId,generation:'gen',...operation});
+ const run={id:'r',project_id:'p',cluster_id:'c',collection_ids:['manifest'],status:'succeeded'};
+ const h=mount('features/cluster/ClusterResults.tsx',{run,sourceId,readOnly:true,readRun},()=>assert.fail('Global worker used'));
+ t.after(h.unmount);
+ await h.flush();
+ h.button(/^a\.txt/).props.onClick();
+ await h.flush();
+ assert.match(h.text(),/original source/);
+ assert.deepEqual(requests,[
+  {method:'POST',route:'/api/cluster/result',data:{...identity,list:true}},
+  {method:'POST',route:'/api/cluster/result',data:{...identity,name:file.name}},
+ ]);
+ assert.equal(h.button('回收结果').props.disabled,true);
+ assert.equal(h.calls.length,0);
+ source.generation='replacement';
+ await assert.rejects(readRun({kind:'cluster',operation:'registeredFiles',runId:'r',projectId:'p',clusterId:'c'}),/service_changed/);
+ assert.equal(requests.length,2);
 });
 
 test('downgrading cluster access clears writable observations and rejects old callbacks and mismatched lists',async t=>{

@@ -35,7 +35,7 @@ export default function ClusterFiles({projectId,clusterId,scope,roots,enabled}:{
   {browse.error&&<ErrorState title={browse.error} action={browseButton}/>}
   {download.error&&<Notice compact severity="error">{download.error}</Notice>}
   {(browse.stale||download.stale)&&<Notice compact  data-testid="cluster-files-stale">{t(download.stalePending?'文件来源已变化，旧状态已隐藏；已发送的下载仍可能完成，请核对所选保存位置。':download.staleSettled?'先前下载请求已结束，结果未用于当前文件，请核对所选保存位置。':'文件路径或连接已变化，旧预览已隐藏，请重新浏览。')}</Notice>}
-  {result?.entries.map(file=><button className="cluster-run-row" key={file.name} disabled={!available||busy||file.symlink} onClick={()=>choose([result.relative,file.name].filter(Boolean).join('/'),result.rootIndex,true)}><span>{file.name}</span><small>{file.directory?'directory':file.size+' B'}</small></button>)}
+  {result?.entries.map(file=><button data-control="row" className="cluster-run-row" key={file.name} disabled={!available||busy||file.symlink} onClick={()=>choose([result.relative,file.name].filter(Boolean).join('/'),result.rootIndex,true)}><span>{file.name}</span><small>{file.directory?'directory':file.size+' B'}</small></button>)}
   {result&&!result.exists&&<EmptyState title="目录尚不存在" body={<code>{roots[result.rootIndex]}{result.relative&&' / '+result.relative}</code>}/>}
   {result?.file&&<div className="cluster-file-preview">
    <div className="cluster-file-header">

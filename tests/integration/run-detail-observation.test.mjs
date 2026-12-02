@@ -3,6 +3,57 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 import {deferred,memoryStorage} from '../helpers/agent-hooks.mjs';
 import {runDetailHarness as harness} from '../helpers/run-detail-hooks.mjs';
 const collect=h=>h.calls.filter(c=>c.target==='/api/run/collect');
+const observedLocalSource='a'.repeat(64);
+const observedLocalScope=JSON.stringify(['worker-source',observedLocalSource]);
+
+test('local review binds revision and submission to the verified source and ignores a late reply',async t=>{
+ for(const interrupted of [false,true]){
+  const revised=deferred(),replaced=[];
+  const h=harness({component:'RunReview',props:{draftScope:observedLocalScope,onReplace:record=>replaced.push(record.id)},
+   request:target=>target==='/api/run/revise'?revised.promise:Promise.resolve({...h.run(),id:'revised',status:'queued'})});
+  t.after(h.unmount);
+  h.render({run:{...h.run(),status:'ready',action_revision:2,gpu:0,max_seconds:60}});await h.flush();
+  h.click('确认并执行');await h.flush();
+  assert.equal(h.calls[0].expectedSourceId,observedLocalSource);
+  if(interrupted)h.emit();
+  revised.resolve({...h.run(),id:'revised',action_revision:4});await h.flush();
+  assert.deepEqual(h.calls.map(({target,expectedSourceId})=>[target,expectedSourceId]),
+   interrupted?[['/api/run/revise',observedLocalSource]]:[['/api/run/revise',observedLocalSource],['/api/run/submit',observedLocalSource]]);
+  assert.deepEqual(replaced,interrupted?[]:['revised']);
+ }
+});
+
+test('local detail scopes confirmed actions and suppresses late receipts from a replaced connection',async t=>{
+ for(const [operation,status,label] of [['submit','ready','提交计算'],['cancel','running','取消']]){
+  const receipt=deferred(),refreshes=[];
+  const h=harness({props:{sourceScope:observedLocalScope,onRefresh:()=>refreshes.push(operation)},request:()=>receipt.promise});
+  t.after(h.unmount);
+  h.render({run:{...h.run(),status,action_revision:5}});await h.flush();
+  h.click(label);await h.flush();
+  assert.deepEqual(h.calls,[{target:'/api/run/'+operation,data:{run_id:'r',expected_revision:5},expectedSourceId:observedLocalSource}]);
+  h.emit();
+  receipt.resolve({...h.run(),cancellation:{message:'old response'}});await h.flush();
+  assert.deepEqual(refreshes,[]);
+  assert(!h.text().includes('old response'));
+ }
+});
+
+test('local continuation preserves its pending key when its verified connection is replaced',async t=>{
+ const receipt=deferred(),opened=[];
+ const h=harness({props:{sourceScope:observedLocalScope,onOpenRun:id=>opened.push(id)},request:()=>receipt.promise});
+ t.after(h.unmount);await h.flush();
+ h.click('续算');await h.flush();
+ h.nodes().find(node=>node.props?.engine==='gpumd.md'&&typeof node.props.onChange==='function').props.onChange(JSON.stringify({checkpoint_files:['restart.xyz'],continuation_run_in:'/owned/continue.in'}));
+ await h.flush();h.click('创建续算草稿');await h.flush();
+ const request=h.calls.find(call=>call.target==='/api/run/resume');
+ assert.equal(request.expectedSourceId,observedLocalSource);
+ h.emit();
+ receipt.resolve({id:'continued'});await h.flush();
+ assert.deepEqual(opened,[]);
+ assert(h.button('重试同一续算请求'));
+ const cacheKey='studio.resume.v2.'+JSON.stringify([observedLocalScope,'r','p','e','/owned/r']);
+ assert.equal(JSON.parse(h.storage.getItem(cacheKey)).key,request.data.parameters.idempotency_key);
+});
 
 test('an older pending continuation is linked deliberately and a same-ID job on another worker never inherits it',async t=>{
  const storage=memoryStorage(),raw=JSON.stringify({key:'original-attempt',parameters:{checkpoint_files:['original.xyz']}});
@@ -55,9 +106,22 @@ test('a callback captured before a detail becomes read-only cannot submit afterw
  const h=harness({props:{run:{id:'r',name:'Draft',engine:'pydyn.md',status:'draft',project_id:'p',environment_id:'e',directory:'/owned/r',parameters:{},validation:{},command:[],inputs:{},created_at:1}}});
  try{await h.flush();const submit=h.button('提交计算').props.onClick;h.render({readOnly:true});await h.flush();submit();await h.flush();assert(!h.calls.some(c=>c.target==='/api/run/submit'));}finally{h.unmount();}
 });
-test('first artifact tab reads once; tab switches preserve; manual refresh and remount reread explicitly',async()=>{let count=0;const request=async()=>({run:'r',artifacts:[{name:'file'+(++count)+'.xyz',size:12}]});let h=harness({request});await h.flush();assert.equal(collect(h).length,0);h.click('结果');await h.flush();assert(h.text().includes('file1.xyz'));h.click('输入');await h.flush();h.click('结果');await h.flush();assert.equal(collect(h).length,1);h.click('收集产物');await h.flush();assert(h.text().includes('file2.xyz'));h.unmount();h=harness({request});await h.flush();assert.equal(collect(h).length,0);h.click('结果');await h.flush();assert(h.text().includes('file3.xyz'));h.unmount();});
+test('first artifact tab reads once; tab switches preserve; manual refresh and remount reread explicitly',async()=>{
+ let count=0;const request=async()=>({run:'r',artifacts:[{name:'file'+(++count)+'.xyz',size:12}]});
+ let h=harness({request});await h.flush();assert.equal(collect(h).length,0);assert(!h.nodes().some(n=>n.props?.['data-testid']==='refresh-artifact-list'));
+ h.click('结果');await h.flush();assert(h.text().includes('file1.xyz'));h.click('输入');await h.flush();h.click('结果');await h.flush();
+ assert.equal(collect(h).length,1);h.click('刷新产物列表');await h.flush();assert(h.text().includes('file2.xyz'));h.unmount();
+ h=harness({request});await h.flush();assert.equal(collect(h).length,0);h.click('结果');await h.flush();assert(h.text().includes('file3.xyz'));h.unmount();
+});
 for(const transition of ['disconnect','identity','unmount','event'])test('late collect cannot publish after '+transition,async()=>{const gate=deferred(),h=harness({request:()=>gate.promise});await h.flush();h.click('结果');await h.flush();assert.equal(collect(h).length,1);if(transition==='disconnect')h.render({connected:false});if(transition==='identity')h.render({run:{...h.run(),directory:'/owned/other'}});if(transition==='unmount')h.unmount();if(transition==='event')h.emit();await h.flush();gate.resolve({run:'r',artifacts:[{name:'LATE_SECRET',size:1}]});await h.flush();assert(!h.text().includes('LATE_SECRET'));assert.equal(collect(h).length,1);if(transition==='unmount')assert.equal(h.lateWrites(),0);h.unmount();});
-test('failed observation can retry and real empty directory is distinguished',async()=>{let n=0;const h=harness({request:async()=>{if(!n++)throw Error('fixture unavailable');return{run:'r',artifacts:[]};}});await h.flush();h.click('结果');await h.flush();assert(h.text().includes('读取失败'));h.click('收集产物');await h.flush();assert(h.text().includes('当前结果目录为空'));assert.equal(collect(h).length,2);h.unmount();});
+test('failed observation replaces refresh with one retry and distinguishes a real empty directory',async()=>{
+ let n=0;const h=harness({request:async()=>{if(!n++)throw Error('fixture unavailable');return{run:'r',artifacts:[]};}});
+ await h.flush();h.click('结果');await h.flush();assert(h.text().includes('读取失败'));
+ assert(!h.nodes().some(node=>node.type==='button'&&h.text(node)==='刷新产物列表'));
+ h.click('输入');await h.flush();h.click('结果');await h.flush();assert.equal(collect(h).length,1);
+ const retry=h.button('重试读取列表');assert.equal(retry.props['data-testid'],'refresh-artifact-list');retry.props.onClick();retry.props.onClick();
+ await h.flush();assert(h.text().includes('当前结果目录为空'));assert.equal(collect(h).length,2);h.unmount();
+});
 test('disconnected tab and reconnection do not automatically hash files',async()=>{const h=harness({props:{connected:false}});await h.flush();h.click('结果');await h.flush();assert.equal(collect(h).length,0);h.render({connected:true});await h.flush();assert.equal(collect(h).length,0);h.click('结果');await h.flush();assert.equal(collect(h).length,1);h.unmount();});
 test('artifact file read failure retains the selection and retries the same file',async()=>{
  let reads=0;
@@ -163,13 +227,49 @@ test('older continuation repair cannot cross a different record, hidden workspac
   transition(h);confirm();await h.flush();assert.equal(discardDialog(h),undefined);assert.equal(storage.getItem('studio.resume.r'),'broken');assert.deepEqual(h.calls,[]);
  }
 });
-test('manual refresh preserves previous same-owner list on failure and mismatched run is refused',async()=>{let n=0;const h=harness({request:async()=>{n++;if(n===1)return{run:'r',artifacts:[{name:'kept.xyz',size:1}]};if(n===2)throw Error('refresh unavailable');return{run:'OTHER',artifacts:[{name:'FOREIGN',size:1}]};}});await h.flush();h.click('结果');await h.flush();h.click('收集产物');await h.flush();assert(h.text().includes('kept.xyz'));assert(h.text().includes('读取失败'));h.click('收集产物');await h.flush();assert(!h.text().includes('FOREIGN'));assert(h.text().includes('kept.xyz'));h.unmount();});
+test('manual refresh keeps the current result view and prior list on failure, then refuses a mismatched run',async()=>{
+ let n=0;
+ const h=harness({request:async target=>{
+  if(target==='/api/run/file')return {text:'current output'};
+  if(target==='/api/inspect')return {atoms:['current structure']};
+  n++;if(n===1)return {run:'r',artifacts:[{name:'kept.xyz',size:1}]};
+  if(n===2)throw Error('refresh unavailable');
+  if(n===3)return {run:'OTHER',artifacts:[{name:'FOREIGN',size:1}]};
+  return {run:'r',artifacts:[{name:'kept.xyz',size:1},{name:'new.xyz',size:2}]};
+ }});
+ await h.flush();h.click('结果');await h.flush();
+ h.nodes().find(node=>node.type==='button'&&h.text(node).startsWith('kept.xyz')).props.onClick();
+ await h.flush();h.click('结构预览');await h.flush();
+ const showsStructure=()=>h.nodes().some(node=>node.props?.data?.atoms?.includes('current structure'));
+ assert(showsStructure());h.click('刷新产物列表');await h.flush();
+ assert(h.text().includes('kept.xyz'));assert(h.text().includes('读取失败'));assert(showsStructure());
+ h.click('重试读取列表');await h.flush();assert(!h.text().includes('FOREIGN'));assert(h.text().includes('kept.xyz'));
+ h.click('重试读取列表');await h.flush();assert(h.text().includes('new.xyz'));assert(showsStructure());h.unmount();
+});
 
 for(const transition of ['same-id-directory','service-event'])test('successful artifact body and structure are cleared on '+transition,async()=>{
  const h=harness({request:async target=>target==='/api/run/collect'?{run:'r',artifacts:[{name:'actual.xyz',size:12}]}:target==='/api/run/file'?{text:'PRIOR_OWNER_BODY'}:{atoms:['PRIOR_OWNER_STRUCTURE']}});await h.flush();h.click('结果');await h.flush();h.nodes().find(n=>n.type==='button'&&h.text(n).startsWith('actual.xyz')).props.onClick();await h.flush();assert(h.nodes().some(n=>n.props?.value==='PRIOR_OWNER_BODY'));h.click('结构预览');await h.flush();assert(h.nodes().some(n=>n.props?.data?.atoms?.includes('PRIOR_OWNER_STRUCTURE')));assert(h.text().includes('actual.xyz'));
  if(transition==='same-id-directory')h.render({run:{...h.run(),directory:'/new-owner/same-id'}});else h.emit();await h.flush();assert(!h.text().includes('actual.xyz'));assert(!h.nodes().some(n=>n.props?.src==='PRIOR_OWNER_IMAGE'||n.props?.data?.atoms?.includes('PRIOR_OWNER_STRUCTURE')||n.props?.value==='PRIOR_OWNER_BODY'));assert.equal(collect(h).length,1);h.click('结果');await h.flush();assert.equal(collect(h).length,2);h.unmount();
 });
 test('NEB preserves the explicit missing optimizer-state explanation',()=>{assert.equal(runContinuation('gpumd.neb').reason,'NEB 路径不含优化器状态，请显式创建新的路径计算');});
+
+test('changing a structure frame while it is loading preserves the requested frame and active file view',async t=>{
+ const read=deferred();
+ const h=harness({request:async target=>{
+  if(target==='/api/run/collect')return {run:'r',artifacts:[{name:'frames.xyz',size:99}]};
+  if(target==='/api/run/file')return {text:'trajectory'};
+  return read.promise;
+ }});
+ t.after(h.unmount);await h.flush();h.click('结果');await h.flush();
+ h.nodes().find(node=>node.props?.['data-control']==='row').props.onClick();await h.flush();
+ h.click('结构预览');await h.flush();
+ h.nodes().find(node=>node.props?.className==='frame-input').props.onChange({target:{value:'2'}});await h.flush();
+ read.resolve({n_atoms:3,frame:0});await h.flush();
+ assert.equal(h.nodes().find(node=>node.props?.className==='frame-input').props.value,2);
+ assert.equal(h.button('文件').props['aria-pressed'],true);
+ assert.equal(h.button('结构').props.disabled,true);
+ assert.equal(h.calls.filter(c=>c.target==='/api/inspect').length,1);
+});
 
 test('successful image preview is removed on service epoch without automatic collection',async()=>{const h=harness({request:async target=>target==='/api/run/collect'?{run:'r',artifacts:[{name:'image.png',size:12}]}:{image:'PRIOR_OWNER_IMAGE'}});await h.flush();h.click('结果');await h.flush();h.nodes().find(n=>n.type==='button'&&h.text(n).startsWith('image.png')).props.onClick();await h.flush();assert(h.nodes().some(n=>n.props?.src==='PRIOR_OWNER_IMAGE'));h.emit();await h.flush();assert(!h.nodes().some(n=>n.props?.src==='PRIOR_OWNER_IMAGE'));assert(!h.text().includes('image.png'));assert.equal(collect(h).length,1);h.unmount();});
 
@@ -179,9 +279,9 @@ for(const pendingKind of ['file','inspect'])for(const outcome of ['resolve','rej
 
 test('inherited continuation notice survives actual completed RunDetail input-tab navigation',async()=>{const h=harness({props:{run:{id:'continued',project_id:'p',environment_id:'e',directory:'/owned/continued',engine:'gpumd.md',status:'succeeded',name:'continued',parameters:{dynamics:{steps:10}},continuation_metadata:{schema:'gpumd-continuation-v1',parameter_scope:'inherited_unverified'},validation:{},command:['gpumd'],inputs:{},created_at:1}}});await h.flush();h.click('输入');await h.flush();assert.match(h.text(),/继承值/);const note=h.nodes().find(n=>n.props?.content?.includes('checkpoint 速度尚未检查'));assert(note);assert(!h.nodes().some(n=>n.type==='button'&&h.text(n)==='继承值'));h.render({run:{...h.run(),id:'legacy',continuation_metadata:undefined}});await h.flush();assert.doesNotMatch(h.text(),/继承值/);h.unmount();});
 
-test('only phase-relevant RunDetail actions render while history and recovery controls remain',async()=>{for(const status of ['draft','ready','queued','running','unknown','succeeded','failed','cancelled']){const h=harness();h.render({run:{...h.run(),status}});await h.flush();const area=h.nodes().find(n=>n.props?.className==='run-actions');const buttons=h.nodes(area).filter(n=>n.type==='button');const labels=buttons.map(n=>h.text(n));assert.equal(labels.includes('验证'),['draft','ready'].includes(status),status);assert.equal(labels.includes('提交计算'),['draft','ready'].includes(status),status);assert.equal(labels.includes('取消'),['queued','running','unknown'].includes(status),status);assert(labels.includes('收集产物'));assert(labels.includes('续算'));assert(buttons.some(n=>n.props?.['aria-label']==='导出不可变输入与复现记录 ZIP'));if(['draft','ready'].includes(status))assert.equal(buttons.find(n=>h.text(n)==='提交计算').props.disabled,false,status);h.unmount();}});
+test('only phase-relevant RunDetail actions render while history and recovery controls remain',async()=>{for(const status of ['draft','ready','queued','running','unknown','succeeded','failed','cancelled']){const h=harness();h.render({run:{...h.run(),status}});await h.flush();const area=h.nodes().find(n=>n.props?.className==='run-actions');const buttons=h.nodes(area).filter(n=>n.type==='button');const labels=buttons.map(n=>h.text(n));assert.equal(labels.includes('验证'),['draft','ready'].includes(status),status);assert.equal(labels.includes('提交计算'),['draft','ready'].includes(status),status);assert.equal(labels.includes('取消'),['queued','running','unknown'].includes(status),status);assert(!labels.includes('刷新产物列表'));assert(labels.includes('续算'));assert(buttons.some(n=>n.props?.['aria-label']==='导出不可变输入与复现记录 ZIP'));if(['draft','ready'].includes(status))assert.equal(buttons.find(n=>h.text(n)==='提交计算').props.disabled,false,status);h.unmount();}});
 
 
 test('draft submission checks the exact run through submit without forcing optional validation first',async()=>{
- const original={id:'direct-draft',project_id:'p',environment_id:'e',directory:'/owned/direct-draft',engine:'pydyn.md',name:'Unreviewed draft',status:'draft',validation:{status:'not_run'},parameters:{},inputs:{},command:[],created_at:1},h=harness({props:{run:original},request:async(target,data)=>{assert.equal(target,'/api/run/submit');assert.equal(data.run_id,original.id);return {...original,status:'queued'};}});await h.flush();assert.equal(h.calls.length,0);assert.equal(h.button('提交计算').props.disabled,false);h.click('提交计算');await h.flush();assert.deepEqual(h.calls.map(call=>call.target),['/api/run/submit']);assert.equal(original.validation.status,'not_run');h.unmount();
+ const original={id:'direct-draft',action_revision:0,project_id:'p',environment_id:'e',directory:'/owned/direct-draft',engine:'pydyn.md',name:'Unreviewed draft',status:'draft',validation:{status:'not_run'},parameters:{},inputs:{},command:[],created_at:1},h=harness({props:{run:original},request:async(target,data)=>{assert.equal(target,'/api/run/submit');assert.equal(data.run_id,original.id);assert.equal(data.expected_revision,0);return {...original,status:'queued'};}});await h.flush();assert.equal(h.calls.length,0);assert.equal(h.button('提交计算').props.disabled,false);h.click('提交计算');await h.flush();assert.deepEqual(h.calls.map(call=>call.target),['/api/run/submit']);assert.equal(original.validation.status,'not_run');h.unmount();
 });

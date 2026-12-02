@@ -16,6 +16,7 @@ export function verifiedSshService(value:unknown,connectionId:string,attemptId?:
 }
 export function verifiedSshConnection(value:unknown):value is SshConnectionState {const v=value as SshConnectionState;return !!v&&v.schemaVersion===2&&typeof v.connectionId==='string'&&!!v.connectionId&&typeof v.profileId==='string'&&Number.isSafeInteger(v.profileVersion)&&Number.isSafeInteger(v.revision)&&['authenticating','authenticated','unavailable','closed','requires_review','unsupported'].includes(v.status)&&['pending','verified','not_observed','lost'].includes(v.authentication)&&typeof v.capabilities?.multiplex==='boolean'&&Array.isArray(v.terminalSessionIds)&&v.terminalSessionIds.every(id=>typeof id==='string')&&Array.isArray(v.serviceIds)&&v.serviceIds.every(id=>typeof id==='string')&&(v.retainedAuthOutput===undefined||v.retainedAuthOutput===true&&v.status==='unavailable'&&v.authentication==='lost');}
 const connectionErrors:Record<string,string>={
+ terminal_shell_open_unknown:'终端打开回执尚未收到。再次打开可核对同一终端请求。',
  terminal_open_unknown:'正在查找这次登录的终端。也可以点击重试，用同一次登录请求取回结果。',
  terminal_login_unknown:'登录完成请求的结果尚未确认。正在只读查看原登录状态，不会重新发送登录请求。',
  terminal_unavailable:'无法读取本机终端通道。请刷新原连接查看状态；原登录不会自动重发。',
@@ -70,6 +71,7 @@ const connectionErrors:Record<string,string>={
  ssh_workspace_confirmation_required:'工作区预览需重新核对。请核对目录后再次确认。',
  ssh_workspace_changed:'远端账号、连接或目录已变化。请核对原连接和实际工作区。',
  ssh_workspace_unconfirmed:'远端未返回有效的工作区回执。可在原 SSH 连接上核对目录，或换一个工作区路径。',
+ ssh_workspace_timeout:'远端目录操作超时，可在原 SSH 连接上核对结果。',
  ssh_exec_unavailable:'该 SSH 入口拒绝独立命令。可查看原终端或核对站点支持的连接方式。',
  ssh_workspace_record_invalid:'保存的工作区登记无法核对。请查看原资源。',
  ssh_remote_terminal_unavailable:'远端登录 Shell 未能启动终端通道。请核对远端 Python 3，或打开普通 SSH 终端。',
@@ -93,5 +95,17 @@ const connectionErrors:Record<string,string>={
 };
 export function sshConnectionCode(error:unknown){const value=error as {code?:unknown;message?:unknown}|null;for(const source of [value?.code,value?.message,String(error)]){const code=String(source??'').slice(0,4096).match(/\b(?:ssh_|terminal_|compute_profile_|compute_resource_|managed_compute_|job_format_)[a-z_]{1,80}\b/)?.[0];if(code)return code;}return '';}
 export function sshConnectionMessage(error:unknown){return connectionErrors[sshConnectionCode(error)]||'操作结果尚未确认，请刷新原连接；不会自动重连或重发。';}
+export function workspaceReceiptPending(error:unknown){
+ return ['ssh_workspace_unconfirmed','ssh_workspace_timeout','ssh_control_timeout','ssh_control_unavailable','ssh_channel_unavailable','terminal_unavailable'].includes(sshConnectionCode(error));
+}
+export function sshWorkspaceMessage(error:unknown,stage:'preview'|'confirm'|'handoff'){
+ const code=sshConnectionCode(error);
+ if(workspaceReceiptPending(error)){
+  if(stage==='handoff')return '目录已确认。可在原 SSH 连接上点击「继续交接」。';
+  if(stage==='confirm')return '目录确认结果待核对。再次确认会先检查原目录。';
+  if(code==='ssh_workspace_timeout'||code==='ssh_control_timeout')return '工作区核对超时。可在原 SSH 连接上重试目录检查。';
+ }
+ return code?sshConnectionMessage(error):error instanceof Error?error.message:String(error);
+}
 export function sshActionLabel(action?:string){return ({'compute.sshConnection.open':'打开登录终端','compute.sshConnection.openShell':'打开终端','compute.sshConnection.completeLogin':'完成原登录','compute.sshConnection.loginStatus':'查看原登录状态','compute.resource.activate':'选择计算资源','compute.managed.publish':'托管 SSH 连接','compute.sshConnection.authInput':'输入登录信息','compute.sshConnection.authRead':'读取登录终端','compute.sshConnection.authResize':'调整登录终端','sharedTerminal.input':'输入终端','sharedTerminal.read':'读取终端','sharedTerminal.resize':'调整终端','sharedTerminal.owner':'交接终端','compute.sshService.connect':'连接作业服务','compute.sshService.owner':'交接作业服务','compute.sshService.check':'核对服务','compute.sshService.disconnect':'停止作业服务','checking_authentication':'检查登录状态','opening_shell':'打开终端'} as Record<string,string>)[action||'']||'连接操作';}
 export function sshStateLabel(value?:string){return ({authenticating:'正在认证',authenticated:'已连接',unavailable:'不可用',closed:'已关闭',requires_review:'需要核对',unsupported:'不支持',pending:'等待认证',verified:'已核验',not_observed:'尚未核验',lost:'认证已失效',connected:'已连接',connecting:'连接中',disconnected:'未连接',disconnecting:'停止中',failed:'失败',unknown:'状态未知',idle:'未连接',ready:'可用'} as Record<string,string>)[value||'unknown']||'状态未知';}

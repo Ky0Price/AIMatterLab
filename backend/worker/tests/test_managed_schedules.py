@@ -386,7 +386,9 @@ class ManagedScheduleTest(unittest.TestCase):
         self.assertEqual((detail['count'], detail['delegationCount']), (2, 2))
         last = detail['lastResult']
         self.assertEqual((last['status'], last['observedAt']), ('unknown', None))
-        self.assertEqual((last['run']['status'], last['run']['observedAt']), ('running', 1002))
+        # The unverified scheduler reply cannot establish that the original job
+        # is still running. Keep the timestamp of the last verified observation.
+        self.assertEqual((last['run']['status'], last['run']['observedAt']), ('unknown', 1002))
 
     def test_last_counted_poll_uses_verified_terminal_state_before_exhausted(self):
         self.terminal.add(self.parent['id'])

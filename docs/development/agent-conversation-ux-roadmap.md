@@ -1,10 +1,10 @@
 # AIMatterLab Agent 会话优化计划
 
-**实施进度**　本计划的五个阶段及后续提出的文件和图片上传已在独立开发分支实现。下文保留规划时的对照基线。当前交付、验证方法和已知边界见[实施验收表](../releases/aimatterlab-chat-workspace-unreleased.md)。
+主进程已按原服务商和会话持久化并派发后台消息队列。Codex 支持原生分页时使用其游标，旧版本保留兼容读取。工作台已提供历史查找和定位、证据引用、消息排队以及文件和图片附件。实际服务商、接口及长会话覆盖仍按各次验收记录查阅。下文保留规划时的对照基线及当时的验收目标。[早期实施验收](../releases/aimatterlab-chat-workspace-unreleased.md) · [0.2.16 本地交互回归](../releases/aimatterlab-0.2.16.md#验收结果)
 
 2026-11-22。对照对象为 Codex 的 VS Code 扩展、Windows 桌面端和公开 App Server。AIMatterLab 以 0.1.29 加本分支会话修复 `0fbdad6` 为基线。
 
-**优先解决“我离开这段对话，它还能不能可靠地继续工作”。** 现在可以边回复边引导、排队，也可以中断后在原会话续发。例如，在 A 对话排两条消息，再去 B 对话看日志，A 的当前回复会完成，队列要等用户回到 A 才会推进。其次值得做的是从工作区选中一段输入或日志，带着准确位置提问，并能从回答回到同一份材料。[本次验证](../releases/aimatterlab-chat-turn-followups-unreleased.md) · [队列实现](../../frontend/features/conversations/follow-ups.mjs) · [聊天输入与发送](../../frontend/features/conversations/Agent.tsx)
+**优先解决“我离开这段对话，它还能不能可靠地继续工作”。** 在规划基线中，用户可以边回复边引导、排队，也可以中断后在原会话续发。例如，在 A 对话排两条消息，再去 B 对话看日志，A 的当前回复会完成，队列要等用户回到 A 才会推进。当时还计划从工作区选中一段输入或日志，带着准确位置提问，并能从回答回到同一份材料。[规划基线验证](../releases/aimatterlab-chat-turn-followups-unreleased.md) · [现行后台队列](../../desktop/platform/follow-up-queue.mjs)
 
 ## 两个客户端各自值得借鉴的地方
 
@@ -20,15 +20,15 @@
 
 **1. 引导、停止与下一条消息是三次不同的操作。** 上游 `turn_steer_inner` 取得原线程，校验服务商、输入和 `expectedTurnId`，再把内容和客户端消息 ID 交给当前回合。成功回执返回同一个 turn ID。上游中断测试分别检查错误 ID、有效停止、终态 `Interrupted` 和迟到的审批请求。一次点击停止、控制请求收到回执、原回合已经结束，发生在不同时间。这解释了为什么界面先显示「等待停止确认」，收到终态后才恢复普通发送。[引导实现](https://github.com/openai/codex/blob/cf3ff1530d821ec2d26452da4971d8e3e7d18d25/codex-rs/app-server/src/request_processors/turn_processor.rs#L1151) · [引导回归](https://github.com/openai/codex/blob/cf3ff1530d821ec2d26452da4971d8e3e7d18d25/codex-rs/app-server/tests/suite/v2/turn_steer.rs#L258) · [中断回归](https://github.com/openai/codex/blob/cf3ff1530d821ec2d26452da4971d8e3e7d18d25/codex-rs/app-server/tests/suite/v2/turn_interrupt.rs#L42)
 
-本分支已做到按服务商、会话和回合关联回执。Codex 走原生 `turn/steer`，DSH 通过受限的父子进程通道调用当前原生 Agent，Kimi 的 ACP 适配器提供下一轮排队。队列有本地持久化和发送前标记，重开后待核对的消息不会自动重发。主进程已经可以管理多个运行中的会话。实际启动排队消息的动作仍由当前 React 会话负责，这也是切走后队列要等待的原因。修复中断无需重建线程，下一步接管队列也可以复用这套会话所有权。[会话所有权](../../agent/providers/conversation-agent-hub.mjs) · [DSH](../../agent/providers/dsh.mjs) · [发送入口](../../agent/sessions/requests.mjs)
+规划时的实现已按服务商、会话和回合关联回执。Codex 走原生 `turn/steer`，DSH 通过受限的父子进程通道调用原生 Agent，Kimi 的 ACP 适配器提供下一轮排队。当时由当前 React 会话发出下一条。现在主进程保存队列、观察原回合结束并按原会话派发。重开后沿原消息标识核对待确认投递，避免重复发起。[会话所有权](../../agent/providers/conversation-agent-hub.mjs) · [主进程队列](../../desktop/platform/follow-up-queue.mjs) · [后台派发回归](../../tests/agent/parallel-conversation-agents.test.mjs)
 
-**2. 历史记录需要同时支持“读过去”和“看刚发生的事”。** 上游的新分页历史把已持久化的启动、完成、中断和条目完成事件投影成回合或条目的变更，再用游标读取列表及详情。客户端可先显示最近一页，用户展开工具时再取详情。当前 AIMatterLab 已经使用稳定条目 ID、合并流式文本并保留阅读位置，恢复时仍用 `thread/read(includeTurns:true)` 读取整段历史，渲染器随后将条目铺成消息列表。长对话首屏和精确回到某一轮都受这条读取路径影响。[历史投影源码](https://github.com/openai/codex/blob/cf3ff1530d821ec2d26452da4971d8e3e7d18d25/codex-rs/app-server-protocol/src/protocol/thread_history_projection.rs#L21) · [分页协议](https://learn.chatgpt.com/docs/app-server#list-thread-turns) · [本项目消息映射](../../frontend/features/conversations/message-mapping.mjs) · [消息分组](../../frontend/features/conversations/ConversationMessages.tsx)
+**2. 历史记录需要同时支持“读过去”和“看刚发生的事”。** 上游分页将持久化事件投影为回合与条目，并提供游标和按需读取。规划时 AIMatterLab 通过 `thread/read(includeTurns:true)` 恢复整段历史。现行历史服务优先使用受支持的 Codex 原生分页，将属于原会话的独立流程通知并入历史，并在客户端不支持分页时按兼容路径读取。渲染器保留阅读位置，按需加载和定位回合。[历史投影源码](https://github.com/openai/codex/blob/cf3ff1530d821ec2d26452da4971d8e3e7d18d25/codex-rs/app-server-protocol/src/protocol/thread_history_projection.rs#L21) · [分页协议](https://learn.chatgpt.com/docs/app-server#list-thread-turns) · [本项目历史服务](../../agent/sessions/conversation-history.mjs)
 
 **3. 看过哪条消息、从哪一轮另开讨论，都需要稳定的位置。** 上游已读状态更新携带预期修订号，这能避免旧窗口覆盖新状态。分支测试检查按指定回合截取历史时只复制到该边界。AIMatterLab 已有置顶、分组、重命名、工具折叠、流式阅读位置和原作业入口。侧栏搜索目前匹配会话名称与项目名称，作业提醒有自己的数据来源。给单条消息建立可定位的 `threadId / turnId / itemId`，可以复用于未读跳转、证据引用、搜索命中和另开讨论。[已读状态更新](https://github.com/openai/codex/blob/cf3ff1530d821ec2d26452da4971d8e3e7d18d25/codex-rs/app-server/src/request_processors/thread_read_state.rs#L158) · [分支边界测试](https://github.com/openai/codex/blob/cf3ff1530d821ec2d26452da4971d8e3e7d18d25/codex-rs/app-server/tests/suite/v2/thread_fork.rs#L623) · [当前搜索](../../frontend/app/workspace-shell.mjs) · [会话菜单](../../frontend/features/conversations/ConversationMenu.tsx)
 
-## 功能差距与取舍
+## 规划基线的功能差距与取舍
 
-| 用户要做的事 | AIMatterLab 当前覆盖 | 建议补齐 |
+| 用户要做的事 | 规划时 AIMatterLab 已覆盖 | 当时拟补齐 |
 | --- | --- | --- |
 | 边工作边跟进 | 同会话排队和引导，排队项可取消、转为引导或移回草稿，快捷键可对调，重开后可恢复。 | 支持后台按序出队、原位编辑和排序。明确区分服务已接收、尚待发送、投递结果待核对三种状态。 |
 | 从几个并行项目中找到需要我的那一个 | 已有会话活动图标、资源徽标、下次唤醒时间和作业提醒。提问和审批出现在所属会话内。 | 左栏增加「等你回答」「结果未读」，点击直达原问题。模型在等用户与调度器在等待资源分别展示。[现有资源状态](../../frontend/features/conversations/ConversationResourceStatus.tsx) |
@@ -39,7 +39,7 @@
 | 从已有结论试另一种假设 | 当前有新对话、会话恢复和工作流讨论。聊天菜单和允许的 RPC 中尚无从所选回合分支的完整入口。 | 提供引用到新草稿、从此轮另开讨论和返回原文。支持原生分支的服务商按指定回合复制。其他服务商显示将传递的摘录。计算作业继续使用原身份。 |
 | 在长对话里快速切回现场 | 已有回底、流式滚动、恢复失败重试、重复条目归并，以及部分 API 的本地历史回读。 | 历史分页、可定位的回合、工具详情懒加载，随后可做单轮书签和可恢复归档。本仓库已有生成的分页与分支类型，新入口仍需对应的类型化 IPC、权限范围和适配器实现。[分页类型](../../desktop/generated/v2/ThreadTurnsListParams.ts) · [允许的传输方法](../../contracts/transport-policy.mjs) |
 
-## 实施顺序与验收
+## 原实施顺序与验收目标
 
 优先级按用户遇到的频率、可能丢失或重复的工作，以及对后续功能的依赖排列。每个阶段可独立交付。以下数字都是拟议验收条件。
 
@@ -73,4 +73,4 @@
 
 验收从第 4 轮提出另一种计算假设。新聊天显示第 4 轮的出处，第 5 轮以后的用户输入只在原聊天可见。分支创建前后计算提交次数相同。需要复制输入时，沿用已有产物选择或输入复制流程，让用户看到实际采用的输入版本。
 
-建议第一批先交付后台文字队列，再把「从日志选区提问」做成完整纵向样例。前者解决现有交互的可靠性，后者能直接检验借来的设计是否减少科研用户来回复制、解释出处和寻找结果的操作。
+原计划把后台文字队列放在首批，随后验证「从日志选区提问」的完整链路。后续按实际服务商和素材入口保留验证范围。[实施验收表](../releases/aimatterlab-chat-workspace-unreleased.md)

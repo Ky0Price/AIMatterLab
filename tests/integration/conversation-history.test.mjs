@@ -92,6 +92,44 @@ test('local DSH first page, stable before cursor, precise Chinese and job search
  await assert.rejects(history.locate(anchor),/Unknown conversation/);
 });
 
+test('turn directory projects bounded user titles and reaches an older persisted turn by its history identity',async t=>{
+ const {catalog,records,history,agents}=fixture(t);
+ const chat=records.remember({provider:'deepseek',threadId:'directory',projectId:'research',name:'目录'});
+ const other=records.remember({provider:'deepseek',threadId:'unrelated',projectId:'separate',name:'其他对话'});
+ const source=turns(125);
+ source[0].items[0].content[0].text='第一条问题\n\n在 350 K 使用 Bearer private-token';
+ const file={id:'88462032-8c3a-4a3b-9382-c456990ad88d',name:'private-file-name.txt',kind:'text',mimeType:'text/plain',size:10};
+ source[1].items[0].content=[{type:'text',text:attachmentHeader+'\n'+JSON.stringify([file])+'\nprivate-file-content'}];
+ source[2].items[0].content=[{type:'text',text:'[AIMatterLab scheduled service notification notice]\nPrivate scheduled notice'}];
+ source[124].items[0].content[0].text='X'.repeat(119)+'😀 text past limit';
+ const save=()=>catalog.put('deepseek-dsh-history',chat.threadId,{id:chat.threadId,provider:'deepseek',schemaVersion:1,harness:'dsh',turns:source});
+ save();
+ const readLocal=agents.readLocalConversationHistory.bind(agents);
+ agents.readLocalConversationHistory=()=>{throw Error('Directory pages must not hydrate the entire persisted transcript');};
+ const latest=await history.directory({conversationId:chat.id});
+ assert.equal(latest.entries.length,100);
+ assert.deepEqual(latest.entries[0],{turnId:'turn-26',title:'Input 26'});
+ assert.deepEqual(latest.entries.at(-1),{turnId:'turn-125',title:'X'.repeat(119)+'…'});
+ assert.doesNotMatch(JSON.stringify(latest),/tool-output-hidden|private-project-secret|Reply/);
+ source.push(turns(126).at(-1));save();
+ await assert.rejects(history.directory({conversationId:other.id,before:latest.before}),/Invalid history cursor/);
+ await assert.rejects(history.directory({conversationId:chat.id,before:latest.before,threadId:other.threadId}),/Invalid history directory request/);
+ const older=await history.directory({conversationId:chat.id,before:latest.before});
+ assert.equal(older.before,null);
+ assert.deepEqual(older.entries.slice(0,3),[
+  {turnId:'turn-1',title:'第一条问题 在 350 K 使用 Bearer [redacted]'},
+  {turnId:'turn-2',title:''},
+  {turnId:'turn-4',title:'Input 4'},
+ ]);
+ assert.equal(older.entries.at(-1).turnId,'turn-25');
+ assert.doesNotMatch(JSON.stringify(older),/private-file|private-token|Private scheduled notice/);
+ agents.readLocalConversationHistory=readLocal;
+ const page=await history.page({conversationId:chat.id});
+ const anchor={conversationId:chat.id,turnId:older.entries[0].turnId};
+ assert(!page.turns.some(turn=>turn.id===anchor.turnId));
+ assert((await history.locate(anchor)).turns.some(turn=>turn.id===anchor.turnId));
+});
+
 test('native Codex uses the real cursor sequence and bounded exact fork while source keeps later turns',async t=>{
  const source=turns(2000),calls=[],known=new Map([['source',source]]);
  const {records,history,catalog}=fixture(t,async(method,params)=>{
@@ -120,6 +158,14 @@ test('native Codex uses the real cursor sequence and bounded exact fork while so
  assert.deepEqual(output.conversation.source,{conversationId:chat.id,turnId:'turn-4',itemId:'old-answer',name:chat.name,kind:'fork'});
  assert.equal(output.conversation.projectId,null);assert.equal(output.conversation.taskId,null);assert.equal(records.conversation('codex','source').taskId,'original-task');
  assert.equal(catalog.list('agent-service-notification').length,0);
+ const directory=await history.directory({conversationId:chat.id});
+ assert.equal(calls.at(-1).params.itemsView,'summary');assert.equal(calls.at(-1).params.limit,100);
+ assert.equal(directory.entries[0].turnId,'turn-1902');
+ assert.equal(directory.entries.at(-1).turnId,'turn-2000','empty active turns have no user title yet');
+ const priorDirectory=await history.directory({conversationId:chat.id,before:directory.before});
+ assert.equal(calls.at(-1).params.cursor,'turn-1902');
+ assert.equal(priorDirectory.entries.at(-1).turnId,'turn-1901');
+ assert.doesNotMatch(JSON.stringify(directory),/tool-output-hidden|private-project-secret|Reply/);
  assert(calls.every(call=>['thread/turns/list','thread/fork'].includes(call.method)));
 });
 

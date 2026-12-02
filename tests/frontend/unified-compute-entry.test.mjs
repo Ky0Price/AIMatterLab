@@ -7,6 +7,42 @@ const savedLocal={id:'fixture-wsl',version:2,kind:'wsl',name:'Fixture local',dis
 const findId=(h,id)=>h.find(n=>n.props?.['data-testid']===id);
 const absent=(h,p)=>assert.throws(()=>h.find(p),/not found/);
 const forbidden=c=>['worker.connect','compute.connection.connect','ssh.auth.plan','terminal.start','ssh.import'].includes(c.method)||c.method==='settings'||c.method==='worker.request'&&c.data.method==='POST';
+test('startup at narrow width exposes primary home actions and one click starts ordinary chat',async()=>{
+ const h=appWorkerHarness({width:640});
+ try{
+  await h.flush();
+  const home=h.find(n=>n.props?.className==='home-page');
+  assert.equal(h.find(n=>n.type==='./Agent').props.hidden,true);
+  const start=home.props.children[0].props.children[1].props.children[0];
+  assert.equal(start.props['data-testid'],'new-conversation');
+  const before=h.calls.length;
+  await start.props.onClick();await h.flush();
+  const agent=h.find(n=>n.type==='./Agent');
+  assert.equal(agent.props.hidden,false);
+  assert.equal(agent.props.sessionSelection.new,true);
+  assert.equal(agent.props.planningMode,false);
+  assert.equal(h.calls.slice(before).filter(c=>c.method==='conversation.select'&&c.data.new).length,1);
+  assert(!h.calls.slice(before).some(c=>forbidden(c)||c.method==='agent.rpc'||c.method==='task.execute'));
+ }finally{h.unmount();}
+});
+test('home opens the SSH-only list, the new SSH editor, accounts and an applicable project in one click',async()=>{
+ const h=appWorkerHarness();
+ try{
+  await h.flush();const from=h.calls.length;
+  for(const [id,initialCreate] of [['home-connect-ssh',undefined],['home-configure-ssh','ssh']]){
+   findId(h,id).props.onClick();await h.flush();
+   const chooser=h.find(n=>n.type==='./ComputeConnectionChooser');
+   assert.equal(chooser.props.preferredKind,'ssh');assert.equal(chooser.props.initialCreate,initialCreate);
+   chooser.props.onClose();await h.flush();
+  }
+  findId(h,'open-accounts').props.onClick();await h.flush();
+  h.find(n=>n.type==='./AccountCenter');
+  h.find(n=>n.type==='Modal'&&n.props.title==='账号与 API').props.onClose();await h.flush();
+  findId(h,'home-new-project').props.onClick();await h.flush();
+  h.find(n=>n.type==='./ProjectAuthorizationForm');
+  assert(!h.calls.slice(from).some(c=>forbidden(c)||c.method==='task.execute'||c.method==='compute.profiles.save'));
+ }finally{h.unmount();}
+});
 for(const route of ['footer','settings'])test(route+' SSH entry opens the same canonical editor without connection, auth, probe, grant or save',async()=>{
  const h=appWorkerHarness();await h.flush();const before=h.calls.length;
  if(route==='footer'){findId(h,'unified-compute-entry').props.onClick();await h.flush();h.find(n=>n.type==='./ComputeConnectionChooser').props.onManageSsh();}

@@ -103,6 +103,8 @@ pnpm run pack
 
 ## 验证与源码
 
+人工核对按钮、输入框与页签时，可用 `pnpm run review:frontend-fsm` 生成离线状态机画布，按节点或具体转移记录结果。已生成的画布入口和控件分类见[控件走查说明](docs/development/frontend-button-review-20261201.md)。
+
 ```powershell
 pnpm test
 pnpm test:worker

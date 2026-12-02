@@ -30,7 +30,7 @@
       "IBM中英文bsub页面获取失败须保留状态，使用可核查官方支持文档与实际命令输出。",
       "排队/断线不自动判失败，按真实job id恢复观测，未知不重提。",
       "此版本确认的流程固定原队列和资源。派发时复核当前授权、环境、硬限额和已审阅的付费条件。其他队列授权或排序变化可以继续使用仍获准的原队列。",
-      "提交回执缺失或损坏时，按原运行和提交尝试核对队列与退出证据；作业号或状态冲突时保留待核对。"
+      "提交回执缺失或损坏时，按原运行和提交尝试核对队列及退出证据。作业号或状态互相矛盾时保留原作业号和待核对状态，沿同一次提交继续核对。"
     ],
     "en": [
       "Use bsub/bjobs/bkill through the selected versioned profile; use actual site resource/GPU policy.",
@@ -38,7 +38,7 @@
       "PEND/RUN/DONE/EXIT and exit/output evidence are distinct; preserve unknown on unreachable scheduler.",
       "Never embed credentials/endpoints into published skills/tutorials.",
       "A Roadmap confirmed with this version pins its queue and resources. Dispatch rechecks current authorization, environment, hard limits and reviewed paid terms. Changes to other queue grants or order can proceed when the pinned queue remains authorized.",
-      "After a missing or damaged submission receipt, reconcile the original attempt against the scheduler and exit record. Keep conflicting job identities or states unresolved."
+      "If a submission receipt is missing or damaged, reconcile the original run and attempt against the scheduler and exit evidence. When identities or states conflict, retain the original job ID and leave the observation unresolved while reconciling the same attempt."
     ]
   },
   "display_policy": {
@@ -50,60 +50,68 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-12-01T12:11:03.318Z",
-    "rule_input_sha256": "9a000ee804c7589676a533070c30cc09192739497e2940621f248bf4ef5b15b8",
+    "observed_at": "2026-12-02T10:41:34.068Z",
+    "rule_input_sha256": "15d43b47816f1f09e00036ae40257cdd505eadaff222316e030328fa4bd9f768",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "0098f5943896f855c329dd62ee7ac21fa8164b4f40914092ab8b3e343edc0b54",
-        "bytes": 107748,
-        "observed_source": "AIMatterLab development source, identified by whole-file SHA-256",
+        "sha256": "54f9485f0db56cd97a900dd20a9b0c2ab11b4b632d196a271371a526c8b85e82",
+        "bytes": 109458,
+        "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
           [
-            285,
-            297
+            283,
+            299
           ],
           [
-            299,
-            341
+            301,
+            343
           ],
           [
-            435,
-            476
+            437,
+            478
           ],
           [
-            606,
-            709
+            614,
+            718
           ],
           [
-            775,
-            814
+            783,
+            824
           ],
           [
-            1144,
-            1178
+            1158,
+            1192
           ],
           [
-            1194,
-            1235
+            1208,
+            1268
           ],
           [
-            1261,
-            1410
+            1269,
+            1420
           ],
           [
-            1411,
-            1489
+            1422,
+            1499
           ],
           [
-            1490,
-            1541
+            1501,
+            1562
+          ],
+          [
+            1689,
+            1736
+          ],
+          [
+            1763,
+            1787
           ]
         ],
-        "read_scope": "Reviewed scheduler operations, scientific validation and required execution checks in the node archive, run/project/cluster checks on saved collection receipts, metadata listing without transfer, artifact content verification, and polling of queued, running and unknown jobs outside managed schedules.",
-        "observed_on": "2026-12-01"
+        "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations.",
+        "observed_on": "2026-12-02"
       },
       {
         "source_id": "studio-worker",
