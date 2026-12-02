@@ -181,18 +181,20 @@ async function checkConversation(){
   const sidebarConversation=page.locator('.conversation-sidebar .conversation-item').filter({hasText:sourceChat.name}).first();
   if(await sidebarConversation.isVisible())await sidebarConversation.click();
   else{
-   await page.locator('nav.navigation-rail').getByRole('button',{name:'历史会话',exact:true}).click();
-   await page.getByRole('dialog',{name:'历史会话',exact:true}).locator('.conversation-item').filter({hasText:sourceChat.name}).first().click();
+   await page.getByTestId('open-conversation-history').click();
+   await page.getByRole('dialog').locator('.conversation-item').filter({hasText:sourceChat.name}).first().click();
   }
  }
  await page.getByText('Visible fixture output 3',{exact:true}).waitFor({timeout:20000});
  assert(JSON.stringify(requests[1]).includes('Fixture guidance for this reply'));
  assert(JSON.stringify(requests[2]).includes('Fixture after this turn'));
- phase='interrupt';await composer.fill('Fixture continue after stop');await page.getByTestId('agent-stop').click();
+ phase='interrupt receipt';await composer.fill('Fixture continue after stop');await page.getByTestId('agent-stop').click();
  await page.waitForFunction(()=>window.fixtureEvents?.some(e=>e.method==='turn/completed'&&['cancelled','interrupted'].includes(e.status)),{},{timeout:12000});
  assert.equal(await composer.inputValue(),'Fixture continue after stop');
- await page.waitForFunction(()=>{const send=document.querySelector('.composer button.send[aria-label="发送"]');return send&&!send.disabled;});
- phase='continue';await composer.press('Enter');await page.getByText('Visible fixture output 4',{exact:true}).waitFor({timeout:15000});
+ phase='resume composer after confirmed interrupt';
+ const resumeSend=page.locator('.composer').getByRole('button',{name:/^(?:发送|Send)$/i,disabled:false});
+ await resumeSend.waitFor();
+ phase='continue';await resumeSend.click();await page.getByText('Visible fixture output 4',{exact:true}).waitFor({timeout:15000});
  await page.waitForFunction(()=>window.fixtureEvents?.filter(e=>e.method==='turn/completed').length===3);
  const events=await page.evaluate(()=>window.fixtureEvents);
  assert.deepEqual(events.filter(e=>e.method==='turn/completed').map(e=>e.status),['completed','cancelled','completed']);
@@ -247,8 +249,9 @@ try{
  await fs.writeFile(path.join(dir,'result.json'),JSON.stringify(result,null,2));console.log(dir,result);
 }catch(error){
  console.error('phase',phase,dir,error.message);
+ const fixtureEvents=await page?.evaluate(()=>window.fixtureEvents).catch(()=>undefined);
  if(page)await page.screenshot({path:path.join(dir,'failed.png'),timeout:5000}).catch(()=>{});
- await fs.writeFile(path.join(dir,'result.json'),JSON.stringify({status:'failed',scope,phase,runtime,artifacts,httpRequests:requests.length,rendererErrors,error:error.message},null,2));
+ await fs.writeFile(path.join(dir,'result.json'),JSON.stringify({status:'failed',scope,phase,runtime,artifacts,httpRequests:requests.length,fixtureEvents,rendererErrors,error:error.message},null,2));
  process.exitCode=1;
 }finally{
  await app?.close().catch(()=>{});

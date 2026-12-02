@@ -1,3 +1,4 @@
+import {captureState} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -126,6 +127,22 @@ async function evidenceFixture(page,out,withTask){
 }
 
 export async function frontendChatEvidenceCases({check,out}){
+ await check('fsm-chat-unsaved-editor-selection-cancel',async page=>{
+  const fixture=await evidenceFixture(page,out,false);
+  try{
+   await page.locator('.conversation-item.selected-conversation').filter({hasText:fixture.a.name}).waitFor();
+   const opener=page.getByRole('button',{name:'打开源码',exact:true});
+   if(!await opener.isVisible())await page.getByTestId('toggle-bottom-panel').click();
+   await opener.click();
+   const editor=page.locator('.editor-workspace .monaco-editor').first();await editor.click();
+   await page.keyboard.press('Control+End');await page.keyboard.type(' pending fixture edit');
+   await page.getByRole('button',{name:'新对话',exact:true}).click();
+   const modal=page.getByRole('dialog',{name:'离开编辑器'});await modal.waitFor();
+   await captureState(page,'chat.select.editor','从有未保存修改的源码编辑器新建会话，先显示离开确认。');
+   await modal.getByRole('button',{name:'取消',exact:true}).click();await modal.waitFor({state:'hidden'});
+   assert(await editor.isVisible());
+  }finally{fixture.close();}
+ });
  await check('chat-experience-evidence-editor-sends-selected-lines-and-reopens-immutable-history',async page=>{
   const fixture=await evidenceFixture(page,out,false);
   try{
@@ -134,13 +151,13 @@ export async function frontendChatEvidenceCases({check,out}){
    if(!await open.isVisible())await page.getByTestId('toggle-bottom-panel').click();
    await open.click();
    const source=page.locator('[data-source-kind="editor"]');
-   await source.locator('summary').click();
+   await source.locator('summary').click();await captureState(page,'work.editor','源文件已打开，当前行范围和证据操作可见。');
    await source.getByLabel('起始行',{exact:true}).fill('2');
    await source.getByLabel('结束行',{exact:true}).fill('3');
    const comment='Check the exact two selected lines';
    await source.getByLabel('批注（可选）',{exact:true}).fill(comment);
    await source.getByRole('button',{name:'把所选行加入草稿',exact:true}).click();
-   await page.getByTestId('toast-region').getByRole('status').filter({hasText:'已添加到对话草稿'}).last().waitFor();
+   await page.getByTestId('toast-region').getByRole('status').filter({hasText:'已添加到会话'}).last().waitFor();
    const compose=page.locator('.agent-panel textarea[data-guide-target="composer"]');
    await page.waitForFunction(comment=>document.querySelector('.agent-panel textarea[data-guide-target="composer"]')?.value===comment,comment);
    await page.locator('.conversation-item').filter({hasText:fixture.b.name}).click();
@@ -201,10 +218,11 @@ export async function frontendChatEvidenceCases({check,out}){
    await parameter.getByRole('button',{name:'与保留版本比较',exact:true}).click();
    const diff=review.getByTestId('chat-evidence-diff');
    await diff.waitFor();
+   await captureState(page,'chat.evidence.diff','当前参数值和保留版本的差异在同一面板可见。');
    assert.match(await diff.innerText(),/修改前 · r1 [^\n]+ · fs[\s\S]*修改后 · r2 [^\n]+ · fs[\s\S]*0\.5/);
    await parameter.getByLabel('批注（可选）',{exact:true}).fill('Review 0.5 fs before sending');
    await parameter.getByRole('button',{name:'把带批注的差异加入草稿',exact:true}).click();
-   await page.getByTestId('toast-region').getByRole('status').filter({hasText:'已添加到对话草稿'}).last().waitFor();
+   await page.getByTestId('toast-region').getByRole('status').filter({hasText:'已添加到会话'}).last().waitFor();
    await page.waitForFunction(()=>document.querySelector('.agent-panel textarea[data-guide-target="composer"]')?.value==='Review 0.5 fs before sending');
    assert.equal(fixture.received.length,0);
    await page.screenshot({path:path.join(out,'evidence-task-parameter-review.png')});
@@ -215,7 +233,7 @@ export async function frontendChatEvidenceCases({check,out}){
    await fileDiff.getByText('parameter 0.5',{exact:true}).waitFor();
    await currentFile.getByLabel('批注（可选）',{exact:true}).fill('Review the changed file line');
    await currentFile.getByRole('button',{name:'把带批注的差异加入草稿',exact:true}).click();
-   await page.getByTestId('toast-region').getByRole('status').filter({hasText:'已添加到对话草稿'}).last().waitFor();
+   await page.getByTestId('toast-region').getByRole('status').filter({hasText:'已添加到会话'}).last().waitFor();
    await page.locator('.composer').getByTestId('chat-file-chip').filter({hasText:'run.in'}).waitFor();
    assert.match(await page.locator('.agent-panel textarea[data-guide-target="composer"]').inputValue(),/Review 0\.5 fs before sending\n\nReview the changed file line/);
    await page.screenshot({path:path.join(out,'evidence-task-file-review.png')});
@@ -233,7 +251,7 @@ export async function frontendChatEvidenceCases({check,out}){
     await source.getByLabel('结束行',{exact:true}).fill('2');
     await source.getByLabel('起始行',{exact:true}).fill('2');
     await source.getByRole('button',{name:'把所选行加入草稿',exact:true}).click();
-    await page.getByTestId('toast-region').getByRole('status').filter({hasText:'已添加到对话草稿'}).last().waitFor();
+    await page.getByTestId('toast-region').getByRole('status').filter({hasText:'已添加到会话'}).last().waitFor();
    };
    await page.evaluate(()=>window.__test.evidenceAsk('fixture.append-log',{}));
    await addLine(log);

@@ -1,3 +1,4 @@
+import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 
 async function mount(page,{theme='dark',language='zh-CN'}={}) {
@@ -107,18 +108,81 @@ async function mount(page,{theme='dark',language='zh-CN'}={}) {
 }
 
 export async function frontendResourceConsoleCases({check}) {
+  if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-resource-console-receipt',async page=>{
+    await mount(page);
+    const console=page.getByTestId('compute-resource-console'),detail=page.getByTestId('compute-console-detail'),edge=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
+    await page.locator('nav [data-testid="navigate-compute-resources"]:visible').click();
+    await detail.getByRole('heading',{name:'材料中心',exact:true}).waitFor();
+    const disclosure=detail.locator('summary').filter({hasText:'项目的 SSH 终端授权'});
+    await edge('ops.resources.detail','ops.resources.project','项目的 SSH 终端授权',async()=>{await disclosure.click();await detail.getByRole('combobox',{name:'计算项目'}).selectOption('fixture-project');});
+    await edge('ops.resources.project','ops.resources.detail','折叠',()=>disclosure.click());
+    const channel=detail.locator('li').filter({hasText:'材料结构分析'});
+    await page.evaluate(()=>{const previous=window.studio.invoke;window.studio.invoke=async(method,data)=>{
+      if(method==='compute.console.release')await new Promise(resolve=>window.__test.completeRelease=resolve);
+      return previous(method,data);
+    };});
+    await edge('ops.resources.detail','ops.resources.confirm','释放',async()=>{await channel.getByRole('button',{name:'释放',exact:true}).click();await page.getByTestId('compute-console-confirm').waitFor();});
+    await edge('ops.resources.confirm','ops.resources.pending','断开主连接／断开服务连接／释放通道',async()=>{await page.getByTestId('compute-console-confirm').press('Enter');await page.waitForFunction(()=>!!window.__test.completeRelease);});
+    await edge('ops.resources.pending','ops.resources','已确认回执',async()=>{await page.evaluate(()=>window.__test.completeRelease());await channel.waitFor({state:'detached'});});
+    assert.equal(await console.locator('[data-resource-key="connection-a"]').getAttribute('aria-current'),'true');
+  });
+  if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-resource-chooser-ssh-import-edit-and-discard',async page=>{
+    await page.evaluate(()=>{
+      const old=window.studio.invoke;
+      const fixture=window.__test.chooserFsm={calls:[],profiles:[]};
+      window.studio.invoke=async(method,data)=>{
+        if(!['compute.profiles.list','compute.profiles.save','compute.profiles.inventory','ssh.existing','ssh.import'].includes(method))return old(method,data);
+        fixture.calls.push(method);
+        if(method==='compute.profiles.list')return {profiles:fixture.profiles,defaults:{distribution:'Fixture WSL',root:'/fixture/worker',port:8767,ssh_client:'ssh.exe'}};
+        if(method==='compute.profiles.inventory')return {distributions:['Fixture WSL']};
+        if(method==='ssh.existing')return [{ref:'fixture',label:'Fixture login'}];
+        if(method==='ssh.import')return {name:'Imported fixture',host:'fixture.invalid',username:'fixture',port:22,ssh_client:'ssh.exe',identity_file:'',proxy_jump:[],via:[]};
+        await new Promise(resolve=>fixture.finishSave=resolve);
+        const saved={...data,id:'fixture-imported',version:1};fixture.profiles=[saved];return saved;
+      };
+      return window.renderTest('ComputeConnectionChooser',{onLocal(){throw Error('Unexpected local connection');},onSsh(){throw Error('Unexpected SSH connection');},onClose(){}});
+    });
+    const dialog=page.getByRole('dialog',{name:'连接计算资源'}),form=dialog.getByTestId('compute-profile-editor');
+    const addLocal=dialog.getByTestId('compute-choice-local'),cancel=form.getByRole('button',{name:'取消',exact:true});
+    const edge=(from,to,button,action)=>captureTransition(page,{from:'ops.chooser'+from,to:'ops.chooser'+to,button,action});
+    await addLocal.waitFor();await page.waitForFunction(()=>!document.querySelector('[data-testid="compute-choice-local"]').disabled);
+    await edge('','.wslEditor','添加本地 WSL',async()=>{await addLocal.press('Enter');await form.getByTestId('compute-profile-distribution').waitFor();});
+    await edge('.wslEditor','','返回连接列表／取消',async()=>{await cancel.click();await addLocal.waitFor();});
+    await edge('','.sshEditor','手动填写 SSH',async()=>{await dialog.getByTestId('compute-choice-ssh').click();await form.getByTestId('compute-profile-host').waitFor();});
+    await form.getByTestId('compute-profile-name').fill('Unsaved fixture');
+    const discard=page.getByRole('dialog',{name:'放弃连接修改'});
+    await edge('.sshEditor','.discard','返回连接列表／取消／关闭',async()=>{await cancel.click();await discard.waitFor();});
+    await edge('.discard','.sshEditor','取消确认',async()=>{
+      await discard.getByRole('button',{name:'取消',exact:true}).click();await discard.waitFor({state:'detached'});
+      assert.equal(await form.getByTestId('compute-profile-name').inputValue(),'Unsaved fixture');
+    });
+    await cancel.click();await discard.waitFor();
+    await edge('.discard','','确认放弃（返回）',async()=>{await discard.getByRole('button',{name:'放弃修改'}).click();await addLocal.waitFor();});
+    const sources=dialog.getByRole('combobox',{name:'选择连接来源'});
+    await edge('','.import','导入已有 SSH',async()=>{await dialog.getByTestId('compute-import-ssh').click();await sources.waitFor();});
+    await edge('.import','.sshEditor','选择连接来源',async()=>{await sources.selectOption('fixture');await form.waitFor();assert.equal(await form.getByTestId('compute-profile-name').inputValue(),'Imported fixture');});
+    await edge('.sshEditor','.saving','保存连接',async()=>{await form.getByRole('button',{name:'保存连接',exact:true}).click();await form.getByRole('button',{name:'保存中…'}).waitFor();});
+    const row=dialog.getByTestId('saved-compute-profile');
+    await edge('.saving','','保存成功',async()=>{await page.evaluate(()=>window.__test.chooserFsm.finishSave());await row.waitFor();});
+    const removal=page.getByRole('dialog',{name:'删除保存的连接'});
+    await edge('','.remove','删除保存的连接',async()=>{await row.getByTestId('compute-profile-delete').click();await removal.waitFor();});
+    await edge('.remove','','取消',async()=>{await removal.getByRole('button',{name:'取消',exact:true}).click();await removal.waitFor({state:'detached'});});
+    assert.equal(await row.count(),1);
+    assert.equal(await page.evaluate(()=>window.__test.chooserFsm.calls.filter(m=>m==='compute.profiles.save').length),1);
+  });
   await check('resource-console-failed-read-preserves-selected-snapshot',async(page,capture)=>{
     await mount(page);
     await page.locator('nav [data-testid="navigate-compute-resources"]:visible').click();
     const console=page.getByTestId('compute-resource-console'),refresh=console.getByTestId('compute-console-refresh');
     const local=console.locator('[data-resource-key="wsl:profile-local:3"]');
     await local.waitFor();
-    await page.waitForFunction(()=>!document.querySelector('[data-testid="compute-console-refresh"]').disabled);
+    await page.waitForFunction(()=>document.querySelector('[data-testid="compute-console-refresh"]:not([aria-busy="true"])'));
     await page.evaluate(()=>{
       const f=window.__test,standard=window.studio.invoke,local=f.consoleSnapshot.resources[2];
       local.localGeneration=null;local.service.status='offline';
       window.studio.invoke=async(method,data)=>{
         if(f.failConsoleRead&&['compute.console.snapshot','compute.console.refresh'].includes(method))throw Error('Synthetic status failure');
+        if(f.holdConsoleRead&&method==='compute.console.refresh')await new Promise(resolve=>{f.finishConsoleRead=resolve;});
         return standard(method,data);
       };
     });
@@ -131,6 +195,8 @@ export async function frontendResourceConsoleCases({check}) {
     await refresh.click();
     const error=console.getByTestId('compute-console-read-error');
     await error.waitFor();
+    assert.equal(await refresh.count(),1);
+    assert.equal(await console.locator('.compute-console-heading').getByTestId('compute-console-refresh').count(),0);
     assert.match(await error.innerText(),/暂时无法获取最新状态；保留最近观测。/);
     assert.equal(await console.getAttribute('data-observation'),'stale');
     assert.equal(await local.getAttribute('aria-current'),'true');
@@ -138,10 +204,19 @@ export async function frontendResourceConsoleCases({check}) {
     assert.equal(await attach.isDisabled(),true);
     await capture('compute-resource-console-stale-read');
     await page.evaluate(()=>{
-      const f=window.__test;f.failConsoleRead=false;f.consoleSnapshot.checkedAt+=1000;
+      const f=window.__test;f.failConsoleRead=false;f.holdConsoleRead=true;f.consoleSnapshot.checkedAt+=1000;
     });
-    await error.getByRole('button',{name:'重试',exact:true}).click();
-    await error.waitFor({state:'detached'});
+    await captureTransition(page,{from:'ops.resources.stale',to:'ops.resources.refresh',button:'重试读取状态',action:async()=>{
+      await error.getByRole('button',{name:'重试读取状态',exact:true}).press('Enter');
+      const reading=error.getByRole('button',{name:'正在读取状态…',exact:true});
+      await reading.waitFor();assert.equal(await reading.getAttribute('aria-busy'),'true');
+    }});
+    await page.waitForFunction(()=>typeof window.__test.finishConsoleRead==='function');
+    await captureTransition(page,{from:'ops.resources.refresh',to:'ops.resources',button:'刷新成功',action:async()=>{
+      await page.evaluate(()=>{window.__test.holdConsoleRead=false;window.__test.finishConsoleRead();});
+      await error.waitFor({state:'detached'});
+    }});
+    assert.equal(await refresh.evaluate(node=>node===document.activeElement),true);
     assert.equal(await console.getAttribute('data-observation'),'complete');
     assert.equal(await local.getAttribute('aria-current'),'true');
     assert.notEqual(await console.locator('.compute-console-heading time').getAttribute('datetime'),timestamp);
@@ -200,6 +275,7 @@ export async function frontendResourceConsoleCases({check}) {
     await saved.getByRole('button',{name:'继续原连接',exact:true}).waitFor();
   });
   await check('resource-console-desktop',async(page,capture)=>{
+    if(process.env.STUDIO_FSM_CAPTURE==='1')await page.emulateMedia({reducedMotion:'reduce'});
     await mount(page);
     const console=page.getByTestId('compute-resource-console');
     const detail=page.getByTestId('compute-console-detail');
@@ -210,9 +286,10 @@ export async function frontendResourceConsoleCases({check}) {
     assert.match(await detail.innerText(),/相变数据核验[\s\S]*Kimi · 未绑定项目[\s\S]*释放中/);
     assert.equal(await page.locator('.agent-panel:visible').count(),0);
     await capture('compute-resource-console-dark');
+    await captureState(page,'ops.resources.detail','已选 SSH 的主连接、托管服务、通道和项目授权入口');
 
     const serviceLease=detail.locator('li').filter({hasText:'相变数据核验'});
-    await page.waitForFunction(()=>!document.querySelector('[data-testid="compute-console-refresh"]')?.disabled);
+    await page.waitForFunction(()=>document.querySelector('[data-testid="compute-console-refresh"]:not([aria-busy="true"])'));
     const showServiceWithTerminal=terminalStatus=>page.evaluate(status=>{
       const f=window.__test,resource=f.consoleSnapshot.resources[0];
       const allocation=resource.channels.find(channel=>channel.leaseId==='lease-k');
@@ -230,20 +307,23 @@ export async function frontendResourceConsoleCases({check}) {
     await serviceLease.getByText('已分配',{exact:true}).waitFor();
     assert.doesNotMatch(await serviceLease.innerText(),/terminal-lease-k/);
     await capture('compute-resource-console-service-with-lost-shell');
-    await serviceLease.getByRole('button',{name:'释放',exact:true}).click();
     const serviceConfirmation=page.getByRole('dialog',{name:'释放会话通道'});
-    await serviceConfirmation.getByText('此操作解除该会话的服务分配并关闭它的专属 Shell。已提交作业继续运行。',{exact:true}).waitFor();
+    await captureTransition(page,{from:'ops.resources.detail',to:'ops.resources.confirm',button:'释放',action:async()=>{
+      await serviceLease.getByRole('button',{name:'释放',exact:true}).click();
+      await serviceConfirmation.getByText('此操作解除该会话的服务分配并关闭它的专属 Shell。已提交作业继续运行。',{exact:true}).waitFor();
+    }});
     await capture('compute-resource-console-release-service-and-shell');
-    await serviceConfirmation.getByRole('button',{name:'取消',exact:true}).click();
+    await serviceConfirmation.getByRole('button',{name:'取消',exact:true}).press('Enter');
     await showServiceWithTerminal(null);
     await serviceLease.getByText('托管 Shell · 失联',{exact:true}).waitFor({state:'hidden'});
     await serviceLease.getByRole('button',{name:'释放',exact:true}).click();
     await serviceConfirmation.getByText('此操作解除该会话的服务分配。已提交作业继续运行。',{exact:true}).waitFor();
-    await serviceConfirmation.getByRole('button',{name:'取消',exact:true}).click();
+    await serviceConfirmation.getByRole('button',{name:'取消',exact:true}).press('Enter');
     await showServiceWithTerminal('restore');
     await serviceLease.getByText('释放中',{exact:true}).waitFor();
 
     await detail.getByText('项目的 SSH 终端授权',{exact:true}).click();
+    await captureState(page,'ops.resources.project','SSH 终端按项目的授权设置');
     await detail.getByRole('combobox',{name:'计算项目'}).selectOption('fixture-project');
     await detail.getByRole('button',{name:'禁止终端',exact:true}).click();
     await detail.getByText('项目已明确禁止',{exact:true}).waitFor();
@@ -254,7 +334,7 @@ export async function frontendResourceConsoleCases({check}) {
     await original.getByRole('button',{name:'释放',exact:true}).click();
     const confirm=page.getByRole('dialog',{name:'释放会话通道'});
     await confirm.getByText('材料中心 · connection-a / 材料结构分析',{exact:true}).waitFor();
-    await confirm.getByRole('button',{name:'取消',exact:true}).click();
+    await confirm.getByRole('button',{name:'取消',exact:true}).press('Enter');
     assert.equal(await original.count(),1);
     await original.getByRole('button',{name:'释放',exact:true}).click();
     await page.getByTestId('compute-console-confirm').click();
@@ -347,6 +427,7 @@ export async function frontendResourceConsoleCases({check}) {
   });
 
   await check('resource-console-compact',async(page,capture)=>{
+    await page.setViewportSize({width:760,height:850});
     await mount(page,{theme:'light',language:'en'});
     const console=page.getByTestId('compute-resource-console');
     const detail=page.getByTestId('compute-console-detail');
@@ -369,7 +450,8 @@ export async function frontendResourceConsoleCases({check}) {
       await console.getByTestId('compute-console-refresh').click();
     }
 
-    await page.locator('.navigation-rail:visible').getByRole('button',{name:'Compute resources',exact:true}).click();
+    const entry=page.getByTestId('navigate-compute-resources');
+    await entry.click();
     await console.getByRole('heading',{name:'Compute resources',exact:true}).waitFor();
     await console.getByText('Managed shell capacity',{exact:false}).waitFor();
     assert.equal(await console.evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);

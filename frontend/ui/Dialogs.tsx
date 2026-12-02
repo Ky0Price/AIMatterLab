@@ -25,7 +25,7 @@ export function Modal({title,onClose,children,wide=false,closeDisabled=false,ini
   const top=()=>node===[...document.querySelectorAll('[role="dialog"]:not(dialog:not([open]))')].filter(dialog=>!dialog.closest('[hidden]')).at(-1);
   const focus=()=>{const items=focusable(),preferred=initialFocus?.current;(preferred&&items.includes(preferred)?preferred:items.find(el=>el.closest('.modal-body'))||items[0]||node)?.focus();};
   if(node&&!node.contains(document.activeElement))focus();
-  const onKey=(e:KeyboardEvent)=>{if(!top())return;if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(!e.repeat)closeRef.current();}else if(e.key==='Tab')trap(e);};
+  const onKey=(e:KeyboardEvent)=>{if(!top())return;if(e.key==='Escape'){if(e.target instanceof Element&&e.target.closest('[role="menu"]'))return;e.preventDefault();e.stopPropagation();if(!e.repeat)closeRef.current();}else if(e.key==='Tab')trap(e);};
   const onFocus=(e:FocusEvent)=>{if(top()&&node&&!node.contains(e.target as Node))focus();};
   document.addEventListener('keydown',onKey,true);document.addEventListener('focusin',onFocus);
   return()=>{document.removeEventListener('keydown',onKey,true);document.removeEventListener('focusin',onFocus);if(previous&&previous.isConnected)previous.focus();};

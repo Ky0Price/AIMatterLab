@@ -17,6 +17,11 @@ function portable(value){
  if(typeof value!=='string'||!value||value.length>512||/[\\<>:"|?*\x00-\x1f\x7f]/.test(value)||value.startsWith('/')||value.split('/').some(part=>!part||part==='.'||part==='..'||/[. ]$/.test(part)||/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)))fail('nonportable_path');
  return value;
 }
+function readLinkTarget(file){
+ const target=fs.readlinkSync(file).split(path.sep).join('/');
+ if(!target||/[\\\r\n\0]/.test(target)||path.posix.isAbsolute(target)||/^[A-Za-z]:/.test(target))fail('nonportable_link');
+ return target;
+}
 function noLinkedParents(target){for(let current=path.resolve(target);;current=path.dirname(current)){try{if(fs.lstatSync(current).isSymbolicLink())fail('linked_store');}catch(error){if(error.code!=='ENOENT')throw error;}if(path.dirname(current)===current)break;}}
 function fileHash(file){
  const fd=fs.openSync(file,'r'),digest=createHash('sha256'),buffer=Buffer.allocUnsafe(1024*1024);let size=0;
@@ -83,7 +88,7 @@ function inspectPackage(packageRoot){
   for(let index=0;index<pieces.length;index++){
    const prefix=pieces.slice(0,index+1).join('/'),file=path.join(root,...pieces.slice(0,index+1));let stat;try{stat=fs.lstatSync(file);}catch{fail('resource_missing');}
    if(!stat.isSymbolicLink())continue;
-   const target=fs.readlinkSync(file);if(!target||/[\\\r\n\0]/.test(target)||path.posix.isAbsolute(target)||/^[A-Za-z]:/.test(target))fail('nonportable_link');
+   const target=readLinkTarget(file);
    const destination=path.posix.normalize(path.posix.join(path.posix.dirname(prefix),target));if(destination==='..'||destination.startsWith('../')||destination==='.'||path.posix.isAbsolute(destination))fail('link_escape');portable(destination);
    if(links.has(prefix))fail('link_cycle');const next=new Set(links);next.add(prefix);
    add({path:prefix,kind:'symlink',target,size:Buffer.byteLength(target,'utf8'),sha256:hash(Buffer.from(target,'utf8'))});
@@ -94,7 +99,7 @@ function inspectPackage(packageRoot){
  }
  function visit(relative,stack=new Set()){
   portable(relative);const file=resolve(relative),stat=fs.statSync(file),realRelative=path.relative(root,file).replaceAll('\\','/');
-  const parts=relative.split('/');for(let i=1;i<=parts.length;i++){const logical=parts.slice(0,i).join('/'),location=path.join(root,...parts.slice(0,i));if(fs.lstatSync(location).isSymbolicLink()){const target=fs.readlinkSync(location);add({path:logical,kind:'symlink',target,size:Buffer.byteLength(target,'utf8'),sha256:hash(Buffer.from(target,'utf8'))});}}
+  const parts=relative.split('/');for(let i=1;i<=parts.length;i++){const logical=parts.slice(0,i).join('/'),location=path.join(root,...parts.slice(0,i));if(fs.lstatSync(location).isSymbolicLink()){const target=readLinkTarget(location);add({path:logical,kind:'symlink',target,size:Buffer.byteLength(target,'utf8'),sha256:hash(Buffer.from(target,'utf8'))});}}
   if(repositoryPath&&[relative,realRelative].some(name=>name===repositoryPath+'/.git'||name.startsWith(repositoryPath+'/.git/')))fail('git_admin_resource');
   if(stat.isDirectory()){
    if(stack.has(file))fail('link_cycle');directories.add(relative);

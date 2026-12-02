@@ -177,6 +177,69 @@ class Client:
 
 @unittest.skipUnless(os.name == 'posix', 'Linux process/socket and terminal identities')
 class TransportTests(unittest.TestCase):
+    def test_a_new_worker_policy_is_distinct_from_a_wrong_remote_identity(self):
+        root = Path('/owned/fixture')
+        runtime = root / 'runtimes' / ('a' * 20)
+        value = {'name':'gpu-sampling-studio', 'root':str(root), 'runtime':str(runtime),
+                 'worker_role':'ssh-login-service', 'execution_policy':'desktop-review-v2'}
+        for observed, expected in [(value, 'worker_protocol_incompatible'), ({**value, 'root':'/other'}, 'worker_health_invalid')]:
+            with self.assertRaises(bridge.Failure) as error:
+                bridge.verified_health(observed, root, runtime)
+            self.assertEqual(error.exception.code, expected)
+
+    def test_second_desktop_discovers_original_workspace_and_uses_the_same_live_worker(self):
+        import pwd
+        probe_spec = importlib.util.spec_from_file_location('workspace_service', TRANSPORT.parent / 'workspace-service.py')
+        probe = importlib.util.module_from_spec(probe_spec)
+        probe_spec.loader.exec_module(probe)
+        with tempfile.TemporaryDirectory(prefix='aimatterlab-two-desktops-') as directory:
+            home = Path(directory)
+            workspace = home / 'cluster-work'
+            for part in ('workfile', 'software'):
+                (workspace / part).mkdir(parents=True)
+            with socket.socket() as free:
+                free.bind(('127.0.0.1', 0))
+                port = free.getsockname()[1]
+            hello, source, packed, _, _ = bundle(port)
+            namespace = hello['profile_id']
+            root = home / '.local/state/gpu-sampling-studio/ssh-services' / namespace
+            first = Client(directory, hello, source, packed)
+            second = None
+            try:
+                health = first.start()
+                self.assertIsInstance(health, dict, health)
+                host = health['hostIdentity'] if 'hostIdentity' in health else {key: health[key] for key in ('hostname', 'uid', 'machineId')}
+                account = pwd.getpwuid(host['uid']).pw_name
+                resource = probe.digest(namespace, host['hostname'], host['uid'], host['machineId'], account)
+                workspace_id = probe.digest(resource, str(workspace))
+                discover = lambda: probe.discover(home, str(workspace), account, host['hostname'], host['machineId'], 'second-desktop-profile', True)
+                self.assertEqual(discover()['association'], 'review')
+                result = first.request('/api/resource-workspace/register', {'resource_id':resource,'workspace_id':workspace_id,
+                    'profile_id':namespace, 'root':str(workspace), 'account':account, 'host_identity':host})
+                self.assertEqual(result['status'], 200, result)
+                observed = discover()
+                self.assertEqual(observed, {'status':'existing','namespace':namespace,'root':str(root),'runtimeId':health['runtime_id'],'port':port,'association':'registered'})
+                context = first.request('/api/authoring/context', {'workspace_id':'shared-project','name':'Two desktop fixture','structure_paths':[],'selected_paths':[]})
+                project = context['data']['project']['id']
+                self.assertEqual(first.request('/api/workspace/write', {'project_id':project,'name':'shared.txt','content':'first'})['status'], 200)
+                before = self.owned_workers(root, port)
+                second = Client(directory, {**hello, 'profile_id':observed['namespace'], 'port':observed['port'],
+                    'expected_runtime_id':observed['runtimeId'], 'worker_manifest_sha256': None, 'reuse_only':True, 'cache_only':True}, source, packed)
+                self.assertEqual(second.start()['runtime_id'], health['runtime_id'])
+                self.assertEqual(second.request('/api/workspace/read', {'project_id':project,'name':'shared.txt'})['data']['text'], 'first')
+                self.assertEqual(second.request('/api/workspace/write', {'project_id':project,'name':'shared.txt','content':'second'})['status'], 200)
+                self.assertEqual(first.request('/api/workspace/read', {'project_id':project,'name':'shared.txt'})['data']['text'], 'second')
+                self.assertEqual(self.owned_workers(root, port), before)
+                self.assertFalse(any(kind=='INSTALL_END' for kind,_ in second.uploads))
+                self.assertEqual(len(list(root.parent.iterdir())), 1)
+                second.stop()
+                first.stop()
+            finally:
+                first.dispose()
+                if second:
+                    second.dispose()
+                self.stop_workers(root, port)
+
     def test_fixed_scheduler_inspection_uses_actual_programs_and_authenticated_bridge_without_registration(self):
         with tempfile.TemporaryDirectory(prefix='studio-v2-probe-owned-') as home:
             folder = Path(home) / 'bin'; folder.mkdir()

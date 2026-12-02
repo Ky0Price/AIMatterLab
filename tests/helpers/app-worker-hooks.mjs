@@ -17,7 +17,8 @@ import * as selectedServiceRecords from '../../frontend/features/runs/selected-s
 
 import {memoryStorage} from './agent-hooks.mjs';
 import {loadConversationSelection} from './conversation-selection-hooks.mjs';
-import {fixtureStateNode,fixtureStates} from './frontend-component-loader.mjs';
+import {fixtureDisclosure,fixtureStateNode,fixtureStates,frontendComponentLoader} from './frontend-component-loader.mjs';
+const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
 const source=fs.readFileSync(new URL('../../frontend/app/App.tsx',import.meta.url),'utf8');
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const connectionUi={exports:{}};new Function('module','exports',ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/compute/ssh-connection-types.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(connectionUi,connectionUi.exports);
@@ -70,8 +71,10 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../ui/Toast')return {useToast:()=>toast};
   if(name==='../ui/StatusBadge')return {statusLabel:value=>value};
   if(name==='../ui/Button')return {default:'button'};
+  if(name==='../ui/Disclosure')return {default:fixtureDisclosure};
   if(name==='../ui/States')return fixtureStates;
   if(name==='../features/settings/appearance-defaults')return {recommendedMinimumFontSize:13};
+  if(name==='../features/settings/approval-options')return approvalOptions;
   if(name==='./workspace-shortcuts')return {shortcutLabel:value=>value};
   if(name==='./useWorkspaceLayout')return layout.exports;
   if(name.endsWith('/SoftwareUpdate'))return {useWorkspaceUpdate:()=>({state:{phase:'disabled'}})};
@@ -85,7 +88,10 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='react')return {useState,useRef,useEffect};
   if(name==='../api/compute-resources')return loadNavigation('frontend/api/compute-resources.ts');
   if(name==='../api/conversation-history')return {hasConversationHistory:()=>window.studio?.conversationHistory===true};
-  if(name==='react/jsx-runtime')return {jsx:fixtureStateNode,jsxs:fixtureStateNode,Fragment:'fragment'};
+  if(name==='react/jsx-runtime'){
+   const jsx=(type,props)=>type===fixtureDisclosure?fixtureDisclosure(props):fixtureStateNode(type,props);
+   return {jsx,jsxs:jsx,Fragment:'fragment'};
+  }
   if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:managedResources,conversations:managedConversations,sources:[]})};
   if(name==="../features/conversations/useConversationActivity")return {useConversationActivity:()=>[],nextConversationAttention:()=>undefined,activityKey:({provider,threadId})=>provider+':'+threadId};
   if(name==='../features/conversations/EvidenceSelection')return {EvidenceConversation:{Provider:'EvidenceConversation.Provider'},EvidenceSelection:'EvidenceSelection'};

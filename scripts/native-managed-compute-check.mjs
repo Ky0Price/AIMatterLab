@@ -10,6 +10,7 @@ import {_electron} from 'playwright';
 import {requireLaunchContext,resolveDesktopBinary} from './desktop-launch.mjs';
 import {frontendManagedComputeCases} from './frontend-managed-compute-cases.mjs';
 import {frontendResourceConsoleCases} from './frontend-resource-console-cases.mjs';
+import {finishCaptures,registerNativeCapture} from './fsm/capture.mjs';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
 const resourceConsole = process.argv.includes('--resource-console');
@@ -65,8 +66,15 @@ try {
       const pageErrors = [];
       page.on('pageerror',error => pageErrors.push(String(error)));
       await page.route('**/*',request => request.request().url().startsWith(origin + '/') ? request.continue() : request.abort());
-      await page.goto(origin + '/');
-      await page.waitForFunction(() => typeof window.renderTest === 'function');
+      await page.goto(origin + '/', {waitUntil:'commit',timeout:30000});
+      await page.waitForFunction(() => typeof window.renderTest === 'function',null,{timeout:30000});
+      registerNativeCapture(page,async()=>Buffer.from(await application.evaluate(async({BrowserWindow})=>{
+        const contents=BrowserWindow.getAllWindows()[0].webContents,options={stayHidden:true,stayAwake:true};
+        await contents.capturePage(undefined,options);
+        contents.invalidate();
+        await new Promise(resolve=>setTimeout(resolve,100));
+        return (await contents.capturePage(undefined,options)).toJPEG(73).toString('base64');
+      }),'base64'));
       const captureNative = async name => {
         if(resourceConsole)await page.evaluate(()=>new Promise(resolve=>{setTimeout(resolve,160);requestAnimationFrame(()=>requestAnimationFrame(resolve));}));
         const bytes = await application.evaluate(async ({BrowserWindow}) => {
@@ -90,6 +98,7 @@ try {
       });
       assert.deepEqual(isolation,{sandbox:true,contextIsolation:true,nodeIntegration:false,visible:false});
       assert.equal(await page.evaluate(() => typeof window.require),'undefined');
+      await finishCaptures(page,name,'electron-fixture');
       checks.push({name,status:'passed',isolation});
     } catch (error) {
       checks.push({name,status:'failed',error:String(error.stack || error)});

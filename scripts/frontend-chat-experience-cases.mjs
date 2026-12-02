@@ -1,3 +1,4 @@
+import {captureState,captureTransition} from './fsm/capture.mjs';
 // Actual renderer/DOM interactions against synthetic transport only.
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -58,7 +59,10 @@ export async function frontendChatExperienceCases({check,out}){
    const invoke=window.studio.invoke;
    window.__chat.emit=(method,params)=>window.followUpNativeFixture({type:'event',data:{provider:'codex',method,params:{threadId:'fixture-thread',...params}}});
    window.studio.invoke=async(method,data)=>{
-    if(method==='agent.queue')return window.followUpNativeFixture({type:'queue',data});
+    if(method==='agent.queue'){
+     if(data.action==='enqueue'&&data.item?.text==='Second queued message')await new Promise(resolve=>window.__chat.releaseAdmission=resolve);
+     return window.followUpNativeFixture({type:'queue',data});
+    }
     if(method==='agent.attachments.import')return new Promise(resolve=>{
      window.__chat.finishAttachment=()=>resolve(data.files.map(file=>({
       id:crypto.randomUUID(),name:file.name,kind:'text',mimeType:file.mimeType,size:file.size,
@@ -81,7 +85,7 @@ export async function frontendChatExperienceCases({check,out}){
    assert.fail('Expected the next synthetic provider call');
   }
   await page.getByTestId('agent-connect').click();
-  await page.getByTestId('agent-options').click();
+  await page.getByTestId('agent-options').click();await captureState(page,'chat.options.open');
   const defaultAction=page.getByTestId('agent-follow-up-enter-mode');
   assert.equal(await defaultAction.inputValue(),'queue');
   await defaultAction.selectOption('steer');
@@ -91,12 +95,24 @@ export async function frontendChatExperienceCases({check,out}){
   await page.getByText('Change the units in this reply',{exact:true}).waitFor();
   await composer.fill('First queued message');await composer.press('Control+Enter');
   await page.getByTestId('agent-queued-message').first().waitFor();
-  await composer.fill('Second queued message');await page.getByTestId('agent-queue').click();
-  await page.getByTestId('agent-queued-message').nth(1).waitFor();
+  await composer.fill('Second queued message');
+  const queueButton=page.getByTestId('agent-queue'),steerReceipt=page.locator('.app-toast').filter({hasText:'引导已发送到当前回复。'});
+  await steerReceipt.waitFor();await steerReceipt.hover();
+  await captureTransition(page,{from:'chat.turn.running',to:'chat.queue.admitting',button:'排队／回车快捷键',description:'引导成功通知仍可见。指针点中排队按钮，进入等待承认。',action:async()=>{
+   assert.equal(await queueButton.evaluate(node=>{const box=node.getBoundingClientRect();return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));}),true);
+   await queueButton.click();await page.waitForFunction(()=>typeof window.__chat.releaseAdmission==='function');assert(await queueButton.isDisabled());
+  }});
+  await captureTransition(page,{from:'chat.queue.admitting',to:'chat.queue.waiting',button:'入队承认',description:'同一线程的真实队列管理器承认第二条追加消息。',action:async()=>{
+   await page.evaluate(()=>window.__chat.releaseAdmission());await page.getByTestId('agent-queued-message').nth(1).waitFor();
+  }});
   await composer.fill('Third queued message');await page.getByTestId('agent-queue').click();
   const third=page.getByTestId('agent-queued-message').nth(2);await third.waitFor();
-  await third.getByTestId('agent-queued-edit').click();
-  await page.getByTestId('agent-queued-editor').fill('Third queued message edited');await page.getByTestId('agent-queued-save').click();
+  await captureTransition(page,{from:'chat.queue.waiting',to:'chat.queue.edit',button:'编辑排队消息',action:async()=>{
+    await third.getByTestId('agent-queued-edit').click();await page.getByTestId('agent-queued-editor').waitFor();
+  }});
+  await captureTransition(page,{from:'chat.queue.edit',to:'chat.queue.edit',button:'编辑排队消息文字',action:async()=>{
+    await page.getByTestId('agent-queued-editor').fill('Third queued message edited');
+  }});await page.getByTestId('agent-queued-save').click();
   await third.getByTestId('agent-queued-up').click();
   await page.getByTestId('agent-queued-message').nth(1).getByText('Third queued message edited').waitFor();
   const calls=()=>trace.map(({method,params})=>({method,thread:params.threadId,turn:params.expectedTurnId||params.turnId,text:params.input?.[0]?.text}));
@@ -121,7 +137,7 @@ export async function frontendChatExperienceCases({check,out}){
   await page.getByText('Partial answer before stop',{exact:true}).waitFor();
   await composer.fill('Continue from the partial answer');await page.getByTestId('agent-stop').click();
   await page.getByRole('button',{name:'等待停止确认',exact:true}).waitFor();
-  await end('reply-4','interrupted');
+  await captureTransition(page,{from:'chat.turn.stopping',to:'chat.composer.draft',button:'回合终止',action:async()=>{await end('reply-4','interrupted');await page.getByRole('button',{name:'发送',exact:true}).waitFor();}});
   assert.equal(await composer.inputValue(),'Continue from the partial answer');
   await page.getByRole('button',{name:'发送',exact:true}).click();
   await waitForStarts(5);
@@ -163,7 +179,11 @@ export async function frontendChatExperienceCases({check,out}){
 
  await check('chat-experience-cancel-preparation-keeps-exact-draft',async page=>{
   await setup(page);await page.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>{if(method==='conversation.remember')return new Promise(resolve=>{window.__chat.pendingRemember=()=>resolve({id:data.provider+':'+data.threadId,provider:data.provider,threadId:data.threadId,name:'Synthetic',projectId:null,taskId:null});});return original(method,data);};});
-  await page.getByTestId('agent-connect').click();await page.locator('.composer textarea').fill('Keep this exact draft after cancellation');await page.getByRole('button',{name:'发送',exact:true}).click();await page.waitForFunction(()=>window.__chat.pendingRemember);await page.getByTestId('agent-stop').click();await page.evaluate(()=>window.__chat.pendingRemember());await page.getByRole('button',{name:'发送',exact:true}).waitFor();
+  await page.getByTestId('agent-connect').click();await page.locator('.composer textarea').fill('Keep this exact draft after cancellation');await captureTransition(page,{from:'chat.composer.draft',to:'chat.turn.preparing',button:'发送／Enter',action:async()=>{
+    await page.getByRole('button',{name:'发送',exact:true}).click();await page.waitForFunction(()=>window.__chat.pendingRemember);
+  }});await captureTransition(page,{from:'chat.turn.preparing',to:'chat.composer.draft',button:'取消准备',action:async()=>{
+    await page.getByTestId('agent-stop').click();await page.evaluate(()=>window.__chat.pendingRemember());await page.getByRole('button',{name:'发送',exact:true}).waitFor();
+  }});
   assert.equal(await page.locator('.composer textarea').inputValue(),'Keep this exact draft after cancellation');assert.equal((await starts(page)).length,0);assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='agent.rpc'&&call.data.method==='turn/interrupt').length),0);await snapshot(page,'chat-cancelled-preparation');
  });
 
@@ -176,13 +196,21 @@ export async function frontendChatExperienceCases({check,out}){
  });
 
  await check('chat-experience-discussion-preserves-draft-and-offers-explicit-choice',async page=>{
-  await setup(page);await page.locator('.composer textarea').fill('My detailed unsent calculation request');await page.evaluate(()=>window.chatRender({intent:{id:'discussion-1',text:'New discussion from the workflow'}}));await page.getByTestId('agent-prompt-proposal').waitFor();assert.equal(await page.locator('.composer textarea').inputValue(),'My detailed unsent calculation request');await snapshot(page,'chat-discussion-choice');await page.getByTestId('agent-prompt-append').click();assert.equal(await page.locator('.composer textarea').inputValue(),'My detailed unsent calculation request\n\nNew discussion from the workflow');
-  await page.evaluate(()=>window.chatRender({intent:{id:'discussion-2',text:'A second suggestion'}}));await page.getByTestId('agent-prompt-cancel').click();assert.match(await page.locator('.composer textarea').inputValue(),/^My detailed/);await page.evaluate(()=>window.chatRender({intent:{id:'discussion-3',text:'Explicit replacement'}}));await page.getByTestId('agent-prompt-replace').click();assert.equal(await page.locator('.composer textarea').inputValue(),'Explicit replacement');assert.equal((await starts(page)).length,0);
+  await setup(page);await page.locator('.composer textarea').fill('My detailed unsent calculation request');await page.evaluate(()=>window.chatRender({intent:{id:'discussion-1',text:'New discussion from the workflow'}}));await page.getByTestId('agent-prompt-proposal').waitFor();assert.equal(await page.locator('.composer textarea').inputValue(),'My detailed unsent calculation request');await snapshot(page,'chat-discussion-choice');await captureTransition(page,{from:'chat.composer.proposalPreview',to:'chat.composer.draft',button:'追加／替换／保留原稿',action:async()=>{
+    await page.getByTestId('agent-prompt-append').click();await page.getByTestId('agent-prompt-proposal').waitFor({state:'detached'});
+  }});assert.equal(await page.locator('.composer textarea').inputValue(),'My detailed unsent calculation request\n\nNew discussion from the workflow');
+  await page.evaluate(()=>window.chatRender({intent:{id:'discussion-2',text:'A second suggestion'}}));await captureTransition(page,{from:'chat.composer.proposalPreview',to:'chat.composer.draft',button:'追加／替换／保留原稿',action:async()=>{
+    await page.getByTestId('agent-prompt-cancel').click();await page.getByTestId('agent-prompt-proposal').waitFor({state:'detached'});
+  }});assert.match(await page.locator('.composer textarea').inputValue(),/^My detailed/);await page.evaluate(()=>window.chatRender({intent:{id:'discussion-3',text:'Explicit replacement'}}));await captureTransition(page,{from:'chat.composer.proposalPreview',to:'chat.composer.draft',button:'追加／替换／保留原稿',action:async()=>{
+    await page.getByTestId('agent-prompt-replace').click();await page.getByTestId('agent-prompt-proposal').waitFor({state:'detached'});
+  }});assert.equal(await page.locator('.composer textarea').inputValue(),'Explicit replacement');assert.equal((await starts(page)).length,0);
  });
 
  await check('chat-experience-history-loading-failure-and-owner-safe-retry',async page=>{
   await setup(page);await page.evaluate(()=>{const original=window.studio.invoke;window.__chat.conversation=id=>({id:'codex:'+id,provider:'codex',threadId:id,name:id,projectId:null,taskId:null});window.studio.invoke=async(method,data)=>{if(method==='agent.rpc'&&data.method==='thread/resume')return {thread:{id:data.params.threadId},model:'fixture-model'};if(method==='agent.rpc'&&data.method==='thread/read'){const id=data.params.threadId;if(id==='B'&&!window.__chat.retryReady)return new Promise((_resolve,reject)=>window.__chat.failHistory=()=>reject(Error('Synthetic selected history unavailable')));return {thread:{id,turns:[{items:[{id:id+'-message',type:'agentMessage',text:'Only history for '+id}]}]}};}if(method==='conversation.remember')return window.__chat.conversation(data.threadId);return original(method,data);};return window.chatRender({sessionSelection:{nonce:'A',conversation:window.__chat.conversation('A')}});});
-  await page.getByText('Only history for A',{exact:true}).waitFor();await page.locator('.composer textarea').fill('Draft A');await page.evaluate(()=>window.chatRender({sessionSelection:{nonce:'B',conversation:window.__chat.conversation('B')}}));await page.getByTestId('agent-history-state').waitFor();assert.equal(await page.getByText('Only history for A',{exact:true}).count(),0);await page.locator('.composer textarea').fill('Draft B while loading');await page.waitForFunction(()=>window.__chat.failHistory);await page.evaluate(()=>window.__chat.failHistory());await page.getByTestId('agent-history-retry').waitFor();assert.equal(await page.locator('.message').count(),0);await snapshot(page,'chat-history-failed');await page.evaluate(()=>{window.__chat.retryReady=true;});await page.getByTestId('agent-history-retry').click();await page.getByText('Only history for B',{exact:true}).waitFor();assert.equal(await page.locator('.composer textarea').inputValue(),'Draft B while loading');assert.equal((await starts(page)).length,0);
+  await page.getByText('Only history for A',{exact:true}).waitFor();await page.locator('.composer textarea').fill('Draft A');await page.evaluate(()=>window.chatRender({sessionSelection:{nonce:'B',conversation:window.__chat.conversation('B')}}));await page.getByTestId('agent-history-state').waitFor();assert.equal(await page.getByText('Only history for A',{exact:true}).count(),0);await page.locator('.composer textarea').fill('Draft B while loading');await page.waitForFunction(()=>window.__chat.failHistory);await captureTransition(page,{from:'chat.history.loading',to:'chat.history.error',button:'历史读取失败',action:async()=>{
+    await page.evaluate(()=>window.__chat.failHistory());await page.getByTestId('agent-history-retry').waitFor();
+  }});assert.equal(await page.locator('.message').count(),0);await snapshot(page,'chat-history-failed');await page.evaluate(()=>{window.__chat.retryReady=true;});await page.getByTestId('agent-history-retry').click();await page.getByText('Only history for B',{exact:true}).waitFor();assert.equal(await page.locator('.composer textarea').inputValue(),'Draft B while loading');assert.equal((await starts(page)).length,0);
  });
 
  await check('chat-experience-draft-edits-do-not-regroup-an-unchanged-transcript',async page=>{
@@ -191,18 +219,18 @@ export async function frontendChatExperienceCases({check,out}){
    const {createElement:h,useState}=window.React;
    const rows=Array.from({length:120},(_,i)=>({id:'row-'+i,itemId:'row-'+i,turnId:String(i),role:'user',text:'Message '+i}));
    let traversals=0;
-   const messages=new Proxy(rows,{get(target,property,receiver){
+   const track=rows=>new Proxy(rows,{get(target,property,receiver){
     if(property===Symbol.iterator)traversals++;
     return Reflect.get(target,property,receiver);
    }});
-   const actions={bookmark(){}};
+   const actions={};
    window.__test.transcriptTraversals=()=>traversals;
    function Fixture(){
-    const [draft,setDraft]=useState(''),[bookmarks,setBookmarks]=useState([]);
+    const [draft,setDraft]=useState(''),[messages,setMessages]=useState(()=>track(rows));
     return h('section',null,
      h('input',{'aria-label':'Draft',value:draft,onChange:event=>setDraft(event.target.value)}),
-     h('button',{onClick:()=>setBookmarks([{turnId:'0',itemId:'row-0'}])},'Bookmark first'),
-     h(Messages,{messages,language:'zh-CN',actions,disabled:false,canOriginalRun:false,canCluster:false,canCompute:false,bookmarks}));
+     h('button',{onClick:()=>setMessages(track([...rows,{id:'new-row',turnId:'120',role:'user',text:'New transcript row'}]))},'Append transcript row'),
+     h(Messages,{messages,language:'zh-CN',actions,disabled:false,canOriginalRun:false,canCluster:false,canCompute:false}));
    }
    window.testRoot.render(h(Fixture));
   });
@@ -212,8 +240,8 @@ export async function frontendChatExperienceCases({check,out}){
   assert(initial>0);
   await page.getByRole('textbox',{name:'Draft'}).pressSequentially('new draft');
   assert.equal(await page.evaluate(()=>window.__test.transcriptTraversals()),initial);
-  await page.getByRole('button',{name:'Bookmark first'}).click();
-  await first.getByRole('button',{name:'移除书签'}).waitFor();
+  await page.getByRole('button',{name:'Append transcript row'}).click();
+  await page.getByText('New transcript row',{exact:true}).waitFor();
   assert((await page.evaluate(()=>window.__test.transcriptTraversals()))>initial);
  });
 
@@ -224,7 +252,7 @@ export async function frontendChatExperienceCases({check,out}){
    // Agent reads activity.provider in its render, even for activity from a different provider.
    return window.chatRender({activity:{get provider(){window.__chat.agentRenders++;return 'kimi';}}});
   });
-  const composer=page.getByRole('textbox',{name:'对话草稿'});
+  const composer=page.getByRole('textbox',{name:'会话输入框'});
   const send=page.getByRole('button',{name:'发送',exact:true});
   const notice=page.locator('.agent-send-notice');
   const renderCount=()=>page.evaluate(()=>window.__chat.agentRenders);
@@ -277,7 +305,7 @@ export async function frontendChatExperienceCases({check,out}){
  await check('chat-experience-composer-ime-commits-before-send',async page=>{
   await setup(page);
   await page.getByTestId('agent-connect').click();
-  const composer=page.getByRole('textbox',{name:'对话草稿'});
+  const composer=page.getByRole('textbox',{name:'会话输入框'});
   await composer.focus();
   await composer.evaluate(input=>{
    window.__chat.imeEvents=[];
@@ -331,12 +359,14 @@ export async function frontendChatExperienceCases({check,out}){
 
  await check('chat-experience-round2-narrow-large-font-proposal-keyboard',async page=>{
   await setup(page);await narrow(page);await page.getByTestId('agent-connect').click();await page.locator('.composer textarea').fill('保留我正在编辑的草稿');await page.evaluate(()=>{window.__chat.longProposal='需要逐项讨论的输入与约束。\n'.repeat(80)+'unbroken_reference_'.repeat(18);return window.chatRender({intent:{id:'large-font-long-proposal',text:window.__chat.longProposal}});});
-  const preview=page.getByTestId('agent-prompt-preview');await preview.waitFor();assert.equal(await preview.getAttribute('open'),null);assert.match(await page.getByTestId('agent-prompt-append').getAttribute('class'),/primary/);await readableLayout(page);await preview.locator('summary').focus();await page.keyboard.press('Enter');await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement?.tagName),'PRE');await page.keyboard.press('PageDown');await page.waitForFunction(()=>document.querySelector('[data-testid="agent-prompt-preview"] pre').scrollTop>0);await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('data-testid')),'agent-prompt-append');await readableLayout(page);await snapshot(page,'chat-round2-narrow-proposal');await page.keyboard.press('Enter');assert.equal(await page.locator('.composer textarea').inputValue(),'保留我正在编辑的草稿\n\n'+await page.evaluate(()=>window.__chat.longProposal));assert.equal((await starts(page)).length,0);await page.locator('.composer textarea').fill('仍可继续编辑');assert.equal(await page.locator('.composer textarea').inputValue(),'仍可继续编辑');
+  const preview=page.getByTestId('agent-prompt-preview');await preview.waitFor();assert.equal(await preview.getAttribute('open'),null);assert.equal(await page.getByTestId('agent-prompt-append').getAttribute('data-control'),'primary');await readableLayout(page);await preview.locator('summary').focus();await page.keyboard.press('Enter');await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement?.tagName),'PRE');await page.keyboard.press('PageDown');await page.waitForFunction(()=>document.querySelector('[data-testid="agent-prompt-preview"] pre').scrollTop>0);await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('data-testid')),'agent-prompt-append');await readableLayout(page);await snapshot(page,'chat-round2-narrow-proposal');await page.keyboard.press('Enter');assert.equal(await page.locator('.composer textarea').inputValue(),'保留我正在编辑的草稿\n\n'+await page.evaluate(()=>window.__chat.longProposal));assert.equal((await starts(page)).length,0);await page.locator('.composer textarea').fill('仍可继续编辑');assert.equal(await page.locator('.composer textarea').inputValue(),'仍可继续编辑');
  });
 
  await check('chat-experience-round2-single-history-recovery-and-error-details',async page=>{
   await setup(page);await narrow(page);await page.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>{if(method==='agent.rpc'&&data.method==='thread/resume')return {thread:{id:data.params.threadId},model:'fixture-model'};if(method==='agent.rpc'&&data.method==='thread/read')throw Error('Synthetic recovery detail: '+('long_error_reference_'.repeat(40)));return original(method,data);};return window.chatRender({sessionSelection:{nonce:'round2-history',conversation:{id:'codex:round2-history',provider:'codex',threadId:'round2-history',name:'Selected history',projectId:null,taskId:null}}});});
-  await page.getByTestId('agent-history-retry').waitFor();assert.equal(await page.getByTestId('agent-restore-draft').count(),0);assert.equal(await page.getByTestId('agent-history-error-details').getAttribute('open'),null);await page.locator('.composer textarea').fill('读取失败时继续保留的草稿');await page.getByTestId('agent-history-error-details').locator('summary').focus();await page.keyboard.press('Enter');assert.match(await page.getByTestId('agent-history-error-details').innerText(),/Synthetic recovery detail/);await readableLayout(page);await snapshot(page,'chat-round2-single-history-recovery');assert.equal((await starts(page)).length,0);
+  await page.getByTestId('agent-history-retry').waitFor();assert.equal(await page.getByTestId('agent-restore-draft').count(),0);assert.equal(await page.getByTestId('agent-history-error-details').getAttribute('open'),null);await page.locator('.composer textarea').fill('读取失败时继续保留的草稿');await captureTransition(page,{from:'chat.history.error',to:'chat.history.errorDetails',button:'查看错误详情',action:async()=>{
+    await page.getByTestId('agent-history-error-details').locator('summary').focus();await page.keyboard.press('Enter');assert.match(await page.getByTestId('agent-history-error-details').innerText(),/Synthetic recovery detail/);
+  }});await readableLayout(page);await snapshot(page,'chat-round2-single-history-recovery');assert.equal((await starts(page)).length,0);
  });
 
  await check('chat-experience-round2-narrow-visible-stop-states',async page=>{
@@ -346,17 +376,23 @@ export async function frontendChatExperienceCases({check,out}){
   await composer.fill('等待停止确认时保留草稿');
   await page.getByRole('button',{name:'发送',exact:true}).click();
   await page.waitForFunction(()=>window.__chat.ack);
-  await stop.click();
-  await page.getByRole('button',{name:'确认提交中',exact:true}).waitFor();
+  await captureTransition(page,{from:'chat.turn.submitting',to:'chat.turn.stopWaiting',button:'停止／确认提交中',action:async()=>{
+    await stop.click();
+    await page.getByRole('button',{name:'确认提交中',exact:true}).waitFor();
+  }});
   assert.equal(await stop.isDisabled(),true);
   await composer.fill('正在编辑的下一条消息');
-  await page.evaluate(()=>window.__chat.ack());
-  await page.waitForFunction(()=>window.__chat.failStop);
-  await page.getByRole('button',{name:'等待停止确认',exact:true}).waitFor();
+  await captureTransition(page,{from:'chat.turn.stopWaiting',to:'chat.turn.stopping',button:'迟到提交回执可中断',action:async()=>{
+    await page.evaluate(()=>window.__chat.ack());
+    await page.waitForFunction(()=>window.__chat.failStop);
+    await page.getByRole('button',{name:'等待停止确认',exact:true}).waitFor();
+  }});
   assert.equal(await stop.isDisabled(),true);
   await readableLayout(page);
-  await page.evaluate(()=>window.__chat.failStop());
-  await page.getByRole('button',{name:'再次请求停止',exact:true}).waitFor();
+  await captureTransition(page,{from:'chat.turn.stopping',to:'chat.turn.stopUnknown',button:'停止结果未知',action:async()=>{
+    await page.evaluate(()=>window.__chat.failStop());
+    await page.getByRole('button',{name:'再次请求停止',exact:true}).waitFor();
+  }});
   assert.equal(await stop.innerText(),'再次停止');
   assert.equal(await page.getByTestId('agent-work-state').innerText(),'停止结果待确认');
   assert.equal(await composer.inputValue(),'正在编辑的下一条消息');
@@ -367,7 +403,29 @@ export async function frontendChatExperienceCases({check,out}){
  await check('chat-experience-round2-light-english-stop-contrast-and-keyboard',async page=>{
   await setup(page);await narrow(page);await page.evaluate(async()=>{const {setLanguage}=await import('/frontend/ui/i18n.ts');setLanguage('en');document.documentElement.dataset.theme='light';window.__chat.submits=0;const original=window.studio.invoke;window.studio.invoke=async(method,data)=>{if(method==='agent.rpc'&&data.method==='turn/start'){window.__chat.submits++;return new Promise(resolve=>window.__chat.ack=()=>resolve({turn:{id:'light-english-turn'}}));}if(method==='agent.rpc'&&data.method==='turn/interrupt'){window.__chat.rpc.push(data);return new Promise((_resolve,reject)=>window.__chat.failStop=()=>reject(Error('Synthetic stop result unconfirmed')));}return original(method,data);};return window.chatRender({width:320});});
   const samples=[];
-  async function inspect(state){await readableLayout(page);const sample=await page.getByTestId('agent-stop').evaluate((button,state)=>{const style=getComputedStyle(button),parse=value=>(value.match(/[\d.]+/g)||[]).slice(0,3).map(Number),blend=(a,b,opacity)=>a.map((value,i)=>value*opacity+b[i]*(1-opacity));let parent=button.parentElement,canvas;while(parent){const value=getComputedStyle(parent).backgroundColor;if(value!=='rgba(0, 0, 0, 0)'&&value!=='transparent'){canvas=parse(value);break;}parent=parent.parentElement;}canvas||=[255,255,255];const opacity=Number(style.opacity),foreground=blend(parse(style.color),canvas,opacity),background=blend(parse(style.backgroundColor),canvas,opacity),luminance=rgb=>rgb.map(value=>{const s=value/255;return s<=.04045?s/12.92:((s+.055)/1.055)**2.4;}).reduce((sum,value,i)=>sum+value*[.2126,.7152,.0722][i],0),a=luminance(foreground),b=luminance(background);return {state,text:button.innerText,color:style.color,background:style.backgroundColor,opacity,contrast:(Math.max(a,b)+.05)/(Math.min(a,b)+.05),disabled:button.disabled,overflow:button.scrollWidth-button.clientWidth};},state);samples.push(sample);assert(sample.overflow<=1);assert(sample.contrast>=(sample.disabled?3:4.5),JSON.stringify(sample));}
+  async function inspect(state){
+   await readableLayout(page);
+   const sample=await page.getByTestId('agent-stop').evaluate((button,state)=>{
+    const style=getComputedStyle(button);
+    function pixel(){const canvas=document.createElement('canvas');canvas.width=canvas.height=1;return canvas.getContext('2d',{willReadFrequently:true});}
+    const backdrop=pixel(),layer=pixel(),parents=[];
+    for(let parent=button.parentElement;parent;parent=parent.parentElement)parents.unshift(parent);
+    function paint(context,color){context.fillStyle=color;context.fillRect(0,0,1,1);}
+    paint(backdrop,'white');
+    for(const parent of parents)paint(backdrop,getComputedStyle(parent).backgroundColor);
+    const base=backdrop.getImageData(0,0,1,1);
+    function composite(withText){
+     backdrop.putImageData(base,0,0);layer.clearRect(0,0,1,1);
+     paint(layer,style.backgroundColor);if(withText)paint(layer,style.color);
+     backdrop.globalAlpha=Number(style.opacity);backdrop.drawImage(layer.canvas,0,0);
+     return [...backdrop.getImageData(0,0,1,1).data].slice(0,3);
+    }
+    const luminance=rgb=>rgb.map(channel=>{const value=channel/255;return value<=.04045?value/12.92:((value+.055)/1.055)**2.4;}).reduce((sum,value,i)=>sum+value*[.2126,.7152,.0722][i],0);
+    const foreground=composite(true),background=composite(false),a=luminance(foreground),b=luminance(background);
+    return {state,text:button.innerText,foreground,background,contrast:(Math.max(a,b)+.05)/(Math.min(a,b)+.05),disabled:button.matches(':disabled,[aria-disabled=true]'),overflow:button.scrollWidth-button.clientWidth};
+   },state);
+   samples.push(sample);assert(sample.overflow<=1);assert(sample.contrast>=4.5,JSON.stringify(sample));
+  }
   await page.getByTestId('agent-connect').click();await page.locator('.composer textarea').fill('Keep this draft while the stop is confirmed');await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>window.__chat.ack);await page.mouse.move(0,0);assert.equal(await page.getByTestId('agent-stop').innerText(),'Stop');await inspect('enabled');await snapshot(page,'chat-round2-light-english-stop');
   await page.getByTestId('agent-stop').focus();await page.keyboard.press('Enter');
   await page.getByRole('button',{name:'Confirming submission',exact:true}).waitFor();

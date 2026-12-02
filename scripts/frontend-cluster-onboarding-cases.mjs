@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {captureState,captureTransition} from './fsm/capture.mjs';
 
 const profile={id:'guide-resource',version:4,kind:'ssh',name:'Fixture research cluster',host:'fixture.invalid',username:'fixture',port:22,ssh_client:'ssh',mode:'interactive'};
 const target={project_id:'fixture-project',environment_id:'fixture-env',cluster_id:'fixture-scheduler',queue_target_id:'fixture-queue',queue:'short',scheduler:'slurm'};
@@ -47,6 +48,7 @@ async function mountGuide(page,{language='zh-CN',theme='dark',font=18,start='wel
      return {setups:[],targets:empty&&!f.projectSaved?[]:[target],...readySsh?{workfile_root:'/home/fixture/AIMatterLab/workfile',schedulers:[{id:target.cluster_id,name:'Fixture scheduler',scheduler:'slurm',queue:target.queue}]}:{}};
     }
     if(method==='tools.resource.discover'){
+     if(f.holdScan)await new Promise(resolve=>{f.finishScan=resolve;});
      if(++f.scans===1&&fail)throw Error('Fixture directory scan temporarily unavailable');
      return {directory:data.directory,truncated:false,candidates:[]};
     }
@@ -72,16 +74,128 @@ async function noDispatch(page){
 }
 
 export async function frontendClusterOnboardingCases({check,out}){
+ if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-guided-asset-and-resource-tools',async page=>{
+  await mountGuide(page,{start:'ready'});
+  const guide=page.getByTestId('setup-assistant'),back=page.getByTestId('setup-lesson');
+  await guide.locator('.setup-tour-start').press('Enter');
+  await captureTransition(page,{from:'setup.tour.assets',to:'setup.lesson.assets',button:'打开数据资产',action:async()=>{
+   await guide.getByRole('button',{name:'打开数据资产'}).press('Enter');await page.locator('[data-lesson=assets]').waitFor();
+   await page.locator('.guide-spotlight[data-ready=true]').waitFor();
+  }});
+  await back.press('Enter');await guide.waitFor();
+  await captureTransition(page,{from:'setup.ready',to:'setup.lesson.tools',button:'配置科学工具',action:async()=>{
+   await guide.getByTestId('setup-first-resource-tool').press('Enter');await page.getByTestId('resource-tool-setup').waitFor();await page.locator('.guide-spotlight[data-ready=true]').waitFor();
+  }});
+ });
+ for(const purpose of ['login','service'])if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-guided-ssh-'+purpose,async page=>{
+  await mountGuide(page,{start:'compute'});
+  const guide=page.getByTestId('setup-assistant');
+  await guide.getByRole('button',{name:/远程集群/}).click();
+  await guide.getByRole('button',{name:'配置 SSH 连接'}).press('Enter');const manager=page.getByTestId('compute-resource-manager');
+  const profile=manager.getByTestId('saved-compute-profile');await profile.waitFor();
+  if(purpose==='service'){
+   await profile.getByRole('button',{name:/编辑连接/}).press('Enter');
+   const editor=manager.getByTestId('compute-profile-editor');
+   await editor.locator('summary').filter({hasText:'高级：Python 环境'}).press('Enter');
+   await editor.getByTestId('compute-service-agent-help').press('Enter');
+   await page.locator('[data-lesson=ssh-service]').waitFor();
+   await page.waitForFunction(()=>document.querySelector('.composer textarea')?.value.includes('作业服务环境'));
+   await captureState(page,'setup.lesson.service','从已保存目标进入环境协助，服务课节与待发送的草稿同时可见');
+  }else{
+   await page.evaluate(()=>{
+    const f=window.__test,original=window.studio.invoke;
+    const pending={schemaVersion:2,profileId:'guide-resource',profileVersion:4,connectionId:'fixture-login',status:'authenticating',authentication:'pending',capabilities:{multiplex:false,manualHandoff:true},terminalSessionIds:[],serviceIds:[],revision:1};
+    window.studio.invoke=async(method,data)=>{
+     if(method==='compute.sshConnection.list')return {connections:f.guideOpened?[pending]:[]};
+     if(method==='compute.sshConnection.open'){f.guideOpened=true;return {...pending,loginRequestId:data.requestId};}
+     if(method==='compute.sshConnection.loginStatus')return {connection:pending,login:{status:'waiting_authentication'}};
+     if(method==='compute.sshConnection.authRead')return {...pending,state:pending,cursor:1,output:data.cursor?'':'Synthetic SSH lesson login prompt',dropped:false};
+     if(method==='compute.sshConnection.authResize')return {resized:true};
+     return original(method,data);
+    };
+   });
+   await profile.getByRole('button',{name:'交互式登录',exact:true}).press('Enter');
+   await page.locator('[data-lesson=ssh-login]').waitFor();
+   await page.getByRole('region',{name:'SSH 登录终端'}).locator('.xterm-rows').getByText('Synthetic SSH lesson login prompt',{exact:false}).waitFor();
+   await captureState(page,'setup.lesson.login','已保存的 SSH 连接进入人工登录，原私有终端、引导及返回控件可见');
+  }
+ });
+ if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-guide-first-load',async page=>{
+  await page.evaluate(()=>{
+   const original=window.studio.invoke;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='state'){
+     await new Promise(resolve=>window.__test.finishGuideLoad=resolve);
+     return {...await original(method,data),setupGuide:{page:'welcome',directory:'C:/fixture/profile',directoryKind:'profile'}};
+    }
+    return original(method,data);
+   };
+   return window.renderTest('App');
+  });
+  await page.waitForFunction(()=>!!window.__test.finishGuideLoad);
+  await captureTransition(page,{from:'setup.entry',to:'setup.welcome',button:'读取欢迎进度',action:async()=>{
+   await page.evaluate(()=>window.__test.finishGuideLoad());await page.getByRole('heading',{name:'欢迎使用 AIMatterLab'}).waitFor();
+  }});
+ });
+ if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-onboarding-preferences-and-lessons',async page=>{
+  await mountGuide(page,{start:'welcome'});
+  const guide=page.getByTestId('setup-assistant'),edge=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
+  await guide.getByRole('heading',{name:'欢迎使用 AIMatterLab'}).waitFor();
+  await page.evaluate(()=>{
+   const original=window.studio.invoke;let attempts=0;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='onboarding.progress'&&data.page==='agent'){
+     const n=++attempts;await new Promise(resolve=>window.__test.finishGuidePage=resolve);
+     if(n===1)throw Error('Fixture progress save unavailable');
+    }
+    return original(method,data);
+   };
+  });
+  const next=guide.getByRole('button',{name:'继续',exact:true}),fail=guide.getByRole('alert');
+  const start=async()=>{await page.evaluate(()=>window.__test.finishGuidePage=null);await next.click();await page.waitForFunction(()=>!!window.__test.finishGuidePage);};
+  const finish=()=>page.evaluate(()=>window.__test.finishGuidePage());
+  await edge('setup.welcome','setup.pending','继续',start);
+  await edge('setup.pending','setup.error','提交失败',async()=>{await finish();await fail.getByText('Fixture progress save unavailable').waitFor();});
+  await edge('setup.error','setup.pending','重新操作',start);
+  await edge('setup.pending','setup.agent','助手偏好或助手页提交成功',async()=>{await finish();await guide.getByRole('heading',{name:'选择你的 AI 助手'}).waitFor();});
+  const dialog=page.getByRole('dialog',{name:/账号与 API/});
+  await edge('setup.agent','setup.account','配置账号',async()=>{await guide.getByRole('button',{name:'配置账号',exact:true}).click();await dialog.waitFor();});
+  await edge('setup.account','setup.agent','关闭账号配置',async()=>{
+   const tip=page.getByTestId('guide-spotlight');
+   if(await tip.isVisible())await tip.getByRole('button',{name:'关闭提示'}).press('Enter');
+   await dialog.getByRole('button',{name:'关闭',exact:true}).first().press('Enter');await dialog.waitFor({state:'detached'});
+  });
+  await edge('setup.agent','setup.lesson.model','试发一条消息',async()=>{
+   await guide.getByRole('button',{name:'试发一条消息'}).press('Enter');await page.locator('[data-lesson="model-test"]').waitFor();
+  });
+  const back=page.getByTestId('setup-lesson');
+  const returnToGuide=async()=>{await back.press('Enter');await guide.waitFor();};
+  await edge('setup.lesson.model','setup.agent','返回引导',returnToGuide);
+  await next.press('Enter');await guide.getByRole('heading',{name:'在哪里运行计算？'}).waitFor();
+  await captureState(page,'setup.compute','计算位置选择及恢复集群课节入口');
+  await guide.getByRole('button',{name:/远程集群/}).click();
+  await guide.getByTestId('setup-resume-cluster').waitFor();
+  await captureState(page,'setup.cluster.resume','此 SSH 目标已有课节记录，显示继续集群实操');
+  await guide.getByRole('button',{name:'稍后配置',exact:true}).press('Enter');await guide.getByRole('heading',{name:'开始使用工作台'}).waitFor();
+  await edge('setup.ready','setup.ready.checks','验证计算环境',async()=>{
+   await guide.getByRole('button',{name:'验证计算环境'}).click();await guide.getByLabel('选择安装短例').waitFor();
+  });
+  await edge('setup.ready.checks','setup.lesson.check','在对话中准备短例',async()=>{
+   await guide.getByRole('button',{name:'在对话中准备短例'}).press('Enter');await page.locator('[data-lesson="short-check"]').waitFor();
+  });
+  await edge('setup.lesson.check','setup.ready','返回引导',returnToGuide);
+  await edge('setup.ready','setup.lesson.terminal','用对话练习终端操作',async()=>{
+   await guide.getByTestId('setup-terminal-practice').press('Enter');await page.locator('[data-lesson="ssh-terminal-practice"]').waitFor();
+  });
+  await edge('setup.lesson.terminal','setup.ready','返回引导',returnToGuide);
+ });
  await check('setup-spotlight-preserves-modal-close',async page=>{
   await page.setViewportSize({width:1024,height:768});
   await mountGuide(page,{language:'en',font:20,start:'ready'});
   const guide=page.getByTestId('setup-assistant');
   await guide.getByTestId('setup-first-resource-tool').click();
-  await guide.getByTestId('setup-tool-fresh').click();
   const dialog=page.getByRole('dialog',{name:'Set up resource tools',exact:true});
-  await dialog.getByTestId('resource-tool-target').waitFor();
-  const spotlight=page.locator('.guide-spotlight[data-ready="true"][data-target="resource-tool-setup"][data-docked="true"]');
-  await spotlight.waitFor();
+  await page.locator('.guide-spotlight[data-ready="true"][data-step="resource-tools"][data-modal="true"]').waitFor();
   const close=dialog.getByRole('button',{name:'Close',exact:true});
   assert.equal(await close.evaluate(element=>{
    const {x,y,width,height}=element.getBoundingClientRect();
@@ -100,29 +214,34 @@ export async function frontendClusterOnboardingCases({check,out}){
    const labels=copy[language],guide=page.getByTestId('setup-assistant');
    await guide.getByRole('button',{name:language==='en'?'English':'简体中文',exact:true}).press('Enter');
    await guide.getByRole('heading',{name:labels.welcome,exact:true}).waitFor();
+   await captureState(page,'setup.welcome','引导的界面语言、主题和本地目录选择');
    await guide.getByRole('button',{name:labels[theme],exact:true}).press('Enter');
    await page.waitForFunction(({theme,language,font})=>document.documentElement.dataset.theme===theme&&document.documentElement.lang===language&&Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize)-font)<.1,{theme,language,font});
    await guide.getByRole('button',{name:labels.next,exact:true}).press('Enter');
    await guide.getByRole('heading',{name:labels.agent,exact:true}).waitFor();
+   await captureState(page,'setup.agent','选择 AI 助手，当前服务商被明确选中');
    assert.equal(await page.locator('#setup-heading').evaluate(el=>el===document.activeElement),true);
    await guide.getByRole('button',{name:labels.later,exact:true}).press('Enter');
    await guide.getByRole('heading',{name:labels.compute,exact:true}).waitFor();
+   await captureState(page,'setup.compute','选择本地 WSL、远程集群或稍后连接');
    await guide.getByRole('button',{name:labels.remote}).press('Enter');
    const later=guide.getByRole('button',{name:labels.later,exact:true});
    await visibleInWindow(later);await later.press('Enter');
    await guide.getByRole('heading',{name:labels.ready,exact:true}).waitFor();
-   await guide.getByTestId('setup-first-resource-tool').press('Enter');
-   await Promise.all(['fresh','existing','custom'].map(value=>guide.getByTestId('setup-tool-'+value).waitFor()));
-   const opener=guide.getByTestId('setup-tool-'+route);
+   await captureState(page,'setup.ready','引导完成页显示科学工具、环境及练习入口');
+   const opener=guide.getByTestId('setup-first-resource-tool');
    await visibleInWindow(opener);await opener.press('Enter');
 
    const spotlight=page.getByTestId('guide-spotlight'),dismiss=spotlight.getByRole('button',{name:labels.dismiss,exact:true});
    const dialog=page.getByRole('dialog',{name:labels.setup,exact:true});
    await dismiss.waitFor();await visibleInWindow(spotlight.locator('.guide-focus-tip'));
+   await captureState(page,'setup.lesson.spotlight','资源工具窗口上的定位提示');
    await dismiss.focus();await page.keyboard.press('Tab');
    assert.equal(await dialog.evaluate(el=>el.contains(document.activeElement)&&!document.activeElement?.closest('.guide-spotlight')),true);
    await page.keyboard.press('Escape');await spotlight.waitFor({state:'hidden'});
-   await dialog.getByTestId('resource-tool-target').waitFor();
+   await captureTransition(page,{from:'app.resourceTool',to:'app.rt.'+route,button:{fresh:'安装新工具',existing:'我已有提交脚本',custom:'接入其他软件'}[route],action:async()=>{
+    await dialog.getByTestId('resource-tool-'+route).press('Enter');await dialog.getByTestId('resource-tool-target').waitFor();
+   }});
    assert.equal(await dialog.getByTestId('resource-tool-'+route).getAttribute('aria-pressed'),'true');
    assert.match(await dialog.innerText(),/Fixture research cluster/);
    assert.equal(await dialog.getByTestId('resource-tool-argv').isVisible(),false);
@@ -135,7 +254,7 @@ export async function frontendClusterOnboardingCases({check,out}){
    assert.equal(await page.evaluate(()=>document.activeElement?.closest('[data-testid="resource-tool-manual"]')?.tagName==='DETAILS'&&document.activeElement.tagName==='SUMMARY'),true,await page.evaluate(()=>document.activeElement?.outerHTML.slice(0,200)));
    await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
    await page.getByTestId('setup-lesson').press('Enter');await opener.waitFor();
-   await page.waitForFunction(testId=>document.activeElement?.getAttribute('data-testid')===testId,'setup-tool-'+route);
+   await page.waitForFunction(()=>document.activeElement?.getAttribute('data-testid')==='setup-first-resource-tool');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    await noDispatch(page);
   });
@@ -144,30 +263,48 @@ export async function frontendClusterOnboardingCases({check,out}){
  await check('cluster-novice-experience-empty-library-scan-errors-and-scheduler-return',async page=>{
   await page.setViewportSize({width:630,height:720});
   await mountGuide(page,{start:'ready',empty:true,fail:true});
-  await page.getByTestId('setup-first-resource-tool').click();await page.getByTestId('setup-tool-existing').click();
+  await page.getByTestId('setup-first-resource-tool').click();
   const spotlight=page.getByTestId('guide-spotlight');
   await spotlight.getByRole('button',{name:'关闭提示',exact:true}).click();
-  const dialog=page.getByRole('dialog',{name:'配置资源工具',exact:true}),failure=dialog.getByRole('alert');
+  const dialog=page.getByRole('dialog',{name:'配置资源工具',exact:true}),failure=dialog.locator('.aml-error-state');
+  await failure.locator('summary').click();
   await failure.getByText('Fixture tool library temporarily unavailable').waitFor();
   await failure.getByRole('button',{name:'刷新状态'}).click();
-  await dialog.getByText(/没有可用的测试目标/).waitFor();
+  await dialog.getByTestId('resource-tool-existing').click();
+  await dialog.getByRole('heading',{name:'没有可用的测试目标',exact:true}).waitFor();
   assert.equal(await dialog.getByTestId('resource-tool-target').count(),0);
   await visibleInWindow(dialog.getByTestId('resource-tool-configure-project'));
   await dialog.getByTestId('resource-tool-scan-path').fill('/home/fixture/scripts');
-  const scan=dialog.getByTestId('resource-tool-scan');await scan.click();
-  await failure.getByText('Fixture directory scan temporarily unavailable').waitFor();
-  await scan.click();await dialog.getByText('在此目录中没有找到可登记的脚本。',{exact:true}).waitFor();
+  const scan=dialog.getByTestId('resource-tool-scan');
+  const scanFrom=async from=>{
+   await page.evaluate(()=>{window.__test.holdScan=true;window.__test.finishScan=null;});
+   await captureTransition(page,{from,to:'app.rt.scanning',button:'扫描脚本',action:async()=>{
+    await scan.click();await page.waitForFunction(()=>!!window.__test.finishScan);
+    assert.equal(await scan.getAttribute('aria-busy'),'true');
+   }});
+  };
+  const finishScan=()=>page.evaluate(()=>{window.__test.holdScan=false;window.__test.finishScan();});
+  await scanFrom('app.rt.existing');
+  await captureTransition(page,{from:'app.rt.scanning',to:'app.rt.scanError',button:'扫描失败',action:async()=>{
+   await finishScan();await failure.locator('summary').click();await failure.getByText('Fixture directory scan temporarily unavailable').waitFor();
+  }});
+  await scanFrom('app.rt.scanError');
+  await captureTransition(page,{from:'app.rt.scanning',to:'app.rt.existing',button:'扫描完成',action:async()=>{
+   await finishScan();await dialog.getByText('在此目录中没有找到可登记的脚本。',{exact:true}).waitFor();
+  }});
   assert.equal(await dialog.getByTestId('resource-tool-scan-path').inputValue(),'/home/fixture/scripts');
   await dialog.getByTestId('resource-tool-manual').locator('summary').click();
   assert.equal(await dialog.getByTestId('resource-tool-plan').isDisabled(),true);
+  await captureState(page,'app.rt.manual','展开当前资源的手动配置表单，尚无可用的测试目标');
   await dialog.getByTestId('resource-tool-manual').locator('summary').click();
   await page.screenshot({path:path.join(out,'cluster-novice-empty-retry.png')});
   await dialog.getByTestId('resource-tool-configure-scheduler').click();
   const service=page.getByTestId('ssh-service-settings');await service.waitFor();
+  await captureState(page,'ops.chooser.service','原资源的作业服务设置');
   assert.match(await service.innerText(),/Fixture research cluster/);
   await page.keyboard.press('Escape');await dialog.waitFor();
   assert.equal(await dialog.getByTestId('resource-tool-existing').getAttribute('aria-pressed'),'true');
-  await dialog.getByText(/没有可用的测试目标/).waitFor();
+  await dialog.getByRole('heading',{name:'没有可用的测试目标',exact:true}).waitFor();
   assert.equal(await dialog.getByTestId('resource-tool-scan-path').inputValue(),'/home/fixture/scripts');
   await dialog.getByText('在此目录中没有找到可登记的脚本。',{exact:true}).waitFor();
   const calls=await page.evaluate(()=>window.__test.calls);
@@ -179,10 +316,10 @@ export async function frontendClusterOnboardingCases({check,out}){
  await check('cluster-novice-experience-unconfigured-first-use',async page=>{
   await page.setViewportSize({width:630,height:720});
   await mountGuide(page,{start:'ready',withoutProfile:true,language:'en',theme:'light'});
-  await page.getByTestId('setup-first-resource-tool').click();await page.getByTestId('setup-tool-custom').click();
+  await page.getByTestId('setup-first-resource-tool').click();
   const console=page.getByTestId('compute-resource-console');await console.waitFor();
   await console.getByText('No saved compute connections',{exact:true}).waitFor();
-  await page.getByTestId('setup-lesson').click();await page.getByTestId('setup-tool-custom').waitFor();
+  await page.getByTestId('setup-lesson').click();await page.getByTestId('setup-first-resource-tool').waitFor();
   assert.equal(await page.getByTestId('resource-tool-setup').count(),0);
   await noDispatch(page);
  });
@@ -191,9 +328,10 @@ export async function frontendClusterOnboardingCases({check,out}){
   await page.setViewportSize({width:1024,height:768});
   await mountGuide(page,{start:'ready',font:24,empty:true,readySsh:true});
   await page.waitForFunction(()=>window.__test.calls.some(c=>c.method==='worker.request'&&c.data.method==='GET'&&c.data.target==='/api/projects'));
-  await page.getByTestId('setup-first-resource-tool').click();await page.getByTestId('setup-tool-fresh').click();
+  await page.getByTestId('setup-first-resource-tool').click();
   await page.getByTestId('guide-spotlight').getByRole('button',{name:'关闭提示',exact:true}).click();
   const tools=page.getByRole('dialog',{name:'配置资源工具',exact:true});
+  await tools.getByTestId('resource-tool-fresh').click();
   await tools.getByTestId('resource-tool-description').fill('Install the reviewed fixture program.');
   await tools.getByTestId('resource-tool-configure-project').click();
   const projectList=page.getByTestId('project-management');await projectList.getByTestId('new-project').click();
@@ -291,23 +429,24 @@ export async function frontendClusterOnboardingCases({check,out}){
   const input=page.getByTestId('resource-workspace-path'),confirm=page.getByTestId('resource-workspace-confirm'),preview=page.getByTestId('resource-workspace-preview');
   const spotlight=page.getByTestId('guide-spotlight');
   const highlighted=target=>page.waitForFunction(target=>document.querySelector('.guide-spotlight[data-ready="true"]')?.dataset.target===target,target);
-  await highlighted('ssh-workspace-path');
+  await highlighted('ssh-workspace-confirm');
+  await captureState(page,'setup.lesson.workspace','实际工作区确认窗口，指引定位至可用的确认按钮');
   assert.equal(await confirm.isEnabled(),true);
+  assert.equal(await preview.innerText(),'重新核对');
   assert.deepEqual(await page.evaluate(()=>window.__workspaceInput.calls),[]);
   await input.click();
   assert.equal(await input.evaluate(element=>element===document.activeElement),true);
   await input.fill('~/custom');
-  assert.equal(await confirm.isDisabled(),true);
-  assert.equal(await confirm.getAttribute('data-guide-target'),null);
-  await preview.click();
+  assert.equal(await confirm.count(),0);
+  await highlighted('ssh-workspace-path');
+  await input.press('Enter');
   await page.getByText('/home/fixture/custom',{exact:true}).waitFor();
   await highlighted('ssh-workspace-confirm');
   assert.equal(await input.getAttribute('data-guide-target'),null);
   assert.equal(await preview.getAttribute('data-guide-target'),null);
   await input.fill('~/another');
   await highlighted('ssh-workspace-path');
-  assert.equal(await confirm.isDisabled(),true);
-  assert.equal(await confirm.getAttribute('data-guide-target'),null);
+  assert.equal(await confirm.count(),0);
   await input.fill('~/custom');
   await preview.click();
   await highlighted('ssh-workspace-confirm');

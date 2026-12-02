@@ -12,7 +12,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 from studio_worker.tools.adapters import Adapter, ENGINES
+from studio_worker.compute.run_rejection import run_preflight
 from studio_worker.compute.service import Service
+from studio_worker.infrastructure.run_state import valid_run_revision
 from studio_worker.transport.runtime_projection import result_for_agent
 from studio_worker.tools.templates import build_bias
 from studio_worker.transport.task_schema import STEP_SCHEMA, validate_task
@@ -62,12 +64,22 @@ def gpu_inventory(run=subprocess.run):
     return parse_gpu_rows(result.stdout)
 
 
-def cancel_options(data):
-    if 'require_known' not in data:
-        return {}
-    if data['require_known'] is not True:
-        raise ValueError('Known status guard requires an explicit true value')
-    return {'require_known': True}
+def run_action_options(data, *, cancel=False):
+    options = {}
+    with run_preflight():
+        if 'expected_revision' in data:
+            if not valid_run_revision(data['expected_revision']):
+                raise ValueError('Expected run revision must be a nonnegative safe integer')
+            options['expected_revision'] = data['expected_revision']
+        if cancel and 'require_known' in data:
+            if data['require_known'] is not True:
+                raise ValueError('Known status guard requires an explicit true value')
+            options['require_known'] = True
+    return options
+
+
+def run_view(run):
+    return {"action_revision": 0, **run}
 
 
 def dispatch(service, method, path, data, admin=False):
@@ -152,6 +164,7 @@ def dispatch(service, method, path, data, admin=False):
     if method == "GET":
         if path == "/api/health":
             value = {"name": "gpu-sampling-studio", "product_name": "AIMatterLab", "version": "0.18.8", "root": str(service.root), "runtime":str(WORKER_ROOT), "execution_policy":"desktop-review-v1", "tool_configuration_schema":1, "tool_workflow_schema":1, "managed_schedule_schema":1, "managed_run_action_schema":1, "managed_submit_monitor_schema":1}
+            value["run_action_revision_schema"] = 1
             value["roadmap_execution_schema"]=1
             value["roadmap_definition_schema"]=2
             if getattr(service, 'ssh_service_mode', False):
@@ -192,7 +205,7 @@ def dispatch(service, method, path, data, admin=False):
         if path == "/api/cluster-drafts":
             return store.list("cluster-draft")
         if path == "/api/runs":
-            return store.runs()
+            return [run_view(run) for run in store.runs()]
         if path == "/api/events":
             return store.events(data.get("after", 0))
         if path == "/api/engines":
@@ -362,16 +375,17 @@ def dispatch(service, method, path, data, admin=False):
         return service.clusters.browse(data["project_id"],data["cluster_id"],data.get("relative",""),data.get("root_index",0),data.get("offset",0))
     if path=="/api/cluster/revise":
         if not admin:raise PermissionError("Desktop revision required")
-        return service.clusters.revise(data["run_id"],data["changes"])
+        return service.clusters.revise(data["run_id"], data["changes"], **run_action_options(data))
     if path == '/api/cluster/submit' and 'managed_monitor' in data:
         if not admin:
             raise PermissionError('Managed submission requires the desktop resource channel')
-        if set(data) != {'run_id', 'managed_monitor'} or not isinstance(data['managed_monitor'], dict):
+        if set(data) - {'run_id', 'managed_monitor', 'expected_revision'} or not isinstance(data['managed_monitor'], dict):
             raise ValueError('Use the managed submission schema')
-        return service.clusters.submit(data['run_id'], monitor=data['managed_monitor'])
+        return service.clusters.submit(data['run_id'], monitor=data['managed_monitor'], **run_action_options(data))
     if path in ("/api/cluster/validate","/api/cluster/submit","/api/cluster/cancel"):
         action=path.rsplit("/",1)[-1]
-        return getattr(service.clusters,action)(data["run_id"], **(cancel_options(data) if action == 'cancel' else {}))
+        options = run_action_options(data, cancel=action == 'cancel') if action != 'validate' else {}
+        return getattr(service.clusters, action)(data["run_id"], **options)
     if path=="/api/cluster/status":
         return service.clusters.poll(data["run_id"])
     if path=='/api/cluster/observation':
@@ -399,11 +413,11 @@ def dispatch(service, method, path, data, admin=False):
     if path == "/api/runs/prepare":
         spec = dict(data["spec"])
         spec["origin"] = "desktop" if admin else "agent"
-        return service.prepare(spec)
+        return run_view(service.prepare(spec))
     if path == "/api/run/revise":
         if not admin:
             raise PermissionError("Only the desktop user can revise reviewed inputs")
-        return service.revise(data["run_id"], data["spec"], data.get("edits", {}))
+        return run_view(service.revise(data["run_id"], data["spec"], data.get("edits", {}), **run_action_options(data)))
     if path == "/api/run/environment-identity":
         if not admin:raise PermissionError("Only the desktop human review can read immutable run environment identity")
         from studio_worker.compute.run_environment_identity import run_environment_identity
@@ -411,11 +425,11 @@ def dispatch(service, method, path, data, admin=False):
     if path == "/api/run/input":
         return service.input_file(data["run_id"], data["name"])
     if path == "/api/run/reconcile":
-        return service.resolve_unknown(data["run_id"])
+        return run_view(service.resolve_unknown(data["run_id"]))
     if path.startswith("/api/run/"):
         action, identifier = path.rsplit("/", 1)[1], data["run_id"]
         if action == "status":
-            return store.run(identifier)
+            return run_view(store.run(identifier))
         if action == "log":
             return service.log(identifier, data.get("offset", 0))
         if action == "file":
@@ -423,11 +437,12 @@ def dispatch(service, method, path, data, admin=False):
         if action == "export":
             return service.export(identifier)
         if action == "resume":
-            return service.resume(identifier, data["parameters"])
+            return run_view(service.resume(identifier, data["parameters"], **run_action_options(data)))
         if action == "collect":
             return service.collect(identifier, data.get("names"))
         if action in ("validate", "submit", "cancel"):
-            return getattr(service, action)(identifier, **(cancel_options(data) if action == 'cancel' else {}))
+            options = run_action_options(data, cancel=action == 'cancel') if action != 'validate' else {}
+            return run_view(getattr(service, action)(identifier, **options))
     if path == "/api/structures/suggest":
         return service.inspect(data["project_id"],data["environment_id"],data["path"],"suggest",intent=data.get("intent",{}))
     if path == "/api/inspect":

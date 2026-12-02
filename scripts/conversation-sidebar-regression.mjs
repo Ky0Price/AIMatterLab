@@ -20,6 +20,10 @@ if(many){for(let i=0;i<32;i++)f.groups.push({id:'group-'+i,name:'额外项目 '+
 const changed=(id,patch)=>{const c=f.conversations.find(c=>c.id===id);if(!c)throw Error('Unknown synthetic conversation '+id);Object.assign(c,patch);return structuredClone(c);};
 window.studio={onEvent:fn=>{f.events.push(fn);return()=>{f.events=f.events.filter(v=>v!==fn);};},invoke:async(method,data)=>{
  f.calls.push({method,data});
+ if(method==='codex.envImport.pending'||method==='compute.terminalApproval.pending')return null;
+ if(method==='conversation.activity.list')return [];
+ if(method==='compute.managed.snapshot')return {resources:[],conversations:[],sources:[]};
+ if(method==='updates.status')return {phase:'disabled'};
  if(method==='state')return {settings:structuredClone(f.settings),threads:[],ssh:[]};
  if(method==='settings'){Object.assign(f.settings,data);return structuredClone(f.settings);}
  if(method==='conversation.list')return structuredClone(f.conversations);
@@ -68,7 +72,7 @@ app.on('window-all-closed',()=>app.quit());`);
  async function check(name,fn,{query='',viewport={width:1280,height:840}}={}){
   if(process.env.STUDIO_SIDEBAR_FILTER&&!new RegExp(process.env.STUDIO_SIDEBAR_FILTER).test(name))return;
   let context,p;
-  try{context=await browser.newContext({viewport});p=await context.newPage();p.setDefaultTimeout(6000);await p.route('**/*',route=>route.request().url().startsWith(base)?route.continue():route.abort());await p.goto(url+query);await trigger(p,'项目内的会话').waitFor();await p.waitForFunction(()=>document.documentElement.dataset.theme===window.fixture.settings.theme);await fn(p);await noOperations(p);
+  try{context=await browser.newContext({viewport});p=await context.newPage();p.setDefaultTimeout(6000);await p.route('**/*',route=>route.request().url().startsWith(base)?route.continue():route.abort());await p.goto(url+query,{timeout:30000});if(viewport.width<1180)await p.getByTestId('open-conversation-history').click();await trigger(p,'项目内的会话').waitFor();await p.waitForFunction(()=>document.documentElement.dataset.theme===window.fixture.settings.theme);await fn(p);await noOperations(p);
    let isolation;
    if(electron){isolation=await context.application.evaluate(({BrowserWindow})=>{const preferences=BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();return {sandbox:preferences.sandbox,contextIsolation:preferences.contextIsolation,nodeIntegration:preferences.nodeIntegration,preload:preferences.preload||null};});assert.deepEqual(isolation,{sandbox:true,contextIsolation:true,nodeIntegration:false,preload:null});assert.deepEqual(await p.evaluate(()=>({require:typeof window.require,process:typeof window.process})),{require:'undefined',process:'undefined'});}
    checks.push({name,status:'passed',...(isolation?{isolation}:{})});}
@@ -108,7 +112,7 @@ app.on('window-all-closed',()=>app.quit());`);
    await open(p);await p.getByRole('menuitem',{name:'置顶',exact:true}).click();await p.waitForFunction(()=>window.fixture.conversations.find(c=>c.id==='codex:project').pinned);assert.equal(await p.locator('.conversation-project').filter({hasText:'模拟研究'}).locator('.conversation-item').filter({hasText:'项目内的会话'}).count(),0);await open(p);await p.getByRole('menuitem',{name:'取消置顶',exact:true}).click();await p.waitForFunction(()=>!window.fixture.conversations.find(c=>c.id==='codex:project').pinned);assert.equal(await p.evaluate(()=>window.fixture.conversations.find(c=>c.id==='codex:project').groupId),'research');
   });
   await check('move-project-back-and-choose',async p=>{
-   await open(p);await p.getByRole('menuitem',{name:'移动会话到项目 · 项目内的会话',exact:true}).click();const current=p.getByRole('menuitemradio',{name:'模拟研究',exact:true});await current.waitFor();assert.equal(await current.getAttribute('aria-checked'),'true');await p.keyboard.press('ArrowLeft');await p.getByRole('menuitem',{name:'重命名会话 · 项目内的会话',exact:true}).waitFor();await p.getByRole('menuitem',{name:'移动会话到项目 · 项目内的会话',exact:true}).click();await p.getByRole('menuitemradio',{name:'结果分析',exact:true}).click();await p.waitForFunction(()=>window.fixture.conversations.find(c=>c.id==='codex:project').groupId==='analysis');assert.equal(await menu(p).count(),0);assert.equal(await p.locator('.conversation-project').filter({hasText:'结果分析'}).locator('.conversation-item').filter({hasText:'项目内的会话'}).count(),1);
+   await open(p);await p.getByRole('menuitem',{name:'移动会话到分组 · 项目内的会话',exact:true}).click();const current=p.getByRole('menuitemradio',{name:'模拟研究',exact:true});await current.waitFor();assert.equal(await current.getAttribute('aria-checked'),'true');await p.keyboard.press('ArrowLeft');await p.getByRole('menuitem',{name:'重命名会话 · 项目内的会话',exact:true}).waitFor();await p.getByRole('menuitem',{name:'移动会话到分组 · 项目内的会话',exact:true}).click();await p.getByRole('menuitemradio',{name:'结果分析',exact:true}).click();await p.waitForFunction(()=>window.fixture.conversations.find(c=>c.id==='codex:project').groupId==='analysis');assert.equal(await menu(p).count(),0);assert.equal(await p.locator('.conversation-project').filter({hasText:'结果分析'}).locator('.conversation-item').filter({hasText:'项目内的会话'}).count(),1);
   });
   await check('delete-keeps-confirmation-and-cancel',async p=>{
    await open(p);await p.getByRole('menuitem',{name:'删除对话 · 项目内的会话',exact:true}).click();let dialog=p.getByRole('dialog',{name:'删除对话',exact:true});await dialog.waitFor();assert.equal(await p.evaluate(()=>window.fixture.calls.filter(c=>c.method==='conversation.delete').length),0);await dialog.getByRole('button',{name:'取消',exact:true}).click();await open(p);await p.getByRole('menuitem',{name:'删除对话 · 项目内的会话',exact:true}).click();dialog=p.getByRole('dialog',{name:'删除对话',exact:true});await dialog.getByRole('button',{name:'确认删除',exact:true}).click();await p.waitForFunction(()=>!window.fixture.conversations.some(c=>c.id==='codex:project'));assert.equal(await p.evaluate(()=>window.fixture.calls.filter(c=>c.method==='conversation.delete').length),1);assert.equal(await trigger(p,'项目内的会话').count(),0);
@@ -117,11 +121,20 @@ app.on('window-all-closed',()=>app.quit());`);
    const target=trigger(p,'滚动会话 23');await target.scrollIntoViewIfNeeded();await target.click();await menu(p).waitFor();await bounded(p);const overflow=await menu(p).evaluate(e=>e.scrollWidth>e.clientWidth+1);assert.equal(overflow,false);await p.screenshot({path:path.join(out,'popover-large-narrow.png')});
   },{query:'?large&many&theme=light&sidebar=210',viewport:{width:760,height:620}});
   await check('long-titles-project-list-scroll',async p=>{
-   const title='很长的无项目会话名称'.repeat(20);await trigger(p,title).scrollIntoViewIfNeeded();await open(p,title);await p.getByRole('menuitem',{name:'移动会话到项目 · '+title,exact:true}).click();await bounded(p);const last=p.getByRole('menuitemradio',{name:'额外项目 31 长项目名称',exact:true});await last.scrollIntoViewIfNeeded();await last.click();await p.waitForFunction(()=>window.fixture.conversations.find(c=>c.id==='codex:loose').groupId==='group-31');assert.equal(await menu(p).count(),0);assert.equal(await p.locator('[data-testid="conversation-sidebar"]').evaluate(e=>e.scrollWidth>e.clientWidth+1),false);
+   const title='很长的无项目会话名称'.repeat(20);await trigger(p,title).scrollIntoViewIfNeeded();await open(p,title);await p.getByRole('menuitem',{name:'移动会话到分组 · '+title,exact:true}).click();await bounded(p);const last=p.getByRole('menuitemradio',{name:'额外项目 31 长项目名称',exact:true});await last.scrollIntoViewIfNeeded();await last.click();await p.waitForFunction(()=>window.fixture.conversations.find(c=>c.id==='codex:loose').groupId==='group-31');assert.equal(await menu(p).count(),0);assert.equal(await p.locator('.conversation-sidebar:visible').evaluate(e=>e.scrollWidth>e.clientWidth+1),false);
   },{query:'?many&long&sidebar=210',viewport:{width:900,height:680}});
   await check('scroll-and-resize-dismiss',async p=>{
-   await open(p);await p.getByTestId('conversation-sidebar').evaluate(e=>e.dispatchEvent(new Event('scroll')));await p.waitForFunction(()=>!document.querySelector('.conversation-popover'));await open(p);await resize(p,{width:1100,height:700});await p.waitForFunction(()=>!document.querySelector('.conversation-popover'));
-  });
+   await open(p);
+   const list=p.getByTestId('conversation-sidebar');
+   const moved=await list.evaluate(element=>{
+    const start=element.scrollTop;
+    element.scrollTop+=start>24?-24:24;
+    return element.scrollTop!==start;
+   });
+   assert(moved,'the conversation list must actually scroll');
+   await menu(p).waitFor({state:'hidden'});
+   await open(p);await resize(p,{width:1100,height:700});await menu(p).waitFor({state:'hidden'});
+  },{query:'?many'});
  }finally{const report={scope:electron?'Actual isolated Electron renderer driven by Playwright mouse/keyboard input with synthetic IPC; no physical Windows capture, packaged application, backend, SSH, model or scientific validation.':'Current App browser renderer with synthetic IPC; no native/SSH/model/scientific validation.',checks};await fs.writeFile(path.join(out,'results-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json'),JSON.stringify(report,null,2));await fs.writeFile(path.join(out,'results.json'),JSON.stringify(report,null,2));if(browser)await browser.close();await server.close();}
  console.log(JSON.stringify(checks,null,2));if(checks.some(c=>c.status==='failed'))process.exitCode=1;
 }

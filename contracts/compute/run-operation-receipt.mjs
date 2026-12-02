@@ -3,6 +3,11 @@ const operationStates=new Set(['not_started','read_started','unconfirmed']);
 export const executionNotStartedPrefix='execution_not_started: ';
 export const observedClusterJobId=value=>typeof value==='string'&&/^[0-9]{1,40}$/.test(value);
 
+/** Older workers omit action_revision; send only a revision the worker actually observed. */
+export function observedRunRevision(revision){
+ return Number.isSafeInteger(revision)&&revision>=0?{expected_revision:revision}:{};
+}
+
 export function runOperationFailure(value){
  if(!failureStatuses.has(value?.status)||!operationStates.has(value.operation_state)||
     typeof value.code!=='string'||!/^[a-z][a-z0-9_]{0,79}$/.test(value.code)||typeof value.message!=='string')return null;

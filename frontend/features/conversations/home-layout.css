@@ -220,7 +220,7 @@
     line-height: 1.4;
   }
 
-  .home-page .home-row:hover:not(:disabled) {
+  .home-page button.home-row:hover:not(:disabled) {
     color: var(--text);
     background: var(--fill-hover);
   }
@@ -240,7 +240,7 @@
     border: 1px solid var(--hairline);
     border-inline-start: 3px solid var(--accent);
     border-radius: var(--radius-md);
-    background: var(--panel);
+    background: var(--accent-bg);
     box-shadow: var(--shadow-xs);
   }
 
@@ -270,12 +270,11 @@
     overflow: hidden;
   }
 
-  .home-page :is(.recent-conversations,.recent-runs)>button {
+  .home-page :is(.recent-conversations,.recent-runs)>.home-row {
     border-block-end: 1px solid var(--hairline);
   }
 
-  .home-page .recent-conversations>button:last-child,
-.home-page .recent-runs>button:last-child {
+  .home-page :is(.recent-conversations,.recent-runs)>.home-row:last-child {
     border-block-end: 0;
   }
 

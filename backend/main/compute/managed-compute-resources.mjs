@@ -13,7 +13,7 @@ import {safeSshServiceError,safeSshServicePhase,safeSshServiceProgress} from './
 import {createManagedSshHosting,hostedLeaseKey,sameHostedTarget} from './managed-ssh-hosting.mjs';
 import {stableSshWorkerBinding} from '../../../contracts/compute/task-worker-binding.mjs';
 import {sshSourceId} from './worker-service-version.mjs';
-import {workerRunOperationFailure} from '../../../contracts/compute/run-operation-receipt.mjs';
+import {observedRunRevision,workerRunOperationFailure} from '../../../contracts/compute/run-operation-receipt.mjs';
 
 const rejectedBeforeDispatch=new Set(['managed_compute_invalid_request','managed_compute_user_instruction_required',
  'managed_compute_no_eligible_resource','managed_compute_resource_lease_required','managed_compute_resource_choice_required',
@@ -158,6 +158,16 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    try{
     const service=await (resource.kind==='ssh'?services.ssh(resource,resource.profile,fresh,{configure,repairMaintenance,upgrade,existingOnly}):services.wsl(resource,resource.receipt,fresh));
     try{fresh();}catch(error){service.close?.();throw error;}
+    const workspace=resource.workspaceRegistration;
+    if(configure&&workspace?.serviceObservation&&resourceWorkspace?.registerWithWorker&&
+       (workspace.serviceObservation.status==='new'||workspace.serviceObservation.association==='review')&&service.health.resource_tool_schema>=1){
+     await resourceWorkspace.registerWithWorker(workspace,async(method,path,data)=>{
+      const result=await service.forward(method,path,data,false,10000,fresh);
+      if(result.status!==200)fail('ssh_workspace_unconfirmed');
+      return result.data;
+     });
+     fresh();
+    }
     if(resource.kind==='ssh'&&priorSetup?.registration&&resource.workspaceRegistration&&selectionCatalog?.put&&priorSetup.registration.runtimeId!==service.health?.runtimeId){
      try{
       const priorBinding=stableSshWorkerBinding({kind:'ssh',profileId:resource.profileId,profileVersion:resource.profileVersion,...priorSetup.registration});
@@ -175,7 +185,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
       catch{/* Preserve the actual unconfirmed or failed remote state. */}
      }
      resource.serviceStatus=['ssh_service_registration_required','ssh_service_maintenance_required','ssh_service_registration_identity_changed'].includes(error.message)?'configuration_required':'unavailable';
-     resource.serviceError=['ssh_service_registration_required','ssh_service_maintenance_required','ssh_service_registration_identity_changed','managed_compute_service_changed','terminal_service_active','terminal_service_unknown','ssh_authentication_unconfirmed'].includes(error.message)?error.message:'managed_compute_private_service_unavailable';
+     resource.serviceError=['ssh_service_existing_offline','ssh_service_discovery_unconfirmed','worker_protocol_incompatible','ssh_service_registration_required','ssh_service_maintenance_required','ssh_service_registration_identity_changed','managed_compute_service_changed','terminal_service_active','terminal_service_unknown','ssh_authentication_unconfirmed'].includes(error.message)?error.message:'managed_compute_private_service_unavailable';
     }
     return null;
    }finally{
@@ -1238,6 +1248,26 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    throw error;
   }
  }
+ function desktopRunSource(ref){
+  const resource=resources.get('ssh:'+ref.profileId),service=resource?.service;
+  if(!resource||!equal(ref,resourceRef(resource))||!saved(resource)||resource.serviceStatus!=='ready'||!service)return null;
+  const workspace=resource.workspaceRegistration;
+  const check=()=>{
+   current(resource);
+   if(resource.service!==service||resource.workspaceRegistration!==workspace)fail('managed_compute_service_changed');
+   if(workspace&&resourceWorkspace?.resolveHostedResourceWorkspace){
+    const active=resourceWorkspace.resolveHostedResourceWorkspace(workspace.resourceId,{profileId:resource.profileId,hostIdentity:workspace.hostIdentity});
+    if(active?.workspaceId!==workspace.workspaceId||active?.root!==workspace.root)fail('ssh_workspace_changed');
+   }
+  };
+  check();
+  return {id:service.id,generation:service.generation,runtimeId:service.health?.runtimeId,check,async request(method,target,data,timeoutMs=12000){
+   const response=await anchored(resource,service,method,target,data,false,timeoutMs,check);
+   check();
+   if(response.status!==200)fail(response.data?.error||'managed_compute_worker_request_failed');
+   return response.data;
+  }};
+ }
  function listSources({scheduleReady=false}={}){
   const sources=[];
   for(const resource of resources.values()){
@@ -1338,7 +1368,10 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const authorized=()=>authorizeRunAction?.(scope,ref)===true;
   if(!authorized()&&!requestRunApproval)fail('managed_compute_run_intent_required');
   const capability=monitoredSubmit?'managed_submit_monitor_schema':action==='cancel'?'managed_run_action_schema':null;
-  const requireCapability=health=>{if(capability&&health?.[capability]!==1)fail('managed_compute_worker_update_required');};
+  const requireCapability=health=>{
+   if(capability&&health?.[capability]!==1)fail('managed_compute_worker_update_required');
+   if(cluster&&action==='cancel'&&health?.run_action_revision_schema!==1)fail('managed_compute_worker_update_required');
+  };
   requireCapability(service.health);
   const runKey=JSON.stringify([service.id,kind,runId]),attemptKey=JSON.stringify([runKey,action]);
   if(activeRunActions.has(runKey))fail('managed_compute_run_busy');
@@ -1364,6 +1397,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     return run;
    };
    const run=await observe();
+   const revision=action==='validate'?{}:observedRunRevision(run.action_revision);
    let approvalCurrent;
    if(!authorized()&&requestRunApproval){
     approvalCurrent=await requestRunApproval(scope,ref,run,view(resource),{signal:data.signal});
@@ -1394,13 +1428,14 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     // transaction as the exact submission. Only this trusted bridge supplies it.
     const managed_monitor={schemaVersion:1,sourceId:service.id,
      scope:{provider:scope.provider,threadId:scope.threadId,taskId:scheduleOwnerId(scope),projectId:scope.projectId,runId}};
-    const response=await anchored(resource,service,'POST','/api/cluster/submit',{run_id:runId,managed_monitor},false,data.timeoutMs,beforeDispatch);
+    const response=await anchored(resource,service,'POST','/api/cluster/submit',{run_id:runId,...revision,managed_monitor},false,data.timeoutMs,beforeDispatch);
     check();
     responseForAttempt=response;
     if(response.status!==200)return confirmedRejection(response);
     return {status:200,data:{jsonrpc:'2.0',id:data.data.id,result:{isError:false,content:[{type:'text',text:JSON.stringify(response.data)}]}}};
    }
-   const payload=action==='cancel'?{...data.data,params:{...data.data.params,arguments:{run_id:runId,require_known:true}}}:data.data;
+   const argumentsForWorker={run_id:runId,...revision,...action==='cancel'?{require_known:true}:{}};
+   const payload={...data.data,params:{...data.data.params,arguments:argumentsForWorker}};
    const response=await anchored(resource,service,'POST','/mcp',payload,true,data.timeoutMs,beforeDispatch);
    check();
    responseForAttempt=response;
@@ -1646,6 +1681,6 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   return callTerminalTool(name,args,scope);
  }
  return {publish,publishWsl,noteLogin,restoreHosted,restorePublished,configureService,serviceStatus,updateService,snapshot,list,acquire,release,resolveLease,resolveSkillLibrary,resolveService,inspectService,capture,needsExplicitResource,callTerminalTool,callTool,owns,tools:()=>tools,
-  terminalTools:()=>terminalTools,serviceRequest,listSources,eligibleProject,eligibleForWake,refreshService,revokeConnection,confirmConnectionClosed,confirmAlias,bindComputeChoice,bindResourceQuestion,endDeveloperAccess,isDeveloperWorkspace,
+  terminalTools:()=>terminalTools,serviceRequest,listSources,desktopRunSource,eligibleProject,eligibleForWake,refreshService,revokeConnection,confirmConnectionClosed,confirmAlias,bindComputeChoice,bindResourceQuestion,endDeveloperAccess,isDeveloperWorkspace,
   recordUserTurn,sweep,stop,touch,forget,forgetProfile,assertProfileEnvironmentUpdate,profileEnvironmentUpdated,consoleEntries,observeConsoleLease,observeConsoleService,releaseFromConsole,detachLocalFromConsole};
 }

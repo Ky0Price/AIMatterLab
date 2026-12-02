@@ -22,12 +22,13 @@ export function LocalInputReview({taskId,workerReady,api,onConfirmed,onClose,onS
  function confirm(){if(!inspection)return;return action(()=>api.confirm({taskId,snapshotId:inspection.snapshotId}),async value=>{setCanConfirm(false);if(value.status==='confirmed'){setMessage('');toast.show({message:t('本地人工输入复核已记录。AI状态未改写；目标验证和人工执行仍分别进行。')});await onConfirmed(taskId);}else{setMessage(t('已取消；没有生成复核收据。请重新检查当前保存版本。'));setInspection(null);}});}
  const steps=inspection?normalizeSteps(inspection.steps||[],inspection.parameters,[]):[];
  return <section className="local-input-review card" data-testid="local-input-review" data-task-id={taskId} aria-label={t('本地人工输入复核')}>
-  <header><h3><Tooltip content={t('检查同一流程已保存的实际图、源码、参数和输入。此步骤不运行构建、验证或计算，不改变共享许可。')}>{t('本地人工复核 · 不发送模型')}</Tooltip></h3><Button type="button"  disabled={busy} onClick={onClose}>{t('返回当前流程')}</Button></header>
+  <header><h3><Tooltip content={t('检查同一流程已保存的实际图、源码、参数和输入。此步骤不运行构建、验证或计算，不改变共享许可。')}>{t('人工核对输入（不发给模型）')}</Tooltip></h3><Button type="button" disabled={busy} onClick={onClose}>{t('返回当前流程')}</Button></header>
 
   <p className="muted">{t('支持已闭合的规范构建和单私有标量 TorchScript 的验证、NEP4/NVE 采样输入；其他依赖保持锁定。')}</p>
-  <Button variant={inspection?'secondary':'primary'} type="button" data-testid="local-review-inspect" disabled={busy||!workerReady} onClick={inspect}>{t('检查当前已保存输入')}</Button>
+  <Button variant={inspection?'secondary':'primary'} type="button" data-testid="local-review-inspect" disabled={busy||!workerReady} onClick={inspect}>{t(error&&!inspection?'重试检查输入':'检查当前已保存输入')}</Button>
   {!workerReady&&<Notice compact >{t('请连接当前作业服务；已有作业不会重新提交。')}</Notice>}
-  {busy&&<LoadingState label={t('读取中…')}/>}{error&&<ErrorState title={error} retained={t('本地修改仍保留。')} action={<Button disabled={busy||!workerReady} onClick={inspect}>{t('重新读取')}</Button>}/>}{message&&<Notice compact >{message}</Notice>}
+  {busy&&<LoadingState label={t('读取中…')}/>}{error&&<ErrorState title={error} retained={t('本地修改仍保留。')}/>}
+  {message&&<Notice compact>{message}</Notice>}
   {inspection&&<><p>{t('保存版本')} {inspection.parameterRevision} · {t('AI复核')}：{inspection.aiReview?.status||'not_run'} · {t('科学与目标验证')}：not_run</p>
    <section className="local-review-parameters" aria-label={t('已保存的科学参数')}><h4>{t('已保存的科学参数')}</h4>{steps.length?steps.map((step:any)=><section key={step.id}><h5>{t(step.title)}</h5><GroupedParameterFields fields={step.fields} parameters={inspection.parameters} onChange={()=>{}} onError={value=>setError(String(value))} disabled/></section>):<p>{t('没有声明可视参数字段；请返回当前流程补齐参数表单后再人工复核。')}</p>}</section>
    <EvidenceParameters inspection={inspection}/>

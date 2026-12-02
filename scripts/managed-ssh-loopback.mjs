@@ -13,11 +13,15 @@ import {createManagedWorkbench} from '../desktop/platform/managed-workbench.mjs'
 import {createConversationActivity} from '../backend/main/compute/conversation-activity.mjs';
 import {managedProjectAccess} from '../backend/main/compute/managed-project-access.mjs';
 import {createSshServiceRegistration} from '../backend/main/compute/ssh-service-registration.mjs';
+import {createResourceWorkspace} from '../backend/main/workspace/resource-workspace.mjs';
+import {createManagedComputeResources} from '../backend/main/compute/managed-compute-resources.mjs';
+import {createManagedComputeServices} from '../backend/main/compute/managed-compute-services.mjs';
 
 if(process.platform!=='win32')throw Error('Run this check on the Windows desktop with a WSL distribution');
 const options=process.argv.slice(2),withServices=options.includes('--services');
 const dropConfirmPing=options.includes('--drop-workspace-confirm-ping');
-const [distribution,server,library]=options.filter(value=>!['--services','--drop-workspace-confirm-ping'].includes(value));
+const sharedWorkspace=options.includes('--shared-workspace');
+const [distribution,server,library]=options.filter(value=>!['--services','--drop-workspace-confirm-ping','--shared-workspace'].includes(value));
 if(!distribution)throw Error('Supply the local WSL test distribution and optionally an isolated sshd binary and its library directory');
 const temp=await mkdtemp(path.join(os.tmpdir(),'aimatter-managed-'));
 const windowsKey=path.join(temp,'client'),nativeHosts=path.join(temp,'known_hosts');
@@ -36,6 +40,7 @@ try {
   const first=await lines.next();assert(!first.done,'SSH fixture stopped before reporting its endpoints');
   const {targets,identity,known,local}=JSON.parse(first.value);
   await writeFile(nativeHosts,targets.map(t=>t.known).join(''),{mode:0o600});
+  if(sharedWorkspace)targets[1]={...targets[0]};
   // WSL's Windows localhost relay can appear after sshd's Linux socket is already ready.
   let reachable=false;
   for(let attempt=0;attempt<40&&!reachable;attempt++){
@@ -67,9 +72,9 @@ try {
     }}:pty;
     const manager=createSshConnections({pty:terminalFactory,sessions:new Map(),host});managers.push(manager);
     const requestId=randomUUID(),id=randomUUID();
-    const profile={id,version:1,kind:'ssh',name:native?'Fixture native':'Fixture WSL',mode:'key',ssh_client:native?path.join(programs,'ssh.exe'):'/usr/bin/ssh',
+    const profile={id,version:sharedWorkspace&&!native?4:1,kind:'ssh',name:native?'Fixture native':'Fixture WSL',mode:'key',ssh_client:native?path.join(programs,'ssh.exe'):'/usr/bin/ssh',
       distribution,username:target.username,port:target.port,host:'127.0.0.1',identity_file:native?windowsKey:identity,proxy_jump:[],via:[]};
-    const opened=await manager.open({profileId:id,profileVersion:1,requestId,profile});
+    const opened=await manager.open({profileId:id,profileVersion:profile.version,requestId,profile});
     let result,authCursor=0,diagnostic='';
     for(let attempt=0;attempt<100;attempt++){
       const auth=manager.authRead({connectionId:opened.connectionId,cursor:authCursor});
@@ -106,6 +111,55 @@ try {
       console.log('PASS native SSH cold workspace preview, one confirmation and same-directory observation');
     }
   }
+  if(sharedWorkspace){
+    const desktops=[], sources=[];
+    try{
+      for(const [i,target] of targets.entries()){
+        const broker=managers[i],profile=target.profile,ref=profileRef(target),rows=new Map();
+        const catalog={get:(k,id)=>rows.get(k+':'+id),put:(k,id,row)=>rows.set(k+':'+id,structuredClone(row)),
+          list:k=>[...rows].filter(([key])=>key.startsWith(k+':')).map(([key,row])=>({id:key.slice(k.length+1),...row}))};
+        const connections={state:broker.state,serviceState:broker.serviceState,privateServiceRequest:broker.privateServiceRequest,
+          workspace:broker.workspace,openService:(data,bootstrap)=>broker.openService({...data,bootstrap,interactiveService:true})};
+        const profiles={read:()=>profile,list:()=>[profile]},registration=createSshServiceRegistration({catalog,profiles});
+        const workspace=createResourceWorkspace({catalog,profiles,connections,resource:{capture:()=>0,assertCurrent(){}},current:()=>null,registration});
+        const services=createManagedComputeServices({connections,registration,source:path.resolve('backend/worker'),transportSource:path.resolve('desktop/platform/terminal-service/python')});
+        const desktop=createManagedComputeResources({terminal:{connections},profiles,services,serviceRegistration:registration,resourceWorkspace:workspace,selectionCatalog:catalog});
+        desktops.push(desktop);
+        const shellRequest={connectionId:ref.connectionId,requestId:randomUUID()};
+        const humanShell=await broker.openShell(shellRequest);
+        assert.equal(humanShell.alive,true);
+        const preview=await workspace.preview(ref);
+        if(i===1)assert.equal(preview.existingServiceRoot,sources[0].health.root);
+        await workspace.confirm({...ref,confirmationId:preview.confirmationId});
+        await desktop.publish(ref);
+        await desktop.configureService(ref);
+        const [source]=desktop.listSources();assert(source);
+        sources.push(source);
+        assert.equal((await broker.openShell(shellRequest)).id,humanShell.id);
+      }
+      assert.equal(sources[0].health.root,sources[1].health.root);
+      assert.equal(sources[0].health.runtimeManifestSha256,sources[1].health.runtimeManifestSha256);
+      assert.equal(sources[0].health.port,sources[1].health.port);
+      const project=await sources[0].request('POST','/api/projects',{id:'shared-read',name:'Shared read',policy:{input_roots:[targets[0].home],engines:[]}});
+      const secondRows=await sources[1].request('GET','/api/projects');
+      assert(secondRows.some(item=>item.id===project.id));
+      await sources[1].request('POST','/api/authoring/context',{workspace_id:'from-second',name:'Second desktop',structure_paths:[],selected_paths:[]});
+      assert.equal((await sources[0].request('GET','/api/projects')).length,2);
+      const home=targets[0].home,cluster=await sources[0].request('POST','/api/ssh-service/scheduler',{
+        name:'Shared fixture scheduler',scheduler:'slurm',queue:'fixture-only',environment:{executables:{python:'/usr/bin/python3'}},
+        limits:{cpus:2,gpus:0,memory_mb:2048},remote_root:home+'/jobs',read_roots:[home]});
+      await sources[0].request('POST','/api/projects',{id:'shared-job',name:'Authorized fixture',policy:{input_roots:[home],engines:['pydyn.md'],clusters:[cluster.id]}});
+      const draft=await sources[0].request('POST','/api/cluster/prepare',{spec:{name:'Shared job',project_id:'shared-job',engine:'pydyn.md',cluster_id:cluster.id,
+        idempotency_key:'two-desktops-once',max_seconds:30,inputs:{'run.py':home+'/run.py'},parameters:{},resources:{queue:'fixture-only',cpus:1,gpus:0,memory_mb:512}}});
+      const run={run_id:draft.id};
+      assert.equal((await sources[1].request('POST','/api/cluster/validate',run)).status,'ready');
+      assert.equal((await sources[1].request('POST','/api/cluster/submit',run)).job_id,'4242');
+      const originalRuns=await sources[0].request('GET','/api/cluster-runs');
+      assert.equal(originalRuns.filter(row=>row.id===draft.id&&row.job_id==='4242').length,1);
+      console.log('PASS second desktop validated and submitted the original authorized job once to the local fixture scheduler; first desktop observed the same worker and scheduler IDs');
+      console.log('PASS two SSH logins with independent desktop catalogs, profile IDs and profile versions confirmed one workspace, opened interactive shells and read/wrote the same verified worker');
+    }finally{await Promise.allSettled(desktops.map(desktop=>desktop.stop()));}
+  }else{
   const session=(index,threadId)=>({...profileRef(targets[index]),leaseId:randomUUID(),scope:{provider:'codex',threadId}});
   const alpha=session(0,'managed-alpha'),beta=session(0,'managed-beta'),other=session(1,'managed-alpha');
   const [a,b,c]=await Promise.all([managers[0].managedShell(alpha,'open'),managers[0].managedShell(beta,'open'),managers[1].managedShell(other,'open')]);
@@ -175,12 +229,17 @@ try {
     const catalog={get:(kind,id)=>bucket(kind).get(id),put:(kind,id,value)=>{bucket(kind).set(id,structuredClone(value));return value;},
      list:kind=>[...bucket(kind).values()],remove:(kind,id)=>bucket(kind).delete(id)};
     const scope={provider:'deepseek',threadId:'fixture-chat',taskId:null,projectId:null,checkCurrent:()=>true};
+    let humanTurnActive=false;
+    const inHumanTurn=(provider,threadId)=>humanTurnActive&&provider===scope.provider&&threadId===scope.threadId;
     const bench=createManagedWorkbench({catalog,profiles,registration,terminal:{connections},projectSkills:{confirmedComputeAliases:()=>null},
      resourceActivity:createConversationActivity({catalog}),projectAccess:managedProjectAccess({catalog}),
      records:{bound:()=>null,tasks:()=>[],conversations:()=>[],conversation:()=>({projectId:scope.projectId})},
-     workflow:{currentFor:()=>scope,assertScope:()=>assert.fail('Chat created a workflow')},agents:{isBusy:()=>false,turnOrigin:()=>'user',turnStates:()=>[]},
+     workflow:{currentFor:()=>scope,assertScope:()=>assert.fail('Chat created a workflow')},agents:{isBusy:inHumanTurn,turnOrigin:(provider,threadId)=>inHumanTurn(provider,threadId)?'human':undefined,turnStates:()=>[]},
      workerSource:path.resolve('backend/worker'),sshTransportSource:path.resolve('desktop/platform/terminal-service/python'),handle(){},notify(){}});
-    const say=text=>bench.userMessage({provider:scope.provider,method:'turn/start',params:{threadId:scope.threadId,input:[{type:'text',text}]}});
+    const say=text=>{
+      humanTurnActive=true;
+      bench.userMessage({provider:scope.provider,method:'turn/start',params:{threadId:scope.threadId,input:[{type:'text',text}]}});
+    };
     const call=(name,args)=>bench.desktopTools.call(name,args,scope);
     resourceDirectory=bench.resources;
     for(const target of targets){
@@ -263,6 +322,7 @@ try {
     assert(monitor.schedules.some(row=>row.scope.runId===draft.id&&row.scope.threadId===scope.threadId&&row.maxRuns===48));
     await call('release_compute_resource',{resource_id});
     console.log('PASS ordinary chat prepared, validated and explicitly submitted exactly one independent job to the fixture scheduler and attached a finite monitor without a workflow');
+    humanTurnActive=false;
     await resourceDirectory.revokeConnection({connectionId:alpha.connectionId});
     assert.equal(resourceDirectory.listSources().length,2);
     assert.equal((await localSource.request('GET','/api/health')).root,local.root);
@@ -272,14 +332,16 @@ try {
   assert.equal(closed.closed,true);
   assert.equal((await managers[0].state(nativeRef)).status,'closed');
   await command(managers[1],other,"printf 'SURVIVE_%s\\n' ok",'SURVIVE_ok');
+  }
   for(const manager of managers)await manager.closeAll();
   fixture.stdin.end('stop\n');
   const final=await lines.next();
   const receipt=JSON.parse(final.value);
-  assert.deepEqual(receipt.authentications,[1,1]);
+  assert.deepEqual(receipt.authentications,sharedWorkspace?[2,0]:[1,1]);
+  if(sharedWorkspace||withServices)assert.deepEqual(receipt.workersStopped,sharedWorkspace?[1,0]:[1,1]);
   assert.deepEqual(receipt.nativeWorkspace,{workfile:true,software:true});
-  if(withServices){assert.deepEqual(receipt.workersStopped,[1,1]);assert.equal(receipt.localWorkerStopped,true);}
-  console.log('PASS two SSH servers, native and WSL, one authentication per server, exclusive terminals, stable reacquisition, per-connection capacity, isolated shell state and peer survival');
+  if(withServices)assert.equal(receipt.localWorkerStopped,true);
+  if(!sharedWorkspace)console.log('PASS two SSH servers, native and WSL, one authentication per server, exclusive terminals, stable reacquisition, per-connection capacity, isolated shell state and peer survival');
 } finally {
   await resourceDirectory?.stop();
   await Promise.allSettled(managers.map(manager=>manager.closeAll()));

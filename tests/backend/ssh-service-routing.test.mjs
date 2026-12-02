@@ -52,6 +52,16 @@ function transport({timeout=false,abort=false,refusal}={}){
  const run=new Function('http','descriptorValid','brokerRefusals','return ('+node.getText(tree)+');')(http,()=>true,new Map());return {run,calls};
 }
 const descriptor={origin:'http://127.0.0.1:12345',controlToken:'inert'};
+test('an interactive shell has time for SSH proof, relay launch and channel open, and an unknown receipt preserves its broker',async()=>{
+ const route='/connections/owned/shell/open',data={requestId:'original-shell'},ok=transport();
+ assert.deepEqual(await ok.run(descriptor,'POST',route,data),{observed:true});
+ assert.equal(ok.calls[0].milliseconds,45000);
+ for(const failure of ['timeout','abort']){
+  const result=transport({[failure]:true});
+  await assert.rejects(result.run(descriptor,'POST',route,data),error=>error.message==='terminal_shell_open_unknown'&&error.terminalRejected===true);
+  assert.equal(result.calls.length,1);
+ }
+});
 for(const operation of ['input','resize','owner','close'])test('queued shared-shell '+operation+' keeps the service-exchange budget and preserves its broker on an unknown result',async()=>{const route='/sessions/owned/'+operation,f=transport();assert.deepEqual(await f.run(descriptor,'POST',route,{}),{observed:true});assert.equal(f.calls[0].milliseconds,260000);for(const failure of ['timeout','abort']){const broken=transport({[failure]:true});await assert.rejects(broken.run(descriptor,'POST',route,{}),e=>e.message==='terminal_service_unknown'&&e.terminalRejected===true);assert.equal(broken.calls.length,1);}});
 test('actual main HTTP transport budgets composite login at sixty seconds and admits only bounded fixed status paths',async()=>{
  const f=transport();assert.deepEqual(await f.run(descriptor,'POST','/connections/owned/login/complete',{requestId:'login'}),{observed:true});assert.equal(f.calls[0].milliseconds,60000);

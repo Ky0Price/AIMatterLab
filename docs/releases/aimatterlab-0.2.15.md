@@ -40,6 +40,40 @@
 
 原始证据保存在忽略目录 `.studio/validation/0.2.15/`。`cross-version` 保存跨版本读回，`snakemake` 保存 CLI、完整内核和 worker 的实际回执，`package-final-review` 保存两包的独立提取、Git blob 比对、签名状态与文件清单。
 
+## 2026-12-01 按钮精简本地试用版
+
+**同日的会话与粘贴更新。** 在消息正文里选中一段文字，点击悬浮的「添加到会话」，所选内容会追加到当前会话的输入框。左侧短线按用户提问排列，可用鼠标或键盘跳转到已载入或较早的历史回合。会话输入框支持右键原生粘贴，可输入的本地及 SSH 终端使用各自的粘贴流程。此构建的应用归档 SHA-256 为 `c46ed1ad9c2d19c3e834a726d656302e70f232fbd9dc835fbdcd3e86ad73b1db`。
+
+此更新的 174 项相关测试通过。隔离 Electron 复验了鼠标划选、保存现有输入、切换会话、窄窗浮层位置和跨页目录定位。Windows 右键专项用固定文本验证选区替换、终端多行粘贴和只读终端阻止输入。原始记录在 `validation/local/conversation-outline-20261201/` 和 `validation/local/clipboard-interaction-20261201/`。
+
+同日另制终端右键粘贴试用包，应用归档 SHA-256 为 `9c15d884d615cba6ed24087f1302f7faaa6c88f1e9e3f78f2ab90b8f0a48ff0a`。passed：TypeScript、28 项相关测试、独立 Electron 窗口内的物理右键事件与多行括号粘贴、只读终端忽略右键，以及成品隔离启动。交互验证使用自备剪贴板文本，确认 Windows 的 `Shift + Insert` 可触发原生粘贴事件。真实 SSH 认证为 not_run。交互回执存于 `validation/local/terminal-rightclick-20261201/result.json`。
+
+以 `e4c2190` 的工作树构建 Windows x64 应用，沿用 0.2.15 版本号。试用入口为桌面或开始菜单的 `AIMatterLab (UI Preview)`。首页与导航按当前窗格去重，SSH 目录操作随回执阶段变化，读取失败可原位重试，部署面板区分仅保存、准备快照与实际运行。应用归档 SHA-256 为 `c6415056f3e2da6d37d23b828ddefa1c2b86a3ab259910d3795635e3e2355141`。
+
+| 验证范围 | 结果 | 观察 |
+| --- | --- | --- |
+| 合并后的组件与相关集成测试 | passed | 15 个测试文件共 460 项通过，覆盖导航、会话、读取重试、SSH、队列与部署等。 |
+| 本机 Electron 交互 | passed | 21 个不同场景的最终检查均通过。包括深浅主题控件反差与按下反馈、窄窗去重和焦点、搜索历史、SSH 确认及托管超时、跳至指定集群队列，以及原作业待核对时防止重复提交。资源和服务回执使用隔离夹具。 |
+| 构建、内置指导与本地安装 | passed | TypeScript 与 Vite 构建成功。源码和应用包均通过指导检查，覆盖 59 份文档与 42 条读取路线。包内 147 份前端构建文件与本地输出逐字节一致。已安装程序通过隔离启动，并从桌面快捷方式打开日常配置的主窗口。 |
+| 正式签名分发、真实集群与科学执行 | not_run | 本次交付为当前 Windows 用户的本地试用安装。 |
+
+本机验收记录保存在 `validation/local/ui-preview-20261201/`，其中 `native-summary.json` 按场景保留历次检查和最终结果。
+
 ## 发布后的 SSH 工作区交接修复
 
 2026-12-01 在 `46a896b` 的基础上验证首次工作区确认超时恢复。87 项后端与集成用例及 9 项 HTTP 预算测试通过。隔离 Electron 用例通过：目录已显示后，模拟目录确认和托管回执分别超时，同一窗口可沿原路径继续交接。原始记录见 `validation/local/ssh-workspace-0215-node.txt` 和 `validation/local/first-ssh-workspace-handoff-0215/results.json`。11 月 23 日在旧源码上取得的 Windows OpenSSH 回环结果保留在 `validation/local/ssh-first-workspace-confirm-loopback.txt`。
+
+## 2026-12-02 独立工作树修复候选
+
+本轮基于 `e4c2190` 及独立工作树的本地改动。修复会话通知遮挡排队按钮、计算权限保存栏遮挡“应用 JSON”、新终端运行目录漏装作业观测模块等问题。复测记录保存在本机忽略目录 `validation/local/repair-20261202/REPORT.md`，资源专题回执位于 `validation/local/repairs-20261202/resource/`。
+
+| 状态 | 本次核验范围 |
+| --- | --- |
+| passed | 513/513 个原生前端场景、5412/5412 个 Node 测试（含补测）、1008/1008 个 worker 测试。生成目录的本机 broker 完成握手。Ubuntu 22.04 WSL 临时 OpenSSH 的普通作业服务、两桌面共享及确认丢包三种仿真通过。 |
+| passed | 真实模型复核草稿并保留人工修改的 315 K；Kimi、Qwen 官方 CLI 另用本地模型夹具测试。真实 GPUMD 运行 512 个硅原子、20 步，回读 10 帧、4 个热力学样本和 10 个数密度值。OPES 验证到固定源码的 CLI 契约。 |
+| failed（首次观察） | 一次并发回环分页请求失败、一次 Monaco 输入延迟统计异常；两者原生或独立复测通过，原因未确定。首轮计算权限按钮、排队按钮与 broker 的失败和修复回执均保留。 |
+| blocked / not_run | 专用采样二进制缺 CUDA 11 库，当前环境缺 PyDyn、HotHam 及部分偏置验证接口。外部集群、显式 AOTI 重启等价性未运行。首轮 23 条科学路线的 12 passed、9 blocked、2 not_run 沿用首轮口径。 |
+
+Windows x64 解包候选构建与打包通过。隔离启动确认版本 0.2.15、preload 和沙箱，随后用独立工作树已有配置打开可见窗口。包内指导、CLI 运行时依赖及官方开发者工具包检查通过。离线画布 4620 个详情、891 张图片验证通过，1744 条连线中有 462 条具备操作前后实拍。Git for Windows 在过深的 QA 配置目录迁移工具包镜像时报告 `Filename too long`，缩短隔离配置目录后该工具包专题 7 项通过。
+
+同一解包应用的成品聊天专项通过。官方 DSH 通过回环模型端点完成 5 次 HTTP 请求。单线程内验证了停止保留部分回复、继续原上下文、后台排队和重启后从历史预览粘贴的附件。回执保存在本机 `validation/local/release-0215/chat-package-yTYcrl/result.json`。

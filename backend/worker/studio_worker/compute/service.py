@@ -57,6 +57,7 @@ class Service(RegistrationsMixin, RunInputsMixin, RunsMixin, SchedulerMixin, Run
         self.tool_workflow_lock = threading.RLock()
         self._tool_workflow_token = object()
         self.processes = {}
+        self.submission_checks = set()
         self.provenance = {}
         for run in self.store.runs():
             if run["status"] == "validating":

@@ -7,6 +7,24 @@
     "base/switch.py": "1f34e5b272c9e28402193d13796bef3c2f39b71ee3feeb9e3fd157e50ba58fb6",
     "tools/graph_workflow.py": "4d69776110318f279bab1257d6c31d704d921af8ec423bf799be8aa581222996"
   },
+  "reviewed_revisions": [
+    {
+      "commit": "2a5bf4e42a0dc7fc5d1c0a1c7afd76c2f1f3edf8",
+      "lf_sha256": {
+        "base/colvar.py": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+        "base/neighbor.py": "32768b1cd3a672eb70d6e7dc0ec9042459bf81bb13fa2cf0b16778a4210d41e0",
+        "base/opes.py": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1"
+      },
+      "required_helpers": {
+        "base/colvar.py": {
+          "base/linalg.py": "103126cc960a84c860aaf3fb07367c4bb66cd3ee1b789d983e87f7a0ba2ba428"
+        },
+        "base/neighbor.py": {
+          "base/linalg.py": "103126cc960a84c860aaf3fb07367c4bb66cd3ee1b789d983e87f7a0ba2ba428"
+        }
+      }
+    }
+  ],
   "hints": {
     "cv": {
       "PeriodicTorsion": {

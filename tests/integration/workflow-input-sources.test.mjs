@@ -28,7 +28,8 @@ const modelBytes=Buffer.from('1\nFixture structure\nH 0 0 0\n');
 
 async function startWorker(t){
  const script=fileURLToPath(new URL('../fixtures/workflow-input-worker.py',import.meta.url));
- const child=spawn(windows?'wsl.exe':'python3',windows?['-d',process.env.STUDIO_WSL_DISTRO||'Ubuntu','--','python3','-B',linuxPath(script)]:['-B',script],{windowsHide:true,stdio:['pipe','pipe','inherit']});
+ const distribution=process.env.STUDIO_WSL_DISTRO?['-d',process.env.STUDIO_WSL_DISTRO]:[];
+ const child=spawn(windows?'wsl.exe':'python3',windows?[...distribution,'--','python3','-B',linuxPath(script)]:['-B',script],{windowsHide:true,stdio:['pipe','pipe','inherit']});
  t.after(()=>{child.stdin.end();});
  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
  const read=async()=>{const row=await lines.next();if(row.done)throw Error('Fixture worker stopped');return JSON.parse(row.value);};

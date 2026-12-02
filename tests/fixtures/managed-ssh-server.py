@@ -130,7 +130,8 @@ def fixture_local_worker(root, source, cleanup):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    log = cleanup.enter_context((root.parent / "local-worker.log").open("wb"))
+    log_path = root.parent / "local-worker.log"
+    log = cleanup.enter_context(log_path.open("wb"))
     env = {k: v for k, v in os.environ.items() if k != "STUDIO_SSH_SERVICE_ROOT"}
     env.update(PYTHONPATH=str(runtime), PYTHONDONTWRITEBYTECODE="1")
     child = subprocess.Popen([sys.executable, "-m", "studio_worker.server", "--root", str(root), "--port", str(port)],
@@ -147,15 +148,20 @@ def fixture_local_worker(root, source, cleanup):
         return child.returncode is not None
 
     cleanup.callback(stop)
-    for _ in range(100):
+    # Imports from a Windows-mounted checkout can take tens of seconds on a cold WSL start.
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
         if child.poll() is not None:
-            break
+            with log_path.open("rb") as reader:
+                reader.seek(max(0, log_path.stat().st_size - 2048))
+                detail = reader.read().decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"Disposable local worker exited {child.returncode} before listening: {detail}")
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=.2):
                 return {"root": str(root), "runtime": str(runtime), "port": port}, stop
         except OSError:
             time.sleep(.05)
-    raise RuntimeError("Disposable local worker did not bind its loopback listener")
+    raise RuntimeError("Disposable local worker did not bind its loopback listener within 90 seconds")
 
 
 def main():

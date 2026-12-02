@@ -28,7 +28,7 @@ export default function ClusterResults({run,connected=true,workerGeneration=0,on
   <LoadingState busy={!!previewing} label={t('正在读取结果预览…')} phase={previewing}/>
   {collection&&<>
    <Notice compact  data-testid="collection-status">{t('回收完成')} · {collection.files.length} {t('个文件')} · {collection.manifest.transfer_status}</Notice>
-   <div className="cluster-result-list">{collection.files.map((f:any)=><button className="cluster-run-row" key={f.id} disabled={!connected||previewing===f.name} onClick={()=>void inspect(f.name)}>
+   <div className="cluster-result-list">{collection.files.map((f:any)=><button data-control="row" className="cluster-run-row" key={f.id} disabled={!connected||previewing===f.name} onClick={()=>void inspect(f.name)}>
     <FileText size={15} aria-hidden="true"/><span><strong>{f.name}</strong><small>{f.size.toLocaleString()} B · SHA256 {f.sha256}</small></span>
    </button>)}</div>
   </>}

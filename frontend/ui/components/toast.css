@@ -32,7 +32,9 @@
    position-anchor: --aml-action-bar;
    inset-block-end: max(
     calc(var(--statusbar-height) + var(--space-4)),
-    min(65dvh, calc(anchor(top, 0px) + var(--space-3)))
+    min(65dvh, calc(anchor(top, 0px) + var(--space-3))),
+    calc(anchor(--aml-chat-actions top, 0px) + var(--space-3)),
+    calc(anchor(--aml-setup-actions top, 0px) + var(--space-3))
    );
   }
  }
@@ -51,6 +53,14 @@
   color: var(--text);
   font-size: var(--font-body);
   pointer-events: auto;
+ }
+
+ /* Keep the chat's recovery action clickable while its diagnostic is open. */
+ body:has(.agent-panel .agent-selection-error) .app-toast-region:not([data-dialog-toast]) {
+  inset-block-start: var(--space-5);
+  inset-block-end: auto;
+  max-height: 40dvh;
+  overflow: auto;
  }
 
  .app-toast[data-toast-severity='error'] { --toast-tone: var(--danger); }

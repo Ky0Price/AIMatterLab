@@ -23,13 +23,13 @@
     "zh-CN": [
       "当前为Three.js预览，尚未接入OVITO；不能把OVITO教程功能标为已支持。",
       "在运行详情的「结果」选择 .xyz 或 .traj 产物，填写从 0 开始的帧号并点击「结构预览」。Worker 使用该项目与环境中的 ASE 读取指定帧，每帧最多显示 20,000 个原子。",
-      "产物列表读取失败时保留可用的上次列表。点击「重新读取产物列表」再次读取，已读且为空的结果目录单独显示。",
+      "首次打开运行详情的「结果」时读取产物列表。「刷新产物列表」原位重读并保留当前视图。读取失败时保留可用的上次列表，点击「重试读取列表」恢复。已读取的空目录有独立提示。",
       "原子按所选帧的顺序和元素颜色显示，图例给出各元素计数，底栏显示总数。悬停或聚焦总数可查看旋转、缩放手势。切换同一产物的帧时保留视角，切换明暗主题时晶胞线随之换色。「重置视角」可重新居中。"
     ],
     "en": [
       "The Three.js preview shows atoms in frame order, a count for each element and a total atom count. A finite 3×3 cell is drawn with theme-aware edges. Changing the frame of the same artifact or switching theme preserves the camera. Hover or focus the total for orbit and zoom instructions. Use Reset view to recenter.",
       "In the run details Results tab, select a .xyz or .traj artifact, enter a zero-based frame number and choose Structure preview. The request uses that run’s project and environment. Its ASE reader loads the selected frame and accepts up to 20,000 atoms.",
-      "If reading the artifact list fails, the last available list stays visible. Use Reload artifact list to try again. An observed empty result directory has its own state.",
+      "Opening Results loads the artifact list. Refresh artifact list rereads it in place and preserves the current view. If a read fails, the last available list stays visible and Retry reading artifact list reloads it. An observed empty result directory has its own state.",
       "No whole-trajectory animation, streaming index, OVITO pipeline or automatic scientific analysis is inferred from a visual preview.",
       "OVITO official import and pipeline manuals are design references for a future integration; AIMatterLab does not ship those API capabilities."
     ]
@@ -43,8 +43,8 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-11-26T14:48:05.775Z",
-    "rule_input_sha256": "1efd7c61a2362b8219f1c158032ba2bd7dc40ec49c63eade78f5cdf959a9dabb",
+    "observed_at": "2026-12-01T20:19:29Z",
+    "rule_input_sha256": "f2a60750c1bd1cb3ea6f2a294bd480181aa5171d0f797abd6b2fb62a3c620f72",
     "local_files": [
       {
         "source_id": "studio",
@@ -77,22 +77,22 @@
       {
         "source_id": "studio",
         "path": "frontend/features/runs/RunDetail.tsx",
-        "sha256": "879554a147ba6b9575a5cf4955472e5497c6e61933b55190855b540ae9bf26e3",
-        "bytes": 32389,
-        "observed_commit": "68559d2de2d329700fde671c91cb2484bb2cb60c",
+        "sha256": "4055aa31760e745426045a56503e12b34aad129506090dcf1a009429e88cdb9c",
+        "bytes": 34002,
+        "observed_source": "development working tree, identified by whole-file SHA-256",
         "role": "available_result_files_and_frame_selection",
         "line_ranges": [
           [
-            150,
-            167
+            151,
+            194
           ],
           [
-            246,
-            269
+            288,
+            317
           ]
         ],
-        "read_scope": "Reviewed bound artifact reads, retained lists on failure, actual empty directories, retry, frame selection and the project-scoped structure inspection request.",
-        "observed_on": "2026-11-26"
+        "read_scope": "Reviewed scoped artifact listing and retry, opening a selected file and selecting a frame in the Results view, including retained and partial reads.",
+        "observed_on": "2026-12-02"
       },
       {
         "source_id": "studio-worker",

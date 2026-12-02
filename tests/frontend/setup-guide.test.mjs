@@ -58,7 +58,8 @@ test('cluster walkthrough restores the chosen tool route and exact saved resourc
   first.find(node=>node.type==='./ComputeConnectionChooser').props.onSsh({kind:'ssh',id:'one-campus',version:2,name:'Campus',mode:'key'});await first.flush();
   first.find(node=>node.type==='./SetupLesson').props.onReturn();await first.flush();
   await guide(first).props.onProgress('ready');await first.flush();
-  await guide(first).props.onVisit('resource-tools','custom');await first.flush();
+  await guide(first).props.onVisit('resource-tools');await first.flush();
+  first.find(node=>node.type==='./ResourceToolSetup').props.onRoute('custom');await first.flush();
   assert.equal(first.find(node=>node.type==='./ResourceToolSetup').props.initialRoute,'custom');
   assert(!first.calls.some(call=>call.method==='tools.resource.start'||call.data?.method==='turn/start'));
  }finally{first.unmount();}

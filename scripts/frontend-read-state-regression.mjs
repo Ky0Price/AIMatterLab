@@ -62,18 +62,18 @@ try{
   await check(mode+' current error visible once, never an unknown write',mode,async page=>{
    await page.waitForFunction(()=>window.fixture.pending.length>0);await page.evaluate(()=>window.fixture.pending.find(p=>p.method==='task.localReview.status').reject(Error('Synthetic owner or transport failure')));
    const notice=page.getByTestId('local-review-status');await notice.filter({hasText:'Synthetic owner or transport failure'}).waitFor();assert.equal(await notice.getAttribute('role'),'alert');assert.equal((await page.locator('body').innerText()).split('无法核对当前人工输入复核状态').length-1,1);
-   if(mode==='deployment')assert(await page.getByTestId('prepare-deployment').isDisabled());
+   if(mode==='deployment')assert(await page.getByTestId('prepare-deployment').isEnabled(),'a failed optional review read must not prevent preparation');
    const n=await count(page);await page.waitForTimeout(100);assert.equal(await count(page),n);
   });
   await check(mode+' unknown original run points to reconciliation',mode,async page=>{
-   await ready(page);await update(page,{updatedAt:2,execution:{artifactId:'run',phase:'unknown'}});await settle(page,{...current,status:'stale',authority:null});const notice=page.getByTestId('local-review-status');await notice.filter({hasText:'请核对原作业状态'}).waitFor();assert.equal(await notice.getAttribute('role'),'status');assert(!(await notice.innerText()).includes('请先完成'));
+   await ready(page);await update(page,{updatedAt:2,execution:{artifactId:'run',phase:'unknown'}});await settle(page,{...current,status:'stale',authority:null});const notice=page.getByTestId('local-review-status');if(mode==='deployment'){await page.getByTestId('deployment-active-attempt').waitFor();assert(await page.getByTestId('execute-deployment').isDisabled());await page.locator('.deployment-check-details > summary').click();}await notice.filter({hasText:'请核对原作业状态'}).waitFor();assert.equal(await notice.getAttribute('role'),'status');assert(!(await notice.innerText()).includes('请先完成'));
   });
   await check(mode+' old owner failure is ignored',mode,async page=>{
    await update(page,{updatedAt:2});await page.evaluate(()=>window.fixture.pending.find(p=>p.method==='task.localReview.status').reject(Error('OLD FAILURE')));await ready(page);assert(!(await page.locator('body').innerText()).includes('OLD FAILURE'));
   });
  }
- await check('Deployment Execute current→pending disabled→fresh current without invoking Execute','deployment',async page=>{
-  await ready(page);await page.getByTestId('review-input-snapshots').check();await page.waitForFunction(()=>!document.querySelector('[data-testid=execute-deployment]').disabled);await update(page,{updatedAt:2});await page.getByTestId('local-review-status').waitFor();assert(await page.getByTestId('execute-deployment').isDisabled());await ready(page);assert.equal(await page.getByTestId('execute-deployment').isDisabled(),false);
+ await check('Deployment keeps a pending optional review advisory without invoking Execute','deployment',async page=>{
+  await ready(page);await page.getByTestId('review-input-snapshots').check();await page.waitForFunction(()=>!document.querySelector('[data-testid=execute-deployment]').disabled);await update(page,{updatedAt:2});await page.locator('.deployment-check-details > summary').click();await page.getByTestId('local-review-status').waitFor();assert(await page.getByTestId('execute-deployment').isEnabled());await ready(page);assert.equal(await page.getByTestId('execute-deployment').isDisabled(),false);
  },{prepared:true});
  await check('Valid independent AI keeps scientific overview while human status checks','task',async page=>{
   await update(page,{updatedAt:2,review:{status:'ready',parameterRevision:7}});await page.waitForTimeout(25);assert.equal(await page.getByTestId('local-review-status').count(),0);assert(!(await page.getByTestId('workflow-overview').innerText()).includes('正在核对当前人工输入复核状态'));

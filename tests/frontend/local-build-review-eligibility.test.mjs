@@ -14,11 +14,11 @@ const engines=['bias.validate','gpumd.sampling'];
 test('explicit OPES blocks each local-review engine before missing graph; selections stay intact',()=>{
  for(const engine of engines)for(const graph of [undefined,'metad','opes']){
   const parameters={engine,mode:'opes',bias_file:'original.pt',manifest_file:'original.json',kernel_capacity:128},before=structuredClone(parameters);
-  const result=eligibility(engine,graph,parameters);assert.equal(result.allowed,false);assert.match(result.reason,/OPES.*AI/);assert.equal(localReviewUnsupportedCode(engine,parameters),'LOCAL_REVIEW_UNSUPPORTED_OPES');assert.deepEqual(parameters,before);
+  const result=eligibility(engine,graph,parameters);assert.equal(result.allowed,false);assert.match(result.reason,/OPES.*人工核对/);assert.equal(localReviewUnsupportedCode(engine,parameters),'LOCAL_REVIEW_UNSUPPORTED_OPES');assert.deepEqual(parameters,before);
  }
 });
 test('build metad/cvonly remain candidates; unread or stale owner mode stays closed',()=>{
- for(const mode of ['metad','cvonly'])assert.deepEqual(eligibility('pygas.build',mode,{mode:'opes'}),{allowed:true,reason:null});assert.match(eligibility('pygas.build','opes').reason,/OPES.*AI/);
+ for(const mode of ['metad','cvonly'])assert.deepEqual(eligibility('pygas.build',mode,{mode:'opes'}),{allowed:true,reason:null});assert.match(eligibility('pygas.build','opes').reason,/OPES.*人工核对/);
  for(const mode of [undefined,null,'','OPES','future'])assert.equal(eligibility('pygas.build',mode).allowed,false);
 });
 test('consumer mode and saved graph differ: Metad/WT/static use metad graph, cvonly and unknown remain closed',()=>{
@@ -73,17 +73,24 @@ function harness(file,{task,language='zh-CN',api}={}){
 const task=(engine='gpumd.sampling',mode='opes',withGraph=false)=>({id:'original-task',provider:'codex',threadId:'original-thread',name:'Original OPES',workflowVersion:2,parameterRevision:7,parameters:{engine,mode,files:['original.pt','model.xyz']},steps:[],missingFields:[],review:{status:'not_run'},artifacts:[],...(withGraph?{composition:{status:'rendered',graphPath:'workflow.json'}}:{})});
 const byId=id=>node=>node.props?.['data-testid']===id;
 function graph(h,mode='metad'){h.find(node=>node.type==='PygasTaskComposer').props.onStateChange({loading:false,dirty:false,saving:false,error:false,renderBlocked:false,savedGraphMode:mode});}
-for(const engine of engines)test('actual '+engine+' OPES page blocks local open without calling IPC; ordinary AI review remains explicit',{timeout:3000},async()=>{
- const original=task(engine),before=structuredClone(original),h=harness('AgentTaskPage.tsx',{task:original});await h.flush();const entry=h.find(byId('open-local-review'));assert.equal(entry.props.disabled,true);assert.match(h.text(h.find(byId('local-review-ineligible'))),/OPES.*AI/);entry.props.onClick();await h.flush();assert(!h.all().some(node=>node.type==='LocalInputReview'));assert.deepEqual(h.calls,[]);assert.deepEqual(original,before);
- const review=h.find(byId('review-workflow'));assert.equal(review.props.disabled,false);assert.equal(h.reviews.length,0);review.props.onClick();await h.flush();assert.deepEqual(h.calls.map(call=>call.method),['task.read']);assert.equal(h.reviews[0].id,original.id);h.unmount();
+for(const engine of engines)test('actual '+engine+' OPES page omits unsupported local action and explicitly offers Agent review',{timeout:3000},async()=>{
+ const original=task(engine),before=structuredClone(original),h=harness('AgentTaskPage.tsx',{task:original});await h.flush();
+ assert(!h.all().some(byId('open-local-review')));assert.match(h.text(h.find(byId('local-review-ineligible'))),/OPES.*人工核对/);
+ assert(!h.all().some(node=>node.type==='LocalInputReview'));assert.deepEqual(h.calls,[]);assert.deepEqual(original,before);
+ const review=h.find(byId('review-workflow'));assert.equal(h.text(review),'让 Agent 复核');assert.equal(review.props.disabled,false);assert.equal(h.reviews.length,0);
+ review.props.onClick();review.props.onClick();await h.flush();assert.deepEqual(h.calls.map(call=>call.method),['task.read']);assert.equal(h.reviews[0].id,original.id);h.unmount();
 });
 test('actual page supported mode opens; mode/owner change cannot keep prior Inspect mounted',{timeout:3000},async()=>{
- const original=task('gpumd.sampling','wtmetad',true),h=harness('AgentTaskPage.tsx',{task:original});await h.flush();assert.equal(h.find(byId('open-local-review')).props.disabled,true);graph(h);await h.flush();assert.equal(h.find(byId('open-local-review')).props.disabled,false);h.find(byId('open-local-review')).props.onClick();await h.flush();assert(h.all().some(node=>node.type==='LocalInputReview'));
- h.changeTask({...original,parameterRevision:8,parameters:{...original.parameters,mode:'opes'}});assert(!h.all().some(node=>node.type==='LocalInputReview'));assert.equal(h.find(byId('open-local-review')).props.disabled,true);h.changeTask({...original,id:'different-owner'});assert(!h.all().some(node=>node.type==='LocalInputReview'));assert.equal(h.find(byId('open-local-review')).props.disabled,true);await h.flush();assert.deepEqual(h.calls,[]);h.unmount();
+ const original=task('gpumd.sampling','wtmetad',true),h=harness('AgentTaskPage.tsx',{task:original});await h.flush();assert(!h.all().some(byId('open-local-review')));
+ graph(h);await h.flush();const local=h.find(byId('open-local-review'));assert.equal(local.props.disabled,false);assert.equal(h.text(local),'人工核对输入（不发给模型）');
+ const area=h.find(node=>node.type==='section'&&node.props?.['aria-label']==='复核输入');assert(flatten(area).some(byId('review-workflow')));assert(flatten(area).some(byId('open-local-review')));
+ local.props.onClick();await h.flush();assert(h.all().some(node=>node.type==='LocalInputReview'));assert.deepEqual(h.reviews,[]);
+ h.changeTask({...original,parameterRevision:8,parameters:{...original.parameters,mode:'opes'}});assert(!h.all().some(node=>node.type==='LocalInputReview'));assert(!h.all().some(byId('open-local-review')));
+ h.changeTask({...original,id:'different-owner'});assert(!h.all().some(node=>node.type==='LocalInputReview'));assert(!h.all().some(byId('open-local-review')));await h.flush();assert.deepEqual(h.calls,[]);h.unmount();
 });
 for(const language of ['zh-CN','en'])test('actual LocalInputReview maps wrapped unsupported and canonical-pair failure in '+language,{timeout:3000},async()=>{
  for(const reason of ['LOCAL_REVIEW_UNSUPPORTED_OPES','Save and complete the actual current canonical pair']){
-  let calls=0;const h=harness('LocalInputReview.tsx',{language,api:{inspect:async()=>{calls++;throw Error(`Error invoking remote method 'studio:task.localReview.inspect': Error: ${reason}`);}}});await h.flush();assert.equal(calls,0);await h.find(byId('local-review-inspect')).props.onClick();await h.flush();const message=h.find(node=>node.props?.retained).props.title;assert.doesNotMatch(message,/invoking remote method|LOCAL_REVIEW_/);assert.match(message,language==='en'?reason.includes('OPES')?/OPES.*AI review/:/Metad graph.*build artifact/:reason.includes('OPES')?/OPES.*AI 复核/:/Metad.*构建产物/);assert.equal(calls,1);assert(!h.all().some(byId('local-review-confirm')));h.unmount();
+  let calls=0;const h=harness('LocalInputReview.tsx',{language,api:{inspect:async()=>{calls++;throw Error(`Error invoking remote method 'studio:task.localReview.inspect': Error: ${reason}`);}}});await h.flush();assert.equal(calls,0);await h.find(byId('local-review-inspect')).props.onClick();await h.flush();const message=h.find(node=>node.props?.retained).props.title;assert.doesNotMatch(message,/invoking remote method|LOCAL_REVIEW_/);assert.match(message,language==='en'?reason.includes('OPES')?/Local review.*OPES/:/Metad graph.*build artifact/:reason.includes('OPES')?/OPES.*人工核对/:/Metad.*构建产物/);assert.equal(calls,1);assert(!h.all().some(byId('local-review-confirm')));h.unmount();
  }
 });
 
@@ -93,7 +100,7 @@ for(const engine of engines)test(engine+' uses actual mode aliases, keeps absent
   for(const mode of ['metad','wtmetad','static']){
    const p=aliasParameters(path,mode,{mode:'',bias_file:'original.pt'}),before=structuredClone(p);assert.equal(eligibility(engine,'metad',p).allowed,true);assert.deepEqual(p,before);
   }
-  const p=aliasParameters(path,'opes'),before=structuredClone(p);assert.match(eligibility(engine,undefined,p).reason,/OPES.*AI/);assert.equal(localReviewUnsupportedCode(engine,p),'LOCAL_REVIEW_UNSUPPORTED_OPES');assert.deepEqual(p,before);
+  const p=aliasParameters(path,'opes'),before=structuredClone(p);assert.match(eligibility(engine,undefined,p).reason,/OPES.*人工核对/);assert.equal(localReviewUnsupportedCode(engine,p),'LOCAL_REVIEW_UNSUPPORTED_OPES');assert.deepEqual(p,before);
  }
  for(const p of [{mode:'wtmetad',bias:{mode:'opes'}},{bias:{mode:'metad'},sampling:{mode:'wtmetad'}},{mode:'static',sampling:{mode:'wtmetad'}},{mode:'wtmetad',kernel_capacity:0,bias:{kernel_capacity:16}}]){
   const before=structuredClone(p);assert.equal(localReviewUnsupportedCode(engine,p),'LOCAL_REVIEW_PARAMETER_CONFLICT');assert.match(eligibility(engine,undefined,p).reason,/冲突/);assert.deepEqual(p,before);
@@ -112,9 +119,9 @@ for(const engine of engines)test(engine+' nested explicit manifest/kernel includ
 for(const engine of engines)test('actual '+engine+' page handles alias OPES/conflicts/empty modes without IPC, even with old graph callback',{timeout:3000},async()=>{
  const original=task(engine,'wtmetad',true),h=harness('AgentTaskPage.tsx',{task:original});await h.flush();graph(h);await h.flush();const oldCallback=h.find(node=>node.type==='PygasTaskComposer').props.onStateChange;h.find(byId('open-local-review')).props.onClick();await h.flush();assert(h.all().some(node=>node.type==='LocalInputReview'));
  for(const [patch,reason]of [[{bias:{mode:'opes'}},/OPES/],[{sampling:{mode:'opes'}},/OPES/],[{mode:'wtmetad',bias:{mode:'opes'}},/冲突/],[{mode:'wtmetad',bias:{manifest_file:'original.json'}},/manifest/],[{mode:'wtmetad',bias:{kernel_capacity:0}},/kernel/],[{bias:{mode:''}},/消费模式/],[{sampling:{mode:'future'}},/消费模式/]]){
-  const current={...original,parameterRevision:8,parameters:{engine,files:original.parameters.files,...patch}},before=structuredClone(current);h.changeTask(current);assert.equal(h.find(byId('open-local-review')).props.disabled,true);assert(!h.all().some(node=>node.type==='LocalInputReview'));oldCallback({loading:false,dirty:false,saving:false,error:false,renderBlocked:false,savedGraphMode:'metad'});await h.flush();assert.equal(h.find(byId('open-local-review')).props.disabled,true);assert.match(h.text(h.find(byId('local-review-ineligible'))),reason);h.find(byId('open-local-review')).props.onClick();await h.flush();assert(!h.all().some(node=>node.type==='LocalInputReview'));assert.deepEqual(current,before);
+  const current={...original,parameterRevision:8,parameters:{engine,files:original.parameters.files,...patch}},before=structuredClone(current);h.changeTask(current);assert(!h.all().some(byId('open-local-review')));assert(!h.all().some(node=>node.type==='LocalInputReview'));oldCallback({loading:false,dirty:false,saving:false,error:false,renderBlocked:false,savedGraphMode:'metad'});await h.flush();assert(!h.all().some(byId('open-local-review')));assert.match(h.text(h.find(byId('local-review-ineligible'))),reason);assert(!h.all().some(node=>node.type==='LocalInputReview'));assert.deepEqual(current,before);
  }
- h.changeTask({...original,id:'new-owner',parameters:{engine,bias:{mode:'opes'},files:original.parameters.files}});oldCallback({loading:false,dirty:false,saving:false,error:false,renderBlocked:false,savedGraphMode:'metad'});await h.flush();assert.equal(h.find(byId('open-local-review')).props.disabled,true);assert(!h.all().some(node=>node.type==='LocalInputReview'));assert.deepEqual(h.calls,[]);h.unmount();
+ h.changeTask({...original,id:'new-owner',parameters:{engine,bias:{mode:'opes'},files:original.parameters.files}});oldCallback({loading:false,dirty:false,saving:false,error:false,renderBlocked:false,savedGraphMode:'metad'});await h.flush();assert(!h.all().some(byId('open-local-review')));assert(!h.all().some(node=>node.type==='LocalInputReview'));assert.deepEqual(h.calls,[]);h.unmount();
 });
 for(const language of ['zh-CN','en'])test('actual alias-conflict error is localized in '+language,{timeout:3000},async()=>{
  const h=harness('LocalInputReview.tsx',{language,api:{inspect:async()=>{throw Error("Error invoking remote method 'studio:task.localReview.inspect': Error: LOCAL_REVIEW_PARAMETER_CONFLICT");}}});await h.flush();await h.find(byId('local-review-inspect')).props.onClick();await h.flush();const message=h.find(node=>node.props?.retained).props.title;assert.match(message,language==='en'?/conflicting alias values/:/冲突.*别名/);assert.doesNotMatch(message,/invoking remote method|LOCAL_REVIEW_/);h.unmount();

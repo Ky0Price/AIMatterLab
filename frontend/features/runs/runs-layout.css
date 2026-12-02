@@ -124,9 +124,12 @@
     padding: var(--space-4) 0;
   }
 
-  .subtabs button.active {
-    color: var(--accent);
-    border-bottom: 1px solid var(--accent);
+  .run-tab-panel {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-block-size: 0;
+    overflow: auto;
   }
 
   .console {
@@ -190,7 +193,7 @@
     color: var(--muted);
   }
 
-  .file-list>button.active {
+  .file-list>button[aria-current=true] {
     background: var(--accent-bg);
     color: var(--accent);
   }

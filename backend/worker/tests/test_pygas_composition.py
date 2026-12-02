@@ -121,10 +121,10 @@ class IncompleteReductionDraft(unittest.TestCase):
 class SavedCompositionReadGuard(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
-  from studio_worker.tools.pygas_catalog import catalog
-  cls.source={'id':'pygas','root':str(Path(__file__).resolve().parents[4]/'pygas')}
-  if not (Path(cls.source['root'])/'tools/cv_bias_gui_server.py').is_file():raise unittest.SkipTest('Registered sibling source unavailable; actual catalog read not_run')
-  cls.receipt=catalog(cls.source)
+  from pygas_fixture import graph_catalog
+  cls.receipt=graph_catalog()
+  # The saved-pair reader compares identities and hashes from these receipts.
+  cls.source={'id':'pygas','root':str(Path(__file__).resolve().parent/'test-renderer-source')}
  def fixture(self,identity=True):
   import hashlib
   from studio_worker.composition_store import encoded

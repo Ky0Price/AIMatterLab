@@ -2,7 +2,7 @@
 export const SSH_SERVICE_PHASES=Object.freeze(['preparing_local','preparing_environment','waiting_python','checking_cache','transferring_transport','transferring_worker','preparing_runtime','starting_worker','checking_health','checking_tools','ready','stopping','returning_terminal']);
 const phases=new Set(SSH_SERVICE_PHASES);
 const codes=new Set(['environment_activation_failed','python_start_failed','python_unsupported','python_response_timeout','sqlite_unavailable','tty_unavailable','invalid_hello','protocol_failed','transport_hash_mismatch','transport_cache_invalid','worker_hash_mismatch','worker_cache_invalid','namespace_unsafe','permission_denied','storage_unavailable','worker_start_timeout','worker_start_failed','worker_identity_unavailable','worker_health_invalid','service_request_unconfirmed','internal_error','startup_timeout','connection_unconfirmed','identity_unconfirmed','tools_unavailable','local_resources_unavailable','context_changed','stop_timeout']);
-codes.add('registration_required');codes.add('maintenance_required');
+codes.add('ssh_workspace_confirmation_required');codes.add('worker_protocol_incompatible');codes.add('ssh_service_discovery_unconfirmed');codes.add('ssh_service_existing_offline');codes.add('registration_required');codes.add('maintenance_required');
 for(const code of ['exec_unavailable','channel_refused','channel_timeout'])codes.add(code);
 codes.add('terminal_busy');
 const mapped={

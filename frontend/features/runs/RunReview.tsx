@@ -11,6 +11,7 @@ import {UNDO_TOAST_DURATION,useToast} from '../../ui/Toast';
 import Notice from '../../ui/Notice';
 import Disclosure from '../../ui/Disclosure';
 import ActionBar from '../../ui/ActionBar';
+import {observedRunRevision} from '../../../contracts/compute/run-operation-receipt.mjs';
 import Button from '../../ui/Button';
 import RunDetail from './RunDetail';
 import {flattenParameters,setParameter} from "../../../contracts/workflows/task-fields.mjs";
@@ -112,11 +113,11 @@ export default function RunReview({run,draftScope,legacyDraftScopes=[],connected
    const sig=JSON.stringify([run.id,name,environment,gpu,seconds,inputs,parsed,edits]);
    if(keyRef.current.sig!==sig)keyRef.current={sig,key:crypto.randomUUID()};
    setStep(t('保存审阅后的输入'));
-   const revised=await api<Run>('POST','/api/run/revise',{run_id:run.id,spec:{name,environment_id:environment,gpu,max_seconds:seconds,inputs,parameters:parsed,idempotency_key:keyRef.current.key},edits});
+   const revised=await api<Run>('POST','/api/run/revise',{run_id:run.id,...observedRunRevision(run.action_revision),spec:{name,environment_id:environment,gpu,max_seconds:seconds,inputs,parameters:parsed,idempotency_key:keyRef.current.key},edits});
    revision=revised;if(!current()||revised.studio_workflow_binding!==undefined)return;if(!connectedRef.current){setPendingRun(revised);return;}
    setStep(t('正在核对输入并提交…'));
    let submitted:Run;
-   try{submitted=await api<Run>('POST','/api/run/submit',{run_id:revised.id});if(submitted.id!==revised.id)throw Error(t('提交响应与当前输入版本不匹配，请核对原作业。'));}
+   try{submitted=await api<Run>('POST','/api/run/submit',{run_id:revised.id,...observedRunRevision(revised.action_revision)});if(submitted.id!==revised.id)throw Error(t('提交响应与当前输入版本不匹配，请核对原作业。'));}
    catch(e){
     revision={...revised,status:'unknown'};if(current())setPendingRun(revision);
     if(current()&&connectedRef.current)try{const observed=await api<Run>('POST','/api/run/status',{run_id:revised.id});if(observed.id===revised.id){revision=observed;if(current())setPendingRun(observed);}}catch{}
@@ -132,8 +133,8 @@ export default function RunReview({run,draftScope,legacyDraftScopes=[],connected
   <div className="page-heading"><div><h1>{t('审阅计算参数')}</h1><p>{t(taskModule(run.engine))} · <code>{run.engine}</code></p></div><span className="tag">{t('待你审阅')}</span></div>
   <LoadingFeedback busy={working||opening?.identity===identity&&opening.sequence===openSeq.current} label={working?step||t('处理中…'):t('读取输入中…')}/>
   {(draft.dirty||draft.conflict||draft.error)&&<Notice severity={draft.conflict||draft.error?'warning':'info'} data-testid="run-review-draft" action={<>
-   <button className="button" disabled={working} data-testid="discard-run-review-draft" onClick={discardDraft}>{t('丢弃本地草稿')}</button>
-   {draft.error&&!draft.conflict&&<><button className="button" disabled={working} onClick={()=>patch({})}>{t('重试保存草稿')}</button><button className="button" disabled={working} onClick={clearOtherDrafts}>{t('清理其他本地审阅草稿')}</button></>}
+   <button className="button" data-control="danger" disabled={working} data-testid="discard-run-review-draft" onClick={discardDraft}>{t('丢弃本地草稿')}</button>
+   {draft.error&&!draft.conflict&&<><button className="button" disabled={working} onClick={()=>patch({})}>{t('重试保存草稿')}</button><button className="button" data-control="danger" disabled={working} onClick={clearOtherDrafts}>{t('清理其他本地审阅草稿')}</button></>}
   </>}>
    {t(draft.conflict?'原始记录已变化或本地草稿无法读取；旧草稿保留，未自动套用。':draft.error?'本地持久化失败；修改仅保留在当前界面会话，关闭界面前请重试保存。':'本地编辑草稿已保留，尚未提交；切换页面后可继续编辑。')}
    {draft.conflict&&draft.saved&&<Disclosure summary={t('查看原草稿')}><pre>{JSON.stringify(draft.saved.values,null,2)}</pre></Disclosure>}
@@ -144,7 +145,7 @@ export default function RunReview({run,draftScope,legacyDraftScopes=[],connected
    <h4>{t('科学参数')} {run.continuation_metadata?.parameter_scope==='inherited_unverified'&&<Tooltip content={t('这些值继承自父作业，需按当前实际输入复核；checkpoint 速度尚未检查。参数仍可编辑。')}><span className="tag">{t('继承值')}</span></Tooltip>}</h4><ParameterFields fields={flattenParameters(JSON.parse(parameters))} parameters={JSON.parse(parameters)} disabled={working||draft.conflict} onError={onError} onChange={(key,value)=>patch({parameters:JSON.stringify(setParameter(JSON.parse(parameters),key,value))})}/>
   </section>
   <section className="card"><h3><FileCode2 size={15}/><Tooltip content={t('默认使用草稿的不可变快照。可替换来源路径，或打开文本文件直接修改。')}>{t('实际输入文件')}</Tooltip></h3>
-   {Object.entries(inputs).map(([file,path])=><div className="review-input" key={file}><button className="button" disabled={working||path!==run.directory+'/simulation/'+file} onClick={()=>void open(file)}>{file}{file in edits?' *':''}</button><input disabled={working||draft.conflict} value={path} aria-label={file} onChange={e=>void changeSource(file,e.target.value)}/></div>)}
+   {Object.entries(inputs).map(([file,path])=><div className="review-input" key={file}><button className="button" data-control="choice" aria-pressed={selected===file} disabled={working||path!==run.directory+'/simulation/'+file} onClick={()=>void open(file)}>{file}{file in edits?' *':''}</button><input disabled={working||draft.conflict} value={path} aria-label={file} onChange={e=>void changeSource(file,e.target.value)}/></div>)}
    {selected&&<div className="review-source"><div className="toolbar"><span>{selected}</span><small className="mono">{inputInfo?.sha256?.slice(0,16)}</small></div>
     {editable?<CodeEditor value={source} readOnly={working||draft.conflict} onChange={value=>{if(!working&&!draft.conflict){setSource(value);patch({edits:{...edits,[selected]:value}});}}} language={/\.py$/.test(selected)?'python':/\.ya?ml$/.test(selected)?'yaml':'plaintext'} theme={theme}/>:<p className="muted">{inputInfo?.reason||t('读取输入中…')}</p>}
    </div>}

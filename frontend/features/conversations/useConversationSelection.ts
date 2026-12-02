@@ -20,7 +20,7 @@ export interface ConversationSelectionPorts{
  clearIntent:()=>void;
  beginWorkerGate:()=>unknown;
  observeWorker:(taskId?:string|null)=>Promise<boolean>;
- onSelected:(conversation:Conversation)=>void;
+ onSelected:(conversation:Conversation,restoring:boolean)=>void;
  onFreshSelected:()=>void;
  onSelectionError:(error:unknown)=>void;
  onError:(error:unknown)=>void;
@@ -53,13 +53,13 @@ export function useConversationSelection(ports:ConversationSelectionPorts){
   if(nonce!==sessionSelectionNonceRef.current||freshSelectionPending.current?.sequence===conversationSelectionSeq.current)return;
   conversationChanged(value);
  }
- async function chooseConversation(conversation:Conversation){
+ async function chooseConversation(conversation:Conversation,restoring=false){
   if(awaitingEditor.current||editorDirty&&!await approveEditorReplacement())return;
   beforeSelection();const seq=++conversationSelectionSeq.current;clearIntent();beginWorkerGate();
   try{
    await settingsReady.current;if(seq!==conversationSelectionSeq.current||!mounted.current)return;
    const selected=await invoke<Conversation>('conversation.select',{id:conversation.id});if(seq!==conversationSelectionSeq.current||!mounted.current)return;
-   conversationChanged(selected);onSelected(selected);
+   conversationChanged(selected);onSelected(selected,restoring);
    const localHistory=API_PROVIDER_GROUPS.includes(selected.provider);
    if(localHistory)setSessionSelection({nonce:crypto.randomUUID(),conversation:selected});
    if(!await observeWorker(selected.taskId)||selectedConversationRef.current?.id!==selected.id||!mounted.current)return;

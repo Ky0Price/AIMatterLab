@@ -7,6 +7,7 @@ import {sameRegistrationIdentity} from './ssh-service-registration.mjs';
 import {prepareSshServiceResourcesAsync} from './ssh-service-resources.mjs';
 import {sshSourceId,wslSourceId} from './worker-service-version.mjs';
 import {WorkerClient} from './worker.mjs';
+import {isRunObservationRequest,runObservationRequestPrefix} from '../../../desktop/platform/terminal-service/run-observation-request.mjs';
 
 const fail=code=>{throw Error(code);};
 const serviceId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value);
@@ -48,6 +49,14 @@ export function createManagedComputeServices({connections,registration,source,tr
   const repair=first&&sameWorkspaceHost?initial.registration:null;
   const registered=health=>registration.validateReuse(profile,health,identityOptions);
   let saved=first?null:registered();
+  const workspace=resource.workspaceRegistration, discovery=workspace?.serviceObservation;
+  const namespace=workspace?.serviceNamespace || profile.id;
+  if(discovery?.status==='ambiguous'||discovery?.status==='unknown')fail('ssh_service_discovery_unconfirmed');
+  if(discovery?.status==='offline'&&!saved)fail('ssh_service_existing_offline');
+  if(discovery?.status!=='new'&&discovery?.namespace&&discovery.namespace!==namespace)fail('ssh_service_registration_identity_changed');
+  const observed=discovery?.status==='existing'?discovery:null;
+  if(saved&&observed&&(saved.root!==observed.root||saved.port!==observed.port||!equal(saved.hostIdentity,workspace.hostIdentity)))fail('ssh_service_registration_identity_changed');
+  const adopt=!!observed&&!upgrade&&(first||saved?.runtimeId!==observed.runtimeId);
   let replacingRegistration=!!upgrade;
   const fresh=()=>{
    assertCurrent();
@@ -65,8 +74,8 @@ export function createManagedComputeServices({connections,registration,source,tr
    return view;
   };
   let view=checkView(await connections.serviceState(ref));
-  const prepareBundled=port=>prepareResources(source,{profileId:profile.id,transportSource,...port!==undefined?{port}:{}});
-  const prepare=()=>saved&&!upgrade?prepareResources(source,{profileId:profile.id,transportSource,port:saved.port,reuseOnly:true,expectedRuntimeId:saved.runtimeId,...saved.runtimeManifestSha256?{expectedRuntimeManifestSha256:saved.runtimeManifestSha256}:{}}):prepareBundled((repair||saved)?.port);
+  const prepareBundled=port=>prepareResources(source,{profileId:namespace,transportSource,...port!==undefined?{port}:{}});
+  const prepare=()=>adopt?prepareResources(source,{profileId:namespace,transportSource,port:observed.port,reuseOnly:true,expectedRuntimeId:observed.runtimeId}):saved&&!upgrade?prepareResources(source,{profileId:namespace,transportSource,port:saved.port,reuseOnly:true,expectedRuntimeId:saved.runtimeId,...saved.runtimeManifestSha256?{expectedRuntimeManifestSha256:saved.runtimeManifestSha256}:{}}):prepareBundled((repair||saved)?.port);
   let bootstrap,upgradeManifest,repairedConfigured=false;
   if(upgrade){
    const versions=await comparison(profile,saved);fresh();
@@ -85,13 +94,13 @@ export function createManagedComputeServices({connections,registration,source,tr
    let openError=null;
    try{
     await connections.openService({...requestBase,requestId:uuid()},
-     {...bootstrap,...saved&&!upgrade?{reuseOnly:true,startCached:true}:{},...profile.serviceEnvironment?{serviceEnvironment:profile.serviceEnvironment}:{}},{conversationChannel:true});
+     {...bootstrap,...adopt?{reuseOnly:true}:saved&&!upgrade?{reuseOnly:true,startCached:true}:{},...profile.serviceEnvironment?{serviceEnvironment:profile.serviceEnvironment}:{}},{conversationChannel:true});
    }catch(error){
-    if(!(!upgrade&&saved&&repairMaintenance&&repairableFailureCodes.has(error?.message)&&equal(saved.hostIdentity,resource.workspaceRegistration?.hostIdentity)))throw error;
+    if(!(!discovery&&!upgrade&&saved&&repairMaintenance&&repairableFailureCodes.has(error?.message)&&equal(saved.hostIdentity,resource.workspaceRegistration?.hostIdentity)))throw error;
     openError=error;
    }
    view=checkView(await connections.serviceState(ref));
-   if(!upgrade&&saved&&repairMaintenance&&view.serviceActive!==true&&equal(saved.hostIdentity,resource.workspaceRegistration?.hostIdentity)&&
+   if(!discovery&&!upgrade&&saved&&repairMaintenance&&view.serviceActive!==true&&equal(saved.hostIdentity,resource.workspaceRegistration?.hostIdentity)&&
       (openError||view.status==='failed'&&repairableFailureCodes.has(view.error?.code))){
     replacingRegistration=true;
     bootstrap=await prepareBundled(saved.port);
@@ -104,7 +113,8 @@ export function createManagedComputeServices({connections,registration,source,tr
   }
   if(view.status!=='connected'||view.serviceActive!==true||view.channelKind!=='private'||!serviceId(view.serviceId))fail('managed_compute_private_service_unavailable');
   const channelId=view.serviceId;
-  const forward=(method,target,data,mcp=false,timeoutMs)=>connections.privateServiceRequest({...ref,serviceId:channelId,requestId:uuid(),
+  const forward=(method,target,data,mcp=false,timeoutMs)=>connections.privateServiceRequest({...ref,serviceId:channelId,
+   requestId:(isRunObservationRequest(method,target,mcp)?runObservationRequestPrefix:'')+uuid(),
    method,target,mcp,...data!==undefined?{data}:{},...timeoutMs!==undefined?{timeoutMs}:{}});
   // The authenticated bridge READY receipt carries the verified manifest.
   // The worker HTTP health provides the live process and capability evidence.
@@ -112,10 +122,13 @@ export function createManagedComputeServices({connections,registration,source,tr
   fresh();
   if(!stableHealth(ready,live))fail('managed_compute_service_changed');
   const health={...ready,...live};
+  if(workspace?.hostIdentity&&!equal(workspace.hostIdentity,health.hostIdentity))fail('ssh_service_registration_identity_changed');
+  if(discovery?.root&&(health.root!==discovery.root||health.runtime!==health.root+'/runtimes/'+health.runtimeId)||
+     observed&&(health.port!==observed.port||!upgrade&&health.runtimeId!==observed.runtimeId))fail('ssh_service_registration_identity_changed');
   if(upgradeManifest&&health.runtimeManifestSha256!==upgradeManifest)fail('managed_compute_service_changed');
   if(repair&&!sameRepairTarget(health,repair))fail('managed_compute_service_changed');
   if(repairedConfigured&&!sameRepairTarget(health,saved))fail('managed_compute_service_changed');
-  if(first||upgrade||repairedConfigured){
+  if(first||upgrade||repairedConfigured||adopt){
    const expected=(bootstrap??await prepare()).payload;
    fresh();
    if(expected?.expected_runtime_id!==health.runtimeId||expected?.port!==health.port||!health.runtimeManifestSha256)fail('managed_compute_service_changed');

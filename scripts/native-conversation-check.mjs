@@ -79,7 +79,7 @@ function nativeHarness(config){
  fs.mkdirSync(config.profile);fs.mkdirSync(config.sessionData);fs.mkdirSync(config.appData);
  app.setPath('appData',config.appData);app.setPath('userData',config.profile);app.setPath('sessionData',config.sessionData);
  // Observe real registrations and replies. Forbidden routes fail before external work.
- const allowed=new Set(['studio:diagnostics.performance','studio:compute.managed.snapshot','studio:updates.status','studio:state','studio:conversation.list','studio:conversation.groups','studio:conversation.select','studio:task.list','studio:workflow.list','studio:worker.restore','studio:worker.status','studio:compute.resource.status','studio:scientific.skills','studio:skills.catalog','studio:tools.packages.list','studio:tools.configurations.list','studio:tools.configurations.context']);
+ const allowed=new Set([...config.startupObservations.map(name=>'studio:'+name),'studio:state','studio:conversation.list','studio:conversation.groups','studio:conversation.select','studio:task.list','studio:workflow.list','studio:worker.restore','studio:worker.status','studio:compute.resource.status','studio:scientific.skills','studio:skills.catalog','studio:tools.packages.list','studio:tools.configurations.list','studio:tools.configurations.context']);
  const register=ipcMain.handle.bind(ipcMain);
  ipcMain.handle=(channel,handler)=>register(channel,async(event,...args)=>{
   const row={id:receipt.ipc.length+1,channel,startedAt:Date.now(),argumentKeys:args[0]&&typeof args[0]==='object'?Object.keys(args[0]):[]};receipt.ipc.push(row);
@@ -118,7 +118,7 @@ function nativeHarness(config){
  const snapshot=()=>evaluate(`(()=>{
   const text=document.querySelector('.agent-panel .composer textarea'),plan=document.querySelector('[data-testid="agent-planning-mode"]'),send=document.querySelector('.agent-panel .composer .send');
   const drafts=Object.fromEntries(Object.keys(localStorage).filter(key=>key.startsWith('studio.composer.v1.')).sort().map(key=>[key,localStorage.getItem(key)]));
-  return {ready:!!(text&&plan&&send&&document.querySelector('.shell')),prompt:text?.value,planning:plan?.checked,planningDisabled:plan?.disabled,inputBusy:text?.getAttribute('aria-busy'),sendDisabled:send?.disabled,section:localStorage.getItem('studio.section'),selectedConversation:localStorage.getItem('studio.conversation'),drafts,skills:!!document.querySelector('[data-testid="skills-workbench"]'),bridge:typeof window.studio?.invoke,node:typeof window.require,process:typeof window.process,connectPresent:!!document.querySelector('[data-testid="agent-connect"]'),toast:document.querySelector('.toast[role="alert"]')?.textContent||''};
+  return {ready:!!(text&&plan&&send&&document.querySelector('.shell')),prompt:text?.value,planning:plan?.checked,planningDisabled:plan?.disabled,inputBusy:text?.getAttribute('aria-busy'),sendDisabled:send?.matches(':disabled,[aria-disabled=true]'),section:localStorage.getItem('studio.section'),selectedConversation:localStorage.getItem('studio.conversation'),drafts,skills:!!document.querySelector('[data-testid="skills-workbench"]'),bridge:typeof window.studio?.invoke,node:typeof window.require,process:typeof window.process,connectPresent:!!document.querySelector('[data-testid="agent-connect"]'),toast:document.querySelector('.toast[role="alert"]')?.textContent||''};
  })()`);
  const record=(name,details)=>{receipt.checks.push({name,status:'passed',...details});save();};
  async function click(selector){
@@ -147,9 +147,7 @@ function nativeHarness(config){
   const empty=await evaluate(`Promise.all(['conversation.list','task.list','workflow.list'].map(method=>window.studio.invoke(method))).then(values=>values.map(value=>value.length))`);assert.deepEqual(empty,[0,0,0]);
   record('fresh isolated native main/preload with secure renderer',{version:app.getVersion(),renderer,preloadBinding:config.preloadBinding,mainSha256:config.mainSha256,realBridgeAndTypedIpcRoundtrip:true,emptyConversationTaskWorkflowCounts:empty});
   const draft='Native acceptance: preserve this unsent blank draft.';const edited=await type(draft);assert.equal(edited.sendDisabled,true);record('real React input updates a durable unsent blank draft',{sendDisabled:true});
-  await click('.quick-search');
-  await until('skill library command',()=>evaluate(`!!document.querySelector('.command-list')`));
-  await evaluate(`(()=>{const node=[...document.querySelectorAll('.command-list button')].find(button=>['技能库','Skill library','Skills library','Skills','Skill Library'].includes(button.textContent.trim()));if(!node||node.disabled)throw Error('Skill library command absent');node.click();})()`);
+  await openNativeSkillLibrary(click,until,evaluate);
   await until('actual skills route',async()=>{const value=await snapshot();return value.skills&&value.section==='skills'&&value;});
   await click('[data-testid="navigate-home"]');await click('.quick-search');
   await until('real command palette',()=>evaluate(`!!document.querySelector('.command-list')`));
@@ -163,8 +161,14 @@ function nativeHarness(config){
  save();return import(config.mainUrl).catch(finish);
 }
 
+export async function openNativeSkillLibrary(click,until,evaluate){
+  await click('.quick-search');
+  await until('skill library command',()=>evaluate(`!!document.querySelector('.command-list')`));
+  await evaluate(`(()=>{const node=[...document.querySelectorAll('.command-list button')].find(button=>['技能库','Skill library','Skills library','Skills','Skill Library'].includes(button.textContent.trim()));if(!node||node.disabled)throw Error('Skill library command absent');node.click();})()`);
+}
+
 export function nativeHarnessSource(config){
- return "import {app,ipcMain,session} from 'electron';\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport {createHash} from 'node:crypto';\nimport assert from 'node:assert/strict';\n"+nativeRendererEvidence.toString()+"\n"+nativeWorkerStatusEvidence.toString()+"\nawait ("+nativeHarness.toString()+')('+JSON.stringify(config)+');\n';
+ return "import {app,ipcMain,session} from 'electron';\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport {createHash} from 'node:crypto';\nimport assert from 'node:assert/strict';\n"+openNativeSkillLibrary.toString()+"\n"+nativeRendererEvidence.toString()+"\n"+nativeWorkerStatusEvidence.toString()+"\nawait ("+nativeHarness.toString()+')('+JSON.stringify(config)+');\n';
 }
 
 export function prepareNativeConversationCheck({repoRoot=desktopRoot,out,timeoutMs=90000}){
@@ -180,7 +184,8 @@ export function prepareNativeConversationCheck({repoRoot=desktopRoot,out,timeout
  if(newest>indexTime+2000)throw Error('Renderer build predates its source inputs; build the current checkout before native acceptance');
  fs.mkdirSync(path.dirname(target),{recursive:true});fs.mkdirSync(target);
  const harness=path.join(target,'harness');fs.mkdirSync(harness);
- const config={version:pkg.version,profile:path.join(target,'profile'),sessionData:path.join(target,'session'),appData:path.join(target,'app-data'),receipt:path.join(target,'receipt.json'),mainUrl:pathToFileURL(main).href,mainSha256,preload,preloadSha256,preloadBinding,timeoutMs};
+ const startupObservations=['diagnostics.performance','codex.envImport.pending','conversation.activity.list','compute.managed.snapshot','updates.status'];
+ const config={version:pkg.version,startupObservations,profile:path.join(target,'profile'),sessionData:path.join(target,'session'),appData:path.join(target,'app-data'),receipt:path.join(target,'receipt.json'),mainUrl:pathToFileURL(main).href,mainSha256,preload,preloadSha256,preloadBinding,timeoutMs};
  fs.writeFileSync(path.join(harness,'package.json'),JSON.stringify({name:'studio-native-conversation-check',version:pkg.version,type:'module',private:true,main:'harness.mjs'},null,2)+'\n',{flag:'wx'});
  fs.writeFileSync(path.join(harness,'harness.mjs'),nativeHarnessSource(config),{flag:'wx'});
  const hashed=[main,preload,path.join(root,'package.json'),index];collect(path.join(root,'dist'));hashed.push(...files.filter(file=>file.startsWith(path.join(root,'dist')+path.sep)&&file!==index));

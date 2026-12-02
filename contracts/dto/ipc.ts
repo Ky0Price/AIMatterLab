@@ -1,6 +1,6 @@
 import type {ManagedSnapshot,ManagedSchedule,PublishedSshResource,ComputeConsoleSnapshot,ComputeConsoleRelease,ComputeConsoleSshRef,ComputeConsoleProfileRef,ComputeConsoleLocalRef} from './managed-compute';
 import type {Conversation} from './agent';
-import type {ConversationAnchor,ConversationHistoryPage,ConversationHistoryItem,ConversationHistorySearchRequest,ConversationHistorySearchResult,ConversationBookmark,ConversationBranchResult} from './conversation-history';
+import type {ConversationAnchor,ConversationHistoryPage,ConversationHistoryItem,ConversationHistorySearchRequest,ConversationHistorySearchResult,ConversationTurnDirectoryPage} from './conversation-history';
 import type {AgentQueueRequest,AgentQueueResult} from './agent-queue';
 import type {ConversationActivity,ConversationReadReceipt} from './conversation-activity';
 import type {ConversationApproval,ConversationApprovalOwner} from './conversation-approvals';
@@ -8,7 +8,7 @@ import type {ChatEvidenceDifference,ChatEvidenceRequest,ChatEvidenceStageRequest
 import type {ResourceWorkspaceReference,ManagedSshServiceStatus,ManagedSshServiceUpdateRequest,SshServiceState,SharedTerminalOwnerRequest,SharedTerminalOwnerResult} from './compute';
 import type {UpdateAccess,UpdateSource,UpdateState} from './update';
 import type {Project,ComputeResourceActivation,ComputeResourceState,BaseWorkspaceRequest,BaseWorkspaceResult,ResourceWorkspacePreviewRequest,ResourceWorkspaceConfirmRequest,ResourceWorkspaceReadRequest,ResourceWorkspaceReadResult,ResourceWorkspacePreview,SessionWorkspaceResult,TerminalWorkspaceApproval,TerminalWorkspaceDecision} from './compute';
-import type {Run,ClusterRun} from './runs';
+import type {Run,ClusterRun,ManagedRunRecords,ManagedRunRead} from './runs';
 import type {TaskEditRequest,TaskExecuteRequest,TaskInputReadRequest,TaskInputReadResult,TaskLinkRunRequest} from './workspace';
 import type {DeploymentContext,DeploymentDraftRequest,DeploymentSaveRequest,DeploymentProjectRequest,TaskRecord} from './deployment';
 import type {ToolWorkflowContext,ToolWorkflowCreate,ToolWorkflowReference,ToolWorkflowPrepare,ToolWorkflowExecute,ToolWorkflowRead,ToolWorkflowIndex,ToolWorkflowLocation} from './tool-workflows';
@@ -27,12 +27,11 @@ export interface StudioIpcMap {
  'agent.attachments.preview':Route<import('./chat-attachments').ChatPreviewRequest,import('./chat-attachments').ChatAttachmentPreview>;
  'sharedTerminal.owner':Route<SharedTerminalOwnerRequest,SharedTerminalOwnerResult>;
  'conversation.history.page':Route<{conversationId:string;before?:string},ConversationHistoryPage>;
+ 'conversation.history.directory':Route<{conversationId:string;before?:string},ConversationTurnDirectoryPage>;
  'conversation.history.locate':Route<ConversationAnchor,ConversationHistoryPage>;
  'conversation.history.detail':Route<Required<ConversationAnchor>,ConversationHistoryItem>;
  'conversation.history.search':Route<ConversationHistorySearchRequest,ConversationHistorySearchResult>;
- 'conversation.history.bookmark':Route<ConversationAnchor & {bookmarked:boolean},ConversationBookmark[]>;
  'conversation.history.archive':Route<{id:string;archived:boolean},Conversation>;
- 'conversation.history.branch':Route<ConversationAnchor & {revision?:string},ConversationBranchResult>;
  'agent.queue':Route<AgentQueueRequest,AgentQueueResult>;
  'conversation.activity.list':Route<Record<string,never>,ConversationActivity[]>;
  'conversation.activity.markRead':Route<ConversationReadReceipt,{acknowledged:boolean}>;
@@ -46,6 +45,8 @@ export interface StudioIpcMap {
  'codex.envImport.decide':Route<{requestId:string;mode:CodexEnvImportMode;useModelDefaults?:boolean;useSystemProxy?:boolean},null>;
  'compute.managed.refresh':Route<Record<string,never>,ManagedSnapshot>;
  'compute.managed.snapshot':Route<Record<string,never>,ManagedSnapshot>;
+ 'compute.managed.runRecords':Route<ResourceWorkspaceReference,ManagedRunRecords|null>;
+ 'compute.managed.readRun':Route<ManagedRunRead,unknown>;
  'compute.managed.publish':Route<{connectionId:string;profileId:string;profileVersion:number},PublishedSshResource>;
  'compute.managed.configureService':Route<{connectionId:string;profileId:string;profileVersion:number},PublishedSshResource>;
  'compute.managed.serviceStatus':Route<ResourceWorkspaceReference,ManagedSshServiceStatus>;

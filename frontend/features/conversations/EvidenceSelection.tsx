@@ -66,7 +66,7 @@ export function EvidenceSelection({source,text,getText,hasContent,range,comparab
     const pick:ChatEvidenceStageRequest['selection']=comparison&&diff?{beforeRevision:diff.beforeRevision}:source.kind==='parameter'?{firstLine:1,lastLine:lines}:selection;
     await request('chat.evidence.stage',{...value,selection:pick,...comment.trim()?{comment:comment.trim()}:{}});
     if(revisionKey.current!==origin)return;
-    setComment('');show({message:t('已添加到对话草稿')+' · '+owner.name});
+    setComment('');show({message:t('已添加到会话')+' · '+owner.name});
    }else if(action==='remember'){
     const result=await request('chat.evidence.remember',value);
     if(revisionKey.current!==origin)return;

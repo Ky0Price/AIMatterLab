@@ -29,14 +29,16 @@
       "以实际LSF bsub/bjobs/bqueues接口和核查过的提交模板为准。",
       "IBM中英文bsub页面获取失败须保留状态，使用可核查官方支持文档与实际命令输出。",
       "排队/断线不自动判失败，按真实job id恢复观测，未知不重提。",
-      "此版本确认的流程固定原队列和资源。派发时复核当前授权、环境、硬限额和已审阅的付费条件。其他队列授权或排序变化可以继续使用仍获准的原队列。"
+      "此版本确认的流程固定原队列和资源。派发时复核当前授权、环境、硬限额和已审阅的付费条件。其他队列授权或排序变化可以继续使用仍获准的原队列。",
+      "如果调度器返回的作业编号与原提交回执不一致，保留原编号和待核对状态，恢复同一作业的观测。"
     ],
     "en": [
       "Use bsub/bjobs/bkill through the selected versioned profile; use actual site resource/GPU policy.",
       "Preserve explicit SSH username and profile; never infer the local Windows username for a remote connection.",
       "PEND/RUN/DONE/EXIT and exit/output evidence are distinct; preserve unknown on unreachable scheduler.",
       "Never embed credentials/endpoints into published skills/tutorials.",
-      "A Roadmap confirmed with this version pins its queue and resources. Dispatch rechecks current authorization, environment, hard limits and reviewed paid terms. Changes to other queue grants or order can proceed when the pinned queue remains authorized."
+      "A Roadmap confirmed with this version pins its queue and resources. Dispatch rechecks current authorization, environment, hard limits and reviewed paid terms. Changes to other queue grants or order can proceed when the pinned queue remains authorized.",
+      "If the scheduler reports a job ID that differs from the submission receipt, retain the original ID, mark its identity unverified and reconcile that same job."
     ]
   },
   "display_policy": {
@@ -48,56 +50,56 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-12-01T08:01:33Z",
-    "rule_input_sha256": "6c81d7756a3509510a0aa2fc2851179669a740e9577898b5ec52dac8568e2dde",
+    "observed_at": "2026-12-01T20:19:29Z",
+    "rule_input_sha256": "0a8bdf5b5049bb5048d6d0ffefe8ae5183cb47798c2ccdf85282f718007c6d74",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "0b05d76f3c26b3ad0e054ba20da8f631ae8146b8e3f4a1b96639d2146956b712",
-        "bytes": 105104,
+        "sha256": "a2e06368dc898c30f0815e7e14beacf8b9fb89199f4663912fdca0c825c0dd62",
+        "bytes": 107338,
         "observed_source": "AIMatterLab 0.2.15 candidate source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
           [
-            285,
-            297
+            287,
+            299
           ],
           [
-            299,
-            341
+            301,
+            343
           ],
           [
-            435,
-            476
+            437,
+            478
           ],
           [
-            606,
-            709
+            608,
+            711
           ],
           [
-            775,
-            814
+            777,
+            816
           ],
           [
-            1144,
-            1178
+            1152,
+            1186
           ],
           [
-            1270,
-            1383
+            1278,
+            1397
           ],
           [
-            1385,
-            1479
+            1399,
+            1496
           ],
           [
-            1481,
-            1531
+            1498,
+            1557
           ]
         ],
-        "read_scope": "Whole-file byte identity verified. The ranges cover the cited profile, resources, queue policy, validation, submission, observation and cancellation behavior.",
-        "observed_on": "2026-12-01"
+        "read_scope": "Reviewed profile and resource selection, queue authorization, validation and revision-aware submission, reconciliation and cancellation against the original scheduler job identity.",
+        "observed_on": "2026-12-02"
       },
       {
         "source_id": "studio-worker",

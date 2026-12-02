@@ -1,3 +1,4 @@
+import {captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {packageRecord,configurationRecord} from '../tests/helpers/tool-packages-components.mjs';
@@ -60,7 +61,7 @@ export async function frontendContinuousWorkCases({check,out}){
   assert.match(draft,/"parameterRevision": 3/);
   assert.match(draft,/"taskId": "repair-task"/);
   assert.equal(await page.evaluate(()=>localStorage.getItem('studio.conversation')),'codex:repair-owner');
-  await page.screenshot({path:path.join(out,'continuous-app-repair-draft.png')});
+  await page.screenshot({path:path.join(out,'continuous-app-repair-draft.png'),timeout:20000});
   await page.evaluate(()=>{window.__test.deferRepairSelection=true;});
   await repair.click();
   await page.waitForFunction(()=>typeof window.__test.releaseRepairSelection==='function');
@@ -146,7 +147,7 @@ export async function frontendContinuousWorkCases({check,out}){
   },theme);
   const english=theme==='light',clearLabel=english?'Checked; clear damaged record':'已核对，清除损坏记录',open=page.getByRole('button',{name:clearLabel,exact:true});
   const dialog=page.getByRole('dialog',{name:english?'Clear damaged local continuation record':'清除损坏的本地续算记录'});
-  await open.click();await dialog.waitFor();
+  await captureTransition(page,{from:'work.run',to:'work.run_resume_repair',button:'已核对，清除损坏记录',action:async()=>{await open.click();await dialog.waitFor();}});
   assert.match(await dialog.innerText(),/Fixture run · run/);assert.equal(await dialog.evaluate(node=>node.closest('html').dataset.theme),theme);
   await page.waitForFunction(expected=>document.activeElement?.textContent===expected,english?'Cancel':'取消');
   await page.screenshot({path:path.join(out,'continuation-repair-'+theme+'.png')});
@@ -210,7 +211,7 @@ export async function frontendContinuousWorkCases({check,out}){
    window.chatProps={width:480,planningMode:false,onPlanningModeChange(){},context:'{}',onError:error=>{throw error;},sessionSelection:{nonce:'a',conversation:f.chat('a')}};window.renderChat=value=>window.renderTest('Agent',window.chatProps={...window.chatProps,...value});return window.renderChat({});
   },theme);
   const tools=page.getByTestId('tool-group').filter({has:page.locator('[data-message-id="change"]')});
-  await tools.locator(':scope > summary').press('Enter');
+  await tools.waitFor();assert.equal(await tools.evaluate(node=>node.open),true,'failed tool calls expand on replay');
   await page.locator('[data-message-id="change"]').waitFor();assert.match(await page.locator('[data-message-id="command"]').innerText(),/命令执行失败/);assert.match(await page.locator('[data-message-id="change"]').innerText(),/文件修改完成/);
   await page.locator('.composer textarea').fill('Keep draft for A');await page.evaluate(()=>{const scroll=document.querySelector('.chat-scroll');scroll.scrollTop=540;scroll.dispatchEvent(new Event('scroll'));window.__test.readingTop=scroll.scrollTop;});
   await page.evaluate(()=>window.renderChat({sessionSelection:{nonce:'b',conversation:window.__test.chat('b')}}));await page.locator('[data-message-id="b-49"]').waitFor();await page.locator('.composer textarea').fill('Keep draft for B');await page.evaluate(()=>window.renderChat({sessionSelection:{nonce:'a-return',conversation:window.__test.chat('a')}}));await page.locator('[data-message-id="a-49"]').waitFor();
