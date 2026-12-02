@@ -386,7 +386,7 @@ export async function frontendResourceConsoleCases({check}) {
       f.events.forEach(listener=>listener({method:'studio/managedActivity'}));
     });
     await console.locator('.compute-console-standalone').getByRole('button',{name:'打开原终端',exact:true}).click();
-    await absentTerminal.waitFor();
+    await page.getByText(/^原终端当前不可用，请核对连接。 \[[^\s@]+@compute\.console-open-terminal\]$/).waitFor();
     assert.deepEqual(await terminalCalls(),[]);
 
     await page.evaluate(()=>{window.__test.humanBOverride=undefined;});
