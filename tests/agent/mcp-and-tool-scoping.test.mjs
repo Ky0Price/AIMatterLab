@@ -107,6 +107,25 @@ test('service failure does not acquire an ungranted shell or reconnect automatic
 test('captured scientific request is invalidated by service reclaim even if shell permission remains valid',()=>{const f=fixture();f.grant(true);f.shellGrant(true);const captured=f.routing.scope('codex','turn/start');captured.assertCurrent();f.grant(false);assert.throws(captured.assertCurrent);assert.doesNotThrow(()=>f.routing.scope('codex','turn/start').assertCurrent(),'a new explicitly terminal-only request may use its existing shell grant');});
 test('captured shell request cannot silently become a service request after shell reclaim',()=>{const f=fixture();f.shellGrant(true);const captured=f.routing.scope('codex','turn/start');f.grant(true);f.shellGrant(false);assert.throws(captured.assertCurrent);});
 test('a legacy terminal record cannot become authenticated by inference or borrowed grants',async()=>{const f=fixture();f.grant(true);f.shellGrant(true);f.legacy();assert.equal(f.routing.providerConnection('codex'),undefined);assert.equal((await f.routing.readiness('codex')).reason,'legacy_connection_requires_login');assert.throws(()=>f.routing.scope('codex','turn/start').assertCurrent());});
+test('explicit ordinary SSH sharing exposes only the owned shell to the same chat until reclaimed',async()=>{
+ const selection={schemaVersion:1,kind:'ssh-terminal',selectionId:'selected',sessionId:'original',profileId:'profile',profileVersion:1};
+ const endpoint={transport:'desktop-terminal'};
+ let granted=true;
+ const resource={peek:()=>selection,capture:()=>({selection}),assertCurrent(){},
+  status:async()=>({...selection,status:'selected',processStatus:'running',operator:'agent',agentReady:granted,authentication:'not_observed'})};
+ const routing=createAgentResourceRouting({
+  resource:()=>resource,
+  sharedTerminal:()=>({ownsSession:id=>id==='original',hasCurrentGrant:(provider,id,{threadId})=>granted&&provider==='codex'&&id==='original'&&threadId==='mine'}),
+  terminal:()=>({providerConnection:()=>endpoint}),worker:{},agents:()=>({}),
+ });
+ assert.equal(routing.providerConnection('codex',undefined,{threadId:'mine'}),endpoint);
+ assert.equal(routing.providerConnection('codex',undefined,{threadId:'other'}),undefined);
+ assert.equal((await routing.readiness('codex','mine')).scientificStatus,'blocked');
+ assert.equal((await routing.readiness('codex','other')).status,'blocked');
+ const turn=routing.scope('codex','turn/start',{threadId:'mine'});turn.assertCurrent();
+ granted=false;assert.throws(()=>turn.assertCurrent());
+ assert.equal(routing.workerSelected('codex'),false);
+});
 test('another connection or service identity cannot supply the selected scientific route',async()=>{const f=fixture();f.grant(true);f.worker.connectionTarget.serviceId='other';assert.equal(f.routing.workerSelected('codex'),false);assert.equal((await f.routing.readiness('codex')).status,'blocked');assert.equal(f.routing.turnContext('codex'),null);});
 test('resource context explains progressive setup and serialized terminal access without leaking credentials',()=>{const f=fixture();f.grant(true);const text=f.routing.turnContext('codex');assert.match(text,/managed service uses its own channel/);assert.match(text,/explicitly selects a shared-shell service transport, ordinary input resumes after its exchange is confirmed/);assert.match(text,/Incomplete inventory.*warnings/);assert.match(text,/inspect_compute_resource/);assert.doesNotMatch(text,/shellIndependent|reserved_for_service_protocol|service-token|shell-token|30001/);assert.equal(f.routing.turnContext('deepseek'),null);});
 test('a restored hosted chat gets original SSH recovery guidance without a current lease',()=>{

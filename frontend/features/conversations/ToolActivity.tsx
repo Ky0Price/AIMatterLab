@@ -3,7 +3,7 @@ import Disclosure from '../../ui/Disclosure';
 import {LoadingState} from '../../ui/States';
 import {CheckCircle2, CircleAlert, CircleHelp, LoaderCircle} from 'lucide-react';
 import {t} from "../../ui/i18n";
-import {toolLabel} from "./tool-activity.mjs";
+import {runArtifactActionLabel,toolLabel} from "./tool-activity.mjs";
 
 export default function ToolActivity({message,onWorkflow,onRun,onExpand}:{message:any;onWorkflow?:(id:string)=>void;onRun?:(id:string)=>void;onExpand?:()=>void}){
  const value=message.activity||{state:'running',summary:'工具正在执行',details:message.text};
@@ -16,7 +16,7 @@ export default function ToolActivity({message,onWorkflow,onRun,onExpand}:{messag
   {value.originalRun?.reconciliationEvidence&&<p>{t('原作业记录存在冲突')}{value.originalRun.reconciliationEvidence.job_ids?.length>0&&<> · {t('待核对的调度作业号')} <code>{value.originalRun.reconciliationEvidence.job_ids.join(', ')}</code></>}</p>}
   {value.state==='submitted'&&value.originalRun?.jobId&&<p>{t('调度作业号')} <code>{value.originalRun.jobId}</code></p>}
   {value.artifact?.kind==='task-parameters'?<Button  onClick={()=>onWorkflow?.(value.artifact.id)}>{t('打开计算流程')}</Button>
-   :value.artifact?.engine?<Button  onClick={()=>onRun?.(value.artifact.id)}>{t('打开模块草稿')}</Button>:null}
+   :value.artifact?.engine?<Button  onClick={()=>onRun?.(value.artifact.id)}>{t(runArtifactActionLabel(name))}</Button>:null}
   <Disclosure onToggle={event=>{if(event.currentTarget.open)onExpand?.();}} summary={<>{t('查看工具详情')}</>}>{onExpand?<LoadingState label={t('正在读取工具详情…')}/>:<><code>{name}</code><pre>{value.details||message.text}</pre></>}</Disclosure>
  </section>;
 }

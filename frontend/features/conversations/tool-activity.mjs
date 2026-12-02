@@ -5,6 +5,8 @@ const labels={setup_base_workspace:'设置基础工作区',present_task:'更新�
 
 export function toolLabel(name=''){return {commandExecution:'执行命令',fileChange:'修改文件',webSearch:'网页检索',search_software_docs:'查找软件资料',read_software_docs:'阅读软件资料'}[name]||labels[name]||name.replaceAll('_',' ');}
 
+export function runArtifactActionLabel(name){return name==='run_status'?'查看运行记录':'打开模块草稿';}
+
 export function toolActivity(item){
  const result=item.result,failed=!!item.error||item.status==='failed'||result?.isError===true;
  const submission=['submit_compute_run','submit_cluster_run','submit_run'].includes(item.tool);

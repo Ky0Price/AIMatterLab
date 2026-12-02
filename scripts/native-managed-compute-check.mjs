@@ -34,7 +34,7 @@ try {
     "window.loadURL('about:blank');});app.on('window-all-closed',()=>app.quit());\n");
   const compiled = await build({
     root:fileURLToPath(new URL('./fixtures/managed-compute/',import.meta.url)),
-    configFile:false, plugins:[react()], logLevel:'error', base:'./',
+    configFile:false, plugins:[react()], logLevel:'error', base:'./', cacheDir:path.join(out,'vite-cache'),
     build:{write:false,emptyOutDir:false,target:'esnext',minify:false,assetsInlineLimit:0,sourcemap:false,reportCompressedSize:false},
   });
   for (const {output} of Array.isArray(compiled) ? compiled : [compiled]) {

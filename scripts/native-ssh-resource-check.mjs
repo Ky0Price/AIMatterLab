@@ -6,6 +6,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {terminalExecutionCache} from '../desktop/platform/terminal-execution-cache.mjs';
 import {desktopRoot,requireLaunchContext} from './desktop-launch.mjs';
 import {parseNativeCheckArgs,prepareNativeConversationCheck,launchPreparedNativeCheck,nativeRendererEvidence} from './native-conversation-check.mjs';
 
@@ -24,7 +25,9 @@ export function prepareNativeSshResourceCheck({repoRoot=desktopRoot,...options})
  const started=Date.now(),timeoutMs=options.timeoutMs??90000;if(timeoutMs>90000)throw Error('Native resource acceptance is bounded to 90000 ms');
  const prepared=prepareNativeConversationCheck({repoRoot,...options,timeoutMs:Math.min(timeoutMs,75000)});
  const fixture=compileNativeResourceClient(path.join(prepared.target,'controlled-client'));
- const config={...prepared.config,...fixture,deadlineAt:started+timeoutMs,syntheticThread:'native-resource-engineering-'+randomUUID()};
+ const localAppData=path.join(prepared.target,'local-cache');
+ const runtimeRoot=terminalExecutionCache({profileRoot:prepared.config.profile,localAppData});
+ const config={...prepared.config,...fixture,localAppData,runtimeRoot,deadlineAt:started+timeoutMs,syntheticThread:'native-resource-engineering-'+randomUUID()};
  config.timeoutMs=Math.max(1000,Math.min(75000,config.deadlineAt-Date.now()-5000));
  const source="import {app,ipcMain,session,safeStorage} from 'electron';\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport http from 'node:http';\nimport {createHash} from 'node:crypto';\nimport assert from 'node:assert/strict';\n"+nativeRendererEvidence.toString()+"\nawait ("+nativeResourceHarness.toString()+')('+JSON.stringify(config)+');\n';
  fs.writeFileSync(path.join(prepared.harness,'harness.mjs'),source);prepared.config=config;
@@ -42,14 +45,24 @@ function nativeResourceHarness(config){
  async function cleanup(){
   receipt.cleanup={sessionIds:[...sessions],closed:[],brokerStopped:false};
   for(const sessionId of sessions)try{const handler=handlers.get('studio:sharedTerminal.close');if(handler&&lastEvent){await handler(lastEvent,{sessionId});receipt.cleanup.closed.push(sessionId);}}catch(error){receipt.cleanup.sessionCloseError=String(error.message||error);}
-  const file=path.join(config.profile,'shared-terminal','broker.bin');
-  if(!fs.existsSync(file)){receipt.cleanup.brokerStopped=sessions.size===0;return;}
-  const descriptor=JSON.parse(safeStorage.decryptString(fs.readFileSync(file))),runtime=path.join(config.profile,'shared-terminal','runtime')+path.sep,url=new URL(descriptor.origin);
-  assert(descriptor.runtimeRoot.startsWith(runtime)&&url.protocol==='http:'&&url.hostname==='127.0.0.1'&&url.pathname==='/'&&!url.search&&!url.hash,'Only owned broker cleanup is permitted');
-  const health=await localRequest(descriptor,'/health');assert.equal(health.pid,descriptor.pid);assert.equal(health.instanceId,descriptor.instanceId);receipt.cleanup.brokerPid=descriptor.pid;receipt.cleanup.instanceId=descriptor.instanceId;
-  await localRequest(descriptor,'/shutdown');
-  for(let i=0;i<30;i++){try{process.kill(descriptor.pid,0);}catch(error){if(error.code==='ESRCH'){receipt.cleanup.brokerStopped=true;break;}throw error;}await pause(50);}
-  assert.equal(receipt.cleanup.brokerStopped,true,'Owned broker did not exit after its authenticated shutdown');
+  const directory=path.join(config.profile,'shared-terminal');
+  const files=fs.existsSync(directory)?fs.readdirSync(directory).filter(name=>/^brokers-v2-[a-zA-Z0-9_-]+\.bin$/.test(name)):[];
+  if(!files.length){assert.equal(sessions.size,0,'Opening a session requires a broker registry');receipt.cleanup.brokerStopped=true;return;}
+  for(const file of files){
+   const registry=JSON.parse(safeStorage.decryptString(fs.readFileSync(path.join(directory,file))));
+   assert.equal(registry.schema_version,2);
+   assert.equal(file,'brokers-v2-'+registry.desktop_session_id+'.bin');
+   for(const descriptor of registry.brokers){
+    const url=new URL(descriptor.origin);
+    assert(path.dirname(descriptor.runtimeRoot)===config.runtimeRoot&&descriptor.desktopSessionId===registry.desktop_session_id&&url.protocol==='http:'&&url.hostname==='127.0.0.1'&&url.pathname==='/'&&!url.search&&!url.hash,'Only owned broker cleanup is permitted');
+    const health=await localRequest(descriptor,'/health');assert.equal(health.pid,descriptor.pid);assert.equal(health.instanceId,descriptor.instanceId);
+    assert.equal((await localRequest(descriptor,'/shutdown')).stopped,true);
+    let exited=false;
+    for(let i=0;i<100;i++){try{process.kill(descriptor.pid,0);}catch(error){if(error.code==='ESRCH'){exited=true;break;}throw error;}await pause(50);}
+    assert(exited,'Owned broker did not exit after authenticated shutdown');
+   }
+  }
+  receipt.cleanup.brokerStopped=true;
  }
  async function finish(error){
   if(finishing)return;finishing=true;clearTimeout(deadline);
@@ -71,24 +84,46 @@ function nativeResourceHarness(config){
    if(channel==='studio:sharedTerminal.input')assert(/^NATIVE_RESOURCE_[A-Za-z0-9_-]+\r$/.test(value.data),'Only fixed harmless local echo input is allowed');
    if(channel==='studio:conversation.remember')assert.deepEqual(value,{provider:'codex',threadId:config.syntheticThread,name:'Native resource engineering metadata',projectId:null});
    if(channel==='studio:conversation.select')assert(value.new===true&&Object.keys(value).length===1||value.id==='codex:'+config.syntheticThread);
-   if(channel==='studio:agent.tools')assert.deepEqual(value,{provider:'codex'});
+   if(channel==='studio:agent.tools')assert.deepEqual(value,value.threadId===undefined?{provider:'codex'}:{provider:'codex',threadId:config.syntheticThread+'-other'});
    const result=await handler(event,value);
+   if(channel==='studio:compute.sshConnection.open')row.response={status:result.status,code:result.error?.code};
    if(channel==='studio:compute.profiles.save'){fixtureProfile=result;row.fixtureProfileId=result.id;}
    if(channel==='studio:sharedTerminal.open'){sessions.add(result.sessionId);row.sessionId=result.sessionId;}
    if(channel==='studio:compute.resource.activate'){assert(sessions.has(result.sessionId));selectedResource=result;row.resource={kind:result.kind,selectionId:result.selectionId,sessionId:result.sessionId,agentReady:result.agentReady};}
    if(channel==='studio:worker.status')assert.equal(result.status,'disconnected');
    row.completed=true;return result;
-  }catch(error){row.error=String(error.message||error);const expected=channel==='studio:sharedTerminal.input'&&/human_owned/.test(row.error)||['studio:sharedTerminal.read','studio:sharedTerminal.resize','studio:compute.resource.status'].includes(channel)&&/context_changed|selection_changed/.test(row.error);if(expected)row.expectedBoundary=true;else void finish(error);throw error;}
+  }catch(error){
+   row.error=String(error.message||error);
+   let staleEpoch=false;
+   if(['studio:sharedTerminal.read','studio:sharedTerminal.resize'].includes(channel)&&row.error==='terminal_owner_changed'&&sessions.has(value.sessionId)){
+    const actual=(await handlers.get('studio:sharedTerminal.list')(event,{})).sessions.find(session=>session.sessionId===value.sessionId);
+    staleEpoch=!!actual&&actual.ownerEpoch>value.ownerEpoch;
+    row.epoch={requested:value.ownerEpoch,observed:actual?.ownerEpoch};
+   }
+   const foreignTools=channel==='studio:agent.tools'&&value.threadId===config.syntheticThread+'-other'&&row.error==='Select the conversation before checking its tools';
+   const expected=staleEpoch||foreignTools||channel==='studio:sharedTerminal.input'&&value.requestId==='native-human-denied'&&/human_owned/.test(row.error)||['studio:sharedTerminal.read','studio:sharedTerminal.resize','studio:compute.resource.status'].includes(channel)&&/context_changed|selection_changed/.test(row.error);if(expected)row.expectedBoundary=true;else void finish(error);throw error;}
  });};
  app.whenReady().then(()=>session.defaultSession.webRequest.onBeforeRequest({urls:['<all_urls>']},(details,done)=>{const url=new URL(details.url),permitted=['file:','data:','about:','devtools:','chrome:'].includes(url.protocol);if(!permitted){receipt.network.push({protocol:url.protocol,hostname:url.hostname,blocked:true});done({cancel:true});void finish(Error('Native acceptance refuses network access'));}else done({cancel:false});}));
  app.on('browser-window-created',(_event,window)=>{if(owner){void finish(Error('Unexpected additional window'));return;}owner=window;window.webContents.on('preload-error',(_e,_p,error)=>void finish(error));window.webContents.on('render-process-gone',(_e,details)=>{if(!finishing)void finish(Error(details.reason));});window.webContents.once('did-finish-load',()=>{if(started)return;started=true;void check().then(()=>finish(),finish);});});
- async function until(label,read){for(let i=0;i<200;i++){if(finishing||finished)throw Error('Stopped '+label);const result=await read();if(result)return result;await pause(50);}throw Error('Timed out '+label);}
- async function click(selector){await evaluate(`(()=>{const value=[...document.querySelectorAll(${JSON.stringify(selector)})].find(element=>element.getClientRects().length);if(!value||value.disabled||!value.getClientRects().length)throw Error('Unavailable native resource control');value.click();})()`);}
+ async function until(label,read,timeoutMs=12000){const end=Math.min(config.deadlineAt-5000,Date.now()+timeoutMs);while(Date.now()<end){if(finishing||finished)throw Error('Stopped '+label);const result=await read();if(result)return result;await pause(50);}throw Error('Timed out '+label);}
+ async function click(selector){
+  await until('enabled '+selector,()=>evaluate(`(()=>{const control=[...document.querySelectorAll(${JSON.stringify(selector)})].find(element=>!element.disabled&&element.getClientRects().length);if(!control)return false;control.click();return true;})()`));
+ }
  const record=(name,details={})=>{receipt.checks.push({name,status:'passed',...details});save();};
  const resource=()=>invoke('compute.resource.status'),list=()=>invoke('sharedTerminal.list');
- async function chooser(){await click('[data-testid="unified-compute-entry"], .home-connect');await until('actual chooser',()=>evaluate('!!document.querySelector(\'[data-testid="compute-resource-manager"]\')?.getClientRects().length'));await click('[data-profile-id="'+fixtureProfile.id+'"] [data-guide-target="saved-ssh"]');
-  const route=await until('existing terminal or explicit plain SSH option',async()=>{if((await resource()).kind==='ssh-terminal')return 'existing';return await evaluate(`!!document.querySelector('[data-testid="ssh-use-plain"]')?.getClientRects().length`)&&'plain';});
-  if(route==='plain')await click('[data-testid="ssh-use-plain"]');
+ async function chooser(){
+  const entry='[data-testid="unified-compute-entry"], .home-connect';
+  if(await evaluate(`[...document.querySelectorAll(${JSON.stringify(entry)})].some(el=>el.getClientRects().length)`))await click(entry);
+  else{
+   await click('[aria-keyshortcuts="Control+K"]');
+   await click('.command-list button:first-of-type');
+  }
+  await click('[data-profile-id="'+fixtureProfile.id+'"] [data-guide-target="saved-ssh"]');
+  await until('unsupported saved SSH client offers a plain terminal',()=>evaluate(`!!document.querySelector('[data-testid="ssh-use-plain"]')?.getClientRects().length`),60000);
+  const previous=receipt.ipc.filter(row=>row.channel==='studio:sharedTerminal.open'&&row.completed).length;
+  await click('[data-testid="ssh-use-plain"]');
+  await until('plain terminal open acknowledgment',()=>receipt.ipc.filter(row=>row.channel==='studio:sharedTerminal.open'&&row.completed).length>previous
+   ||sessions.size===1&&evaluate(`!!document.querySelector('.shared-terminal-panel:not(.ssh-connection-panel) .shared-terminal-host')?.getClientRects().length`));
  }
  async function check(){
   const sha=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');assert.equal(sha(new URL(config.mainUrl)),config.mainSha256);assert.equal(sha(config.client),config.clientSha256);
@@ -100,11 +135,16 @@ function nativeResourceHarness(config){
   let sessionValue=(await list()).sessions.find(value=>value.sessionId===active.sessionId);assert(sessionValue?.resource);const marker='NATIVE_RESOURCE_FIRST_'+Date.now();await invoke('sharedTerminal.input',{sessionId:active.sessionId,ownerEpoch:sessionValue.ownerEpoch,requestId:'native-echo-first',data:marker+'\r'});await until('real local echo',async()=>{const value=await invoke('sharedTerminal.read',{sessionId:active.sessionId,ownerEpoch:sessionValue.ownerEpoch});return value.output.includes('LOCAL_ECHO:'+marker);});record('Actual node-pty child receives and echoes bounded fixture stdin');
   await chooser();const reused=await until('same selected session reused',async()=>{const value=await resource();return value.sessionId===active.sessionId&&value.status==='selected'&&value;});assert.equal((await list()).sessions.length,1);assert.equal(sessions.size,1);record('Selecting the same saved profile reuses the existing terminal',{sessionId:reused.sessionId});
   const conversation=await invoke('conversation.remember',{provider:'codex',threadId:config.syntheticThread,name:'Native resource engineering metadata',projectId:null});assert.equal(conversation.id,'codex:'+config.syntheticThread);await invoke('conversation.select',{id:conversation.id});
-  sessionValue=(await list()).sessions.find(value=>value.sessionId===active.sessionId);await invoke('sharedTerminal.owner',{sessionId:active.sessionId,ownerEpoch:sessionValue.ownerEpoch,owner:'agent'});
+  await until('current session offers explicit agent handoff',()=>evaluate('document.querySelector(\'[data-testid="shared-terminal-handoff"]\')?.textContent.includes("交给 Agent")'));
+  await click('[data-testid="shared-terminal-handoff"]');
   const handed=await until('actual current Agent grant',async()=>{const value=await resource();return value.agentReady&&value.operator==='agent'&&value;});const tools=await invoke('agent.tools',{provider:'codex'});assert.equal(tools.status,'ready');assert.equal(tools.scope,'terminal-only');assert.equal(tools.scientificStatus,'blocked');assert.equal((await invoke('worker.status')).status,'disconnected');
+  await assert.rejects(invoke('agent.tools',{provider:'codex',threadId:config.syntheticThread+'-other'}),/Select the conversation before checking its tools/);
+  const stillShared=await resource();assert.equal(stillShared.sessionId,active.sessionId);assert.equal(stillShared.agentReady,true);
+  record('Another conversation cannot inspect the selected terminal grant');
   sessionValue=(await list()).sessions.find(value=>value.sessionId===active.sessionId);const denied=await invoke('sharedTerminal.input',{sessionId:active.sessionId,ownerEpoch:sessionValue.ownerEpoch,requestId:'native-human-denied',data:'NATIVE_RESOURCE_DENIED\r'}).then(()=>null,error=>String(error));assert.match(denied,/human_owned/);record('Synthetic saved conversation receives only an explicit terminal grant; human writes are denied while Agent owns it',{agentReady:handed.agentReady,toolsScope:tools.scope,syntheticConversation:true,modelCalls:0});
-  const takeover=await evaluate('(()=>{const b=document.querySelector(\'[data-testid="shared-terminal-handoff"]\');return !!b&&!b.disabled&&b.textContent.includes("我来操作");})()');if(takeover)await click('[data-testid="shared-terminal-handoff"]');else await invoke('sharedTerminal.owner',{sessionId:active.sessionId,ownerEpoch:sessionValue.ownerEpoch,owner:'human'});
-  await until('human control restored',async()=>{const value=await resource();return !value.agentReady&&value.operator==='human'&&value;});sessionValue=(await list()).sessions.find(value=>value.sessionId===active.sessionId);const last='NATIVE_RESOURCE_AFTER_'+Date.now();await invoke('sharedTerminal.input',{sessionId:active.sessionId,ownerEpoch:sessionValue.ownerEpoch,requestId:'native-human-after',data:last+'\r'});await until('same child still responds',async()=>{const value=await invoke('sharedTerminal.read',{sessionId:active.sessionId,ownerEpoch:sessionValue.ownerEpoch});return value.output.includes('LOCAL_ECHO:'+last);});assert.equal((await resource()).sessionId,active.sessionId);record('Human takeover keeps the same channel and restores actual echo',{takeover:takeover?'original UI button':'typed actual owner handler'});
+  await until('agent-owned session offers human takeover',()=>evaluate('document.querySelector(\'[data-testid="shared-terminal-handoff"]\')?.textContent.includes("我来操作")'));
+  await click('[data-testid="shared-terminal-handoff"]');
+  await until('human control restored',async()=>{const value=await resource();return !value.agentReady&&value.operator==='human'&&value;});sessionValue=(await list()).sessions.find(value=>value.sessionId===active.sessionId);const last='NATIVE_RESOURCE_AFTER_'+Date.now();await invoke('sharedTerminal.input',{sessionId:active.sessionId,ownerEpoch:sessionValue.ownerEpoch,requestId:'native-human-after',data:last+'\r'});await until('same child still responds',async()=>{const value=await invoke('sharedTerminal.read',{sessionId:active.sessionId,ownerEpoch:sessionValue.ownerEpoch});return value.output.includes('LOCAL_ECHO:'+last);});assert.equal((await resource()).sessionId,active.sessionId);record('Human takeover keeps the same channel and restores actual echo',{takeover:'original UI button'});
   assert.equal(receipt.network.length,0);assert(receipt.ipc.every(row=>!row.error||row.expectedBoundary));assert(!receipt.ipc.some(row=>/agent\.(rpc|connect)|worker\.connect|compute\.connection\.|ssh\.auth\.|tools\.workflows\.(prepare|execute)/.test(row.channel)));receipt.sessionId=active.sessionId;
  }
  save();return import(config.mainUrl).catch(finish);
@@ -115,7 +155,7 @@ export async function runNativeSshResourceCheck({args=process.argv.slice(2),repo
  if(options.timeoutMs>90000)throw Error('Native resource acceptance is bounded to 90000 ms');
  const context=prepareOnly?null:requireLaunchContext(),remaining=options.timeoutMs-(Date.now()-started);if(remaining<10000)throw Error('Native resource preflight exhausted its bounded budget');
  const prepared=prepareNativeSshResourceCheck({repoRoot,...options,timeoutMs:remaining});if(prepareOnly)return{status:'prepared',out:prepared.target,fixture:prepared.config.client};
- const binary=createRequire(import.meta.url)('electron');return launchPreparedNativeCheck({prepared,binary,context,repoRoot});
+ const binary=createRequire(import.meta.url)('electron');return launchPreparedNativeCheck({prepared,binary,context,repoRoot,env:{...process.env,LOCALAPPDATA:prepared.config.localAppData}});
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{const result=await runNativeSshResourceCheck();console.log(JSON.stringify(result));process.exitCode=['passed','prepared'].includes(result.status)?0:1;}catch(error){console.error(JSON.stringify({status:error.preflight?'blocked':'failed',reason:error.preflight?.reason,message:error.message}));process.exitCode=error.preflight?2:1;}

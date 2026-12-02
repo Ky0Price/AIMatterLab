@@ -3,3 +3,4 @@ export type OriginalToolRun={runId:string;sourceId:string;resourceId:string;proj
 export function toolActivity(item:any):{state:string;artifact?:any;originalRun?:OriginalToolRun;summary:string;hint?:string;details:string};
 
 export function toolLabel(name?:string):string;
+export function runArtifactActionLabel(name:string):string;

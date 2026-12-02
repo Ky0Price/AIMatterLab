@@ -17,8 +17,30 @@ test('human SSH scheduler save event refreshes only the current trusted deployme
 });
 
 test('production context hook keeps wrong-task data out of the active deployment and execution gates',async()=>{
- const h=deploymentHarness({override:async(method,data,standard)=>{const value=await standard(method,data);return method==='task.deployment.context'?{...value,taskId:'wrong-task',environments:value.environments.map(environment=>({...environment,name:'Wrong-scope resource'}))}:value;}});
- await h.flush();assert(h.text(state(h)).includes('正在读取'));assert(choices(h).includes('Research environment A'));assert(!choices(h).includes('Wrong-scope'));assert.equal(execute(h).props.disabled,true);assert.equal(reads(h).length,1);assert.deepEqual(writes(h),[]);assert.deepEqual(h.externalErrors,[]);h.unmount();
+ let mismatched=true;
+ const h=deploymentHarness({override:async(method,data,standard)=>{
+  const value=await standard(method,data);
+  if(method==='task.deployment.context'&&mismatched){
+   return {...value,taskId:'wrong-task',environments:value.environments.map(environment=>({...environment,name:'Wrong-scope resource'}))};
+  }
+  return value;
+ }});
+ await h.flush();
+ assert.match(h.text(state(h)),/暂时无法读取此流程的计算环境/);
+ assert.match(h.find(node=>node.type==='InlineDiagnostic').props.error,/返回的计算资源不属于此流程/);
+ assert.match(choices(h),/Research environment A/);
+ assert.doesNotMatch(choices(h),/Wrong-scope/);
+ assert.equal(execute(h).props.disabled,true);
+ assert.equal(reads(h).length,1);
+ mismatched=false;
+ retry(h).props.onClick();
+ await h.flush();
+ assert.throws(()=>state(h),/not found/);
+ assert.equal(execute(h).props.disabled,false);
+ assert.deepEqual(reads(h).map(call=>call.data.taskId),[h.props.task.id,h.props.task.id]);
+ assert.deepEqual(writes(h),[]);
+ assert.deepEqual(h.externalErrors,[]);
+ h.unmount();
 });
 
 test('manual context reread supersedes a pending read without a late failure replacing the ready catalog',async()=>{

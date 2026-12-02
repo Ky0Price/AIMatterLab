@@ -60,7 +60,7 @@ test('managed MCP advertises legacy tools only for a current manual share and re
  const current=new AsyncLocalStorage(),grants=new Set(),legacyCalls=[];
  const terminal={
   tools:()=>sharedTerminalTools,
-  hasCurrentGrant:provider=>current.getStore()?.provider===provider&&grants.has(current.getStore().threadId),
+  hasCurrentGrant:(provider,_session,{threadId})=>current.getStore()?.provider===provider&&current.getStore()?.threadId===threadId&&grants.has(threadId),
   callTool:async(name,_args,scope)=>{legacyCalls.push([name,scope.threadId]);return {sessions:[]};},
  };
  const managedTool={name:'list_compute_resources'},desktopTools={tools:()=>[managedTool],owns:name=>name===managedTool.name,call:()=>({resources:[]})};

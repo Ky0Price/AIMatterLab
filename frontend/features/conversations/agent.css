@@ -1171,7 +1171,7 @@
 
   .tool-group>summary {
     display: grid;
-    grid-template-columns: 14px minmax(0,1fr);
+    grid-template-columns: 16px minmax(0,1fr);
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
@@ -1197,10 +1197,6 @@
   .tool-group>summary:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
-  }
-
-  .tool-group[open]>summary>.tool-group-chevron {
-    transform: rotate(90deg);
   }
 
   .tool-group-copy {

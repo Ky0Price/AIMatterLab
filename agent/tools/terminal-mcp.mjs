@@ -32,7 +32,7 @@ export class TerminalMcp {
   return tools.map(tool=>tool.name);
  }
  legacyVisible(scope){
-  return !this.desktopTools||!!scope.sessionId&&!!scope.threadId&&this.terminal.hasCurrentGrant?.(scope.provider,undefined,{reconcile:false})===true;
+  return !this.desktopTools||!!scope.sessionId&&!!scope.threadId&&this.terminal.hasCurrentGrant?.(scope.provider,undefined,{reconcile:false,threadId:scope.threadId})===true;
  }
  bindProviderContext(provider,context,options){
   const sessionId=options?.sessionId;

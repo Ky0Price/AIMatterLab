@@ -7,7 +7,7 @@ import { _electron as electron } from 'playwright';
 import {requireLaunchContext,resolveDesktopBinary,desktopRoot} from './desktop-launch.mjs';
 
 requireLaunchContext();
-const output=path.join(desktopRoot,'validation','local','third-guide-native');
+const output=path.resolve(desktopRoot,process.env.STUDIO_SETUP_GUIDE_OUTPUT||path.join('validation','local','third-guide-native'));
 await fs.mkdir(output,{recursive:true});
 const packaged=process.argv[2];
 const run=await fs.mkdtemp(path.join(output,packaged?'packaged-':'run-')),profile=path.join(run,'profile');

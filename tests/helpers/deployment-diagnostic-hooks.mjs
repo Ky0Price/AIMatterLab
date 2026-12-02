@@ -54,7 +54,15 @@ export function deploymentHarness({initial=deploymentFixture(),override,properti
    const jsx=(type,props)=>type===fixtureNotice?type(props):({type,props});
    return {jsx,jsxs:jsx};
   }
-  if(name==="./useDeploymentContext"){const module={exports:{}};new Function('require','module','exports',contextCompiled)(dependency=>{if(dependency==='react')return {useState,useRef,useEffect};throw Error('Unexpected deployment context dependency '+dependency);},module,module.exports);return module.exports;}
+  if(name==="./useDeploymentContext"){
+   const module={exports:{}};
+   new Function('require','module','exports',contextCompiled)(dependency=>{
+    if(dependency==='react')return {useState,useRef,useEffect};
+    if(dependency==='../../ui/i18n')return require(dependency);
+    throw Error('Unexpected deployment context dependency '+dependency);
+   },module,module.exports);
+   return module.exports;
+  }
   if(["./ui-diagnostics.mjs","../diagnostics/ui-diagnostics.mjs"].includes(name))return {...diagnostics,deploymentDiagnosticJournal:journal};
   if(name==="../diagnostics/DiagnosticNotice")return {DeploymentDiagnostics:'DeploymentDiagnostics',InlineDiagnostic:'InlineDiagnostic'};
   if(["../../api/worker","../../api/studio","../../ui/presentation/engines"].includes(name))return {invoke,api:(method,target,data)=>invoke('worker.request',{method,target,data}),engines:[['pydyn.md','PyDyn MD']]};

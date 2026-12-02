@@ -122,7 +122,7 @@ export async function frontendUiFollowupCases({check,out}){
    await page.emulateMedia({reducedMotion:preference});
    await app(page);
    const group=page.locator('.conversation-project').filter({hasText:'metad'}),summary=group.locator('summary');
-   const duration=await group.evaluate(el=>getComputedStyle(el,'::details-content').transitionDuration);
+   const duration=await summary.locator('.aml-disclosure-arrow').evaluate(el=>getComputedStyle(el).transitionDuration);
    assert.equal(parseFloat(duration)>0,!reduced);
    await summary.press('Enter');await page.waitForFunction(()=>!document.querySelector('.conversation-project').open);
    await summary.press('Space');await group.getByText('Keep this chat',{exact:true}).waitFor();

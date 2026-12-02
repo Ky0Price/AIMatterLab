@@ -5,9 +5,9 @@ import {Fragment,memo} from 'react';
 import ScientificTurnInputs,{useTurnInputIndex} from './ScientificTurnInputs';
 import ExecutionEvidence from './ExecutionEvidence';
 import type {ConversationBookmark} from '../../../contracts/dto/conversation-history';
-import {ChevronRight,Wrench} from 'lucide-react';
+import {Wrench} from 'lucide-react';
 import {t} from '../../ui/i18n';
-import {toolLabel} from './tool-activity.mjs';
+import {runArtifactActionLabel,toolLabel} from './tool-activity.mjs';
 import {messageKey} from './message-mapping.mjs';
 const bookmarkKey=(message:{turnId?:string;itemId?:string})=>JSON.stringify([message.turnId,message.itemId]);
 
@@ -48,7 +48,7 @@ function hoistedGroupActions(messages:ChatMessageValue[],props:Omit<Props,'messa
  for(const message of messages){
   const artifact=message.activity?.artifact;
   if(artifact?.kind==='task-parameters'&&artifact.id)push({key:'workflow:'+artifact.id,label:t('打开计算流程'),onClick:()=>props.actions.workflow(artifact.id),testId:'tool-group-open-workflow'});
-  else if(artifact?.engine&&artifact.id)push({key:'run:'+artifact.id,label:t('打开模块草稿'),onClick:()=>props.actions.run(artifact.id),testId:'tool-group-open-run'});
+  else if(artifact?.engine&&artifact.id)push({key:'run:'+artifact.id,label:t(runArtifactActionLabel(toolName(message))),onClick:()=>props.actions.run(artifact.id),testId:'tool-group-open-run'});
   const ref=message.activity?.originalRun,original=ref?.runId||originalRunHint(message.activity?.details),connection=connectionAction(message.activity?.details);
   if(original&&props.canOriginalRun)push({key:JSON.stringify(['orig',ref?.sourceId,original]),label:t('打开原作业'),disabled:props.disabled,onClick:()=>props.actions.originalRun(original,ref),testId:'tool-group-open-original-run'});
   else if(!original&&connection==='cluster'&&props.canCluster)push({key:'cluster',label:t('打开集群连接'),disabled:props.disabled,onClick:props.actions.cluster,testId:'tool-group-open-cluster'});
@@ -72,7 +72,6 @@ function ToolGroup({messages,toolGroupOpen,onToolGroupToggle,...props}:Props){
  const hoisted=!open?hoistedGroupActions(messages,props):[];
  return <div className="tool-group-block">
   <Disclosure className="tool-group" data-testid="tool-group" data-severity={severity} open={open} onToggle={event=>{const next=event.currentTarget.open;if(next!==Boolean(open))onToolGroupToggle?.(groupKey,next);}} summaryProps={{"data-message-id": `tool-group:${first.id}`, "data-turn-id": first.turnId, "title": status}} summary={<>
-    <ChevronRight className="tool-group-chevron" size={14} aria-hidden="true"/>
     <span className="tool-group-copy">
      <span className="tool-group-label"><Wrench size={14} aria-hidden="true"/><span>{label}</span></span>
      <span className="tool-group-status">{status}</span>

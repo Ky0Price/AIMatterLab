@@ -7,7 +7,7 @@ export {storedConversation,storeConversation} from './selection-preference';
 
 import type {AgentIntent} from './agent-types';
 
-export interface SessionSelection{nonce:string;conversation?:Conversation;new?:boolean;pending?:boolean;error?:string;initialPrompt?:string;initialGuide?:AgentIntent['skill'];provider?:AgentProvider;adoptedDraftId?:string}
+export interface SessionSelection{nonce:string;conversation?:Conversation;new?:boolean;reconnect?:boolean;pending?:boolean;error?:string;initialPrompt?:string;initialGuide?:AgentIntent['skill'];provider?:AgentProvider;adoptedDraftId?:string}
 interface FreshSelection{sequence:number;promise:Promise<unknown>;failed?:boolean;planning:boolean;initialPrompt?:string;initialGuide?:AgentIntent['skill'];provider?:AgentProvider}
 export interface ConversationSelectionPorts{
  invoke:typeof Invoke;

@@ -38,7 +38,10 @@ let browser;const checks=[],errors=[];
 try{
  browser=await chromium.launch({channel:process.env.STUDIO_BROWSER_CHANNEL||'msedge',headless:true});
  const page=await browser.newPage({viewport:{width:1100,height:650}});page.on('pageerror',error=>errors.push(String(error)));page.setDefaultTimeout(5000);
- await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/.studio/frontend-feedback-browser/index.html',{timeout:30000});await page.waitForFunction(()=>window.available);
+ const fixtureTimeout=90000;
+ await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/.studio/frontend-feedback-browser/index.html',
+  {waitUntil:'domcontentloaded',timeout:fixtureTimeout});
+ await page.waitForFunction(()=>window.available===true&&typeof window.mount==='function',undefined,{timeout:fixtureTimeout});
  await page.evaluate(()=>window.mount('spinner'));await page.waitForFunction(()=>window.fixture.timings.length===3);
  const timings=await page.evaluate(()=>window.fixture.timings);assert.equal(timings[0].opacity,'0');assert.equal(timings[1].opacity,'1');assert.notEqual(timings[1].transform,timings[2].transform);assert.equal(await page.locator('progress').count(),0);await page.screenshot({path:path.join(output,'01-connection-spinner.png')});checks.push({name:'delayed-spinner-animates',status:'passed',timings});
  await page.evaluate(()=>window.mount('measured'));await page.waitForFunction(()=>document.querySelector('progress')?.value===30);assert.equal(await page.locator('progress').getAttribute('max'),'100');assert(Number((await page.locator('.loading-feedback__elapsed').innerText()).match(/\d+/)?.[0])>=2);await page.screenshot({path:path.join(output,'02-measured-progress.png')});checks.push({name:'confirmed-progress-and-elapsed-time',status:'passed',completed:30,total:100});

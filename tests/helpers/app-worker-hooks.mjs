@@ -37,7 +37,10 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  const toast={show:options=>notifications.push(options),dismiss:()=>{}};
  const useState=initial=>{const index=cursor++;if(!hooks[index])hooks[index]={value:typeof initial==='function'?initial():initial};return [hooks[index].value,next=>{const value=typeof next==='function'?next(hooks[index].value):next;if(!Object.is(value,hooks[index].value)){hooks[index].value=value;dirty=true;}}];};
  const useRef=initial=>{const index=cursor++;return hooks[index]??(hooks[index]={current:initial});};
- const useEffect=(fn,deps)=>{const index=cursor++,previous=hooks[index];if(!previous||!deps||deps.some((value,i)=>!Object.is(value,previous.deps?.[i]))){const record={deps,cleanup:previous?.cleanup,fn};hooks[index]=record;pending.push(()=>{record.cleanup?.();record.cleanup=fn();});}};
+ const layoutEffects=[];
+ const scheduleEffect=(queue,fn,deps)=>{const index=cursor++,previous=hooks[index];if(!previous||!deps||deps.some((value,i)=>!Object.is(value,previous.deps?.[i]))){const record={deps,cleanup:previous?.cleanup,fn};hooks[index]=record;queue.push(()=>{record.cleanup?.();record.cleanup=fn();});}};
+ const useEffect=(fn,deps)=>scheduleEffect(pending,fn,deps);
+ const useLayoutEffect=(fn,deps)=>scheduleEffect(layoutEffects,fn,deps);
  const standard=async(method,data)=>{
   if(method==='compute.resource.status')return {schemaVersion:1,selectionId:null,kind:null,profileId:null,profileVersion:null,sessionId:null,status:'none',operator:'unknown',processStatus:'unknown',alive:null,agentReady:false,reason:null,authentication:'not_observed',managedRuns:false};
   if(method==='state')return {settings};
@@ -58,7 +61,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  function loadNavigation(file){
   if(loadedNavigation.has(file))return loadedNavigation.get(file).exports;const module={exports:{}};loadedNavigation.set(file,module);
   new Function('require','module','exports','window','crypto',navigationModules[file])(name=>{
-  if(name==='react')return {useState,useRef,useEffect};
+  if(name==='react')return {useState,useRef,useEffect,useLayoutEffect};
    if(file==='frontend/features/workflows/useToolWorkflowNavigation.ts'&&name==='../../api/tool-workflows')return loadNavigation('frontend/api/tool-workflows.ts');
    if(['frontend/api/tool-workflows.ts','frontend/api/compute-resources.ts'].includes(file)&&name==='./studio')return loadNavigation('frontend/api/studio.ts');
    throw Error('Unexpected workflow-navigation dependency '+file+': '+name);
@@ -82,7 +85,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../features/workflows/task-drafts')return {clearTaskDrafts:id=>calls.push({method:'fixture.clearTaskDrafts',data:{id}})};
   if(name==='./ssh-guide-queue.mjs')return sshGuideQueue;
   if(name==='../features/runs/selected-service-records.mjs')return selectedServiceRecords;
-  if(name==='react')return {useState,useRef,useEffect};
+  if(name==='react')return {useState,useRef,useEffect,useLayoutEffect};
   if(name==='../api/compute-resources')return loadNavigation('frontend/api/compute-resources.ts');
   if(name==='../api/conversation-history')return {hasConversationHistory:()=>window.studio?.conversationHistory===true};
   if(name==='react/jsx-runtime')return {jsx:fixtureStateNode,jsxs:fixtureStateNode,Fragment:'fragment'};
@@ -108,7 +111,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  const window={innerWidth:width,dispatchEvent(){},addEventListener(){},removeEventListener(){},studio:{invoke,onEvent:fn=>{listeners.push(fn);return()=>listeners.splice(listeners.indexOf(fn),1);}}};
  const layout={exports:{}};new Function('require','exports','window',layoutCompiled)(require,layout.exports,window);
  new Function('require','module','exports','localStorage','window','document','crypto','setInterval','clearInterval','requestAnimationFrame','cancelAnimationFrame',compiled)(require,module,module.exports,storage,window,document,{randomUUID},()=>1,()=>{},()=>1,()=>{});
- function render(){cursor=0;dirty=false;tree=module.exports.App();}
+ function render(){cursor=0;dirty=false;tree=module.exports.App();while(layoutEffects.length)layoutEffects.shift()();}
  async function flush(){for(let i=0;i<20;i++){while(pending.length)pending.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
  function all(node){if(Array.isArray(node))return node.flatMap(all);if(!node||typeof node!=='object')return [];return [node,...all(node.props?.summary),...all(node.props?.children)];}
  function find(predicate){const node=all(tree).find(predicate);if(!node)throw Error('App fixture node not found');return node;}

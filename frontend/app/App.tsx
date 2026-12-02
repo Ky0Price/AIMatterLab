@@ -67,7 +67,7 @@ import type {CompositionAssetImportResult} from "../features/pygas/CompositionAs
 import "../features/workflows/task-flow.css";
 import ViewBoundary from "../ui/ViewBoundary";
 import {tr} from "../ui/i18n";
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Home,Clock,KeyRound,GitBranch,Activity,Atom,Box,FileCode2,Folder,Layers3,FlaskConical,GraduationCap,Database,Server,Terminal,BookOpen,Search,Plus,ArrowUpRight,Settings as SettingsIcon,Sun,Moon,Minus,Square,X,RefreshCw,PanelLeftClose,PanelLeftOpen,PanelRightClose,PanelRightOpen,Play,ChevronRight,Save,PlugZap,Check,CheckCircle2,MessageSquare,ChevronDown,ChevronUp} from 'lucide-react';
 import {TaskCards,Relations,ToolPage,WorkflowPage} from "../features/workflows/Workflows";
 import {tasks,tools} from "../features/workflows/workflow-catalog.mjs";
@@ -701,8 +701,13 @@ export function App(){
  }
  function replaceTask(run:Run){openSeq.current++;invalidateRefresh();setRuns(old=>[run,...old.filter(r=>r.id!==run.id)]);setSelected(run.id);setSection('task:'+run.id);}
  function openWorkflow(id:string){openSeq.current++;setSection('workflow:'+id);setSelected(null);}
+ function rememberWorkspaceScroll(){
+  const content=workspaceContent.current,previousSection=workspacePage.current;
+  if(workspacePanelVisible&&content&&previousSection===sectionRef.current)workspaceScroll.current.set(previousSection,content.scrollTop);
+ }
  async function go(id:string){
   if(sectionRef.current==='editor'&&id!=='editor'&&editorDirtyRef.current&&!await confirmReplace())return false;
+  rememberWorkspaceScroll();
   conversationSelectionSeq.current++;deploymentOpening.current=null;setPrimaryPanel('workspace');openSeq.current++;sectionRef.current=id;setSection(id);setSelected(id.startsWith('task:')?id.slice(5):null);
   return true;
  }
@@ -994,7 +999,7 @@ export function App(){
   if(pendingSshGuide.current&&(pendingSshGuide.current.conversationId===value.id||pendingSshGuide.current.taskId&&deleted.has(pendingSshGuide.current.taskId)))pendingSshGuide.current=null;
   setSshGuide(old=>old&&(old.conversationId===value.id||old.taskId&&deleted.has(old.taskId))?null:old);
   if(deploymentOpening.current&&deleted.has(deploymentOpening.current.taskId))deploymentOpening.current=null;
-  if(selectedConversationRef.current?.id===value.id){conversationSelectionSeq.current++;beginWorkerGate();setSkill(undefined);conversationChanged(null);setAgentIntent(undefined);setPlanningMode(false);setSessionSelection({nonce:crypto.randomUUID(),new:true});void observeWorker();}
+  if(selectedConversationRef.current?.id===value.id){conversationSelectionSeq.current++;beginWorkerGate();setSkill(undefined);conversationChanged(null);setAgentIntent(undefined);setPlanningMode(false);setSessionSelection({nonce:crypto.randomUUID(),new:true,reconnect:false});void observeWorker();}
  }
  async function deleteConversation(){
   if(!deleteTarget||conversationDeletion.current||replying(deleteTarget))return;
@@ -1164,6 +1169,12 @@ export function App(){
   if(!workspacePanelVisible){setPrimaryPanel('workspace');setBottomExpanded(true);return;}
   setBottomExpanded(value=>!value);
  }
+ useLayoutEffect(()=>{
+  const content=workspaceContent.current;
+  if(!workspacePanelVisible||!content||workspacePage.current!==section)return;
+  const top=workspaceScroll.current.get(section);
+  if(top!==undefined)content.scrollTop=top;
+ },[workspacePanelVisible,section]);
  const shortcutActions:Record<WorkspaceShortcut,()=>void>={
   search:()=>{if(command)closePalette();else setCommand(true);},
   conversation:()=>{if(!paletteBlocked)void newConversation();},
@@ -1181,7 +1192,7 @@ export function App(){
   event.stopPropagation();
   shortcutActions[id]();
  };
- useEffect(()=>{
+ useLayoutEffect(()=>{
   const content=workspaceContent.current;
   if(!content||section===workspacePage.current||!workspacePanelVisible||guideShowing||modal||command||computeChooser||sshGuide||computeGuide)return;
   const opener=document.activeElement,lastScroll=workspaceScroll.current.get(section)||0;
@@ -1201,13 +1212,11 @@ export function App(){
    if(heading)finish(heading);
    return !!heading;
   };
-  const frame=requestAnimationFrame(()=>{
-   if(focusHeading())return;
-   observer=new MutationObserver(focusHeading);
-   observer.observe(content,{childList:true,subtree:true});
-  });
+  if(focusHeading())return;
+  observer=new MutationObserver(focusHeading);
+  observer.observe(content,{childList:true,subtree:true});
   const timeout=setTimeout(()=>{if(workspacePage.current!==section)finish(content);},800);
-  return()=>{cancelAnimationFrame(frame);clearTimeout(timeout);observer?.disconnect();};
+  return()=>{clearTimeout(timeout);observer?.disconnect();};
  },[section,workspacePanelVisible,guideShowing,modal,command,computeChooser,sshGuide,computeGuide]);
  const matchingConversations=conversations.filter(conversation=>conversationMatches(conversation,conversationSearch,projects.find(project=>project.id===conversation.projectId)?.name||''));
  const shownConversations=matchingConversations.filter(conversation=>!conversation.archived),archivedConversations=matchingConversations.filter(conversation=>conversation.archived),recentConversations=conversations.filter(conversation=>!conversation.archived).slice(0,4);
@@ -1255,6 +1264,7 @@ export function App(){
  }
  function selectPanel(panel:'workspace'|'agent'){
   const trigger=document.activeElement;
+  if(panel==='agent')rememberWorkspaceScroll();
   if(offerCompactPanes)setCompactPane(true);
   if(panel==='agent')setAgentVisible(true);
   setPrimaryPanel(panel);
@@ -1393,7 +1403,7 @@ export function App(){
        <Tooltip asChild content={t('切换 Agent 面板')}><button className="icon-button agent-panel-toggle" aria-label={t('切换 Agent 面板')} aria-pressed={agentPanelVisible} onClick={toggleAgent}>{agentPanelVisible?<PanelRightClose size={17}/>:<PanelRightOpen size={17}/>}</button></Tooltip>
       </div>
     </div><div className="workspace-panels" onFocusCapture={rememberPanelFocus}><main className="main-column" tabIndex={-1}>
-    <div className="workspace-content" ref={workspaceContent} onScroll={event=>{if(workspacePage.current===section)workspaceScroll.current.set(section,event.currentTarget.scrollTop);}}><LoadingFeedback busy={!!openingRun&&openingRun.sequence===openSeq.current} label={tr("正在读取运行记录…")}/>{recordsConnected&&displayedServiceVersion!=='current'&&<Disclosure className="service-version-notice" role="status" data-testid="worker-service-version" data-version={displayedServiceVersion} summaryProps={{'data-testid':'worker-service-version-summary'}} summary={<><span>{tr(displayedServiceVersion==='different'?'作业服务与当前软件版本不同':'作业服务实现版本尚未核对')}</span>{selectedRecords&&displayedServiceVersion==='different'&&<button className="button service-version-upgrade" data-testid="worker-service-upgrade" onClick={event=>{event.preventDefault();event.stopPropagation();openCurrentServiceUpdate(selectedRecords);}}>{t('更新作业服务…')}</button>}</>}><p>{tr(selectedRecords?displayedServiceVersion==='different'?'当前服务可继续使用已有工具和提交获准的任务。需要更新时，请在当前连接设置中选择“更新作业服务”，现有任务保留。':'当前服务已响应，实现版本尚未核对；可查看记录，工具与任务操作以实际可用接口及项目授权为准。请在当前连接设置中核对作业服务。':'历史记录可继续读取；当前软件的新工具接口尚未确认。需要更新时，请使用“连接计算资源 → 本地 WSL”明确连接，现有任务保留。')}</p></Disclosure>}<div hidden={section!=='runs'}><ViewBoundary onHome={()=>go('home')}><JobsPage managed={managed} managedPending={managedPending} focusSchedule={focusSchedule} local={runs} cluster={clusterRuns} observations={recordObservations} projects={projects} projectId={runProjectId} tasks={agentTasks} conversations={conversations} worker={recordsConnected} servicePhase={selectedRecords?recordService.phase:undefined} readOnly={!!selectedRecords&&!recordsExecutionAllowed} canRefresh={selectedRecords?recordService.phase!=='checking':worker} canOpen={canOpenRecord} busy={false} onRefresh={()=>void refreshSelectedRecords(true)} onOpen={job=>void openJob(job)} onConversation={conversation=>void chooseConversation(conversation)}/></ViewBoundary></div>
+    <div className="workspace-content" ref={workspaceContent} onScroll={event=>{if(workspacePanelVisible&&workspacePage.current===section)workspaceScroll.current.set(section,event.currentTarget.scrollTop);}}><LoadingFeedback busy={!!openingRun&&openingRun.sequence===openSeq.current} label={tr("正在读取运行记录…")}/>{recordsConnected&&displayedServiceVersion!=='current'&&<Disclosure className="service-version-notice" role="status" data-testid="worker-service-version" data-version={displayedServiceVersion} summaryProps={{'data-testid':'worker-service-version-summary'}} summary={<><span>{tr(displayedServiceVersion==='different'?'作业服务与当前软件版本不同':'作业服务实现版本尚未核对')}</span>{selectedRecords&&displayedServiceVersion==='different'&&<button className="button service-version-upgrade" data-testid="worker-service-upgrade" onClick={event=>{event.preventDefault();event.stopPropagation();openCurrentServiceUpdate(selectedRecords);}}>{t('更新作业服务…')}</button>}</>}><p>{tr(selectedRecords?displayedServiceVersion==='different'?'当前服务可继续使用已有工具和提交获准的任务。需要更新时，请在当前连接设置中选择“更新作业服务”，现有任务保留。':'当前服务已响应，实现版本尚未核对；可查看记录，工具与任务操作以实际可用接口及项目授权为准。请在当前连接设置中核对作业服务。':'历史记录可继续读取；当前软件的新工具接口尚未确认。需要更新时，请使用“连接计算资源 → 本地 WSL”明确连接，现有任务保留。')}</p></Disclosure>}<div hidden={section!=='runs'}><ViewBoundary onHome={()=>go('home')}><JobsPage managed={managed} managedPending={managedPending} focusSchedule={focusSchedule} local={runs} cluster={clusterRuns} observations={recordObservations} projects={projects} projectId={runProjectId} tasks={agentTasks} conversations={conversations} worker={recordsConnected} servicePhase={selectedRecords?recordService.phase:undefined} readOnly={!!selectedRecords&&!recordsExecutionAllowed} canRefresh={selectedRecords?recordService.phase!=='checking':worker} canOpen={canOpenRecord} busy={false} onRefresh={()=>void refreshSelectedRecords(true)} onOpen={job=>void openJob(job)} onConversation={conversation=>void chooseConversation(conversation)}/></ViewBoundary></div>
     <div hidden={!retainedTask||section!=='agent-task:'+retainedTask.id}>{retainedTask&&<ViewBoundary key={retainedTask.id} onHome={()=>go('home')}><AgentTaskPage runSourceScope={runDraftScope} viewActive={workspacePanelVisible&&section==='agent-task:'+retainedTask.id} onOpenWorkflow={id=>void openToolWorkflow(id)} toolWorkflowFocus={toolWorkflowFocus} onBindDraft={connectAndBindDraft} onDeploy={id=>void openDeployment(id)} navigationBusy={false} key={retainedTask.id} worker={worker&&!disconnected} onReconnect={connectWorker} task={retainedTask} environments={environments} theme={settings.theme} onError={onError} onRun={id=>openWorkflowRun(id,'local',retainedTask)} onCluster={id=>openWorkflowRun(id,'cluster',retainedTask)} onSetup={id=>void api<any[]>('GET','/api/cluster-drafts').then(values=>{setClusterDraft(values.find(v=>v.id===id));setSection('ssh');}).catch(onError)} onAgent={text=>askAgent(text,retainedTask.id)} onReview={task=>void reviewWorkflow(task)} onReplace={replaceTask} onRefresh={()=>refresh()} customCvInvoke={customCvInvoke} customProvider={agentProvider} onCustomDiscussion={request=>void discussCustomCv(request)} importAsset={importCompositionAsset} onMissingTool={openMissingResourceTool} onMissingToolQuestion={askAboutMissingWorkflowTool} toolSetupRevision={toolSetupRevision}/></ViewBoundary>}</div><ViewBoundary key={section} onHome={()=>go('home')}>
      {section==='deployment'&&<div className="page"><div className="page-heading"><div><h1>{tr('部署与执行')}</h1></div></div><div className="task-cards">{agentTasks.filter(t=>t.workflowVersion===2).map(task=><button key={task.id} className="card" onClick={()=>void openDeployment(task.id)}><strong>{task.name}</strong><p>{tr(task.review?.status==='ready'?'科学参数已复核':'等待科学参数复核')}</p></button>)}</div></div>}
      {section.startsWith('deployment:')&&agentTasks.find(t=>t.id===section.slice(11))&&<DeploymentPanel onRepair={request=>void openWorkflowDiscussion(request)} onOpenConnections={openOriginalConnection} key={section} task={agentTasks.find(t=>t.id===section.slice(11))} worker={worker&&!disconnected} restoring={workerRestoring} onAutomaticRestore={()=>observeWorker(section.slice(11))} projects={projects} environments={environments} onTask={id=>setSection('agent-task:'+id)} onRun={(id,kind)=>openWorkflowRun(id,kind==='cluster-run'?'cluster':'local',agentTasks.find(task=>task.id===section.slice(11)))} onError={onError} onRefresh={()=>refresh()} onReconnect={()=>connectWorker(section.slice(11))}/>}

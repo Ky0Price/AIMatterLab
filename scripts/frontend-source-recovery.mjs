@@ -13,7 +13,33 @@ window.mount=mode=>{function Host(){const[settings,setSettings]=useState(window.
 </script></body></html>`);
 const server=await createServer({cacheDir:path.join(out,'vite-cache'),server:{host:'127.0.0.1',port:0,strictPort:false,watch:{ignored:['**/validation/**','**/.studio/**','**/release/**']}}});await server.listen();const base='http://127.0.0.1:'+server.httpServer.address().port,results=[];let browser;
 const fields=[['fontSize',18,14],['editorFontSize',18,16],['terminalFontSize',17,15],['minimumFontSize',13,13],['chatFontSize',13,18]];
-async function check(name,mode,fn){const context=await browser.newContext(),page=await context.newPage();try{page.setDefaultTimeout(5000);await page.route('**/*',r=>r.request().url().startsWith(base)?r.continue():r.abort());await page.addInitScript(()=>{const f=window.fixture={initial:{distribution:'Ubuntu',workerRoot:'synthetic',workerPort:8767,codexPath:'codex',cwd:'/synthetic',skillRoots:[],theme:'dark',language:'zh-CN',fontSize:13,editorFontSize:13,terminalFontSize:12,minimumFontSize:12,chatFontSize:13},calls:[],errors:[],saved:null};window.studio={invoke:async(method,data)=>{f.calls.push({method,data,palette:!!document.querySelector('[data-testid="palette"]')});if(method==='settings')return structuredClone(data);if(method==='diagnostics.saveWorkbenchImage')return{status:'cancelled'};throw Error('Unexpected mock IPC '+method);}};});await page.goto(base+'/validation/local/frontend-source-recovery/harness.html',{timeout:30000});await page.waitForFunction(()=>window.mount);await page.evaluate(mode=>window.mount(mode),mode);await fn(page);assert.deepEqual(await page.evaluate(()=>window.fixture.errors),[]);results.push({name,status:'passed'});}catch(error){results.push({name,status:'failed',error:String(error.stack||error)});}finally{await context.close();}}
+const fixtureTimeout=90000;
+async function check(name,mode,fn){
+ const context=await browser.newContext(),page=await context.newPage();
+ try{
+  page.setDefaultTimeout(5000);
+  await page.route('**/*',r=>r.request().url().startsWith(base)?r.continue():r.abort());
+  await page.addInitScript(()=>{
+   const f=window.fixture={initial:{distribution:'Ubuntu',workerRoot:'synthetic',workerPort:8767,codexPath:'codex',cwd:'/synthetic',
+    skillRoots:[],theme:'dark',language:'zh-CN',fontSize:13,editorFontSize:13,terminalFontSize:12,minimumFontSize:12,chatFontSize:13},
+    calls:[],errors:[],saved:null};
+   window.studio={invoke:async(method,data)=>{
+    f.calls.push({method,data,palette:!!document.querySelector('[data-testid="palette"]')});
+    if(method==='settings')return structuredClone(data);
+    if(method==='diagnostics.saveWorkbenchImage')return {status:'cancelled'};
+    throw Error('Unexpected mock IPC '+method);
+   }};
+  });
+  await page.goto(base+'/validation/local/frontend-source-recovery/harness.html',{waitUntil:'domcontentloaded',timeout:fixtureTimeout});
+  await page.waitForFunction(()=>typeof window.mount==='function',undefined,{timeout:fixtureTimeout});
+  await page.evaluate(mode=>window.mount(mode),mode);
+  await page.locator('#root > *').first().waitFor({state:'attached',timeout:fixtureTimeout});
+  await fn(page);
+  assert.deepEqual(await page.evaluate(()=>window.fixture.errors),[]);
+  results.push({name,status:'passed'});
+ }catch(error){results.push({name,status:'failed',error:String(error.stack||error)});}
+ finally{await context.close();}
+}
 async function save(page){await page.getByRole('button',{name:'保存设置',exact:true}).click();await page.waitForFunction(()=>window.fixture.saved);}
 async function reopen(page){await page.getByRole('button',{name:'取消',exact:true}).click();await page.getByText('closed',{exact:true}).waitFor();await page.evaluate(()=>window.fixture.reopen());await page.getByRole('spinbutton').first().waitFor();}
 try{browser=await chromium.launch({channel:process.env.STUDIO_BROWSER_CHANNEL||'msedge',headless:true});

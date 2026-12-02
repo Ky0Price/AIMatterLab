@@ -1,6 +1,7 @@
 import type {StageInspection,ConsumerStageInspection} from '../../../contracts/dto/stage';
 import {isSessionDraftSaving,useSessionDraftKeys} from '../../ui/session-drafts';
-export interface StageEditorDraft<T extends StageInspection|ConsumerStageInspection>{inspection:T;values:Record<string,unknown>;selected:string;potential?:string;history?:string;selectionAssets?:ConsumerStageInspection['assets'];dirty:boolean;uncertain?:boolean}
+export type StageAsset=ConsumerStageInspection['assets'][number];
+export interface StageEditorDraft<T extends StageInspection|ConsumerStageInspection>{inspection:T;values:Record<string,unknown>;selected:string;potential?:StageAsset;history?:StageAsset;dirty:boolean;uncertain?:boolean}
 export const stageDraftKey=(taskId:string,engine:string)=>JSON.stringify(['stage-editor',taskId,engine]);
 export function useTaskStageDrafts(taskId:string){
  const keys=useSessionDraftKeys((key,value)=>{
@@ -16,8 +17,8 @@ export function rebaseStageValues(draft:StageEditorDraft<StageInspection|Consume
  for(const field of next.fields)if(!next.readOnly.includes(field.key)&&Object.hasOwn(draft.values,field.key))values[field.key]=draft.values[field.key];
  return values;
 }
-export function rebindStageAsset(id:string|undefined,previous:ConsumerStageInspection['assets'],next:ConsumerStageInspection['assets']){
- if(!id)return '';const original=previous.find(asset=>asset.id===id);if(!original)return id;
+export function rebindStageAsset(original:StageAsset|undefined,next:ConsumerStageInspection['assets']){
+ if(!original)return '';
  const matches=next.filter(asset=>asset.name===original.name&&asset.sha256===original.sha256&&asset.size===original.size);
- return matches.length===1?matches[0].id:id;
+ return matches.find(asset=>asset.id===original.id)?.id??(matches.length===1?matches[0].id:null);
 }

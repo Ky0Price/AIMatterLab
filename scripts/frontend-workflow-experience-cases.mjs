@@ -3,6 +3,15 @@ import path from 'node:path';
 
 export async function frontendWorkflowExperienceCases({check,out}){
  const snapshot=(page,name)=>page.screenshot({path:path.join(out,name+'.png'),fullPage:true});
+ async function assertTechnicalError(page,title,detail){
+  const alert=page.getByRole('alert').filter({hasText:title});
+  await alert.waitFor();
+  assert.match(await alert.innerText(),/本地修改仍保留/);
+  const state=alert.locator('..');
+  assert.equal(await state.getByText(detail,{exact:false}).isVisible(),false);
+  await state.getByText('技术详情',{exact:true}).click();
+  await state.getByText(detail,{exact:false}).waitFor();
+ }
  await check('roadmap-per-port-and-consumption-receipt',async page=>{
   await page.evaluate(async()=>{
    const {setLanguage}=await import('/frontend/ui/i18n.ts');
@@ -119,8 +128,8 @@ export async function frontendWorkflowExperienceCases({check,out}){
  });await page.getByTestId('workflow-plan').waitFor();}
  async function stage(page,consumer=false){await setup(page);await page.evaluate(async consumer=>{
   const Component=(await import(consumer?'/frontend/features/workflows/ConsumerStageEditor.tsx':'/frontend/features/workflows/TaskStageEditor.tsx')).default;
-  window.stageRead=0;window.stageSaveCalls=[];window.stageProposals=[];window.stageProps={taskId:'task-A',revision:1,workerReady:true,onSaved:()=>window.workflowEvents.push('saved')};
-  window.stageProps.api={inspect:async({taskId,engine})=>consumer?window.workflowFixtures.consumerStage(taskId,window.stageProps.revision,++window.stageRead,engine):window.workflowFixtures.buildStage(taskId,window.stageProps.revision),propose:async value=>{window.stageProposals.push(structuredClone(value));return {taskId:value.taskId,proposalId:'fixture-proposal',engine:'gpumd.sampling',files:[],derivedControls:{},scientificValidation:'not_run'};},save:async value=>{window.stageSaveCalls.push(structuredClone(value));if(window.stageSaveFail)throw Error('Synthetic save response unavailable');return {taskId:value.taskId,status:'draft',review:'not_run',execution:'not_run'};}};
+  window.stageRead=0;window.stageSaveCalls=[];window.stageProposals=[];window.stageOperations=[];window.stageProps={taskId:'task-A',revision:1,workerReady:true,onSaved:()=>window.workflowEvents.push('saved')};
+  window.stageProps.api={inspect:async({taskId,engine})=>{window.stageOperations.push('inspect');return consumer?window.workflowFixtures.consumerStage(taskId,window.stageProps.revision,++window.stageRead,engine):window.workflowFixtures.buildStage(taskId,window.stageProps.revision);},propose:async value=>{window.stageProposals.push(structuredClone(value));return {taskId:value.taskId,proposalId:'fixture-proposal',engine:'gpumd.sampling',files:[],derivedControls:{},scientificValidation:'not_run'};},save:async value=>{window.stageOperations.push('save');window.stageSaveCalls.push(structuredClone(value));if(window.stageSaveFail)throw Error('Synthetic save response unavailable');return {taskId:value.taskId,status:'draft',review:'not_run',execution:'not_run'};}};
   window.mountStage=patch=>{window.stageProps={...window.stageProps,...patch};window.testRoot.render(React.createElement(Component,window.stageProps));};window.mountStage({});
  },consumer);await page.getByTestId(consumer?'consumer-stage-editor':'task-stage-editor').waitFor();}
  async function custom(page){await setup(page);await page.evaluate(async()=>{
@@ -155,17 +164,104 @@ export async function frontendWorkflowExperienceCases({check,out}){
   assert.deepEqual(await page.evaluate(()=>[window.planPending.length,window.planAgent.length,window.workflowErrors]),[0,0,[]]);
  });
  await check('workflow-experience-build-draft-survives-offline-source-update-and-navigation',async page=>{
-  await stage(page);await page.getByTestId('stage-inspect').click();await page.locator('[data-field="cutoff"] input').fill('4.5');await page.evaluate(()=>window.mountStage({workerReady:false}));assert.equal(await page.locator('[data-field="cutoff"] input').inputValue(),'4.5');assert.equal(await page.getByTestId('stage-save').isDisabled(),true);
-  await page.locator('[data-field="cutoff"] input').fill('4.7');await page.evaluate(()=>window.mountStage({workerReady:true,revision:2}));assert.equal(await page.getByTestId('stage-save').isDisabled(),true);await page.getByTestId('stage-inspect').click();await page.getByTestId('stage-draft-conflict').waitFor();assert.equal(await page.locator('[data-field="cutoff"] input').inputValue(),'4.7');assert.equal(await page.getByTestId('stage-save').isDisabled(),true);
-  await page.getByRole('button',{name:'已核对，采用新来源并保留可编辑项',exact:true}).click();assert.equal(await page.getByTestId('stage-save').isEnabled(),true);await page.evaluate(()=>window.mountStage({taskId:'task-B'}));await page.waitForFunction(()=>document.querySelector('[data-testid=task-stage-editor]')?.dataset.taskId==='task-B');assert.equal(await page.locator('[data-field="cutoff"] input').count(),0);await page.evaluate(()=>window.mountStage({taskId:'task-A'}));await page.waitForFunction(()=>document.querySelector('[data-testid=task-stage-editor]')?.dataset.taskId==='task-A');assert.equal(await page.locator('[data-field="cutoff"] input').inputValue(),'4.7');assert.equal(await page.getByTestId('stage-save').isDisabled(),true);await snapshot(page,'workflow-build-restored-draft');
+  await stage(page);
+  const cutoff=page.locator('[data-field="cutoff"] input'),retained=page.getByTestId('stage-draft-retained');
+  const inspect=page.getByTestId('stage-inspect'),save=page.getByTestId('stage-save');
+  await inspect.click();
+  await cutoff.fill('4.5');
+  await page.evaluate(()=>window.mountStage({workerReady:false}));
+  await retained.waitFor();
+  assert.equal(await cutoff.inputValue(),'4.5');
+  assert.equal(await save.isDisabled(),true);
+  assert.equal(await inspect.isDisabled(),true);
+  await cutoff.fill('4.7');
+  await page.evaluate(()=>window.mountStage({workerReady:true,revision:2}));
+  await page.locator('[data-testid=stage-inspect]:enabled').waitFor();
+  assert.equal(await save.isDisabled(),true);
+  assert.deepEqual(await page.evaluate(()=>window.stageOperations),['inspect']);
+  await inspect.click();
+  await page.getByTestId('stage-draft-conflict').waitFor();
+  assert.equal(await cutoff.inputValue(),'4.7');
+  assert.equal(await save.isDisabled(),true);
+  await page.getByRole('button',{name:'已核对，采用新来源并保留可编辑项',exact:true}).click();
+  await page.locator('[data-testid=stage-save]:enabled').waitFor();
+  assert.equal(await page.locator('[data-field=cv_definition] input').inputValue(),'saved definition 2');
+  await page.evaluate(()=>window.mountStage({taskId:'task-B'}));
+  await page.waitForFunction(()=>document.querySelector('[data-testid=task-stage-editor]')?.dataset.taskId==='task-B');
+  assert.equal(await cutoff.count(),0);
+  await page.evaluate(()=>window.mountStage({taskId:'task-A'}));
+  await retained.waitFor();
+  assert.equal(await cutoff.inputValue(),'4.7');
+  assert.equal(await save.isDisabled(),true);
+  assert.deepEqual(await page.evaluate(()=>window.stageOperations),['inspect','inspect']);
+  await snapshot(page,'workflow-build-restored-draft');
  });
  await check('workflow-experience-unknown-stage-save-requires-read-without-resubmission',async page=>{
-  await stage(page);await page.getByTestId('stage-inspect').click();await page.locator('[data-field="cutoff"] input').fill('5.2');await page.evaluate(()=>window.stageSaveFail=true);await page.getByTestId('stage-save').click();await page.getByRole('alert').filter({hasText:'Synthetic save response unavailable'}).waitFor();assert.equal(await page.locator('[data-field="cutoff"] input').inputValue(),'5.2');assert.equal(await page.getByTestId('stage-save').isDisabled(),true);await page.getByTestId('stage-draft-retained').filter({hasText:'保存结果尚待核对'}).waitFor();assert.equal(await page.evaluate(()=>window.stageSaveCalls.length),1);await page.getByTestId('stage-inspect').click();assert.equal(await page.locator('[data-field="cutoff"] input').inputValue(),'5.2');assert.equal(await page.evaluate(()=>window.stageSaveCalls.length),1);
+  await stage(page);
+  const inspect=page.getByTestId('stage-inspect'),save=page.getByTestId('stage-save'),cutoff=page.locator('[data-field="cutoff"] input');
+  await inspect.click();
+  await cutoff.fill('5.2');
+  await page.evaluate(()=>window.stageSaveFail=true);
+  await save.click();
+  await assertTechnicalError(page,'阶段参数操作未完成','Synthetic save response unavailable');
+  assert.equal(await cutoff.inputValue(),'5.2');
+  assert.equal(await save.isDisabled(),true);
+  await page.getByTestId('stage-draft-retained').filter({hasText:'保存结果尚待核对'}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.stageOperations),['inspect','save']);
+  await inspect.click();
+  await page.locator('[data-testid=stage-save]:enabled').waitFor();
+  assert.equal(await cutoff.inputValue(),'5.2');
+  assert.deepEqual(await page.evaluate(()=>window.stageOperations),['inspect','save','inspect']);
+  assert.deepEqual(await page.evaluate(()=>window.workflowEvents),[]);
  });
  await check('workflow-experience-consumer-retains-inputs-rebinds-exact-assets-and-isolates-stages',async page=>{
-  await stage(page,true);await page.getByLabel('消费阶段',{exact:true}).selectOption('gpumd.sampling');await page.getByTestId('consumer-stage-inspect').click();await page.locator('[data-field="temperature_K"] input').fill('325');await page.getByLabel('实际已导入 NEP4 势模型',{exact:true}).selectOption('potential-1');
-  await page.evaluate(()=>window.mountStage({workerReady:false}));assert.equal(await page.locator('[data-field="temperature_K"] input').inputValue(),'325');await page.evaluate(()=>window.mountStage({workerReady:true}));assert.equal(await page.getByTestId('consumer-stage-preview').isDisabled(),true);await page.getByTestId('consumer-stage-inspect').click();assert.equal(await page.getByLabel('实际已导入 NEP4 势模型',{exact:true}).inputValue(),'potential-2');await page.getByTestId('consumer-stage-preview').click();assert.equal(await page.evaluate(()=>window.stageProposals[0].selections.potentialId),'potential-2');assert.equal(await page.evaluate(()=>window.stageProposals[0].values.temperature_K),325);
-  await page.getByLabel('消费阶段',{exact:true}).selectOption('bias.validate');assert.equal(await page.getByTestId('consumer-stage-proposal').count(),0);await page.getByLabel('消费阶段',{exact:true}).selectOption('gpumd.sampling');assert.equal(await page.locator('[data-field="temperature_K"] input').inputValue(),'325');assert.equal(await page.getByTestId('consumer-stage-preview').isDisabled(),true);await page.evaluate(()=>window.mountStage({revision:2}));await page.getByTestId('consumer-stage-inspect').click();await page.getByTestId('consumer-draft-conflict').waitFor();await snapshot(page,'workflow-consumer-source-review');
+  await stage(page,true);
+  const stageSelect=page.getByLabel('消费阶段',{exact:true}),potential=page.getByLabel('实际已导入 NEP4 势模型',{exact:true});
+  const inspect=page.getByTestId('consumer-stage-inspect'),preview=page.getByTestId('consumer-stage-preview');
+  const temperature=page.locator('[data-field="temperature_K"] input'),retained=page.getByTestId('consumer-draft-retained');
+  await stageSelect.selectOption('gpumd.sampling');
+  await inspect.click();
+  await temperature.fill('325');
+  await potential.selectOption('potential-1');
+  await page.evaluate(()=>window.mountStage({workerReady:false}));
+  await retained.waitFor();
+  assert.equal(await temperature.inputValue(),'325');
+  assert.equal(await inspect.isDisabled(),true);
+  await page.evaluate(()=>window.mountStage({workerReady:true}));
+  await page.locator('[data-testid=consumer-stage-inspect]:enabled').waitFor();
+  assert.equal(await preview.isDisabled(),true);
+  await inspect.click();
+  await page.locator('[data-testid=consumer-stage-preview]:enabled').waitFor();
+  assert.equal(await potential.inputValue(),'potential-2');
+  await preview.click();
+  await page.getByTestId('consumer-stage-proposal').waitFor();
+  assert.equal(await page.evaluate(()=>window.stageProposals[0].selections.potentialId),'potential-2');
+  assert.equal(await page.evaluate(()=>window.stageProposals[0].values.temperature_K),325);
+  await page.evaluate(()=>{
+   const inspect=window.stageProps.api.inspect;
+   window.stageProps.api.inspect=async request=>{
+    const response=await inspect(request);
+    response.assets[0]={...response.assets[0],id:'potential-1',sha256:'e'.repeat(64)};
+    return response;
+   };
+  });
+  await inspect.click();
+  await page.getByRole('alert').filter({hasText:'所选输入文件已变化或不再可用'}).waitFor();
+  assert.equal(await temperature.inputValue(),'325');
+  assert.equal(await preview.isDisabled(),true);
+  assert.equal(await page.evaluate(()=>window.stageProposals.length),1);
+  await potential.selectOption('potential-1');
+  await page.locator('[data-testid=consumer-stage-preview]:enabled').waitFor();
+  await stageSelect.selectOption('bias.validate');
+  await page.getByTestId('consumer-stage-proposal').waitFor({state:'detached'});
+  await stageSelect.selectOption('gpumd.sampling');
+  await retained.waitFor();
+  assert.equal(await temperature.inputValue(),'325');
+  assert.equal(await preview.isDisabled(),true);
+  await page.evaluate(()=>window.mountStage({revision:2}));
+  await inspect.click();
+  await page.getByTestId('consumer-draft-conflict').waitFor();
+  await snapshot(page,'workflow-consumer-source-review');
  });
  await check('workflow-experience-private-draft-navigation-task-isolation-and-source-conflict',async page=>{
   await custom(page);await page.getByRole('button',{name:'调整数学定义',exact:true}).click();await page.getByLabel('custom.formula',{exact:true}).fill('PRIVATE UNSAVED A');await page.getByLabel('custom.parameter.epsilon',{exact:true}).fill('0.25');await page.evaluate(()=>window.testRoot.render(React.createElement('p',{'data-testid':'other-page'},'Another page')));await page.getByTestId('other-page').waitFor();
@@ -189,10 +285,10 @@ export async function frontendWorkflowExperienceCases({check,out}){
   window.mountCvController=taskId=>{window.cvTask=taskId||window.cvTask;window.testRoot.render(React.createElement(Controller,{key:window.cvTask,taskId:window.cvTask,entryId:window.cvRecords[window.cvTask].entry.id,provider:'codex',workerReady:true,invoke:window.cvInvoke,onDiscussion:()=>{throw Error('No provider request is expected');},onStateChange:value=>window.cvStates.push(value)}));};window.mountCvController('task-A');
  });await page.getByTestId('custom-cv-workbench').waitFor();}
  await check('experience-round2-private-save-unknown-read-confirms-without-resaving',async page=>{
-  await privateController(page);await page.getByLabel('custom.parameter.epsilon',{exact:true}).fill('0.25');await page.getByTestId('custom-primary').click();await page.getByRole('alert').filter({hasText:'Synthetic save response unavailable'}).waitFor();assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.25');await page.getByTestId('custom-read-saved').click();await page.getByTestId('custom-read-matched').waitFor();assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.25');assert.equal(await page.evaluate(()=>window.cvCalls.filter(call=>call.method==='customCv.saveSpec').length),1);assert.deepEqual(await page.evaluate(()=>window.cvCalls.map(call=>call.method)),['customCv.read','customCv.saveSpec','customCv.read']);assert.equal(await page.evaluate(()=>window.cvStates.at(-1).dirty),false);await snapshot(page,'experience-round2-private-confirmed-record');
+  await privateController(page);await page.getByLabel('custom.parameter.epsilon',{exact:true}).fill('0.25');await page.getByTestId('custom-primary').click();await assertTechnicalError(page,'私有 CV 操作未完成','Synthetic save response unavailable');assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.25');await page.getByTestId('custom-read-saved').click();await page.getByTestId('custom-read-matched').waitFor();assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.25');assert.equal(await page.evaluate(()=>window.cvCalls.filter(call=>call.method==='customCv.saveSpec').length),1);assert.deepEqual(await page.evaluate(()=>window.cvCalls.map(call=>call.method)),['customCv.read','customCv.saveSpec','customCv.read']);await page.waitForFunction(()=>window.cvStates.at(-1)?.dirty===false);await snapshot(page,'experience-round2-private-confirmed-record');
  });
  await check('experience-round2-private-read-retry-differences-narrow-large-text-keyboard',async page=>{
-  await privateController(page);await page.getByLabel('custom.parameter.epsilon',{exact:true}).fill('0.3');await page.evaluate(()=>{window.cvReadFail=true;});await page.getByTestId('custom-read-saved').click();await page.getByRole('alert').filter({hasText:'Synthetic saved record unavailable'}).waitFor();assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.3');assert.equal(await page.evaluate(()=>window.cvStates.at(-1).dirty),true);
+  await privateController(page);await page.getByLabel('custom.parameter.epsilon',{exact:true}).fill('0.3');await page.evaluate(()=>{window.cvReadFail=true;});await page.getByTestId('custom-read-saved').click();await assertTechnicalError(page,'私有 CV 操作未完成','Synthetic saved record unavailable');assert.equal(await page.getByLabel('custom.parameter.epsilon',{exact:true}).inputValue(),'0.3');assert.equal(await page.evaluate(()=>window.cvStates.at(-1).dirty),true);
   await page.evaluate(()=>{window.cvReadFail=false;const entry=window.cvRecords['task-A'].entry;entry.parameterValues={epsilon:.7};entry.expected={...entry.expected,revision:'external-edit'};document.documentElement.style.setProperty('--ui-scale','1.5');document.documentElement.style.setProperty('--ui-min-font','18px');document.getElementById('root').style.cssText='padding:8px;width:390px;max-width:100%;margin:auto;background:var(--bg);color:var(--text)';});
   await page.getByTestId('custom-read-saved').click();await page.getByTestId('custom-read-different').waitFor();assert.equal(await page.getByTestId('custom-primary').isDisabled(),true);assert.match(await page.locator('.ccv-differences').innerText(),/当前保存版本[\s\S]*0.7[\s\S]*本地输入（未保存）[\s\S]*0.3/);assert.equal(await page.evaluate(()=>window.cvStates.at(-1).dirty),true);
   await page.getByTestId('custom-read-saved').focus();let reached=false;for(let i=0;i<12;i++){await page.keyboard.press('Tab');if(await page.evaluate(()=>document.activeElement?.getAttribute('data-testid')==='custom-continue-local')){reached=true;break;}}assert(reached,'source reconciliation action is reachable by keyboard');

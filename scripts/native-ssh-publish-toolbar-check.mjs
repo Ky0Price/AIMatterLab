@@ -15,8 +15,8 @@ const oldCheckout = argv.find(value => value.startsWith('--baseline='))?.slice('
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sourceRoot = oldCheckout ? path.resolve(oldCheckout) : root;
 const sourceVersion = JSON.parse(await fs.readFile(path.join(sourceRoot, 'package.json'), 'utf8')).version;
-const outputRoot = path.join(root, 'validation', 'local', 'ssh-publish-toolbar',
-  (oldCheckout ? 'baseline-' : 'candidate-') + (browserMode ? 'edge' : 'electron'));
+const outputRoot = path.resolve(root, process.env.STUDIO_SSH_TOOLBAR_OUTPUT || path.join('validation', 'local', 'ssh-publish-toolbar',
+  (oldCheckout ? 'baseline-' : 'candidate-') + (browserMode ? 'edge' : 'electron')));
 await fs.mkdir(outputRoot, {recursive:true});
 const {createManagedComputeResources} = await import(pathToFileURL(path.join(sourceRoot,
   'backend/main/compute/managed-compute-resources.mjs')).href);

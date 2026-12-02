@@ -8,7 +8,37 @@ const pythonConfigurations=[{"environment":{"id":"environment-a","name":"\u4e2d\
 const guide=(status='observed',extra={})=>({status,environment_id:env.id,engine:'pydyn.md',receipt:'a'.repeat(64),facts:{environment_id:env.id,engine:'pydyn.md',state:status,configuration_sha256:sha(env),observed_at:1,cuda:{available:true},scientific_status:'not_run'},...extra});
 await fs.writeFile(path.join(out,'harness.html'),`<div id="root"></div><script type="module">import React,{useState}from'react';import{createRoot}from'react-dom/client';import Panel from'/frontend/features/compute/ComputeEnvironments.tsx';const root=createRoot(document.getElementById('root'));let key=0;window.mount=()=>{function Host(){const[props,setProps]=useState({worker:true,workerGeneration:1,environments:window.fixture.envs});window.fixture.update=d=>setProps(p=>({...p,...d}));return React.createElement(Panel,{...props,onRefresh:()=>{},onConnect:()=>{throw Error('Connect forbidden')},onManual:()=>{},onAgent:()=>{},onCluster:()=>{},onError:e=>window.fixture.errors.push(String(e))});}root.render(React.createElement(React.StrictMode,null,React.createElement(Host,{key:++key})));};window.unmount=()=>root.render(React.createElement('div',null,'unmounted'));</script>`);
 const server=await createServer({root:projectRoot,configFile:false,optimizeDeps:{entries:[path.join(out,'harness.html')],include:['react','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime','lucide-react']},cacheDir:path.join(out,'vite-cache'),server:{host:'127.0.0.1',port:0,strictPort:false,watch:{ignored:['**/.studio/**','**/validation/**','**/release/**']}}});await server.listen();const base='http://127.0.0.1:'+server.httpServer.address().port;let browser;const results=[];
-async function test(name,fn,envs=[env],readiness={environments:[]}){const context=await browser.newContext(),p=await context.newPage();try{p.setDefaultTimeout(5000);await p.route('**/*',r=>r.request().url().startsWith(base)?r.continue():r.abort());await p.addInitScript(({envs,readiness})=>{const f=window.fixture={envs,readiness,calls:[],pending:[],errors:[]};window.studio={onEvent:()=>()=>{},invoke:async(method,data)=>{if(method!=='worker.request')throw Error('Forbidden IPC '+method);f.calls.push(data);if(data.target==='/api/compute/readiness')return f.readiness;if(data.target==='/api/environments/drafts')return[];if(!['/api/runtime-guide','/api/probe'].includes(data.target))throw Error('Forbidden worker route');return new Promise((resolve,reject)=>f.pending.push({data,resolve,reject}));}};f.resolve=(i,v)=>f.pending[i].resolve(v);f.reject=(i)=>f.pending[i].reject(Error('Synthetic transport error'));},{envs,readiness});await p.goto(base+'/'+harnessPath+'/harness.html',{timeout:20000});await p.waitForFunction(()=>window.mount);await p.evaluate(()=>window.mount());await p.getByTestId('compute-environments').waitFor();await fn(p);results.push({name,status:'passed',calls:await p.evaluate(()=>window.fixture.calls)});}catch(e){results.push({name,status:'failed',error:String(e.stack||e)});}finally{await context.close();}}
+const fixtureNavigation={waitUntil:'domcontentloaded',timeout:90000};
+async function mountFixture(page){
+ await page.waitForFunction(()=>typeof window.mount==='function',undefined,{timeout:fixtureNavigation.timeout});
+ await page.evaluate(()=>window.mount());
+ await page.getByTestId('compute-environments').waitFor({timeout:fixtureNavigation.timeout});
+}
+async function test(name,fn,envs=[env],readiness={environments:[]}){
+ const context=await browser.newContext(),p=await context.newPage();
+ try{
+  p.setDefaultTimeout(5000);
+  await p.route('**/*',r=>r.request().url().startsWith(base)?r.continue():r.abort());
+  await p.addInitScript(({envs,readiness})=>{
+   const f=window.fixture={envs,readiness,calls:[],pending:[],errors:[]};
+   window.studio={onEvent:()=>()=>{},invoke:async(method,data)=>{
+    if(method!=='worker.request')throw Error('Forbidden IPC '+method);
+    f.calls.push(data);
+    if(data.target==='/api/compute/readiness')return f.readiness;
+    if(data.target==='/api/environments/drafts')return [];
+    if(!['/api/runtime-guide','/api/probe'].includes(data.target))throw Error('Forbidden worker route');
+    return new Promise((resolve,reject)=>f.pending.push({data,resolve,reject}));
+   }};
+   f.resolve=(i,v)=>f.pending[i].resolve(v);
+   f.reject=i=>f.pending[i].reject(Error('Synthetic transport error'));
+  },{envs,readiness});
+  await p.goto(base+'/'+harnessPath+'/harness.html',fixtureNavigation);
+  await mountFixture(p);
+  await fn(p);
+  results.push({name,status:'passed',calls:await p.evaluate(()=>window.fixture.calls)});
+ }catch(e){results.push({name,status:'failed',error:String(e.stack||e)});}
+ finally{await context.close();}
+}
 const pending=(p,n=1)=>p.waitForFunction(n=>window.fixture.pending.length>=n,n),resolve=(p,i,v)=>p.evaluate(({i,v})=>window.fixture.resolve(i,v),{i,v}),card=p=>p.locator('.compute-env-list .card').first(),status=p=>card(p).getByRole('status');
 try{browser=await chromium.launch({channel:process.env.STUDIO_BROWSER_CHANNEL||'msedge',headless:true});
 await test('remount restores persisted observed receipt without probe',async p=>{await pending(p);await resolve(p,0,guide());await status(p).filter({hasText:'检查通过'}).waitFor();await p.getByText('保存的依赖观察不代表科学计算已验证',{exact:true}).waitFor();await p.evaluate(()=>window.unmount());await p.getByText('unmounted',{exact:true}).waitFor();await p.evaluate(()=>window.mount());await pending(p,2);assert.equal(await card(p).getByText('检查通过',{exact:true}).count(),0);await resolve(p,1,guide());await status(p).filter({hasText:'检查通过'}).waitFor();assert.equal(await p.evaluate(()=>window.fixture.calls.filter(c=>c.target==='/api/probe').length),0);});
@@ -23,7 +53,7 @@ await test('pending probe survives saved refresh and its failure replaces checki
 await test('disconnect/unmount never publishes old success',async p=>{await pending(p);await p.evaluate(()=>window.fixture.update({worker:false}));await p.getByText('连接作业服务后检查已有环境。',{exact:true}).waitFor();await resolve(p,0,guide());await p.evaluate(()=>window.unmount());await p.getByText('unmounted',{exact:true}).waitFor();assert.deepEqual(await p.evaluate(()=>window.fixture.errors),[]);});
 await test('restoration at most two concurrent reads, queued card explicit probe wins',async p=>{await pending(p,2);await p.waitForTimeout(60);assert.equal(await p.evaluate(()=>window.fixture.pending.length),2);await p.locator('.compute-env-list .card').nth(2).getByRole('button',{name:'检查依赖与 GPU',exact:true}).click();await pending(p,3);await resolve(p,0,guide('not_run'));await pending(p,4);assert.equal(await p.evaluate(()=>window.fixture.calls.filter(c=>c.target==='/api/runtime-guide'&&c.data.environment_id==='environment-2').length),0);},Array.from({length:5},(_,i)=>({...env,id:i?'environment-'+i:env.id,name:'Environment '+i})));
 for(const field of ['environment_id','engine','receipt'])await test('invalid saved '+field+' is read failure, never current',async p=>{await pending(p);const g=guide();if(field==='receipt')g.receipt='malformed';else g.facts[field]='other';await resolve(p,0,g);await status(p).filter({hasText:'读取失败'}).waitFor();});
-await test('English saved-read labels and explicit refresh',async p=>{await p.evaluate(()=>{localStorage.setItem('studio.language','en');});await p.reload();await p.waitForFunction(()=>window.mount);await p.evaluate(()=>window.mount());await pending(p);await p.getByRole('button',{name:'Refresh saved checks',exact:true}).waitFor();await status(p).filter({hasText:'Loading saved checks'}).waitFor();await p.evaluate(()=>window.fixture.reject(0));await status(p).filter({hasText:'Could not read saved check'}).waitFor();});
+await test('English saved-read labels and explicit refresh',async p=>{await p.evaluate(()=>{localStorage.setItem('studio.language','en');});await p.reload(fixtureNavigation);await mountFixture(p);await pending(p);await p.getByRole('button',{name:'Refresh saved checks',exact:true}).waitFor();await status(p).filter({hasText:'Loading saved checks'}).waitFor();await p.evaluate(()=>window.fixture.reject(0));await status(p).filter({hasText:'Could not read saved check'}).waitFor();});
 await test('missing receipt has no invented facts or authority',async p=>{await pending(p);await resolve(p,0,{status:'not_run',environment_id:env.id,engine:'pydyn.md',reason:'No observed runtime guide'});await status(p).filter({hasText:'未检查'}).waitFor();assert.equal(await card(p).getByText('检查通过',{exact:true}).count(),0);});
 await test('Unicode full configuration matches Python ensure_ascii fingerprint',async p=>{await pending(p);const g=guide();g.facts.configuration_sha256=sha({...env,name:'公开环境 α'});await resolve(p,0,g);await status(p).filter({hasText:'检查通过'}).waitFor();},[{...env,name:'公开环境 α'}]);
 for(const [index,item]of pythonConfigurations.entries())await test('worker-authoritative Python configuration fixture '+index,async p=>{await pending(p);const g=guide();g.facts.configuration_sha256=item.pythonFingerprint;await resolve(p,0,g);await status(p).filter({hasText:'检查通过'}).waitFor();},[item.environment]);

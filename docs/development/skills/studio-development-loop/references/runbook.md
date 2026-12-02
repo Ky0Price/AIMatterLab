@@ -77,6 +77,8 @@ Prefer importing the actual App or component into a development-only fixture. Ke
 
 The portable development entry is `node scripts/frontend-fault-recovery.mjs --case components` or `--case missing-app`. Add `--build-only` to build without opening a window; automation may specify a free local CDP port with `--port`. Both cases use source components with a synthetic adapter and put their build, profile and receipts under `.studio/validation/fault-recovery/`. They are excluded from application packaging and the scientific skill/tool catalog. Component integration, complete App routing and actual service integration remain separate evidence scopes.
 
+Run `node scripts/verify-frontend-fault-recovery.mjs` to operate both fixtures from the normal launch context. Use `--case components` or `--case missing-app` for one fixture, and `--output` to choose a new directory under `.studio/` or `validation/local/`. Each case records assertions, screenshots, the window close and the Electron child exit. The top-level `results.json` summarizes both cases.
+
 ## Human handoff and interrupted native control
 
 An automatic goal continuation is not explicit permission to resume computer control after a physical Escape stop. Continue already-authorized non-UI source, package and evidence work when appropriate; keep UI acceptance pending until the user explicitly resumes. Never treat a user acknowledgement as proof that a file was actually selected: verify the displayed target and scope before reading or changing it.

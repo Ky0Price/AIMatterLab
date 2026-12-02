@@ -28,6 +28,11 @@ export function createAgentResourceRouting({worker,terminal,resource,sharedTermi
  const selected=()=>resource()?.peek()||null,controller=()=>typeof service==='function'?service():service;
  const connection=()=>{const v=selected();return v?.schemaVersion===2&&v.kind==='ssh-connection'?v:null;};
  const legacy=()=>selected()?.kind==='ssh-terminal';
+ function plainShellGranted(provider,threadId){
+  const target=selected(),shell=sharedTerminal();
+  return target?.kind==='ssh-terminal'&&target.schemaVersion===1&&shell?.ownsSession?.(target.sessionId)===true&&
+   shell.hasCurrentGrant(provider,target.sessionId,{threadId})===true;
+ }
  function selectedService(){const v=connection(),s=controller()?.peek?.();return v&&s?.connectionId===v.connectionId&&s.profileId===v.profileId&&s.profileVersion===v.profileVersion?s:null;}
  function readyService(){const v=connection();if(!v)return false;const s=selectedService(),i=worker?.identity,t=worker?.connectionTarget;return !!(s?.status==='connected'&&s.workflowReady===true&&worker?.connection&&i?.kind==='ssh'&&i.version===3&&i.connectionId===v.connectionId&&i.profileId===v.profileId&&i.profileVersion===v.profileVersion&&t?.connectionId===v.connectionId&&t.serviceId===s.serviceId);}
  const serviceGranted=provider=>controller()?.hasCurrentGrant?.(provider)===true;
@@ -58,7 +63,7 @@ export function createAgentResourceRouting({worker,terminal,resource,sharedTermi
    if(hint&&(hint.sessionId?hint.sessionId===sessionId:hint.threadId===context?.threadId))hint.assertCurrent();
    return terminal()?.providerConnection(provider,sessionId);
   }
-  if(legacy())return undefined;
+  if(legacy())return plainShellGranted(provider,context?.threadId)?terminal()?.providerConnection(provider):undefined;
   if(connection()){
    const hint=handoffHints.get(provider);
    if(hint){hint.assertCurrent();return hint.target==='service'?worker.providerConnection(provider):terminal()?.providerConnection(provider);}
@@ -133,10 +138,19 @@ export function createAgentResourceRouting({worker,terminal,resource,sharedTermi
  }
  function scope(provider,method,context,sessionId){
   if(sessionId&&directory())return {assertCurrent:()=>{if(['turn/start','turn/steer'].includes(method))assertHandoffComplete(provider,context?.threadId,sessionId);}};
-  const ticket=capture(),route=workerSelected(provider)?'service':shellGranted(provider)?'shell':null;
-  return {assertCurrent:()=>{ticket.assertCurrent();if(!['turn/start','turn/steer'].includes(method))return;assertHandoffComplete(provider);if(ticket.selection?.kind==='ssh-terminal')throw Error('原 SSH 终端属于旧连接格式，请明确重新登录建立独立通道。');if(ticket.selection?.kind==='ssh-connection'&&(route==='service'?!workerSelected(provider):route==='shell'?!shellGranted(provider):true))throw Error('当前操作所属的 SSH 能力授权已变化；不会改用另一能力或重新登录。');}};
+  const ticket=capture(),plain=plainShellGranted(provider,context?.threadId),route=workerSelected(provider)?'service':shellGranted(provider)?'shell':null;
+  return {assertCurrent:()=>{ticket.assertCurrent();if(!['turn/start','turn/steer'].includes(method))return;assertHandoffComplete(provider);if(ticket.selection?.kind==='ssh-terminal'&&(!plain||!plainShellGranted(provider,context?.threadId)))throw Error('当前对话没有此普通 SSH 终端的使用权。');if(ticket.selection?.kind==='ssh-connection'&&(route==='service'?!workerSelected(provider):route==='shell'?!shellGranted(provider):true))throw Error('当前操作所属的 SSH 能力授权已变化；不会改用另一能力或重新登录。');}};
  }
  async function readiness(provider,threadId){
+  const target=selected();
+  if(target?.kind==='ssh-terminal'&&sharedTerminal()?.ownsSession?.(target.sessionId)){
+   const ticket=capture(),state=await resource().status({});ticket.assertCurrent();
+   if(state.selectionId===target.selectionId&&state.sessionId===target.sessionId&&state.status==='selected'&&state.processStatus==='running'){
+    const ready=state.agentReady===true&&state.operator==='agent'&&plainShellGranted(provider,threadId);
+    return {status:ready?'ready':'blocked',scope:'terminal-only',scientificStatus:'blocked',count:ready?3:0,transport:'desktop-terminal',
+     ...ready?{resource:state}:{reason:'current_capability_grant_required'},message:ready?'当前对话可使用已共享的普通 SSH 终端。':'请在此终端中明确交给当前对话。',checkedAt:Date.now()};
+   }
+  }
   if(directory())return null;
   const ticket=capture();if(!ticket.selection)return null;
   if(legacy())return {status:'blocked',scope:'terminal-only',scientificStatus:'blocked',count:0,reason:'legacy_connection_requires_login',message:'旧连接记录不能替代本次认证，请明确重新登录。',checkedAt:Date.now()};

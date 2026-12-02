@@ -53,7 +53,30 @@ test('experience-round2 late matching read cannot clear newer edits made after n
  const env=workflowExperienceEnvironment(),gate=deferred(),props={...privateCv(),...callbacks,onReload:()=>gate.promise},a=env.mount(custom,props);await a.flush();a.find(node=>node.props?.label==='custom.parameter.epsilon').props.onChange(.2);await a.flush();a.id('custom-read-saved').props.onClick();await a.flush();a.unmount();const b=env.mount(custom,props);await b.flush();b.find(node=>node.props?.label==='custom.parameter.epsilon').props.onChange(.3);await b.flush();gate.resolve({...props.entry,parameterValues:{epsilon:.2}});await b.flush();assert.equal(b.find(node=>node.props?.label==='custom.parameter.epsilon').props.value,.3);assert.match(b.text(b.id('custom-primary')),/保存定义与参数/);b.unmount();
 });
 test('experience-round2 controller explicit read preserves dirty state, propagates failure and never mutates',async()=>{
- const env=workflowExperienceEnvironment(),record=privateCv(),calls=[],states=[];let fail=false;const h=env.mount('frontend/features/custom-cv/CustomCvTaskController.tsx',{taskId:record.taskId,entryId:record.entry.id,provider:'codex',workerReady:true,invoke:async(method,payload)=>{calls.push({method,payload});if(fail)throw Error('Read unavailable');return record;},onDiscussion(){},onStateChange:value=>states.push(value)});await h.flush();const workbench=()=>h.find(node=>node.type==='./CustomCvWorkbench');workbench().props.onDraftChange(true);await h.flush();const entry=await workbench().props.onReload({preserveDraft:true});await h.flush();assert.equal(entry.id,record.entry.id);assert.equal(states.at(-1).dirty,true);fail=true;await assert.rejects(workbench().props.onReload({preserveDraft:true}),/Read unavailable/);await h.flush();assert.equal(states.at(-1).dirty,true);assert(calls.every(call=>call.method==='customCv.read'));h.unmount();
+ const env=workflowExperienceEnvironment(),record=privateCv(),calls=[],states=[];
+ let fail=false;
+ const h=env.mount('frontend/features/custom-cv/CustomCvTaskController.tsx',{
+  taskId:record.taskId,entryId:record.entry.id,provider:'codex',workerReady:true,
+  invoke:async(method,payload)=>{calls.push({method,payload});if(fail)throw Error('Read unavailable');return record;},
+  onDiscussion(){},onStateChange:value=>states.push(value)
+ });
+ await h.flush();
+ const workbench=()=>h.find(node=>node.type==='./CustomCvWorkbench');
+ const {customCvDraftKey}=env.load('frontend/features/custom-cv/custom-cv-drafts.ts');
+ sessionStore(env).writeSessionDraft(customCvDraftKey(record.taskId,record.entry.id),{
+  spec:record.entry.spec,values:{epsilon:.3},base:record.entry.expected
+ });
+ await h.flush();
+ const entry=await workbench().props.onReload();
+ await h.flush();
+ assert.equal(entry.id,record.entry.id);
+ assert.equal(states.at(-1).dirty,true);
+ fail=true;
+ await assert.rejects(workbench().props.onReload(),/Read unavailable/);
+ await h.flush();
+ assert.equal(states.at(-1).dirty,true);
+ assert(calls.every(call=>call.method==='customCv.read'));
+ h.unmount();
 });
 
 for(const engine of ['pygas.build','gpumd.sampling'])test(engine+' stage drafts gate their task actions without locking the editor or clean snapshots',async()=>{

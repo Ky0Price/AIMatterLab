@@ -176,6 +176,7 @@ export const workflowEnglish: Readonly<Record<string, string>> = {
   "精确收据与输入范围": "Exact receipt and input scope",
   "打开本机目标确认对话框": "Open native target confirmation",
   "实际产物列表不完整，请重新读取。": "Actual artifact metadata is incomplete; reload it.",
+  "返回的计算资源不属于此流程，请重新读取。": "The returned compute resources belong to a different workflow. Reload the resources.",
   "复制结果身份不匹配。": "The copied result has a different identity.",
   "已复制并核对当前产物哈希；尚未验证或切换科学阶段。": "Copied and hash-checked the current artifact. It has not been validated and the scientific stage has not changed.",
   "仅可采用同一流程、当前组合图和私有版本的成功构建结果。复制不会加载模型、验证 ABI、共享或执行。": "Only a successful build of this workflow’s current composition and private version may be used. Copying does not load a model, validate its ABI, share it or execute anything.",

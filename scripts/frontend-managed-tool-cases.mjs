@@ -53,21 +53,26 @@ export async function frontendManagedToolCases({check,out}){
    await openAdvancedJson(panel);
    const fields=language==='en'?['Command arguments (JSON)','Inputs and outputs (JSON)','Test inputs and resources (JSON)']:['命令参数（JSON）','输入输出（JSON）','测试输入与资源（JSON）'];
    const reasons=language==='en'?['Invalid JSON syntax.','Command arguments must be a JSON array of strings.','Enter a JSON object.']:['JSON 语法有误。','运行参数必须是 JSON 字符串列表。','请填写 JSON 对象。'];
-  const submit=panel.getByTestId('resource-tool-plan'),alert=panel.getByRole('alert');
+  const submit=panel.getByTestId('resource-tool-plan');
   const good=['["{output:summary}"]','{"inputs":{},"outputs":{"summary":{"filename":"summary.txt","format":"text"}},"dependencies":["fixture"]}','{"inputs":{},"max_seconds":120}'];
-  const inputs=['argv','io','test'].map(field=>panel.getByTestId('resource-tool-'+field));
+  const inputs=fields.map(name=>panel.getByRole('textbox',{name,exact:true}));
   for(let i=0;i<3;i++)await inputs[i].fill(good[i]);
   for(const [i,syntax,shape] of [[0,'["first" "second"]','[42]'],[1,'{"inputs":{} "outputs":{}}','null'],[2,'{"inputs":{} "max_seconds":120}','[]']]){
    for(const [value,reason] of [[syntax,reasons[0]],[shape,reasons[i===0?1:2]]]){
     await inputs[i].fill(value);await submit.click();
-    const error=alert.filter({hasText:`${fields[i]} · ${reason}`});await error.waitFor();
+    const error=panel.getByText(reason,{exact:true});await error.waitFor();
+    const errorId=await error.getAttribute('id');
+    assert(errorId,'field feedback has an accessible reference');
+    assert((await inputs[i].getAttribute('aria-describedby')??'').split(/\s+/).includes(errorId),'feedback is associated with the edited field');
+    assert.equal(await inputs[i].getAttribute('aria-invalid'),'true');
     assert.equal(await inputs[i].inputValue(),value,'preserve the field text for correction');
+    if(i===0&&value===syntax)await page.screenshot({path:path.join(out,`resource-tool-json-${language}.png`)});
    }
    await inputs[i].fill(good[i]);
   }
   assert.equal(await page.evaluate(()=>window.__test.manualToolCalls.some(call=>call.method==='tools.resource.plan')),false);
   await submit.click();await panel.getByTestId('resource-tool-receipt').waitFor();
-   const operations=await planCalls(page);
+  const operations=await planCalls(page);
   assert.equal(operations.length,1);
   const {method,data}=operations[0];assert.equal(method,'tools.resource.plan');
   assert.equal(data.resource_id,'ssh:tool-check-profile');assert.equal(data.profile_version,7);assert.equal(data.route,'custom');

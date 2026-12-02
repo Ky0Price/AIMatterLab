@@ -214,8 +214,11 @@ export async function frontendContinuousWorkCases({check,out}){
    window.chatProps={width:480,planningMode:false,onPlanningModeChange(){},context:'{}',onError:error=>{throw error;},sessionSelection:{nonce:'a',conversation:f.chat('a')}};window.renderChat=value=>window.renderTest('Agent',window.chatProps={...window.chatProps,...value});return window.renderChat({});
   },theme);
   const tools=page.getByTestId('tool-group').filter({has:page.locator('[data-message-id="change"]')});
-  await tools.locator(':scope > summary').press('Enter');
-  await page.locator('[data-message-id="change"]').waitFor();assert.match(await page.locator('[data-message-id="command"]').innerText(),/命令执行失败/);assert.match(await page.locator('[data-message-id="change"]').innerText(),/文件修改完成/);
+  const summary=tools.locator(':scope > summary'),change=page.locator('[data-message-id="change"]');
+  await change.waitFor();assert.equal(await tools.getAttribute('data-severity'),'error');
+  await summary.press('Space');await change.waitFor({state:'hidden'});
+  await summary.press('Enter');await change.waitFor();
+  assert.match(await page.locator('[data-message-id="command"]').innerText(),/命令执行失败/);assert.match(await change.innerText(),/文件修改完成/);
   await page.locator('.composer textarea').fill('Keep draft for A');await page.evaluate(()=>{const scroll=document.querySelector('.chat-scroll');scroll.scrollTop=540;scroll.dispatchEvent(new Event('scroll'));window.__test.readingTop=scroll.scrollTop;});
   await page.evaluate(()=>window.renderChat({sessionSelection:{nonce:'b',conversation:window.__test.chat('b')}}));await page.locator('[data-message-id="b-49"]').waitFor();await page.locator('.composer textarea').fill('Keep draft for B');await page.evaluate(()=>window.renderChat({sessionSelection:{nonce:'a-return',conversation:window.__test.chat('a')}}));await page.locator('[data-message-id="a-49"]').waitFor();
   assert.equal(await page.locator('.composer textarea').inputValue(),'Keep draft for A');const position=await page.evaluate(()=>({top:document.querySelector('.chat-scroll').scrollTop,want:window.__test.readingTop}));assert(Math.abs(position.top-position.want)<=2,JSON.stringify(position));
