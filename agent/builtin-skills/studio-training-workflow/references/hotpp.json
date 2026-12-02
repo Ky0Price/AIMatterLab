@@ -183,9 +183,9 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/tools/adapters.py",
-        "sha256": "78c2642762fe73aa52710442bcb5b9764944035d83432609ded1b6b4cdc7ffb4",
-        "bytes": 38061,
-        "observed_source": "development working tree, identified by whole-file SHA-256",
+        "sha256": "1080b12586eba944655d5497afe8950ba989d12b572775470f4a62f226cb867a",
+        "bytes": 38155,
+        "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "registered_training_and_export_invocations",
         "line_ranges": [
           [
@@ -197,12 +197,12 @@
             308
           ],
           [
-            495,
-            520
+            496,
+            521
           ]
         ],
         "read_scope": "Reviewed registered HotPP engines, train/eval/freeze commands, and the target execution check, including syntax-only compilation of an uploaded Python driver where applicable. Training and export success require run evidence.",
-        "observed_on": "2026-12-01"
+        "observed_on": "2026-12-02"
       },
       {
         "source_id": "studio",

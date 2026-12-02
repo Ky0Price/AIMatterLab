@@ -24,6 +24,23 @@ export function reviseResources(graph) {
     if (!edge) state.edges.push(edge = {kind, button, to, cases: []});
     edge.cases.push({fromVariant, toVariant, when, gain, src, ...(otherSources?.length?{otherSources}:{})});
   }
+  const graphSupplied=source('features/pygas/PygasComposer.tsx','if(param.graph_supplied)');
+  const clearOverride=source('features/pygas/PygasComposer.tsx','<output>{JSON.stringify(value)}</output><Button');
+  const parameterView=variant('work.pygas_node');
+  const parameterDetails={
+    see:parameterView.see+'。继承工作流结构的参数会显示来源，历史覆盖值显示在该参数旁。',
+    can:parameterView.can+'。可以清除历史覆盖值，让节点沿用工作流结构。',
+    src:source('features/pygas/PygasComposer.tsx','function parameter(node:')
+  };
+  Object.assign(parameterView,parameterDetails);
+  Object.assign(owner.get('work.pygas_node'),parameterDetails);
+  add('work.pygas','work.pygas_node','点击节点 / 定位缺项','nav',
+    '已核对的 pyGAS 目录声明 EnvSim 的 atoms_path 由图提供，用户打开该节点。',
+    '节点显示结构来自工作流设置。已有的参数覆盖会显示原值，没有覆盖时隐藏清除按钮。',graphSupplied);
+  add('work.pygas_node','work.pygas_node','显式使用该数据默认值 / 清除覆盖值','action',
+    '节点继承工作流结构，旧草稿仍含 atoms_path 覆盖值，且当前没有保存操作。',
+    '点击「清除覆盖值」后移除这个节点的旧值，继续使用工作流选定的结构。其余草稿保留，等待用户保存。',clearOverride,
+    [source('features/pygas/PygasComposer.tsx','function unset(')]);
   const applyJson=source('features/compute/ProjectAuthorizationForm.tsx','onClick={applyJson}');
   add('app.projNew','app.projNew','应用 JSON','action','高级 JSON 授权缺少绝对输入目录','点击后显示缺失输入目录的字段错误，保留可编辑的授权草稿。',applyJson);
   add('app.projNew','app.projNew','应用 JSON','action','高级 JSON 授权有效','将 JSON 中的名称和授权范围同步到表单。用户仍可核对并决定是否保存。',applyJson);

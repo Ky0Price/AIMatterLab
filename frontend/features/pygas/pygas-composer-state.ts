@@ -10,7 +10,7 @@ export function catalogProblem(value:CatalogResponse,receipt:SourceReceipt):stri
  return null;
 }
 export function catalogGraphContract(catalog:CatalogResponse,mode:string|undefined):GraphContract|undefined{
- const data=catalog.ports,sourceName='tools/graph_workflow.py',sourceSHA=catalog.source.files[sourceName];
+ const data=catalog.ports,sourceName=data?.source_path??'tools/graph_workflow.py',sourceSHA=catalog.source.files[sourceName];
  if(!data||data.status!=='passed'||!sourceSHA||data.source_sha256!==sourceSHA||!data.classes||!data.templates||!data.templates[mode||'']||!Array.isArray(data.multiple_inputs)||!Array.isArray(data.compatible_pairs)||!Array.isArray(data.reductions))return;
  if(data.multiple_inputs.some(pair=>!Array.isArray(pair)||pair.length!==2||pair.some(value=>typeof value!=='string'))||data.multiple_inputs.length>32)return;
  const validPorts=(ports:Ports)=>ports&&[ports.inputs,ports.outputs].every(group=>group&&typeof group==='object'&&!Array.isArray(group)&&Object.keys(group).length<=32&&Object.entries(group).every(([key,type])=>key.length<=128&&typeof type==='string'&&type.length<=128));
@@ -43,7 +43,15 @@ export function collectorScalarSources(node:GraphNode,graph:CanonicalGraph,catal
 }
 export function nodeMissing(node:GraphNode,entry:CatalogEntry|undefined,graph:CanonicalGraph,derived?:DerivedStructure,contract?:GraphContract,catalog?:CatalogResponse,metadata?:EditorMetadata){
  const missing:string[]=collectorScalarSources(node,graph,catalog).length?['value']:[];if(entry&&entry.semantics?.source===entry.source.name&&entry.semantics.sha256===entry.source.sha256&&entry.semantics.graph_support==='blocked')missing.push('graph_support');if(node.kind==='reduce'&&(!contract?.reductions.some(item=>item.id===node.params?.operation)))missing.push('operation');if(kinds.includes(node.kind as any)&&!entry)missing.push('class_name');
- if(entry)for(const param of entry.params){const value=effectiveValue(node,param,derived);if(!param.required&&value===undefined)continue;const ports=portsFor(node,contract,catalog);if(param.is_module_param){if(!ports?.configurationInputs?.includes(param.name)||!graph.edges.some(edge=>edge.target.node===node.id&&edge.target.port===param.name))missing.push(param.name);}else if(!fitsEditor(value,editorFor(entry,param,value,metadata))||param.type_hint==='int'&&!Number.isInteger(value))missing.push(param.name);}
+ if(entry)for(const param of entry.params){
+  const value=effectiveValue(node,param,derived);
+  if(param.graph_supplied){if(value!==undefined&&value!=='')missing.push(param.name);continue;}
+  if(!param.required&&value===undefined)continue;
+  const ports=portsFor(node,contract,catalog);
+  if(param.is_module_param){
+   if(!ports?.configurationInputs?.includes(param.name)||!graph.edges.some(edge=>edge.target.node===node.id&&edge.target.port===param.name))missing.push(param.name);
+  }else if(!fitsEditor(value,editorFor(entry,param,value,metadata))||param.type_hint==='int'&&!Number.isInteger(value))missing.push(param.name);
+ }
  const ports=portsFor(node,contract,catalog);if(ports)for(const [port,type] of Object.entries(ports.inputs))if(!graph.edges.some(edge=>{if(edge.target.node!==node.id||edge.target.port!==port)return false;const source=graph.nodes.find(item=>item.id===edge.source.node),sourceType=source&&portsFor(source,contract,catalog)?.outputs[edge.source.port];return !!sourceType&&(sourceType===type||contract?.compatible_pairs.some(([a,b])=>a===sourceType&&b===type));})&&!missing.includes(port))missing.push(port);
  return missing;
 }
