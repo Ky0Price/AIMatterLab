@@ -10,18 +10,71 @@
   "reviewed_revisions": [
     {
       "commit": "2a5bf4e42a0dc7fc5d1c0a1c7afd76c2f1f3edf8",
-      "lf_sha256": {
+      "source_files": {
+        "tools/cv_bias_gui_server.py": "03880187a9a68bc288d6185bb53028db5bb9ce21b7154e7c7826e1ddae0ff2e2",
+        "tools/graph_workflow.py": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
         "base/colvar.py": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+        "base/bias.py": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e",
         "base/neighbor.py": "32768b1cd3a672eb70d6e7dc0ec9042459bf81bb13fa2cf0b16778a4210d41e0",
+        "base/switch.py": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+        "base/linalg.py": "103126cc960a84c860aaf3fb07367c4bb66cd3ee1b789d983e87f7a0ba2ba428"
+      },
+      "settings_source_files": {
+        "tools/graph_workflow.py": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+        "tools/cv_bias_gui/graph.html": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+        "tools/cv_bias_gui/index.html": "30e3e129ef6e273707ed990bdbf39d2c075cb46d1518eaa3fb5fe1e70ee02d94",
         "base/opes.py": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1"
       },
-      "required_helpers": {
-        "base/colvar.py": {
-          "base/linalg.py": "103126cc960a84c860aaf3fb07367c4bb66cd3ee1b789d983e87f7a0ba2ba428"
-        },
-        "base/neighbor.py": {
-          "base/linalg.py": "103126cc960a84c860aaf3fb07367c4bb66cd3ee1b789d983e87f7a0ba2ba428"
-        }
+      "dependencies": {
+        "base/colvar.py": ["base/linalg.py"],
+        "base/neighbor.py": ["base/linalg.py"]
+      },
+      "field_lines": {
+        "mode": [48, 51]
+      }
+    },
+    {
+      "commit": "a92ac251b802626b27415484e42e54527a002e62",
+      "source_files": {
+        "pygas/tools/catalog.py": "f95b496fe02248ca19dac6bfadd27d2bc2ccfccc02674e0fd5f4e33d618ffa5a",
+        "pygas/tools/graph_workflow.py": "d959d45ee60420733eb6af7081075e78f424ebceeda98ac6eaffd6c98267fc85",
+        "pygas/base/colvar.py": "9a25f196703f78d09a22b2c19772ce3d52cdaec4f067d7949f6fa202039762c1",
+        "pygas/base/bias.py": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e",
+        "pygas/base/neighbor.py": "10cceb112241592bee64cf929e25fb3dc6c9bcbd923debb36b5313661b797259",
+        "pygas/base/switch.py": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+        "pygas/base/linalg.py": "103126cc960a84c860aaf3fb07367c4bb66cd3ee1b789d983e87f7a0ba2ba428"
+      },
+      "settings_source_files": {
+        "pygas/tools/graph_workflow.py": "d959d45ee60420733eb6af7081075e78f424ebceeda98ac6eaffd6c98267fc85",
+        "pygas/tools/cv_bias_gui/graph.html": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+        "pygas/tools/cv_bias_gui/index.html": "30e3e129ef6e273707ed990bdbf39d2c075cb46d1518eaa3fb5fe1e70ee02d94",
+        "pygas/base/opes.py": "07c9c5a53ed5c64d772babe88fdedc86c42894865435578712e87a26d301c9a9"
+      },
+      "dependencies": {
+        "pygas/base/colvar.py": ["pygas/base/linalg.py"],
+        "pygas/base/neighbor.py": ["pygas/base/linalg.py"]
+      },
+      "graph_supplied": {
+        "cv": { "EnvSim": { "atoms_path": "settings.atoms_path" } }
+      },
+      "field_lines": {
+        "mode": [67, 71],
+        "atoms_path": [646, 649],
+        "cutoff": [655, 655],
+        "max_neighbors": [185, 186],
+        "dtype_expr": [476, 476],
+        "device_expr": [477, 477],
+        "cv_internal_dtype_expr": [478, 478],
+        "cast_history_internal_dtype": [612, 618],
+        "max_cv_nums": [657, 657],
+        "history_size": [657, 657],
+        "opes_kernel_capacity": [193, 194],
+        "artifact_formats": [174, 184],
+        "deployment_backend": [180, 184],
+        "class_name": [50, 58],
+        "pt_path": [647, 649],
+        "workflow_path": [694, 694],
+        "scientific_metadata": [692, 692]
       }
     }
   ],

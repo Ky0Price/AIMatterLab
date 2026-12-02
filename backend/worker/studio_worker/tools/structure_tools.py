@@ -78,7 +78,11 @@ def graph_snapshot_io(graph):
 
 def render(payload):
  """Render only the registered graph compiler with allowlisted data values."""
- import sys,hashlib,copy
+ import os,sys,hashlib,copy
+ from importlib import import_module
+ from importlib.machinery import PathFinder
+ from importlib.util import module_from_spec
+ from studio_worker.tools.pygas_sources import CATALOG_SOURCE,GRAPH_SOURCE,execution_sources,packaged_source,source_path
  if __package__:
   from studio_worker.tools.pygas_catalog import catalog as source_catalog,_read
   from studio_worker.tools.pygas_values import compiler_graph
@@ -92,8 +96,13 @@ def render(payload):
   from studio_worker.tools.pygas_settings import validate_settings
   from studio_worker.workspace.composition_store import encoded
  root=Path(payload['source_root']).resolve()
- if any(ord(c)<32 or c in '\\"' for c in str(root)):raise ValueError('Registered source path cannot be represented safely by the actual renderer')
+ packaged=packaged_source(root)
+ root_text=str(root)
+ unsafe_legacy_path=not packaged and (('\\' in root_text and os.name!='nt') or root_text.endswith('\\'))
+ if unsafe_legacy_path or any(ord(c)<32 or c=='"' for c in root_text):raise ValueError('Registered source path cannot be represented safely by the actual renderer')
  receipt=source_catalog({'id':'pygas','root':str(root)})
+ def execution_hashes():
+  return {path:_read(root,path)[1] for path in execution_sources(root)}
  selected=[];custom_items=payload.get('private_custom_cvs',[])
  if custom_items:
   if not isinstance(custom_items,list)or len(custom_items)>8:raise ValueError('At most eight approved private primitives')
@@ -109,31 +118,46 @@ def render(payload):
   check_graph_values(payload['graph'],selected);receipt=extend(receipt,selected)
  if receipt.get('settings_schema',{}).get('status')!='passed':raise ValueError('Global settings source contract differs from the reviewed adapter; save a blocked draft and inspect the current source before rendering')
  if payload.get('catalog_files') is not None and payload['catalog_files']!=receipt['source']['files']:raise ValueError('Catalog/source changed before rendering')
+ files=execution_hashes()
  sys.path.insert(0,str(root))
- from tools.cv_bias_gui_server import build_catalog
- from tools.graph_workflow import validate_graph,render_workflow_script
- catalog=build_catalog(root)
+ if not packaged and not (root/'tools/__init__.py').is_file():
+  # A flat checkout may have a namespace package. The worker also has a
+  # regular tools package on its script path, which would mask that namespace.
+  namespace=sys.modules.get('tools')
+  expected=[str(root/'tools')]
+  if namespace is None:
+   spec=PathFinder.find_spec('tools',[str(root)])
+   if spec is None or spec.loader is not None or list(spec.submodule_search_locations or ())!=expected:raise ValueError('Registered legacy pyGAS tools namespace unavailable')
+   namespace=module_from_spec(spec)
+   namespace.__path__=expected
+   sys.modules['tools']=namespace
+  elif list(getattr(namespace,'__path__',()))!=expected:raise ValueError('Loaded tools namespace differs from the registered pyGAS source')
+ def registered_module(relative):
+  path=source_path(root,relative)
+  module=import_module(path.removesuffix('.py').replace('/','.'))
+  if Path(module.__file__).resolve()!=root/path:raise ValueError('Loaded compiler differs from the registered pyGAS source')
+  return module
+ catalog=registered_module(CATALOG_SOURCE).build_catalog(root)
+ compiler=registered_module(GRAPH_SOURCE)
  if selected:catalog['cv'].extend(copy.deepcopy(entry['entry'])for entry in selected)
  graph,bindings=portable_graph(payload['graph'])
  validate_settings(graph.get('settings',{}),receipt.get('settings_schema',{}))
- compiled=compiler_graph(graph,receipt['catalog']);plan=validate_graph(compiled,catalog)
+ compiled=compiler_graph(graph,receipt['catalog']);plan=compiler.validate_graph(compiled,catalog)
  structure=None
  if payload.get('structure_path'):
   from ase.io import read
   atoms=read(payload['structure_path'],index=0);structure={'n_atoms':len(atoms),'numbers':atoms.numbers.tolist()}
  dimension_report=validate_dimensions(compiled,receipt,plan,structure)
- body=render_workflow_script(compiled,catalog,root)
+ body=compiler.render_workflow_script(compiled,catalog,root)
  if selected:
-  marker='from base import *\n'
+  marker='from pygas.base import *\n' if packaged else 'from base import *\n'
   if body.count(marker)!=1:raise ValueError('Actual pyGAS renderer import contract changed')
   body=body.replace(marker,marker+import_line(selected),1)
- files={str(p.relative_to(root)):_read(root,str(p.relative_to(root)))[1] for p in sorted((root/'base').glob('*.py'))}
- files.update({p:_read(root,p)[1] for p in ('tools/graph_workflow.py','tools/cv_bias_gui_server.py')})
  current=source_catalog({'id':'pygas','root':str(root)})
  if selected:current=extend(current,selected)
- if current['source']['files']!=receipt['source']['files']:raise ValueError('Source changed during rendering')
+ if current['source']['files']!=receipt['source']['files'] or execution_hashes()!=files:raise ValueError('Source changed during rendering')
  composition={'schema':'studio.composition/1','graph_sha256':hashlib.sha256(encoded(graph)).hexdigest(),'body_sha256':hashlib.sha256(body.encode('utf8')).hexdigest(),'inputs':payload.get('input_sha256',{})}
- source='# studio-pygas-source: '+json.dumps({'root':str(root),'colvar_sha256':files['base/colvar.py'],'files':files,'catalog_files':receipt['source']['files'],'io':graph_snapshot_io(graph),'composition':composition})+'\n'+body
+ source='# studio-pygas-source: '+json.dumps({'root':str(root),'colvar_sha256':files[source_path(root,'base/colvar.py')],'files':files,'catalog_files':receipt['source']['files'],'io':graph_snapshot_io(graph),'composition':composition})+'\n'+body
  return {'source':source,'graph':graph,'io_bindings':bindings,'io_scope':'Scientific inputs and outputs use immutable run basenames; original source paths are authoring provenance only','plan':{k:plan[k] for k in ('mode','order','collector_id','cv_size')},'source_root':str(root),'source_sha256':receipt['source']['files'],'dimensions':dimension_report,'validation':'not_run','scope':'Actual pyGAS graph schema and source rendering; artifact build/reload and target gates still required'}
 
 

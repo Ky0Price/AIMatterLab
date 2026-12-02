@@ -4,7 +4,7 @@ import subprocess
 import shutil
 import sys
 from pathlib import Path
-from studio_worker.infrastructure.util import run_json, digest
+from studio_worker.infrastructure.util import contained, digest, run_json
 ENGINES = ("gpumd.neb", "gpumd.md", "pydyn.md", "pygas.build", "bias.validate", "gpumd.sampling",
            "pydyn.sampling", "nep.train", "nep.eval", "nep.analyze", "hotpp.train", "hotpp.eval",
            "hotpp.export", "pygas.reweight", "pygas.opes-reweight", "trajectory.density",
@@ -409,11 +409,12 @@ class Adapter:
                     if p.get('output_file') not in io.get('outputs',[]):raise ValueError('Declared build output differs from the actual generated source')
                     if any(name.endswith('.pt2') for name in io.get('outputs',[])):raise ValueError('AOTI needs explicit dual export and target-toolchain preflight')
                 if not registered or Path(registered).resolve()!=Path(source["root"]).resolve():raise ValueError("Generated CV source differs from registered pyGAS environment; register the intended source explicitly")
-                if digest(Path(registered)/"base/colvar.py")!=source["colvar_sha256"]:raise ValueError("pyGAS source changed after graph rendering; regenerate and review")
+                from studio_worker.tools.pygas_sources import execution_manifest_path,source_path
+                root=Path(registered).resolve()
+                if digest(contained(root/source_path(root,"base/colvar.py"),[root]))!=source["colvar_sha256"]:raise ValueError("pyGAS source changed after graph rendering; regenerate and review")
                 for relative,expected in source.get("files",{}).items():
-                    import re
-                    if not re.fullmatch(r"(?:base/[A-Za-z0-9_]+|tools/(?:graph_workflow|cv_bias_gui_server))\.py",relative):raise ValueError("Invalid generated source manifest")
-                    if digest(Path(registered)/relative)!=expected:raise ValueError("pyGAS source changed after graph rendering; regenerate and review")
+                    if not execution_manifest_path(relative):raise ValueError("Invalid generated source manifest")
+                    if digest(contained(root/relative,[root]))!=expected:raise ValueError("pyGAS source changed after graph rendering; regenerate and review")
         if self.engine == "gpumd.neb":
             report = run_json(self.executable(environment,"python"),SCIENTIFIC,"neb",
                 {"directory":str(directory),"inputs":list(spec["inputs"]),"declared":p.get("neb")},

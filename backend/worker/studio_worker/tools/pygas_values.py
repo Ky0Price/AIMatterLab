@@ -149,6 +149,9 @@ def compiler_graph(graph,catalog,*,require_complete=True):
   serialized={}
   for param in entry["params"]:
    name=param["name"];value=values.get(name);present=name in values and value!=""
+   if param.get("graph_supplied"):
+    if present:raise ValueError(_node_location(node_index,node)+".params."+name+" comes from "+param["graph_supplied"]+"; clear the saved override")
+    continue
    if name in STRUCTURE_DERIVED_PARAMS:
     if present:raise ValueError(_node_location(node_index,node)+".params."+name+" is structure-derived; omit this graph parameter; supplied from the authorized atoms input")
     continue

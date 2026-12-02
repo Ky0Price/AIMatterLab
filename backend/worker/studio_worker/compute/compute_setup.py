@@ -8,12 +8,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from studio_worker.tools.pygas_sources import packaged_source
 
 
 INSPECT = r'''
 import importlib.util,json,sys
 modules={}
-for name in ('ase','numpy','torch','cupy','pydyn','hotpp','hotham','base'):
+for name in ('ase','numpy','torch','cupy','pydyn','hotpp','hotham','base','pygas'):
  try:
   spec=importlib.util.find_spec(name)
   modules[name]={'available':spec is not None,'origin':spec.origin if spec else None}
@@ -90,6 +91,7 @@ def _discover(service, force=False):
     paths=candidates(service);native=native_paths(service)
     source_modules={'pydyn':'pydyn','pygas':'base','hotpp':'hotpp','hotham':'hotham'}
     sources={s['id']:s['root'] for s in service.store.list('source-project') if s['id'] in source_modules}
+    if 'pygas' in sources and packaged_source(Path(sources['pygas'])):source_modules['pygas']='pygas'
     identity=signature({'python':[(p,os.stat(p).st_mtime_ns,os.stat(p).st_size) for p in paths], 'native':[(k,v,os.stat(v).st_mtime_ns) for k,v in sorted(native.items())], 'sources':sources,'modules':source_modules})
     prior=next(iter(service.store.list('compute-discovery')),None)
     if not force and prior and prior.get('identity')==identity and time.time()-prior['observed_at']<86400:
@@ -107,12 +109,15 @@ def _discover(service, force=False):
             line=next((line for line in output.stdout.splitlines() if line.startswith('__STUDIO_COMPUTE__')),None)
             if output.returncode or not line:raise ValueError('Interpreter could not return its discovery receipt')
             observed=json.loads(line.removeprefix('__STUDIO_COMPUTE__'))
-            modules=observed['modules'];scientific=any(modules[name]['available'] for name in ('ase',*source_modules.values()))
+            modules=observed['modules']
+            discovered_modules=dict(source_modules)
+            if 'pygas' not in sources and modules.get('pygas',{}).get('available'):discovered_modules['pygas']='pygas'
+            scientific=any(modules[name]['available'] for name in ('ase',*discovered_modules.values()))
             if not scientific:
                 entries.append({'python':python,'status':'blocked','reason':'No supported scientific packages found','observation':observed});continue
             # Sources are recorded only from the actual installed/importable module origin.
             repositories={}
-            for name,module in source_modules.items():
+            for name,module in discovered_modules.items():
                 origin=modules[module].get('origin')
                 if origin and Path(origin).is_file():repositories[name]=str(Path(origin).resolve().parent.parent)
             variables={}
@@ -152,7 +157,10 @@ def adopt(service, data):
             launchers=[]
             if item.get('observation',{}).get('modules',{}).get('hotpp',{}).get('available'):launchers.append(('hotpp','hotpp.entrypoints.main'))
             pygas=spec.get('repositories',{}).get('pygas')
-            if pygas and (Path(pygas)/'entrypoints/cli.py').is_file():launchers.append(('pygas','entrypoints.cli'))
+            if pygas:
+                # Reuse existing compatibility launchers where the shim is present.
+                if (Path(pygas)/'entrypoints/cli.py').is_file():launchers.append(('pygas','entrypoints.cli'))
+                elif (Path(pygas)/'pygas/entrypoints/cli.py').is_file():launchers.append(('pygas','pygas.entrypoints.cli'))
             for name,module in launchers:
                 # HotPP's public Python module is an installed CLI even when a
                 # console script was not placed on PATH. Keep its shim private

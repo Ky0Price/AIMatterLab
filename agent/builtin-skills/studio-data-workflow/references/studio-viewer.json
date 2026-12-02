@@ -113,18 +113,18 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/tools/scientific.py",
-        "sha256": "fa660c6100301f6430f454269c4fd8b1620670886a258422f1d15f745a301b58",
-        "bytes": 9504,
-        "observed_source": "development working tree, identified by whole-file SHA-256",
+        "sha256": "39c40611a0d92c5d4e0caea13ef98b387ab9c70d58698f78c9f3fa2b0aee94e7",
+        "bytes": 9787,
+        "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "frame_and_label_inspection",
         "line_ranges": [
           [
-            102,
-            126
+            107,
+            131
           ]
         ],
         "read_scope": "Whole-file byte identity verified. Ranges locate supporting source; rule assertions remain limited to reviewed symbols, not a full source audit or runtime execution.",
-        "observed_on": "2026-11-28"
+        "observed_on": "2026-12-02"
       }
     ],
     "primary_references": [],
