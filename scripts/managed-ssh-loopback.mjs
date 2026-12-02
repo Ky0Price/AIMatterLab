@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import {createSshServiceRegistration} from '../backend/main/compute/ssh-service-
 import {createResourceWorkspace} from '../backend/main/workspace/resource-workspace.mjs';
 import {createManagedComputeResources} from '../backend/main/compute/managed-compute-resources.mjs';
 import {createManagedComputeServices} from '../backend/main/compute/managed-compute-services.mjs';
+import {listWorkerRuntimeFiles} from '../backend/main/compute/worker-runtime-files.mjs';
 
 if(process.platform!=='win32')throw Error('Run this check on the Windows desktop with a WSL distribution');
 const options=process.argv.slice(2),withServices=options.includes('--services');
@@ -132,6 +133,14 @@ try {
   if(sharedWorkspace){
     const desktops=[], sources=[];
     try{
+      const currentSource=path.resolve('backend/worker');
+      const newerSource=path.join(temp,'worker-newer');
+      for(const name of listWorkerRuntimeFiles(currentSource)){
+        const target=path.join(newerSource,name);
+        const bytes=await readFile(path.join(currentSource,name));
+        await mkdir(path.dirname(target),{recursive:true});
+        await writeFile(target,name==='pyproject.toml'?bytes.toString('utf8').replace(/^version = "[\d.]+"$/m,'version = "98.76.54"'):bytes);
+      }
       for(const [i,target] of targets.entries()){
         const broker=managers[i],profile=target.profile,ref=profileRef(target),rows=new Map();
         const catalog={get:(k,id)=>rows.get(k+':'+id),put:(k,id,row)=>rows.set(k+':'+id,structuredClone(row)),
@@ -140,7 +149,7 @@ try {
           workspace:broker.workspace,openService:(data,bootstrap)=>broker.openService({...data,bootstrap,interactiveService:true})};
         const profiles={read:()=>profile,list:()=>[profile]},registration=createSshServiceRegistration({catalog,profiles});
         const workspace=createResourceWorkspace({catalog,profiles,connections,resource:{capture:()=>0,assertCurrent(){}},current:()=>null,registration});
-        const services=createManagedComputeServices({connections,registration,source:path.resolve('backend/worker'),transportSource:path.resolve('desktop/platform/terminal-service/python')});
+        const services=createManagedComputeServices({connections,registration,source:i===0?newerSource:currentSource,transportSource:path.resolve('desktop/platform/terminal-service/python')});
         const desktop=createManagedComputeResources({terminal:{connections},profiles,services,serviceRegistration:registration,resourceWorkspace:workspace,selectionCatalog:catalog});
         desktops.push(desktop);
         const shellRequest={connectionId:ref.connectionId,requestId:randomUUID()};
@@ -154,6 +163,13 @@ try {
         const [source]=desktop.listSources();assert(source);
         sources.push(source);
         assert.equal((await broker.openShell(shellRequest)).id,humanShell.id);
+        if(i===1){
+          const status=await desktop.serviceStatus(ref);
+          assert.equal(status.runtimeComparison.status,'different');
+          assert.equal(status.runtimeComparison.release.order,'remote_newer');
+          assert.equal(status.runtimeComparison.release.remoteVersion,'98.76.54');
+          assert.equal(status.workflowReady,true);
+        }
       }
       assert.equal(sources[0].health.root,sources[1].health.root);
       assert.equal(sources[0].health.runtimeManifestSha256,sources[1].health.runtimeManifestSha256);

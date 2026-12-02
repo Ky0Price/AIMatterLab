@@ -1,12 +1,12 @@
 /** Pure cross-process contracts. Runtime and renderer state belong to their owners. */
 
-import type {ClusterQueueTarget,ClusterQueuePolicy,ResourceWorkspaceReference} from './compute';
+import type {ClusterQueueTarget,ClusterQueuePolicy,ResourceWorkspaceReference,SshWorkerPackageComparison} from './compute';
 
 export type RunStatus='draft'|'validating'|'ready'|'queued'|'running'|'succeeded'|'failed'|'cancelled'|'unknown';
 
 export interface ManagedRunRecords {
  sourceId:string; generation:string; serviceVersion:'current'|'different'|'unconfirmed';
- local:Run[]|null; cluster:ClusterRun[]|null;
+ local:Run[]|null; cluster:ClusterRun[]|null; release?:SshWorkerPackageComparison;
 }
 export type ManagedRunReadTarget=ResourceWorkspaceReference & {sourceId:string;generation:string};
 export type ManagedRunReadOperation=
@@ -31,4 +31,4 @@ export type StudioWorkflowRunBinding={schema_version:1;workflow_id:string;execut
 
 export interface Run {action_revision?:number;local_purpose?:'test'|'compute';local_resources?:{cpus:number;memory_mb:number};execution_check?:ExecutionCheck;executable_snapshot?:{path:string;resolved_path:string;sha256:string;size:number;mtime_ns:number;hash_status:'snapshot'};reconciliation?:{status:'resolved'|'blocked';reason:string;message:string;checked_at:number};cancellation?:{status:'requested'|'unconfirmed';signal_sent:boolean;message:string};studio_workflow_binding?:StudioWorkflowRunBinding;parent_run?:string;continuation_metadata?:ContinuationMetadata;superseded_by?:string;revision_of?:string;id:string;name:string;engine:string;project_id:string;environment_id:string;status:RunStatus;gpu:number;max_seconds:number;directory:string;validation:{status:string;message?:string;output?:string;scope?:string;scientific_status?:string;artifact_status?:string};created_at:number;updated_at:number;command:string[];parameters?:Record<string,unknown>;inputs:Record<string,string>;error?:string;exit?:{exit_code:number;reason?:string}}
 
-export interface ClusterRun {action_revision?:number;studio_workflow_binding?:StudioWorkflowRunBinding;managed_child?:Record<string,unknown>;collection_ids?:string[];cancellation?:{status:'requested'|'unconfirmed';signal_sent:boolean|null;requested_at?:number;message?:string};execution_check?:ExecutionCheck;queue_target_snapshot?:ClusterQueueTarget;queue_profile_version?:number;queue_policy_snapshot?:ClusterQueuePolicy;queue_policy_digest?:string;id:string;kind:'cluster-run';name:string;engine:string;project_id:string;cluster_id:string;status:RunStatus;directory:string;parameters?:Record<string,unknown>;inputs:Record<string,string>;remote_inputs?:Record<string,string>;resources:any;max_seconds:number;cluster:any;script:string;job_id:string|null;validation:any;scientific_validation:any;snapshots:{name:string;source:string;sha256:string;size:number;source_kind?:'local'|'remote'}[]}
+export interface ClusterRun {action_revision?:number;superseded_by?:string;studio_workflow_binding?:StudioWorkflowRunBinding;managed_child?:Record<string,unknown>;collection_ids?:string[];cancellation?:{status:'requested'|'unconfirmed';signal_sent:boolean|null;requested_at?:number;message?:string};execution_check?:ExecutionCheck;queue_target_snapshot?:ClusterQueueTarget;queue_profile_version?:number;queue_policy_snapshot?:ClusterQueuePolicy;queue_policy_digest?:string;id:string;kind:'cluster-run';name:string;engine:string;project_id:string;cluster_id:string;status:RunStatus;directory:string;parameters?:Record<string,unknown>;inputs:Record<string,string>;remote_inputs?:Record<string,string>;resources:any;max_seconds:number;cluster:any;script:string;job_id:string|null;validation:any;scientific_validation:any;snapshots:{name:string;source:string;sha256:string;size:number;source_kind?:'local'|'remote'}[]}

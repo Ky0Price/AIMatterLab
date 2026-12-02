@@ -151,6 +151,29 @@
 
 ### 发布后的 SSH 工作区交接修复
 
+### 两台桌面接入同一 SSH 工作区
+
+本节保存 PR #7 的历史分支验收，所列版本、安装包及回执均属于该分支。合入 0.2.17 后的复验另见[本次合并记录](../development/pr7-0.2.17-integration.md)。
+
+Windows 本地试用包的应用归档 SHA-256 为 `d08d5bbcd86e8669de3af72dd5d374c9433f6d1d40382c02b9a9f7faa5eb6a24`。passed：构建、已安装程序隔离启动、包内 147 个前端构建文件及 34 个改动的运行时源文件逐字节核对；打包后的 59 份内置指导及 42 条读取路线通过检查。安装和校验回执保存在 `validation/local/compact-composer-20261201/`。本地试用包未签名。
+
+**桌面同步与操作。** 运行记录可以读取已托管 SSH 服务上的作业及日志。选中原服务并用于当前流程后，人工提交和取消携带打开作业时看到的服务身份和作业修订。passed：隔离 Electron 中，第二台桌面从空索引看到远端作业由运行变为完成；只读时提交按钮禁用，取得原服务权限后点击确认仅发送一次带修订的请求；切换到另一来源的同号作业会重新核对权限。离线重试只读取记录。界面试验采用模拟 IPC，真实 SSH 和 worker 的验证另列。证据在 `validation/local/cross-desktop-run-records-followup/` 和 `validation/local/cross-desktop-run-records-unavailable/`。
+
+原实现用本机 SSH 配置 ID 确定远端服务目录、默认端口及工作区登记。两台桌面各自保存同一登录时会得到不同 ID。现在桌面在 SSH 已认证的账号下检查已选目录及 worker 持久登记，核对主机、UID、原服务目录、进程端口、运行时与实际连接的健康回执，再按当前桌面的配置记录接入。历史服务尚无目录登记时，工作区确认界面会展示可唯一识别的运行中服务目录。多个候选需要人工核对。兼容构建沿原运行时连接。
+
+| 验证范围 | 结果 | 观察 |
+| --- | --- | --- |
+| 真实回环 SSH 双桌面 | passed | Windows OpenSSH 与 WSL OpenSSH 使用独立桌面目录、不同配置 ID 和版本 1、4，登录同一临时 sshd、打开人用 PTY、确认工作区并接入同一 root、端口及完整运行时摘要。A 准备授权项目的作业，B 验证并提交，A 读回同一 worker 作业 ID 及夹具调度 ID 4242。两次认证结束后只清理了一个 worker。 |
+| Linux worker 和桌面协议 | passed | 两个独立私有桥双向读写同一文件，原 worker PID 和进程启动时间一致，B 未上传 worker。不同执行协议和错误的远端根目录返回不同诊断。源端 223 项相关回归通过，另以 44 项终端组件回归覆盖新增的离线、不兼容和未知回执三种打开终端情形。 |
+| 较新但兼容的 worker | passed | 从两端经完整摘要验证的运行时读取同名 worker 包的 `pyproject.toml`。回环夹具把 A 的包版本设为 98.76.54，B 随包版本为 0.13.0；双方保留同一执行协议。B 实测判定远端较新，继续访问已有 worker、验证及提交原作业。组件测试确认界面仅提供“检查本地桌面更新”，点击调用 `updates.check`，保留人用终端。114 项相关回归、全项目 TypeScript 及前端样式检查通过。相同包版本或历史版本无可比较元数据时只报告构建差异。 |
+| 用户生产集群、实际队列计算 | not_run | 回环测试使用临时目录和本机调度器夹具。现场的 `terminal unavailable` 缺少对应操作日志。可确认的一条触发路径是打开 Shell 的原 5 秒 HTTP 时限短于原生 relay 与 PTY 握手预算。 |
+
+原始记录在 `validation/local/ssh-two-desktops-20261201.txt`、`validation/local/ssh-two-desktops-worker-20261201.txt`、`validation/local/ssh-two-desktops-node-20261201.txt` 和 `validation/local/ssh-two-desktops-ui-20261201.txt`。
+
+较新包版本的两端回环与组件验证记录在 `validation/local/ssh-two-desktops-release-20261201.txt` 和 `validation/local/ssh-two-desktops-release-node-20261201.txt`。公开更新源的新版本供应取决于实际发布状态。
+
+### 首次确认的超时恢复
+
 2026-12-01 在 `46a896b` 的基础上验证首次工作区确认超时恢复。87 项后端与集成用例及 9 项 HTTP 预算测试通过。隔离 Electron 用例通过：目录已显示后，模拟目录确认和托管回执分别超时，同一窗口可沿原路径继续交接。原始记录见 `validation/local/ssh-workspace-0215-node.txt` 和 `validation/local/first-ssh-workspace-handoff-0215/results.json`。11 月 23 日在旧源码上取得的 Windows OpenSSH 回环结果保留在 `validation/local/ssh-first-workspace-confirm-loopback.txt`。
 
 ### 2026-12-02 独立工作树修复候选

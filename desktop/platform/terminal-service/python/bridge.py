@@ -482,7 +482,7 @@ def relay_lane(payload, nonce, send, restore, legacy, root, port, health, encodi
     safe = {key: health[key] for key in ('name', 'root', 'runtime', 'execution_policy', 'hostname', 'uid', 'machineId', 'home')}
     safe.update(runtime_id=payload['expected_runtime_id'], port=port, transport_kind='ssh-service', ssh_service=True,
                 bridge_capabilities=['scheduler-inspection-v1'])
-    for key in ('runtime_manifest_sha256','runtime_source_scope','locations'):
+    for key in ('runtime_manifest_sha256','runtime_source_scope','worker_package_version','locations'):
         if key in health: safe[key] = health[key]
     fragmented('READY', '-', safe)
 
@@ -628,6 +628,13 @@ def run(hello, nonce, read, send, phase, restore, original_termios=None):
             fail('worker_cache_invalid' if cached else 'namespace_unsafe', 'preparing_runtime')
         health = health_checked(legacy, root, runtime, hello['port'], phase)
     health['locations'] = location_evidence(legacy, root, hello['port'])
+    # This metadata belongs to the actual hash-checked worker distribution.
+    # Older runtimes and non-numeric versions still use the capability handshake.
+    project = re.search(rb'(?ms)^\[project\][ \t]*\r?\n(.*?)(?=^\[|\Z)', files.get('pyproject.toml', b''))
+    if project and re.search(rb'''(?m)^name\s*=\s*["']gpusampling-worker["']\s*$''', project[1]):
+        version = re.search(rb'''(?m)^version\s*=\s*["']([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})["']\s*$''', project[1])
+        if version:
+            health['worker_package_version'] = version[1].decode('ascii')
     health['runtime_manifest_sha256'] = digest_files(files)
     health['runtime_source_scope'] = ('observed-legacy-cache' if hello.get('cache_only') and hello.get('worker_manifest_sha256') is None else 'verified-cached-manifest' if hello.get('cache_only') else 'shipped-manifest')
     legacy['validate_payload'] = lambda _payload: files

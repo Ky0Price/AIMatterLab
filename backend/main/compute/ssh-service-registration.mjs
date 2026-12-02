@@ -5,6 +5,7 @@ import {isDeepStrictEqual as equal} from 'node:util';
 import {posix} from 'node:path';
 import {stableSshWorkerBinding} from '../../../contracts/compute/task-worker-binding.mjs';
 import {rememberSshWorkerData,sshSourceId} from './worker-service-version.mjs';
+import {isWorkerPackageVersion} from './ssh-service-resources.mjs';
 const KIND='ssh-service-registration',SCHEMA=1;
 const maintenanceCodes=new Set(['environment_activation_failed','python_start_failed','python_unsupported','sqlite_unavailable','transport_hash_mismatch','transport_cache_invalid','worker_hash_mismatch','worker_cache_invalid','namespace_unsafe','permission_denied','storage_unavailable','worker_start_failed','worker_identity_unavailable','worker_health_invalid','identity_unconfirmed','tools_unavailable','local_resources_unavailable','maintenance_required']);
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -23,7 +24,9 @@ function checkedHealth(value){
  if(!object(health)||health.name!=='gpu-sampling-studio'||health.execution_policy!=='desktop-review-v1'||!absolute(health.root)||!absolute(health.runtime)||!/^[a-f0-9]{20}$/.test(runtimeId||'')||!Number.isInteger(health.port)||health.port<1024||health.port>65535||!object(host)||!text(host.hostname,255)||!Number.isSafeInteger(host.uid)||host.uid<0||!text(host.machineId,256))fail('ssh_service_registration_invalid');
  if(runtimeManifestSha256!==undefined&&(!/^[a-f0-9]{64}$/.test(runtimeManifestSha256)||!runtimeManifestSha256.startsWith(runtimeId)))fail('ssh_service_registration_invalid');
  if(health.job_record_schema!==undefined&&(!Number.isSafeInteger(health.job_record_schema)||health.job_record_schema<1))fail('ssh_service_registration_invalid');
- return {...health.job_record_schema!==undefined?{job_record_schema:health.job_record_schema}:{},...health.locations!==undefined?{locations:checkedSshLocations(health.locations)}:{},hostIdentity:{hostname:host.hostname,uid:host.uid,machineId:host.machineId},root:health.root,runtime:health.runtime,runtimeId,...runtimeManifestSha256!==undefined?{runtimeManifestSha256}:{},port:health.port};
+ const workerPackageVersion=runtimeManifestSha256&&isWorkerPackageVersion(health.workerPackageVersion)?health.workerPackageVersion:undefined;
+ return {...health.job_record_schema!==undefined?{job_record_schema:health.job_record_schema}:{},...health.locations!==undefined?{locations:checkedSshLocations(health.locations)}:{},hostIdentity:{hostname:host.hostname,uid:host.uid,machineId:host.machineId},root:health.root,runtime:health.runtime,runtimeId,
+  ...runtimeManifestSha256!==undefined?{runtimeManifestSha256}:{},...workerPackageVersion?{workerPackageVersion}:{},port:health.port};
 }
 function stored(value){
  if(!object(value)||value.schemaVersion!==SCHEMA||!id(value.profileId)||!Number.isSafeInteger(value.configuredAtProfileVersion)||value.configuredAtProfileVersion<1||!/^[a-f0-9]{64}$/.test(value.configurationSignature||'')||!Number.isSafeInteger(value.revision)||value.revision<1||!Number.isFinite(value.checkedAt)||value.checkedAt<=0)fail('ssh_service_registration_invalid');
@@ -63,7 +66,7 @@ export function createSshServiceRegistration({catalog,profiles,legacyBinding=()=
   let revision=1,previous;const old=catalog.get(KIND,profile.id);if(old){try{previous=stored(old);revision=previous.revision+1;}catch{revision=1;}}
   const sameIdentity=previous?.profileId===profile.id&&previous.configurationSignature===signature(profile)&&['root','runtime','runtimeId','port'].every(key=>previous[key]===observed[key])&&['hostname','uid','machineId'].every(key=>previous.hostIdentity[key]===observed.hostIdentity[key]);
   // The bridge and the worker can report different subsets of the same runtime evidence.
-  if(sameIdentity)for(const field of ['runtimeManifestSha256','job_record_schema']){
+  if(sameIdentity)for(const field of ['runtimeManifestSha256','job_record_schema','workerPackageVersion']){
    if(previous[field]===undefined)continue;
    if(observed[field]!==undefined&&observed[field]!==previous[field])fail('ssh_service_registration_identity_changed');
    observed[field]=previous[field];

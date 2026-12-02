@@ -62,6 +62,8 @@ inputs 的键是独立运行目录内相对路径，值是授权源文件路径�
 
 本地作业从 `draft` 开始。显式验证进入 `validating`，通过后成为 `ready`，失败时回到草稿并保留原因。对支持提交的 `draft` 或 `ready`，worker 核对授权、输入快照与必要执行条件后可以入队（`queued`）。实际运行及终态由启动证据和退出回执确定。进程或提交结果无法确认时标为 `unknown`，保留原尝试和相应资源占用，沿原记录核对。科学验证单独记录 `passed / failed / blocked / not_run`、适用范围及原因。集群作业在分配的执行节点核对启动条件，调度器接单仅证明已经提交。
 
+跨桌面操作使用 worker 返回的 `action_revision`。支持此契约的 worker 在健康响应中声明 `run_action_revision_schema: 1`。桌面提交、取消或修订时在请求顶层携带观察到的 `expected_revision`，包含有效值零。worker 用作业及目标身份核对并发变更；重复提交已派发作业可读回原回执，状态冲突则返回 `run_revision_conflict`。同一项目和作业类型中，创建请求重复使用同一幂等键但改变内容时返回 `run_idempotency_conflict`。取消已发出或送达情况未知时按原作业核对。项目授权使用独立的 `revision`；过期表单保存冲突时应重新读取当前授权。[多桌面并发验收](software-specification.md#多台桌面同时使用一个远程工作区)
+
 每个目录含 simulation/（不可变快照）、results/、console.log、validation.json、reproduction.json、退出收据和进程身份。运行命令按 argv 执行。服务托管主进程组和时限；科学 Python 源码属于用户信任的计算输入，并非 OS 容器隔离。
 
 ## 引擎输入

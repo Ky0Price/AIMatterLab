@@ -90,7 +90,8 @@ export default function JobsPage({managed,managedPending=false,focusSchedule,loc
     ? <LoadingState {...emptySlot} label={t('正在核对当前作业服务并读取记录…')}/>
     : readFailed
       ? <ErrorState {...emptySlot} title="记录尚未读取完整"
-        retained={t(observedJobs.length?'记录读取失败 · 保留上次记录':'所选来源尚未读取成功，可同步原记录后再查看。')}
+        retained={t(observedJobs.length?'记录读取失败 · 保留上次记录':servicePhase==='unavailable'?
+          '当前作业服务尚未核对或不可用；可同步记录重新检查。':'所选来源尚未读取成功，可同步原记录后再查看。')}
         action={canRefresh?sync:undefined}/>
       : <EmptyState {...emptySlot} title={missingSource?'记录尚未读取完整':activeFilters.length?'没有匹配的运行记录':'尚无运行记录'}
         body={missingSource?'所选来源尚未读取成功，可同步原记录后再查看。':activeFilters.length?'可清除筛选，查看全部已读取记录。':'准备计算流程后，可在此查看保存的运行记录。'}

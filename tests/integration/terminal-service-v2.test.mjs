@@ -134,6 +134,27 @@ test('negotiated compressed responses preserve 96-byte frames, actual content an
  }finally{f.session.dispose();}
 });
 
+test('periodic run reads retire their receipts without exhausting or weakening mutation deduplication',async()=>{
+ const f=fixture({privateServiceChannel:true});
+ try{
+  const {serviceId}=await f.start(),request={serviceId,mcp:false};
+  const write={...request,requestId:'original-write',method:'POST',target:'/api/cluster/submit',data:{run_id:'owned-run'}};
+  const first=f.session.serviceRequest(write),submitted={status:200,data:{id:'owned-run',status:'queued'}};
+  f.send('RESPONSE',write.requestId,submitted);await first;
+  for(let i=0;i<4100;i++){
+   const requestId='observe-run-'+i,read=f.session.serviceRequest({...request,requestId,method:'GET',target:'/api/cluster-runs'});
+   f.send('RESPONSE',requestId,{status:200,data:[]});
+   await read;
+  }
+  const wireCount=f.writes.length;
+  assert.deepEqual(await f.session.serviceRequest(write),submitted);
+  assert.throws(()=>f.session.serviceRequest({...write,data:{run_id:'different'}}),/request_changed/);
+  for(const target of ['/api/cluster/submit','/api/cluster/status'])
+   assert.throws(()=>f.session.serviceRequest({...write,requestId:'observe-run-0',target}),/invalid_request/);
+  assert.equal(f.writes.length,wireCount);
+ }finally{f.session.dispose();}
+});
+
 test('compressed response requires negotiation and an authenticated bounded header before any fragments',async()=>{
  for(const negotiated of [false,true]){const f=fixture({capabilities:negotiated?{responseEncodings:['gzip-fragments-v1'],uploadChunkBytes:[2048]}:undefined});try{const ready=await f.start(),pending=f.session.serviceRequest({serviceId:ready.serviceId,requestId:'owned-invalid-compression',method:'GET',target:'/api/health',mcp:false});pending.catch(()=>{});f.send('COMPRESSED_BEGIN','owned-invalid-compression',{kind:'RESPONSE',compressedBytes:80,uncompressedBytes:9*1024*1024,sha256:'a'.repeat(64)});await assert.rejects(pending,/service_protocol_failed/);assert.equal(f.session.serviceState().terminalAccess,'unknown');}finally{f.session.dispose();}}
 });

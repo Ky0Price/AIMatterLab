@@ -80,7 +80,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../features/settings/approval-options')return approvalOptions;
   if(name==='./workspace-shortcuts')return {shortcutLabel:value=>value};
   if(name==='./useWorkspaceLayout')return layout.exports;
-  if(name.endsWith('/SoftwareUpdate'))return {useWorkspaceUpdate:()=>({state:{phase:'disabled'}})};
+  if(name.endsWith('/SoftwareUpdate'))return {useWorkspaceUpdate:()=>({state:{phase:'disabled'},act:action=>invoke(action,{})})};
   if(name==='../features/compute/ssh-connection-types')return connectionUi.exports;
   if(name==='../features/onboarding/cluster-guide-progress')return guideProgress.exports;
   if(name==='../../contracts/compute/task-worker-binding.mjs')return taskWorkerBinding;
@@ -95,7 +95,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
    const jsx=(type,props)=>type===fixtureDisclosure?fixtureDisclosure(props):fixtureStateNode(type,props);
    return {jsx,jsxs:jsx,Fragment:'fragment'};
   }
-  if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:managedResources,conversations:managedConversations,sources:[]})};
+  if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:typeof managedResources==='function'?managedResources():managedResources,conversations:managedConversations,sources:[]})};
   if(name==="../features/conversations/useConversationActivity")return {useConversationActivity:()=>[],nextConversationAttention:()=>undefined,activityKey:({provider,threadId})=>provider+':'+threadId};
   if(name==='../features/conversations/EvidenceSelection')return {EvidenceConversation:{Provider:'EvidenceConversation.Provider'},EvidenceSelection:'EvidenceSelection'};
   if(name==="../features/conversations/ConversationResourceStatus")return {__esModule:true,default:'ConversationResourceStatus'};
@@ -109,14 +109,16 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(["../features/diagnostics/ui-diagnostics.mjs"].includes(name))return diagnostics;
   if(["../features/compute/compute-connection-command.mjs"].includes(name))return computeCommand;
   if(name==="../../package.json")return {version:'source-fixture'};
-  if(["../api/worker","../api/studio","../ui/presentation/paths","../ui/presentation/engines","../../api/worker"].includes(name))return {invoke,api:(method,target,data)=>invoke('worker.request',{method,target,data}),readWorkerStatus:()=>invoke('worker.status'),restoreWorker:owner=>invoke('worker.restore',typeof owner==='string'?{taskId:owner}:owner),engines:[],wslPath:value=>value};
+  if(["../api/worker","../api/studio","../ui/presentation/paths","../ui/presentation/engines","../../api/worker"].includes(name))return {invoke,api:(method,target,data,projectScope,expectedSourceId)=>invoke('worker.request',{method,target,data,...projectScope?{projectScope}:{},...expectedSourceId?{expectedSourceId}:{}}),readWorkerStatus:()=>invoke('worker.status'),restoreWorker:owner=>invoke('worker.restore',typeof owner==='string'?{taskId:owner}:owner),engines:[],wslPath:value=>value};
   if(["../ui/i18n","../../ui/i18n"].includes(name))return {t:value=>value,tr:value=>value,getLanguage:()=>'zh-CN',setLanguage:()=>{}};
   return new Proxy({default:'./'+name.split('/').pop()},{get:(target,key)=>target[key]??String(key)});
  };
  const module={exports:{}},document={documentElement:{dataset:{},style:{setProperty(){}}},addEventListener(){},removeEventListener(){},querySelector(){return null;}};
  const window={innerWidth:width,dispatchEvent(){},addEventListener(){},removeEventListener(){},studio:{invoke,onEvent:fn=>{listeners.push(fn);return()=>listeners.splice(listeners.indexOf(fn),1);}}};
  const layout={exports:{}};new Function('require','exports','window',layoutCompiled)(require,layout.exports,window);
- new Function('require','module','exports','localStorage','window','document','crypto','setInterval','clearInterval','requestAnimationFrame','cancelAnimationFrame',compiled)(require,module,module.exports,storage,window,document,{randomUUID},()=>1,()=>{},()=>1,()=>{});
+ let intervalId=0;
+ const intervals=new Map(),addInterval=(callback,delay)=>{const id=++intervalId;intervals.set(id,{callback,delay});return id;};
+ new Function('require','module','exports','localStorage','window','document','crypto','setInterval','clearInterval','requestAnimationFrame','cancelAnimationFrame',compiled)(require,module,module.exports,storage,window,document,{randomUUID},addInterval,id=>intervals.delete(id),()=>1,()=>{});
  function render(){cursor=0;dirty=false;tree=module.exports.App();while(layoutEffects.length)layoutEffects.shift()();}
  async function flush(){for(let i=0;i<20;i++){while(pending.length)pending.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
  function all(node){if(Array.isArray(node))return node.flatMap(all);if(!node||typeof node!=='object')return [];return [node,...all(node.props?.summary),...all(node.props?.children)];}
@@ -128,5 +130,6 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  function openSettings(){find(node=>node.type==='button'&&node.props?.['aria-label']==='设置').props.onClick();render();return find(node=>node.type==='./SettingsPage').props;}
  function unmount(){disposed=true;for(const hook of hooks)hook?.cleanup?.();}
  function replayStrictEffects(){while(pending.length)pending.shift()();for(const hook of hooks)if(hook?.fn)hook.cleanup?.();for(const hook of hooks)if(hook?.fn)hook.cleanup=hook.fn();}
- render();return {calls,settings,find,text,flush,emit,connect,openSettings,unmount,storage,render,replayStrictEffects,notifications};
+ function tickInterval(delay){for(const interval of [...intervals.values()])if(interval.delay===delay)interval.callback();}
+ render();return {calls,settings,find,text,flush,emit,connect,openSettings,unmount,storage,render,replayStrictEffects,notifications,tickInterval};
 }

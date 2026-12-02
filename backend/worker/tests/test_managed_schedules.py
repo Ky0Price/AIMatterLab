@@ -103,7 +103,7 @@ class ManagedScheduleTest(unittest.TestCase):
         })
 
     def managed_submit_request(self, run):
-        return {'run_id': run['id'], 'managed_monitor': {
+        return {'run_id': run['id'], 'expected_revision': run['action_revision'], 'managed_monitor': {
             'schemaVersion': 1, 'sourceId': 'source-a', 'scope': {**self.scope, 'runId': run['id']},
         }}
 

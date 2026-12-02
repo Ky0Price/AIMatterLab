@@ -23,13 +23,16 @@ export function registerManagedRunRecords({handle,desktopRunSource,bundledRuntim
   if(Object.keys(value).length!==referenceFields.length)invalid();
   const source=desktopRunSource(ref);
   if(!source)return null;
-  const result=await Promise.allSettled(['/api/runs','/api/cluster-runs'].map(path=>source.request('GET',path)));
+  const [local,cluster,comparison]=await Promise.allSettled([
+   source.request('GET','/api/runs'),source.request('GET','/api/cluster-runs'),source.comparison?.()
+  ]);
   source.check();
-  const rows=result.map(entry=>entry.status==='fulfilled'&&Array.isArray(entry.value)?entry.value:null);
+  const rows=[local,cluster].map(entry=>entry.status==='fulfilled'&&Array.isArray(entry.value)?entry.value:null);
   const expected=bundledRuntimeId(),observed=source.runtimeId;
   const serviceVersion=/^[a-f0-9]{20}$/.test(expected??'')&&/^[a-f0-9]{20}$/.test(observed??'')?
    expected===observed?'current':'different':'unconfirmed';
-  return {sourceId:source.id,generation:source.generation,serviceVersion,local:rows[0],cluster:rows[1]};
+  const release=comparison.status==='fulfilled'?comparison.value?.release:undefined;
+  return {sourceId:source.id,generation:source.generation,serviceVersion,local:rows[0],cluster:rows[1],...release?{release}:{}};
  });
  handle('compute.managed.readRun',async value=>{
   const ref=reference(value),{sourceId:expected,generation,runId,kind,operation,name,offset}=value;
