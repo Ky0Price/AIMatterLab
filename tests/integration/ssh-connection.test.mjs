@@ -14,7 +14,8 @@ import {memoryStorage} from "../helpers/agent-hooks.mjs";
 import {ObservedRead} from '../../frontend/api/observed-read.mjs';
 import * as environmentDraft from '../../frontend/features/cluster/cluster-environment-draft.ts';
 import * as readiness from '../../frontend/features/cluster/cluster-readiness.ts';
-import {fixtureControlModule,fixtureDisclosure,fixtureNotice,fixtureStateNode,fixtureStates} from '../helpers/frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureDisclosure,fixtureNotice,fixtureStateNode,fixtureStates,loadOperationDiagnostics} from '../helpers/frontend-component-loader.mjs';
+const operationDiagnostics=loadOperationDiagnostics();
 
 const deferred=()=>{let resolve,reject;return {promise:new Promise((done,fail)=>{resolve=done;reject=fail;}),resolve:value=>resolve(value),reject:error=>reject(error)};};
 const profile={id:'saved',version:1,name:'Fixture',host:'fixture.invalid',username:'fixture',port:2201,ssh_client:'/usr/bin/ssh',identity_file:'/fixture/reference',proxy_jump:[],via:[],auth_mode:'interactive'};
@@ -114,6 +115,7 @@ function clusterHarness({serviceVersion='current',override,runPage=false,selecte
   if(name==='react/jsx-runtime')return {jsx,jsxs:jsx,Fragment:'fragment'};
   if(name==='../../api/worker')return {api};
   if(name==='../../api/studio')return {invoke:async(method,data)=>{calls.push({method,target:method,data});const result=override?.('IPC',method,data);if(result!==undefined)return await result;if(method==='ssh.existing')return [];throw Error('No privileged shortcut');}};
+  if(name==='../../api/operation-diagnostics')return operationDiagnostics;
   if(name==='../../api/observed-read.mjs')return {ObservedRead:ManualObservedRead};
   if(name==='../../ui/i18n')return {t:value=>value};
   if(name==='../../ui/ConfirmDialog')return {useConfirm:()=>confirm};

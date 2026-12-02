@@ -1339,6 +1339,8 @@ test('a verified replacement resumes existing schedules and limits each historic
  const alias=sources().find(row=>row.id===original),live=sources().find(row=>row.id===current);
  assert.equal(alias.existingSchedulesOnly,true);
  assert.deepEqual(manager.listSources().map(row=>row.id),[current]);
+ const originalRecordSources=()=>manager.listSources({historicalRuns:true})[0].readSourceIds;
+ assert.deepEqual(originalRecordSources(),[original]);
  const target=action=>'/api/managed-schedules/'+action;
  await alias.request('POST',target('pump'),{sourceId:original});
  assert.deepEqual(calls.at(-1).data,{sourceId:original,previousSourceIds:[current]});
@@ -1372,10 +1374,12 @@ test('a verified replacement resumes existing schedules and limits each historic
  assert.deepEqual(sources().map(row=>row.id),[current]);legacy=true;
  assert.equal(sources().some(row=>row.id===original),true);
  active={...workspace,workspaceId:'other-workspace'};
+ assert.deepEqual(originalRecordSources(),[]);
  await assert.rejects(manager.eligibleForWake(f.owner,original),/service_changed/);
  await assert.rejects(alias.request('POST',target('pump'),{sourceId:original}),/service_changed/);
  active=workspace;health.job_record_schema=2;
  assert.deepEqual(sources().map(row=>row.id),[current]);
+ assert.deepEqual(originalRecordSources(),[]);
 });
 
 test('configureService repairs maintenance_required or broken cache on matching host and refuses host mismatch',async t=>{

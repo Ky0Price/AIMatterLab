@@ -8,6 +8,17 @@ const runKey = (scope,sourceId,runId) => JSON.stringify([scope.provider,scope.th
 const paletteSize = 12;
 const scopeKey = (provider, threadId) => JSON.stringify([provider, threadId]);
 
+function compatibleReplacements(sources) {
+  const compatible = new Map();
+  for (const {id, readSourceIds = []} of sources) for (const previous of readSourceIds) {
+    const replacements = compatible.get(previous) ?? new Set();
+    replacements.add(id);
+    compatible.set(previous,replacements);
+  }
+  return compatible;
+}
+const evidenceTime = run => Math.max(0, ...[run?.observedAt,run?.updatedAt].filter(Number.isFinite));
+
 export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
   let lastObservationStartedAt;
   function nextObservationStartedAt(){
@@ -60,6 +71,14 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
     }else if(!previous)catalog.put(RUNS,id,row);
   }
   function runsFor(scope){return catalog.list(RUNS).filter(r=>['provider','threadId','projectId','taskId'].every(k=>(r[k]??null)===(scope[k]??null)));}
+  function runConversations(permits, sources) {
+    const compatibleSources = compatibleReplacements(sources);
+    return catalog.list(RUNS).filter(row => !row.taskId && row.lastObservation && permits(row)).flatMap(row => {
+      const {provider, threadId, projectId, kind, runId, sourceId} = row;
+      return [...new Set([sourceId, ...(compatibleSources.get(sourceId) ?? [])])]
+        .map(source => ({provider, threadId, projectId, kind, runId, sourceId:source}));
+    });
+  }
   function modelObservations(scope,attempts=[]){
     if(!scope.projectId)return [];
     const prior=new Set(attempts.map(row=>runKey(row,row.sourceId,row.runId)));
@@ -71,7 +90,7 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
   function runKind(scope,sourceId,runId) {
     return catalog.get(RUNS,runKey(scope,sourceId,runId))?.kind;
   }
-  function snapshot({resources = [], sources = [], turns = [], tasks = []} = {}) {
+  function snapshot({resources = [], sources = [], historicalRunSources = [], turns = [], tasks = []} = {}) {
     const conversations = new Map();
     const styles = new Map(catalog.list(STYLE).map(item => [item.profileId, item]));
     const online = new Set(resources.map(resource => resource.profileId));
@@ -95,39 +114,52 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
     }
     for (const turn of turns) if (turn?.provider && turn.threadId && turn.busy !== false) row(turn).replying = true;
     const linkedRuns = catalog.list(RUNS);
+    const compatible = compatibleReplacements(historicalRunSources);
+    const bySource = new Map(sources.map(source => [source.id,{source,runs:new Map((source.runs || []).map(run=>[run.id,run]))}]));
     for (const source of sources) {
-      const observations = new Map((source.runs || []).map(run => [run.id, run]));
+      const observations = bySource.get(source.id).runs;
       const intervals=new Map();
       for(const plan of source.schedules||[]){
         if(!['scheduled','running'].includes(plan.status)||!plan.intervalSeconds)continue;
         for(const runId of [plan.scope.runId,plan.active?.childId].filter(Boolean))
           intervals.set(runId,Math.max(intervals.get(runId)||0,plan.intervalSeconds));
       }
-      const observe = (owner, run) => {
+      const observe = (owner, runId, projectId, kind) => {
+        let run = observations.get(runId), connected = source.connected;
+        // An upgraded runtime can read the same data directory. Prefer its
+        // newer receipt for this run without suppressing another active job.
+        for(const id of compatible.get(source.id) ?? []){
+          const replacement=bySource.get(id), next=replacement?.runs.get(runId);
+          if(!next||!replacement.source.connected||replacement.source.profileId!==source.profileId||
+             !projectId||next.projectId!==projectId||(next.scheduler?'cluster-run':'run')!==kind||
+             run?.jobId&&next.jobId!==run.jobId||evidenceTime(next)<=evidenceTime(run))continue;
+          run=next;connected=true;
+        }
         const item = badge(owner, source.profileId);
         if (!item || !run) return;
         const timestamp=Number.isFinite(run.observedAt)&&run.observedAt>0?run.observedAt:null;
         item.observedAt = Math.max(item.observedAt || 0, timestamp || 0) || null;
         if (!online.has(source.profileId)) { item.status='offline'; return; }
-        if (!source.connected) { if(item.status==='idle')item.status='unknown'; return; }
+        if (!connected) { if(item.status==='idle')item.status='unknown'; return; }
         if (run.status === 'running' && timestamp && now()-timestamp <= (intervals.get(run.id)||60)+120) item.status='running';
         else if (run.status === 'running' && item.status==='idle') item.status='unknown';
         else if (item.status !== 'running' && run.status === 'queued') item.status='queued';
         else if (item.status === 'idle' && run.status === 'unknown') item.status='unknown';
       };
-      for (const link of linkedRuns) if (link.sourceId === source.id) observe(row(link),observations.get(link.runId));
+      for (const link of linkedRuns) if (link.sourceId === source.id) observe(row(link),link.runId,link.projectId,link.kind);
       for (const task of tasks) {
         if (task.workerSourceId !== source.id || !task.provider || !task.threadId) continue;
         for (const artifact of task.artifacts || []) {
-          if (artifact.kind === 'cluster-run' || artifact.kind === 'run') observe(row(task), observations.get(artifact.id));
+          if (artifact.kind === 'cluster-run' || artifact.kind === 'run') observe(row(task),artifact.id,artifact.projectId||task.projectId,artifact.kind);
         }
       }
       for (const plan of source.schedules || []) {
         if (!plan.scope?.threadId || !plan.scope.provider) continue;
         const owner = row(plan.scope);
         badge(owner, source.profileId);
-        observe(owner, observations.get(plan.scope.runId));
-        if (plan.active?.childId) observe(owner,observations.get(plan.active.childId));
+        const parent=observations.get(plan.scope.runId);
+        observe(owner,plan.scope.runId,plan.scope.projectId,plan.parent?.kind==='cluster'||parent?.scheduler?'cluster-run':'run');
+        if (plan.active?.childId) observe(owner,plan.active.childId,plan.scope.projectId,'cluster-run');
         if (source.connected && plan.kind === 'wake_agent' && ['active','scheduled','running'].includes(plan.status) && !plan.stopRequestedAt && plan.nextAt) {
           owner.nextWakeAt = owner.nextWakeAt === null ? plan.nextAt : Math.min(owner.nextWakeAt, plan.nextAt);
         }
@@ -135,5 +167,5 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
     }
     return {resources,conversations:[...conversations.values()],sources:sources.map(source=>({...source,name:styles.get(source.profileId)?.label||source.kind}))};
   }
-  return {style,label:profileId=>catalog.get(STYLE,profileId)?.label,acquired,recordRun,runKind,runsFor,nextObservationStartedAt,modelObservations,snapshot,forget(provider,threadId){catalog.remove(HISTORY,scopeKey(provider,threadId));}};
+  return {style,label:profileId=>catalog.get(STYLE,profileId)?.label,acquired,recordRun,runKind,runsFor,runConversations,nextObservationStartedAt,modelObservations,snapshot,forget(provider,threadId){catalog.remove(HISTORY,scopeKey(provider,threadId));}};
 }

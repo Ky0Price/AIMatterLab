@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "product": "AIMatterLab",
-  "version": "0.2.17",
+  "version": "0.2.18",
   "repository_url": "https://github.com/tensor4627/AIMatterLab.git",
-  "release_revision": "v0.2.17",
-  "source_ref": "refs/tags/v0.2.17",
+  "release_revision": "v0.2.18",
+  "source_ref": "refs/tags/v0.2.18",
   "tool_sources": "installation/tool-sources.json",
   "desktop_platform": "Windows; WSL is used for selected local Linux execution or WSL SSH",
   "entry": "INSTALL_AGENT.md",
@@ -22,6 +22,6 @@
     "sampling": "fixture_required",
     "neb": "fixture_required"
   },
-  "distribution_status": "source_only",
-  "distribution_scope": "AIMatterLab 0.2.17 source. The signed Windows x64 update awaits the project signing certificate. See docs/releases/aimatterlab-0.2.17.md for validation scope."
+  "distribution_status": "source_and_signed_windows_x64",
+  "distribution_scope": "AIMatterLab 0.2.18 source and signed Windows x64 release. See docs/releases/aimatterlab-0.2.18.md for validation scope."
 }

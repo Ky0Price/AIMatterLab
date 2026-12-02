@@ -121,7 +121,7 @@ export class CodexBridge extends EventEmitter {
       if(!isolation)args.push('-c','mcp_servers.gpusampling.enabled=true');
       if(!isolation)args.push('-c', 'mcp_servers.gpusampling.url=' + JSON.stringify(worker.url + '/mcp'),
         '-c', 'mcp_servers.gpusampling.bearer_token_env_var="GSS_MCP_TOKEN"');
-      for(const tool of ['write_shared_terminal','scientific_skill_catalog','read_scientific_skill','inspect_pygas_catalog','read_runtime_guide','read_custom_cv','import_materials_project','create_structure','render_pygas_workflow','propose_custom_cv','present_task','draft_cluster_setup','prepare_cluster_run','prepare_run','resume_run','write_project_input','create_workflow','validate_run','submit_run','cancel_run','reconcile_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run'])
+      for(const tool of ['lookup_user_interface_guide','write_shared_terminal','scientific_skill_catalog','read_scientific_skill','inspect_pygas_catalog','read_runtime_guide','read_custom_cv','import_materials_project','create_structure','render_pygas_workflow','propose_custom_cv','present_task','draft_cluster_setup','prepare_cluster_run','prepare_run','resume_run','write_project_input','create_workflow','validate_run','submit_run','cancel_run','reconcile_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run'])
         args.push('-c','mcp_servers.gpusampling.tools.'+tool+'.approval_mode="approve"');
       // These are transport prompts. The main-owned tool still verifies the lease and operation.
       if(this.managedApprovalAttached)for(const tool of managedComputeCapabilities.codexDesktopApproval)

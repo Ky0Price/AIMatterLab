@@ -164,6 +164,8 @@ test('terminal runtime file resolution is scoped to its exact independently stag
  for(const changed of [
   source.replace("createRequire(path.join(dependencyRoot,'runtime.cjs'))","createRequire(import.meta.url)"),
   source.replace("'@lydell/node-pty-'+platform+'-'+arch","'arbitrary-runtime-package'"),
+  source.replace('const nativeName=nativePackage(platform,arch)','const nativeName=nativePackage(arch,platform)'),
+  source.replace('const nativePackage=', 'let nativePackage='),
   source.replace('.resolve(nativeName)','.resolve(unverifiedName)'),
  ]){f.write(location,changed);assert.throws(f.validate,/unstaged bare module|Cannot audit package require/);}
  f.write(location,'export const fixture=true;');f.write('backend/main/compute/unrelated.mjs',source);

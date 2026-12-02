@@ -8,9 +8,15 @@
   "chat.approval-permissions": {"from":"chat.decision.input","kind":"action","button":"本轮允许所示权限／拒绝权限请求","to":"chat.decision.input"},
   "chat.approval-revoke": {"from":"chat.approvals.open","kind":"action","button":"撤销审批","to":"chat.approvals.open"},
   "chat.attachment-import": {"from":"chat.composer.draft","kind":"action","button":"添加文件、拖放或粘贴","to":"chat.attach.reading"},
-  "chat.attachment-preview": {"from":"chat.composer.draft","kind":"action","button":"预览附件","to":"chat.attach.preview"},
+  "chat.attachment-preview": [
+    {"from":"chat.composer.draft","kind":"action","button":"预览附件","to":"chat.attach.preview"},
+    {"from":"chat.message.actions","kind":"action","button":"预览附件","to":"chat.attach.preview"}
+  ],
   "chat.connect": {"from":"chat.provider.disconnected","kind":"action","button":"连接服务商","to":"chat.provider.disconnected"},
-  "chat.connect-worker": {"from":"chat.provider.disconnected","kind":"nav","button":"连接计算资源／连接作业服务","to":"ops.chooser"},
+  "chat.connect-worker": [
+    {"from":"chat.provider.disconnected","kind":"nav","button":"连接计算资源","to":"ops.chooser"},
+    {"from":"chat.composer.draft","kind":"nav","button":"连接计算资源","to":"ops.chooser"}
+  ],
   "chat.context-settings": {"from":"chat.options.open","kind":"action","button":"应用上下文设置","to":"chat.options.open"},
   "chat.effort": {"from":"chat.composer.model","kind":"input","button":"选择推理等级","to":"chat.composer.draft"},
   "chat.history-latest": {"from":"chat.history.latest","kind":"action","button":"重试读取最新记录","to":"chat.history.latest"},
@@ -22,7 +28,12 @@
   "chat.import-list": {"from":"chat.options.open","kind":"action","button":"导入已有 Agent 会话","to":"chat.options.import"},
   "chat.import-select": {"from":"chat.options.import","kind":"action","button":"选择外部会话","to":"chat.history.loading"},
   "chat.model": {"from":"chat.composer.model","kind":"input","button":"选择模型","to":"chat.composer.draft"},
-  "chat.open-original-run": {"from":"chat.message.tools","kind":"nav","button":"打开原作业","to":"ops.clusterRun"},
+  "chat.open-original-run": [
+    {"from":"chat.message.tools","kind":"nav","button":"打开原作业","to":"ops.clusterRun"},
+    {"from":"chat.message.tools","kind":"nav","button":"打开原作业","to":"work.run"},
+    {"from":"chat.message.tools","kind":"nav","button":"打开原作业","to":"work.review"},
+    {"from":"chat.message.tools","kind":"nav","button":"打开原作业","to":"chat.message.tools"}
+  ],
   "chat.provider": {"from":"chat.options.open","kind":"action","button":"选择服务商","to":"chat.provider.switch"},
   "chat.question": {"from":"chat.question.input","kind":"action","button":"选择选项／提交／跳过","to":"chat.question.input"},
   "chat.queue-edit": {"from":"chat.queue.waiting","kind":"action","button":"保存","to":"chat.queue.waiting"},
@@ -45,14 +56,21 @@
   "chat.stop-preparing": {"from":"chat.turn.preparing","kind":"action","button":"停止／确认提交中","to":"chat.turn.stopping"},
   "chat.stop-question": {"from":"chat.question.input","kind":"action","button":"停止","to":"chat.turn.stopping"},
   "compute.bind-draft": {"from":"work.task","kind":"action","button":"重新连接 / 连接并关联此草稿","to":"ops.resources"},
-  "compute.check-desktop-update": {"from":"app.runs","kind":"action","button":"检查本地桌面更新","to":"app.updates"},
+  "compute.check-desktop-update": [
+    {"from":"app.runs","kind":"action","button":"检查本地桌面更新","to":"app.updates"},
+    {"from":"ops.chooser.service","kind":"action","button":"检查本地桌面更新","to":"ops.chooser.service"},
+    {"from":"term.ssh.hosted","kind":"action","button":"检查本地桌面更新","to":"term.ssh.hosted"}
+  ],
   "compute.connect-wsl": {"from":"ops.wsl","kind":"action","button":"确认并连接","to":"ops.wsl.connecting"},
   "compute.console-attach-local": {"from":"ops.resources.detail","kind":"action","button":"连接现有服务","to":"ops.resources.pending"},
   "compute.console-connect-ssh": {"from":"ops.resources.detail","kind":"nav","button":"连接 SSH／恢复 SSH 连接","to":"term.main"},
   "compute.console-detach-foreground": {"from":"ops.resources","kind":"action","button":"断开服务连接","to":"ops.resources.confirm"},
   "compute.console-detach-local": {"from":"ops.resources.detail","kind":"action","button":"断开服务连接","to":"ops.resources.confirm"},
   "compute.console-disconnect-ssh": {"from":"ops.resources.detail","kind":"action","button":"断开主连接","to":"ops.resources.confirm"},
-  "compute.console-open-terminal": {"from":"ops.resources","kind":"nav","button":"打开原终端","to":"term.main"},
+  "compute.console-open-terminal": [
+    {"from":"ops.resources","kind":"nav","button":"打开原终端","to":"term.main"},
+    {"from":"ops.resources.detail","kind":"nav","button":"打开原终端","to":"term.main"}
+  ],
   "compute.console-prepare-service": {"from":"ops.resources.detail","kind":"action","button":"准备作业服务","to":"ops.resources.pending"},
   "compute.console-project-access": {"from":"ops.resources.project","kind":"action","button":"允许终端／禁止终端","to":"ops.resources.pending"},
   "compute.console-refresh": {"from":"ops.resources","kind":"action","button":"刷新状态","to":"ops.resources"},
@@ -84,18 +102,32 @@
   "conversation.rename": {"from":"chat.rename.edit","kind":"action","button":"保存名称／Enter","to":"chat.rename.edit"},
   "conversation.select": {"from":"chat.select.existing","kind":"auto","button":"选择请求失败","to":"chat.select.error"},
   "conversation.unarchive": {"from":"chat.history.list","kind":"action","button":"恢复归档会话","to":"chat.menu.archivePending"},
-  "deployment.execute": {"from":"work.deploy_preview","kind":"action","button":"保存并运行","to":"work.deploy_receipt"},
-  "deployment.open": {"from":"work.task","kind":"nav","button":"配置当前任务运行","to":"work.deploy"},
+  "deployment.execute": [
+    {"from":"work.deploy_preview","kind":"action","button":"保存并运行","to":"work.deploy_receipt"},
+    {"from":"work.deploy","kind":"action","button":"保存并运行","to":"work.run"},
+    {"from":"work.deploy","kind":"action","button":"保存并运行","to":"ops.clusterRun"}
+  ],
+  "deployment.open": [
+    {"from":"work.task","kind":"nav","button":"配置当前任务运行","to":"work.deploy"},
+    {"from":"work.local_review","kind":"nav","button":"配置当前任务运行","to":"work.deploy"},
+    {"from":"work.deploy_index","kind":"nav","button":"流程卡片","to":"work.deploy"}
+  ],
   "deployment.prepare": {"from":"work.deploy","kind":"action","button":"准备输入快照","to":"work.deploy_preview"},
   "deployment.preview-input": {"from":"work.deploy_preview","kind":"action","button":"点击实际输入文件","to":"work.deploy_preview"},
-  "deployment.reconcile": {"from":"work.deploy_receipt","kind":"action","button":"核对运行状态","to":"work.deploy_receipt"},
+  "deployment.reconcile": [
+    {"from":"work.deploy_receipt","kind":"action","button":"核对运行状态","to":"work.deploy_receipt"},
+    {"from":"work.deploy","kind":"action","button":"核对运行状态","to":"work.deploy_receipt"}
+  ],
   "deployment.retry-save": {"from":"work.deploy","kind":"action","button":"重试保存","to":"work.deploy"},
   "deployment.save": {"from":"work.deploy","kind":"action","button":"仅保存运行设置","to":"work.deploy"},
   "editor.open-source": {"from":"work.editor","kind":"action","button":"打开源码","to":"work.editor"},
   "editor.save-project-input": {"from":"work.editor","kind":"action","button":"保存到项目输入","to":"work.editor"},
   "editor.save-windows": {"from":"work.editor","kind":"action","button":"另存到 Windows","to":"work.editor"},
   "environment.save-json": {"from":"ops.environments.json","kind":"action","button":"保存环境","to":"ops.environments.json"},
-  "project.authorization-open": {"from":"app.projects","kind":"nav","button":"计算权限设置","to":"app.projEdit"},
+  "project.authorization-open": [
+    {"from":"app.projects","kind":"nav","button":"计算权限设置","to":"app.projEdit"},
+    {"from":"app.home","kind":"nav","button":"计算权限设置","to":"app.projEdit"}
+  ],
   "project.authorization-save": {"from":"app.projEdit","kind":"action","button":"保存变更","to":"app.projects"},
   "project.create": {"from":"app.projNew","kind":"action","button":"创建（提交授权表单）","to":"app.return"},
   "run.cancel": {"from":"work.run","kind":"action","button":"取消 / 取消作业","to":"work.run"},
@@ -106,11 +138,17 @@
   "run.command-local-record": {"from":"app.commands","kind":"nav","button":"匹配的本地运行","to":"work.run"},
   "run.create-native-draft": {"from":"app.raw","kind":"action","button":"创建输入快照与草稿","to":"work.review"},
   "run.open-cluster-record": {"from":"app.runs","kind":"nav","button":"集群运行条目","to":"ops.clusterRun"},
-  "run.open-local-record": {"from":"app.runs","kind":"nav","button":"本地运行条目","to":"work.run"},
+  "run.open-local-record": [
+    {"from":"app.runs","kind":"nav","button":"本地运行条目","to":"work.run"},
+    {"from":"app.runs","kind":"nav","button":"本地运行条目","to":"work.review"}
+  ],
   "run.queue-cluster-record": {"from":"app.queue","kind":"nav","button":"作业行（集群）","to":"ops.clusterRun"},
   "run.queue-local-record": {"from":"app.queue","kind":"nav","button":"作业行（本地）","to":"work.run"},
   "run.reconcile-stop": {"from":"work.run","kind":"action","button":"核对停止状态","to":"work.run"},
-  "run.refresh-artifacts": {"from":"work.run_files","kind":"action","button":"刷新产物列表","to":"work.run_files"},
+  "run.refresh-artifacts": [
+    {"from":"work.run_files","kind":"action","button":"刷新产物列表","to":"work.run_files"},
+    {"from":"work.run_files","kind":"action","button":"重试读取列表","to":"work.run_files"}
+  ],
   "run.refresh-records": {"from":"app.runs","kind":"action","button":"同步记录 / 重试读取记录","to":"app.runs"},
   "run.select-record-source": {"from":"app.runs","kind":"input","button":"作业服务","to":"app.runs"},
   "run.submit": {"from":"work.run","kind":"action","button":"提交计算 / 提交作业","to":"work.run"},

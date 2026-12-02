@@ -1,3 +1,5 @@
+import {readSource} from './portable-canvas.mjs';
+
 // Reconcile the dated inventory with the controls in this source checkout.
 export function reviseTask(graph) {
   const files = {
@@ -15,6 +17,16 @@ export function reviseTask(graph) {
     mp: 'frontend/features/assets/MaterialsProject.tsx',
   };
   const src = (file, line) => files[file] + ':' + line;
+  const fileLines = new Map();
+  function anchor(file, marker) {
+    if (!fileLines.has(file)) fileLines.set(file, readSource(file).split('\n'));
+    const line = fileLines.get(file).findIndex(row => row.includes(marker));
+    if (line < 0) throw Error('Missing source for ' + marker + ' in ' + file);
+    return file + ':' + (line + 1);
+  }
+  const agent = marker => anchor(files.agent, marker);
+  const app = marker => anchor('frontend/app/App.tsx', marker);
+  const runReview = marker => anchor('frontend/features/runs/RunReview.tsx', marker);
   const obsolete = new Set(['chat.history.bookmarks', 'chat.message.bookmarking',
     'chat.message.branchPreview', 'chat.message.branching', 'chat.options.model']);
   const state = id => graph.states.find(item => item.variants.some(variant => variant.id === id));
@@ -104,10 +116,33 @@ export function reviseTask(graph) {
   for (const from of ['chat.history.find','chat.history.searchResults','chat.history.searchError','chat.history.searching']) {
     link(from,latest,'close','Escape','当前打开会话内查找，且不处于输入法组合','关闭查找并将焦点还给查找按钮。',src('history',44));
   }
+  const toolCompute = agent('data-testid="agent-tool-repair"');
+  const composerCompute = agent('data-testid="agent-planning-connect-worker"');
+  rename('chat.provider.disconnected','连接计算资源／连接作业服务','连接计算资源',toolCompute);
+  rename(draft,'连接作业服务','连接计算资源',composerCompute);
+  for (const edge of state('chat.provider.disconnected').edges.filter(e=>e.button==='连接计算资源')) {
+    for (const entry of edge.cases) entry.when='助手显示工具连接提示，当前未连接计算资源，且按钮可用。';
+  }
+  for (const edge of state(draft).edges.filter(e=>e.button==='连接计算资源')) {
+    for (const entry of edge.cases) entry.when='输入区显示连接入口，助手没有正在进行的回复或连接。';
+  }
+  link(draft,'ops.chooser','nav','连接计算资源','输入区显示连接入口，助手没有正在进行的回复或连接。','打开计算资源选择器。',composerCompute);
+
+  const toolActivity='chat.message.tools',originalRun='打开原作业';
+  const openOriginal=app("await openJob(record,'chat')");
+  const originalConfirmed='原作业的项目、作业和服务来源均已核对。';
+  link(toolActivity,'work.run','nav',originalRun,originalConfirmed+' 当前为本地作业，且是运行详情或当前范围仅可读取。',
+    '打开原本地作业详情。',openOriginal);
+  link(toolActivity,'work.review','nav',originalRun,originalConfirmed+' 当前为可写的本地草稿或已就绪记录，且未绑定工具组。',
+    '打开原本地作业的「审阅计算参数」。',runReview('data-testid="task-review"'));
+  link(toolActivity,toolActivity,'nav',originalRun,'原记录或所属计算服务未能核对。',
+    '保留当前会话，显示报错编号和原因。连接原计算服务并刷新作业记录后可再核对。',app("onRecordError(error,'chat.open-original-run')"));
+
   rename(draft,'选空白示例／引用到草稿','选择空白示例',src('agent',1269));
   rename(draft,'选示例／引用或外部建议','已有草稿时选择示例或加入外部建议',src('agent',1318));
   for(const e of state(draft).edges.filter(e=>e.button==='选择空白示例')) for(const c of e.cases)c.when='空草稿且显示示例提示';
   for (const edge of state(latest).edges.filter(e=>e.button==='回到最新记录')) for(const c of edge.cases)c.src=src('agent',1304);
+  rename('work.task','流程图节点 / 查看流程图','展开计算流程图',anchor('frontend/features/workflows/WorkflowRoadmap.tsx','data-testid="roadmap-mini"'));
   for (const [oldLabel,newLabel,line] of [['按流程图执行','执行整张流程图',198],['本地人工复核 · 不发送模型','人工核对输入（不发给模型）',233],['复核','让 Agent 复核',231],['配置部署','配置当前任务运行',246],['执行','执行当前任务',249]]) rename('work.task',oldLabel,newLabel,src('task',line));
   rename('work.local_receipt','配置部署','配置当前任务运行',src('task',246));
   rename('work.deploy','保存部署','仅保存运行设置',src('deploy',174));
@@ -144,6 +179,21 @@ export function reviseTask(graph) {
   link(planning,'app.runs','close','规划中的计算流程','规划标题已展开','收起列表并保留焦点。',src('jobs',49));
   link(planning,'chat.select.existing','nav','规划中的计算流程卡片','所选任务有关联会话','选择对应会话。',src('jobs',49));
   link('app.runs','app.runs','input','作业服务','已登记的可选服务非空','选择要读取记录的服务。',src('jobs',40));
+  for (const edge of state('app.runs').edges.filter(edge => edge.button === '返回会话')) {
+    for (const entry of edge.cases.filter(entry => entry.fromVariant === 'app.runs')) {
+      entry.when='原作业服务已匹配，且同项目、同作业和类型存在唯一有效的普通会话归属，或已有受源约束的任务图产物关联';
+      entry.gain='打开已核对的原会话。来源、项目、类型或授权不匹配时显示未关联会话。';
+      entry.src=src('jobs',86);
+    }
+  }
+  for (const id of ['ops.clusterRun','work.run','work.review']) {
+    const detail=state(id).variants.find(variant=>variant.id===id);
+    revise(id,{see:detail.see+' 已匹配原作业来源且会话归属唯一时，可从标题区返回原会话。'});
+    link(id,'chat.select.existing','nav','返回会话','原作业来源已读取且仍匹配，当前详情已核对到唯一可访问的关联会话。',
+      '点击标题区「返回会话 · 会话名」，选择对应的原会话。',app('data-testid="detail-origin-conversation"'));
+  }
+  const sidebar=state('chat.sidebar').variants.find(variant=>variant.id==='chat.sidebar');
+  revise('chat.sidebar',{see:sidebar.see+' 作业徽章随原服务状态刷新。同一作业在兼容服务上核对到较新状态后更新徽章，历史消息保留。'});
   // Match manually reviewed owners when a control moved across Git diff hunks.
   const removedSidebarSearch=(c,e)=>c.fromVariant==='chat.sidebar'&&e.button==='搜索聊天正文';
   dropCases(removedSidebarSearch);
@@ -172,6 +222,62 @@ export function reviseTask(graph) {
   link(dirLoading,directory,'auto','回合目录读取完成','当前请求有效，返回末页','显示可键盘浏览的目录标记。',src('directory',37));
   link(dirLoading,dirError,'auto','回合目录读取失败','原会话的一个目录请求失败','显示重试入口并保留已有条目。',src('directory',44));
   link(dirError,dirLoading,'action','重试读取对话目录','目录显示错误','重新读取当前会话的目录。',src('directory',126));
+  const reviewUncertain='work.review_uncertain',readOriginalReview=runReview('onClick={()=>void readOriginal(pendingRun.id,setPendingRun)}');
+  revise(reviewUncertain,{see:'执行反馈尚未确认，显示原修订及内嵌运行详情。',can:'用「核对原记录」刷新同一修订及其当前状态。',src:readOriginalReview});
+  dropCases((entry,edge)=>entry.fromVariant===reviewUncertain&&edge.button==='核对原记录'&&entry.toVariant==='work.run');
+  link(reviewUncertain,reviewUncertain,'action','核对原记录','仍可访问原作业服务。',
+    '按同一修订读取状态，刷新当前可见的运行详情。',readOriginalReview);
+  revise('work.deploy_receipt',{src:anchor(files.deploy,'<DeploymentDiagnostics records=')});
+  revise('chat.provider.failed',{see:'服务商连接没有完成，可显示认证入口或连接错误。',can:'按提示连接账号或重试服务商连接。',src:agent('const authError=authenticationError(error)')});
+  for (const edge of state('work.roadmap_snapshot').edges.filter(e=>e.button==='确认并执行整张图')) {
+    for (const entry of edge.cases) entry.when='快照仍属于当前流程，目标已配置且在线，没有在途操作，并返回当前执行回执。';
+  }
+  const clusterMessage = marker => anchor('frontend/features/conversations/ChatMessage.tsx', marker);
+  for (const edge of state(toolActivity).edges.filter(e=>e.button==='打开集群连接'||e.button==='核对作业服务更新')) {
+    for (const entry of edge.cases) {
+      if (edge.button==='打开集群连接') {
+        Object.assign(entry,{gain:'打开集群连接配置，继续核对需人工处理的连接。',src:clusterMessage('data-testid="agent-open-cluster"')});
+      } else {
+        Object.assign(entry,{
+          when:'工具结果要求核对作业服务更新，并需要在选择器恢复原 SSH 连接。',
+          gain:'打开计算资源选择器以恢复对应连接。',src:app('async function connectWorker('),
+        });
+      }
+    }
+  }
+  link(toolActivity,'term.main','nav','核对作业服务更新','工具结果要求核对作业服务更新，且原 SSH 连接可在当前终端复用。',
+    '打开已有终端，继续核对原作业服务。',app('async function connectWorker('));
+  const conversationPicker = marker => anchor('frontend/features/conversations/useConversationSelection.ts', marker);
+  const answerError = agent('if(current())onError(markOperationError(operation,e));}finally');
+  const queueError = agent('catch(error){queueError(error,operation,existingMessage);');
+  const cv = marker => anchor('frontend/features/custom-cv/CustomCvTaskController.tsx', marker);
+  const moved = new Map([
+    [files.deploy+':93',anchor(files.deploy,'function reportError(')],
+    [files.run+':193',anchor(files.run,'onClick={()=>void createResume()}')],
+    ['frontend/features/workflows/RoadmapExecutionPanel.tsx:89',anchor('frontend/features/workflows/RoadmapExecutionPanel.tsx','useEffect(()=>{evidencePreview.current=null;setReview(null);')],
+    ['frontend/features/workflows/RoadmapExecutionPanel.tsx:139',anchor('frontend/features/workflows/RoadmapExecutionPanel.tsx','data-testid="roadmap-confirm"')],
+    ['frontend/features/runs/RunReview.tsx:122',runReview("if(current()&&connectedRef.current)try{const observed=")],
+    ['frontend/features/runs/RunReview.tsx:125',runReview('let submitted:Run;')],
+    ['frontend/features/runs/RunReview.tsx:128',runReview("if(!working&&!['draft','ready'].includes(run.status))")],
+    ['frontend/features/runs/RunReview.tsx:129',runReview("revision={...revised,status:'unknown'}")],
+    ['frontend/features/custom-cv/CustomCvTaskController.tsx:33',cv('useEffect(()=>{polls.current={key:scope,count:0};')],
+    ['frontend/features/custom-cv/CustomCvTaskController.tsx:34',cv("void load('customCv.status');")],
+    ['frontend/features/conversations/useConversationSelection.ts:67',conversationPicker("onSelectionError(restoring?error:markOperationError('conversation.select'")],
+    ['frontend/features/conversations/useConversationSelection.ts:82',conversationPicker("markOperationError('conversation.new-restore'")],
+    [files.agent+':188',agent("operationErrorMessage('chat.attachment-import',error)")],
+    [files.agent+':264',agent('stopSend(operation);')],
+    [files.agent+':290',agent("const operation='chat.history-reload';")],
+    [files.agent+':628',agent('if(p.willRetry===true)')],
+    [files.agent+':675',agent('const authError=authenticationError(error)')],
+    [files.agent+':958',answerError],
+    [files.agent+':1006',agent('function queueError(')],
+    [files.agent+':1060',agent("queueError(error,'chat.queue-enqueue')")],
+    [files.agent+':1087',agent("operationErrorMessage(item?'chat.queue-steer-item'")],
+    [files.agent+':1098',queueError],
+    [files.agent+':1237',agent("loadHistoryPage('older',undefined,'chat.history-older')")],
+    ['frontend/app/App.tsx:990',app("operationFailed('conversation.delete',error)")],
+    ['frontend/features/conversations/ConversationApprovals.tsx:33',anchor('frontend/features/conversations/ConversationApprovals.tsx',"setRows(await request('conversation.revokeApproval'")],
+  ]);
   const legacyFile = {
     'AgentTaskPage.tsx':{224:245,139:158,219:240},
     'RoadmapExecutionPanel.tsx':{140:147,145:147},
@@ -189,6 +295,11 @@ export function reviseTask(graph) {
     const m=/^e4c2190@(.+\/([^/]+)):(\d+)$/.exec(record.src);
     if(!m)return;
     const [,path,name,oldLine]=m;
+    if(path===files.agent&&oldLine==='778'){
+      record.src=label==='既有会话连接不可恢复'?agent("r?.studioRecovery?.status==='required'"):agent("else setHistoryLoad({provider:selectedProvider,threadId:id,projectId:selectedProject,status:'failed'");
+      return;
+    }
+    if(moved.has(path+':'+oldLine)){record.src=moved.get(path+':'+oldLine);return;}
     const n=label==='队列设置'?137:label==='同步记录 / 重试读取记录'?46:
       record.id==='work.mp_importing'?68:record.id==='work.run_evaluation'?312:
       label==='本地运行条目'&&record.toVariant==='work.run'?1532:legacyFile[name]?.[oldLine];
@@ -205,6 +316,13 @@ export function reviseTask(graph) {
   for(const [to,condition] of [['chat.question.input','用户问题'],['chat.decision.input','助手决定或审批'],['chat.workspaceApproval.input','终端工作区审批']])
     link('chat.attention.locating',to,'auto','问题／审批锚点出现',condition+'对应的请求已渲染','焦点移至目标请求，继续等待用户处理。','frontend/features/conversations/ConversationTurnActivity.tsx:53');
   revise('chat.menu.open',{can:'在侧栏或历史会话弹窗内选择菜单项。Escape 先关闭当前菜单，焦点回到会话行的菜单按钮。'});
+  for (const edge of state('chat.menu.open').edges.filter(e=>e.button==='重命名')) {
+    for (const entry of edge.cases) Object.assign(entry,{
+      when:'已打开所选会话行的「会话菜单」，该行可操作。',
+      gain:'打开「重命名会话」窗口，在「会话简称」输入新名称，再点「保存名称」。',
+      src:anchor('frontend/features/conversations/ConversationMenu.tsx','onClick={()=>act(onRename)}'),
+    });
+  }
   for (const [from,button] of [['chat.menu.open','逃逸键、切焦点、外部点击／滚动'],['chat.menu.groups','逃逸键或菜单外']]) {
     const sidebarCase=state(from).edges.find(e=>e.to==='chat.sidebar'&&e.button===button).cases.find(c=>c.fromVariant===from);
     sidebarCase.when='菜单由侧栏会话行打开';

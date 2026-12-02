@@ -85,3 +85,6 @@ jobs:
           fi
           node scripts/check-bundled-guidance.mjs --source
           node --test tests/agent/scientific-context.test.mjs tests/agent/scientific-skill-router.test.mjs tests/agent/skill-context.test.mjs tests/agent/harness-guidance.test.mjs tests/contracts/engine-enum-consistency.test.mjs tests/integration/tool-source-discovery.test.mjs
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f tests/agent/user-interface-guide.test.mjs ]]; then
+            node --test tests/agent/user-interface-guide.test.mjs
+          fi

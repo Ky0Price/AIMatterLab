@@ -49,15 +49,15 @@ const $=id=>document.getElementById(id);
 const states=graph.states, stateMap=new Map(states.map(s=>[s.id,s]));
 const variantMap=new Map(states.flatMap(s=>(s.variants||[]).map(v=>[v.id,v])));
 const kinds={nav:'导航',action:'操作',input:'输入',close:'关闭 / 返回',auto:'自动事件'};
-const edges=[],edgeMap=new Map(),operationMap=new Map(),incoming=new Map(states.map(s=>[s.id,[]])),outgoing=new Map(states.map(s=>[s.id,[]]));
+const edges=[],edgeMap=new Map(),incoming=new Map(states.map(s=>[s.id,[]])),outgoing=new Map(states.map(s=>[s.id,[]]));
 for(const state of states){
  for(const [index,raw] of (state.edges||[]).entries()){
   const edge={...raw,from:state.id,id:raw.id||state.id+'#'+index};
   edges.push(edge);edgeMap.set(edge.id,edge);outgoing.get(state.id).push(edge);
-  if(edge.operationId)operationMap.set(edge.operationId,edge);
   incoming.get(edge.to)?.push(edge);
  }
 }
+const operationMap=new Map(Object.entries(graph.operationToEdges||{}).map(([id,bound])=>[id,bound.map(edgeId=>edgeMap.get(edgeId))]));
 const svgNS='http://www.w3.org/2000/svg',diagram=$('diagram'),world=$('world');
 const nodeWidth=188,nodeHeight=52,groupGap=85;
 const groups=Object.keys(graph.groups||{}),colors=['#8474c2','#438996','#b38848','#688ab8','#b47689','#639174'];
@@ -83,13 +83,13 @@ const keyOf=(kind,id)=>kind+':'+id;
 const storageKey='aimatterlab.fsm.review.'+(graph.revision||graph.commit||graph.version||'local');
 let reviews=new Map();
 function notify(text){$('notice').textContent=text;}
+/*__FSM_OPERATION_REFERENCE__*/
 function findEdge(reference){
- const input=reference.trim(),key=input.match(/\[([^\[\]]+)\]$/)?.[1]||input;
- const parts=key.split('@');
- if(parts.length===1)return {edge:operationMap.get(key)||edgeMap.get(key)};
- const [version,id]=parts;
- if(parts.length!==2||!/^(?:v)?\d+\.\d+\.\d+(?:[-+][\da-z.+-]+)?$/i.test(version))return {};
- return {edge:operationMap.get(id)||edgeMap.get(id),version:version.replace(/^v/i,'')};
+ const exact=edgeMap.get(reference.trim());
+ if(exact)return {edge:exact};
+ const parsed=parseOperationReference(reference);
+ if(!parsed)return {};
+ return {edge:operationMap.get(parsed.operationId)?.[0],version:parsed.version};
 }
 function openEdge(reference){
  const {edge,version}=findEdge(reference);
@@ -140,7 +140,8 @@ function matchesReview(item,kind){
 function updateGraph(reset){
  const groupStates=states.filter(s=>!group||groupOf(s)===group);
  listedStates=groupStates.filter(s=>(!query||stateSearch.get(s.id).includes(query))&&matchesReview(s,'state'));
- listedEdges=edges.filter(e=>(!group||groupOf(stateMap.get(e.from))===group||stateMap.get(e.to)&&groupOf(stateMap.get(e.to))===group)&&(!query||edgeSearch.get(e.id).includes(query))&&matchesReview(e,'edge'));
+ const candidates=operationMap.get(query)||edges;
+ listedEdges=candidates.filter(e=>(!group||groupOf(stateMap.get(e.from))===group||stateMap.get(e.to)&&groupOf(stateMap.get(e.to))===group)&&(!query||edgeSearch.get(e.id).includes(query))&&matchesReview(e,'edge'));
  const filtered=Boolean(query||$('review-filter').value);
  const nodeIds=new Set(listedStates.map(s=>s.id));
  if(filtered)for(const edge of listedEdges){nodeIds.add(edge.from);nodeIds.add(edge.to);}
@@ -400,7 +401,9 @@ function renderDetail(){
  }else{
   const line=append(dest,'p');
   if(ed.operationId)line.append('报错编号 ',elem('code',graph.version+'@'+ed.operationId),' · ');
-  const link=append(line,'a','操作链接');link.href='#edge/'+encodeURIComponent(ed.operationId||ed.id);
+  const link=append(line,'a','操作链接');link.href='#edge/'+encodeURIComponent(ed.id);
+  const alternatives=(operationMap.get(ed.operationId)||[]).filter(edge=>edge!==ed);
+  if(alternatives.length)edgeList(dest,'同一报错编号的其他操作路径',alternatives);
   if(hitEdges.length>1)edgeList(dest,'点击位置的连线',hitEdges.map(id=>edgeMap.get(id)).filter(Boolean));
   const parallel=(outgoing.get(ed.from)||[]).filter(e=>e.to===ed.to);
   if(parallel.length>1)edgeList(dest,'同一方向的其他动作',parallel.filter(e=>e!==ed));
@@ -458,7 +461,7 @@ function renderIndex(){
 }
 function filter(){
  const input=$('search').value.trim(),{edge}=findEdge(input);
- query=flatText(edge?.operationId||input);
+ query=flatText(edgeMap.has(input)?input:edge?.operationId||input);
  group=$('group').value;page=0;updateGraph(true);
  if(edge)setView('edges');else if(view==='detail'&&query)setView(listedStates.length?'states':'edges');else if(view!=='detail')renderIndex();
 }

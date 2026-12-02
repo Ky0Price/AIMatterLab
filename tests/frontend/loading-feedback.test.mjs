@@ -97,6 +97,22 @@ test('historical cluster result list and preview use the selected desktop servic
  assert.equal(requests.length,2);
 });
 
+test('only successful explicit inspection refreshes activity for the matching worker source',async()=>{
+ const handlers=new Map(),updates=[],requests=[],sourceId='a'.repeat(64);
+ const ref={profileId:'profile',connectionId:'connection',profileVersion:2};
+ let result={id:'owned',status:'succeeded'};
+ const source={id:sourceId,generation:'gen',request:async(_method,path)=>{requests.push(path);return result;}};
+ registerManagedRunRecords({handle:(name,fn)=>handlers.set(name,fn),desktopRunSource:()=>source,onInspect:value=>updates.push(value)});
+ const check=operation=>handlers.get('compute.managed.readRun')({...ref,sourceId,generation:'gen',kind:'cluster',operation,runId:'owned'});
+ await check('observation');await check('log');
+ assert.deepEqual(updates,[]);
+ assert.equal((await check('inspect')).status,'succeeded');
+ result={id:'foreign',status:'succeeded'};
+ await check('inspect');
+ assert.deepEqual(requests,['/api/cluster/observation','/api/cluster/log','/api/cluster/status','/api/cluster/status']);
+ assert.deepEqual(updates,[sourceId]);
+});
+
 test('downgrading cluster access clears writable observations and rejects old callbacks and mismatched lists',async t=>{
  const run={id:'r',project_id:'p',cluster_id:'c',collection_ids:['manifest'],status:'succeeded'};
  const h=mount('features/cluster/ClusterResults.tsx',{run,sourceId:'a'.repeat(64)},(target,data)=>target.endsWith('/collect')?collection:{run_id:'r',project_id:'other',cluster_id:'c',files:[{...collection.files[0],name:'foreign.log'}]});

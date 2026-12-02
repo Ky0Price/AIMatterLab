@@ -31,17 +31,13 @@ export function filterJobs(jobs,{location='all',status='all',since=0,projectId='
  const text=query.trim().toLocaleLowerCase();
  return jobs.filter(({location:source,run})=>(location==='all'||source===location)&&(status==='all'||(status==='active'?['queued','running','unknown'].includes(run.status):run.status===status))&&(!since||(Number.isFinite(run.created_at)&&run.created_at>=since))&&(!projectId||run.project_id===projectId)&&(!text||[run.name,run.engine,run.status,run.job_id||''].join('\n').toLocaleLowerCase().includes(text)));
 }
-export function boundJobConversation(job,tasks,conversations,sourceId){
- const kind=job.location==='cluster'?'cluster-run':'run';
- const owners=tasks.filter(task=>(sourceId?task.workerSourceId===sourceId:task.workerSourceId===undefined)&&Array.isArray(task.artifacts)&&task.artifacts.some(artifact=>artifact?.id===job.run.id&&artifact.kind===kind));
- const matches=conversations.filter(conversation=>owners.some(task=>task.id===conversation.taskId&&task.provider===conversation.provider&&task.threadId===conversation.threadId));
- return matches.length===1?matches[0]:null;
+export function boundJobConversation(job,tasks,conversations,sourceId,runConversations){
+ return createJobConversationLookup(tasks,conversations,runConversations)(job,sourceId);
 }
-export function createJobConversationLookup(tasks,conversations){
+export function createJobConversationLookup(tasks,conversations,runConversations=[]){
  const conversationsByKey=new Map();
  for(const conversation of conversations){
-  if(!conversation.taskId)continue;
-  const key=JSON.stringify([conversation.taskId,conversation.provider,conversation.threadId]);
+  const key=JSON.stringify([conversation.taskId??null,conversation.provider,conversation.threadId]);
   const list=conversationsByKey.get(key);
   if(list)list.push(conversation);else conversationsByKey.set(key,[conversation]);
  }
@@ -56,10 +52,22 @@ export function createJobConversationLookup(tasks,conversations){
    if(list)list.push(task);else ownersByArtifact.set(key,[task]);
   }
  }
+ const chatOwnersByRun=new Map();
+ for(const owner of runConversations){
+  const key=JSON.stringify([owner.sourceId,owner.projectId,owner.kind,owner.runId]);
+  const matches=chatOwnersByRun.get(key)??new Set();
+  const chats=conversationsByKey.get(JSON.stringify([null,owner.provider,owner.threadId]))??[];
+  for(const chat of chats)if(chat.projectId===owner.projectId)matches.add(chat);
+  chatOwnersByRun.set(key,matches);
+ }
  return (job,sourceId)=>{
   const kind=job.location==='cluster'?'cluster-run':'run';
   const owners=ownersByArtifact.get(JSON.stringify([sourceId?String(sourceId):'',kind,job.run.id]));
-  if(!owners?.length)return null;
+  if(!owners?.length){
+   if(!sourceId||!job.run.project_id||job.run.studio_workflow_binding||job.run.managed_child)return null;
+   const matches=chatOwnersByRun.get(JSON.stringify([sourceId,job.run.project_id,kind,job.run.id]));
+   return matches?.size===1?[...matches][0]:null;
+  }
   const matched=new Set();
   for(const task of owners){
    const list=conversationsByKey.get(JSON.stringify([task.id,task.provider,task.threadId]));

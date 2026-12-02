@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {prepareTerminalRuntime,probeWindowsTerminalRuntimeExecution} from '../../backend/main/compute/terminal-runtime.mjs';
+import {prepareTerminalRuntime,probeWindowsTerminalRuntimeExecution,terminalRuntimeLayout} from '../../backend/main/compute/terminal-runtime.mjs';
 
 function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-terminal-runtime-'));
@@ -32,6 +32,38 @@ function fixture(t){
 function files(root){
  const names=[];function visit(folder,prefix=''){for(const entry of fs.readdirSync(folder,{withFileTypes:true})){const name=prefix?prefix+'/'+entry.name:entry.name;if(entry.isDirectory())visit(path.join(folder,entry.name),name);else names.push(name);}}visit(root);return names.sort();
 }
+
+test('Windows only shortens the generation layout if the published ConPTY path is near its limit',()=>{
+ const short='C:\\Profile\\Local\\GPU Sampling Studio\\terminal-runtime';
+ const longer=short+'\\'+'a'.repeat(35);
+ const windows={platform:'win32',arch:'x64'};
+ assert.deepEqual(terminalRuntimeLayout(short,windows),{runtimeRoot:path.join(short,'generations'),dependencyDirectory:'dependencies'});
+ assert.deepEqual(terminalRuntimeLayout(longer,windows),{runtimeRoot:path.join(longer,'g'),dependencyDirectory:'d'});
+ assert.deepEqual(terminalRuntimeLayout(longer,{platform:'linux',arch:'x64'}),{runtimeRoot:path.join(longer,'generations'),dependencyDirectory:'dependencies'});
+});
+
+test('compact closure retains full content verification and leaves the standard generation intact',async t=>{
+ const f=fixture(t),standard=await f.prepare();
+ const compactOptions={...f.options,runtimeRoot:path.join(path.dirname(f.options.runtimeRoot),'g'),dependencyDirectory:'d'};
+ const compact=await prepareTerminalRuntime(compactOptions);
+ assert.match(compact.receipt.id,/^[a-f0-9]{64}$/);
+ assert.notEqual(compact.receipt.id,standard.receipt.id);
+ assert.equal(path.basename(compact.dependencyRoot),'d');
+ assert(fs.existsSync(standard.nodeExecutable));
+ const entry=path.join(compact.dependencyRoot,'node_modules',f.native,'prebuilds','win32-x64','conpty','conpty.dll');
+ assert(fs.existsSync(entry));
+ assert.deepEqual(await prepareTerminalRuntime(compactOptions),compact);
+ fs.writeFileSync(entry,'tampered native support');
+ await assert.rejects(prepareTerminalRuntime(compactOptions),/terminal_runtime_integrity_failed/);
+ assert.deepEqual(await f.prepare(),standard);
+});
+
+test('a published native console path beyond the Win32 buffer gets a specific failure before copying',async t=>{
+ const f=fixture(t),runtimeRoot=path.join(f.root,'x'.repeat(130),'g');
+ await assert.rejects(prepareTerminalRuntime({...f.options,runtimeRoot,dependencyDirectory:'d'}),/terminal_runtime_path_too_long/);
+ assert.equal(fs.existsSync(runtimeRoot),false);
+ assert.deepEqual(f.probes,[]);
+});
 
 test('stable runtime includes exact executable, support, broker and lazy PTY closure without credentials',async t=>{
  const f=fixture(t),result=await f.prepare();

@@ -94,7 +94,7 @@ try{
  const nodesToClick=page.locator('#diagram g.node.chosen rect').first();
  await nodesToClick.click();assert.equal(await page.locator('#detail>code').textContent(),source);
  const operation=await page.evaluate(()=>{
-  const edge=edges.find(edge=>edge.operationId);
+  const edge=edges.find(edge=>edge.operationId&&(graph.operationToEdges?.[edge.operationId]?.length??1)===1);
   return edge&&{id:edge.id,operationId:edge.operationId,version:graph.version};
  });
  if(path.basename(input)==='frontend-state-machine.html')assert(operation,'the current canvas indexes a diagnostic operation');
@@ -114,6 +114,38 @@ try{
   const link=await page.getByRole('link',{name:/操作链接/}).getAttribute('href');
   await page.goto(pathToFileURL(input).href+link);
   assert.equal(await page.locator('#detail>code').textContent(),id);
+ }
+ const operationRoutes=await page.evaluate(()=>Object.entries(graph.operationToEdges||{}));
+ await page.locator('#all').click();
+ for(const [operationId,routeIds] of operationRoutes){
+  await page.locator('#search').fill(operationId);
+  const listed=await page.locator('#index [data-record-id]').evaluateAll(rows=>rows.map(row=>row.dataset.recordId));
+  assert.deepEqual(new Set(listed),new Set(routeIds),'Wrong canvas routes for '+operationId);
+ }
+ const multiple=operationRoutes.find(([,routes])=>routes.length>1);
+ if(path.basename(input)==='frontend-state-machine.html')assert(multiple,'the current canvas retains multiple routes for an operation');
+ if(multiple){
+  const [operationId,routeIds]=multiple,search=page.locator('#search');
+  await page.locator('#all').click();
+  await search.fill(operationId);
+  assert.deepEqual(new Set(await page.locator('#index [data-record-id]').evaluateAll(rows=>rows.map(row=>row.dataset.recordId))),new Set(routeIds));
+  await search.press('Enter');
+  assert.equal(await page.locator('#detail>code').textContent(),routeIds[0]);
+  const alternatives=page.locator('#detail details').filter({hasText:'同一报错编号的其他操作路径'});
+  await alternatives.locator('summary').click();
+  await alternatives.locator('[data-record-id]').first().waitFor();
+  assert.deepEqual(await alternatives.locator('[data-record-id]').evaluateAll(rows=>rows.map(row=>row.dataset.recordId)),routeIds.slice(1));
+  await alternatives.locator('[data-record-id]').first().click();
+  assert.equal(await page.locator('#detail>code').textContent(),routeIds[1]);
+  assert.match(await page.locator('#detail p code').first().textContent(),new RegExp('@'+operationId+'$'));
+  const exact=await page.getByRole('link',{name:'操作链接'}).getAttribute('href');
+  assert.equal(exact,'#edge/'+routeIds[1]);
+  await page.goto(pathToFileURL(input).href+'#edge/'+operationId);
+  assert.equal(await page.locator('#detail>code').textContent(),routeIds[0]);
+  await page.goto(pathToFileURL(input).href+exact);
+  assert.equal(await page.locator('#detail>code').textContent(),routeIds[1]);
+  await page.goto(pathToFileURL(input).href+'#view/'+source);
+  assert.equal(await page.locator('#detail>code').textContent(),source);
  }
  await page.setViewportSize({width:640,height:760});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await page.screenshot({path:path.join(output,'narrow-review.png'),fullPage:true});

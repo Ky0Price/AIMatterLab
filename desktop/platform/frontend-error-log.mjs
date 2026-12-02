@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {redactTranscriptText} from '../../contracts/agent/transcript-sanitizer.mjs';
+import {formatOperationReference} from '../../contracts/frontend/operation-diagnostics.mjs';
 import operationEdges from '../../contracts/frontend/operation-edges.json' with {type:'json'};
 
 const maxRequestLength=16384;
@@ -31,7 +32,7 @@ export function createFrontendErrorRecorder({profileDirectory,appVersion,now=()=
      typeof request.edgeId!=='string'||!Object.hasOwn(operationEdges,request.edgeId)||
      typeof request.message!=='string'||request.message.length>maxRequestLength)throw Error('Invalid frontend error diagnostic');
   const {edgeId,message}=request;
-  const reference=appVersion+'@'+edgeId;
+  const reference=formatOperationReference(appVersion,edgeId);
   const line=JSON.stringify({timestamp:now().toISOString(),appVersion,edgeId,reference,message:diagnosticMessage(message)})+'\n';
   try{
    fs.mkdirSync(directory,{recursive:true});

@@ -163,7 +163,12 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
       return {...row,color:style.color,serviceReady:!row.verificationPending&&row.serviceStatus==='ready',terminalReady:!row.verificationPending&&row.kind==='ssh',
         authorizedProjects:projectAccess.projects(detail)};
     });
-    return {...resourceActivity.snapshot({resources:published,sources:schedules.snapshot().sources,turns:agents.turnStates(),tasks:records.tasks().map(taskForRecordIndex)}),notices:attention.list().map(named)};
+    const historicalRunSources=resources.listSources({historicalRuns:true});
+    const runConversations=resourceActivity.runConversations(row=>{
+      const chat=records.conversation(row.provider,row.threadId);
+      return chat?.projectId===row.projectId&&!chat.taskId&&!records.deleted(row.provider,row.threadId)&&!!authorizeRun(row,row);
+    },historicalRunSources);
+    return {...resourceActivity.snapshot({resources:published,sources:schedules.snapshot().sources,historicalRunSources,turns:agents.turnStates(),tasks:records.tasks().map(taskForRecordIndex)}),runConversations,notices:attention.list().map(named)};
   }
   const consoleView=createManagedComputeConsole({profiles,terminal,resources,conversationTerminals,records,catalog,registration,worker,closeSsh,assertConnectionIdle,notify});
   const consoleSnapshot=()=>consoleView.snapshot({projectAccess:resource=>projectAccess.decisions(descriptor(resource))});
@@ -178,7 +183,8 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
     fields(value,['toolCallId']);
     return submitAttempts.observeToolRun(value.toolCallId,()=>workflow.selectedOwner(),resources.serviceRequest);
   });
-  registerManagedRunRecords({handle,desktopRunSource:resources.desktopRunSource,bundledRuntimeId:()=>worker?.bundledRuntimeId});
+  registerManagedRunRecords({handle,desktopRunSource:resources.desktopRunSource,bundledRuntimeId:()=>worker?.bundledRuntimeId,
+    onInspect:sourceId=>{void schedules.refresh(sourceId).catch(()=>{});}});
   handle('compute.managed.refresh',async value=>{fields(value,[]);await schedules.refresh();return snapshot();});
   handle('compute.managed.publish',value=>resources.publish(value));
   handle('compute.managed.configureService',value=>resources.configureService(value));

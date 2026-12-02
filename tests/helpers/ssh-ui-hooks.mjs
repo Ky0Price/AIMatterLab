@@ -1,12 +1,11 @@
 import fs from 'node:fs';
 import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
-import {fixtureNotice} from './frontend-component-loader.mjs';
+import {fixtureNotice,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 import * as workerJobFormat from '../../contracts/compute/worker-job-format.mjs';
 const compile=file=>ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const helper={exports:{}};new Function('module','exports',compile(new URL('../../frontend/features/compute/ssh-connection-types.ts',import.meta.url)))(helper,helper.exports);
 const presentation={exports:{}};new Function('module','exports',compile(new URL('../../frontend/features/terminal/ssh-service-presentation.ts',import.meta.url)))(presentation,presentation.exports);
-const operationSource=compile(new URL('../../frontend/api/operation-diagnostics.ts',import.meta.url));
 const version=JSON.parse(fs.readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version;
 const fixtureEmptyState=({title,body,action,...props})=>({type:'div',props:{...props,children:[title,body,action]}});
 const fixtureLoadingState=({busy=true,label,...props})=>busy?{type:'span',props:{...props,children:label}}:null;
@@ -18,10 +17,9 @@ export function sshUiHarness(file,{props={},invoke}={}){
  const jsx=(type,props)=>[fixtureNotice,fixtureEmptyState,fixtureLoadingState].includes(type)?type(props):({type,props}),module={exports:{}};
  const call=async(method,data)=>{calls.push({method,data});if(method==='diagnostics.frontendError')return {reference:version+'@'+data.edgeId,recorded:true};return invoke(method,data);};
  const window={confirm:()=>true,studio:{onEvent:fn=>{events.push(fn);return()=>events.splice(events.indexOf(fn),1);}}};
- const operations={exports:{}};
- new Function('require','module','exports','window',operationSource)(name=>name==='../../package.json'?{version}:{invoke:call},operations,operations.exports,window);
+ const operations=loadOperationDiagnostics(call);
  const require=name=>{
-  if(name==='../../api/operation-diagnostics')return operations.exports;
+  if(name==='../../api/operation-diagnostics')return operations;
   if(name.endsWith('/worker-job-format.mjs'))return workerJobFormat;
   if(name.endsWith('ResourceWorkspaceReview'))return {default:'ResourceWorkspaceReview',sameWorkspaceTarget:(a,b)=>['connectionId','profileId','profileVersion'].every(key=>a[key]===b[key]),previewResourceWorkspace:async({connectionId,profileId,profileVersion})=>{
     const ref={connectionId,profileId,profileVersion};calls.push({method:'compute.resourceWorkspace.preview',data:ref});

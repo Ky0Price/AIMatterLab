@@ -11,6 +11,9 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 
+_MEMINFO = Path("/proc/meminfo")
+
+
 class AllocationCleanupUnconfirmed(OSError):
     """The worker cannot release its compute reservation without confirmed cleanup."""
 
@@ -74,12 +77,33 @@ def delegated_root():
         raise ValueError(message) from exc
 
 
+def _limit_swap(group):
+    swap = group / "memory.swap.max"
+    try:
+        swap.stat()
+    except FileNotFoundError:
+        # Some kernels lack per-cgroup swap accounting even with host swap.
+        message = "Formal local compute needs a cgroup swap limit when the host has swap"
+        try:
+            meminfo = _MEMINFO.read_text()
+        except OSError as error:
+            raise ValueError(message) from error
+        if not any(line.split() == ["SwapTotal:", "0", "kB"] for line in meminfo.splitlines()):
+            raise ValueError(message)
+        return
+    swap.write_text("0")
+    if swap.read_text().strip() != "0":
+        raise ValueError("The kernel did not confirm the requested zero swap limit")
+
+
 def _limits(group, limits):
     period = 100000
     quota = limits["cpus"] * period
     memory = limits["memory_mb"] * 1024**2
     (group / "cpu.max").write_text(f"{quota} {period}")
     (group / "memory.max").write_text(str(memory))
+    # This allocation has a single memory budget. Do not add host swap to it.
+    _limit_swap(group)
     actual_quota, actual_period = (group / "cpu.max").read_text().split()
     if (actual_quota == "max" or int(actual_quota) * period != quota * int(actual_period) or
             (group / "memory.max").read_text().strip() != str(memory)):

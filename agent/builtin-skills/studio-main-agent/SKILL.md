@@ -5,9 +5,11 @@ description: Explain AIMatterLab pages, skill libraries and software behavior, t
 
 # AIMatterLab workbench and workflow coordination
 
-Choose a focused document on `product.workbench` for product questions in ordinary chat. Its document IDs start with `studio-main-agent/`.
+Use `lookup_user_interface_guide` first in ordinary chat for navigation, a control's availability, action outcomes and UI error references. Explain the actual labels, conditions and possible outcomes. When several entries match, use the user's starting page and symptom to choose the relevant one. A `version_status` of `different` describes the current release only. For `no_match`, state that the bundled guide has no match and refine the query if more interface context is available. Use actual observations to diagnose the cause of an error.
 
-- For “where do I click?” or “where should this skill live?”, read [the workbench guide](references/workbench.md).
+For broader questions, choose a focused document on `product.workbench`. Its document IDs start with `studio-main-agent/`.
+
+- For a page overview or “where should this skill live?”, read [the workbench guide](references/workbench.md).
 - To choose a scientific method or interpret the evidence it produces, read [the scientific methods guide](references/scientific-methods.md).
 - For a behavior discrepancy, bug or request for the implementation, read [the versioned source guide](references/source-navigation.md).
 

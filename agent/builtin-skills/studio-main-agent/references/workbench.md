@@ -1,8 +1,8 @@
 # Find the right page or skill library
 
-Use the labels in the user's language. The names below are the Chinese interface labels. For a “how do I” question, give the starting page, the next action and the result the user should see. If the connected chat exposes the requested action, carry it out within its current permissions.
+Use `lookup_user_interface_guide` for step-by-step interface directions, button availability or an error reference. Give the starting page, the exact controls in the user's language, and the outcome for the applicable condition. Use the bundled release and canvas anchor as evidence. Carry out a separate, explicitly delegated action through the tools and current permissions for that action.
 
-## Desktop navigation
+## Desktop navigation overview
 
 | User's goal | Starting point and what happens there |
 | --- | --- |

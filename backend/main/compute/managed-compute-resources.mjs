@@ -1266,7 +1266,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    return response.data;
   }};
  }
- function listSources({scheduleReady=false}={}){
+ function listSources({scheduleReady=false,historicalRuns=false}={}){
   const sources=[];
   for(const resource of resources.values()){
    try{current(resource);}catch{continue;}
@@ -1289,6 +1289,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     if(response.status!==200)throw Error(response.data?.error||'managed_compute_worker_request_failed');
     return response.data;
    }};
+   if(historicalRuns)activeSource.readSourceIds=historicalReadSources(resource,service);
    sources.push(activeSource);
    if(!scheduleReady)continue;
    for(const sourceId of historicalReadSources(resource,service)){

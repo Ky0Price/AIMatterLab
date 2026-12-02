@@ -41,6 +41,7 @@ export function reviseResources(graph) {
     '节点继承工作流结构，旧草稿仍含 atoms_path 覆盖值，且当前没有保存操作。',
     '点击「清除覆盖值」后移除这个节点的旧值，继续使用工作流选定的结构。其余草稿保留，等待用户保存。',clearOverride,
     [source('features/pygas/PygasComposer.tsx','function unset(')]);
+  add('term.ssh.listing','term.ssh.issue','原连接回执或终端缺失','auto','Windows ConPTY 运行时的缓存路径超过本机支持范围。','显示 ConPTY 缓存路径过长提示并保留原 SSH 档案。',source('features/compute/ssh-connection-types.ts','terminal_runtime_path_too_long:'));
   const applyJson=source('features/compute/ProjectAuthorizationForm.tsx','onClick={applyJson}');
   add('app.projNew','app.projNew','应用 JSON','action','高级 JSON 授权缺少绝对输入目录','点击后显示缺失输入目录的字段错误，保留可编辑的授权草稿。',applyJson);
   add('app.projNew','app.projNew','应用 JSON','action','高级 JSON 授权有效','将 JSON 中的名称和授权范围同步到表单。用户仍可核对并决定是否保存。',applyJson);
@@ -295,9 +296,11 @@ export function reviseResources(graph) {
   add('app.rt.existing','app.rt.existing','跳过这个脚本','input','已选候选脚本。','清除该候选，回到同一路线的未选表单。',tool('跳过这个脚本'));
 
   // Remap baseline receipts for rows replaced or split by the current controls.
+  const results = marker => source('features/cluster/ClusterResults.tsx', marker);
   const migrated = new Map([
     ['frontend/features/tools/SkillsWorkbench.tsx:55',skills('data-testid="scientific-resources-error"')],
     ['frontend/features/compute/ComputeResourceConsole.tsx:88',resources('nextError={reference:')],
+    ['frontend/features/compute/ComputeResourceConsole.tsx:142',resources("'compute_console_target_changed'")],
     ['frontend/features/compute/ComputeResourceConsole.tsx:160',resources('const refreshStatus=')],
     ['frontend/features/compute/ComputeResourceConsole.tsx:165',resources('<Notice severity="warning" data-testid="compute-console-read-error"')],
     ['frontend/features/compute/ComputeResourceConsole.tsx:166',resources('<ErrorState title={\'无法读取计算资源状态。\'+readReference}')],
@@ -308,6 +311,13 @@ export function reviseResources(graph) {
     ['frontend/features/terminal/SharedTerminalPanel.tsx:177',source('features/terminal/SharedTerminalPanel.tsx','const selected=compatible.find')],
     ['frontend/features/compute/ResourceWorkspaceReview.tsx:66',workspace('data-testid="resource-workspace-resolved"')],
     ['frontend/features/compute/ResourceWorkspaceReview.tsx:58',workspace("stage='handoff';setPending(stage)")],
+    ['frontend/features/compute/ComputeConnectionChooser.tsx:114',connections("operationErrorMessage(loginAfter?'compute.profile-save-and-login'")],
+    ['frontend/app/App.tsx:594',source('app/App.tsx',"operationFailed('environment.save-json',error)")],
+    ['frontend/app/App.tsx:933',source('app/App.tsx',"connectionMode:options?.plain?'plain':'managed'")],
+    ['frontend/features/cluster/ClusterRunPage.tsx:198',source('features/cluster/ClusterRunPage.tsx',"await perform(submitting?'run.cluster-submit'")],
+    ['frontend/features/cluster/ClusterResults.tsx:24',collect],
+    ['frontend/features/cluster/ClusterResults.tsx:31',results('onClick={()=>void inspect(f)}')],
+    ['frontend/features/terminal/SharedTerminalPanel.tsx:223',source('features/terminal/SharedTerminalPanel.tsx',"const edgeId='terminal.attach'")],
   ]);
   const relevant=/^(ops|term|setup)\.|^app\.(settings|account|model|pkg|packages|rt|resourceTool|cli|updates|updateAccess|skills|skillSharing)/;
   for (const state of graph.states.filter(s=>relevant.test(s.id))) {
@@ -321,7 +331,16 @@ export function reviseResources(graph) {
       if (old==='frontend/features/compute/ComputeConnectionChooser.tsx:154')
         item.src=connections(edge.button==='保存并登录'?'data-testid="compute-save-login"':'type="submit" variant={draft.kind');
       else if (old==='frontend/app/App.tsx:1480') item.src=source('app/App.tsx',edge.button==='终端'?'aria-controls="workspace-terminal"':'data-testid="toggle-bottom-panel"');
+      else if (old==='frontend/features/cluster/ClusterResults.tsx:18')
+        item.src=results(edge.button==='回收成功'?'if(current())setCollection(result)':'catch(error){if(current())onError(error)');
+      else if (old==='frontend/features/cluster/ClusterResults.tsx:20')
+        item.src=results(edge.button==='读取完成'?'setPreview(value)':'catch(error){if(latest())onError(error)');
       else if (migrated.has(old)) item.src=migrated.get(old);
+    }
+  }
+  for (const id of ['ops.clusterRun','ops.clusterRun.results']) {
+    for (const edge of owner.get(id).edges.filter(row => row.button === '回收结果')) {
+      for (const entry of edge.cases) entry.when='原作业处于终态，原服务已连接且有写入权限。';
     }
   }
 }

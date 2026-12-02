@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {formatOperationReference} from '../../contracts/frontend/operation-diagnostics.mjs';
+import packageMetadata from '../../package.json' with {type:'json'};
 import {createDiagnostic,diagnosticContext} from '../../frontend/features/diagnostics/ui-diagnostics.mjs';
 import {diagnosticRepairRequest} from '../../frontend/features/diagnostics/repair-request.mjs';
 import {diagnosticComponents} from '../helpers/diagnostic-components.mjs';
@@ -7,7 +9,8 @@ import {agentHarness,conversation,deferred,memoryStorage} from '../helpers/agent
 import {appWorkerHarness} from '../helpers/app-worker-hooks.mjs';
 
 const task={id:'workflow',provider:'deepseek',threadId:'original',parameterRevision:3,parameters:{engine:'pydyn.md',inputs:{script:'input/run.py'}},deployment:{revision:2,config:{target:'local',targetId:'env',projectId:'project'},prepared:{artifactId:'run'}}};
-const record=()=>createDiagnostic('ModuleNotFoundError: sample; api_key=sk-synthetic-secret',diagnosticContext(task,task.deployment.config,'execute','run'));
+const operationReference=formatOperationReference(packageMetadata.version,'deployment.execute');
+const record=()=>createDiagnostic('ModuleNotFoundError: sample; api_key=sk-synthetic-secret',diagnosticContext(task,task.deployment.config,'execute','run'),'error',operationReference);
 
 test('repair draft separates original diagnostic, new input revision and exact matching run without inventing a receipt',()=>{
  const original=record(),current={...task,parameterRevision:4,parameters:{...task.parameters,temperature:325},execution:{artifactId:'run',phase:'unknown'}};
@@ -15,6 +18,7 @@ test('repair draft separates original diagnostic, new input revision and exact m
  assert.equal(request.provider,'deepseek');assert.equal(request.threadId,'original');assert.equal(request.taskId,'workflow');assert.equal(request.autoSend,undefined);
  assert(!request.text.includes('sk-synthetic-secret'));assert(!request.text.includes('never-include-other-run'));
  const body=JSON.parse(request.text.slice(request.text.indexOf('{')));
+ assert.equal(body.diagnostic.operationReference,operationReference);
  assert.equal(body.diagnostic.context.parameterRevision,3);assert.equal(body.currentDraft.parameterRevision,4);assert.equal(body.diagnostic.context.inputParameters.inputs.script,'input/run.py');assert.equal(body.currentDraft.execution.phase,'unknown');assert.equal(body.runDetailsLoaded,false);assert.equal(body.run,null);
  const exact=diagnosticRepairRequest(original,current,{id:'run',snapshots:[{name:'run.py',sha256:'a'.repeat(64)}],status:'failed',exit:{code:1}});
  assert(exact.text.includes('a'.repeat(64)));assert(exact.text.includes('不重复提交'));

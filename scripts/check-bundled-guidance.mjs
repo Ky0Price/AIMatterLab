@@ -11,8 +11,11 @@ import {checkProductName, checkSkillContracts} from './check-skill-contracts.mjs
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 const prompt = 'agent/context/AGENTS.md';
 const mapPath = 'agent/skills/scientific-skill-map.json';
+const uiGuideModule = 'agent/context/user-interface-guide.mjs';
+const uiGuideIndex = 'agent/context/user-interface-guide.json';
 const guidanceModules = [
   prompt, mapPath,
+  uiGuideModule, uiGuideIndex, 'contracts/frontend/operation-diagnostics.mjs',
   'agent/context/agent-settings.mjs', 'agent/context/interaction-mode.mjs',
   'agent/context/private-task-context.mjs', 'agent/context/task-turn-context.mjs',
   'backend/main/tools/public-software-docs.mjs',
@@ -141,6 +144,21 @@ async function readBundledRoutes({Service, map, documents, bundledRoot, studioRo
   return {routes: routes.length, mixedRoutes: mixed.length, documents: observed.size, skillInventorySha256: sha256(JSON.stringify(manifest))};
 }
 
+async function checkUserInterfaceGuide(root, version) {
+  const {lookupUserInterfaceGuide} = await import(pathToFileURL(path.join(root, uiGuideModule)).href);
+  const digest = sha256(fs.readFileSync(path.join(root, uiGuideIndex)));
+  const reference = version + '@conversation.rename';
+  const result = await lookupUserInterfaceGuide({operation_id: reference});
+  assert.equal(result.status, 'passed', 'Cannot look up the displayed UI diagnostic ' + reference);
+  assert.equal(result.source.app_version, version, 'UI knowledge is from another app version');
+  assert.equal(result.source.index_sha256, digest, 'UI lookup used a different state-machine index');
+  assert(result.results.some(entry => entry.action?.operation_reference === reference), 'UI lookup did not identify the rename operation');
+  const home = await lookupUserInterfaceGuide({query: '从首页怎么新建 SSH 连接到集群？', limit: 1});
+  assert(home.results[0]?.state.id === 'app.home' && home.results[0]?.action?.to_state.id === 'ops.chooser.sshEditor',
+    'UI help did not return the direct homepage action for a new SSH connection');
+  return {revision: result.source.revision, indexSha256: digest};
+}
+
 export async function verifyGuidanceSource(projectDir = projectRoot) {
   const bundledRoot = path.join(projectDir, 'agent/builtin-skills');
   const documents = inventory(bundledRoot);
@@ -148,7 +166,9 @@ export async function verifyGuidanceSource(projectDir = projectRoot) {
   const contracts = checkSkillContracts({projectDir, map, documents});
   const receipts = await isolatedCheck(temporary => readBundledRoutes({Service: ScientificSkills, map, documents, bundledRoot,
     studioRoot: projectDir, workerSource: path.join(projectDir, 'backend/worker'), temporary}));
-  return {...contracts, ...receipts};
+  const {version} = JSON.parse(fs.readFileSync(path.join(projectDir, 'package.json')));
+  const userInterfaceGuide = await checkUserInterfaceGuide(projectDir, version);
+  return {...contracts, ...receipts, userInterfaceGuide};
 }
 
 /** Run the packaged reader against the delivered skill tree and worker files. */
@@ -169,6 +189,7 @@ export async function verifyBundledGuidance({projectDir = projectRoot, appOutDir
   }
   const {dshToolAllowed} = await import(pathToFileURL(path.join(resources, 'studio-dsh/agent/providers/dsh-policy.mjs')).href);
   assert(dshToolAllowed('submit_compute_run', false) && !dshToolAllowed('submit_run', false), 'Standalone DSH compute visibility differs from the desktop contract');
+  assert(dshToolAllowed('lookup_user_interface_guide', false), 'Ordinary DSH chat cannot look up UI help');
   return isolatedCheck(async temporary => {
     const studioRoot = path.join(temporary, 'app');
     // Node outside Electron cannot import ASAR modules. Load the exact extracted
@@ -192,7 +213,8 @@ export async function verifyBundledGuidance({projectDir = projectRoot, appOutDir
     const receipts = await readBundledRoutes({Service, map, documents, bundledRoot, studioRoot,
       workerSource: path.join(resources, 'app.asar.unpacked/worker'), temporary, packaged: true,
       releaseToolSources});
-    return {version, promptSha256: sha256(readAsar(prompt)), guidanceFiles: guidanceModules.length, skillFiles: documents.size, ...contracts, ...receipts};
+    const userInterfaceGuide = await checkUserInterfaceGuide(studioRoot, version);
+    return {version, promptSha256: sha256(readAsar(prompt)), guidanceFiles: guidanceModules.length, skillFiles: documents.size, ...contracts, ...receipts, userInterfaceGuide};
   });
 }
 

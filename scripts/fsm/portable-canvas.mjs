@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 export const canvasFile='developer/frontend-state-machine.html';
+export const guideFile='agent/context/user-interface-guide.json';
 export const baselineFile='docs/development/frontend-state-machine-20261201.json';
 export const operationFile='contracts/frontend/operation-edges.json';
 export const readSource=file=>fs.readFileSync(path.join(root,file),'utf8').replaceAll('\r\n','\n');
@@ -12,8 +13,9 @@ export const hash=value=>createHash('sha256').update(value).digest('hex');
 const packageMetadata=()=>JSON.parse(readSource('package.json'));
 export const appVersion=()=>packageMetadata().version;
 
-const modelFiles=[baselineFile,operationFile,'scripts/fsm/build-canvas.mjs','scripts/fsm/canvas.html',
-  'scripts/fsm/portable-canvas.mjs','scripts/fsm/revise-resources.mjs','scripts/fsm/revise-shell.mjs','scripts/fsm/revise-task.mjs'];
+const modelFiles=[baselineFile,operationFile,'contracts/frontend/operation-diagnostics.mjs','scripts/fsm/build-canvas.mjs','scripts/fsm/canvas.html',
+  'scripts/fsm/portable-canvas.mjs','scripts/fsm/revise-resources.mjs','scripts/fsm/revise-shell.mjs','scripts/fsm/revise-task.mjs',
+  'scripts/fsm/user-interface-guide.mjs'];
 
 export function frontendModules(directory='frontend') {
   return fs.readdirSync(path.join(root,directory),{withFileTypes:true}).flatMap(item=>{
@@ -35,7 +37,7 @@ export function portableInputsDigest(digest,version=appVersion()) {
 }
 
 // CI verifies tracked inputs without fetching the historical source baseline.
-// The full --portable --check rebuild also compares generated output byte for byte.
+// The full --portable --check rebuild compares both generated outputs byte for byte.
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   try {
     const prefix='const {graph,evidence={}}=';
@@ -47,9 +49,12 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
     if(graph.version!==version||graph.sourceDigest!==digest||graph.portableInputsDigest!==portableInputsDigest(digest,version)){
       throw Error('The frontend inputs differ from the checked-in canvas.');
     }
+    if(graph.userInterfaceGuideDigest!==hash(fs.readFileSync(path.join(root,guideFile)))){
+      throw Error('The generated UI guide differs from the checked-in canvas.');
+    }
     console.log('FRONTEND_FSM_INPUTS_OK '+graph.revision);
   } catch(error) {
-    console.error(`${canvasFile}: ${error.message}\nRun pnpm run build:frontend-fsm and include the regenerated canvas.`);
+    console.error(`${canvasFile}: ${error.message}\nRun pnpm run build:frontend-fsm and include the regenerated outputs.`);
     process.exitCode=1;
   }
 }

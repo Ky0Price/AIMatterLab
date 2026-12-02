@@ -1257,7 +1257,8 @@ export function App(){
  function jobConversationLink(location:Job['location'],id:string){
   const observed=recordObservations[location];
   if(!observed.loaded||observed.sourceChanged)return null;
-  const conversation=boundJobConversation({location,run:{id}},agentTasks,conversations,observed.sourceId);
+  const run=(location==='cluster'?visibleClusterRuns:visibleRuns).find(row=>row.id===id)??{id};
+  const conversation=boundJobConversation({location,run},agentTasks,conversations,observed.sourceId,managedPending?undefined:managed.runConversations);
   return conversation?<Button data-testid="detail-origin-conversation" onClick={()=>void chooseConversation(conversation)}><MessageSquare size={15}/>{t('返回会话')} · {conversation.name}</Button>:null;
  }
  const retainedTask=agentTasks.find(task=>task.id===selectedConversationRef.current?.taskId);

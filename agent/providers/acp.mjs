@@ -8,6 +8,7 @@ import {providerRuntime} from '../../desktop/platform/provider-runtime.mjs';
 import {sanitizeTranscript,sanitizeProtocolTranscript,createTranscriptStream} from '../../contracts/agent/transcript-sanitizer.mjs';
 import {SCIENTIFIC_TOOL_ACCESS} from '../tools/private-cv-access.mjs';
 import {sharedTerminalToolAllowed} from '../tools/definition-scope.mjs';
+import {userInterfaceGuideDefinition} from '../context/user-interface-guide.mjs';
 import {selectedImageInput} from '../sessions/chat-attachments.mjs';
 const safeTool=/^(?:mcp__)?gpusampling(?:__|[.:/])([a-z_]+)$/;
 export function toolName(value){const match=String(value||'').match(safeTool);return match?match[1]:String(value||'');}
@@ -141,10 +142,11 @@ export class AcpBridge extends EventEmitter{
   const turnId=this.activeTurns.get(p.sessionId);
   if(method==='session/request_permission'){
    const call=p.toolCall||{},name=call._meta?.toolName||call._meta?.claudeCode?.toolName||call.title;
-   const science=safeTool.test(String(name||''))||call._meta?.serverId==='gpusampling'&&(Object.hasOwn(SCIENTIFIC_TOOL_ACCESS,String(name||''))||sharedTerminalToolAllowed(name));
+   const studioTool=safeTool.test(String(name||''))||call._meta?.serverId==='gpusampling'&&
+    (Object.hasOwn(SCIENTIFIC_TOOL_ACCESS,String(name||''))||sharedTerminalToolAllowed(name)||name===userInterfaceGuideDefinition.name);
    const option=(p.options||[]).find(o=>o.kind==='allow_once');
    const publicWeb=['WebSearch','SearchWeb','FetchURL','web_search','web_fetch'].includes(name)&&!call._meta?.serverId&&call.kind!=='execute';
-   if((science||publicWeb)&&option){
+   if((studioTool||publicWeb)&&option){
     this.send({id,result:{outcome:{outcome:'selected',optionId:option.optionId}}});return;
    }
    // A question is the only non-MCP permission that can be shown to the user.

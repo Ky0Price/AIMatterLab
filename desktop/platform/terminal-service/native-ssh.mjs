@@ -340,7 +340,9 @@ export async function openNativeSsh({ pty, plan, onPrivate, onLost, assertCurren
       exits.clear();
     });
   } catch (error) {
-    const code = error.code === 'ssh_connection_changed' ? error.code : 'ssh_client_unavailable';
+    const code = error?.code === 'ssh_connection_changed' ? error.code
+      : /^Failed to load conpty\.dll, error code: 206$/.test(error?.message)
+        ? 'terminal_runtime_path_too_long' : 'terminal_start_failed';
     terminate(code);
     throw fault(code);
   }

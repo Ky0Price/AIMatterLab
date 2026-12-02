@@ -42,6 +42,42 @@ test('persistent badges reflect only the exact source and conversation while tur
  assert.equal(reloaded.badges[0].label,'Renamed A');assert.equal(reloaded.badges[0].color,colors[0]);assert.equal(reloaded.badges[0].status,'offline');
  assert.equal(index.runKind(two,'s1','shared-id'),undefined);
 });
+test('ordinary-chat job links project only confirmed authorized owners onto exact or compatible sources',()=>{
+ const index=createConversationActivity({catalog:storage(),now:()=>200});
+ const record=(scope,sourceId,runId,confirmed=true)=>index.recordRun({scope,sourceId,runId,kind:'cluster-run',resourceId:'fixture',
+  observation:confirmed?{id:runId,kind:'cluster-run',status:'succeeded'}:undefined,observationStartedAt:1});
+ const chat={...one,taskId:null};
+ record(chat,'original','same-id');
+ record({...chat,projectId:'revoked'},'original','same-id');
+ record({...chat,threadId:'other'},'different','same-id');
+ record(chat,'original','unverified',false);
+ record(one,'original','workflow');
+ const expected={provider:'codex',threadId:chat.threadId,projectId:'p',sourceId:'original',kind:'cluster-run',runId:'same-id'};
+ const permits=row=>row.projectId==='p'&&row.threadId===chat.threadId;
+ assert.deepEqual(index.runConversations(permits,[{id:'replacement',readSourceIds:['original']},{id:'unrelated'}]),[
+  expected,{...expected,sourceId:'replacement'},
+ ]);
+});
+test('a newer original-job observation clears a stale queued badge without clearing other jobs',()=>{
+ const index=createConversationActivity({catalog:storage(),now:()=>200});
+ const chat={...one,taskId:null};
+ index.acquired(chat,a);
+ index.recordRun({scope:chat,sourceId:'original',runId:'owned',kind:'cluster-run'});
+ const queued={id:'owned',projectId:'p',scheduler:'slurm',jobId:'2',status:'queued',updatedAt:100};
+ const terminal={...queued,status:'succeeded',updatedAt:190,observedAt:189};
+ const current={id:'current',profileId:a.profileId,connected:true,runs:[terminal]};
+ const original={id:'original',profileId:a.profileId,connected:true,runs:[queued]};
+ const input={resources:[a],sources:[original,current],historicalRunSources:[{id:'current',readSourceIds:['original']}]};
+ const badge=state=>index.snapshot(state).conversations[0].badges[0];
+ assert.equal(badge(input).status,'idle');
+ assert.equal(badge(input).observedAt,189);
+ assert.equal(badge({...input,historicalRunSources:[]}).status,'queued');
+ for(const replacement of [{...terminal,projectId:'other'},{...terminal,jobId:'3'},{...terminal,scheduler:null},{...terminal,updatedAt:90,observedAt:90}])
+  assert.equal(badge({...input,sources:[original,{...current,runs:[replacement]}]}).status,'queued');
+ assert.equal(badge({...input,sources:[original,{...current,connected:false}]}).status,'queued');
+ index.recordRun({scope:chat,sourceId:'original',runId:'other-owned',kind:'cluster-run'});
+ assert.equal(badge({...input,sources:[{...original,runs:[queued,{...queued,id:'other-owned',jobId:'4'}]},current]}).status,'queued');
+});
 test('terminal grant follows the verified project and target, schedule delegation originates in the original user turn',()=>{
  const catalog=storage(),access=managedProjectAccess({catalog}),grants=createScheduleDelegations(catalog),resource={...a,targetFingerprint:'target'};
  access.set('p',resource,true);assert.equal(access.includes('p',resource),true);assert.equal(access.includes('other',resource),false);assert.equal(access.includes('p',{...resource,targetFingerprint:'changed'}),false);

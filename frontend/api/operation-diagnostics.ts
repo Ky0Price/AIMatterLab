@@ -1,4 +1,5 @@
 import type {FrontendErrorRequest} from '../../contracts/dto/diagnostics';
+import {formatOperationReference} from '../../contracts/frontend/operation-diagnostics.mjs';
 import {version} from '../../package.json';
 import type operationEdges from '../../contracts/frontend/operation-edges.json';
 import {invoke} from './studio';
@@ -19,7 +20,7 @@ export function markOperationError(edgeId: OperationId, error: unknown): Error {
  const diagnostic = new Error(message,{cause:error});
  diagnostic.name = original?.name ?? 'Error';
  diagnostic.stack = original?.stack;
- references.set(diagnostic,`${version}@${edgeId}`);
+ references.set(diagnostic,formatOperationReference(version,edgeId));
  if(typeof window!=='undefined'&&window.studio){
   const request: FrontendErrorRequest = {edgeId,message:message.slice(0,16_384)};
   void invoke('diagnostics.frontendError',request).catch(()=>{});

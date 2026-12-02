@@ -9,9 +9,40 @@ import time
 import unittest
 from unittest.mock import patch
 
-from studio_worker.compute.local_resources import allocation_devices, delegated_root
+from studio_worker.compute.local_resources import _limit_swap, allocation_devices, delegated_root
 from studio_worker.compute.service import Service
 from studio_worker.transport.routes import dispatch
+
+
+class LocalSwapLimitTest(unittest.TestCase):
+    def test_swap_limit_is_set_to_zero_when_the_kernel_offers_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            group = Path(folder)
+            swap = group / "memory.swap.max"
+            swap.write_text("max\n")
+            _limit_swap(group)
+            self.assertEqual(swap.read_text(), "0")
+
+    def test_swap_limit_requires_kernel_readback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            group = Path(folder)
+            (group / "memory.swap.max").write_text("max\n")
+            with patch.object(Path, "write_text", return_value=1):
+                with self.assertRaisesRegex(ValueError, "did not confirm the requested zero swap limit"):
+                    _limit_swap(group)
+
+    def test_missing_swap_limit_requires_confirmed_zero_host_swap(self):
+        with tempfile.TemporaryDirectory() as folder:
+            group = Path(folder)
+            meminfo = group / "meminfo"
+            with patch("studio_worker.compute.local_resources._MEMINFO", meminfo):
+                for contents in ("SwapTotal: 65536 kB\n", "MemTotal: 1024 kB\n"):
+                    with self.subTest(contents=contents), self.assertRaisesRegex(ValueError, "needs a cgroup swap limit"):
+                        meminfo.write_text(contents)
+                        _limit_swap(group)
+                meminfo.write_text("MemTotal: 1024 kB\nSwapTotal: 0 kB\n")
+                _limit_swap(group)
+            self.assertFalse((group / "memory.swap.max").exists())
 
 
 class LocalComputePolicyTest(unittest.TestCase):
@@ -142,9 +173,12 @@ class LocalComputePolicyTest(unittest.TestCase):
             "group=Path('/sys/fs/cgroup')/next(row[3:].lstrip('/') for row in Path('/proc/self/cgroup').read_text().splitlines() if row.startswith('0::'))\n"
             "try:\n (group/'memory.max').write_text('max')\nexcept PermissionError:\n protected=True\nelse:\n protected=False\n"
             "assert protected,'workload changed its own limit'\n"
-            "child=subprocess.run([sys.executable,'-c','x=bytearray(192*1024**2)'])\n"
+            "child=subprocess.run([sys.executable,'-c',\"x=bytearray(192*1024**2); x[::4096]=b'x'*(len(x)//4096)\"])\n"
+            "def swap_limit(path):\n"
+            " try:\n  return (path/'memory.swap.max').read_text().strip()\n except FileNotFoundError:\n  return None\n"
             "facts={'cpu':(group/'cpu.max').read_text().strip(),'memory':(group/'memory.max').read_text().strip(),"
-            "'project_memory':(group.parent/'memory.max').read_text().strip(),'child_exit':child.returncode,'path':str(group)}\n"
+            "'project_memory':(group.parent/'memory.max').read_text().strip(),'child_exit':child.returncode,'path':str(group),"
+            "'swap':swap_limit(group),'project_swap':swap_limit(group.parent)}\n"
             "Path('observed.json').write_text(json.dumps(facts))\n"
             "os.execv(sys.executable,[sys.executable,*sys.argv[1:]])\n")
         python_wrapper.chmod(0o755)
@@ -172,4 +206,6 @@ class LocalComputePolicyTest(unittest.TestCase):
         observed=json.loads((Path(run["directory"])/"results"/"observed.json").read_text())
         self.assertEqual((observed["cpu"], observed["memory"], observed["project_memory"],observed["child_exit"]),
                          ("100000 100000",str(64*1024**2),str(128*1024**2),-9))
+        self.assertIn(observed["swap"], ("0", None))
+        self.assertEqual(observed["swap"], observed["project_swap"])
         self.assertFalse(Path(observed["path"]).exists())

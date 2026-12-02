@@ -751,6 +751,7 @@ const english:Record<string,string> = {
 "本机终端运行文件不可用。请重新打开软件后核对此连接。":"Local terminal runtime files are unavailable. Restart the application and check this connection.",
 "本机终端缓存受到低权限目录限制，登录程序无法启动。连接设置已保留；请正常启动修复版后重试。":"The local terminal cache is restricted by a low integrity directory and sign-in cannot start. Connection settings are retained. Start the fixed version normally and try again.",
 "无法核验本机终端的运行权限。连接设置已保留，请正常启动软件后重试。":"Local terminal execution permissions could not be verified. Connection settings are retained. Start the application normally and try again.",
+"Windows ConPTY 终端的本地缓存路径过长。请使用路径较短的本地 Windows 用户配置后重试，SSH 连接设置已保留。":"The Windows ConPTY cache path is too long. Use a Windows user profile with a shorter local path and try again. Saved SSH settings are preserved.",
 "本机登录终端未能启动。请核对连接设置后重试。":"The local sign-in terminal could not start. Review connection settings and try again.",
 "保存的连接已变化。请编辑原连接并核对后再登录。":"The saved connection changed. Edit and review the original connection before signing in.",
 "保存的连接已不存在。请刷新连接列表。":"The saved connection no longer exists. Refresh the connection list.",

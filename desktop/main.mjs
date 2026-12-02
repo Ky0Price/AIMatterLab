@@ -61,6 +61,7 @@ import {createToolWorkflowController,registerToolWorkflowRoutes} from '../backen
 import {createRoadmapController} from '../backend/main/workspace/roadmap-execution.mjs';
 import {createRoadmapNotifications} from '../backend/main/workspace/roadmap-notifications.mjs';
 import {softwareDocDefinitions,softwareDocs as lookupSoftwareDocs} from '../backend/main/tools/public-software-docs.mjs';
+import {lookupUserInterfaceGuide,userInterfaceGuideDefinition} from '../agent/context/user-interface-guide.mjs';
 import {readReleaseToolSources} from '../agent/skills/release-tool-catalog.mjs';
 import {toolGuidanceTarget} from '../backend/main/compute/tool-guidance-target.mjs';
 import {explicitSetupStage} from '../agent/skills/explicit-setup-stage.mjs';
@@ -143,6 +144,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here,'..');
 const toolSourceCatalog=app.isPackaged?path.join(process.resourcesPath,'tool-sources.json'):path.join(root,'installation','tool-sources.json');
 const softwareDocs=(name,args)=>lookupSoftwareDocs(name,args,undefined,toolSourceCatalog);
+const userInterfaceGuide={definition:userInterfaceGuideDefinition,lookup:lookupUserInterfaceGuide};
 let releaseToolSources=[];
 try{releaseToolSources=readReleaseToolSources(toolSourceCatalog);}catch{ /* The public catalog reports an unavailable release file. */ }
 if(process.platform==='win32'&&app.isPackaged)app.setAppUserModelId('science.gpusampling.studio');
@@ -200,7 +202,7 @@ const subscriptionRuntime=createCodexSubscriptionRuntime({root:codexRoot,runtime
  onEnvPrompt:prompt=>emit('studio:event',{method:'studio/codexEnvImport',params:{prompt}})});
 const createCodex=(host=createCodexSubscriptionRuntime({root:codexRoot,runtime:codexRuntime,sharedEnvImport:subscriptionRuntime.envImport}))=>
   new CodexBridge({strictIsolation:true,isolationRoot:codexRoot,host,approvalMode:()=>agentApprovalMode(settings)});
-const codex=createCodex(subscriptionRuntime), worker = new WorkerClient({host:computeRuntime,resourceSource:workerSource});
+const codex=createCodex(subscriptionRuntime), worker = new WorkerClient({host:computeRuntime,resourceSource:workerSource,userInterfaceGuide});
 bindBundledWorkerRuntimeId(worker,workerSource);
 const resourceRouting=createAgentResourceRouting({worker,terminal:()=>terminalMcp,resource:()=>computeResource,sharedTerminal:()=>sharedTerminal,agents:()=>agents,service:()=>sshService,managed:()=>managedResources,taskSource:scope=>taskWorkerSource(taskRecords?.bound(scope.provider,scope.threadId))});
 const previousSkillRoot=path.join(app.getPath('userData'),'project-skills');
@@ -687,7 +689,7 @@ const desktopAgentTools={
  },
 };
 const conversationDraft=createConversationDraftTool({records:taskRecords,assertScope:scope=>workflowContext.assertScope(scope)});
-terminalMcp=new TerminalMcp({terminal:sharedTerminal,projectSkills,scientificSkills,publicDocs:{definitions:softwareDocDefinitions,call:softwareDocs},guard:()=>worker.authoringGuard,desktopTools:desktopAgentTools,
+terminalMcp=new TerminalMcp({terminal:sharedTerminal,projectSkills,scientificSkills,publicDocs:{definitions:softwareDocDefinitions,call:softwareDocs},userInterfaceGuide,guard:()=>worker.authoringGuard,desktopTools:desktopAgentTools,
  workerTools:workerToolBridge({connection:scope=>resourceRouting.scopedWorkerConnection(scope),
   conversationDraft}),runScope:runToolScope,captureScope:scope=>agents.captureToolScope(scope)});
 await terminalMcp.start();

@@ -399,6 +399,11 @@ def dispatch(service, method, path, data, admin=False):
         options = run_action_options(data, cancel=action == 'cancel') if action != 'validate' else {}
         return getattr(service.clusters, action)(data["run_id"], **options)
     if path=="/api/cluster/status":
+        schedules = getattr(service, 'managed_schedules', None)
+        if admin and schedules is not None:
+            # The desktop's explicit job check observes the original parent
+            # before its monitor is due without claiming a scheduled round.
+            return service.clusters.poll(data["run_id"], managed=schedules.explicit_parent_inspect)
         return service.clusters.poll(data["run_id"])
     if path=='/api/cluster/observation':
         run = service.clusters.raw(leaf(data['run_id']))

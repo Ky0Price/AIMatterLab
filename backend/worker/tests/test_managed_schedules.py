@@ -215,6 +215,30 @@ class ManagedScheduleTest(unittest.TestCase):
         self.assertEqual(self.clusters.raw(draft['id'])['status'], 'ready')
         self.assertEqual(self.schedules.list({'sourceId': 'source-a'}), [])
 
+    def test_desktop_job_check_reconciles_original_run_before_monitor_is_due(self):
+        draft = self.draft(self.profile['id'], 'managed-desktop-check')
+        queued = self.submit_managed(self.managed_submit_request(draft))
+        plan = self.schedules.list({'sourceId': 'source-a'})[0]
+        request = {'run_id': queued['id']}
+        self.terminal.add(queued['id'])
+        # The job's exit receipt is authoritative when queue history is unavailable.
+        self.wrong_identity = True
+        self.calls.clear()
+        self.assertEqual(dispatch(self.service, 'POST', '/api/cluster/observation', request, True)['status'], 'queued')
+        self.assertEqual(dispatch(self.service, 'POST', '/api/cluster/status', request, False)['status'], 'queued')
+        self.assertFalse(self.calls)
+
+        observed = dispatch(self.service, 'POST', '/api/cluster/status', request, True)
+        self.assertEqual((observed['id'], observed['job_id'], observed['status']),
+                         (queued['id'], queued['job_id'], 'succeeded'))
+        self.assertEqual(observed['exit']['exit_code'], 0)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.clusters.raw(queued['id'])['status'], 'succeeded')
+        self.assertEqual(dispatch(self.service, 'POST', '/api/cluster/log', request, True)['text'], 'hello\n')
+        unchanged = self.status(plan)
+        self.assertEqual((unchanged['count'], unchanged['nextAt'], unchanged['history']), (0, plan['nextAt'], []))
+        self.assertEqual(len(self.submissions), 2)
+
     @unittest.skipUnless(os.name == 'posix', 'Exercise the worker MCP endpoint in its supported POSIX environment')
     def test_direct_mcp_rejects_managed_submit_metadata_before_dispatch(self):
         from studio_worker.transport.server import mcp_tool_call
@@ -480,7 +504,10 @@ class ManagedScheduleTest(unittest.TestCase):
             self.assertIn(self.parent['id'].encode(), batch)
             self.assertEqual(json.load(tar.extractfile('.studio/schedule.json'))['scope'], self.scope)
         self.assertLessEqual(timeout, 45)
+        calls_before_check = len(self.calls)
         self.assertEqual(self.clusters.poll(child_id)['status'], 'queued')
+        self.assertEqual(dispatch(self.service, 'POST', '/api/cluster/status', {'run_id': child_id}, True)['status'], 'queued')
+        self.assertEqual(len(self.calls), calls_before_check)
         with self.assertRaises(PermissionError):
             self.clusters.cancel(child_id)
         stopped = self.schedules.stop(self.request(plan))

@@ -68,7 +68,11 @@ export interface MonitorNotice {
  provider:AgentProvider;threadId:string;jobId:string|null;status:string;observedAt:number|null;count:number;maxRuns:number;
  delegationExhausted:boolean;createdAt:number;acknowledgedAt:number|null;
 }
+export interface ManagedRunConversation {
+ provider:AgentProvider;threadId:string;projectId:string;sourceId:string;kind:'run'|'cluster-run';runId:string;
+}
 export interface ManagedSnapshot {
  notices?:MonitorNotice[];
+ runConversations?:ManagedRunConversation[];
   resources:ManagedResource[];conversations:ConversationActivity[];sources:ManagedSource[];
 }

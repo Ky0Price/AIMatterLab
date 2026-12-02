@@ -16,6 +16,7 @@ import {createResourceToolController} from '../backend/main/compute/resource-too
 import {resourceSessionWorkspaceTool} from '../backend/main/workspace/resource-workspace.mjs';
 import {ProjectSkills} from '../agent/skills/project-skills.mjs';
 import {softwareDocDefinitions} from '../backend/main/tools/public-software-docs.mjs';
+import {userInterfaceGuideDefinition} from '../agent/context/user-interface-guide.mjs';
 
 const documentedControls = [
   ['studio-compute-workflow/SKILL.md', 'frontend/features/terminal/SshConnectionPanel.tsx', ['登录完成，交由 AIMatterLab 管理','交由 AIMatterLab 管理']],
@@ -90,7 +91,7 @@ export function checkSkillContracts({projectDir, map, documents}) {
   const desktopNames = [...MaterialsProject.prototype.tools(), baseWorkspaceTool, copyProjectInputsTool, ...workflowInputSourceTools, currentPairTool].map(tool => tool.name);
   for (const match of read('desktop/main.mjs').matchAll(/const\s+(?:proposalTool|privateReader)\s*=\s*\{\s*name\s*:\s*["']([^"']+)["']/g)) desktopNames.push(match[1]);
   const knownTools = new Set([...workerNames, ...desktopNames].filter(name => Object.hasOwn(SCIENTIFIC_TOOL_ACCESS, name)));
-  for (const tool of [...managedTools,...createResourceToolController({}).tools(),resourceSessionWorkspaceTool,...ProjectSkills.prototype.tools(),...softwareDocDefinitions]) knownTools.add(tool.name);
+  for (const tool of [...managedTools,...createResourceToolController({}).tools(),resourceSessionWorkspaceTool,...ProjectSkills.prototype.tools(),...softwareDocDefinitions,userInterfaceGuideDefinition]) knownTools.add(tool.name);
   const routes = new Map(map.functions.map(route => [route.id, route]));
   for (const route of routes.values()) {
     checkProductName([route.title, route.status, route.adaptation].join(' '), route.id);

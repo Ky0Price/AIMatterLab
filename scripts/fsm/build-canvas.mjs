@@ -6,10 +6,12 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
-import {appVersion,baselineFile,canvasFile,frontendModules,hash,operationFile,portableInputsDigest,readSource as read,sourceDigest} from './portable-canvas.mjs';
+import {operationBindings,operationTransitionKey,parseOperationReference} from '../../contracts/frontend/operation-diagnostics.mjs';
+import {appVersion,baselineFile,canvasFile,guideFile,frontendModules,hash,operationFile,portableInputsDigest,readSource as read,sourceDigest} from './portable-canvas.mjs';
 import {reviseShell} from './revise-shell.mjs';
 import {reviseTask} from './revise-task.mjs';
 import {reviseResources} from './revise-resources.mjs';
+import {projectUserInterfaceGuide,serializeUserInterfaceGuide} from './user-interface-guide.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const base=JSON.parse(read(baselineFile));
@@ -125,21 +127,16 @@ for(const s of graph.states){
     graph.variantToState[v.id]=s.id;v.order=variants++;source(v.src);
   }
 }
-const transitionKey=({from,kind,button,to})=>JSON.stringify([from,kind,button,to]);
-const operationBindings=new Map();
-for(const [id,transition] of Object.entries(JSON.parse(read(operationFile)))) {
-  assert(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/.test(id),'Invalid frontend operation ID '+id);
-  const key=transitionKey(transition);
-  assert(!operationBindings.has(key),'Multiple frontend operation IDs for '+key);
-  operationBindings.set(key,id);
-}
-const matchedOperations=new Map();
+const registeredOperations=operationBindings(JSON.parse(read(operationFile)));
+const operationsByTransition=new Map(registeredOperations.flatMap(([id,selectors])=>
+  selectors.map(selector=>[operationTransitionKey(selector),id])));
+const edgesByTransition=new Map();
 for(const s of graph.states)for(const e of s.edges){
   assert(states.has(e.to)&&e.cases?.length&&e.button&&Object.hasOwn(graph.semantics.eventKinds,e.kind),'invalid transition '+s.id+' '+e.button);
-  const key=transitionKey({...e,from:s.id});
+  const key=operationTransitionKey({...e,from:s.id});
   e.id='e-'+hash(key).slice(0,18);
-  const operationId=operationBindings.get(key);
-  if(operationId){e.operationId=operationId;matchedOperations.set(operationId,e);}
+  const operationId=operationsByTransition.get(key);
+  if(operationId){e.operationId=operationId;edgesByTransition.set(key,e);}
   assert(!edgeIds.has(e.id),'duplicate grouped transition '+s.id+' '+e.button);edgeIds.add(e.id);
   inc(kinds,e.kind);transitions++;
   for(const c of e.cases){
@@ -154,20 +151,27 @@ for(const s of graph.states)for(const e of s.edges){
     byOperation.get(key).push({case:c,edge:e});
   }
 }
-for(const id of operationBindings.values())assert(matchedOperations.has(id),'Frontend operation has no matching canvas transition: '+id);
+const matchedOperations=new Map(registeredOperations.map(([id,selectors])=>[id,selectors.map(selector=>{
+  const key=operationTransitionKey(selector),edge=edgesByTransition.get(key);
+  assert(edge,'Frontend operation has no matching canvas transition: '+id+' '+key);
+  return edge;
+})]));
+graph.operationToEdges=Object.fromEntries([...matchedOperations].map(([id,edges])=>[id,edges.map(edge=>edge.id)]));
 for(const id of [graph.semantics.initial,graph.semantics.historyTarget,...graph.starts])assert(states.has(id),'missing start '+id);
 
 const modules=frontendModules(),folds=[];
+const operationSources=new Map();
 for(const file of modules.filter(file=>!file.endsWith('.css'))){
   const ast=ts.createSourceFile(file,read(file),ts.ScriptTarget.Latest,true);
   function visit(node){
     if(ts.isStringLiteral(node)){
-      const operation=matchedOperations.get(node.text);
-      if(operation){
+      const parent=node.parent;
+      const rpcMethod=ts.isCallExpression(parent)&&ts.isIdentifier(parent.expression)&&parent.expression.text==='invoke'&&parent.arguments[0]===node;
+      if(matchedOperations.has(node.text)&&!rpcMethod){
         const line=ast.getLineAndCharacterOfPosition(node.getStart(ast)).line+1;
         const ref=file+':'+line;
-        operation.operationSources??=[];
-        if(!operation.operationSources.includes(ref))operation.operationSources.push(ref);
+        if(!operationSources.has(node.text))operationSources.set(node.text,new Set());
+        operationSources.get(node.text).add(ref);
         source(ref);
       }
     }else if(ts.isJsxElement(node)||ts.isJsxSelfClosingElement(node)){
@@ -182,6 +186,11 @@ for(const file of modules.filter(file=>!file.endsWith('.css'))){
   }
   visit(ast);
 }
+for(const [id,edges] of matchedOperations){
+  const references=operationSources.get(id);
+  assert(references?.size,'Frontend operation has no diagnostic reference in source: '+id);
+  for(const edge of edges)edge.operationSources=[...references];
+}
 graph.folds=folds;
 graph.baseCommit=git('rev-parse',baseline).trim();
 graph.version=appVersion();
@@ -195,6 +204,9 @@ graph.stats={states:states.size,transitions,variants,cases,kinds,modules:modules
   sourceAnchors:Object.keys(graph.sourceSnapshots).length,originalStates:variants,originalTransitions:cases,caseKinds,
   mergedGroups:graph.states.filter(s=>s.variants.length>1).length,retainedSingletons:graph.states.filter(s=>s.variants.length===1).length,
   internalCases:internal,byRegion:regions};
+
+const guideText=portable?serializeUserInterfaceGuide(projectUserInterfaceGuide(graph,{canvasFile,read})):undefined;
+if(portable)graph.userInterfaceGuideDigest=hash(guideText);
 
 const evidence={states:{},nodeSamples:{},edges:{},images:{}};
 const rawDir=path.join(root,'validation/local');
@@ -275,18 +287,24 @@ summary.nativeScenarios=[...scenarioHistory.values()].filter(history=>history[0]
 summary.edgesWithBothPageExamples=graph.states.reduce((n,s)=>n+s.edges.filter(e=>evidence.nodeSamples[s.id]&&evidence.nodeSamples[e.to]).length,0);
 summary.conditionsWithBothExactStateImages=graph.states.reduce((n,s)=>n+s.edges.flatMap(e=>e.cases).filter(c=>evidence.states[c.fromVariant]&&evidence.states[c.toVariant]).length,0);
 graph.coverage=summary;
-const template=read('scripts/fsm/canvas.html'),marker='/*__FSM_PAYLOAD__*/null';
+const template=read('scripts/fsm/canvas.html'),marker='/*__FSM_PAYLOAD__*/null',parserMarker='/*__FSM_OPERATION_REFERENCE__*/';
 assert.equal(template.split(marker).length,2);
+assert.equal(template.split(parserMarker).length,2);
 const payload=JSON.stringify({graph,evidence}).replaceAll('<','\\u003c');
-const html=template.replace(marker,()=>payload);
+const html=template.replace(marker,()=>payload).replace(parserMarker,()=>parseOperationReference.toString());
 if(portable){
-  const target=path.join(root,canvasFile);
-  if(check){
-    if(!fs.existsSync(target)||fs.readFileSync(target,'utf8')!==html){
-      console.error(`${canvasFile} is stale. Run pnpm run build:frontend-fsm and include the regenerated canvas.`);
-      process.exitCode=1;
-    }else console.log('FRONTEND_FSM_CANVAS_OK '+graph.revision);
-  }else fs.writeFileSync(target,html);
+  for(const [file,content,checkLabel] of [
+    [canvasFile,html,'FRONTEND_FSM_CANVAS_OK'],
+    [guideFile,guideText,'FRONTEND_FSM_USER_GUIDE_OK'],
+  ]){
+    const target=path.join(root,file);
+    if(check){
+      if(!fs.existsSync(target)||fs.readFileSync(target,'utf8')!==content){
+        console.error(`${file} is stale. Run pnpm run build:frontend-fsm and include the regenerated outputs.`);
+        process.exitCode=1;
+      }else console.log(checkLabel+' '+graph.revision);
+    }else fs.writeFileSync(target,content);
+  }
   console.log(JSON.stringify(summary));
 }else{
   fs.mkdirSync(output,{recursive:true});

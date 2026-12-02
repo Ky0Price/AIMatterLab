@@ -37,8 +37,8 @@ export function reviseShell(graph) {
   }
   const homeStart = at('className="home-section home-preparation"');
   Object.assign(home,{
-    see:'首页显示新对话、新建计算、计算准备、最近流程、会话及运行。',
-    can:'一步打开会话、集群连接和当前可用的提交前置设置。',
+    see:'工作区首页显示新对话、新建计算、最近记录，以及「计算准备」区的「连接集群」和「添加 SSH 集群」。',
+    can:'在「计算准备」选择已保存的 SSH 集群，或直接打开添加 SSH 集群表单。还能打开会话和当前可用的提交前置设置。',
     src:homeStart,
     mergeReason:'入口使用同一个工作区首页；资源状态只决定附加操作是否适用，模板和统计是独立折叠区。'
   });
@@ -55,15 +55,19 @@ export function reviseShell(graph) {
   }
   const connectEntry=at("aria-haspopup=\"dialog\" onClick={openComputeResources} loading={connecting}");
   edge(home,'app.home','chat.select.new','chat.select.new','新对话','nav','首页可见。','开始准备普通对话，收到选择回执后可编辑草稿。',at('data-testid="new-conversation" aria-keyshortcuts'));
-  edge(home,'app.home',chooser.id,sshOnly,'连接集群','nav','首页可见。','读取已保存的 SSH 连接；用户选择后才按原认证流程继续。',sshEntry);
-  edge(home,'app.home','ops.chooser.sshEditor','ops.chooser.sshEditor','添加 SSH 集群','nav','首页可见，连接默认项读取成功。','直接显示空的 SSH 表单，等待用户填写；打开表单没有保存或登录。',at('data-testid="home-configure-ssh"'));
+  edge(home,'app.home',chooser.id,sshOnly,'连接集群','nav','工作区首页可见，入口位于「计算准备」区。','打开仅显示 SSH 的已保存连接列表。选中原档案才按对应方式登录或查看连接。',sshEntry);
+  edge(home,'app.home','ops.chooser.sshEditor','ops.chooser.sshEditor','添加 SSH 集群','nav','工作区首页可见，入口位于「计算准备」区；连接默认值读取成功。','从首页直接打开新 SSH 档案表单，等待填写连接名称、SSH 主机、用户名和登录方式。保存或登录由表单内操作决定。',at('data-testid="home-configure-ssh"'));
   edge(home,'app.home','app.account','app.account','账号与 API','nav','首页可见。','打开当前服务商的账号和 API 配置。',at('data-testid="open-accounts" aria-haspopup'));
   edge(home,'app.home','app.projNew','app.projNew','新建计算项目','nav','作业服务在线，当前无计算项目或为草稿工作区。','打开需要显式填写和保存的项目授权表单。',at('data-testid="home-new-project"'));
   edge(home,'app.home','app.projEdit','app.projEdit','计算权限设置','nav','作业服务在线并选中现有计算项目。','读取这个项目的当前授权，准备修改表单。',at('data-testid="home-project-authorization"'));
   edge(home,'app.home','ops.environments','ops.environments','计算环境','nav','作业服务在线。','打开已登记的科学环境及配置入口。',at('data-testid="home-environments"'));
   edge(home,'app.home','ops.chooser.service','ops.chooser.service','SSH 作业服务设置','nav','已核对所选 SSH 连接的身份，且与当前流程目标相容。','打开此连接原档案的作业服务设置。',at('data-testid="home-ssh-service"'));
   edge(home,'app.home','ops.cluster.queues','ops.cluster.queues','队列设置','nav','当前流程已有原服务的集群部署目标。','带原集群标识打开队列分区。',at('data-testid="home-queue-settings"'));
-  for (const e of home.edges.filter(e=>e.button==='连接计算资源'))for (const c of e.cases)c.src=connectEntry;
+  for (const e of home.edges.filter(e=>e.button==='连接计算资源'))for (const c of e.cases)Object.assign(c,{
+    when:'工作区首页可见，作业服务未连通，且当前没有已核对在线的 SSH 连接或托管资源摘要。',
+    gain:'打开通用计算资源选择器，可选择 SSH 或本地 WSL。',
+    src:connectEntry,
+  });
   const providerSource='frontend/features/conversations/Agent.tsx';
   const providerLines=readFileSync(new URL('../../'+providerSource,import.meta.url),'utf8').split(/\r?\n/);
   const providerAt=needle=>providerSource+':'+(providerLines.findIndex(line=>line.includes(needle))+1);

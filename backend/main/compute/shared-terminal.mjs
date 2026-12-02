@@ -5,7 +5,7 @@ import http from 'node:http';
 import {computeRuntime} from '../../../desktop/platform/compute-runtime.mjs';
 import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
-import {prepareTerminalRuntimeAsync,TERMINAL_RUNTIME_SCHEMA} from './terminal-runtime.mjs';
+import {prepareTerminalRuntimeAsync,terminalRuntimeLayout,TERMINAL_RUNTIME_SCHEMA} from './terminal-runtime.mjs';
 import {sshServiceEnvironmentGuide} from './ssh-service-environment-guide.mjs';
 import {multiplexProfile,sshLoginName} from '../../../desktop/platform/terminal-service/ssh-connection.mjs';
 
@@ -36,7 +36,7 @@ codes.add('terminal_open_unknown');codes.add('terminal_shell_open_unknown');
 const servicePhases=new Set(['preparing_environment','waiting_python','checking_cache','transferring_transport','transferring_worker','preparing_runtime','starting_worker','checking_health','ready','stopping','returning_terminal']);
 const remoteServiceErrors=new Set(['environment_activation_failed','python_start_failed','python_response_timeout','python_unsupported','sqlite_unavailable','tty_unavailable','invalid_hello','protocol_failed','transport_hash_mismatch','transport_cache_invalid','worker_hash_mismatch','worker_cache_invalid','namespace_unsafe','permission_denied','storage_unavailable','worker_start_timeout','worker_start_failed','job_format_requires_finished_tasks','worker_identity_unavailable','worker_health_invalid','service_request_unconfirmed','internal_error']);
 for(const code of ['ssh_connection_not_found','ssh_connection_changed','ssh_connection_limit','ssh_authentication_unconfirmed','ssh_authentication_not_pending','ssh_multiplex_unsupported','ssh_native_key_path_required','ssh_remote_terminal_unavailable','ssh_linux_client_namespace_required','ssh_route_requires_review','ssh_master_identity_changed','ssh_master_unavailable','ssh_control_identity_changed','ssh_control_unavailable','ssh_control_timeout','ssh_control_output_limit','ssh_channel_unavailable','ssh_shell_readiness_timeout','ssh_shell_interaction_required','ssh_channel_refused','ssh_close_unconfirmed','ssh_close_cleanup_unconfirmed','ssh_invalid_profile','ssh_client_unavailable']){codes.add(code);brokerRefusals.set(code,code);}
-codes.add('ssh_windows_client_unavailable');
+for(const code of ['ssh_windows_client_unavailable','terminal_runtime_path_too_long']){codes.add(code);brokerRefusals.set(code,code);}
 remoteServiceErrors.add('maintenance_required');
 function typed(v,keys){if(!object(v)||Object.keys(v).some(k=>!keys.includes(k)))fail('terminal_invalid_request');}
 function text(v,max=512){return typeof v==='string'&&v.length>0&&v.length<=max&&!/[\r\n\0]/.test(v);}
@@ -198,7 +198,7 @@ export function createSharedTerminal({worker={},profiles,encryption,root,catalog
  }
  async function start(){
   assertLive();encrypted();checkAncestors(runtimeRoot);fs.mkdirSync(runtimeRoot,{recursive:true,mode:0o700});const run=path.join(runtimeRoot,uuid());fs.mkdirSync(run,{mode:0o700});const controlToken=secret(),instanceId=uuid();
-  let stable;try{stable=await prepareRuntime({runtimeRoot:path.join(runtimeRoot,'generations'),nodeExecutable,servicePath,dependencyRoot,platform,...workspaceConfinementPath?{workspaceConfinementPath}:{}});}catch(error){assertLive();fail(['terminal_runtime_low_integrity','terminal_runtime_execution_unavailable'].includes(error?.message)?error.message:'terminal_runtime_unavailable');}assertLive();
+  let stable;try{stable=await prepareRuntime({...terminalRuntimeLayout(runtimeRoot,{platform}),nodeExecutable,servicePath,dependencyRoot,platform,...workspaceConfinementPath?{workspaceConfinementPath}:{}});}catch(error){assertLive();fail(['terminal_runtime_low_integrity','terminal_runtime_execution_unavailable','terminal_runtime_path_too_long'].includes(error?.message)?error.message:'terminal_runtime_unavailable');}assertLive();
   let child;try{child=spawn(stable.nodeExecutable,[stable.servicePath],{cwd:path.dirname(stable.servicePath),detached:true,windowsHide:true,env:terminalChildEnvironment(env),stdio:['pipe','pipe','ignore']});}catch{fail('terminal_start_failed');}
   const discard=()=>{try{child.kill?.();}catch{}child.stdin?.destroy?.();child.stdout?.destroy?.();child.unref?.();};
   const tracked={child,exited:false,exit:null};tracked.exit=new Promise(resolve=>child.once('exit',()=>{tracked.exited=true;resolve();}));children.set(instanceId,tracked);

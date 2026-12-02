@@ -85,6 +85,7 @@ const connectionErrors:Record<string,string>={
  terminal_runtime_unavailable:'本机终端运行文件不可用。请重新打开软件后核对此连接。',
  terminal_runtime_low_integrity:'本机终端缓存受到低权限目录限制，登录程序无法启动。连接设置已保留；请正常启动修复版后重试。',
  terminal_runtime_execution_unavailable:'无法核验本机终端的运行权限。连接设置已保留，请正常启动软件后重试。',
+ terminal_runtime_path_too_long:'Windows ConPTY 终端的本地缓存路径过长。请使用路径较短的本地 Windows 用户配置后重试，SSH 连接设置已保留。',
  terminal_start_failed:'本机登录终端未能启动。请核对连接设置后重试。',
  compute_profile_changed:'保存的连接已变化。请编辑原连接并核对后再登录。',
  compute_profile_not_found:'保存的连接已不存在。请刷新连接列表。',

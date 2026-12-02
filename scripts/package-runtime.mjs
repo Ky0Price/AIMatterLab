@@ -69,7 +69,22 @@ export function validateApplicationImports(appDir){
     if(!ts.isIdentifier(base)||base.text!=='wrapperEntry'||!ts.isIdentifier(specifier)||specifier.text!=='nativeName')return false;
     const wrapper=declarations.get('wrapperEntry'),native=declarations.get('nativeName');
     if(!wrapper||!native||!ts.isCallExpression(wrapper)||!member(wrapper.expression,'resolve')||!stagedTerminalResolution(wrapper.expression.expression,wrapper.arguments))return false;
-    return ts.isBinaryExpression(native)&&native.operatorToken.kind===ts.SyntaxKind.PlusToken&&ts.isIdentifier(native.right)&&native.right.text==='arch'&&ts.isBinaryExpression(native.left)&&native.left.operatorToken.kind===ts.SyntaxKind.PlusToken&&ts.isStringLiteralLike(native.left.right)&&native.left.right.text==='-'&&ts.isBinaryExpression(native.left.left)&&native.left.left.operatorToken.kind===ts.SyntaxKind.PlusToken&&ts.isStringLiteralLike(native.left.left.left)&&native.left.left.left.text==='@lydell/node-pty-'&&ts.isIdentifier(native.left.left.right)&&native.left.left.right.text==='platform';
+    const identifier=(node,expected)=>ts.isIdentifier(node)&&node.text===expected;
+    const packageArguments=nodes=>nodes.length===2&&identifier(nodes[0],'platform')&&identifier(nodes[1],'arch');
+    let expression=native;
+    if(ts.isCallExpression(native)){
+     if(!identifier(native.expression,'nativePackage')||!packageArguments(native.arguments))return false;
+     const helper=declarations.get('nativePackage');
+     if(!helper||!ts.isArrowFunction(helper)||helper.modifiers?.length||!(helper.parent.parent.flags&ts.NodeFlags.Const)
+       ||helper.parameters.some(parameter=>parameter.initializer||parameter.dotDotDotToken)
+       ||!packageArguments(helper.parameters.map(parameter=>parameter.name)))return false;
+     expression=helper.body;
+    }
+    const plus=node=>ts.isBinaryExpression(node)&&node.operatorToken.kind===ts.SyntaxKind.PlusToken;
+    return plus(expression)&&identifier(expression.right,'arch')&&plus(expression.left)
+      &&ts.isStringLiteralLike(expression.left.right)&&expression.left.right.text==='-'&&plus(expression.left.left)
+      &&ts.isStringLiteralLike(expression.left.left.left)&&expression.left.left.left.text==='@lydell/node-pty-'
+      &&identifier(expression.left.left.right,'platform');
    }
    function check(specifier,externalPty=false){
     if(specifier.startsWith('.')||specifier.startsWith('file:')||isBuiltin(specifier)||specifier==='electron')return;

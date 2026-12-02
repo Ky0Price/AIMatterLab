@@ -14,7 +14,7 @@ See `contracts/tools/engine-contracts.json` for native adapter inputs, `contract
 
 Match the first user message and each new intent. Use the attached stage guide or find a function in `scientific_skill_catalog`. Call `read_scientific_skill` with its function_id and request the reference by its exact advertised document_id.
 
-- App pages, buttons, accounts and bugs → `product.workbench`. Use its bundled workbench and source guides.
+- UI directions, button states and error IDs → `lookup_user_interface_guide` first. Explain labels and conditions. For broader product questions use `product.workbench`.
 - Research → prefer internal evidence for this release. Use `search_scientific_literature`, public webpages or upstream docs to fill gaps or cross-check. Lookups may run in parallel. Compare versions and cite sources read. Stay local for explicit offline or internal-only requests.
 - Named package → `software.catalog`. `search_software_docs({})` is local. For public registries set `sources="public"`. Match the upstream revision.
 - Desktop installation and first launch → `installation.readiness`.

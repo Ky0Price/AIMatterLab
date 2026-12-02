@@ -6,18 +6,22 @@
 
 在浏览器离线打开[前端状态机画布](frontend-state-machine.html)。用节点核对界面可见内容和可用动作，用连线核对操作前置条件、结果及对应源码。为受影响的连线分别走查正常路径和可触发的失败、恢复分支，可从画布导出记录。实拍用例与证据的组织方式见[控件走查说明](../docs/development/frontend-button-review-20261201.md)。
 
-每次修改前端，先核对受影响的状态、连线、前置条件、结果和源码定位，更新对应模型，再重新生成画布。模型从[历史状态机索引](../docs/development/frontend-state-machine-20261201.json)与[当前修订脚本](../scripts/fsm/)合成。页面或行为变化记入对应的 `scripts/fsm/revise-*.mjs`。从包含历史基线提交的源码工作树运行以下命令，并将模型修改和生成的画布一并纳入改动。
+每次修改前端，核对受影响的状态、连线、前置条件、结果和源码定位，按需更新状态机模型和报错操作映射。模型从[历史状态机索引](../docs/development/frontend-state-machine-20261201.json)与[当前修订脚本](../scripts/fsm/)合成。页面或行为变化记入对应的 `scripts/fsm/revise-*.mjs`。从包含历史基线提交的源码工作树运行以下命令，将模型、映射和生成文件中的变化一并纳入改动。
 
 ```powershell
 pnpm run build:frontend-fsm
 pnpm run check:frontend-fsm
 ```
 
-`check:frontend-fsm` 逐字节核对重新生成的画布，源代码 CI 也会核对画布的输入摘要。`pnpm run review:frontend-fsm` 生成可带隔离实拍的本地走查副本，保存到 `validation/local/fsm-review/`。仓库中的画布发布源码、条件和连线，点击验证结果保存在走查记录中。
+构建从同一模型生成开发者画布 `developer/frontend-state-machine.html` 和随包 Agent 指南 `agent/context/user-interface-guide.json`。`check:frontend-fsm` 重新生成并逐字节核对两份文件，源码 CI 核对画布输入与指南文件的摘要。`pnpm run review:frontend-fsm` 生成可带隔离实拍的本地走查副本，保存到 `validation/local/fsm-review/`。仓库中的画布提供源码、条件和连线，点击验证结果保存在走查记录中。
 
-已接入报错定位的交互使用 `版本号@操作 ID`，例如 `0.2.17@conversation.rename`。把报错编号、末尾带编号的报错文本，或单独的 `conversation.rename` 粘贴到画布搜索框并按 Enter，即可打开对应连线，查看触发动作和源码。分享交互时可使用连线详情中的「操作链接」。同一个用户动作的 ID 由[操作索引](../contracts/frontend/operation-edges.json)维护，更新控件名称、文案、源码位置或版本号时沿用 ID，并更新索引中的连线定位。新的操作用新 ID。移除操作后，用报错版本对应的 Git 源码查阅当时的画布。桌面主进程把诊断写入该用户配置目录下的 `diagnostics/frontend-errors.jsonl`，包含版本、操作 ID、时间和处理后的报错信息。
+已接入报错定位的交互使用 `版本号@操作 ID`，例如 `0.2.18@conversation.rename`。把报错编号、末尾带编号的报错文本，或单独的 `conversation.rename` 粘贴到画布搜索框并按 Enter，即可打开匹配连线。多个入口共用 ID 时，从详情中的「同一报错编号的其他操作路径」查看其他入口，按起始页面和触发条件定位。分享具体入口可使用「操作链接」。报错版本与画布不同时，画布若找到同一操作会提示版本差异并展示当前版本的路径。需要原有行为，或当前画布无此操作时，查报错版本对应的 Git 源码及画布。
 
-在负责该操作的异步调用或 `catch` 中，通过 `markOperationError` 附上操作 ID，或通过 `operationErrorMessage` 生成带编号的提示。启动和独立轮询的错误沿用各自的诊断上下文。接入后复查同一操作的成功和失败路径，并用失败编号回查画布中的连线。 [报错定位实现](../frontend/api/operation-diagnostics.ts)
+同一个用户动作的 ID 由[操作索引](../contracts/frontend/operation-edges.json)维护。更新控件名称、文案、源码位置或版本号时沿用 ID，连线变化时更新索引里所有适用入口，新增操作使用新 ID。桌面主进程把诊断写入该用户配置目录下的 `diagnostics/frontend-errors.jsonl`，包含版本、操作 ID、时间和处理后的报错信息。
+
+在负责该操作的异步调用或 `catch` 中，通过 `markOperationError` 附上操作 ID，或通过 `operationErrorMessage` 生成带编号的提示。启动和独立轮询的错误沿用各自的诊断上下文。接入后复查同一操作的成功和失败路径，用失败编号核对画布连线及 Agent 返回的入口、条件和结果。[报错定位实现](../frontend/api/operation-diagnostics.ts)
+
+普通对话用只读工具 `lookup_user_interface_guide` 查询随包指南，作业服务未连接也可查询。指南返回所依据的桌面版本、匹配状态或操作及对应画布位置。编号来自其他版本时说明原版本和当前指南版本，未匹配时保留原报错并说明查询结果。要执行某项操作，沿用用户另行给出的委托及当前授权。[查询工具](../agent/context/user-interface-guide.mjs)
 
 ## 从示例走通第一次接入
 

@@ -431,7 +431,7 @@ test('connection listing rejects duplicate ids, changed fixed profile identity a
 test('older revisions never excuse foreign profile or login identities and safe failure causes remain visible',async t=>{
  const f=fixture(t),c=await f.ready(),row=f.manager.list().connections[0];
  for(const patch of [{profileId:'foreign-profile'},{loginRequestId:'foreign-login'}]){f.manager.list=()=>({connections:[{...row,...patch,revision:row.revision-1}]});await assert.rejects(f.bridge.connections.list({}),/ssh_connection_changed/);}
- for(const [index,code]of ['terminal_start_failed','terminal_runtime_low_integrity','PRIVATE_UNTRUSTED_ERROR'].entries()){
+ for(const [index,code]of ['terminal_start_failed','terminal_runtime_low_integrity','terminal_runtime_path_too_long','ssh_windows_client_unavailable','PRIVATE_UNTRUSTED_ERROR'].entries()){
   f.manager.list=()=>({connections:[{...row,revision:row.revision+index+1,status:'unavailable',authentication:'not_observed',error:{code,message:'PRIVATE_ERROR_DETAIL'}}]});
   const observed=(await f.bridge.connections.list({})).connections[0];assert.equal(observed.error?.code,code==='PRIVATE_UNTRUSTED_ERROR'?undefined:code);assert(!JSON.stringify(observed).includes('PRIVATE_'));
  }

@@ -32,6 +32,7 @@ class ManagedSchedules:
         self._poll_token = object()
         self._manual_poll_token = object()
         self._cancel_token = object()
+        self.explicit_parent_inspect = object()
         self.explicit_parent_cancel = object()
         self._dispatching = set()
         self._manually_observing = {}
@@ -380,7 +381,7 @@ class ManagedSchedules:
             row = self._owned_child(run) if token is self._poll_token or token is self._cancel_token else None
             return bool(row and (token is self._cancel_token or row['stopRequestedAt'] is None and
                                  row['active'].get('cancelAttemptedAt') is None))
-        if token is self.explicit_parent_cancel:
+        if token is self.explicit_parent_inspect or token is self.explicit_parent_cancel:
             return True
         if token is self._manual_poll_token:
             return run['id'] in self._manually_observing

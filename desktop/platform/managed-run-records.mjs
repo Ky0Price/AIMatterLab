@@ -17,7 +17,7 @@ const artifactName=value=>typeof value==='string'&&value.length<=4096&&!/[\\\x00
  value.split('/').every(part=>part&&part!=='.'&&part!=='..');
 const routeUnavailable=error=>/unknown route|not found|404|unsupported.*route/i.test(error?.message);
 
-export function registerManagedRunRecords({handle,desktopRunSource,bundledRuntimeId}){
+export function registerManagedRunRecords({handle,desktopRunSource,bundledRuntimeId,onInspect=()=>{}}){
  handle('compute.managed.runRecords',async value=>{
   const ref=reference(value);
   if(Object.keys(value).length!==referenceFields.length)invalid();
@@ -50,7 +50,11 @@ export function registerManagedRunRecords({handle,desktopRunSource,bundledRuntim
   const data=registered?{run_id:runId,project_id:value.projectId,cluster_id:value.clusterId,...operation==='registeredFiles'?{list:true}:{name}}:
    {run_id:runId,...Object.fromEntries(extra.map(key=>[key,value[key]]))};
   const timeout=operation==='inspect'||kind==='cluster'&&operation==='log'?60000:undefined;
-  try{return await source.request('POST',path,data,timeout);}
+  try{
+   const result=await source.request('POST',path,data,timeout);
+   if(operation==='inspect'&&result?.id===runId)onInspect(source.id);
+   return result;
+  }
   catch(error){
    if(operation!=='observation'||!routeUnavailable(error))throw error;
    const rows=await source.request('GET','/api/cluster-runs');

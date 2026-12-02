@@ -83,6 +83,31 @@ test('planning navigation remains disabled while busy or when no conversation is
 test('disconnected saved records remain visible but cannot issue an open request',()=>{
  const h=harness({worker:false});assert.equal(h.rows().length,4);assert.match(h.text(),/请先恢复原服务/);const button=h.find(node=>node.props?.className==='job-record-open');assert(button.props.disabled);button.props.onClick();assert.deepEqual(h.actions,[]);h.render({worker:true});const restored=h.find(node=>node.props?.className==='job-record-open');assert.equal(restored.props.disabled,false);restored.props.onClick();assert.equal(h.actions[0][0],'open');
 });
+test('ordinary chat job returns to its verified origin and hides foreign or unconfirmed matches',()=>{
+ const chat={id:'chat-a',provider:'codex',threadId:'chat-a',taskId:null,projectId:'current',name:'Original chat'};
+ const other={...chat,id:'chat-b',threadId:'chat-b',name:'Other chat'};
+ const link={provider:'codex',threadId:'chat-a',projectId:'current',sourceId:'source-a',kind:'cluster-run',runId:'cluster-queued'};
+ const observed={local:{loaded:true,sourceId:'source-a'},cluster:{loaded:true,sourceId:'source-a'}};
+ const managed={resources:[],conversations:[],sources:[],runConversations:[link]};
+ const h=harness({conversations:[chat,other],observations:observed,managed});
+ const back=h.find(node=>node.type==='button'&&h.nodeText(node)==='返回会话 · Original chat');
+ back.props.onClick();
+ assert.deepEqual(h.actions,[['conversation','chat-a']]);
+ for(const patch of [
+  {observations:{...observed,cluster:{...observed.cluster,sourceId:'source-b'}}},
+  {observations:{...observed,cluster:{...observed.cluster,sourceChanged:true}}},
+  {managed:{...managed,runConversations:[{...link,projectId:'other'}]}},
+  {managed:{...managed,runConversations:[{...link,kind:'run'}]}},
+  {managed:{...managed,runConversations:[link,{...link,threadId:'chat-b'}]}},
+  {managed:{...managed,runConversations:[]}},
+  {managedPending:true},
+ ]){
+  h.render({observations:observed,managed,managedPending:false,...patch});
+  assert.doesNotMatch(h.text(),/返回会话/);
+ }
+ assert.equal(shell.boundJobConversation({location:'cluster',run:{id:link.runId,project_id:link.projectId}},[],[chat],link.sourceId,[link]),chat);
+ assert.equal(shell.boundJobConversation({location:'cluster',run:{id:link.runId,project_id:link.projectId,studio_workflow_binding:{}}},[],[chat],link.sourceId,[link]),null);
+});
 });
 
 await __describe("jobs-tooltip", async () => {

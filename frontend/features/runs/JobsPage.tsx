@@ -22,7 +22,7 @@ export default function JobsPage({managed,managedPending=false,focusSchedule,loc
  const observedJobs=unifiedJobs(local,cluster),planning=tasks.filter(task=>!task.execution?.runId&&!task.execution?.artifactId);
  const conversationByTaskId=new Map<string,Conversation>();
  for(const conversation of conversations)if(conversation.taskId&&!conversationByTaskId.has(conversation.taskId))conversationByTaskId.set(conversation.taskId,conversation);
- const findJobConversation=createJobConversationLookup(tasks,conversations);
+ const findJobConversation=createJobConversationLookup(tasks,conversations,managedPending?undefined:managed?.runConversations);
  const statusCounts={running:0,queued:0,unknown:0};
  for(const job of observedJobs){if(job.run.status==='running')statusCounts.running++;else if(job.run.status==='queued')statusCounts.queued++;else if(job.run.status==='unknown')statusCounts.unknown++;}
  const since=period==='all'?0:Date.now()/1000-Number(period)*86400;
