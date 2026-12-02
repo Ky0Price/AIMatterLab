@@ -249,6 +249,7 @@ export const workflowEnglish: Readonly<Record<string, string>> = {
   "图模式已改变；所有原始数据已保留。请重新复核维度、历史、产物与目标环境；不自动转换或回退。": "Graph mode changed; all original data is retained. Review dimensions, history, artifacts and target environment again; no conversion or fallback is automatic.",
   "已明确选择托管输出名。保存后仍须重新复核和验证实际产物；未构建或运行。": "Managed output name explicitly selected. Save, review and validate the actual artifact afterward; nothing was built or run.",
   "先绑定实际结构，系统自动读取。": "Bind the actual structure; this value is derived automatically.",
+  "使用工作流设置中选定的结构。": "Uses the structure selected in workflow settings.",
   "尚无结构来源回执": "No structure provenance available",
   "选择已有模块连接": "Choose an existing module connection",
   "当前图契约未声明此构造模块连接；等待后端确认。": "The current graph contract does not declare this construction reference.",

@@ -1,7 +1,9 @@
 # Consolidated suite generated from: test_pygas_catalog.py, test_pygas_dimensions.py, test_pygas_order.py, test_pygas_values.py, test_composition_input_resolution.py, test_composition_store.py, test_graph_contract.py
 import sys, unittest
+import os
 from pathlib import Path
 if str(Path(__file__).resolve().parents[1]) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from studio_worker.tools.pygas_sources import CATALOG_SOURCE,source_path
 
 # --- section: test_pygas_catalog.py ---
 import sys
@@ -53,6 +55,26 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unsupported'):
             _s0_catalog({'root': str(root)})
 
+    def test_packaged_catalog_reads_real_sources_and_never_falls_back_to_shims(self):
+        root = self.fixture()
+        package = root / 'pygas'
+        package.mkdir()
+        (package / '__init__.py').write_text("raise RuntimeError('MUST NEVER IMPORT')\n", encoding='utf-8')
+        (package / 'base').mkdir()
+        (package / 'tools').mkdir()
+        for path in (root / 'base').glob('*.py'):
+            (package / 'base' / path.name).write_bytes(path.read_bytes())
+        reader = package / 'tools/catalog.py'
+        reader.write_bytes((root / 'tools/cv_bias_gui_server.py').read_bytes())
+        receipt = _s0_catalog({'root': str(root)})
+        self.assertEqual(receipt['catalog']['cv'][0]['source']['name'], 'pygas/base/colvar.py')
+        self.assertEqual(receipt['ports']['source_path'], 'pygas/tools/graph_workflow.py')
+        self.assertIn('pygas/tools/catalog.py', receipt['source']['files'])
+        self.assertNotIn('tools/cv_bias_gui_server.py', receipt['source']['files'])
+        reader.unlink()
+        with self.assertRaisesRegex(ValueError, 'unavailable public catalog file'):
+            _s0_catalog({'root': str(root)})
+
 # --- section: test_pygas_dimensions.py ---
 import sys
 from pathlib import Path as _s1_Path
@@ -62,12 +84,12 @@ from pathlib import Path as _s1_Path
 from studio_worker.tools.pygas_catalog import catalog as _s1_catalog
 from studio_worker.tools.pygas_values import compiler_graph as _s1_compiler_graph, normalize_graph as _s1_normalize_graph
 from studio_worker.tools.pygas_dimensions import validate_dimensions
-_s1_ROOT = _s1_Path(__file__).resolve().parents[4] / 'pygas'
+_s1_ROOT = _s1_Path(os.environ['PYGAS_TEST_SOURCE']) if 'PYGAS_TEST_SOURCE' in os.environ else _s1_Path(__file__).resolve().parents[4] / 'pygas'
 class DimensionGuard(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if not (_s1_ROOT / 'tools/cv_bias_gui_server.py').is_file():
+        if not (_s1_ROOT / source_path(_s1_ROOT,CATALOG_SOURCE)).is_file():
             raise unittest.SkipTest('Registered sibling pyGAS source unavailable; source-bound integration not_run')
         cls.receipt = _s1_catalog({'id': 'pygas', 'root': str(_s1_ROOT)})
         cls.cat = cls.receipt['catalog']
@@ -77,6 +99,23 @@ class DimensionGuard(unittest.TestCase):
 
     def check(self, g, size=2):
         return validate_dimensions(_s1_compiler_graph(g, self.cat), self.receipt, {'cv_size': size})
+
+    def test_envsim_uses_the_packaged_workflow_structure_and_legacy_keeps_file_picker(self):
+        envsim=next(entry for entry in self.cat['cv'] if entry['name']=='EnvSim')
+        params={param['name']:param for param in envsim['params']}
+        self.assertEqual(params['ref_path']['editor_hint']['editor'],'project_file')
+        atoms=params['atoms_path']
+        if envsim['source']['name']=='base/colvar.py':
+            self.assertEqual(atoms['editor_hint']['editor'],'project_file')
+            self.assertNotIn('graph_supplied',atoms)
+            return
+        self.assertEqual(atoms['graph_supplied'],'settings.atoms_path')
+        self.assertNotIn('editor_hint',atoms)
+        graph={'parameter_format':'structured-v1','nodes':[{'id':'envsim','kind':'cv','class_name':'EnvSim','params':{}}]}
+        _s1_compiler_graph(graph,self.cat)
+        graph['nodes'][0]['params']['atoms_path']='old.xyz'
+        with self.assertRaisesRegex(ValueError,'comes from settings.atoms_path; clear the saved override'):
+            _s1_compiler_graph(graph,self.cat)
 
     def test_actual_internal_dtype_enum_cannot_be_bypassed_by_legacy_integer_dtype(self):
         for value in ('torch.long', 'torch.int64', 'long', 'int64'):
@@ -183,12 +222,12 @@ from studio_worker.tools.pygas_catalog import catalog as _s2_catalog
 from studio_worker.tools.pygas_order import validate_order_change
 from studio_worker.workspace.pygas_composition import draft_graph
 from studio_worker.tools.pygas_settings import validate_settings
-_s2_ROOT = _s2_Path(__file__).resolve().parents[4] / 'pygas'
+_s2_ROOT = _s1_ROOT
 class OrderedSourceContract(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if not (_s2_ROOT / 'tools/cv_bias_gui_server.py').is_file():
+        if not (_s2_ROOT / source_path(_s2_ROOT,CATALOG_SOURCE)).is_file():
             raise unittest.SkipTest('Actual pyGAS sibling unavailable; source-bound integration not_run')
         cls.receipt = _s2_catalog({'id': 'pygas', 'root': str(_s2_ROOT)})
 

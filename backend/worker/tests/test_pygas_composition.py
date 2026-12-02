@@ -1,9 +1,10 @@
-import sys,tempfile,json,unittest
+import os,sys,tempfile,json,unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from studio_worker.service import Service
 from studio_worker.server import dispatch,tools
 from studio_worker.workspace.pygas_composition import save,response,resolve_input,assets
+from studio_worker.tools.pygas_sources import CATALOG_SOURCE,source_path
 from unittest.mock import patch
 
 class CompositionService(unittest.TestCase):
@@ -122,8 +123,9 @@ class SavedCompositionReadGuard(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
   from studio_worker.tools.pygas_catalog import catalog
-  cls.source={'id':'pygas','root':str(Path(__file__).resolve().parents[4]/'pygas')}
-  if not (Path(cls.source['root'])/'tools/cv_bias_gui_server.py').is_file():raise unittest.SkipTest('Registered sibling source unavailable; actual catalog read not_run')
+  cls.source={'id':'pygas','root':os.environ.get('PYGAS_TEST_SOURCE',str(Path(__file__).resolve().parents[4]/'pygas'))}
+  root=Path(cls.source['root'])
+  if not (root/source_path(root,CATALOG_SOURCE)).is_file():raise unittest.SkipTest('Registered sibling source unavailable; actual catalog read not_run')
   cls.receipt=catalog(cls.source)
  def fixture(self,identity=True):
   import hashlib

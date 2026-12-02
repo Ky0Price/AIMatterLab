@@ -26,7 +26,9 @@ def validate_order_change(old,new,receipt):
  if stable(base_old)!=stable(base_new):return
  def others(graph):return [e for e in graph.get('edges',[]) if e.get('target')!={'node':collector,'port':'value'}]
  if stable(others(old))!=stable(others(new)):return
- if receipt.get('ports',{}).get('status')!='passed' or receipt['ports'].get('source_sha256')!=receipt['source']['files'].get('tools/graph_workflow.py'):raise ValueError('Source-bound graph ports required for reordering')
+ ports=receipt.get('ports',{})
+ source=ports.get('source_path','tools/graph_workflow.py')
+ if ports.get('status')!='passed' or not ports.get('source_sha256') or ports['source_sha256']!=receipt['source']['files'].get(source):raise ValueError('Source-bound graph ports required for reordering')
  entries=receipt['catalog']
  def entry(node):return next((e for e in entries.get(node.get('kind'),[]) if e['name']==node.get('class_name')),None)
  def size(identifier,seen=None):

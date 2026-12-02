@@ -7,8 +7,22 @@ from studio_worker.workspace.composition_store import encoded
 from studio_worker.infrastructure.util import contained,digest,run_json
 from studio_worker.tools.adapters import SCIENTIFIC,process_env
 from studio_worker.tools.derivative_selection import cv_atoms
+from studio_worker.tools.pygas_sources import AUTHORING_SOURCES,packaged_source,source_path
 
 NEIGHBOR_SHA='58e2a18477af49c8fe52333e4a7f59b7dbdcf15e9ea75b7339e68a2c06630ec3'
+PACKAGED_NEIGHBOR_SHA='10cceb112241592bee64cf929e25fb3dc6c9bcbd923debb36b5313661b797259'
+INVERSE_HELPER_SHA='103126cc960a84c860aaf3fb07367c4bb66cd3ee1b789d983e87f7a0ba2ba428'
+
+def reviewed_neighbor(root,files):
+ neighbor=source_path(root,'base/neighbor.py')
+ if not packaged_source(root):return files.get(neighbor)==NEIGHBOR_SHA
+ from studio_worker.tools.pygas_catalog import _read,_review_digest
+ helper=source_path(root,'base/linalg.py')
+ for relative,expected in ((neighbor,PACKAGED_NEIGHBOR_SHA),(helper,INVERSE_HELPER_SHA)):
+  if relative not in files:return False
+  code,digest=_read(root,relative)
+  if digest!=files[relative] or _review_digest(code)!=expected:return False
+ return True
 
 def supported_graph(graph):
  if graph.get('mode')!='metad':return False
@@ -93,8 +107,8 @@ def _derive(service,run):
   if producer['engine']!='pygas.build' or producer['project_id']!=run['project_id']or producer['status']!='succeeded'or producer.get('exit',{}).get('exit_code')!=0:continue
   output=producer.get('parameters',{}).get('output_file','');produced=Path(producer['directory'])/'results'/output
   if not output or Path(output).name!=output or not produced.is_file() or produced.is_symlink()or digest(produced)!=target_sha:continue
-  original=Path(producer['directory'])/'simulation';graph_path=original/'workflow.json';source_path=original/'build_bias.py'
-  if not graph_path.is_file()or not source_path.is_file():return None
+  original=Path(producer['directory'])/'simulation';graph_path=original/'workflow.json';build_path=original/'build_bias.py'
+  if not graph_path.is_file()or not build_path.is_file():return None
   for asset in producer['snapshots']:
    if digest(contained(original/asset['name'],[original]))!=asset['sha256']:raise ValueError('Producer immutable input changed; cell convention proof blocked')
   graph=json.loads(graph_path.read_text(encoding='utf8'))
@@ -104,18 +118,18 @@ def _derive(service,run):
    if not private:
     if graph.get('metadata',{}).get('studio_custom_cvs'):raise ValueError('Unsupported private custom graph target convention; legacy fallback is forbidden')
     return None
-  source=source_path.read_text(encoding='utf8');first,_,body=source.partition('\n');prefix='# studio-pygas-source: '
+  source=build_path.read_text(encoding='utf8');first,_,body=source.partition('\n');prefix='# studio-pygas-source: '
   if not first.startswith(prefix):return None
   header=json.loads(first[len(prefix):]);binding=header.get('composition',{})
   if binding.get('graph_sha256')!=hashlib.sha256(encoded(graph)).hexdigest()or binding.get('body_sha256')!=hashlib.sha256(body.encode('utf8')).hexdigest():raise ValueError('Producer canonical graph/body binding differs; cell convention proof blocked')
   root=Path(producer['environment_snapshot'].get('repositories',{}).get('pygas','')).resolve()
   if root!=Path(header.get('root','')).resolve()or root!=Path(run['environment_snapshot'].get('repositories',{}).get('pygas','')).resolve():return None
   files=header.get('files',{})
-  if files.get('base/neighbor.py')!=NEIGHBOR_SHA:return None
+  if not reviewed_neighbor(root,files):return None
   for relative,sha in files.items():
    path=contained(root/relative,[root])
    if not path.is_file()or digest(path)!=sha:raise ValueError('Producer execution source changed; targeted source review required')
-  mandatory=('base/colvar.py','base/bias.py','base/neighbor.py','base/switch.py','base/combine.py','base/linalg.py','base/artifact.py','tools/graph_workflow.py','tools/cv_bias_gui_server.py')
+  mandatory=tuple(source_path(root,name) for name in (*AUTHORING_SOURCES,'base/combine.py','base/linalg.py','base/artifact.py'))
   if any(name not in files for name in mandatory):raise ValueError('Historical execution source identity not_recorded; affine proof blocked')
   atoms=graph['settings']['atoms_path']
   if Path(atoms).name!=atoms or binding.get('inputs',{}).get(atoms)!=structure_sha or digest(original/atoms)!=structure_sha:return None

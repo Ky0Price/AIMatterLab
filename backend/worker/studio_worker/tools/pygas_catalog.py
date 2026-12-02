@@ -5,8 +5,10 @@ import re
 import os
 import json
 from pathlib import Path
+from studio_worker.tools.pygas_sources import (
+ CATALOG_SOURCE, CATEGORY_SOURCES, GRAPH_SOURCE, SETTINGS_SOURCES, source_path,
+)
 
-FILES={"cv":"base/colvar.py","bias":"base/bias.py","switch":"base/switch.py","neighbor":"base/neighbor.py"}
 CONSTANTS=("EXCLUDED_CV","EXCLUDED_BIAS","EXCLUDED_SWITCH","EXCLUDED_NEIGHBOR","FORWARD_ARG_MAP","CV_OUTPUT_SIZES")
 
 def _read(root,relative):
@@ -26,8 +28,13 @@ def _literal(node):
  try:return True,ast.literal_eval(node)
  except (ValueError,TypeError,SyntaxError):return False,None
 
+def _review_digest(code):
+ return hashlib.sha256(code.replace("\r\n","\n").encode("utf-8")).hexdigest()
+
 def catalog(source):
- root=Path(source["root"]).resolve();gui,gui_hash=_read(root,"tools/cv_bias_gui_server.py");constants={}
+ root=Path(source["root"]).resolve()
+ catalog_path=source_path(root,CATALOG_SOURCE)
+ gui,gui_hash=_read(root,catalog_path);constants={}
  for node in ast.parse(gui).body:
   target=node.targets[0] if isinstance(node,ast.Assign) and len(node.targets)==1 else node.target if isinstance(node,ast.AnnAssign) else None
   if isinstance(target,ast.Name) and target.id in CONSTANTS:
@@ -37,9 +44,32 @@ def catalog(source):
  if not isinstance(constants["FORWARD_ARG_MAP"],dict) or not isinstance(constants["CV_OUTPUT_SIZES"],dict):raise ValueError("Unsupported catalog metadata")
  overlay_path=Path(__file__).resolve().parents[1]/"pygas-editor-hints.json"
  overlay=json.loads(overlay_path.read_text(encoding="utf-8")) if overlay_path.is_file() else {}
- result={};hashes={"tools/cv_bias_gui_server.py":gui_hash}
- for kind,relative in FILES.items():
+ declarations=overlay.get("settings_schema",{})
+ legacy_review={"source_files":overlay.get("source_files",{}),"settings_source_files":declarations.get("source_files",{})}
+ reviews=[legacy_review,*overlay.get("reviewed_revisions",[])]
+ result={};hashes={catalog_path:gui_hash};review_hashes={catalog_path:_review_digest(gui)}
+
+ def reviewed_source(relative,code,digest):
+  for review in reviews:
+   expected=review.get("source_files",{})
+   if expected.get(relative) not in (digest,_review_digest(code)):continue
+   dependencies=review.get("dependencies",{}).get(relative,[])
+   for dependency in dependencies:
+    if dependency not in ("base/linalg.py","pygas/base/linalg.py",catalog_path):raise ValueError("Unknown catalog source dependency")
+    if dependency not in review_hashes:
+     text,sha=_read(root,dependency);hashes[dependency]=sha;review_hashes[dependency]=_review_digest(text)
+   if all(expected.get(dep) in (hashes[dep],review_hashes[dep]) for dep in dependencies):return review
+  return None
+
+ graph_path=source_path(root,GRAPH_SOURCE)
+ graph_code,graph_hash=_read(root,graph_path) if (root/graph_path).is_file() else ("",None)
+ hashes[graph_path]=graph_hash
+ graph_review=reviewed_source(graph_path,graph_code,graph_hash) if graph_hash else None
+
+ for kind,logical in CATEGORY_SOURCES.items():
+  relative=source_path(root,logical)
   code,digest=_read(root,relative);hashes[relative]=digest;items=[]
+  class_review=reviewed_source(relative,code,digest)
   for node in ast.parse(code).body:
    if not isinstance(node,ast.ClassDef) or node.name in constants["EXCLUDED_"+kind.upper()]:continue
    methods={n.name:n for n in node.body if isinstance(n,ast.FunctionDef)};init=methods.get("__init__");forward=methods.get("forward")
@@ -59,20 +89,22 @@ def catalog(source):
    forward_args=[arg.arg for arg in forward.args.args if arg.arg!="self"] if forward else []
    sections=sorted(set(re.findall(r'dicts\["([^\"]+)"\]',ast.get_source_segment(code,methods.get("from_dict")) or ""))) if methods.get("from_dict") else []
    entry={"kind":kind,"name":node.name,"params":params,"forward_args":forward_args,"from_dict_sections":[v for v in sections if v not in {"Settings","Info"}],"requires_switch":any(p["name"]=="switch_func" for p in params),"supports_pipeline":bool(forward_args),"unknown_forward_args":[arg for arg in forward_args if arg not in constants["FORWARD_ARG_MAP"]],"documentation":(ast.get_docstring(node) or "")[:1600],"source":{"name":relative,"line":node.lineno,"sha256":digest},"validation":"not_run"}
-   if overlay.get("source_files",{}).get(relative)==digest:
+   if class_review:
+    supplied=class_review.get("graph_supplied",{}).get(kind,{}).get(node.name,{}) if class_review is graph_review else {}
     for param in params:
+     if param["name"] in supplied:
+      param["graph_supplied"]=supplied[param["name"]]
+      continue
      hint=overlay.get("hints",{}).get(kind,{}).get(node.name,{}).get(param["name"])
      if hint:param["editor_hint"]={**hint,"provenance":{"kind":"AIMatterLab source-bound adapter","sha256":digest,"source":relative}}
     semantics=overlay.get("class_semantics",{}).get(kind,{}).get(node.name)
-    if semantics:entry["semantics"]=semantics
+    if semantics:entry["semantics"]={**semantics,"source":relative,"sha256":digest}
    if kind=="cv":entry["output_size"]=constants["CV_OUTPUT_SIZES"].get(node.name)
    supported=bool(forward_args) and (not entry["unknown_forward_args"] if kind=="cv" else forward_args in (["cv","cv_traj"],["cv","cv_traj","bias_traj"]) if kind=="bias" else forward_args==["pos","cell","side_array"] if kind=="neighbor" else True)
    if supported:items.append(entry)
   result[kind]=sorted(items,key=lambda x:x["name"])
- graph_code,graph_hash=_read(root,"tools/graph_workflow.py") if (root/"tools/graph_workflow.py").is_file() else ("",None)
- hashes["tools/graph_workflow.py"]=graph_hash
- ports={"status":"blocked","source_sha256":graph_hash,"reason":"Registered graph renderer differs from the reviewed port adapter; inspect its real contract"}
- if graph_hash and overlay.get("source_files",{}).get("tools/graph_workflow.py")==graph_hash:
+ ports={"status":"blocked","source_path":graph_path,"source_sha256":graph_hash,"reason":"Registered graph renderer differs from the reviewed port adapter; inspect its real contract"}
+ if graph_review:
   runtime={}
   for node in ast.parse(graph_code).body:
    if isinstance(node,ast.Assign) and any(isinstance(target,ast.Name) and target.id=="RUNTIME_PORTS" for target in node.targets):runtime=ast.literal_eval(node.value)
@@ -94,18 +126,28 @@ def catalog(source):
    input_ports={name:name for name in ("pos","cell","side_array")};output_ports={"cv":"cv"}
    if mode=="metad":input_ports.update(cv_traj="cv_traj",bias_traj="bias_traj");output_ports["bias"]="bias"
    templates[mode]={"input":{"inputs":{},"outputs":input_ports},"output":{"inputs":output_ports,"outputs":{}},"collect":{"inputs":{"value":"value"},"outputs":{"cv":"cv"}},"reduce":{"inputs":{"value":"value"},"outputs":{"value":"value"}}}
-  ports={"status":"passed","source_sha256":graph_hash,"runtime_ports":runtime,"classes":entries,"templates":templates,"multiple_inputs":[["collect","value"],["output","cv"],["output","bias"]],"compatible_pairs":[["value","cv"],["cv","value"]],"reductions":["identity","mean","sum","first"],"scope":"Source-matched port adapter only; actual validate_graph still owns concrete graph legality"}
+  ports={"status":"passed","source_path":graph_path,"source_sha256":graph_hash,"runtime_ports":runtime,"classes":entries,"templates":templates,"multiple_inputs":[["collect","value"],["output","cv"],["output","bias"]],"compatible_pairs":[["value","cv"],["cv","value"]],"reductions":["identity","mean","sum","first"],"scope":"Source-matched port adapter only; actual validate_graph still owns concrete graph legality"}
  settings_schema={"status":"blocked","fields":[],"reason":"Global settings source contract unavailable"}
- declaration=overlay.get("settings_schema",{})
- if declaration:
-  observed={}
-  for relative in declaration.get("source_files",{}):
-   if relative not in ("tools/cv_bias_gui/graph.html","tools/graph_workflow.py","base/opes.py","tools/cv_bias_gui/index.html"):raise ValueError("Unknown settings source adapter")
-   try:_,observed[relative]=_read(root,relative)
+ if declarations:
+  observed={};normalized={}
+  for logical in declarations.get("source_files",{}):
+   if logical not in SETTINGS_SOURCES:raise ValueError("Unknown settings source adapter")
+   relative=source_path(root,logical)
+   try:
+    text,observed[relative]=_read(root,relative);normalized[relative]=_review_digest(text)
    except (ValueError,OSError):observed[relative]=None
   hashes.update(observed)
-  if observed==declaration.get("source_files"):settings_schema={**declaration,"status":"passed"}
-  else:settings_schema={"status":"blocked","fields":declaration.get("fields",[]),"source_files":observed,"reason":"Registered settings source differs from its reviewed adapter; existing settings remain inspectable, edits require the current actual contract"}
+  fields=declarations.get("fields",[])
+  settings_schema={"status":"blocked","fields":fields,"source_files":observed,"reason":"Registered settings source differs from its reviewed adapter; existing settings remain inspectable, edits require the current actual contract"}
+  for review in reviews:
+   expected=review.get("settings_source_files",{})
+   if observed.keys()!=expected.keys() or any(expected[name] not in (sha,normalized.get(name)) for name,sha in observed.items()):continue
+   field_lines=review.get("field_lines",{})
+   def field_origin(field):
+    origin=field["origin"];path=source_path(root,origin["path"])
+    return {**origin,"path":path,"sha256":observed[path],"lines":field_lines.get(field["key"],origin["lines"])}
+   settings_schema={**declarations,"fields":[{**field,"origin":field_origin(field)} for field in fields],"source_files":observed,"status":"passed"}
+   break
  if __package__:from studio_worker.tools.pygas_values import studio_graph_input_contract,studio_graph_parameter_policy
  else:from studio_worker.tools.pygas_values import studio_graph_input_contract,studio_graph_parameter_policy
  for entries in result.values():

@@ -27,6 +27,19 @@ class ComputeSetup(unittest.TestCase):
   self.assertTrue(item['observation']['modules']['hotham']['available'])
   self.assertEqual(item['spec']['repositories']['hotham'],str(sdk.resolve()))
   self.assertFalse(self.service.store.list('environment'))
+ def test_packaged_pygas_discovery_and_launcher_without_flat_shim(self):
+  sdk=self.root/'sdk';entrypoints=sdk/'pygas'/'entrypoints';entrypoints.mkdir(parents=True)
+  (sdk/'pygas/__init__.py').write_text('',encoding='utf-8')
+  (entrypoints/'cli.py').write_text('',encoding='utf-8')
+  self.service.store.put('source-project',{'id':'pygas','root':str(sdk)})
+  with patch('studio_worker.compute.compute_setup.candidates',return_value=[sys.executable]),patch('studio_worker.compute.compute_setup.native_paths',return_value={}):
+   result=discover(self.service,force=True)
+  item=result['entries'][0]
+  self.assertEqual(item['spec']['repositories']['pygas'],str(sdk.resolve()))
+  self.assertFalse(self.service.store.list('environment'))
+  registration=adopt(self.service,{'identity':result['identity'],'candidates':[item['id']]})['environments'][0]
+  launcher=Path(registration['executables']['pygas'])
+  self.assertIn(' -m pygas.entrypoints.cli ',launcher.read_text())
  def test_adopt_is_idempotent_and_never_changes_projects_or_jobs(self):
   first=adopt(self.service,{'identity':'snapshot','candidates':['candidate']});second=adopt(self.service,{'identity':'snapshot','candidates':['candidate']})
   self.assertEqual(first['environments'],second['environments']);self.assertEqual(len(self.service.store.list('environment')),1);self.assertFalse(self.service.store.list('project'));self.assertFalse(self.service.store.runs())

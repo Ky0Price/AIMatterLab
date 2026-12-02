@@ -3,15 +3,16 @@ import ast
 import hashlib
 import re
 from pathlib import Path
+from studio_worker.tools.pygas_sources import CATALOG_SOURCE, GRAPH_SOURCE, source_path
 
-ALLOWED={"pygas":("base/colvar.py","base/bias.py","base/switch.py","base/neighbor.py","base/utils.py","tools/graph_workflow.py","tools/compile_workflow.py","agents/skills/pygas-workflow/SKILL.md","agents/skills/pygas-build-cv-model/SKILL.md"),"pydyn":("pyproject.toml",),"gpumd":("src/main_gpumd/run.cu",),"hotpp":("setup.py",),"torchnep":("pyproject.toml",)}
+ALLOWED={"pygas":("base/colvar.py","base/bias.py","base/switch.py","base/neighbor.py","base/utils.py",GRAPH_SOURCE,CATALOG_SOURCE,"tools/compile_workflow.py","agents/skills/pygas-workflow/SKILL.md","agents/skills/pygas-build-cv-model/SKILL.md"),"pydyn":("pyproject.toml",),"gpumd":("src/main_gpumd/run.cu",),"hotpp":("setup.py",),"torchnep":("pyproject.toml",)}
 GRAPH_ENTRYPOINTS=("_mode","_node_ports","_edge_endpoint","validate_graph","_reduce_expression")
 
-def graph_authoring_contract(code, source_hash):
+def graph_authoring_contract(code, source_hash, relative=GRAPH_SOURCE):
  """Expose actual public graph rules without importing target source or evaluating it."""
  if __package__:from studio_worker.tools.pygas_values import studio_graph_input_contract
  else:from studio_worker.tools.pygas_values import studio_graph_input_contract
- result={"studio_graph_input":studio_graph_input_contract(),"status":"blocked","validation":"not_run","source":{"name":"tools/graph_workflow.py","sha256":source_hash},"scope":"Read-only AST/source excerpts. Only render_pygas_workflow checks a concrete graph; no artifact or target validation."}
+ result={"studio_graph_input":studio_graph_input_contract(),"status":"blocked","validation":"not_run","source":{"name":relative,"sha256":source_hash},"scope":"Read-only AST/source excerpts. Only render_pygas_workflow checks a concrete graph; no artifact or target validation."}
  try:
   tree=ast.parse(code)
   functions={n.name:n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))}
@@ -48,7 +49,8 @@ def inspect_source(source,symbols=None,api_symbols=None,read_guard=None):
  root=Path(source["root"]).resolve();name=source["id"]
  if name not in ALLOWED:raise ValueError("Unsupported scientific source")
  report={**source,"files":[],"catalog":{},"status":"passed","validation":"not_run","scope":"Source inspection only; no runtime or serialized-artifact validation"}
- for relative in ALLOWED[name]:
+ for logical in ALLOWED[name]:
+  relative=source_path(root,logical) if name=="pygas" else logical
   path=root/relative
   if read_guard is not None and not read_guard(path):
    report['files'].append({'name':relative,'status':'archived','scope':'Use the authoritative execution skill; guidance content was not inspected'})
@@ -56,8 +58,8 @@ def inspect_source(source,symbols=None,api_symbols=None,read_guard=None):
   if not path.is_file():continue
   if not path.resolve().is_relative_to(root) or path.stat().st_size>2*1024*1024:raise ValueError("Unsafe source file")
   data=path.read_bytes();report["files"].append({"name":relative,"sha256":hashlib.sha256(data).hexdigest()})
-  if name=="pygas" and relative=="tools/graph_workflow.py":report["graph_contract"]=graph_authoring_contract(data.decode("utf-8"),hashlib.sha256(data).hexdigest())
-  if relative.endswith('.py') and relative.startswith('base/'):
+  if name=="pygas" and logical==GRAPH_SOURCE:report["graph_contract"]=graph_authoring_contract(data.decode("utf-8"),hashlib.sha256(data).hexdigest(),relative)
+  if name=="pygas" and logical.startswith('base/'):
    code=data.decode('utf-8');entries=[]
    for node in ast.parse(code).body:
     if not isinstance(node,ast.ClassDef):continue
@@ -79,5 +81,5 @@ def inspect_source(source,symbols=None,api_symbols=None,read_guard=None):
  if name in ('pydyn','hotpp'):
   from studio_worker.tools.software_contracts import inspect_contract
   report['public_api_contract']=inspect_contract(source,api_symbols=api_symbols)
- report['capabilities']={k:(root/p).is_file() for k,p in {'graph_renderer':'tools/graph_workflow.py','graph_compiler':'tools/compile_workflow.py','cv_only':'base/utils.py','contract_validator':'agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py'}.items()} if name=='pygas' else {}
+ report['capabilities']={k:(root/source_path(root,p)).is_file() for k,p in {'graph_renderer':GRAPH_SOURCE,'graph_compiler':'tools/compile_workflow.py','cv_only':'base/utils.py','contract_validator':'agents/skills/pygas-check-gpumd-contract/scripts/validate_model.py'}.items()} if name=='pygas' else {}
  return report

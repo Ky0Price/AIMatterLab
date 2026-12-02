@@ -10,7 +10,7 @@ export function catalogProblem(value:CatalogResponse,receipt:SourceReceipt):stri
  return null;
 }
 export function catalogGraphContract(catalog:CatalogResponse,mode:string|undefined):GraphContract|undefined{
- const data=catalog.ports,sourceName='tools/graph_workflow.py',sourceSHA=catalog.source.files[sourceName];
+ const data=catalog.ports,sourceName=data?.source_path??'tools/graph_workflow.py',sourceSHA=catalog.source.files[sourceName];
  if(!data||data.status!=='passed'||!sourceSHA||data.source_sha256!==sourceSHA||!data.classes||!data.templates||!data.templates[mode||'']||!Array.isArray(data.multiple_inputs)||!Array.isArray(data.compatible_pairs)||!Array.isArray(data.reductions))return;
  if(data.multiple_inputs.some(pair=>!Array.isArray(pair)||pair.length!==2||pair.some(value=>typeof value!=='string'))||data.multiple_inputs.length>32)return;
  const validPorts=(ports:Ports)=>ports&&[ports.inputs,ports.outputs].every(group=>group&&typeof group==='object'&&!Array.isArray(group)&&Object.keys(group).length<=32&&Object.entries(group).every(([key,type])=>key.length<=128&&typeof type==='string'&&type.length<=128));
