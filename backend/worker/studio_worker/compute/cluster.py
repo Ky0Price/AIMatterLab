@@ -1419,7 +1419,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
                     self.save(current,error=_SUBMISSION_REPLY_UNAVAILABLE)
         return self.run(identifier)
 
-    def poll(self, identifier, *, managed=None, timeout=None):
+    def poll(self, identifier, *, managed=None, timeout=None, observation_token=None):
         with self.store.lock:
             r=self.raw(identifier);self.allowed(r["project_id"],r["cluster_id"])
             scheduler = getattr(self.service, 'managed_schedules', None)
@@ -1430,7 +1430,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 return self.run(identifier)
             # Additive per-request ownership; legacy records need no migration.
             # Only the latest started poll may commit a success or failure reply.
-            token=secrets.token_hex(16)
+            token=secrets.token_hex(16) if observation_token is None else observation_token
             self.save(r,observation_token=token,identity_verified=False)
         p=r["cluster_snapshot"]
         source = Path(__file__).with_name("scheduler_observation.py").read_text(encoding="utf-8")
@@ -1482,6 +1482,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 self.save(current,status=status,job_id=job_id,scheduler_state=state,connection_action=None,reconciliation_evidence=evidence,
                           scientific_validation=validation,execution_check=result.get('execution_check',current.get('execution_check')),exit=receipt,identity_verified=verified,
                           observed_at=time.time() if verified or receipt else current.get('observed_at'))
+                return self.run(identifier)
         except Exception as error:
             with self.store.lock:
                 current=self.raw(identifier)
@@ -1496,7 +1497,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 if current.get("error") != _SUBMISSION_REPLY_UNAVAILABLE:
                     changes["error"] = "SSH or scheduler state unavailable; no resubmission"
                 self.save(current,status="unknown",**changes)
-        return self.run(identifier)
+                return self.run(identifier)
 
     def cancel(self, identifier, *, managed=None, timeout=None, require_known=False, expected_revision=None):
         # Record the user's intent before even the status query can lose its

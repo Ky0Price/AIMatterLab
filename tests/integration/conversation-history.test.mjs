@@ -131,6 +131,72 @@ test('saved display pages refresh after receipt changes, remote catalog writes, 
  assert.equal(read()[0].text,'Updated by another connection');
 });
 
+test('live DSH pages and directories preserve history cursors, credentials, and append races',async t=>{
+ const {catalog,records,history,agents,root}=fixture(t);
+ async function reference(run){
+  const project=agents.readSavedHistoryPage;
+  agents.readSavedHistoryPage=()=>null;
+  try{return await run();}finally{agents.readSavedHistoryPage=project;}
+ }
+ for(const provider of ['deepseek','compatible']){
+  const chat=records.remember({provider,threadId:`live-history-${provider}`,projectId:'scope'});
+  const entry=agents.entry(provider,chat.threadId),bridge=entry.hub.ensureBridge(provider);
+  const secret='previous credential sample';
+  if(provider==='compatible')bridge.boundCredentials.set('old-profile',secret);
+  else bridge.getCredential=()=>({apiKey:secret});
+  const session={id:chat.threadId,provider,schemaVersion:1,harness:'dsh',nativeId:'fixture-native',turns:turns(145)};
+  session.turns.at(-1).items[1].text='Answer '+secret;
+  bridge.sessions.set(chat.threadId,session);
+  const read=(method,extra={})=>history[method]({conversationId:chat.id,...extra});
+  for(const method of ['page','directory']){
+   const expected=await reference(()=>read(method)),actual=await read(method);
+   assert.deepEqual(actual,expected);
+   assert.doesNotMatch(JSON.stringify(actual),/previous credential sample/);
+   assert(actual.before);
+   const appended=turns(session.turns.length+1).at(-1);session.turns.push(appended);
+   const older=await read(method,{before:actual.before});
+   assert.deepEqual(older,await reference(()=>read(method,{before:actual.before})));
+   assert.deepEqual(await read(method),await reference(()=>read(method)));
+  }
+  const page=await read('page'),old=session.turns.at(-1).items[1].text;
+  page.turns.at(-1).items[1].text='mutated receipt';
+  assert.equal(session.turns.at(-1).items[1].text,old);
+  const last=session.turns.at(-1),toolCallId=dshToolCallId(provider+'-native',1,1,'tool');
+  last.items.push({id:'submit',type:'mcpToolCall',tool:'submit_compute_run',status:'inProgress',toolCallId,arguments:{resource_id:'resource',run_id:'run'}});
+  entry.liveTurn={id:last.id,status:'inProgress',items:[{id:'user-live',type:'userMessage',text:'Late editor state'}]};
+  assert.deepEqual(await read('directory'),await reference(()=>read('directory')));
+  assert.deepEqual(await read('page'),await reference(()=>read('page')));
+  const publisher=new Catalog(root);
+  try{
+   const row={toolCallId,provider,threadId:'another-session',chatTurnId:last.id,toolName:'submit_compute_run',
+    resourceId:'resource',runId:'run',kind:'cluster-run',sourceId:'worker-source',projectId:'scope',attemptId:'attempt',state:'observed',jobId:'45'};
+   publisher.put(toolAttemptNamespace,toolCallId,row);
+   assert.equal((await read('page')).turns.at(-1).items.at(-1).status,'inProgress');
+   publisher.put(toolAttemptNamespace,toolCallId,{...row,threadId:chat.threadId});
+   assert.equal((await read('page')).turns.at(-1).items.at(-1).originalRun.jobId,'45');
+   assert.deepEqual(await read('page'),await reference(()=>read('page')));
+  }finally{publisher.db.close();entry.liveTurn=undefined;}
+  let fullReads=0;
+  const full=agents.readLocalConversationHistory;
+  agents.readLocalConversationHistory=(...args)=>{fullReads++;return full.call(agents,...args);};
+  await read('page');await read('directory');assert.equal(fullReads,0);
+  // Notifications, a stream whose turn has not arrived in the transcript, and
+  // ambiguous IDs use the former full projection instead of shifting boundaries.
+  entry.liveTurn={id:'pending-stream',status:'inProgress',items:[{id:'stream-answer',type:'agentMessage',text:'Partial'}]};
+  assert.deepEqual(await read('page'),await reference(()=>read('page')));assert.equal(fullReads,2);
+  entry.liveTurn=undefined;
+  catalog.put('agent-service-notification',provider+'-note',{id:provider+'-note',provider,threadId:chat.threadId,createdAt:3,text:'Recorded notice'});
+  assert.deepEqual(await read('directory'),await reference(()=>read('directory')));assert.equal(fullReads,4);
+  catalog.remove('agent-service-notification',provider+'-note');
+  session.turns.at(-1).id=session.turns[0].id;
+  assert.deepEqual(await read('page'),await reference(()=>read('page')));assert.equal(fullReads,6);
+  session.turns.at(-1).id=secret;
+  assert.deepEqual(await read('page'),await reference(()=>read('page')));assert.equal(fullReads,8);
+  await assert.rejects(read('page',{before:JSON.stringify([chat.id,'local','missing-turn'])}),/History changed/);
+  agents.readLocalConversationHistory=full;
+ }
+});
+
 test('an existing history catalog remains readable while a writer prevents creating the optional notice index',t=>{
  const {root,catalog}=fixture(t),kind='agent-service-notification',threadId='target';
  catalog.put(kind,'kept',{id:'kept',provider:'deepseek',threadId,text:'Original notice',createdAt:1});

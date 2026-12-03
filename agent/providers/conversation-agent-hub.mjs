@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {AgentHub} from './agent-hub.mjs';
 import {providerId} from './contracts.mjs';
 import {providerContext} from '../tools/provider-scope.mjs';
-import {serviceHistory} from '../sessions/wake-delivery.mjs';
+import {serviceHistory,serviceNotificationRows} from '../sessions/wake-delivery.mjs';
 import {API_PROVIDER_GROUPS} from '../../contracts/agent/model-profiles.mjs';
 import {sanitizeProtocolTranscript} from '../../contracts/agent/transcript-sanitizer.mjs';
 import {readApiHistory} from './api-model-bridge.mjs';
@@ -363,7 +363,12 @@ export class ConversationAgentHub extends EventEmitter{
  }
  readSavedHistoryPage(provider,threadId,before,limit){
   const {catalog}=this.options,bridge=this.bridge(provider,threadId);
-  if(bridge?.sessions?.has(threadId))return null;
+  if(bridge?.sessions?.has(threadId)){
+   // Scheduled notes can be embedded in a different turn and need a complete
+   // projection. The live fast path only handles an unmodified turn sequence.
+   if(bridge.provider!==provider||!bridge.readLiveHistoryPage||serviceNotificationRows(catalog,provider,threadId).length)return null;
+   return bridge.readLiveHistoryPage(threadId,before,limit,this.historySession(provider,threadId)?.turn);
+  }
   const kind=API_PROVIDER_GROUPS.includes(provider)?'api-dsh-history':provider==='deepseek'?'deepseek-dsh-history':null;
   if(!kind)return null;
   // Worker receipts can change the displayed tool state without editing the

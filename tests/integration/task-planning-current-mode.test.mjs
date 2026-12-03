@@ -14,6 +14,7 @@ import {TerminalMcp,workerToolBridge} from '../../agent/tools/terminal-mcp.mjs';
 import {createConversationDraftTool} from '../../backend/main/workspace/workflow-draft-tool.mjs';
 import {createWorkflowDraft} from '../../backend/main/workspace/routes.mjs';
 import {dshToolAllowed} from '../../agent/providers/dsh-policy.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const clone=value=>structuredClone(value);
 const deferred=()=>{let resolve;const promise=new Promise(yes=>{resolve=yes;});return {promise,resolve};};
@@ -67,6 +68,22 @@ test('actual request path changes chat to planning to existing workflow without 
  assert.deepEqual(f.records.tasks().map(value=>value.id),[task.id]);assert(f.workerCalls.every(call=>call.method==='POST'&&call.path==='/api/authoring/context'));
  assert.equal(f.records.read(task.id).execution,undefined);assert.equal(f.records.read(task.id).artifacts.length,0);
 });
+
+test('54cbc415: planning toggles in a persisted workflow keep the same conversation project and original authorized resource instruction',()=>checkGenerated(async ({integer,pick})=>{
+ const f=fixture({managed:true});
+ f.records.remember({provider:'codex',threadId:'thread',projectId:'owned-authoring'});
+ const task=f.create();
+ for(let turn=0,count=integer(2,5);turn<count;turn++){
+  const planning=pick([true,false]);await f.send(planning,{studioTaskId:task.id});
+  const message=assertMode(lastTurn(f),planning);
+  assert.match(message,/Reuse the original authorized resource and its confirmed session workspace/);
+  assert.deepEqual(f.records.tasks().map(value=>value.id),[task.id]);
+  assert.equal(f.records.read(task.id).projectId,'owned-authoring');
+  assert.equal(f.runtime.workflowContext.current().threadId,'thread');
+ }
+ assert(f.workerCalls.every(call=>call.path==='/api/authoring/context'));
+ assert.equal(f.records.read(task.id).execution,undefined);
+}));
 
 test('only an explicitly starting planning conversation indexes its draft schema before the native ID exists',async t=>{
  const f=fixture({managed:true}),id='planning-session',other='ordinary-session';

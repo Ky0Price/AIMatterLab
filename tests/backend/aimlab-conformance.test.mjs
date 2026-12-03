@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {checkAimlabAdapterConformance, summarizeConformance} from '../../backend/main/tools/aimlab-conformance.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const contracts = {
   engines: {
@@ -71,6 +72,15 @@ test('engines without a built-in adapter contract are pending rather than passin
   assert.equal(result.status, 'pending_adapter');
   assert.deepEqual(summarizeConformance([result, checkAimlabAdapterConformance({declaration: declaration(), engineContracts: contracts})]), {passed: 1, failed: 0, pending_adapter: 1});
 });
+
+test('1e2cd746: generated pending-adapter diagnostics identify AIMatterLab correctly without changing adapter state',()=>checkGenerated(({integer,index})=>{
+  const engine=`example${index}.stage${integer(1,80)}`;
+  const value=declaration({tool_id:`fixture-${index}`,engine});
+  assert.deepEqual(checkAimlabAdapterConformance({declaration:value,engineContracts:contracts}),{
+    tool_id:value.tool_id,engine,status:'pending_adapter',
+    checks:[{id:'adapter_contract',status:'not_run',detail:'No built-in engine contract; an AIMatterLab adapter must be implemented separately'}],
+  });
+}));
 
 test('prefix-similar ports cannot satisfy a different required contract name', () => {
   const value = declaration({

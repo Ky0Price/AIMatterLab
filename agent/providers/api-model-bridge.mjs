@@ -64,7 +64,8 @@ export class ApiModelBridge extends DshBridge{
   });
  }
  receive(message){if(message?.method==='studio/dshIsolation'&&message.params?.status==='failed'&&typeof message.params.message==='string'&&this.isolationWaiter){this.isolationWaiter.reject(Error(this.cleanValue(message.params.message)));return;}return super.receive(message);}
- readHistory(id){return readApiHistory(this.catalog,this.provider,id,{liveSession:this.sessions.get(id),secrets:[...this.boundCredentials.values()]});}
+ historyProjectionSecrets(){return [...this.boundCredentials.values()];}
+ readHistory(id){return readApiHistory(this.catalog,this.provider,id,{liveSession:this.sessions.get(id),secrets:this.historyProjectionSecrets()});}
  session(id){
   checkThreadId(id);
   let session=this.sessions.get(id);if(session){this.assertBinding(session);return session;}

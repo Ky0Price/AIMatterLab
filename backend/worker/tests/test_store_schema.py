@@ -25,6 +25,16 @@ class StoreSchemaTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
+    def test_lookup_default_applies_only_to_absent_rows(self):
+        store = Store(Path(self.tmp.name) / 'service')
+        self.addCleanup(store.db.close)
+        record = store.put('environment-observation', {'id': 'exact', 'observation': {'available': False}})
+        self.assertEqual(store.get('environment-observation', 'exact', default=None), record)
+        self.assertIsNone(store.get('environment-observation', 'missing', default=None))
+        self.assertIs(store.get('environment-observation', 'missing', default=False), False)
+        with self.assertRaisesRegex(ValueError, 'Unknown environment-observation: missing'):
+            store.get('environment-observation', 'missing')
+
     def test_new_store_records_schema_version_and_reopen_keeps_it(self):
         store = Store(Path(self.tmp.name) / "service")
         self.assertEqual(store.schema_version, SCHEMA_VERSION)

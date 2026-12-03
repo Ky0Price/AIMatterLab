@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,7 +22,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from studio_worker.compute.managed_child import child_batch
-from studio_worker.compute.managed_schedule_policy import fingerprint
+from studio_worker.compute.managed_schedule_policy import fingerprint, project_run
 from studio_worker.compute.managed_schedules import DELEGATION, MANUAL_OBSERVATION, ROUND, ManagedSchedules
 from studio_worker.compute.service import Service
 from studio_worker.infrastructure.store import Store
@@ -303,6 +304,8 @@ class ManagedScheduleTest(unittest.TestCase):
         self.assertEqual(polled, [self.parent['id']])
         self.time = 2000
         self.assertEqual(dispatch(self.service, method, route, request, True)['run'], observed['run'])
+        saved = dispatch(self.service, method, route, {**request, 'requestId': 'already-finished'}, True)
+        self.assertEqual((saved['status'], saved['run']), ('observed', observed['run']))
         self.assertEqual(polled, [self.parent['id']])
         self.assertFalse(self.pump()['deliveries'])
         self.assertEqual(self.status(plan)['status'], 'exhausted')
@@ -398,6 +401,83 @@ class ManagedScheduleTest(unittest.TestCase):
         with patch.object(self.clusters, 'poll', return_value=existing):
             result = self.observe(plan, 'unchanged')
         self.assertEqual(result['status'], 'unknown')
+
+    def test_manual_observation_receipt_cannot_borrow_a_concurrent_direct_check(self):
+        cases = product(('manual', 'direct'), ('manual', 'direct'), ('running', 'terminal', 'unverified'))
+        for index, (starts_first, finishes_first, direct_outcome) in enumerate(cases):
+            with self.subTest(starts_first=starts_first, finishes_first=finishes_first, direct_outcome=direct_outcome):
+                parent = self.draft(self.profile['id'], f'observation-owner-{index}')
+                plan = self.upsert(scope={**self.scope, 'runId': parent['id']}, intervalSeconds=2, maxRuns=1)
+                enrolled = self.submit_managed(self.managed_submit_request(parent))
+                self.assertEqual(enrolled['managed_submit_monitor']['scheduleId'], plan['id'])
+                self.time = plan['nextAt']
+                self.pump()
+                self.assertEqual(self.status(plan)['status'], 'exhausted')
+                previous = project_run(self.clusters.raw(parent['id']))
+                self.calls.clear()
+                receipt_key = 'manual-overlap'
+                roles = ('manual', 'direct')
+                entered = {role: threading.Event() for role in roles}
+                release = {role: threading.Event() for role in roles}
+
+                def wire(script, data=None, timeout=40):
+                    role = 'manual' if timeout == 30 else 'direct'
+                    entered[role].set()
+                    if not release[role].wait(5):
+                        raise TimeoutError('fixture did not release the scheduler receipt')
+                    response = self.wire(script, data, timeout)
+                    if role == 'manual' or direct_outcome == 'running':
+                        return response
+                    payload = json.loads(response.removeprefix('__STUDIO_JSON__'))
+                    if direct_outcome == 'terminal':
+                        payload.update(scheduler_state='COMPLETED', exit={'nonce': parent['nonce'], 'exit_code': 0})
+                    else:
+                        payload['identity_verified'] = False
+                    return '__STUDIO_JSON__' + json.dumps(payload)
+
+                actions = {
+                    'manual': lambda: self.observe(plan, receipt_key),
+                    'direct': lambda: dispatch(self.service, 'POST', '/api/cluster/status', {'run_id': parent['id']}, True),
+                }
+                starts_last = next(role for role in roles if role != starts_first)
+                finishes_last = next(role for role in roles if role != finishes_first)
+                with patch.object(self.clusters, 'transport', lambda _profile: SimpleNamespace(run=wire)):
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        try:
+                            first = pool.submit(actions[starts_first])
+                            self.assertTrue(entered[starts_first].wait(5))
+                            second = pool.submit(actions[starts_last])
+                            self.assertTrue(entered[starts_last].wait(5))
+                            futures = {starts_first: first, starts_last: second}
+                            release[finishes_first].set()
+                            observed = {finishes_first: futures[finishes_first].result(5)}
+                            release[finishes_last].set()
+                            observed[finishes_last] = futures[finishes_last].result(5)
+                        finally:
+                            for signal in release.values():
+                                signal.set()
+
+                result = observed['manual']
+                expected = 'observed' if starts_last == 'manual' else 'unknown'
+                final = self.clusters.raw(parent['id'])
+                final_status = 'running' if starts_last == 'manual' else {
+                    'running': 'running', 'terminal': 'succeeded', 'unverified': 'unknown',
+                }[direct_outcome]
+                self.assertEqual((final['status'], final['job_id']), (final_status, enrolled['job_id']))
+                self.close()
+                self.open()
+                replay = self.observe(plan, receipt_key)
+                try:
+                    self.assertEqual(result['status'], expected)
+                    self.assertEqual(result['run'], project_run(final) if expected == 'observed' else previous)
+                    self.assertEqual((replay['status'], replay['run']), (expected, result['run']))
+                    current = next(run for run in replay['snapshot']['runs'] if run['id'] == parent['id'])
+                    self.assertEqual(current['status'], final_status)
+                    self.assertEqual(self.status(plan)['count'], 1)
+                    self.assertCountEqual([timeout for _, _, timeout in self.calls], [30, 40])
+                finally:
+                    self.clusters.merge(parent['id'], status='cancelled')
+        self.assertEqual(index + 1, 12)
 
     def test_finite_status_round_with_stale_time_and_unverified_active_state_is_unconfirmed(self):
         plan = self.upsert('action', action={'type': 'status'}, intervalSeconds=2, maxRuns=2)

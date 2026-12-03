@@ -289,6 +289,27 @@ export class DshBridge extends EventEmitter{
   if(item)this.event('studio/toolReceipt',{threadId:session.id,turnId:turn.id,item:applySubmitObservation(item,this.provider,session.id,turn,this.catalog)});
  }
  publicThread(s){return this.cleanProtocol(dshPublicThread(s,this.provider,this.catalog));}
+ historyProjectionSecrets(){return this.transcriptSecrets();}
+ readLiveHistoryPage(threadId,before,limit,liveTurn){
+  const session=this.sessions.get(threadId),history=session?.turns;
+  if(session?.id!==threadId||session.harness!=='dsh'||session.schemaVersion!==SCHEMA||
+    session.provider!==undefined&&session.provider!==this.provider||!Array.isArray(history)||!Number.isSafeInteger(limit)||limit<1)return null;
+  const secrets=this.historyProjectionSecrets().filter(secret=>typeof secret==='string'&&secret),ids=new Set();
+  let end=before===undefined?history.length:-1;
+  // Validate the lightweight identity sequence. Missing, duplicated or redacted
+  // turn IDs require the original complete projection for cursor assignment.
+  for(const [index,turn] of history.entries()){
+   const id=turn?.id;
+   if(!safeId(id)||ids.has(id)||secrets.some(secret=>id.includes(secret))||
+     turn.items!=null&&(!Array.isArray(turn.items)||turn.items.some(item=>!item||typeof item!=='object'||Array.isArray(item))))return null;
+   ids.add(id);
+   if(id===before)end=index;
+  }
+  if(end<0||liveTurn&&!ids.has(liveTurn.id))return null;
+  const start=Math.max(0,end-limit);
+  const {turns}=sanitizeProtocolTranscript(dshPublicThread({...session,turns:history.slice(start,end)},this.provider,this.catalog),secrets);
+  return {turns,hasEarlier:start>0};
+ }
  readStoredTranscript(id){
   if(!this.catalog.readDshTranscript)return {value:this.catalog.get(this.historyKind,id)};
   const secrets=this.transcriptSecrets();

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createManagedComputeConsole} from '../../backend/main/compute/managed-compute-console.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const profile = (id,kind='ssh') => ({id,kind,name:'Resource '+id,version:1,host:id+'.invalid',port:22,mode:'interactive'});
 const local = {...profile('L','wsl'),port:8790,distribution:'Fixture',root:'~/fixture-worker'};
@@ -120,6 +121,21 @@ test('a listed SSH master awaiting a control reply keeps dependent observations 
   await api.refresh();
   assert.equal(resource('A').master.status,'lost');
 });
+
+test('c5a08aed: a missing SSH control proof leaves the selected connection unconfirmed while other connections stay usable',()=>checkGenerated(async ({integer,pick})=>{
+ const {api,current,resource}=fixture(),[first,other]=current.broker.connections;
+ await api.refresh();assert.equal(resource('A').master.status,'online');
+ const scenario=pick(['pending-row','partial-inventory','close-unconfirmed']);
+ if(scenario==='pending-row')current.broker.connections=[{...first,verified:false,verificationPending:true},other];
+ if(scenario==='partial-inventory')current.broker={...current.broker,complete:false,connections:[other]};
+ if(scenario==='close-unconfirmed')current.broker.connections=[{...first,status:'unavailable',authentication:'lost',closeUnconfirmed:true},other];
+ for(let count=0,checks=integer(1,4);count<checks;count++)await api.refresh();
+ const uncertain=resource('A');assert.equal(uncertain.master.status,'unknown');assert.equal(uncertain.service.status,'unknown');
+ assert(uncertain.channels.every(row=>row.status==='unknown'));
+ assert.equal(resource('B').master.status,'online');assert(current.calls.every(call=>call[0]==='inventory'));
+ current.broker={...current.broker,complete:true,connections:[first,other]};
+ await api.refresh();assert.equal(resource('A').master.status,'online');assert.equal(resource('A').service.status,'online');
+}));
 
 test('a control failure while checking the SSH service is inconclusive even when the master is online',async()=>{
   const {api,current,resource}=fixture();

@@ -1,6 +1,7 @@
 """Durable, desktop-driven schedules. Reads never dispatch or observe a scheduler."""
 
 import math
+import secrets
 import threading
 import time
 
@@ -264,7 +265,13 @@ class ManagedSchedules:
     def _observe_cluster_run(self, parent, *, managed, timeout, use_saved_terminal=False):
         current, observation = parent, project_run(parent)
         if not use_saved_terminal or not self._terminal(observation):
-            current = self.service.clusters.poll(parent['id'], managed=managed, timeout=timeout)
+            token = secrets.token_hex(16) if use_saved_terminal else None
+            current = self.service.clusters.poll(parent['id'], managed=managed, timeout=timeout,
+                                                 observation_token=token)
+            if token is not None and current.get('observation_token') != token:
+                # A competing check may have updated the shared job record.
+                # Its result belongs in the current snapshot, outside this receipt.
+                return observation, False
             # poll returns the run with a public cluster profile. The pinned snapshot supplies
             # the scheduler for this projection without reading a newer run row.
             observation = project_run({**current, 'cluster_snapshot': parent['cluster_snapshot']})

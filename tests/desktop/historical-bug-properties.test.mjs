@@ -6,9 +6,10 @@ import {createRequire} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import ts from 'typescript';
 import {resolveCodexExecutable} from '../../desktop/platform/codex-executable.mjs';
 import {createCodexSubscriptionRuntime} from '../../desktop/platform/codex-subscription-runtime.mjs';
-import {createTerminalSession} from '../../desktop/platform/terminal-service/session.mjs';
+import {createTerminalSession,terminateOwnedPty} from '../../desktop/platform/terminal-service/session.mjs';
 import {createUpdateFeeds} from '../../desktop/platform/update-feeds.mjs';
 import {electronUpdateFetch} from '../../desktop/platform/update-http.mjs';
 import {createWindowsSaveAs} from '../../desktop/platform/windows-save-as.mjs';
@@ -17,6 +18,54 @@ import {dependencyFingerprint, publishSourceOwner} from '../../scripts/source-st
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+test('21598864: a silent not-yet-ready PTY waits for its native pipe and stops once, unless it already exited',()=>checkGenerated(({integer,pick})=>{
+  const events=new EventEmitter(),stops=[],useDll=pick([true,false]),ended=pick([true,false]);
+  const child=Object.assign(events,{pid:0,_isReady:false,kill(){assert.fail('Waiting for output cannot stop a silent child');}});
+  child._agent={kill:()=>stops.push('stop'),_conoutSocketWorker:{dispose:()=>stops.push('drained')}};
+  for(let request=0,count=integer(1,12);request<count;request++)terminateOwnedPty(child,useDll);
+  assert.equal(child.listenerCount('ready_datapipe'),1);assert.deepEqual(stops,[]);
+  child.pid=integer(10,20_000);if(ended)child._agent.exitCode=0;
+  child.emit('ready_datapipe');child.emit('ready_datapipe');
+  assert.deepEqual(stops,ended?[]:useDll?['stop','drained']:['stop']);
+}));
+
+test('9c198281: native file opening and Save As avoid accumulating grants and always use the chosen destination', () => {
+  const main = fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');
+  const ast = ts.createSourceFile('main.mjs',main,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  const names = ['file.open','file.save'];
+  const handlers=[];
+  function find(node){
+    if(ts.isExpressionStatement(node)&&ts.isCallExpression(node.expression)
+      &&node.expression.expression.getText(ast)==='handle'&&names.includes(node.expression.arguments[0]?.text))handlers.push(node);
+    ts.forEachChild(node,find);
+  }
+  find(ast);
+  assert.equal(handlers.length,names.length);
+  const calls=new Map(), maps=[], evidence=[], contents=new Map();let next=0, selection;
+  class RecordingMap extends Map {constructor(){super();maps.push(this);}}
+  const fsFixture={statSync:file=>({size:Buffer.byteLength(contents.get(file))}),readFileSync:file=>contents.get(file),
+    writeFileSync:(file,content)=>contents.set(file,content)};
+  const dialog={showOpenDialog:async()=>({canceled:false,filePaths:[selection.open]}),
+    showSaveDialog:async(_window,options)=>{assert.equal(options.defaultPath,selection.name);return selection.save;}};
+  const mainHandlers=new Function('handle','fs','dialog','window','path','randomUUID','chatEvidence','Map','grants','createWindowsSaveAs',handlers.map(node=>node.getText(ast)).join('\n'));
+  const retired=new Map();
+  mainHandlers((name,fn)=>calls.set(name,fn),fsFixture,dialog,{},path,()=>`file-${++next}`,
+    {editorFile:(id,file)=>evidence.push({id,file})},RecordingMap,retired,createWindowsSaveAs);
+  return checkGenerated(async ({pick,index})=>{
+    const open=path.join('fixture',`source-${index}.py`),target=path.join('fixture',`destination-${index}.py`),name=`wanted-${index}.py`;
+    const content=`修改 ${index}\n`,cancel=pick([true,false]);contents.set(open,`original ${index}`);
+    selection={open,name,save:{canceled:cancel,filePath:target}};
+    const mapCount=maps.length;
+    const original=await calls.get('file.open')();
+    assert.equal(original.content,`original ${index}`);assert.equal(retired.size,0);
+    const saved=await calls.get('file.save')({id:original.id,path:open,name,content});
+    assert.equal(maps.length,mapCount+1);assert.equal(maps.at(-1).size,cancel?0:1);
+    assert.equal(contents.get(open),`original ${index}`);
+    if(cancel){assert.equal(saved,null);assert(!contents.has(target));}
+    else{assert.equal(saved.path,target);assert.equal(contents.get(target),content);assert.deepEqual(evidence.at(-1),{id:saved.id,file:target});}
+  });
+});
 
 test('225a6748: reconnect relocates only a missing official Codex executable to the newest regular candidate', () => checkGenerated(({integer, pick, string}) => {
   const home = path.resolve('fixture-local');

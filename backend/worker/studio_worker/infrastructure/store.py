@@ -11,6 +11,7 @@ from time import monotonic, sleep
 from studio_worker.infrastructure.run_state import RunRevisionConflict, updated_run_state
 
 SCHEMA_VERSION = 2
+_MISSING = object()
 
 
 def finite_json(value):
@@ -256,11 +257,13 @@ class Store:
                   ELSE excluded.data END""", (value["id"], encoded(value)))
         return value
 
-    def get(self, kind, identifier):
+    def get(self, kind, identifier, *, default=_MISSING):
         with self.database_access():
             row = self.db.execute("SELECT data FROM objects WHERE kind=? AND id=?",
                                   (kind, identifier)).fetchone()
         if not row:
+            if default is not _MISSING:
+                return default
             raise ValueError(f"Unknown {kind}: {identifier}")
         value = json.loads(row[0])
         if kind == "project": value.setdefault("revision", 0)

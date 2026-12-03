@@ -28,7 +28,8 @@
       "以已保存SSH连接、实际Slurm分区和资源探测为准，不把官网示例当本集群配置。",
       "科学参数与资源部署分离；保留真实job id、提交脚本和退出证据；连接中断为未知，不重提。",
       "此版本确认的流程固定原队列和资源。派发时复核当前授权、环境、硬限额和已审阅的付费条件。其他队列授权或排序变化可以继续使用仍获准的原队列。",
-      "提交回执缺失或损坏时，按原运行和提交尝试核对队列及退出证据。作业号或状态互相矛盾时保留原作业号和待核对状态，沿同一次提交继续核对。"
+      "提交回执缺失或损坏时，按原运行和提交尝试核对队列及退出证据。作业号或状态互相矛盾时保留原作业号和待核对状态，沿同一次提交继续核对。",
+      "手动单次核对以本次请求的回执判断是否已观测。并发查询更新的状态归当前快照，已核实的持久终态可直接读取。"
     ],
     "en": [
       "Use actual selected profile queue/partition/account/resources and sbatch syntax.",
@@ -36,7 +37,8 @@
       "Verify compute-node runtime/artifact and input transfer separately from login-node probe.",
       "Keep original run/job identity on disconnect; reconcile unknown and never auto-resubmit.",
       "A Roadmap confirmed with this version pins its queue and resources. Dispatch rechecks current authorization, environment, hard limits and reviewed paid terms. Changes to other queue grants or order can proceed when the pinned queue remains authorized.",
-      "If a submission receipt is missing or damaged, reconcile the original run and attempt against the scheduler and exit evidence. When identities or states conflict, retain the original job ID and leave the observation unresolved while reconciling the same attempt."
+      "If a submission receipt is missing or damaged, reconcile the original run and attempt against the scheduler and exit evidence. When identities or states conflict, retain the original job ID and leave the observation unresolved while reconciling the same attempt.",
+      "Use the manual observation receipt to establish whether that request verified the job. A concurrent check updates the current snapshot. A verified terminal state in persistent records remains available."
     ]
   },
   "display_policy": {
@@ -48,14 +50,14 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-12-02T10:41:34.069Z",
-    "rule_input_sha256": "c7145ae358615c70e65eec64a12a8e9af5349b5a67b187f7961e23126e766465",
+    "observed_at": "2026-12-03T12:16:46.281Z",
+    "rule_input_sha256": "8f76cad88e56565c3895915a93801e3bc418ee182e53228123176d83234120b4",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "54f9485f0db56cd97a900dd20a9b0c2ab11b4b632d196a271371a526c8b85e82",
-        "bytes": 109458,
+        "sha256": "b7eb79f1fa628041850360be7d27e085c5740793e0b096a224388c27ac84bc1f",
+        "bytes": 109586,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
@@ -93,23 +95,23 @@
           ],
           [
             1422,
-            1499
+            1500
           ],
           [
-            1501,
-            1562
+            1502,
+            1563
           ],
           [
-            1689,
-            1736
+            1690,
+            1737
           ],
           [
-            1763,
-            1787
+            1764,
+            1788
           ]
         ],
-        "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations.",
-        "observed_on": "2026-12-02"
+        "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes the request-owned poll token and the locked observation result.",
+        "observed_on": "2026-12-03"
       },
       {
         "source_id": "studio-worker",
@@ -162,6 +164,22 @@
         ],
         "read_scope": "Reviewed the missing-tools result carrying verified steps, original scheduler allocation, submission authorization and reconciliation of the original run.",
         "observed_on": "2026-12-01"
+      },
+      {
+        "source_id": "studio-worker",
+        "path": "studio_worker/compute/managed_schedules.py",
+        "sha256": "2b3d865ecfa79f62fc912a68bf7b8edb04c83e8cb5e28e5154dbf92f3936a157",
+        "bytes": 43673,
+        "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
+        "role": "manual_scheduler_observation_receipt",
+        "line_ranges": [
+          [
+            265,
+            352
+          ]
+        ],
+        "read_scope": "Manual single-observation allowance, per-request ownership, applicable saved terminal facts and durable receipts.",
+        "observed_on": "2026-12-03"
       }
     ],
     "primary_references": [

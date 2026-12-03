@@ -13,6 +13,7 @@ import {SelectedManagedGuidance} from "../../agent/skills/selected-managed-guida
 import {resolveReadPolicy} from "../../agent/skills/read-policy.mjs";
 import {managedToolSkillContext} from "../../agent/skills/managed-tool-context.mjs";
 import {bindResourceToolDefinition,functionToolId} from "../../backend/main/compute/resource-tool-definition.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex'),nullFile=process.platform==='win32'?'NUL':'/dev/null';
 const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('GIT_')&&key!=='NODE_OPTIONS')),GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:nullFile,GIT_TERMINAL_PROMPT:'0'};
@@ -160,6 +161,36 @@ test('Windows long-path snapshots support registration, relocation and retained 
  const moved=path.join(h.root,'moved',id+'-package');fs.mkdirSync(path.dirname(moved));fs.cpSync(packageRoot,moved,{recursive:true});const relocated=registry.relocate({package_id:id,expected_revision:1,package_root:moved});assert.equal(relocated.package_version,first.package_version);assert.equal(relocated.snapshot_root,first.snapshot_root);assert.deepEqual(registry.inspect({package_root:first.snapshot_root}).files,first.files);
  const movedRepo=path.join(moved,h.manifest.repository.path);write(path.join(movedRepo,'src/main.py'),'# inert updated long-path version; never execute\n');git(movedRepo,['add','.']);git(movedRepo,['commit','-m','Long path version fixture']);h.manifest.repository.commit=git(movedRepo,['rev-parse','HEAD']).trim();write(path.join(moved,'tool.json'),JSON.stringify(h.manifest,null,2)+'\n');
  const updated=registry.update({package_id:id,expected_revision:2,package_root:moved});assert.notEqual(updated.package_version,first.package_version);assert.equal(updated.versions.length,2);const old=registry.read({package_id:id,package_version:first.package_version});assert.equal(old.snapshot_root,first.snapshot_root);assert.equal(registry.inspect({package_root:old.snapshot_root}).source_commit,first.source_commit);assert.equal(fs.readFileSync(path.join(old.snapshot_root,h.manifest.repository.path,'src/main.py'),'utf8'),'# inert version one; never execute\n');assert.equal(registry.read({package_id:id}).package_version,updated.package_version);assert.equal(sha(fs.readFileSync(path.join(repo,'.git/config'))),before.config);assert.equal(sha(fs.readFileSync(path.join(repo,'.git/index'))),before.index);
+}));
+
+test('46310245: rerouting an unchanged package from a short source always reuses its deeply nested Windows snapshot',{
+ skip:process.platform!=='win32',timeout:120_000,
+},()=>fixture(async h=>{
+ const id=h.manifest.id;
+ const tail=path.join('versions',id,'0'.repeat(64),id+'-package',h.manifest.repository.path,'.git','objects','info');
+ const length=265-tail.length-1,prefix=path.join(h.root,'long-store-');
+ assert(length>prefix.length);
+ const registry=createToolPackageRegistry({catalog:h.catalog,storeRoot:prefix+'x'.repeat(length-prefix.length)});
+ const original=registry.register({package_root:h.packageRoot});
+ const snapshot=path.join(original.snapshot_root,h.manifest.repository.path,'.git','objects','info');assert.equal(snapshot.length,265);
+ const roots=['short','relocated-workspace','archived-definition-location'].map(name=>{
+  const file=path.join(h.root,name,`${id}-package`);fs.mkdirSync(path.dirname(file));fs.cpSync(h.packageRoot,file,{recursive:true});return file;
+ });
+ let current=original;const checked=new Map();
+ await checkGenerated(({pick})=>{
+  const root=pick(roots);
+  if(!checked.has(root)){
+   current=registry.relocate({package_id:id,expected_revision:current.revision,package_root:root});checked.set(root,current);
+  }
+  const receipt=checked.get(root),selected=pick(original.files.filter(item=>item.kind==='file'));
+  assert.equal(receipt.package_version,original.package_version);assert.equal(receipt.snapshot_root,original.snapshot_root);
+  assert.equal(receipt.source_commit,original.source_commit);
+  assert.equal(receipt.installation.status,'not_run');assert.equal(receipt.tests.status,'not_run');
+  assert.equal(receipt.versions.length,1);assert.equal(receipt.package_root,root);
+  assert((registry.read({package_id:id}).package_roots).includes(root));
+  const relative=selected.path.split('/');
+  assert.deepEqual(fs.readFileSync(path.join(root,...relative)),fs.readFileSync(path.join(receipt.snapshot_root,...relative)));
+ });
 }));
 
 test('full package relocation preserves version identity and snapshots while list/read never read guidance bodies',()=>fixture(h=>{
