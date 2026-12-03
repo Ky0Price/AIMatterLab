@@ -11,6 +11,7 @@ import {resolveCodexExecutable} from '../../desktop/platform/codex-executable.mj
 import {createCodexSubscriptionRuntime} from '../../desktop/platform/codex-subscription-runtime.mjs';
 import {createTerminalSession,terminateOwnedPty} from '../../desktop/platform/terminal-service/session.mjs';
 import {createHumanInputWriter} from '../../frontend/features/terminal/human-input.mjs';
+import {assembleInstaller} from '../../desktop/platform/update-blocks.mjs';
 import {createUpdateFeeds} from '../../desktop/platform/update-feeds.mjs';
 import {electronUpdateFetch} from '../../desktop/platform/update-http.mjs';
 import {createWindowsSaveAs} from '../../desktop/platform/windows-save-as.mjs';
@@ -19,6 +20,28 @@ import {dependencyFingerprint, publishSourceOwner} from '../../scripts/source-st
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+
+test('d3bfd822: signed installer reconstruction counts each reused local byte toward progress',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-historical-progress-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const source=path.join(root,'base'),output=path.join(root,'reconstructed');
+ return checkGenerated(async ({index,integer})=>{
+  const bytes=Buffer.from(Array.from({length:96},(_,offset)=>(offset+index*17)%256));
+  const from=integer(0,24),to=integer(48,64),length=integer(2,16);
+  const operations=[{remote:false,start:to,length},{remote:false,start:from,length}];
+  await fs.promises.writeFile(source,bytes);
+  const input=await fs.promises.open(source,'r'),destination=await fs.promises.open(output,'w');
+  const progress=[];
+  try{
+   await assembleInstaller({operations,source:input,destination,size:length*2,full:false,
+    signal:new AbortController().signal,fetchAsset:()=>assert.fail('Reused ranges need no transfer'),
+    progress:(...delta)=>progress.push(delta)});
+  }finally{await input.close();await destination.close();}
+  assert.deepEqual(await fs.promises.readFile(output),Buffer.concat([bytes.subarray(to,to+length),bytes.subarray(from,from+length)]));
+  assert.deepEqual(progress,[[0,length],[0,length]]);
+ });
+});
 
 test('10c994b0: cumulative human input keeps one terminal usable beyond the legacy request ledger',()=>checkGenerated(async ({index,integer,pick})=>{
  const writes=[];

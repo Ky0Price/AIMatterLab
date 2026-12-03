@@ -1,3 +1,4 @@
+import {hasRequestFields} from '../../../contracts/request-fields.mjs';
 /** Explicit definition registration. It never installs, executes tests, fetches or changes source repositories. */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,7 +14,7 @@ const clone=value=>structuredClone(value);
 const fail=message=>{throw Error('tool_package_'+message);};
 const inside=(root,value)=>{const relative=path.relative(root,value);return !relative||relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);};
 const compare=(a,b)=>Buffer.compare(Buffer.from(a.path,'utf8'),Buffer.from(b.path,'utf8'));
-function exact(value,allowed,required=[]){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!allowed.includes(key))||required.some(key=>!Object.hasOwn(value,key)))fail('invalid_request');}
+function exact(value,allowed,required=[]){if(!hasRequestFields(value,allowed,required))fail('invalid_request');}
 function portable(value){
  if(typeof value!=='string'||!value||value.length>512||/[\\<>:"|?*\x00-\x1f\x7f]/.test(value)||value.startsWith('/')||value.split('/').some(part=>!part||part==='.'||part==='..'||/[. ]$/.test(part)||/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)))fail('nonportable_path');
  return value;

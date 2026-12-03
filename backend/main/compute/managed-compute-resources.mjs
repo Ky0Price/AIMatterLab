@@ -1,3 +1,4 @@
+import {hasRequestFields} from '../../../contracts/request-fields.mjs';
 import {managedResourceTools} from '../../../contracts/agent/managed-compute-capabilities.mjs';
 import {randomUUID} from 'node:crypto';
 import {schedulerInspectionPath,schedulerObservation} from '../../../contracts/compute/scheduler-observation.mjs';
@@ -46,7 +47,7 @@ const runMutations=new Map([
 ]);
 
 function exact(value,keys,required=[]){
- if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key))||required.some(key=>!Object.hasOwn(value,key)))fail('managed_compute_invalid_request');
+ if(!hasRequestFields(value,keys,required))fail('managed_compute_invalid_request');
 }
 const tools=managedResourceTools(sharedTerminalTools);
 

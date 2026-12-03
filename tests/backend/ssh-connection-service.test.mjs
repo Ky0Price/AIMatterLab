@@ -5,6 +5,27 @@ import {prepareSshServiceResources} from '../../backend/main/compute/ssh-service
 import {connectionServiceFixture as fixture} from '../helpers/ssh-connection-service-fixture.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
+
+test('d2c61b41: a dedicated conversation service survives focus changes on the same verified connection',t=>checkGenerated(async ({index,pick})=>{
+ const f=fixture(t),open=f.connections.openService;
+ let release,entered;
+ const held=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;});
+ const channels=[];
+ f.connections.openService=async(data,bootstrap,channel)=>{channels.push(channel);entered();await held;return open(data,bootstrap);};
+ const pending=f.service.connectForConversations({connectionId:'A',profileId:'profile-A',profileVersion:1,requestId:'case-'+index,mode:'setup'});
+ await started;
+ try{
+  const updated=pick([{threadId:'other-'+index},{provider:'qwen',serial:index+2}]);
+  f.setCurrent({...f.current(),...updated});
+ }finally{release();}
+ const result=await pending;
+ assert.equal(result.status,'connected');
+ assert.equal(result.workflowReady,true);
+ assert.deepEqual(channels,[{conversationChannel:true}]);
+ assert.equal(f.calls.filter(value=>value.open).length,1);
+ assert.equal(f.service.hasCurrentGrant('codex'),false);
+}));
+
 test('new service setup verifies an authenticated connection, never borrows shell ownership, and grants nothing implicitly',async t=>{
  const f=fixture(t),s=await f.connect();assert.equal(s.schemaVersion,2);assert.equal(s.connectionId,'A');assert.equal(s.workflowReady,true);assert.equal(s.operator,'human');assert.equal(s.sessionId,undefined);assert.equal(s.terminalAccess,undefined);assert.equal(f.calls[0].open.ownerEpoch,undefined);assert.equal(f.worker.identity.version,3);assert.equal(f.worker.connection.transport,'ssh-connection');assert.equal(f.grant().operator,'agent');assert.equal(f.registration.read({profileId:'profile-A',profileVersion:1}).status,'configured');
 });

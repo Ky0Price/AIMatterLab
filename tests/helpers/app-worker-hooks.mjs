@@ -34,7 +34,7 @@ const navigationModules=Object.fromEntries(['frontend/features/workflows/useTool
 export async function completeComputeGuide(h,connected){const guide=h.find(node=>node.type==='./ComputeConnectionGuide');guide.props.onClose(connected);await h.flush();return guide.props;}
 export function appWorkerHarness({override,storage=memoryStorage(),width=1440,managedResources=[],managedConversations=[],confirm=async()=>true}={}){
  const hooks=[],pending=[],listeners=[],calls=[],settings={distribution:'Saved Ubuntu',workerRoot:'~/saved',workerPort:8767,theme:'dark',skillRoots:[]};let cursor=0,dirty=false,tree,disposed=false;
- const notifications=[];
+ const notifications=[],conversationActivity=[];
  const toast={show:options=>notifications.push(options),dismiss:()=>{}};
  const useState=initial=>{const index=cursor++;if(!hooks[index])hooks[index]={value:typeof initial==='function'?initial():initial};return [hooks[index].value,next=>{const value=typeof next==='function'?next(hooks[index].value):next;if(!Object.is(value,hooks[index].value)){hooks[index].value=value;dirty=true;}}];};
  const useRef=initial=>{const index=cursor++;return hooks[index]??(hooks[index]={current:initial});};
@@ -43,6 +43,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  const useEffect=(fn,deps)=>scheduleEffect(pending,fn,deps);
  const useLayoutEffect=(fn,deps)=>scheduleEffect(layoutEffects,fn,deps);
  const useCallback=(callback,deps)=>{const index=cursor++;if(!hooks[index]||deps.some((value,i)=>!Object.is(value,hooks[index].deps[i])))hooks[index]={callback,deps};return hooks[index].callback;};
+ const useMemo=(factory,deps)=>{const index=cursor++;if(!hooks[index]||deps.some((value,i)=>!Object.is(value,hooks[index].deps[i])))hooks[index]={value:factory(),deps};return hooks[index].value;};
  const standard=async(method,data)=>{
   if(method==='compute.resource.status')return {schemaVersion:1,selectionId:null,kind:null,profileId:null,profileVersion:null,sessionId:null,status:'none',operator:'unknown',processStatus:'unknown',alive:null,agentReady:false,reason:null,authentication:'not_observed',managedRuns:false};
   if(method==='state')return {settings};
@@ -97,7 +98,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../features/workflows/task-drafts')return {clearTaskDrafts:id=>calls.push({method:'fixture.clearTaskDrafts',data:{id}})};
   if(name==='./ssh-guide-queue.mjs')return sshGuideQueue;
   if(name==='../features/runs/selected-service-records.mjs')return selectedServiceRecords;
-  if(name==='react')return {useState,useRef,useEffect,useLayoutEffect};
+  if(name==='react')return {useState,useRef,useEffect,useLayoutEffect,useMemo};
   if(name==='../api/compute-resources')return loadNavigation('frontend/api/compute-resources.ts');
   if(name==='../api/conversation-history')return {hasConversationHistory:()=>window.studio?.conversationHistory===true};
   if(name==='react/jsx-runtime'){
@@ -105,7 +106,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
    return {jsx,jsxs:jsx,Fragment:'fragment'};
   }
   if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:typeof managedResources==='function'?managedResources():managedResources,conversations:managedConversations,sources:[],refreshSchedules:()=>void invoke('compute.managed.refresh',{}).catch(()=>{})})};
-  if(name==="../features/conversations/useConversationActivity")return {useConversationActivity:()=>[],nextConversationAttention:()=>undefined,activityKey:({provider,threadId})=>provider+':'+threadId};
+  if(name==="../features/conversations/useConversationActivity")return {useConversationActivity:()=>conversationActivity,nextConversationAttention:()=>undefined,activityKey:({provider,threadId})=>provider+':'+threadId};
   if(name==='../features/conversations/EvidenceSelection')return {EvidenceConversation:{Provider:'EvidenceConversation.Provider'},EvidenceSelection:'EvidenceSelection'};
   if(name==="../features/conversations/ConversationResourceStatus")return {__esModule:true,default:'ConversationResourceStatus'};
   if(name==="../features/conversations/useConversationSelection")return conversationSelection;

@@ -1,3 +1,4 @@
+import {hasRequestFields} from '../../../contracts/request-fields.mjs';
 /** Human-only desktop connection registry. Saving never connects, probes or grants execution. */
 import {randomUUID,createHash} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
@@ -14,7 +15,7 @@ const fail=code=>{throw Error(code);};
 const string=(v,max)=>typeof v==='string'&&v.length>0&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
 const winAbsolute=v=>/^[A-Za-z]:[\\/]/.test(v)||/^\\\\[^\\]/.test(v);
 const reference=v=>string(v,4096)&&(v.startsWith('/')||v.startsWith('~/')||winAbsolute(v))&&!/-----BEGIN|^(?:ssh-|ecdsa-)/i.test(v);
-function exact(value,allowed,required=[]){if(!object(value)||Object.keys(value).some(k=>!allowed.includes(k))||required.some(k=>!Object.hasOwn(value,k)))fail('compute_profile_invalid_request');}
+function exact(value,allowed,required=[]){if(!hasRequestFields(value,allowed,required))fail('compute_profile_invalid_request');}
 export function normalizeSshServiceEnvironment(value){
  exact(value,['python','activation'],['python']);
  const python=value.python,activation=value.activation??'';

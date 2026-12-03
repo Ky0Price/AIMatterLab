@@ -15,12 +15,73 @@ import {createManagedComputeIntent,requestsComputeName} from '../../backend/main
 import {softwareDocs} from '../../backend/main/tools/public-software-docs.mjs';
 import {discoverSources} from '../../backend/main/tools/source-projects.mjs';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
+import {explicitScientificInputs} from '../../backend/main/workspace/task-authoring.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
 import {createConversationDraftTool} from '../../backend/main/workspace/workflow-draft-tool.mjs';
 import {engineContracts} from '../../contracts/tools/engine-contracts.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+
+test('8b6b5a72: a scientific workflow offers the native NEB engine alongside existing GPUMD entries',t=>{
+ const records=new TaskRecords(isolatedCatalog(t)(),()=>{});
+ return checkGenerated(({index,pick})=>{
+  const task=records.create({provider:pick(['codex','kimi','qwen','deepseek']),workflowVersion:2,
+   planningMode:true,request:'Fixture NEB '+index});
+  const field=task.steps.flatMap(step=>step.fields).find(field=>field.key==='engine');
+  assert.equal(field.options.filter(value=>value==='gpumd.neb').length,1);
+  assert(field.options.includes('gpumd.md'));
+  assert(field.options.includes('gpumd.sampling'));
+  assert.equal(task.parameters.engine,'');
+ });
+});
+
+test('076c7b7f: job observations preserve scientific review for a v2 workflow',t=>{
+ const records=new TaskRecords(isolatedCatalog(t)(),()=>{});
+ return checkGenerated(({index,integer,pick})=>{
+  const projectId='project-'+index;
+  const spec={provider:'codex',planningMode:true,request:'Fixture review '+index,projectId};
+  const revision=integer(1,25);
+  const run={id:'run-'+index,project_id:projectId,kind:pick(['run','cluster-run']),
+   status:pick(['ready','running','completed']),name:'Fixture run',engine:'gpumd.md'};
+  const review={status:'ready',parameterRevision:revision,summary:'Fixture evidence '+index};
+  const scientific=records.create({...spec,workflowVersion:2});
+  records.save({...scientific,parameterRevision:revision,review});
+  const observed=records.linkRun(scientific.id,run);
+  assert.deepEqual(observed.review,review);
+  assert.equal(observed.artifacts[0].id,run.id);
+  assert.deepEqual(records.read(scientific.id).review,review);
+  const legacy=records.create(spec);
+  records.save({...legacy,parameterRevision:revision,review});
+  assert.equal(records.linkRun(legacy.id,run).review.status,'not_run');
+ });
+});
+
+test('26da4f81: a late provider observation cannot restore a deleted conversation',t=>{
+ const catalog=isolatedCatalog(t)(),events=[],records=new TaskRecords(catalog,message=>events.push(message));
+ return checkGenerated(({index,integer,pick})=>{
+  const provider=pick(['codex','kimi','qwen','deepseek']),threadId='deleted-'+index;
+  const value={provider,threadId,name:'Fixture conversation '+index};
+  const created=records.remember(value);
+  const live=records.remember({...value,threadId:'live-'+index});
+  records.remove(created.id);
+  const eventCount=events.length;
+  for(let count=integer(1,4);count>0;count--)assert.equal(records.remember(value),null);
+  assert.equal(records.conversation(provider,threadId),null);
+  assert.deepEqual(records.conversation(provider,live.threadId),live);
+  assert.equal(events.length,eventCount);
+ });
+});
+
+test('c4b75222: scientific input recognition keeps explicitly named configs and excludes declined inputs',()=>checkGenerated(({index,pick})=>{
+ const directory='/fixture/run '+index,structure=directory+'/atoms.xyz';
+ const config=directory+'/driver.'+pick(['yaml','py','json','toml']);
+ const omitted=directory+'/unused.xyz',quote=pick([String.fromCharCode(34),String.fromCharCode(39)]);
+ const wrapped=file=>quote+file+quote;
+ const input='Use '+wrapped(config)+' and '+wrapped(structure)+'.\nDo not read '+wrapped(omitted)+'.';
+ assert.deepEqual(explicitScientificInputs(input),[config,structure]);
+}));
 
 test('a0951d1f: importing a saved SSH connection preserves the explicit username and host without connecting',t=>{
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'history-ssh-identity-'));

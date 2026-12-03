@@ -68,8 +68,8 @@ def read_bounded_unlinked(path, limit, *, scope_error, changed_error, require_re
         os.close(descriptor)
 
 
-def stable_file_snapshot(path, *, include_bytes=False, max_bytes=None):
-    """Hash one observed file and reject replacements/appends during the read."""
+def stable_file_snapshot(path, *, include_bytes=False, max_bytes=None, byte_range=None):
+    """Hash one observed file, optionally retaining all bytes or a half-open range."""
     def fingerprint(info):
         return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
     path = Path(path)
@@ -79,6 +79,11 @@ def stable_file_snapshot(path, *, include_bytes=False, max_bytes=None):
         before = os.fstat(stream.fileno())
         if max_bytes is not None and before.st_size > max_bytes:
             raise ValueError("Snapshot exceeds the requested byte budget")
+        if byte_range is not None and byte_range[0] > before.st_size:
+            # Preserve the filesystem's seek/read behavior for requests past EOF.
+            stream.seek(byte_range[0])
+            stream.read(byte_range[1] - byte_range[0])
+            stream.seek(0)
         hasher = hashlib.sha256()
         parts = []
         total = 0
@@ -86,17 +91,22 @@ def stable_file_snapshot(path, *, include_bytes=False, max_bytes=None):
             block = stream.read(1024 * 1024)
             if not block:
                 break
+            block_start = total
             total += len(block)
             if max_bytes is not None and total > max_bytes:
                 raise ValueError("Snapshot grew beyond the requested byte budget")
             hasher.update(block)
             if include_bytes:
                 parts.append(block)
+            elif byte_range is not None:
+                start, end = byte_range
+                if start < total and block_start < end:
+                    parts.append(block[max(0, start - block_start):end - block_start])
         after = os.fstat(stream.fileno())
     if fingerprint(before) != fingerprint(after) or fingerprint(after) != fingerprint(path.stat()) or total != after.st_size or path.is_symlink():
         raise ValueError("File changed while creating its hash snapshot; retry explicitly")
     result = {"size":total, "sha256":hasher.hexdigest(), "mtime_ns":after.st_mtime_ns, "hash_status":"snapshot"}
-    return (result, b"".join(parts)) if include_bytes else result
+    return (result, b"".join(parts)) if include_bytes or byte_range is not None else result
 
 
 def contained(path, roots):

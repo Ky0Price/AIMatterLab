@@ -231,6 +231,53 @@ test('Jobs waits for approval to leave a modified editor before starting the inv
  }finally{h.unmount();}
 });
 
+test('reused sidebar rows keep group order, search, and the current history-dialog selection',()=>checkGenerated(async({index,pick})=>{
+ const groups=[{id:'one',name:'Group one'},{id:'two',name:'Group two'}];
+ const original={...conversation('deepseek','ordinary-'+index),name:'Original conversation'};
+ const alternate={...conversation(pick(['codex','kimi','compatible']),'alternate-'+index),name:'Choose via history',
+  groupId:pick(['one','two',null]),pinned:pick([false,true])};
+ const archived={...conversation('codex','archive-'+index),name:'Archived conversation',archived:true};
+ const orphan={...conversation('deepseek','orphan-'+index),name:'Removed group conversation',groupId:'removed'};
+ const rows=[original,alternate,archived,orphan],storage=memoryStorage();
+ storage.setItem('studio.conversation',original.id);
+ const h=appWorkerHarness({storage,override:(method,data,standard)=>{
+  if(method==='conversation.list')return rows;
+  if(method==='conversation.groups')return groups;
+  if(method==='conversation.select')return rows.find(row=>row.id===data.id);
+  if(method==='worker.restore')return {status:'disconnected',checkedAt:1};
+  return standard(method,data);
+ }});
+ const collect=(node,predicate)=>Array.isArray(node)?node.flatMap(child=>collect(child,predicate)):
+  node&&typeof node==='object'?[...(predicate(node)?[node]:[]),...collect(node.props?.summary,predicate),...collect(node.props?.children,predicate)]:[];
+ const isRow=node=>node.type==='button'&&node.props?.className?.startsWith?.('conversation-item');
+ const label=node=>node.props.children[0].props.children;
+ const sidebar=()=>h.find(node=>node.props?.['data-testid']==='conversation-sidebar');
+ const history=()=>h.find(node=>node.type==='Modal'&&node.props?.title==='历史会话');
+ const go=page=>h.find(node=>node.props?.['data-testid']==='navigate-'+page).props.onClick();
+ const sidebarRows=()=>collect(sidebar(),isRow);
+ try{
+  await h.flush();
+  const before=sidebarRows(),expected=alternate.pinned||alternate.groupId?[alternate,original]:[original,alternate];
+  assert.deepEqual(before.map(label),expected.map(row=>row.name));
+  go('runs');await h.flush();
+  for(const [position,node] of sidebarRows().entries())assert.equal(node,before[position]);
+  const search=h.find(node=>node.type==='input'&&node.props?.['aria-label']==='搜索会话');
+  search.props.onChange({target:{value:'cHoOsE'}});await h.flush();
+  assert.deepEqual(sidebarRows().map(label),[alternate.name]);
+  search.props.onChange({target:{value:''}});await h.flush();
+  const reused=sidebarRows().find(node=>label(node)===alternate.name);
+  h.find(node=>node.props?.['data-testid']==='open-conversation-history').props.onClick();await h.flush();
+  const historyRows=collect(history(),isRow);
+  assert.deepEqual(historyRows.map(label),[original,alternate,orphan,archived].map(row=>row.name));
+  const chosen=historyRows.find(node=>label(node)===alternate.name);
+  assert.equal(chosen,reused);
+  chosen.props.onClick();await h.flush();
+  assert.throws(history,/App fixture node not found/);
+  assert.equal(storage.getItem('studio.conversation'),alternate.id);
+  assert.deepEqual(h.calls.filter(call=>call.method==='conversation.select').map(call=>call.data.id),[original.id,alternate.id]);
+ }finally{h.unmount();}
+}));
+
 test('a delayed first task inventory preserves newer workflow updates and deletion events',()=>checkGenerated(async({index,integer,pick})=>{
  const storage=memoryStorage(),plain=conversation('deepseek','ordinary-'+index),pending=deferred();
  storage.setItem('studio.conversation',plain.id);

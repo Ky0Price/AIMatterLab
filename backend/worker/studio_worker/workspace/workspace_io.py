@@ -26,12 +26,12 @@ def read_input(service,data):
  if not path.is_file():raise ValueError('Input file does not exist')
  offset=data.get('offset',0)
  if type(offset)is not int or offset<0:raise ValueError('Nonnegative byte offset required')
- size=path.stat().st_size;sha=digest(path)
- result={'path':str(path),'name':name,'sha256':sha,'size':size,'scope':'Read from existing project authorization; no execution or model deserialization'}
- if path.suffix.lower() not in TEXT and path.name not in ('POSCAR','INCAR','KPOINTS'):return {**result,'binary':True,'text':None}
- with path.open('rb') as stream:stream.seek(offset);chunk=stream.read(256*1024)
- if b'\x00' in chunk:return {**result,'binary':True,'text':None}
- if digest(path)!=sha:raise ValueError('Input changed during read; retry the current file')
+ text_file=path.suffix.lower() in TEXT or path.name in ('POSCAR','INCAR','KPOINTS')
+ observed=stable_file_snapshot(path,byte_range=(offset,offset+256*1024) if text_file else None)
+ metadata,chunk=observed if text_file else (observed,None)
+ size=metadata['size']
+ result={'path':str(path),'name':name,'sha256':metadata['sha256'],'size':size,'scope':'Read from existing project authorization; no execution or model deserialization'}
+ if chunk is None or b'\x00' in chunk:return {**result,'binary':True,'text':None}
  decoder=codecs.getincrementaldecoder('utf-8')('strict')
  try:text=decoder.decode(chunk,final=offset+len(chunk)>=size)
  except UnicodeDecodeError:return {**result,'binary':True,'text':None,'reason':'Input is not valid UTF-8 text'}
