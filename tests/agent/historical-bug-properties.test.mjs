@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import {CodexApiBridge} from '../../agent/providers/codex-api.mjs';
 import {policyIo} from '../../agent/skills/policy-io.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
@@ -68,3 +69,15 @@ test('native read-only guidance handles leave real file mode and timestamps unch
     await handle.close();
   }
 });
+
+test('49f30a25: connection notices reach clients before any conversation is created', () => checkGenerated(({pick, string}) => {
+  const events = [];
+  const bridge = new CodexApiBridge({credential:() => ({}), worker:() => null,
+    catalog:{get:() => assert.fail('A connection notice must not load a thread'), put:() => assert.fail('A connection notice must not create a thread')}});
+  bridge.on('event', event => events.push(event));
+  const method = pick(['studio/codexVersionWarning','studio/toolsWarning','studio/codexDisconnected']);
+  const params = {reason:`synthetic-${string('abcdefghijklmnopqrstuvwxyz')}`};
+  bridge.receive({method,params});
+  assert.deepEqual(events, [{method,params,provider:'compatible'}]);
+  assert.equal(bridge.sessions.size, 0);
+}));

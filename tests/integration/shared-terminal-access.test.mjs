@@ -2,6 +2,7 @@ import {mockTerminalRuntime} from '../helpers/terminal-runtime-fixture.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import http from 'node:http';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {EventEmitter}from'node:events';import{PassThrough,Writable}from'node:stream';import{randomBytes,createCipheriv,createDecipheriv}from'node:crypto';
 import {WorkerClient}from"../../agent/tools/worker-client.mjs";import{createPrivateCvAccess,composeToolGuards}from"../../agent/tools/private-cv-access.mjs";import{compositionToolGuard}from"../../backend/main/workspace/task-pygas.mjs";import{SHARED_TERMINAL_TOOL_NAMES,DEFINITION_ONLY_TOOLS,sharedTerminalToolAllowed}from"../../agent/tools/definition-scope.mjs";import{createSharedTerminal,sharedTerminalTools}from"../../backend/main/compute/shared-terminal.mjs";import{createComputeProfiles}from"../../backend/main/compute/compute-profiles.mjs";import{startBroker}from"../../desktop/platform/terminal-service/broker.mjs";
 import {TerminalMcp}from"../../agent/tools/terminal-mcp.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const context=(threadId,taskId=null)=>({threadId,taskId,projectId:taskId?'private-project':null,environmentId:taskId?'private-env':null,inputRoot:taskId?'/fixture/private':null});
 async function fixture(t,{provider='codex',privateTask=false,clock,desktopOnly=false}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-terminal-access-')),brokers=[],terminals=[],seen=[];let selected={provider,threadId:'thread-a',taskId:privateTask?'private-task':null},policyCalls=0;
@@ -22,6 +23,30 @@ async function fixture(t,{provider='codex',privateTask=false,clock,desktopOnly=f
  return {controller,worker,profile,profiles,session,terminals,seen,guard,send,connection,get policyCalls(){return policyCalls;},handoff:()=>controller.owner({sessionId:session.id,ownerEpoch:1,owner:'agent'}),changeProfile:()=>profiles.save({id:profile.id,expectedVersion:1,kind:'ssh',name:'Changed synthetic transport',host:'changed.invalid',username:'fixture-user',port:22,ssh_client:path.join(root,'fake-ssh-client'),mode:'interactive'}),select:(threadId,taskId=null)=>{selected={provider,threadId,taskId};gateway.bindProviderContext(provider,context(threadId,taskId));}};
 }
 const data=result=>JSON.parse(result.value.result.content[0].text);
+
+test('bb2ebdf4: every generated positive terminal page size preserves the negotiated floor and cursor', async t => {
+ const f=await fixture(t,{desktopOnly:true});
+ await f.handoff();
+ let cursor=0;
+ await checkGenerated(async ({integer, index, string})=>{
+  const cap=index%2===0?integer(1,16383):integer(16384,65536);
+  const text=`${index}: ${string('a字🧪\r\n',6,90)}`;
+  f.terminals[0].output(text);
+  const r=await f.send('read_shared_terminal',{session_id:f.session.id,cursor,max_bytes:cap});
+  assert.equal(r.status,200);
+  assert.equal(r.value.result.isError,false);
+  const received=data(r);
+  assert.equal(received.requested_max_bytes,cap);
+  assert.equal(received.effective_max_bytes,Math.max(16384,cap));
+  assert.equal(received.output,text);
+  assert.equal(received.chunks.length,1);
+  assert.equal(received.cursor,received.chunks[0].sequence);
+  assert(received.cursor>cursor);
+  cursor=received.cursor;
+ });
+ assert.deepEqual(f.terminals[0].writes,[]);
+ assert.equal(f.policyCalls,0);
+});
 for(const desktopOnly of [false,true])test('explicit terminal keys preserve input, deduplicate and report unobserved execution through '+(desktopOnly?'desktop':'worker')+' gateway',async t=>{
  const f=await fixture(t,{desktopOnly});await f.handoff();const send=args=>f.send('write_shared_terminal',{session_id:f.session.id,...args});
  const typed=await send({request_id:'type',action:'type',data:'fixture\n'});assert.equal(data(typed).execution_status,'not_observed');assert.deepEqual(f.terminals[0].writes,['fixture\n']);

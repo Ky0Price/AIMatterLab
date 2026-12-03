@@ -50,12 +50,12 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
    (!cluster||!ref.toolCallId||observedClusterJobId(run.job_id))&&
    (submittedStatuses.has(run.status)||cluster&&run.status==='unknown'&&observedClusterJobId(run.job_id));
  }
- function recordConflict(row,run){
+ function recordConflict(row,run,observedSourceId=row.sourceId){
   if(!row.toolCallId||row.kind!=='cluster-run'||run?.id!==row.runId||run.project_id!==row.projectId||
      run.kind!==undefined&&run.kind!=='cluster-run')return false;
   const evidence=clusterReceiptConflict(run,row.jobId);
   if(!evidence)return false;
-  const changed={...row,state:'unconfirmed',reconciliationEvidence:evidence};
+  const changed={...row,state:'unconfirmed',observedSourceId,reconciliationEvidence:evidence};
   save(changed);onChange(changed);return true;
  }
  function finish(row,response,{monitoredSubmit,rpcId}={}){
@@ -81,8 +81,9 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
    const run=workerRunFromMcpReply(response,rpcId);
    const current=read(ref);
    if(!current||current.attemptId!==row.attemptId||run?.id!==row.runId||run.project_id!==scope.projectId)return;
-   if(recordConflict(current,run))return;
-   if(observed(scope,current,run)&&current.state==='unconfirmed')update(current,'observed',run.status,run.job_id,ref.observedSourceId??ref.sourceId);
+   const observedSourceId=ref.observedSourceId??ref.sourceId;
+   if(recordConflict(current,run,observedSourceId))return;
+   if(observed(scope,current,run)&&current.state==='unconfirmed')update(current,'observed',run.status,run.job_id,observedSourceId);
   };
  }
  function originalAttempt(scope,ref){

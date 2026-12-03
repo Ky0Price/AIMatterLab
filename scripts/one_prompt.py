@@ -27,6 +27,9 @@ def fingerprint(config):
     for name in ("desktop-launch.mjs","start.mjs","dev.mjs","windows-launch-preflight.ps1","sync-tool-contracts.mjs","network-environment.mjs"):
         file=ROOT/"scripts"/name
         if file.exists() or file.is_symlink():files.append(file)
+    for name in ("aimlab-tools.mjs", "tool-package.mjs", "tool-package.schema.json"):
+        file=ROOT/"developer/skills/studio-tool-integration/references"/name
+        if file.exists() or file.is_symlink():files.append(file)
     # Explicit public source roots only: generated protocol coverage is unchanged,
     # and .studio packages, execution skills and private run evidence stay excluded.
     surfaces={"installation/examples":("**/*.py",),"desktop":("**/*.mjs","**/*.cjs","**/*.ts","**/*.json"),"backend/main":("**/*.mjs","**/*.cjs","**/*.ts","**/*.json"),"agent":("**/*.mjs","**/*.json","**/*.md","**/*.py","**/*.yaml","**/*.yml","**/*.toml"),"contracts":("**/*.ts","**/*.mts","**/*.mjs","**/*.json"),"frontend":("**/*.tsx","**/*.ts","**/*.mjs","**/*.mts","**/*.css","**/*.json","**/*.svg"),"backend/worker":("**/*.py",)}

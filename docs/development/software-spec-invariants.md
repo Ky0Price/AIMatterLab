@@ -33,6 +33,28 @@
 
 **仍存在的边界反例。** 人工构造已达到最大安全整数的作业修订 `9007199254740991`，将状态从 `queued` 改为 `running`。worker 生成修订 `9007199254740992`，其自身校验判为无效，桌面对应的 `observedRunRevision` 返回 `{}`，会省略预期修订。该反例发生在显式构造的协议边界，没有日常用量下达到此状态的证据。上面的 324 组试验仅涵盖普通修订号。这一行为仍待决定修订耗尽时的协议。[worker 修订逻辑](../../backend/worker/studio_worker/infrastructure/run_state.py) · [桌面修订传递](../../contracts/compute/run-operation-receipt.mjs)
 
+## 迟到的作业回执与提交结果
+
+**调度器观察顺序。** 每次针对非终态作业的主动查询，在持有 worker 存储锁时替换该作业的观察令牌。查询返回和查询报错都重新取同一行，在锁内核对令牌，且跳过已经终结的作业。只要所有观察写入都通过这一入口，对每一条能写入的响应，都可从令牌相等推出没有更新的请求在它之前登记。对提交顺序归纳，一旦状态进入终态，后续查询不发出调度器操作，已在途的查询也不能改写终态。读取当前项目策略发生在登记令牌之前，因此授权撤销后才发起的请求不会进入调度器。证明作用域是同一个 worker 及其 `Store` 锁。[集群观察实现](../../backend/worker/studio_worker/compute/cluster.py)
+
+[程序集成试验](../../backend/worker/tests/test_spec_cluster_observation_invariants.py)通过 `POST /api/cluster/status` 调用同一 worker，在临时 SQLite 作业库中穷举两次查询各自先发后收的六种顺序，以及每次查询五类回执，总计 150 组。预期由请求顺序、当前终态及回执类别决定。检查每次响应和最终 SQLite 行、诊断副本、作业号、退出码、科学证据与调用次数。另由独立 SQLite 连接撤销授权，确认随后请求没有触达调度器。所有调度器数据由可控夹具返回。
+
+**切换工作台记录。** 主进程记录单次读的连接对象、连接代次及来源标识，在请求前后都核对三者。前端只在原选择仍当前且两端服务来源一致时发布可用记录。若切换后仍有相同的来源标识，主进程连接代次或对象的改变会单独拒绝旧记录。由合取条件可推出前端不会把换代后的旧记录作为成功读回。[主进程来源校验](../../backend/main/compute/worker-service-version.mjs) · [前端记录读取](../../frontend/features/runs/selected-service-records.mjs)
+
+[来源组合试验](../../tests/integration/spec-run-source-invariants.test.mjs)执行真实主进程作用域函数和前端读取函数，检查五种切换状态、两种回复顺序与本地端点成功或失败的 20 种组合。另在首次状态回执前改变选择，预期两个 worker 列表请求均未发出。
+
+**未确认提交的写入限制。** 本地提交尝试在派发前保存，适用键为原来源、作业种类和作业标识的元组。桌面重开后同一条 `unconfirmed` 记录仍限制该入口。得到明确未开始的结构化回执，或看到同一会话和项目中匹配的作业、同一调用应答和有效调度器编号，才能按相应结果处理。状态读回只允许最后启动查询的回调写入。原因是每个回调闭包持有不同的票据，登记下一次查询会替换原票据，且写入须核对当前持久尝试身份。此处证明的是桌面尝试记录，远端是否执行由 worker 与调度器自己的认领、提交和退出回执判定。[提交尝试实现](../../backend/main/compute/managed-compute-attempts.mjs) · [工作台派发和历史来源授权](../../backend/main/compute/managed-compute-resources.mjs)
+
+[持久化契约试验](../../tests/backend/spec-submit-attempt-invariants.test.mjs)使用实际桌面 SQLite Catalog，覆盖 256 种提交状态及来源字段组合、七种失败回执和 18 种竞争结果。每个未确认的提交在重开 Catalog 后继续阻止重复调度。另一条回归核对六种错误范围，并复现兼容替代 worker 发回冲突时的事实归属。修改前，替代 worker B 报出的作业号冲突保存了原 worker A 的观察标识。修改后，记录同时保留原提交来源 A 和本次冲突观察来源 B。该回归仅验证已授权的替代服务经当前源码路径进入记录器后的行为，真实 SSH 的主机、账号、工作区和服务升级另需独立核验。
+
+## 不兼容升级时的活动判断
+
+某次已冻结工作流的所有步骤都通过，交付物仍需人工判断时，worker 将流程标为 `needs_review`，设置完成时间，并把它从可调度流程集合移出。旧维护接口却仍把这样的流程计作在途，导致不兼容升级可能一直等待。现有修复只按流程记录的 `needs_review` 判断其已结束。其他种类同名或不认识的状态保持保守。原流程与作业回执仍可读。[流程终态](../../backend/worker/studio_worker/workspace/roadmap_execution.py) · [升级门限](../../backend/worker/studio_worker/infrastructure/job_compatibility.py)
+
+**写入保护。** 对已有数据库的不兼容更新，维护方先取得 SQLite 写锁，再读取在途工作，直至控制器停止前保有该锁。若新提交在维护方取得锁之前提交，在途检查能看到它并拒绝切换。若维护方先取锁，则并发请求不能在检查后抢先写入原数据库。这个先后关系要求 SQLite 写锁在双方进程间生效，且所有可能派发的工作都先持久化。Windows 上用真实 SQLite 独立连接验证两种先后顺序。[升级顺序](../../backend/worker/bootstrap.py) · [维护测试](../../backend/worker/tests/test_spec_upgrade_invariants.py)
+
+该试验从一个已有输出、所有节点已通过的临时流程中调用实际完成逻辑，核对维护接口、工作流详情及不兼容预留。另覆盖五种记录类别共 41 种状态，确认未知与新状态保持等待。基线 `e21137c1` 的 `needs_review` 试验失败，其余核验在修复后通过。未停止或启动已运行的生产 worker。
+
 ## 逐段核对及证据边界
 
 | 规格条款 | 从条款与实现推导的不变量 | 当前证据 |
@@ -53,10 +75,11 @@
 
 ## 复跑
 
-在本分支根目录执行以下两个命令。第一个在当前 Node 和 Python 上比较真实两端实现。第二个使用仓库的 worker 测试入口，Windows 下经 WSL 执行。没有 WSL 时可在 Windows 上直接运行同样的五个独立测试。
+在本分支根目录执行以下命令。第一个在当前 Node 和 Python 上比较真实两端实现，第二个执行桌面记录相关用例。worker 测试入口在 Windows 下经 WSL 执行。没有 WSL 时可在 Windows 上直接运行同样的 worker 用例。
 
 ```powershell
 node scripts/verify-spec-roadmap.mjs
+node scripts/test-node.mjs --file=tests/backend/spec-submit-attempt-invariants.test.mjs --file=tests/integration/spec-run-source-invariants.test.mjs
 node scripts/test-worker.mjs "--pattern=test_spec_*_invariants.py"
 $env:PYTHONPATH = 'backend/worker'
 python -B -m unittest discover -s backend/worker/tests -p 'test_spec_*_invariants.py' -v

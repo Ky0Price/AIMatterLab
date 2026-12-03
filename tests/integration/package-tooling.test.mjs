@@ -7,6 +7,8 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import beforeBuild,{validatePackageRuntime,packageRuntimeCLI,validateApplicationImports} from '../../scripts/package-runtime.mjs';
 
+const declarations='developer/skills/studio-tool-integration/references/';
+
 test('only the known DSH account adapter can import its main-owned module expression',t=>{
  const f=fixture(t),source="import {pathToFileURL} from 'node:url';export async function apply(ctx,config){return import(pathToFileURL(config.module).href);}";
  f.write('agent/providers/dsh-account-adapter.mjs',source);assert(validateApplicationImports(f.root)>0);
@@ -22,6 +24,8 @@ function fixture(t){
  write('node_modules/electron/dist/version','44.5.1\n');
  write('installation/manifest.json',{schema_version:1,version:'1.0.2-dev.2',release_revision:'v1.0.2-dev.2'});
  write('desktop/main.mjs',"import fs from 'node:fs'; import {app} from 'electron'; export const ready=true;");
+ write(declarations+'tool-package.schema.json',{});
+ for(const name of ['aimlab-tools.mjs','tool-package.mjs'])write(declarations+name,'export const ready=true;');
  write('scripts/localize-skill.mjs',"import fs from 'node:fs';");
  write('scripts/cluster-reconcile.mjs',"import path from 'node:path';");
  write('dist/index.html','<script type="module" src="./assets/app.js"></script><link rel="stylesheet" href="./assets/app.css">');
@@ -99,7 +103,7 @@ test('base package rejects any bundled provider CLI',t=>{
 
 test('packaged main, contract, and studio-tool modules cannot acquire unstaged bare imports',t=>{
  const f=fixture(t);
- for(const source of ['desktop/main.mjs','contracts/new-runtime.mjs','scripts/localize-skill.mjs']){
+ for(const source of ['desktop/main.mjs','contracts/new-runtime.mjs','scripts/localize-skill.mjs',declarations+'tool-package.mjs']){
   f.write(source,"import absent from 'unexpected-runtime-package';");assert.throws(f.validate,/unstaged bare module unexpected-runtime-package/);f.write(source,'export const valid=true;');
  }
 });

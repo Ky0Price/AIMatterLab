@@ -83,6 +83,7 @@
       "contracts/**",
       "!contracts/dto/**",
       "!contracts/**/*.d.mts",
+      "developer/skills/studio-tool-integration/references/{aimlab-tools.mjs,tool-package.mjs,tool-package.schema.json}",
       "CHANGELOG.md",
       {
         "from": "backend/worker",

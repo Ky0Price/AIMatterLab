@@ -5,9 +5,27 @@ import {sanitizeProtocolTranscript} from '../../../contracts/agent/transcript-sa
 const transcriptKind=kind=>/^(?:(?:compatible|deepseek)(?:-native|-legacy|-dsh)?-history|compatible-codex-thread|api-dsh-history|kimi-history|thread|agent-thread|conversation-context-history)$/.test(kind);
 // SQLite and JavaScript accept different JSON nesting depths. Index the normal
 // case, then let the existing decoder recover or validate exceptional rows.
-const taskProvider="CASE WHEN json_valid(data) THEN json_extract(data,'$.provider') END";
-const taskThread="CASE WHEN json_valid(data) THEN json_extract(data,'$.threadId') END";
-const taskJsonType='CASE WHEN json_valid(data) THEN json_type(data) END';
+const ownerProvider="CASE WHEN json_valid(data) THEN json_extract(data,'$.provider') END";
+const ownerThread="CASE WHEN json_valid(data) THEN json_extract(data,'$.threadId') END";
+const rowJsonType='CASE WHEN json_valid(data) THEN json_type(data) END';
+const taskOwnerIndex=['agent-task','agent_task_owner'];
+const noticeOwnerIndex=['agent-service-notification','agent_service_notification_owner'];
+const createOwnerIndex=(kind,index)=>`CREATE INDEX IF NOT EXISTS ${index} ON records(${ownerProvider},${ownerThread},id) WHERE kind='${kind}'`;
+const selectOwnerRows=(kind,index)=>`SELECT id,data FROM records WHERE kind='${kind}' AND (${ownerProvider})=? AND (${ownerThread})=?
+        UNION ALL SELECT id,data FROM records INDEXED BY ${index}
+        WHERE kind='${kind}' AND (${ownerProvider}) IS NULL AND (${ownerThread}) IS NULL AND (${rowJsonType}) IS NOT 'object'
+        ORDER BY id`;
+function prepareNoticeOwnerIndex(db){
+ try{
+  db.exec(createOwnerIndex(...noticeOwnerIndex));
+  return true;
+ }catch(error){
+  // A second process can have the only writable transaction during upgrade.
+  // Continue to read the original records if the optional index cannot be made.
+  if([5,6,8,13].includes(error.errcode&255))return false;
+  throw error;
+ }
+}
 function transcriptRecord(kind,value){
  if(!transcriptKind(kind))return value;
  const {id,threadId,thread_id,provider,...content}=value;
@@ -19,7 +37,8 @@ export class Catalog {
     this.db = new DatabaseSync(path.join(root, 'catalog.sqlite'));
     this.db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(kind TEXT,id TEXT,data TEXT,PRIMARY KEY(kind,id))');
     this.db.exec('CREATE TABLE IF NOT EXISTS record_recovery(kind TEXT,id TEXT,data TEXT,error TEXT,detected_at INTEGER,PRIMARY KEY(kind,id,data))');
-    this.db.exec(`CREATE INDEX IF NOT EXISTS agent_task_owner ON records(${taskProvider},${taskThread},id) WHERE kind='agent-task'`);
+    this.db.exec(createOwnerIndex(...taskOwnerIndex));
+    const indexedNotices=prepareNoticeOwnerIndex(this.db);
     // Reuse bytecode for the fixed query set; values remain bound on every call.
     this.statements = Object.fromEntries(Object.entries({
       get:'SELECT data FROM records WHERE kind=? AND id=?',
@@ -27,12 +46,12 @@ export class Catalog {
       remove:'DELETE FROM records WHERE kind=? AND id=?',
       keys:'SELECT id FROM records WHERE kind=?',
       list:'SELECT id,data FROM records WHERE kind=?',
-      tasksForConversation:`SELECT id,data FROM records WHERE kind='agent-task' AND (${taskProvider})=? AND (${taskThread})=?
-        UNION ALL SELECT id,data FROM records INDEXED BY agent_task_owner
-        WHERE kind='agent-task' AND (${taskProvider}) IS NULL AND (${taskThread}) IS NULL AND (${taskJsonType}) IS NOT 'object'
-        ORDER BY id`,
+      tasksForConversation:selectOwnerRows(...taskOwnerIndex),
+      ...indexedNotices?{serviceNotificationsForConversation:selectOwnerRows(...noticeOwnerIndex)}:{},
       preserve:'INSERT OR IGNORE INTO record_recovery VALUES(?,?,?,?,?)',
       recovery:'SELECT kind,id,error,detected_at FROM record_recovery ORDER BY detected_at',
+      localChanges:'SELECT total_changes() AS count',
+      externalVersion:'PRAGMA data_version',
       historyMetadata:`SELECT
         json_extract(data,'$.id') AS threadId,
         json_extract(data,'$.provider') AS provider,
@@ -65,6 +84,11 @@ export class Catalog {
     const row = this.statements.get.get(kind,id);
     return row ? this.decode(kind,id,row.data) : null;
   }
+  readRevision() {
+    // A transaction can see provisional changes which disappear after rollback.
+    if(this.db.isTransaction!==false)return null;
+    return `${this.statements.localChanges.get().count}:${this.statements.externalVersion.get().data_version}`;
+  }
   /** Wrap old blob storage with a small JS projection for the latest/older display page. */
   historyPage(kind,id,before,limit){
     const metadata=this.statements.historyMetadata.get(kind,id);
@@ -74,7 +98,7 @@ export class Catalog {
     const end=before?anchor[0].ordinal:metadata.length,start=Math.max(0,end-limit);
     const rows=this.statements.historyPage.all(kind,id,start,end),turns=rows.map(row=>JSON.parse(row.value));
     if(rows.length!==end-start||turns.some(turn=>typeof turn?.id!=='string'||!turn.id)||new Set(turns.map(turn=>turn.id)).size!==turns.length)return null;
-    return {metadata,turns,hasEarlier:start>0};
+    return {metadata,turns,hasEarlier:start>0,sourceCharacters:rows.reduce((total,row)=>total+row.value.length,0)};
   }
   put(kind,id,data) {
     const clean=transcriptRecord(kind,data);
@@ -89,6 +113,10 @@ export class Catalog {
   }
   tasksForConversation(provider,threadId) {
     return this.#decodeList('agent-task',this.statements.tasksForConversation.all(provider,threadId));
+  }
+  serviceNotificationsForConversation(provider,threadId) {
+    const rows=this.statements.serviceNotificationsForConversation?.all(provider,threadId);
+    return rows&&this.#decodeList('agent-service-notification',rows);
   }
   #decodeList(kind,rows) {
     const values=[];

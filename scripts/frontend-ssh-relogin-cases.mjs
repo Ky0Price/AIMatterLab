@@ -1,6 +1,8 @@
 import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import pkg from '../package.json' with {type:'json'};
+import {formatOperationReference} from '../contracts/frontend/operation-diagnostics.mjs';
 
 export async function frontendSshReloginCases({check,out}){
  await check('ssh-service-original-check-reopens-scheduler-settings',async page=>{
@@ -194,6 +196,7 @@ export async function frontendSshReloginCases({check,out}){
   }
   const finish=gate=>page.evaluate(gate=>window.__test[gate](),gate);
   const edge=(from,to,button,action)=>captureTransition(page,{from:'term.workspace.'+from,to:to.startsWith('term.')?to:'term.workspace.'+to,button,action});
+  const diagnostic=(text,operation)=>review.getByText(`${text} [${formatOperationReference(pkg.version,operation)}]`,{exact:true});
   await edge('error','edit','修改路径',async()=>{
    await review.getByTestId('resource-workspace-path').fill('/fixture/node-two/workspace');
    await review.getByRole('button',{name:'核对目录',exact:true}).waitFor();
@@ -209,7 +212,7 @@ export async function frontendSshReloginCases({check,out}){
    await confirm.click();await waitStage(confirm,'正在确认目录…','finishWorkspaceConfirmation');
   });
   await edge('confirming','confirmError','确认失败，原目录仍可复查',async()=>{
-   await finish('finishWorkspaceConfirmation');await review.getByText('目录确认结果待核对。再次确认会先检查原目录。',{exact:true}).waitFor();
+   await finish('finishWorkspaceConfirmation');await diagnostic('目录确认结果待核对。再次确认会先检查原目录。','compute.workspace-confirm').waitFor();
   });
   assert.equal(await preview.count(),0);
   await edge('confirmError','confirming','重试确认',async()=>{
@@ -219,7 +222,7 @@ export async function frontendSshReloginCases({check,out}){
    await finish('finishRetryConfirmation');await waitStage(confirm,'正在交接…','finishWorkspaceHandoff');
   });
   await edge('publishing','resume','发布失败，目录已确认',async()=>{
-   await finish('finishWorkspaceHandoff');await review.getByText('目录已确认。可在原 SSH 连接上点击「继续交接」。',{exact:true}).waitFor();
+   await finish('finishWorkspaceHandoff');await diagnostic('目录已确认。可在原 SSH 连接上点击「继续交接」。','terminal.ssh-publish').waitFor();
   });
   assert.equal(await preview.count(),0);
   assert.equal(await review.getByText('目录已确认',{exact:true}).count(),1);

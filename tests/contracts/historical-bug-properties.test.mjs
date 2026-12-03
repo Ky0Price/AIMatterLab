@@ -5,6 +5,8 @@ import {clusterDeploymentChoice, scienceOnly, validDeployment} from '../../contr
 import {validDeploymentDraft} from '../../contracts/compute/deployment-draft.mjs';
 import {setParameter} from '../../contracts/workflows/task-fields.mjs';
 import {bindWorkflowInputFields, executionWorkflowParameters, workflowInputRoles} from '../../contracts/workflows/task-input-fields.mjs';
+import {knownRunReconcile} from '../../contracts/workflows/known-run-reconcile.mjs';
+import {observedRunRevision, workerRunOperationFailure} from '../../contracts/compute/run-operation-receipt.mjs';
 import {consoleMessage} from '../../desktop/platform/verification/console-message.mjs';
 import {normalizeSettings} from '../../desktop/settings-schema.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
@@ -87,4 +89,35 @@ test('fcf946be: unrelated parameter edits leave a legacy manifest untouched', ()
   const budget = integer(21, 150);
   const updated = bindWorkflowInputFields(inputSteps, setParameter(prior, 'budget', budget), {previous:prior, changes:{budget}});
   assert.deepEqual(updated, {...prior, budget});
+}));
+
+test('5ed66f53: reconciliation requires one exact linked run and a matching saved preparation', () => checkGenerated(({integer, pick, string}) => {
+  const runId = `run-${string(letters)}`, taskId = `task-${string(letters)}`;
+  const revision = integer(1, 1000), parameterRevision = integer(0, 1000);
+  const phase = pick(['validating', 'submitting', 'unknown']), kind = pick(['run', 'cluster-run']);
+  const prepared = {artifactId:runId, parameterRevision, deploymentRevision:revision};
+  const task = {id:taskId, workflowVersion:2, execution:{phase, artifactId:runId},
+    deployment:{revision, prepared}, artifacts:[{id:runId, kind}]};
+  assert.deepEqual(knownRunReconcile(task), {request:{taskId, runId, kind, expectedPrepared:prepared}, uncertain:true});
+  for (const change of [
+    {deployment:{revision}},
+    {deployment:{revision:revision+1, prepared}},
+    {artifacts:[...task.artifacts, {id:runId, kind}]},
+    {artifacts:[{id:runId, kind:'plot'}]},
+    {execution:{phase, artifactId:`${runId}-foreign`}},
+    {execution:{phase, artifactId:runId, status:pick(['succeeded','failed','cancelled'])}},
+  ]) assert.equal(knownRunReconcile({...task, ...change}), null);
+}));
+
+test('d7ae55c9: a recognized lost-response receipt cannot authorize automatic retry', () => checkGenerated(({integer, string, pick}) => {
+  const id = string(letters), code = `receipt_${string(letters)}`;
+  const data = {status:'unknown', operation_state:'unconfirmed', code, message:'x'.repeat(integer(1, 4500)), next_step:'y'.repeat(integer(1, 2500)), automatic_retry:true};
+  const response = (id, value) => ({status:200, data:{jsonrpc:'2.0', id, result:{isError:true, content:[{type:'text', text:JSON.stringify(value)}]}}});
+  const observed = workerRunOperationFailure(response(id, data), id);
+  assert.deepEqual(observed, {...data, message:data.message.slice(0, 4000), next_step:data.next_step.slice(0, 2000), automatic_retry:false});
+  assert.equal(workerRunOperationFailure(response(id+'-stale', data), id), null);
+  assert.equal(workerRunOperationFailure(response(id, {...data, operation_state:pick(['not_started','read_started'])}), id), null);
+  const revision = integer(0, 1_000_000_000);
+  for (const valid of [revision, Number.MAX_SAFE_INTEGER]) assert.deepEqual(observedRunRevision(valid), {expected_revision:valid});
+  for (const invalid of [String(revision), Number.MAX_SAFE_INTEGER+1]) assert.deepEqual(observedRunRevision(invalid), {});
 }));

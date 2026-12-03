@@ -2,6 +2,8 @@
 
 对照基线为 `eb365da8fb17158ef97e64cc9b848bb98f40f909`，AIMatterLab 0.2.20 源码。所有运行使用隔离的本地数据或夹具。主分支、引擎仓库及已部署作业不参与此次修改。
 
+本页记录首轮。后续测量、规格反例和实际案例见[第二轮验收](aimatterlab-verified-performance-round2.md)。
+
 ## 性能
 
 普通对话的本地准备从扫描历史工作流变为按服务商和会话查 SQLite 索引，待审批项也只从当前会话读取。测量调用正式发送链路使用的 `TaskRecords.prepareTurnState`，包含与桌面相同的待审批项查询。使用 Windows x64、Node 24.22.3、SQLite 3.54.1，每个规模每版测 128 次，并对 16 个相同会话逐一比对返回内容。

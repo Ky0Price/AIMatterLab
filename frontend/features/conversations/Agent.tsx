@@ -29,7 +29,7 @@ import type {ConversationActivity,ConversationAttentionTarget} from '../../../co
 import {resumedEffort,importedCodexSelection,readCodexDefaultsCatalog} from "./resume-effort.mjs";
 
 import type {OriginalToolRun,ToolReconciliationEvidence} from './tool-activity.mjs';
-import {messageKey,upsertItemMessage,replayMessages} from './message-mapping.mjs';
+import {appendMessageDeltas,messageKey,upsertItemMessage,replayMessages,type MessageDelta} from './message-mapping.mjs';
 import {createReadingPositions,readingKey} from './reading-position.mjs';
 import {elicitationHasEditableInput,elicitationToolArguments} from './elicitation-input.mjs';
 import Composer,{ComposerNotice} from './Composer';
@@ -384,7 +384,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   return ()=>{terminalDraft.current=null;};
  },[terminalDraft]);
  const composerInput=useRef<HTMLTextAreaElement>(null);
- const pendingDeltas=useRef<Array<{id:string;turnId?:string;delta:string}>>([]),deltaFrame=useRef<number|null>(null);
+ const pendingDeltas=useRef<MessageDelta[]>([]),deltaFrame=useRef<number|null>(null);
  const [toolGroupOpen,setToolGroupOpen]=useState<Record<string,boolean>>({});
  function clearPendingDeltas(){
   pendingDeltas.current.length=0;
@@ -394,14 +394,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   if(deltaFrame.current!==null&&typeof cancelAnimationFrame==='function'){cancelAnimationFrame(deltaFrame.current);deltaFrame.current=null;}
   if(!pendingDeltas.current.length)return;
   const batch=pendingDeltas.current.splice(0);
-  setMessages(prev=>{
-   let next=prev;
-   for(const entry of batch){
-    const existing=next.find(message=>message.id===entry.id&&(!entry.turnId||!message.turnId||message.turnId===entry.turnId));
-    next=existing?next.map(message=>message===existing?{...message,text:message.text+entry.delta,...entry.turnId?{turnId:entry.turnId,itemId:entry.id}:{}}:message):[...next,{id:entry.id,role:'agent',text:entry.delta,...entry.turnId?{turnId:entry.turnId,itemId:entry.id}:{}}];
-   }
-   return next;
-  });
+  setMessages(previous=>appendMessageDeltas(previous,batch));
  }
  function queueAgentDelta(id:string,turnId:string|undefined,delta:string){
   const last=pendingDeltas.current.at(-1);

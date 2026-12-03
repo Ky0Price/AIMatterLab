@@ -38,6 +38,9 @@ function walk(root){
 export function validateApplicationImports(appDir){
  let sourceFiles=0;
  const sources=['desktop','backend/main','agent','contracts'].flatMap(directory=>walk(path.join(appDir,directory)));
+ const declarationRoot=path.join(appDir,'developer/skills/studio-tool-integration/references');
+ file(declarationRoot,'tool-package.schema.json');
+ sources.push(...['tool-package.mjs','aimlab-tools.mjs'].map(name=>file(declarationRoot,name)));
  sources.push(...['scripts/localize-skill.mjs','scripts/cluster-reconcile.mjs'].map(name=>file(appDir,name)));
   for(const source of sources.filter(p=>/\.[cm]?js$/.test(p))){
    const name=relative(appDir,source),text=fs.readFileSync(source,'utf8');

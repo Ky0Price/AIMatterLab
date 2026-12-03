@@ -12,6 +12,9 @@ import {assertRpc} from '../../contracts/transport-policy.mjs';
 import {constrainedRequest} from '../../desktop/platform/codex-isolation.mjs';
 import {replayMessages} from '../../frontend/features/conversations/message-mapping.mjs';
 import {attachmentHeader} from '../../contracts/agent/chat-attachments.mjs';
+import {dshToolCallId} from '../../agent/providers/dsh-policy.mjs';
+import {toolAttemptNamespace} from '../../contracts/compute/run-operation-receipt.mjs';
+import {desktopNotificationTurns} from '../../agent/sessions/wake-delivery.mjs';
 
 function fixture(t,nativeRequest){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimatterlab-history-'));
@@ -21,7 +24,7 @@ function fixture(t,nativeRequest){
  const agents=new ConversationAgentHub({catalog,root,authCodex,initialProvider:'deepseek',createCodex:denied,vault:{get:denied},settings:()=>({}),worker:denied,fetchApi:denied});
  const history=createConversationHistory({catalog,records,agents,nativeRequest:nativeRequest||denied});
  t.after(()=>{agents.close();catalog.db.close();fs.rmSync(root,{recursive:true,force:true});});
- return {catalog,records,agents,history,events};
+ return {root,catalog,records,agents,history,events};
 }
 const turns=(length,term=4)=>Array.from({length},(_,index)=>({
  id:'turn-'+(index+1),status:'completed',
@@ -90,6 +93,62 @@ test('local DSH first page, stable before cursor, precise Chinese and job search
  records.remove(chat.id);history.forget(chat.id);
  assert.deepEqual(await history.search({projectId:'research',query:'350 K'}),{matches:[],unavailable:0});
  await assert.rejects(history.locate(anchor),/Unknown conversation/);
+});
+
+test('saved display pages refresh after receipt changes, remote catalog writes, and rollback',t=>{
+ const {root,catalog,agents}=fixture(t),provider='deepseek',threadId='history-revisions';
+ const toolCallId=dshToolCallId('fixture-native-session',1,1,'fixture-call');
+ const older=Array.from({length:300},(_,index)=>({id:`old-${index}`,status:'completed',items:[]}));
+ const row={id:threadId,provider,schemaVersion:1,harness:'dsh',turns:[...older,{id:'fixture-turn',status:'completed',items:[
+  {id:'assistant',type:'agentMessage',text:'Original text'},
+  {id:'tool',type:'mcpToolCall',tool:'submit_compute_run',status:'completed',toolCallId,arguments:{resource_id:'resource',run_id:'run'}},
+ ]}]};
+ const kind='deepseek-dsh-history';
+ catalog.put(kind,threadId,row);
+ const original=catalog.historyPage.bind(catalog);let physicalReads=0;
+ catalog.historyPage=(...args)=>{physicalReads++;return original(...args);};
+ const read=()=>agents.readSavedHistoryPage(provider,threadId,undefined,30).turns.at(-1).items;
+ const first=read();first[0].text='Changed by caller';
+ assert.equal(read()[0].text,'Original text');
+ if(catalog.readRevision()!=null)assert.equal(physicalReads,1);
+
+ catalog.put(toolAttemptNamespace,toolCallId,{toolCallId,provider,threadId,chatTurnId:'fixture-turn',toolName:'submit_compute_run',
+  resourceId:'resource',runId:'run',kind:'cluster-run',sourceId:'worker-source',projectId:'project',attemptId:'attempt',state:'observed',jobId:'82'});
+ assert.equal(read()[1].status,'submitted');
+ assert.equal(read()[1].originalRun.jobId,'82');
+
+ const writer=new Catalog(root);
+ try{
+  row.turns.at(-1).items[0].text='Updated by another connection';
+  writer.put(kind,threadId,row);
+  assert.equal(read()[0].text,'Updated by another connection');
+ }finally{writer.db.close();}
+ assert.throws(()=>catalog.transaction(()=>{
+  row.turns.at(-1).items[0].text='Provisional text';catalog.put(kind,threadId,row);
+  assert.equal(read()[0].text,'Provisional text');
+  throw Error('rollback');
+ }),/rollback/);
+ assert.equal(read()[0].text,'Updated by another connection');
+});
+
+test('an existing history catalog remains readable while a writer prevents creating the optional notice index',t=>{
+ const {root,catalog}=fixture(t),kind='agent-service-notification',threadId='target';
+ catalog.put(kind,'kept',{id:'kept',provider:'deepseek',threadId,text:'Original notice',createdAt:1});
+ catalog.put(kind,'unrelated',{id:'unrelated',provider:'qwen',threadId,text:'Other provider',createdAt:2});
+ catalog.db.exec('DROP INDEX agent_service_notification_owner');
+ const expected=catalog.transaction(()=>{
+  const reader=new Catalog(root);
+  try{
+   assert.equal(reader.serviceNotificationsForConversation('deepseek',threadId),undefined);
+   return desktopNotificationTurns(reader,'deepseek',threadId);
+  }finally{reader.db.close();}
+ });
+ assert.deepEqual(expected.map(turn=>turn.id),['service:kept']);
+ const reopened=new Catalog(root);
+ try{
+  assert.equal(reopened.serviceNotificationsForConversation('deepseek',threadId).length,1);
+  assert.deepEqual(desktopNotificationTurns(reopened,'deepseek',threadId),expected);
+ }finally{reopened.db.close();}
 });
 
 test('turn directory projects bounded user titles and reaches an older persisted turn by its history identity',async t=>{

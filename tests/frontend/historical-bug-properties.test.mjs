@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {agentHarness, conversation, deferred} from '../helpers/agent-hooks.mjs';
+import {createComposerDrafts} from '../../frontend/features/conversations/composer-drafts.mjs';
+import {messageMarkup} from '../../frontend/features/conversations/message-markup.mjs';
+import {appendLogChunks, logText} from '../../frontend/features/runs/log-buffer.mjs';
+import {DeploymentOutbox} from '../../frontend/features/workflows/deployment-draft.mjs';
+import {parameterDisplayLabel, parameterEditNotes} from '../../frontend/ui/parameter-label.mjs';
+import {agentHarness, conversation, deferred, memoryStorage} from '../helpers/agent-hooks.mjs';
+import {conversationSelectionHarness} from '../helpers/conversation-selection-hooks.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {sshUiHarness} from '../helpers/ssh-ui-hooks.mjs';
+import {toolWorkflowsHarness, workflowRead} from '../helpers/tool-workflows-components.mjs';
 
 const treeNodes = node => Array.isArray(node) ? node.flatMap(treeNodes) : node && typeof node === 'object' ? [node, ...treeNodes(node.props?.children)] : [];
+const letters = 'abcdefghijklmnopqrstuvwxyz';
 
 test('a8192773: a blank provider item never splits terminal calls, while its later reply creates a real boundary', () => checkGenerated(async ({integer, pick, index}) => {
   const count = integer(2, 12), split = integer(1, count - 1);
@@ -112,4 +120,152 @@ test('fcf946be: late workspace receipts after target invalidation never offer co
   } finally {
     h.unmount();
   }
+}));
+
+test('e8ba66a7: reopening and acknowledging a draft affect only its original owner and revision', () => checkGenerated(({pick, string, index}) => {
+  const memory = memoryStorage(), storage = () => memory;
+  const provider = pick(['codex','kimi','qwen','deepseek','compatible']);
+  const owner = `draft:${index}`, other = `other:${index}`;
+  const values = [0, 1, 2].map(n => `${n}: ${string('abc字🙂 ')} sample`);
+  const current = createComposerDrafts(storage);
+  current.activate(provider, owner);
+  current.edit(values[0]);
+  const outgoing = current.capture();
+  current.edit(values[1]);
+  current.activate(provider, other);
+  current.edit(values[2]);
+  assert.equal(current.acknowledge(outgoing), false);
+  assert.equal(current.text(), values[2]);
+  const reopened = createComposerDrafts(storage);
+  assert.equal(reopened.activate(provider, owner), values[1]);
+  const confirmed = reopened.capture();
+  assert.equal(reopened.activate(provider, other), values[2]);
+  assert.equal(reopened.acknowledge(confirmed), true);
+  assert.equal(reopened.text(), values[2]);
+  assert.equal(createComposerDrafts(storage).activate(provider, owner), '');
+}));
+
+test('6174f825: fresh conversation identity waits for main and rejects obsolete callbacks', () => checkGenerated(async ({pick, string, index}) => {
+  const old = conversation(pick(['codex','kimi','qwen','deepseek','compatible']), `old-${index}`);
+  const next = conversation(old.provider, `new-${index}`);
+  const seed = `seed ${string(letters)}`, planning = pick([true,false]);
+  const receipt = deferred(), nonce = `previous-${index}`;
+  const h = conversationSelectionHarness({ports:{invoke:() => receipt.promise}});
+  try {
+    h.current().conversationChanged(old);
+    h.current().setSessionSelection({nonce, conversation:old});
+    h.render();
+    const oldCallback = h.current().acceptAgentConversation;
+    const start = h.current().newConversation(planning, seed);
+    h.render();
+    oldCallback(next, nonce);
+    assert.equal(h.current().selectedConversationRef.current, old);
+    assert.equal(h.current().sessionSelection.pending, true);
+    assert.equal(h.current().sessionSelection.initialPrompt, undefined);
+    receipt.resolve({fresh:true});
+    await start;
+    h.render();
+    oldCallback(old, nonce);
+    assert.equal(h.storage.getItem('studio.conversation'), null);
+    assert.equal(h.current().sessionSelection.initialPrompt, seed);
+    h.current().acceptAgentConversation(next, h.current().sessionSelection.nonce);
+    h.render();
+    assert.equal(h.current().selectedConversationRef.current, next);
+    assert.equal(h.storage.getItem('studio.conversation'), next.id);
+  } finally {
+    h.unmount();
+  }
+}));
+
+test('55b0a79d: deployment draft retry preserves the newer saved input and original mutation', () => checkGenerated(async ({integer, string, index}) => {
+  const storage = memoryStorage(), id = `workflow-${index}`, revision = integer(1, 1000);
+  const outbox = new DeploymentOutbox(id, storage);
+  const task = {id, deploymentDraft:{revision}};
+  const first = {target:'local', projectId:'project', targetId:`env-${index}`, inputSource:'local', directoryName:'first', maxSeconds:integer(1, 3600), gpu:0,
+    resources:{queue:'', account:'', cpus:integer(1, 4), gpus:0, memory_mb:4096}};
+  const latest = {...first, directoryName:`latest-${string(letters)}`};
+  outbox.stage(first, task);
+  const gate = deferred(), calls = [];
+  const saved = (request, revision) => ({id, deploymentDraft:{revision, lastMutationId:request.mutationId, config:request.value}});
+  const work = outbox.flush(request => { calls.push(request); return calls.length===1 ? gate.promise : saved(request, revision+2); });
+  outbox.stage(latest, task);
+  const reopened = new DeploymentOutbox(id, storage);
+  const mutationId = reopened.pending.mutationId;
+  assert.deepEqual(reopened.current(task), latest);
+  gate.resolve(saved(calls[0], revision+1));
+  assert.deepEqual((await work).deploymentDraft.config, latest);
+  assert.deepEqual(calls.map(request => [request.expectedRevision, request.value]), [[revision,first],[revision+1,latest]]);
+  assert.equal(calls[1].mutationId, mutationId);
+  assert.equal(new DeploymentOutbox(id, storage).pending, null);
+}));
+
+test('8767e6b3: a superseded prepare or execute callback cannot act on the previous workflow execution', () => checkGenerated(async ({pick, string, index}) => {
+  const page = toolWorkflowsHarness({withWorkflow:true});
+  const nextId = `execution-${index}-${string(letters)}`, stage = pick(['prepare','execute']);
+  page.data.executions.set(nextId, workflowRead({id:nextId}));
+  const button = (name) => page.find(node => node.props?.['data-testid']===`tool-step-${name}-step-1`);
+  try {
+    await page.flush();
+    page.change('工具组执行快照', 'execution-A');
+    await page.flush();
+    if (stage==='execute') {button('prepare').props.onClick(); await page.flush();}
+    const stale = button(stage).props.onClick;
+    page.change('工具组执行快照', nextId);
+    await page.flush();
+    const before = page.calls.length;
+    stale();
+    await page.flush();
+    assert.equal(page.calls.slice(before).filter(call => /\.(prepareStep|executeStep)$/.test(call.method)).length, 0);
+    button('prepare').props.onClick();
+    await page.flush();
+    const requests = page.calls.slice(before).filter(call => call.method==='tools.workflows.prepareStep');
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].data.execution_id, nextId);
+  } finally {
+    page.unmount();
+  }
+}));
+
+test('086d6962: generated Unicode log appends keep the largest complete suffix within the bound', () => checkGenerated(({integer, string}) => {
+  const width = integer(1, 50);
+  let observed = [], expected = '';
+  for (let batch = 0; batch < 10; batch++) {
+    const text = string('abc字\n🙂🧪', 0, 35);
+    let exact = expected + text;
+    const overflow = exact.length > width;
+    while (exact.length > width) exact = [...exact].slice(1).join('');
+    const original = Object.freeze([...observed]);
+    const result = appendLogChunks(original, text, width);
+    assert.equal(logText(result.chunks), exact);
+    assert.equal(result.truncated, overflow);
+    assert.deepEqual(observed, original);
+    observed = result.chunks;
+    expected = exact;
+  }
+}));
+
+test('bf3ccccf: headings keep their level and generated tables preserve each declared alignment', () => checkGenerated(({integer, pick, string}) => {
+  const level = integer(1, 6), title = `参数 ${string(letters)}`;
+  const markers = {left:':---', center:':---:', right:'---:'};
+  const align = Array.from({length:integer(2, 8)}, () => pick(Object.keys(markers)));
+  const row = align.map((_, idx) => `phase ${idx} ${string(letters)}`);
+  const head = align.map((_, idx) => `value ${idx}`);
+  const line = cells => `| ${cells.join(' | ')} |`;
+  const table = [line(head), line(align.map(value => markers[value])), line(row)].join('\n');
+  const [heading, rendered] = messageMarkup(`${'#'.repeat(level)} ${title}\n\n${table}`);
+  assert.deepEqual(heading, {type:'heading', level, text:title});
+  assert.deepEqual(rendered.align, align);
+  assert.deepEqual(rendered.header, head);
+  assert.deepEqual(rendered.rows, [row]);
+}));
+
+test('58f3d61d: field labels and notes never treat a text parameter as metadata', () => checkGenerated(({string, integer, pick}) => {
+  const key = `md.${string(letters)}`, label = `参数 ${string(letters)}`;
+  const description = `说明 ${string('xyz字🙂 ')}`;
+  const field = {key, label, description, type:'text'};
+  const changes = {[key]:pick([0, integer(1, 999), `新值 ${string(letters)}`])};
+  assert.equal(parameterDisplayLabel(field), label);
+  assert.deepEqual(parameterEditNotes(field, changes), {key, originalDescription:description});
+  assert.equal(parameterEditNotes(field, {other:changes[key]}), null);
+  assert.equal(parameterDisplayLabel({...field, label:''}), key);
 }));

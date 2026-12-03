@@ -9,6 +9,7 @@ import {API_PROVIDER_GROUPS} from '../../contracts/agent/model-profiles.mjs';
 import {sanitizeProtocolTranscript} from '../../contracts/agent/transcript-sanitizer.mjs';
 import {readApiHistory} from './api-model-bridge.mjs';
 import {dshPublicThread,markInterruptedDshTurns} from './dsh.mjs';
+import {remember} from '../../backend/main/workspace/bounded-map.mjs';
 
 const inertCodex=Object.freeze({close(){}});
 const key=(provider,threadId)=>provider+':'+threadId;
@@ -18,6 +19,8 @@ const liveItemTypes=new Set(['userMessage','agentMessage','mcpToolCall','command
 const computeQuestionId='compute-resource';
 const choiceFailure=code=>Object.assign(Error(code),{operationNotStarted:true});
 const operationApprovalTimeout=120000;
+const savedHistoryCacheMinTurns=300;
+const savedHistoryCacheCharacters=256*1024;
 
 function rememberLiveTurn(entry,event,params){
  const {turn,turnId,item,itemId,delta}=params,active=entry.liveTurn;
@@ -46,6 +49,8 @@ function mergeLiveTurn(live,history){
 
 /** Each conversation owns a native transport with a fixed, revocable MCP lease. */
 export class ConversationAgentHub extends EventEmitter{
+ #savedHistoryPages=new Map();
+ #savedHistoryRevision;
  constructor({authCodex,createCodex,runSession=(_identity,run)=>run(),dropSession=()=>{},initialProvider='codex',createHub=options=>new AgentHub(options),...options}){
   super();Object.assign(this,{options,createCodex,createHub,runSession,dropSession});
   this.scope=new AsyncLocalStorage();this.entries=new Map();this.byThread=new Map();
@@ -361,12 +366,27 @@ export class ConversationAgentHub extends EventEmitter{
   if(bridge?.sessions?.has(threadId))return null;
   const kind=API_PROVIDER_GROUPS.includes(provider)?'api-dsh-history':provider==='deepseek'?'deepseek-dsh-history':null;
   if(!kind)return null;
+  // Worker receipts can change the displayed tool state without editing the
+  // transcript itself. Use the revision of the whole local catalog.
+  const revision=catalog.readRevision?.();
+  if(revision!==this.#savedHistoryRevision){
+   this.#savedHistoryPages.clear();
+   this.#savedHistoryRevision=revision;
+  }
+  const cacheKey=JSON.stringify([provider,threadId,before,limit]);
+  const cached=revision!=null&&this.#savedHistoryPages.get(cacheKey);
+  if(cached)return structuredClone(cached);
   const page=catalog.historyPage?.(kind,threadId,before,limit);
   if(!page||page.metadata.threadId!==threadId||page.metadata.harness!=='dsh'||page.metadata.schemaVersion!==1||
      page.metadata.provider!==provider&&!(provider==='deepseek'&&page.metadata.provider===null))return null;
   const {turns}=sanitizeProtocolTranscript(dshPublicThread({id:threadId,turns:page.turns},provider,catalog));
   markInterruptedDshTurns(turns);
-  return {turns,hasEarlier:page.hasEarlier};
+  const result={turns,hasEarlier:page.hasEarlier};
+  if(revision!=null&&page.metadata.length>=savedHistoryCacheMinTurns&&page.sourceCharacters<=savedHistoryCacheCharacters&&
+     JSON.stringify(result).length<=savedHistoryCacheCharacters&&revision===catalog.readRevision()){
+   remember(this.#savedHistoryPages,cacheKey,structuredClone(result),{max:8});
+  }
+  return result;
  }
  async readLocalConversationHistory(provider,threadId){
   const {catalog}=this.options,bridge=this.bridge(provider,threadId);
@@ -558,6 +578,7 @@ export class ConversationAgentHub extends EventEmitter{
  }
  close(){
   const provider=this.foreground.provider;
+  this.#savedHistoryPages.clear();
   for(const entry of this.entries.values())this.retire(entry);
   this.auth.close();this.foreground=this.create(provider,null);
  }

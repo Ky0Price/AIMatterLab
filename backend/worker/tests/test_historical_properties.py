@@ -11,7 +11,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from studio_worker.compute.cluster import batch_script, resources
+from studio_worker.compute.cluster import batch_script, private_copy_rows, resources
+from studio_worker.tools.adapters import Adapter
 from studio_worker.transport import mcp
 from studio_worker.transport.routes import parse_gpu_rows
 import test_scheduler_isolation as scheduler_fixture
@@ -28,6 +29,46 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_088aa7a7_private_copy_selection_follows_the_real_run_inputs(self):
+        root = Path(tempfile.gettempdir()).resolve() / "synthetic-private-copy-properties"
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                count = rng.randint(2, 8)
+                owners = [f"project-{index}-{i}" for i in range(count)]
+                runs = [{"project_id": owner, "directory": str(root / "runs" / owner)} for owner in owners]
+                rows = [{"project_id": owner, "entry_id": f"cv-{owner}", "paths": [str(root / "private" / f"{owner}.py")]} for owner in owners]
+                selected = set(rng.sample(owners, rng.randint(0, count)))
+                paths = [root / "public" / "curve.xyz", root / "runs" / (owners[0] + "-sibling") / "output.xyz"]
+                for owner in (owner for owner in owners if owner in selected):
+                    paths.append(rng.choice([root / "projects" / owner / "inputs" / "nested" / "model.xyz",
+                                             root / "runs" / owner / "output.xyz", root / "private" / f"{owner}.py"]))
+                rng.shuffle(paths)
+                expected = [row for row in rows if row["project_id"] in selected]
+                self.assertEqual(private_copy_rows(rows, paths, runs, root), expected)
+                self.assertEqual(private_copy_rows(rows, paths[::-1], runs, root), expected)
+
+    def test_70864167_pydyn_imports_must_match_the_requested_interpreter_and_source(self):
+        root = Path(tempfile.gettempdir()).resolve() / "synthetic-pydyn-source-properties"
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                target = root / f"source-{index}"
+                environment = {"executables": {"python": sys.executable}, "repositories": {"pydyn": str(target)}}
+                engine = rng.choice(["pydyn.md", "pydyn.sampling"])
+                adapter = Adapter(engine)
+                required = ["torch", "cupy", "ase", "pydyn"]
+                modules = {module: {"status": "passed", "file": str(target / f"{module}.py")} for module in required}
+                observed = {"scope": {"engine": engine}, "executable": sys.executable, "status": "passed", "modules": modules}
+                self.assertEqual(adapter.pydyn_import_contract(environment, observed)["modules"], required)
+                with self.assertRaisesRegex(ValueError, "different engine/interpreter"):
+                    adapter.pydyn_import_contract(environment, {**observed, **rng.choice([
+                        {"scope": {"engine": "gpumd.md"}}, {"executable": "/foreign/python"}])})
+                missing = rng.choice(required)
+                with self.assertRaisesRegex(ValueError, f"failed \\({missing}\\)"):
+                    adapter.pydyn_import_contract(environment, {**observed, "modules": {**modules, missing: {"status": "blocked"}}})
+                with self.assertRaisesRegex(ValueError, "differs from the explicitly registered source"):
+                    foreign = {"status": "passed", "file": str(target.with_name(target.name + "-sibling") / "pydyn.py")}
+                    adapter.pydyn_import_contract(environment, {**observed, "modules": {**modules, "pydyn": foreign}})
+
     def test_70ef342b_gpu_inventory_round_trips_names_and_nullable_counters(self):
         for seed, index, rng in generated():
             with self.subTest(seed=seed, case=index):

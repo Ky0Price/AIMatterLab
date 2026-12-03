@@ -4,7 +4,7 @@ import {conversationText,conversationTurnTitle,historyTextItem} from '../../cont
 import {redactTranscriptText,sanitizeProtocolTranscript} from '../../contracts/agent/transcript-sanitizer.mjs';
 import {titleReviewToolName} from '../../contracts/agent/conversation-title.mjs';
 import {attachmentHeader,chatAttachmentRefs} from '../../contracts/agent/chat-attachments.mjs';
-import {desktopNotificationTurns,nativeTurnTime,serviceHistory} from './wake-delivery.mjs';
+import {desktopNotificationTurns,nativeTurnTime,serviceHistory,serviceNotificationRows} from './wake-delivery.mjs';
 
 const pageSize=30, directoryPageSize=100, maxMatches=60;
 const bookmarkKind='conversation-bookmarks';
@@ -219,7 +219,7 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   const {provider,threadId}=owner;
   // A scheduled note can be materialized under a different native item ID.
   // Its compatibility projection needs the complete local transcript.
-  if(catalog.list('agent-service-notification').some(row=>row.provider===provider&&row.threadId===threadId))return null;
+  if(serviceNotificationRows(catalog,provider,threadId).length)return null;
   const value=agents.readSavedHistoryPage?.(provider,threadId,before,pageSize);
   if(!value)return null;
   const turns=stableHistoryTurns(value.turns),older=value.hasEarlier?cursorFor(owner,'local',turns[0]?.id):null;
