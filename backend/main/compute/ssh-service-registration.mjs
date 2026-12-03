@@ -42,6 +42,10 @@ const publicRecord=(value,includeIdentityGeneration)=>{const {configurationSigna
 export const sameRegistrationIdentity=(expected,actual)=>
  ['profileId','root','runtime','runtimeId','runtimeManifestSha256','port','identityGeneration'].every(key=>expected[key]===actual[key])&&
  equal(expected.hostIdentity,actual.hostIdentity);
+export function matchesOfflineSshService(observed,namespace,hostIdentity,recorded){
+ return observed?.status==='offline'&&observed.namespace===namespace&&!!observed.root&&
+  observed.root===recorded?.root&&equal(hostIdentity,recorded.hostIdentity);
+}
 export function createSshServiceRegistration({catalog,profiles,legacyBinding=()=>null,resolveHistoricalWorkspace,now=Date.now}){
  if(!catalog?.get||!catalog?.put||!profiles?.read||!profiles?.list)fail('ssh_service_registration_invalid');
  function selected(request){if(!object(request)||Object.keys(request).some(key=>!['profileId','profileVersion'].includes(key))||!id(request.profileId)||!Number.isSafeInteger(request.profileVersion)||request.profileVersion<1)fail('ssh_service_registration_invalid');const profile=profiles.read({id:request.profileId,version:request.profileVersion});profileValid(profile);return profile;}

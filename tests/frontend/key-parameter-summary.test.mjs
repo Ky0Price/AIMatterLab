@@ -44,6 +44,6 @@ test('matrix and ragged nested values use dimensions or row count; file summarie
 });
 
 
-test('actual key-parameter title uses the same canonical identity for a manually edited field and keeps locate action',()=>{
- const f=fixture([0,1,2],'list',{'cv.atoms':2});assert.match(f.html,/cv.atoms/);assert.doesNotMatch(f.html,/>Atoms</);buttons(f.element)[0].props.onClick();assert.deepEqual(f.calls,[['cv-step','cv.atoms']]);assert.deepEqual(f.parameters,f.before);
+test('actual key-parameter title retains the readable label after an edit and still locates the exact field',()=>{
+ const f=fixture([0,1,2],'list',{'cv.atoms':2});assert.match(f.html,/>Atoms</);assert.doesNotMatch(f.html,/>cv\.atoms</);buttons(f.element)[0].props.onClick();assert.deepEqual(f.calls,[['cv-step','cv.atoms']]);assert.deepEqual(f.parameters,f.before);
 });

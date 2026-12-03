@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {formatOperationReference, parseOperationReference} from '../../contracts/frontend/operation-diagnostics.mjs';
+import {frontendFsmCatalog} from '../../contracts/frontend/custom-fsm-catalog.mjs';
 
 const canvas = 'developer/frontend-state-machine.html';
 const guideFile = new URL('./user-interface-guide.json', import.meta.url);
@@ -136,6 +137,7 @@ function makeIndex(data, bytes) {
  }
  return {
   entries, operations, states: byState,
+  frontendRevision:typeof data.frontendRevision==='string'&&/^ui-[a-f0-9]{12,64}$/.test(data.frontendRevision)?data.frontendRevision:data.revision,
   source: {kind: 'bundled_frontend_state_machine', app_version: data.appVersion, revision: data.revision,
    index_sha256: createHash('sha256').update(bytes).digest('hex'), canvas},
  };
@@ -147,6 +149,11 @@ function loadIndex() {
  const bytes = readFileSync(guideFile);
  bundledIndex = makeIndex(JSON.parse(bytes.toString('utf8')), bytes);
  return bundledIndex;
+}
+
+export function bundledFrontendFsm() {
+ const {states,frontendRevision:revision}=loadIndex();
+ return {revision,catalog:frontendFsmCatalog(states)};
 }
 
 function findReference(text, operations) {

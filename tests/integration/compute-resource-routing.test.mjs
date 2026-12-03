@@ -5,10 +5,14 @@ import {createSshServiceRegistration} from '../../backend/main/compute/ssh-servi
 import {createAgentResourceRouting} from '../../agent/sessions/resource-routing.mjs';
 import {createAgentRequests} from '../../agent/sessions/requests.mjs';
 import {createParallelAgentWorkflowContext} from '../../agent/sessions/workflow-context.mjs';
+import {createFrontendFsmTools} from '../../agent/tools/frontend-fsm.mjs';
 import {AgentHub} from '../../agent/providers/agent-hub.mjs';import {CodexBridge} from '../../agent/providers/codex.mjs';
 import {WorkerClient} from '../../agent/tools/worker-client.mjs';import {TerminalMcp} from '../../agent/tools/terminal-mcp.mjs';
 import {providerId} from '../../agent/providers/contracts.mjs';
 const clone=value=>structuredClone(value),deferred=()=>{let resolve;const promise=new Promise(yes=>{resolve=yes;});return {promise,resolve};};
+function observePending(entered,pending){
+ return Promise.race([entered,pending.then(()=>assert.fail('The operation completed before reaching the observation gate'))]);
+}
 const main=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8'),ast=ts.createSourceFile('main.mjs',main,ts.ScriptTarget.Latest,true);
 function find(predicate){let value;function visit(node){if(predicate(node))value=node;ts.forEachChild(node,visit);}visit(ast);assert(value,'Actual main wiring is present');return value.getText(ast);}
 const initializer=name=>{let value;function visit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(ast)===name)value=node.initializer?.getText(ast);if(ts.isBinaryExpression(node)&&node.left.getText(ast)===name)value=node.right.getText(ast);ts.forEachChild(node,visit);}visit(ast);assert(value,name);return value;};
@@ -29,7 +33,8 @@ async function fixture(t,{connectedWorker=true,projectId=null}={}){
  const mcpContext=()=>Object.fromEntries(['threadId','taskId','projectId','environmentId','inputRoot'].map(key=>[key,workflowContext.current()[key]]));
  const handlers=new Map(),sender={id:7,isDestroyed:()=>false},window={isDestroyed:()=>false,webContents:{id:7,isDestroyed:()=>false,getURL:()=> 'file:///studio/index.html'}},event={sender,senderFrame:{url:'file:///studio/index.html'}};
  const context={authoringAuthorization:null,sshService:{peek:()=>null,prepareForConnection:async data=>{events.push({data:{method:'test/loginPreparation',params:data}});},resourceChanged:async()=>{},connectionLost:()=>{},reconcileContext:()=>{}},path,createAgentResourceRouting,createComputeResourceBinding,createAgentRequests,AgentHub,conversationTerminals:{acquire:async()=>{},pendingForNewConversation:()=>null,canAcquire:()=>false,detachConnection(){},releaseConnection(){}},worker,terminalMcp,sharedTerminal:shared,computeProfiles:profiles,catalog,codex,root:process.cwd(),settings:{codexPath:'synthetic',agent:{}},workflowContext,window,shuttingDown:false,app:{getPath:()=>process.cwd(),isPackaged:false},safeStorage:{},CredentialVault:class{get(){return null;}},net:{fetch:()=>assert.fail('No external network')},emit:(channel,data)=>events.push({channel,data}),assertIdleAgent:()=>{if(codex.activeTurns.size)throw Error('busy');},scientificToolReadiness:()=>assert.fail('No selected-SSH scientific readiness query'),ipcMain:{handle:(name,handler)=>handlers.set(name,handler)}};
- Object.assign(context,{providerId,titleReviews:null,conversationDraft:null,chatAttachments:null,agentConnectAttempts:new Map(),managedResources:null,managedWorkbench:{userMessage(){}}});
+ Object.assign(context,{providerId,titleReviews:null,conversationDraft:null,chatAttachments:null,agentConnectAttempts:new Map(),managedResources:null,managedWorkbench:{userMessage(){}},
+  frontendFsmTools:createFrontendFsmTools({profile:()=>assert.fail('Resource routing must not access the frontend customization profile'),humanTurn:()=>false})});
  context.resourceRouting=vm.runInNewContext(initializer('resourceRouting'),context);
  // These tests cover the explicitly selected legacy terminal routing lane.
  // Managed conversation wiring has separate per-transport integration coverage.
@@ -166,7 +171,7 @@ test('actual same-resource activation preserves the current MCP credential and d
  const f=await fixture(t);await f.activate();f.setReady(true);const ticket=f.context.computeResource.capture(),endpoint=f.context.terminalMcp.providerConnection('codex'),revokes=f.revokes.length;let releases=0;f.context.sshService.resourceChanged=async()=>{releases++;};await f.activate();assert.equal(releases,0);assert.equal(f.revokes.length,revokes);assert.equal(f.context.terminalMcp.providerConnection('codex').tokens.mcp,endpoint.tokens.mcp);f.context.computeResource.assertCurrent(ticket);
 });
 test('actual UI reattachment to the same resource during message preparation permits one original turn without replay',async t=>{
- const f=await fixture(t);await f.activate();f.setReady(true);f.context.agents.bridgeWorkers.set('codex',f.context.agents.getWorker('codex'));f.context.agents.threadProcess=f.codex.process;f.context.agents.readyThreads=new Set(['thread']);const held=f.delayRead(),pending=f.request({provider:'codex',method:'turn/start',params:{threadId:'thread',input:[{type:'text',text:'Observe the current queue'}]}});await held.entered;const attached=f.activate();held.release();await attached;assert.equal((await pending).turn.id,'synthetic-turn');assert.equal(f.calls.filter(c=>c.method==='turn/start').length,1);
+ const f=await fixture(t);await f.activate();f.setReady(true);f.context.agents.bridgeWorkers.set('codex',f.context.agents.getWorker('codex'));f.context.agents.threadProcess=f.codex.process;f.context.agents.readyThreads=new Set(['thread']);const held=f.delayRead(),pending=f.request({provider:'codex',method:'turn/start',params:{threadId:'thread',input:[{type:'text',text:'Observe the current queue'}]}});await observePending(held.entered,pending);const attached=f.activate();held.release();await attached;assert.equal((await pending).turn.id,'synthetic-turn');assert.equal(f.calls.filter(c=>c.method==='turn/start').length,1);
 });
 
 test('resource actions reject pending turn dispatch that uses the changed worker before changing the selection',async t=>{
@@ -211,7 +216,7 @@ test('a different terminal grant cannot make the selected resource ready or disp
 });
 
 test('selection changes during actual status observation stop a prepared turn without falling back to WSL',async t=>{
- const f=await fixture(t);await f.activate();f.setReady(true);const gate=f.delayRead(),pending=f.request({provider:'codex',method:'turn/start',params:{threadId:'thread',input:[{type:'text',text:'synthetic'}]}});pending.catch(()=>{});await gate.entered;const selection=f.context.computeResource.peek();f.context.computeResource.clear({selectionId:selection.selectionId});gate.release();await assert.rejects(pending,/compute_resource.*changed/);assert.equal(f.calls.length,0);
+ const f=await fixture(t);await f.activate();f.setReady(true);const gate=f.delayRead(),pending=f.request({provider:'codex',method:'turn/start',params:{threadId:'thread',input:[{type:'text',text:'synthetic'}]}});await observePending(gate.entered,pending);const selection=f.context.computeResource.peek();f.context.computeResource.clear({selectionId:selection.selectionId});gate.release();await assert.rejects(pending,/compute_resource.*changed/);assert.equal(f.calls.length,0);
 });
 
 test('the internal native isolation await rechecks the resource before raw turn dispatch',async t=>{

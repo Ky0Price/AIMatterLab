@@ -1,4 +1,8 @@
-// Manual-edit metadata identifies a field, not the age/version of its prose.
-export function parameterDisplayLabel(field,manualEdits){
- return manualEdits&&Object.hasOwn(manualEdits,field.key)?field.key:field.label;
+export function parameterDisplayLabel(field){
+ return field.label || field.key;
+}
+
+export function parameterEditNotes(field,manualEdits){
+ if(!manualEdits||!Object.hasOwn(manualEdits,field.key))return null;
+ return {key:field.key,originalDescription:field.description||null};
 }

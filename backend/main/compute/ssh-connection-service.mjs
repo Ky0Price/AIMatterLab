@@ -5,7 +5,7 @@ import {isDeepStrictEqual as equal} from 'node:util';
 import {posix} from 'node:path';
 import {compareWorkerPackageVersions,isWorkerPackageVersion,prepareSshServiceResourcesAsync,shippedSshServiceManifest} from './ssh-service-resources.mjs';
 import {safeSshServiceError,safeSshServicePhase,safeSshServiceProgress} from './ssh-service-state.mjs';
-import {sameRegistrationIdentity} from './ssh-service-registration.mjs';
+import {matchesOfflineSshService,sameRegistrationIdentity} from './ssh-service-registration.mjs';
 import {assertTaskWorker} from '../../../contracts/compute/task-worker-binding.mjs';
 import {checkJobFormatUpdate} from '../../../contracts/compute/worker-job-format.mjs';
 const object=v=>!!v&&typeof v==='object'&&!Array.isArray(v),id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(v);
@@ -27,6 +27,21 @@ const sameHealth=(a,b)=>['root','runtime','runtimeId','port'].every(k=>a[k]===b[
 const registrationIdentityOptions={includeIdentityGeneration:true};
 const registeredHealthMatches=(health,saved)=>sameHealth(health,saved)&&
  (!saved.runtimeManifestSha256||health.runtimeManifestSha256===saved.runtimeManifestSha256);
+function checkedServiceWorkspace(workspace,{profileId,saved,original,configurationChanged=false}){
+ const observed=workspace?.serviceObservation,namespace=workspace?.serviceNamespace??profileId;
+ if(['unknown','ambiguous'].includes(observed?.status))fail('ssh_service_discovery_unconfirmed');
+ if(observed?.namespace&&observed.status!=='new'&&observed.namespace!==namespace)fail('ssh_service_registration_identity_changed');
+ if(observed?.status==='offline'&&!saved&&!matchesOfflineSshService(observed,namespace,workspace?.hostIdentity,original))
+  fail(original?'ssh_service_registration_identity_changed':'ssh_service_existing_offline');
+ if(original){
+  const changedProfileUnverified=configurationChanged&&!workspace?.hostIdentity;
+  const changedHost=workspace?.hostIdentity&&!equal(original.hostIdentity,workspace.hostIdentity);
+  const changedService=observed?.root&&original.root!==observed.root||observed?.runtimeId&&original.runtimeId!==observed.runtimeId||
+   observed?.port&&original.port!==observed.port;
+  if(changedProfileUnverified||changedHost||changedService)fail('ssh_service_registration_identity_changed');
+ }
+ return {observed,namespace};
+}
 export function verifiedLiveSshServiceHealth(ready,value,{mismatch='ssh_service_identity_changed',requireBridgeManifest=false}={}){
  const live=normalizeSshServiceHealth(value);
  const manifestChanged=live.runtimeManifestSha256&&(ready.runtimeManifestSha256||requireBridgeManifest)&&ready.runtimeManifestSha256!==live.runtimeManifestSha256;
@@ -40,7 +55,7 @@ export function verifiedLiveSshServiceHealth(ready,value,{mismatch='ssh_service_
 }
 function createConnectionService({worker,connections,profiles,resource,source,transportSource,registration,workspaceFor,preferredRuntimeId=()=>undefined,current=()=>null,assertIdle=()=>{},publish=()=>{},remember=()=>{},onRuntimeUpdated,prepareResources=prepareSshServiceResourcesAsync}){
  let record=null,connecting=null,stopping=null,updating=null,updatingGrant=null,reattaching=null,selectingHosted=false,serial=0,revision=0,grant=null,grantIntent=0;
- const updates=new Map(),updateOrigins=new WeakSet();
+ const updates=new Map(),updateOrigins=new WeakMap();
  const authoringGrants=new WeakMap(),scope=v=>v&&typeof v.provider==='string'&&typeof v.threadId==='string'&&v.threadId?{provider:v.provider,threadId:v.threadId,...v.taskId?{taskId:v.taskId}:{}}:null;
  const contextScope=v=>{const owner=scope(v);return owner?{...owner,...Object.fromEntries(['projectId','environmentId','inputRoot'].map(k=>[k,v[k]??null]))}:null;};
  const selectedRecord=owned=>{const s=resource.peek();return s?.schemaVersion===2&&s.kind==='ssh-connection'&&s.connectionId===owned?.connectionId&&s.profileId===owned.profileId&&s.profileVersion===owned.profileVersion;};
@@ -192,9 +207,16 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
     fresh();
     if(compareWorkerPackageVersions(owned.health.workerPackageVersion,bundled.workerPackageVersion)?.order==='remote_newer')fail('ssh_service_desktop_update_available');
    }
-   const origin=await connections.prepareServiceUpdate({connectionId:owned.connectionId,serviceId:owned.serviceId});fresh();origin.assertCurrent();if(record!==owned||owned.status!=='connected')fail('ssh_service_context_changed');const mayRestoreGrant=previousGrant&&grant===previousGrant&&hasCurrentGrant(previousGrant.provider);
+   const origin=await connections.prepareServiceUpdate({connectionId:owned.connectionId,serviceId:owned.serviceId});
+   const assertOriginal=()=>{fresh();origin.assertCurrent();if(record!==owned||owned.status!=='connected')fail('ssh_service_context_changed');};
+   assertOriginal();
+   // Run the same workspace check needed to reconnect while the proven service can still be used.
+   const workspace=await workspaceFor?.({connectionId:owned.connectionId,profileId:owned.profileId,profileVersion:owned.profileVersion},assertOriginal,false);
+   assertOriginal();
+   checkedServiceWorkspace(workspace,{profileId:owned.profileId,original:owned.health});
+   const mayRestoreGrant=previousGrant&&grant===previousGrant&&hasCurrentGrant(previousGrant.provider);
    const closed=await disconnect({connectionId:owned.connectionId,attemptId:owned.attemptId});if(closed.status!=='disconnected'||closed.serviceActive!==false)return closed;
-   fresh();origin.assertCurrent();updateOrigins.add(origin);const result=await connect(data,{terminalSessionId:origin.sessionId,conversationChannel:origin.conversationChannel===true,updateOrigin:origin});fresh();origin.assertCurrent();
+   fresh();origin.assertCurrent();updateOrigins.set(origin,structuredClone(owned.health));const result=await connect(data,{terminalSessionId:origin.sessionId,conversationChannel:origin.conversationChannel===true,updateOrigin:origin});fresh();origin.assertCurrent();
    if(result.workflowReady&&onRuntimeUpdated&&previousIdentity?.runtimeId!==worker.identity?.runtimeId){
     const updated=record,assertCurrent=()=>{fresh();origin.assertCurrent();if(record!==updated||worker.connection!==updated.connection)fail('ssh_service_context_changed');};
     await onRuntimeUpdated({owner,previous:previousIdentity,assertCurrent});assertCurrent();
@@ -280,23 +302,20 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
    }
    if(existingOnly)fail('ssh_service_unavailable');
    const workspace=await workspaceFor?.({connectionId:data.connectionId,...reference},fresh,!!saved);fresh();
-   const observed=workspace?.serviceObservation;
-   if(['unknown','ambiguous'].includes(observed?.status))fail('ssh_service_discovery_unconfirmed');
-   const namespace=workspace?.serviceNamespace??data.profileId;
-   if(observed?.namespace&&observed.status!=='new'&&observed.namespace!==namespace)fail('ssh_service_registration_identity_changed');
-   if(observed?.status==='offline'&&!saved)fail('ssh_service_existing_offline');
-   const adopt=mode==='setup'&&observed?.status==='existing';
    const previousRegistration=mode==='update'&&!updateOrigin?registration?.read(reference,registrationIdentityOptions):undefined;
    const previous=previousRegistration?.registration;
-   const matchingVersion=previous?.workerPackageVersion&&(workspace?equal(previous.hostIdentity,workspace.hostIdentity):previousRegistration.reason!=='configuration_changed')&&
-    (!observed?.runtimeId||previous.runtimeId===observed.runtimeId)&&(!observed?.root||previous.root===observed.root)&&
-    (!observed?.port||previous.port===observed.port)?previous.workerPackageVersion:undefined;
-   if(matchingVersion)registered=previousRegistration;
+   const original=updateOrigin?updateOrigins.get(updateOrigin):previous;
+   const {observed,namespace}=checkedServiceWorkspace(workspace,{profileId:data.profileId,saved,original,
+    configurationChanged:previousRegistration?.reason==='configuration_changed'});
+   const adopt=mode==='setup'&&observed?.status==='existing';
+   const matchingVersion=previous?.workerPackageVersion;
+   if(previous)registered=previousRegistration;
+   const port=original?.port??observed?.port;
    const prepare=async()=>{
     checkRegistrationWrite();
     if(reconciling||healthMaintenance)registrationFresh();
     const expectedRuntimeId=adopt?observed.runtimeId:reconciling?undefined:reuse?saved.runtimeId:mode==='update'?undefined:preferredRuntimeId(profile);
-    const {workerPackageVersion,...value}=await prepareResources(source,{profileId:namespace,...adopt?{port:observed.port,reuseOnly:true}:reuse?{port:saved.port,reuseOnly:true,...reconciling?{verifiedCacheOnly:true}:saved.runtimeManifestSha256?{expectedRuntimeManifestSha256:saved.runtimeManifestSha256}:{}}:observed?.port?{port:observed.port}:{},...transportSource?{transportSource}:{},...expectedRuntimeId?{expectedRuntimeId}:{},...matchingVersion?{describePackage:true}:{}});fresh();await authenticated(attempt);fresh();
+    const {workerPackageVersion,...value}=await prepareResources(source,{profileId:namespace,...adopt?{port:observed.port,reuseOnly:true}:reuse?{port:saved.port,reuseOnly:true,...reconciling?{verifiedCacheOnly:true}:saved.runtimeManifestSha256?{expectedRuntimeManifestSha256:saved.runtimeManifestSha256}:{}}:port?{port}:{},...transportSource?{transportSource}:{},...expectedRuntimeId?{expectedRuntimeId}:{},...matchingVersion?{describePackage:true}:{}});fresh();await authenticated(attempt);fresh();
     if(compareWorkerPackageVersions(matchingVersion,workerPackageVersion)?.order==='remote_newer')fail('ssh_service_desktop_update_available');
     checkRegistrationWrite();
     if(reconciling||healthMaintenance)registrationFresh();
@@ -328,6 +347,7 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
    }
    if(result.status!=='connected'||result.serviceActive!==true){checkRegistrationWrite();attempt.status=result.serviceActive===false?'failed':'unknown';attempt.error=safeSshServiceError(result.error||'connection_unconfirmed',attempt.phase);if(reuse)maintenance(profile,attempt.error.code);changed();return safe();}if(!id(result.serviceId))fail('ssh_service_identity_unavailable');
    const health=normalizeSshServiceHealth(result),identity={kind:'ssh',version:3,connectionId:data.connectionId,profileId:data.profileId,profileVersion:data.profileVersion,hostIdentity:health.hostIdentity,root:health.root,runtime:health.runtime,runtimeId:health.runtimeId};if(health.runtimeId!==bootstrap.payload.expected_runtime_id)fail('ssh_service_runtime_changed');
+   if(original&&(health.port!==original.port||health.root!==original.root||!equal(health.hostIdentity,original.hostIdentity)))fail('ssh_service_identity_changed');
    if(workspace&&!equal(health.hostIdentity,workspace.hostIdentity)||observed?.root&&observed.root!==health.root||adopt&&(observed.root!==health.root||observed.port!==health.port||health.runtime!==health.root+'/runtimes/'+health.runtimeId||!health.runtimeManifestSha256))fail('ssh_service_identity_changed');
    if(reconciling){registrationFresh();await authenticated(attempt);fresh();registrationFresh();if(health.root!==saved.root||health.port!==saved.port||!equal(health.hostIdentity,saved.hostIdentity)||posix.normalize(health.root)!==health.root||health.root.endsWith('/')||health.runtime!==health.root+'/runtimes/'+health.runtimeId||health.runtimeManifestSha256!==bootstrap.payload.runtime_manifest_sha256||health.runtimeSourceScope!=='verified-cached-manifest')fail('ssh_service_identity_changed');}
    else if(saved&&(!sameHealth(health,saved)||healthMaintenance&&saved.runtimeManifestSha256!==undefined&&health.runtimeManifestSha256!==saved.runtimeManifestSha256))fail('ssh_service_identity_changed');attempt.health=health;phase(attempt,'checking_health');

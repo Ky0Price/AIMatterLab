@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {exerciseFault} from './fsm/fault-condition.mjs';
 import path from 'node:path';
 
 const resourceTestTarget={project_id:'tool-check-project',cluster_id:'tool-check-cluster',environment_id:'tool-check-env',queue_target_id:'tool-check-queue',queue:'fixture',scheduler:'slurm'};
@@ -48,6 +49,14 @@ const openAdvancedJson=panel=>panel.getByTestId('resource-tool-advanced-json').c
 const planCalls=page=>page.evaluate(()=>window.__test.manualToolCalls.filter(call=>call.method!=='tools.resource.list'));
 
 export async function frontendManagedToolCases({check,out}){
+ await check('fault-app-tool-route-drafts',async page=>{
+  const panel=await openResourceToolForm(page);
+  for(const [from,to,id] of [['fresh','fresh','c-a47d0549c6e500c198'],['existing','fresh','c-db393d35cdc0575cae'],['custom','fresh','c-bebee36a42b8555aaf'],['existing','existing','c-f9532d8b75df2f934f'],['custom','existing','c-1d7ab39b7dbee33730'],['fresh','custom','c-542cbb3d0d7fb3a765'],['custom','custom','c-ceaa73e9cf8543ec2e']]){
+   const control=route=>panel.getByTestId('resource-tool-'+route);
+   await control(from).click();assert.equal(await control(from).getAttribute('aria-pressed'),'true');
+   await exerciseFault(page,id,async()=>{await control(to).click();await panel.getByTestId('resource-tool-target').waitFor();assert.equal(await control(to).getAttribute('aria-pressed'),'true');});
+  }
+ });
  for(const language of ['zh-CN','en'])await check(`experience-resource-tool-json-field-errors-${language}`,async page=>{
    const panel=await openResourceToolForm(page,language);
    await openAdvancedJson(panel);
@@ -310,6 +319,11 @@ export async function frontendManagedToolCases({check,out}){
   await page.evaluate(()=>{const f=window.__test.toolPoll;f.row={...f.row,revision:3,status:'active',stage:'active',message:'Current activation receipt'};});
   await receipt.getByTestId('resource-tool-refresh').click();
   await receipt.getByText('Current activation receipt',{exact:true}).waitFor();
+  await exerciseFault(page,'c-a73680a1c7d0cb7902',async()=>{
+   await page.evaluate(()=>{const f=window.__test.toolPoll;f.row={...f.row,revision:4,status:'failed',stage:'test',message:'Tool execution failed on original target'};});
+   await receipt.getByTestId('resource-tool-refresh').click();
+   await receipt.getByText('Tool execution failed on original target',{exact:true}).waitFor();
+  });
   const after=await statusCalls();assert(after.length>before);
   for(const call of after)assert.deepEqual(call,{method:'tools.resource.status',data:{resource_id:'ssh:poll-fixture',profile_version:6,setup_id:'checking-tool'}});
  });

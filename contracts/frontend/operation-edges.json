@@ -14,8 +14,12 @@
   ],
   "chat.connect": {"from":"chat.provider.disconnected","kind":"action","button":"连接服务商","to":"chat.provider.disconnected"},
   "chat.connect-worker": [
-    {"from":"chat.provider.disconnected","kind":"nav","button":"连接计算资源","to":"ops.chooser"},
-    {"from":"chat.composer.draft","kind":"nav","button":"连接计算资源","to":"ops.chooser"}
+    {"from":"app.shell","kind":"nav","button":"连接计算资源","to":"ops.chooser"},
+    {"from":"app.home","kind":"nav","button":"连接计算资源","to":"ops.chooser"},
+    {"from":"app.commands","kind":"nav","button":"连接计算资源…","to":"ops.chooser"},
+    {"from":"ops.resources","kind":"nav","button":"添加或配置连接","to":"ops.chooser"},
+    {"from":"ops.environments","kind":"nav","button":"管理集群连接","to":"ops.chooser"},
+    {"from":"ops.environments","kind":"nav","button":"连接作业服务","to":"ops.chooser"}
   ],
   "chat.context-settings": {"from":"chat.options.open","kind":"action","button":"应用上下文设置","to":"chat.options.open"},
   "chat.effort": {"from":"chat.composer.model","kind":"input","button":"选择推理等级","to":"chat.composer.draft"},
@@ -55,7 +59,10 @@
   "chat.stop": {"from":"chat.turn.running","kind":"action","button":"停止","to":"chat.turn.stopping"},
   "chat.stop-preparing": {"from":"chat.turn.preparing","kind":"action","button":"停止／确认提交中","to":"chat.turn.stopping"},
   "chat.stop-question": {"from":"chat.question.input","kind":"action","button":"停止","to":"chat.turn.stopping"},
-  "compute.bind-draft": {"from":"work.task","kind":"action","button":"重新连接 / 连接并关联此草稿","to":"ops.resources"},
+  "compute.bind-draft": [
+    {"from":"work.task","kind":"nav","button":"重新连接 / 连接并关联此草稿","to":"ops.wsl"},
+    {"from":"work.task","kind":"action","button":"重新连接 / 连接并关联此草稿","to":"work.task"}
+  ],
   "compute.check-desktop-update": [
     {"from":"app.runs","kind":"action","button":"检查本地桌面更新","to":"app.updates"},
     {"from":"ops.chooser.service","kind":"action","button":"检查本地桌面更新","to":"ops.chooser.service"},
@@ -107,7 +114,20 @@
     {"from":"work.deploy","kind":"action","button":"保存并运行","to":"work.run"},
     {"from":"work.deploy","kind":"action","button":"保存并运行","to":"ops.clusterRun"}
   ],
+  "ui-customization.ask-agent": [
+    {"from":"app.customSettings","kind":"nav","button":"请 Agent 协助修复","to":"chat.composer.draft"},
+    {"from":"app.customUpgrade","kind":"nav","button":"请 Agent 协助修复","to":"chat.composer.draft"}
+  ],
+  "ui-customization.read": {"from":"app.customSettings","kind":"action","button":"重试读取","to":"app.customSettings"},
+  "ui-customization.save": [
+    {"from":"app.customSettings","kind":"action","button":"保存自定义配置","to":"app.customSettings"},
+    {"from":"app.customSettings","kind":"action","button":"确认移除／恢复内置按钮","to":"app.customSettings"},
+    {"from":"app.customSettings","kind":"action","button":"确认已核对版本","to":"app.customSettings"}
+  ],
+  "ui-customization.activate-button": {"from":"app.shell","kind":"action","button":"点击自定义按钮","to":"app.customControl"},
+  "ui-customization.follow-transition": {"from":"app.customLinks","kind":"action","button":"点击自定义连线","to":"app.customControl"},
   "deployment.open": [
+    {"from":"work.roadmap_exec","kind":"nav","button":"设置计算资源","to":"work.deploy"},
     {"from":"work.task","kind":"nav","button":"配置当前任务运行","to":"work.deploy"},
     {"from":"work.local_review","kind":"nav","button":"配置当前任务运行","to":"work.deploy"},
     {"from":"work.deploy_index","kind":"nav","button":"流程卡片","to":"work.deploy"}
@@ -119,7 +139,10 @@
     {"from":"work.deploy","kind":"action","button":"核对运行状态","to":"work.deploy_receipt"}
   ],
   "deployment.retry-save": {"from":"work.deploy","kind":"action","button":"重试保存","to":"work.deploy"},
-  "deployment.save": {"from":"work.deploy","kind":"action","button":"仅保存运行设置","to":"work.deploy"},
+  "deployment.save": [
+    {"from":"work.deploy","kind":"action","button":"仅保存运行设置","to":"work.deploy"},
+    {"from":"work.deploy","kind":"action","button":"保存并返回流程图","to":"work.roadmap_exec"}
+  ],
   "editor.open-source": {"from":"work.editor","kind":"action","button":"打开源码","to":"work.editor"},
   "editor.save-project-input": {"from":"work.editor","kind":"action","button":"保存到项目输入","to":"work.editor"},
   "editor.save-windows": {"from":"work.editor","kind":"action","button":"另存到 Windows","to":"work.editor"},
@@ -133,7 +156,11 @@
   "run.cancel": {"from":"work.run","kind":"action","button":"取消 / 取消作业","to":"work.run"},
   "run.cluster-cancel": {"from":"ops.clusterRun.cancelConfirm","kind":"action","button":"取消作业","to":"ops.clusterRun.pending"},
   "run.cluster-revise": {"from":"ops.clusterRun.editor","kind":"action","button":"保存修订并预览脚本","to":"ops.clusterRun.pending"},
-  "run.cluster-submit": {"from":"ops.clusterRun.submitConfirm","kind":"action","button":"提交作业","to":"ops.clusterRun.pending"},
+  "run.cluster-submit": [
+    {"from":"ops.clusterRun.submitConfirm","kind":"action","button":"提交作业","to":"ops.clusterRun.pending"},
+    {"from":"ops.clusterRun.pending","kind":"auto","button":"提交回执不确定","to":"ops.clusterRun"},
+    {"from":"ops.clusterRun.pending","kind":"auto","button":"确认本次提交未发出","to":"ops.clusterRun"}
+  ],
   "run.command-cluster-record": {"from":"app.commands","kind":"nav","button":"匹配的集群运行","to":"ops.clusterRun"},
   "run.command-local-record": {"from":"app.commands","kind":"nav","button":"匹配的本地运行","to":"work.run"},
   "run.create-native-draft": {"from":"app.raw","kind":"action","button":"创建输入快照与草稿","to":"work.review"},
@@ -153,7 +180,10 @@
   "run.select-record-source": {"from":"app.runs","kind":"input","button":"作业服务","to":"app.runs"},
   "run.submit": {"from":"work.run","kind":"action","button":"提交计算 / 提交作业","to":"work.run"},
   "run.validate": {"from":"work.run","kind":"action","button":"验证","to":"work.run"},
-  "settings.save": {"from":"app.settings","kind":"action","button":"保存设置","to":"app.settings"},
+  "settings.save": [
+    {"from":"app.settings","kind":"action","button":"保存设置","to":"app.settings"},
+    {"from":"app.customSettings","kind":"action","button":"保存设置","to":"app.customSettings"}
+  ],
   "terminal.attach": {"from":"term.shared.empty","kind":"action","button":"选择已有会话","to":"term.shared.empty"},
   "terminal.close": {"from":"term.shared.human","kind":"action","button":"关闭当前 SSH 终端／结束此 SSH 会话／关闭终端","to":"term.shared.ending"},
   "terminal.close-agent": {"from":"term.shared.agent","kind":"action","button":"关闭当前 SSH 终端／结束此 SSH 会话／关闭终端","to":"term.shared.ending"},

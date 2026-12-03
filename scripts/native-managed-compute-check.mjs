@@ -75,7 +75,7 @@ try {
         contents.invalidate();
         await new Promise(resolve=>setTimeout(resolve,100));
         return (await contents.capturePage(undefined,options)).toJPEG(73).toString('base64');
-      }),'base64'));
+      }),'base64'),{conditionFrames:true});
       const captureNative = async name => {
         if(resourceConsole)await page.evaluate(()=>new Promise(resolve=>{setTimeout(resolve,160);requestAnimationFrame(()=>requestAnimationFrame(resolve));}));
         const bytes = await application.evaluate(async ({BrowserWindow}) => {

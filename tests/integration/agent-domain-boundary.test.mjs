@@ -10,6 +10,7 @@ import {CLI_VERSIONS} from "../../agent/providers/contracts.mjs";
 import {providerRuntime} from "../../desktop/platform/provider-runtime.mjs";
 import {codexRuntime} from "../../desktop/platform/codex-runtime.mjs";
 import vm from 'node:vm';
+import {userInterfaceGuideDefinition,lookupUserInterfaceGuide} from '../../agent/context/user-interface-guide.mjs';
 import {WorkerClient} from "../../agent/tools/worker-client.mjs";
 import {WorkerClient as ComputeWorkerClient} from "../../backend/main/compute/worker.mjs";
 
@@ -55,7 +56,8 @@ test('actual main supplies native capabilities to the composed worker without in
  const source=fs.readFileSync(new URL("../../desktop/main.mjs",import.meta.url),'utf8'),ast=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true);let initializer;
  function visit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='worker')initializer=node.initializer?.getText(ast);ts.forEachChild(node,visit);}visit(ast);assert(initializer);
  const calls=[],host={execute:async(file,args,options)=>{calls.push({file,args,options});return {stdout:JSON.stringify(calls.length===1?{path:'/fixture/runtime'}:{url:'http://127.0.0.1:12345',health:{root:'/fixture/worker',runtime:'/fixture/runtime'},tokens:{admin:'synthetic',mcp:'synthetic'}})};},spawnProcess:()=>{throw Error('A real process must not be launched');}};
- const worker=vm.runInNewContext(initializer,{WorkerClient,computeRuntime:host,workerSource:'/fixture/bundled-worker'});assert(worker instanceof ComputeWorkerClient);assert.equal(worker.host,host);
+ const userInterfaceGuide={definition:userInterfaceGuideDefinition,lookup:lookupUserInterfaceGuide};
+ const worker=vm.runInNewContext(initializer,{WorkerClient,userInterfaceGuide,computeRuntime:host,workerSource:'/fixture/bundled-worker'});assert(worker instanceof ComputeWorkerClient);assert.equal(worker.host,host);
  let attached=false;worker.attachTransport=async(_settings,health,check)=>{check();attached=true;return health;};
  try{await worker.open({distribution:'Fixture',workerRoot:'/fixture/worker',workerPort:12345},'C:\\fixture\\source');assert.equal(calls.length,2);assert.equal(calls[0].file,'wsl.exe');assert(calls[0].args.includes('/mnt/c/fixture/source/install.py'));assert(calls[1].args.includes('/fixture/runtime/bootstrap.py'));assert(calls.every(call=>call.options.windowsHide===true));assert.equal(attached,true);}finally{worker.close();}
 });

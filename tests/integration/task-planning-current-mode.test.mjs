@@ -158,18 +158,35 @@ test('managed conversation can save and edit a HotPP draft inheriting its own in
  const scope={...workflowContext.current(),sessionId:'hosted-session',checkCurrent:()=>true};
  const conversationDraft=createConversationDraftTool({records:f.records,assertScope:workflowContext.assertScope});
  const bridge=workerToolBridge({connection:()=>null,conversationDraft});
- const args={task_id:task.id,name:'HotPP training',parameters:{engine:'hotpp.train',files:['/fixture/fit.xyz'],training:{Train:{maxEpoch:20}}},
-  steps:[{id:'train',title:'Training',fields:[{key:'training.Train.maxEpoch',label:'Epochs',type:'integer',required:true}]}],missing_fields:[]};
- assert.deepEqual((await bridge.list(scope))?.tools.map(tool=>tool.name),['present_task']);
+ const original={key:'provenance.original',label:'Original dataset',type:'file',required:false,reference_only:true};
+ const heldOut={key:'references.held_out',label:'Independent evaluation data',type:'files',required:false,reference_only:true};
+ const args={task_id:task.id,name:'HotPP training',parameters:{engine:'hotpp.train',files:['/fixture/fit.xyz'],training:{Train:{maxEpoch:20}},
+   provenance:{original:'/fixture/original.xyz'},references:{held_out:['/fixture/eval.xyz']}},
+  steps:[{id:'train',title:'Training',fields:[{key:'training.Train.maxEpoch',label:'Epochs',type:'integer',required:true}]},
+   {id:'sources',title:'Data sources',fields:[original,heldOut]}],missing_fields:[]};
+ const tools=(await bridge.list(scope))?.tools;
+ assert.deepEqual(tools?.map(tool=>tool.name),['present_task']);
+ const markerSchema=tools[0].inputSchema.properties.steps.items.anyOf[1].properties.fields.items.properties.reference_only;
+ assert.equal(markerSchema.type,'boolean');
+ assert.match(markerSchema.description,/provenance\.\* or references\.\*/);
  await assert.rejects(bridge.call('present_task',{...args,task_id:'another-task'},scope),/belong to this conversation/);
+ for(const adjustment of [{type:'text'},{key:'md.input_file'},{key:'optimizer.checkpoint'},{key:'datatype'}]){
+  const invalid={...original,...adjustment};
+  await assert.rejects(bridge.call('present_task',{...args,steps:[{...args.steps[1],fields:[invalid]}]},scope),/Reference-only flag/);
+ }
  assert.match((await bridge.call('present_task',args,scope)).content[0].text,/"parameter_revision":1/);
  const saved=f.records.read(task.id);
  assert.equal(saved.steps[0].fields[0].key,'training.Train.maxEpoch');
+ assert.deepEqual(saved.steps[1].fields,[original,heldOut]);
+ assert.deepEqual(saved.parameters.files,['/fixture/fit.xyz']);
  assert.deepEqual(saved.workspace,workspace);
  assert.equal(saved.execution,undefined);
  assert.equal(f.records.edit({id:task.id,changes:{'training.Train.maxEpoch':7}}).parameters.training.Train.maxEpoch,7);
  f.restore();
  assert.equal(f.records.read(task.id).parameters.training.Train.maxEpoch,7);
+ assert.deepEqual(f.records.read(task.id).steps[1].fields,[original,heldOut]);
+ assert.equal(f.records.read(task.id).parameters.provenance.original,'/fixture/original.xyz');
+ assert.deepEqual(f.records.read(task.id).parameters.references.held_out,['/fixture/eval.xyz']);
  assert.deepEqual(f.workerCalls,[]);
 });
 
@@ -251,6 +268,8 @@ test('steering the exact private definition uses text and its existing isolation
 test('Kimi steering stays unavailable and ordinary resource intent updates after an exact steer receipt',async()=>{
  const f=fixture(),records=[];
  f.runtime.recordUserTurn=value=>records.push(value);
+ let current='active-turn';
+ f.runtime.agents.activeTurn=()=>current;
  f.runtime.agents.rpc=async(_provider,_method,params)=>({turnId:params.input[0].text==='accepted'?params.expectedTurnId:'a-different-turn'});
  const params={threadId:'thread',expectedTurnId:'active-turn',input:[{type:'text',text:'rejected'}]};
  await assert.rejects(f.request({provider:'kimi',method:'turn/steer',params}),/queued follow-ups/);
@@ -259,6 +278,17 @@ test('Kimi steering stays unavailable and ordinary resource intent updates after
  await f.request({provider:'codex',method:'turn/steer',params:{...params,input:[{type:'text',text:'accepted'}]}});
  assert.equal(records.length,1);
  assert.equal(records[0].params.input[0].text,'accepted');
+ let release;
+ const acceptedLater=new Promise(done=>{release=done;});
+ let reached;
+ const sent=new Promise(done=>{reached=done;});
+ f.runtime.agents.rpc=async()=>{reached();return acceptedLater;};
+ const delayed=f.request({provider:'codex',method:'turn/steer',params:{...params,input:[{type:'text',text:'old edit delegation'}]}});
+ await sent;
+ current='a-newer-turn';
+ release({turnId:params.expectedTurnId});
+ assert.equal((await delayed).turnId,'active-turn');
+ assert.equal(records.length,1,'An accepted steer from a former turn must not replace the current human delegation');
 });
 
 test('invalid mode values fail before context, terminal readiness, provider or worker effects',async()=>{

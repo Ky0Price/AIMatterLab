@@ -9,6 +9,7 @@ import {sanitizeTranscript,sanitizeProtocolTranscript,createTranscriptStream} fr
 import {SCIENTIFIC_TOOL_ACCESS} from '../tools/private-cv-access.mjs';
 import {sharedTerminalToolAllowed} from '../tools/definition-scope.mjs';
 import {userInterfaceGuideDefinition} from '../context/user-interface-guide.mjs';
+import {frontendFsmToolNames} from '../tools/frontend-fsm.mjs';
 import {selectedImageInput} from '../sessions/chat-attachments.mjs';
 const safeTool=/^(?:mcp__)?gpusampling(?:__|[.:/])([a-z_]+)$/;
 export function toolName(value){const match=String(value||'').match(safeTool);return match?match[1]:String(value||'');}
@@ -143,7 +144,7 @@ export class AcpBridge extends EventEmitter{
   if(method==='session/request_permission'){
    const call=p.toolCall||{},name=call._meta?.toolName||call._meta?.claudeCode?.toolName||call.title;
    const studioTool=safeTool.test(String(name||''))||call._meta?.serverId==='gpusampling'&&
-    (Object.hasOwn(SCIENTIFIC_TOOL_ACCESS,String(name||''))||sharedTerminalToolAllowed(name)||name===userInterfaceGuideDefinition.name);
+    (Object.hasOwn(SCIENTIFIC_TOOL_ACCESS,String(name||''))||sharedTerminalToolAllowed(name)||name===userInterfaceGuideDefinition.name||Object.values(frontendFsmToolNames).includes(name));
    const option=(p.options||[]).find(o=>o.kind==='allow_once');
    const publicWeb=['WebSearch','SearchWeb','FetchURL','web_search','web_fetch'].includes(name)&&!call._meta?.serverId&&call.kind!=='execute';
    if((studioTool||publicWeb)&&option){

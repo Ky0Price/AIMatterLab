@@ -503,10 +503,11 @@ class JobFormatUpgrade(unittest.TestCase):
 
     def test_compatible_update_preserves_even_an_unknown_job_and_record_bytes(self):
         import sqlite3
+        from contextlib import closing
         from studio_worker.infrastructure.job_compatibility import reserve_update, persisted_format
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with sqlite3.connect(root / 'worker.sqlite') as db:
+            with closing(sqlite3.connect(root / 'worker.sqlite')) as db, db:
                 db.execute('CREATE TABLE runs(data TEXT)')
                 db.execute('INSERT INTO runs VALUES(?)', ('{"status":"unknown"}',))
             before = (root / 'worker.sqlite').read_bytes()
@@ -517,10 +518,11 @@ class JobFormatUpgrade(unittest.TestCase):
 
     def test_breaking_update_waits_for_the_whole_queue_and_never_removes_finished_jobs(self):
         import sqlite3
+        from contextlib import closing
         from studio_worker.infrastructure.job_compatibility import WAIT_FOR_JOBS, reserve_update
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with sqlite3.connect(root / 'worker.sqlite') as db:
+            with closing(sqlite3.connect(root / 'worker.sqlite')) as db, db:
                 db.execute('CREATE TABLE runs(data TEXT)')
                 db.execute('CREATE TABLE objects(kind TEXT, data TEXT)')
                 db.execute('INSERT INTO runs VALUES(?)', ('{"status":"succeeded"}',))

@@ -12,7 +12,7 @@ const errorMessages:Record<string,string>={
  ssh_workspace_confirmation_required:'请在已登录的 SSH 连接中确认工作区，以核对该目录的原作业服务。',
  worker_protocol_incompatible:'远端服务使用此桌面尚不支持的作业协议。请更新本地桌面后重新连接。',
  ssh_service_desktop_update_available:'远端作业服务比本地桌面版本新。请检查本地桌面更新。',
- ssh_service_discovery_unconfirmed:'尚无法从此工作区唯一确定原作业服务。请在原桌面核对工作区、账号和服务目录。',
+ ssh_service_discovery_unconfirmed:'尚无法从此工作区唯一确定原作业服务。可在计算资源总览或作业服务设置中选择「核对原工作区与作业服务」。',
  ssh_service_existing_offline:'已找到原作业服务目录，尚未观测到运行中的原服务。请在原桌面恢复服务后重试。',
  registration_required:'请在连接计算资源中完成此连接的首次作业服务设置。',
  maintenance_required:'已保存的作业服务需要检查或维护，请在连接计算资源中处理。不会自动重装或更新。',

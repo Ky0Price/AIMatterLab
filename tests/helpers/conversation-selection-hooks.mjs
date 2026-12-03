@@ -24,12 +24,12 @@ export function loadConversationSelection({react,storage,crypto={randomUUID},dia
  return load('useConversationSelection');
 }
 
-export function conversationSelectionHarness({storage,ports:initialPorts={}}={}){
+export function conversationSelectionHarness({storage,ports:initialPorts={},diagnostics}={}){
  const values=new Map();storage??={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,String(value)),removeItem:key=>values.delete(key)};
  const hooks=[],calls=[],errors=[],mounted={current:true};let cursor=0,selection,nonce=0;
  const useState=initial=>{const index=cursor++;if(!hooks[index])hooks[index]={value:typeof initial==='function'?initial():initial};return [hooks[index].value,next=>{hooks[index].value=typeof next==='function'?next(hooks[index].value):next;}];};
  const useRef=initial=>{const index=cursor++;return hooks[index]??(hooks[index]={current:initial});};
- const module=loadConversationSelection({react:{useState,useRef},storage,crypto:{randomUUID:()=> 'selection-nonce-'+(++nonce)}});
+ const module=loadConversationSelection({react:{useState,useRef},storage,crypto:{randomUUID:()=> 'selection-nonce-'+(++nonce)},diagnostics});
  let ports={mounted,settingsReady:{current:Promise.resolve()},editorDirty:false,confirmReplace:()=>true,
   invoke:async(method,data)=>{calls.push(['invoke',method,data]);throw Error('Unexpected conversation call '+method);},
   beforeSelection:()=>calls.push(['beforeSelection']),clearIntent:()=>calls.push(['clearIntent']),beginWorkerGate:()=>calls.push(['beginWorkerGate']),

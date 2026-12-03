@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import {exerciseFault} from './fault-condition.mjs';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {captureState,captureTransition} from './capture.mjs';
+import {captureState,captureTransition,registerNativeCapture} from './capture.mjs';
 import {tools} from '../../frontend/features/workflows/workflow-catalog.mjs';
 
 const destinations=[
@@ -26,6 +27,75 @@ async function openCommands(p) {
 }
 
 export async function shellFsmCases({check,out}){
+  await check('fault-app-render-boundary-retry',async page=>{
+    await page.evaluate(async()=>{
+      const {default:Boundary}=await import('/frontend/ui/ViewBoundary.tsx');
+      const react=window.React;const f=window.__test;
+      function Child(){if(f.failView)throw Error('Synthetic component rendering failure');return react.createElement('div',{'data-testid':'recovered-content'},'Original task');}
+      f.renderSubject=()=>window.renderWithProviders(react.createElement(Boundary,null,react.createElement(Child)));f.renderSubject();
+    });
+    const content=page.getByTestId('recovered-content');await content.waitFor();
+    await exerciseFault(page,'c-90408857ca56507759',async()=>{await page.evaluate(()=>{window.__test.failView=true;window.__test.renderSubject();});await page.getByTestId('view-error').waitFor();});
+    await exerciseFault(page,'c-0828031bd35669c32c',async()=>{await page.evaluate(()=>window.__test.failView=false);await page.getByRole('button',{name:'重试当前页面',exact:true}).click();await content.waitFor();assert.equal(await page.getByTestId('view-error').count(),0);});
+  });
+  for(const online of [false,true])await check('fsm-shell-rail-connect-compute-'+(online?'online':'offline'),async(p,{application})=>{
+    const nativeWindow=application&&p.viewportSize()===null&&await application.browserWindow(p);
+    if(nativeWindow){
+      await nativeWindow.evaluate(window=>window.setContentSize(1000,840));
+    }else await p.setViewportSize({width:1000,height:840});
+    if(application){
+      // Capture the current renderer frame. Hidden Electron can return a previous
+      // compositor frame from webContents.capturePage during the dialog transition.
+      registerNativeCapture(p,()=>p.screenshot({type:'jpeg',quality:73,animations:'disabled'}));
+    }
+    await p.waitForFunction(()=>innerWidth===1000);
+    await p.evaluate(online=>{
+      const invoke=window.studio.invoke;
+      window.studio.invoke=async(method,data)=>{
+        if(method==='worker.status'||method==='worker.restore')return online
+          ?{status:'connected',sourceId:'a'.repeat(64),serviceVersion:'current',checkedAt:1}
+          :{status:'disconnected',checkedAt:1};
+        if(method==='compute.profiles.list'){
+          window.__test.calls.push({method,data});
+          return {profiles:[
+            {id:'fixture-ssh',version:2,kind:'ssh',name:'Fixture cluster',host:'fixture.invalid',username:'fixture',port:22,ssh_client:'ssh.exe',mode:'interactive'},
+            {id:'fixture-wsl',version:2,kind:'wsl',name:'Fixture local',distribution:'Ubuntu',root:'/fixture/local',port:8767,intent:'standard'}
+          ],defaults:{ssh_client:'ssh.exe'}};
+        }
+        return invoke(method,data);
+      };
+    },online);
+    await shell(p);
+    const home=p.locator('.home-page'),entry=p.getByTestId('rail-connect-compute');
+    await home.getByTestId(online?'home-environments':'unified-compute-entry').waitFor();
+    assert.equal(await entry.isVisible(),online);
+    if(online)await exerciseFault(p,'c-b8edac2d4ff01171cc',async()=>{
+      const before=await p.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/runs').length);
+      await p.getByRole('button',{name:'刷新',exact:true}).filter({visible:true}).click();
+      await p.waitForFunction(count=>window.__test.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/runs').length>count,before);
+      await p.getByTestId('manual-refresh-feedback').filter({hasText:'记录已刷新'}).waitFor();
+    });
+    await p.getByTestId('navigate-tools').click();
+    await p.getByTestId('tool-directory-resources').waitFor();
+    assert.equal(await p.getByRole('button',{name:'连接计算资源',exact:true}).count(),1);
+    await p.getByTestId('workspace-modebar').getByRole('button',{name:'工作区',exact:true}).click();
+    const chooser=p.getByTestId('compute-resource-manager');
+    const before=await p.evaluate(()=>window.__test.calls.length);
+    await go(p,'app.shell.compact','ops.chooser','连接计算资源',entry,async()=>{
+      const profiles=chooser.getByTestId('saved-compute-profile');
+      await profiles.first().waitFor();
+      assert.deepEqual(await profiles.evaluateAll(rows=>rows.map(row=>row.dataset.profileId).sort()),['fixture-ssh','fixture-wsl']);
+    },'窄版主导航一次点击打开通用列表，当前工作区不换页。');
+    await p.keyboard.press('Escape');
+    await chooser.waitFor({state:'hidden'});
+    await p.waitForFunction(()=>document.activeElement?.getAttribute('data-testid')==='rail-connect-compute');
+    assert.equal(await p.evaluate(()=>localStorage.getItem('studio.section')),'tools');
+    const calls=await p.evaluate(start=>window.__test.calls.slice(start).filter(call=>/^(compute\.|worker\.connect|task\.execute|terminal\.)/.test(call.method)),before);
+    assert.deepEqual(calls.map(call=>call.method),['compute.profiles.list']);
+    await p.getByTestId('navigate-compute-resources').click();
+    await p.getByTestId('compute-resource-console').getByRole('button',{name:'添加或配置连接',exact:true}).waitFor();
+    assert.equal(await entry.isVisible(),false);
+  });
   await check('fsm-shell-home-first-submission-entries',async p=>{
     await p.setViewportSize({width:640,height:860});
     await p.evaluate(()=>{
@@ -124,7 +194,7 @@ export async function shellFsmCases({check,out}){
     await p.exposeFunction('saveReviewScreenshot',async()=>{
       const filename=path.join(out,'workbench-command.png');
       const bytes=await p.screenshot({path:filename});
-      const {width,height}=p.viewportSize();
+      const {width,height}=await p.evaluate(()=>({width:innerWidth,height:innerHeight}));
       return {status:'saved',width,height,bytes:bytes.length,path:'workbench-command.png',sha256:createHash('sha256').update(bytes).digest('hex')};
     });
     await p.evaluate(()=>{const invoke=window.studio.invoke;window.studio.invoke=(m,data)=>m==='diagnostics.saveWorkbenchImage'?window.saveReviewScreenshot():invoke(m,data);});
@@ -138,8 +208,12 @@ export async function shellFsmCases({check,out}){
     }
   });
   await check('fsm-shell-missing-object-recovery',async p=>{
-    await p.evaluate(()=>{localStorage.setItem('studio.section','tool:fixture-missing');return window.renderTest('App');});
-    const page=p.locator('.workspace-content');await page.getByText('找不到该页面',{exact:true}).waitFor();
+    await shell(p);
+    const page=p.locator('.workspace-content');
+    await exerciseFault(p,'c-6b09a47a0c4ccfb83e',async()=>{
+      await p.evaluate(async()=>{window.testRoot.render(null);await new Promise(done=>setTimeout(done,30));localStorage.setItem('studio.section','tool:fixture-missing');return window.renderTest('App');});
+      await page.getByText('找不到该页面',{exact:true}).waitFor();
+    });
     await go(p,'app.missing','app.home','返回工作台',page.getByRole('button',{name:'返回工作台',exact:true}),()=>p.locator('.home-page').waitFor(),'打开已失效的工具标识，再从空状态返回首页。');
   });
   for(const [label,id,target] of destinations){

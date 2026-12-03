@@ -18,6 +18,7 @@ import {createCliRuntimeManager,migrateBundledCliPaths} from './platform/cli-run
 import {cliRuntimeRequest} from '../contracts/agent/cli-runtime.mjs';
 import {createPerformanceTimeline} from './platform/performance.mjs';
 import {createFrontendErrorRecorder} from './platform/frontend-error-log.mjs';
+import {createFrontendFsmProfile} from './platform/frontend-fsm-profile.mjs';
 import {clusterDownloadRequest} from '../contracts/compute/cluster-download.mjs';
 import {installedWorkspace,studioProfileRoot,workspaceSessionDirectory} from './platform/studio-profile.mjs';
 import {createSetupGuide} from './platform/setup-guide.mjs';
@@ -61,7 +62,8 @@ import {createToolWorkflowController,registerToolWorkflowRoutes} from '../backen
 import {createRoadmapController} from '../backend/main/workspace/roadmap-execution.mjs';
 import {createRoadmapNotifications} from '../backend/main/workspace/roadmap-notifications.mjs';
 import {softwareDocDefinitions,softwareDocs as lookupSoftwareDocs} from '../backend/main/tools/public-software-docs.mjs';
-import {lookupUserInterfaceGuide,userInterfaceGuideDefinition} from '../agent/context/user-interface-guide.mjs';
+import {bundledFrontendFsm,lookupUserInterfaceGuide,userInterfaceGuideDefinition} from '../agent/context/user-interface-guide.mjs';
+import {createFrontendFsmTools} from '../agent/tools/frontend-fsm.mjs';
 import {readReleaseToolSources} from '../agent/skills/release-tool-catalog.mjs';
 import {toolGuidanceTarget} from '../backend/main/compute/tool-guidance-target.mjs';
 import {explicitSetupStage} from '../agent/skills/explicit-setup-stage.mjs';
@@ -128,6 +130,7 @@ import {registerConversationHistory} from './platform/conversation-history-route
 import {providerId} from '../agent/providers/contracts.mjs';
 import { WorkerClient } from "../agent/tools/worker-client.mjs";
 import {readWorkerStatus} from '../backend/main/compute/worker-status.mjs';
+import {executionNotStartedPrefix} from '../contracts/compute/run-operation-receipt.mjs';
 import {bindBundledWorkerRuntimeId,taskForRecordIndex,requestClusterDetailFromSource,isClusterRunAction,requestClusterActionFromSource,isLocalRunRequest,requestLocalRunFromSource} from "../backend/main/compute/worker-service-version.mjs";
 import {restoreTaskWorker} from '../backend/main/compute/worker-restore.mjs';
 import {updateDraftWorker} from '../backend/main/workspace/update-draft-worker.mjs';
@@ -272,6 +275,14 @@ performanceTimeline.mark('desktop-initialize');
 const profileDirectory=app.getPath('userData'),catalogRoot=path.join(profileDirectory,'studio');
 const existingProfile=fs.existsSync(path.join(catalogRoot,'catalog.sqlite'));
 catalog = new Catalog(catalogRoot);
+let frontendFsmProfile;
+const frontendFsm=()=>frontendFsmProfile??=createFrontendFsmProfile({catalog,base:bundledFrontendFsm(),
+ notify:params=>emit('studio:event',{method:'studio/frontendFsmChanged',params})});
+handle('frontendFsm.read',value=>frontendFsm().read(value));
+handle('frontendFsm.edit',value=>frontendFsm().edit(value));
+handle('frontendFsm.activate',value=>frontendFsm().activate(value));
+const frontendFsmTools=createFrontendFsmTools({profile:frontendFsm,humanTurn:scope=>agents.turnOrigin(scope.provider,scope.threadId)==='human'&&
+ !!agents.activeTurn(scope.provider,scope.threadId)});
 const userPermissions=createUserPermissions({catalog,desktopRoot:app.isPackaged?path.dirname(process.execPath):root,
  changed:params=>emit('studio:event',{method:'studio/conversationApprovalChanged',params})});
 const chatAttachments=createChatAttachments({catalog,deleted:(provider,threadId)=>taskRecords.deleted(provider,threadId)});
@@ -681,10 +692,11 @@ const resourceToolSetups=createResourceToolController({
 projectSkills.resolveResource=resourceToolSetups.resolveSkills;
 registerResourceToolRoutes(handle,resourceToolSetups.controller);
 const desktopAgentTools={
- tools:()=>[...managedWorkbench.desktopTools.tools(),...resourceToolSetups.tools(),conversationTitleTool],
- owns:name=>name===conversationTitleTool.name||managedWorkbench.desktopTools.owns(name)||resourceToolSetups.owns(name),
+ tools:()=>[...managedWorkbench.desktopTools.tools(),...resourceToolSetups.tools(),...frontendFsmTools.tools(),conversationTitleTool],
+ owns:name=>name===conversationTitleTool.name||managedWorkbench.desktopTools.owns(name)||resourceToolSetups.owns(name)||frontendFsmTools.owns(name),
  call:(name,args,scope,options)=>{
   if(name===conversationTitleTool.name)return titleReviews.propose(args,scope);
+  if(frontendFsmTools.owns(name))return frontendFsmTools.call(name,args,scope,options);
   return resourceToolSetups.owns(name)?resourceToolSetups.call(name,args,scope,options):managedWorkbench.desktopTools.call(name,args,scope,options);
  },
 };
@@ -885,9 +897,20 @@ handle('worker.request',async({method,target,data,projectScope,expectedSourceId}
   if(method==='POST'&&route==='/api/structures/create')return createStructureWithAuthoringContext({records:taskRecords,worker,selection:()=>workflowContext.current()},data);
   if(method==='POST'&&['/api/clusters','/api/cluster/test'].includes(route)&&requiresCurrentSshWorker(route==='/api/cluster/test'?data?.connection:data))await requireCurrentSshWorker(worker,()=>readWorkerStatus(worker,()=>settings));
   if(method==='POST'&&['/api/cluster/probe','/api/cluster/browse'].includes(route)&&data?.cluster_id){const connection=worker.connection,epoch=worker.connectionEpoch,observed=await readWorkerStatus(worker,()=>settings);if(observed.status!=='connected'||observed.serviceVersion!=='current'){const profile=await worker.request('POST','/api/cluster/profile',{cluster_id:data.cluster_id});if(worker.connection!==connection||worker.connectionEpoch!==epoch||requiresCurrentSshWorker(profile))throw Error('needs_worker_update');}}
-  const result=expectedSourceId===undefined?await worker.request(method,target,data):
-    scopedLocalRun?await requestLocalRunFromSource(worker,method,target,data,expectedSourceId):
-    await requestClusterActionFromSource(worker,method,target,data,expectedSourceId);
+  let result;
+  try{
+    result=expectedSourceId===undefined?await worker.request(method,target,data):
+      scopedLocalRun?await requestLocalRunFromSource(worker,method,target,data,expectedSourceId):
+      await requestClusterActionFromSource(worker,method,target,data,expectedSourceId);
+  }catch(error){
+    // Electron IPC preserves Error.message, but not the worker's rejection field.
+    if(method==='POST'&&route==='/api/cluster/submit'){
+      const message=typeof error?.message==='string'?error.message:String(error);
+      if(error?.operationNotStarted===true)throw Error(executionNotStartedPrefix+message,{cause:error});
+      if(message.trimStart().startsWith(executionNotStartedPrefix))throw Error('cluster_submission_unconfirmed: '+message,{cause:error});
+    }
+    throw error;
+  }
   if(method==='POST'&&['/api/cluster/submit','/api/runs/submit','/api/run/submit','/api/cluster/cancel','/api/run/cancel'].includes(target))
     void readWorkerStatus(worker,()=>settings).then(status=>status.sourceId&&managedSchedules?.refresh(status.sourceId)).catch(()=>{});
   if(method==='GET' && ['/api/projects','/api/environments'].includes(target))
@@ -990,6 +1013,7 @@ handle('agent.cli.choose',async value=>{
 });
 const agentRequests=createAgentRequests({getAttachments:()=>chatAttachments,verifyEvidence:(owner,files)=>chatEvidence.verify(owner,files),runtime:()=>({agents,catalog,taskRecords,titleReviews,workflowContext,privateAccess,worker,sharedTerminal,resourceRouting,conversationTerminals,conversationDraft,recordUserTurn:value=>{
  managedWorkbench.userMessage(value);
+ frontendFsmTools.recordUserTurn(value);
  const {projectId}=workflowContext.currentFor(value.provider,value.params.threadId);
  resourceToolSetups.recordUserTurn({...value,projectId});
 },authoringAuthorization,baseWorkspace,scientificSkills,setupInstructions,projectSkills,bundledSkillRoot,studioSkillRoots,managedSkillRoots,managedSkillEntries,managedSkillRecords,skillGuidanceScope,assertIdleAgent,emit,openUrl,root,app})});

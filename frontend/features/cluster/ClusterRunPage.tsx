@@ -13,6 +13,7 @@ import {ObservedRead} from '../../api/observed-read.mjs';
 import type {ClusterRun,ManagedRunReader} from '../../../contracts/dto/runs';
 import {t} from '../../ui/i18n';
 import {EvidenceSelection,evidencePreSelection,type EvidenceLineRange} from '../conversations/EvidenceSelection';
+import {executionNotStarted} from '../diagnostics/ui-diagnostics.mjs';
 import ClusterResults from './ClusterResults';
 import RunOrigin from '../runs/RunOrigin';
 import {ClusterObservationStatus,observationDelay,usePageVisibility} from './cluster-observation';
@@ -21,6 +22,13 @@ import './cluster.css';
 type ClusterConnectionObservation=ClusterRun&{connection_action?:{kind:'authenticate_original_run';code:'needs_human_auth';runId:string}|null};
 const terminalStatuses:readonly ClusterRun['status'][]=['succeeded','failed','cancelled'];
 const cancellableStatuses:readonly ClusterRun['status'][]=['queued','running','unknown'];
+const draftStatuses:readonly ClusterRun['status'][]=['draft','ready'];
+// Keep uncertain submissions fenced even when the user leaves and reopens the record.
+const unconfirmedSubmissions=new Map<string,{pending:boolean}>();
+
+function hasSubmissionEvidence(run:ClusterRun){
+ return run.submit_attempted===true||!!run.job_id||cancellableStatuses.includes(run.status)||terminalStatuses.includes(run.status);
+}
 
 function clusterReviewSpec(run:ClusterRun){
  const remote_inputs={...Object.fromEntries(run.snapshots.filter(asset=>asset.source_kind==='remote').map(asset=>[asset.name,asset.source])),...run.remote_inputs};
@@ -81,9 +89,10 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  const owner=useRef<RunObservationTarget>({scope,workerGeneration,connected}),mounted=useRef(false);
  if(owner.current.scope!==scope||owner.current.workerGeneration!==workerGeneration||owner.current.connected!==connected)owner.current={scope,workerGeneration,connected};
  const target=owner.current;
- const actionRevision=run?JSON.stringify([run.id,run.action_revision,run.name,run.engine,run.cluster_id,run.status,run.job_id,run.cancellation,run.script,run.queue_target_snapshot,run.resources,run.snapshots,run.inputs,run.remote_inputs,run.parameters]):'';
- const latestAction=useRef({revision:actionRevision,visible,edit});latestAction.current={revision:actionRevision,visible,edit};
  const awaitingCurrent=!!currentRecord&&currentRecord.target!==target;
+ const actionRevision=run?JSON.stringify([run.id,run.action_revision,run.name,run.engine,run.cluster_id,run.status,run.job_id,run.submit_attempted,run.superseded_by,run.cancellation,run.script,run.queue_target_snapshot,run.resources,run.snapshots,run.inputs,run.remote_inputs,run.parameters]):'';
+ const latestAction=useRef({revision:actionRevision,visible,edit,awaitingCurrent});
+ latestAction.current={revision:actionRevision,visible,edit,awaitingCurrent};
  const current=()=>mounted.current&&owner.current===target&&connected;
  const shown=usePageVisibility(),watching=visible&&shown,watch=useRef({watching});
  if(watch.current.watching!==watching)watch.current={watching};
@@ -94,7 +103,10 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  const inspecting=checking===target,busy=operationLabel?.target===target;
  function prioritizeExplicitRead(){setReadCycle(++readEpoch.current);}
 
- function accept(next:ClusterConnectionObservation,forScope=scope){
+ function accept(next:ClusterConnectionObservation,forScope=scope,explicitStatus=false){
+  const attempt=unconfirmedSubmissions.get(forScope);
+  // A periodic ready snapshot cannot tell the user what happened to the previous request.
+  if(attempt&&!attempt.pending&&(hasSubmissionEvidence(next)||explicitStatus&&draftStatuses.includes(next.status)))unconfirmedSubmissions.delete(forScope);
   setRecord({scope:forScope,target,value:next,at:Date.now()});
   setFailedRead(null);
   if(next.connection_action?.kind==='authenticate_original_run'&&next.connection_action.code==='needs_human_auth'&&next.connection_action.runId===next.id){
@@ -148,7 +160,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
   try{
    const next=await readClusterRun(activeId,active,expectedSourceId,withLogs,readRun);
    if(!active())return;
-   accept(next);
+   accept(next,scope,withLogs);
    if(withLogs&&next.job_id){
     try{
      const data=readRun?await readRun<{text:string}>({kind:'cluster',operation:'log',runId:activeId}):
@@ -170,6 +182,11 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
 
  async function perform(edgeId:OperationId,label:string,action:()=>Promise<ClusterRun>,revising=false){
   if(!current()||!writable.current||operation.current===target||askingAction.current)return;
+  const attempt=edgeId==='run.cluster-submit'?{pending:true}:null;
+  if(attempt){
+   if(unconfirmedSubmissions.has(scope))return;
+   unconfirmedSubmissions.set(scope,attempt);
+  }
   prioritizeExplicitRead();
   inspection.current=null;
   setChecking(null);
@@ -178,18 +195,25 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
   if(!revising)setConnection({scope,action:null});
   try{
    const next=await action();
-   if(!current())return;
    if(!next?.id||!revising&&next.id!==activeId)throw Error(t('作业服务返回的记录与所选作业不一致。'));
+   if(attempt&&hasSubmissionEvidence(next))unconfirmedSubmissions.delete(scope);
+   if(!current())return;
    if(revising)setRevision({origin,id:next.id});
    accept(next,scopeFor(next.id));
-  }catch(error){if(current())reportActionError(error,edgeId);}
-  finally{if(operation.current===target){operation.current=null;setOperationLabel(null);}}
+  }catch(error){
+   if(attempt&&executionNotStarted(error))unconfirmedSubmissions.delete(scope);
+   if(current())reportActionError(error,edgeId);
+  }finally{
+   if(attempt)attempt.pending=false;
+   if(operation.current===target){operation.current=null;setOperationLabel(null);}
+  }
  }
  async function requestAction(kind:'submit'|'cancel'){
   const submitting=kind==='submit';
-  const canContinue=()=>current()&&writable.current&&latestAction.current.visible&&(!submitting||!latestAction.current.edit)&&latestAction.current.revision===actionRevision&&operation.current!==target;
-  const statuses=submitting?['draft','ready']:cancellableStatuses;
-  if(!run||submitting&&run.superseded_by||!statuses.includes(run.status)||askingAction.current||!canContinue())return;
+  const canContinue=()=>current()&&writable.current&&latestAction.current.visible&&latestAction.current.revision===actionRevision&&operation.current!==target&&
+   (!submitting||!latestAction.current.edit&&!latestAction.current.awaitingCurrent&&!unconfirmedSubmissions.has(scope));
+  const statuses=submitting?draftStatuses:cancellableStatuses;
+  if(!run||submitting&&(run.superseded_by||hasSubmissionEvidence(run))||!statuses.includes(run.status)||askingAction.current||!canContinue())return;
   const queue=run.queue_target_snapshot?.queue||run.resources?.queue;
   const location=[run.name,run.cluster_id,submitting?queue:run.job_id].filter(Boolean).join(' · ');
   askingAction.current=true;
@@ -230,10 +254,14 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
   {recovery}
  </div>;
  const logReadFailed=failedLog===scope;
+ const submissionUnconfirmed=unconfirmedSubmissions.has(scope);
  const verifyJobAndLogs=<Button disabled={!connected||inspecting||busy} onClick={()=>void inspect(true)}>{t('核对作业与日志')}</Button>;
  return <div className="page cluster-review" data-testid="cluster-review"><div className="page-heading"><div><span className="eyebrow"><RunOrigin run={run}/> · {run.cluster.scheduler} · {run.engine}</span><h1>{run.name}</h1><p>{t('审阅运行参数与完整提交脚本。科学检查结果供参考。适用的执行检查须在计算节点通过，作业才会启动引擎。')}</p></div><span className="tag">{run.status}</span>{conversationLink?.(activeId)}</div>
  {observed}
  {recovery}
+ {submissionUnconfirmed&&!busy&&<Notice compact severity="warning" data-testid="cluster-submission-unconfirmed">
+  {t('上次提交尚未确认。请核对原作业与日志，再决定下一步。')}
+ </Notice>}
  {run.cancellation&&['running','queued','unknown'].includes(run.status)&&<Notice compact   data-testid="cluster-cancellation-receipt">
   {t(run.cancellation.signal_sent===true?'撤销命令已送达，正在等待作业的最终状态。':run.cancellation.status==='requested'?'已记录撤销请求，正在核对原作业。':run.cancellation.signal_sent===false?'原作业身份尚未核实，本次撤销命令未发出。':'撤销命令的送达情况未知，请核对原作业。')}
  </Notice>}
@@ -250,7 +278,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  <section className="card">
   <h3>{t('验证与监控')}</h3>
   {(!logReadFailed||log)&&verifyJobAndLogs}
-  <p>{t('输入验证')} · {run.validation.status} · {run.validation.scope}</p><p>{t('科学验证')} · {run.scientific_validation.status}</p><p>Job ID · {run.job_id||t('未提交')}</p>
+  <p>{t('输入验证')} · {run.validation.status} · {run.validation.scope}</p><p>{t('科学验证')} · {run.scientific_validation.status}</p><p>Job ID · {run.job_id||t(submissionUnconfirmed||hasSubmissionEvidence(run)?'作业编号尚未确认':'未提交')}</p>
   {logReadFailed&&log&&<Notice compact severity="warning">{t('日志连接暂不可用')} · {t('上次记录')}</Notice>}
    {log?<><pre className="console" onMouseUp={e=>setLogEvidenceRange(evidencePreSelection(e.currentTarget))}>{log}</pre>{(!readRun||!readOnly)&&<EvidenceSelection source={{kind:'log',runId:run.id,target:'cluster'}} text={log} range={logEvidenceRange}/>}</>:
    logReadFailed?<ErrorState title="日志连接暂不可用" action={verifyJobAndLogs}/>:<EmptyState title="暂无运行日志" body="核对作业与日志"/>}
@@ -260,7 +288,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  <ActionBar status={<StatusBadge status={run.status}/>}>
   {canWrite&&<Button onClick={()=>onAgent(t('检查集群任务 {id} 的已记录参数和日志。只读监控，不重提 unknown 任务。').replace('{id}',run.id))}><Sparkles size={15}/>{t('让 Agent 分析')}</Button>}
   {run.superseded_by?<Button disabled={!connected||busy} onClick={()=>{if(current()&&run.superseded_by)setRevision({origin,id:run.superseded_by});}}>{t('打开修订后的作业')}</Button>
-   :['draft','ready'].includes(run.status)?<Button variant={edit?'secondary':'primary'} disabled={!canWrite||busy||edit} onClick={()=>void requestAction('submit')}><Play size={15}/>{t('审阅完成，提交到集群')}</Button>
+   :draftStatuses.includes(run.status)?<Button variant={edit?'secondary':'primary'} disabled={!canWrite||busy||edit||awaitingCurrent||submissionUnconfirmed||hasSubmissionEvidence(run)} onClick={()=>void requestAction('submit')}><Play size={15}/>{t('审阅完成，提交到集群')}</Button>
    :cancellableStatuses.includes(run.status)?<Button data-control="danger" disabled={!canWrite||busy} onClick={()=>void requestAction('cancel')}>{t('取消已核实作业')}</Button>:null}
  </ActionBar>
  </div>;

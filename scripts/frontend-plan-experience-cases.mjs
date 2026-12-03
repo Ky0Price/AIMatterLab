@@ -308,8 +308,10 @@ export async function frontendPlanExperienceCases({check,out}){
     cluster:true,nodes:[],environments:[],onRun(){}}));
   },directory);
   await page.getByTestId('roadmap-execution').locator('summary').first().click();
-  await page.getByTestId('roadmap-preview').click();
-  await page.getByTestId('roadmap-confirm').waitFor();
+  await captureTransition(page,{from:'work.roadmap_exec',to:'work.roadmap_snapshot',button:'核对执行快照',action:async()=>{
+   await page.getByTestId('roadmap-preview').click();
+   await page.getByTestId('roadmap-confirm').waitFor();
+  }});
   assert.equal(await page.getByText(directory,{exact:true}).isVisible(),true);
   const operations=await page.evaluate(()=>window.__test.calls.filter(call=>call.method.startsWith('task.roadmap.')));
   assert.deepEqual(operations.map(call=>call.method),['task.roadmap.preview']);

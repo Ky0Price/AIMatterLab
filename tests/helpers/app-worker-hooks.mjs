@@ -29,7 +29,7 @@ const guideProgressCompiled=ts.transpileModule(fs.readFileSync(new URL('../../fr
 const reviewSource=ts.createSourceFile('RunReview.tsx',fs.readFileSync(new URL('../../frontend/features/runs/RunReview.tsx',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 const taskModuleSource=reviewSource.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='taskModule').getText(reviewSource).replace(/^export /,'');
 const taskModule=new Function('t',ts.transpileModule(taskModuleSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+'; return taskModule;')(value=>value);
-const navigationModules=Object.fromEntries(['frontend/features/workflows/useToolWorkflowNavigation.ts','frontend/api/tool-workflows.ts','frontend/api/compute-resources.ts','frontend/api/studio.ts'].map(file=>[file,ts.transpileModule(fs.readFileSync(new URL('../../'+file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText]));
+const navigationModules=Object.fromEntries(['frontend/features/workflows/useToolWorkflowNavigation.ts','frontend/api/tool-workflows.ts','frontend/api/compute-resources.ts','frontend/api/studio.ts','frontend/features/ui-customization/useFrontendFsm.ts'].map(file=>[file,ts.transpileModule(fs.readFileSync(new URL('../../'+file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText]));
 // App tests explicitly acknowledge the child guide result; no automatic completion.
 export async function completeComputeGuide(h,connected){const guide=h.find(node=>node.type==='./ComputeConnectionGuide');guide.props.onClose(connected);await h.flush();return guide.props;}
 export function appWorkerHarness({override,storage=memoryStorage(),width=1440,managedResources=[],managedConversations=[]}={}){
@@ -42,9 +42,11 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  const scheduleEffect=(queue,fn,deps)=>{const index=cursor++,previous=hooks[index];if(!previous||!deps||deps.some((value,i)=>!Object.is(value,previous.deps?.[i]))){const record={deps,cleanup:previous?.cleanup,fn};hooks[index]=record;queue.push(()=>{record.cleanup?.();record.cleanup=fn();});}};
  const useEffect=(fn,deps)=>scheduleEffect(pending,fn,deps);
  const useLayoutEffect=(fn,deps)=>scheduleEffect(layoutEffects,fn,deps);
+ const useCallback=(callback,deps)=>{const index=cursor++;if(!hooks[index]||deps.some((value,i)=>!Object.is(value,hooks[index].deps[i])))hooks[index]={callback,deps};return hooks[index].callback;};
  const standard=async(method,data)=>{
   if(method==='compute.resource.status')return {schemaVersion:1,selectionId:null,kind:null,profileId:null,profileVersion:null,sessionId:null,status:'none',operator:'unknown',processStatus:'unknown',alive:null,agentReady:false,reason:null,authentication:'not_observed',managedRuns:false};
   if(method==='state')return {settings};
+  if(method==='frontendFsm.read')return {revision:0,baseRevision:'source-fixture',previousBaseRevision:null,catalog:{nodes:[],actions:[],placements:[],buttons:[],draft:null},buttons:[],nodes:[],edges:[],issues:[]};
   if(['conversation.list','conversation.groups','task.list','workflow.list'].includes(method))return [];
   if(method==='worker.status')return {status:'connected',checkedAt:1};
   if(method==='worker.restore')return {status:'connected',...data,checkedAt:1};
@@ -62,7 +64,10 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  function loadNavigation(file){
   if(loadedNavigation.has(file))return loadedNavigation.get(file).exports;const module={exports:{}};loadedNavigation.set(file,module);
   new Function('require','module','exports','window','crypto',navigationModules[file])(name=>{
-  if(name==='react')return {useState,useRef,useEffect,useLayoutEffect};
+  if(name==='react')return {useState,useRef,useEffect,useLayoutEffect,useCallback};
+   if(file==='frontend/features/ui-customization/useFrontendFsm.ts'&&name==='../../api/studio')return loadNavigation('frontend/api/studio.ts');
+   if(file==='frontend/features/ui-customization/useFrontendFsm.ts'&&name==='../../api/operation-diagnostics')return operationDiagnostics;
+   if(file==='frontend/features/ui-customization/useFrontendFsm.ts'&&name==='../../ui/i18n')return {t:value=>value};
    if(file==='frontend/features/workflows/useToolWorkflowNavigation.ts'&&name==='../../api/tool-workflows')return loadNavigation('frontend/api/tool-workflows.ts');
    if(['frontend/api/tool-workflows.ts','frontend/api/compute-resources.ts'].includes(file)&&name==='./studio')return loadNavigation('frontend/api/studio.ts');
    throw Error('Unexpected workflow-navigation dependency '+file+': '+name);
@@ -80,6 +85,8 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../ui/States')return fixtureStates;
   if(name==='../features/settings/appearance-defaults')return {recommendedMinimumFontSize:13};
   if(name==='../features/settings/approval-options')return approvalOptions;
+  if(name==='../features/ui-customization/useFrontendFsm')return loadNavigation('frontend/features/ui-customization/useFrontendFsm.ts');
+  if(name==='../features/ui-customization/CustomFsmSurface')return {baseFsmNode:()=>undefined,fsmActions:()=>({buttons:[],edges:[]}),CustomFsmButtons:'CustomFsmButtons',CustomFsmEdges:'CustomFsmEdges',CustomFsmSurface:'CustomFsmSurface'};
   if(name==='./workspace-shortcuts')return {shortcutLabel:value=>value};
   if(name==='./useWorkspaceLayout')return layout.exports;
   if(name.endsWith('/SoftwareUpdate'))return {useWorkspaceUpdate:()=>({state:{phase:'disabled'},act:action=>invoke(action,{})})};
@@ -97,7 +104,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
    const jsx=(type,props)=>type===fixtureDisclosure?fixtureDisclosure(props):fixtureStateNode(type,props);
    return {jsx,jsxs:jsx,Fragment:'fragment'};
   }
-  if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:typeof managedResources==='function'?managedResources():managedResources,conversations:managedConversations,sources:[]})};
+  if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:typeof managedResources==='function'?managedResources():managedResources,conversations:managedConversations,sources:[],refreshSchedules:()=>void invoke('compute.managed.refresh',{}).catch(()=>{})})};
   if(name==="../features/conversations/useConversationActivity")return {useConversationActivity:()=>[],nextConversationAttention:()=>undefined,activityKey:({provider,threadId})=>provider+':'+threadId};
   if(name==='../features/conversations/EvidenceSelection')return {EvidenceConversation:{Provider:'EvidenceConversation.Provider'},EvidenceSelection:'EvidenceSelection'};
   if(name==="../features/conversations/ConversationResourceStatus")return {__esModule:true,default:'ConversationResourceStatus'};

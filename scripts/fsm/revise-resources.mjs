@@ -92,8 +92,12 @@ export function reviseResources(graph) {
   }
 
   const connections = marker => source('features/compute/ComputeConnectionChooser.tsx',marker);
+  for(const from of ['ops.chooser','ops.chooser.sshOnly']){
+    add(from,from,'打开／刷新连接列表／重试','action','已有读取或保存回执，本次刷新连接列表失败。','保留已确认的连接和版本，提示重试读取列表。',connections('data-testid="compute-profile-refresh-warning"'));
+  }
   rename('ops.chooser','添加 SSH 集群','手动填写 SSH',connections('data-testid="compute-choice-ssh"'));
   rename('ops.chooser','导入已有连接','导入已有 SSH',connections('data-testid="compute-import-ssh"'));
+  add('ops.chooser','ops.chooser','较早的连接列表返回','auto','已有 WSL 保存回执，随后收到保存前发出的连接列表。','保留已确认的新连接版本，下一次主动刷新仍可使用。',connections('A list read started before this save'));
   const connectSaved=connections("'saved-ssh':'saved-wsl'");
   const sshConnect=owner.get('ops.chooser').edges.find(e=>e.button==='连接／恢复 SSH 连接／查看连接');
   for(const item of sshConnect.cases)Object.assign(item,{when:'列表显示保存的 SSH 档案，且对应连接按钮可用。',src:connectSaved});
@@ -190,6 +194,56 @@ export function reviseResources(graph) {
   const invalidate=app('function clearChangedRecordSource('),detailFence=app('async function readManagedRunFor');
   const sourceFence=anchor('backend/main/compute/worker-service-version.mjs','async function requestFromOriginalSource');
   const versionCheck=app('data-testid="worker-check-desktop-update"');
+  const recoveryEntry=source('features/compute/SshServiceWorkspaceRecovery.tsx','data-testid="ssh-service-review-workspace"');
+  const discoveryView=source('features/compute/ResourceWorkspaceReview.tsx','data-testid="ssh-service-workspace-discovery"');
+  const discoveryRead=source('features/compute/ResourceWorkspaceReview.tsx','await previewResourceWorkspace(');
+  const inspectDiscovery=anchor('desktop/platform/terminal-service/workspace-service.py','def discover(');
+  const recoveryReview='term.workspace.serviceReview',recoveryUnknown='term.workspace.serviceUnknown',recoveryAmbiguous='term.workspace.serviceAmbiguous';
+  addVariant('term.workspace.review',recoveryReview,'原工作区与作业服务核对','当前账号、远端工作区与本次发现的服务状态。','修改或重读原目录。若需确认工作区，需明确点击。',discoveryView);
+  addVariant('term.workspace.review',recoveryUnknown,'原服务身份待核对','目录或服务身份暂时无法核对，显示远端回传的可用原因。','核对账号、路径和访问权限后，重读同一来源。',discoveryView);
+  addVariant('term.workspace.review',recoveryAmbiguous,'有多个可能的原服务','已发现多个候选，无法唯一确认原服务。','核对原工作区路径后再读，保留现有登录和作业。',discoveryView);
+  for(const from of ['ops.resources.detail','ops.chooser.service']){
+    add(from,'term.workspace.previewing','核对原工作区与作业服务','nav','当前入口已有已核验的原 SSH 登录，可审阅原工作区及服务。',
+      '就地打开只读核对窗口，仅向该连接、档案和版本读取工作区。',recoveryEntry,[discoveryRead]);
+  }
+  for(const [to,when,gain] of [
+    [recoveryReview,'探测明确报告原服务在线、已离线或目录中没有原服务。','显示实际发现结果、原账号与工作区。'],
+    [recoveryUnknown,'原工作区探测未能核对服务目录、访问条件或身份。','显示核对原因并允许重读；保留现有服务登记与作业。'],
+    [recoveryAmbiguous,'已认证原工作区探测报告存在多个可能的服务。','显示歧义和恢复操作，等待核对原来源。']
+  ]){
+    add('term.workspace.previewing',to,'读取原工作区与服务返回','auto',when,gain,discoveryView,[discoveryRead,inspectDiscovery]);
+    add(to,'term.workspace.previewing','重新核对','action','原连接仍有效且没有在途核对，用户明确请求重读。',
+      '按当前输入的工作区在同一 SSH 登录执行只读核对。',discoveryRead);
+    for(const [destination,origin] of [['ops.resources.detail','计算资源控制台'],['ops.chooser.service','独立作业服务设置']])
+      add(to,destination,'返回作业服务','close','用户从'+origin+'进入核对并明确返回。','关闭核对窗口并保留原连接。',recoveryEntry);
+  }
+  const serviceSettings=variant('ops.chooser.service'),stopControl=sshSettings('data-testid="ssh-service-stop"');
+  const stopGuard=sshSettings('function serviceStopAction(');
+  serviceSettings.can+='。有活动通道、可取消的接入尝试或待核对的通道时，才显示对应的断开操作。';
+  const closeServiceEdge=owner.get(serviceSettings.id).edges.find(edge=>edge.button==='只停止作业服务');
+  if(!closeServiceEdge)throw Error('Missing independent SSH service stop transition');
+  closeServiceEdge.button='断开作业服务通道';
+  for(const condition of closeServiceEdge.cases)Object.assign(condition,{
+    when:'原连接的作业服务通道仍活动，当前无交叠操作，用户明确断开此通道。',
+    gain:'再次核对原连接与原接入尝试后关闭通道，保留 SSH 登录。成功提示只确认通道断开。',
+    src:stopControl,otherSources:[stopGuard],
+  });
+  add(serviceSettings.id,'ops.chooser.servicePending','取消作业服务接入','action',
+    '原连接的作业服务仍在接入，接入尝试标识可核对。',
+    '再次核对同一尝试并取消接入，保留 SSH 登录。若接入期间状态改变，返回设置等待核对。',stopControl,[stopGuard]);
+  add(serviceSettings.id,'ops.chooser.servicePending','核对并关闭服务通道','action',
+    '原连接的作业服务结果不确定，或失败后仍有活动通道证据。',
+    '只核对和关闭原接入通道；回执丢失继续显示待核对，不自动重试。',stopControl,[stopGuard]);
+  const discoveryFailure='ops.chooser.serviceDiscoveryFailed';
+  addVariant(serviceSettings.id,discoveryFailure,'未启动作业服务',
+    '工作区发现失败且作业服务通道未启动；SSH 已认证，原服务身份仍待核对。',
+    '在原登录只读核对工作区与作业服务。此时不显示断开或停止操作。',stopGuard);
+  add('ops.chooser.serviceReading',discoveryFailure,'读取返回','auto',
+    '原登录的服务状态读取到发现失败，且没有活动服务通道。',
+    '保留失败原因和原登录，提供只读核对；没有可关闭的服务。',stopGuard,[recoveryEntry]);
+  add(discoveryFailure,'term.workspace.previewing','核对原工作区与作业服务','nav',
+    '登录已认证且存在未启动的服务发现失败，用户选择核对原工作区。',
+    '直接对原连接、档案和版本读取工作区，不结束连接或登记服务。',recoveryEntry,[discoveryRead]);
   const index='app.runs',checking='app.runs.sourceChecking',offline='app.runs.sourceUnavailable',
     stale='app.runs.sourceStale',changed='app.runs.sourceChanged',newer='app.runs.workerNewer';
   addVariant(index,checking,'正在同步所选服务','作业服务选择仍指向所选连接。首次读显示加载状态。已有同一来源的列表可以保留。','等待原核验回执，或明确选择不同服务。',readIndex);
@@ -200,6 +254,7 @@ export function reviseResources(graph) {
   drop(index,'同步记录 / 重试读取记录');
   drop(index,'作业服务');
   drop(index,'服务读取/自动同步返回');
+  add(index,index,'同步记录 / 重试读取记录','action','原作业索引已返回，但托管计划的独立刷新失败。','展示已读取的原作业记录，在托管计划区域保留上次结果并提示刷新。',jobs('data-testid="managed-schedules-refresh-warning"'));
   for (const from of [index,offline,stale,changed,newer]) {
     add(from,checking,'同步记录 / 重试读取记录','action','没有重复的同步请求；已选服务即使待核对或暂不可用仍可手动读取。','使用原连接、档案和版本核对来源；同一连接的已在途请求复用。',jobs('const sync=<Button'),[readIndex]);
     add(from,checking,'作业服务','input','显式选择可用的另一来源或前台来源。','清除旧详情；发起对新选来源的核对，阻止上一次的读取回写。',jobs('serviceSelection.onSelect(event.target.value)'),[changeSource]);
@@ -210,6 +265,11 @@ export function reviseResources(graph) {
   add(checking,changed,'原工作区或来源变化','auto','收到明确不同或缺失的连接身份，或确认的 SSH 工作区已变。','清空旧记录和详情，等待重新核对。',invalidate,[records('function matchesSelectedRecordService'),detailFence]);
   add(checking,checking,'收到了旧请求的回执','auto','原请求之后，选中连接、档案版本或读序号已改变。','忽略旧响应；不以同号作业替换新选来源记录。',app('if(!current()||!result)return;'),[detailFence]);
   add(checking,newer,'兼容的较新服务返回记录','auto','相同来源与服务代次，回执明确记录远端发布版本较新。','正常更新列表，提供检查本地桌面更新。',app("recordService.release?.order==='remote_newer'"));
+  const updateRecords=app('function openCurrentServiceUpdate(');
+  add(index,'term.ssh.runtimeDiff','更新作业服务…','nav','当前记录由已核对的托管 SSH 服务代次返回，且与随包构建不同，远端没有被判定较新。',
+    '在原登录连接打开服务版本详情。查看差异后可明确更新该服务。',updateRecords,[sshPanel('data-testid="ssh-service-version-difference"')]);
+  add(index,'ops.chooser.service','更新作业服务…','nav','当前记录由独立 SSH 连接返回，原连接和已保存档案版本仍匹配，且两端构建不同。',
+    '在原档案和登录连接的服务设置核对更新。打开该设置保留服务和已有作业。',updateRecords,[source('features/compute/ComputeConnectionChooser.tsx','function openService(')]);
   add(newer,'app.updates','检查本地桌面更新','action','原记录仍可读且本地更新检查未在进行。','打开软件更新对话框并检查桌面发布清单。',versionCheck,[app("openUpdates();void updates.act('updates.check'")]);
   for (const edge of owner.get(index).edges.filter(e=>['本地运行条目','集群运行条目'].includes(e.button))) {
     for (const option of edge.cases) {
@@ -242,6 +302,46 @@ export function reviseResources(graph) {
   add('term.ssh.runtimeDiff','term.ssh.servicePreparing','切换到本地随包的服务构建','action',
     '构建确实不同，但没有更高的远端发布版本；当前服务可维护，运行时身份已核实。',
     '向原连接请求使用已校验的本地随包构建，按原服务条件检查是否可更新。',sshPanel('async function maintainService('));
+  const versionUnconfirmed=sshPanel('data-testid="ssh-service-version-unconfirmed"');
+  const readService=sshPanel('async function refreshService(');
+  const serviceReview=sshPanel('const reviewServiceSettings=');
+  addVariant('term.ssh.hosted','term.ssh.versionUnconfirmed','作业服务实现版本尚未核对',
+    '原 SSH 作业服务可用，但没有可用于更新的版本对照。',
+    '重读原服务状态，或直接进入本连接的作业服务设置。',versionUnconfirmed);
+  add('term.ssh.serviceObserve','term.ssh.versionUnconfirmed','原作业服务状态回执','auto',
+    '已验证托管的原连接，服务可用，版本比较仍缺失或未确认。',
+    '保留可用服务，显示版本待核对与恢复入口。',readService,[versionUnconfirmed]);
+  add('term.ssh.versionUnconfirmed','term.ssh.serviceObserve','重读服务状态','action',
+    '原连接保留，当前没有进行中操作。',
+    '重读绑定原 SSH 档案版本与主连接的状态，不发送更新。',versionUnconfirmed,[readService]);
+  add('term.ssh.versionUnconfirmed','ops.chooser.loading','核对作业服务','nav',
+    '版本尚未核对且当前已托管的原连接可以打开设置。',
+    '打开原档案和主连接绑定的作业服务设置，等待设置读取。',serviceReview);
+  add('term.ssh.issue','term.ssh.serviceObserve','重读服务状态','action',
+    '当前原托管通道的服务状态未确认，或已连接但尚未准备就绪。',
+    '只读查询原连接的作业服务状态；不会另开登录或开始更新。',sshPanel('data-testid="ssh-service-status-retry"'),[readService]);
+  add('term.ssh.issue','ops.chooser.loading','核对作业服务','nav',
+    '当前原托管通道尚不可用，或更新返回待核对的安全错误；已认证 SSH 主连接保留。',
+    '进入同一 SSH 主连接的作业服务设置，保留原待核对状态。',serviceReview);
+  add('term.ssh.issue','term.ssh.desktopCheck','检查本地桌面更新','action',
+    '原服务更新回执表明远端协议需要新版桌面，或远端发布版本较新。',
+    '只查询本地桌面发布状态，原 SSH 作业服务与记录保留。',sshPanel('data-testid="ssh-check-desktop-update"'));
+  const pinnedMissing=sshSettings('data-testid="ssh-service-original-unavailable"');
+  addVariant('ops.chooser.service','ops.chooser.serviceOriginalUnavailable','找不到指定的原 SSH 连接',
+    '指定 SSH 主连接已不在该档案版本的可用登录列表，设置不代选其它连接。',
+    '刷新原连接列表，或人工选择已登录连接。',pinnedMissing);
+  add('ops.chooser.serviceReading','ops.chooser.serviceOriginalUnavailable','读取返回','auto',
+    '从指定入口打开作业服务设置，但精确 SSH 主连接不在该档案的当前登录列表。',
+    '提示核对原终端，保留其它已登录连接供用户明确选择，不开始维护。',sshSettings('const preferred=preferredConnection.current'),[pinnedMissing]);
+  add('ops.chooser.serviceReading','ops.chooser.service','读取返回','auto',
+    '原流程仅保存匹配档案版本，没有已核对的 SSH 主连接。',
+    '保留连接选择为空，即使当前有唯一候选连接也等待用户明确选择。',sshSettings('const initialPreference='));
+  add('ops.chooser.serviceOriginalUnavailable','ops.chooser.serviceReading','刷新作业服务设置','action',
+    '原连接暂不可选，用户明确刷新。',
+    '重读档案与原主连接，原连接恢复前保持无选择。',sshSettings("aria-label={t('刷新作业服务设置')}"));
+  add('ops.chooser.serviceOriginalUnavailable','ops.chooser.serviceReading','选择已登录的连接','input',
+    '用户在同档案版本中明确选择一条现有连接。',
+    '读取所选连接的服务状态，不自动提交维护操作。',sshSettings('async function selectConnection('));
 
   const settings = marker => source('features/settings/SettingsPage.tsx',marker);
   const save = settings('async function save()'), settingsState = owner.get('app.settings');
@@ -297,6 +397,46 @@ export function reviseResources(graph) {
 
   // Remap baseline receipts for rows replaced or split by the current controls.
   const results = marker => source('features/cluster/ClusterResults.tsx', marker);
+  const clusterRun = marker => source('features/cluster/ClusterRunPage.tsx', marker);
+  const unconfirmed='ops.clusterRun.submissionUnconfirmed';
+  const unconfirmedNotice=clusterRun('data-testid="cluster-submission-unconfirmed"');
+  const submissionGuard=clusterRun('const canContinue=()=>current()');
+  const acceptsReceipt=clusterRun('const attempt=unconfirmedSubmissions.get(forScope)');
+  const inspectStatus=clusterRun('const verifyJobAndLogs=');
+  const rejectedBeforeSend=clusterRun('if(attempt&&executionNotStarted(error))');
+  addVariant('ops.clusterRun',unconfirmed,'原集群作业提交尚未确认',
+    '保留原详情和日志；原提交的回执未确认，即使最近保留记录仍显示 draft 或 ready，提交按钮也不可用。',
+    '用原来源核对作业与日志；没有 Job ID 时显示编号尚未确认。',unconfirmedNotice);
+  add('ops.clusterRun.pending',unconfirmed,'提交回执不确定','auto',
+    '已向原服务请求提交，回执中断、不可用或不属于当前作业，且未得到明确未发出的回执。',
+    '保留原作业；停用原作业的再次提交，继续原状态观察并允许显式核对。',unconfirmedNotice,[rejectedBeforeSend]);
+  add('ops.clusterRun.pending','ops.clusterRun','确认本次提交未发出','auto',
+    '原服务明确返回提交在派发前被拒绝。',
+    '保留原草稿和错误或认证入口，用户处理原条件后可重新审阅并显式确认。',rejectedBeforeSend);
+  add(unconfirmed,unconfirmed,'仍只观察到待提交记录','auto',
+    '后台再次读取或列表回退仍显示 draft 或 ready，未见提交凭据。',
+    '保留提交尚未确认提示和提交按钮停用；后台状态更新不替代显式核对。',acceptsReceipt);
+  add(unconfirmed,'ops.clusterRun','观察到原作业的提交证据','auto',
+    '原作业新观测返回提交尝试、作业编号、已提交状态或终态。',
+    '更新原作业状态，按原作业继续监控。已尝试的作业不可再次提交。',acceptsReceipt);
+  add(unconfirmed,'ops.clusterRun.inspect','核对作业与日志','action',
+    '原来源已连接，未在执行其他读取或写入。',
+    '在原服务核对同一作业 ID；有编号时按原作业读取日志。',inspectStatus);
+  add('ops.clusterRun.inspect','ops.clusterRun','核实原草稿仍未提交','auto',
+    '显式状态读取匹配原来源和作业，返回 draft 或 ready，且没有提交尝试或编号。',
+    '解除本次未知回执的提交停用，保持原输入并等待新的人工确认。',acceptsReceipt,[inspectStatus]);
+  add('ops.clusterRun.inspect',unconfirmed,'无法核实原作业提交','auto',
+    '存在未确认提交；原状态读取失败或回执无法确认作业状态。',
+    '保留先前的详情及提交停用，允许在原来源再次核对。',unconfirmedNotice);
+  for(const entry of owner.get('ops.clusterRun').edges.find(e=>e.button==='审阅完成，提交到集群').cases){
+    Object.assign(entry,{src:submissionGuard,when:'draft 或 ready，原来源是当前来源且可写，无未确认提交、提交尝试凭据、编辑或写入。'});
+  }
+  for(const entry of owner.get('ops.clusterRun.submitConfirm').edges.find(e=>e.button==='提交作业').cases){
+    Object.assign(entry,{src:submissionGuard,when:'关闭确认后再次核对原来源、页面可见、可写、作业版本和未编辑条件；当前没有未确认提交。'});
+  }
+  for(const entry of owner.get('ops.clusterRun.pending').edges.find(e=>e.button==='错误或不匹配').cases){
+    Object.assign(entry,{src:clusterRun('if(current())reportActionError'),when:'取消或修订回执失败、范围错误或原来源需复核。'});
+  }
   const migrated = new Map([
     ['frontend/features/tools/SkillsWorkbench.tsx:55',skills('data-testid="scientific-resources-error"')],
     ['frontend/features/compute/ComputeResourceConsole.tsx:88',resources('nextError={reference:')],
@@ -311,6 +451,7 @@ export function reviseResources(graph) {
     ['frontend/features/terminal/SharedTerminalPanel.tsx:177',source('features/terminal/SharedTerminalPanel.tsx','const selected=compatible.find')],
     ['frontend/features/compute/ResourceWorkspaceReview.tsx:66',workspace('data-testid="resource-workspace-resolved"')],
     ['frontend/features/compute/ResourceWorkspaceReview.tsx:58',workspace("stage='handoff';setPending(stage)")],
+    ['frontend/features/compute/ComputeConnectionChooser.tsx:48',connections('async function load(explicit=false,afterSave=false)')],
     ['frontend/features/compute/ComputeConnectionChooser.tsx:114',connections("operationErrorMessage(loginAfter?'compute.profile-save-and-login'")],
     ['frontend/app/App.tsx:594',source('app/App.tsx',"operationFailed('environment.save-json',error)")],
     ['frontend/app/App.tsx:933',source('app/App.tsx',"connectionMode:options?.plain?'plain':'managed'")],

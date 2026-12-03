@@ -4,7 +4,7 @@ import {MaterialsProjectSettings} from "../assets/MaterialsProject";
 import DeveloperComputeOptions from './DeveloperComputeOptions';
 import {configuredApprovalMode} from './approval-options';
 import {useEffect,useRef,useState} from 'react';
-import {PanelsTopLeft,Palette,Languages,Brain,Server,BookOpen,Save,RefreshCw} from 'lucide-react';
+import {PanelsTopLeft,Palette,Languages,Brain,Server,BookOpen,Save,RefreshCw,MousePointer2} from 'lucide-react';
 import {markOperationError} from '../../api/operation-diagnostics';
 import {invoke} from '../../api/studio';
 import {type Settings} from '../../../contracts/dto/settings';
@@ -15,9 +15,11 @@ import Notice from '../../ui/Notice';
 import Disclosure from '../../ui/Disclosure';
 import {useToast} from '../../ui/Toast';
 import {recommendedMinimumFontSize} from './appearance-defaults';
+import CustomFsmSettings from '../ui-customization/CustomFsmSettings';
+import type {FrontendFsmClient} from '../ui-customization/useFrontendFsm';
 import './settings-page.css';
 import './typography-preview.css';
-const categories=[['appearance','外观',Palette],['layout','工作区布局',PanelsTopLeft],['language','语言',Languages],['agent','Agent',Brain],['connections','计算连接',Server],['permissions','计算权限',Server],['science','科学资源与技能',BookOpen],['data','数据源',Server],['updates','软件更新',RefreshCw]] as const;
+const categories=[['appearance','外观',Palette],['layout','工作区布局',PanelsTopLeft],['customization','自定义按钮',MousePointer2],['language','语言',Languages],['agent','Agent',Brain],['connections','计算连接',Server],['permissions','计算权限',Server],['science','科学资源与技能',BookOpen],['data','数据源',Server],['updates','软件更新',RefreshCw]] as const;
 const num=(value:string)=>value===''?undefined:Number(value);
 // Keep the raw edit text until blur so clearing does not reinsert a display default.
 function NumberSettingInput({value,min,max,onChange,testId,id,errorId,descriptionId}:{errorId?:string;value:number|undefined;min:number;max:number;onChange:(value:number|undefined)=>void;testId?:string;id?:string;descriptionId?:string}){
@@ -26,10 +28,10 @@ function NumberSettingInput({value,min,max,onChange,testId,id,errorId,descriptio
 }
 function validPort(value:number){return Number.isInteger(value)&&value>=1024&&value<=65535;}
 function fit(value:number|undefined,min:number,max:number){return typeof value==='number'&&Number.isFinite(value)?Math.min(max,Math.max(min,value)):undefined;}
-export default function SettingsPage({updates,settings,layoutKey='agentLayout',onChange,onClose,onSaved,onSavingChange,onError,onOpenSkills,onOpenComputeResources,onOpenLocalCompute,onOpenSshCompute,onOpenProjects}:{layoutKey?:'agentLayout'|'overviewAgentLayout';updates?:ReturnType<typeof useWorkspaceUpdate>;onOpenComputeResources?:()=>void;onOpenLocalCompute?:()=>void;onOpenSshCompute?:()=>void;onOpenProjects?:()=>void;onOpenSkills?:()=>void;settings:Settings;onChange:(s:Settings)=>void;onClose:()=>void;onSaved?:(s:Settings)=>void;onSavingChange?:(saving:boolean)=>void;onError:(e:unknown)=>void}){
+export default function SettingsPage({updates,settings,layoutKey='agentLayout',initialCategory='appearance',frontendFsm,onAskFsmRepair,onChange,onClose,onSaved,onSavingChange,onError,onOpenSkills,onOpenComputeResources,onOpenLocalCompute,onOpenSshCompute,onOpenProjects}:{layoutKey?:'agentLayout'|'overviewAgentLayout';initialCategory?:'appearance'|'customization';frontendFsm?:FrontendFsmClient;onAskFsmRepair?:()=>void;updates?:ReturnType<typeof useWorkspaceUpdate>;onOpenComputeResources?:()=>void;onOpenLocalCompute?:()=>void;onOpenSshCompute?:()=>void;onOpenProjects?:()=>void;onOpenSkills?:()=>void;settings:Settings;onChange:(s:Settings)=>void;onClose:()=>void;onSaved?:(s:Settings)=>void;onSavingChange?:(saving:boolean)=>void;onError:(e:unknown)=>void}){
  const chatCentered=settings[layoutKey]==='center';
  const layoutLabel=t(layoutKey==='agentLayout'?'会话与计算流程':'工具、资源与运行记录');
- const [category,setCategory]=useState('appearance'),[saving,setSaving]=useState(false);
+ const [category,setCategory]=useState<string>(initialCategory),[saving,setSaving]=useState(false);
  const {show,dismiss}=useToast();
  const savedToast=useRef<number|null>(null);
  const [portDraft,setPortDraft]=useState<number|''|null>(null);
@@ -79,14 +81,15 @@ export default function SettingsPage({updates,settings,layoutKey='agentLayout',o
   }
  }
  return <div className="settings-layout">
-  <nav className="settings-nav" aria-label={t('设置')}>{categories.map(([id,label,Icon])=>
-   <button key={id} data-control="navigation" className={category===id?'active':''} aria-current={category===id?'page':undefined} onClick={()=>setCategory(id)}>
+  <nav className="settings-nav" aria-label={t('设置')}>{categories.filter(([id])=>id!=='customization'||!!frontendFsm).map(([id,label,Icon])=>
+   <button key={id} data-control="navigation" className={category===id?'active':''} aria-current={category===id?'page':undefined} data-testid={id==='customization'?'settings-custom-buttons':undefined} onClick={()=>setCategory(id)}>
     <Icon size={17} aria-hidden="true"/><span>{t(label)}</span>
    </button>)}</nav>
   <div className="settings-content" ref={content}>
    <div className="settings-section">
     <div className="settings-heading"><h2>{t(categories.find(c=>c[0]===category)?.[1]||'设置')}</h2></div>
     {category==='updates'&&updates&&<SoftwareUpdate {...updates}/>}
+    {frontendFsm&&<div hidden={category!=='customization'}><CustomFsmSettings client={frontendFsm} disabled={saving||category!=='customization'} onAskRepair={onAskFsmRepair}/></div>}
     {category==='appearance'&&<>
      <div className="settings-form-grid">
       <label>{t('主题')}<select value={settings.theme} onChange={e=>patch({theme:e.target.value})}><option value="dark">{t('深色石墨')}</option><option value="light">{t('浅色')}</option></select></label>
@@ -187,11 +190,11 @@ export default function SettingsPage({updates,settings,layoutKey='agentLayout',o
      <button className="button" onClick={onOpenSkills} disabled={saving||!onOpenSkills}>{t('打开科学资源与技能')}</button>
     </>}
    </div>
-   <div className="settings-footer">
+   {(category!=='customization'||dirty)&&<div className="settings-footer">
     <span>{dirty?t('未保存修改'):''}</span>
     <Button disabled={saving} disabledReason={t('正在处理…')} onClick={onClose}>{t('取消')}</Button>
     <Button variant={category==='updates'?'secondary':'primary'} loading={saving} disabledReason={t('正在处理…')} onClick={()=>void save()}><Save size={15} aria-hidden="true"/>{t('保存设置')}</Button>
-   </div>
+   </div>}
   </div>
  </div>;
 }

@@ -9,6 +9,10 @@ export function fieldPath(key){
 // review requirements, never parameter paths and never silently resolved.
 export function isFieldKey(key){try{fieldPath(key);return true;}catch{return false;}}
 
+export function isWorkflowReferenceKey(key){
+ return typeof key==='string'&&/^(?:provenance|references)\./.test(key)&&isFieldKey(key);
+}
+
 export function missingRequirements(missing=[]){return missing.filter(key=>!isFieldKey(key));}
 
 export function parameterValue(parameters,key){let value=parameters;for(const part of fieldPath(key))value=value?.[part];return value;}
@@ -20,8 +24,40 @@ export function setParameter(parameters,key,value){
 
 export const fieldNames={temperature:'温度',pressure:'压力',timestep:'时间步长',time_step:'时间步长',steps:'模拟步数',n_steps:'模拟步数',engine:'计算引擎',environment_id:'计算环境',gpu:'GPU',max_seconds:'时长上限',structure:'初始结构',structure_file:'初始结构',model:'势模型',potential:'势模型',model_file:'势模型',potential_file:'势模型',bias_file:'Bias 文件',cutoff:'邻居截断半径',cv_size:'CV 数量',atom_i:'原子 i',atom_j:'原子 j',sigma:'Gaussian 宽度',height:'Gaussian 高度',bias_factor:'Bias factor',train_file:'训练数据',test_file:'测试数据',queue:'队列',cpus:'CPU 数量',gpus:'GPU 数量',memory_mb:'内存',seed:'随机种子',ensemble:'系综',checkpoint:'Checkpoint',center:'中心位置',force_constant:'力常数'};
 
+const trainingNamespaces=new Set(['train','training','trainer']);
+const tuningNamespaces=new Set(['optimization','optimizer','loss','losses','loss_weights']);
+const tuningFields=new Set(['optimizer','learning_rate','weight_decay','loss','loss_weights']);
+const trainingLabels={
+ config:'训练配置',epochs:'训练轮数',max_epoch:'最大训练轮数',max_epochs:'最大训练轮数',steps:'训练步数',n_steps:'训练步数',
+ max_step:'最大训练步数',max_steps:'最大训练步数',batch_size:'批量大小',objective:'训练目标',target_prop:'训练目标',
+ val_file:'验证数据',valid_file:'验证数据',validation_file:'验证数据',
+};
+const tuningLabels={
+ optimizer:'优化器',learning_rate:'学习率',lr:'学习率',weight_decay:'权重衰减',loss:'损失函数',
+ energy_weight:'能量损失权重',force_weight:'力损失权重',stress_weight:'应力损失权重',
+};
+
+function fieldPurpose(key){
+ const path=key.split('.').map(part=>part.replace(/([a-z\d])([A-Z])/g,'$1_$2').toLowerCase());
+ const leaf=path.at(-1),parents=path.slice(0,-1),parent=parents.at(-1),training=trainingNamespaces.has(path[0]);
+ const lossWeights=leaf==='weight'&&trainingNamespaces.has(parent);
+ const tuning=parents.some(part=>tuningNamespaces.has(part))
+  ||tuningFields.has(leaf)
+  ||lossWeights
+  ||training&&Object.hasOwn(tuningLabels,leaf);
+ return {leaf,parent,training,tuning,lossWeights};
+}
+
 export function inferField(key,value,required=false){
- const leaf=key.split('.').at(-1),label=fieldNames[leaf]||leaf.replaceAll('_',' ');
+ const leaf=key.split('.').at(-1),{leaf:name,parent,training,tuning,lossWeights}=fieldPurpose(key);
+ const label=name==='type'&&parent==='optimizer'?'优化器类型'
+  :name==='type'&&['loss','losses'].includes(parent)?'损失函数类型'
+  :lossWeights?'损失权重'
+  :tuning&&['weights','loss_weights'].includes(parent)&&Object.hasOwn(tuningLabels,name+'_weight')?tuningLabels[name+'_weight']
+  :tuning&&Object.hasOwn(tuningLabels,name)?tuningLabels[name]
+  :training&&Object.hasOwn(trainingLabels,name)?trainingLabels[name]
+  :key==='files'?'科学输入文件'
+  :Object.hasOwn(fieldNames,leaf)?fieldNames[leaf]:leaf.replaceAll('_',' ');
  const type=typeof value==='boolean'?'boolean':typeof value==='number'?'number':Array.isArray(value)?'list':value&&typeof value==='object'?'object':/file|path|structure|potential|model|checkpoint/.test(leaf)?'file':'text';
  const unit=leaf==='temperature'?'K':/(?:timestep|time_step)_fs$/.test(leaf)?'fs':leaf==='max_seconds'?'s':leaf==='memory_mb'?'MB':leaf==='cutoff'?'Å':undefined;
  return {key,label,type,required,unit};
@@ -34,9 +70,19 @@ export function flattenParameters(parameters,prefix=''){
 export function validField(field){
  fieldPath(field?.key);if(typeof field.label!=='string'||field.label.length>200||!['text','number','integer','boolean','file','files','list','object','select','multiline'].includes(field.type)||typeof field.required!=='boolean')throw Error('Invalid parameter field');
  if(field.advanced!==undefined&&typeof field.advanced!=='boolean')throw Error('Invalid advanced field flag');
+ if(field.reference_only!==undefined&&(typeof field.reference_only!=='boolean'||!['file','files'].includes(field.type)
+    ||field.reference_only===true&&!isWorkflowReferenceKey(field.key)))
+  throw Error('Reference-only flag requires a file field under provenance or references');
  if(Object.hasOwn(field,'default')){const value=field.default;if(value!==null&&!['string','number','boolean'].includes(typeof value)||typeof value==='number'&&!Number.isFinite(value)||typeof value==='string'&&value.length>4000||typeof field.default_source!=='string'||!field.default_source.trim())throw Error('Default needs a scalar value and traceable source');if(value!==null&&fieldMissing({...field,required:true},setParameter({},field.key,value)))throw Error('Default does not match field type');}
  for(const [key,limit] of [['unit',40],['description',2000],['default_source',2000]])if(field[key]!==undefined&&(typeof field[key]!=='string'||field[key].length>limit))throw Error('Invalid field text');
  if(field.options!==undefined&&(!Array.isArray(field.options)||field.options.length>100||field.options.some(v=>typeof v!=='string')))throw Error('Invalid field options');return field;
+}
+
+function normalizeField(field,parameters,missing,authored=false){
+ const value=authored?parameterValue(parameters,field.key):undefined;
+ // Only the canonical execution list or an authored list can carry file semantics.
+ const fileList=field.type==='list'&&(field.key==='files'||Array.isArray(value)&&value.length>0&&value.every(item=>typeof item==='string'&&/^(?:[A-Za-z]:)?[\\/]/.test(item)));
+ return {...field,type:fileList?'files':field.type,required:field.required||missing.includes(field.key)};
 }
 
 export function normalizeSteps(steps,parameters={},missing=[]){
@@ -45,15 +91,37 @@ export function normalizeSteps(steps,parameters={},missing=[]){
  const result=steps.map((step,i)=>{
   if(typeof step==='string')return {id:'step-'+i,title:step,description:'',fields:[],optional:false};
   if(!step||typeof step!=='object'||typeof step.id!=='string'||!step.id||ids.has(step.id)||typeof step.title!=='string'||!step.title||!step.title.trim()||!Array.isArray(step.fields))throw Error('Invalid workflow step');ids.add(step.id);
-  return {...step,description:step.description||'',fields:step.fields.map(f=>{validField(f);if(used.has(f.key))throw Error('Duplicate field');used.add(f.key);const value=parameterValue(parameters,f.key),files=f.type==='list'&&(f.key==='files'||Array.isArray(value)&&value.length>0&&value.every(v=>typeof v==='string'&&/^(?:[A-Za-z]:)?[\\/]/.test(v)));return {...f,...files?{type:'files'}:{},required:f.required||missing.includes(f.key)};})};
+  return {...step,description:step.description||'',fields:step.fields.map(field=>{
+   validField(field);
+   if(used.has(field.key))throw Error('Duplicate field');
+   used.add(field.key);
+   return normalizeField(field,parameters,missing,true);
+  })};
  });
  const leftovers=flattenParameters(parameters).filter(f=>!used.has(f.key));
  for(const key of missing){if(!isFieldKey(key))continue;if(!used.has(key)&&!leftovers.some(f=>f.key===key))leftovers.push(inferField(key,parameterValue(parameters,key),true));}
- if(leftovers.length){
-  // A saved/user-owned group may already use this name. Generated groups must
-  // remain valid when the result is normalized again (for example by missing checks).
-  let id='parameters',suffix=1;while(ids.has(id))id='parameters-'+suffix++;
-  result.push({id,title:'运行参数与文件',description:'未分组参数可直接编辑；Agent 可在后续更新中归入对应步骤。',fields:leftovers.map(f=>({...f,required:f.required||missing.includes(f.key)}))});
+ const groups={
+  files:{id:'parameters-files',title:'文件参数',description:'',fields:[]},
+  training:{id:'parameters-training',title:'训练参数',description:'',fields:[]},
+  tuning:{id:'parameters-tuning',title:'优化器与损失',description:'',fields:[]},
+  other:{id:'parameters',title:'运行参数与文件',description:'未分组参数可直接编辑；Agent 可在后续更新中归入对应步骤。',fields:[]},
+ };
+ const trainingDraft=leftovers.some(field=>fieldPurpose(field.key).training)
+  ||result.some(step=>step.fields.some(field=>fieldPurpose(field.key).training));
+ for(const inferred of leftovers){
+  const field=normalizeField(inferred,parameters,missing);
+  const {training,tuning}=fieldPurpose(field.key);
+  const file=['file','files'].includes(field.type);
+  const group=trainingDraft&&file?groups.files:trainingDraft&&tuning?groups.tuning:training?groups.training:groups.other;
+  group.fields.push(group===groups.training||group===groups.tuning?{...field,advanced:false}:field);
+ }
+ for(const group of Object.values(groups)){
+  if(!group.fields.length)continue;
+  // A saved group may already use the generated ID. Keep both valid on re-normalization.
+  const base=group.id;let suffix=1;
+  while(ids.has(group.id))group.id=base+'-'+suffix++;
+  ids.add(group.id);
+  result.push(group);
  }
  return result;
 }

@@ -1,4 +1,4 @@
-import {captureState} from './fsm/capture.mjs';
+import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -183,7 +183,11 @@ export async function frontendChatEvidenceCases({check,out}){
    if(!await open.isVisible())await page.getByTestId('toggle-bottom-panel').click();
    await open.click();
    const source=page.locator('[data-source-kind="editor"]');
-   await source.locator('summary').click();await captureState(page,'work.editor','源文件已打开，当前行范围和证据操作可见。');
+   await captureTransition(page,{from:'chat.evidence.closed',to:'chat.evidence.open',button:'选取证据加入对话',action:async()=>{
+    const chooser=source.locator('summary');assert.equal(await chooser.count(),1);await chooser.click();
+    await source.getByLabel('起始行',{exact:true}).waitFor();
+   }});
+   await captureState(page,'work.editor','源文件已打开，当前行范围和证据操作可见。');
    await source.getByLabel('起始行',{exact:true}).fill('2');
    await source.getByLabel('结束行',{exact:true}).fill('3');
    const comment='Check the exact two selected lines';
@@ -224,17 +228,29 @@ export async function frontendChatEvidenceCases({check,out}){
   const fixture=await evidenceFixture(page,out,true);
   try{
    await page.locator('.conversation-item.selected-conversation').filter({hasText:fixture.b.name}).waitFor();
-   await page.getByTestId('open-local-review').click();
+   const opener=page.getByTestId('open-local-review');
    const review=page.getByTestId('local-input-review');
    const inspect=review.getByTestId('local-review-inspect');
-   await inspect.click();
+   await opener.scrollIntoViewIfNeeded();
+   await captureTransition(page,{from:'work.task',to:'work.local_review',button:'人工核对输入（不发给模型）',action:async()=>{
+    await opener.click();await inspect.waitFor();await inspect.scrollIntoViewIfNeeded();assert(await inspect.isEnabled());
+   }});
+   await captureTransition(page,{from:'work.local_review',to:'work.local_review',button:'检查当前已保存输入 / 重新读取',action:async()=>{
+    await inspect.click();await review.getByText(/保存版本 1/).waitFor();
+    assert.equal(await review.getByTestId('local-review-confirm').isDisabled(),true);
+   }});
+   await captureState(page,'work.local_review','打开了同一流程本地人工输入复核；保存版本和输入清单可见，未确认也未发给模型。');
    const parameter=review.locator('[data-source-kind="parameter"]');
    await review.getByLabel('比较已保存参数',{exact:true}).selectOption('time_step_fs');
    await parameter.locator('summary').click();
    await parameter.getByRole('button',{name:'保留此版本供比较',exact:true}).click();
    await parameter.getByRole('status').filter({hasText:'已保存比较基线'}).waitFor();
    const openFile=async()=>{
-    await review.getByRole('button',{name:/run\.in ·/}).click();
+    const file=review.getByRole('button',{name:/run\.in ·/});await file.scrollIntoViewIfNeeded();
+    await captureTransition(page,{from:'work.local_review',to:'work.local_review',button:'实际文件名',action:async()=>{
+     assert.equal(await file.count(),1);await file.click();await review.getByText('源码与文件原文',{exact:true}).waitFor();
+     assert.match(await file.innerText(),/已完整读取/);
+    }});
     await review.getByText('源码与文件原文',{exact:true}).click();
     const evidence=review.locator('[data-source-kind="reviewFile"]');
     await evidence.locator('summary').click();
@@ -269,6 +285,11 @@ export async function frontendChatEvidenceCases({check,out}){
    await page.locator('.composer').getByTestId('chat-file-chip').filter({hasText:'run.in'}).waitFor();
    assert.match(await page.locator('.agent-panel textarea[data-guide-target="composer"]').inputValue(),/Review 0\.5 fs before sending\n\nReview the changed file line/);
    await page.screenshot({path:path.join(out,'evidence-task-file-review.png')});
+   const close=review.getByRole('button',{name:'返回当前流程',exact:true});await close.scrollIntoViewIfNeeded();
+   await captureTransition(page,{from:'work.local_review',to:'work.task',button:'返回当前流程',action:async()=>{
+    await close.click();await review.waitFor({state:'hidden'});await opener.waitFor();
+   }});
+   assert.equal(fixture.received.length,0);
   }finally{fixture.close();}
  });
  await check('chat-experience-evidence-saved-job-log-and-artifact-in-the-authorized-conversation',async page=>{

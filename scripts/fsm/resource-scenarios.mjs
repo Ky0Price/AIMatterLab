@@ -6,6 +6,125 @@ const waitGate = (page,name) => page.waitForFunction(name => typeof window.__fsm
 const finish = (page,name) => page.evaluate(name => {window.__fsmGates[name]();delete window.__fsmGates[name];},name);
 
 export async function resourceScenarios(check) {
+  await check('fsm-ops-connection-save-keeps-confirmed-row-when-refresh-fails',async page=>{
+    await page.evaluate(()=>{
+      localStorage.setItem('studio.section','home');
+      const original=window.studio.invoke,fixture=window.__test.connectionSave={reads:0,writes:0};
+      const opened={id:'saved-ssh',version:2,kind:'ssh',name:'Previously saved connection',host:'fixture.invalid',username:'reviewer',port:22,ssh_client:'ssh.exe',mode:'interactive'};
+      const listing=profiles=>({profiles,defaults:{ssh_client:'ssh.exe'}});
+      window.studio.invoke=async(method,data)=>{
+        if(method==='compute.profiles.list'){
+          fixture.reads++;
+          if(fixture.reads===1)return listing([opened]);
+          if(fixture.reads===2)return new Promise((resolve,reject)=>{fixture.rejectRefresh=()=>reject(Error('Controlled connection list read failure'));});
+          return listing([fixture.saved,opened]);
+        }
+        if(method==='compute.profiles.save'){
+          fixture.writes++;fixture.saved={...data,id:'new-ssh',version:1};return fixture.saved;
+        }
+        return original(method,data);
+      };
+      return window.renderTest('App');
+    });
+    const chooser=page.getByTestId('compute-resource-manager');
+    const open=page.getByTestId('home-configure-ssh');await open.waitFor();assert.equal(await open.count(),1);await open.click();
+    const field=name=>chooser.getByTestId('compute-profile-'+name);
+    await field('name').fill('My review connection');
+    await field('host').fill('new.fixture.invalid');
+    await field('username').fill('reviewer');
+    const save=chooser.getByRole('button',{name:'保存连接',exact:true});assert.equal(await save.count(),1);
+    await save.click();
+    await page.waitForFunction(()=>typeof window.__test.connectionSave.rejectRefresh==='function');
+    await page.getByText('连接已保存',{exact:true}).waitFor();
+    const refresh=chooser.getByRole('button',{name:'刷新连接列表',exact:true});
+    await refresh.and(page.locator(':disabled')).waitFor();
+    const row=chooser.locator('[data-profile-id="new-ssh"][data-profile-version="1"]');
+    const shownDuringRefresh=await row.isVisible();
+    const warning=chooser.getByRole('status').filter({hasText:'暂时无法刷新连接列表，保留上次读取或保存的连接。'});
+    await captureTransition(page,{from:'ops.chooser',to:'ops.chooser',button:'打开／刷新连接列表／重试',
+      when:'已有读取或保存回执，本次刷新连接列表失败。',description:'已收到连接保存回执，列表读回失败后保留新连接及版本。',action:async()=>{
+        await page.evaluate(()=>window.__test.connectionSave.rejectRefresh());
+        await refresh.and(page.locator(':enabled')).waitFor();
+        assert.equal(await row.isVisible(),true,'Keep the acknowledged connection after a rejected optional list read');
+        assert.equal(await warning.count(),1,`Expected a refresh warning, received: ${await chooser.getByRole('alert').allTextContents()}`);
+      }});
+    assert.equal(shownDuringRefresh,true,'Keep the acknowledged connection visible while refreshing');
+    assert.equal(await chooser.locator('.compute-resource-error').count(),0,'A passed save must not produce a save error');
+    assert.equal(await refresh.count(),1);await refresh.click();
+    await page.waitForFunction(()=>window.__test.connectionSave.reads===3);
+    await warning.waitFor({state:'hidden'});
+    assert.equal(await row.isVisible(),true);
+    assert.deepEqual(await page.evaluate(()=>{const {reads,writes}=window.__test.connectionSave;return {reads,writes};}),{reads:3,writes:1});
+  });
+  await check('fsm-ops-connection-initial-list-failure-retains-read-only-retry',async page=>{
+    await page.evaluate(()=>{
+      localStorage.setItem('studio.section','home');
+      const original=window.studio.invoke,fixture=window.__test.connectionLoad={reads:0};
+      window.studio.invoke=async(method,data)=>{
+        if(method==='compute.profiles.list'){
+          if(++fixture.reads<3)throw Error('Controlled initial connection list read failure');
+          return {profiles:[],defaults:{ssh_client:'ssh.exe'}};
+        }
+        return original(method,data);
+      };
+      return window.renderTest('App');
+    });
+    const open=page.getByTestId('unified-compute-entry');await open.waitFor();assert.equal(await open.count(),1);await open.click();
+    const chooser=page.getByTestId('compute-resource-manager');
+    const alert=chooser.getByRole('alert');await alert.waitFor();
+    const retry=chooser.getByRole('button',{name:'重试',exact:true});
+    assert.equal(await retry.count(),1);await retry.click();
+    await alert.getByText(/\[[^\]\s]+@compute\.profile-list\]$/).waitFor();
+    await retry.click();
+    await chooser.getByText('还没有保存的连接',{exact:true}).waitFor();
+    assert.equal(await alert.count(),0);
+    assert.equal(await page.evaluate(()=>window.__test.connectionLoad.reads),3);
+  });
+  await check('fsm-ops-wsl-save-discards-late-connection-list',async page=>{
+    await page.evaluate(()=>{
+      localStorage.setItem('studio.section','home');
+      const original=window.studio.invoke,fixture=window.__test.lateWslList={reads:0,writes:[]};
+      const current={id:'saved-local',version:1,kind:'wsl',name:'Original WSL name',distribution:'Fixture Linux',root:'/fixture',port:8767,intent:'existing'};
+      const listing={profiles:[current],defaults:{ssh_client:'ssh.exe'}};
+      window.studio.invoke=async(method,data)=>{
+        if(method==='compute.profiles.list'){
+          if(++fixture.reads===1)return listing;
+          return new Promise(resolve=>{fixture.deliverOldList=()=>resolve(listing);});
+        }
+        if(method==='compute.profiles.inventory')return {distributions:[current.distribution]};
+        if(method==='compute.profiles.save'){
+          fixture.writes.push(data);
+          return {...current,name:data.name,version:2};
+        }
+        return original(method,data);
+      };
+      return window.renderTest('App');
+    });
+    const open=page.getByTestId('unified-compute-entry');await open.waitFor();assert.equal(await open.count(),1);await open.click();
+    const chooser=page.getByTestId('compute-resource-manager');
+    const refresh=chooser.getByRole('button',{name:'刷新连接列表',exact:true});
+    const edit=chooser.getByRole('button',{name:'编辑连接 Original WSL name',exact:true});
+    await edit.waitFor();assert.equal(await refresh.count(),1);await refresh.click();
+    await page.waitForFunction(()=>typeof window.__test.lateWslList.deliverOldList==='function');
+    assert.equal(await edit.count(),1);await edit.click();
+    await chooser.getByTestId('compute-profile-name').fill('Confirmed WSL name');
+    const save=chooser.getByRole('button',{name:'保存连接',exact:true});assert.equal(await save.count(),1);await save.click();
+    const saved=chooser.locator('[data-profile-id="saved-local"][data-profile-version="2"]');
+    await saved.getByText('Confirmed WSL name',{exact:true}).waitFor();
+    await captureTransition(page,{from:'ops.chooser',to:'ops.chooser',button:'较早的连接列表返回',when:'已有 WSL 保存回执，随后收到保存前发出的连接列表。',action:async()=>{
+      await page.evaluate(async()=>{
+        window.__test.lateWslList.deliverOldList();
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      });
+      assert.equal(await saved.isVisible(),true,'Do not replace the acknowledged version with an earlier list');
+    }});
+    assert.equal(await chooser.getByText('Original WSL name',{exact:true}).count(),0);
+    assert.equal(await refresh.isEnabled(),true);
+    assert.deepEqual(await page.evaluate(()=>window.__test.lateWslList.writes),[
+      {id:'saved-local',expectedVersion:1,kind:'wsl',name:'Confirmed WSL name',distribution:'Fixture Linux',root:'/fixture',port:8767,intent:'existing'},
+    ]);
+    assert.equal(await page.evaluate(()=>window.__test.lateWslList.reads),2);
+  });
   await check('fsm-ops-hidden-terminal-and-borrowed-service',async page=>{
     await page.evaluate(()=>{localStorage.setItem('studio.agent','false');return window.renderTest('App');});
     const dock=page.getByTestId('toggle-bottom-panel');await dock.waitFor();

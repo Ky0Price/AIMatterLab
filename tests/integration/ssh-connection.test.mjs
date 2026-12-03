@@ -14,6 +14,7 @@ import {memoryStorage} from "../helpers/agent-hooks.mjs";
 import {ObservedRead} from '../../frontend/api/observed-read.mjs';
 import * as environmentDraft from '../../frontend/features/cluster/cluster-environment-draft.ts';
 import * as readiness from '../../frontend/features/cluster/cluster-readiness.ts';
+import {executionNotStarted} from '../../frontend/features/diagnostics/ui-diagnostics.mjs';
 import {fixtureControlModule,fixtureDisclosure,fixtureNotice,fixtureStateNode,fixtureStates,loadOperationDiagnostics} from '../helpers/frontend-component-loader.mjs';
 const operationDiagnostics=loadOperationDiagnostics();
 
@@ -128,6 +129,7 @@ function clusterHarness({serviceVersion='current',override,runPage=false,selecte
   if(name==='./cluster-readiness')return readiness;
   if(name==='./cluster-observation')return observation;
   if(name.endsWith('/run-operation-receipt.mjs'))return runReceipts;
+  if(name.endsWith('/ui-diagnostics.mjs'))return {executionNotStarted};
   return fixtureControlModule(name)??new Proxy({},{get:(_t,key)=>String(key)});
  }
  function loadComponent(file){
@@ -158,10 +160,106 @@ test('actual ClusterPage new-mode use on an old worker offers the exact shared u
 for(const code of ['needs_human_auth','needs_worker_update'])test('Agent '+code+' tool result offers navigation only and retains unsent input without resending',async()=>{
  const actions=[],h=agentHarness({props:{onOpenCluster:()=>actions.push('cluster'),onConnectCompute:async()=>actions.push('compute')}});await h.flush();h.type('Unsent scientific choices');h.emit({method:'item/completed',params:{item:{id:'auth-handoff',type:'mcpToolCall',tool:'probe_cluster',status:'completed',result:{isError:true,content:[{type:'text',text:JSON.stringify({status:code,code,automatic_retry:false,message:'Human action required'})}]}}}});await h.flush();h.click(code==='needs_human_auth'?'agent-open-cluster':'agent-open-compute');await h.flush();assert.deepEqual(actions,[code==='needs_human_auth'?'cluster':'compute']);assert.equal(h.textarea().props.value,'Unsent scientific choices');assert(!h.calls.some(call=>call.method.startsWith('ssh.auth.')||call.method==='worker.connect'||call.method==='agent.rpc'&&call.data.method==='turn/start'));h.unmount();
 });
+test('Agent routes tool-result update review separately from ordinary original service recovery',async t=>{
+ const actions=[];
+ const h=agentHarness({props:{computeConnected:false,onConnectCompute:()=>actions.push('generic'),
+  onReviewWorker:()=>actions.push('restore'),onReviewWorkerUpdate:()=>actions.push('update')},
+  override:(method,data,standard)=>method==='agent.connect'?{tools:{status:'blocked',count:0,managedCompute:true,workflowBound:true,managedTools:{status:'ready',count:1}}}:standard(method,data)});
+ t.after(h.unmount);await h.flush();
+ h.click('agent-connect');await h.flush();
+ h.type('Keep the original unsent instructions');
+ h.emit({method:'item/completed',params:{item:{id:'original-upgrade-receipt',type:'mcpToolCall',tool:'probe_cluster',status:'completed',
+  result:{isError:true,content:[{type:'text',text:JSON.stringify({status:'needs_worker_update',automatic_retry:false})}]}}}});
+ await h.flush();
+ h.click('agent-open-compute');await h.flush();
+ assert.deepEqual(actions,['update']);
+ h.click('agent-options');await h.flush();
+ h.find(node=>node.type==='button'&&node.props?.children==='恢复原作业服务').props.onClick();
+ await h.flush();
+ assert.deepEqual(actions,['update','restore']);
+ assert.equal(h.textarea().props.value,'Keep the original unsent instructions');
+ assert(!h.calls.some(call=>call.method==='worker.connect'||call.method==='agent.rpc'&&call.data.method==='turn/start'));
+});
 test('free text mentioning authentication never creates an automatic Agent handoff action',async()=>{const h=agentHarness({props:{onOpenCluster:()=>{throw Error('No navigation');}}});await h.flush();h.emit({method:'item/completed',params:{item:{id:'ordinary',type:'mcpToolCall',tool:'read_log',result:{isError:false,content:[{type:'text',text:'A user note mentions needs_human_auth, without a structured request.'}]}}}});await h.flush();assert.throws(()=>h.find(node=>node.props?.['data-testid']==='agent-open-cluster'));h.unmount();});
 test('private authentication compares original click ownership and rejects a wrong workflow worker before reading its cluster profile',async()=>{const f=fixture(),owner=f.owner();f.switch();await assert.rejects(f.api.plan({clusterId:'saved',version:1,expected:sshConnectionReview(profile),owner},f.event),/workflow changed/);assert.equal(f.calls.length,0);assert(!f.api.privacy().active);const g=fixture();g.worker.identity={distribution:'Other',root:'/wrong-global'};const p=await g.plan();assert.equal(p.reason,'needs_original_worker');assert.equal(g.calls.length,0);});
 test('a changed saved task source invalidates late private output even when worker and conversation are unchanged',async()=>{const f=fixture(),p=await f.plan(),wait=deferred();f.setOverride((_m,path)=>path.endsWith('/auth/read')?wait.promise:undefined);const pending=f.api.read({...f.request(p),cursor:0},f.event);f.setSource({binding:{distribution:'Fixture',root:'/other-source',port:9999}});wait.resolve({status:'verified',authenticated:true,privateOutput:'c2VjcmV0',cursor:6});const value=await pending;assert.equal(value.reason,'source_changed');assert(!value.privateOutput);assert.equal(f.calls.findLast(c=>c.path?.endsWith('/finish')).data.retain,false);});
 test('ClusterRunPage missing lease is an inline navigation action, retains the ready artifact and never retries submit',async()=>{const h=clusterHarness({runPage:true,override:(_m,target)=>{if(target==='/api/cluster/submit')throw Error('needs_human_auth');}});await h.flush();h.button('审阅完成，提交到集群').props.onClick();await h.flush();assert(!h.calls.some(call=>call.target==='/api/cluster/submit'));assert.equal(h.confirmations[0].options.testId,'confirm-cluster-run-submit');h.confirmations[0].resolve(true);await h.flush();assert.equal(h.errors.length,0);assert(h.notice('需要人工认证'));h.button('核对原作业连接').props.onClick();await h.flush();assert.deepEqual(h.updates,[{runId:'prepared-run'}]);assert.equal(h.calls.filter(call=>call.target==='/api/cluster/submit').length,1);assert.equal(h.props.id,'prepared-run');assert(!h.calls.some(call=>call.method?.startsWith('ssh.auth.')||call.target==='/api/projects'||call.target==='/api/clusters'));h.unmount();});
+
+test('ClusterRunPage reconciles an uncertain submission on the original source before another confirmation',async()=>{
+ const sourceId='a'.repeat(64),submission=deferred();
+ let statusResponse='failed';
+ const h=clusterHarness({runPage:true,sourceId,override:(_method,path)=>{
+  if(path==='/api/cluster/observation')return {...h.readyRun,action_revision:7};
+  if(path==='/api/cluster/submit')return submission.promise;
+  if(path==='/api/cluster/status'){
+   if(statusResponse==='failed')throw Error('Original service unavailable');
+   if(statusResponse==='wrong-run')return {...h.readyRun,id:'different-job',action_revision:7};
+   return {...h.readyRun,action_revision:7};
+  }
+ }});
+ const submit=()=>h.button('审阅完成，提交到集群').props;
+ const posts=()=>h.calls.filter(call=>call.target==='/api/cluster/submit');
+ const check=async()=>{h.button('核对作业与日志').props.onClick();await h.flush();};
+ try{
+  await h.flush();const originalClick=submit().onClick;originalClick();await h.flush();h.confirmations[0].resolve(true);await h.flush();
+  submission.reject(Error('ssh_service_response_unknown'));await h.flush();
+  assert.equal(submit().disabled,true);
+  assert.match(h.text(h.byId('cluster-submission-unconfirmed')),/核对原作业/);
+  assert.match(h.text(h.byId('cluster-review')),/作业编号尚未确认/);
+  await h.poll();originalClick();await check();
+  assert.equal(h.confirmations.length,1);assert.equal(posts().length,1);assert.equal(submit().disabled,true);
+  statusResponse='wrong-run';await check();assert.equal(submit().disabled,true);
+  statusResponse='ready';await check();assert.equal(submit().disabled,false);
+  assert.throws(()=>h.byId('cluster-submission-unconfirmed'));
+  assert.equal(posts().length,1);
+  assert(h.calls.filter(call=>call.target==='/api/cluster/status').every(call=>call.expectedSourceId===sourceId&&call.data.run_id==='prepared-run'));
+  submit().onClick();await h.flush();assert.equal(h.confirmations.length,2);assert.equal(posts().length,1);
+ }finally{h.unmount();}
+});
+
+test('ClusterRunPage lets the user confirm again following a proven pre-dispatch rejection',async()=>{
+ let submissions=0,receipt;
+ const h=clusterHarness({runPage:true,sourceId:'b'.repeat(64),override:(_method,path)=>{
+  if(path==='/api/cluster/observation')return receipt;
+  if(path!=='/api/cluster/submit')return;
+  if(!submissions++)throw Error("Error invoking remote method 'studio:worker.request': Error: "+runReceipts.executionNotStartedPrefix+'needs_human_auth');
+  return receipt={...h.readyRun,status:'queued',job_id:'42',submit_attempted:true};
+ }});
+ const submit=()=>h.button('审阅完成，提交到集群').props;
+ const send=async index=>{submit().onClick();await h.flush();h.confirmations[index].resolve(true);await h.flush();};
+ try{
+  await h.flush();await send(0);
+  assert(h.notice('需要人工认证'));assert.equal(submissions,1);assert.equal(submit().disabled,false);
+  assert.throws(()=>h.byId('cluster-submission-unconfirmed'));
+  await send(1);assert.equal(submissions,2);
+  assert.match(h.text(h.byId('cluster-review')),/Job ID · 42/);
+  assert(!h.calls.some(call=>call.target==='/api/cluster/status'));
+ }finally{h.unmount();}
+});
+
+test('cluster submit worker IPC preserves only an explicit before-dispatch failure marker',async()=>{
+ const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');
+ const ast=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+ let callback,error;
+ function visit(node){
+  if(ts.isCallExpression(node)&&node.expression.getText(ast)==='handle'&&node.arguments[0]?.text==='worker.request')
+   vm.runInNewContext(node.getText(ast),{handle:(_name,fn)=>{callback=fn;},URL,assertRendererWorkerRoute,isLocalRunRequest:()=>false,
+    isClusterRunAction:()=>true,executionNotStartedPrefix:runReceipts.executionNotStartedPrefix,requestClusterActionFromSource:()=>{throw error;},worker:{}});
+  ts.forEachChild(node,visit);
+ }
+ visit(ast);
+ const send=(target='/api/cluster/submit')=>callback({method:'POST',target,data:{run_id:'prepared-run'},expectedSourceId:'c'.repeat(64)});
+ error=Object.assign(Error('needs_human_auth'),{operationNotStarted:true});
+ await assert.rejects(send(),failure=>executionNotStarted(Error(failure.message))&&failure.cause===error);
+ await assert.rejects(send('/api/cluster/cancel'),failure=>failure===error);
+ error=Error('ssh_service_response_unknown');
+ await assert.rejects(send(),failure=>failure===error&&!executionNotStarted(failure));
+ for(const leading of ['',' \n ']){
+  error=Error(leading+runReceipts.executionNotStartedPrefix+'unverified remote text');
+  await assert.rejects(send(),failure=>failure.cause===error&&failure.message.endsWith(error.message)&&!executionNotStarted(Error(failure.message)));
+ }
+});
+
 test('ClusterRunPage revises mixed snapshots without treating remote sources as local inputs',async()=>{
  const original={id:'prepared-run',kind:'cluster-run',status:'ready',name:'Mixed inputs',engine:'pydyn.md',project_id:'project',cluster_id:'saved',max_seconds:60,
   directory:'/fixture-run',validation:{status:'passed'},scientific_validation:{status:'not_run'},cluster:{scheduler:'slurm'},resources:{cpus:1,gpus:0,memory_mb:256},job_id:null,script:'# original',parameters:{},

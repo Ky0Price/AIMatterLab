@@ -1,5 +1,5 @@
 import * as runReceipts from '../../contracts/compute/run-operation-receipt.mjs';
-import {fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
+import {fixtureControlModule,loadOperationDiagnostics} from '../helpers/frontend-component-loader.mjs';
 import {frontendSource} from "../helpers/frontend-source-paths.mjs";
 // Actual RunReview/RunDetail hooks and JSX; controlled API responses, no desktop or run execution.
 import test from 'node:test';
@@ -18,6 +18,7 @@ import * as taskFieldsOwner0 from "../../contracts/workflows/task-fields.mjs";
 import * as taskFieldsOwner1 from "../../frontend/ui/task-fields.mjs";
 import * as taskFieldsOwner2 from "../../frontend/features/conversations/workflow-intent.mjs";
 const taskFields={...taskFieldsOwner0,...taskFieldsOwner1,...taskFieldsOwner2};
+const {version}=JSON.parse(fs.readFileSync(new URL('../../package.json',import.meta.url),'utf8'));
 
 
 const binding={schema_version:1,workflow_id:'workflow',execution_id:'execution',step_id:'first',snapshot_sha256:'a'.repeat(64),group_id:'reference',group_version:'b'.repeat(64),configuration_id:'configuration',execution_skill_id:'skill',execution_skill_sha256:'c'.repeat(64)};
@@ -28,8 +29,10 @@ function harness(t,{component='RunDetail',props={},override,confirm=async()=>tru
  const hooks={useId(){return hooks.useRef(randomUUID()).current;},useState(initial){const frame=active,index=frame.cursor++;frame.hooks[index]??={value:typeof initial==='function'?initial():initial};return [frame.hooks[index].value,value=>{if(frame.disposed)return;const before=frame.hooks[index].value;frame.hooks[index].value=typeof value==='function'?value(before):value;if(!Object.is(before,frame.hooks[index].value))dirty=true;}];},useRef(value){const frame=active;return frame.hooks[frame.cursor++]??={current:value};},useEffect(fn,deps){const frame=active,index=frame.cursor++,previous=frame.hooks[index];if(!previous||deps.some((value,i)=>!Object.is(value,previous.deps[i]))){const record={deps,cleanup:previous?.cleanup};frame.hooks[index]=record;effects.push(()=>{if(frame.disposed)return;record.cleanup?.();record.cleanup=fn();});}}};
  const standard=async target=>target==='/api/run/log'?{offset:1,text:'CONTROLLED LOG BODY'}:target==='/api/run/collect'?{run:'run',artifacts:[{name:'receipt.json',size:5}]}:target==='/api/run/file'?{text:'CONTROLLED ARTIFACT BODY'}:target==='/api/run/revise'?{...run('draft'),id:'revision'}:target==='/api/run/validate'?{...run('ready'),id:'revision'}:target==='/api/run/submit'?{...run('queued'),id:'revision'}:target==='/api/run/resume'?{id:'continuation'}:target==='/api/run/cancel'?run('cancelled'):target==='/api/run/status'?run('unknown'):Promise.reject(Error('Unexpected controlled API '+target));
  const api=async(method,target,data)=>{calls.push({method,target,data});return override?override(target,data,()=>standard(target)):standard(target);};
+ const invoke=async(method,data)=>{calls.push({method,target:method,data});return {};};
+ const diagnostics=loadOperationDiagnostics(invoke);
  function load(name){if(modules.has(name))return modules.get(name);const source=fs.readFileSync(frontendSource(name+'.tsx'),'utf8'),compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,module={exports:{}};modules.set(name,module.exports);
-  const require=target=>target.endsWith('/run-operation-receipt.mjs')?runReceipts:target==='react'?hooks:target==='react/jsx-runtime'?{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props}),Fragment:'fragment'}:target==='./RunDetail'?load('RunDetail'):target==='./resume-parameters.mjs'?resumeParameters:target==='./run-review-draft.mjs'?runReviewDraft:target==='./log-buffer.mjs'?logBuffer:["./run-continuation.mjs"].includes(target)?{runContinuation}:["../../api/observed-read.mjs"].includes(target)?{ObservedRead}:["./workflow-intent.mjs","../../../contracts/workflows/task-fields.mjs","../../ui/task-fields.mjs"].includes(target)?taskFields:['../../api/studio','../../api/worker'].includes(target)?{api,invoke:async(method,data)=>{calls.push({method,target:method,data});return {};}}:target==='../../ui/i18n'?{t:value=>value,tr:value=>value}:target==='../../ui/ConfirmDialog'?{useConfirm:()=>confirm}:target==='../../ui/Toast'?{useToast:()=>({show(){},dismiss(){}}),UNDO_TOAST_DURATION:8000}:fixtureControlModule(target)??new Proxy({},{get:(_value,key)=>String(key)});
+  const require=target=>target.endsWith('/run-operation-receipt.mjs')?runReceipts:target==='react'?hooks:target==='react/jsx-runtime'?{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props}),Fragment:'fragment'}:target==='./RunDetail'?load('RunDetail'):target==='./resume-parameters.mjs'?resumeParameters:target==='./run-review-draft.mjs'?runReviewDraft:target==='./log-buffer.mjs'?logBuffer:["./run-continuation.mjs"].includes(target)?{runContinuation}:["../../api/observed-read.mjs"].includes(target)?{ObservedRead}:["./workflow-intent.mjs","../../../contracts/workflows/task-fields.mjs","../../ui/task-fields.mjs"].includes(target)?taskFields:['../../api/studio','../../api/worker'].includes(target)?{api,invoke}:target==='../../api/operation-diagnostics'?diagnostics:target==='../../ui/i18n'?{t:value=>value,tr:value=>value}:target==='../../ui/ConfirmDialog'?{useConfirm:()=>confirm}:target==='../../ui/Toast'?{useToast:()=>({show(){},dismiss(){}}),UNDO_TOAST_DURATION:8000}:fixtureControlModule(target)??new Proxy({},{get:(_value,key)=>String(key)});
   const storagePort={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},windowPort={studio:{onEvent:()=>()=>{}},confirm:()=>true,addEventListener(){},removeEventListener(){},get localStorage(){if(storageUnavailable)throw Error('SecurityError: storage getter blocked');return storagePort;}};
   new Function('require','module','exports','window','localStorage','crypto',compiled)(require,module,module.exports,windowPort,storagePort,{randomUUID});modules.set(name,module.exports);return module.exports;
  }
@@ -39,12 +42,12 @@ function harness(t,{component='RunDetail',props={},override,confirm=async()=>tru
   function expand(value,key){if(Array.isArray(value))return value.map((child,i)=>expand(child,key+'/'+i));if(!value||typeof value!=='object')return value;if(value.type===Detail)return call(Detail,value.props,key+'/RunDetail');const children=value.props?.action?[value.props.children,value.props.action]:value.props?.children;return {...value,props:{...value.props,children:expand(children,key+'/children')}};}
   dirty=false;tree=call(Root,currentProps,'root');for(const [key,frame]of frames)if(!used.has(key)){dispose(frame);frames.delete(key);}
  }
- currentProps={run:run(),connected:true,environments:[{id:'environment',name:'Fixture'}],theme:'dark',onRefresh:()=>refreshes.push('refresh'),onError:value=>errors.push(String(value)),onReplace:value=>replaced.push(value),onOpenWorkflow:id=>opened.push(id),...props};
+ currentProps={run:run(),connected:true,environments:[{id:'environment',name:'Fixture'}],theme:'dark',onRefresh:()=>refreshes.push('refresh'),onError:value=>errors.push(value),onReplace:value=>replaced.push(value),onOpenWorkflow:id=>opened.push(id),...props};
  function nodes(value=tree){return Array.isArray(value)?value.flatMap(item=>nodes(item??null)):value&&typeof value==='object'?[value,...nodes(value.props?.children??null)]:[];}
  function text(value=tree){return Array.isArray(value)?value.map(item=>text(item??null)).join(''):value&&typeof value==='object'?text(value.props?.children??null):value==null||typeof value==='boolean'?'':String(value);}
  const buttons=()=>nodes().filter(node=>node.type==='button'),find=label=>{const result=buttons().find(node=>text(node)===label);assert(result,'button '+label);return result;};
  async function flush(){for(let i=0;i<12;i++){while(effects.length)effects.shift()();await new Promise(done=>setImmediate(done));if(dirty&&!disposed)render();}}
- const unmount=()=>{disposed=true;for(const frame of frames.values())dispose(frame);frames.clear();};t.after(unmount);render();return {calls,errors,opened,replaced,refreshes,storage,render,flush,nodes,text,buttons,find,unmount,click:label=>{const button=find(label);if(!button.props.disabled)button.props.onClick();},run:()=>currentProps.run};
+ const unmount=()=>{disposed=true;for(const frame of frames.values())dispose(frame);frames.clear();};t.after(unmount);render();return {calls,errors,opened,replaced,refreshes,storage,operationErrorReference:diagnostics.operationErrorReference,render,flush,nodes,text,buttons,find,unmount,click:label=>{const button=find(label);if(!button.props.disabled)button.props.onClick();},run:()=>currentProps.run};
 }
 const mutations=h=>h.calls.filter(call=>/\/api\/run\/(revise|validate|submit|resume|cancel)$/.test(call.target));
 const operationButtons=h=>{const area=h.nodes().find(node=>node.props?.className==='run-actions');assert(area);return h.nodes(area).filter(node=>node.type==='button');};
@@ -61,15 +64,32 @@ test('direct job confirmation declines and cannot submit changed drafts or recon
 });
 
 test('local cancel requires confirmation, rejects a changed run, and preserves unknown cancellation receipts',async t=>{
- const decisions=[],original=run('unknown');
+ const decisions=[],original=run('unknown'),message='Original process could not be verified';
  const h=harness(t,{props:{run:original},confirm:options=>{const response=deferred();decisions.push({options,response});return response.promise;},
-  override:(target,data,next)=>target==='/api/run/cancel'?{...original,cancellation:{status:'unconfirmed',signal_sent:false,message:'Original process could not be verified'}}:next()});
+  override:(target,data,next)=>target==='/api/run/cancel'?{...original,cancellation:{status:'unconfirmed',signal_sent:false,message}}:next()});
  await h.flush();h.click('取消');h.click('取消');assert.equal(decisions.length,1);assert.equal(decisions[0].options.tone,'danger');
  decisions[0].response.resolve(false);await h.flush();assert.equal(mutations(h).length,0);
  h.click('取消');h.render({run:{...original,id:'different'}});await h.flush();decisions[1].response.resolve(true);await h.flush();assert.equal(mutations(h).length,0);
  h.render({run:original});await h.flush();h.click('取消');decisions[2].response.resolve(true);await h.flush();
  assert.deepEqual(mutations(h).map(({target,data})=>({target,data})),[{target:'/api/run/cancel',data:{run_id:original.id}}]);
- assert(h.text().includes('Original process could not be verified'));assert(h.find('核对停止状态'));
+ assert(h.text().includes(message+' ['+version+'@run.cancel]'));assert(h.find('核对停止状态'));
+ assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),[{edgeId:'run.cancel',message}]);
+ assert.deepEqual(h.errors,[]);
+
+ const failure=Error('Original cancellation request failed');
+ const rejected=harness(t,{props:{run:original},override:(target,data,next)=>{
+  if(target==='/api/run/cancel')throw failure;
+  return next();
+ }});
+ await rejected.flush();rejected.click('取消');await rejected.flush();
+ assert.deepEqual(mutations(rejected).map(({target,data})=>({target,data})),[{target:'/api/run/cancel',data:{run_id:original.id}}]);
+ assert.equal(rejected.errors.length,1);
+ const [diagnostic]=rejected.errors;
+ assert.equal(diagnostic.cause,failure);
+ assert.equal(diagnostic.message,failure.message);
+ assert.equal(rejected.operationErrorReference(diagnostic),version+'@run.cancel');
+ assert.deepEqual(rejected.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),
+  [{edgeId:'run.cancel',message:failure.message}]);
 });
 
 for(const status of ['draft','ready','unknown'])test('bound RunReview '+status+' renders the real readonly detail with log/artifacts and a run-ID-only return callback',async t=>{

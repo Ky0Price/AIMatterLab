@@ -21,6 +21,10 @@ pnpm run check:frontend-fsm
 
 在负责该操作的异步调用或 `catch` 中，通过 `markOperationError` 附上操作 ID，或通过 `operationErrorMessage` 生成带编号的提示。启动和独立轮询的错误沿用各自的诊断上下文。接入后复查同一操作的成功和失败路径，用失败编号核对画布连线及 Agent 返回的入口、条件和结果。[报错定位实现](../frontend/api/operation-diagnostics.ts)
 
+用户前端扩展的官方起点、动作、可覆盖按钮及位置由[扩展目录](../contracts/frontend/custom-fsm-catalog.mjs)声明。新增可挂接页面时，同时实现正常跳转和该页面自己的连线出口，并测试从该页返回个人节点。用户区记录引用稳定 ID，显示名称可修改。变更入口含义或删除旧入口时，通过兼容检查保留过期引用并说明失效原因，以便用户在设置或普通对话中修复。
+
+随包指南的 `frontendRevision` 标识前端内容，用户区还核对可用动作目录的摘要。仅升级后端或调整软件版本号时，相同的前端可继续沿用已经核对的个人设置。跨版本测试使用隔离的旧个人配置，分别验证提醒、继续使用兼容项、修复、并发写入及重启后的结果。[个人配置存储](../desktop/platform/frontend-fsm-profile.mjs) · [升级合并回归](../scripts/native-frontend-customization-agent-check.mjs)
+
 普通对话用只读工具 `lookup_user_interface_guide` 查询随包指南，作业服务未连接也可查询。指南返回所依据的桌面版本、匹配状态或操作及对应画布位置。编号来自其他版本时说明原版本和当前指南版本，未匹配时保留原报错并说明查询结果。要执行某项操作，沿用用户另行给出的委托及当前授权。[查询工具](../agent/context/user-interface-guide.mjs)
 
 ## 从示例走通第一次接入

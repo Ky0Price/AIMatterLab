@@ -96,6 +96,30 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
         !result.conflict && !absoluteWorkspace(result.root) || result.conflict && !workspaceCandidate(result.conflict)) fail('ssh_workspace_unconfirmed');
     return result;
   }
+  function recordedTarget(ref, workspace) {
+    const view = registration?.read({profileId: ref.profileId, profileVersion: ref.profileVersion});
+    const saved = view?.registration;
+    const namespace = workspace.serviceNamespace ?? ref.profileId;
+    if (!saved || view.reason === 'configuration_changed' || saved.profileId !== ref.profileId ||
+        saved.configuredAtProfileVersion !== ref.profileVersion || !equal(saved.hostIdentity, workspace.hostIdentity) ||
+        !absoluteWorkspace(saved.root) || !saved.root.endsWith('/.local/state/gpu-sampling-studio/ssh-services/' + namespace) ||
+        !/^[0-9a-f]{20}$/.test(saved.runtimeId || '') || saved.runtime !== saved.root + '/runtimes/' + saved.runtimeId ||
+        !Number.isInteger(saved.port) || saved.port < 1024 || saved.port > 65535) return undefined;
+    return {namespace, root: saved.root, runtimeId: saved.runtimeId, port: saved.port,
+      identity: {...workspace.hostIdentity, account: workspace.account}};
+  }
+  async function probeWorkspace(ref, guard, options, workspace) {
+    const expectedService = workspace && options.directory === workspace.root ? recordedTarget(ref, workspace) : undefined;
+    if (!expectedService) return probe(ref, guard, options);
+    const fresh = () => {
+      guard();
+      if (!equal(recordedTarget(ref, workspace), expectedService)) fail('ssh_workspace_changed');
+    };
+    const found = await probe(ref, fresh, options);
+    if (!['unknown','ambiguous','new'].includes(found.service?.status)) return found;
+    const scoped = await probe(ref, fresh, {mode: 'preview', directory: options.directory, expectedService});
+    return ['existing','offline'].includes(scoped.service?.status) || found.service.status === 'new' ? scoped : found;
+  }
   function legacyRoot(profile, identity) {
     const old = catalog.list('cluster-base-workspace').filter(record => record.profileId === profile.id && absoluteWorkspace(record.root) && identifier(record.workspaceId));
     const host = hostOf(identity);
@@ -123,6 +147,8 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     account: found.identity.account, hostname: found.identity.hostname, root: found.root,
     directories: layout(found.root), checkedAt: now(), source, ...extra,
     ...(found.conflict ? {conflict: found.conflict} : {}),
+    ...(found.service ? {serviceDiscovery: found.service.status} : {}),
+    ...(found.service?.reason ? {serviceDiscoveryReason: found.service.reason} : {}),
     ...(found.service?.status === 'existing' ? {existingServiceRoot: found.service.root} : {}),
   });
   async function preview(value) {
@@ -137,7 +163,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
       if (challenges.get(value.connectionId) !== intent || now() > intent.expiresAt) fail('ssh_workspace_changed');
     };
     const storedRoot = saved?.targetStamp === targetOf(profile) ? saved.root : undefined;
-    let found = await probe(value, fresh, {mode: 'preview', directory: value.directory ?? storedRoot});
+    let found = await probeWorkspace(value, fresh, {mode: 'preview', directory: value.directory ?? storedRoot}, storedRoot ? saved : undefined);
     let resourceId = resourceOf(namespace(profile, found, saved), found.identity);
     let source = value.directory === undefined ? 'suggested' : 'custom';
     if (value.directory === undefined && storedRoot && (!equal(saved.hostIdentity, hostOf(found.identity)) || saved.account !== found.identity.account)) {
@@ -188,7 +214,9 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     };
     const {root: directory, identity: expected} = intent.found;
     const checked = async (mode) => {
-      const found = await probe(value, fresh, {mode, directory, ...mode === 'confirm' ? {expected} : {}});
+      const saved = defaultFor(profile.id);
+      const found = await probeWorkspace(value, fresh, {mode, directory, ...mode === 'confirm' ? {expected} : {}},
+        saved?.targetStamp === targetOf(profile) ? saved : undefined);
       if (!equal(found.identity, expected) || found.root !== directory) fail('ssh_workspace_changed');
       return found;
     };
@@ -232,7 +260,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
       assertCurrent();
       if (!equal(profile, profileFor(ref)) || defaultFor(profile.id)?.workspaceId !== saved.workspaceId) fail('ssh_workspace_changed');
     };
-    const found = await probe(ref, guard, {mode: 'preview', directory: saved.root});
+    const found = await probeWorkspace(ref, guard, {mode: 'preview', directory: saved.root}, saved);
     if (!found.ready || found.conflict || found.root !== saved.root || resourceOf(namespace(profile,found,saved), found.identity) !== saved.resourceId) fail('ssh_workspace_confirmation_required');
     const serviceNamespace=saved.serviceNamespace??profile.id;
     const serviceObservation=found.service?.status==='new'
@@ -265,7 +293,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if(saved.status==='confirmed')return assertHandoff(ref,guard);
     if(registered)return null;
     const found=await probe(ref,guard,{mode:'preview'});
-    if(found.service?.status==='existing'&&found.service.namespace===ref.profileId)return {
+    if(found.service?.status==='existing'&&found.service.namespace===ref.profileId || ['unknown','ambiguous'].includes(found.service?.status))return {
       profileId:ref.profileId,hostIdentity:hostOf(found.identity),serviceObservation:found.service,
     };
     if(found.service&&found.service.status!=='new')fail('ssh_workspace_confirmation_required');

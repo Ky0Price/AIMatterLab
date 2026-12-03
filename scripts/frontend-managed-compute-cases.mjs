@@ -1,5 +1,6 @@
 // Actual App interactions. Provider, worker, authorization and scheduler results are fixtures.
 import assert from 'node:assert/strict';
+import {exerciseFault} from './fsm/fault-condition.mjs';
 import path from 'node:path';
 import {captureState,captureTransition} from './fsm/capture.mjs';
 
@@ -65,6 +66,7 @@ async function managedApp(page, {manyBadges = false, monitorNotices = false} = {
           delegationExhausted:false,createdAt:now + (1-index),acknowledgedAt:null};
       });
     }
+    if(monitorNotices==='deferred')f.pendingNotices=f.managed.notices.splice(0);
     f.emitManaged = (method = 'studio/managedActivity') => f.events.slice().forEach(callback => callback({method}));
     const original = window.studio.invoke;
     window.studio.invoke = async (method, data) => {
@@ -137,6 +139,13 @@ async function managedApp(page, {manyBadges = false, monitorNotices = false} = {
 }
 
 export async function frontendManagedComputeCases({check, out}) {
+  await check('fault-app-monitor-arrival-and-dismiss',async page=>{
+    await managedApp(page,{monitorNotices:'deferred'});
+    const notice=page.getByTestId('monitor-budget-notice');
+    await page.locator('.workspace-shell').waitFor();assert.equal(await notice.count(),0);
+    await exerciseFault(page,'c-61073e72fee1438c64',async()=>{await page.evaluate(()=>{const f=window.__test;f.managed.notices=[f.pendingNotices[0]];f.emitManaged();});await notice.getByRole('button',{name:'知道了'}).waitFor();});
+    await exerciseFault(page,'c-dbf26b8ba2c9cd1652',async()=>{await notice.getByRole('button',{name:'知道了'}).click();await notice.waitFor({state:'detached'});await page.waitForFunction(()=>Boolean(window.__test.managed.notices[0].acknowledgedAt));});
+  });
   const capture = (page, file) => page.screenshot({path:path.join(out, file + '.png')});
 
   await check('managed-compute-experience-concurrent-conversations-and-clock', async page => {

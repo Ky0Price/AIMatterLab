@@ -7,10 +7,10 @@ import {workflowOutputLabels,type WorkflowFieldTarget} from './workflow-entry-su
 import type {WorkflowRoadmap} from '../../../contracts/workflows/roadmap.mjs';
 import './workflow-entry-summary.css';
 
-export default function WorkflowEntrySummary({roadmap,missing,requirementCount,manualEdits,onField,onRequirements}:{roadmap?:WorkflowRoadmap;missing:WorkflowFieldTarget[];requirementCount:number;manualEdits?:Readonly<Record<string,number>>;onField:(stepId:string,key:string)=>void;onRequirements:()=>void}){
+export default function WorkflowEntrySummary({roadmap,missing,requirementCount,onField,onRequirements}:{roadmap?:WorkflowRoadmap;missing:WorkflowFieldTarget[];requirementCount:number;onField:(stepId:string,key:string)=>void;onRequirements:()=>void}){
  const goals=workflowOutputLabels(roadmap),goalsId=useId();
  if(!goals.length&&!missing.length&&!requirementCount)return null;
- const missingLink=({step,field}:WorkflowFieldTarget)=><Button tooltip={t(step.title)} type="button"   key={field.key} onClick={()=>onField(step.id,field.key)}>{t(parameterDisplayLabel(field,manualEdits))}</Button>;
+ const missingLink=({step,field}:WorkflowFieldTarget)=><Button tooltip={t(step.title)} type="button"   key={field.key} onClick={()=>onField(step.id,field.key)}>{t(parameterDisplayLabel(field))}</Button>;
  return <div className="workflow-entry-summary" data-testid="workflow-entry-summary">
   {goals.length>0&&<div className="workflow-entry-row">
    <strong id={goalsId}>{t('目标产物')}</strong>

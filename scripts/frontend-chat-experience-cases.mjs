@@ -193,8 +193,10 @@ export async function frontendChatExperienceCases({check,out}){
   }))}));
   await page.getByRole('button',{name:'移除附件 draft-7.txt',exact:true}).waitFor();
   await page.getByTestId('agent-queued-to-draft').click();
-  await page.getByText('每条消息最多添加 8 个附件。',{exact:true}).waitFor();
+  await page.locator('.agent-send-notice').getByText(/^每条消息最多添加 8 个附件。\s*\[[^\]\s]+@chat\.queue-remove\]$/).waitFor();
   assert.equal(await page.getByTestId('agent-queued-message').count(),1);
+  assert.equal(await page.getByRole('button',{name:/^移除附件 draft-\d\.txt$/}).count(),8);
+  assert.equal(await page.getByRole('button',{name:'移除附件 queued-notes.txt',exact:true}).count(),0);
   await page.getByRole('button',{name:'移除附件 draft-7.txt',exact:true}).click();
   await page.getByTestId('agent-queued-to-draft').click();
   await page.getByTestId('agent-queued-message').waitFor({state:'detached'});

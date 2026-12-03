@@ -8,9 +8,11 @@ import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
 import {operationBindings,operationTransitionKey,parseOperationReference} from '../../contracts/frontend/operation-diagnostics.mjs';
 import {appVersion,baselineFile,canvasFile,guideFile,frontendModules,hash,operationFile,portableInputsDigest,readSource as read,sourceDigest} from './portable-canvas.mjs';
+import {reviseCustomization} from './revise-customization.mjs';
 import {reviseShell} from './revise-shell.mjs';
 import {reviseTask} from './revise-task.mjs';
 import {reviseResources} from './revise-resources.mjs';
+import {reviseOriginalWorkerUpdate} from './revise-original-worker-update.mjs';
 import {projectUserInterfaceGuide,serializeUserInterfaceGuide} from './user-interface-guide.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
@@ -78,6 +80,8 @@ for(const region of graph.semantics.composition) if(region.source)region.source=
 reviseShell(graph);
 reviseTask(graph);
 reviseResources(graph);
+reviseCustomization(graph);
+reviseOriginalWorkerUpdate(graph);
 // A renamed action can coincide with an existing edge. Retain all distinct
 // guards and source locations under the visible control.
 for(const s of graph.states){
@@ -258,12 +262,13 @@ for(const run of latestFirst){
       if(!matches?.length)throw Error('Observed operation missing from model: '+JSON.stringify([item.from,item.to,item.button]));
       const before=photo(item.before),after=photo(item.after);
       const record={before,after,description,scenario,fromVariant:item.from,toVariant:item.to};
-      const {edge}=matches[0];
-      evidence.edges[edge.id]??=record;
-      // Several guards may have the same action and endpoints. Such a receipt
-      // verifies the grouped edge only unless a guard is explicitly identified.
-      const exact=matches.length===1?matches[0]:matches.find(m=>item.when && m.case.when===item.when);
-      if(exact)evidence.edges[exact.case.id]??=record;
+      const candidates=matches.filter(match=>
+        (!item.conditionId||match.case.id===item.conditionId)&&
+        (item.when===undefined||match.case.when===item.when));
+      if(item.conditionId&&candidates.length!==1)throw Error('Condition receipt disagrees with the current model: '+item.conditionId);
+      const edges=new Set(candidates.map(match=>match.edge.id));
+      if(edges.size===1)evidence.edges[candidates[0].edge.id]??=record;
+      if(candidates.length===1)evidence.edges[candidates[0].case.id]??=record;
       addState(item.from,before,description,scenario);addState(item.to,after,description,scenario);
       receipts++;
     }

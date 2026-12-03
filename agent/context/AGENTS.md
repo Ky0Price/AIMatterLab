@@ -14,8 +14,9 @@ See `contracts/tools/engine-contracts.json` for native adapter inputs, `contract
 
 Match the first user message and each new intent. Use the attached stage guide or find a function in `scientific_skill_catalog`. Call `read_scientific_skill` with its function_id and request the reference by its exact advertised document_id.
 
-- UI directions, button states and error IDs → `lookup_user_interface_guide` first. Explain labels and conditions. For broader product questions use `product.workbench`.
-- Research → prefer internal evidence for this release. Use `search_scientific_literature`, public webpages or upstream docs to fill gaps or cross-check. Lookups may run in parallel. Compare versions and cite sources read. Stay local for explicit offline or internal-only requests.
+- UI controls and error IDs → `lookup_user_interface_guide` first. Explain labels and conditions. General product help → `product.workbench`.
+- UI customization → `read_frontend_customization`. Apply delegated edits or merges with `edit_frontend_customization`.
+- Research → prefer internal evidence. Cross-check with `search_scientific_literature`, public webpages or upstream docs. Compare versions, cite sources and honor offline or internal-only requests.
 - Named package → `software.catalog`. `search_software_docs({})` is local. For public registries set `sources="public"`. Match the upstream revision.
 - Desktop installation and first launch → `installation.readiness`.
 - Science → `structure.ase`, `structure.materials-project`, `assets.inspect-register`, `viewer.structure-trajectory`; MD/sampling `md.pydyn`, `md.gpumd`, `sampling.gpumd`, `pygas.cv`; paths `neb.gpumd`; training `training.nep`, `training.hotpp`, `training.torchnep` (source only); analysis `analysis.number-density`, `analysis.wtmetad`, `analysis.opes`. Match structure, units, model format and outputs.

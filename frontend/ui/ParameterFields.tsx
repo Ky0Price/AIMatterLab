@@ -1,22 +1,62 @@
 import Field from './Field';
 import Disclosure from './Disclosure';
 import Button from './Button';
-import {parameterDisplayLabel} from "./parameter-label.mjs";
+import {parameterDisplayLabel,parameterEditNotes} from "./parameter-label.mjs";
 
 import {useState} from 'react';
 import {FolderOpen,FileText,Plus,X} from 'lucide-react';
 import {partitionFields} from "./task-fields.mjs";
 import {inferField,parameterValue,fieldMissing,type TaskField} from "../../contracts/workflows/task-fields.mjs";
+import {workflowInputPathKey,workflowInputRoles,workflowReferenceKeys} from "../../contracts/workflows/task-input-fields.mjs";
 
 import {invoke} from '../api/studio';
 import {wslPath} from './presentation/paths';
 import {t} from './i18n';
-export function ParameterFields({fields,parameters,onChange,onError,onPreview,onChooseFile,disabled=false,manualEdits}:{fields:TaskField[];parameters:Record<string,any>;manualEdits?:Readonly<Record<string,number>>;onChange:(key:string,value:any)=>void;onError:(error:unknown)=>void;onPreview?:(path:string)=>void;onChooseFile?:()=>Promise<string|null>;disabled?:boolean}){
- return <div className="parameter-fields">{fields.map(field=><ParameterInput key={field.key} field={field} value={parameterValue(parameters,field.key)} missing={fieldMissing(field,parameters)} onChange={value=>onChange(field.key,value)} onError={onError} onPreview={onPreview} onChooseFile={onChooseFile} disabled={disabled} manualEdits={manualEdits}/>)}</div>;
+
+type FileRole={key:string;label:string;section:string};
+type WorkflowFileView={listed:Set<string>;roles:Map<string,FileRole[]>;boundValues:Map<string,Map<string,string>>;references:Set<string>;managedManifest:boolean};
+type WorkflowStepFields={title:string;fields:TaskField[]};
+
+export function workflowFileView(steps:WorkflowStepFields[],parameters:Record<string,any>,savedSteps?:WorkflowStepFields[]):WorkflowFileView{
+ const paths=Array.isArray(parameters.files)?parameters.files.filter((file:unknown)=>typeof file==='string') as string[]:[];
+ const listed=new Set(paths.map(path=>savedSteps?workflowInputPathKey(path):path));
+ const labels=new Map<string,FileRole>();
+ for(const step of steps)for(const field of step.fields){
+  if(isFileField(field,parameterValue(parameters,field.key)))labels.set(field.key,{key:field.key,label:parameterDisplayLabel(field),section:step.title});
+ }
+ const roles=new Map<string,FileRole[]>(),boundValues=new Map<string,Map<string,string>>();
+ if(savedSteps)for(const [path,bindings] of workflowInputRoles(savedSteps,parameters)){
+  const entries=new Map<string,FileRole>();
+  for(const {key,value} of bindings){
+   const role=labels.get(key);
+   if(!role)continue;
+   entries.set(key,role);
+   const values=boundValues.get(key)||new Map<string,string>();
+   values.set(value,path);
+   boundValues.set(key,values);
+  }
+  if(entries.size)roles.set(path,[...entries.values()]);
+ }
+ return {listed,roles,boundValues,references:workflowReferenceKeys(savedSteps,parameters.engine),managedManifest:!!savedSteps};
+}
+
+function isFileField(field:TaskField,value:unknown){
+ return field.type==='file'||field.type==='files'||isFileList(field,value);
+}
+
+function isFileList(field:TaskField,value:unknown){
+ return Array.isArray(value)&&(field.key==='files'||value.length>0&&value.every(item=>typeof item==='string'&&/^(?:[A-Za-z]:)?[\\/]/.test(item)));
+}
+
+export function ParameterFields({fields,parameters,onChange,onError,onPreview,onChooseFile,disabled=false,manualEdits,fileView}:{fields:TaskField[];parameters:Record<string,any>;manualEdits?:Readonly<Record<string,number>>;onChange:(key:string,value:any)=>void;onError:(error:unknown)=>void;onPreview?:(path:string)=>void;onChooseFile?:()=>Promise<string|null>;disabled?:boolean;fileView?:WorkflowFileView}){
+ return <div className="parameter-fields">{fields.map(field=><ParameterInput key={field.key} field={field} value={parameterValue(parameters,field.key)} missing={fieldMissing(field,parameters)} onChange={value=>onChange(field.key,value)} onError={onError} onPreview={onPreview} onChooseFile={onChooseFile} disabled={disabled} manualEdits={manualEdits} fileView={fileView}/>)}</div>;
 }
 export function GroupedParameterFields(props:Parameters<typeof ParameterFields>[0]&{compact?:boolean}){
  const {primary,advanced}=partitionFields(props.fields);
- const shown=props.compact?primary.slice(0,4):primary,rest=props.compact?primary.slice(4):[];
+ const files=primary.filter(field=>isFileField(field,parameterValue(props.parameters,field.key)));
+ const nonFile=primary.filter(field=>!files.includes(field));
+ const shown=props.compact?[...files,...nonFile.slice(0,4)]:[...files,...nonFile];
+ const rest=props.compact?nonFile.slice(4):[];
  const hasMissing=(fields:TaskField[])=>fields.some(field=>fieldMissing(field,props.parameters));
  return <>
   <ParameterFields {...props} fields={shown}/>
@@ -26,13 +66,15 @@ export function GroupedParameterFields(props:Parameters<typeof ParameterFields>[
    summary={<>{t('高级参数')} <span className="tag">{advanced.length}</span></>}><ParameterFields {...props} fields={advanced}/></Disclosure>}
  </>;
 }
-function ParameterInput({field,value,missing,onChange,onError,onPreview,onChooseFile,disabled,manualEdits}:{field:TaskField;value:any;missing:boolean;onChange:(value:any)=>void;onError:(error:unknown)=>void;onPreview?:(path:string)=>void;onChooseFile?:()=>Promise<string|null>;disabled:boolean;manualEdits?:Readonly<Record<string,number>>}){
+function ParameterInput({field,value,missing,onChange,onError,onPreview,onChooseFile,disabled,manualEdits,fileView}:{field:TaskField;value:any;missing:boolean;onChange:(value:any)=>void;onError:(error:unknown)=>void;onPreview?:(path:string)=>void;onChooseFile?:()=>Promise<string|null>;disabled:boolean;manualEdits?:Readonly<Record<string,number>>;fileView?:WorkflowFileView}){
  const [advanced,setAdvanced]=useState(''),[emptyMatrix,setEmptyMatrix]=useState(false),[manualPath,setManualPath]=useState('');
- if(Array.isArray(value)&&(field.key==='files'||value.length>0&&value.every(v=>typeof v==='string'&&/^(?:[A-Za-z]:)?[\\/]/.test(v))))field={...field,type:'files'};
+ if(isFileList(field,value))field={...field,type:'files'};
 
- const displayLabel=parameterDisplayLabel(field,manualEdits),recordedLabel=displayLabel!==field.label;
+ const fileField=isFileField(field,value),manifest=field.key==='files'&&fileField;
+ const notes=parameterEditNotes(field,manualEdits);
+ const reference=!!fileView?.references.has(field.key);
  const implicit=(value===undefined||value===null||value==='')&&!field.required&&Object.hasOwn(field,'default');if(implicit)value=field.default;
- async function pickFile(){if(onChooseFile)return onChooseFile();const selected=await invoke<string>('file.choose');return selected?wslPath(selected):null;}
+ async function pickFile(){if(onChooseFile&&!reference)return onChooseFile();const selected=await invoke<string>('file.choose');return selected?wslPath(selected):null;}
  async function choose(){try{const file=await pickFile();if(file)onChange(file);}catch(e){onError(e);}}
  async function appendFile(){try{const file=await pickFile();if(!file)return;const items=Array.isArray(value)?value:[];if(!items.includes(file))onChange([...items,file]);}catch(e){onError(e);}}
  const grouped=['files','list','object'].includes(field.type);
@@ -58,13 +100,62 @@ function ParameterInput({field,value,missing,onChange,onError,onPreview,onChoose
   {hasDefault&&<span>{t(implicit?'使用引擎默认值':'引擎默认值')} · {JSON.stringify(field.default)}</span>}
   {field.default_source&&<div>{t('默认值来源')} · {field.default_source}</div>}
  </>:undefined;
- return <div className={'parameter-field '+(missing?'missing-field':'')} data-field={field.key}><Field
-  label={<>{t(displayLabel)}{recordedLabel&&field.unit&&' · '+field.unit}</>} required={field.required}
-  unit={field.unit&&['number','integer','text'].includes(field.type)&&!recordedLabel?field.unit:undefined}
-  description={field.description} defaultSource={defaultSource} group={grouped} error={missing?t('待补充'):undefined}>
+ const files:unknown[]=fileField?(field.type==='files'?Array.isArray(value)?value:[]:[value]):[];
+ const manifestKeys=new Set<string>(),managedManifest=manifest&&fileView?.managedManifest;
+ return <div className={['parameter-field',fileField&&'parameter-field-files',missing&&'missing-field'].filter(Boolean).join(' ')} data-field={field.key}><Field
+  label={t(parameterDisplayLabel(field))} required={field.required}
+  unit={field.unit&&['number','integer','text'].includes(field.type)?field.unit:undefined}
+  description={notes?undefined:field.description} defaultSource={defaultSource} group={grouped} error={missing?t('待补充'):undefined}>
   {control}
  </Field>
  {hasDefault&&missing&&<Button size="sm" disabled={disabled} onClick={()=>onChange(field.default)}>{t('使用默认值')}</Button>}
- {recordedLabel&&<Disclosure className="parameter-notes" summary={t('来源与说明')}><p>{t('原始字段标签')} · {field.label}</p></Disclosure>}
-{(field.type==='file'||field.type==='files')&&(field.type==='files'?Array.isArray(value)?value:[]:value?[value]:[]).filter((path:any)=>typeof path==='string'&&path).map((path:string,index:number)=><div className="parameter-file" key={path+index}><FileText size={13}/><strong title={path}>{path.split(/[\\/]/).at(-1)}</strong>{onPreview&&<Button disabled={disabled} aria-label={t('预览实际文件')+' '+path.split(/[\\/]/).at(-1)} onClick={()=>onPreview(path)}>{t('预览实际文件')}</Button>}<Disclosure summary={t('完整路径')}><input aria-label={t('文件路径')+' · '+path.split(/[\\/]/).at(-1)} value={path} disabled={disabled} onChange={e=>onChange(field.type==='files'?(value as string[]).map((v,i)=>i===index?e.target.value:v):e.target.value)}/></Disclosure><Button variant="icon" size="sm" aria-label={t('移除文件')+' · '+path.split(/[\\/]/).at(-1)} disabled={disabled} onClick={()=>onChange(field.type==='files'?(value as string[]).filter((_,i)=>i!==index):'')}><X size={13}/></Button></div>)}</div>;
+ {notes&&<Disclosure className="parameter-notes" summary={t('已手动修改')}><p>{t('字段标识')} · <code>{notes.key}</code></p>
+  {notes.originalDescription&&<p>{t('原始字段说明')} · {notes.originalDescription}</p>}
+ </Disclosure>}
+ {manifest&&fileView&&<p className="parameter-file-caption muted">{t('执行输入清单')}{fileView.roles.size>0&&' · '+t('有用途的文件在对应字段修改。')}</p>}
+ {files.map((path,index)=>{
+  if(typeof path!=='string'||!path)return null;
+  const pathKey=fileView?.managedManifest?workflowInputPathKey(path):path;
+  if(managedManifest&&manifestKeys.has(pathKey))return null;
+  manifestKeys.add(pathKey);
+  const roles=manifest?fileView?.roles.get(path):undefined;
+  const boundPath=fileView?.boundValues.get(field.key)?.get(path);
+  const listed=fileView&&!manifest&&(fileView.listed.has(pathKey)||!!boundPath);
+  const sameEntry=(file:unknown,i:number)=>i===index||managedManifest&&workflowInputPathKey(file)===pathKey;
+  return <ParameterFileRow key={index} path={path} roles={roles}
+   membership={fileView&&!manifest?(listed?'在执行清单中':reference?'仅供参考':'未列入执行清单'):undefined}
+   disabled={disabled} onPreview={onPreview?()=>onPreview(boundPath??path):undefined}
+   onReplace={next=>onChange(field.type==='files'?files.flatMap((file,i)=>i===index?[next]:sameEntry(file,i)?[]:[file]):next)}
+   onRemove={()=>onChange(field.type==='files'?files.filter((file,i)=>!sameEntry(file,i)):'')}/>;
+ })}
+ </div>;
+}
+
+function ParameterFileRow({path,roles,membership,disabled,onPreview,onReplace,onRemove}:{
+ path:string;roles?:FileRole[];membership?:string;disabled:boolean;onPreview?:()=>void;onReplace:(path:string)=>void;onRemove:()=>void;
+}){
+ const name=path.split(/[\\/]/).at(-1)||path;
+ const [edit,setEdit]=useState<{original:string;value:string}|null>(null);
+ const currentEdit=edit?.original===path?edit:null;
+ function savePath(){
+  setEdit(null);
+  if(!disabled&&currentEdit&&currentEdit.value.trim()&&currentEdit.value!==path)onReplace(currentEdit.value);
+ }
+ return <div className="parameter-file parameter-input-file">
+  <div className="parameter-file-name"><FileText size={13} aria-hidden="true"/><strong title={path}>{name}</strong></div>
+  {roles?<ul className="parameter-file-roles">{roles.map(role=><li key={role.key}>{t(role.section)} · {t(role.label)}</li>)}</ul>:
+   <div className="parameter-file-actions">
+    {membership&&<small className="parameter-file-membership">{t(membership)}</small>}
+    {onPreview&&<Button disabled={disabled} aria-label={t('预览实际文件')+' '+name} onClick={onPreview}>{t('预览实际文件')}</Button>}
+    <Button variant="icon" size="sm" aria-label={t('移除文件')+' · '+name} disabled={disabled} onClick={onRemove}><X size={13}/></Button>
+   </div>}
+  <Disclosure summary={t('完整路径')}>
+   {roles?<code>{path}</code>:<input aria-label={t('文件路径')+' · '+name} value={currentEdit?.value??path} disabled={disabled}
+    onChange={event=>setEdit({original:path,value:event.currentTarget.value})} onBlur={savePath}
+    onKeyDown={event=>{
+     if(event.key==='Enter'){event.preventDefault();savePath();}
+     if(event.key==='Escape'&&currentEdit){event.preventDefault();event.stopPropagation();setEdit(null);}
+    }}/>}
+  </Disclosure>
+ </div>;
 }

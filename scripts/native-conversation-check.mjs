@@ -92,7 +92,7 @@ function nativeHarness(config){
    if(channel==='studio:conversation.select'){assert.deepEqual(result,{fresh:true});row.reply={fresh:true};}
    if(channel==='studio:worker.restore'){assert.equal(result.status,'disconnected');assert.equal(result.reason,'explicit_binding_missing');row.reply={status:result.status,reason:result.reason};}
    if(channel==='studio:worker.status')row.reply=nativeWorkerStatusEvidence(result);
-   if(channel==='studio:compute.managed.snapshot')assert.deepEqual(result,{resources:[],conversations:[],sources:[],notices:[]});
+   if(channel==='studio:compute.managed.snapshot')assert.deepEqual(result,{resources:[],conversations:[],sources:[],runConversations:[],notices:[]});
    return result;
   }catch(error){row.error=String(error.message||error);finish(error);throw error;}
  });
@@ -162,7 +162,7 @@ function nativeHarness(config){
 }
 
 export async function openNativeSkillLibrary(click,until,evaluate){
-  await click('.quick-search');
+  await click('button[aria-keyshortcuts="Control+K"]');
   await until('skill library command',()=>evaluate(`!!document.querySelector('.command-list')`));
   await evaluate(`(()=>{const node=[...document.querySelectorAll('.command-list button')].find(button=>['技能库','Skill library','Skills library','Skills','Skill Library'].includes(button.textContent.trim()));if(!node||node.disabled)throw Error('Skill library command absent');node.click();})()`);
 }
@@ -184,7 +184,7 @@ export function prepareNativeConversationCheck({repoRoot=desktopRoot,out,timeout
  if(newest>indexTime+2000)throw Error('Renderer build predates its source inputs; build the current checkout before native acceptance');
  fs.mkdirSync(path.dirname(target),{recursive:true});fs.mkdirSync(target);
  const harness=path.join(target,'harness');fs.mkdirSync(harness);
- const startupObservations=['diagnostics.performance','codex.envImport.pending','conversation.activity.list','compute.managed.snapshot','updates.status'];
+ const startupObservations=['frontendFsm.read','diagnostics.performance','codex.envImport.pending','conversation.activity.list','compute.managed.snapshot','updates.status'];
  const config={version:pkg.version,startupObservations,profile:path.join(target,'profile'),sessionData:path.join(target,'session'),appData:path.join(target,'app-data'),receipt:path.join(target,'receipt.json'),mainUrl:pathToFileURL(main).href,mainSha256,preload,preloadSha256,preloadBinding,timeoutMs};
  fs.writeFileSync(path.join(harness,'package.json'),JSON.stringify({name:'studio-native-conversation-check',version:pkg.version,type:'module',private:true,main:'harness.mjs'},null,2)+'\n',{flag:'wx'});
  fs.writeFileSync(path.join(harness,'harness.mjs'),nativeHarnessSource(config),{flag:'wx'});

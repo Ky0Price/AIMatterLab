@@ -1,4 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {ensureTaskAuthoring,explicitStructures,selectedInputs} from "../../backend/main/workspace/task-authoring.mjs";import {TaskRecords} from "../../agent/sessions/task-records.mjs";
+import {scientificSpec} from '../../contracts/compute/deployment.mjs';
+import {workflowReferenceKeys} from '../../contracts/workflows/task-input-fields.mjs';
 function fixture(provider='codex'){const data=new Map(),catalog={get:(k,id)=>structuredClone(data.get(k+id)),put:(k,id,v)=>{data.set(k+id,structuredClone(v));return v;},list:k=>[...data.entries()].filter(([key])=>key.startsWith(k)).map(([,v])=>structuredClone(v))};const records=new TaskRecords(catalog,()=>{}),task=records.create({workflowVersion:2,provider,threadId:'thread',planningMode:true,request:'CV'});const calls=[],worker={connection:{health:{root:'/fixture/service'}},identity:{distribution:'Fixture Ubuntu',root:'/fixture/service'},connectionTarget:{port:8767},connectionEpoch:1,request:async(method,target,value)=>{calls.push({method,target,value});return {project:{id:value.project_id||'draft-'+task.id,authoring_only:true},input_root:'/fixture/inputs',environment_id:'authoring',imports:[]};}};return {records,task,worker,calls};}
 test('authoring guidance points explicitly delegated execution to its authorized target',async()=>{
  const {records,task,worker}=fixture();
@@ -42,6 +44,92 @@ test('Human-selected paths map to copied inputs before review without trusting a
 test('A later manual path edit wins over delayed authoring import receipts',async()=>{
  const {records,task,worker}=fixture();records.edit({id:task.id,changes:{files:['/public/first.xyz']}});const original=worker.request;worker.request=async(...args)=>{const result=await original(...args);records.edit({id:task.id,changes:{files:['/public/latest.xyz']}});return {...result,imports:[{source:'/public/first.xyz',path:'/owned/first.xyz',sha256:'b'.repeat(64),status:'passed'}]};};
  await ensureTaskAuthoring(records,worker,{provider:'codex',threadId:'thread'});assert.deepEqual(records.read(task.id).parameters.files,['/public/latest.xyz']);
+});
+
+test('Reference files survive draft and edits without adding imports, snapshots or adapter controls',async()=>{
+ const {records,task,worker,calls}=fixture();
+ const config='/public/input.yaml',source='/private/original.xyz',review='/private/review.xyz';
+ const file=(key,label,reference_only=false)=>({key,label,type:'file',required:false,...reference_only?{reference_only}:{}});
+ const steps=[{id:'inputs',title:'Training inputs',fields:[
+  file('training.config','Training config'),file('provenance.raw_file','Raw data',true),file('provenance.config_source','Config source',true),
+ ]}];
+ const parameters={engine:'hotpp.train',files:[config],training:{config},provenance:{raw_file:source,config_source:config,description:'retained note'}};
+ records.prepareTurn('codex',{threadId:'thread'});
+ records.presentDraft('codex','thread',{task_id:task.id,name:'Training draft',parameters,steps,missing_fields:[]});
+ const edited=records.edit({id:task.id,changes:{'training.config':config,'provenance.raw_file':review}});
+ assert.deepEqual(edited.parameters.files,[config]);
+ assert.deepEqual(edited.parameters.provenance,{raw_file:review,config_source:config,description:'retained note'});
+ assert.deepEqual(selectedInputs(edited),[{key:'training.config',source:config,path:config}]);
+ const before=scientificSpec(edited);
+ assert.deepEqual(before.inputs,{'input.yaml':config});
+ assert.deepEqual(before.parameters.provenance,{description:'retained note'});
+ const original=worker.request;
+ worker.request=async(...args)=>({...await original(...args),imports:[
+  {source:config,path:'/fixture/inputs/input.yaml',sha256:'a'.repeat(64),status:'passed'},
+ ]});
+ await ensureTaskAuthoring(records,worker,{provider:'codex',threadId:'thread',text:'Review reference /private/review.xyz and run config /public/input.yaml'});
+ assert.deepEqual(calls.map(call=>call.target),['/api/authoring/context']);
+ assert.deepEqual(calls[0].value.selected_paths,[config]);
+ assert.deepEqual(calls[0].value.structure_paths,[]);
+ const reopened=records.read(task.id);
+ assert.deepEqual(reopened.parameters.files,['/fixture/inputs/input.yaml']);
+ assert.equal(reopened.parameters.training.config,'/fixture/inputs/input.yaml');
+ assert.equal(reopened.parameters.provenance.config_source,config);
+ assert.equal(reopened.parameters.provenance.raw_file,review);
+ assert.deepEqual(scientificSpec(reopened).inputs,{'input.yaml':'/fixture/inputs/input.yaml'});
+});
+
+test('Reference markers cannot suppress the manifest or overlapping registered adapter controls',()=>{
+ const fields=['engine','files','files.1','validation.raw','neb','neb.structure_files','neb.structure_files.1','provenance.raw_source']
+  .map(key=>({key,type:'file',reference_only:true}));
+ assert.deepEqual([...workflowReferenceKeys([{fields}],'gpumd.neb')],['provenance.raw_source']);
+ const keys=['model_file','model','model.file','inputs','inputs.model_file','dataset.file','provenance.dataset_source']
+  .map(key=>({key,type:'file',reference_only:true}));
+ assert.deepEqual([...workflowReferenceKeys([{fields:keys}],'hotpp.eval')],['provenance.dataset_source']);
+});
+
+test('A numeric edit cannot add an unbound legacy input, and an explicit file change can',()=>{
+ const {records,task}=fixture();
+ const prior='/public/input.yaml',unbound='/previous/reference.xyz',newFile='/authorized/new.xyz';
+ const values={engine:'hotpp.train',files:[prior],training:{epochs:10,config:prior,data:unbound}};
+ const steps=[{id:'mixed',title:'Old mixed draft',fields:[{key:'training.config',label:'Config',type:'file',required:true},
+  {key:'training.data',label:'Data',type:'file',required:false},{key:'training.epochs',label:'Epochs',type:'number',required:true}]}];
+ records.save({...task,steps,parameters:values});
+ let saved=records.edit({id:task.id,changes:{'training.epochs':11}});
+ assert.deepEqual(saved.parameters.files,[prior]);
+ assert.equal(saved.parameters.training.data,unbound);
+ saved=records.edit({id:task.id,changes:{files:[prior,'/chosen/other.txt']}});
+ assert.deepEqual(saved.parameters.files,[prior,'/chosen/other.txt']);
+ assert.equal(saved.parameters.training.data,unbound);
+ saved=records.edit({id:task.id,changes:{'training.data':newFile}});
+ assert.deepEqual(saved.parameters.files,[prior,'/chosen/other.txt',newFile]);
+ assert.equal(saved.parameters.training.data,newFile);
+});
+
+test('An Agent review cannot resurrect a path omitted from the protected human execution list',()=>{
+ const {records,task}=fixture();
+ const kept='/authorized/input.yaml',removed='/old/structure.xyz',newInput='/owned/inputs/new.xyz';
+ const steps=[{id:'role',title:'Training',fields:[{key:'training.dataset',label:'Dataset',type:'file',required:false}]}];
+ records.save({...task,steps,parameters:{engine:'hotpp.train',files:[kept,removed],training:{dataset:removed}},
+  authoring:{inputRoot:'/owned/inputs'}});
+ records.edit({id:task.id,changes:{files:[kept]}});
+ records.prepareTurn('codex',{threadId:'thread',reviewMode:true});
+ const draft=records.presentDraft('codex','thread',{task_id:task.id,name:'Old agent draft',steps,missing_fields:[],
+  parameters:{engine:'hotpp.train',files:[kept,removed,newInput],training:{dataset:removed}}});
+ assert.deepEqual(draft.parameters.files,[kept,newInput]);
+});
+
+test('Windows and WSL aliases for the same input compile as one selection without merging equal basenames on Linux',()=>{
+ const {records,task}=fixture();
+ const windows=String.raw`C:\job\input.yaml`,mount='/mnt/c/job/input.yaml',changed='/mnt/c/job/new.yaml';
+ const role={key:'training.config',label:'Config',type:'file',required:true};
+ const steps=[{id:'role',title:'Training',fields:[role]}];
+ const parameters={engine:'hotpp.train',files:[windows,mount],training:{config:mount}};
+ assert.deepEqual(scientificSpec({parameters,steps}).inputs,{'input.yaml':mount});
+ assert.throws(()=>scientificSpec({parameters:{...parameters,files:[mount,'/mnt/c/JOB/input.yaml']},steps}),/输入文件名重复或无效/);
+ records.save({...task,parameters,steps});
+ const edited=records.edit({id:task.id,changes:{'training.config':changed}});
+ assert.deepEqual(edited.parameters.files,[changed]);
 });
 
 test('Review preserves selected files while permitting only generated owned-input additions',()=>{

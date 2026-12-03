@@ -12,3 +12,5 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - playwright-core@1.65.0
   - playwright@1.65.0
+patchedDependencies:
+  monaco-editor@0.52.2: patches/monaco-editor@0.52.2.patch

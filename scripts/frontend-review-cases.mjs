@@ -36,11 +36,19 @@ export async function frontendReviewCases({check,out}){
 
  await check('review-fixes-run-draft-navigation-offline-reload',async page=>{
   await app(page);
-  await page.getByLabel('计算名称',{exact:true}).fill('Unsubmitted local review');
-  await page.locator('[data-field="temperature"] input').fill('325');
+  const name=page.getByLabel('计算名称',{exact:true}),temperature=page.locator('[data-field="temperature"] input');
+  await name.scrollIntoViewIfNeeded();
+  await captureTransition(page,{from:'work.review',to:'work.review',button:'名称 / 计算环境 / GPU / 时长 / 科学参数',action:async()=>{
+   await name.fill('Unsubmitted local review');await temperature.fill('325');
+   assert.equal(await name.inputValue(),'Unsubmitted local review');assert.equal(await temperature.inputValue(),'325');
+   await page.getByTestId('run-review-draft').getByText(/尚未提交/).waitFor();
+  }});
   await page.getByTestId('navigate-runs').click();
-  await page.locator('.job-record-open').filter({hasText:'Fixture run'}).click();
-  await page.getByTestId('task-review').waitFor();
+  const row=page.locator('.job-record-open').filter({hasText:'Fixture run'});await row.scrollIntoViewIfNeeded();
+  await captureTransition(page,{from:'app.runs',to:'work.review',button:'本地运行条目',action:async()=>{
+   assert.equal(await row.count(),1);await row.click();await page.getByTestId('task-review').waitFor();
+   assert.equal(await name.inputValue(),'Unsubmitted local review');
+  }});
   assert.equal(await page.getByLabel('计算名称',{exact:true}).inputValue(),'Unsubmitted local review');
   assert.equal(await page.locator('[data-field="temperature"] input').inputValue(),'325');
   await page.evaluate(()=>{window.__test.offline=true;});
@@ -53,7 +61,9 @@ export async function frontendReviewCases({check,out}){
   assert.equal(await page.getByLabel('计算名称',{exact:true}).inputValue(),'Unsubmitted local review');
   assert.equal(await page.locator('[data-field="temperature"] input').inputValue(),'325');
   assert.match(await page.getByTestId('task-review').innerText(),/尚未提交/);
-  await noExecution(page);await snapshot(page,'review-fixes-retained-draft');
+  await noExecution(page);await name.scrollIntoViewIfNeeded();
+  await captureState(page,'work.review','打开同一份本地待审阅草稿；保留手工参数，未发出验证或提交。');
+  await snapshot(page,'review-fixes-retained-draft');
  });
 
  await check('review-fixes-run-draft-worker-scope-and-discard',async page=>{
@@ -123,7 +133,7 @@ export async function frontendReviewCases({check,out}){
   await cancel.click();await dialog.getByText(/Original local job · /).waitFor();
   await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});assert.deepEqual(await cancellations(),[]);
   await cancel.click();await page.getByTestId('confirm-local-run-cancel').click();
-  await page.getByText('Original process identity is unconfirmed.',{exact:true}).waitFor();
+  await page.getByText(/^Original process identity is unconfirmed\.\s*\[[^\]\s]+@run\.cancel\]$/).waitFor();
   assert.deepEqual(await cancellations(),[{run_id:'local-cancel-fixture'}]);
   await page.getByRole('button',{name:'核对停止状态',exact:true}).waitFor();
  });
@@ -340,6 +350,13 @@ export async function frontendReviewCases({check,out}){
   await page.getByTestId('resource-tool-discuss').click();
   assert.equal(await page.evaluate(()=>window.__test.toolDiscussions.at(-1).candidate.path),'/project/existing/analyze.sh');
   await captureTransition(page,{from:'app.rt.existing',to:'app.rt.custom',button:'接入其他软件',action:async()=>{await page.getByTestId('resource-tool-custom').click();await page.getByTestId('resource-tool-choose-program').waitFor();}});
+  const manual=page.getByTestId('resource-tool-manual'),openManual=manual.locator('summary');
+  await captureTransition(page,{from:'app.rt.custom',to:'app.rt.manual',button:'手动填写工具配置',action:async()=>{
+   assert.equal(await openManual.count(),1);await openManual.click();
+   await manual.getByText('运行接口与最小测试',{exact:true}).waitFor();
+   assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>/^tools\.resource\.(plan|start)$/.test(call.method)).length),0);
+  }});
+  await openManual.click();
   await page.getByTestId('resource-tool-choose-program').click();
   await page.getByTestId('resource-tool-choose-manual').click();
   await page.getByTestId('resource-tool-discuss').click();

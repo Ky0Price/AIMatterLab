@@ -16,6 +16,7 @@ import Notice from '../../ui/Notice';
 import {t} from '../../ui/i18n';
 import {providerNames} from '../conversations/provider-account.mjs';
 import {serviceErrorMessage,serviceRejectedCode} from '../terminal/ssh-service-presentation';
+import SshServiceWorkspaceRecovery from './SshServiceWorkspaceRecovery';
 import './compute-resource-console.css';
 
 interface Props {
@@ -311,6 +312,8 @@ function ResourceDetail({resource,snapshot,initialProjectId,running,stale,run,co
         {resource.kind==='wsl' && resource.localGeneration && resource.foregroundEpoch == null && <small>{t('独立服务连接')}</small>}
         {resource.kind==='wsl' && link && <Button variant="ghost" data-control="danger" className="compute-console-danger" disabled={running||busy} disabledReason={runningHint} onClick={openDisconnect}>{t('断开服务连接')}</Button>}
         {resource.kind==='ssh' && resource.current && active && !!ssh && !!resource.managedId && !preparing && resource.service.status!=='online' && <button type="button" className="text-button" disabled={running} onClick={()=>void run('compute.console-prepare-service',()=>typed('compute.managed.configureService',ssh),'已核对作业服务')}>{t('准备作业服务')}</button>}
+        {resource.kind==='ssh'&&resource.current&&active&&ssh&&resource.managedId&&resource.service.status!=='online'&&<SshServiceWorkspaceRecovery
+          key={JSON.stringify(ssh)} target={ssh} resourceName={resource.name} entry="prepare" disabled={running||preparing}/>}
         {resource.kind==='ssh' && resource.current && active && resource.service.status!=='online' && <button type="button" className="text-button" onClick={()=>onConfigure('service')}>{t('服务配置')}</button>}
       </LinkCard>
     </div>

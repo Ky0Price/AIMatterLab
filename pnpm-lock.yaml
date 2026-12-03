@@ -4,13 +4,16 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  monaco-editor@0.52.2: 14f64fac1455f5500c22a791ec2a941d129958f8ff269c152442c3cbff266f97
+
 importers:
 
   .:
     dependencies:
       '@monaco-editor/react':
         specifier: 4.7.0
-        version: 4.7.0(monaco-editor@0.52.2)(react-dom@19.0.0(react@19.0.0))(react@19.0.0)
+        version: 4.7.0(monaco-editor@0.52.2(patch_hash=14f64fac1455f5500c22a791ec2a941d129958f8ff269c152442c3cbff266f97))(react-dom@19.0.0(react@19.0.0))(react@19.0.0)
       '@xterm/addon-fit':
         specifier: 0.10.0
         version: 0.10.0(@xterm/xterm@5.5.0)
@@ -28,7 +31,7 @@ importers:
         version: 0.468.0(react@19.0.0)
       monaco-editor:
         specifier: 0.52.2
-        version: 0.52.2
+        version: 0.52.2(patch_hash=14f64fac1455f5500c22a791ec2a941d129958f8ff269c152442c3cbff266f97)
       pdfjs-dist:
         specifier: 6.5.438
         version: 6.5.438
@@ -10813,10 +10816,10 @@ snapshots:
     dependencies:
       state-local: 1.0.7
 
-  '@monaco-editor/react@4.7.0(monaco-editor@0.52.2)(react-dom@19.0.0(react@19.0.0))(react@19.0.0)':
+  '@monaco-editor/react@4.7.0(monaco-editor@0.52.2(patch_hash=14f64fac1455f5500c22a791ec2a941d129958f8ff269c152442c3cbff266f97))(react-dom@19.0.0(react@19.0.0))(react@19.0.0)':
     dependencies:
       '@monaco-editor/loader': 1.7.0
-      monaco-editor: 0.52.2
+      monaco-editor: 0.52.2(patch_hash=14f64fac1455f5500c22a791ec2a941d129958f8ff269c152442c3cbff266f97)
       react: 19.0.0
       react-dom: 19.0.0(react@19.0.0)
 
@@ -12409,7 +12412,7 @@ snapshots:
     dependencies:
       minimist: 1.2.8
 
-  monaco-editor@0.52.2: {}
+  monaco-editor@0.52.2(patch_hash=14f64fac1455f5500c22a791ec2a941d129958f8ff269c152442c3cbff266f97): {}
 
   ms@2.0.0: {}
 

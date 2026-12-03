@@ -210,8 +210,9 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
     return titleReviews.dispatch(provider,params,providerRpc,{includeCurrentName:!definitionOnlyTurn&&!terminalOnly});
    }
    const receipt=await providerRpc(params);
-   if(method==='turn/steer'&&!definitionOnlyTurn&&receipt?.turnId===params.expectedTurnId){
-    capability();recordUser();
+   if(method==='turn/steer'&&!definitionOnlyTurn&&receipt?.turnId&&receipt.turnId===params.expectedTurnId){
+    capability();
+    if(agents.activeTurn?.(provider,params.threadId)===receipt.turnId)recordUser();
    }
    return receipt;
   };

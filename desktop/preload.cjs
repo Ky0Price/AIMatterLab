@@ -21,6 +21,7 @@ for(const name of [
  'agent.cli.inspect','agent.cli.choose','agent.cli.install','agent.cli.cancel',
  'models.profiles.list','models.profiles.save','models.profiles.remove','models.profiles.discover','models.profiles.test',
  'diagnostics.performance','diagnostics.frontendError',
+ 'frontendFsm.read','frontendFsm.edit','frontendFsm.activate',
  'conversation.history.page','conversation.history.directory','conversation.history.locate','conversation.history.detail','conversation.history.inputs','conversation.history.search','conversation.history.archive',
  'task.roadmap.edit','task.roadmap.preview','task.roadmap.confirm','task.roadmap.list','task.roadmap.snapshot','task.roadmap.evidence',
  'compute.profiles.remove',

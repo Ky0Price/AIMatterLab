@@ -23,6 +23,7 @@ const graph={version:2,mode:'metad',parameter_format:'structured-v1',settings:{}
  connection('first','value','collect','value'),connection('collect','cv','bias','cv'),connection('second','value','collect','value'),
  connection('collect','cv','output','cv'),connection('third','value','collect','value'),connection('bias','bias','output','bias')
 ]};
+export {catalog as pygasAuditCatalog,graph as pygasAuditGraph};
 
 async function mount(page,{blockedBias=false}={}){
  await page.evaluate(({catalog,graph,blockedBias})=>{

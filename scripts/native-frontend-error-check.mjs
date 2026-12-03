@@ -77,6 +77,8 @@ function nativeCheck(config) {
  app.once('browser-window-created', (_event, window) => {
   owner = window;
   owner.show = () => {};
+  owner.setContentSize(1440, 900);
+  owner.webContents.setBackgroundThrottling(false);
   owner.webContents.on('preload-error', (_event, _preload, error) => finish(error));
   owner.webContents.on('render-process-gone', (_event, details) => finish(Error(details.reason)));
   owner.webContents.once('did-finish-load', () => void check().then(() => finish(), finish));
@@ -84,19 +86,26 @@ function nativeCheck(config) {
 
  const evaluate = source => owner.webContents.executeJavaScript(source, true);
  async function until(label, inspect) {
-  while (!finished) {
+  receipt.waitingFor = label;
+  save();
+  const deadline = Date.now() + 15000;
+  while (!finished && Date.now() < deadline) {
    const value = await inspect();
    if (value) return value;
    await new Promise(resolve => setTimeout(resolve, 40));
   }
-  throw Error('Stopped while waiting for ' + label);
+  throw Error('Timed out while waiting for ' + label);
  }
  function click(selector, label) {
-  return evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].some(node => {
-   if (!node.getClientRects().length || node.matches(':disabled,[aria-disabled=true]') ||
-     (${JSON.stringify(label ?? null)} !== null && node.textContent.trim() !== ${JSON.stringify(label ?? null)})) return false;
-   node.click();return true;
-  })`);
+  const exact = JSON.stringify(label ?? null);
+  return evaluate(`(() => {
+   const nodes = [...document.querySelectorAll(${JSON.stringify(selector)})].filter(node => node.getClientRects().length &&
+     getComputedStyle(node).visibility === 'visible' && !node.matches(':disabled,[aria-disabled=true]') &&
+     (${exact} === null || node.textContent.trim() === ${exact}));
+   if (nodes.length > 1) throw Error('Ambiguous visible diagnostic test control');
+   if (nodes.length !== 1) return false;
+   nodes[0].click();return true;
+  })()`);
  }
  async function toast(edgeId) {
   const reference = references(edgeId);
@@ -109,7 +118,7 @@ function nativeCheck(config) {
    return {reference:id.textContent, raw:details.querySelector('pre').textContent};
   })()`));
  }
- function record(name, details = {}) { receipt.checks.push({name, ...details});save(); }
+ function record(name, details = {}) { delete receipt.waitingFor;receipt.checks.push({name, ...details});save(); }
 
  async function check() {
   const digest = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -122,7 +131,8 @@ function nativeCheck(config) {
   assert.equal(app.getPath('userData'), config.profile);
   assert.equal(app.getVersion(), config.version);
   await until('real renderer', () => evaluate("typeof window.studio?.invoke==='function' && typeof window.require==='undefined' && !!document.querySelector('.shell')"));
-  record('secure renderer with production preload', {renderer});
+  const geometry=await evaluate("({width:innerWidth,height:innerHeight,sidebarExpanded:!document.querySelector('#workspace-sidebar')?.hidden})");
+  record('secure renderer with production preload', {renderer,geometry});
 
   await until('theme action', () => click('button[aria-label="切换主题"]'));
   await until('pending theme IPC', () => pending.has('theme'));

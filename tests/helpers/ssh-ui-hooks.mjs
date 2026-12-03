@@ -26,7 +26,9 @@ export function sshUiHarness(file,{props={},invoke}={}){
     if(currentProps.workspacePreviewError)throw currentProps.workspacePreviewError;
     return currentProps.workspacePreview||{...ref,status:'confirmed',account:'worker',hostname:'fixture',root:'/fixture/AIMatterLab'};
   }};
-  if(name==='../../api/compute-resources')return {managedSshServices:{status:async data=>{
+  if(name==='../../api/compute-resources')return {resourceWorkspaces:{
+    preview:data=>call('compute.resourceWorkspace.preview',data),confirm:data=>call('compute.resourceWorkspace.confirm',data),cancel:data=>call('compute.resourceWorkspace.cancel',data),
+  },managedSshServices:{update:data=>call('compute.managed.updateService',data),status:async data=>{
     calls.push({method:'compute.managed.serviceStatus',data});
     return currentProps.managedService||{...data,...await invoke('compute.sshService.status',{connectionId:data.connectionId})};
   }}};

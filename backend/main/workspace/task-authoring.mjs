@@ -1,5 +1,6 @@
 import {linuxPath} from "../../../contracts/transport-policy.mjs";
 import {normalizeSteps,parameterValue} from "../../../contracts/workflows/task-fields.mjs";
+import {workflowReferenceKeys} from '../../../contracts/workflows/task-input-fields.mjs';
 
 import {isDeepStrictEqual as equal} from 'node:util';
 import {actualAuthoringWorker,assertTaskWorker,sameWorkerBinding,taskWorkerSource,unboundWorkflow} from "../../../contracts/compute/task-worker-binding.mjs";
@@ -27,7 +28,9 @@ export function explicitScientificInputs(text='',mapPath=linuxPath){
 // Only desktop-recorded human file edits authorize importing an external asset.
 export function selectedInputs(task){
  const fields=normalizeSteps(task.steps||[],task.parameters||{},[]).flatMap(step=>step.fields||[]),selected=[];
+ const references=workflowReferenceKeys(task.steps,task.parameters?.engine);
  for(const field of fields){
+  if(references.has(field.key))continue;
   const receipt=task.manualInputs?.[field.key],value=parameterValue(task.parameters,field.key);
   if(!receipt||receipt.type!==field.type||!['file','files'].includes(field.type)||JSON.stringify(receipt.value)!==JSON.stringify(value))continue;
   const values=field.type==='files'?value:[value];if(!Array.isArray(values))continue;
@@ -57,10 +60,23 @@ async function ensureTaskAuthoringValue(records,worker,{provider,threadId,taskId
  const connection=worker.connection,epoch=worker.connectionEpoch,identity=actualAuthoringWorker(worker),scope=value=>[value?.projectId,value?.environmentId,value?.inputRoot,value?.workerBinding];let expectedAuthoring=scope(task.authoring);
  const guard=()=>{assertCurrent();const latest=records.read(task.id);if(worker.connection!==connection||worker.connectionEpoch!==epoch||!equal(identity,actualAuthoringWorker(worker))||latest.provider!==provider||latest.threadId!==threadId||records.deleted(provider,threadId)||records.bound(provider,threadId)?.id!==task.id||latest.workspace?.id!==task.workspace?.id||latest.workspaceChoice!==task.workspaceChoice||!equal(scope(latest.authoring),expectedAuthoring))throw Error('流程来源或连接已变化，请核对原流程；本次结果未关联到新上下文。');assertTaskWorker(latest,worker);if(latest.authoring?.workerBinding&&!sameWorkerBinding(latest.authoring.workerBinding,worker))throw Error('请恢复此流程原始编写服务，不能替换来源。');};
  const request=async(...args)=>{guard();const value=await worker.request(...args);guard();return value;};guard();
- const selections=selectedInputs(task),mentioned=allowExplicitInputs?explicitScientificInputs(text,value=>value):[];
+ const selections=selectedInputs(task),referencePaths=new Set(),referenceKeys=workflowReferenceKeys(task.steps,task.parameters?.engine);
+ if(referenceKeys.size){
+  const actualPaths=new Set([...selections.map(selection=>selection.path),...(Array.isArray(task.parameters?.files)?task.parameters.files:[])].map(path=>{
+   try{return linuxPath(path);}catch{return path;}
+  }));
+  for(const key of referenceKeys){
+   const value=parameterValue(task.parameters,key);
+   for(const path of Array.isArray(value)?value:[value]){
+    try{const resolved=linuxPath(path);if(!actualPaths.has(resolved))referencePaths.add(resolved);}catch{}
+   }
+  }
+ }
+ const shouldImport=path=>{if(!referencePaths.size)return true;try{return !referencePaths.has(linuxPath(path));}catch{return true;}};
+ const mentioned=allowExplicitInputs?explicitScientificInputs(text,value=>value).filter(shouldImport):[];
  const desktopInputs=worker.identity?.kind==='ssh'?[...new Set([...mentioned,...selections.map(value=>value.source)].filter(value=>/^[A-Za-z]:[\\/]/.test(value)))]:[];
  const desktopMounts=new Set(desktopInputs.map(linuxPath));
- const approved=[...new Set([...(task.authoring?.pendingInputs||[]),...selections.map(value=>value.path),...mentioned.map(linuxPath)])].filter(value=>!desktopMounts.has(value)),pending=task.workspaceChoice==='pending';
+ const approved=[...new Set([...(task.authoring?.pendingInputs||[]),...selections.map(value=>value.path),...mentioned.map(linuxPath)])].filter(value=>!desktopMounts.has(value)&&shouldImport(value)),pending=task.workspaceChoice==='pending';
  const context=await request('POST','/api/authoring/context',{workspace_id:task.id,project_id:task.authoring?.projectId||task.projectId||records.conversation(provider,threadId)?.projectId,name:task.name,structure_paths:!pending&&!task.workspace&&allowExplicitInputs?explicitStructures(text).filter(path=>approved.includes(path)):[],selected_paths:!pending&&!task.workspace?approved:[]});
  if(desktopInputs.length)context.desktop_paths=desktopInputs;
  // Automatic workflow imports create independent inputs. Only the manual importer chooses links.
@@ -73,7 +89,13 @@ async function ensureTaskAuthoringValue(records,worker,{provider,threadId,taskId
   const replace=source=>{const item=owned.find(item=>item.source===source);return item&&mapping.has(item.path)?mapping.get(item.path):source;};
   const next=Array.isArray(value)?value.map(replace):replace(value);if(JSON.stringify(value)!==JSON.stringify(next))changes[key]=next;
  }
- for(const field of normalizeSteps(latest.steps||[],latest.parameters||{},[]).flatMap(step=>step.fields||[])){const value=parameterValue(latest.parameters,field.key);if(field.type==='file'&&mapping.has(value)&&mapping.get(value)!==value)changes[field.key]=mapping.get(value);if(field.type==='files'&&Array.isArray(value)&&value.some(source=>mapping.has(source)&&mapping.get(source)!==source))changes[field.key]=value.map(source=>mapping.get(source)||source);}
+ const retainedReferences=workflowReferenceKeys(latest.steps,latest.parameters?.engine);
+ for(const field of normalizeSteps(latest.steps||[],latest.parameters||{},[]).flatMap(step=>step.fields||[])){
+  if(retainedReferences.has(field.key))continue;
+  const value=parameterValue(latest.parameters,field.key);
+  if(field.type==='file'&&mapping.has(value)&&mapping.get(value)!==value)changes[field.key]=mapping.get(value);
+  if(field.type==='files'&&Array.isArray(value)&&value.some(source=>mapping.has(source)&&mapping.get(source)!==source))changes[field.key]=value.map(source=>mapping.get(source)||source);
+ }
  if(latest.workspace?.id!==task.workspace?.id||latest.workspaceChoice!==task.workspaceChoice)throw Error('工作区已切换，请重新读取当前流程');
  guard();if(Object.keys(changes).length)records.edit({id:task.id,changes});
  guard();const fresh=records.read(task.id);fresh.projectId=context.project.id;fresh.authoring={...(fresh.authoring?.projectId===context.project.id&&fresh.authoring?.environmentId===context.environment_id&&fresh.authoring?.inputRoot===context.input_root?fresh.authoring:{}),pendingInputs:pending?approved:[],workspacePending:pending,workerBinding:identity,workspaceLayout:task.workspace?{directories:task.workspace.directories,rule:'Use the software directories for new inputs; keep existing pyGAS graph contracts intact.'}:null,projectId:context.project.id,inputRoot:context.input_root,environmentId:context.environment_id,authoringOnly:!!context.project.authoring_only,imports:[...(fresh.authoring?.imports||[]),...(context.imports||[])].filter((value,index,all)=>all.findIndex(item=>item.source===value.source&&item.sha256===value.sha256)===index).slice(-128)};guard();records.save(fresh);expectedAuthoring=scope(fresh.authoring);

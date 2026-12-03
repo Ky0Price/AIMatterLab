@@ -45,6 +45,10 @@ def validate_task(data):
                 raise ValueError("Invalid parameter field")
             fields.add(field["key"])
             if "advanced" in field and type(field["advanced"]) is not bool:raise ValueError("Invalid advanced flag")
+            if "reference_only" in field and (type(field["reference_only"]) is not bool
+                    or field["type"] not in ("file", "files")
+                    or (field["reference_only"] and not field["key"].startswith(("provenance.", "references.")))):
+                raise ValueError("Reference-only flag requires a file field under provenance or references")
             if "default" in field:
                 value=field["default"]
                 if value is not None and type(value) not in (str,int,float,bool):raise ValueError("Scalar default required")

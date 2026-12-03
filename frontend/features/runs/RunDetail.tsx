@@ -28,6 +28,8 @@ import RunOrigin from './RunOrigin';
 const terminal=(status:string)=>['succeeded','failed','cancelled'].includes(status);
 const cancellable=(status:string,bound:boolean)=>status==='queued'||status==='running'||status==='unknown'&&!bound;
 const initialResumeParameters='{}';
+const localSubmissionsAwaitingStatus=new Set<string>();
+const unsubmittedRun=(status:string)=>status==='draft'||status==='ready';
 type ResumeDiscard={identity:string;raw:string};
 type RunArtifactList={run:string;artifacts:unknown[]};
 type RunArtifactFile={offset:number;size:number;text?:string;image?:string};
@@ -47,7 +49,7 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
  const [image,setImage]=useState(''),[analysis,setAnalysis]=useState<any>(null);
  const [logEvidenceRange,setLogEvidenceRange]=useState<EvidenceLineRange|null>(null),[fileEvidenceRange,setFileEvidenceRange]=useState<EvidenceLineRange|null>(null);
   const [resume,setResume]=useState<string|null>(null),[resumeParameters,setResumeParameters]=useState(initialResumeParameters),[working,setWorking]=useState(false);
-  const [lock,setLock]=useState(''),[loadingFile,setLoadingFile]=useState(false),[fileError,setFileError]=useState(''),[fileRange,setFileRange]=useState<{offset:number;size:number}|null>(null),[actionMessage,setActionMessage]=useState('');
+  const [loadingFile,setLoadingFile]=useState(false),[fileError,setFileError]=useState(''),[fileRange,setFileRange]=useState<{offset:number;size:number}|null>(null),[actionMessage,setActionMessage]=useState('');
  const fileSeq=useRef(0),previewSeq=useRef(0),resumeAttempt=useRef<{key:string;parameters:Record<string,unknown>}|null>(null),cachedResume=useRef<string|null>(null);
  const workflowBound=run.studio_workflow_binding!==undefined,workflowRunRef=useRef({bound:workflowBound,id:run.id,status:run.status,superseded:!!run.superseded_by});workflowRunRef.current={bound:workflowBound,id:run.id,status:run.status,superseded:!!run.superseded_by};
   const [resumePending,setResumePending]=useState(false),[resumeIssue,setResumeIssue]=useState<{identity:string;raw:string|null}|null>(null);
@@ -58,7 +60,7 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
  const sourceEpoch=useRef(0);
  const runRequest=<T,>(name:string,data:unknown)=>api<T>('POST','/api/run/'+name,data,undefined,expectedSourceId);
   const actionRevision=JSON.stringify([identity,run.action_revision,run.name,run.action_revision===undefined?run.updated_at:undefined,run.status,run.engine,run.gpu,run.max_seconds,run.inputs,run.parameters,run.cancellation,run.studio_workflow_binding]);
-  const latestAction=useRef({revision:actionRevision,lock});latestAction.current={revision:actionRevision,lock};
+  const latestAction=useRef(actionRevision);latestAction.current=actionRevision;
   const legacyResumeKey='studio.resume.'+run.id;
   const resumeStorageKey=sourceScope?'studio.resume.v2.'+identity:legacyResumeKey;
   const [legacyResume,setLegacyResume]=useState<{identity:string;raw:string}|null>(null);
@@ -138,7 +140,21 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
   return()=>{disposed=true;reader.dispose();if(logReader.current===reader)logReader.current=null;};
  },[identity,workflowBound]);
  useEffect(()=>{if(!connected||!terminal(run.status))terminalLogRead.current=false;logReader.current?.setConnected(connected&&!terminalLogRead.current);},[connected,run.status]);
- useEffect(()=>{if(run.status!=='ready')setLock('');},[run.status]);
+ useEffect(()=>{if(!unsubmittedRun(run.status))localSubmissionsAwaitingStatus.delete(identity);},[identity,run.status]);
+ const awaitingSubmission=unsubmittedRun(run.status)&&localSubmissionsAwaitingStatus.has(identity);
+ function ownsObservedRun(observed:Run){
+  return observed?.id===run.id&&observed.project_id===run.project_id&&observed.environment_id===run.environment_id&&observed.directory===run.directory;
+ }
+ function checkOriginalSubmission(){
+  const epoch=sourceEpoch.current;
+  void auxiliaryAction(tr('正在核对运行状态…'),async()=>{
+   const observed=await runRequest<Run&{submit_attempted?:boolean}>('status',{run_id:run.id});
+   if(!mounted.current||sourceEpoch.current!==epoch||collection.current.identity!==identity||!viewActiveRef.current||!connectedRef.current||readOnlyRef.current)return;
+   if(!ownsObservedRun(observed))throw Error(tr('提交响应与当前输入版本不匹配，请核对原作业。'));
+   if(unsubmittedRun(observed.status)&&!observed.submit_attempted)localSubmissionsAwaitingStatus.delete(identity);
+   await onRefresh();
+  });
+ }
  const actionEdges={validate:'run.validate',submit:'run.submit',cancel:'run.cancel',reconcile:'run.reconcile-stop'} satisfies Record<string,OperationId>;
  async function action(name:keyof typeof actionEdges){
   const confirms=name==='submit'||name==='cancel';
@@ -146,9 +162,9 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
    const current=workflowRunRef.current;
    if(readOnlyRef.current||!mounted.current||!connectedRef.current||workingRef.current||collection.current.identity!==identity||current.id!==run.id)return false;
    if(current.bound&&name!=='cancel')return false;
-   if(confirms&&(!viewActiveRef.current||latestAction.current.revision!==actionRevision))return false;
+   if(confirms&&(!viewActiveRef.current||latestAction.current!==actionRevision))return false;
    if(name==='cancel')return cancellable(current.status,current.bound);
-   return name!=='submit'||latestAction.current.lock!==run.id&&!current.superseded&&['draft','ready'].includes(current.status);
+   return name!=='submit'||!localSubmissionsAwaitingStatus.has(identity)&&!current.superseded&&unsubmittedRun(current.status);
   };
   if(askingAction.current||!allowed())return;
   if(confirms){
@@ -167,7 +183,7 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
   const epoch=sourceEpoch.current,current=()=>mounted.current&&workingRef.current===flight&&collection.current.identity===identity&&
    (!expectedSourceId||sourceEpoch.current===epoch&&connectedRef.current&&!readOnlyRef.current);
   try{
-   if(name==='submit')setLock(run.id);
+   if(name==='submit')localSubmissionsAwaitingStatus.add(identity);
    const result=await runRequest<Run>(name,{run_id:run.id,...confirms?observedRunRevision(run.action_revision):{}});
    if(!current())return;
    const message=result.reconciliation?.message||result.cancellation?.message||'';
@@ -178,10 +194,10 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
   }catch(e){
    if(!current())return;onError(markOperationError(actionEdges[name],e));
    if(name==='submit'){
-    try{const latest=await runRequest<Run>('status',{run_id:run.id});if(current()&&latest.status==='ready')setLock('');}catch{}
+    try{const latest=await runRequest<Run>('status',{run_id:run.id});if(current()&&ownsObservedRun(latest)&&!unsubmittedRun(latest.status))setActionMessage(tr('已读取原作业状态，请查看运行记录。'));}catch{}
    }
    if(confirms&&current())await onRefresh();
-  }finally{if(workingRef.current===flight){workingRef.current=null;if(mounted.current&&workflowRunRef.current.id===run.id){setWorking(false);if(name==='submit')setLock(current=>current===run.id?'':current);}}}
+  }finally{if(workingRef.current===flight){workingRef.current=null;if(mounted.current&&workflowRunRef.current.id===run.id)setWorking(false);}}
  }
  async function collect(manual=true){
   const observed=collection.current;if(!mounted.current||!connectedRef.current||observed.identity!==identity||observed.pending||!manual&&observed.loaded)return;
@@ -307,10 +323,14 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
    {typeof corruptResume==='string'&&<><Disclosure summary={<>{tr('查看本地续算记录')}</>}><pre>{corruptResume}</pre></Disclosure><Button  disabled={working||!viewActive} onClick={()=>openResumeDiscard(corruptResume)}>{tr('已核对，清除损坏记录')}</Button></>}
   </Notice>}
   {actionMessage&&<Notice compact  >{actionMessage}</Notice>}
+  {awaitingSubmission&&!working&&<Notice compact severity="warning" data-testid="local-submission-unconfirmed"
+   action={<Button disabled={readOnly||!viewActive||!connected||auxiliary?.identity===identity} onClick={checkOriginalSubmission}>{tr('核对原记录')}</Button>}>
+   {tr('提交响应未确认，请核对原作业；不会自动重提。')}
+  </Notice>}
   <LoadingState busy={working||previewLoading?.identity===identity&&previewLoading.sequence===previewSeq.current||auxiliary?.identity===identity||loadingFile&&!['产物','结构'].includes(tab)} label={working?workingLabel:auxiliary?.identity===identity?auxiliary.label:previewLoading?.identity===identity&&previewLoading.sequence===previewSeq.current?tr('正在读取结构预览…'):tr('正在读取文件…')}/>
   <div className="run-actions">
    {!workflowBound&&['draft','ready'].includes(run.status)&&<><Button  disabled={readOnly||!connected||working||!['draft','ready'].includes(run.status)} onClick={()=>void action('validate')}><ShieldCheck size={14}/>{tr("验证")}</Button>
-   <Button variant="primary"  disabled={readOnly||!connected||working||!['draft','ready'].includes(run.status)||!!run.superseded_by||lock===run.id} onClick={()=>void action('submit')}><Play size={14}/>{tr("提交计算")}</Button></>}
+   <Button variant="primary" disabled={readOnly||!connected||working||!!run.superseded_by||awaitingSubmission} onClick={()=>void action('submit')}><Play size={14}/>{tr("提交计算")}</Button></>}
    {!readRun&&run.engine.startsWith('nep.')&&<Button  disabled={!connected} onClick={readEvaluation}>{tr("评估指标")}</Button>}
    {cancellable(run.status,workflowBound)&&<Button variant="danger" disabled={readOnly||!connected||working} onClick={()=>void action('cancel')}><Square size={13}/>{tr("取消")}</Button>}
    {!workflowBound&&run.status==='unknown'&&<Button  disabled={readOnly||!connected||working} onClick={()=>void action('reconcile')}>{tr('核对停止状态')}</Button>}

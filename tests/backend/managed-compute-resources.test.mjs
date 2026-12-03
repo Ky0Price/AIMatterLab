@@ -911,13 +911,13 @@ test('human first-use setup opens one private service on its published host with
  await assert.rejects(manager.configureService({...ref,connectionId:'conn-B'}),/resource_unavailable/);
 });
 
-for(const mode of ['legacy','breaking','newer'])test('hosted reuse checks '+mode+' worker evidence before an explicit in-place update',async t=>{
- const breaking=mode==='breaking',newer=mode==='newer';
+for(const mode of ['legacy','missing-manifest','breaking','late-format','newer'])test('hosted reuse checks '+mode+' worker evidence before an explicit in-place update',async t=>{
+ const breaking=mode==='breaking',lateFormat=mode==='late-format',missingManifest=mode==='missing-manifest',newer=mode==='newer';
  const f=fixture(t), ref={connectionId:'conn-A',profileId:'A',profileVersion:1}, calls=[];
  const a='a'.repeat(64),b='b'.repeat(64),hostIdentity={hostname:'fixture',uid:1000,machineId:'fixture-id'};
  let unfinished=true;
- const health=hash=>({name:'gpu-sampling-studio',execution_policy:'desktop-review-v1',root:'/fixture/data',port:34567,...breaking&&hash===a?{job_record_schema:2,job_activity_schema:1}:{},
-  runtime:'/fixture/data/runtimes/'+hash.slice(0,20),runtimeId:hash.slice(0,20),runtimeManifestSha256:hash,hostIdentity});
+ const health=hash=>({name:'gpu-sampling-studio',execution_policy:'desktop-review-v1',root:'/fixture/data',port:34567,...hash===a&&(breaking||lateFormat)?{job_record_schema:2,...breaking&&{job_activity_schema:1}}:{},
+  runtime:'/fixture/data/runtimes/'+hash.slice(0,20),runtimeId:hash.slice(0,20),...!missingManifest||hash!==a?{runtimeManifestSha256:hash}:{},hostIdentity});
  const channel=(hash,id)=>({...ref,serviceId:id,status:'connected',serviceActive:true,channelKind:'private',
   service:{...health(hash),...(newer&&hash===a)?{worker_package_version:'0.20.0'}:{}}});
  let registered=health(a), observed=channel(a,'service-old');
@@ -926,7 +926,7 @@ for(const mode of ['legacy','breaking','newer'])test('hosted reuse checks '+mode
   serviceState:async()=>observed,
   async closeService(data){assert.equal(data.serviceId,'service-old');calls.push('close');return observed={...ref,status:'disconnected',serviceActive:false};},
   async openService(data,bootstrap){assert.equal(data.connectionId,ref.connectionId);assert.equal(bootstrap.payload.expected_runtime_id,b.slice(0,20));
-   calls.push('update');observed=channel(b,'service-new');},
+   calls.push('update');observed=lateFormat?{...ref,status:'failed',serviceActive:false,error:{code:'job_format_requires_finished_tasks',phase:'starting_worker'}}:channel(b,'service-new');},
   async privateServiceRequest(value){
    if(value.target==='/api/maintenance/job-activity')return {status:200,data:{job_record_schema:2,unfinished}};
    if(value.target==='/api/runs')return {status:200,data:[{id:'owned-job',status:'running'}]};
@@ -940,7 +940,7 @@ for(const mode of ['legacy','breaking','newer'])test('hosted reuse checks '+mode
  await manager.publish(ref);await manager.refreshService({connectionId:ref.connectionId});
  const check=await manager.serviceStatus(ref);
  const release={remoteVersion:'0.20.0',bundledVersion:'0.13.0',order:'remote_newer'};
- assert.deepEqual(check.runtimeComparison,{status:'different',jobRecordsCompatible:!breaking,remoteRuntimeId:a.slice(0,20),remoteManifestSha256:a,
+ assert.deepEqual(check.runtimeComparison,{status:'different',jobRecordsCompatible:!breaking&&!lateFormat,remoteRuntimeId:a.slice(0,20),remoteManifestSha256:missingManifest?undefined:a,
   bundledRuntimeId:b.slice(0,20),bundledManifestSha256:b,...newer?{release}:{}});
  const request={...ref,expectedRuntimeId:a.slice(0,20),bundledRuntimeId:b.slice(0,20)};
  if(newer){
@@ -959,6 +959,13 @@ for(const mode of ['legacy','breaking','newer'])test('hosted reuse checks '+mode
  assert.deepEqual(calls,[]);
  await assert.rejects(manager.updateService({...request,expectedRuntimeId:'c'.repeat(20)}),/changed/);
  assert.deepEqual(calls,[]);
+ if(lateFormat){
+  await assert.rejects(manager.updateService(request),/job_format_requires_finished_tasks/);
+  assert.deepEqual(calls,['close','update']);
+  assert.equal(registered.runtimeId,a.slice(0,20));
+  assert.equal((await manager.serviceStatus(ref)).error.code,'job_format_requires_finished_tasks');
+  return;
+ }
  await manager.updateService(request);
  assert.deepEqual(calls,['close','update']);
  const updated=await manager.serviceStatus(ref);
@@ -1382,7 +1389,7 @@ test('a verified replacement resumes existing schedules and limits each historic
  assert.deepEqual(originalRecordSources(),[]);
 });
 
-test('configureService repairs maintenance_required or broken cache on matching host and refuses host mismatch',async t=>{
+for(const observedOffline of [false,true])test('configureService repairs maintenance_required or broken cache on matching host and refuses host mismatch'+(observedOffline?' with the original offline workspace':''),async t=>{
  const entries=new Map();
  const catalog={
   get:(kind,id)=>entries.get(kind+'\0'+id),
@@ -1412,7 +1419,8 @@ test('configureService repairs maintenance_required or broken cache on matching 
  };
  const f=fixture(t,{selectionCatalog:catalog});
  const account=f.stored.get('A').username;
- const workspace={workspaceId:'2'.repeat(64),resourceId:'1'.repeat(64),root:'/owned/A',account,hostIdentity};
+ const workspace={workspaceId:'2'.repeat(64),resourceId:'1'.repeat(64),root:'/owned/A',account,hostIdentity,
+  ...observedOffline&&{serviceObservation:{status:'offline',namespace:'A',root:base.root}}};
  const resourceWorkspace={
   assertHandoff:async()=>workspace,resolveHistoricalWorkspace:()=>workspace,
   publicWorkspace:row=>({workspaceId:row.workspaceId,root:row.root}),
@@ -1458,6 +1466,15 @@ test('configureService repairs maintenance_required or broken cache on matching 
  const ref={connectionId:'conn-A',profileId:'A',profileVersion:1};
  setup={status:'maintenance_required',reason:'runtime_missing',registration:{...base,workerPackageVersion:'0.20.0'}};
  const beforeRepair=opens.length;
+ if(observedOffline){
+  const discovered=workspace.serviceObservation;
+  workspace.serviceObservation={...discovered,root:'/different/controller-root'};
+  await assert.rejects(manager.configureService(ref),/ssh_service_registration_identity_changed/);
+  workspace.serviceObservation={status:'unknown'};
+  await assert.rejects(manager.configureService(ref),/ssh_service_discovery_unconfirmed/);
+  workspace.serviceObservation=discovered;
+  assert.equal(opens.length,beforeRepair);
+ }
  await assert.rejects(manager.configureService(ref),/ssh_service_desktop_update_available/);
  assert.equal(opens.length,beforeRepair);
  delete setup.registration.workerPackageVersion;
@@ -1478,6 +1495,17 @@ test('configureService repairs maintenance_required or broken cache on matching 
  assert.deepEqual(opens.slice(beforeFallback).map(value=>value.reuseOnly),[true]);
  assert.equal((await manager.serviceStatus(ref)).error.code,'ssh_service_desktop_update_available');
  delete setup.registration.workerPackageVersion;
+ if(observedOffline){
+  const open=f.connections.openService,blocked=opens.length;
+  f.connections.openService=async(...args)=>{
+   if(args[1].reuseOnly)state={...ref,status:'unknown',serviceActive:true};
+   return open(...args);
+  };
+  await assert.rejects(manager.configureService(ref),/managed_compute_private_service_unavailable/);
+  assert.deepEqual(opens.slice(blocked).map(value=>value.reuseOnly),[true]);
+  f.connections.openService=open;
+  state={...ref,status:'failed',serviceActive:false,error:{code:'worker_cache_invalid'}};
+ }
  const repairedCache=await manager.configureService(ref);
  assert.equal(repairedCache.serviceStatus,'ready');
  assert.equal(opens.at(-1).reuseOnly,false);

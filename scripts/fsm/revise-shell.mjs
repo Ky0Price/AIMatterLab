@@ -27,8 +27,8 @@ export function reviseShell(graph) {
   const wide='app.shell.wide',rail='app.shell.rail',compact='app.shell.compact';
   for(const [id,label,see,can] of [
     [wide,'宽窗 · 导航已展开','宽侧栏显示导航目的地和会话，标题栏左侧为收起按钮。','收起导航后可在原位置再次展开。'],
-    [rail,'宽窗 · 导航已收起','窄图标栏显示目的地，标题栏原处为展开按钮。','展开导航、打开历史会话或直接前往页面。'],
-    [compact,'窄窗 · 图标导航','窗口宽度不足 1180 像素，图标栏中提供历史会话入口。','打开历史会话、在工作区与对话间切换。']
+    [rail,'宽窗 · 导航已收起','窄图标栏显示目的地，标题栏原处为展开按钮。','展开导航、打开历史会话、连接计算资源或直接前往页面。'],
+    [compact,'窄窗 · 图标导航','窗口宽度不足 1180 像素，图标栏中提供历史会话和通用算力连接入口。','连接计算资源、打开历史会话或在工作区与对话间切换。']
   ]) shell.variants.push({id,label,see,can,src:toggle});
   function edge(owner,from,toOwner,to,button,kind,when,gain,src) {
     let e=owner.edges.find(e=>e.to===toOwner&&e.kind===kind&&e.button===button);
@@ -54,6 +54,18 @@ export function reviseShell(graph) {
     }
   }
   const connectEntry=at("aria-haspopup=\"dialog\" onClick={openComputeResources} loading={connecting}");
+  const shellConnect=shell.edges.find(e=>e.button==='连接计算资源'&&e.to===chooser.id);
+  if(!shellConnect)throw Error('Missing shell compute connection entry');
+  const railConnect=at('data-testid="rail-connect-compute"');
+  const sidebarConnect=at("'aria-label':t('连接计算资源'),onClick:openComputeResources");
+  const noPageEntry='当前可见页面未提供通用算力连接入口';
+  const openWithoutConnecting='打开通用计算资源选择器并读取保存的档案。选择资源之前不会启动登录、保存档案或提交作业。';
+  shellConnect.cases=[
+    {fromVariant:wide,toVariant:chooser.id,when:'宽侧栏已展开，'+noPageEntry+'。',gain:openWithoutConnecting,src:sidebarConnect},
+    ...[rail,compact].map(fromVariant=>({fromVariant,toVariant:chooser.id,
+      when:(fromVariant===rail?'宽窗导航已收起，':'窄窗显示图标栏，')+noPageEntry+'。',
+      gain:openWithoutConnecting,src:railConnect})),
+  ];
   edge(home,'app.home','chat.select.new','chat.select.new','新对话','nav','首页可见。','开始准备普通对话，收到选择回执后可编辑草稿。',at('data-testid="new-conversation" aria-keyshortcuts'));
   edge(home,'app.home',chooser.id,sshOnly,'连接集群','nav','工作区首页可见，入口位于「计算准备」区。','打开仅显示 SSH 的已保存连接列表。选中原档案才按对应方式登录或查看连接。',sshEntry);
   edge(home,'app.home','ops.chooser.sshEditor','ops.chooser.sshEditor','添加 SSH 集群','nav','工作区首页可见，入口位于「计算准备」区；连接默认值读取成功。','从首页直接打开新 SSH 档案表单，等待填写连接名称、SSH 主机、用户名和登录方式。保存或登录由表单内操作决定。',at('data-testid="home-configure-ssh"'));

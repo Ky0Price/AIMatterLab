@@ -1,4 +1,4 @@
-import {captureTransition} from './fsm/capture.mjs';
+import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
@@ -40,6 +40,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
   const md=page.getByTestId('roadmap-step-receipt-md');
   await md.getByText('Actual job status · Exited successfully · Exit code 0').waitFor();
   assert.match(await md.locator('.roadmap-receipt-heading').innerText(),/Failed/);
+  await captureState(page,'work.roadmap_receipt','有逐端口观测的样例作业回执区已展开。');
   const trajectory=page.getByTestId('roadmap-output-md-trajectory');
   const thermo=page.getByTestId('roadmap-output-md-thermodynamics');
   await trajectory.getByText('trajectory → coordinates · File observed').click();
@@ -85,6 +86,119 @@ export async function frontendWorkflowExperienceCases({check,out}){
   await page.waitForFunction(()=>document.activeElement?.getAttribute('data-testid')==='workflow-requirements');
   assert.match(await page.getByTestId('workflow-requirements').innerText(),/核对拟用的计算队列/);
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['task.edit','task.execute'].includes(c.method)).length),0);
+ });
+ await check('workflow-experience-training-draft-file-roles-and-stable-labels',async page=>{
+  await page.evaluate(async()=>{
+   const {normalizeSteps,setParameter}=await import('/contracts/workflows/task-fields.mjs');
+   const {bindWorkflowInputFields}=await import('/contracts/workflows/task-input-fields.mjs');
+   const train='/fixture/training/data.xyz',validation='/fixture/validation/data.xyz';
+   const oldConfig='/fixture/train/input.yaml',newConfig='/fixture/review/input-v2.yaml';
+   const fields=[
+    {key:'training.epochs',label:'训练轮数',type:'number',required:true},
+    {key:'training.cutoff',label:'邻居截断半径',type:'number',required:true},
+    {key:'training.objective',label:'训练目标',type:'text',required:true},
+    {key:'training.batch_size',label:'批量大小',type:'number',required:true},
+    {key:'training.steps',label:'训练步数',type:'number',required:true},
+    {key:'training.config',label:'训练配置',type:'file',required:true,description:'原草稿记录使用 input.yaml。'},
+    {key:'training.train_file',label:'训练数据',type:'file',required:true},
+    {key:'training.validation_file',label:'验证数据',type:'file',required:true},
+    {key:'provenance.raw_file',label:'原始数据',type:'file',required:false,reference_only:true},
+    {key:'training.required_file',label:'初始检查点',type:'file',required:true}
+   ];
+   const parameters={files:[oldConfig,train,validation],training:{epochs:8,cutoff:5,objective:'Energy and forces',batch_size:2,steps:50,
+    config:oldConfig,train_file:train,validation_file:validation,required_file:null},provenance:{raw_file:'/fixture/source/archive.xyz'},
+    optimizer:{type:'Adam',learning_rate:0.01},loss:{weights:{force:4,energy:1}}};
+   const cases={
+    old:[{id:'mixed',title:'旧草稿参数',fields}],
+    new:[{id:'inputs',title:'训练输入',fields:fields.filter(field=>field.type==='file')}]
+   };
+   const original=window.studio.invoke;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='file.choose')return newConfig;
+    if(method!=='task.edit')return original(method,data);
+    window.__test.calls.push({method,data});
+    const task=window.__test.trainingDraft;
+    if(data.id!==task.id)throw Error('Unexpected draft identity');
+    const edited=Object.entries(data.changes).reduce((current,[key,value])=>setParameter(current,key,value),task.parameters);
+    const revision=task.parameterRevision+1;
+    const bound=bindWorkflowInputFields(task.steps,edited,{previous:task.parameters,changes:data.changes});
+    const keys=JSON.stringify(edited.files)===JSON.stringify(bound.files)?Object.keys(data.changes):['files',...Object.keys(data.changes)];
+    const saved={...task,parameters:bound,parameterRevision:revision,updatedAt:revision,
+     manualEdits:{...task.manualEdits,...Object.fromEntries(keys.map(key=>[key,revision]))}};
+    window.__test.trainingDraft=saved;
+    return structuredClone(saved);
+   };
+   window.openTrainingDraft=(layout,reopen=false)=>{
+    if(!reopen)window.__test.trainingDraft={id:'training-'+layout,name:'Energy and force training',workflowVersion:2,
+     artifacts:[],updatedAt:1,parameterRevision:1,parameters:structuredClone(parameters),missingFields:['training.required_file'],
+     steps:normalizeSteps(cases[layout],parameters,['training.required_file']),review:{status:'not_run'}};
+    document.getElementById('root').style.width=innerWidth>1100?'760px':'555px';
+    return window.renderTest('AgentTaskPage',{key:layout+(reopen?'-reopened':''),task:structuredClone(window.__test.trainingDraft),
+     worker:false,environments:[],onError:error=>{throw error;},onRefresh:()=>{}});
+   };
+  });
+  for(const [width,layout] of [[1366,'new'],[1024,'old']]){
+   await page.setViewportSize({width,height:768});
+   await page.evaluate(layout=>window.openTrainingDraft(layout),layout);
+   const entry=page.getByTestId('workflow-entry-summary');
+   const flow=page.getByTestId('visual-flow');
+   await entry.getByRole('button',{name:'初始检查点',exact:true}).click();
+   const required=flow.locator('[data-field="training.required_file"]');
+   await required.locator('button:focus').waitFor();
+   const config=flow.locator('[data-field="training.config"]');
+   assert.match(await config.locator('.aml-field-label').innerText(),/^训练配置/);
+   const row=config.locator('.parameter-file');
+   assert.equal(await row.locator('.parameter-file-name strong').innerText(),'input.yaml');
+   assert(await row.locator('strong').evaluate(node=>node.scrollWidth<=node.clientWidth));
+   assert(await config.evaluate(node=>node.scrollWidth-node.clientWidth<=1));
+   await row.getByText('完整路径',{exact:true}).click();
+   assert.equal(await row.getByRole('textbox',{name:'文件路径 · input.yaml'}).inputValue(),'/fixture/train/input.yaml');
+   const reference=flow.locator('[data-field="provenance.raw_file"]');
+   assert.equal(await reference.getByText('仅供参考',{exact:true}).isVisible(),true);
+   const validation=flow.locator('[data-field="training.validation_file"]').locator('.parameter-file');
+   await validation.getByText('完整路径',{exact:true}).click();
+   assert.equal(await validation.getByRole('textbox',{name:'文件路径 · data.xyz'}).inputValue(),'/fixture/validation/data.xyz');
+   const training=flow.locator('[data-field="training.train_file"]').locator('.parameter-file');
+   await training.getByText('完整路径',{exact:true}).click();
+   assert.equal(await training.getByRole('textbox',{name:'文件路径 · data.xyz'}).inputValue(),'/fixture/training/data.xyz');
+   await flow.getByRole('button',{name:/优化器与损失/}).click();
+   assert.equal(await flow.getByText('优化器类型',{exact:true}).isVisible(),true);
+   assert.equal(await flow.getByText('学习率',{exact:true}).isVisible(),true);
+   const manifest=flow.locator('[data-field="files"]');
+   if(!await manifest.isVisible())await flow.getByRole('button',{name:/文件参数/}).click();
+   const manifestConfig=manifest.locator('.parameter-file').filter({hasText:'input.yaml'});
+   assert.match(await manifestConfig.innerText(),/训练配置/);
+   assert.equal(await manifestConfig.getByRole('button').count(),0);
+   const sharedRows=manifest.locator('.parameter-file').filter({hasText:'data.xyz'});
+   assert.equal(await sharedRows.count(),2);
+   assert.match(await sharedRows.nth(0).innerText(),/训练数据/);
+   assert.match(await sharedRows.nth(1).innerText(),/验证数据/);
+   await config.locator('.aml-field-control').getByRole('button',{name:'训练配置',exact:true}).filter({hasText:'更换文件'}).click();
+   await config.getByText('已手动修改',{exact:true}).click();
+   assert.match(await config.locator('.aml-field-label').innerText(),/^训练配置/);
+   assert.match(await config.innerText(),/原始字段说明 · 原草稿记录使用 input.yaml。/);
+   const saved=await page.evaluate(()=>({task:window.__test.trainingDraft,edits:window.__test.calls.filter(call=>call.method==='task.edit')}));
+   assert.deepEqual(saved.edits.at(-1).data,{id:'training-'+layout,changes:{'training.config':'/fixture/review/input-v2.yaml'}});
+   assert.deepEqual(saved.task.parameters.files,['/fixture/training/data.xyz','/fixture/validation/data.xyz','/fixture/review/input-v2.yaml']);
+   assert.deepEqual(saved.task.manualEdits,{files:2,'training.config':2});
+   await page.evaluate(layout=>window.openTrainingDraft(layout,true),layout);
+   await entry.getByRole('button',{name:'初始检查点',exact:true}).click();
+   await config.locator('.aml-field-label').filter({hasText:'训练配置'}).waitFor();
+   await config.getByText('已手动修改',{exact:true}).waitFor();
+   assert.equal(await config.locator('.parameter-file-name strong').innerText(),'input-v2.yaml');
+   await config.getByText('完整路径',{exact:true}).click();
+   const pathInput=config.getByRole('textbox',{name:'文件路径 · input-v2.yaml'});
+   await pathInput.fill('');
+   assert.equal(await pathInput.evaluate(input=>input===document.activeElement),true);
+   assert.equal(await page.evaluate(()=>window.__test.trainingDraft.parameterRevision),2);
+   await pathInput.fill('/fixture/review/input-v3.yaml');
+   await pathInput.press('Enter');
+   await config.locator('.parameter-file-name strong').filter({hasText:'input-v3.yaml'}).waitFor();
+   await page.waitForFunction(()=>window.__test.trainingDraft.parameterRevision===3);
+   assert.equal(await page.evaluate(()=>window.__test.trainingDraft.parameters.training.config),'/fixture/review/input-v3.yaml');
+   assert.equal(await page.evaluate(()=>window.__test.calls.some(call=>call.method==='task.execute')),false);
+   await snapshot(page,'issue13-training-'+layout+'-'+width);
+  }
  });
  await check('workflow-experience-hamiltonian-directory-opens-native-drafts',async page=>{
   const routes=[
@@ -176,8 +290,14 @@ export async function frontendWorkflowExperienceCases({check,out}){
   await stage(page);
   const cutoff=page.locator('[data-field="cutoff"] input'),retained=page.getByTestId('stage-draft-retained');
   const inspect=page.getByTestId('stage-inspect'),save=page.getByTestId('stage-save');
-  await inspect.click();
-  await cutoff.fill('4.5');
+  await captureTransition(page,{from:'work.native_stage',to:'work.native_stage',button:'读取当前保存图的阶段参数',action:async()=>{
+   await inspect.click();
+   await cutoff.waitFor();
+  }});
+  await captureTransition(page,{from:'work.native_stage',to:'work.native_stage',button:'计算阶段 / 原生参数',action:async()=>{
+   await cutoff.fill('4.5');
+   assert.equal(await cutoff.inputValue(),'4.5');
+  }});
   await page.evaluate(()=>window.mountStage({workerReady:false}));
   await retained.waitFor();
   assert.equal(await cutoff.inputValue(),'4.5');
@@ -192,8 +312,10 @@ export async function frontendWorkflowExperienceCases({check,out}){
   await page.getByTestId('stage-draft-conflict').waitFor();
   assert.equal(await cutoff.inputValue(),'4.7');
   assert.equal(await save.isDisabled(),true);
-  await page.getByRole('button',{name:'已核对，采用新来源并保留可编辑项',exact:true}).click();
-  await page.locator('[data-testid=stage-save]:enabled').waitFor();
+  await captureTransition(page,{from:'work.native_stage',to:'work.native_stage',button:'已核对，采用新来源并保留可编辑项',action:async()=>{
+   await page.getByRole('button',{name:'已核对，采用新来源并保留可编辑项',exact:true}).click();
+   await page.locator('[data-testid=stage-save]:enabled').waitFor();
+  }});
   assert.equal(await page.locator('[data-field=cv_definition] input').inputValue(),'saved definition 2');
   await page.evaluate(()=>window.mountStage({taskId:'task-B'}));
   await page.waitForFunction(()=>document.querySelector('[data-testid=task-stage-editor]')?.dataset.taskId==='task-B');
@@ -230,8 +352,11 @@ export async function frontendWorkflowExperienceCases({check,out}){
   const temperature=page.locator('[data-field="temperature_K"] input'),retained=page.getByTestId('consumer-draft-retained');
   await stageSelect.selectOption('gpumd.sampling');
   await inspect.click();
-  await temperature.fill('325');
-  await potential.selectOption('potential-1');
+  await captureTransition(page,{from:'work.consumer',to:'work.consumer',button:'字段 / 已导入 NEP4 势 / 验证历史',action:async()=>{
+   await temperature.fill('325');
+   await potential.selectOption('potential-1');
+   assert.equal(await potential.inputValue(),'potential-1');
+  }});
   await page.evaluate(()=>window.mountStage({workerReady:false}));
   await retained.waitFor();
   assert.equal(await temperature.inputValue(),'325');
@@ -242,8 +367,10 @@ export async function frontendWorkflowExperienceCases({check,out}){
   await inspect.click();
   await page.locator('[data-testid=consumer-stage-preview]:enabled').waitFor();
   assert.equal(await potential.inputValue(),'potential-2');
-  await preview.click();
-  await page.getByTestId('consumer-stage-proposal').waitFor();
+  await captureTransition(page,{from:'work.consumer',to:'work.consumer_preview',button:'预览规范输入草稿',action:async()=>{
+   await preview.click();
+   await page.getByTestId('consumer-stage-proposal').waitFor();
+  }});
   assert.equal(await page.evaluate(()=>window.stageProposals[0].selections.potentialId),'potential-2');
   assert.equal(await page.evaluate(()=>window.stageProposals[0].values.temperature_K),325);
   await page.evaluate(()=>{

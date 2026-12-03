@@ -21,8 +21,8 @@ import './shared-terminal.css';
 import {serviceDuration,serviceErrorMessage,servicePhaseMessage,serviceRejectedMessage,serviceTransfer,serviceVersion} from './ssh-service-presentation';
 import SshConnectionPanel,{type HandoffLessonStage,type SshEnvironmentHelpTarget} from './SshConnectionPanel';
 
-export type SharedTerminalRequest={nonce:string;kind:'local'|'ssh';mode:'interactive'|'key';clusterId?:string;profileId?:string;version?:number;profileName?:string;connectionId?:string;connectionMode?:'plain'|'managed';sessionId?:string;exact?:true;reviewWorkspace?:'handoff'|'change';operationId?:OperationId};
-type OpenTarget=Omit<SharedTerminalRequest,'nonce'|'profileName'|'connectionMode'|'connectionId'|'sessionId'|'exact'|'operationId'>;
+export type SharedTerminalRequest={nonce:string;kind:'local'|'ssh';mode:'interactive'|'key';clusterId?:string;profileId?:string;version?:number;profileName?:string;connectionId?:string;connectionMode?:'plain'|'managed';sessionId?:string;exact?:true;reviewServiceVersion?:true;reviewWorkspace?:'handoff'|'change';operationId?:OperationId};
+type OpenTarget=Omit<SharedTerminalRequest,'nonce'|'profileName'|'connectionMode'|'connectionId'|'sessionId'|'exact'|'reviewServiceVersion'|'operationId'>;
 type OpenRecovery={target:OpenTarget;scope:string;nonce?:string;provider?:AgentProvider;requestId:string;message:string};
 type Session=SharedTerminalSession;
 const invokeTyped:TypedInvoke=invoke;

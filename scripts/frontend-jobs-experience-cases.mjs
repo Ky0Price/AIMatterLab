@@ -1,6 +1,7 @@
 import {captureState,captureTransition} from './fsm/capture.mjs';
 // Natural job-list interaction using synthetic records; no worker or scheduler access.
 import assert from 'node:assert/strict';
+import {exerciseFault} from './fsm/fault-condition.mjs';
 import path from 'node:path';
 export async function frontendJobsExperienceCases({check,out}){
  async function show(page,{narrow=false,missing=false}={}){await page.evaluate(async({narrow,missing})=>{
@@ -10,6 +11,15 @@ export async function frontendJobsExperienceCases({check,out}){
   window.testRoot.render(window.React.createElement(JobsPage,f.props));
  },{narrow,missing});await page.getByTestId('jobs-page').waitFor();}
  const noActions=async page=>assert.deepEqual(await page.evaluate(()=>window.__jobsFixture.actions),[]);
+ await check('fault-app-unknown-job-filter',async page=>{
+  await show(page);const card=page.getByTestId('jobs-overview-unknown'),query=page.getByLabel('搜索任务',{exact:true});
+  await query.fill('cluster');
+  const verify=async(expected,on)=>{assert.equal(await card.getAttribute('aria-pressed'),String(on));assert.equal(await page.getByLabel('任务状态筛选',{exact:true}).inputValue(),expected);assert.equal(await query.inputValue(),'cluster');await noActions(page);};
+  for(const [id,expected,on] of [['c-16038d7028a686d64f','unknown',true],['c-f100d64310f3c8fa4e','all',false],['c-e51f693402aac6d165','unknown',true]]){
+   if(id==='c-e51f693402aac6d165')await page.getByTestId('jobs-overview-running').click();
+   await exerciseFault(page,id,async()=>{await card.click();await verify(expected,on);});
+  }
+ });
  await check('experience-jobs-secondary-filters-are-keyboard-accessible',async page=>{
   await show(page,{narrow:true});
   const more=page.locator('.jobs-more-filters>summary'),time=page.getByLabel('任务时间筛选',{exact:true});

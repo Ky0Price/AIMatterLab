@@ -34,8 +34,10 @@ test('both one-prompt installation entry points identify the same release source
 const retiredProductLabel=value=>['GPU Sampling Studio','GPU-Sampling-Studio','Studio'].includes(value.trim());
 test('actual renderer product-label slots use the canonical name without scanning unrelated prose',()=>{
  const app=read('frontend/app/App.tsx');
- assert.match(app,/<strong>\{product.name\}<\/strong>/);
- assert.match(app,/className="sidebar-title">\s*<Tooltip[^>]+>\s*<button className="quick-search" aria-label=/);
+ const brand=app.match(/<div className="brand">([\s\S]*?)<\/div>/)?.[1];
+ const sidebar=app.match(/<div className="sidebar-title">([\s\S]*?)<\/div>/)?.[1];
+ assert.match(brand||'',/<strong>\{product\.name\}<\/strong>/);
+ assert.match(sidebar||'',/<button className="quick-search" aria-label=\{t\('搜索与命令'\)\}/);
  assert.match(read('frontend/features/settings/SettingsPage.tsx'),/className="settings-type-body">\{product\.name\}/);
  assert.match(read('frontend/features/conversations/ChatMessage.tsx'),/className="message-role">\{tr\(m.role==='user'\?'你':m.role==='service'\?'服务通知':m.role==='plan'\?'本轮计划':product\.name\)\}/);
  assert.equal(retiredProductLabel(PRODUCT_NAME),false);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {exerciseFault} from './fsm/fault-condition.mjs';
 import path from 'node:path';
 import {captureState,captureTransition} from './fsm/capture.mjs';
 
@@ -74,6 +75,11 @@ async function noDispatch(page){
 }
 
 export async function frontendClusterOnboardingCases({check,out}){
+ await check('fault-app-reopen-setup-guide',async page=>{
+  await mountGuide(page,{start:'complete'});
+  const open=page.getByTestId('open-setup-guide');await open.waitFor();
+  await exerciseFault(page,'c-8e5ceed2989239d261',async()=>{await open.click();await page.getByTestId('setup-assistant').getByRole('heading',{name:'欢迎使用 AIMatterLab'}).waitFor();});
+ });
  if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-guided-asset-and-resource-tools',async page=>{
   await mountGuide(page,{start:'ready'});
   const guide=page.getByTestId('setup-assistant'),back=page.getByTestId('setup-lesson');
@@ -173,8 +179,10 @@ export async function frontendClusterOnboardingCases({check,out}){
   await edge('setup.lesson.model','setup.agent','返回引导',returnToGuide);
   await next.press('Enter');await guide.getByRole('heading',{name:'在哪里运行计算？'}).waitFor();
   await captureState(page,'setup.compute','计算位置选择及恢复集群课节入口');
-  await guide.getByRole('button',{name:/远程集群/}).click();
-  await guide.getByTestId('setup-resume-cluster').waitFor();
+  await exerciseFault(page,'c-da7d9540a7abb4127f',async()=>{
+   await guide.getByRole('button',{name:/远程集群/}).click();
+   await guide.getByTestId('setup-resume-cluster').waitFor();
+  });
   await captureState(page,'setup.cluster.resume','此 SSH 目标已有课节记录，显示继续集群实操');
   await guide.getByRole('button',{name:'稍后配置',exact:true}).press('Enter');await guide.getByRole('heading',{name:'开始使用工作台'}).waitFor();
   await edge('setup.ready','setup.ready.checks','验证计算环境',async()=>{
@@ -270,7 +278,9 @@ export async function frontendClusterOnboardingCases({check,out}){
   await failure.getByRole('alert').filter({hasText:'暂时无法核对资源工具'}).waitFor();
   if(!await failure.locator('details').evaluate(el=>el.open))await failure.locator('summary').click();
   await failure.getByText('Fixture tool library temporarily unavailable').waitFor();
-  await failure.getByRole('button',{name:'刷新状态'}).click();
+  const retry=failure.getByRole('button',{name:'刷新状态',exact:true});await retry.waitFor();assert.equal(await retry.count(),1);
+  await retry.focus();assert.equal(await retry.evaluate(element=>document.activeElement===element),true);await retry.press('Enter');
+  const existing=dialog.getByTestId('resource-tool-existing');await existing.waitFor();assert.equal(await existing.count(),1);await existing.click();
   await dialog.getByRole('heading',{name:'没有可用的测试目标',exact:true}).waitFor();
   assert.equal(await dialog.getByTestId('resource-tool-target').count(),0);
   await visibleInWindow(dialog.getByTestId('resource-tool-configure-project'));

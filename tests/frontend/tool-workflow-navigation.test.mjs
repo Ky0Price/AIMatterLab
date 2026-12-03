@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
 import {conversationSelectionHarness} from "../helpers/conversation-selection-hooks.mjs";
+import {loadOperationDiagnostics} from '../helpers/frontend-component-loader.mjs';
 
+const {version}=JSON.parse(fs.readFileSync(new URL('../../package.json',import.meta.url),'utf8'));
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 const conversation=(thread,taskId)=>({id:'codex:'+thread,provider:'codex',threadId:thread,name:thread,projectId:null,taskId});
 const original=conversation('original','original-task'),other=conversation('other','other-task'),third=conversation('third','third-task');
@@ -16,14 +18,15 @@ const apiCompiled=ts.transpileModule(fs.readFileSync(new URL("../../frontend/api
 function harness({selected=other,rows=[original,other,third],locate=async id=>location(id),select,observeWorker=async()=>true}={}){
  const navigationSequence={current:0},opened=[],errors=[],selectedErrors=[],chooseCalls=[],transportCalls=[],hooks=[];let cursor=0,dirty=false,navigation,overrides={},selection;
  const react={useState(initial){const index=cursor++;hooks[index]??={value:typeof initial==='function'?initial():initial};return [hooks[index].value,value=>{hooks[index].value=typeof value==='function'?value(hooks[index].value):value;dirty=true;}];},useRef(initial){const index=cursor++;return hooks[index]??={current:initial};}};
- selection=conversationSelectionHarness({ports:{beforeSelection:()=>{navigationSequence.current++;},observeWorker,onSelectionError:error=>selectedErrors.push(error),onError:error=>selectedErrors.push(error),invoke:async(method,value)=>{transportCalls.push({method,value});assert.equal(method,'conversation.select');assert.equal(typeof value.id,'string');if(select)return select(value.id);const found=selection.current().conversations.find(row=>row.id===value.id);assert(found);return found;}}});
+ const diagnostics=loadOperationDiagnostics(async(method,value)=>{transportCalls.push({method,value});});
+ selection=conversationSelectionHarness({diagnostics,ports:{beforeSelection:()=>{navigationSequence.current++;},observeWorker,onSelectionError:error=>selectedErrors.push(error),onError:error=>selectedErrors.push(error),invoke:async(method,value)=>{transportCalls.push({method,value});assert.equal(method,'conversation.select');assert.equal(typeof value.id,'string');if(select)return select(value.id);const found=selection.current().conversations.find(row=>row.id===value.id);assert(found);return found;}}});
  selection.current().setConversations(rows);selection.current().conversationChanged(selected);selection.render();
  const apiModule={exports:{}};new Function('require','module','exports',apiCompiled)(name=>{assert.equal(name,'./studio');return {invoke:async(method,value)=>{transportCalls.push({method,value});assert.equal(method,'tools.workflows.locateRun');return locate(value.run_id);}};},apiModule,apiModule.exports);
  const module={exports:{}};new Function('require','module','exports','crypto',compiled)(name=>name==='react'?react:name==='../../api/tool-workflows'?apiModule.exports:(()=>{throw Error('Unexpected navigation dependency '+name);})(),module,module.exports,{randomUUID});
  const choose=async value=>{chooseCalls.push(value);const promise=selection.current().chooseConversation(value);selection.render();render();await promise;selection.render();render();};
  function render(changes={}){overrides={...overrides,...changes};cursor=0;dirty=false;navigation=module.exports.useToolWorkflowNavigation({mounted:selection.mounted,selected:selection.current().selectedConversationRef,selectionSequence:selection.current().conversationSelectionSeq,navigationSequence,busy:false,conversations:selection.current().conversations,chooseConversation:choose,onOpen:value=>opened.push(value),onError:error=>errors.push(error),...overrides});return navigation;}
  async function flush(){for(let i=0;i<8;i++){await new Promise(done=>setImmediate(done));if(dirty)render();}}
- render();return {selection,navigationSequence,opened,errors,selectedErrors,chooseCalls,transportCalls,render,flush,current:()=>navigation,open:id=>navigation.open(id),rows:value=>{selection.current().setConversations(value);selection.render();render();},unmount:()=>{selection.unmount();},externalChoose:async value=>{await selection.current().chooseConversation(value);selection.render();render();}};
+ render();return {selection,navigationSequence,opened,errors,selectedErrors,chooseCalls,transportCalls,operationErrorReference:diagnostics.operationErrorReference,render,flush,current:()=>navigation,open:id=>navigation.open(id),rows:value=>{selection.current().setConversations(value);selection.render();render();},unmount:()=>{selection.unmount();},externalChoose:async value=>{await selection.current().chooseConversation(value);selection.render();render();}};
 }
 
 test('same-conversation location uses the real typed readonly client, avoids choose, and publishes a fresh step nonce',async()=>{
@@ -45,7 +48,20 @@ for(const mode of ['cancel','failed'])test('actual '+(mode==='cancel'?'editor ca
  assert.equal(h.selection.current().selectedConversationRef.current.id,other.id);
  assert.equal(h.chooseCalls.length,1);
  assert.equal(h.transportCalls.filter(call=>call.method==='conversation.select').length,mode==='failed'?1:0);
- assert.deepEqual(h.selectedErrors,mode==='failed'?[failure]:[]);
+ if(mode==='failed'){
+  assert.equal(h.selectedErrors.length,1);
+  const [diagnostic]=h.selectedErrors;
+  assert.notEqual(diagnostic,failure);
+  assert.equal(diagnostic.cause,failure);
+  assert.equal(diagnostic.message,failure.message);
+  assert.equal(diagnostic.stack,failure.stack);
+  assert.equal(h.operationErrorReference(diagnostic),version+'@conversation.select');
+  assert.deepEqual(h.transportCalls.filter(call=>call.method==='diagnostics.frontendError'),
+   [{method:'diagnostics.frontendError',value:{edgeId:'conversation.select',message:failure.message}}]);
+ }else{
+  assert.deepEqual(h.selectedErrors,[]);
+  assert.equal(h.transportCalls.some(call=>call.method==='diagnostics.frontendError'),false);
+ }
  assert.deepEqual(h.errors,[]);
 });
 

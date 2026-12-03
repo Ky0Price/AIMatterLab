@@ -44,10 +44,16 @@ async function heading(name){await guide().getByRole('heading',{name,exact:true}
 const focusChecks=[],fallbackChecks=[];
 async function checkFocus(step,title,{activateTarget=false,screenshot,target,nextTarget}={}){
   const layer=page.getByTestId('guide-spotlight');
-  await page.waitForFunction(expected=>{
+  await page.waitForFunction(({step,expected})=>{
     const layer=document.querySelector('[data-testid="guide-spotlight"][data-ready="true"]');
-    return !!layer?.dataset.target&&(!expected||layer.dataset.target===expected);
-  },target);
+    const key=layer?.dataset.target;
+    if(!key||layer.dataset.step!==step||(expected&&key!==expected))return false;
+    // The viewport can resize before the spotlight updates its geometry on the next frame.
+    const ring=layer.querySelector('.guide-focus-ring')?.getBoundingClientRect();
+    const card=layer.querySelector('aside')?.getBoundingClientRect();
+    if(!ring||!card||card.left<0||card.right>innerWidth+.01||card.bottom>innerHeight+.01)return false;
+    return !!document.elementFromPoint(ring.x+ring.width/2,ring.y+ring.height/2)?.closest(`[data-guide-target="${CSS.escape(key)}"]`);
+  },{step,expected:target});
   assert.equal(await layer.getAttribute('data-step'),step);
   assert.equal(await layer.locator('strong').innerText(),title);
   const geometry=await layer.evaluate(el=>{

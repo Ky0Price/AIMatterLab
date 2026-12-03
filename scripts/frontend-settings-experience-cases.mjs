@@ -11,7 +11,7 @@ export async function frontendSettingsExperienceCases({check,out}){
  if(process.env.STUDIO_FSM_CAPTURE==='1'){
   await resourceScenarios(check);
   await environmentScenarios(check);
-  await frontendResourceConsoleCases({check:(name,run)=>check(name,page=>run(page,label=>page.screenshot({path:path.join(out,label+'.png'),timeout:20000,animations:'disabled'})))});
+  await frontendResourceConsoleCases({out,check:(name,run)=>check(name,page=>run(page,label=>page.screenshot({path:path.join(out,label+'.png'),timeout:20000,animations:'disabled'})))});
  }
  await check('fsm-resource-settings-sections-and-skills',async page=>{
   await page.evaluate(()=>window.renderTest('App'));

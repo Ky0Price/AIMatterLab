@@ -1,11 +1,41 @@
 import {captureState,captureTransition} from './fsm/capture.mjs';
 // Actual DOM interactions with synthetic model profiles and IPC, never a live key.
 import assert from 'node:assert/strict';
+import {exerciseFault} from './fsm/fault-condition.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 export async function frontendModelProviderCases({check,out,chooseComposerModel}){
- await check('model-providers-list-loading-failure-retry-and-empty',async page=>{
-  await page.evaluate(()=>{
+ for(const event of ['login','cancel','ready'])await check('fault-app-account-'+event,async page=>{
+  await page.evaluate(event=>{
+   const prior=window.studio.invoke,f=window.__test;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='agent.account')return {provider:data.provider,requiresOpenaiAuth:true,phase:'signed_out'};
+    if(method==='agent.login'){if(data.provider!=='codex')throw Error('Wrong provider');return {provider:'codex',phase:'authorizing',userCode:'FIXTURE-LOGIN'};}
+    if(method==='agent.cli.inspect'){if(data.provider!=='kimi')throw Error('Wrong CLI');return {provider:'kimi',status:'missing'};}
+    if(method==='agent.cli.install'){if(data.provider!=='kimi'||!data.requestId)throw Error('Invalid installation');f.ticket=data;return new Promise(resolve=>f.finishInstall=resolve);}
+    if(method==='agent.cli.cancel'){if(data.requestId!==f.ticket.requestId||data.provider!==f.ticket.provider)throw Error('Wrong cancellation');f.cancelled=data;return {cancelled:true};}
+    return prior(method,data);
+   };
+   return window.renderTest('AccountCenter',{provider:event==='login'?'codex':'kimi',busy:false,onError(){}});
+  },event);
+  const account=page.getByTestId('account-center');
+  if(event==='login'){
+   await account.getByRole('button',{name:'开始登录',exact:true}).click();await account.getByText('FIXTURE-LOGIN',{exact:true}).waitFor();
+   await exerciseFault(page,'c-c23017e26c0e44f03a',async()=>{await page.evaluate(()=>window.__test.events.forEach(fn=>fn({method:'studio/login',provider:'codex',params:{phase:'cancelled'}})));await account.getByText('FIXTURE-LOGIN',{exact:true}).waitFor({state:'detached'});await account.getByRole('button',{name:'重新登录',exact:true}).waitFor();});return;
+  }
+  await account.getByRole('button',{name:'开始 Kimi 登录'}).click();
+  const cli=page.getByTestId('cli-runtime-dialog');await cli.getByTestId('cli-download').click();
+  await page.waitForFunction(()=>typeof window.__test.finishInstall==='function');
+  await exerciseFault(page,event==='cancel'?'c-1e5be9b67208136d77':'c-333cc14b8ad633da6c',async()=>{
+   if(event==='cancel')await cli.getByTestId('cli-cancel').click();
+   else await page.evaluate(()=>window.__test.finishInstall({provider:'kimi',status:'ready'}));
+   await cli.waitFor({state:'detached'});await account.getByRole('button',{name:'开始 Kimi 登录'}).waitFor();
+   if(event==='cancel'){assert.deepEqual(await page.evaluate(()=>window.__test.cancelled),await page.evaluate(()=>window.__test.ticket));await page.evaluate(()=>window.__test.finishInstall({provider:'kimi',status:'missing'}));}
+   else await account.getByText('CLI 已就绪，请继续登录。',{exact:true}).waitFor();
+  });
+ });
+ for(const provider of ['compatible','qwen'])await check(provider==='compatible'?'model-providers-list-loading-failure-retry-and-empty':'fault-app-qwen-profile-read-again',async page=>{
+  await page.evaluate(provider=>{
    const invoke=window.studio.invoke;
    window.__test.profileReads=0;
    window.studio.invoke=(method,data)=>{
@@ -15,9 +45,9 @@ export async function frontendModelProviderCases({check,out,chooseComposerModel}
     });
     return Promise.resolve([]);
    };
-   return window.renderTest('ProviderLogin',{provider:'compatible',onClose(){},onConfigured(){},onError(){}});
-  });
-  const dialog=page.getByRole('dialog',{name:'模型与 API'});
+   return window.renderTest('ProviderLogin',{provider,onClose(){},onConfigured(){},onError(){}});
+  },provider);
+  const dialog=page.getByRole('dialog');
   await dialog.getByRole('status').filter({hasText:'正在读取服务商配置…'}).waitFor();
   await page.evaluate(()=>window.__test.failProfileRead());
   await dialog.getByRole('alert').filter({hasText:'无法读取服务商配置。'}).waitFor();
@@ -27,8 +57,10 @@ export async function frontendModelProviderCases({check,out,chooseComposerModel}
   await dialog.locator('pre').filter({hasText:'Fixture profile read unavailable'}).waitFor();
   const retry=dialog.getByRole('button',{name:'重新读取',exact:true});
   assert.equal(await retry.getAttribute('data-variant'),'primary');
-  await retry.press('Enter');
-  await dialog.getByRole('heading',{name:'尚无服务商配置'}).waitFor();
+  await exerciseFault(page,provider==='qwen'?'c-431dd5e37706446f7f':'c-05132e2a5d73006d9e',async()=>{
+   await retry.press('Enter');
+   await dialog.getByRole('heading',{name:'尚无服务商配置'}).waitFor();
+  });
   assert.equal(await dialog.getByTestId('add-api-provider').getAttribute('data-variant'),'primary');
   assert.equal(await page.evaluate(()=>window.__test.profileReads),2);
  });

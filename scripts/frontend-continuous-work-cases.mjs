@@ -1,4 +1,4 @@
-import {captureTransition} from './fsm/capture.mjs';
+import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {packageRecord,configurationRecord} from '../tests/helpers/tool-packages-components.mjs';
@@ -226,24 +226,102 @@ export async function frontendContinuousWorkCases({check,out}){
   await page.evaluate(()=>window.renderChat({hidden:true}));await page.locator('.agent-panel').waitFor({state:'hidden'});await page.evaluate(()=>window.renderChat({hidden:false}));await page.locator('.agent-panel').waitFor({state:'visible'});assert.equal(await page.locator('.composer textarea').inputValue(),'Keep draft for A');await page.screenshot({path:path.join(out,'continuous-history-'+theme+'.png')});assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='agent.rpc'&&call.data.method==='turn/start').length),0);
  });
 
- for(const status of ['not_run','stale','unknown','consumer'])await check('continuous-work-deployment-'+status,async page=>{
+ for(const status of ['not_run','stale','unknown','consumer','preview','target'])await check('continuous-work-deployment-'+status,async page=>{
   await page.evaluate(async status=>{
    const f=window.__test,original=window.studio.invoke;f.task={id:'continuous',name:'Continuous exploration',workflowVersion:2,parameters:{engine:'pydyn.md'},parameterRevision:3,review:{status:status==='stale'?'ready':'not_run',parameterRevision:1},deployment:{revision:2,config:{target:'local',projectId:'project',targetId:'env',inputSource:'local',directoryName:'attempt',gpu:0,maxSeconds:60,resources:{cpus:1,gpus:1,memory_mb:1024,queue:'',account:''}}},...(status==='unknown'?{execution:{phase:'unknown',artifactId:'old-run'}}:{})};
-   if(status==='consumer'){f.task.provider='codex';f.task.threadId='consumer';f.task.parameters.engine='bias.validate';f.project.policy.engines=['bias.validate'];}
+   const consumer=status==='consumer'||status==='target';
+   if(consumer){f.task.provider='codex';f.task.threadId='consumer';f.task.parameters.engine='bias.validate';f.project.policy.engines=['bias.validate'];}
+   const {snapshotIdentity}=await import('/contracts/compute/deployment.mjs');
+   const hashed={name:'run.py',source:'/fixture/prepared/run.py',sha256:'a'.repeat(64),size:42};
+   const prepareRecord=(id,phase)=>{
+    f.prepared={...f.run,id,status:phase,snapshots:[hashed]};
+    f.task={...f.task,deployment:{...f.task.deployment,prepared:{artifactId:id,parameterRevision:3,deploymentRevision:2}}};
+    f.task.deployment.prepared.inputIdentity=snapshotIdentity(f.task,f.prepared);
+    return f.prepared;
+   };
+   if(status==='unknown')prepareRecord('old-run','unknown');
    window.studio.invoke=async(method,data)=>{
-    if(status==='consumer'&&method==='task.localReview.status')return {taskId:f.task.id,parameterRevision:3,provider:'codex',threadId:'consumer',status:'current',scope:'local',authority:{kind:'local-human',id:'local-review',sha256:'b'.repeat(64)}};
-    if(status==='consumer'&&method==='task.consumerTarget.status')return {taskId:f.task.id,parameterRevision:3,deploymentRevision:2,status:'not_run'};
+    if(consumer&&method==='task.localReview.status')return {taskId:f.task.id,parameterRevision:3,provider:'codex',threadId:'consumer',status:'current',scope:'local',authority:{kind:'local-human',id:'local-review',sha256:'b'.repeat(64)}};
+    if(consumer&&method==='task.consumerTarget.status')return {taskId:f.task.id,parameterRevision:3,deploymentRevision:2,status:'not_run'};
+    if(method==='task.consumerTarget.inspect'){
+     f.calls.push({method,data});
+     if(data.taskId!==f.task.id)throw Error('Unexpected consumer target owner');
+     return {taskId:f.task.id,challengeId:'fixture-target-challenge',scope:{taskId:f.task.id,parameterRevision:3,deploymentRevision:2,config:f.task.deployment.config,
+      configuredPython:'python',observedPython:'/fixture/env/bin/python',scienceClosureSha:'b'.repeat(64),configurationSha:'c'.repeat(64),
+      runtimeReceiptSha:'d'.repeat(64),scopeSha:'e'.repeat(64)},entries:[{...hashed,role:'driver'}]};
+    }
     if(method==='task.deployment.save'){f.calls.push({method,data});f.task={...f.task,deployment:{...f.task.deployment,config:data.value}};return f.task;}
-    if(method==='task.deployment.prepare'){f.calls.push({method,data});f.prepared={...f.run,id:'new-attempt',status:'draft',snapshots:[{name:'run.py',sha256:'a'.repeat(64),size:42}]};f.task={...f.task,deployment:{...f.task.deployment,prepared:{artifactId:f.prepared.id,parameterRevision:3,deploymentRevision:2}}};const {snapshotIdentity}=await import('/contracts/compute/deployment.mjs');f.task.deployment.prepared.inputIdentity=snapshotIdentity(f.task,f.prepared);return f.prepared;}
+    if(method==='task.deployment.prepare'){f.calls.push({method,data});return prepareRecord('new-attempt','draft');}
     if(method==='task.execute'){f.calls.push({method,data});f.execution=data;return {...f.prepared,status:'queued'};}
-    if(method==='task.linkRun')return f.task;
-    if(method==='worker.request'&&data.target==='/api/run/status'&&f.prepared)return f.prepared;
+    if(method==='task.linkRun'){f.calls.push({method,data});return f.task;}
+    if(method==='worker.request'&&data.target==='/api/run/status'&&f.prepared){f.calls.push({method,data});if(data.data.run_id!==f.prepared.id)throw Error('Unexpected source run');return f.prepared;}
+    if(method==='worker.request'&&data.target==='/api/run/input'&&status==='preview'){
+     f.calls.push({method,data});
+     if(data.data.run_id!==f.prepared.id||data.data.name!==hashed.name)throw Error('Unexpected input preview owner');
+     return {name:hashed.name,sha256:hashed.sha256,text:'# Prepared source bytes in this fixture'};
+    }
     return original(method,data);
    };
    window.deployProps={task:f.task,worker:true,projects:[f.project],environments:[f.environment],onTask(){},onRun(id){f.openedRun=id;},onError(error){f.error=String(error);},onRefresh:()=>window.renderTest('DeploymentPanel',{...window.deployProps,task:f.task})};return window.renderTest('DeploymentPanel',window.deployProps);
   },status);
   await page.getByTestId('deployment-review-advisory').waitFor();const execute=page.getByTestId('execute-deployment');await page.waitForFunction(()=>!document.querySelector('.deployment-settings').disabled);
-  if(status==='unknown'){assert.equal(await execute.isDisabled(),true);await page.getByLabel('工作目录名',{exact:true}).fill('next-attempt');await page.waitForFunction(()=>window.__test.task.deploymentDraft?.config.directoryName==='next-attempt');assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.execute').length),0);}
+  const reads=()=>page.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/run/status').map(c=>c.data.data.run_id));
+  const move=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
+  if(status==='unknown'){
+   const active=page.getByTestId('deployment-active-attempt'),reconcile=page.getByTestId('reconcile-deployment-run');
+   await active.scrollIntoViewIfNeeded();assert.equal(await execute.isDisabled(),true);
+   await captureState(page,'work.deploy_receipt','原作业回执仍未确认，禁止再次提交；只保留对原记录的核对入口。');
+   await page.waitForFunction(()=>window.__test.calls.some(call=>call.method==='task.linkRun'));
+   const before=await reads();assert.deepEqual(before,['old-run']);
+   await reconcile.scrollIntoViewIfNeeded();
+   await move('work.deploy_receipt','work.deploy_receipt','核对运行状态',async()=>{
+    await reconcile.click();await page.waitForFunction(()=>window.__test.calls.filter(call=>call.method==='task.linkRun').length===2);
+    assert.deepEqual(await reads(),['old-run','old-run']);assert(await execute.isDisabled());
+    const requests=await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.linkRun').map(call=>call.data));
+    assert(requests.every(data=>data.taskId==='continuous'&&data.runId==='old-run'&&data.expectedPrepared.artifactId==='old-run'));
+    await active.scrollIntoViewIfNeeded();
+   });
+   await page.getByLabel('工作目录名',{exact:true}).fill('next-attempt');await page.waitForFunction(()=>window.__test.task.deploymentDraft?.config.directoryName==='next-attempt');
+   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.execute').length),0);
+  }
+  else if(status==='preview'){
+   const control=page.getByTestId('prepare-deployment'),row=page.getByRole('button',{name:/^run\.py/});
+   const identity=page.locator('.snapshot-input-identity'),review=page.getByTestId('review-input-snapshots');
+   await control.scrollIntoViewIfNeeded();
+   await move('work.deploy','work.deploy_preview','准备输入快照',async()=>{
+    await control.click();await row.waitFor();await page.waitForFunction(()=>document.querySelector('[data-testid="review-input-snapshots"]')?.matches(':enabled'));
+    assert.equal(await row.count(),1);await row.scrollIntoViewIfNeeded();
+    const receipt=await page.evaluate(()=>window.__test.task.deployment.prepared);assert.equal(receipt.artifactId,'new-attempt');assert.equal(receipt.parameterRevision,3);assert.equal(receipt.deploymentRevision,2);assert(receipt.inputIdentity);
+   });
+   await move('work.deploy_preview','work.deploy_preview','技术详情 / 实际文件身份 / 完整路径',async()=>{
+    await identity.locator('summary').click();assert.match(await identity.innerText(),/\/fixture\/prepared\/run\.py[\s\S]*42 bytes[\s\S]*SHA256/);
+   });
+   await move('work.deploy_preview','work.deploy_preview','点击实际输入文件',async()=>{
+    await row.click();const preview=page.getByText('# Prepared source bytes in this fixture',{exact:true});await preview.waitFor();await preview.scrollIntoViewIfNeeded();
+    assert.match(await row.innerText(),/当前查看/);
+   });
+   await move('work.deploy_preview','work.deploy_preview','已人工核对实际输入（可选）',async()=>{
+    await review.check();assert.equal(await review.isChecked(),true);
+   });
+   await captureState(page,'work.deploy_preview','保存版本匹配准备回执；实际输入路径、大小、散列和可核对原文已读回。');
+   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.execute').length),0);
+  }
+  else if(status==='target'){
+   const target=page.getByTestId('consumer-target-review'),inspect=target.getByTestId('consumer-target-inspect');
+   await inspect.scrollIntoViewIfNeeded();
+   await captureState(page,'work.target_review','保存的消费端目标可核对；此阶段先读精确身份，尚无执行请求。');
+   await move('work.target_review','work.target_review','读取实际目标身份 / 重新读取',async()=>{
+    await inspect.click();await target.getByText('/fixture/env/bin/python',{exact:true}).waitFor();
+    assert.equal(await target.getByTestId('consumer-target-confirm').isEnabled(),true);
+   });
+   await move('work.target_review','work.target_review','精确收据与输入范围',async()=>{
+    await target.getByText('精确收据与输入范围',{exact:true}).click();
+    const hash=target.getByText('Scope SHA256 '+ 'e'.repeat(64),{exact:true});await hash.waitFor();await hash.scrollIntoViewIfNeeded();
+    assert.match(await target.innerText(),/run\.py · 42 bytes · driver/);
+   });
+   assert.deepEqual(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.consumerTarget.inspect').map(c=>c.data)),[{taskId:'continuous'}]);
+   assert.equal(await page.evaluate(()=>window.__test.calls.some(c=>c.method==='task.consumerTarget.confirm'||c.method==='task.execute')),false);
+  }
   else{if(status==='consumer'){await page.getByTestId('deployment-target-advisory').waitFor();await page.getByTestId('consumer-target-review').waitFor();}assert.equal(await execute.isEnabled(),true);await execute.click();await page.waitForFunction(()=>window.__test.openedRun==='new-attempt');assert.match(await page.evaluate(()=>window.__test.execution.inputReceipt),/new-attempt/);assert.equal(await page.evaluate(()=>window.__test.task.review.parameterRevision),1);assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.execute').length),1);}
   await page.screenshot({path:path.join(out,'continuous-deployment-'+status+'.png')});
  });

@@ -116,7 +116,7 @@ test('remote workspace registration and allocation use the typed desktop channel
  }
 });
 
-function fixture({probe=(_value,run)=>run()}={}){
+function fixture({probe=(_value,run)=>run(),registration}={}){
  const rows=new Map(), calls=[], profile={kind:'ssh',id:ref.profileId,version:ref.profileVersion,name:'Cluster',host:'cluster.example',username:'user1',port:22};
  let identity={...host,account:'user1'}, current={provider:scope.provider,threadId:scope.threadId}, epoch=0, date=realDate, online=true;
  const ready=new Set();
@@ -142,7 +142,7 @@ function fixture({probe=(_value,run)=>run()}={}){
    }
    return {root,identity:{...identity},home:'/home/user1',ready:ready.has(root)};
   });
- }},worker,resource:{capture:()=>epoch,assertCurrent:value=>{if(epoch!==value)throw Error('selection changed');},peek:()=>ref},current:()=>current,now:()=>date});
+ }},worker,resource:{capture:()=>epoch,assertCurrent:value=>{if(epoch!==value)throw Error('selection changed');},peek:()=>ref},current:()=>current,registration,now:()=>date});
  return {workspace,catalog,calls,profile,changeOwner:()=>epoch++,changeAccount:()=>{identity={...identity,account:'user2'};},tomorrow:()=>date+=120000,offline:()=>{online=false;},online:()=>{online=true;}};
 }
 
@@ -194,6 +194,45 @@ test('confirmed workspace is the only handoff path; cancellation, account change
  assert.equal(changed.account,'user2');
  f.changeOwner();
  await assert.rejects(()=>f.workspace.confirm({...ref,confirmationId:changed.confirmationId}),/selection changed/);
+});
+
+test('authenticated workspace preview and service handoff preserve discovery uncertainty without picking a candidate',async()=>{
+ let service={status:'unknown',reason:'receipt_unverified'};
+ const f=fixture({probe:async(_value,run)=>({...await run(),service})});
+ const preview=await f.workspace.preview(ref);
+ assert.equal(preview.serviceDiscovery,'unknown');
+ assert.equal(preview.serviceDiscoveryReason,'receipt_unverified');
+ assert.equal(preview.existingServiceRoot,undefined);
+ assert.deepEqual((await f.workspace.forService(ref,()=>{})).serviceObservation,service);
+ service={status:'ambiguous'};
+ const reviewed=await f.workspace.preview(ref);
+ assert.equal(reviewed.serviceDiscovery,'ambiguous');
+ assert.equal(reviewed.serviceDiscoveryReason,undefined);
+ assert.deepEqual((await f.workspace.forService(ref,()=>{})).serviceObservation,service);
+ assert.equal(f.calls.some(call=>call.mode==='confirm'),false);
+});
+
+test('only the confirmed workspace and a current exact service registration scope discovery by service root',async()=>{
+ const runtimeId='a'.repeat(20),root='/home/user1/.local/state/gpu-sampling-studio/ssh-services/profile';
+ const offline={status:'offline',namespace:ref.profileId,root};
+ const record={profileId:ref.profileId,configuredAtProfileVersion:ref.profileVersion,hostIdentity:host,root,runtime:root+'/runtimes/'+runtimeId,runtimeId,port:21475};
+ let view={status:'unconfigured'};
+ const f=fixture({registration:{read:()=>view},probe:async(value,run)=>({...await run(),
+  service:value.expectedService?offline:{status:'unknown',reason:'receipt_unverified'},
+ })});
+ const initial=await f.workspace.preview(ref);
+ await f.workspace.confirm({...ref,confirmationId:initial.confirmationId});
+ assert.equal((await f.workspace.assertHandoff(ref)).serviceObservation.status,'unknown');
+ view={status:'configured',registration:record};
+ const scoped=await f.workspace.assertHandoff(ref);
+ assert.deepEqual(scoped.serviceObservation,offline);
+ assert.deepEqual(f.calls.at(-1).expectedService,{namespace:ref.profileId,root,runtimeId,port:21475,identity:{...host,account:'user1'}});
+ assert.equal((await f.workspace.preview(ref)).serviceDiscovery,'offline');
+ assert.equal((await f.workspace.preview({...ref,directory:'/elsewhere'})).serviceDiscovery,'unknown');
+ assert.equal(f.calls.at(-1).expectedService,undefined);
+ view={status:'maintenance_required',reason:'configuration_changed',registration:record};
+ assert.equal((await f.workspace.preview(ref)).serviceDiscovery,'unknown');
+ assert.equal(f.calls.at(-1).expectedService,undefined);
 });
 
 for(const completed of [true,false])test(`retrying an unconfirmed workspace reads the original root before creating directories (remote completion: ${completed})`,async()=>{

@@ -1,7 +1,36 @@
 import {captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
+import {writeFile} from 'node:fs/promises';
+import path from 'node:path';
 
-export async function frontendCompletionCases({check, connectWorker, openProjectManagement}) {
+async function startDeferredConversation(page) {
+  await page.evaluate(() => {
+    const invoke=window.studio.invoke;
+    window.__test.chatGroups=[{id:'fixture-group',name:'Fixture group'}];
+    window.studio.invoke=async(method,data)=>{
+      if(method!=='conversation.select'||data.new!==true)return invoke(method,data);
+      return new Promise(resolve=>{window.finishNewConversation=()=>resolve(null);});
+    };
+    return window.renderTest('App');
+  });
+  const start=page.getByRole('button',{name:'在分组中新建对话 · Fixture group',exact:true});
+  await start.press('Enter');
+  await page.waitForFunction(()=>typeof window.finishNewConversation==='function');
+  await page.getByTestId('agent-history-state').waitFor();
+}
+
+async function shownFocus(page) {
+  return page.evaluate(async()=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const active=document.activeElement;
+    return {tag:active?.tagName,testId:active?.dataset.testid??null,
+      composerFocused:active?.matches('.agent-panel .composer textarea')??false,
+      layoutSummaryFocused:active?.matches('.workspace-layout-menu > summary')??false,
+      layoutOpen:document.querySelector('.workspace-layout-menu')?.open??false};
+  });
+}
+
+export async function frontendCompletionCases({check, connectWorker, openProjectManagement, out}) {
   await check('experience-completion-settings-toast-pause-and-expiry', async page => {
     await page.setViewportSize({width:1024,height:768});
     await page.emulateMedia({reducedMotion:'reduce'});
@@ -132,6 +161,7 @@ export async function frontendCompletionCases({check, connectWorker, openProject
     const add = page.getByRole('button',{name:'在分组中新建对话 · Fixture group',exact:true});
     await add.press('Enter');
     assert.equal(await group.evaluate(element => element.open),true);
+    await page.waitForFunction(()=>document.activeElement?.matches('.agent-panel .composer textarea'));
     const layout = page.locator('.workspace-layout-menu > summary');
     await layout.press('Enter');
     const option = page.getByTestId('priority-workflow');
@@ -139,6 +169,41 @@ export async function frontendCompletionCases({check, connectWorker, openProject
     await page.keyboard.press('Escape');
     assert.equal(await layout.evaluate(element => element === document.activeElement),true);
     assert.equal(await option.isVisible(),false);
+  });
+
+  await check('experience-completion-new-chat-keeps-later-keyboard-focus',async page=>{
+    await startDeferredConversation(page);
+    const duringRequest=await shownFocus(page);
+    const layout=page.locator('.workspace-layout-menu > summary');
+    await layout.focus();
+    await page.keyboard.press('Enter');
+    await page.getByTestId('priority-chat').waitFor();
+    await page.keyboard.press('Tab');
+    const beforeReceipt=await shownFocus(page);
+    await page.evaluate(()=>window.finishNewConversation());
+    await page.getByTestId('agent-history-state').waitFor({state:'hidden'});
+    const afterReceipt=await shownFocus(page);
+    await page.keyboard.press('Escape');
+    const afterEscape=await shownFocus(page);
+    const focus={duringRequest,beforeReceipt,afterReceipt,afterEscape};
+    await writeFile(path.join(out,'new-chat-keeps-later-keyboard-focus.json'),JSON.stringify(focus,null,2)+'\n');
+    assert.equal(beforeReceipt.testId,'priority-chat');
+    assert.equal(beforeReceipt.layoutOpen,true);
+    assert.deepEqual(afterReceipt,beforeReceipt,'The new chat must preserve the currently focused layout option');
+    assert.equal(afterEscape.layoutSummaryFocused,true);
+    assert.equal(afterEscape.layoutOpen,false);
+  });
+
+  await check('experience-completion-new-chat-focuses-composer',async page=>{
+    await startDeferredConversation(page);
+    const duringRequest=await shownFocus(page);
+    await page.evaluate(()=>window.finishNewConversation());
+    await page.getByTestId('agent-history-state').waitFor({state:'hidden'});
+    const afterReceipt=await shownFocus(page);
+    await writeFile(path.join(out,'new-chat-focuses-composer.json'),JSON.stringify({duringRequest,afterReceipt},null,2)+'\n');
+    assert.equal(afterReceipt.composerFocused,true);
+    await page.keyboard.type('Unsent fixture text');
+    assert.equal(await page.locator('.agent-panel .composer textarea').inputValue(),'Unsent fixture text');
   });
 
   await check('experience-completion-jobs-loading-error-empty-and-retry', async page => {

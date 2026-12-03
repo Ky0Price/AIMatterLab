@@ -1,4 +1,5 @@
 import {fieldPath} from "../workflows/task-fields.mjs";
+import {executionWorkflowParameters,uniqueWorkflowInputPaths,workflowInputPathKey} from '../workflows/task-input-fields.mjs';
 import {adapterParameters} from "../tools/engine-contracts.mjs";
 import {isLocalGpuId} from './project-policy.mjs';
 const deploymentKeys=new Set(['project_id','environment_id','cluster_id','workdir','working_directory','remote_directory','remote_root','queue','queue_target_id','queueSelection','partition','account','qos','cpus','gpus','gpu','memory_mb','max_seconds','deployment','resources','local_resources','localPurpose','local_compute','environment']);
@@ -16,8 +17,15 @@ export function scientificSpec(task){
  if(task.composition&&(task.composition.status!=='rendered'||task.composition.render_blocked))throw Error('CV/bias组合图尚不能生成；先在原会话补齐、保存并复核当前输入');
  const p=task.parameters||{};if(!engines.has(p.engine))throw Error('请在计算流程中选择已接入的计算引擎');
  if(!Array.isArray(p.files)||!p.files.length||p.files.length>100||p.files.some(f=>typeof f!=='string'||!f||/[\n\r\0]/.test(f)))throw Error('请在计算流程中提供实际输入文件列表');
- const inputs={};for(const file of p.files){const name=file.replaceAll('\\','/').split('/').at(-1);if(!name||name==='.'||name==='..'||Object.hasOwn(inputs,name))throw Error('输入文件名重复或无效');inputs[name]=file;}
- const {engine,files,...parameters}=p;if(engine.endsWith('.sampling')){const walkers=parameters.sampling?.walkers??parameters.walkers??1;if(walkers!==1)throw Error('当前增强采样采用单任务、单 walker；多 walker 尚未接入');parameters.sampling={...parameters.sampling,walkers:1};}
+ const inputs={},listed=new Set(p.files);
+ for(const file of uniqueWorkflowInputPaths(p.files)){
+  const name=file.replaceAll('\\','/').split('/').at(-1);
+  if(!name||name==='.'||name==='..'||Object.hasOwn(inputs,name))throw Error('输入文件名重复或无效');
+  const mount=workflowInputPathKey(file);
+  inputs[name]=listed.has(mount)?mount:file;
+ }
+ const {engine,files,...saved}=p,parameters=executionWorkflowParameters(task.steps,engine,saved);
+ if(engine.endsWith('.sampling')){const walkers=parameters.sampling?.walkers??parameters.walkers??1;if(walkers!==1)throw Error('当前增强采样采用单任务、单 walker；多 walker 尚未接入');parameters.sampling={...parameters.sampling,walkers:1};}
  return {engine,inputs,parameters:adapterParameters(engine,parameters,inputs)};
 }
 

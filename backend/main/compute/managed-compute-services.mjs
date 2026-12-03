@@ -3,7 +3,7 @@ import {schedulerInspectionCapability} from '../../../contracts/compute/schedule
 import {isDeepStrictEqual as equal} from 'node:util';
 import {validTaskWorkerSource, stableSshWorkerBinding} from '../../../contracts/compute/task-worker-binding.mjs';
 import {normalizeSshServiceHealth,verifiedLiveSshServiceHealth} from './ssh-connection-service.mjs';
-import {sameRegistrationIdentity} from './ssh-service-registration.mjs';
+import {matchesOfflineSshService,sameRegistrationIdentity} from './ssh-service-registration.mjs';
 import {compareWorkerPackageVersions,prepareSshServiceResourcesAsync} from './ssh-service-resources.mjs';
 import {sshSourceId,wslSourceId} from './worker-service-version.mjs';
 import {WorkerClient} from './worker.mjs';
@@ -52,11 +52,14 @@ export function createManagedComputeServices({connections,registration,source,tr
   const workspace=resource.workspaceRegistration, discovery=workspace?.serviceObservation;
   const namespace=workspace?.serviceNamespace || profile.id;
   if(discovery?.status==='ambiguous'||discovery?.status==='unknown')fail('ssh_service_discovery_unconfirmed');
-  if(discovery?.status==='offline'&&!saved)fail('ssh_service_existing_offline');
   if(discovery?.status!=='new'&&discovery?.namespace&&discovery.namespace!==namespace)fail('ssh_service_registration_identity_changed');
+  const recorded=repair||saved;
+  const offlineOriginal=matchesOfflineSshService(discovery,namespace,workspace?.hostIdentity,recorded);
+  if(discovery?.status==='offline'&&!offlineOriginal)fail(recorded?'ssh_service_registration_identity_changed':'ssh_service_existing_offline');
   const observed=discovery?.status==='existing'?discovery:null;
   if(saved&&observed&&(saved.root!==observed.root||saved.port!==observed.port||!equal(saved.hostIdentity,workspace.hostIdentity)))fail('ssh_service_registration_identity_changed');
   const adopt=!!observed&&!upgrade&&(first||saved?.runtimeId!==observed.runtimeId);
+  const repairCached=!upgrade&&saved&&repairMaintenance&&(!discovery||offlineOriginal)&&equal(saved.hostIdentity,workspace?.hostIdentity);
   let replacingRegistration=!!upgrade;
   const fresh=()=>{
    assertCurrent();
@@ -108,11 +111,11 @@ export function createManagedComputeServices({connections,registration,source,tr
     await connections.openService({...requestBase,requestId:uuid()},
      {...bootstrap,...adopt?{reuseOnly:true}:saved&&!upgrade?{reuseOnly:true,startCached:true}:{},...profile.serviceEnvironment?{serviceEnvironment:profile.serviceEnvironment}:{}},{conversationChannel:true});
    }catch(error){
-    if(!(!discovery&&!upgrade&&saved&&repairMaintenance&&repairableFailureCodes.has(error?.message)&&equal(saved.hostIdentity,resource.workspaceRegistration?.hostIdentity)))throw error;
+    if(!repairCached||!repairableFailureCodes.has(error?.message))throw error;
     openError=error;
    }
    view=checkView(await connections.serviceState(ref));
-   if(!discovery&&!upgrade&&saved&&repairMaintenance&&view.serviceActive!==true&&equal(saved.hostIdentity,resource.workspaceRegistration?.hostIdentity)&&
+   if(repairCached&&view.serviceActive===false&&['idle','failed','disconnected'].includes(view.status)&&
       (openError||view.status==='failed'&&repairableFailureCodes.has(view.error?.code))){
     replacingRegistration=true;
     bootstrap=await prepareBundled(saved.port,saved.workerPackageVersion);
@@ -123,6 +126,7 @@ export function createManagedComputeServices({connections,registration,source,tr
     repairedConfigured=true;
    }
   }
+  if(view.status==='failed'&&view.serviceActive===false&&['job_format_requires_finished_tasks','worker_protocol_incompatible'].includes(view.error?.code))fail(view.error.code);
   if(view.status!=='connected'||view.serviceActive!==true||view.channelKind!=='private'||!serviceId(view.serviceId))fail('managed_compute_private_service_unavailable');
   const channelId=view.serviceId;
   const forward=(method,target,data,mcp=false,timeoutMs)=>connections.privateServiceRequest({...ref,serviceId:channelId,

@@ -7,6 +7,13 @@ import {createServer} from 'vite';
 import {requireLaunchContext} from './desktop-launch.mjs';
 import {frontendReviewCases} from './frontend-review-cases.mjs';
 import {frontendDesignCases} from './frontend-design-cases.mjs';
+import {settingsNavigationCases} from './fsm/settings-navigation-cases.mjs';
+import {faultChatCases} from './fsm/fault-chat-cases.mjs';
+import {faultWorkCases} from './fsm/fault-work-cases.mjs';
+import {faultOpsCases} from './fsm/fault-ops-cases.mjs';
+import {faultTerminalCases} from './fsm/fault-terminal-cases.mjs';
+import {faultSshWorkspaceCases} from './fsm/fault-ssh-workspace-cases.mjs';
+import {faultSshIdentityCases} from './fsm/fault-ssh-identity-cases.mjs';
 import {captureState,captureTransition,finishCaptures,registerNativeCapture} from './fsm/capture.mjs';
 import {shellFsmCases} from './fsm/shell-cases.mjs';
 import {sidebarFsmCases} from './fsm/sidebar-cases.mjs';
@@ -16,6 +23,9 @@ import {frontendClusterOnboardingCases} from './frontend-cluster-onboarding-case
 import {frontendVisualizationExperienceCases} from './frontend-visualization-experience-cases.mjs';
 import {frontendPygasConnectionCases} from './frontend-pygas-connection-cases.mjs';
 import {frontendSettingsExperienceCases} from './frontend-settings-experience-cases.mjs';
+import {frontendCustomFsmCases} from './frontend-custom-fsm-cases.mjs';
+import {customFsmRouteCases} from './fsm/custom-fsm-route-cases.mjs';
+import {skillLibraryCases} from './fsm/skill-library-cases.mjs';
 import {frontendModelProviderCases} from './frontend-model-provider-cases.mjs';
 import {frontendNoticeSeverityCases} from './frontend-notice-severity-cases.mjs';
 import {frontendChatExperienceCases} from './frontend-chat-experience-cases.mjs';
@@ -39,6 +49,7 @@ import {frontendTerminalReadObservationCases} from './frontend-terminal-read-obs
 import {frontendClusterObservationCases} from './frontend-cluster-observation-cases.mjs';
 import {frontendClusterEnvironmentCases} from './frontend-cluster-environment-cases.mjs';
 import {frontendWorkerUpgradeCases} from './frontend-worker-upgrade-cases.mjs';
+import {frontendOriginalWorkerUpdateCases} from './frontend-original-worker-update-cases.mjs';
 import {frontendCompletionCases} from './frontend-completion-cases.mjs';
 let playwright;
 try{playwright=await import('playwright');}
@@ -61,7 +72,7 @@ if(native)await fs.writeFile(path.join(out,'native-main.cjs'),`const {app,Browse
 app.setPath('userData',process.env.STUDIO_FRONTEND_NATIVE_PROFILE);
 let fixture=0;
 const fixtureWindows=new Set();
-app.on('open-fixture',async()=>{await app.whenReady();const window=new BrowserWindow({show:process.env.STUDIO_FRONTEND_NATIVE_HIDDEN!=='1',width:1440,height:1000,useContentSize:true,title:'AIMatterLab frontend regression - isolated fixtures',webPreferences:{partition:'isolated-fixture-'+(++fixture),backgroundThrottling:process.env.STUDIO_FRONTEND_NATIVE_HIDDEN!=='1',sandbox:true,contextIsolation:true,nodeIntegration:false}});fixtureWindows.add(window);window.once('closed',()=>fixtureWindows.delete(window));window.webContents.setWindowOpenHandler(()=>({action:'deny'}));window.webContents.session.setPermissionRequestHandler((_w,_p,callback)=>callback(false));window.loadURL('data:text/html,<title>AIMatterLab renderer fixture</title>');});
+app.on('open-fixture',async()=>{await app.whenReady();const window=new BrowserWindow({show:process.env.STUDIO_FRONTEND_NATIVE_HIDDEN!=='1',width:1440,height:1000,useContentSize:true,title:'AIMatterLab frontend regression - isolated fixtures',webPreferences:{partition:'isolated-fixture-'+(++fixture),backgroundThrottling:false,sandbox:true,contextIsolation:true,nodeIntegration:false}});fixtureWindows.add(window);window.once('closed',()=>fixtureWindows.delete(window));window.webContents.setWindowOpenHandler(()=>({action:'deny'}));window.webContents.session.setPermissionRequestHandler((_w,_p,callback)=>callback(false));window.loadURL('data:text/html,<title>AIMatterLab renderer fixture</title>');});
 app.on('window-all-closed',()=>{if(process.env.STUDIO_FRONTEND_NATIVE_REUSE!=='1')app.quit();});`);
 await fs.writeFile(path.join(out,'harness.html'),`<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module">
 import '/frontend/app/style.css';import '/frontend/features/workflows/task-flow.css';import React from 'react';import {createRoot} from 'react-dom/client';import {ConfirmProvider} from '/frontend/ui/ConfirmDialog.tsx';import {ToastProvider} from '/frontend/ui/Toast.tsx';import * as echarts from 'echarts';
@@ -85,7 +96,7 @@ const traceAppRender={
   return source.replace(entry,entry+'window.__test.appRenders++;window.__test.lastAppRender=performance.now();');
  }
 };
-const server=await createServer({plugins:[traceAppRender],cacheDir:path.join(out,'vite-cache'),optimizeDeps:{entries:[path.resolve(out,'harness.html')]},server:{port:0,strictPort:false,host:'127.0.0.1',watch:null,hmr:false}});await server.listen();
+const server=await createServer({plugins:[traceAppRender],cacheDir:path.join(out,'vite-cache'),optimizeDeps:{entries:[path.resolve(out,'harness.html'),path.resolve('frontend/app/App.tsx')]},server:{port:0,strictPort:false,host:'127.0.0.1',watch:null,hmr:false}});await server.listen();
 const base=`http://127.0.0.1:${server.httpServer.address().port}`;
 const nativeApplications=new Set();
 const nativeStartupRetries=[];
@@ -111,7 +122,9 @@ async function openNativeFixture(retry=true){
     if(!app.emit('open-fixture'))throw Error('Native fixture launcher is not registered');
    }),
   ]);
-  if(nativeHidden&&process.env.STUDIO_FSM_NATIVE_WINDOWS!=='1')await page.setViewportSize({width:1440,height:1000});
+  // Ordinary interaction cases start in the wide layout, including on small
+  // virtual desktops. System-window cases must observe the real OS bounds.
+  if(process.env.STUDIO_FSM_NATIVE_WINDOWS!=='1')await page.setViewportSize({width:1440,height:1000});
   return {newPage:async()=>page,close,application};
  }catch(error){
   const recoverable=retry&&/waiting for event "window"|Target page, context or browser has been closed/.test(String(error));
@@ -133,10 +146,18 @@ async function fixture(){
  const page=await context.newPage();
  if(native&&nativeHidden&&process.env.STUDIO_FSM_CAPTURE==='1'){
   const windowHandle=await context.application.browserWindow(page);
-  registerNativeCapture(page,async()=>Buffer.from(await windowHandle.evaluate(async window=>(await window.webContents.capturePage(undefined,{stayAwake:true})).toJPEG(73).toString('base64')),'base64'));
+  registerNativeCapture(page,async()=>Buffer.from(await windowHandle.evaluate(async window=>{
+   const contents=window.webContents,options={stayAwake:true,stayHidden:true};
+   await contents.capturePage(undefined,options);
+   contents.invalidate();
+   await new Promise(resolve=>setTimeout(resolve,100));
+   return (await contents.capturePage(undefined,options)).toJPEG(73).toString('base64');
+  }),'base64'),{conditionFrames:true});
  }
  const errors=[];page.on('pageerror',error=>{errors.push(String(error));console.error('Renderer error:',error.stack||String(error));});
- page.setDefaultTimeout(5000);await page.addInitScript(()=>{
+ // Native shards share the Windows compositor. Keep the actionability wait
+ // separate from scenarios that assert an explicit response-time deadline.
+ page.setDefaultTimeout(native&&shard?12500:5000);await page.addInitScript(()=>{
   const settings={distribution:'Ubuntu',workerRoot:'fixture',workerPort:8767,codexPath:'codex',cwd:'/fixture',skillRoots:[],theme:'dark',language:'zh-CN',agentProvider:'codex'};
   const environment={id:'env',name:'Fixture environment',executables:{python:'/fixture/python'}};
   const project={id:'project',name:'Fixture project',policy:{engines:['pydyn.md'],gpus:[0],max_seconds:3600,max_concurrent:1,input_roots:['/fixture'],environments:['env']}};
@@ -166,6 +187,7 @@ async function fixture(){
    if(method==='workspace.list')return {status:'ready',taskId:data.taskId,workspaces:[]};
    if(method==='compute.managed.snapshot')return {resources:[],conversations:[],sources:[]};
    if(method==='state')return {settings:test.settings,threads:[],ssh:[]};
+   if(method==='frontendFsm.read')return {revision:0,baseRevision:'renderer-fixture',previousBaseRevision:null,catalog:{nodes:[],actions:[],placements:[],buttons:[],draft:null},nodes:[],edges:[],buttons:[],issues:[]};
    if(method==='task.deployment.context'){const projects=test.deploymentProjects||window.props?.projects||[test.project],environments=window.props?.environments||[test.environment],clusters=await window.studio.invoke('worker.request',{method:'GET',target:'/api/clusters'});return {taskId:data.taskId,worker:{distribution:'Ubuntu',root:'/synthetic-worker'},projects,environments,clusters};}
    if(method==='task.deployment.draft'){const current=test.task||window.props?.task;if(!current)throw Error('Synthetic task missing');const revision=current.deploymentDraft?.revision||0;if(data.expectedRevision!==revision)throw Error('Synthetic deployment conflict');test.task={...current,deploymentDraft:{revision:revision+1,config:data.value,lastMutationId:data.mutationId,workerBinding:{distribution:'Ubuntu',root:'/synthetic-worker'}}};return test.task;}
    if(method==='task.deployment.createProject'){const project=await window.studio.invoke('worker.request',{method:'POST',target:'/api/projects',data:data.spec});test.created=project;test.deploymentProjects=[...(window.props?.projects||[test.project]).filter(item=>item.id!==project.id),project];test.task={...test.task,deploymentDraft:{revision:(test.task.deploymentDraft?.revision||0)+1,config:{...data.config,projectId:project.id},lastMutationId:data.requestId}};return {project,task:test.task};}
@@ -211,12 +233,17 @@ async function fixture(){
 async function connectWorker(p){await p.evaluate(()=>window.studio.invoke('worker.connect'));}
 async function revealWorkspace(p){const button=p.getByTestId('show-workspace');if(await button.count())await button.first().click();}
 async function openProjectManagement(p){await p.getByRole('button',{name:'设置',exact:true}).first().click();await p.locator('.settings-nav').getByRole('button',{name:'计算权限',exact:true}).click();await p.getByTestId('settings-project-management').click();await p.getByTestId('project-management').waitFor();}
-async function openSkills(p){
+async function openSkills(p,{keyboard=false}={}){
  await p.locator('nav').getByTestId('navigate-tools').click();
  const management=p.getByTestId('tool-directory-resources');
  await management.waitFor();
  if(await management.getAttribute('open')===null)await management.locator('summary').click();
- await management.getByRole('button',{name:/技能库|Skills/}).click();
+ const entry=management.getByRole('button',{name:/技能库|Skills/});
+ if(keyboard){
+  await entry.focus();
+  assert.equal(await entry.evaluate(node=>node===document.activeElement),true);
+  await entry.press('Enter');
+ }else await entry.click();
 }
 async function chooseLayout(p,id){const menu=p.locator('.workspace-layout-menu');if(!await menu.evaluate(node=>node.open))await menu.locator('summary').click();await p.getByTestId(id).click();}
 async function openAgentOptions(p){const toggle=p.getByTestId('agent-options');if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();}
@@ -281,7 +308,7 @@ async function renderGatedWorkerStartup(p){
 }
 try{
  await frontendAppearanceCases({check,out});
- await frontendCompletionCases({check,connectWorker,openProjectManagement});
+ await frontendCompletionCases({check,connectWorker,openProjectManagement,out});
  await check('aimatterlab-brand-native-experience',async p=>{
   await p.evaluate(()=>window.renderTest('App'));
   await p.locator('.titlebar .brand strong').waitFor();
@@ -295,6 +322,7 @@ try{
   }
  });
  await frontendWorkerUpgradeCases({check,out});
+ await frontendOriginalWorkerUpdateCases({check,out});
  await frontendTerminalReadObservationCases({check,out});
  await frontendClusterObservationCases({check,out});
  await frontendClusterEnvironmentCases({check,out});
@@ -331,6 +359,7 @@ try{
   }
  });
  await frontendDesignCases({check,out});
+ if(process.env.STUDIO_FSM_CAPTURE==='1')await settingsNavigationCases({check});
  if(process.env.STUDIO_FSM_CAPTURE==='1')await shellFsmCases({check,out});
  if(process.env.STUDIO_FSM_CAPTURE==='1')await sidebarFsmCases({check});
  await frontendReviewCases({check,out});
@@ -338,6 +367,15 @@ try{
  await frontendVisualizationExperienceCases({check,out});
  await frontendPygasConnectionCases({check,out});
  await frontendSettingsExperienceCases({check,out});
+ await frontendCustomFsmCases({check,out});
+ await customFsmRouteCases({check});
+ await faultChatCases({check,out});
+ await faultWorkCases({check,out});
+ await faultOpsCases({check,out});
+ await faultTerminalCases({check,out});
+ await faultSshWorkspaceCases({check,out});
+ await faultSshIdentityCases({check,out});
+ await skillLibraryCases({check});
  await check('wsl-inventory-visible-feedback-retry',async page=>{
   await page.evaluate(()=>{
    const fixture=window.__test;
@@ -811,7 +849,16 @@ try{
   await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='models.profiles.list'?[]:method==='models.profiles.save'?(window.__test.custom=data,{...data.profile,revision:1,credentialStored:true}):original(method,data);return window.renderTest('ProviderLogin',{provider:'compatible',onClose:()=>{},onConfigured:()=>{},onError:e=>{throw e;}});});await p.getByTestId('add-api-provider').click();await p.getByTestId('provider-base-url').fill('https://fixture.example/v1');await p.getByTestId('api-model-id-0').fill('manual/vendor-model');await p.getByTestId('provider-api-key').fill('fixture-key');await p.getByTestId('api-model-0').locator('summary').click();await p.getByLabel('配置此模型的推理等级',{exact:true}).check();await p.getByLabel('high API 参数值',{exact:true}).fill('custom_high');await p.getByTestId('save-api-provider').click();await p.waitForFunction(()=>window.__test.custom);assert.equal(await p.evaluate(()=>window.__test.custom.profile.models[0].reasoningEfforts.high),'custom_high');assert.equal(await p.evaluate(()=>window.__test.custom.profile.models[0].id),'manual/vendor-model');assert.equal(await p.getByTestId('provider-api-key').inputValue(),'');
  });
  await check('workspace-choice-is-explicit-and-creates-only-the-selected-import-mode',async p=>{
-  await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>{if(method==='workspace.create'){window.__test.workspaceCreated=data;return {};}return original(method,data);};return window.renderTest('WorkspacePanel',{task:{id:'workspace-test',workspaceChoice:'pending',parameters:{files:[]},authoring:{pendingInputs:['/synthetic/structure.xyz']}},worker:true,busy:false,onRefresh:()=>{},onError:e=>{throw e;}});});await p.getByTestId('workspace-choice').waitFor();assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='workspace.import'||c.method==='workspace.create')),false);await p.getByRole('button',{name:'新建工作区',exact:true}).click();await p.getByLabel('工作区名称',{exact:true}).fill('Named workspace');await p.getByLabel('资产导入方式',{exact:true}).selectOption('link');await p.getByRole('button',{name:'创建并使用工作区',exact:true}).click();await p.waitForFunction(()=>window.__test.workspaceCreated);const request=await p.evaluate(()=>window.__test.workspaceCreated);assert.equal(request.taskId,'workspace-test');assert.equal(request.name,'Named workspace');assert.equal(request.mode,'link');assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='task.execute')),false);
+  await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>{if(method==='workspace.create'){window.__test.workspaceCreated=data;return {};}return original(method,data);};return window.renderTest('WorkspacePanel',{task:{id:'workspace-test',workspaceChoice:'pending',parameters:{files:[]},authoring:{pendingInputs:['/synthetic/structure.xyz']}},worker:true,busy:false,onRefresh:()=>{},onError:e=>{throw e;}});});await p.getByTestId('workspace-choice').waitFor();assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='workspace.import'||c.method==='workspace.create')),false);await captureTransition(p,{from:'work.workspace',to:'work.workspace',button:'新建工作区 / 工作区名称、目录、导入方式',action:async()=>{
+   await p.getByRole('button',{name:'新建工作区',exact:true}).click();
+   await p.getByLabel('工作区名称',{exact:true}).fill('Named workspace');
+   await p.getByLabel('资产导入方式',{exact:true}).selectOption('link');
+  }});
+  await captureTransition(p,{from:'work.workspace',to:'work.workspace',button:'创建并使用工作区 / 使用此工作区',action:async()=>{
+   await p.getByRole('button',{name:'创建并使用工作区',exact:true}).click();
+   await p.waitForFunction(()=>window.__test.workspaceCreated);
+  }});
+  const request=await p.evaluate(()=>window.__test.workspaceCreated);assert.equal(request.taskId,'workspace-test');assert.equal(request.name,'Named workspace');assert.equal(request.mode,'link');assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='task.execute')),false);
  });
  await check('workspace-existing-selection-and-draft-option-are-explicit',async p=>{
 await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>{if(method==='workspace.list')return {status:'ready',taskId:data.taskId,workspaces:[{id:'workspace-existing',name:'Existing workspace'}]};if(['workspace.select','workspace.keepDraft'].includes(method)){window.__test.workspaceAction={method,data};return {};}return original(method,data);};return window.renderTest('WorkspacePanel',{task:{id:'select-test',workspaceChoice:'pending',parameters:{}},worker:true,busy:false,onRefresh:()=>{},onError:e=>{throw e;}});});await p.getByTestId('workspace-choice').locator('summary').filter({hasText:'选择工作区'}).focus();await p.getByRole('tooltip').filter({hasText:'可先将指定的输入复制到当前草稿，也可以选择一个工作区保存副本。'}).waitFor();await p.getByLabel('已有工作区',{exact:true}).selectOption('workspace-existing');await p.getByRole('button',{name:'使用此工作区',exact:true}).click();await p.waitForFunction(()=>window.__test.workspaceAction);assert.deepEqual(await p.evaluate(()=>window.__test.workspaceAction),{method:'workspace.select',data:{taskId:'select-test',workspaceId:'workspace-existing'}});await p.getByRole('button',{name:'沿用草稿目录',exact:true}).click();await p.waitForFunction(()=>window.__test.workspaceAction.method==='workspace.keepDraft');
@@ -861,8 +908,20 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   assert.deepEqual(await p.evaluate(()=>window.__test.baseRequests.at(-1)),{connectionId:'base-connection',profileId:'base-profile',profileVersion:1,action:'ensure',name:'Research inputs',directory:'research'});
  });
  await check('accounts-global-entry-keeps-login-out-of-conversation-and-project-binding',async p=>{
-  await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>{if(method==='agent.login'){window.__test.login=data;return {credentialStored:true,phase:'configured',modelAccess:'not_run'};}return original(method,data);};return window.renderTest('App');});
-  const entry=p.getByTestId('open-accounts');await entry.waitFor();assert.equal(await p.evaluate(()=>document.querySelector('.quick-search').nextElementSibling.dataset.testid),'open-accounts');await entry.click();await p.getByTestId('account-center').waitFor();await p.getByRole('dialog').getByRole('button',{name:'DeepSeek API',exact:true}).click();await p.getByTestId('deepseek-api-key').fill('sk-fixture-global-only');await p.getByRole('dialog').getByRole('button',{name:'保存凭据并连接',exact:true}).click();await p.waitForFunction(()=>window.__test.login);assert.equal(await p.getByTestId('agent-provider').inputValue(),'codex');assert.equal(await p.evaluate(()=>window.__test.calls.filter(c=>['conversation.remember','conversation.select','agent.bindProject','task.create'].includes(c.method)).length),0);assert.equal(await p.getByTestId('deepseek-api-key').inputValue(),'');
+  await p.evaluate(()=>{localStorage.setItem('studio.section','home');const original=window.studio.invoke;window.studio.invoke=async(method,data)=>{if(method==='agent.login'){window.__test.login=data;return {credentialStored:true,phase:'configured',modelAccess:'not_run'};}return original(method,data);};return window.renderTest('App');});
+  await revealWorkspace(p);
+  const entry=p.locator('.home-actions').getByRole('button',{name:'账号与 API',exact:true});
+  await entry.waitFor();assert.equal(await entry.getAttribute('data-testid'),'open-accounts');
+  await entry.click();
+  const dialog=p.getByRole('dialog',{name:'账号与 API',exact:true});
+  await dialog.getByTestId('account-center').waitFor();
+  await dialog.getByRole('button',{name:'DeepSeek API',exact:true}).click();
+  const key=dialog.getByTestId('deepseek-api-key');await key.fill('sk-fixture-global-only');
+  await dialog.getByRole('button',{name:'保存凭据并连接',exact:true}).click();
+  await p.waitForFunction(()=>window.__test.login?.provider==='deepseek');
+  assert.equal(await p.getByTestId('agent-provider').inputValue(),'codex');
+  assert.equal(await p.evaluate(()=>window.__test.calls.filter(c=>['conversation.remember','conversation.select','agent.bindProject','task.create'].includes(c.method)).length),0);
+  await p.waitForFunction(()=>document.querySelector('[data-testid=deepseek-api-key]')?.value==='');
  });
  await check('local-compute-purpose-original-preflight-retry',async p=>{
   await p.evaluate(()=>{
@@ -903,6 +962,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await purpose.selectOption('formal');
   await p.getByLabel('cpus',{exact:true}).fill('2');
   await p.getByLabel('memory_mb',{exact:true}).fill('768');
+  await p.getByTestId('deployment-more-actions').locator('summary').click();
   await p.getByTestId('save-deployment').click();
   await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='task.deployment.save'&&call.data.value?.localPurpose==='compute'));
   const saved=await p.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.deployment.save').at(-1).data.value);
@@ -911,7 +971,16 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   assert.equal(await p.getByLabel('cpus',{exact:true}).count(),0);
  });
  await check('accounts-missing-credentials-point-to-global-login-and-preserve-unsent-input',async p=>{
-  await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='agent.account'?{credentialStored:false,modelAccess:'not_run'}:original(method,data);return window.renderTest('Agent',{planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:e=>window.__test.error=String(e),onOpenAccounts:provider=>window.__test.openAccount=provider});});await openAgentOptions(p);await p.getByTestId('agent-provider').selectOption('deepseek');await p.locator('.composer textarea').fill('保留此输入');await p.getByTestId('agent-connect').click();await p.getByTestId('agent-login-required').waitFor();assert.match(await p.getByTestId('agent-login-required').innerText(),/左侧导航栏.*账号与 API/);await p.getByRole('button',{name:'打开账号与 API',exact:true}).click();assert.equal(await p.evaluate(()=>window.__test.openAccount),'deepseek');assert.equal(await p.locator('.composer textarea').inputValue(),'保留此输入');assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='task.create'||c.method==='agent.login')),false);
+  await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='agent.account'?{credentialStored:false,modelAccess:'not_run'}:original(method,data);return window.renderTest('Agent',{planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:e=>window.__test.error=String(e),onOpenAccounts:provider=>window.__test.openAccount=provider});});
+  await openAgentOptions(p);await p.getByTestId('agent-provider').selectOption('deepseek');
+  const composer=p.locator('.composer textarea');await composer.fill('保留此输入');
+  await p.getByTestId('agent-connect').click();
+  const notice=p.getByTestId('agent-login-required');
+  await notice.getByText('请在“账号与 API”中登录或配置此服务商。',{exact:true}).waitFor();
+  await notice.getByRole('button',{name:'打开账号与 API',exact:true}).click();
+  assert.equal(await p.evaluate(()=>window.__test.openAccount),'deepseek');
+  assert.equal(await composer.inputValue(),'保留此输入');
+  assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='task.create'||c.method==='agent.login')),false);
  });
  await check('accounts-compatible-api-is-explicit-password-input-without-automatic-guide-sharing',async p=>{
   await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='models.profiles.list'?[]:method==='models.profiles.save'?(window.__test.login=data,{...data.profile,revision:1,credentialStored:true}):original(method,data);return window.renderTest('ProviderLogin',{provider:'compatible',onClose:()=>{},onConfigured:()=>{},onError:e=>{throw e;}});});await p.getByTestId('add-api-provider').click();await p.getByTestId('provider-base-url').fill('https://gateway.example/v1');await p.getByTestId('api-model-id-0').fill('registered-model');assert.equal(await p.getByTestId('provider-api-key').getAttribute('type'),'password');await p.getByTestId('provider-api-key').fill('fixture-api-secret');assert.equal(await p.getByTestId('provider-public-guides').isChecked(),false);await p.getByTestId('save-api-provider').click();await p.waitForFunction(()=>window.__test.login);const value=await p.evaluate(()=>window.__test.login);assert.equal(value.profile.provider,'compatible');assert.equal(value.profile.baseUrl,'https://gateway.example/v1');assert.equal(value.profile.sharePublicGuides,false);assert.equal(await p.getByTestId('provider-api-key').inputValue(),'');
@@ -998,6 +1067,10 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
      {id:'paid',enabled:true,queue:'long',usage_class:'paid',engines:['pygas.build']}]}]};
    fixture.deploymentOperations=[];
    window.studio.invoke=async(method,data)=>{
+    if(method==='task.localReview.status'&&data.taskId===fixture.task.id){
+     const {id,parameterRevision,provider,threadId}=fixture.task;
+     return {taskId:id,scope:'local',status:'not_run',parameterRevision,provider,threadId};
+    }
     if(method==='task.deployment.save'){
      fixture.deploymentOperations.push({method,data:structuredClone(data)});
      fixture.task={...fixture.task,deployment:{revision:1,config:structuredClone(data.value)}};
@@ -1028,7 +1101,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   assert.equal(await p.getByTestId('deployment-project-setup').count(),0);
   assert.deepEqual(await p.evaluate(()=>window.__test.deploymentOperations),[]);
   await prepare.click();
-  await p.getByRole('heading',{name:'提交预览 · draft',exact:true}).waitFor();
+  await p.getByRole('heading',{name:'输入快照 · draft',exact:true}).waitFor();
   const result=await p.evaluate(()=>({task:window.__test.task,operations:window.__test.deploymentOperations,calls:window.__test.calls,error:window.__test.error}));
   assert.deepEqual(result.operations.map(operation=>operation.method),['task.deployment.save','task.deployment.prepare']);
   assert.equal(result.operations[0].data.taskId,'same-task');
@@ -1155,7 +1228,13 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
    return window.renderTest('Agent',{planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:e=>window.__recoveryErrors.push(String(e)),onConversation:c=>window.__recoveryCallbacks.push(c),sessionSelection:{nonce:'restore',conversation:window.__test.conversation}});
   },mode);
   await p.waitForFunction(()=>window.__finishResume);await p.locator('.composer textarea').fill('Keep my unsent parameter clarification');await p.evaluate(()=>window.__finishResume());
-  if(mode==='explicit'){await p.getByTestId('conversation-recovery').waitFor();assert.equal(await p.getByRole('button',{name:'发送',exact:true}).isDisabled(),true);await p.locator('.composer textarea').press('Enter');assert.equal(await p.evaluate(()=>window.__recoveryCalls.some(c=>c.method==='agent.recover')),false);await p.getByRole('button',{name:'重新建立对话连接',exact:true}).click();}
+  if(mode==='explicit'){
+   const recovery=p.getByTestId('conversation-recovery');await recovery.waitFor();
+   assert.equal(await p.getByRole('button',{name:'发送',exact:true}).isDisabled(),true);
+   await captureState(p,'chat.history.recovery','恢复当前流程对话前，保留已有草稿并停用发送。');
+   await p.locator('.composer textarea').press('Enter');assert.equal(await p.evaluate(()=>window.__recoveryCalls.some(c=>c.method==='agent.recover')),false);
+   const reconnect=recovery.getByRole('button',{name:'重新建立对话连接',exact:true});assert.equal(await reconnect.count(),1);await reconnect.click();
+  }
   await p.waitForFunction(()=>window.__recoveryCallbacks.at(-1)?.threadId==='fresh');assert.equal(await p.locator('.composer textarea').inputValue(),'Keep my unsent parameter clarification');assert.equal(await p.getByTestId('conversation-recovery').count(),0);
   await p.getByText('对话已变化。请重新选取附件。',{exact:true}).waitFor();
   assert.equal(await p.getByTestId('chat-file-chip').count(),1);
@@ -1325,8 +1404,11 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.getByLabel('部署环境',{exact:true}).selectOption('cluster');
   await p.getByLabel('部署队列',{exact:true}).fill('short-test');
   await p.getByLabel('工作目录名',{exact:true}).fill('metad-short');
-  await p.getByTestId('save-deployment').click();
-  await p.getByText('部署已保存',{exact:true}).waitFor();
+  const more=p.getByTestId('deployment-more-actions');
+  await more.locator(':scope > summary').click();
+  const save=more.getByTestId('save-deployment');assert.equal(await save.count(),1);
+  await save.click();
+  await p.getByText('运行设置已保存',{exact:true}).waitFor();
   const data=await p.evaluate(()=>({saved:window.__test.deployment,parameters:window.__test.task.parameters,
    revision:window.__test.task.parameterRevision,calls:window.__test.calls}));
   assert.equal(data.saved.taskId,'deploy-v2');
@@ -1562,8 +1644,39 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   const button=p.locator('.run-actions button').filter({hasText:'提交计算'});await button.click();await p.getByTestId('confirm-local-run-submit').click();await p.waitForFunction(()=>window.finishRefresh);assert.equal(await button.isDisabled(),true);await p.evaluate(()=>window.finishRefresh());
  });
  await check('ambiguous-submit-keeps-revision',async p=>{
-  await p.evaluate(()=>{window.__test.responses={'/api/run/revise':async()=>({...window.__test.run,id:'revision'}),'/api/run/validate':async()=>({...window.__test.run,id:'revision',status:'ready',validation:{status:'passed'}}),'/api/run/submit':async()=>{throw Error('Fixture response lost');},'/api/run/status':async()=>{throw Error('Fixture offline');}};return window.renderTest('RunReview',{run:window.__test.run,environments:[window.__test.environment],theme:'dark',onRefresh:async()=>{},onError:()=>{},onReplace:()=>{}});});
-  await p.getByTestId('execute-reviewed').click();await p.locator('.run-detail').waitFor();assert.match(await p.locator('.run-detail').innerText(),/revision/);assert.equal(await p.getByTestId('execute-reviewed').count(),0);assert.equal(await p.locator('.run-actions button').filter({hasText:'提交计算'}).count(),0);assert.equal(await p.evaluate(()=>window.__test.calls.filter(c=>c.data?.target==='/api/run/revise').length),1);
+  await p.evaluate(()=>{
+   const f=window.__test,revision={...f.run,id:'revision',name:'Scoped uncertain revision'};
+   f.statusGates=[];f.submissionErrors=[];
+   f.responses={'/api/run/revise':async()=>revision,'/api/run/submit':async request=>{if(request.data.run_id!==revision.id)throw Error('Unexpected submitted revision');throw Error('Fixture response lost');},
+    '/api/run/status':request=>{if(request.data.run_id!==revision.id)throw Error('Unexpected observed revision');return new Promise((resolve,reject)=>f.statusGates.push({resolve,reject}));}};
+   return window.renderTest('RunReview',{run:f.run,environments:[f.environment],theme:'dark',onRefresh:async()=>{},onError:error=>f.submissionErrors.push(error.message),onReplace:()=>{throw Error('Unexpected confirmed execution');}});
+  });
+  const execute=p.getByTestId('execute-reviewed'),detail=p.locator('.run-detail');
+  const notice=p.locator('.notice-surface').filter({hasText:'执行反馈中断；保留原修订任务'});
+  const reconcile=notice.getByRole('button',{name:'核对原记录',exact:true});
+  const holdStatus=n=>p.waitForFunction(n=>window.__test.statusGates.length===n,n);
+  const stillUncertain=async()=>{
+   await notice.waitFor();await detail.getByText('Scoped uncertain revision',{exact:true}).waitFor();
+   assert.match(await detail.innerText(),/revision/);assert.equal(await execute.count(),0);
+   assert.equal(await detail.getByRole('button',{name:'提交计算',exact:true}).count(),0);
+  };
+  await execute.scrollIntoViewIfNeeded();
+  await captureTransition(p,{from:'work.review',to:'work.review_uncertain',button:'确认并执行',action:async()=>{
+   await execute.click();await holdStatus(1);await stillUncertain();await notice.scrollIntoViewIfNeeded();
+  }});
+  await captureTransition(p,{from:'work.review_uncertain',to:'work.review_uncertain',button:'提交失败后状态回读',action:async()=>{
+   await p.evaluate(()=>window.__test.statusGates[0].reject(Error('Fixture offline')));
+   await p.waitForFunction(()=>window.__test.submissionErrors.includes('Fixture response lost'));await stillUncertain();
+  }});
+  await captureTransition(p,{from:'work.review_uncertain',to:'work.review_uncertain',button:'核对原记录',action:async()=>{
+   await reconcile.click();await holdStatus(2);
+   await p.evaluate(()=>{const f=window.__test;f.statusGates[1].resolve({...f.run,id:'revision',name:'Original revision read back',status:'unknown'});});
+   await detail.getByText('Original revision read back',{exact:true}).waitFor();await notice.scrollIntoViewIfNeeded();
+   assert.equal(await detail.getByRole('button',{name:'提交计算',exact:true}).count(),0);
+  }});
+  await captureState(p,'work.review_uncertain','提交回执仍未知；重查只读取同一修订 ID，未再次发出提交。');
+  const calls=await p.evaluate(()=>window.__test.calls.filter(c=>/\/api\/run\/(?:revise|submit|status)$/.test(c.data?.target||'')).map(c=>[c.data.target,c.data.data.run_id]));
+  assert.deepEqual(calls,[['/api/run/revise','run'],['/api/run/submit','revision'],['/api/run/status','revision'],['/api/run/status','revision']]);
  });
  await check('review-switch-clears-uncertain-run',async p=>{
   await p.evaluate(()=>{window.__test.responses={'/api/run/revise':async()=>({...window.__test.run,id:'revision'}),'/api/run/validate':async()=>({...window.__test.run,id:'revision',status:'ready',validation:{status:'passed'}}),'/api/run/submit':async()=>{throw Error('Fixture response lost');},'/api/run/status':async()=>{throw Error('Fixture offline');}};window.reviewProps={run:window.__test.run,environments:[window.__test.environment],theme:'dark',onRefresh:async()=>{},onError:()=>{},onReplace:()=>{}};return window.renderTest('RunReview',window.reviewProps);});
@@ -1630,15 +1743,31 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   assert.equal(await p.evaluate(()=>window.__test.calls.filter(c=>c.data?.target==='/api/cluster/collect').length),0);
  });
  await check('resume-retry-retains-request',async p=>{
-  await p.evaluate(()=>{let count=0;window.__test.resumeErrors=[];window.__test.responses={'/api/run/resume':async()=>{if(++count===1)throw Error('Fixture response lost');return {...window.__test.run,id:'continuation'};}};return window.renderTest('RunDetail',{run:{...window.__test.run,status:'failed'},onRefresh:async()=>{},onError:error=>window.__test.resumeErrors.push(error.message)});});
-  const open=p.locator('.run-actions button').filter({hasText:'续算'}),dialog=p.getByRole('dialog');await open.click();
+  await p.evaluate(()=>{let count=0;window.__test.resumeErrors=[];window.__test.responses={'/api/run/resume':async()=>{if(++count===1)return new Promise((_,reject)=>window.rejectResumeReceipt=()=>reject(Error('Fixture response lost')));return {...window.__test.run,id:'continuation'};}};return window.renderTest('RunDetail',{run:{...window.__test.run,status:'failed'},onRefresh:async()=>{},onError:error=>window.__test.resumeErrors.push(error.message)});});
+  const open=p.locator('.run-actions button').filter({hasText:'续算'}),dialog=p.getByRole('dialog');
+  await open.waitFor();
+  await captureTransition(p,{from:'work.run',to:'work.run_resume',button:'续算',action:async()=>{
+   assert.equal(await open.count(),1);await open.click();await dialog.getByRole('heading',{name:'从实际 checkpoint 创建续算',exact:true}).waitFor();
+  }});
   const checkpoint=dialog.getByRole('textbox',{name:'Checkpoint 文件 1',exact:true}),script=dialog.getByRole('textbox',{name:'续算脚本路径',exact:true}),create=dialog.getByRole('button',{name:'创建续算草稿',exact:true});
   assert.equal(await checkpoint.inputValue(),'');assert.equal(await script.inputValue(),'');await create.click();
   assert.equal(await p.evaluate(()=>localStorage.getItem('studio.resume.run')),null);assert.match(await p.evaluate(()=>window.__test.resumeErrors[0]),/checkpoint_files/);
-  await checkpoint.fill('state/fixture.xyz');await dialog.getByRole('button',{name:'添加 checkpoint 文件',exact:true}).click();await dialog.getByRole('textbox',{name:'Checkpoint 文件 2',exact:true}).fill('state/additional.xyz');
-  await script.fill('/fixture/continuation.py');await p.screenshot({path:path.join(out,'resume-structured-form.png')});await create.click();
-  await p.waitForFunction(()=>window.__test.calls.some(c=>c.data?.target==='/api/run/resume'));assert.equal(await checkpoint.isDisabled(),true);assert.equal(await dialog.locator('textarea').isDisabled(),true);
-  await p.keyboard.press('Escape');await open.click();await dialog.getByRole('button',{name:'重试同一续算请求',exact:true}).click();await dialog.waitFor({state:'detached'});
+  await captureTransition(p,{from:'work.run_resume',to:'work.run_resume',button:'Checkpoint 文件 / 添加 checkpoint 文件 / 移除文件 / 续算参数 JSON',action:async()=>{
+   await checkpoint.fill('state/fixture.xyz');await dialog.getByRole('button',{name:'添加 checkpoint 文件',exact:true}).click();const second=dialog.getByRole('textbox',{name:'Checkpoint 文件 2',exact:true});
+   await second.fill('state/additional.xyz');await script.fill('/fixture/continuation.py');assert.equal(await second.inputValue(),'state/additional.xyz');assert.equal(await script.inputValue(),'/fixture/continuation.py');
+  }});
+  await p.screenshot({path:path.join(out,'resume-structured-form.png')});await create.click();
+  await p.waitForFunction(()=>typeof window.rejectResumeReceipt==='function');
+  assert.equal(await checkpoint.isDisabled(),true);
+  await captureTransition(p,{from:'work.run_resume',to:'work.run_resume',button:'请求响应不确定',action:async()=>{
+   await p.evaluate(()=>window.rejectResumeReceipt());
+   await dialog.getByText(/响应未确认；保留原参数与幂等键/).waitFor();
+   assert.equal(await checkpoint.isDisabled(),true);assert.equal(await dialog.locator('textarea').isDisabled(),true);
+  }});
+  await captureTransition(p,{from:'work.run_resume',to:'work.run',button:'关闭',action:async()=>{
+   await dialog.getByRole('button',{name:'关闭',exact:true}).click();await dialog.waitFor({state:'detached'});assert(await p.evaluate(()=>localStorage.getItem('studio.resume.run')));
+  }});
+  await open.click();await dialog.getByRole('button',{name:'重试同一续算请求',exact:true}).click();await dialog.waitFor({state:'detached'});
   const requests=await p.evaluate(()=>window.__test.calls.filter(c=>c.data?.target==='/api/run/resume').map(c=>c.data.data));assert.equal(requests.length,2);assert.deepEqual(requests[0],requests[1]);
   const {idempotency_key:key,...parameters}=requests[0].parameters;assert(key);assert.deepEqual(parameters,{checkpoint_files:['state/fixture.xyz','state/additional.xyz'],continuation_script:'/fixture/continuation.py'});
  });
@@ -1747,7 +1876,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.evaluate(()=>window.renderTest('App'));
   await p.getByTestId('agent-connect').click();
   await p.getByTestId('agent-planning-mode').check();
-  const composer=p.getByRole('textbox',{name:'对话草稿',exact:true});
+  const composer=p.getByRole('textbox',{name:'会话输入框',exact:true});
   await composer.fill('创建一个示例流程');await p.getByRole('button',{name:'发送',exact:true}).click();
   await p.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start'));
   await p.evaluate(()=>window.__test.events.forEach(fn=>fn({method:'turn/completed',provider:'codex',params:{threadId:'fixture-thread',turn:{id:'fixture-turn',status:'completed'}}})));
@@ -2006,7 +2135,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.getByTestId('agent-task-page').waitFor();await p.getByTestId('unified-compute-entry').click();await p.getByTestId('compute-resource-manager').waitFor();await p.keyboard.press('Escape');await p.waitForFunction(()=>document.documentElement.dataset.theme===window.__test.settings.theme&&document.documentElement.lang===window.__test.settings.language);
   while(await p.locator('.visual-step-heading[aria-expanded=false]').count())await p.locator('.visual-step-heading[aria-expanded=false]').first().click();
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.equal(await p.evaluate(()=>Array.from(document.querySelectorAll('.parameter-field small,.workflow-pipeline li,.statusbar span')).filter(node=>node.getClientRects().length).every(node=>parseFloat(getComputedStyle(node).fontSize)>=17.9)),true);
-  await openSkills(p);await p.locator('nav').getByTestId('navigate-tools').click();const viewer=p.getByTestId('open-tool-viewer');await viewer.focus();await p.keyboard.press('Enter');await p.waitForFunction(()=>localStorage.getItem('studio.section')==='tool:viewer');await p.getByTestId('navigate-home').click();const navigation=p.locator('.conversation-sidebar'),footer=await p.locator('.sidebar-bottom').boundingBox();const conversation=navigation.locator('.conversation-item').filter({hasText:'Synthetic AIMatterLab conversation'});await conversation.focus();const conversationBox=await conversation.boundingBox();assert(conversationBox&&footer&&conversationBox.y+conversationBox.height<=footer.y+1);await p.keyboard.press('Enter');await p.getByTestId('agent-task-page').waitFor();await p.waitForFunction(()=>document.querySelectorAll('.selected-conversation').length===1);while(await p.locator('.visual-step-heading[aria-expanded=false]').count())await p.locator('.visual-step-heading[aria-expanded=false]').first().click();
+  await openSkills(p,{keyboard:true});await p.getByTestId('skills-workbench').waitFor();await p.locator('nav').getByTestId('navigate-tools').click();const viewer=p.getByTestId('open-tool-viewer');await viewer.focus();await p.keyboard.press('Enter');await p.waitForFunction(()=>localStorage.getItem('studio.section')==='tool:viewer');await p.getByTestId('navigate-home').click();const navigation=p.locator('.conversation-sidebar'),footer=await p.locator('.sidebar-bottom').boundingBox();const conversation=navigation.locator('.conversation-item').filter({hasText:'Synthetic AIMatterLab conversation'});await conversation.focus();const conversationBox=await conversation.boundingBox();assert(conversationBox&&footer&&conversationBox.y+conversationBox.height<=footer.y+1);await p.keyboard.press('Enter');await p.getByTestId('agent-task-page').waitFor();await p.waitForFunction(()=>document.querySelectorAll('.selected-conversation').length===1);while(await p.locator('.visual-step-heading[aria-expanded=false]').count())await p.locator('.visual-step-heading[aria-expanded=false]').first().click();
   assert.equal(await p.locator('[data-field="structure.pbc"] input').count(),3);assert.equal(await p.getByLabel('PBC x',{exact:true}).isChecked(),true);assert.equal(await p.locator('.parameter-file details').evaluate(node=>node.open),false);
   assert.equal(await p.locator('.workflow-pipeline').evaluate(node=>{const boxes=Array.from(node.children).map(item=>item.getBoundingClientRect());return boxes.every((box,index)=>boxes.slice(0,index).every(previous=>previous.right<=box.left+1||previous.bottom<=box.top+1));}),true);if(await p.getByTestId('show-agent').count())await p.getByTestId('show-agent').first().click();const text=p.locator('.composer textarea');await text.fill('Layout actionability check; keep as a draft');const send=p.getByRole('button',{name:language==='en'?'Send':'发送',exact:true});await send.click({trial:true});const bounds=await p.evaluate(()=>{const panel=document.querySelector('.agent-panel').getBoundingClientRect(),composer=document.querySelector('.composer').getBoundingClientRect(),button=document.querySelector('.composer .send').getBoundingClientRect();return {panel:{top:panel.top,bottom:panel.bottom},composer:{top:composer.top,bottom:composer.bottom},button:{top:button.top,bottom:button.bottom},height:innerHeight};});assert(bounds.composer.bottom<=Math.min(bounds.panel.bottom,bounds.height)+1);assert(bounds.button.bottom<=Math.min(bounds.panel.bottom,bounds.height)+1);assert(bounds.composer.top>=bounds.panel.top);await p.getByTestId('agent-options').click();await p.locator('.external-session-import>button').click();assert.equal(await p.locator('.agent-configuration').evaluate(node=>node.scrollHeight<=node.clientHeight+1||getComputedStyle(node).overflowY==='auto'),true);await send.click({trial:true});const expanded=await p.evaluate(()=>({send:document.querySelector('.composer .send').getBoundingClientRect().bottom,composer:document.querySelector('.composer').getBoundingClientRect().bottom,panel:document.querySelector('.agent-panel').getBoundingClientRect().bottom,height:innerHeight}));assert(expanded.send<=Math.min(expanded.panel,expanded.height)+1&&expanded.composer<=Math.min(expanded.panel,expanded.height)+1);await p.screenshot({path:path.join(out,'joint-'+language+'-'+theme+'-'+layout+'-'+font+'px-expanded.png'),fullPage:true});const starts=await p.evaluate(()=>window.__test.calls.filter(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start').length);await send.focus();await p.keyboard.press('Enter');await p.waitForFunction(before=>window.__test.calls.filter(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start').length===before+1,starts);await p.evaluate(()=>{const call=window.__test.calls.filter(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start').at(-1);window.__test.events.forEach(fn=>{fn({provider:'codex',method:'item/agentMessage/delta',params:{threadId:call.data.params.threadId,turnId:'fixture-turn',itemId:'layout-mock',delta:'Mock renderer reply only'}});fn({provider:'codex',method:'turn/completed',params:{threadId:call.data.params.threadId,turn:{id:'fixture-turn',status:'completed'}}});});});await p.waitForFunction(()=>!document.querySelector('[data-testid=agent-provider]').disabled);await p.locator('.external-session-import>button').click();await p.getByTestId('agent-options').click();
   await p.keyboard.press('Tab');assert.notEqual(await p.evaluate(()=>document.activeElement?.tagName),'BODY');if(await p.getByTestId('show-workspace').count())await p.getByTestId('show-workspace').first().click();await p.getByTestId('agent-task-page').evaluate(node=>{for(let current=node;current;current=current.parentElement)current.scrollTop=0;});await p.screenshot({path:path.join(out,'joint-'+language+'-'+theme+'-'+layout+'-'+font+'px.png'),fullPage:true});

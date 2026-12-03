@@ -54,7 +54,8 @@ export async function additionalChatCases({check}){
       await steer.click();await steer.and(page.locator('[aria-busy=true]')).waitFor();
     });
     await move('chat.queue.steering','chat.queue.error','引导结果待核对',async()=>{
-      await page.evaluate(()=>window.__test.awaiting.steer());await page.getByText('引导结果待核对，消息已保留。',{exact:true}).waitFor();
+      await page.evaluate(()=>window.__test.awaiting.steer());
+      await page.getByText(/^引导结果待核对，消息已保留。\s*\[[^\]\s]+@chat\.queue-steer-draft\]$/).waitFor();
     });
     assert.equal(await edit.inputValue(),'Keep this follow-up');
     await queue.click();await page.waitForFunction(()=>typeof window.__test.awaiting.enqueue==='function');
@@ -68,7 +69,8 @@ export async function additionalChatCases({check}){
       await reconcile.click();await page.waitForFunction(()=>typeof window.__test.awaiting.check==='function');assert(await reconcile.isDisabled());
     });
     await move('chat.queue.checking','chat.queue.error','核对调用失败',async()=>{
-      await page.evaluate(()=>window.__test.awaiting.check());await page.getByText('Synthetic original receipt unavailable',{exact:true}).waitFor();
+      await page.evaluate(()=>window.__test.awaiting.check());
+      await page.getByText(/^Synthetic original receipt unavailable\s*\[[^\]\s]+@chat\.queue-reconcile\]$/).waitFor();
     });
     assert.equal(await page.getByTestId('agent-queued-message').getAttribute('data-status'),'unconfirmed');
   });
@@ -102,7 +104,8 @@ export async function additionalChatCases({check}){
       await page.getByText('正在读取附件…',{exact:true}).waitFor();
     }});
     await captureTransition(page,{from:'chat.attach.reading',to:'chat.attach.error',button:'附件读取失败／草稿已变化',action:async()=>{
-      await page.evaluate(()=>window.__test.failFile());await page.getByText('Synthetic attachment reading failure',{exact:true}).waitFor();
+      await page.evaluate(()=>window.__test.failFile());
+      await page.getByText(/^Synthetic attachment reading failure\s*\[[^\]\s]+@chat\.attachment-import\]$/).waitFor();
     }});
     assert.equal(await edit.inputValue(),'Saved fixture draft');
   });

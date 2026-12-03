@@ -19,7 +19,7 @@ function inventory(values:Record<string,number>){
  return Object.entries(values).map(([name,count])=>name+' '+count.toLocaleString()).join(' · ')||t('无');
 }
 
-export default function AssetInspector({worker,workerScope,projectId,environments,onSaved}:{worker:boolean;workerScope:string;projectId:string;environments:Environment[];onSaved:()=>void}){
+export default function AssetInspector({worker,workerScope,projectId,environments,onSaved,onReviewAssets}:{worker:boolean;workerScope:string;projectId:string;environments:Environment[];onSaved:()=>void;onReviewAssets?:()=>void}){
  const [path,setPath]=useState(''),[kind,setKind]=useState('dataset'),[environment,setEnvironment]=useState(''),[frame,setFrame]=useState(0);
  const {show}=useToast();
  const scope=JSON.stringify([workerScope,worker,projectId,environment,path,kind,frame]);
@@ -36,6 +36,7 @@ export default function AssetInspector({worker,workerScope,projectId,environment
   });
  }
  const metadata=registration.value?.metadata;
+ const reviewAssets=onReviewAssets&&worker&&!registration.stalePending?<Button onClick={onReviewAssets}>{t('查看项目登记列表')}</Button>:undefined;
  return <section className="asset-inspector" data-testid="asset-inspector">
   <div className="page-heading"><h1>{t('数据资产')}</h1></div>
   <section className="asset-section asset-form">
@@ -55,8 +56,8 @@ export default function AssetInspector({worker,workerScope,projectId,environment
    </div>
    {preview.error&&<ErrorState id="asset-preview-error" title="无法读取结构预览" retained={t('文件路径和帧序号已保留。')} details={<pre>{preview.error}</pre>}/>}
    <LoadingState busy={picker.pending} label={t('正在选择文件…')}/>
-   {(preview.stale||registration.stale)&&<Notice compact  data-testid="asset-stale-status">{t(registration.stalePending?'输入已变化，旧结果已隐藏；已发送的登记请求仍可能完成，请核对资产列表。':registration.staleSettled?'旧登记请求已结束，结果未用于当前输入，请核对资产列表。':'输入已变化，旧结果已隐藏，请重新检查或预览。')}</Notice>}
-   {registration.error&&<ErrorState title="未能确认资产登记" retained={t('保留当前输入，请核对资产列表。')} details={<pre>{registration.error}</pre>}/>}
+   {(preview.stale||registration.stale)&&<Notice compact data-testid="asset-stale-status" action={registration.staleSettled?reviewAssets:undefined}>{t(registration.stalePending?'输入已变化，旧结果已隐藏；已发送的登记请求仍可能完成，请核对资产列表。':registration.staleSettled?'旧登记请求已结束，结果未用于当前输入，请核对资产列表。':'输入已变化，旧结果已隐藏，请重新检查或预览。')}</Notice>}
+   {registration.error&&<ErrorState title="未能确认资产登记" retained={t('保留当前输入，请核对资产列表。')} details={<pre>{registration.error}</pre>} action={reviewAssets}/>}
    {picker.error&&<Notice compact severity="error">{picker.error}</Notice>}
   </section>
   {preview.value&&<section className="asset-section asset-result" data-testid="asset-preview-result">

@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {taskWorkerSource,taskWorkerSettings,validTaskWorkerSource} from "../../../contracts/compute/task-worker-binding.mjs";
 
 import {readWorkerStatus} from './worker-status.mjs';
+import {workerConnectionFailure} from './worker-connection-failure.mjs';
 import {probeLegacyWorkerStart,inspectExistingDataRoot} from "./existing-worker.mjs";
 import {taskWorkerTarget,taskTransportScope,taskTransportReceipt,taskTransportNamespace} from './explicit-worker-binding.mjs';
 import {decodeWslOutput,isWslAccessDenied,WSL_ACCESS_DENIED_MESSAGE} from '../../../desktop/platform/wsl-access.mjs';
@@ -77,7 +78,7 @@ export function createComputeConnection({worker,records,catalog,settings,selecti
    let mode='reused';
    const start=async()=>{const pending=worker.connect(p.target,p.source.path);p.workerEpoch=worker.connectionEpoch||0;p.workerIntent=worker.bindingIntent||0;p.startOperation={epoch:p.workerEpoch,intent:p.workerIntent,pending:worker.connecting};await pending;guard(p);};
    if(args.update){
-    if(observed?.status!=='connected'||!matches(p.target)||p.legacyPort){stage(p,'finished',{status:'failed',connection:'unknown',error:{code:'update_target_unverified',message:messages.update_target_unverified},finished:true});return;}
+    if(observed?.status!=='connected'||!matches(p.target)||p.legacyPort){stage(p,'finished',{status:'failed',connection:'unknown',canUpdate:false,error:{code:'update_target_unverified',message:messages.update_target_unverified},finished:true});return;}
     if(observed.serviceVersion!=='current'){beforeSwitch();guard(p);stage(p,'updating_service');mode='updated';await start();}
    }else if(observed?.status!=='connected'){
     beforeSwitch();guard(p);
@@ -111,7 +112,14 @@ export function createComputeConnection({worker,records,catalog,settings,selecti
    try{const result=await worker.request('POST','/api/environments/discover',{force:false});guard(p);if(!Array.isArray(result.entries)||typeof result.identity!=='string')throw Error('Invalid discovery receipt');const candidates=result.entries.filter(entry=>entry.status==='discovered').map(entry=>entry.id);let registered=[];if(candidates.length){const adopted=await worker.request('POST','/api/environments/adopt',{identity:result.identity,candidates});guard(p);if(!Array.isArray(adopted.environments))throw Error('Invalid environment registration receipt');registered=adopted.environments;}
     stage(p,'finished',{finished:true,discovery:candidates.length?'observed':'empty',environments:registered.length,observedAt:result.observed_at});
    }catch{if(current(p))stage(p,'finished',{finished:true,discovery:'failed',error:{code:'discovery_failed',message:messages.discovery_failed}});}
-  }catch(error){if(p.startOperation&&contextCurrent(p)&&p.workerIntent===(worker.bindingIntent||0)&&!worker.connection&&!worker.connecting)p.workerEpoch=worker.connectionEpoch||0;if(current(p)){const code=isWslAccessDenied(error)?'wsl_access_denied':'connection_failed';stage(p,'finished',{status:'failed',connection:'unknown',finished:true,error:{code,message:messages[code]}});}else invalidate(p);}finally{p.startOperation=null;}};
+  }catch(error){
+   if(p.startOperation&&contextCurrent(p)&&p.workerIntent===(worker.bindingIntent||0)&&!worker.connection&&!worker.connecting)p.workerEpoch=worker.connectionEpoch||0;
+   if(!current(p)){invalidate(p);return;}
+   const failure=workerConnectionFailure(error);
+   const compatibilityBlocked=failure.code==='job_format_requires_finished_tasks';
+   const diagnostic=compatibilityBlocked||failure.code==='wsl_access_denied'?failure:{code:'connection_failed',message:messages.connection_failed};
+   stage(p,'finished',{status:'failed',connection:'unknown',canUpdate:false,finished:true,error:diagnostic});
+  }finally{p.startOperation=null;}};
   p.pending=run();try{await p.pending;return view(p);}finally{p.pending=null;}
  }
  return {plan,connect,status:args=>view(get(args)),cancel:args=>{const p=get(args);if(active===p)planning++;const wasCurrent=current(p);invalidate(p,'cancelled');return {...view(p),connection:wasCurrent?p.view.connection:'unknown'};}};

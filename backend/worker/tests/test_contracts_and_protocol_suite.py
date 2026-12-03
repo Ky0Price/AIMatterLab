@@ -685,6 +685,34 @@ class TaskSchema(unittest.TestCase):
             payload['missing_fields'] = [value]
             with self.assertRaises(ValueError):
                 validate_task(payload)
+
+    def test_present_task_advertises_reference_only_for_file_fields(self):
+        schema = next(tool["inputSchema"] for tool in _s8_tools() if tool["name"] == "present_task")
+        fields = schema["properties"]["steps"]["items"]["anyOf"][1]["properties"]["fields"]
+        marker_schema = fields["items"]["properties"]["reference_only"]
+        self.assertEqual(marker_schema["type"], "boolean")
+        self.assertIn("provenance.* or references.*", marker_schema["description"])
+        payload = self.payload()
+        field = {"key": "provenance.original", "label": "Original data", "type": "files",
+                 "required": False, "reference_only": True}
+        payload["steps"][0]["fields"].append(field)
+        validate_task(payload)
+        field.update(key="references.held_out", type="file")
+        validate_task(payload)
+        field.update(key="md.input_file", reference_only=False)
+        validate_task(payload)
+        for key, kind, marker in (("provenance.original", "file", "true"),
+                                  ("references.data", "number", True),
+                                  ("references.data", "list", True),
+                                  ("md.input_file", "file", True),
+                                  ("optimizer.checkpoint", "file", True),
+                                  ("datatype", "file", True)):
+            with self.subTest(key=key, kind=kind, marker=marker):
+                field["key"] = key
+                field["type"] = kind
+                field["reference_only"] = marker
+                with self.assertRaisesRegex(ValueError, "Reference-only flag"):
+                    validate_task(payload)
 class FieldPresentation(unittest.TestCase):
 
     def test_advanced_traceable_default_metadata(self):

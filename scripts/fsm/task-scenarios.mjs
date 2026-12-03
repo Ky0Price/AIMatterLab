@@ -1,7 +1,93 @@
 import assert from 'node:assert/strict';
 import {captureTransition} from './capture.mjs';
+import {runDetailCases} from './run-detail-cases.mjs';
 
 export async function taskStateCases({check}) {
+  await runDetailCases({check});
+  await check('fsm-roadmap-frozen-snapshot-round-trip',async page=>{
+    await page.evaluate(async()=>{
+      const {default:Panel}=await import('/frontend/features/workflows/RoadmapExecutionPanel.tsx');
+      const taskId='fixture-read-trajectory',executionId='fixture-execution',digest='a'.repeat(64);
+      const step={id:'counts',label:'读取轨迹帧数',tool:'fixture.count',version:{version:'1.0'},environment:{id:'fixture-local'},inputs:{},outputs:{}};
+      const preview={snapshot_sha256:digest,snapshot:{task_id:taskId,original_request:'核对轨迹帧数',target:{environment_id:'fixture-local',max_seconds:20},initial:{},steps:[step],goals:[]}};
+      const receipt={id:executionId,task_id:taskId,snapshot_sha256:digest,status:'passed',nodes:{counts:{status:'passed',run_id:'fixture-counts'}},goals:[]};
+      const test=window.__test;test.roadmapConfirmed=0;
+      window.studio.invoke=async(method,request)=>{
+        if(request?.taskId!==taskId)throw Error('Unexpected task identity in the sample request');
+        if(method==='task.roadmap.list')return test.roadmapConfirmed?[receipt]:[];
+        if(method==='task.roadmap.snapshot'&&test.roadmapConfirmed&&request.executionId===executionId)return preview;
+        if(method==='task.roadmap.preview'&&JSON.stringify(request.environments)==='{}')return preview;
+        if(method==='task.roadmap.confirm'&&request.snapshotSha256===digest&&JSON.stringify(request.environments)==='{}'&&!test.roadmapConfirmed){
+          test.roadmapConfirmed+=1;
+          return receipt;
+        }
+        throw Error('Unexpected method, duplicate confirmation or mismatched sample input');
+      };
+      window.renderWithProviders(React.createElement(Panel,{taskId,revision:'1',connected:true,configured:true,disabled:false,nodes:[{id:'counts',label:step.label}],environments:[],onRun(){}}));
+    });
+    const panel=page.getByTestId('roadmap-execution');
+    await panel.locator(':scope > summary').click();
+    await captureTransition(page,{from:'work.roadmap_exec',to:'work.roadmap_snapshot',button:'核对执行快照',action:async()=>{
+      await panel.getByTestId('roadmap-preview').click();
+      await panel.getByText('核对轨迹帧数',{exact:true}).waitFor();
+    }});
+    await captureTransition(page,{from:'work.roadmap_snapshot',to:'work.roadmap_receipt',button:'确认并执行整张图',action:async()=>{
+      await panel.getByTestId('roadmap-confirm').click();
+      await panel.getByTestId('roadmap-step-receipt-counts').waitFor();
+      await panel.getByTestId('roadmap-confirm').waitFor({state:'detached'});
+    }});
+    await captureTransition(page,{from:'work.roadmap_receipt',to:'work.roadmap_receipt',button:'查看已冻结快照',action:async()=>{
+      await panel.locator('summary').filter({hasText:'查看已冻结快照'}).click();
+      await panel.locator('.roadmap-receipt').getByText('核对轨迹帧数',{exact:true}).waitFor();
+    }});
+    assert.equal(await page.evaluate(()=>window.__test.roadmapConfirmed),1);
+  });
+  await check('fsm-roadmap-configure-save-and-return',async page=>{
+    await page.evaluate(async()=>{
+      const f=window.__test,invoke=window.studio.invoke;
+      const taskId='roadmap-setup-owner',threadId='roadmap-setup-thread';
+      const conversation={id:'codex:'+threadId,provider:'codex',threadId,taskId,projectId:'project',name:'计算轨迹的距离分布'};
+      const {default:roadmap}=await import('/tests/fixtures/workflow-roadmap.json');
+      f.task={id:taskId,name:conversation.name,provider:'codex',threadId,projectId:'project',parameterRevision:2,workflowVersion:2,
+        workspaceChoice:'draft',parameters:{engine:'pydyn.md'},steps:[],artifacts:[],missingFields:[],review:{status:'not_run'},updatedAt:1,roadmap,
+        authoring:{workerBinding:{distribution:'Ubuntu',root:'/synthetic-worker',port:8767}},
+        deploymentDraft:{revision:1,workerBinding:{distribution:'Ubuntu',root:'/synthetic-worker',port:8767},
+         config:{target:'local',projectId:'',targetId:'env',inputSource:'local',directoryName:'review',gpu:0,maxSeconds:60,
+          resources:{cpus:1,gpus:0,memory_mb:1024,queue:'',account:''}}}};
+      f.conversation=conversation;localStorage.setItem('studio.conversation',conversation.id);localStorage.setItem('studio.section','agent-task:'+taskId);
+      window.studio.invoke=async(method,data)=>{
+        if(method==='conversation.list')return [conversation];
+        if(method==='task.list')return [f.task];
+        if(method==='task.roadmap.list')return [];
+        if(method==='worker.status')return {status:'connected',checkedAt:1};
+        if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method))return {thread:{id:threadId,turns:[]},model:'fixture-model'};
+        if(method==='task.deployment.save'){
+          if(data.taskId!==taskId||data.value.targetId!=='env'||data.expectedDraftRevision!==1)throw Error('Incorrect saved task or deployment identity');
+          f.saveCount=(f.saveCount||0)+1;f.task={...f.task,updatedAt:f.task.updatedAt+1,deployment:{revision:1,config:data.value}};
+          f.events.forEach(listener=>listener({method:'studio/taskUpdated',provider:f.task.provider,params:{task:f.task,showFlow:false}}));
+          return f.task;
+        }
+        return invoke(method,data);
+      };
+      return window.renderTest('App');
+    });
+    const panel=page.getByTestId('roadmap-execution').filter({visible:true});
+    await panel.locator(':scope > summary').click();
+    assert(await panel.getByTestId('roadmap-preview').isDisabled());
+    await captureTransition(page,{from:'work.roadmap_exec',to:'work.deploy',button:'设置计算资源',action:async()=>{
+      await panel.getByTestId('roadmap-configure-resource').click();
+      await page.getByTestId('deployment-page').waitFor();
+      await page.waitForFunction(()=>document.querySelector('[data-testid=roadmap-save-return]')?.matches(':enabled'));
+    }});
+    await captureTransition(page,{from:'work.deploy',to:'work.roadmap_exec',button:'保存并返回流程图',action:async()=>{
+      await page.getByTestId('roadmap-save-return').click();
+      await page.waitForFunction(()=>localStorage.getItem('studio.section')==='agent-task:roadmap-setup-owner'&&
+        document.querySelector('[data-testid=roadmap-execution][open] [data-testid=roadmap-preview]')?.matches(':enabled'));
+    }});
+    assert.equal(await page.evaluate(()=>window.__test.saveCount),1);
+    assert.equal(await page.evaluate(()=>window.__test.calls.some(call=>['task.roadmap.confirm','task.execute','task.deployment.prepare'].includes(call.method))),false);
+  });
+
   await check('fsm-run-list-file-errors-retry-and-stale-frame', async page => {
     await page.evaluate(async () => {
       // Hold simulated reads until the user can see each pending state.

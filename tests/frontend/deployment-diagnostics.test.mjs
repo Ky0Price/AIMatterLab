@@ -54,20 +54,44 @@ test('a preflight execute rejection shows a nonpending diagnostic without a fabr
  }finally{h.unmount();}
 });
 for(const code of ['needs_human_auth','needs_worker_update'])test('recognized execute '+code+' retains full diagnostic and offers navigation only without retry',async()=>{
- const initial=clusterDeploymentFixture(),rawAuth="Error invoking remote method 'studio:task.execute': Error: "+code,counters={connections:0,reconnect:0,sources:[]};const h=deploymentHarness({initial,properties:{onOpenConnections:source=>{counters.connections++;counters.sources.push(source);},onReconnect:async()=>{counters.reconnect++;}},override:async(method,data,standard)=>{
+ const initial=clusterDeploymentFixture(),rawAuth="Error invoking remote method 'studio:task.execute': Error: "+code,counters={reconnect:0,review:0,sources:[]};
+ const h=deploymentHarness({initial,properties:{onOpenConnections:source=>{counters.sources.push(source);},
+  onReconnect:async()=>{counters.reconnect++;},onReviewWorkerUpdate:async()=>{counters.review++;}},override:async(method,data,standard)=>{
   if(method==='task.deployment.context')return clusterContext(await standard(method,data));
   if(method==='worker.request'&&data.target==='/api/cluster/status')return structuredClone(initial.run);
   if(method==='task.execute')throw Error(rawAuth);
   return standard(method,data);
- }});await h.flush();const before=structuredClone(h.props.task);h.review();h.click('execute-deployment');await h.flush();const banner=authBanner(h);assert.equal(banner.props.role,'status');assert(!h.text(banner).includes('Error invoking'));assert.equal(h.journal.list(initial.task.id).at(-1).raw,rawAuth);assert.equal(h.journal.list(initial.task.id).at(-1).context.runId,initial.run.id);assert.equal(h.journal.list(initial.task.id).at(-1).context.targetId,'cluster-A');assert.equal(h.externalErrors.length,0);assert.equal(executions(h).length,1);assert.deepEqual(h.props.task,before);assert.equal(counters.connections+counters.reconnect,0);const callsBefore=h.calls.length;
-  clickConnectionAction(h,code==='needs_human_auth'?'核对原作业连接':'按原来源更新作业服务');await h.flush();assert.equal(counters.connections,code==='needs_human_auth'?1:0);assert.equal(counters.reconnect,code==='needs_worker_update'?1:0);assert.deepEqual(counters.sources,code==='needs_human_auth'?[{taskId:initial.task.id,runId:initial.run.id,clusterId:'cluster-A'}]:[]);assert.equal(executions(h).length,1);assert.equal(h.calls.filter(call=>call.method==='task.deployment.prepare').length,0);assert.deepEqual(h.props.task,before);assert.equal(unauthorizedAutomaticCalls(h).length,0);assert(h.calls.slice(callsBefore).every(call=>call.method==='task.deployment.context'));h.unmount();
+ }});await h.flush();const before=structuredClone(h.props.task);h.review();h.click('execute-deployment');await h.flush();const banner=authBanner(h);assert.equal(banner.props.role,'status');assert(!h.text(banner).includes('Error invoking'));assert.equal(h.journal.list(initial.task.id).at(-1).raw,rawAuth);assert.equal(h.journal.list(initial.task.id).at(-1).context.runId,initial.run.id);assert.equal(h.journal.list(initial.task.id).at(-1).context.targetId,'cluster-A');assert.equal(h.externalErrors.length,0);assert.equal(executions(h).length,1);assert.deepEqual(h.props.task,before);
+ assert.deepEqual(counters,{reconnect:0,review:0,sources:[]});const callsBefore=h.calls.length;
+ clickConnectionAction(h,code==='needs_human_auth'?'核对原作业连接':'按原来源更新作业服务');await h.flush();
+ assert.deepEqual(counters,code==='needs_human_auth'?{reconnect:0,review:0,sources:[{taskId:initial.task.id,runId:initial.run.id,clusterId:'cluster-A'}]}:{reconnect:0,review:1,sources:[]});
+ assert.equal(executions(h).length,1);assert.equal(h.calls.filter(call=>call.method==='task.deployment.prepare').length,0);assert.deepEqual(h.props.task,before);assert.equal(unauthorizedAutomaticCalls(h).length,0);assert.deepEqual(h.calls.slice(callsBefore),[]);h.unmount();
 });
 for(const code of ['needs_human_auth','needs_worker_update'])test('read-only original cluster load '+code+' stays inline without changing saved run or retrying',async()=>{
- const initial=clusterDeploymentFixture(),counters={connections:0,reconnect:0,sources:[]};const h=deploymentHarness({initial,properties:{onOpenConnections:source=>{counters.connections++;counters.sources.push(source);},onReconnect:async()=>{counters.reconnect++;}},override:async(method,data,standard)=>{
+ const initial=clusterDeploymentFixture(),counters={reconnect:0,review:0,sources:[]};
+ const h=deploymentHarness({initial,properties:{onOpenConnections:source=>{counters.sources.push(source);},
+  onReconnect:async()=>{counters.reconnect++;},onReviewWorkerUpdate:async()=>{counters.review++;}},override:async(method,data,standard)=>{
   if(method==='task.deployment.context')return clusterContext(await standard(method,data));
   if(method==='worker.request'&&data.target==='/api/cluster/status')throw Error(code);
   return standard(method,data);
- }});await h.flush();assert.equal(authBanner(h).props.role,'status');assert.equal(h.externalErrors.length,0);assert.deepEqual(h.props.task,initial.task);assert.equal(executions(h).length,0);assert.equal(h.calls.filter(call=>call.method==='worker.request'&&call.data.target==='/api/cluster/status').length,1);assert.equal(counters.connections+counters.reconnect,0);clickConnectionAction(h,code==='needs_human_auth'?'核对原作业连接':'按原来源更新作业服务');await h.flush();assert.equal(counters.connections+counters.reconnect,1);assert.deepEqual(counters.sources,code==='needs_human_auth'?[{taskId:initial.task.id,runId:initial.run.id,clusterId:'cluster-A'}]:[]);assert.deepEqual(h.props.task,initial.task);assert.equal(executions(h).length,0);assert.equal(unauthorizedAutomaticCalls(h).length,0);h.unmount();
+ }});await h.flush();assert.equal(authBanner(h).props.role,'status');assert.equal(h.externalErrors.length,0);assert.deepEqual(h.props.task,initial.task);assert.equal(executions(h).length,0);assert.equal(h.calls.filter(call=>call.method==='worker.request'&&call.data.target==='/api/cluster/status').length,1);
+ assert.deepEqual(counters,{reconnect:0,review:0,sources:[]});const callsBefore=h.calls.length;
+ clickConnectionAction(h,code==='needs_human_auth'?'核对原作业连接':'按原来源更新作业服务');await h.flush();
+ assert.deepEqual(counters,code==='needs_human_auth'?{reconnect:0,review:0,sources:[{taskId:initial.task.id,runId:initial.run.id,clusterId:'cluster-A'}]}:{reconnect:0,review:1,sources:[]});
+ assert.deepEqual(h.calls.slice(callsBefore),[]);assert.deepEqual(h.props.task,initial.task);assert.equal(executions(h).length,0);assert.equal(unauthorizedAutomaticCalls(h).length,0);h.unmount();
+});
+test('an ordinary offline deployment offers a reconnect without opening update review or submitting',async()=>{
+ const counters={restore:0,reconnect:0,review:0};
+ const h=deploymentHarness({initial:clusterDeploymentFixture(),properties:{worker:false,
+  onAutomaticRestore:async()=>{counters.restore++;},onReconnect:async()=>{counters.reconnect++;},
+  onReviewWorkerUpdate:async()=>{counters.review++;}}});
+ try{
+  await h.flush();assert.deepEqual(counters,{restore:1,reconnect:0,review:0});
+  assert.throws(()=>authBanner(h));const callsBefore=h.calls.length;
+  clickConnectionAction(h,'恢复此流程的连接');await h.flush();
+  assert.deepEqual(counters,{restore:1,reconnect:1,review:0});
+  assert.deepEqual(h.calls.slice(callsBefore),[]);assert.equal(executions(h).length,0);
+ }finally{h.unmount();}
 });
 test('old task execute auth rejection cannot create or replace the new task connection action',async()=>{
  const initial=clusterDeploymentFixture(),pending=deferred(),next=clusterDeploymentFixture('workflow-B'),h=deploymentHarness({initial,properties:{onOpenConnections:()=>{throw Error('No stale auth navigation');},onReconnect:async()=>{}},override:async(method,data,standard)=>{

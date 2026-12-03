@@ -70,7 +70,10 @@ export type ResourceWorkspaceReadRequest=Pick<ResourceWorkspaceReference,'profil
 export type ResourceWorkspaceReadResult=ResourceWorkspaceReadRequest & {resourceName:string} & ({status:'unconfigured'}|ResourceWorkspaceLocation & {status:'confirmed';source:'confirmed'});
 export type ResourceWorkspacePreviewRequest=ResourceWorkspaceReference & {directory?:string};
 export type ResourceWorkspaceConfirmRequest=ResourceWorkspaceReference & {confirmationId:string};
-export interface ResourceWorkspacePreview extends ResourceWorkspaceReference {resourceName:string;account:string;hostname:string;root:string;directories:[string,string];checkedAt:number;status:'confirmation_required'|'confirmed';source:'confirmed'|'legacy'|'suggested'|'custom';resourceId?:string;workspaceId?:string;confirmationId?:string;conflict?:string;existingServiceRoot?:string}
+export type SshServiceDiscovery = 'new'|'existing'|'offline'|'unknown'|'ambiguous';
+export type SshServiceDiscoveryReason = 'layout_unverified'|'scan_limit'|'receipt_unverified'|'database_unreadable'|
+  'unbound_offline'|'unbound_workspace_unconfirmed'|'process_unverified'|'probe_unavailable'|'identity_mismatch';
+export interface ResourceWorkspacePreview extends ResourceWorkspaceReference {resourceName:string;account:string;hostname:string;root:string;directories:[string,string];checkedAt:number;status:'confirmation_required'|'confirmed';source:'confirmed'|'legacy'|'suggested'|'custom';resourceId?:string;workspaceId?:string;confirmationId?:string;conflict?:string;existingServiceRoot?:string;serviceDiscovery?:SshServiceDiscovery;serviceDiscoveryReason?:SshServiceDiscoveryReason}
 export interface SessionWorkspaceLocation {status:'verified'|'last_confirmed';resourceId:string;workspaceId:string;profileId:string;root:string;path:string;date:string;taskNumber:number;checkedAt:number}
 export type SessionWorkspaceResult=SessionWorkspaceLocation|{status:'unassigned'}|{status:'multiple';workspaces:SessionWorkspaceLocation[]};
 export interface TerminalWorkspaceApproval {approvalId:string;provider:'codex'|'kimi'|'qwen'|'deepseek'|'compatible';threadId:string;resourceName:string;connectionId:string;workspaceRoot:string;cwd:string;commands:string[];paths:string[];reason:'outside_workspace'|'destructive'|'unverified_effects'|'independent_job';expiresAt:number}

@@ -251,7 +251,11 @@ export class TaskRecords{
       }else parameters=setParameter(parameters,field,manual);
      }
      parameters=protectGraphMirrors(task,parameters);
-     if(task.workflowVersion===2)parameters=bindWorkflowInputFields(item.steps,parameters);
+     if(task.workflowVersion===2){
+      const filesEdit=task.manualEdits?.files;
+      const manifestAuthoritative=filesEdit!==undefined&&(turn.reviewMode||filesEdit>turn.revision);
+      parameters=bindWorkflowInputFields(item.steps,parameters,{manifestAuthoritative});
+     }
      if(roadmap&&(!task.manualRoadmapRevision||(!turn.reviewMode&&task.manualRoadmapRevision<=turn.revision)))task.roadmap=roadmap;
      if(!isDeepStrictEqual(parameters,task.parameters)||!isDeepStrictEqual(item.steps,task.steps)){task.parameterRevision=(task.parameterRevision||0)+1;task.review={status:'not_run'};}
      task.name=item.name;task.parameters=parameters;task.steps=item.steps;task.plan=item.steps.map(v=>({step:typeof v==='string'?v:v.title,assistantStatus:'proposed'}));task.missingFields=workflowMissing(task.steps,parameters,item.missing_fields||[]);

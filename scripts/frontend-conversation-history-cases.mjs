@@ -68,6 +68,58 @@ async function measureHistoryControls(page,directory,body,addSelection,theme,exc
 }
 
 export async function frontendConversationHistoryCases({check,out}){
+ for(const width of [1024,1366])await check(`conversation-group-entry-at-${width}`,async page=>{
+  const compact=width<1180;
+  await page.setViewportSize({width,height:768});
+  await page.evaluate(()=>{window.__test.chatGroups=[{id:'existing-group',name:'基准组'}];return window.renderTest('App');});
+  const history=page.getByRole('dialog',{name:'历史会话',exact:true});
+  const sidebar=page.locator('nav.sidebar');
+  const createDialog=page.getByRole('dialog',{name:'新建会话分组',exact:true});
+  const nameInput=createDialog.getByRole('textbox',{name:'会话分组名称',exact:true});
+  const input=page.locator('.composer textarea');
+  const openHistory=async()=>{await page.keyboard.press('Control+b');await history.waitFor();};
+  if(compact){await sidebar.waitFor({state:'hidden'});await openHistory();}else await sidebar.waitFor();
+  const origin=compact?history:sidebar;
+  const create=origin.getByRole('button',{name:'新建会话分组',exact:true});
+  if(compact){
+   const search=history.getByRole('textbox',{name:'搜索历史会话',exact:true});
+   await search.fill('保留搜索');
+   await captureTransition(page,{from:'chat.history.list',to:'chat.group.create',button:'新建会话分组',action:async()=>{await create.press('Enter');await nameInput.waitFor();}});
+   assert.equal(await nameInput.evaluate(element=>element===document.activeElement),true);
+   await captureTransition(page,{from:'chat.group.create',to:'chat.history.list',button:'关闭',action:async()=>{
+    await page.keyboard.press('Escape');await createDialog.waitFor({state:'hidden'});
+    assert.equal(await search.inputValue(),'保留搜索');
+    assert.equal(await create.evaluate(element=>element===document.activeElement),true);
+   }});
+  }
+  await create.press('Space');await nameInput.fill('新样例分组');
+  await createDialog.getByRole('button',{name:'创建分组',exact:true}).press('Enter');
+  await createDialog.waitFor({state:'hidden'});await history.waitFor({state:'hidden'});
+  await page.getByTestId('agent-connect').click();
+  const send=async (text,count)=>{
+   await input.fill(text);await page.getByRole('button',{name:'发送',exact:true}).click();
+   await page.waitForFunction(expected=>window.__test.calls.filter(call=>call.method==='conversation.remember').length===expected,count);
+  };
+  await send('分组创建后的第一条对话',1);
+  if(compact){
+   await page.getByTestId('open-conversation-history').click();await history.waitFor();
+   await captureTransition(page,{from:'chat.history.list',to:'chat.history.list',button:'会话分组',action:async()=>{
+    await history.locator('summary').filter({hasText:'会话分组'}).press('Enter');
+    await history.getByRole('button',{name:'在分组中新建对话 · 基准组',exact:true}).waitFor();
+   }});
+  }
+  const existing=origin.getByRole('button',{name:'在分组中新建对话 · 基准组',exact:true});
+  const openExisting=async()=>{await existing.press('Space');await history.waitFor({state:'hidden'});await input.waitFor();};
+  if(compact)await captureTransition(page,{from:'chat.history.list',to:'chat.select.new',button:'在分组中新建对话',action:openExisting});
+  else await openExisting();
+  await send('属于原有分组的对话',2);
+  const evidence=await page.evaluate(()=>({groups:window.__test.chatGroups,calls:window.__test.calls}));
+  const createdId=evidence.groups.find(group=>group.name==='新样例分组')?.id;
+  assert(createdId);
+  assert.deepEqual(evidence.calls.filter(call=>call.method==='conversation.createGroup').map(call=>call.data),[{name:'新样例分组'}]);
+  assert.deepEqual(evidence.calls.filter(call=>call.method==='conversation.remember').map(call=>call.data.groupId),[createdId,'existing-group']);
+  assert(!evidence.calls.some(call=>call.method==='worker.request'&&call.data.method!=='GET'));
+ });
  await check('scientific-turn-inputs-acknowledged-history',async page=>{
   await page.evaluate(()=>{
    window.studio.conversationHistory=true;

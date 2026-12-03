@@ -73,12 +73,17 @@ function nativeResourceHarness(config){
  }
  const deadline=setTimeout(()=>void finish(Error('Native resource acceptance deadline')),Math.max(1,config.deadlineAt-Date.now()-5000));process.on('uncaughtException',error=>void finish(error));process.on('unhandledRejection',error=>void finish(error));
  assert.equal(process.env.STUDIO_PROFILE_DIR,config.profile);for(const directory of [config.profile,config.sessionData,config.appData]){assert(!fs.existsSync(directory));fs.mkdirSync(directory);}app.setPath('appData',config.appData);app.setPath('userData',config.profile);app.setPath('sessionData',config.sessionData);
- const allowed=new Set([...config.startupObservations,'state','conversation.list','conversation.groups','conversation.select','conversation.remember','task.list','workflow.list','worker.restore','worker.status','compute.sshConnection.list','compute.sshConnection.open','compute.sshConnection.state','compute.profiles.list','compute.profiles.save','compute.profiles.read','compute.resource.status','compute.resource.activate','compute.resource.clear','sharedTerminal.list','sharedTerminal.open','sharedTerminal.read','sharedTerminal.input','sharedTerminal.resize','sharedTerminal.owner','sharedTerminal.close','scientific.skills','skills.catalog','tools.packages.list','tools.configurations.list','tools.configurations.context','agent.tools'].map(name=>'studio:'+name));
+ const allowed=new Set([...config.startupObservations,'state','conversation.list','conversation.groups','conversation.select','conversation.remember','task.list','workflow.list','worker.restore','worker.status','compute.sshConnection.list','compute.sshConnection.open','compute.sshConnection.state','compute.profiles.list','compute.profiles.save','compute.profiles.read','compute.resource.status','compute.resource.activate','compute.resource.clear','sharedTerminal.list','sharedTerminal.open','sharedTerminal.read','sharedTerminal.input','sharedTerminal.resize','sharedTerminal.owner','sharedTerminal.close','scientific.skills','skills.catalog','tools.packages.list','tools.configurations.list','tools.configurations.context','agent.tools','diagnostics.frontendError'].map(name=>'studio:'+name));
  const register=ipcMain.handle.bind(ipcMain);ipcMain.handle=(channel,handler)=>{handlers.set(channel,handler);return register(channel,async(event,value)=>{
   const row={channel,at:Date.now(),keys:value&&typeof value==='object'?Object.keys(value):[]};receipt.ipc.push(row);lastEvent=event;
   try{
    assert(allowed.has(channel),'Forbidden native resource IPC: '+channel);
    if(channel==='studio:diagnostics.performance')assert(['renderer-interactive','workspace-observed'].includes(value?.phase));
+   if(channel==='studio:diagnostics.frontendError'){
+    assert.equal(value.edgeId,'compute.profile-connect');assert.match(value.message,/ssh_multiplex_unsupported/);
+    assert(receipt.ipc.some(entry=>entry.channel==='studio:compute.sshConnection.open'&&entry.response?.code==='ssh_multiplex_unsupported'));
+    row.expectedDiagnostic={edgeId:value.edgeId,code:'ssh_multiplex_unsupported'};
+   }
    if(channel==='studio:compute.profiles.save')assert.deepEqual(value,{expectedVersion:0,kind:'ssh',name:'Native controlled SSH resource',host:'controlled.invalid',username:'native-fixture',port:22,ssh_client:config.client,mode:'interactive'});
    if(channel==='studio:compute.sshConnection.open')assert(fixtureProfile&&value.profileId===fixtureProfile.id&&value.profileVersion===fixtureProfile.version&&typeof value.requestId==='string');
    if(channel==='studio:sharedTerminal.open')assert(fixtureProfile&&value.kind==='ssh'&&value.profileId===fixtureProfile.id&&value.version===fixtureProfile.version&&value.mode==='interactive');
@@ -113,8 +118,12 @@ function nativeResourceHarness(config){
  app.on('browser-window-created',(_event,window)=>{if(owner){void finish(Error('Unexpected additional window'));return;}owner=window;window.webContents.on('preload-error',(_e,_p,error)=>void finish(error));window.webContents.on('render-process-gone',(_e,details)=>{if(!finishing)void finish(Error(details.reason));});window.webContents.once('did-finish-load',()=>{if(started)return;started=true;void check().then(()=>finish(),finish);});});
  async function until(label,read){for(let i=0;i<200;i++){if(finishing||finished)throw Error('Stopped '+label);const result=await read();if(result)return result;await pause(50);}throw Error('Timed out '+label);}
  async function click(selector){
-  await until('visible control '+selector,()=>evaluate(`(()=>{const node=document.querySelector(${JSON.stringify(selector)});return !!node?.getClientRects().length&&!node.matches(':disabled,[aria-disabled=true]');})()`));
-  await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  await until('visible control '+selector,()=>evaluate(`(()=>{
+   const nodes=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(node=>node.getClientRects().length&&getComputedStyle(node).visibility==='visible'&&!node.matches(':disabled,[aria-disabled=true]'));
+   if(nodes.length>1)throw Error('Ambiguous native SSH fixture control');
+   if(!nodes.length)return false;
+   nodes[0].click();return true;
+  })()`));
  }
  const record=(name,details={})=>{receipt.checks.push({name,status:'passed',...details});save();};
  const observe=method=>until('stable '+method,async()=>{
@@ -122,7 +131,7 @@ function nativeResourceHarness(config){
   catch(error){if(/context_changed|selection_changed/.test(String(error)))return null;throw error;}
  });
  const resource=()=>observe('compute.resource.status'),list=()=>observe('sharedTerminal.list');
- async function chooser(){await click('[data-testid="unified-compute-entry"]');await until('actual chooser',()=>evaluate('!!document.querySelector(\'[data-testid="compute-resource-manager"]\')?.getClientRects().length'));await click('[data-profile-id="'+fixtureProfile.id+'"] [data-guide-target="saved-ssh"]');
+ async function chooser(){await click('[data-testid="unified-compute-entry"],[data-testid="rail-connect-compute"]');await until('actual chooser',()=>evaluate('!!document.querySelector(\'[data-testid="compute-resource-manager"]\')?.getClientRects().length'));await click('[data-profile-id="'+fixtureProfile.id+'"] [data-guide-target="saved-ssh"]');
   // This controlled console is not OpenSSH. The managed panel offers the ordinary terminal on unsupported clients.
   await until('plain terminal option for the controlled client',()=>evaluate(`!!document.querySelector('[data-testid="ssh-use-plain"]')`));
   await click('[data-testid="ssh-diagnostic-toggle"]');

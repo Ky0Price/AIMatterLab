@@ -8,7 +8,6 @@ import type {RoadmapExecution,RoadmapMissingTools,RoadmapNodeReceipt,RoadmapPrev
 import {invoke} from '../../api/studio';
 import {deploymentApi} from '../../api/deployment-client';
 import {t} from '../../ui/i18n';
-import type {ToolWorkflowFocus} from './useToolWorkflowNavigation';
 
 import {evidenceReason,stepEvidence,type ToolEvidence} from './roadmap-tool-evidence';
 const request:TypedInvoke=invoke;
@@ -17,7 +16,7 @@ const stateText=(key:string)=>t(stateNames[key]||key);
 const portStatus={observed:'已观察文件',missing:'文件缺失',invalid:'解析或完整性检查失败'};
 const consumptionStatus={passed:'消费证明通过',failed:'消费证明检查失败',unobserved:'未记录消费证明'};
 
-type Props={onEvidence?:(steps:Record<string,ToolEvidence>)=>void;taskId:string;revision:string;connected:boolean;disabled:boolean;configured:boolean;onRun:(id:string)=>void;focus?:ToolWorkflowFocus;
+type Props={onEvidence?:(steps:Record<string,ToolEvidence>)=>void;taskId:string;revision:string;connected:boolean;disabled:boolean;configured:boolean;onRun:(id:string)=>void;focusKey?:string;onConfigure?:()=>void;configureDisabled?:boolean;
  nodes:{id:string;label:string}[];environments:{id:string;name:string}[];defaultEnvironment?:string;projectId?:string;cluster?:boolean;toolSetupRevision?:string;onMissingTool?:(tool:string)=>void;onMissingToolQuestion?:(tool?:string)=>void};
 function Snapshot({review}:{review:RoadmapPreview}){
  const {snapshot}=review;
@@ -79,7 +78,7 @@ function StepReceipt({id,node,onRun}:{id:string;node:RoadmapNodeReceipt;onRun:Pr
    {id}.{item.port} · {item.bytes_read} B · <code>{item.sha256}</code></p>)}
  </div>;
 }
-export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connected,disabled,configured,onRun,focus,nodes,environments,defaultEnvironment,projectId,cluster=false,toolSetupRevision,onMissingTool,onMissingToolQuestion}:Props){
+export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connected,disabled,configured,onRun,focusKey,onConfigure,configureDisabled,nodes,environments,defaultEnvironment,projectId,cluster=false,toolSetupRevision,onMissingTool,onMissingToolQuestion}:Props){
  const [open,setOpen]=useState(false),[review,setReview]=useState<RoadmapPreview|null>(null),[history,setHistory]=useState<RoadmapExecution[]|null>(null),[historyError,setHistoryError]=useState('');
  const [missing,setMissing]=useState<RoadmapMissingTools['missing_tools']>([]),[queueOptions,setQueueOptions]=useState<{id:string;name:string}[]>([]);
  const [busyAction,setBusyAction]=useState<'preview'|'confirm'|null>(null),busy=busyAction!==null;
@@ -112,7 +111,12 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
   },error=>{if(!disposed)setError(String(error.message||error));});
   return()=>{disposed=true;};
  },[cluster,open,connected,taskId,defaultEnvironment,projectId]);
- useEffect(()=>{if(focus){setOpen(true);root.current?.scrollIntoView({block:'center'});}},[focus?.nonce]);
+ useEffect(()=>{
+  if(!focusKey)return;
+  setOpen(true);
+  const frame=requestAnimationFrame(()=>root.current?.querySelector('summary')?.focus());
+  return ()=>cancelAnimationFrame(frame);
+ },[focusKey]);
  useEffect(()=>{
   if((!open&&!observePreview)||!canReadHistory){setHistoryPending(false);return;}
   let disposed=false,timer:ReturnType<typeof setTimeout>|undefined;
@@ -147,7 +151,9 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
   finally{operation.current=false;if(live.current)setBusyAction(null);}
  }
  return <Disclosure className="card roadmap-execution" ref={root} open={open} onToggle={e=>setOpen(e.currentTarget.open)} data-testid="roadmap-execution" summary={<>{t('执行整张流程图')}</>}>
-  {!configured&&<p>{t('请先保存所选计算资源。')}</p>}
+  {!configured&&<div className="button-row"><p>{t('请先保存所选计算资源。')}</p>
+   {onConfigure&&<Button data-testid="roadmap-configure-resource" disabled={configureDisabled} onClick={onConfigure}>{t('设置计算资源')}</Button>}
+  </div>}
   {configured&&<Disclosure summary={<>{t(cluster?'各步骤的队列与环境':'各步骤的计算环境')}</>}>{nodes.map(node=><label key={node.id}>{node.label} <select disabled={busy||disabled} value={selected[node.id]||''} onChange={event=>setSelected({...selected,[node.id]:event.target.value})}>
    <option value="">{t(cluster?'部署队列':'部署环境')} · {defaultEnvironment}</option>{(cluster?queueOptions:environments).map(env=><option key={env.id} value={env.id}>{env.name} · {env.id}</option>)}</select></label>)}</Disclosure>}
   <div className="button-row"><Button variant={review?'secondary':'primary'} data-testid="roadmap-preview" data-guide-target="roadmap-preview" loading={busyAction==='preview'} disabled={busy||disabled||!connected||!configured} onClick={()=>void act(false)}>{t(busyAction==='preview'?'正在核对执行快照…':'核对执行快照')}</Button>

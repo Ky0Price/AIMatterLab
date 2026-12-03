@@ -48,6 +48,40 @@ export async function frontendClusterObservationCases({check,out}){
   await edge('ops.clusterRun.inspect','ops.clusterRun.logError','日志异常',async()=>{await finish('status');await page.getByRole('heading',{name:'日志连接暂不可用'}).waitFor();});
   assert.equal(await readCount(page,'/api/cluster/submit'),1);
  });
+ await check('cluster-submit-definite-rejection-allows-new-confirmation',async page=>{
+  const sourceId='e'.repeat(64),jobId='fixture-submit-receipt';
+  await page.evaluate(({sourceId,jobId})=>{
+   const f=window.__test;
+   f.job={...f.run,id:jobId,kind:'cluster-run',name:'集群草稿',status:'ready',action_revision:7,cluster_id:'fixture-cluster',cluster:{scheduler:'slurm'},resources:{cpus:1},script:'# fixture snapshot',job_id:null,snapshots:[],scientific_validation:{status:'not_run'}};
+   f.responses={
+    '/api/cluster/observation':()=>f.job,
+    '/api/cluster/submit':()=>new Promise((resolve,reject)=>{f.finishSubmit=message=>{
+     delete f.finishSubmit;
+     if(message)reject(Error(message));
+     else resolve(f.job={...f.job,status:'queued',job_id:'42',submit_attempted:true});
+    };}),
+   };
+   return window.renderTest('ClusterRunPage',{id:jobId,sourceId,onAgent(){},onError(){},onOpenConnections:source=>{f.openedRunConnection=source;}});
+  },{sourceId,jobId});
+  const panel=page.getByTestId('cluster-review'),submit=panel.getByRole('button',{name:'审阅完成，提交到集群',exact:true});
+  const confirm=page.getByTestId('confirm-cluster-run-submit');
+  const finish=message=>page.evaluate(message=>window.__test.finishSubmit(message),message);
+  const begin=async()=>{await submit.click();await confirm.click();await page.waitForFunction(()=>!!window.__test.finishSubmit);};
+  await begin();
+  await captureTransition(page,{from:'ops.clusterRun.pending',to:'ops.clusterRun',button:'确认本次提交未发出',action:async()=>{
+   await finish("Error invoking remote method 'studio:worker.request': Error: execution_not_started: needs_human_auth");
+   await panel.getByText('需要人工认证；请打开私有认证界面，现有作业不会重提。',{exact:true}).waitFor();
+   assert.equal(await submit.isEnabled(),true);assert.equal(await panel.getByTestId('cluster-submission-unconfirmed').count(),0);
+  }});
+  assert.equal(await readCount(page,'/api/cluster/submit'),1);
+  await panel.getByRole('button',{name:'核对原作业连接',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.__test.openedRunConnection),{runId:jobId});
+  await begin();await finish();await panel.getByText('Job ID · 42',{exact:true}).waitFor();
+  const calls=await page.evaluate(()=>window.__test.calls.filter(call=>['/api/cluster/submit','/api/cluster/status'].includes(call.data?.target)).map(call=>call.data));
+  assert.deepEqual(calls.map(call=>[call.target,call.data.run_id,call.data.expected_revision,call.expectedSourceId]),[
+   ['/api/cluster/submit',jobId,7,sourceId],['/api/cluster/submit',jobId,7,sourceId],
+  ]);
+ });
  await check('cluster-cancel-confirmation-preserves-original-job',async page=>{
   await configureFixture(page);
   await page.evaluate(()=>{

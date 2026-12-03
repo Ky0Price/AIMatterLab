@@ -15,7 +15,7 @@ const uiGuideModule = 'agent/context/user-interface-guide.mjs';
 const uiGuideIndex = 'agent/context/user-interface-guide.json';
 const guidanceModules = [
   prompt, mapPath,
-  uiGuideModule, uiGuideIndex, 'contracts/frontend/operation-diagnostics.mjs',
+  uiGuideModule, uiGuideIndex, 'contracts/frontend/operation-diagnostics.mjs', 'contracts/frontend/custom-fsm-catalog.mjs',
   'agent/context/agent-settings.mjs', 'agent/context/interaction-mode.mjs',
   'agent/context/private-task-context.mjs', 'agent/context/task-turn-context.mjs',
   'backend/main/tools/public-software-docs.mjs',
@@ -28,7 +28,7 @@ const guidanceModules = [
   'agent/skills/scientific-skill-router.mjs', 'agent/skills/scientific-skills.mjs',
   'agent/skills/explicit-setup-stage.mjs', 'agent/skills/read-policy.mjs', 'agent/skills/public-rule-evidence.mjs',
   'agent/skills/policy-io.mjs', 'agent/skills/selected-managed-guidance.mjs', 'agent/skills/managed-tool-context.mjs',
-  'agent/tools/tool-failure.mjs', 'contracts/agent/user-message.mjs', 'contracts/agent/conversation-title.mjs', 'backend/main/workspace/task-authoring.mjs',
+  'agent/tools/tool-failure.mjs', 'agent/tools/frontend-fsm.mjs', 'contracts/agent/user-message.mjs', 'contracts/agent/conversation-title.mjs', 'backend/main/workspace/task-authoring.mjs',
 ];
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -145,7 +145,7 @@ async function readBundledRoutes({Service, map, documents, bundledRoot, studioRo
 }
 
 async function checkUserInterfaceGuide(root, version) {
-  const {lookupUserInterfaceGuide} = await import(pathToFileURL(path.join(root, uiGuideModule)).href);
+  const {bundledFrontendFsm, lookupUserInterfaceGuide} = await import(pathToFileURL(path.join(root, uiGuideModule)).href);
   const digest = sha256(fs.readFileSync(path.join(root, uiGuideIndex)));
   const reference = version + '@conversation.rename';
   const result = await lookupUserInterfaceGuide({operation_id: reference});
@@ -156,7 +156,10 @@ async function checkUserInterfaceGuide(root, version) {
   const home = await lookupUserInterfaceGuide({query: '从首页怎么新建 SSH 连接到集群？', limit: 1});
   assert(home.results[0]?.state.id === 'app.home' && home.results[0]?.action?.to_state.id === 'ops.chooser.sshEditor',
     'UI help did not return the direct homepage action for a new SSH connection');
-  return {revision: result.source.revision, indexSha256: digest};
+  const frontend = bundledFrontendFsm();
+  assert.match(frontend.revision, /^ui-[a-f0-9]{12,64}$/, 'UI customization has no version-independent frontend revision');
+  assert.equal(frontend.catalog.draft?.target, 'chat.composer.draft', 'UI customization has no supported draft target');
+  return {revision: result.source.revision, frontendRevision: frontend.revision, indexSha256: digest};
 }
 
 export async function verifyGuidanceSource(projectDir = projectRoot) {
@@ -190,6 +193,8 @@ export async function verifyBundledGuidance({projectDir = projectRoot, appOutDir
   const {dshToolAllowed} = await import(pathToFileURL(path.join(resources, 'studio-dsh/agent/providers/dsh-policy.mjs')).href);
   assert(dshToolAllowed('submit_compute_run', false) && !dshToolAllowed('submit_run', false), 'Standalone DSH compute visibility differs from the desktop contract');
   assert(dshToolAllowed('lookup_user_interface_guide', false), 'Ordinary DSH chat cannot look up UI help');
+  assert(dshToolAllowed('read_frontend_customization', false) && dshToolAllowed('edit_frontend_customization', false),
+    'Ordinary DSH chat cannot maintain user frontend customization');
   return isolatedCheck(async temporary => {
     const studioRoot = path.join(temporary, 'app');
     // Node outside Electron cannot import ASAR modules. Load the exact extracted

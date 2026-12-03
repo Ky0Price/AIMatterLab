@@ -19,6 +19,26 @@ async function nativeGeometry(page,application) {
  return handle;
 }
 export async function nativeWindowCases({check,out}) {
+ await check('fsm-native-minimized-window-system-restore',async(page,{application})=>{
+  const win=await nativeGeometry(page,application);
+  const owner=await win.evaluate(w=>({id:w.id,handle:w.getNativeWindowHandle().toString('hex'),pid:process.pid}));
+  await page.exposeFunction('fixtureMinimizeWindow',()=>win.evaluate(w=>w.minimize()));
+  await page.evaluate(()=>{const prior=window.studio.invoke;window.studio.invoke=(method,data)=>method==='window'&&data.action==='minimize'?window.fixtureMinimizeWindow():prior(method,data);return window.renderTest('App');});
+  const field=page.locator('.composer textarea');await field.fill('Preserved across native minimize');
+  const minimized=win.evaluate(w=>new Promise(done=>w.once('minimize',()=>done(true))));
+  await page.getByRole('button',{name:'最小化',exact:true}).click();await minimized;
+  assert(await win.evaluate(w=>w.isMinimized()));
+  const probe=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',`
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class LocalTray { [DllImport("user32", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string name,string title); }'
+[LocalTray]::FindWindow('Shell_TrayWnd',$null).ToInt64()
+  `],{windowsHide:true,timeout:20000});
+  const taskbarAvailable=Number(probe.stdout.trim())!==0;
+  // Restore this fixture HWND only. A shell-less private desktop cannot supply a taskbar gesture.
+  await win.evaluate(w=>new Promise(done=>{w.once('restore',()=>done(true));w.restore();}));
+  assert(!(await win.evaluate(w=>w.isMinimized())));assert.deepEqual(await win.evaluate(w=>({id:w.id,handle:w.getNativeWindowHandle().toString('hex'),pid:process.pid})),owner);
+  assert.equal(await field.inputValue(),'Preserved across native minimize');
+  await writeFile(path.join(out,'native-minimize-restore.json'),JSON.stringify({owner,taskbarAvailable,systemRestore:true,originalWindow:true,draftPreserved:true,taskbarGesture:false}));
+ });
  await check('fsm-native-window-maximize-and-restore',async(page,{application})=>{
   const win=await nativeGeometry(page,application);
   const original=await application.evaluate(({BrowserWindow,screen})=>{

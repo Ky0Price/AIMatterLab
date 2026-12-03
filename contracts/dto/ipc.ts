@@ -16,6 +16,7 @@ import type {ToolWorkflowContext,ToolWorkflowCreate,ToolWorkflowReference,ToolWo
 import type {RoadmapEditRequest,RoadmapPreview,RoadmapExecution,RoadmapMissingTools,RoadmapEvidence} from './roadmap-execution';
 import type {ResourceToolRef,ResourceToolSetupRef,ResourceToolSetup,ResourceToolPlan,ResourceToolReview,ResourceToolFileRequest,ResourceToolDiscovery,ResourceToolLibrary,ResourceToolSourcePick} from './resource-tools';
 import type {FrontendErrorRequest,FrontendErrorResult} from './diagnostics';
+import type {FrontendFsmSnapshot,FrontendFsmEditRequest,FrontendFsmEditResult,FrontendFsmActivateRequest,FrontendFsmActivateResult} from './frontend-fsm';
 
 type Route<Request,Response>={request:Request;response:Response};
 export type CodexEnvImportMode='none'|'proxy'|'full'|'cancel';
@@ -26,6 +27,9 @@ export interface CodexEnvImportPrompt {
 /** Critical authoring/execution boundary. Authorization remains a main/worker responsibility. */
 export interface StudioIpcMap {
  'diagnostics.frontendError':Route<FrontendErrorRequest,FrontendErrorResult>;
+ 'frontendFsm.read':Route<Record<string,never>,FrontendFsmSnapshot>;
+ 'frontendFsm.edit':Route<FrontendFsmEditRequest,FrontendFsmEditResult>;
+ 'frontendFsm.activate':Route<FrontendFsmActivateRequest,FrontendFsmActivateResult>;
  'agent.attachments.import':Route<import('./chat-attachments').ChatImportRequest,import('./chat-attachments').ChatAttachmentRef[]>;
  'agent.attachments.preview':Route<import('./chat-attachments').ChatPreviewRequest,import('./chat-attachments').ChatAttachmentPreview>;
  'sharedTerminal.owner':Route<SharedTerminalOwnerRequest,SharedTerminalOwnerResult>;

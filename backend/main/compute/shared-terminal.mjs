@@ -461,7 +461,7 @@ export function createSharedTerminal({worker={},profiles,encryption,root,catalog
   if(typeof operation==='function'){assertCurrent=operation;operation='workspace';}
   let dispatched=false;
   try{
-   typed(data,operation==='workspace'?['connectionId','profileId','profileVersion','mode','directory','expected']:['connectionId','profileId','profileVersion','root','cwd','identity','mode','args']);
+   typed(data,operation==='workspace'?['connectionId','profileId','profileVersion','mode','directory','expected','expectedService']:['connectionId','profileId','profileVersion','root','cwd','identity','mode','args']);
    const {connectionId,profileId,profileVersion,...options}=data,{record,broker}=await connectionBroker({connectionId});
    if(record.profileId!==profileId||record.profileVersion!==profileVersion||record.status!=='authenticated'||record.authentication!=='verified')fail('terminal_saved_connection_changed');
    readConnectionProfile(profileId,profileVersion);

@@ -1,8 +1,10 @@
 import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
+import {writeFile} from 'node:fs/promises';
+import path from 'node:path';
 
-async function mount(page,{theme='dark',language='zh-CN'}={}) {
-  await page.evaluate(({theme,language})=>{
+async function mount(page,{theme='dark',language='zh-CN',workspaceRecovery=false}={}) {
+  await page.evaluate(({theme,language,workspaceRecovery})=>{
     localStorage.setItem('studio.agent','false');
     localStorage.setItem('studio.sidebarVisible','true');
     const f=window.__test,now=Date.now();
@@ -24,10 +26,14 @@ async function mount(page,{theme='dark',language='zh-CN'}={}) {
       master:status('online'),canDisconnect:true,service:{kind:'private',...status('unconfigured')},managedId:null,
       capacity:{total:4,occupied:1},terminals:[humanA,humanB].map(shell=>({sessionId:shell.id,kind:'ssh',mode:'interactive',owner:'human',...status('online')})),
       channels:[session('deepseek','GPU 队列筛选','lease-b','preparing')]};
+    if(workspaceRecovery){
+      Object.assign(b,{name:'login2',profileVersion:1,managedId:'ssh:profile-b',service:{kind:'private',...status('requires_review')}});
+      f.workspaceDiscovery='unknown';
+    }
     const root='/home/fixture/AIMatterLab';
     const workspace={profileId:b.profileId,profileVersion:b.profileVersion,resourceName:b.name,root,
       directories:[root+'/workfile',root+'/software'],account:'fixture',hostname:'graphics.invalid',checkedAt:now};
-    const confirmedWorkspace={...workspace,status:'confirmed',source:'confirmed',resourceId:'ssh:profile-b',workspaceId:'fixture-workspace'};
+    let confirmedWorkspace={...workspace,status:'confirmed',source:'confirmed',resourceId:'ssh:profile-b',workspaceId:'fixture-workspace'};
     let workspaceConfirmed=false;
     const local={...base,key:'wsl:profile-local:3',name:'本地 WSL',kind:'wsl',profileId:'profile-local',profileVersion:3,connectionId:null,target:'Fixture WSL · :8790',
       master:null,service:{kind:'wsl',...status('online')},managedId:'wsl:profile-local',localGeneration:'wsl-generation',foregroundEpoch:null,
@@ -46,12 +52,32 @@ async function mount(page,{theme='dark',language='zh-CN'}={}) {
       if (method==='conversation.select') return structuredClone(conversations.find(row=>row.id===data.id));
       if (method==='worker.restore') return {status:'disconnected',checkedAt:now,...data};
       if (method==='compute.profiles.list') return {profiles:profileList,defaults:{distribution:'Fixture WSL',root:'/fixture',port:8790,ssh_client:'/usr/bin/ssh'}};
+      if (workspaceRecovery&&method==='compute.profiles.read') return profileList.find(profile=>profile.id===data.id&&profile.version===data.version);
       if (method==='compute.resource.status') return {schemaVersion:2,selectionId:null,kind:null,status:'none'};
       if (method==='compute.resourceWorkspace.read'&&data.profileId===b.profileId&&data.profileVersion===b.profileVersion) {
         return workspaceConfirmed?confirmedWorkspace:{profileId:b.profileId,profileVersion:b.profileVersion,resourceName:b.name,status:'unconfigured'};
       }
+      if (workspaceRecovery&&method==='compute.resourceWorkspace.cancel') {
+        if(data.connectionId!==b.connectionId||data.profileId!==b.profileId||data.profileVersion!==b.profileVersion)throw Error('Native fixture refused a different workspace target');
+        return {cancelled:true};
+      }
       if (method==='compute.resourceWorkspace.preview'||method==='compute.resourceWorkspace.confirm') {
         if (data.connectionId!==b.connectionId||data.profileId!==b.profileId||data.profileVersion!==b.profileVersion) throw Error('Native fixture refused a different workspace target');
+        if (workspaceRecovery) {
+          const corrected='/home/fixture/Original data';
+          if (method==='compute.resourceWorkspace.preview') {
+            const checked=data.directory||root,existing=checked===corrected;
+            return {...workspace,root:checked,directories:[checked+'/workfile',checked+'/software'],connectionId:b.connectionId,
+              status:'confirmation_required',source:data.directory?'custom':'suggested',confirmationId:existing?'fixture-original-workspace':'fixture-unverified-workspace',
+              ...existing?{serviceDiscovery:'existing',existingServiceRoot:'/srv/original-job-service'}:
+                {serviceDiscovery:f.workspaceDiscovery,...f.workspaceDiscovery==='unknown'?{serviceDiscoveryReason:'layout_unverified'}:{}}};
+          }
+          if (data.confirmationId!=='fixture-original-workspace') throw Error('Native fixture refused unverified workspace confirmation');
+          workspaceConfirmed=true;
+          confirmedWorkspace={...confirmedWorkspace,root:corrected,directories:[corrected+'/workfile',corrected+'/software'],
+            serviceDiscovery:'existing',existingServiceRoot:'/srv/original-job-service'};
+          return {...confirmedWorkspace,connectionId:b.connectionId};
+        }
         if (method==='compute.resourceWorkspace.preview') return {...workspace,connectionId:b.connectionId,status:'confirmation_required',source:'suggested',confirmationId:'fixture-review'};
         if (data.confirmationId!=='fixture-review') throw Error('Native fixture refused a different workspace confirmation');
         workspaceConfirmed=true;
@@ -59,6 +85,15 @@ async function mount(page,{theme='dark',language='zh-CN'}={}) {
       }
       if (method==='compute.sshConnection.list') return {connections:[a,b].filter(row=>row.connectionId).map(row=>({schemaVersion:2,connectionId:row.connectionId,profileId:row.profileId,
         profileVersion:row.profileVersion,authentication:'verified',status:'authenticated',capabilities:{multiplex:true},terminalSessionIds:row.terminals.map(shell=>shell.sessionId),serviceIds:[],revision:1}))};
+      if (workspaceRecovery&&method==='compute.sshService.registration') {
+        if(data.profileId!==b.profileId||data.profileVersion!==b.profileVersion)throw Error('Native fixture refused a different service profile');
+        return {...data,status:'unconfigured'};
+      }
+      if (workspaceRecovery&&method==='compute.sshService.status') {
+        if(data.connectionId!==b.connectionId)throw Error('Native fixture refused a different service connection');
+        return {schemaVersion:2,...data,profileId:b.profileId,profileVersion:b.profileVersion,status:'failed',workflowReady:false,serviceActive:false,
+          revision:1,attemptId:'original-attempt',phase:'preparing_local',error:{code:'ssh_service_discovery_unconfirmed',phase:'preparing_local'}};
+      }
       if (method==='compute.sshService.status') return {schemaVersion:2,connectionId:data.connectionId,profileId:'profile-b',profileVersion:7,status:'idle',workflowReady:false,serviceActive:false,operator:'human',revision:1};
       if (method==='sharedTerminal.list') return {sessions:[humanA,{...humanB,...f.humanBOverride},...f.plainTerminal?[{...localTerminal,...f.plainTerminal}]:[]]};
       if (method==='sharedTerminal.read') {
@@ -89,7 +124,8 @@ async function mount(page,{theme='dark',language='zh-CN'}={}) {
         return {status:'attached'};
       }
       if (method==='compute.managed.publish'||method==='compute.managed.configureService') {
-        if(data.connectionId!=='connection-b'||data.profileId!=='profile-b'||data.profileVersion!==7)throw Error('Native fixture refused a different SSH host');
+        if(data.connectionId!==b.connectionId||data.profileId!==b.profileId||data.profileVersion!==b.profileVersion)throw Error('Native fixture refused a different SSH host');
+        if (workspaceRecovery&&method==='compute.managed.configureService'&&!workspaceConfirmed) throw Error('ssh_service_discovery_unconfirmed');
         if(!workspaceConfirmed)throw Error('Native fixture requires a confirmed workspace for handoff');
         b.managedId='ssh:profile-b';
         if(method==='compute.managed.configureService')b.service={kind:'private',...status('online')};
@@ -104,10 +140,81 @@ async function mount(page,{theme='dark',language='zh-CN'}={}) {
       return standard(method,data);
     };
     window.renderTest('App');
-  },{theme,language});
+  },{theme,language,workspaceRecovery});
 }
 
-export async function frontendResourceConsoleCases({check}) {
+export async function frontendResourceConsoleCases({check,out}) {
+  await check('resource-console-discovery-recovery-checks-and-retries-original-service',async (page,capture)=>{
+    await mount(page,{workspaceRecovery:true});
+    const detail=page.getByTestId('compute-console-detail');
+    const console=page.getByTestId('compute-resource-console');
+    const prepare=detail.getByRole('button',{name:'准备作业服务',exact:true});
+    const target={connectionId:'connection-b',profileId:'profile-b',profileVersion:1};
+    await page.locator('nav [data-testid="navigate-compute-resources"]:visible').click();
+    await console.locator('[data-resource-key="connection-b"]').click();
+    await prepare.click();
+    await console.getByText(/ssh_service_discovery_unconfirmed.*@compute\.console-prepare-service/).waitFor();
+    await capture('original-ssh-console-discovery-failure');
+    await detail.getByTestId('ssh-service-review-workspace').click();
+    const review=page.getByRole('dialog',{name:'核对原工作区与作业服务',exact:true});
+    const observation=review.getByTestId('ssh-service-workspace-discovery');
+    await observation.getByText('工作区布局或访问权限尚未核对。',{exact:true}).waitFor();
+    assert.equal(await observation.getAttribute('data-status'),'unknown');
+    assert.equal(await review.getByTestId('resource-workspace-confirm').count(),0);
+    await review.getByText('fixture@graphics.invalid',{exact:true}).waitFor();
+    await capture('original-ssh-console-discovery-unknown');
+    await review.getByTestId('resource-workspace-path').fill('/home/fixture/Original data');
+    await review.getByTestId('resource-workspace-preview').click();
+    await review.getByText('/srv/original-job-service',{exact:true}).waitFor();
+    assert.equal(await observation.getAttribute('data-status'),'existing');
+    await capture('original-ssh-console-discovery-matched');
+    await review.getByTestId('resource-workspace-confirm').click();
+    await review.waitFor({state:'detached'});
+    assert.deepEqual(await page.evaluate(()=>window.__test.consoleCalls.filter(row=>row.method==='compute.managed.configureService').map(row=>row.data)),[target]);
+    await prepare.click();
+    await detail.getByRole('button',{name:'准备作业服务',exact:true}).waitFor({state:'detached'});
+    const receipt=await page.evaluate(()=>window.__test.consoleCalls.filter(row=>row.method.startsWith('compute.resourceWorkspace.')||row.method==='compute.managed.configureService'));
+    assert.deepEqual(receipt.filter(row=>row.method==='compute.managed.configureService').map(row=>row.data),[target,target]);
+    assert.deepEqual(receipt.filter(row=>row.method==='compute.resourceWorkspace.preview').map(row=>row.data),[target,{...target,directory:'/home/fixture/Original data'}]);
+    assert.deepEqual(receipt.filter(row=>row.method==='compute.resourceWorkspace.confirm').map(row=>row.data),[{...target,confirmationId:'fixture-original-workspace'}]);
+    await writeFile(path.join(out,'original-ssh-console-discovery-receipt.json'),JSON.stringify(receipt,null,2));
+  });
+  await check('resource-console-independent-unregistered-ssh-reviews-original-login-without-service-write',async (page,capture)=>{
+    await mount(page,{workspaceRecovery:true});
+    const detail=page.getByTestId('compute-console-detail');
+    const target={connectionId:'connection-b',profileId:'profile-b',profileVersion:1};
+    await page.locator('nav [data-testid="navigate-compute-resources"]:visible').click();
+    await page.getByTestId('compute-resource-console').locator('[data-resource-key="connection-b"]').click();
+    await detail.getByRole('button',{name:'服务配置',exact:true}).click();
+    const settings=page.getByTestId('ssh-service-settings');
+    await settings.getByTestId('ssh-service-registration').getByText('未登记',{exact:true}).waitFor();
+    await settings.getByTestId('ssh-service-setup').waitFor();
+    await settings.getByTestId('ssh-service-review-workspace').waitFor();
+    assert.equal(await settings.getByTestId('ssh-service-connection').inputValue(),target.connectionId);
+    assert.equal(await settings.getByTestId('ssh-service-stop').count(),0,'a failed discovery without an active service has nothing to stop');
+    await page.evaluate(()=>{window.__test.workspaceDiscovery='ambiguous';});
+    await settings.getByTestId('ssh-service-review-workspace').click();
+    const review=page.getByRole('dialog',{name:'核对原工作区与作业服务',exact:true});
+    const observation=review.getByTestId('ssh-service-workspace-discovery');
+    await observation.getByText(/找到多个可能的原作业服务/).waitFor();
+    assert.equal(await observation.getAttribute('data-status'),'ambiguous');
+    assert.equal(await review.getByTestId('resource-workspace-confirm').count(),0);
+    await review.getByTestId('resource-workspace-preview').click();
+    await page.waitForFunction(()=>window.__test.consoleCalls.filter(row=>row.method==='compute.resourceWorkspace.preview').length===2);
+    await observation.getByText(/若同一目录仍有多个候选，请回原终端核对/).waitFor();
+    assert.equal(await observation.getAttribute('data-status'),'ambiguous');
+    assert.equal(await review.getByTestId('resource-workspace-confirm').count(),0);
+    await capture('original-ssh-independent-ambiguous');
+    await review.getByRole('button',{name:'返回作业服务',exact:true}).click();
+    await review.waitFor({state:'detached'});
+    assert.equal(await settings.getByTestId('ssh-service-connection').inputValue(),target.connectionId);
+    assert.equal(await settings.getByTestId('ssh-service-stop').count(),0);
+    await capture('original-ssh-independent-unregistered');
+    const receipt=await page.evaluate(()=>window.__test.consoleCalls.filter(row=>row.method.startsWith('compute.resourceWorkspace.')||row.method.startsWith('compute.sshService.')||row.method==='compute.managed.configureService'));
+    assert.deepEqual(receipt.filter(row=>row.method==='compute.resourceWorkspace.preview').map(row=>row.data),[target,{...target,directory:'/home/fixture/AIMatterLab'}]);
+    assert(!receipt.some(row=>['compute.sshService.connect','compute.sshService.disconnect','compute.managed.configureService','compute.resourceWorkspace.confirm'].includes(row.method)));
+    await writeFile(path.join(out,'original-ssh-independent-discovery-receipt.json'),JSON.stringify(receipt,null,2));
+  });
   if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-resource-console-receipt',async page=>{
     await mount(page);
     const console=page.getByTestId('compute-resource-console'),detail=page.getByTestId('compute-console-detail'),edge=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
@@ -127,6 +234,7 @@ export async function frontendResourceConsoleCases({check}) {
     assert.equal(await console.locator('[data-resource-key="connection-a"]').getAttribute('aria-current'),'true');
   });
   if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-resource-chooser-ssh-import-edit-and-discard',async page=>{
+    await mount(page);
     await page.evaluate(()=>{
       const old=window.studio.invoke;
       const fixture=window.__test.chooserFsm={calls:[],profiles:[]};
@@ -140,8 +248,10 @@ export async function frontendResourceConsoleCases({check}) {
         await new Promise(resolve=>fixture.finishSave=resolve);
         const saved={...data,id:'fixture-imported',version:1};fixture.profiles=[saved];return saved;
       };
-      return window.renderTest('ComputeConnectionChooser',{onLocal(){throw Error('Unexpected local connection');},onSsh(){throw Error('Unexpected SSH connection');},onClose(){}});
     });
+    await page.locator('nav [data-testid="navigate-compute-resources"]:visible').click();
+    const resources=page.getByTestId('compute-resource-console');
+    await resources.getByRole('button',{name:'添加或配置连接',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'连接计算资源'}),form=dialog.getByTestId('compute-profile-editor');
     const addLocal=dialog.getByTestId('compute-choice-local'),cancel=form.getByRole('button',{name:'取消',exact:true});
     const edge=(from,to,button,action)=>captureTransition(page,{from:'ops.chooser'+from,to:'ops.chooser'+to,button,action});

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {frontendModules,hash} from './portable-canvas.mjs';
 import ts from 'typescript';
 
 // Additional search terms for common questions whose wording differs from the UI.
@@ -11,6 +12,8 @@ const aliases = {
   'app.projects': ['切换计算项目', 'select project', 'switch project'],
   'app.projEdit': ['项目授权', '路径权限', 'project authorization', 'path access'],
   'app.settings': ['软件设置', 'appearance', 'preferences', 'theme', 'interface language'],
+  'app.customSettings': ['自定义前端','第三方连线','更改按钮位置','新增功能','customize buttons','custom frontend'],
+  'app.customUpgrade': ['重新加载自定义设置','修复合并','merge custom frontend'],
   'app.account': ['大模型账号', '模型供应商', 'API 提供商', 'model provider', 'provider credentials', 'API key'],
   'app.updates': ['检查更新', '更新软件', 'desktop update', 'check for updates'],
   'app.packages': ['安装第三方工具', 'third-party tools', 'install package'],
@@ -24,7 +27,8 @@ const aliases = {
   'ops.environments.editor': ['登记 Python 环境', '登记科学环境', 'register environment', 'executable path'],
   'ops.chooser': ['连集群', '连接服务器', '算力连接', 'SSH 连接', 'remote server', 'connect compute resources'],
   'ops.chooser.import': ['复用已有 SSH 配置', 'import SSH connection'],
-  'ops.chooser.service': ['配置远端作业服务', 'SSH job service', 'remote worker'],
+  'ops.chooser.service': ['配置远端作业服务', '核对原 SSH 主连接', '断开作业服务通道', '取消作业服务接入', 'SSH job service', 'remote worker'],
+  'ops.chooser.serviceDiscoveryFailed': ['未登记', '未启动作业服务', '发现失败没有可停止的服务', 'unregistered job service'],
   'ops.chooser.base': ['远端总工作区', 'SSH 基础目录', 'remote workspace root', 'SSH base directory'],
   'ops.chooser.scheduler': ['队列配置', '调度器设置', 'Slurm', 'LSF', 'scheduler settings'],
   'ops.wsl': ['本地算力', '本机作业服务', 'connect WSL', 'local compute'],
@@ -33,7 +37,7 @@ const aliases = {
   'ops.cluster.monitor': ['集群作业状态', 'scheduler jobs', 'cluster job status'],
   'ops.clusterRun': ['原作业', '集群详情', '集群脚本', 'original job', 'cluster run details'],
   'ops.clusterRun.results': ['下载结果', '集群产物', 'retrieve results', 'download results'],
-  'work.task': ['计算流程', '复核输入', '打开工作流', 'workflow settings', 'review inputs'],
+  'work.task': ['计算流程', '复核输入', '打开工作流', '执行输入清单', '参考文件', '训练参数', '优化器与损失', 'workflow settings', 'review inputs', 'execution input manifest'],
   'work.roadmap': ['任务图', '计算依赖图', 'workflow graph', 'workflow roadmap'],
   'work.roadmap_exec': ['整图提交', '执行整张流程图', 'run workflow graph', 'execute graph'],
   'work.deploy': ['提交计算', '配置算力', 'run settings', 'submit computation', 'prepare input snapshot'],
@@ -66,7 +70,7 @@ const aliases = {
   'term.main': ['底部终端', '打开 Shell', 'terminal panel', 'open terminal'],
   'term.ssh.auth': ['密码认证', 'SSH 签入', 'sign in to SSH', 'password authentication'],
   'term.ssh.issue': ['连接异常', '终端打不开', '服务器掉线', 'SSH troubleshooting', 'ConPTY'],
-  'term.ssh.hosted': ['托管 SSH', 'managed SSH', 'job service'],
+  'term.ssh.hosted': ['托管 SSH', '旧远端作业服务', 'SSH 作业服务升级', '远端作业服务版本不明', 'managed SSH', 'job service', 'remote worker update'],
   'term.workspace.review': ['确认远端工作目录', '远端总工作区', 'verify remote workspace'],
 };
 
@@ -184,15 +188,22 @@ export function projectUserInterfaceGuide(graph, {canvasFile, read}) {
   for (const [operationId, edges] of Object.entries(graph.operationToEdges)) {
     for (const edge of edges) assert(projectedEdges.has(edge), `Current UI anchor missing for ${operationId} (${edge})`);
   }
-  return {schemaVersion: 1, appVersion: graph.version, revision: graph.revision, states};
+  // Personal overlays follow the published UI, including renderer controls without a diagnostic ID.
+  // A backend-only version bump or a relocated source line in main must not trigger a merge.
+  const renderer=frontendModules().map(file=>[file,hash(read(file))]);
+  const transitions=states.map(state=>[state.id,state.label,state.visibility,state.availableActions,state.variants,
+    state.actions.map(action=>[action.id,action.label,action.kind,action.to,action.operationId??null,action.cases])]);
+  const frontendRevision='ui-'+hash(JSON.stringify([renderer,transitions]));
+  return {schemaVersion: 1, appVersion: graph.version, revision: graph.revision, frontendRevision, states};
 }
 
-export function serializeUserInterfaceGuide({schemaVersion, appVersion, revision, states}) {
+export function serializeUserInterfaceGuide({schemaVersion, appVersion, revision, frontendRevision, states}) {
   return [
     '{',
     `  "schemaVersion": ${schemaVersion},`,
     `  "appVersion": ${JSON.stringify(appVersion)},`,
     `  "revision": ${JSON.stringify(revision)},`,
+    `  "frontendRevision": ${JSON.stringify(frontendRevision)},`,
     '  "states": [',
     states.map(state => '    ' + JSON.stringify(state)).join(',\n'),
     '  ]',

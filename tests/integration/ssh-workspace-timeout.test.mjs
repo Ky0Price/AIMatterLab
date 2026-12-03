@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {createSshConnections} from '../../desktop/platform/terminal-service/ssh-connection.mjs';
 
 const profile = {id:'workspace-fixture',version:1,kind:'ssh',mode:'interactive',host:'fixture.invalid',
   username:'fixture',port:22,ssh_client:'/usr/bin/ssh',proxy_jump:[]};
 const identity = {account:'fixture',uid:1000,hostname:'fixture-host',machineId:'fixture-machine'};
 const root = '/home/fixture/AIMatterLab';
+const workspaceKey = [identity.hostname,identity.uid,identity.machineId,identity.account,root];
+const noService = {status:'new',namespace:'ws-'+createHash('sha256').update(JSON.stringify(workspaceKey)).digest('hex')};
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 
 async function nativeWorkspace(t) {
@@ -40,12 +43,12 @@ async function nativeWorkspace(t) {
     nonce = bootstrap.match(/'([a-f0-9]{48})__'\r$/)[1];
     frame('ready', nonce);
   }
-  function result(command, state) {
+  function result(command, state, serviceLine=JSON.stringify(noService)) {
     assert.equal(command?.[0], 'exec');
     const [,id, script] = command;
     const marker = script.match(/__AIM_WORKSPACE_[a-f0-9]{40}__/)[0];
     const data = [marker,state,identity.account,identity.uid,identity.hostname,identity.machineId,
-      '/home/fixture',root,'-',marker,''].join('\n');
+      '/home/fixture',root,'-',marker,serviceLine,''].join('\n');
     frame('opened', id, 901);
     frame('data', id, Buffer.from(data).toString('base64'));
     frame('exit', id, 0);
@@ -75,7 +78,7 @@ test('the first Windows workspace preview survives a lost postflight pong, and c
   assert.notEqual(f.messages[1][1], f.messages[2][1]);
   f.pong(f.messages[1]);
   f.pong(f.messages[2]);
-  assert.deepEqual(await preview,{root,home:'/home/fixture',identity,ready:false});
+  assert.deepEqual(await preview,{root,home:'/home/fixture',identity,ready:false,service:noService});
 
   const confirm = f.manager.workspace({...f.ref,mode:'confirm',directory:root,expected:identity});
   void confirm.catch(() => {});
@@ -91,7 +94,7 @@ test('the first Windows workspace preview survives a lost postflight pong, and c
   t.mock.timers.tick(5000);
   await nextTurn();
   f.pong(f.messages[7]);
-  assert.deepEqual(await confirm,{root,home:'/home/fixture',identity,ready:true});
+  assert.deepEqual(await confirm,{root,home:'/home/fixture',identity,ready:true,service:noService});
   assert.deepEqual(f.messages.map(([type]) => type),['exec','ping','ping','ping','ping','exec','ping','ping']);
 });
 
@@ -111,6 +114,27 @@ test('a workspace exec timeout is distinct from a proof timeout and closes only 
   t.mock.timers.tick(20000);
   await pending;
   assert.deepEqual(f.messages.slice(1),[['close',channel]]);
+  assert.equal(f.manager.list().connections[0].status,'authenticated');
+});
+
+test('an authenticated workspace returns no usable receipt when service discovery is missing or invalid', async t => {
+  const f = await nativeWorkspace(t);
+  const invalidReplies = ['', '{"status":', JSON.stringify({status:'offline',namespace:profile.id,root:'/wrong-service-root'})];
+  for (const [index, reply] of invalidReplies.entries()) {
+    const pending = assert.rejects(f.manager.workspace({...f.ref,mode:'preview'}),{code:'ssh_workspace_unconfirmed'});
+    await nextTurn();
+    if(index===0){
+      f.ready();
+      await nextTurn();
+    } else {
+      f.pong(f.messages.at(-1));
+      await nextTurn();
+    }
+    f.result(f.messages.at(-1), 'ok', reply);
+    await nextTurn();
+    f.pong(f.messages.at(-1));
+    await pending;
+  }
   assert.equal(f.manager.list().connections[0].status,'authenticated');
 });
 
