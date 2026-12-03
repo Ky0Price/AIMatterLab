@@ -2,7 +2,7 @@
 
 AIMatterLab 是基于 GPU Sampling Studio 的科学计算桌面工作台。用户与 Agent 共同编写可检查的输入，在明确选择的计算环境中执行，并从作业记录回看结果。除了已有的 PyDyn、GPUMD、pyGAS、NEP 和 HotPP 工作流，第三方开发者也可以通过版本化工具包扩展工作台。
 
-[更新日志](CHANGELOG.md) · [0.2.20 变更与验证记录](docs/releases/aimatterlab-0.2.20.md) · [软件规范](docs/software-specification.md) · [代码架构](docs/architecture.md) · [第三方开发者接入](developer/README.md)
+[更新日志](CHANGELOG.md) · [0.2.20 变更与验证记录](docs/releases/aimatterlab-0.2.20.md) · [软件规范](docs/software-specification.md) · [代码架构](docs/architecture.md) · [项目开发规范](docs/development/README.md) · [第三方开发者接入](developer/README.md)
 
 要安装 GPU-Sampling、pyGAS、PyDyn、TorchNEP、HotPP 或 HotHam，可以在「工具与资源 → 第三方工具包 → 随版本收录的源码仓库」复制克隆命令，再按工具仓库提供的说明安装。源码和桌面版都随附这份[工具仓库清单](installation/tool-sources.json)。
 
@@ -95,7 +95,7 @@ pnpm run pack
 
 ## 科学约定
 
-`succeeded` 表示真实计算进程退出码为 0；科学验证结果另行记录，不能据此宣称收敛或模型准确。具体输入和续算方法见 [任务契约](docs/contracts.md)，实际证据见 [验收记录](docs/acceptance.md)。
+`succeeded` 表示运行成功完成，具体进程或调度器证据见运行回执。收敛、模型准确性等科学结论有各自的验收判据。输入与续算见[任务契约](docs/contracts.md)，各版本的验证范围见[版本记录](docs/releases/README.md)。
 
 普通 PyDyn 与 sampling PyDyn 使用独立环境，应用不会切换、同步或修改上游源码分支。PyDyn 使用匹配原子编号语义的 HotPP `ase-*` 导出。
 

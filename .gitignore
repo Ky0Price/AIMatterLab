@@ -4,6 +4,7 @@ dist/
 release/
 .studio/
 .config/
+/.agents/skills/
 __pycache__/
 *.pyc
 .venv/

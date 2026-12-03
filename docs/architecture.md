@@ -124,6 +124,12 @@ Snakemake 作为选装的科学工具运行于所选 Python 环境。开发者�
 
 科学联用配置的责任位于 AIMatterLab：从开发者交付的 `aimlab-tools` 接口声明和使用指导解析所选组，区分产物阶段与同进程运行组件，为每个必须共同运行的完整依赖闭包配置兼容的版本化环境，并验证实际产物及完整组合。预置接口类型覆盖已声明支持的力场—MD 和增强采样—MD 联用；三者组合须有对应的完整组证据。这是待实现的通用配置能力，不改变上述固定 CPU reference 的当前边界；开发者声明、skill 文本和单工具测试都不能直接激活科学组。详细要求见[依赖组审查](development/tool-dependency-groups.md)。
 
+### pyGAS 组合图与源码
+
+源码登记支持封装布局的 `pygas/base/`、`pygas/tools/` 和旧版平铺的 `base/`、`tools/`。类库、端口和全局设置的回执引用实际相对路径及文件 SHA-256。匹配已审阅源码时可识别 LF 与 CRLF 的差异，回执仍记录原始字节的哈希。[源码布局](../backend/worker/studio_worker/tools/pygas_sources.py) · [类库核对](../backend/worker/studio_worker/tools/pygas_catalog.py)
+
+worker 配对保存组合图和生成的构建脚本，并记录实际输入的哈希。重新打开已渲染组合或准备构建时，核对图、脚本、当前登记源码和已绑定输入。绑定失配时，按当前登记源码重新生成并复核。源码发现、图渲染和构建产物重载分别记录证据。[组合持久化](../backend/worker/studio_worker/workspace/pygas_composition.py) · [构建准备](../backend/main/workspace/task-stage.mjs) · [0.2.17 适配与验收](releases/aimatterlab-0.2.17.md#合入-pygas-02-源码适配)
+
 ## 分发与证据
 
 源码 worker 位于 `backend/worker`，目录包继续映射到 `worker` 并解包，以保持已部署启动协议。宿主向源证据读取器传入实际 worker 资源根；固定清单之外、缺失或错误来源均拒绝。公共指导从 `agent/builtin-skills` 单独映射到 `studio-skills`；私有工具包、配置、凭据和运行证据不进入发布源。
