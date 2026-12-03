@@ -10,8 +10,10 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import random
+import shlex
 import sqlite3
 import string
+import subprocess
 import sys
 import tempfile
 import threading
@@ -50,6 +52,71 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux SSH relay required')
+    def test_eea5bbbf_native_relay_splits_output_below_the_console_carrier_width(self):
+        source = Path(__file__).resolve().parents[3] / 'desktop/platform/terminal-service/native-ssh-relay.py'
+        nonce = 'historical-fixture'
+        prefix, suffix = f'__AIM_RELAY_{nonce}__:'.encode(), b':__AIM_END__'
+        # The relay and its printf children are local. No SSH client, remote process or real input is used.
+        with subprocess.Popen([sys.executable, '-u', str(source), nonce],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as relay:
+            deadline = threading.Timer(15, relay.kill)
+            deadline.start()
+            observed_order = []
+
+            def packet():
+                while True:
+                    line = relay.stdout.readline()
+                    self.assertTrue(line, 'The local relay ended before returning all receipts')
+                    frame = line.rstrip(b'\r\n')
+                    if frame:
+                        break
+                if frame.startswith(prefix) and frame.endswith(suffix):
+                    sequence, *values = json.loads(frame[len(prefix):-len(suffix)])
+                    observed_order.append(sequence)
+                    return values, len(frame)
+                # Read legacy packets directly to observe their actual size on the same output channel.
+                return json.loads(frame), len(frame)
+
+            try:
+                ready, _ = packet()
+                self.assertEqual(ready, ['ready', nonce])
+                for seed, index, rng in generated():
+                    with self.subTest(seed=seed, case=index):
+                        channel = f'case-{index}'
+                        payload = rng.randbytes(rng.randint(800, 9500))
+                        exit_code = rng.randint(0, 8)
+                        encoded = ''.join(f'\\{byte:03o}' for byte in payload)
+                        command = f"printf '%b' {shlex.quote(encoded)}; exit {exit_code}"
+                        relay.stdin.write(json.dumps(['exec', channel, command]).encode() + b'\n')
+                        relay.stdin.flush()
+                        data = bytearray()
+                        widths = []
+                        while True:
+                            (event, owner, *args), width = packet()
+                            self.assertEqual(owner, channel)
+                            if event == 'data':
+                                widths.append(width)
+                                data.extend(base64.b64decode(args[0], validate=True))
+                            elif event == 'exit':
+                                self.assertEqual(args, [exit_code])
+                                break
+                            else:
+                                self.assertEqual(event, 'opened')
+                        self.assertEqual(data, payload)
+                        self.assertLess(max(widths), 500, 'The console must not wrap an individual output receipt')
+                        self.assertGreater(len(widths), 1)
+                self.assertGreater(len(observed_order), 1)
+                self.assertEqual(observed_order, list(range(1, len(observed_order) + 1)))
+            finally:
+                relay.stdin.close()
+                try:
+                    relay.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    relay.kill()
+                    relay.wait()
+                deadline.cancel()
+
     def test_042d93c7_named_workspace_import_expands_the_workers_home_and_copies_exact_bytes(self):
         from studio_worker.server import dispatch
         from test_input_copies import WorkflowInputCopies

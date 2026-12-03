@@ -123,7 +123,8 @@ test('d7ae55c9: a recognized lost-response receipt cannot authorize automatic re
   assert.equal(workerRunOperationFailure(response(id, {...data, operation_state:pick(['not_started','read_started'])}), id), null);
   const revision = integer(0, 1_000_000_000);
   for (const valid of [revision, Number.MAX_SAFE_INTEGER]) assert.deepEqual(observedRunRevision(valid), {expected_revision:valid});
-  for (const invalid of [String(revision), Number.MAX_SAFE_INTEGER+1]) assert.deepEqual(observedRunRevision(invalid), {});
+  assert.deepEqual(observedRunRevision(String(revision)), {});
+  assert.throws(()=>observedRunRevision(Number.MAX_SAFE_INTEGER+1),/cannot verify/);
 }));
 
 test('d01f8f8b: restoring an authoring draft uses its recorded worker root and port', () => checkGenerated(({integer, string, index}) => {

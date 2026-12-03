@@ -2,6 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {aimlabToolPackageShape, validateAimlabTools} from '../../contracts/tools/aimlab-tools.mjs';
 import {aimlabManifest as manifest} from '../helpers/aimlab-tools-fixture.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
+
+test('004fb7a5: every production placeholder resolves against that function declaration before registration',()=>checkGenerated(({pick,string,index})=>{
+ const name='structure-'+string('abcdefghijklmnopqrstuvwxyz',4,10);
+ const declared={id:name,type:'file',format:'text',description:'Approved structure input',required:true,
+  display:{priority:90,advanced:false,reason:'Selected execution input'}};
+ const value=manifest(),operation=value.functions[0].operation;
+ value.functions[0].inputs=[declared];
+ const command=[pick(['{python}','{executable:gpumd}','{executable:pydyn}']),'{entrypoint}','--input={'+name+'}'];
+ operation.command=command;
+ const unchanged=structuredClone(value);
+ assert.doesNotThrow(()=>validateAimlabTools(value));
+ assert.deepEqual(value,unchanged);
+ operation.command=[...command,`--check={undefined-input-${index}}`];
+ assert.throws(()=>validateAimlabTools(value),/unknown operation token/);
+ operation.command=[...command,'--check={'+name];
+ assert.throws(()=>validateAimlabTools(value),/invalid operation token syntax/);
+ operation.command=command;
+ value.functions[0].inputs=[{...declared,id:'different-'+name}];
+ assert.throws(()=>validateAimlabTools(value),/unknown operation token/);
+}));
 
 test('a valid internal declaration maps to the shared package contract', () => {
   const shape = aimlabToolPackageShape(manifest(), {commit: 'a'.repeat(40)});

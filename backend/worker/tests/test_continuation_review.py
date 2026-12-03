@@ -38,6 +38,50 @@ class ContinuationReview(unittest.TestCase):
         self.service.store.db.close()
         self.service = Service(self.root/'worker', schedule=False)
 
+    def test_http_and_mcp_run_actions_keep_exact_revisions_above_the_safe_integer(self):
+        from studio_worker.server import mcp_tool_call
+        max_safe = (1 << 53) - 1
+        _, draft = self.child()
+        store = self.service.store
+        identifier = draft['id']
+
+        def observe():
+            return dispatch(self.service, 'POST', '/api/run/status', {'run_id': identifier}, True)
+
+        def cancel(**options):
+            return dispatch(self.service, 'POST', '/api/run/cancel', {'run_id': identifier, **options}, True)
+
+        for offset in (0, 1, 9, 99, 10**12, 10**32):
+            with self.subTest(offset=offset):
+                saved = {**draft, 'action_revision': max_safe + offset}
+                with store.database_access(), store.db:
+                    store.db.execute('UPDATE runs SET data=? WHERE id=?', (json.dumps(saved), identifier))
+                if offset == 0:
+                    self.assertEqual(observe()['action_revision'], max_safe)
+                store.update(saved, status='queued')
+                expected = f'r:{offset}'
+                self.assertEqual(observe()['action_revision'], expected)
+                self.assertEqual(store.run(identifier)['action_revision'], max_safe + offset + 1)
+                with self.assertRaises(RunRevisionConflict):
+                    cancel()
+                observed_before = max_safe if offset == 0 else f'r:{offset - 1}'
+                with self.assertRaises(RunRevisionConflict):
+                    cancel(expected_revision=observed_before)
+                for invalid in (max_safe+1, 'r:00', 'r:1\n', True):
+                    with self.assertRaisesRegex(ValueError, 'Expected run revision'):
+                        cancel(expected_revision=invalid)
+                mcp = mcp_tool_call(self.service, {
+                    'name': 'cancel_run', 'arguments': {'run_id': identifier},
+                })
+                self.assertTrue(mcp['isError'])
+                self.assertEqual(json.loads(mcp['content'][0]['text'])['operation_state'], 'not_started')
+                self.assertEqual(observe()['status'], 'queued')
+                result = cancel(expected_revision=expected)
+                self.assertEqual((result['status'], result['action_revision']), ('cancelled', f'r:{offset + 1}'))
+                self.assertEqual(store.run(identifier)['action_revision'], max_safe + offset + 2)
+        self.reopen_worker()
+        self.assertEqual(observe()['action_revision'], f'r:{10**32+1}')
+
     def test_interrupted_revision_rolls_back_child_and_events_then_can_retry(self):
         _, parent = self.child()
         store = self.service.store

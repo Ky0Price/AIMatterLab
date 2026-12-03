@@ -52,24 +52,24 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-12-03T14:17:52.065Z",
+    "observed_at": "2026-12-03T14:30:04.055Z",
     "rule_input_sha256": "be667f33e53ab556fe0a17a833c3f2fbfc270b109bc1a7de7068fc460527124f",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "ea64d8760f2f51cd19cea8f36e4948f7636351b9467a01cc2c631de195350cad",
-        "bytes": 109008,
+        "sha256": "9ef6d1508b5411d6647b83432ba771967b9e2208232e76dddd2348f28f4c1b9d",
+        "bytes": 109147,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
           [
-            271,
-            287
+            272,
+            288
           ],
           [
-            289,
-            331
+            290,
+            332
           ],
           [
             432,

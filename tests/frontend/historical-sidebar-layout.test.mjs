@@ -18,6 +18,71 @@ async function withPage(run){
   try{await run(await browser.newPage());}finally{await browser.close();}
 }
 
+test('ea832a91: actionable notifications follow the active dialog and remain reachable by keyboard',browserOptions,()=>withPage(async page=>{
+  const root=fileURLToPath(new URL('../..',import.meta.url));
+  const bundle=await build({
+    absWorkingDir:root,bundle:true,format:'iife',jsx:'automatic',write:false,outfile:'toast-fixture.js',
+    define:{'process.env.NODE_ENV':JSON.stringify('production')},
+    stdin:{loader:'tsx',resolveDir:root,contents:`
+      import {useState} from 'react';
+      import {createRoot} from 'react-dom/client';
+      import {flushSync} from 'react-dom';
+      import {Modal} from './frontend/ui/Dialogs';
+      import {ToastProvider,useToast} from './frontend/ui/Toast';
+
+      function Fixture({depth,severity,message,index}){
+        const [open,setOpen]=useState(depth);
+        const notify=useToast();
+        window.closeTop=()=>flushSync(()=>setOpen(count=>count-1));
+        const announce=()=>notify.show({severity,message,duration:30000,testId:'historical-toast',
+          action:{label:'Acknowledge',onClick:()=>window.toastActions.push(index)}});
+        return Array.from({length:open},(_,row)=><Modal key={row} title={'Fixture dialog '+row}
+          onClose={()=>setOpen(count=>count-1)}>
+          <button id={'announce-'+row} onClick={announce}>Announce</button>
+        </Modal>);
+      }
+      const host=createRoot(document.querySelector('#root'));
+      window.openToastFixture=input=>{
+        window.toastActions=[];
+        flushSync(()=>host.render(<ToastProvider key={input.index}><Fixture {...input}/></ToastProvider>));
+      };
+    `},
+    plugins:[{name:'read-dialog-and-toast',setup(builder){
+      builder.onLoad({filter:/frontend[/\\]ui[/\\](?:Toast|Dialogs)\.tsx$/},({path})=>({contents:fs.readFileSync(path,'utf8'),loader:'tsx'}));
+    }}]
+  });
+  const files=extension=>bundle.outputFiles.find(file=>file.path.endsWith(extension)).text;
+  await page.setContent(`<style>${files('.css')}</style><div id="root"></div>`);
+  await page.addScriptTag({content:files('.js')});
+  const queued=()=>page.evaluate(()=>{
+    const notice=document.querySelector('[data-testid="historical-toast"]');
+    return {owner:notice?.closest('[role="dialog"]')?.querySelector('h2')?.textContent??null,
+      text:notice?.querySelector('.app-toast-message')?.textContent??null,dialogs:document.querySelectorAll('[role="dialog"]').length,
+      actions:window.toastActions};
+  });
+  await checkGenerated(async ({pick,index})=>{
+    const depth=pick([1,2]),severity=pick(['info','success','error']),message=pick(['已保存','Confirmed','保持原文件'])+' '+index;
+    await page.evaluate(input=>window.openToastFixture(input),{depth,severity,message,index});
+    const notify=()=>page.evaluate(id=>document.querySelector('#announce-'+id).click(),depth-1);
+    await notify();
+    await page.getByTestId('historical-toast').waitFor();
+    assert.deepEqual(await queued(),{owner:'Fixture dialog '+(depth-1),text:message,dialogs:depth,actions:[]});
+    const action=page.getByRole('button',{name:'Acknowledge',exact:true});
+    await action.focus();
+    assert.equal(await action.evaluate(node=>node===document.activeElement),true);
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await queued(),{owner:null,text:null,dialogs:depth,actions:[index]});
+    await notify();
+    await page.getByTestId('historical-toast').waitFor();
+    await page.evaluate(()=>window.closeTop());
+    await page.waitForFunction(owner=>{
+      const notice=document.querySelector('[data-testid="historical-toast"]');
+      return notice&&((notice.closest('[role="dialog"]')?.querySelector('h2')?.textContent??null)===owner);
+    },depth===2?'Fixture dialog 0':null);
+    assert.deepEqual(await queued(),{owner:depth===2?'Fixture dialog 0':null,text:message,dialogs:depth-1,actions:[index]});
+  });
+}));
+
 test('34e81527: the conversation menu keeps keyboard focus inside its dialog and restores the trigger',browserOptions,()=>withPage(async page=>{
   const menuSource=new URL('../../frontend/features/conversations/ConversationMenu.tsx',import.meta.url);
   const bundle=await build({

@@ -81,6 +81,31 @@ class ClusterConcurrentState(unittest.TestCase):
         self.cluster.submit(identifier)
         return identifier
 
+    def test_observations_and_mcp_submission_use_exact_extended_revision(self):
+        maximum = (1 << 53) - 1
+        for offset in (0, 1, 99, 10**24):
+            with self.subTest(offset=offset):
+                identifier = self.ready(f'extended-{offset}')
+                run = self.cluster.raw(identifier)
+                self.service.store.put('cluster-run', {**run, 'action_revision': maximum+1+offset})
+                status = dispatch(self.service, 'POST', '/api/cluster/observation', {'run_id': identifier}, True)
+                self.assertEqual(status['action_revision'], f'r:{offset}')
+                story = {item['id']: item for item in dispatch(self.service, 'GET', '/api/cluster-runs', {}, True)}
+                self.assertEqual(story[identifier]['action_revision'], status['action_revision'])
+                request = {'name': 'submit_cluster_run', 'arguments': {'run_id': identifier}}
+                for invalid in ({}, {'expected_revision': maximum}, {'expected_revision': f'r:{offset+1}'}):
+                    rejected = mcp_tool_call(self.service, {**request, 'arguments': {**request['arguments'], **invalid}})
+                    receipt = json.loads(rejected['content'][0]['text'])
+                    self.assertEqual((receipt['code'], receipt['operation_state']), ('run_revision_conflict', 'not_started'))
+                self.assertEqual(self.cluster.raw(identifier)['status'], 'ready')
+                if offset == 10**24:
+                    result = mcp_tool_call(self.service, {**request, 'arguments': {
+                        **request['arguments'], 'expected_revision': status['action_revision'],
+                    }})
+                    self.assertFalse(result['isError'])
+                    self.assertEqual(self.cluster.raw(identifier)['status'], 'queued')
+
+
     def synchronized_archive(self):
         original = self.cluster.archive
         barrier = threading.Barrier(2)

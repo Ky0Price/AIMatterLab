@@ -17,7 +17,10 @@ export function clusterReceiptConflict(run,previousJobId){
 
 /** Older workers omit action_revision; send only a revision the worker actually observed. */
 export function observedRunRevision(revision){
- return Number.isSafeInteger(revision)&&revision>=0?{expected_revision:revision}:{};
+ if(typeof revision==='number'&&revision>Number.MAX_SAFE_INTEGER)throw Error('The worker returned a run revision that this client cannot verify. Reload from a compatible worker before acting.');
+ const numeric=Number.isSafeInteger(revision)&&revision>=0;
+ const extended=typeof revision==='string'&&/^r:(?:0|[1-9][0-9]*)(?![\s\S])/.test(revision);
+ return numeric||extended?{expected_revision:revision}:{};
 }
 
 export function runOperationFailure(value){

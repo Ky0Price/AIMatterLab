@@ -9,7 +9,7 @@ from studio_worker.tools.adapters import ENGINES
 from studio_worker.compute.run_rejection import run_preflight
 from studio_worker.transport.task_schema import validate_task
 from studio_worker.infrastructure.util import leaf, digest, contained
-from studio_worker.infrastructure.run_state import valid_run_revision
+from studio_worker.infrastructure.run_state import UNOBSERVED_RUN_REVISION, run_revision_view, valid_run_revision
 
 
 def parse_gpu_rows(text):
@@ -56,11 +56,11 @@ def gpu_inventory(run=subprocess.run):
 
 
 def run_action_options(data, *, cancel=False):
-    options = {}
+    options = {'expected_revision': UNOBSERVED_RUN_REVISION}
     with run_preflight():
         if 'expected_revision' in data:
             if not valid_run_revision(data['expected_revision']):
-                raise ValueError('Expected run revision must be a nonnegative safe integer')
+                raise ValueError('Expected run revision must be a nonnegative safe integer or an exact extended token')
             options['expected_revision'] = data['expected_revision']
         if cancel and 'require_known' in data:
             if data['require_known'] is not True:
@@ -70,7 +70,7 @@ def run_action_options(data, *, cancel=False):
 
 
 def run_view(run):
-    return {"action_revision": 0, **run}
+    return run_revision_view({"action_revision": 0, **run})
 
 
 def _conversation_project(project_id):

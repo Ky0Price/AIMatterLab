@@ -8,7 +8,8 @@ import shutil
 import time
 from pathlib import Path
 from studio_worker.tools.adapters import Adapter
-from studio_worker.infrastructure.run_state import RunIdempotencyConflict, RunRevisionConflict, require_run_revision
+from studio_worker.infrastructure.run_state import (RunIdempotencyConflict, RunRevisionConflict, has_observed_run_revision,
+                                                    require_run_revision, wire_run_revision)
 from studio_worker.compute.run_rejection import run_preflight
 from studio_worker.compute.local_resources import allocation, formal_check
 from studio_worker.infrastructure.util import atomic_json, contained, digest
@@ -320,7 +321,7 @@ class RunsMixin:
             require_local_execution(self)
             run = self.store.run(identifier)
             self.authorize(run)
-            if run.get("superseded_by") and expected_revision is not None:
+            if run.get("superseded_by") and has_observed_run_revision(expected_revision):
                 raise RunRevisionConflict("This run was superseded; review the current draft")
             if run["status"] in ("queued", "running", "unknown", *TERMINAL):
                 return run
@@ -352,7 +353,7 @@ class RunsMixin:
         except Exception as exc:
             with run_preflight(), self.store.lock:
                 current = self.store.run(identifier)
-                require_run_revision(current, run.get("action_revision", 0))
+                require_run_revision(current, wire_run_revision(run.get("action_revision", 0)))
                 if current["status"] in ("draft", "ready"):
                     self.store.update(current, execution_check={"status":"failed", "required":True,
                                                                "message":str(exc), "checked_at":time.time()})
@@ -360,7 +361,7 @@ class RunsMixin:
         with self.store.lock:
             with run_preflight():
                 current = self.store.run(identifier)
-                require_run_revision(current, run.get("action_revision", 0))
+                require_run_revision(current, wire_run_revision(run.get("action_revision", 0)))
                 if current.get('studio_workflow_binding'):
                     from studio_worker.workspace.tool_workflows import assert_bound_run
                     assert_bound_run(self, current, workflow_context, 'submitting')
@@ -375,8 +376,8 @@ class RunsMixin:
                 self.authorize(run, execution=False)
                 if run.get("cancel_requested"):
                     previous = run.get("cancellation") or {}
-                    if (expected_revision is None or previous.get("signal_sent") is not False or
-                            previous.get("requested_revision") == expected_revision or
+                    if (not has_observed_run_revision(expected_revision) or previous.get("signal_sent") is not False or
+                            wire_run_revision(previous.get("requested_revision")) == expected_revision or
                             run.get("launch_claim") or run["status"] in TERMINAL):
                         return run
                 require_run_revision(run, expected_revision)

@@ -17,7 +17,8 @@ import threading
 import time
 from pathlib import Path
 from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES
-from studio_worker.infrastructure.run_state import RunIdempotencyConflict, RunRevisionConflict, require_run_revision, updated_run_state
+from studio_worker.infrastructure.run_state import (RunIdempotencyConflict, RunRevisionConflict, has_observed_run_revision,
+                                                    require_run_revision, run_revision_view, updated_run_state, wire_run_revision)
 from studio_worker.infrastructure.util import atomic_json, contained, digest, leaf
 from studio_worker.workspace.private_lineage import current_rows, private_copy_rows
 from studio_worker.compute.bound_cluster import COMPUTE_CHECK, bound_batch_body, confinement_source, invocation, job_root, private_engine
@@ -362,8 +363,7 @@ def public(p):
 def cluster_run_view(record):
     run = dict(record)
     run["cluster"] = public(run.pop("cluster_snapshot"))
-    run.setdefault("action_revision", 0)
-    return run
+    return run_revision_view(run)
 
 
 class SSH:
@@ -1508,8 +1508,8 @@ print('__STUDIO_JSON__'+json.dumps(record))
                     managed = scheduler.explicit_parent_cancel
                 previous = before.get("cancellation") or {}
                 if identifier in self._cancelling or (before.get("cancel_requested") and
-                        (expected_revision is None or previous.get("signal_sent") is not False or
-                         previous.get("requested_revision") == expected_revision or before["status"] in TERMINAL)):
+                        (not has_observed_run_revision(expected_revision) or previous.get("signal_sent") is not False or
+                         wire_run_revision(previous.get("requested_revision")) == expected_revision or before["status"] in TERMINAL)):
                     return self.run(identifier)
                 require_run_revision(before, expected_revision)
                 if require_known and before['status'] not in ('queued', 'running'):

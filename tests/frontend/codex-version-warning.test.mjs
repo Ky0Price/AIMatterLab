@@ -1,12 +1,48 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {agentHarness,deferred,memoryStorage} from '../helpers/agent-hooks.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const compatibility={baselineVersion:'0.165.0-alpha.1.2',installedVersion:'0.167.0-alpha.3.2',baselineMatch:false,versionWarning:{code:'STUDIO_CODEX_VERSION_DIFFERENCE',severity:'warning'},status:'capabilities_verified'};
 const warning=h=>h.find(node=>node.props?.['data-testid']==='codex-version-warning');
 const hasWarning=h=>{try{warning(h);return true;}catch{return false;}};
 const dismiss=h=>h.find(node=>node.props?.['aria-label']==='关闭版本提示').props.onClick();
 const connectResult=(method,data,standard)=>method==='agent.connect'?{tools:{status:'ready',count:1},studioCompatibility:compatibility}:standard(method,data);
+
+test('c757c22a: an observed compatible Codex version difference is announced once for the same profile',()=>checkGenerated(async ({integer,pick,index})=>{
+ const baselineVersion='0.'+integer(100,150)+'.'+integer(0,40),installedVersion='0.'+integer(151,250)+'.'+integer(0,40);
+ const storage=memoryStorage();
+ const compatibilityResult={...compatibility,baselineVersion,installedVersion};
+ const override=(method,data,standard)=>method==='agent.connect'
+  ?{tools:{status:'ready',count:1},studioCompatibility:compatibilityResult}:standard(method,data);
+ const open=async target=>{
+  const h=agentHarness({storage:target,override});
+  await h.flush();
+  h.click('agent-connect');
+  await h.flush();
+  return h;
+ };
+ const first=await open(storage);
+ try{
+  const shown=JSON.stringify(warning(first));
+  assert(shown.includes(installedVersion));
+  assert(shown.includes(baselineVersion));
+  assert(!first.calls.some(call=>call.method==='agent.rpc'&&call.data.method==='turn/start'));
+  dismiss(first);
+  await first.flush();
+  first.type(pick(['核对本地工具','Review local requirements'])+' '+index);
+  first.send();
+  await first.flush();
+  assert.equal(first.calls.filter(call=>call.method==='agent.rpc'&&call.data.method==='turn/start').length,1);
+  assert.equal(hasWarning(first),false);
+  assert.deepEqual(first.errors,[]);
+ }finally{first.unmount();}
+ const reopened=await open(storage),independent=await open(memoryStorage());
+ try{
+  assert.equal(hasWarning(reopened),false);
+  assert.equal(hasWarning(independent),true);
+ }finally{reopened.unmount();independent.unmount();}
+}));
 
 test('first mismatch is a dismissible popup, never an inline banner or automatic send',async()=>{
  const h=agentHarness({override:connectResult});try{

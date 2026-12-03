@@ -120,8 +120,12 @@ def _tool_definitions():
                 "resources":{"type":"object","required":["queue","cpus","gpus","memory_mb"],"properties":{"queue":{"type":"string"},"cpus":{"type":"integer","minimum":1},"gpus":{"type":"integer","minimum":0},"memory_mb":{"type":"integer","minimum":1},"account":{"type":"string"}}}}}
         if name=="write_project_input":schema["properties"]["expected_sha256"]={"type":"string","pattern":"^[0-9a-f]{64}$"}
         if name in ("submit_run", "submit_cluster_run", "cancel_run", "cancel_cluster_run"):
-            schema["properties"]["expected_revision"] = {"type": "integer", "minimum": 0, "maximum": (1 << 53) - 1,
-                "description": "Optional action_revision of the exact run you observed. Read the current run after a conflict."}
+            from studio_worker.infrastructure.run_state import EXTENDED_RUN_REVISION_PATTERN, MAX_NUMERIC_RUN_REVISION
+            schema["properties"]["expected_revision"] = {
+                "anyOf": [{"type": "integer", "minimum": 0, "maximum": MAX_NUMERIC_RUN_REVISION},
+                          {"type": "string", "pattern": EXTENDED_RUN_REVISION_PATTERN}],
+                "description": "Send the exact action_revision from the run you observed. Required with extended revisions. Read the current run after a conflict.",
+            }
         if name=="collect_artifacts":schema["properties"]["names"]={"type":"array","items":{"type":"string"},"maxItems":128,"description":"Optional exact files for stable artifact snapshots; omit for bounded live metadata."}
         if name=="inspect_asset":schema["properties"]["kind"]={"type":"string","enum":["structure","dataset","regression"]}
         if name != "present_task":

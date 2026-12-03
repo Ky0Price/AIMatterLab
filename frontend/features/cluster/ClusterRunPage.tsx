@@ -75,7 +75,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  const [connection,setConnection]=useState<{scope:string;action:RunConnectionAction|null}|null>(null);
  const [output,setOutput]=useState<{scope:string;text:string}|null>(null);
  const [failedLog,setFailedLog]=useState('');
- const [editor,setEditor]=useState<{scope:string;text:string;editing:boolean;revision?:number}|null>(null);
+ const [editor,setEditor]=useState<{scope:string;text:string;editing:boolean;revision?:ClusterRun['action_revision']}|null>(null);
  const revisionAttempt=useRef({signature:'',key:''});
  const [logEvidenceRange,setLogEvidenceRange]=useState<EvidenceLineRange|null>(null);
 

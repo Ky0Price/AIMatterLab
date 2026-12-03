@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import ts from 'typescript';
 import {agentHarness,conversation,memoryStorage} from '../helpers/agent-hooks.mjs';
 import {createReadingPositions,readingKey} from '../../frontend/features/conversations/reading-position.mjs';
 import {boundJobConversation,createJobConversationLookup} from '../../frontend/app/workspace-shell.mjs';
@@ -9,6 +11,45 @@ import {messageForItem} from '../../frontend/features/conversations/message-mapp
 import {titleReviewPrefix,titleReviewToolName} from '../../contracts/agent/conversation-title.mjs';
 
 const treeNodes=node=>Array.isArray(node)?node.flatMap(treeNodes):node&&typeof node==='object'?[node,...treeNodes(node.props?.children)]:[];
+
+test('542fde26: recurring workspace refresh only loads assets in their own view',()=>{
+ const source=fs.readFileSync(new URL('../../frontend/app/App.tsx',import.meta.url),'utf8');
+ const ast=ts.createSourceFile('App.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+ let loadAll;
+ function visit(node){
+  if(ts.isFunctionDeclaration(node)&&node.name?.text==='loadAll')loadAll=node.getText(ast);
+  ts.forEachChild(node,visit);
+ }
+ visit(ast);assert(loadAll);
+ const {outputText}=ts.transpileModule(loadAll,{compilerOptions:{target:ts.ScriptTarget.ES2022}});
+ return checkGenerated(async ({pick,integer,index})=>{
+  const hidden=pick(['home','runs','ssh','environments','skills']),seq=integer(1,99),rejectAssets=pick([false,true]);
+  const asset={id:'asset-'+index};
+  for(const section of [hidden,'assets']){
+   const requests=[],assetUpdates=[],feedback=[];
+   const noop=()=>{};
+   const ports={section,mounted:{current:true},refreshSeq:{current:seq},workerHydrationEpoch:{current:1},
+    sourceGeneration:{current:1},recordScopeRef:{current:null},sourceFailures:{current:new Map()},
+    referenceReads:{current:new Map()},latestRefresh:{current:Promise.resolve()},verifiedExecutionSource:{current:'fixture'},
+    setProjects:noop,setEnvironments:noop,setRuns:noop,setAssets:value=>assetUpdates.push(value),
+    setClusterRuns:noop,setDisconnected:noop,setRunSourceEpoch:noop,setRecordObservations:noop,invoke:async()=>{},
+    setRefreshFeedback:update=>feedback.push(update({seq,status:'loading'}).status),
+    api:async(method,target)=>{
+     requests.push([method,target]);
+     if(target==='/api/assets'&&rejectAssets)throw Error('Synthetic asset read failure');
+     return target==='/api/assets'?[asset]:[];
+    }
+   };
+   const run=new Function(...Object.keys(ports),outputText+'return loadAll;')(...Object.values(ports));
+   await run(seq,false);
+   const visible=section==='assets';
+   assert.deepEqual(requests.filter(([,target])=>target==='/api/assets'),visible?[['GET','/api/assets']]:[]);
+   assert(requests.some(([method,target])=>method==='GET'&&target==='/api/runs'));
+   assert.deepEqual(assetUpdates,visible&&!rejectAssets?[[asset]]:[]);
+   assert.deepEqual(feedback,[visible&&rejectAssets?'partial':'complete']);
+  }
+ });
+});
 
 test('e57aa229: fallback record reads are pinned to the verified service even when the selected profile remains the same',()=>checkGenerated(async ({integer,pick,index})=>{
  const reference={connectionId:'active-'+index,profileId:'profile-'+index,profileVersion:integer(1,80)};

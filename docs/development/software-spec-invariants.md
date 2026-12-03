@@ -37,9 +37,9 @@
 
 正反回归还检查合法的中文、希腊字母和 emoji 标签，标签前后有空白、但能显示有效内容的情况，以及简称尾部行结束符。Python 任务入口检验 ECMAScript 空白字符及边界字符。通过这些用例不保证两种语言对任意正则表达式或 Unicode 输入完全一致。修复无迁移，已有草稿在重新校验时按共享规则处理。已持久化且完成派发的作业沿自己的回执继续查询。
 
-**仍存在的边界反例。** 人工构造已达到最大安全整数的作业修订 `9007199254740991`，将状态从 `queued` 改为 `running`。worker 生成修订 `9007199254740992`，其自身校验判为无效，桌面对应的 `observedRunRevision` 返回 `{}`，会省略预期修订。该反例发生在显式构造的协议边界，没有日常用量下达到此状态的证据。上面的 324 组试验仅涵盖普通修订号。这一行为仍待决定修订耗尽时的协议。[worker 修订逻辑](../../backend/worker/studio_worker/infrastructure/run_state.py) · [桌面修订传递](../../contracts/compute/run-operation-receipt.mjs)
+**作业修订的边界反例。** 基线 `8d916005` 在真实认证 HTTP 中返回修订 `9007199254741009`。JavaScript 将其读成 `9007199254741008`，省略了预期修订，worker 随即接受了合成的排队作业的取消。修复后该作业返回 `r:17`，省略修订或带过期的 `r:16` 均在派发前拒绝，准确的 `r:17` 可以取消，随后返回 `r:18`。构造数据从安全整数边界开始，没有日常作业达到该修订的证据。[worker 修订逻辑](../../backend/worker/studio_worker/infrastructure/run_state.py) · [桌面修订传递](../../contracts/compute/run-operation-receipt.mjs)
 
-**修订表示的极限。** 假设同一作业允许任意多次修改，旧请求可以任意延迟，而且判断已过期只使用作业标识与 JavaScript 安全整数修订。安全整数只有有限个值，因此两个不同状态最终会共享一个修订。两者请求携带的标识完全相同，后到的旧请求无法据此与新请求区分。达到上限后循环或停在最大值都不能保持原判定。延伸修订标识需要修改双方契约，或在明确耗尽时限制依赖旧修订的动作并提供可恢复入口。本分支保持该边界反例供对照。
+**修订传输的可区分性。** 设持久修订为非负整数 `n`，安全整数上限为 `M`。当 `n ≤ M` 时传数字，否则传前缀加 `n − M − 1` 的唯一十进制文本。两个区间的 JSON 类型不同，同一区间内的映射也是单射。因此只要持久化和解析能处理原整数，两条不同修订不会被相同的传输值替代。worker 在原授权和锁内以观察值比对当前修订。忽略扩展值的旧客户端可以读已完成的重复请求，但无法在缺少准确扩展修订时开始新的写操作。新桌面遇到旧 worker 的已损失精度的数字会停止动作。worker 正常推进仍使用 SQLite 中原格式的精确整数，底层作业和持久模式沿用原实现。实际 HTTP、MCP 和 JavaScript 的边界测试覆盖数字转字符串、拒绝旧值及跨重开的整数保存。[HTTP 与 MCP 测试](../../backend/worker/tests/test_continuation_review.py) · [集群试验](../../backend/worker/tests/test_cluster_concurrency.py) · [JavaScript 生成试验](../../tests/contracts/run-revision-boundary.test.mjs)
 
 ## 迟到的作业回执与提交结果
 
@@ -115,6 +115,10 @@
 
 ## 工作区分配、终端授权与写入回执
 
+**计算控制台的观察有效期。** `8d916005` 用系统显示时间计算连接、作业服务和会话观察是否仍在 45 秒窗口内。校时前跳会让刚取回的观察提前失效，后拨又会让已过期的观察恢复为在线。现在收到一份回执时同时记录墙钟与同进程单调时刻。显示使用原墙钟。只有该回执的单调年龄在 0 至 45,000 毫秒内时，才能满足原有效期判断。固定回执和两次单调时刻时，改变墙钟不会改变这个差值。随着单调时刻增加，已过期的回执也无法恢复有效，直到重新取得该来源的观察。原服务及会话的身份和代次条件继续与有效期分别检查。推导适用于同一进程内的缓存，依赖平台单调时钟的进程内语义。[控制台观察与投影](../../backend/main/compute/managed-compute-console.mjs)
+
+[控制台试验](../../tests/backend/managed-compute-console.test.mjs)经实际 `refresh` 和 `snapshot` 组合四种经过时间与三种墙钟校时，覆盖边界 45 秒、SSH 连接、终端、作业通道、WSL 托管服务和独立前台服务。基线的四条反例包含两次提前失效和两次过期回执显示在线。修复后 12 条组合均符合单调年龄条件，并核对重新读取后的显示时间。另用 Windows Node 的实际进程单调时钟和可控墙钟复现前跳，旧源失败，新源通过。相关 Node 回归共 111 项。远端响应使用本地夹具，测试未修改真实系统时间或模拟操作系统休眠。
+
 **同名工作区按原作业服务保存。** `351bd88b` 用发行版、数据根目录和工作区标识作为桌面索引键。两个不同的 SSH 来源使用相同绝对路径时，发行版字段都为空，第二次选择会覆盖第一次。新草稿还以原始连接对象的 JSON 比较保存的来源对象，临时 SSH 会话字段或 WSL 端口元数据差异也会使正确的已保存工作区无法继承。修复后，每条索引以稳定、已核实的服务来源和工作区标识共同定位，并以同一来源规则核对读回记录。由 SQLite 键的唯一性，只有该二元组相同的写入才更新已有记录；不同已核实来源即使目录及工作区同名，仍保有各自记录。SSH 会话换代使用规范化后的原服务身份，旧索引仍按保存的来源匹配，有效的旧 SSH 记录需要当前健康身份核验。证明依赖来源摘要无碰撞、当前连接检查及正常工作区选择入口。此前被旧键覆盖的索引行只能从用户重新核对原工作区后登记。[主进程索引](../../backend/main/workspace/routes.mjs) · [作业服务身份](../../contracts/compute/task-worker-binding.mjs)
 
 [双目录连接试验](../../tests/integration/workspace-task-routes.test.mjs)通过实际主进程 IPC 注册、两条 SQLite Catalog 连接和重开后的读取，组合五种 SSH 来源差异与两种写入顺序。基线十条历史均只剩后一条索引，修复后每个来源的新草稿均继承自己的工作区。另复现了基线单来源 SSH 重登和 WSL 端口造成的继承失败，并核对新端口隔离及旧 SSH 回执在当前健康身份失配时的拒绝。SSH 响应由夹具提供。[独立 WSL 试验](../../tests/integration/workflow-input-sources.test.mjs)经真实本机 worker 完成命名工作区创建，在重开桌面 SQLite 后新建草稿，证实原工作区被正确继承。相关 Node 回归共 123 项通过。
@@ -159,6 +163,8 @@
 
 ## 逐段核对及证据边界
 
+**计算侧栏按原来源保序。** 一次同步快照只读一次桌面作业索引。按有效的字符串来源标识分组时，每组保留原顺序，因此得到的行序列与逐来源过滤原列表相同。同一快照中，同一服务商和会话的当前项目、删除状态及工作流绑定可复用。每条作业仍独立比对来源、作业标识、种类及适用权限。下一次调用重新读取，所以保存新的撤销、删除、恢复或工作流绑定会改变下一次快照。该等价性以一个桌面主进程的同步投影为边界，跨进程 SQLite 表的原子快照由各自事务决定。后台 Electron 通过已注册主进程入口验证完整响应逐字节一致，并在 64 个生成案例中实测标记变化。[侧栏工作台入口](../../desktop/platform/managed-workbench.mjs) · [会话活动](../../backend/main/compute/conversation-activity.mjs) · [生成案例](../../tests/backend/managed-workbench-snapshot.test.mjs)
+
 **Codex 配置解析的分发等价性。** 源码及打包从同一个锁定发行包取得 TOML 的 `parse`。构建将 parse-only 模块和许可证放入 `dist`，打包后的导入映射只指向包内生成模块。生成字节与上一版随包文件完全相等，因此在同一 Electron 版本与相同参数下执行相同解析实现。配置读取方沿用原来的字段筛选和用户选择持久化。两个实际 Electron 目录包用 64 个配对输入复查提示、可保存的默认值、代理状态、环境文件及取消结果。用例使用合成文件和独立目录，读取的是现场包内代码。[生成入口](../../scripts/build-cli-installer.mjs) · [包内导入校验](../../scripts/package-runtime.mjs) · [配置读取](../../desktop/platform/codex-env-import.mjs)
 
 **Windows 深路径 Git 发现反例。** 在较深的本机隔离基线目录，原生工具包登记快照时以 `tool_package_source_changed` 拒绝。独立复测用同一已知提交的短路径 Git 夹具克隆到不同深度。187 和 220 字符的目标路径读取到原 HEAD，247 字符时 `git -C` 返回成功但 HEAD 与夹具不符。272 和 294 字符目标仍成功克隆，后续查找退出码为 128。在这个实测场景，旧登记保留了源提交约束并拒绝发布。字符数是本机工具链和目录组合的观测值。
@@ -198,7 +204,7 @@ python -B -m unittest discover -s backend/worker/tests -p 'test_spec_*_invariant
 ```powershell
 $env:PYTHONPATH = 'backend/worker'
 python -B -c 'from studio_worker.infrastructure.run_state import updated_run_state, valid_run_revision; row=updated_run_state(dict(status="queued", action_revision=(1<<53)-1), dict(status="running")); print(row["action_revision"], valid_run_revision(row["action_revision"]))'
-node --input-type=module -e "import {observedRunRevision} from './contracts/compute/run-operation-receipt.mjs'; console.log(JSON.stringify(observedRunRevision(2**53)));"
+node scripts/test-node.mjs --file=tests/contracts/run-revision-boundary.test.mjs
 ```
 
 最后两条命令分别输出 `9007199254740992 False` 和 `{}`，用于复查尚未解决的修订边界反例。
