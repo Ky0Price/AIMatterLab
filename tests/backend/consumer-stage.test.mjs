@@ -1,5 +1,8 @@
 import __node_test, {describe as __describe} from 'node:test';
 import assert from "node:assert/strict";
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {createConsumerArtifactAccess} from "../../backend/main/workspace/consumer-artifact-access.mjs";
 import {stageFixture as _imp_0_stageFixture} from "../helpers/task-stage-fixture.mjs";
 import {clone as _imp_1_clone, directory, h} from "../helpers/local-review-fixture.mjs";
@@ -7,10 +10,44 @@ import {stageFixture as _imp_2_stageFixture} from "../helpers/consumer-stage-fix
 import {registerCalculationReview} from "../../backend/main/workspace/task-consumer-ipc.mjs";
 import {saveDeployment, prepareDeployment} from "../../backend/main/workspace/task-deployment.mjs";
 import {executeTask} from "../../backend/main/workspace/task-execution.mjs";
-import {digest, reviewAuthority} from "../../backend/main/workspace/review-authority.mjs";
+import {digest, reviewAuthority, reviewFingerprint} from "../../backend/main/workspace/review-authority.mjs";
+import {Catalog} from '../../backend/main/workspace/catalog.mjs';
+import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {consumerPrefill} from "../../backend/main/workspace/consumer-prefill.mjs";
 import {normalizeSteps, workflowMissing} from "../../contracts/workflows/task-fields.mjs";
 import {createTaskConsumerReview} from "../../backend/main/workspace/task-consumer-review.mjs";
+
+__node_test('typed review status preserves build and consumer task identity for saved SQLite aliases', async t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-review-alias-')), catalog=new Catalog(directory);
+ t.after(()=>{catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+ const records=new TaskRecords(catalog,()=>{});
+ await checkGenerated(({index,pick,integer,string})=>{
+  const engine=pick(['pygas.build','bias.validate','gpumd.sampling']),consumer=engine!=='pygas.build';
+  const suffix=`${index}-${string('abcd0123',1,12)}`,threadId=`thread-${suffix}`,id=`canonical-${suffix}`;
+  const requested=pick([id,`legacy-${suffix}`,`older-${suffix}`]),confirmed=pick([true,false]);
+  const authoring={projectId:`project-${suffix}`,environmentId:`env-${suffix}`,inputRoot:`/inputs/${suffix}`};
+  const task={id,provider:'codex',threadId,workflowVersion:2,parameterRevision:integer(1,50),parameters:{engine},authoring};
+  const receipt={id:`receipt-${suffix}`,kind:'local-human-input-review-v1',taskId:id,engine,fingerprint:reviewFingerprint(task)};
+  if(confirmed)task.localInputReview={receiptId:receipt.id,status:'confirmed'};
+  catalog.put('agent-task',id,task);
+  if(requested!==id)catalog.put('agent-task',requested,task);
+  catalog.put('conversation','codex:'+threadId,{id:'codex:'+threadId,provider:'codex',threadId,taskId:requested});
+  if(confirmed)catalog.put(consumer?'case-consumer':'case-build',receipt.id,receipt);
+  const store=kind=>({get:key=>catalog.get(kind,key),put:()=>assert.fail('Status must not write a receipt')});
+  const handlers=new Map(),current=()=>({provider:'codex',threadId,taskId:id,...authoring,serial:1});
+  registerCalculationReview({handle:(name,handler)=>handlers.set(name,handler),records,current,assertHuman:()=>true,
+   worker:{connection:{url:'fixture'},request:()=>assert.fail('Status must not call the Worker')},
+   receiptStore:store('case-build'),consumerReceiptStore:store('case-consumer'),targetReceiptStore:store('case-target')});
+  const changes=()=>catalog.db.prepare('SELECT total_changes() AS count').get().count, before=changes();
+  const status=handlers.get('task.localReview.status')({taskId:requested},{});
+  assert.equal(status.taskId,consumer?requested:id);
+  assert.equal(status.status,confirmed?'current':'not_run');
+  assert.equal(status.authority?.sha256,confirmed?digest(receipt):undefined);
+  assert.equal(status.targetConfirmationRequired,consumer?true:undefined);
+  assert.equal(changes(),before);
+ });
+});
 
 await __describe("consumer-artifact-access", async () => {
 const test = __node_test;

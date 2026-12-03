@@ -6,6 +6,7 @@ import {deploymentFixture,deploymentHarness} from "../helpers/deployment-diagnos
 import {diagnosticComponents} from "../helpers/diagnostic-components.mjs";
 import {deferred} from "../helpers/agent-hooks.mjs";
 import {deploymentOutbox} from "../../frontend/features/workflows/deployment-draft.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const raw="Error invoking remote method 'studio:task.execute': Error: Required PyDyn runtime imports failed (pydyn).\nModuleNotFoundError: pydyn\n/fixture/run.py:4";
 function html(h){const {DeploymentDiagnostics}=diagnosticComponents();return renderToStaticMarkup(React.createElement(DeploymentDiagnostics,h.diagnosticProps()));}
@@ -53,6 +54,34 @@ test('a preflight execute rejection shows a nonpending diagnostic without a fabr
   const [record]=h.journal.list(initial.task.id);assert.equal(record.raw,raw);assert.equal(record.context.phase,'blocked');assert.equal(executions(h).length,1);
  }finally{h.unmount();}
 });
+test('fab486ad: a preflight execution rejection cannot be reconciled by another observation of the same run',()=>checkGenerated(async ({index,pick,string})=>{
+ const reason='Confirmed input revision changed '+string('abc123',2,9);
+ for(const notStarted of [true,false]){
+  const f=deploymentFixture(`history-${index}`);
+  const message=(notStarted?'execution_not_started: ':'')+reason;
+  const error=Error(pick([message,`Error invoking remote method 'studio:task.execute': Error: ${message}`]));
+  const h=deploymentHarness({initial:f,override:(method,data,standard)=>{if(method==='task.execute')throw error;return standard(method,data);}});
+  try{
+   await h.flush();h.review();h.click('execute-deployment');await h.flush();
+   const [first]=h.journal.list(f.task.id);
+   assert.equal(first.context.runId,f.run.id);
+   const phase=pick(['confirmed','blocked']);
+   h.setTask({...h.props.task,updatedAt:10+index,execution:{artifactId:f.run.id,phase,status:phase==='confirmed'?'running':'draft'}});
+   await h.flush();
+   const [after]=h.journal.list(f.task.id);
+   if(notStarted){
+    assert.equal(after.resolution,undefined,'an independent observation cannot reconcile a request that never started');
+    assert.equal(first.context.phase,'blocked','known preflight refusal stays blocked');
+    assert.deepEqual(after,first,'an independent observation cannot reconcile a request that never started');
+    assert.match(html(h),/data-pending="false"/);
+   }else{
+    assert.equal(first.context.phase,'unconfirmed');
+    assert.equal(after.resolution?.phase,phase,'a truly uncertain request can be reconciled');
+   }
+   assert.equal(executions(h).length,1);
+  }finally{h.unmount();}
+ }
+}));
 for(const code of ['needs_human_auth','needs_worker_update'])test('recognized execute '+code+' retains full diagnostic and offers navigation only without retry',async()=>{
  const initial=clusterDeploymentFixture(),rawAuth="Error invoking remote method 'studio:task.execute': Error: "+code,counters={reconnect:0,review:0,sources:[]};
  const h=deploymentHarness({initial,properties:{onOpenConnections:source=>{counters.sources.push(source);},

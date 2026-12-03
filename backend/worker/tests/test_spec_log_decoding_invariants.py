@@ -1,11 +1,14 @@
 """Exercise local paging and the exact standalone SSH read program without network access."""
+from contextlib import contextmanager
 import hashlib
+from itertools import product
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from studio_worker.server import dispatch
@@ -111,3 +114,51 @@ class LogDecodingInvariants(unittest.TestCase):
                         self.set_run_state("failed")
                         terminal = self.read(target)
                         self.assertEqual((terminal["text"], terminal["offset"]), ("x\ufffd\ufffd", 2 + split))
+
+    def test_local_pages_keep_cursor_and_size_on_the_open_file_after_publication(self):
+        current = b'0123456789'
+        publication = {
+            'unchanged': (None, False),
+            'replace with smaller before open': (b'AB', True),
+            'replace with larger before open': (b'ABC' * 12, True),
+        }
+        if os.name == 'posix':
+            publication.update({
+                'replace with smaller after open': (b'AB', False),
+                'replace with larger after open': (b'ABC' * 12, False),
+                'unlink after open': (None, False),
+            })
+        open_file = open
+        for state, target, (scenario, (replacement, before)), requested in product(
+            ('running', 'succeeded'), self.targets[:2], publication.items(), (0, 3, 17),
+        ):
+            _, route, request, path = target
+            with self.subTest(state=state, route=route, publication=scenario, offset=requested):
+                self.set_run_state(state)
+                path.write_bytes(current)
+                staged = path.with_suffix('.next')
+                if replacement is not None:
+                    staged.write_bytes(replacement)
+
+                @contextmanager
+                def open_across_publication(filename, mode):
+                    self.assertEqual(Path(filename), path)
+                    if before:
+                        staged.replace(path)
+                    with open_file(filename, mode) as stream:
+                        if replacement is not None and not before:
+                            staged.replace(path)
+                        elif scenario == 'unlink after open':
+                            path.unlink()
+                        yield stream
+
+                with patch('studio_worker.workspace.run_artifacts.open', open_across_publication, create=True):
+                    value = self.read(target, requested)
+                observed = replacement if before else current
+                is_log = route == '/api/run/log'
+                begin = min(requested, len(observed)) if is_log else requested
+                page = observed[begin:]
+                expected = {'text': page.decode(), 'offset': begin + len(page)}
+                if not is_log:
+                    expected.update(name=request['name'], size=len(observed))
+                self.assertEqual(value, expected)

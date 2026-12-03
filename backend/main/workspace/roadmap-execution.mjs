@@ -125,7 +125,8 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
   // Old index entries and previously unindexed 0.2.15 executions used format 1.
   function compatibleFormat(actual,format,id){
    if(!isSshWorkerBinding(binding))return true;
-   const rows=(id?[catalog.get(index,id)]:catalog.list(index)).filter(row=>row?.task_id===taskId&&sameSshWorkerData(row.worker_binding,binding));
+   const candidates=id?[catalog.get(index,id)]:(catalog.roadmapExecutionsForTask?.(taskId)??catalog.list(index));
+   const rows=candidates.filter(row=>row?.task_id===taskId&&sameSshWorkerData(row.worker_binding,binding));
    return rows.length?rows.some(row=>canReadSshRoadmapReceipt(row.worker_binding,row.job_record_schema,actual,format)):canReadSshRoadmapReceipt(binding,1,actual,format);
   }
   function assertFormat(actual,format,id){

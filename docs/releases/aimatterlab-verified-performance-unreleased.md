@@ -6,6 +6,8 @@
 
 ## 性能
 
+工作流索引、本地日志与文本预览及原生验证见[第三十二轮验收](aimatterlab-verified-performance-round32.md)。
+
 集群快照预览及本轮实证见[第三十一轮验收](aimatterlab-verified-performance-round31.md)。
 
 单工作区读取、迟到取消和会话恢复整理见[第三十轮验收](aimatterlab-verified-performance-round30.md)。

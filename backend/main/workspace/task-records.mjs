@@ -180,7 +180,8 @@ export class TaskRecords{
   if(task){task=this.attach(task.id,provider,params.threadId);this.turns.set(key,{taskId:task.id,revision:task.parameterRevision||0,reviewMode,presented:false,userRequest:visibleUserText(params.input||[])});if(reviewMode){task.review={status:'reviewing'};this.save(task);}}
   else{if(reviewMode)throw Error('Review requires an existing workflow');this.active.delete(key);this.turns.delete(key);}
   const roadmap=task?.roadmap&&analyzeRoadmap(task.roadmap,task.parameters);
-  const executionObservation=roadmap&&this.catalog.list?.('roadmap-execution-index').filter(row=>row.task_id===task.id).sort((a,b)=>b.confirmed_at-a.confirmed_at)[0]?.observation;
+  const executions=roadmap?(this.catalog.roadmapExecutionsForTask?.(task.id)??this.catalog.list?.('roadmap-execution-index').filter(row=>row.task_id===task.id)):undefined;
+  const executionObservation=executions?.sort((a,b)=>b.confirmed_at-a.confirmed_at)[0]?.observation;
   const workflow=task?{
    id:task.id,workflowVersion:task.workflowVersion,parameterRevision:task.parameterRevision,
    parameters:task.parameters,steps:task.steps,artifacts:task.artifacts,composition:task.composition,

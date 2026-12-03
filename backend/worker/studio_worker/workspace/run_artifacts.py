@@ -93,7 +93,7 @@ class RunArtifactsMixin:
         if not path.exists():
             return {"text": "", "offset": 0}
         with open(path, "rb") as stream:
-            stream.seek(min(max(0, int(offset)), path.stat().st_size))
+            stream.seek(min(max(0, int(offset)), os.fstat(stream.fileno()).st_size))
             text, offset = read_text_page(stream, 256 * 1024, finished=run["status"] in _TERMINAL_STATES)
             return {"text": text, "offset": offset}
 
@@ -118,7 +118,7 @@ class RunArtifactsMixin:
         with open(path, "rb") as stream:
             stream.seek(max(0, int(offset)))
             text, offset = read_text_page(stream, 256 * 1024, finished=run["status"] in _TERMINAL_STATES)
-            return {"name": name, "text": text, "offset": offset, "size": path.stat().st_size}
+            return {"name": name, "text": text, "offset": offset, "size": os.fstat(stream.fileno()).st_size}
 
     def export(self, identifier):
         run = self.store.run(identifier)

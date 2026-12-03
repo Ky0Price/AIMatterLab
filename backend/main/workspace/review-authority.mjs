@@ -56,6 +56,97 @@ export function guardedReviewRequests(worker, owner, ownerChangedMessage) {
  return {guard, call};
 }
 
+export const reviewEntryMetadata = ({text, ...entry}) => entry;
+export const reviewClosureDigest = value => digest({
+ ...value, entries: value.entries.map(({id, text, ...entry}) => entry),
+});
+
+/** The science-specific owner, closure and native dialog remain with each review. */
+export function createInputReview({
+ records, receiptStore, owner, guard, human, request, closure, file, confirm, uuid, now,
+ inspectDetails, readDetails, statusDetails, confirmation, afterRead, afterRecheck, onConfirmed, messages,
+}) {
+ const inspections = new Map(), epochs = new Map();
+ function challenge({taskId, snapshotId}) {
+  const saved = inspections.get(snapshotId);
+  if (!saved || saved.taskId !== taskId || saved.used || epochs.get(taskId) !== saved.epoch) throw Error(messages.staleChallenge);
+  return saved;
+ }
+ function sameOwner(snapshot, saved, message) {
+  if (!isDeepStrictEqual(snapshot.selection, saved.selection) || reviewFingerprint(snapshot.task) !== saved.fingerprint) throw Error(message);
+ }
+ async function inspect(value, event) {
+  request(value, ['taskId']); human(event);
+  const {taskId} = value, snapshot = owner(taskId), epoch = nextReviewEpoch(epochs, taskId);
+  const data = await closure(snapshot);
+  guard(snapshot); human(event);
+  if (epochs.get(taskId) !== epoch) throw Error(messages.superseded);
+  const {task, selection} = snapshot, snapshotId = uuid();
+  remember(inspections, snapshotId, {taskId, epoch, selection, fingerprint:reviewFingerprint(task),
+   closure:data, closureSha:reviewClosureDigest(data), viewed:new Set(), used:false}, {max:64});
+  return {taskId, snapshotId, scope:'local-human-input-review-v1', parameterRevision:task.parameterRevision,
+   engine:data.engine, entries:data.entries.map(reviewEntryMetadata), parameters:structuredClone(task.parameters),
+   steps:structuredClone(task.steps || []), graph:structuredClone(data.graph), ...inspectDetails(data),
+   aiReview:structuredClone(task.review), canConfirm:false, scientificValidation:'not_run'};
+ }
+ async function read(value, event) {
+  request(value, ['taskId', 'snapshotId', 'entryId']); human(event);
+  const saved = challenge(value), snapshot = owner(value.taskId);
+  sameOwner(snapshot, saved, messages.changedOwner);
+  const entry = saved.closure.entries.find(item => item.id === value.entryId);
+  if (!entry) throw Error(messages.unknownEntry);
+  const actual = await file(snapshot, entry.path, entry.binary);
+  if (actual.sha256 !== entry.sha256 || actual.size !== entry.size) throw Error(messages.changedEntry);
+  afterRead(snapshot, event); challenge(value);
+  saved.viewed.add(entry.id);
+  return {...reviewEntryMetadata(entry), text:actual.text, complete:true, ...readDetails?.(entry),
+   canConfirm:saved.viewed.size === saved.closure.entries.length};
+ }
+ async function confirmReview(value, event) {
+  request(value, ['taskId', 'snapshotId']); human(event);
+  const {taskId} = value, saved = challenge(value);
+  if (saved.viewed.size !== saved.closure.entries.length) throw Error(messages.unopened);
+  saved.used = true;
+  const snapshot = owner(taskId);
+  sameOwner(snapshot, saved, messages.staleConfirmation);
+  const before = await closure(snapshot);
+  if (reviewClosureDigest(before) !== saved.closureSha) throw Error(messages.changedBefore);
+  human(event);
+  const accepted = await confirm(confirmation(snapshot, before, taskId), event);
+  guard(snapshot); human(event);
+  if (accepted !== true) return {taskId, status:'cancelled'};
+  const after = await closure(snapshot);
+  if (reviewClosureDigest(after) !== saved.closureSha) throw Error(messages.changedAfter);
+  afterRecheck(snapshot, event);
+  const {provider, threadId} = snapshot.task;
+  const receipt = {kind:'local-human-input-review-v1', id:uuid(), taskId, provider, threadId, target:'local',
+   engine:after.engine, fingerprint:saved.fingerprint, closureSha:saved.closureSha,
+   closure:{...after, entries:after.entries.map(reviewEntryMetadata)}, confirmedAt:now(), scientificValidation:'not_run'};
+  receiptStore.put(receipt.id, structuredClone(receipt));
+  const task = records.read(taskId);
+  task.localInputReview = {status:'confirmed', kind:receipt.kind, receiptId:receipt.id, parameterRevision:task.parameterRevision};
+  onConfirmed?.(task);
+  if (task.deployment) {
+   delete task.deployment.prepared;
+   delete task.deployment.request;
+  }
+  records.save(task);
+  return {taskId, status:'confirmed', receipt:structuredClone(receipt), aiReview:structuredClone(task.review)};
+ }
+ function authority(task, target = 'local') {
+  return reviewAuthority(task, {target, receipt:task.localInputReview?.receiptId?receiptStore.get(task.localInputReview.receiptId):null});
+ }
+ function status(value, event) {
+  request(value, ['taskId']); human(event);
+  const snapshot = owner(value.taskId, false, true), {task} = snapshot, saved = authority(task);
+  guard(snapshot); human(event);
+  return {taskId:value.taskId, parameterRevision:task.parameterRevision, provider:task.provider, threadId:task.threadId,
+   status:saved?.kind==='local-human'?'current':task.localInputReview?'stale':'not_run',
+   authority:saved?.kind==='local-human'?saved:null, scope:'local', ...statusDetails(task)};
+ }
+ return {inspect, read, confirm:confirmReview, status, authority};
+}
+
 export async function readReviewText(call, snapshot, filePath, policy) {
  let offset = 0, text = '', identity;
  for (let page = 0; page < 9; page++) {

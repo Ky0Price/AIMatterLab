@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import ts from 'typescript';
 import {agentHarness,conversation,memoryStorage} from '../helpers/agent-hooks.mjs';
 import {appWorkerHarness} from '../helpers/app-worker-hooks.mjs';
-import {frontendComponentLoader} from '../helpers/frontend-component-loader.mjs';
+import {compileFixtureComponent,frontendComponentLoader} from '../helpers/frontend-component-loader.mjs';
 import {runDetailHarness} from '../helpers/run-detail-hooks.mjs';
 import {createReadingPositions,readingKey} from '../../frontend/features/conversations/reading-position.mjs';
 import {boundJobConversation,createJobConversationLookup} from '../../frontend/app/workspace-shell.mjs';
@@ -15,6 +15,42 @@ import {attachmentHeader} from '../../contracts/agent/chat-attachments.mjs';
 import {titleReviewPrefix,titleReviewToolName} from '../../contracts/agent/conversation-title.mjs';
 
 const treeNodes=node=>Array.isArray(node)?node.flatMap(treeNodes):node&&typeof node==='object'?[node,...treeNodes(node.props?.children)]:[];
+
+test('58d928e3: a resize burst samples the final workspace width once and discards a queued frame on unmount',()=>{
+ const file=new URL('../../frontend/app/useWorkspaceLayout.ts',import.meta.url);
+ const load=new Function('require','exports','window','requestAnimationFrame','cancelAnimationFrame',compileFixtureComponent(fs.readFileSync(file,'utf8'),file.pathname));
+ return checkGenerated(({integer,pick})=>{
+  const widths=Array.from({length:integer(2,14)},()=>integer(320,2560));
+  for(const withFrames of [true,false]){
+   const pending=new Map(),listeners=new Map(),updates=[],cleanups=[];
+   let counter=0;
+   const window={innerWidth:integer(320,2560),
+    addEventListener:(type,callback)=>listeners.set(type,callback),
+    removeEventListener(type,callback){assert.equal(listeners.get(type),callback);listeners.delete(type);}};
+   const react={useState:initialize=>[initialize(),value=>updates.push(value)],useEffect:(effect)=>{const stop=effect();if(stop)cleanups.push(stop);}};
+   const imports={react,'../ui/preference-storage':{readPreference:()=>null,writePreference:()=>{}},'./workspace-shell.mjs':{initialBottomExpanded:()=>false}};
+   const exports={};
+   load(name=>{assert(Object.hasOwn(imports,name),name);return imports[name];},exports,window,
+    withFrames?callback=>{pending.set(++counter,callback);return counter;}:undefined,
+    withFrames?id=>assert.equal(pending.delete(id),true):undefined);
+   const initial=window.innerWidth;
+   assert.equal(exports.useWorkspaceLayout().windowWidth,initial);
+   const resize=()=>listeners.get('resize')();
+   for(const width of widths){window.innerWidth=width;resize();}
+   if(withFrames){
+    assert.equal(pending.size,1,'same-frame resizing schedules one layout sample');
+    assert.deepEqual(updates,[initial]);
+    const [frame,read]=pending.entries().next().value;pending.delete(frame);read();
+    assert.deepEqual(updates,[initial,widths.at(-1)]);
+    window.innerWidth=pick(widths);resize();
+   }else assert.deepEqual(updates,[initial,...widths]);
+   for(const dispose of cleanups)dispose();
+   assert.equal(listeners.size,0);
+   assert.equal(pending.size,0);
+   assert.deepEqual(updates,withFrames?[initial,widths.at(-1)]:[initial,...widths]);
+  }
+ });
+});
 
 test('a4c15875: the conversation workspace divider exposes keyboard operations and clamps to the visible bounds',()=>{
  const jsx=(type,props)=>({type,props});

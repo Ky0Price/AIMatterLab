@@ -1,6 +1,6 @@
 # 历史缺陷属性测试
 
-基线为 `eb365da8`。基线可达的 351 个 Git 提交中，提交消息筛出 112 个修复候选，97 个候选修改了测试目录或测试脚本。计数包含两条合并提交。现有 272 个可执行属性关联 234 个历史提交，其中 105 个属于消息筛选结果。其余 7 个消息候选已核实属于测试维护。一个提交可能包含多个修复，提交消息筛选之外也能发现修复。提交数与缺陷数需要分别统计。[软件规范](../software-specification.md) · [历史版本记录](../../CHANGELOG.md) · [0.2.15 规格审核](spec-review-0.2.15.md)
+基线为 `eb365da8`。基线可达的 351 个 Git 提交中，提交消息筛出 112 个修复候选，97 个候选修改了测试目录或测试脚本。计数包含两条合并提交。现有 275 个可执行属性关联 234 个历史提交，其中 105 个属于消息筛选结果。其余 7 个消息候选已核实属于测试维护。一个提交可能包含多个修复，提交消息筛选之外也能发现修复。提交数与缺陷数需要分别统计。[软件规范](../software-specification.md) · [历史版本记录](../../CHANGELOG.md) · [0.2.15 规格审核](spec-review-0.2.15.md)
 
 `node scripts/audit-historical-properties.mjs` 从本地 Git 重建 351 条清单，逐条报告提交消息、历史测试路径、与直接首父相比改动的路径和当前带提交编号的属性测试路径。根提交用空树对照，合并提交用第一父项对照。主线首父链有 292 个提交。可传入包含这些历史来源的本地提交 ID 重建其他基线。脚本在属性所标提交不存在时失败。清单中的历史测试路径只反映提交涉及的文件，属性的实证记录见下表。[清单生成入口](../../scripts/audit-historical-properties.mjs)
 
@@ -340,6 +340,18 @@
 
 三项属性各用种子 `3737137760` 和 `42` 的案例 `0` 重现首父反例。实际修复版与当前入口分别通过 384 个生成案例。隔离回放保留所列历史模块的 Git 字节以及 SHA-256，其余模块使用 `1739a689` 的共同依赖快照。逐项日志和源码指纹见 `.studio/historical-property-audit/round31-replay-all.json`。
 
+## 诊断回执与布局更新
+
+| 修复来源 | 必须保持的行为 | 精确首父反例 |
+| --- | --- | --- |
+| `fab486ad` | 真实部署面板在确认预检未提交后保留受阻记录。随后对同作业的状态观察只解析原结果确实未知的执行。 | 首父把已知未提交误标待核对，再用另一次观察把诊断结案。现行测试生成直接错误及 IPC 包装、两种派发证据和同作业后续状态，执行入口每例只调用一次。[作业归属与恢复](../software-specification.md#作业归属与恢复) · [部署面板属性](../../tests/frontend/deployment-diagnostics.test.mjs) |
+| `fab486ad` | Worker 的结构化观察失败保留原作业及已开始的只读状态。原集群需要人工认证时使用原作业入口。同类写请求保留结果未知及原作业标识。 | 首父把已经派发的状态读取输出为 `not_started`，丢失了 Worker 的结构化失败证明。当前入口经本机 HTTP 和实际 MCP 编解码，生成作业类型、状态或日志观察、HTTP 或 MCP Worker 回执、未知或人工认证四组二值组合。[运行证据与结果](../software-specification.md#运行证据与结果) · [环回 MCP 属性](../../tests/integration/terminal-mcp.test.mjs) |
+| `58d928e3` | 同一画面内多次窗口尺寸通知只触发一次布局读取，并采用最后的宽度。卸载时撤销待执行的帧和监听。缺少帧接口时同步采用每次宽度。 | 首父对帧内每次尺寸通知立即改写状态。用实际布局 hook 和可重复的合成帧队列，生成连发次数和窗口宽度，覆盖帧接口存在与缺失的情况。[工作台交互](../software-specification.md#用户在工作台看见什么) · [0.2.3 发布记录](../releases/aimatterlab-0.2.3.md) · [窗口属性](../../tests/frontend/ux-stability-optimizations.test.mjs) |
+
+**推导前提。** 预检证明一旦把诊断标成受阻，待核对守卫就在比较作业状态前拒绝更新该诊断。缺少预检证明时，只有同一任务与作业的独立新状态可结案。MCP 失败按实际路由的读标记及已核对的作业身份构造回执。对 `unconfirmed` 的 Worker 回执，只读分支将其归为 `read_started`，写分支保留原状态。两路都保持禁止自动重试。本证明范围为这些带有可信派发证据的产品回执。布局 hook 在首次 resize 后保存一个帧标识，后续事件看到标识便返回，回调清空标识并读取当时宽度。若卸载先发生，清理函数删除监听并取消待执行帧。推导依赖单线程中的浏览器回调顺序及正常的取消帧接口。
+
+各属主模块分别以历史首父、原修复 `fab486ad` 或 `58d928e3` 的完整 Git 文件和现行文件隔离回放。部署面板、MCP 服务和其他依赖均取 `bc18619f` 的共同快照，传输与布局使用合成夹具。六次首父各在对应种子的案例 `0` 失败，原修复与当前版各通过 384 个生成案例。这里验证局部历史规则的变化和当前正常入口，原始日志及源码摘要见 `.studio/historical-property-audit/round32-replay-all.json`。
+
 ## 重放方法
 
 测试使用当前 Node 和 Python worker 入口。每个生成属性执行 64 个独立案例。默认种子为 `3737137760`。失败报告包含可重放的种子和案例编号。针对某个断言重放时，通过 `STUDIO_PROPERTY_SEED` 指定种子，`STUDIO_PROPERTY_CASE` 指定从 `0` 到 `63` 的案例。清除案例环境变量后会恢复全量案例。Node 与 Python 的生成器独立，两个入口的同号案例各由自身的生成器产生。
@@ -353,4 +365,4 @@ node scripts/test-node.mjs @properties --test-name-pattern='^[0-9a-f]{8}:|^read-
 node scripts/test-worker.mjs --pattern=test_historical_properties.py
 ```
 
-第 31 轮的 Node 历史回归在默认种子和 `42` 下各通过 241 项，其中 240 个生成属性和一个真实文件权限回归，共 30,720 个 Node 生成案例。本机 WSL 的两个种子各通过 33 项 Python 历史属性，并通过共 4,224 个生成案例。默认种子见 `.studio/verification/round31-worker-final.log`，种子 `42` 见 `.studio/historical-property-audit/round31-current-worker-42.log`。两端共通过 34,944 个生成案例。配置执行指导是 `a29aae59` 同次引入的新能力，其契约在 `1739a689` 的两个种子另通过 128 个案例，独立于历史修复与生成案例计数。归档和文件导入属性在实际 worker 使用的 Linux 文件系统接口上验证。Windows SSH 中继分帧核对实际本地进程、输入输出字节和退出回执。侧栏和结构查看器用无窗口 Edge 核对实际 CSS，会话菜单及通知用同一浏览器核对真实弹窗组件和键盘焦点。工具包使用 Windows 的真实 Git 检查三个重定位来源，再用生成选择核对对应快照中的多个文件。安装工作区的源码发现读取真实目录和文件，Git 元数据查询使用隔离夹具。其他属性覆盖 Electron 组件、真实 SQLite、HTTP 终端网关、Slurm 脚本生成器和 MCP 工具清单。安装器组装使用本地真实文件和进度回调。SSH 专属通道使用本地连接回执夹具。集群、发布源、材料 API、模型服务和 GPU 观测使用本地夹具。此组证据的范围是软件契约与回归行为，实际 GPU、模型和生产集群未使用。[Agent 测试](../../tests/agent/historical-bug-properties.test.mjs) · [主进程测试](../../tests/backend/historical-bug-properties.test.mjs) · [契约测试](../../tests/contracts/historical-bug-properties.test.mjs) · [桌面测试](../../tests/desktop/historical-bug-properties.test.mjs) · [前端测试](../../tests/frontend/historical-bug-properties.test.mjs) · [键盘菜单测试](../../tests/frontend/historical-sidebar-layout.test.mjs) · [worker 测试](../../backend/worker/tests/test_historical_properties.py)
+第 32 轮的 Node 历史回归在默认种子和 `42` 下各通过 244 项，其中 243 个生成属性和一个真实文件权限回归，共 31,104 个 Node 生成案例。本机 WSL 的两个种子各通过 33 项 Python 历史属性，共 4,224 个生成案例。默认种子随 Worker 全量记录于 `.studio/verification/round32-worker-final.log`，种子 `42` 独立回执见 `.studio/historical-property-audit/round32-current-worker-42.log`。两端共通过 35,328 个生成案例。配置执行指导是 `a29aae59` 同次引入的新能力，其契约在 `1739a689` 的两个种子另通过 128 个案例，独立于历史修复与生成案例计数。归档和文件导入属性在实际 worker 使用的 Linux 文件系统接口上验证。Windows SSH 中继分帧核对实际本地进程、输入输出字节和退出回执。侧栏和结构查看器用无窗口 Edge 核对实际 CSS，会话菜单及通知用同一浏览器核对真实弹窗组件和键盘焦点。工具包使用 Windows 的真实 Git 检查三个重定位来源，再用生成选择核对对应快照中的多个文件。安装工作区的源码发现读取真实目录和文件，Git 元数据查询使用隔离夹具。其他属性覆盖 Electron 组件、真实 SQLite、HTTP 终端网关、Slurm 脚本生成器和 MCP 工具清单。安装器组装使用本地真实文件和进度回调。SSH 专属通道使用本地连接回执夹具。集群、发布源、材料 API、模型服务和 GPU 观测使用本地夹具。此组证据的范围是软件契约与回归行为，实际 GPU、模型和生产集群未使用。[Agent 测试](../../tests/agent/historical-bug-properties.test.mjs) · [主进程测试](../../tests/backend/historical-bug-properties.test.mjs) · [契约测试](../../tests/contracts/historical-bug-properties.test.mjs) · [桌面测试](../../tests/desktop/historical-bug-properties.test.mjs) · [前端测试](../../tests/frontend/historical-bug-properties.test.mjs) · [键盘菜单测试](../../tests/frontend/historical-sidebar-layout.test.mjs) · [worker 测试](../../backend/worker/tests/test_historical_properties.py)

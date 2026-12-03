@@ -17,6 +17,12 @@ const noticeOwnerIndex=['agent-service-notification','agent_service_notification
 const attemptOwnerIndex=['managed-compute-submit-attempt','managed_compute_attempt_owner'];
 const runOwnerIndex=['conversation-compute-run','conversation_compute_run_owner'];
 const sessionWorkspaceOwnerIndex=['resource-workspace-session','resource_workspace_session_owner'];
+const roadmapExecutionKind='roadmap-execution-index';
+const roadmapScope=`kind='${roadmapExecutionKind}'`;
+// NULL keeps rows whose canonical owner cannot be selected without decoding.
+const roadmapTask=`CASE WHEN typeof(data)='text' AND (${rowJsonType})='object' THEN
+ CASE WHEN json_type(json_remove(data,'$.task_id'),'$.task_id') IS NULL THEN json_extract(data,'$.task_id') END END`;
+const roadmapTaskIndex='roadmap_execution_task';
 const createOwnerIndex=(kind,index)=>`CREATE INDEX IF NOT EXISTS ${index} ON records(${ownerProvider},${ownerThread},id) WHERE kind='${kind}'`;
 const selectOwnerRows=(kind,index,additionalRows='')=>`SELECT id,data FROM records WHERE kind='${kind}' AND (${ownerProvider})=? AND (${ownerThread})=?
         UNION ALL SELECT id,data FROM records INDEXED BY ${index}
@@ -97,6 +103,8 @@ export class Catalog {
       ['sessionWorkspacesForConversation',sessionWorkspaceOwnerIndex]];
     const indexedOwnerQueries=Object.fromEntries(optionalOwnerQueries.filter(([,definition])=>ensureOptionalIndex(this.db,createOwnerIndex(...definition)))
       .map(([statement,definition])=>[statement,selectOwnerRows(...definition)]));
+    const roadmapIndex=this.#utf8&&ensureOptionalIndex(this.db,`CREATE INDEX IF NOT EXISTS ${roadmapTaskIndex} ON records(${roadmapTask},id) WHERE ${roadmapScope}`);
+    const roadmapRows=`SELECT id,data FROM records INDEXED BY ${roadmapTaskIndex} WHERE ${roadmapScope} AND (${roadmapTask})`;
     // Reuse bytecode for the fixed query set; values remain bound on every call.
     this.statements = Object.fromEntries(Object.entries({
       get:'SELECT data FROM records WHERE kind=? AND id=?',
@@ -118,6 +126,8 @@ export class Catalog {
         OR EXISTS (SELECT 1 ${ambiguousTaskRows}) OR EXISTS (SELECT 1 ${blobTasks})`,
       }:{},
       ...indexedOwnerQueries,
+      ...roadmapIndex?{roadmapExecutionsForTask:`${roadmapRows}=? UNION ALL ${roadmapRows} IS NULL ORDER BY id`,
+        unorderedScanDirection:'PRAGMA reverse_unordered_selects'}:{},
       preserve:'INSERT OR IGNORE INTO record_recovery VALUES(?,?,?,?,?)',
       recovery:'SELECT kind,id,error,detected_at FROM record_recovery ORDER BY detected_at',
       localChanges:'SELECT total_changes() AS count',
@@ -234,6 +244,13 @@ export class Catalog {
   tasksForConversation(provider,threadId) {
     const rows=this.#taskRowsForConversation(provider,threadId);
     return rows&&this.#decodeList('agent-task',rows);
+  }
+  roadmapExecutionsForTask(taskId) {
+    // The fallback preserves JS equality for old non-round-trippable TEXT.
+    if(typeof taskId!=='string'||!taskId.isWellFormed()||/[\u0000\ufffd]/.test(taskId)||
+       this.statements.unorderedScanDirection?.get().reverse_unordered_selects)return undefined;
+    const rows=this.statements.roadmapExecutionsForTask?.all(taskId);
+    return rows&&this.#decodeList(roadmapExecutionKind,rows).filter(row=>row.task_id===taskId);
   }
   taskKeysForConversation(provider,threadId) {
     const rows=this.#taskRowsForConversation(provider,threadId)??this.statements.list.all('agent-task');
