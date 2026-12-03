@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import {normalizeSettings,SETTINGS_KEYS} from '../../desktop/settings-schema.mjs';
 import {agentApprovalMode,developerComputeAccess} from '../../backend/main/compute/developer-compute-access.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const base = {
  distribution:'Ubuntu', workerRoot:'~/.local/state/gpu-sampling-studio', workerPort:8767,
@@ -93,3 +94,15 @@ test('invalid known settings values keep their existing validation',()=>{
  ];
  for (const [patch,pattern] of cases) assert.throws(()=>normalizeSettings(base,patch),pattern,JSON.stringify(patch));
 });
+test('083a2a52: overview and conversation layout settings persist independently',()=>checkGenerated(({index,pick})=>{
+ const general=pick(['right','center']),overview=general==='right'?'center':'right';
+ const current={...base,agentLayout:general};
+ const selected=normalizeSettings(current,{overviewAgentLayout:overview});
+ assert.deepEqual(selected,{...current,overviewAgentLayout:overview});
+ const changed=normalizeSettings(selected,{agentLayout:overview,fontSize:15+index%4});
+ assert.equal(changed.agentLayout,overview);
+ assert.equal(changed.overviewAgentLayout,overview);
+ assert.equal(normalizeSettings(changed,{overviewAgentLayout:general}).agentLayout,overview);
+ assert.equal(Object.hasOwn(normalizeSettings(current,{agentLayout:overview}),'overviewAgentLayout'),false);
+ assert.throws(()=>normalizeSettings(selected,{overviewAgentLayout:pick([null,'left-'+index,true,0])}),/Unsupported overview layout/);
+}));

@@ -175,3 +175,26 @@ for(const provider of ['deepseek','kimi'])test('explicit recovery supports '+pro
  assert.equal(calls.some(call=>call.method==='turn/start'),false);
  assert.equal(events.some(event=>event.method==='studio/conversationContextChanged'&&event.provider===provider),true);
 });
+test('86b3b5c9: Codex resume forwards history omission while preserving the existing conversation',t=>{
+ const f=fixture(t,{state:'has_turns'}),before=f.records.read(f.task.id);
+ return checkGenerated(async ({index,pick})=>{
+  const model=pick([undefined,'fixture-model-'+index]),turn={id:'fixture-turn-'+index,items:[]};
+  for(const excludeTurns of [true,false]){
+   f.calls.length=0;
+   f.request=async(method,params)=>({thread:{id:'old',turns:params.excludeTurns===true?[]:[turn]}});
+   const {ticket,result}=await f.recover({model,excludeTurns});
+   assert.equal(result.thread.id,'old');
+   assert.equal(f.calls.length,1);
+   const [{method,params}]=f.calls;
+   assert.equal(method,'thread/resume');
+   assert.equal(params.threadId,'old');
+   assert.equal(params.model,model);
+   assert.equal(Object.hasOwn(params,'excludeTurns'),excludeTurns);
+   if(excludeTurns)assert.equal(params.excludeTurns,true);
+   assert.deepEqual(result.thread.turns,excludeTurns?[]:[turn]);
+   f.workflowContext.assert(ticket);
+   assert.deepEqual(f.records.read(f.task.id),before);
+   assert.equal(f.records.deleted('codex','old'),false);
+  }
+ });
+});

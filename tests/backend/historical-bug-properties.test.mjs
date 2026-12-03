@@ -4,12 +4,65 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
+import {createManagedComputeIntent} from '../../backend/main/compute/managed-compute-intent.mjs';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
 import {createConversationDraftTool} from '../../backend/main/workspace/workflow-draft-tool.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+test('09df8daf: a new conversation manager retains the exact named resource for an explicit continuation',()=>checkGenerated(({index,pick})=>{
+ const values=new Map();
+ const key=(kind,id)=>JSON.stringify([kind,id]);
+ const catalog={get:(kind,id)=>values.get(key(kind,id)),put:(kind,id,value)=>values.set(key(kind,id),structuredClone(value)),remove:(kind,id)=>values.delete(key(kind,id))};
+ const owner={provider:pick(['codex','kimi','qwen']),threadId:'owner-'+index,projectId:'project-'+index,taskId:'task-'+index};
+ const candidates=['甲','乙'].map((suffix,ordinal)=>({
+  resourceId:'ssh:fixture-'+index+'-'+ordinal,name:'计算资源'+index+suffix,kind:'ssh',
+  profileId:'fixture-'+index+'-'+ordinal,targetFingerprint:'fixture-target-'+index+'-'+ordinal
+ }));
+ const chosen=pick(candidates);
+ const text=pick(['请使用「'+chosen.name+'」查看队列','Use "'+chosen.name+'" to inspect queues']);
+ const record=(manager,scope,turnId,text)=>manager.recordUserTurn({...scope,turnId,text},candidates);
+ record(createManagedComputeIntent(catalog),owner,'original',text);
+ const reopened=createManagedComputeIntent(catalog);
+ const continuation=pick(['继续查看队列','Please continue checking queues']);
+ for(const scope of [{...owner,projectId:'another-project'},{...owner,threadId:'another-conversation'}]){
+  record(reopened,scope,'other',continuation);
+  assert.deepEqual(reopened.current(scope).retained??[],[]);
+ }
+ record(reopened,owner,'continued',continuation);
+ assert.deepEqual(reopened.current(owner).retained??[],[{resourceId:chosen.resourceId,targetFingerprint:chosen.targetFingerprint}]);
+ record(reopened,owner,'excluded','不要使用「'+chosen.name+'」');
+ assert.deepEqual(reopened.current(owner).retained,[]);
+ const final=createManagedComputeIntent(catalog);
+ record(final,owner,'continued-again',continuation);
+ assert.deepEqual(final.current(owner).retained,[]);
+ assert.equal(values.size,0);
+}));
+
+test('48d286e1: an unbound planning start advertises only its own draft schema and revokes it after settlement',()=>checkGenerated(async ({index,pick})=>{
+ const provider=pick(['codex','kimi','qwen']);
+ const session={id:'session-'+index,provider,threadId:null};
+ const scope={sessionId:session.id,provider,threadId:null,taskId:null};
+ const records={bound:()=>null,presentDraft:()=>assert.fail('An unbound thread cannot save a draft')};
+ const tool=createConversationDraftTool({records,assertScope:()=>{throw Error('Missing saved owner');}});
+ const reject=pick([true,false]);
+ const failure=Error('Fixture provider refused the thread');
+ const response={threadId:'thread-'+index};
+ assert.equal(tool.list(scope),null);
+ const started=tool.withPlanningThreadStart(session,async()=>{
+  assert.equal(tool.list(scope)?.tools[0]?.name,'present_task');
+  assert.equal(tool.list({...scope,sessionId:'elsewhere'}),null);
+  assert.equal(tool.list({...scope,provider:provider==='codex'?'kimi':'codex'}),null);
+  assert.throws(()=>tool.call({task_id:'fixture'},scope),error=>error.operationNotStarted===true&&error.message==='Missing saved owner');
+  if(reject)throw failure;
+  return response;
+ });
+ if(reject)await assert.rejects(started,error=>error===failure);
+ else assert.equal(await started,response);
+ assert.equal(tool.list(scope),null);
+}));
 
 test('6fe1fe48: reopening an original job pins the read-only observation to the exact saved worker source',()=>checkGenerated(async ({pick,index})=>{
   const rows=new Map(),catalog={get:(kind,id)=>rows.get(kind+id),put:(kind,id,value)=>rows.set(kind+id,value)};

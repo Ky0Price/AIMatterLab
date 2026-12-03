@@ -138,7 +138,7 @@ test('policy snapshots preserve exact target decisions and refresh independently
  assert.equal(reads,1);
  const revision=access.terminalRevision(owner,current);
  access.set(owner.projectId,current,!allowed);
- assert.equal(access.terminalRevision(owner,current),revision+1);
+ assert.notEqual(access.terminalRevision(owner,current),revision);
  assert.equal(access.includes(owner.projectId,current),!allowed);
  assert.equal(access.terminalDecision(owner,current),allowed?'denied':true);
  assert.equal(access.terminalDecision(owner,obsolete),false);

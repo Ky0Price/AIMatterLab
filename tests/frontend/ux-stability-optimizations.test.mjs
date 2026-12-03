@@ -8,6 +8,7 @@ import {boundJobConversation,createJobConversationLookup} from '../../frontend/a
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {readSelectedServiceRecords,selectedRecordScope} from '../../frontend/features/runs/selected-service-records.mjs';
 import {messageForItem} from '../../frontend/features/conversations/message-mapping.mjs';
+import {attachmentHeader} from '../../contracts/agent/chat-attachments.mjs';
 import {titleReviewPrefix,titleReviewToolName} from '../../contracts/agent/conversation-title.mjs';
 
 const treeNodes=node=>Array.isArray(node)?node.flatMap(treeNodes):node&&typeof node==='object'?[node,...treeNodes(node.props?.children)]:[];
@@ -188,3 +189,24 @@ test('indexed job-conversation lookup matches boundJobConversation across local,
   assert.deepEqual(lookup(job,sourceId),boundJobConversation(job,tasks,conversations,sourceId));
  }
 });
+test('86b3b5c9: restoring attached messages keeps only user prose in the bubble and file references beside it',()=>checkGenerated(({index,integer,pick,string})=>{
+ const text=pick(['Inspect these results','核对这些结构'])+' '+index;
+ const refs=Array.from({length:integer(1,4)},(_,position)=>{
+  const [kind,mimeType,extension]=pick([['text','text/plain','txt'],['image','image/png','png']]);
+  const hex='0123456789abcdef';
+  const id=[8,4,4,4,12].map(length=>string(hex,length,length)).join('-');
+  return {id,kind,mimeType,name:`fixture-${position}.${extension}`,size:integer(1,600)};
+ });
+ const serialized=attachmentHeader+'\n'+JSON.stringify(refs)+'\nLocal attachment context';
+ const data=text=>({type:'text',text});
+ const project=content=>messageForItem({id:'user-'+index,type:'userMessage',content});
+ for(const content of [[data(text),data(serialized)],[data(text+'\n'+serialized)]]){
+  const bubble=project(content);
+  assert.equal(bubble.text,text);
+  assert.deepEqual(bubble.files,refs);
+ }
+ const ordinary=text+'\n'+attachmentHeader+'\nIllustrative heading';
+ const bubble=project([data(ordinary)]);
+ assert.equal(bubble.text,ordinary);
+ assert.equal(bubble.files,undefined);
+}));

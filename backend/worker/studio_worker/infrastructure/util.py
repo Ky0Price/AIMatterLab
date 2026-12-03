@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import secrets
+import stat
 import subprocess
 from pathlib import Path
 
@@ -43,6 +44,28 @@ def digest(path):
         for block in iter(lambda: handle.read(1024 * 1024), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def read_bounded_unlinked(path, limit, *, scope_error, changed_error, require_regular=True):
+    """Read the caller's prechecked path and verify the same file remains there."""
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        before = os.fstat(descriptor)
+        if before.st_size > limit or (require_regular and not stat.S_ISREG(before.st_mode)):
+            raise ValueError(scope_error)
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            data = stream.read(limit + 1)
+        after = os.fstat(descriptor)
+        current = path.stat()
+        observed = (after.st_dev, after.st_ino)
+        if (len(data) > limit or path.is_symlink() or path.resolve() != path
+                or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+                != (*observed, after.st_size, after.st_mtime_ns)
+                or observed != (current.st_dev, current.st_ino)):
+            raise ValueError(changed_error)
+        return data
+    finally:
+        os.close(descriptor)
 
 
 def stable_file_snapshot(path, *, include_bytes=False, max_bytes=None):

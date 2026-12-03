@@ -7,6 +7,7 @@ import test from 'node:test';
 import {CodexApiBridge} from '../../agent/providers/codex-api.mjs';
 import {createJsonlFramer} from '../../agent/providers/jsonl-frames.mjs';
 import {policyIo} from '../../agent/skills/policy-io.mjs';
+import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 test('f1a5eb7f: guidance rejects writable opens and known mutations before dispatch', () => checkGenerated(async ({pick, string}) => {
@@ -103,4 +104,20 @@ test('7f9ee307: JSONL framing preserves UTF-8, byte bounds and order across nati
   framing.feed(Buffer.from('x'.repeat(excess)+'\n{}\n'));
   assert.deepEqual(oversized,[excess]);
   assert.deepEqual(observed,[...expected,'{}']);
+}));
+test('48d286e1: SSH command control receipts distinguish a known non-dispatch from an unknown outcome',()=>checkGenerated(({pick})=>{
+ const errorCode=pick(['ssh_control_timeout','ssh_control_unavailable']);
+ const reportedDispatch=pick([false,true]);
+ const receipt=error=>JSON.parse(toolFailure(error,{toolName:'run_compute_command',dispatched:reportedDispatch}).content[0].text);
+ for(const [proof,pattern] of [[false,/before this command reached the remote executor/],[true,/original command receipt.*request ID/]]){
+  const result=receipt(Object.assign(Error(errorCode),{operationDispatched:proof}));
+  assert.equal(result.code,'connection_unconfirmed');
+  assert.equal(result.message,errorCode);
+  assert.equal(result.status,proof?'unknown':'blocked');
+  assert.equal(result.operation_state,proof?'unconfirmed':'not_started');
+  assert.equal(result.automatic_retry,false);
+  assert.match(result.next_step,pattern);
+ }
+ const login=receipt(Object.assign(Error('ssh_authentication_unconfirmed'),{operationDispatched:false}));
+ assert.match(login.next_step,/Resume a pending login.*private terminal/);
 }));

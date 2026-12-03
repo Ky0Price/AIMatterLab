@@ -9,6 +9,7 @@ import {createManagedComputeResources} from '../../backend/main/compute/managed-
 import {requestsComputeName} from '../../backend/main/compute/managed-compute-intent.mjs';
 import {createManagedComputeServices,managedWorkerProject} from '../../backend/main/compute/managed-compute-services.mjs';
 import {managedProjectAccess} from '../../backend/main/compute/managed-project-access.mjs';
+import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {taskForRecordIndex} from '../../backend/main/compute/worker-service-version.mjs';
 import {assertRendererWorkerRoute} from '../../contracts/transport-policy.mjs';
 import {developerComputeAccess} from '../../backend/main/compute/developer-compute-access.mjs';
@@ -403,6 +404,54 @@ test('an awaited terminal authorization cannot outlive explicit project revocati
  await assert.rejects(acquired,/project_grant_required/);
  assert.equal(f.calls.filter(({op})=>op==='open').length,0);
 });
+
+test('a pending terminal acquisition sees policy changes committed through another SQLite connection',t=>checkGenerated(async ({index,integer,pick})=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'managed-terminal-policy-'));
+ const reader=new Catalog(root),writer=new Catalog(root);
+ const policy=managedProjectAccess({catalog:reader}),settings=managedProjectAccess({catalog:writer});
+ const entered=deferred(),resume=deferred();
+ let hold=true;
+ const f=fixture(t,{authorizeTerminal:async (scope,resource)=>{
+  const decision=policy.terminalDecision(scope,resource);
+  if(hold){hold=false;entered.resolve();await resume.promise;}
+  return decision;
+ },terminalPolicyRevision:policy.terminalRevision});
+ const projectId=`project-${integer(1,1000)}-${index}`,scope={...f.owner,projectId};
+ const target=pick(['A','B']),otherTarget=target==='A'?'B':'A';
+ const descriptor=id=>({...f.stored.get(id),profileId:id,targetFingerprint:resourceFingerprint(f.stored.get(id))});
+ const resource=descriptor(target),reference={resourceId:`ssh:${target}`};
+ const change=index%4;
+ try{
+  await f.publish(target);
+  if(index%8<4)writer.put('managed-project-terminal-access',JSON.stringify([projectId,target]),{
+   projectId,profileId:target,target:resource.targetFingerprint,allowed:true
+  });
+  else settings.set(projectId,resource,true);
+  f.turn(scope,'请用'+resource.name,`sqlite-policy-${index}`);
+  const outcome=f.manager.acquire(scope,reference).then(result=>({result}),error=>({error}));
+  await entered.promise;
+  try{
+   if(change===0){settings.set(projectId,resource,false);settings.set(projectId,resource,true);}
+   if(change===1)settings.set(projectId,resource,false);
+   if(change===2)settings.set(projectId+'-unrelated',resource,false);
+   if(change===3)settings.set(projectId,descriptor(otherTarget),false);
+  }finally{resume.resolve();}
+  const {result,error}=await outcome;
+  assert.equal(f.calls.filter(({op})=>op==='open').length,change<2?0:1,'terminal open dispatches');
+  if(change<2)assert.match(error?.message??'',/project_grant_required/);
+  else assert.ifError(error);
+  if(change===1)assert.equal(policy.terminalDecision(scope,resource),'denied');
+  else{
+   assert.equal(policy.terminalDecision(scope,resource),true);
+   if(change===0)assert.equal((await f.manager.acquire(scope,reference)).status,'acquired');
+   else assert.equal(result.status,'acquired');
+   assert.equal(f.calls.filter(({op})=>op==='open').length,1);
+  }
+ }finally{
+  await f.manager.stop();
+  reader.db.close();writer.db.close();fs.rmSync(root,{recursive:true,force:true});
+ }
+}));
 
 test('an ambiguous target change still offers eligible candidates without dispatching either',async t=>{
  const f=fixture(t);
