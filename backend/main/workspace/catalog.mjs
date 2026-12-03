@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {sanitizeProtocolTranscript} from '../../../contracts/agent/transcript-sanitizer.mjs';
 const transcriptKind=kind=>/^(?:(?:compatible|deepseek)(?:-native|-legacy|-dsh)?-history|compatible-codex-thread|api-dsh-history|kimi-history|thread|agent-thread|conversation-context-history)$/.test(kind);
+// SQLite and JavaScript accept different JSON nesting depths. Index the normal
+// case, then let the existing decoder recover or validate exceptional rows.
+const taskProvider="CASE WHEN json_valid(data) THEN json_extract(data,'$.provider') END";
+const taskThread="CASE WHEN json_valid(data) THEN json_extract(data,'$.threadId') END";
+const taskJsonType='CASE WHEN json_valid(data) THEN json_type(data) END';
 function transcriptRecord(kind,value){
  if(!transcriptKind(kind))return value;
  const {id,threadId,thread_id,provider,...content}=value;
@@ -14,6 +19,7 @@ export class Catalog {
     this.db = new DatabaseSync(path.join(root, 'catalog.sqlite'));
     this.db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(kind TEXT,id TEXT,data TEXT,PRIMARY KEY(kind,id))');
     this.db.exec('CREATE TABLE IF NOT EXISTS record_recovery(kind TEXT,id TEXT,data TEXT,error TEXT,detected_at INTEGER,PRIMARY KEY(kind,id,data))');
+    this.db.exec(`CREATE INDEX IF NOT EXISTS agent_task_owner ON records(${taskProvider},${taskThread},id) WHERE kind='agent-task'`);
     // Reuse bytecode for the fixed query set; values remain bound on every call.
     this.statements = Object.fromEntries(Object.entries({
       get:'SELECT data FROM records WHERE kind=? AND id=?',
@@ -21,6 +27,10 @@ export class Catalog {
       remove:'DELETE FROM records WHERE kind=? AND id=?',
       keys:'SELECT id FROM records WHERE kind=?',
       list:'SELECT id,data FROM records WHERE kind=?',
+      tasksForConversation:`SELECT id,data FROM records WHERE kind='agent-task' AND (${taskProvider})=? AND (${taskThread})=?
+        UNION ALL SELECT id,data FROM records INDEXED BY agent_task_owner
+        WHERE kind='agent-task' AND (${taskProvider}) IS NULL AND (${taskThread}) IS NULL AND (${taskJsonType}) IS NOT 'object'
+        ORDER BY id`,
       preserve:'INSERT OR IGNORE INTO record_recovery VALUES(?,?,?,?,?)',
       recovery:'SELECT kind,id,error,detected_at FROM record_recovery ORDER BY detected_at',
       historyMetadata:`SELECT
@@ -41,9 +51,10 @@ export class Catalog {
   decode(kind,id,data) {
     try {
       const value=JSON.parse(data);
-      if(transcriptKind(kind)&&(!value||typeof value!=='object'||Array.isArray(value)))throw Error('Expected a transcript object record');
+      if(!transcriptKind(kind))return value;
+      if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Expected a transcript object record');
       const clean=transcriptRecord(kind,value);
-      if(JSON.stringify(clean)!==data&&transcriptKind(kind))this.put(kind,id,clean);
+      if(JSON.stringify(clean)!==data)this.put(kind,id,clean);
       return clean;
     } catch(error) {
       this.statements.preserve.run(kind,id,data,String(error.message).slice(0,300),Date.now());
@@ -74,8 +85,14 @@ export class Catalog {
   keys(kind){return this.statements.keys.all(kind).map(row=>row.id);}
   transaction(work){this.db.exec('BEGIN IMMEDIATE');try{const value=work();this.db.exec('COMMIT');return value;}catch(error){this.db.exec('ROLLBACK');throw error;}}
   list(kind) {
+    return this.#decodeList(kind,this.statements.list.all(kind));
+  }
+  tasksForConversation(provider,threadId) {
+    return this.#decodeList('agent-task',this.statements.tasksForConversation.all(provider,threadId));
+  }
+  #decodeList(kind,rows) {
     const values=[];
-    for(const row of this.statements.list.all(kind)){
+    for(const row of rows){
       try{const value=this.decode(kind,row.id,row.data);if(!value||typeof value!=='object'||Array.isArray(value)){this.statements.preserve.run(kind,row.id,row.data,'Expected an object list record',Date.now());continue;}values.push({id:row.id,...value});}catch(error){if(error.code!=='catalog_record_corrupt')throw error;}
     }
     return values;

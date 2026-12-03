@@ -1,6 +1,6 @@
 import {constants as fsConstants} from 'node:fs';
 /** Interpose before every guidance file operation, including descriptor reads. */
-const MUTATING=new Set(['writeFile','appendFile','copyFile','cp','mkdir','mkdtemp','rename','link','symlink','unlink','rm','rmdir','truncate','chmod','chown','lchmod','lchown','utimes','lutimes','futimes','createWriteStream']);
+const MUTATING=new Set(['write','writev','writeFile','appendFile','copyFile','cp','mkdir','mkdtemp','rename','link','symlink','unlink','rm','rmdir','truncate','chmod','chown','lchmod','lchown','utimes','lutimes','futimes','createWriteStream']);
 const WRITE_FLAGS=fsConstants.O_WRONLY|fsConstants.O_RDWR|fsConstants.O_CREAT|fsConstants.O_TRUNC|fsConstants.O_APPEND;
 function baseName(label){return label.split('.').pop().replace(/Sync$/,'');}
 function rejectsWrite(label,args){
@@ -44,7 +44,17 @@ function wrapMethod(method,label,{policy,asynchronous,descriptors,check,handle})
 export function policyIo(io,policy,{asynchronous=false}={}){
  const descriptors=new Map();
  const check=file=>{policy.assertCurrent();policy.assertReadable(file);};
- const handle=(value,file)=>new Proxy(value,{get(target,key){const method=Reflect.get(target,key,target);if(typeof method!=='function')return method;if(key==='close')return method.bind(target);return async(...args)=>{await policy.revalidate();check(file);return method.apply(target,args);};}});
+ const handle=(value,file)=>new Proxy(value,{get(target,key){
+  const method=Reflect.get(target,key,target);
+  if(typeof method!=='function')return method;
+  if(key==='close')return method.bind(target);
+  return async(...args)=>{
+   if(rejectsWrite(String(key),args))throw Error('Guidance filesystem is read-only');
+   await policy.revalidate();
+   check(file);
+   return method.apply(target,args);
+  };
+ }});
  const options={policy,asynchronous,descriptors,check,handle};
  return new Proxy(io,{get(target,key){
   const value=Reflect.get(target,key,target);

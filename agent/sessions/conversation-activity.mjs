@@ -72,6 +72,15 @@ export function createConversationActivity({catalog,exists,publish=()=>{},termin
   }
   return {acknowledged:knownReceipt(saved)&&saved.receiptId===receiptId&&saved.read};
  }
+ function activeApproval(owner){
+  const approval=terminalApproval();
+  if(approval&&(!owner||approval.provider===owner.provider&&approval.threadId===owner.threadId)&&
+     knownOwner(approval.provider,approval.threadId)&&exists(approval.provider,approval.threadId)&&
+     identity(approval.approvalId)&&approval.expiresAt>now())return approval;
+ }
+ function terminalRequest(approval,turnId){
+  return {kind:'terminalApproval',requestId:approval.approvalId,at:approval.at,...turnId?{turnId}:{}};
+ }
  function snapshot(){
   const rows=new Map();
   const project=(provider,threadId)=>{
@@ -91,11 +100,10 @@ export function createConversationActivity({catalog,exists,publish=()=>{},termin
     project(row.provider,row.threadId).unread={receiptId,turnId,...itemId?{itemId}:{},at};
    }
   }
-  const approval=terminalApproval();
-  if(approval&&knownOwner(approval.provider,approval.threadId)&&exists(approval.provider,approval.threadId)&&
-     identity(approval.approvalId)&&approval.expiresAt>now()){
+  const approval=activeApproval();
+  if(approval){
    const row=project(approval.provider,approval.threadId);
-   row.pending.push({kind:'terminalApproval',requestId:approval.approvalId,at:approval.at,...row.live?{turnId:row.live.id}:{}});
+   row.pending.push(terminalRequest(approval,row.live?.id));
   }
   return [...rows.values()];
  }
@@ -103,7 +111,13 @@ export function createConversationActivity({catalog,exists,publish=()=>{},termin
   if(live.get(key(provider,threadId))?.pending.delete(String(id)))publish();
  }
  function pendingFor(provider,threadId){
-  return snapshot().find(row=>row.provider===provider&&row.threadId===threadId)?.pending??[];
+  if(!knownOwner(provider,threadId))return [];
+  const owner=live.get(key(provider,threadId));
+  const current=owner&&exists(provider,threadId)?owner:undefined;
+  const pending=current?[...current.pending.values()]:[];
+  const approval=activeApproval({provider,threadId});
+  if(approval)pending.push(terminalRequest(approval,current?.turn?.id));
+  return pending;
  }
  function event({provider,method,id,params={}}){
   const {threadId,turnId}=params;

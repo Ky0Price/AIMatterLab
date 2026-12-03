@@ -13,10 +13,10 @@ import {codexRuntime} from '../../desktop/platform/codex-runtime.mjs';
 import {bootstrapSkills,ISOLATION_FEATURES} from "../../desktop/platform/codex-isolation.mjs";
 
 test('the bridge identifies the generated app-server protocol reference version',()=>{
- const version=JSON.parse(fs.readFileSync(new URL("../../desktop/generated/version.json",import.meta.url),'utf8'));
- assert.equal(version.version,PROTOCOL_VERSION);
- const client=fs.readFileSync(new URL("../../desktop/generated/ClientRequest.ts",import.meta.url),'utf8');
- for(const method of ['initialize','account/read','model/list','thread/start','thread/resume','thread/read','turn/start','turn/steer','turn/interrupt','config/read','skills/list','mcpServerStatus/list'])assert(client.includes('"method": "'+method+'"'));
+ const {version,clientRequests}=JSON.parse(fs.readFileSync(new URL('../../contracts/agent/codex-protocol-reference.json',import.meta.url),'utf8'));
+ assert.equal(version,PROTOCOL_VERSION);
+ assert.deepEqual(clientRequests,[...new Set(clientRequests)].sort());
+ for(const method of ['initialize','account/read','model/list','thread/start','thread/resume','thread/read','turn/start','turn/steer','turn/interrupt','config/read','skills/list','mcpServerStatus/list'])assert(clientRequests.includes(method),method);
 });
 
 test('older and newer valid CLI versions warn without blocking either isolation mode',()=>{

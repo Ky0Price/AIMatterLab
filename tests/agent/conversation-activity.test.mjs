@@ -96,3 +96,37 @@ test('live approvals disappear on resolve, expiry or disconnect and are never lo
  emit('studio/codexDisconnected',{});
  assert.deepEqual(service.snapshot(),[]);
 });
+
+test('an owner pending lookup matches sidebar projection without examining unrelated unread chats',t=>{
+ const {catalog,known}=fixture(t),reads=[];
+ let approval;
+ for(let i=0;i<80;i++){
+  const threadId='unread-'+i,id='codex:'+threadId;
+  known.add(id);
+  catalog.put(conversationReceiptKind,id,{provider:'codex',threadId,turnId:'historic',receiptId:id,at:1,read:false});
+ }
+ const service=createConversationActivity({catalog,now:()=>10,terminalApproval:()=>approval,
+  exists:(provider,threadId)=>{const id=provider+':'+threadId;reads.push(id);return known.has(id);}});
+ const emit=session(service,'codex','a');
+ emit('turn/started',started('turn-a'));
+ emit('item/permissions/requestApproval',{turnId:'turn-a',permissions:{}},3);
+ const cases=[
+  {provider:'codex',threadId:'a',approvalId:'terminal-check',at:1,expiresAt:20},
+  {provider:'codex',threadId:'a',approvalId:'expired',at:1,expiresAt:9},
+  {provider:'deepseek',threadId:'a',approvalId:'other-owner',at:1,expiresAt:20},
+  undefined,
+ ];
+ for(const active of cases){
+  approval=active;
+  for(const [provider,threadId] of [['codex','a'],['deepseek','a'],['codex','c'],['codex','unread-1']]){
+   const projected=service.snapshot().find(row=>row.provider===provider&&row.threadId===threadId)?.pending??[];
+   reads.length=0;
+   assert.deepEqual(service.pendingFor(provider,threadId),projected);
+   assert(reads.every(id=>id===provider+':'+threadId));
+  }
+ }
+ approval=cases[0];
+ known.delete('codex:a');
+ assert.deepEqual(service.pendingFor('codex','a'),[]);
+ assert.deepEqual(service.pendingFor('codex:a',''),[]);
+});

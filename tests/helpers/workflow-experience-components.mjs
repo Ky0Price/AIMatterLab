@@ -4,6 +4,7 @@ import ts from 'typescript';
 import assert from 'node:assert/strict';
 import * as catalog from '../../frontend/features/workflows/workflow-catalog.mjs';
 import * as fields from '../../contracts/workflows/task-fields.mjs';
+import * as inputFields from '../../contracts/workflows/task-input-fields.mjs';
 import * as groups from '../../frontend/ui/task-fields.mjs';
 import {fixtureControlModule,fixtureDisclosure,fixtureNotice,loadFrontendI18n} from './frontend-component-loader.mjs';
 
@@ -31,11 +32,14 @@ export function workflowExperienceEnvironment(invoke=async()=>{throw Error('Unex
    const control=fixtureControlModule(name);if(control)return control;
    if(name==='react')return react;if(name==='react/jsx-runtime')return jsx;if(name==='lucide-react')return new Proxy({},{get:(_target,key)=>key});
    if(name.endsWith('/studio'))return {invoke};if(name.endsWith('/i18n'))return messages;if(name.endsWith('workflow-catalog.mjs'))return catalog;
-   if(name.endsWith('contracts/workflows/task-fields.mjs'))return fields;if(name.endsWith('ui/task-fields.mjs'))return groups;
+   if(name.endsWith('contracts/workflows/task-fields.mjs'))return fields;if(name.endsWith('task-input-fields.mjs'))return inputFields;if(name.endsWith('ui/task-fields.mjs'))return groups;
    if(name.endsWith('useLocalReviewStatus'))return {useLocalReviewStatus:()=>({phase:'resolved',value:null}),currentLocalReview:()=>false,localReviewNotice:()=>null};
    if(name.endsWith('PygasTaskComposer'))return load(path.resolve(path.dirname(filename),name+'.tsx'));
    if(name.endsWith('CustomCvNumericScope'))return {default:'CustomCvNumericScope',numericScopeCurrent:()=>false};
-   if(name.endsWith('ParameterFields'))return {ParameterFields:'ParameterFields',GroupedParameterFields:'GroupedParameterFields'};
+   if(name.endsWith('ParameterFields')){
+    const {workflowFileView}=load(path.resolve(path.dirname(filename),name+'.tsx'));
+    return {workflowFileView,ParameterFields:'ParameterFields',GroupedParameterFields:'GroupedParameterFields'};
+   }
    if(name.startsWith('.')&&name.endsWith('.json'))return {default:JSON.parse(fs.readFileSync(path.resolve(path.dirname(filename),name),'utf8'))};
    if(name.startsWith('.')){const candidate=path.resolve(path.dirname(filename),name.endsWith('.mjs')?name:name+'.ts');if(fs.existsSync(candidate))return load(candidate);}
    return {default:name};

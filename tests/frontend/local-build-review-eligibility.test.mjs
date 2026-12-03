@@ -1,4 +1,5 @@
 import {fixtureControlModule,fixtureNotice,loadFrontendI18n} from '../helpers/frontend-component-loader.mjs';
+import {workflowExperienceEnvironment} from '../helpers/workflow-experience-components.mjs';
 import {frontendSource} from "../helpers/frontend-source-paths.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -46,6 +47,8 @@ const source=name=>readFileSync(frontendSource(name),'utf8');
 const compile=code=>ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const pageSource=source('AgentTaskPage.tsx'),shared=new Map();
 for(const name of [...pageSource.matchAll(/from ['"]([^'"]+\.mjs)['"]/g)].map(match=>match[1]))shared.set(name,await import(new URL(name,frontendSource('AgentTaskPage.tsx'))));
+const {workflowFileView}=workflowExperienceEnvironment().load('frontend/ui/ParameterFields.tsx');
+shared.set('../../ui/ParameterFields',{workflowFileView,GroupedParameterFields:'GroupedParameterFields'});
 const composer=ts.createSourceFile('PygasTaskComposer.tsx',source('PygasTaskComposer.tsx'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 const hasCompositionSource=composer.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='taskHasComposition').getText(composer).replace(/^export /,'');
 const actualTaskHasComposition=new Function(compile(hasCompositionSource+'; return taskHasComposition;'))();

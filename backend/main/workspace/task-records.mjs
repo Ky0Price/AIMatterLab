@@ -71,7 +71,15 @@ export class TaskRecords{
  }
  organize(value){if(!value||Object.keys(value).sort().join(',')!=='groupId,id,pinned'||typeof value.id!=='string'||typeof value.pinned!=='boolean'||value.groupId!==null&&typeof value.groupId!=='string')throw Error('Invalid conversation organization');const old=this.catalog.get('conversation',value.id);if(!old||this.deleted(old.provider,old.threadId))throw Error('Unknown conversation');if(value.groupId!==null&&!this.catalog.get('conversation-project',value.groupId))throw Error('Unknown conversation project');const next={...old,pinned:value.pinned,groupId:value.groupId};this.catalog.put('conversation',next.id,next);this.publish({method:'studio/conversationUpdated',provider:next.provider,params:{conversation:next}});return next;}
  bindProject(provider,threadId,projectId){const previous=this.conversation(provider,threadId);if(!previous||this.deleted(provider,threadId))throw Error('Unknown conversation');const next={...previous,projectId,updatedAt:Date.now()};this.catalog.put('conversation',next.id,next);this.publish({method:'studio/conversationUpdated',provider,params:{conversation:next}});return next;}
- bound(provider,threadId){const conversation=this.conversation(provider,threadId);const id=conversation?.taskId||this.tasks().filter(t=>t.provider===provider&&t.threadId===threadId).sort((a,b)=>b.updatedAt-a.updatedAt)[0]?.id;return id?this.read(id):null;}
+ bound(provider,threadId){
+  const conversation=this.conversation(provider,threadId);
+  if(conversation?.taskId)return this.read(conversation.taskId);
+  // SQLite's JSON text representation cannot round-trip an unpaired surrogate.
+  const candidates=(threadId.isWellFormed()?this.catalog.tasksForConversation?.(provider,threadId):null)??this.tasks();
+  const matches=candidates.filter(task=>task.provider===provider&&task.threadId===threadId);
+  const id=matches.sort((a,b)=>b.updatedAt-a.updatedAt)[0]?.id;
+  return id?this.read(id):null;
+ }
  create(value){
   if(value.planningMode!==true)throw Error('Enable task planning before creating a task');
   if(!['codex','kimi','qwen','deepseek','compatible'].includes(value.provider)||typeof value.request!=='string'||!value.request.trim()||value.request.length>100000||value.newWorkflow!==undefined&&typeof value.newWorkflow!=='boolean')throw Error('Invalid task intent');

@@ -8,8 +8,21 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from functools import lru_cache
 
 SCHEMA = json.loads((Path(__file__).parent.parent / 'tool_package.schema.json').read_text(encoding='utf-8'))
+
+# Character set used by ECMAScript's \\s in the shared JSON schemas.
+_SCHEMA_WHITESPACE = r'\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+
+
+@lru_cache(maxsize=32)
+def _schema_pattern(pattern):
+    # The built-in schemas use unescaped trailing anchors and \\S outside
+    # character classes. Python $ also matches before a final LF.
+    if pattern.startswith('^') and pattern.endswith('$'):
+        pattern = pattern[:-1] + r'\Z'
+    return re.compile(pattern.replace(r'\S', '[^' + _SCHEMA_WHITESPACE + ']'))
 
 
 def encoded(value):
@@ -42,7 +55,7 @@ def _normalize(value, rule, where):
     if isinstance(kinds, str): kinds = [kinds]
     if kinds and not any(_matches(value, kind) for kind in kinds): raise ValueError(where + ': invalid type')
     if type(value) is str:
-        if len(value) < rule.get('minLength', 0) or len(value) > rule.get('maxLength', float('inf')) or 'pattern' in rule and re.search(rule['pattern'], value) is None: raise ValueError(where + ': invalid text')
+        if len(value) < rule.get('minLength', 0) or len(value) > rule.get('maxLength', float('inf')) or 'pattern' in rule and _schema_pattern(rule['pattern']).search(value) is None: raise ValueError(where + ': invalid text')
     if type(value) in (int, float) and (value < rule.get('minimum', -float('inf')) or value > rule.get('maximum', float('inf'))): raise ValueError(where + ': out of range')
     if type(value) is list:
         if len(value) < rule.get('minItems', 0) or len(value) > rule.get('maxItems', float('inf')): raise ValueError(where + ': invalid number of entries')

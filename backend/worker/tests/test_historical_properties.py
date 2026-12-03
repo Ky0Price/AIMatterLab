@@ -1,0 +1,127 @@
+"""Reproducible properties for historical worker fixes at their production entry points."""
+
+import json
+import os
+from pathlib import Path
+import random
+import string
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from studio_worker.compute.cluster import batch_script, resources
+from studio_worker.transport import mcp
+from studio_worker.transport.routes import parse_gpu_rows
+import test_scheduler_isolation as scheduler_fixture
+
+
+def generated():
+    seed = int(os.environ.get("STUDIO_PROPERTY_SEED", "3737137760"), 0)
+    selection = os.environ.get("STUDIO_PROPERTY_CASE")
+    indexes = range(64) if selection is None else (int(selection),)
+    if not 0 <= seed <= 0xFFFFFFFF or any(not 0 <= index < 64 for index in indexes):
+        raise ValueError("Invalid property seed or case")
+    for index in indexes:
+        yield seed, index, random.Random(seed + (index + 1) * 0x9E3779B1)
+
+
+class HistoricalWorkerProperties(unittest.TestCase):
+    def test_70ef342b_gpu_inventory_round_trips_names_and_nullable_counters(self):
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                expected, lines = [], []
+                for device_id in rng.sample(range(128), rng.randint(1, 8)):
+                    names = ["GPU", *rng.choices(string.ascii_uppercase, k=rng.randint(1, 6))]
+                    fields = ["memory_used", "memory_total", "utilization"]
+                    values = [rng.choice([rng.randint(0, 24576), None]) for _ in fields]
+                    expected.append(dict(id=device_id, name=", ".join(names), **dict(zip(fields, values))))
+                    counters = [str(value) if value is not None else "[N/A]" for value in values]
+                    lines.append(" ,  ".join([str(device_id), *names, *counters]))
+                line_end = rng.choice(["\n", "\r\n"])
+                self.assertEqual(parse_gpu_rows((line_end * 2).join(lines)), expected)
+                with self.assertRaisesRegex(ValueError, "Unparseable"):
+                    parse_gpu_rows(f"unavailable , {lines[0]}")
+
+    def test_c73e29f3_slurm_generates_one_exact_qos_directive(self):
+        profile = {"scheduler": "slurm", "queue": "fixture", "limits": {"cpus": 64, "gpus": 8, "memory_mb": 65536},
+                   "environment": {"executables": {"python": "/usr/bin/python3"}}}
+        draft = {"cluster_snapshot": profile, "job_name": "synthetic", "remote_directory": "~/work", "nonce": "synthetic",
+                 "command": ["/usr/bin/python3", "simulation.py"]}
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                allowed = string.ascii_letters + string.digits + "_"
+                qos = rng.choice(allowed) + "".join(rng.choices(allowed + "-.", k=rng.randrange(128)))
+                requested = {"cpus": rng.randint(1, 64), "gpus": rng.randint(0, 8), "memory_mb": rng.randint(1, 65536)}
+                seconds = rng.randint(1, 3600)
+                reviewed = resources({**requested, "qos": qos}, profile, seconds)
+                script = batch_script({**draft, "resources": reviewed})
+                self.assertEqual([line for line in script.splitlines() if line.startswith("#SBATCH --qos")], ["#SBATCH --qos=" + qos])
+                without_qos = resources(requested, profile, seconds)
+                self.assertNotIn("#SBATCH --qos", batch_script({**draft, "resources": without_qos}))
+                for rejected in ("-" + qos, qos + "\nother", qos + "x" * 128):
+                    with self.assertRaisesRegex(ValueError, "Invalid Slurm quality of service"):
+                        resources({**requested, "qos": rejected}, profile, seconds)
+                with self.assertRaises(ValueError):
+                    resources({**requested, "qos": qos}, {**profile, "scheduler": "lsf"}, seconds)
+
+    def test_08e02e37_tool_listing_is_immune_to_nested_client_mutation(self):
+        class ObservedRoutes(dict):
+            observations = 0
+
+            def items(self):
+                self.observations += 1
+                return super().items()
+
+        routes = ObservedRoutes(mcp.TOOL_ROUTES)
+        definitions = getattr(mcp, "_tool_definitions", None)
+        if definitions is not None:
+            definitions.cache_clear()
+            self.addCleanup(definitions.cache_clear)
+        with patch.object(mcp, "TOOL_ROUTES", routes):
+            original = mcp.tools()
+            for seed, index, rng in generated():
+                with self.subTest(seed=seed, case=index):
+                    changed = mcp.tools()
+                    victim = rng.choice(changed)
+                    victim["annotations"]["readOnlyHint"] = not victim["annotations"]["readOnlyHint"]
+                    victim["inputSchema"]["properties"][f"client-{index}"] = {"type": "boolean"}
+                    run = next(item for item in changed if item["name"] == "prepare_cluster_run")
+                    run["inputSchema"]["properties"]["spec"]["properties"]["resources"]["required"].append(f"client-{index}")
+                    changed.remove(victim)
+                    self.assertEqual(mcp.tools(), original)
+                    self.assertEqual(routes.observations, 1, "Repeated reads must reuse the constructed schema")
+
+    def test_ea48f2c3_malformed_exit_receipts_wait_for_valid_replacements(self):
+        with tempfile.TemporaryDirectory() as root:
+            scheduler = scheduler_fixture._Scheduler(root)
+            try:
+                for seed, index, rng in generated():
+                    with self.subTest(seed=seed, case=index):
+                        run_id = f"historical-{index}"
+                        directory = Path(root) / run_id
+                        directory.mkdir()
+                        scheduler.store.add_run(scheduler_fixture._running_run(run_id, directory))
+                        receipt = directory / "exit.json"
+                        invalid = rng.choice([{"exit_code": False}, {"exit_code": "0"}, {"exit_code": 0.0},
+                                              {"exit_code": 0, "cancelled": 1}, {"cancelled": False}])
+                        original = json.dumps(invalid)
+                        receipt.write_text(original, encoding="utf-8")
+                        scheduler.tick()
+                        observed = scheduler.store.run(run_id)
+                        self.assertEqual(observed["status"], "unknown")
+                        self.assertIn("Malformed run receipt", observed["receipt_error"])
+                        self.assertEqual(receipt.read_text(encoding="utf-8"), original)
+                        scheduler.tick()
+                        self.assertEqual(scheduler.store.run(run_id), observed)
+
+                        code, cancelled = rng.choice([0, rng.randint(1, 255)]), rng.choice([True, False])
+                        receipt.write_text(json.dumps({"exit_code": code, "cancelled": cancelled}), encoding="utf-8")
+                        scheduler.tick()
+                        observed = scheduler.store.run(run_id)
+                        self.assertEqual(observed["status"], "cancelled" if cancelled else "succeeded" if code == 0 else "failed")
+                        self.assertIsNone(observed.get("receipt_error"))
+                        self.assertIsNone(observed.get("receipt_fingerprint"))
+            finally:
+                scheduler.close()

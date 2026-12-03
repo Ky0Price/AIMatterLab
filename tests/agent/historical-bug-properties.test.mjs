@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import {constants} from 'node:fs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {policyIo} from '../../agent/skills/policy-io.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
+
+test('f1a5eb7f: guidance rejects writable opens and known mutations before dispatch', () => checkGenerated(async ({pick, string}) => {
+  const calls = [], policy = {assertCurrent(){}, assertReadable(){}, async revalidate(){}};
+  const file = `/synthetic/${string('abcdefghijklmnopqrstuvwxyz')}`;
+  const operation = pick(['write', 'writev', 'writeFile', 'appendFile', 'rename', 'unlink', 'chmod', 'truncate']);
+  const writeFlag = pick(['w', 'a+', 'r+', 'wx+', constants.O_WRONLY, constants.O_RDWR, constants.O_TRUNC | constants.O_RDONLY]);
+  const method = name => (...args) => { calls.push([name, ...args]); return 'read result'; };
+  const sync = policyIo({readFileSync:method('readFileSync'), openSync:method('openSync'), [`${operation}Sync`]:method(`${operation}Sync`)}, policy);
+  const async = policyIo({readFile:method('readFile'), open:method('open'), [operation]:method(operation)}, policy, {asynchronous:true});
+
+  assert.equal(sync.readFileSync(file), 'read result');
+  assert.equal(await async.readFile(file), 'read result');
+  assert.throws(() => sync.openSync(file, writeFlag), /read-only/);
+  assert.throws(() => sync[`${operation}Sync`](file, 'changed'), /read-only/);
+  await assert.rejects(() => async.open(file, writeFlag), /read-only/);
+  await assert.rejects(() => async[operation](file, 'changed'), /read-only/);
+  assert.deepEqual(calls, [['readFileSync', file], ['readFile', file]]);
+}));
+
+const handleMutations = ['write', 'writev', 'writeFile', 'appendFile', 'truncate', 'chmod', 'chown', 'utimes', 'createWriteStream'];
+
+test('read-only guidance also checks methods exposed by open file handles', () => checkGenerated(async ({index, string}) => {
+  const calls = [];
+  let current = true;
+  const policy = {assertCurrent(){ assert(current, 'Scope revoked'); }, assertReadable(){}, async revalidate(){}};
+  const file = `/synthetic/${string('abcdefghijklmnopqrstuvwxyz')}`;
+  const operation = handleMutations[index % handleMutations.length];
+  const method = name => (...args) => { calls.push([name, ...args]); return name; };
+  const io = policyIo({open:async () => ({readFile:method('readFile'), stat:method('stat'), close:method('close'), [operation]:method(operation)})}, policy, {asynchronous:true});
+  const handle = await io.open(file, 'r');
+  assert.equal(await handle.readFile(), 'readFile');
+  assert.equal(await handle.stat(), 'stat');
+  await assert.rejects(() => handle[operation]('synthetic'), /read-only/);
+  current = false;
+  await assert.rejects(() => handle.readFile(), /Scope revoked/);
+  await handle.close();
+  assert.deepEqual(calls, [['readFile'], ['stat'], ['close']]);
+}));
+
+test('native read-only guidance handles leave real file mode and timestamps unchanged', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'aimlab-guidance-handle-'));
+  const file = path.join(directory, 'guide.md');
+  await fs.writeFile(file, 'synthetic guidance');
+  t.after(async () => {
+    await fs.chmod(file, 0o600);
+    await fs.rm(directory, {recursive:true, force:true});
+  });
+  const policy = {assertCurrent(){}, assertReadable(){}, async revalidate(){}};
+  const io = policyIo(fs, policy, {asynchronous:true});
+  const handle = await io.open(file, 'r');
+  try {
+    const before = await handle.stat();
+    await assert.rejects(() => handle.chmod(0o444), /read-only/);
+    await assert.rejects(() => handle.utimes(946684800, 946684800), /read-only/);
+    assert.equal(await handle.readFile('utf8'), 'synthetic guidance');
+    const after = await handle.stat();
+    assert.equal(after.mode, before.mode);
+    assert.equal(after.mtimeMs, before.mtimeMs);
+  } finally {
+    await handle.close();
+  }
+});

@@ -1,0 +1,73 @@
+# 软件规范中的不变量与反例
+
+本次审查以 `eb365da8` 的 [AIMatterLab 软件规范](../software-specification.md)和[任务与科学契约](../contracts.md)为基线。下面的证明明确写出前提，穷举结果只覆盖指定输入和调度顺序。示例中的测试目录、作业和项目都是临时数据。
+
+## 流程图的依赖与产物
+
+**性质。** 在已通过结构验证的流程草稿中，资源至多有一个生产者，且初始输入没有生产者。把具名产物的生产步骤到消费步骤与显式前置步骤合并为有向边。只要图存在环，结构验证就拒绝草稿。无环时，前端分析顺序中的每个前置步骤先于依赖它的步骤出现。算执行闭包时，缺少来源的草稿产物仍保留为待补证据。[共享流程契约](../../contracts/workflows/roadmap.mjs) · [worker 验证](../../backend/worker/studio_worker/transport/roadmap.py) · [节点执行前的检查](../../backend/worker/studio_worker/workspace/roadmap_execution.py)
+
+**证明。** 验证器遍历每个步骤及其所有前置依赖。遍历栈上的步骤还未退出。再次进入其中任一步骤相当于从该步骤沿依赖链返回自身，因此构成环。反过来，若存在环，首次在遍历中沿该环访问一周必然再次进入仍在栈上的步骤。若图无环，按依赖深度归纳。无前置步骤在首次访问时加入顺序。有依赖的步骤先递归加入全部祖先，再加入自身，重复访问直接复用已完成结果。对每个交付物，从它的唯一生产者反向沿同样的边递归，所得集合恰好是其生产者及所有祖先。初始输入是叶子，无来源的资源进入该交付物的缺项集合。该证明针对两份结构验证器与前端分析器的图算法，执行编译器另有权限、环境和产物条件。
+
+**实证。** [跨运行时验证脚本](../../scripts/verify-spec-roadmap.mjs)调用实际 JavaScript 与 Python 验证器，用布尔可达性闭包作独立判据。它检查三个具名步骤的六条非自环有向边。每条边取无关系、产物关系、显式前置关系或两种关系同在，共 4,096 种，另测九个单节点自环。4,105 张图中有 289 张无环图。对每张无环图检查八种交付集合，共 2,312 个投影，另测九个结构实例，覆盖同名、缺少来源和多生产者。运行步骤较多、配额、冻结输入及真实工具调度由各自用例核对。
+
+## SQLite 作业认领与项目授权
+
+**认领性质与证明。** 对同一个已排队的记录，只要没有显式恢复把它变回可认领状态，任意数量的连接只能成功认领一次。认领要求读取到排队、无认领的记录。SQLite 的写入条件包含完整旧记录，且写入将状态与认领令牌一起提交。按 SQLite 提交顺序，最先成功者会改变稳定的状态和令牌。此前读取的旧快照不再匹配此后的数据库记录，此后读到新记录的调用直接退出。记录仍可能因用户显式恢复产生新的尝试，这条证明的单元是一次可认领的排队状态。[认领与提交条件](../../backend/worker/studio_worker/infrastructure/store.py) · [启动证据](../../backend/worker/studio_worker/compute/launch_protocol.py)
+
+**授权性质与证明。** 两个或更多连接看到同一修订时，只有一个不同的新授权内容能以该修订提交。SQLite 的 `BEGIN IMMEDIATE` 串行化写事务，读取的当前修订与写入在同一事务中。首个改变内容的提交令修订加一，此前的修订再次提交不同内容会冲突回滚。完整内容完全相同的重放直接返回现行修订，无写入。之后对同一项目调用 worker 授权时，worker 读取已提交的策略。上述性质针对所有走 `Store.put_project` 的写入，跨机器使用同一工作区还需要验证服务身份与真实数据库锁。[项目修订](../../backend/worker/studio_worker/infrastructure/store.py) · [worker 授权](../../backend/worker/studio_worker/compute/registrations.py)
+
+**实证。** [SQLite 不变量测试](../../backend/worker/tests/test_spec_store_invariants.py)使用三条独立连接，枚举每条连接先读后写的全部 90 个顺序。两组共 180 个顺序分别检查认领持久化、旧表单冲突、精确重放，以及撤权后真实授权函数拒绝 GPU 请求。另用 324 个实例覆盖九种状态的所有有序状态对，在两个普通修订号上分别测试有无作业标识变化。它检查 `draft` 和 `ready` 在行动权限相同且其他行动字段未变时共用修订，状态或作业标识内容变化时递增。实验在 Windows Python 3.11.9 上运行真实 SQLite，使用受控交错顺序。OS 并发崩溃、远端 SSH 和调度器派发次数需要独立验证。
+
+## 反例与修复
+
+| 基线输入 | JavaScript | 基线 Python worker | 修复后的 Python worker |
+| --- | --- | --- | --- |
+| 资源 ID 和对它的引用以 LF 结尾 | 拒绝 | 接受 | 拒绝 |
+| 简称为 `label` 后接 LF | 拒绝 | 接受 | 拒绝 |
+| 完整标签仅含 U+0085 | 接受 | 拒绝 | 接受 |
+| 完整标签仅含 U+FEFF | 拒绝 | 接受 | 拒绝 |
+
+同一共享 Roadmap 规范应产生相同的文本语法判定。基线 Python 正则将 `$` 解释为也可在最后一个 LF 之前匹配，并且 Python 与 ECMAScript 对空白字符的分类不同。修复使 worker 对仓库内共享 schema 已使用的结尾锚点和非空白条件采用同一个语义。[schema 文字规则](../../contracts/workflows/roadmap.schema.json) · [worker 解析实现](../../backend/worker/studio_worker/tools/package_contract.py) · [用任务入口回归](../../backend/worker/tests/test_spec_roadmap_invariants.py)
+
+正反回归还检查合法的中文、希腊字母和 emoji 标签，标签前后有空白、但能显示有效内容的情况，以及简称尾部行结束符。Python 任务入口检验 ECMAScript 空白字符及边界字符。通过这些用例不保证两种语言对任意正则表达式或 Unicode 输入完全一致。修复无迁移，已有草稿在重新校验时按共享规则处理。已持久化且完成派发的作业沿自己的回执继续查询。
+
+**仍存在的边界反例。** 人工构造已达到最大安全整数的作业修订 `9007199254740991`，将状态从 `queued` 改为 `running`。worker 生成修订 `9007199254740992`，其自身校验判为无效，桌面对应的 `observedRunRevision` 返回 `{}`，会省略预期修订。该反例发生在显式构造的协议边界，没有日常用量下达到此状态的证据。上面的 324 组试验仅涵盖普通修订号。这一行为仍待决定修订耗尽时的协议。[worker 修订逻辑](../../backend/worker/studio_worker/infrastructure/run_state.py) · [桌面修订传递](../../contracts/compute/run-operation-receipt.mjs)
+
+## 逐段核对及证据边界
+
+| 规格条款 | 从条款与实现推导的不变量 | 当前证据 |
+| --- | --- | --- |
+| 计算资源、用途及硬限制 | 执行绑定明确的用途和版本化环境。CPU-only 作业不消耗 GPU 授权，正式本地资源须实施硬限制。SSH 可独立于 WSL 工作。 | 已定位[本地授权与运行限制](../../backend/worker/studio_worker/compute/local_resources.py)、[实际 GPU 分配](../../backend/worker/studio_worker/tools/adapters.py)。本轮 SQLite 实验只核对一次 GPU 授权变化。真实 Windows、WSL、SSH 与引擎适用范围各需实验。 |
+| 连接、会话与工作目录 | 认证、普通终端、会话租约和 worker 身份各有自己的状态与所有者。重新选择资源不能带走另一个会话或服务的权限，存档运行沿原来源读回。 | 已定位[SSH 控制器](../../backend/main/compute/ssh-connection-service.mjs)、[普通终端控制器](../../backend/main/compute/shared-terminal.mjs)及[任务来源匹配](../../contracts/compute/task-worker-binding.mjs)。完整并发租约历史尚未形式化。 |
+| 作业归属与恢复 | 运行状态由 worker 持有，桌面索引须带服务来源。断线后的未知尝试不重提。取消的确认与已进入终态分别看证据。 | 认领已证明并穷举。[本地保存与提交](../../backend/worker/studio_worker/compute/runs.py)、[集群合并](../../backend/worker/studio_worker/compute/cluster.py)、[本地未确认提交记录](../../backend/main/compute/managed-compute-attempts.mjs)有既有用例。真实调度器派发与取消数未由本实验核验。 |
+| worker 更新、旧作业与有限计划 | 可读格式兼容和满足控制动作所需的权限分别核对。兼容更新沿同一作业与计划继续，不兼容切换需确认空闲并保留原数据。 | 已定位[作业格式接口](../../contracts/compute/worker-job-format.mjs)、[服务来源及历史](../../backend/main/compute/worker-service-version.mjs)与[计划 API](../../backend/worker/studio_worker/compute/managed_schedules.py)。本轮没有现场升级、版本组合与计划恢复实验。 |
+| 多桌面共用工作区 | 先后两个请求依据当前保存权限决定，旧表单不可恢复撤销，迟到响应不可覆盖新版记录。重复同一意图与用户授权的新实验分别识别。 | 已穷举 SQLite 写入和授权顺序。[集群并发用例](../../backend/worker/tests/test_cluster_concurrency.py)与[前端来源读法](../../frontend/features/runs/selected-service-records.mjs)覆盖不同层。规范所需的两套客户端同接一个真实工作区，仍需单独实证。 |
+| 工具定义与版本 | 版本、程序来源、具名 I/O、默认值来源、最小用例与执行环境共同形成一个版本化定义。兼容更新不得改变已冻结引用。 | 通过两端 schema 同步检查。[包声明](../../contracts/tools/tool-package.mjs)、[worker 交付包](../../backend/worker/studio_worker/tools/package_contract.py)和[配置用例](../../backend/worker/tests/test_tool_configurations.py)用于接口核对。各工具的最小科学测试需在各自目标跑。 |
+| 目标配置、联用及执行 skill | 测试结论绑定当时的命令、环境和产物。同一 MD 进程内的在线组合需要联合测试。技能提供步骤及依据，授权另由实际用户、项目和服务决定。 | 已定位[工具组契约](../../contracts/tools/tool-group.mjs)、[目标配置测试](../../backend/worker/tests/test_tool_configurations.py)和[技能授权](../../agent/skills/read-policy.mjs)。未验证引擎组合或设备实际可用性。 |
+| 输入、调用、图与执行条件 | 具名产物源唯一、依赖无环、依赖闭包一致。允许保留残缺草稿，实际派发须有不可变输入和目标回执。参考字段不会自动成为执行参数。 | 前三项已证明并实测。[冻结与派发](../../backend/worker/studio_worker/workspace/roadmap_execution.py)、[草稿输入字段](../../contracts/workflows/task-input-fields.mjs)、[复现资料](../../backend/worker/studio_worker/workspace/run_artifacts.py)分别负责其余约束。实际冻结、读用证据和科学判据有独立用例。 |
+| 科学结果、工具中断与恢复 | 调度器接单、运行退出和科学验收都是独立事实。指定 AOTI 产物不兼容时须保留原错误并停止依赖路径。无同源回执不能推断曾派发或成功。 | 已定位[流程产物检查](../../backend/worker/studio_worker/workspace/roadmap_outputs.py)及[引擎约束](../contracts.md#bias)。回执处理有契约与过往版本测试，本轮未加载真实目标上的科学产物。 |
+| Agent 弱校验与长期权限 | 只阻断依赖缺必需输入、硬限额、授权、指定程序或未确认提交的操作。普通聊天与冻结图分别走实际入口。长期授权由可信人类入口持有。 | 项目修订和撤权后查读已实测。端到端入口需同时看[托管计算接口](../../agent/tools/managed-compute-tools.mjs)、[主进程权限入口](../../backend/main/compute/user-permissions.mjs)及[工作流执行](../../backend/main/workspace/roadmap-execution.mjs)。 |
+| 服务商、上下文与隐私 | 轮次、提问、工具结果、历史和通知只回到原拥有者，会话变更或权限撤销使旧租约失效。渲染进程只使用类型化 IPC。 | 已定位[会话历史](../../agent/sessions/conversation-history.mjs)、[通知保存](../../backend/main/workspace/roadmap-notifications.mjs)、[IPC 入口](../../desktop/main.mjs)及[相应契约测试](../../tests/contracts/ipc-and-ownership-contracts.test.mjs)。真实账号、接口和并发服务商的全集未证明。 |
+| 前端自定义与工作台 | 个人修订冲突需提示。自定义按钮只能引向已开放动作和草稿。诊断 ID 与画布入口一致。作业返回会话时必须核验来源和身份。 | 已定位[公开动作目录](../../contracts/frontend/custom-fsm-catalog.mjs)、[诊断契约测试](../../tests/contracts/frontend-operation-diagnostics.test.mjs)和[工作台规范](../../developer/README.md)。完整原生交互和无 worker 的帮助应单独按实际入口验证。 |
+| 升级与数据保护 | 软件包签名、内容和版本身份受校验。更新与重启须保留既有连接、授权和真实资料。 | 已定位[分层更新](../../desktop/platform/layered-update.mjs)和[更新流程测试](../../tests/integration/layered-update.test.mjs)。本次证明没有创建或安装分发包，也没有对现有用户配置做写入实验。 |
+
+## 复跑
+
+在本分支根目录执行以下两个命令。第一个在当前 Node 和 Python 上比较真实两端实现。第二个使用仓库的 worker 测试入口，Windows 下经 WSL 执行。没有 WSL 时可在 Windows 上直接运行同样的五个独立测试。
+
+```powershell
+node scripts/verify-spec-roadmap.mjs
+node scripts/test-worker.mjs "--pattern=test_spec_*_invariants.py"
+$env:PYTHONPATH = 'backend/worker'
+python -B -m unittest discover -s backend/worker/tests -p 'test_spec_*_invariants.py' -v
+```
+
+如需复现基线，给验证脚本传入 `eb365da8` 工作树中 `backend/worker` 的绝对路径。预期输出上表的四个反例并返回退出码 1。分支中的同一命令省略该参数时，预期四个反例消失并返回退出码 0。可用 `STUDIO_SPEC_PYTHON` 指定 Python。
+
+```powershell
+$env:PYTHONPATH = 'backend/worker'
+python -B -c 'from studio_worker.infrastructure.run_state import updated_run_state, valid_run_revision; row=updated_run_state(dict(status="queued", action_revision=(1<<53)-1), dict(status="running")); print(row["action_revision"], valid_run_revision(row["action_revision"]))'
+node --input-type=module -e "import {observedRunRevision} from './contracts/compute/run-operation-receipt.mjs'; console.log(JSON.stringify(observedRunRevision(2**53)));"
+```
+
+最后两条命令分别输出 `9007199254740992 False` 和 `{}`，用于复查尚未解决的修订边界反例。
