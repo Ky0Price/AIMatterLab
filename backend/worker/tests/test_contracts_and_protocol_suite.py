@@ -736,7 +736,7 @@ import unittest
 from unittest.mock import patch as _s9_patch
 from studio_worker.server import dispatch as _s9_dispatch, tools as _s9_tools
 from studio_worker.infrastructure.store import Store as _s9_Store
-from studio_worker.tools.archive_guard import assert_guidance_read
+from studio_worker.tools.archive_guard import archived_resources, assert_guidance_read
 from studio_worker.tools.guidance_state import guidance_state
 class ToolGuidanceState(unittest.TestCase):
 
@@ -785,6 +785,72 @@ class ToolGuidanceState(unittest.TestCase):
         self.assertEqual(current['archived_resources'], previous['archived_resources'])
         with self.assertRaises(PermissionError):
             assert_guidance_read(self.service, self.root / 'origin/install.md')
+
+    def test_shared_packages_keep_the_first_active_archive_receipt_and_alias_order(self):
+        from random import Random
+
+        for seed in range(16):
+            with self.subTest(seed=seed), tempfile.TemporaryDirectory(dir=self.root) as directory:
+                root = _s9_Path(directory)
+                store = _s9_Store(root)
+                service = _s9_SimpleNamespace(store=store)
+                try:
+                    random = Random(seed)
+                    package_ids = ['alpha', 'beta']
+                    random.shuffle(package_ids)
+                    configurations = {}
+                    rows = []
+                    for position, package_id in enumerate(package_ids):
+                        version = str(position + 1) * 64
+                        snapshot = root / package_id
+                        configurations[package_id] = f'active-{position}'
+                        rows.extend([('tool-package-version', {'id': package_id, 'package_id': package_id,
+                                      'package_version': version, 'snapshot_root': str(snapshot),
+                                      'manifest': {'guidance': {'delivery': 'SKILL.md', 'installation': ['docs/install.md'],
+                                                               'configuration': ['configure.md']}},
+                                      'files': [{'kind': 'symlink', 'path': 'docs/install.md', 'target': '../resolved.md'}]}),
+                                     ('tool-package-alias', {'id': package_id, 'roots': [str(root/'shared'), str(snapshot)]})])
+                        for config_id in [f'dormant-{position}', f'active-{position}',
+                                          *[f'later-{position}-{index}' for index in range(random.randrange(1, 9))]]:
+                            rows.append(('tool-configuration', {'id': config_id, 'package_id': package_id, 'package_version': version,
+                                                                'status': 'failed' if config_id.startswith('active-') else 'active'}))
+                            if not config_id.startswith('dormant-'):
+                                rows.append(('tool-activation', {'id': config_id, 'configuration_id': config_id}))
+                    random.shuffle(rows)
+                    store.put_many(rows)
+                    store.add_run({'id': 'old', 'project_id': 'project', 'idempotency_key': 'old', 'request_hash': 'old',
+                                   'status': 'succeeded', 'directory': str(root/'run'),
+                                   'snapshots': [{'source': str(root/'shared/resolved.md'), 'name': 'frozen.md'}]})
+                    expected = {}
+                    for position, package_id in enumerate(package_ids):
+                        for role, names in [('delivery', ['SKILL.md']), ('installation', ['docs/install.md', 'resolved.md']),
+                                            ('configuration', ['configure.md'])]:
+                            for folder in (root/package_id, root/'shared'):
+                                for name in names:
+                                    path = str(folder/name)
+                                    expected.setdefault(path, {'path': path, 'role': role, 'package_id': package_id,
+                                                                'package_version': str(position + 1)*64,
+                                                                'configuration_id': configurations[package_id]})
+                    for folder in ('simulation', 'results'):
+                        path = str(root/'run'/folder/'frozen.md')
+                        expected[path] = {**expected[str(root/'shared/resolved.md')], 'path': path}
+                    self.assertEqual(archived_resources(service), list(expected.values()))
+                    with self.assertRaises(PermissionError):
+                        assert_guidance_read(service, root/'run/results/frozen.md')
+                finally:
+                    store.db.close()
+
+    def test_package_lookup_preserves_first_matching_old_row_even_with_unrelated_damage(self):
+        self.persist()
+        existing = self.store.get('tool-package-version', 'package-record')
+        self.store.put('tool-package-version', {**existing, 'id': 'first-old-row', 'snapshot_root': str(self.root/'old')})
+        first = self.store.list('tool-package-version')[0]
+        alias = self.store.get('tool-package-alias', first['id'])
+        roots = dict.fromkeys([first['snapshot_root'], *(alias or {}).get('roots', [])])
+        expected = [str(_s9_Path(root)/name) for name in ('SKILL.md', 'install.md', 'configure.md') for root in roots]
+        self.assertEqual([row['path'] for row in archived_resources(self.service)], expected)
+        self.store.put('tool-package-version', {'id': 'bad-unused', 'package_id': 'unused'})
+        self.assertEqual([row['path'] for row in archived_resources(self.service)], expected)
 
     def test_only_admin_empty_post_can_read_and_mcp_has_no_body_or_route(self):
         self.persist()

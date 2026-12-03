@@ -3,6 +3,7 @@
 import ast
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from importlib.util import module_from_spec, spec_from_file_location
 import io
 import json
 from hashlib import sha256
@@ -12,6 +13,7 @@ import random
 import string
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -47,6 +49,125 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_e549bfc8_ssh_observation_window_reuses_only_safe_receipts_after_eviction(self):
+        path = Path(__file__).resolve().parents[3] / 'desktop/platform/terminal-service/python/bridge.py'
+        spec = spec_from_file_location('historical_relay', path)
+        transport = module_from_spec(spec)
+        spec.loader.exec_module(transport)
+        nonce = 'b' * 64
+        health = {'name': 'gpu-sampling-studio', 'root': '/fixture', 'runtime': '/fixture/runtime',
+                  'execution_policy': 'desktop-review-v1', 'hostname': 'fixture', 'uid': 1000,
+                  'machineId': 'fixture', 'home': '/fixture'}
+
+        class InlineThread:
+            def __init__(self, *, target, args, daemon):
+                self.target, self.args = target, args
+
+            def start(self):
+                self.target(*self.args)
+
+        sync = SimpleNamespace(Lock=threading.Lock, Event=threading.Event,
+                               Semaphore=threading.Semaphore, Thread=InlineThread)
+
+        def packet(identifier, value):
+            encoded = base64.b64encode(json.dumps(value).encode()).decode()
+            return f'__STUDIO_SERVICE_V1__:{nonce}:REQUEST:{identifier}:{encoded}\n'.encode()
+
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                count = rng.randint(8192, 8250) if index % 16 == 0 else rng.randint(64, 110)
+                read = {'method': 'GET', 'target': rng.choice(['/api/runs', '/api/cluster-runs']), 'mcp': False}
+                write = {'method': 'POST', 'target': '/api/cluster/submit', 'data': {'run_id': f'inert-{index}'}, 'mcp': False}
+                forwarded = []
+
+                def forward(_legacy, _root, _port, value):
+                    forwarded.append(value)
+                    return {'status': 200, 'data': []}
+
+                oldest = f'observe-run-{index}-0'
+                stream = packet(f'original-write-{index}', write) + b''.join(
+                    packet(f'observe-run-{index}-{number}', read) for number in range(count + 1))
+                stream += packet(oldest, read)
+                tail = packet(f'original-write-{index}', write) if rng.choice([True, False]) else packet(oldest, write)
+                with patch.object(transport, 'sys', SimpleNamespace(stdin=SimpleNamespace(buffer=io.BytesIO(stream + tail)))), \
+                     patch.object(transport, 'threading', sync), patch.object(transport, 'forward', forward):
+                    with self.assertRaisesRegex(transport.Failure, 'protocol_failed'):
+                        transport.relay_lane({'expected_runtime_id': 'a' * 20}, nonce, lambda *_: None, lambda: None,
+                                             None, '/fixture', 23456, health, False)
+                self.assertEqual(forwarded.count(write), 1)
+                self.assertEqual(forwarded.count(read), count + 2)
+
+    def test_56254b1c_packaged_pygas_reports_its_own_catalog_without_flat_shim_fallback(self):
+        from studio_worker.tools import pygas_catalog
+        from test_pygas_suite import CatalogTests
+
+        root = CatalogTests.fixture(self)
+        package = root / 'pygas'
+        package.mkdir()
+        (package / '__init__.py').write_text("raise RuntimeError('Catalog evaluation must stay static')\n", encoding='utf-8')
+        (package / 'base').mkdir()
+        (package / 'tools').mkdir()
+        for path in (root / 'base').glob('*.py'):
+            (package / 'base' / path.name).write_bytes(path.read_bytes())
+        base_catalog = (root / 'tools/cv_bias_gui_server.py').read_text(encoding='utf-8')
+        reader = package / 'tools/catalog.py'
+        cls = package / 'base/colvar.py'
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                name, width, weight = f'PackagedCV{index}', rng.randint(1, 12), rng.randint(1, 10_000) / 16
+                line = rng.randint(1, 8)
+                body = (f'class {name}:\n def __init__(self, weight: float={weight}): pass\n'
+                        ' def forward(self, pos, cell): pass\n')
+                cls.write_text('\n' * (line - 1) + body, encoding='utf-8')
+                reader.write_text(base_catalog.replace("{'RealCV':1}", repr({name: width})), encoding='utf-8')
+                receipt = pygas_catalog.catalog({'root': str(root)})
+                entry, = receipt['catalog']['cv']
+                self.assertEqual((entry['name'], entry['output_size']), (name, width))
+                self.assertEqual(entry['params'][0]['default_value'], weight)
+                self.assertEqual(entry['source'], {'name': 'pygas/base/colvar.py', 'line': line,
+                                                   'sha256': sha256(cls.read_bytes()).hexdigest()})
+                self.assertEqual(receipt['source']['files']['pygas/tools/catalog.py'], sha256(reader.read_bytes()).hexdigest())
+                self.assertNotIn('tools/cv_bias_gui_server.py', receipt['source']['files'])
+                reader.unlink()
+                with self.assertRaisesRegex(ValueError, 'unavailable public catalog file'):
+                    pygas_catalog.catalog({'root': str(root)})
+
+    def test_ca74a5b2_formal_local_limits_need_confirmed_zero_swap(self):
+        from studio_worker.compute import local_resources
+
+        original_write = Path.write_text
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for seed, index, rng in generated():
+                with self.subTest(seed=seed, case=index):
+                    group = root / f'fixture-{index}'
+                    group.mkdir()
+                    limits = {'cpus': rng.randint(1, 10), 'memory_mb': rng.randint(128, 4096)}
+                    scenario = rng.choice(['device', 'host-has-swap', 'host-no-swap', 'readback-lost', 'host-status-missing'])
+                    swap, meminfo = group / 'memory.swap.max', group / 'meminfo'
+                    if scenario in ('device', 'readback-lost'):
+                        swap.write_text('max\n', encoding='utf-8')
+                    if scenario in ('host-has-swap', 'host-no-swap'):
+                        size = 0 if scenario == 'host-no-swap' else rng.randint(1, 10_000)
+                        meminfo.write_text(f'MemTotal: 4194304 kB\nSwapTotal: {size} kB\n', encoding='utf-8')
+
+                    def write(file, data, *args, **kwargs):
+                        return len(data) if scenario == 'readback-lost' and file == swap else original_write(file, data, *args, **kwargs)
+
+                    with patch.object(local_resources, '_MEMINFO', meminfo), patch.object(Path, 'write_text', write):
+                        if scenario in ('device', 'host-no-swap'):
+                            local_resources._limits(group, limits)
+                        else:
+                            message = 'did not confirm' if scenario == 'readback-lost' else 'needs a cgroup swap limit'
+                            with self.assertRaisesRegex(ValueError, message):
+                                local_resources._limits(group, limits)
+                    if scenario == 'device':
+                        self.assertEqual(swap.read_text().strip(), '0')
+                    if scenario == 'host-no-swap':
+                        self.assertFalse(swap.exists())
+                    self.assertEqual((group / 'memory.max').read_text().strip(), str(limits['memory_mb'] * 1024**2))
+                    self.assertEqual((group / 'cpu.max').read_text().strip(), f"{limits['cpus'] * 100000} 100000")
+
     def test_c9579ff2_cluster_draft_rejects_stale_revisions_and_reuses_only_the_winning_intent(self):
         from test_cluster import ClusterLifecycle, FakeSSH
         from studio_worker.infrastructure.run_state import RunIdempotencyConflict, RunRevisionConflict

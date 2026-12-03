@@ -12,6 +12,7 @@ import {createSshServiceRegistration} from "../../backend/main/compute/ssh-servi
 import {SSH_WORKER_HISTORY,sshSourceId} from "../../backend/main/compute/worker-service-version.mjs";
 import {stableSshWorkerBinding} from "../../contracts/compute/task-worker-binding.mjs";
 import {Catalog} from "../../backend/main/workspace/catalog.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 await __describe("ssh-endpoint", async () => {
 const test = __node_test;
@@ -73,6 +74,17 @@ test('actual main HTTP transport budgets composite login at sixty seconds and ad
 for(const failure of ['timeout','abort'])test('unknown login '+failure+' is explicit and keeps the descriptor available for pure observation',async()=>{
  const f=transport({[failure]:true});await assert.rejects(f.run(descriptor,'POST','/connections/owned/login/complete',{requestId:'login'}),error=>error.message==='terminal_login_unknown'&&error.terminalRejected===true);assert.equal(f.calls.length,1);assert.equal(f.calls[0].milliseconds,60000);
 });
+test('eabb85d8: a missing read-only SSH proof keeps a recoverable code and its distinct timeout budget',()=>checkGenerated(async ({integer,pick,index})=>{
+ const identifier=`owned-${index}_${integer(1000,9999)}`,transportFailure=pick(['timeout','abort']);
+ const route=`/connections/${identifier}/state`,proof=transport({[transportFailure]:true});
+ const expected=transportFailure==='timeout'?'ssh_control_timeout':'ssh_control_unavailable';
+ await assert.rejects(proof.run(descriptor,'GET',route),{message:expected,terminalRejected:true});
+ assert.deepEqual(proof.calls,[{url:descriptor.origin+route,method:'GET',milliseconds:15000}]);
+ const ordinary=transport(),ordinaryRoute=`/sessions/${identifier}/state`;
+ assert.deepEqual(await ordinary.run(descriptor,'GET',ordinaryRoute),{observed:true});
+ assert.deepEqual(ordinary.calls,[{url:descriptor.origin+ordinaryRoute,method:'GET',milliseconds:5000}]);
+}));
+
 test('a control proof can outlast a normal status read and a missing proof does not discard its broker',async()=>{
  const route='/connections/owned/state',f=transport();
  assert.deepEqual(await f.run(descriptor,'GET',route),{observed:true});assert.equal(f.calls[0].milliseconds,15000);

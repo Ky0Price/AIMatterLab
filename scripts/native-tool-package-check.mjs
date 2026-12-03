@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {desktopRoot,requireLaunchContext} from './desktop-launch.mjs';
-import {parseNativeCheckArgs,prepareNativeConversationCheck,launchPreparedNativeCheck,nativeRendererEvidence,openNativeSkillLibrary} from './native-conversation-check.mjs';
+import {parseNativeCheckArgs,prepareNativeConversationCheck,launchPreparedNativeCheck,nativeRendererEvidence,openNativeSkillLibrary,nativeOfflineLifecycle,clickNativeToolControl} from './native-conversation-check.mjs';
 import {createToolPackageRegistry} from '../backend/main/tools/package-registry.mjs';
 import {Catalog} from "../backend/main/workspace/catalog.mjs";
 
@@ -22,7 +22,7 @@ export function prepareNativeToolPackageCheck({repoRoot=desktopRoot,...options})
  try{const registry=createToolPackageRegistry({catalog,storeRoot:path.join(base,'unused-inspection-store')});inspections=roots.map(package_root=>registry.inspect({package_root}));}finally{catalog.db.close();}
  if(inspections[0].package_version===inspections[1].package_version||inspections[1].package_version!==inspections[2].package_version)throw Error('Native package fixture identity is invalid');
  const config={...prepared.config,roots,versions:inspections.map(value=>value.package_version),packageId:inspections[0].package_id};
- const source="import {app,ipcMain,session,dialog} from 'electron';\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport {createHash} from 'node:crypto';\nimport assert from 'node:assert/strict';\n"+openNativeSkillLibrary.toString()+"\n"+nativeRendererEvidence.toString()+"\nawait ("+nativeToolHarness.toString()+')('+JSON.stringify(config)+');\n';
+ const source="import {app,ipcMain,session,dialog} from 'electron';\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport {createHash} from 'node:crypto';\nimport assert from 'node:assert/strict';\n"+openNativeSkillLibrary.toString()+"\n"+nativeRendererEvidence.toString()+"\n"+nativeOfflineLifecycle.toString()+"\n"+clickNativeToolControl.toString()+"\nawait ("+nativeToolHarness.toString()+')('+JSON.stringify(config)+');\n';
  fs.writeFileSync(path.join(prepared.harness,'harness.mjs'),source);prepared.config=config;
  Object.assign(prepared.manifest,{scope:'Native package registration, update, relocation and offline configuration controls',fixture:{roots,versions:config.versions,dialog:'Explicit controlled folder selection; no physical file picker audit'},harnessSha256:sha(path.join(prepared.harness,'harness.mjs'))});
  fs.writeFileSync(path.join(prepared.target,'launch.json'),JSON.stringify(prepared.manifest,null,2)+'\n');return prepared;
@@ -30,9 +30,10 @@ export function prepareNativeToolPackageCheck({repoRoot=desktopRoot,...options})
 
 function nativeToolHarness(config){
  const receipt={schema_version:1,scope:'Actual Electron React/preload/main/registry with explicit fixture folder dialog choices; DOM events, no physical pointer or picker audit',version:config.version,status:'running',checks:[],ipc:[],network:[],errors:[],not_run:['tool installation','model calls','compute/cluster/scientific execution','physical input','packaged executable']};
- let finished=false,owner,started=false,choices=0;const digest=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex'),save=()=>fs.writeFileSync(config.receipt,JSON.stringify(receipt,null,2)+'\n');
- function finish(error){if(finished)return;finished=true;clearTimeout(deadline);receipt.status=error?'failed':'passed';if(error)receipt.errors.push(String(error.stack||error));save();const code=error?1:0;process.exitCode=code;app.once('will-quit',()=>app.exit(code));app.quit();setTimeout(()=>app.exit(code),1500).unref();}
- const deadline=setTimeout(()=>finish(Error('Native package acceptance timed out')),config.timeoutMs);process.on('uncaughtException',finish);process.on('unhandledRejection',finish);
+ let choices=0;
+ const {save,finish,watch,evaluate,until,record,renderer:rendererEvidence}=nativeOfflineLifecycle(
+  {app,session,process,fs,assert,createHash},config,receipt,{timeout:'Native package acceptance timed out',network:'Unexpected external network',window:'Unexpected window'},
+ );
  assert.equal(process.env.STUDIO_PROFILE_DIR,config.profile);assert(!fs.existsSync(config.profile));for(const file of [config.profile,config.sessionData,config.appData])fs.mkdirSync(file);app.setPath('appData',config.appData);app.setPath('userData',config.profile);app.setPath('sessionData',config.sessionData);
  dialog.showOpenDialog=async()=>{assert(choices<config.roots.length,'Unexpected folder dialog');return {canceled:false,filePaths:[config.roots[choices++]]};};
  const allowed=new Set([...config.startupObservations,'state','conversation.list','conversation.groups','task.list','task.create','task.read','workflow.list','worker.restore','compute.resource.status','worker.status','scientific.skills','skills.catalog','tools.packages.choose','tools.packages.inspect','tools.packages.register','tools.packages.update','tools.packages.relocate','tools.packages.read','tools.packages.list','tools.configurations.list','tools.configurations.context','worker.request'].map(name=>'studio:'+name));
@@ -43,16 +44,12 @@ function nativeToolHarness(config){
    if(channel==='studio:worker.request')assert(value.method==='GET'&&['/api/projects','/api/environments'].includes(value.target),'Only explicit offline catalog reads permitted');const result=await handler(event,value);row.completedAt=Date.now();if(['studio:tools.packages.register','studio:tools.packages.update','studio:tools.packages.relocate'].includes(channel))row.record={package_id:result.package_id,package_version:result.package_version,revision:result.revision,snapshot_root:result.snapshot_root,package_roots:result.package_roots,versions:result.versions,installation:result.installation,tests:result.tests};return result;}
   catch(error){row.error=String(error.message||error);if(channel==='studio:worker.request'){row.expectedOfflineFailure=true;throw error;}finish(error);throw error;}
  });
- app.whenReady().then(()=>session.defaultSession.webRequest.onBeforeRequest({urls:['<all_urls>']},(details,done)=>{const url=new URL(details.url),permitted=['file:','data:','about:','devtools:','chrome:'].includes(url.protocol);if(!permitted){receipt.network.push({protocol:url.protocol,hostname:url.hostname,blocked:true});done({cancel:true});finish(Error('Unexpected external network'));}else done({cancel:false});}));
- app.on('browser-window-created',(_event,window)=>{if(owner){finish(Error('Unexpected window'));return;}owner=window;owner.webContents.on('preload-error',(_e,_p,error)=>finish(error));owner.webContents.on('render-process-gone',(_e,details)=>{if(!finished)finish(Error(details.reason));});owner.webContents.on('console-message',(details,level,message)=>{if(details?.level==='error'||level===3)receipt.errors.push('Renderer: '+(details?.message||message));});owner.webContents.once('did-finish-load',()=>{if(started)return;started=true;void check().then(()=>finish(),finish);});});
- const evaluate=source=>owner.webContents.executeJavaScript(source,true),pause=()=>new Promise(resolve=>setTimeout(resolve,50));
- async function until(label,condition){const end=Date.now()+20000;while(Date.now()<end){if(finished)throw Error('Stopped '+label);const value=await condition();if(value)return value;await pause();}throw Error('Timed out '+label);}
+ watch(check);
  const inspect=()=>evaluate(`(()=>{const panel=document.querySelector('[data-testid="tool-packages-panel"]');return {ready:!!document.querySelector('.shell'),panel:!!panel,candidate:panel?.querySelector('[data-testid="tool-package-candidate"]')?.textContent,record:panel?.querySelector('[data-testid="tool-package-record"]')?.textContent,error:panel?.querySelector('[role="alert"]')?.textContent||'',busy:panel?.querySelector('button[data-testid="tool-package-choose"]')?.matches(':disabled,[aria-disabled=true]'),version:panel?.querySelector('[data-testid="tool-package-record"] select')?.value,versions:panel?.querySelector('[data-testid="tool-package-record"] select')?.options.length,projectTarget:!!panel?.querySelector('[data-testid="tool-configuration-target"]'),node:typeof window.require,process:typeof window.process,bridge:typeof window.studio?.invoke};})()`);
- async function click(selector){await evaluate(`(()=>{const value=document.querySelector(${JSON.stringify(selector)});if(!value||value.disabled||!value.getClientRects().length)throw Error('Unavailable native control '+${JSON.stringify(selector)});value.click();})()`);}
+ const click=selector=>clickNativeToolControl(evaluate,selector);
  async function candidateAction(labels){await evaluate(`(()=>{const value=[...document.querySelectorAll('[data-testid="tool-package-candidate"] button')].find(node=>${JSON.stringify(labels)}.includes(node.textContent.trim()));if(!value||value.disabled)throw Error('Candidate action unavailable');value.click();})()`);}
- function record(name,details={}){receipt.checks.push({name,status:'passed',...details});save();}
- async function check(){
-  assert.equal(digest(new URL(config.mainUrl)),config.mainSha256);const renderer=nativeRendererEvidence({preferences:owner.webContents.getLastWebPreferences(),configuredPreload:config.preload,expectedHash:config.preloadSha256,actualHash:digest(config.preload),sessionPreloads:owner.webContents.session.getPreloadScripts()});assert.equal(app.getPath('userData'),config.profile);
+ async function check(owner){
+  const renderer=rendererEvidence(owner);
   await until('renderer',async()=>{const value=await inspect();return value.ready&&value.node==='undefined'&&value.process==='undefined'&&value.bridge==='function';});await openNativeSkillLibrary(click,until,evaluate);await until('package panel metadata',async()=>{const value=await inspect();return value.panel&&!value.busy&&!value.error;});record('production secure renderer opens actual package metadata panel',{renderer});
   for(const [index,action]of [['登记此工具包','Register this tool package'],['更新为此版本','Update to this version'],['仅更新包位置','Update package location only']].entries()){
    await click('[data-testid="tool-package-choose"]');await until('candidate inspect',async()=>{const value=await inspect();return value.candidate?.includes(config.versions[index])&&!value.busy&&!value.error;});

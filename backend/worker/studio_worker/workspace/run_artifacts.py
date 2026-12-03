@@ -168,6 +168,9 @@ class RunArtifactsMixin:
             execution["environment"] = {key:environment[key] for key in ("id","name","provider","version","executables","repositories") if key in environment}
             # These are worker-owned SQLite observations. A log may be absent or
             # stale; it stays a separately hashed file and cannot supply these fields.
+            receipt = run.get("exit")
+            if isinstance(receipt, dict) and type(receipt.get("exit_code")) is int:
+                execution["exit"] = _evidence_fields(receipt, ("exit_code", "cancelled", "reason", "started_at", "ended_at"))
             if isinstance(run.get("provenance"), dict):
                 execution["provenance"] = _export_provenance(run["provenance"])
             if isinstance(run.get("execution_check"), dict):
@@ -176,6 +179,6 @@ class RunArtifactsMixin:
                 "exported_at":time.time(), "included_inputs":included, "omitted_inputs":omitted,
                 "included_files":files,"omitted_outputs":omitted_outputs,
                 "scope":"Hashes describe included stable file bytes only. Live artifact metadata is an observation; scientific validity is separate."}, indent=2))
-            archive.writestr("README.txt", "Inputs are immutable copies. reproduction.json lists every included input, output and log with its snapshot hash, plus omitted files and reasons. Large inputs are listed by source and SHA256. Other artifact metadata is a live observation without a hash. The execution record includes available worker-recorded runtime provenance and execution checks, with allowlisted fields and bounded diagnostics. Scientific validity is separate from process completion.")
+            archive.writestr("README.txt", "Inputs are immutable copies. reproduction.json lists every included input, output and log with its snapshot hash, plus omitted files and reasons. Large inputs are listed by source and SHA256. Other artifact metadata is a live observation without a hash. The execution record includes available worker-recorded runtime provenance and execution checks, with allowlisted fields and bounded diagnostics. If present, execution.exit is the worker-recorded process exit. An included exit.json is a separate diagnostic file snapshot. Scientific validity is separate from process completion.")
         bundle = buffer.getvalue()
         return {"base64":base64.b64encode(bundle).decode(), "sha256":hashlib.sha256(bundle).hexdigest(), "omitted_inputs":omitted}

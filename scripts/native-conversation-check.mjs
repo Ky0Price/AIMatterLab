@@ -167,6 +167,85 @@ export async function openNativeSkillLibrary(click,until,evaluate){
   await evaluate(`(()=>{const node=[...document.querySelectorAll('.command-list button')].find(button=>['技能库','Skill library','Skills library','Skills','Skill Library'].includes(button.textContent.trim()));if(!node||node.disabled)throw Error('Skill library command absent');node.click();})()`);
 }
 
+export async function clickNativeToolControl(evaluate,selector){
+ await evaluate(`(()=>{
+  const elements=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(element=>
+   !element.disabled&&element.getClientRects().length&&getComputedStyle(element).visibility==='visible');
+  if(elements.length!==1)throw Error('Expected one visible native control: '+${JSON.stringify(selector)});
+  elements[0].click();
+ })()`);
+}
+
+// Shared by the two offline tool checks. Its source is embedded in each owned harness.
+export function nativeOfflineLifecycle({app,session,process,fs,assert,createHash},config,receipt,options){
+ let finished=false,started=false,owner;
+ const save=()=>fs.writeFileSync(config.receipt,JSON.stringify(receipt,null,2)+'\n');
+ function finish(error){
+  if(finished)return;
+  finished=true;
+  clearTimeout(deadline);
+  receipt.status=error?'failed':'passed';
+  if(options.finishedAt)receipt.finishedAt=new Date().toISOString();
+  if(error)receipt.errors.push(String(error.stack||error));
+  save();
+  const code=error?1:0;
+  process.exitCode=code;
+  app.once('will-quit',()=>app.exit(code));
+  app.quit();
+  setTimeout(()=>app.exit(code),1500).unref();
+ }
+ const deadline=setTimeout(()=>finish(Error(options.timeout)),config.timeoutMs);
+ process.on('uncaughtException',finish);
+ process.on('unhandledRejection',finish);
+
+ function watch(check){
+  app.whenReady().then(()=>session.defaultSession.webRequest.onBeforeRequest({urls:['<all_urls>']},(details,done)=>{
+   const url=new URL(details.url);
+   const permitted=['file:','data:','about:','devtools:','chrome:'].includes(url.protocol);
+   if(permitted){done({cancel:false});return;}
+   receipt.network.push({protocol:url.protocol,hostname:url.hostname,blocked:true});
+   done({cancel:true});
+   finish(Error(options.network));
+  }));
+  app.on('browser-window-created',(_event,window)=>{
+   if(owner){finish(Error(options.window));return;}
+   owner=window;
+   const contents=owner.webContents;
+   contents.on('preload-error',(_event,_path,error)=>finish(error));
+   contents.on('render-process-gone',(_event,details)=>{if(!finished)finish(Error(details.reason));});
+   contents.on('console-message',(details,level,message)=>{
+    if(details?.level==='error'||level===3)receipt.errors.push('Renderer: '+(details?.message||message));
+   });
+   contents.once('did-finish-load',()=>{
+    if(started)return;
+    started=true;
+    void check(owner).then(()=>finish(),finish);
+   });
+  });
+ }
+ async function until(label,read){
+  const end=Date.now()+20000;
+  while(Date.now()<end){
+   if(finished)throw Error('Stopped '+label);
+   const value=await read();
+   if(value)return value;
+   await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  throw Error('Timed out '+label);
+ }
+ function record(name,details={}){receipt.checks.push({name,status:'passed',...details});save();}
+ function renderer(owner){
+  const digest=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  assert.equal(digest(new URL(config.mainUrl)),config.mainSha256);
+  const result=nativeRendererEvidence({preferences:owner.webContents.getLastWebPreferences(),configuredPreload:config.preload,
+   expectedHash:config.preloadSha256,actualHash:digest(config.preload),sessionPreloads:owner.webContents.session.getPreloadScripts()});
+  assert.equal(app.getPath('userData'),config.profile);
+  return result;
+ }
+ const evaluate=source=>owner.webContents.executeJavaScript(source,true);
+ return {save,finish,watch,evaluate,until,record,renderer};
+}
+
 export function nativeHarnessSource(config){
  return "import {app,ipcMain,session} from 'electron';\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport {createHash} from 'node:crypto';\nimport assert from 'node:assert/strict';\n"+openNativeSkillLibrary.toString()+"\n"+nativeRendererEvidence.toString()+"\n"+nativeWorkerStatusEvidence.toString()+"\nawait ("+nativeHarness.toString()+')('+JSON.stringify(config)+');\n';
 }

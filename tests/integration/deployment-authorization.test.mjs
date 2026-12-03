@@ -6,6 +6,7 @@ import {validDeployment} from "../../contracts/compute/deployment.mjs";
 import {TaskRecords} from "../../agent/sessions/task-records.mjs";
 import {saveDeployment,prepareDeployment} from "../../backend/main/workspace/task-deployment.mjs";
 import {executeTask} from '../../backend/main/workspace/task-execution.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const config={target:'local',projectId:'compute',targetId:'gpu-env',gpu:0,maxSeconds:300,inputSource:'local',directoryName:'short',resources:{cpus:1,gpus:1,memory_mb:4096,queue:'',account:''}};
 const project={id:'compute',name:'Compute',policy:{engines:['gpumd.md','pygas.build'],environments:['gpu-env'],clusters:['cluster'],gpus:[0],max_seconds:3600,max_concurrent:1,input_roots:['/inputs']}};
@@ -48,6 +49,41 @@ test('A workflow with no compute project prepares and executes on its selected r
  assert.equal(result.status,'running');
  assert.equal(records.read(task.id).execution.status,'running');
 });
+
+test('f2bf43be: a workflow without a selected compute project receives a scope only for its current conversation',()=>checkGenerated(async ({integer,pick,index})=>{
+ const {records,task}=fixture(),calls=[];
+ const stale=pick([false,true]),path=`/fixture/samples-${index}/source-${integer(1,999)}.xyz`;
+ const input=records.read(task.id);input.parameters.files.push(path);records.save(input);
+ let allocated;
+ const worker={connection:{health:{root:'/worker'}},identity:{distribution:'fixture',root:'/worker'},request:async(method,route,data)=>{
+  calls.push([method,route]);
+  if(route==='/api/environments'){
+   if(stale){const changed=records.read(task.id);changed.threadId=`different-chat-${index}`;records.save(changed);}
+   return [{id:'gpu-env'}];
+  }
+  if(route==='/api/projects'){
+   if(method==='GET')return [project];
+   allocated=data;return data;
+  }
+  if(route==='/api/authoring/adopt')return {paths:{}};
+  if(route==='/api/runs/prepare')return {id:`draft-${index}`,project_id:data.spec.project_id,engine:'gpumd.md',status:'draft',snapshots:[]};
+  throw Error(`Unexpected fixture route ${method} ${route}`);
+ }};
+ saveDeployment(records,{taskId:task.id,value:{...config,projectId:''}},null,worker);
+ if(stale){
+  await assert.rejects(prepareDeployment(records,worker,{taskId:task.id}),/部署已修改/);
+  assert.deepEqual(calls,[['GET','/api/environments']]);assert.equal(allocated,undefined);
+ }else{
+  const prepared=await prepareDeployment(records,worker,{taskId:task.id}),saved=records.read(task.id);
+  assert.equal(prepared.project_id,allocated.id);
+  assert.equal(saved.deployment.prepared.projectId,allocated.id);
+  assert.equal(saved.authoring.projectId,'draft');assert.equal(saved.deployment.config.projectId,'');
+  assert.equal(allocated.conversation_scope.workflow,task.id);
+  assert(allocated.policy.input_roots.includes(path));
+  assert(!allocated.policy.input_roots.includes(`/fixture/samples-${index}`));
+  assert.deepEqual(calls,[['GET','/api/environments'],['POST','/api/projects'],['POST','/api/authoring/adopt'],['POST','/api/runs/prepare']]);
+ }
+}));
 
 test('A replaced resource catalog cannot create a deployment scope for a stale conversation',async()=>{
  const {records,task}=fixture(),calls=[];

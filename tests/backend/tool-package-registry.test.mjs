@@ -78,6 +78,30 @@ test('a selected immutable package advertises its exact command and can bind a c
  assert.throws(binding.check,/current conversation/);
 }));
 
+test('754d6402: multi-function resource definitions retain only the chosen function and its typed parameters',()=>checkGenerated(({integer,pick,index})=>{
+ const packageId=`fixture-${index}`,functions=['run.alpha','run.beta'],selected=pick(functions),sibling=functions.find(id=>id!==selected);
+ const version='a'.repeat(64),commit='b'.repeat(40),temperature=integer(80,800),steps=integer(1,4000);
+ const filename=id=>id.split('.').at(-1)+'.py';
+ const selectedInputs=[{id:'steps',type:'integer',required:true},{id:'temperature',type:'number',required:false,default:temperature}];
+ const record={immutable:true,package_id:packageId,package_version:version,source_commit:commit,manifest_sha256:'c'.repeat(64),
+  files:functions.map((id,i)=>({path:'src/'+filename(id),kind:'file',sha256:String(i+1).repeat(64),git_object:String(i+5).repeat(40)})),
+  manifest:{repository:{path:'src'},functions:functions.map(id=>({id,entrypoint:'src/'+filename(id),inputs:[],
+   outputs:[{id:'output',type:'file',format:'json'}],parameters:id===selected?selectedInputs:[],
+   operation:{command:['{python}','{entrypoint}',...id===selected?['{steps}','{temperature}']:[],'{output}']},tests:[`case-${id}`]})),
+   tests:{cases:functions.map(id=>({id:`case-${id}`,function_id:id,expected_outputs:[{path:'result.json',format:'json'}]}))}}};
+ const selection={package_ref:`receipt-${index}`,function_id:selected,test_case_id:`case-${selected}`};
+ const draft={id:packageId+'--'+selected.replace('.','-'),source:{kind:'git',commit,executable:filename(selected)},interpreter:'python',
+  argv:['{param:steps}','{param:temperature}','{output:output}'],inputs:{},outputs:{output:{filename:'result.json',format:'json'}},
+  test:{parameters:{steps,temperature:temperature+1},outputs:{output:{json_keys:['value']}}}};
+ const receipt=bindResourceToolDefinition(record,selection,draft);
+ assert.equal(receipt.function_id,selected);
+ assert.equal(receipt.entrypoint_git_object,record.files[functions.indexOf(selected)].git_object);
+ assert.deepEqual(receipt.parameter_specs,{steps:{type:'integer',required:true},temperature:{type:'number',required:false,default:temperature}});
+ assert.throws(()=>bindResourceToolDefinition(record,selection,{...draft,id:packageId}),/function-scoped tool ID/);
+ assert.throws(()=>bindResourceToolDefinition(record,{...selection,test_case_id:`case-${sibling}`},draft),/belonging/);
+ assert.throws(()=>bindResourceToolDefinition(record,selection,{...draft,test:{...draft.test,parameters:{steps:steps+.5}}}),/parameter type differs/);
+}));
+
 test('multi-function packages require distinct function-scoped IDs, preserve parameter contracts, and emit cross-platform Git blob OIDs',()=>fixture(async h=>{
  write(path.join(h.repo,'src/other.py'),'# second function\n');
  write(path.join(h.repo,'src/helper.py'),'# shared helper\n');

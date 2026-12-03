@@ -11,6 +11,7 @@ import {ConversationAgentHub} from '../../agent/providers/conversation-agent-hub
 import {selectConversation} from '../../agent/sessions/conversation-selection.mjs';
 import {createParallelAgentWorkflowContext} from '../../agent/sessions/workflow-context.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8'),tree=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
 function nodeText(predicate){let found;function visit(node){if(predicate(node))found=node.getText(tree);ts.forEachChild(node,visit);}visit(tree);assert(found);return found;}
 const callback=route=>{const call=nodeText(node=>ts.isCallExpression(node)&&node.expression.getText(tree)==='handle'&&node.arguments[0]?.text===route);return call.slice(call.indexOf(',')+1,-1);};
@@ -77,6 +78,24 @@ test('main emits CLI installation prompt only for a current, actionable CLI fail
  await assert.rejects(f.run({provider:'codex'}),error=>error===codexFailure);
  assert.deepEqual(f.events,[]);
 });
+test('51378735: a delayed native CLI failure stays with its original connection after the foreground changes',t=>checkGenerated(async ({pick,index})=>{
+ let reject;
+ const held=new Promise((_ok,no)=>{reject=no;}),original=`prior-${index}`,next=`next-${index}`,background=`background-${index}`;
+ const owner=pick(['kimi','qwen']),other=pick(['kimi','qwen']),status=pick(['missing','incompatible','invalid']);
+ const proposed=Object.assign(Error(`Fixture CLI failure ${index}`),{readiness:{provider:owner,status}}),calls=[];
+ const f=connectFixture(t,async(provider,{threadId})=>{
+  calls.push([provider,threadId]);return threadId===original?held:{protocolVersion:1};
+ });
+ await f.select(owner,original);
+ const pending=assert.rejects(f.run({provider:owner,threadId:original}),error=>error===proposed);
+ await f.select(other,next);assert.equal((await f.run({provider:other,threadId:next})).protocolVersion,1);
+ assert.equal((await f.run({provider:owner,threadId:background})).protocolVersion,1);
+ if(pick([true,false]))await f.select(owner,original);
+ reject(proposed);await pending;
+ assert.deepEqual(calls,[[owner,original],[other,next],[owner,background]]);
+ assert(!f.events.some(event=>event.method==='studio/cliRuntimeRequired'));
+}));
+
 test('late CLI failure stays with its caller when foreground changes and other sessions remain independent',async t=>{
  let rejectBlank;
  const blank=new Promise((_resolve,reject)=>{rejectBlank=reject;});
