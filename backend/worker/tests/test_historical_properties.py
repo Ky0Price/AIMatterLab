@@ -3,6 +3,7 @@
 import ast
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from importlib.util import module_from_spec, spec_from_file_location
 import io
 import json
@@ -24,6 +25,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from studio_worker.compute.cluster import batch_script, private_copy_rows, resources
+from studio_worker.compute.registrations import RegistrationsMixin
 from studio_worker.infrastructure.store import Store
 from studio_worker.tools.adapters import Adapter, run_process_env
 from studio_worker.tools import environment_api
@@ -36,7 +38,7 @@ import test_environment_api as environment_fixture
 import test_environment_api_public_driver as public_driver_fixture
 import test_source_read_recovery as source_fixture
 from studio_worker.transport import mcp
-from studio_worker.transport.routes import parse_gpu_rows
+from studio_worker.transport.routes import dispatch, parse_gpu_rows
 from studio_worker.transport.runtime_projection import result_for_agent
 from studio_worker.transport.task_schema import validate_task
 import test_scheduler_isolation as scheduler_fixture
@@ -54,6 +56,54 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_65556652_legacy_form_save_keeps_the_saved_roadmap(self):
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index), tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:
+                store = Store(directory)
+                cleanup.callback(store.db.close)
+                task_id = f"workflow-{index}"
+                temperature = rng.randint(200, 600)
+                roadmap = {"graph_revision": rng.randint(1, 60), "goals": [{"id": f"goal-{index}"}]}
+                store.put("task-parameters", {
+                    "id": task_id, "parameters": {"obsolete": index}, "roadmap": roadmap,
+                })
+                update = {"task_id": task_id, "name": "Existing workflow", "parameters": {"temperature": temperature},
+                          "steps": [], "missing_fields": []}
+                result = dispatch(SimpleNamespace(store=store), "POST", "/api/tasks/present", update, admin=True)
+                self.assertEqual(result["parameters"], {"temperature": temperature})
+                saved = store.get("task-parameters", task_id)
+                self.assertEqual(saved["parameters"], {"temperature": temperature})
+                self.assertEqual(saved.get("roadmap"), roadmap)
+
+    def test_a29aae59_project_policy_validation_and_commit_hold_the_same_store_lock(self):
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index), tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:
+                store = Store(directory)
+                cleanup.callback(store.db.close)
+                project = {"id": f"project-{index}", "name": "Fixture project",
+                           "policy": {"engines": ["installation.check"], "gpus": [rng.randint(0, 7)],
+                                      "max_seconds": rng.randint(1, 180), "input_roots": [directory]}}
+                observations = []
+
+                def concurrent_access():
+                    entered = store.lock.acquire(blocking=False)
+                    if entered:
+                        store.lock.release()
+                    return entered
+
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    def validate(candidate):
+                        self.assertEqual(candidate["id"], project["id"])
+                        observations.append(pool.submit(concurrent_access).result(timeout=5))
+
+                    service = RegistrationsMixin()
+                    service.store = store
+                    service.clusters = SimpleNamespace(validate_project_policies=validate)
+                    dispatch(service, "POST", "/api/projects", project, admin=True)
+                    self.assertEqual(observations, [False])
+                    self.assertTrue(pool.submit(concurrent_access).result(timeout=5))
+                self.assertEqual(store.get("project", project["id"])["policy"]["gpus"], project["policy"]["gpus"])
+
     def test_65556652_cpu_only_process_environment_clears_inherited_gpu_visibility(self):
         for seed, index, rng in generated():
             with self.subTest(seed=seed, case=index):

@@ -60,6 +60,52 @@ test('owner lookups reflect updates, rollback, deletion and changes from another
  }finally{other.db.close();}
 });
 
+test('conversation deletion uses the owned database keys despite misleading payload IDs and legacy owner encodings',async t=>{
+ const {catalog}=fixture(t),publish=[],records=new TaskRecords(catalog,event=>publish.push(event));
+ const indexed=catalog.statements.tasksForConversation;
+ await checkGenerated(({index,integer,pick})=>{
+  catalog.db.exec('DELETE FROM records; DELETE FROM record_recovery');
+  publish.length=0;
+  const provider=pick(['codex','deepseek','kimi','compatible','qwen']);
+  const foreignProvider=provider==='codex'?'deepseek':'codex';
+  const threadId=pick(['original','alpha:β','🧪','with\u0000zero','lone\uD800surrogate']);
+  const conversation={id:key(provider,threadId),provider,threadId,name:'Delete this conversation',titleVersion:1};
+  const other={id:key(foreignProvider,threadId),provider:foreignProvider,threadId,name:'Keep this conversation',titleVersion:1};
+  const count=integer(1,8);
+  const owned=Array.from({length:count},(_,i)=>'owned-'+i);
+  const foreign=Array.from({length:count},(_,i)=>'foreign-'+i);
+  const insert=(id,value)=>catalog.statements.put.run('agent-task',id,value);
+  if(index%3===1)delete catalog.statements.tasksForConversation;
+  else catalog.statements.tasksForConversation=indexed;
+  catalog.transaction(()=>{
+   catalog.put('conversation',conversation.id,conversation);
+   catalog.put('conversation',other.id,other);
+   catalog.put('conversation-bookmarks',conversation.id,{saved:[1]});
+   for(let i=0;i<count;i++){
+    const unrelated={id:foreign[i],provider:foreignProvider,threadId,parameters:{keep:i}};
+    const task={id:foreign[i],provider,threadId,parameters:{owned:i}};
+    catalog.put('agent-task',foreign[i],unrelated);
+    if(i%2===0){
+     insert(owned[i],'{\"provider\":'+JSON.stringify(foreignProvider)+','+JSON.stringify(task).slice(1));
+    }else catalog.put('agent-task',owned[i],task);
+   }
+   catalog.put('agent-task','unbound',{id:'unbound',provider});
+   insert('damaged','{');
+  });
+  const all=()=>catalog.db.prepare("SELECT id,data FROM records WHERE kind='agent-task' ORDER BY id").all();
+  const survivors=all().filter(row=>!owned.includes(row.id));
+  const deleted=records.remove(conversation.id);
+  assert.deepEqual(deleted,{id:conversation.id,provider,threadId,taskIds:owned});
+  assert.deepEqual(all(),survivors);
+  assert.equal(catalog.get('conversation',conversation.id),null);
+  assert.equal(catalog.get('conversation-bookmarks',conversation.id),null);
+  assert.deepEqual(catalog.get('conversation',other.id),other);
+  assert.equal(catalog.recovery().find(row=>row.id==='damaged')?.kind,'agent-task');
+  assert.deepEqual(records.remove(conversation.id),deleted);
+  assert.deepEqual(publish,[{method:'studio/conversationDeleted',provider,params:deleted}]);
+ });
+});
+
 test('a pre-index catalog reopens with both lookups and damaged-record recovery intact',t=>{
  const {root,catalog}=fixture(t);
  catalog.db.exec('DROP INDEX agent_task_owner');

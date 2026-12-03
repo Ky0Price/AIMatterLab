@@ -1,10 +1,10 @@
 // Isolated current React components + mock IPC. No native or scientific acceptance.
+import {bundledPlaywright} from './fixtures/playwright.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {createServer} from 'vite';
-const {chromium}=await import(pathToFileURL(process.env.STUDIO_PLAYWRIGHT_MODULE||path.resolve(path.dirname(process.execPath),'../node_modules/playwright/index.mjs')).href);
+const {chromium}=await bundledPlaywright();
 const out=path.resolve('validation/local/frontend-source-recovery');await fs.mkdir(out,{recursive:true});
 await fs.writeFile(path.join(out,'harness.html'),`<html><body><div id="root"></div><script type="module">
 import React,{useState,useRef} from'react';import{createRoot}from'react-dom/client';

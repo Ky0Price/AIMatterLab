@@ -1,10 +1,10 @@
 // Current React components with synthetic IPC only. No native or scientific acceptance.
+import {bundledPlaywright} from './fixtures/playwright.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {createServer} from 'vite';
-const {chromium}=await import(pathToFileURL(process.env.STUDIO_PLAYWRIGHT_MODULE||path.resolve(path.dirname(process.execPath),'../node_modules/playwright/index.mjs')).href);
+const {chromium}=await bundledPlaywright();
 const out=path.resolve('validation/local/frontend-read-state-regression');await fs.mkdir(out,{recursive:true});
 await fs.writeFile(path.join(out,'harness.html'),`<html><body><div id="root"></div><script type="module">
 import React,{useState,useLayoutEffect}from'react';import{createRoot}from'react-dom/client';import {ToastProvider} from '/frontend/ui/Toast.tsx';
@@ -66,7 +66,7 @@ try{
  for(const mode of ['deployment','task']){
   await check(mode+' current error visible once, never an unknown write',mode,async page=>{
    await page.waitForFunction(()=>window.fixture.pending.length>0);await page.evaluate(()=>window.fixture.pending.find(p=>p.method==='task.localReview.status').reject(Error('Synthetic owner or transport failure')));
-   if(mode==='deployment')await showReviewDetails(page);
+   // The current error is an alert directly on the page, including before any optional details are opened.
    const notice=page.getByTestId('local-review-status');await notice.filter({hasText:'Synthetic owner or transport failure'}).waitFor();assert.equal(await notice.getAttribute('role'),'alert');assert.equal((await page.locator('body').innerText()).split('无法核对当前人工输入复核状态').length-1,1);
    if(mode==='deployment')assert(await page.getByTestId('prepare-deployment').isEnabled(),'a failed optional review read must not prevent preparation');
    const n=await count(page);await page.waitForTimeout(100);assert.equal(await count(page),n);

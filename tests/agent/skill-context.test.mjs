@@ -50,6 +50,33 @@ test('Generated source overlay attaches exact public parent and validated privat
  }finally{f.cleanup();}
 });
 
+test('37697805: the Windows guideline migration keeps the original private overlay provenance',async()=>{
+ const f=fixture();
+ try{
+  const historical=fs.readFileSync(path.join(cwd,'tests/fixtures/compute-workflow-provenance-legacy.txt'),'utf8');
+  const parent=path.join(f.bundle,'studio-compute-workflow','SKILL.md');
+  const oldHash=createHash('sha256').update(historical.replaceAll('\n','\r\n')).digest('hex');
+  fs.writeFileSync(parent,historical);
+  const privateRoot=overlay(f),entry=path.join(privateRoot,'SKILL.md'),provenance=path.join(privateRoot,'provenance.json');
+  const selection=localSkills([privateRoot])[0];
+  const original=fs.readFileSync(entry,'utf8').replaceAll('../../../agent/builtin-skills/','../../../agents/skills/');
+  fs.writeFileSync(entry,original);
+  const read=()=>selectedSkillContext(args(f,selection,{privateRoot}));
+  await checkGenerated(async ({index,integer,pick})=>{
+   mutateJson(provenance,value=>{value.portable_skill_sha256=oldHash;value.created_at=new Date(Date.UTC(2025,1,1,index,integer(0,59))).toISOString();});
+   const recorded=fs.readFileSync(provenance);
+   try{
+    const result=await read();
+    assert.equal(result.attachments.filter(row=>row.kind==='private-data').length,2);
+    assert.deepEqual(fs.readFileSync(provenance),recorded);
+    if(pick([true,false]))fs.appendFileSync(parent,'\nDifferent guide '+index+'.\n');
+    else mutateJson(provenance,value=>{value.portable_skill_sha256='f'.repeat(64);});
+    await assert.rejects(read(),error=>error.code==='invalid_or_stale_provenance');
+   }finally{fs.writeFileSync(parent,historical);}
+  });
+ }finally{f.cleanup();}
+});
+
 test('Existing overlays retain their exact legacy parent and the one recorded CRLF-to-LF provenance migration',async()=>{
  const f=fixture();try{
   // The migration grants exactly one historical byte transformation, not every

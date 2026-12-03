@@ -227,8 +227,18 @@ export class Catalog {
     return this.#decodeList(kind,this.statements.list.all(kind),(task,row)=>[row.id,row.data,sourceId(task)]);
   }
   tasksForConversation(provider,threadId) {
-    const rows=this.statements.tasksForConversation?.all(provider,threadId,provider,threadId);
+    const rows=this.#taskRowsForConversation(provider,threadId);
     return rows&&this.#decodeList('agent-task',rows);
+  }
+  taskKeysForConversation(provider,threadId) {
+    const rows=this.#taskRowsForConversation(provider,threadId)??this.statements.list.all('agent-task');
+    // A payload ID may disagree with the stored key. Delete only rows owned by this conversation.
+    return this.#decodeList('agent-task',rows,(task,row)=>task.provider===provider&&task.threadId===threadId?row.id:null)
+      .filter(key=>key!==null);
+  }
+  #taskRowsForConversation(provider,threadId) {
+    if(!provider.isWellFormed()||!threadId.isWellFormed())return undefined;
+    return this.statements.tasksForConversation?.all(provider,threadId,provider,threadId);
   }
   taskOwnersCovered(hasOwner) {
     // JSON containers become text in SQLite, and lone UTF-16 surrogates
