@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import vm from 'node:vm';
 
 const preload=fs.readFileSync(new URL('../../desktop/preload.cjs',import.meta.url),'utf8');
@@ -77,6 +78,21 @@ test('a pending native paste cannot cross a changed focus, draft or editing posi
   assert.equal(f.timers.size,0);
  }
 });
+
+test('4de96034: composer context-menu paste preserves selection and accepts only the still-owned editing surface',()=>checkGenerated(async ({integer,pick,index})=>{
+ const f=fixture(),start=integer(0,8),end=integer(start,15);
+ f.input.selectionStart=start;f.input.selectionEnd=end;f.input.dataset.composerPaste=`draft-${index}`;
+ const {event,pending}=f.click();
+ assert.equal(event.prevented,true);assert.deepEqual([f.input.selectionStart,f.input.selectionEnd],[start,end]);
+ const change=pick(['none','scope','selection','text','blur']);
+ if(change==='scope')f.input.dataset.composerPaste=`replaced-${index}`;
+ if(change==='selection')f.input.selectionEnd=end+1;
+ if(change==='text')f.input.value+=`changed ${index}`;
+ if(change==='blur')f.input.listeners.get('blur')();
+ f.commands[0](true);await pending;
+ assert.equal(f.deliver().prevented,change==='none'?undefined:true);
+ assert.equal(f.timers.size,0);assert.equal(f.commands.length,1);
+}));
 
 test('an explicit keyboard paste works while the previous composer target is invalid',async()=>{
  const f=fixture(),{pending}=f.click(),other={};

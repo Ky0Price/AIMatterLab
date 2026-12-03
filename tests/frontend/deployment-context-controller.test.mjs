@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deploymentFixture,deploymentHarness} from "../helpers/deployment-diagnostic-hooks.mjs";
 import {deferred} from "../helpers/agent-hooks.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const reads=h=>h.calls.filter(call=>call.method==='task.deployment.context');
 const writes=h=>h.calls.filter(call=>['task.deployment.draft','task.deployment.save','task.deployment.prepare','task.execute','worker.connect','compute.connection.connect','agent.rpc'].includes(call.method));
@@ -47,6 +48,24 @@ test('manual context reread supersedes a pending read without a late failure rep
  const pending=deferred();let count=0;const h=deploymentHarness({override:(method,data,standard)=>method==='task.deployment.context'&&++count===1?pending.promise:standard(method,data)});
  await h.flush();retry(h).props.onClick();await h.flush();assert(choices(h).includes('Research environment A'));pending.reject(Error('old context read failed'));await h.flush();assert.throws(()=>state(h),/not found/);assert.equal(reads(h).length,2);assert.deepEqual(writes(h),[]);assert.deepEqual(h.externalErrors,[]);h.unmount();
 });
+
+test('34e81527: a superseding manual deployment read keeps its result after the prior read fails or returns a mismatched task',()=>checkGenerated(async ({pick,index})=>{
+ const stale=deferred();let previous,readsStarted=0;
+ const h=deploymentHarness({override:async(method,data,standard)=>{
+  const result=await standard(method,data);
+  if(method!=='task.deployment.context')return result;
+  if(++readsStarted===1){previous=result;return stale.promise;}
+  return {...result,environments:result.environments.map(row=>({...row,name:`Current ${index}`}))};
+ }});
+ try{
+  await h.flush();retry(h).props.onClick();await h.flush();
+  assert(choices(h).includes(`Current ${index}`));
+  if(pick([true,false]))stale.reject(Error('Original read failed'));
+  else stale.resolve({...previous,taskId:`foreign-${index}`,environments:[]});
+  await h.flush();assert(choices(h).includes(`Current ${index}`));assert.equal(execute(h).props.disabled,false);
+  assert.deepEqual(writes(h),[]);assert.deepEqual(h.externalErrors,[]);
+ }finally{stale.resolve(previous);h.unmount();}
+}));
 
 test('late context success after a worker gate closes cannot release deployment controls',async()=>{
  const pending=deferred();let answer;const h=deploymentHarness({override:async(method,data,standard)=>{if(method==='task.deployment.context'){answer=await standard(method,data);return pending.promise;}return standard(method,data);}});

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initialBottomExpanded,conversationMatches,computeProjectForSelection,toolGroups,unifiedJobs,filterJobs,boundJobConversation} from "../../frontend/app/workspace-shell.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 test('chat input workspace filters jobs by its explicit compute binding, preserving deliberate unrelated selections',()=>{
  const task={projectId:'draft',authoring:{projectId:'draft'},deployment:{config:{projectId:'compute-old'}},deploymentDraft:{config:{projectId:'compute-new'}}};
@@ -59,3 +60,16 @@ test('run return requires exact kind/id plus owning task/provider/thread and rej
  assert.equal(boundJobConversation(jobs[1],[task],[conversation,{...conversation,id:'duplicate'}]),null);
  assert.equal(boundJobConversation(jobs[1],[{...task,artifacts:[],deployment:{prepared:{artifactId:'same'}}}],[conversation]),null);
 });
+
+test('c12be0b5: equal run IDs from different workers return only the owning source conversation',()=>checkGenerated(({integer,pick,index})=>{
+ const location=pick(['cluster','local']),kind=location==='cluster'?'cluster-run':'run',project=`project-${index}`;
+ const job={location,run:{id:`run-${index}`,project_id:project}}, count=integer(2,8);
+ const tasks=Array.from({length:count},(_,i)=>({id:`flow-${i}`,provider:pick(['codex','kimi','qwen']),
+  threadId:`thread-${i}`,workerSourceId:`service-${i}`,artifacts:[{id:job.run.id,kind}]}));
+ const conversations=tasks.map(({id,provider,threadId})=>({id:`${provider}:${threadId}`,taskId:id,provider,threadId}));
+ const selected=pick(tasks),owner=conversations.find(row=>row.taskId===selected.id);
+ assert.equal(boundJobConversation(job,tasks,conversations,selected.workerSourceId),owner);
+ assert.equal(boundJobConversation(job,tasks,conversations,'foreign-worker'),null);
+ assert.equal(boundJobConversation(job,tasks,conversations,undefined),null);
+ assert.equal(boundJobConversation(job,tasks,[...conversations,{...owner,id:`duplicate-${index}`}],selected.workerSourceId),null);
+}));

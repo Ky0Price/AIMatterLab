@@ -102,6 +102,14 @@ function app(source,root){
  catalog.put=(type,...args)=>{
   const start=performance.now();try{return put(type,...args);}finally{if(type===kind)entry('catalogTranscriptPut',start);}
  };
+ if(typeof catalog.readDshTranscript==='function'){
+  const readTranscript=catalog.readDshTranscript.bind(catalog);
+  catalog.readDshTranscript=(...args)=>{
+   const start=performance.now(),result=readTranscript(...args);
+   entry(result.checkpoint?'catalogTranscriptCheckpointRead':'catalogTranscriptFallbackRead',start);
+   return result;
+  };
+ }
  if(typeof catalog.putDshTurn==='function'){
   const writeTurn=catalog.putDshTurn.bind(catalog);
   catalog.putDshTurn=(...args)=>{

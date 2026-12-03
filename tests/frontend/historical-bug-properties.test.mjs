@@ -5,6 +5,9 @@ import {enqueueSshGuide,takeQueuedSshGuide} from '../../frontend/app/ssh-guide-q
 import {createComposerDrafts} from '../../frontend/features/conversations/composer-drafts.mjs';
 import {messageMarkup} from '../../frontend/features/conversations/message-markup.mjs';
 import {createDiagnosticJournal, diagnosticContext, diagnosticCurrent} from '../../frontend/features/diagnostics/ui-diagnostics.mjs';
+import {diagnosticRepairRequest} from '../../frontend/features/diagnostics/repair-request.mjs';
+import {parseChartData} from '../../frontend/ui/chart-data.mjs';
+import {resumedEffort} from '../../frontend/features/conversations/resume-effort.mjs';
 import {appendLogChunks, logText} from '../../frontend/features/runs/log-buffer.mjs';
 import {runContinuation} from '../../frontend/features/runs/run-continuation.mjs';
 import {DeploymentOutbox} from '../../frontend/features/workflows/deployment-draft.mjs';
@@ -19,6 +22,45 @@ import {toolWorkflowsHarness, workflowRead} from '../helpers/tool-workflows-comp
 
 const treeNodes = node => Array.isArray(node) ? node.flatMap(treeNodes) : node && typeof node === 'object' ? [node, ...treeNodes(node.props?.children)] : [];
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+test('32084ff5: a restored provider keeps its explicit supported effort and falls back only to an advertised choice',()=>checkGenerated(({pick,index})=>{
+ const values=['low','medium','high','xhigh'],selected=pick(values),other=values.find(value=>value!==selected);
+ const provider=pick(['codex','kimi','qwen']),foreign=provider==='codex'?'kimi':'codex';
+ const model={supportedReasoningEfforts:[selected,other].map(reasoningEffort=>({reasoningEffort})),defaultReasoningEffort:other};
+ const settings={provider,preferences:{[provider]:selected,[foreign]:other},model,serverEffort:other};
+ const before=structuredClone(settings);
+ assert.equal(resumedEffort(settings),selected);assert.deepEqual(settings,before);
+ settings.preferences[provider]=`unsupported-${index}`;
+ assert.equal(resumedEffort(settings),other);
+ settings.serverEffort=`unsupported-server-${index}`;
+ assert.equal(resumedEffort(settings),other);
+ settings.model={supportedReasoningEfforts:[],defaultReasoningEffort:other};
+ assert.equal(resumedEffort(settings),'');
+}));
+
+test('74b791c3: raw chart series retain actual source rows and leave reported missing values empty',()=>checkGenerated(({integer,pick,index})=>{
+ const count=integer(3,12),header=['step',`energy-${index}, raw`,`force-${index}`],sep=pick(['\r\n','\n']);
+ const values=Array.from({length:count},(_,i)=>[i*integer(1,8),integer(-800,800),i===0?10:pick([null,integer(-50,50)])]);
+ const input=[`step,"${header[1]}",${header[2]}`, ...values.map(row=>row.map(value=>value===null?'NaN':value).join(','))].join(sep);
+ const result=parseChartData(input,`D:\\output\\column-${index}.csv`);
+ assert.deepEqual(result.rows.map(row=>row.values),values);assert.equal(result.xLabel,header[0]);
+ assert.deepEqual(result.series.map(row=>row.name),header.slice(1));
+ assert.deepEqual(result.series[1].points,values.map(([x,,y],i)=>({x,y,rowIndex:i,sourceLine:i+2})));
+ assert.equal(result.missingValues,values.filter(row=>row[2]===null).length);
+}));
+
+test('35882d7d: repair requests keep the task and original run identities and bound the evidence attached to the existing chat',()=>checkGenerated(({integer,pick,index})=>{
+ const provider=pick(['codex','kimi','qwen']),threadId=`chat-${index}`,taskId=`owned-${index}`,runId=`run-${index}`;
+ const task={id:taskId,provider,threadId,parameterRevision:integer(1,50),parameters:{temperature:integer(100,800)}};
+ const record={id:`diagnostic-${index}`,context:{taskId,provider,threadId,runId},raw:'Observed status: '+'x'.repeat(integer(12_050,14_000))};
+ const matched=pick([true,false]),run={id:matched?runId:`foreign-run-${index}`,status:'unknown',error:`deliberate marker ${index}`};
+ const request=diagnosticRepairRequest(record,task,run);
+ assert.deepEqual([request.taskId,request.provider,request.threadId],[taskId,provider,threadId]);
+ const evidence=JSON.parse(request.text.split('\n\n').at(-1));
+ assert.equal(evidence.runDetailsLoaded,matched);assert.equal(evidence.run?.id,matched?runId:undefined);
+ assert(!request.text.includes(`foreign-run-${index}`));assert(request.text.length<29_000);
+ assert.equal(diagnosticRepairRequest(record,{...task,[pick(['id','threadId','provider'])]:'unrelated'},run),null);
+}));
 
 test('54d121d5: compact tool summaries preserve every activity and its order across visible replies', () => checkGenerated(async ({integer,pick,index})=>{
   const count=integer(2,6), turn=`turn-${index}`, id=`compact-chat-${index}`;

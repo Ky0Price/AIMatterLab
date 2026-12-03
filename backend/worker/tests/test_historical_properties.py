@@ -1,5 +1,7 @@
 """Reproducible properties for historical worker fixes at their production entry points."""
 
+import base64
+import io
 import json
 from hashlib import sha256
 import os
@@ -11,6 +13,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from studio_worker.compute.cluster import batch_script, private_copy_rows, resources
@@ -26,7 +29,9 @@ import test_source_read_recovery as source_fixture
 from studio_worker.transport import mcp
 from studio_worker.transport.routes import parse_gpu_rows
 from studio_worker.transport.runtime_projection import result_for_agent
+from studio_worker.transport.task_schema import validate_task
 import test_scheduler_isolation as scheduler_fixture
+import test_execution_findings as export_fixture
 
 
 def generated():
@@ -40,6 +45,56 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_d0e1fca2_legacy_prose_blockers_are_distinct_from_typed_parameter_keys(self):
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                field = {'key': 'md.temperature', 'label': 'Temperature', 'type': 'number', 'required': True}
+                items = [f'等待确认第 {index} 项的温度与单位。', 'md.structure_file', '确认采样步数？']
+                rng.shuffle(items)
+                draft = {'task_id': f'task-{index}', 'name': 'Workflow fixture',
+                         'steps': [{'id': 'md', 'title': 'MD', 'fields': [field]}],
+                         'parameters': {'md': {'temperature': rng.randint(100, 800)}}, 'missing_fields': items}
+                before = json.dumps(draft, sort_keys=True)
+                validate_task(draft)
+                self.assertEqual(json.dumps(draft, sort_keys=True), before)
+                with self.assertRaisesRegex(ValueError, 'Invalid missing requirement'):
+                    validate_task({**draft, 'missing_fields': items + [rng.choice([' ', 'x' * 2001, None, 12])]})
+                field['key'] = items[0] if items[0] != 'md.structure_file' else items[1]
+                with self.assertRaisesRegex(ValueError, 'Invalid field key'):
+                    validate_task(draft)
+
+    @unittest.skipIf(os.name == 'nt', 'Native Windows cannot reproduce the POSIX snapshot identity used by the worker')
+    def test_a8639708_reproduction_archive_uses_persisted_check_and_exact_log_bytes(self):
+        fixture = export_fixture.ExecutionFindings()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        self.addCleanup(fixture.doCleanups)
+        executable = fixture.root / 'fixture-python.exe'
+        executable.write_bytes(b'inert executable identity for archive preparation')
+        executable.chmod(0o755)
+        fixture.environment = fixture.service.register_environment({'name': 'archive fixture', 'executables': {'python': str(executable)}})
+        project = fixture.service.store.get('project', fixture.project['id'])
+        project['policy']['environments'].append(fixture.environment['id'])
+        fixture.service.store.put('project', project)
+        run = fixture.prepare()
+        output = Path(run['directory']) / 'execution-check.json'
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                observed, log_status = rng.choice([('passed', 'failed'), ('failed', 'passed')])
+                log = json.dumps({'status': log_status, 'observed_in_log': index}).encode()
+                output.write_bytes(log)
+                check = {'status': observed, 'required': True, 'checked_at': rng.randint(1, 10_000),
+                         'message': f'persisted observation {index}'}
+                fixture.service.store.update(run, execution_check=check)
+                bundle = fixture.service.export(run['id'])
+                with zipfile.ZipFile(io.BytesIO(base64.b64decode(bundle['base64']))) as archive:
+                    manifest = json.loads(archive.read('reproduction.json'))
+                    self.assertEqual(manifest['execution']['execution_check'], check)
+                    self.assertEqual(archive.read(output.name), log)
+                    receipt = next(row for row in manifest['included_files'] if row['path'] == output.name)
+                    self.assertEqual(receipt['sha256'], sha256(log).hexdigest())
+                    self.assertEqual(manifest['run'], run['id'])
+
     def test_5d01f16d_public_driver_selectors_return_exact_observed_excerpts_in_request_order(self):
         fixture = public_driver_fixture.PublicDriverContract()
         fixture.setUp()

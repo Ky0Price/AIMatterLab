@@ -14,6 +14,7 @@ import {attachmentLimits} from '../../contracts/agent/chat-attachments.mjs';
 const KIND='deepseek-dsh-history',SCHEMA=1;
 const textOf=content=>(content||[]).filter(v=>v.type==='text'&&typeof v.text==='string').map(v=>v.text).join('\n');
 const safeId=id=>typeof id==='string'&&id.length>0&&id.length<=200&&!/[\x00-\x1f]/.test(id);
+const sameSecrets=(previous,current)=>previous.length===current.length&&previous.every((secret,index)=>secret===current[index]);
 const prefix='mcp__gpusampling__';
 function markUnconfirmedTools(turn){
  const missing=(turn.items||[]).filter(item=>item.type==='mcpToolCall'&&(['inProgress','proposed'].includes(item.status)||
@@ -58,10 +59,12 @@ export function dshPublicThread(session,provider,catalog){
  return {id:session.id,provider,name:session.name||'',preview:session.name||'',turns,updatedAt:session.updatedAt};
 }
 export function markInterruptedDshTurns(turns){
+ let changed=false;
  for(const turn of turns||[]){
-  if(turn.status==='inProgress'){turn.status='failed';turn.error={message:'Previous reply was interrupted; it was not automatically replayed.'};}
-  if(['completed','failed','cancelled'].includes(turn.status))markUnconfirmedTools(turn);
+  if(turn.status==='inProgress'){turn.status='failed';turn.error={message:'Previous reply was interrupted; it was not automatically replayed.'};changed=true;}
+  if(['completed','failed','cancelled'].includes(turn.status)&&markUnconfirmedTools(turn).length)changed=true;
  }
+ return changed;
 }
 export function dshLegacyContext(turns){
  const rows=[];
@@ -269,8 +272,7 @@ export class DshBridge extends EventEmitter{
   const append=previous&&previous.checkpoint.length===history?.length-1&&previous.last===history.at(-2);
   const replace=previous&&previous.checkpoint.length===history?.length&&previous.last===turn;
   let checkpoint=null;
-  if(turn&&turn===history?.at(-1)&&(append||replace)&&revision!=null&&previous.checkpoint.revision===revision&&
-    previous.secrets.length===secrets.length&&previous.secrets.every((secret,index)=>secret===secrets[index])){
+  if(turn&&turn===history?.at(-1)&&(append||replace)&&revision!=null&&previous.checkpoint.revision===revision&&sameSecrets(previous.secrets,secrets)){
    checkpoint=this.catalog.putDshTurn?.(this.historyKind,s.id,sanitizeProtocolTranscript({...s,turns:[turn]},secrets),previous.checkpoint,append);
   }
   if(checkpoint==null){
@@ -287,22 +289,32 @@ export class DshBridge extends EventEmitter{
   if(item)this.event('studio/toolReceipt',{threadId:session.id,turnId:turn.id,item:applySubmitObservation(item,this.provider,session.id,turn,this.catalog)});
  }
  publicThread(s){return this.cleanProtocol(dshPublicThread(s,this.provider,this.catalog));}
+ readStoredTranscript(id){
+  if(!this.catalog.readDshTranscript)return {value:this.catalog.get(this.historyKind,id)};
+  const secrets=this.transcriptSecrets();
+  return {...this.catalog.readDshTranscript(this.historyKind,id,secrets),secrets};
+ }
  session(id){
   if(!safeId(id))throw Error('Invalid DeepSeek conversation');let s=this.sessions.get(id);if(s)return s;
-  s=this.catalog.get(KIND,id);
+  const saved=this.readStoredTranscript(id);s=saved.value;
   if(s){if(s.id!==id||s.schemaVersion!==SCHEMA||s.harness!=='dsh')throw Error('Unsupported DeepSeek Harness conversation version');}
   else{
    const rawOld=this.catalog.get('deepseek-history',id);if(!rawOld)throw Error('Unknown DeepSeek conversation');const old=this.cleanProtocol(rawOld);this.catalog.put('deepseek-history',id,old);
    s={schemaVersion:SCHEMA,harness:'dsh',id,nativeId:randomUUID(),nativeStarted:false,legacyContextPending:true,name:old.name||'',model:old.model,effort:old.effort==='none'?'off':old.effort,turns:structuredClone(old.turns||[]),updatedAt:old.updatedAt||Date.now(),migration:{from:'studio-api-loop',version:1}};
   }
-  return this.restoreSession(s);
+  return this.restoreSession(s,saved);
  }
- restoreSession(value){
-  const session=this.cleanProtocol(value);
+ restoreSession(value,{checkpoint,secrets}={}){
+  const reusable=checkpoint&&sameSecrets(secrets,this.transcriptSecrets());
+  const session=reusable?value:this.cleanProtocol(value);
   // The live MCP lease supplies workflow scope, including for old histories.
+  const hasOldContext=Object.hasOwn(session,'toolContext');
   delete session.toolContext;
-  markInterruptedDshTurns(session.turns);
-  this.sessions.set(session.id,session);this.save(session);return session;
+  const repaired=markInterruptedDshTurns(session.turns);
+  this.sessions.set(session.id,session);
+  if(reusable&&!hasOldContext&&!repaired)this.#savedTranscripts.set(session,{checkpoint,secrets,last:session.turns.at(-1)});
+  else this.save(session);
+  return session;
  }
  async ensureSession(s){
   if(this.loaded.has(s.id))return;

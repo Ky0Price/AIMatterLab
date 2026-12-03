@@ -1,45 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {aimlabToolPackageShape, validateAimlabTools} from '../../contracts/tools/aimlab-tools.mjs';
-
-function manifest() {
-  return {
-    schema_version: 1,
-    id: 'demo-tool',
-    name: 'Demo tool',
-    environment: {hardware: 'cpu', requirements: ['Python 3'], parallelism: {supported: ['serial']}},
-    functions: [{
-      id: 'demo.run',
-      name: 'Demo run',
-      description: 'Run the demo program',
-      entrypoint: 'tool.py',
-      inputs: [],
-      outputs: [{
-        id: 'result',
-        type: 'file',
-        format: 'json',
-        description: 'JSON receipt',
-        required: true,
-        display: {priority: 100, advanced: false, reason: 'Main result'}
-      }],
-      parameters: [],
-      operation: {command: ['{python}', '{entrypoint}'], failure_handling: 'Inspect the receipt and logs before retrying.'},
-      tests: ['basic']
-    }],
-    tests: {
-      cases: [{
-        id: 'basic',
-        function_id: 'demo.run',
-        directory: 'aimlab-tools/tests/basic',
-        instructions: 'aimlab-tools/tests/basic/README.md',
-        entrypoint: 'aimlab-tools/tests/basic/run-test.py',
-        resources: [],
-        expected_outputs: [{path: 'receipt.json', format: 'json', description: 'JSON receipt written by the wrapper.'}],
-        pass_criteria: ['Exit code 0', 'receipt.json parses']
-      }]
-    }
-  };
-}
+import {aimlabManifest as manifest} from '../helpers/aimlab-tools-fixture.mjs';
 
 test('a valid internal declaration maps to the shared package contract', () => {
   const shape = aimlabToolPackageShape(manifest(), {commit: 'a'.repeat(40)});

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import {sanitizeProtocolTranscript} from '../../../contracts/agent/transcript-sanitizer.mjs';
+import {canonicalJsonMayNeedRedaction,sanitizeProtocolTranscript} from '../../../contracts/agent/transcript-sanitizer.mjs';
 const transcriptKind=kind=>/^(?:(?:compatible|deepseek)(?:-native|-legacy|-dsh)?-history|compatible-codex-thread|api-dsh-history|kimi-history|thread|agent-thread|conversation-context-history)$/.test(kind);
 // SQLite and JavaScript accept different JSON nesting depths. Index the normal
 // case, then let the existing decoder recover or validate exceptional rows.
@@ -28,10 +28,11 @@ function ensureOptionalOwnerIndex(db,definition){
   throw error;
  }
 }
-function transcriptRecord(kind,value){
+function transcriptRecord(kind,value,knownClean=false){
  if(!transcriptKind(kind))return value;
  const {id,threadId,thread_id,provider,...content}=value;
- return {...sanitizeProtocolTranscript(content,[],{kind}),...id!==undefined?{id}:{},...threadId!==undefined?{threadId}:{},...thread_id!==undefined?{thread_id}:{},...provider!==undefined?{provider}:{}};
+ const body=knownClean?content:sanitizeProtocolTranscript(content,[],{kind});
+ return {...body,...id!==undefined?{id}:{},...threadId!==undefined?{threadId}:{},...thread_id!==undefined?{thread_id}:{},...provider!==undefined?{provider}:{}};
 }
 function transcriptEdges(record){
  if(!Array.isArray(record.turns)||typeof record.toJSON==='function'||typeof record.turns.toJSON==='function')return null;
@@ -39,6 +40,23 @@ function transcriptEdges(record){
  const members=entries=>JSON.stringify(Object.fromEntries(entries)).slice(1,-1);
  const first=members(fields.slice(0,index)),last=members(fields.slice(index+1));
  return {opening:'{'+(first?first+',':'')+'"turns":[',closing:']'+(last?','+last:'')+'}'};
+}
+function transcriptCheckpoint(kind,id,record,size,revision){
+ const edges=transcriptEdges(record);
+ if(!edges)return null;
+ const offset=Buffer.byteLength(edges.opening),length=record.turns.length;
+ const tailBytes=length?Buffer.byteLength(JSON.stringify(record.turns.at(-1))??'null'):0;
+ return {kind,id,revision,offset,historyBytes:size-offset-Buffer.byteLength(edges.closing),tailBytes,size,length};
+}
+const recordObject=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+function boundedJsonDepth(value,depth=0){
+ if(value===null||typeof value!=='object')return true;
+ return depth<128&&Object.values(value).every(child=>boundedJsonDepth(child,depth+1));
+}
+function ordinaryDshRecord(value,id){
+ return value?.harness==='dsh'&&value.schemaVersion===1&&value.id===id&&Array.isArray(value.turns)&&
+   !['nativeTurns','legacyTurns','thread','turn','data','method'].some(key=>Object.hasOwn(value,key))&&
+   value.turns.every(turn=>recordObject(turn)&&(turn.items===undefined||Array.isArray(turn.items)&&turn.items.every(recordObject)))&&boundedJsonDepth(value);
 }
 export class Catalog {
   #utf8;
@@ -101,6 +119,22 @@ export class Catalog {
     const row = this.statements.get.get(kind,id);
     return row ? this.decode(kind,id,row.data) : null;
   }
+  readDshTranscript(kind,id,secrets){
+    const revision=this.#utf8?this.readRevision():null;
+    const row=this.statements.get.get(kind,id);
+    if(!row)return {value:null,checkpoint:null};
+    const {data}=row;
+    if(revision!=null&&!canonicalJsonMayNeedRedaction(data,secrets)){
+      try{
+        const value=JSON.parse(data);
+        if(ordinaryDshRecord(value,id)&&
+          JSON.stringify(transcriptRecord(kind,value,true))===data&&this.readRevision()===revision){
+          return {value,checkpoint:transcriptCheckpoint(kind,id,value,Buffer.byteLength(data),revision)};
+        }
+      }catch{ /* The ordinary decoder still owns damage reporting and recovery. */ }
+    }
+    return {value:this.decode(kind,id,data),checkpoint:null};
+  }
   readRevision() {
     // A transaction can see provisional changes which disappear after rollback.
     if(this.db.isTransaction!==false)return null;
@@ -128,12 +162,9 @@ export class Catalog {
   putDshTranscript(kind,id,data){
     if(!this.#utf8||this.db.isTransaction!==false){this.put(kind,id,data);return null;}
     return this.transaction(()=>{
-      const clean=this.put(kind,id,data),edges=transcriptEdges(clean);
-      if(!edges)return null;
+      const clean=this.put(kind,id,data);
       const {size}=this.statements.transcriptBytes.get(kind,id);
-      const offset=Buffer.byteLength(edges.opening),end=size-Buffer.byteLength(edges.closing);
-      const length=clean.turns.length,tailBytes=length?Buffer.byteLength(JSON.stringify(clean.turns.at(-1))??'null'):0;
-      return {kind,id,revision:this.#storageRevision(),offset,historyBytes:end-offset,tailBytes,size,length};
+      return transcriptCheckpoint(kind,id,clean,size,this.#storageRevision());
     });
   }
   putDshTurn(kind,id,projected,previous,append){

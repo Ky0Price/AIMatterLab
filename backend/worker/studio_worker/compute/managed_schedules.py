@@ -35,6 +35,7 @@ class ManagedSchedules:
         self.explicit_parent_inspect = object()
         self.explicit_parent_cancel = object()
         self._dispatching = set()
+        self._cancelling = set()
         self._manually_observing = {}
 
     def _read(self, source, schedule_id):
@@ -524,10 +525,18 @@ class ManagedSchedules:
             if child['status'] in TERMINAL_JOBS or not child.get('submit_attempted'):
                 return self._finish(row, {'status': child['status'] if child['status'] in TERMINAL_JOBS else 'skipped',
                                           'childId': child['id'], 'run': project_run(child)}, cancellation=cancellation)
-            active.update(phase='cancel_claimed', cancelAttemptedAt=self.clock(), nextCheckAt=None)
+            active.update(phase='cancel_claimed', cancelAttemptedAt=self.clock(), nextCheckAt=None, timedOut=timed_out)
             cancellation.update(status='unconfirmed', signalSent=None)
             row['cancellation'] = cancellation
             self._put(row, (ROUND, {**self.store.get(ROUND, active['id']), **active}))
+            self._cancelling.add(active['id'])
+        try:
+            self._send_cancellation(row, child, cancellation, timed_out)
+        finally:
+            with self.store.lock:
+                self._cancelling.discard(active['id'])
+
+    def _send_cancellation(self, row, child, cancellation, timed_out):
         try:
             self.service.clusters.cancel(child['id'], managed=self._cancel_token, timeout=12)
         except Exception:
@@ -544,7 +553,7 @@ class ManagedSchedules:
             with self.store.lock:
                 current = self._active(row)
                 active = current['active']
-                active.update(phase='verify_cancel', nextCheckAt=self.clock() + 5, timedOut=timed_out)
+                active.update(phase='verify_cancel', nextCheckAt=self.clock() + 5)
                 current['cancellation'] = {**cancellation, 'status': 'requested'}
                 self._put(current, (ROUND, {**self.store.get(ROUND, active['id']), **active}))
                 return
@@ -552,22 +561,27 @@ class ManagedSchedules:
                            'childId': child['id'], 'run': project_run(child)}, retain_child=True, cancellation=cancellation)
 
     def _verify_cancellation(self, row):
-        active = row['active']
+        clusters = self.service.clusters
         # No second signal. A lost confirmation leaves the exact child record
         # and reports uncertainty, including across a worker restart.
         with self.store.lock:
             current = self._active(row)
-            current['active'].update(phase='verify_cancel_claimed', nextCheckAt=None)
-            current['cancellation'] = {**current['cancellation'], 'status': 'unconfirmed'}
+            active = current['active']
+            cancellation = {**current['cancellation'], 'status': 'unconfirmed'}
+            if active['phase'] == 'cancel_claimed':
+                # Only the child receipt can say whether the original signal reached the scheduler.
+                child = clusters.raw(active['childId'])
+                cancellation['signalSent'] = (child.get('cancellation') or {}).get('signal_sent')
+                active.setdefault('timedOut', current['stopRequestedAt'] is None)
+            active.update(phase='verify_cancel_claimed', nextCheckAt=None)
+            current['cancellation'] = cancellation
             self._put(current)
-        clusters = self.service.clusters
         try:
             clusters.poll(active['childId'], managed=self._cancel_token, timeout=12)
         except Exception:
             pass
         child = clusters.raw(active['childId'])
         status = child['status']
-        cancellation = {**row['cancellation'], 'status': 'unconfirmed'}
         if status in TERMINAL_JOBS:
             cancellation['status'] = 'confirmed' if status == 'cancelled' else 'finished'
             return self._finish(row, {'status': 'timed_out' if active['timedOut'] else status,
@@ -594,7 +608,7 @@ class ManagedSchedules:
 
     def _maintain(self, row):
         active, now = row['active'], self.clock()
-        if active['phase'] in ('verify_cancel', 'verify_cancel_claimed'):
+        if active['phase'] in ('cancel_claimed', 'verify_cancel', 'verify_cancel_claimed'):
             return self._verify_cancellation(row)
         if row['stopRequestedAt'] is not None:
             return self._cancel_active(row)
@@ -608,19 +622,21 @@ class ManagedSchedules:
             return
         if child['status'] in ACTIVE_JOBS and now >= active['deadlineAt']:
             return self._cancel_active(row, timed_out=True)
+        observation_failed = False
         if child['status'] in ACTIVE_JOBS:
             try:
                 self.service.clusters.poll(child['id'], managed=self._poll_token, timeout=min(40, self._remaining(row)))
                 child = self.service.clusters.raw(active['childId'])
             except Exception:
-                self._finish(row, {'status': 'unknown', 'reason': 'child_observation_unavailable', 'childId': child['id']},
-                             retain_child=True)
-                return
+                observation_failed = True
         with self.store.lock:
             current = self._active(row)
             if current is None or current['stopRequestedAt'] is not None:
                 return
-            if child['status'] not in ACTIVE_JOBS:
+            if observation_failed:
+                self._finish(current, {'status': 'unknown', 'reason': 'child_observation_unavailable', 'childId': child['id']},
+                             retain_child=True)
+            elif child['status'] not in ACTIVE_JOBS:
                 result = {'status': child['status'], 'childId': child['id'], 'run': project_run(child), 'exit': child.get('exit')}
                 self._finish(row, result, retain_child=child['status'] == 'unknown')
             else:
@@ -669,9 +685,11 @@ class ManagedSchedules:
                 if row['id'] in skip:
                     continue
                 if active:
-                    # The pump lock excludes an in-process observation. A durable
-                    # read claim left by an interrupted controller can be repeated.
-                    check_at = now if active['phase'] == 'verify_cancel_claimed' else active['nextCheckAt']
+                    # Recover interrupted sends by observing only after the live sender is gone.
+                    # The pump lock already excludes an in-process verification read.
+                    interrupted = (active['phase'] in ('cancel_claimed', 'verify_cancel_claimed') and
+                                   active['id'] not in self._cancelling)
+                    check_at = now if interrupted else active['nextCheckAt']
                     if check_at is not None and check_at <= now:
                         candidates.append((check_at, row['id'], row))
                     continue

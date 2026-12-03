@@ -7,8 +7,7 @@ const KIND='api-dsh-history';
 function checkThreadId(id){
  if(typeof id!=='string'||!id||id.length>200||/[\x00-\x1f]/.test(id))throw Error('Invalid API conversation');
 }
-function storedSession(catalog,provider,id){
- const session=catalog.get(KIND,id);
+function checkedStoredSession(session,provider,id){
  if(session&&(session.id!==id||session.schemaVersion!==1||session.harness!=='dsh'||session.provider!==provider))throw Error('Unsupported API conversation record');
  return session;
 }
@@ -22,7 +21,7 @@ function legacySession(catalog,provider,id){
 /** A display projection of saved history needs neither a live provider nor its credentials. */
 export function readApiHistory(catalog,provider,id,{liveSession,secrets=[]}={}){
  checkThreadId(id);
- const session=liveSession||storedSession(catalog,provider,id)||legacySession(catalog,provider,id);
+ const session=liveSession||checkedStoredSession(catalog.get(KIND,id),provider,id)||legacySession(catalog,provider,id);
  const thread=sanitizeProtocolTranscript(dshPublicThread(session,provider,catalog),secrets);
  if(!liveSession)markInterruptedDshTurns(thread.turns);
  return {thread};
@@ -69,7 +68,8 @@ export class ApiModelBridge extends DshBridge{
  session(id){
   checkThreadId(id);
   let session=this.sessions.get(id);if(session){this.assertBinding(session);return session;}
-  session=storedSession(this.catalog,this.provider,id);if(session){this.assertBinding(session);return this.restoreSession(session);}
+  const saved=this.readStoredTranscript(id);
+  session=checkedStoredSession(saved.value,this.provider,id);if(session){this.assertBinding(session);return this.restoreSession(session,saved);}
   const legacy=legacySession(this.catalog,this.provider,id);
   const profile=this.profiles.list(this.provider).find(p=>p.baseUrl===legacy.apiEndpoint&&p.api==='openai-completions'&&p.models.some(v=>v.id===legacy.model));if(!profile)throw Error('请恢复旧对话的原 API 地址；不会将历史发送到新服务');
   session={schemaVersion:1,harness:'dsh',provider:this.provider,id,nativeId:randomUUID(),nativeStarted:false,legacyContextPending:true,name:legacy.name||'',model:apiModelKey(profile.id,legacy.model),profileId:profile.id,apiEndpoint:profile.baseUrl,apiProtocol:profile.api,turns:legacy.turns,updatedAt:legacy.updatedAt||Date.now()};return this.restoreSession(session);

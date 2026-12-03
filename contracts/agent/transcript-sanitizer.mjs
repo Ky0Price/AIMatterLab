@@ -1,7 +1,14 @@
 // One projection for model/provider text before it enters AIMatterLab history or UI.
 // Credentials remain private transport configuration, never transcript fields.
-const sensitiveKey=/^(?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|client[_-]?secret|private[_-]?key)$/i;
+const sensitiveFields='(?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|client[_-]?secret|private[_-]?key)';
+const sensitiveKey=new RegExp(`^${sensitiveFields}$`,'i');
+const possibleRedaction=new RegExp(String.raw`\\u|sk-|bearer|${sensitiveFields}`,'i');
 const transcriptSecrets=secrets=>secrets.filter(value=>typeof value==='string'&&value);
+// The caller must also prove that these bytes equal JSON.stringify of the parsed
+// record. Unicode escapes and unmatched credential code units take the full path.
+export function canonicalJsonMayNeedRedaction(data,secrets=[]){
+ return possibleRedaction.test(data)||transcriptSecrets(secrets).some(secret=>!secret.isWellFormed()||data.includes(JSON.stringify(secret).slice(1,-1)));
+}
 function redactKnown(text,secrets){
  for(const secret of secrets)text=text.replaceAll(secret,'[redacted]');
  return text;

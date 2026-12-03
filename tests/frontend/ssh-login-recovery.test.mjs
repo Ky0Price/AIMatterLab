@@ -197,6 +197,21 @@ test('a control timeout offers continuation on the original login while a proved
   assert(!rejected.h.find(node=>node.props?.['data-testid']==='ssh-login-continue'));
  }finally{rejected.h.unmount();}
 });
+
+test('819c94d2: an observed terminal exit keeps the original auth transcript but never treats it as a live login',()=>checkGenerated(async ({integer,index})=>{
+ const failed={...pending,revision:integer(2,250),status:'unavailable',authentication:'lost',retainedAuthOutput:true,error:{code:'ssh_master_unavailable'}};
+ const {h,postCount}=fixture({open:()=>failed});
+ try{
+  await h.flush();await h.tick(integer(1,3)*700);
+  const transcript=h.find(node=>node.type?.name==='ChannelTerminal');
+  assert.equal(transcript.props.connection.loginRequestId,pending.loginRequestId);
+  assert.equal(transcript.props.connection.revision,failed.revision);
+  assert.equal(transcript.props.connection.status,'unavailable');assert.equal(transcript.props.shell,undefined);
+  assert.equal(h.id('ssh-error-code').props.children,failed.error.code);
+  assert(h.id('ssh-login-retry'));assert(!h.find(node=>node.props?.['data-testid']==='ssh-login-continue'));
+  assert.equal(postCount(),0);assert.deepEqual(authorizationCalls(h),[]);
+ }finally{h.unmount();}
+}));
 test('a publish failure retains the exact human shell and can be retried without repeating login',async()=>{
  let attempts=0;const f=fixture({complete:()=>complete,publish:()=>{if(++attempts===1)throw Error('compute_resource_context_changed');return published;}}),{h}=f;
  try{

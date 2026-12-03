@@ -119,3 +119,69 @@ test('byte checkpoints retain history past SQLite JSON query nesting limits',t=>
  const turn={id:'follow-up',status:'completed',items:[{id:'reply',type:'agentMessage',text:'Completed normally'}]};
  session.turns.push(turn);expectCheckpoint(turn,1);
 });
+
+for(const Bridge of [DshBridge,ApiModelBridge]){
+ test(`${Bridge.name} restores a clean completed transcript without rewriting it`,t=>{
+  const {bridge,candidate,kind,session,raw,expectCheckpoint}=fixture(t,Bridge);
+  session.id='stable-thread';session.nativeId='stable-native';
+  session.profileId='fixture-profile';session.apiEndpoint='http://127.0.0.1:1/v1';session.apiProtocol='openai-completions';
+  bridge.profiles={read:()=>({provider:bridge.provider,baseUrl:session.apiEndpoint,api:session.apiProtocol})};
+  for(let index=0;index<64;index++)session.turns.push({id:'past-'+index,status:'completed',items:[{id:'message-'+index,type:'agentMessage',text:'Unicode 𠮷 and a new line\n'+index}]});
+  expectCheckpoint(undefined,0);
+  const revision=candidate.readRevision(),stored=raw(candidate),restored=bridge.session(session.id);
+  assert.deepEqual(restored,candidate.get(kind,session.id));
+  assert.equal(candidate.readRevision(),revision);
+  assert.equal(raw(candidate),stored);
+  const turn={id:'next',status:'completed',items:[]};restored.turns.push(turn);
+  let written=0;
+  const write=candidate.putDshTurn;
+  candidate.putDshTurn=(...args)=>{const result=write(...args);if(result)written++;return result;};
+  bridge.save(restored,turn);
+  assert.equal(written,1);
+  assert.deepEqual(candidate.get(kind,session.id).turns,restored.turns);
+ });
+}
+
+test('restore keeps the established projection for escaped and newly selected credentials',t=>{
+ const {bridge,candidate,external,kind,session,raw,rotate}=fixture(t,DshBridge);
+ session.id='credential-thread';session.nativeId='stable-native';
+ const insert=external.db.prepare('INSERT OR REPLACE INTO records VALUES(?,?,?)');
+ const variants=[
+  {secret:'different-token',rawText:'Bearer fixture-token'},
+  {secret:'different-token',rawText:'sk-fixture-secret'},
+  {secret:'escaped "\n credential',rawText:'before escaped "\n credential after'},
+  {secret:'\udc10',rawText:'before 𐀐 after'},
+  {secret:'another-token',rawText:'before password = fixture-word after'},
+  {secret:'another-token',field:{apiKey:'private field'},rawText:'normal text',encode:true},
+ ];
+ for(const [i,{secret,rawText,field,encode}] of variants.entries()){
+  bridge.sessions.clear();rotate(secret);session.updatedAt=i;
+  session.turns=[{id:'past',status:'completed',items:[{id:'message',type:'agentMessage',text:rawText,...field}]}];
+  const encoded=JSON.stringify(session);
+  insert.run(kind,session.id,encode?encoded.replace('apiKey',String.raw`api\u004bey`):encoded);
+  assert.equal(candidate.readDshTranscript(kind,session.id,bridge.transcriptSecrets()).checkpoint,null);
+  const restored=bridge.session(session.id),item=restored.turns[0].items[0];
+  assert.match(item.apiKey??item.text,/\[redacted\]/u);
+  assert(!raw(candidate).includes('private field'));
+ }
+});
+
+test('restore applies interruption recovery and rechecks credentials before using a read checkpoint',t=>{
+ const {bridge,candidate,kind,session,raw,rotate}=fixture(t,DshBridge);
+ session.id='pending-thread';session.nativeId='stable-native';
+ session.toolContext={taskId:'retired-task'};
+ session.turns=[{id:'pending',status:'inProgress',items:[{id:'tool',type:'mcpToolCall',status:'proposed'}]}];
+ bridge.save(session);
+ const revision=candidate.readRevision();
+ const restored=bridge.session(session.id);
+ assert.notEqual(candidate.readRevision(),revision);
+ assert(!Object.hasOwn(restored,'toolContext'));
+ assert.equal(restored.turns[0].status,'failed');
+ assert.equal(restored.turns[0].items[0].status,'unknown');
+ restored.turns[0].items.push({id:'reply',type:'agentMessage',text:'future credential'});bridge.save(restored);
+ const beforeRotation=bridge.readStoredTranscript(session.id);
+ assert(beforeRotation.checkpoint);
+ rotate('future credential');
+ assert.equal(bridge.restoreSession(beforeRotation.value,beforeRotation).turns[0].items.at(-1).text,'[redacted]');
+ assert(!raw(candidate).includes('future credential'));
+});

@@ -19,6 +19,7 @@ import {createPrivateCvAccess} from '../../agent/tools/private-cv-access.mjs';
 import {assertRendererWorkerRoute, linuxPath} from '../../contracts/transport-policy.mjs';
 import {scientificSpec} from '../../contracts/compute/deployment.mjs';
 import {probeWslAccess} from '../../desktop/platform/wsl-access.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const windows=process.platform==='win32';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -57,6 +58,32 @@ function workflow(service, request, ssh=false){
  };
  return {records,task,worker,scope,projectId,current,call};
 }
+
+test('ce841deb: selecting a workspace retains only previously authorized inputs without removing external draft paths',()=>checkGenerated(async ({integer,index})=>{
+ const oldProject=`old-${index}`,workspaceId=`workspace-new-${index}`,inputRoot=`/owned-${index}/inputs`;
+ const workspace={id:workspaceId,root:`/workspaces/${workspaceId}`,assets:[]};
+ const authorized=Array.from({length:integer(1,5)},(_,i)=>`${inputRoot}/owned-${i}.xyz`);
+ const external=Array.from({length:integer(1,4)},(_,i)=>`${inputRoot}-other/outside-${i}.xyz`);
+ const inputs=[...external,...authorized],retains=[];
+ const service={root:'/fixture-worker',project:{id:oldProject},environment:'registered',inputRoot,
+  async request(_method,route,payload){
+   if(route==='/api/studio-workspace/read')return workspace;
+   if(route==='/api/projects')return [{id:oldProject,policy:{input_roots:[inputRoot]}}];
+   if(route==='/api/studio-workspace/retain'){
+    retains.push(payload);if(payload.sources.some(file=>external.includes(file)))throw Error('Path is outside the authorized roots');return workspace;
+   }
+   if(route==='/api/authoring/context')return {project:{id:workspaceId},input_root:workspace.root,environment_id:'registered',imports:[]};
+   assert.fail(`Unexpected ${route}`);
+  },
+ };
+ const f=workflow(service,'An owned workflow draft');f.records.save({...f.task,parameters:{engine:'gpumd.md',files:inputs}});
+ const controller=workspaceController({records:f.records,worker:f.worker,assertIdle(){},refreshContext:async()=>{}});
+ const saved=await controller.select({taskId:f.task.id,workspaceId});
+ assert.deepEqual(retains.map(row=>row.sources),[inputs,authorized]);
+ assert(retains.every(row=>row.previous_project_id===oldProject&&row.project_id===workspaceId));
+ assert.deepEqual(saved.parameters.files,inputs);assert.equal(saved.projectId,workspaceId);
+ assert.match(saved.review.summary,/原项目授权目录外/);
+}));
 
 test('creating or selecting a workspace retains authorized inputs and leaves external draft paths ungranted',async t=>{
  if(windows&&probeWslAccess().status!=='allowed'){t.skip('Run from a Windows account with WSL access');return;}
