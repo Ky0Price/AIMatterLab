@@ -1,5 +1,7 @@
 import copy
+from hashlib import sha256
 import json
+import shutil
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 import sys
@@ -219,6 +221,99 @@ class ContinuationReview(unittest.TestCase):
         self.assertEqual(resume(parameters)['id'], first['id'])
         with self.assertRaises(RunIdempotencyConflict):
             resume({**parameters, 'checkpoint_files': ['different.xyz']})
+
+    def assert_continuation_snapshot(self, parent, parameters, source, expected, timing, error):
+        runs = {row['id'] for row in self.service.store.runs()}
+        directories = set((self.service.root / 'runs').iterdir())
+        original = source.read_bytes()
+        mode = source.stat().st_mode
+        copyfile = shutil.copyfile
+
+        def replace():
+            source.chmod(0o644)
+            source.write_bytes(original + b'\nchanged during continuation')
+
+        def changing_copy(current, destination, *args, **kwargs):
+            chosen = Path(current) == source
+            if chosen and timing == 'before_copy':
+                replace()
+            result = copyfile(current, destination, *args, **kwargs)
+            if chosen and timing == 'after_copy':
+                replace()
+            return result
+
+        try:
+            with patch.object(shutil, 'copyfile', side_effect=changing_copy):
+                try:
+                    child = dispatch(self.service, 'POST', '/api/run/resume', {
+                        'run_id': parent['id'], 'expected_revision': parent['action_revision'],
+                        'parameters': parameters,
+                    }, True)
+                except ValueError as rejected:
+                    self.assertEqual(timing, 'before_copy')
+                    self.assertRegex(str(rejected), error)
+                    self.assertNotEqual(source.read_bytes(), original)
+                    self.assertEqual({row['id'] for row in self.service.store.runs()}, runs)
+                    self.assertEqual(set((self.service.root / 'runs').iterdir()), directories)
+                    return
+            self.assertEqual(child['parent_run'], parent['id'])
+            self.assertEqual({row['id'] for row in self.service.store.runs()}, runs | {child['id']})
+            snapshots = {item['name']: item['sha256'] for item in child['snapshots']}
+            self.assertEqual({name: snapshots[name] for name in expected}, expected)
+            self.assertEqual({name: sha256((Path(child['directory']) / 'simulation' / name).read_bytes()).hexdigest()
+                              for name in expected}, expected)
+            self.assertEqual(source.read_bytes() == original, timing == 'unchanged')
+            self.assertNotEqual(timing, 'before_copy')
+        finally:
+            source.chmod(0o644)
+            source.write_bytes(original)
+            source.chmod(mode)
+
+    def test_continuation_inherited_inputs_match_parent_digests_at_copy(self):
+        parent = self.parent()
+        source = Path(parent['directory']) / 'simulation' / 'nep.txt'
+        expected = {'nep.txt': next(item['sha256'] for item in parent['snapshots'] if item['name'] == 'nep.txt')}
+        for timing in ('unchanged', 'before_copy', 'after_copy'):
+            with self.subTest(timing=timing):
+                self.assert_continuation_snapshot(parent, {
+                    'checkpoint_files': ['restart.xyz'], 'continuation_run_in': str(self.inputs / 'run.in'),
+                    'idempotency_key': 'inherited-' + timing,
+                }, source, expected, timing, 'Inherited continuation input snapshot changed: nep.txt')
+
+    def test_continuation_paired_manifest_and_members_match_exact_copied_bytes(self):
+        files = {'run.py': 'synthetic continuation driver', 'bias.pt': 'synthetic bias', 'model.xyz': 'synthetic structure'}
+        paths = {name: self.inputs / name for name in files}
+        for name, contents in files.items():
+            paths[name].write_text(contents)
+        parent = self.service.prepare({
+            'project_id': self.project['id'], 'environment_id': self.env['id'], 'engine': 'pydyn.sampling',
+            'gpu': 0, 'max_seconds': 60, 'inputs': {name: str(file) for name, file in paths.items()},
+            'parameters': {'structure_file': 'model.xyz', 'bias_file': 'bias.pt', 'cv_size': 1, 'cutoff': 4, 'mode': 'static'},
+            'idempotency_key': 'paired-parent',
+        })
+        self.service.store.update(parent, status='succeeded', exit_code=0)
+        parent = self.service.store.run(parent['id'])
+        results = Path(parent['directory']) / 'results'
+        generation = results / 'generation'
+        generation.mkdir()
+        members = {'md': ('md.chk', b'synthetic md checkpoint'), 'sampling': ('sampling.chk', b'synthetic sampling checkpoint')}
+        manifest = {'schema': 'pydyn-pygas-pair-v1', 'files': {
+            kind: {'path': name, 'sha256': sha256(contents).hexdigest()}
+            for kind, (name, contents) in members.items()
+        }}
+        for name, contents in members.values():
+            (generation / name).write_bytes(contents)
+        (generation / 'pair.json').write_text(json.dumps(manifest))
+        paths = {f'generation/{name}': generation / name for name in ('pair.json', *(name for name, _ in members.values()))}
+        expected = {name: sha256(file.read_bytes()).hexdigest() for name, file in paths.items()}
+        for name, source in paths.items():
+            for timing in ('unchanged', 'before_copy', 'after_copy'):
+                with self.subTest(name=name, timing=timing):
+                    self.assert_continuation_snapshot(parent, {
+                        'checkpoint_files': ['generation/pair.json'], 'paired_manifest': 'generation/pair.json',
+                        'continuation_script': str(self.inputs / 'run.py'),
+                        'idempotency_key': 'paired-' + source.name + '-' + timing,
+                    }, source, expected, timing, 'Paired checkpoint hash mismatch')
 
     def test_same_local_submission_executes_import_checks_once(self):
         script = self.inputs / 'run.py'

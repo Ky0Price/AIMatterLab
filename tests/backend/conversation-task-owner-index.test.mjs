@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const bind=catalog=>new TaskRecords(catalog,()=>{});
 const scan=catalog=>bind({get:catalog.get.bind(catalog),list:catalog.list.bind(catalog)});
@@ -77,4 +78,59 @@ test('a pre-index catalog reopens with both lookups and damaged-record recovery 
   assert.deepEqual(reopened.list('agent-task'),[expected,deeplyNested]);
   assert.throws(()=>reopened.get('agent-task','broken'),{code:'catalog_record_corrupt'});
  }finally{reopened.db.close();}
+});
+
+test('conversation list skips full task decoding only when recovery cannot change its result',async t=>{
+ const indexed=fixture(t).catalog,original=fixture(t).catalog;
+ t.mock.method(Date,'now',()=>20000);
+ await checkGenerated(({index,integer,pick})=>{
+  const mode=index%8;
+  const threadId=pick(['same','alpha:β','🧪','with\u0000zero']);
+  const owner={provider:'codex',threadId};
+  const other={provider:'kimi',threadId};
+  const available={...owner,id:key(owner.provider,owner.threadId),name:'Saved chat',titleVersion:1,updatedAt:2};
+  const hidden={...other,id:key(other.provider,other.threadId),name:'Retired chat',titleVersion:1,updatedAt:3};
+  const rows=[];
+  for(let i=0;i<integer(3,12);i++)rows.push({id:'covered-'+i,...owner,name:'Workflow '+i,
+   updatedAt:integer(0,40),parameters:{contents:'payload'.repeat(integer(1,70))}});
+  rows.push({id:'unattached',provider:owner.provider,name:'Draft',updatedAt:300});
+  const special={id:'legacy',provider:other.provider,threadId:other.threadId,name:'Recovered legacy',updatedAt:10};
+  if(mode===1)rows.push(special,{...special,id:'older',updatedAt:8});
+  if(mode===2||mode===7)rows.push(special);
+  if(mode===3)rows.push({...special,threadId:'legacy\ud800'});
+  if(mode===4){
+   let nested=[];
+   for(let i=0;i<1050;i++)nested=[nested];
+   rows.push({...special,threadId:'deep',parameters:nested});
+  }
+  for(const catalog of [indexed,original]){
+   catalog.db.exec('DELETE FROM records; DELETE FROM record_recovery;');
+   catalog.transaction(()=>{
+    catalog.put('conversation',available.id,available);
+    if(mode===2||mode===7){
+     catalog.put('conversation',hidden.id,hidden);
+     catalog.put('retired-conversation-context',hidden.id,{retiredAt:17});
+    }
+    if(mode===3)catalog.put('conversation','kimi:legacy\ufffd',{...other,threadId:'legacy\ufffd',titleVersion:1,updatedAt:4});
+    for(const row of rows)catalog.put('agent-task',row.id,row);
+    if(mode===5||mode===6)catalog.statements.put.run('agent-task','damaged',mode===5?'{' : '[]');
+   });
+  }
+  const indexedEvents=[],scanEvents=[];
+  const projected=new TaskRecords(indexed,event=>indexedEvents.push(event));
+  const complete=new TaskRecords({get:original.get.bind(original),put:original.put.bind(original),list:original.list.bind(original)},
+   event=>scanEvents.push(event));
+  const fullList=indexed.list.bind(indexed);
+  let taskReads=0;
+  indexed.list=kind=>{if(kind==='agent-task')taskReads++;return fullList(kind);};
+  try{
+   assert.deepEqual(projected.conversations(),complete.conversations());
+  }finally{
+   indexed.list=fullList;
+  }
+  assert.equal(taskReads,mode===0?0:1);
+  assert.deepEqual(indexedEvents,scanEvents);
+  assert.deepEqual(indexed.list('conversation'),original.list('conversation'));
+  assert.deepEqual(indexed.recovery(),original.recovery());
+ });
 });

@@ -4,13 +4,30 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
-import {createManagedComputeIntent} from '../../backend/main/compute/managed-compute-intent.mjs';
+import {createManagedComputeIntent,requestsComputeName} from '../../backend/main/compute/managed-compute-intent.mjs';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
 import {createConversationDraftTool} from '../../backend/main/workspace/workflow-draft-tool.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+test('ccb7755d: a plain exact resource name resolves its identity independently from a longer similar name',()=>checkGenerated(({index,pick})=>{
+ const manager=createManagedComputeIntent();
+ const scope={provider:pick(['codex','kimi','qwen']),threadId:'direct-choice-'+index};
+ const [base,suffix]=pick([['计算站','北'],['sample','-north']]);
+ const names=[base+'-'+index,base+'-'+index+suffix];
+ const candidates=names.map((name,i)=>({
+  name,profileId:'node-'+i,resourceId:'ssh:node-'+i,kind:'ssh',targetFingerprint:'fingerprint-'+i
+ }));
+ for(const [i,chosen] of candidates.entries()){
+  assert.equal(requestsComputeName(chosen.name,chosen.name),true);
+  manager.recordUserTurn({...scope,turnId:'choice-'+i,text:chosen.name},candidates);
+  assert.deepEqual((manager.current(scope).named??[]).map(row=>[row.resourceId,row.targetFingerprint]),[[chosen.resourceId,chosen.targetFingerprint]]);
+ }
+ manager.recordUserTurn({...scope,turnId:'example',text:'例如「'+candidates[0].name+'」，只解释用法'},candidates);
+ assert.deepEqual((manager.current(scope).named??[]).map(row=>row.resourceId),[]);
+}));
 
 test('09df8daf: a new conversation manager retains the exact named resource for an explicit continuation',()=>checkGenerated(({index,pick})=>{
  const values=new Map();

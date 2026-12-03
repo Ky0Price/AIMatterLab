@@ -96,3 +96,21 @@ test('prefix-similar ports cannot satisfy a different required contract name', (
   assert.equal(tokenCheck.status, 'failed');
   assert.match(tokenCheck.detail, /Undeclared contract token ports: mode/);
 });
+
+test('451bc4f6: adapter conformance requires the contract tool and all declared science tokens in the actual command',()=>checkGenerated(({index,pick})=>{
+ const token='history-'+index;
+ const tool='tool-'+index;
+ const engineContracts={engines:{'demo.run':{...contracts.engines['demo.run'],aimlab_tool_id:tool,
+  declaration_tokens:['run.in','model.xyz','mode',token]}}};
+ const value=declaration({parameters:[{id:'mode'},{id:token,required:false}]});
+ value.tool_id=tool;
+ value.function.operation.command=['{python}','{entrypoint}','{run-in}','{model-xyz}','{mode}','{'+token+'}'];
+ const check=declaration=>checkAimlabAdapterConformance({declaration,engineContracts});
+ assert.equal(check(value).status,'passed');
+ const altered=structuredClone(value),identity=pick([true,false]);
+ if(identity)altered.tool_id='another-'+tool;
+ else altered.function.operation.command.pop();
+ const result=check(altered);
+ assert.equal(result.status,'failed');
+ assert.equal(result.checks.find(row=>row.id===(identity?'tool_identity':'declaration_tokens'))?.status,'failed');
+}));

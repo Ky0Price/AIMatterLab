@@ -47,8 +47,9 @@ export class TaskRecords{
    owners.get(provider).add(threadId);
   };
   for(const conversation of values)track(conversation);
-  const needsRecovery=task=>task.threadId&&!owners.get(task.provider)?.has(task.threadId);
-  const tasks=this.tasks();
+  const hasOwner=(provider,threadId)=>owners.get(provider)?.has(threadId);
+  const tasks=this.catalog.taskOwnersCovered?.(hasOwner)?[]:this.tasks();
+  const needsRecovery=task=>task.threadId&&!hasOwner(task.provider,task.threadId);
   if(tasks.some(needsRecovery)){
    for(const task of tasks.sort((a,b)=>b.updatedAt-a.updatedAt)){
     if(!needsRecovery(task)||this.deleted(task.provider,task.threadId))continue;

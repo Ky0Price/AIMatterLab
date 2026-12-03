@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {CodexApiBridge} from '../../agent/providers/codex-api.mjs';
+import {CodexBridge} from '../../agent/providers/codex.mjs';
 import {createJsonlFramer} from '../../agent/providers/jsonl-frames.mjs';
+import {installedModelCatalog} from '../../agent/providers/model-discovery.mjs';
 import {policyIo} from '../../agent/skills/policy-io.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
@@ -121,3 +123,59 @@ test('48d286e1: SSH command control receipts distinguish a known non-dispatch fr
  const login=receipt(Object.assign(Error('ssh_authentication_unconfirmed'),{operationDispatched:false}));
  assert.match(login.next_step,/Resume a pending login.*private terminal/);
 }));
+
+test('0fbdad6b: out-of-order Codex completion does not settle the active turn or replay old events',()=>checkGenerated(({index,integer,pick})=>{
+ const bridge=new CodexBridge(),events=[];
+ bridge.on('event',event=>events.push(event));
+ const owner='existing-'+index,foreign='different-'+index;
+ const initial='initial-'+index,next='next-'+index,unrelated='unrelated-'+index;
+ const event=(method,threadId,turnId,status)=>bridge.receive({method,params:{threadId,turn:{id:turnId,status}}});
+ const start=(threadId,turnId)=>event('turn/started',threadId,turnId,'inProgress');
+ const complete=(threadId,turnId)=>event('turn/completed',threadId,turnId,pick(['completed','cancelled']));
+ start(owner,initial);
+ complete(owner,initial);
+ start(owner,next);
+ start(foreign,unrelated);
+ const count=events.length;
+ const duplicates=integer(1,4);
+ for(let i=0;i<duplicates;i++){
+  complete(owner,initial);
+  complete(owner,'wrong-'+i);
+  assert(bridge.activeTurns.has(owner),'Old completion cleared the current turn');
+  assert(bridge.activeTurns.has(foreign),'Old completion affected a different conversation');
+  start(owner,initial);
+  bridge.receive({method:'item/completed',params:{threadId:owner,turnId:initial,item:{id:'old-message-'+i,type:'agentMessage',text:'Retired reply'}}});
+ }
+ assert.equal(events.length,count);
+ complete(owner,next);
+ assert.deepEqual([...bridge.activeTurns],[foreign]);
+ assert.equal(events.at(-1).params.turn.id,next);
+ complete(foreign,unrelated);
+ assert.equal(bridge.activeTurns.size,0);
+}));
+
+test('01b905a6: bundled model discovery reads the resolved DSH dependency rather than deriving it from the launcher',async t=>{
+ const directory=await fs.mkdtemp(path.join(os.tmpdir(),'history-model-catalog-'));
+ t.after(()=>fs.rm(directory,{recursive:true,force:true}));
+ const modules=path.join(directory,'payload','active','node_modules');
+ const launcher=path.join(directory,'legacy','one','two','three','bundles','cli.mjs');
+ const launcherModules=path.resolve(path.dirname(launcher),'../../..');
+ async function addCatalog(root,provider,entry){
+  const packageRoot=path.join(root,'@deepseek-ai','dsh-llm-pi-ai','node_modules','@earendil-works','pi-ai');
+  const catalogs=path.join(packageRoot,'dist','providers','data');
+  await fs.mkdir(catalogs,{recursive:true});
+  await fs.writeFile(path.join(packageRoot,'package.json'),'{}');
+  await fs.writeFile(path.join(catalogs,provider+'.json'),JSON.stringify({group:{chat:entry,excluded:{type:'embedding'}}}));
+ }
+ return checkGenerated(async ({index,integer,pick})=>{
+  const provider='fixture-'+index;
+  const model={type:'chat',id:'model-'+index,name:'Display '+index,contextWindow:integer(2048,92000),maxTokens:integer(128,1024),input:pick([['text'],['text','image']])};
+  await Promise.all([
+   addCatalog(modules,provider,model),
+   addCatalog(launcherModules,provider,{...model,id:'old-catalog-'+index})
+  ]);
+  const result=installedModelCatalog(provider,{runtime:{modules,args:['node',launcher]}});
+  const {type,...expected}=model;
+  assert.deepEqual(result,[{...expected,reasoningEfforts:false}]);
+ });
+});

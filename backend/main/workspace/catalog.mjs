@@ -8,6 +8,7 @@ const transcriptKind=kind=>/^(?:(?:compatible|deepseek)(?:-native|-legacy|-dsh)?
 const ownerProvider="CASE WHEN json_valid(data) THEN json_extract(data,'$.provider') END";
 const ownerThread="CASE WHEN json_valid(data) THEN json_extract(data,'$.threadId') END";
 const rowJsonType='CASE WHEN json_valid(data) THEN json_type(data) END';
+const exceptionalOwner=`(${ownerProvider}) IS NULL AND (${ownerThread}) IS NULL AND (${rowJsonType}) IS NOT 'object'`;
 const taskOwnerIndex=['agent-task','agent_task_owner'];
 const noticeOwnerIndex=['agent-service-notification','agent_service_notification_owner'];
 const attemptOwnerIndex=['managed-compute-submit-attempt','managed_compute_attempt_owner'];
@@ -16,7 +17,7 @@ const sessionWorkspaceOwnerIndex=['resource-workspace-session','resource_workspa
 const createOwnerIndex=(kind,index)=>`CREATE INDEX IF NOT EXISTS ${index} ON records(${ownerProvider},${ownerThread},id) WHERE kind='${kind}'`;
 const selectOwnerRows=(kind,index)=>`SELECT id,data FROM records WHERE kind='${kind}' AND (${ownerProvider})=? AND (${ownerThread})=?
         UNION ALL SELECT id,data FROM records INDEXED BY ${index}
-        WHERE kind='${kind}' AND (${ownerProvider}) IS NULL AND (${ownerThread}) IS NULL AND (${rowJsonType}) IS NOT 'object'
+        WHERE kind='${kind}' AND ${exceptionalOwner}
         ORDER BY id`;
 function ensureOptionalOwnerIndex(db,definition){
  try{
@@ -84,6 +85,10 @@ export class Catalog {
       keys:'SELECT id FROM records WHERE kind=?',
       list:'SELECT id,data FROM records WHERE kind=?',
       tasksForConversation:selectOwnerRows(...taskOwnerIndex),
+      taskConversationOwners:`SELECT DISTINCT (${ownerProvider}) AS provider,(${ownerThread}) AS threadId
+        FROM records INDEXED BY agent_task_owner WHERE kind='agent-task' AND (${ownerThread}) IS NOT NULL AND (${ownerThread})!=''
+        UNION ALL SELECT NULL,NULL WHERE EXISTS (
+          SELECT 1 FROM records INDEXED BY agent_task_owner WHERE kind='agent-task' AND ${exceptionalOwner})`,
       ...indexedOwnerQueries,
       preserve:'INSERT OR IGNORE INTO record_recovery VALUES(?,?,?,?,?)',
       recovery:'SELECT kind,id,error,detected_at FROM record_recovery ORDER BY detected_at',
@@ -195,6 +200,13 @@ export class Catalog {
   }
   tasksForConversation(provider,threadId) {
     return this.#decodeList('agent-task',this.statements.tasksForConversation.all(provider,threadId));
+  }
+  taskOwnersCovered(hasOwner) {
+    // JSON containers become text in SQLite, and lone UTF-16 surrogates
+    // become replacement characters at the JavaScript boundary.
+    const plainText=value=>typeof value==='string'&&!value.includes('\ufffd')&&!value.startsWith('{')&&!value.startsWith('[');
+    return this.statements.taskConversationOwners.all().every(({provider,threadId})=>
+      plainText(provider)&&plainText(threadId)&&hasOwner(provider,threadId));
   }
   serviceNotificationsForConversation(provider,threadId) {
     return this.#listByOwner('serviceNotificationsForConversation',noticeOwnerIndex[0],provider,threadId);

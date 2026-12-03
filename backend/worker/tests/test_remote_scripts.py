@@ -5,6 +5,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from studio_worker.service import Service
 from studio_worker.cluster import Clusters
+from studio_worker.infrastructure.remote_resources import validation_resources
 SCHEDULER = r'''#!/usr/bin/python3
 import json,os,re,subprocess,sys
 from pathlib import Path
@@ -87,3 +88,27 @@ class WireIntegration(unittest.TestCase):
     def test_lsf_owner_termination_proves_cancellation(self):self.execute("lsf",owner_cancel=True)
     def test_slurm_archive_gate_and_exit_receipt(self):self.execute("slurm")
     def test_remote_missing_pydyn_stops_before_user_script(self):self.execute("slurm",missing_pydyn=True)
+
+    def test_every_shipping_validation_alias_imports_from_the_isolated_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            modules = []
+            for filename, content in validation_resources():
+                destination = root / 'studio_worker' / filename
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(content)
+                if destination.suffix == '.py' and '/' not in filename and not filename.startswith('_'):
+                    modules.append('studio_worker.' + destination.stem)
+            self.assertIn('studio_worker.scientific', modules)
+            program = (
+                'import importlib, sys\n'
+                'from pathlib import Path\n'
+                'root = Path.cwd()\n'
+                'for name in sys.argv[1:]:\n'
+                ' module = importlib.import_module(name)\n'
+                ' assert Path(module.__file__).is_relative_to(root), name\n'
+            )
+            result = subprocess.run([sys.executable, '-B', '-c', program, *modules], cwd=root,
+                                    env={**os.environ, 'PYTHONPATH': str(root)},
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)

@@ -18,6 +18,15 @@ import {checkGenerated} from '../helpers/historical-properties.mjs';
 const letters = 'abcdefghijklmnopqrstuvwxyz';
 const digits = '0123456789';
 
+test('3f2bcdb1: local deployment preserves explicit GPU IDs and rejects invalid selections instead of moving them to GPU zero',()=>checkGenerated(({index,integer,pick})=>{
+ const config={target:'local',projectId:'fixture-'+index,targetId:'environment',maxSeconds:60,directoryName:'fixture',
+  resources:{cpus:integer(1,16),gpus:1,memory_mb:4096}};
+ const gpu=integer(0,64),invalid=pick([-1-integer(0,20),gpu+0.5,String(gpu),null,Number.MAX_SAFE_INTEGER+1]);
+ assert.equal(validDeployment({...config,gpu}).gpu,gpu);
+ assert.equal(validDeployment(config).gpu,0);
+ assert.throws(()=>validDeployment({...config,gpu:invalid}),/无效的部署资源：gpu/);
+}));
+
 test('26c5106d: exact Materials Project numeric IDs and AlphaIDs select the same query field', () => checkGenerated(({string, pick}) => {
   for (const suffix of [string(digits, 1, 77), string(letters, 1, 77)]) {
     const id = `mp-${suffix}`;

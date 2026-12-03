@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 import {agentHarness,conversation,memoryStorage} from '../helpers/agent-hooks.mjs';
+import {appWorkerHarness} from '../helpers/app-worker-hooks.mjs';
 import {createReadingPositions,readingKey} from '../../frontend/features/conversations/reading-position.mjs';
 import {boundJobConversation,createJobConversationLookup} from '../../frontend/app/workspace-shell.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
@@ -209,4 +210,54 @@ test('86b3b5c9: restoring attached messages keeps only user prose in the bubble 
  const bubble=project([data(ordinary)]);
  assert.equal(bubble.text,ordinary);
  assert.equal(bubble.files,undefined);
+}));
+
+test('436020f3: the workspace mounts the terminal on first use and retains its request across queue changes',()=>checkGenerated(async ({pick,integer})=>{
+ const width=pick([integer(640,780),integer(1150,1600)]);
+ const h=appWorkerHarness({width});
+ const terminal=()=>h.find(node=>node.type==='./SharedTerminalPanel');
+ const queue=()=>h.find(node=>node.props?.['aria-controls']==='workspace-queue');
+ const tab=()=>h.find(node=>node.props?.['aria-controls']==='workspace-terminal');
+ try{
+  await h.flush();
+  queue().props.onClick();
+  await h.flush();
+  assert.throws(terminal,/App fixture node not found/);
+  const openLocal=()=>h.find(node=>node.props?.className==='dock-new-terminal').props.onClick();
+  if(pick([true,false])){
+   tab().props.onClick();
+   await h.flush();
+   assert.equal(terminal().props.request,undefined);
+  }
+  openLocal();
+  await h.flush();
+  const request=terminal().props.request;
+  assert.equal(request.kind,'local');
+  assert.equal(terminal().props.visible,true);
+  const visits=integer(1,3);
+  for(let i=0;i<visits;i++){
+   queue().props.onClick();
+   await h.flush();
+   assert.equal(terminal().props.request,request);
+   assert.equal(terminal().props.visible,false);
+   tab().props.onClick();
+   await h.flush();
+   assert.equal(terminal().props.request,request);
+   assert.equal(terminal().props.visible,true);
+  }
+  assert.equal(h.calls.filter(({method})=>method==='sharedTerminal.open').length,0);
+ }finally{h.unmount();}
+}));
+
+test('6a335f27: rebranded and legacy workspace context stay out of recovered user text',()=>checkGenerated(({index,pick})=>{
+ const prose=pick(['继续这次核对','Inspect the sample again'])+' '+index;
+ const tag=pick(['AIMatterLab','Studio']);
+ const label='['+tag+' workspace context]';
+ const metadata=label+'\n'+JSON.stringify({environments:['local-'+index],workflow:{id:'task-'+index}});
+ const datum=text=>({type:'text',text});
+ const project=content=>messageForItem({type:'userMessage',id:'human-'+index,content}).text;
+ assert.equal(project([datum(prose),datum(metadata)]),prose);
+ assert.equal(project([datum(prose+'\n\n'+metadata)]),prose);
+ const example=prose+'\n\n'+label+'\n'+JSON.stringify({example:'human-authored'});
+ assert.equal(project([datum(example)]),example);
 }));
