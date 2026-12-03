@@ -25,6 +25,10 @@ function modelMissingFields(task){
 export class TaskRecords{
  constructor(catalog,publish){this.catalog=catalog;this.publish=publish;this.active=new Map();this.turns=new Map();this.cache=new Map();this.deliveredWorkflowSnapshots=new Map();this.pendingSnapshots=new Map();}
  tasks(){return this.catalog.list?.('agent-task')||[...this.cache.values()];}
+ ownedTasks(provider,threadId){
+  const candidates=(threadId.isWellFormed()?this.catalog.tasksForConversation?.(provider,threadId):null)??this.tasks();
+  return candidates.filter(task=>task.provider===provider&&task.threadId===threadId);
+ }
  read(id){if(typeof id!=='string'||!id||id.length>200)throw Error('Invalid task ID');const value=this.catalog.get('agent-task',id);if(!value)throw Error('Unknown task');return structuredClone(value);}
  conversation(provider,threadId){if(!['codex','kimi','qwen','deepseek','compatible'].includes(provider)||typeof threadId!=='string'||!threadId||threadId.length>200)throw Error('Invalid conversation');return this.catalog.get('conversation',provider+':'+threadId);}
  deleted(provider,threadId){return !!(this.catalog.get('deleted-conversation',provider+':'+threadId)||this.catalog.get('retired-conversation-context',provider+':'+threadId));}
@@ -96,10 +100,7 @@ export class TaskRecords{
  bound(provider,threadId){
   const conversation=this.conversation(provider,threadId);
   if(conversation?.taskId)return this.read(conversation.taskId);
-  // SQLite's JSON text representation cannot round-trip an unpaired surrogate.
-  const candidates=(threadId.isWellFormed()?this.catalog.tasksForConversation?.(provider,threadId):null)??this.tasks();
-  const matches=candidates.filter(task=>task.provider===provider&&task.threadId===threadId);
-  const id=matches.sort((a,b)=>b.updatedAt-a.updatedAt)[0]?.id;
+  const id=this.ownedTasks(provider,threadId).sort((a,b)=>b.updatedAt-a.updatedAt)[0]?.id;
   return id?this.read(id):null;
  }
  create(value){

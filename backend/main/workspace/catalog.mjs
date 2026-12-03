@@ -12,6 +12,7 @@ const exceptionalOwner=`(${ownerProvider}) IS NULL AND (${ownerThread}) IS NULL 
 const taskOwnerIndex=['agent-task','agent_task_owner'];
 const textDuplicateIndex='agent_task_ambiguous_owner';
 const binaryDuplicateIndex='agent_task_binary_ambiguous_owner';
+const blobTaskRows="kind='agent-task' AND typeof(data)='blob'";
 const noticeOwnerIndex=['agent-service-notification','agent_service_notification_owner'];
 const attemptOwnerIndex=['managed-compute-submit-attempt','managed_compute_attempt_owner'];
 const runOwnerIndex=['conversation-compute-run','conversation_compute_run_owner'];
@@ -88,6 +89,9 @@ export class Catalog {
     this.db.exec('CREATE TABLE IF NOT EXISTS record_recovery(kind TEXT,id TEXT,data TEXT,error TEXT,detected_at INTEGER,PRIMARY KEY(kind,id,data))');
     this.db.exec(createOwnerIndex(...taskOwnerIndex));
     const ambiguousTaskRows=duplicateTaskRows(this.db);
+    // JSON1 also accepts some BLOBs that JavaScript cannot decode as records.
+    const blobTaskIndex=ensureOptionalIndex(this.db,`CREATE INDEX IF NOT EXISTS agent_task_blob_recovery ON records(id) WHERE ${blobTaskRows}`);
+    const blobTasks=`FROM records INDEXED BY agent_task_blob_recovery WHERE ${blobTaskRows}`;
     const optionalOwnerQueries=[['serviceNotificationsForConversation',noticeOwnerIndex],
       ['computeAttemptsForConversation',attemptOwnerIndex],['computeRunsForConversation',runOwnerIndex],
       ['sessionWorkspacesForConversation',sessionWorkspaceOwnerIndex]];
@@ -103,14 +107,15 @@ export class Catalog {
       remove:'DELETE FROM records WHERE kind=? AND id=?',
       keys:'SELECT id FROM records WHERE kind=?',
       list:'SELECT id,data FROM records WHERE kind=?',
-      ...ambiguousTaskRows?{
+      ...ambiguousTaskRows&&blobTaskIndex?{
         tasksForConversation:selectOwnerRows(...taskOwnerIndex,`UNION ALL SELECT id,data ${ambiguousTaskRows}
-          AND NOT ((${ownerProvider}) IS ? AND (${ownerThread}) IS ?)`),
+          AND NOT ((${ownerProvider}) IS ? AND (${ownerThread}) IS ?)
+          UNION SELECT id,data ${blobTasks}`),
         taskConversationOwners:`SELECT DISTINCT (${ownerProvider}) AS provider,(${ownerThread}) AS threadId
         FROM records INDEXED BY agent_task_owner WHERE kind='agent-task' AND (${ownerThread}) IS NOT NULL AND (${ownerThread})!=''
         UNION ALL SELECT NULL,NULL WHERE EXISTS (
           SELECT 1 FROM records INDEXED BY agent_task_owner WHERE kind='agent-task' AND ${exceptionalOwner})
-        OR EXISTS (SELECT 1 ${ambiguousTaskRows})`,
+        OR EXISTS (SELECT 1 ${ambiguousTaskRows}) OR EXISTS (SELECT 1 ${blobTasks})`,
       }:{},
       ...indexedOwnerQueries,
       preserve:'INSERT OR IGNORE INTO record_recovery VALUES(?,?,?,?,?)',
@@ -237,7 +242,9 @@ export class Catalog {
       .filter(key=>key!==null);
   }
   #taskRowsForConversation(provider,threadId) {
-    if(!provider.isWellFormed()||!threadId.isWellFormed())return undefined;
+    // SQLite and JavaScript can compare different bytes for an old TEXT row
+    // containing malformed UTF-8, which Node represents as U+FFFD on read.
+    if(!provider.isWellFormed()||!threadId.isWellFormed()||threadId.includes('\ufffd'))return undefined;
     return this.statements.tasksForConversation?.all(provider,threadId,provider,threadId);
   }
   taskOwnersCovered(hasOwner) {

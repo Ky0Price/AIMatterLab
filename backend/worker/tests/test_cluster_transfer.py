@@ -324,6 +324,82 @@ class ClusterTransfer(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.clusters.result_file(run['id'], 'console.log')
 
+    def test_snapshot_previews_read_owned_bytes_once_and_bound_the_result_read(self):
+        limit = 2 * 1024 * 1024
+        files = {'empty.txt': b'', 'text.txt': '原始\n'.encode(), 'binary.bin': b'x\0y',
+                 'limit.txt': b'x' * limit, 'large.txt': b'x' * (limit + 1)}
+        for name, data in files.items():
+            (self.inputs / name).write_bytes(data)
+        run, remote = self.terminal(inputs={name: str(self.inputs / name) for name in ('run.py', *files)})
+        for name, data in files.items():
+            (remote / name).write_bytes(data)
+        collection = self.clusters.collect(run['id'], list(files))
+        results = {entry['name']: Path(entry['path']) for entry in collection['files']}
+        open_file, open_io = open, io.open
+        calls = len(LocalTransferWire.calls)
+        reader = self.service
+
+        def observe(opener, file, opened, requested, *, append_at=None):
+            identity = file.stat()
+            def wrapped(name, *args, **kwargs):
+                stream = opener(name, *args, **kwargs)
+                if isinstance(name, int):
+                    item = os.fstat(name)
+                    same_file = (item.st_dev, item.st_ino) == (identity.st_dev, identity.st_ino)
+                else:
+                    same_file = isinstance(name, (str, Path)) and Path(name) == file
+                if same_file:
+                    opened.append(name)
+                    read = stream.read
+                    def tracked(size=-1):
+                        requested.append(size)
+                        if append_at is not None and (size < 0 or size in (append_at, limit + 1)):
+                            with open_file(file, 'wb') as writer:
+                                writer.write(b'z' * (limit + 17))
+                        return read(size)
+                    stream.read = tracked
+                return stream
+            return wrapped
+
+        for kind, (name, source) in product(('input', 'result'), files.items()):
+            route = '/api/cluster/' + kind
+            arguments = {'run_id': run['id'], 'name': name}
+            file = (Path(run['directory']) / 'simulation' / name) if kind == 'input' else results[name]
+            with self.subTest(kind=kind, name=name):
+                opened, requested = [], []
+                with (patch('builtins.open', observe(open_file, file, opened, requested)),
+                      patch('io.open', observe(open_io, file, opened, requested))):
+                    preview = dispatch(reader, 'POST', route, arguments, True)
+                self.assertEqual((preview['size'], preview['sha256']), (len(source), hashlib.sha256(source).hexdigest()))
+                self.assertEqual(preview['preview_available'], name not in ('binary.bin', 'large.txt'))
+                if preview['preview_available']:
+                    self.assertEqual(preview['text'], source.decode())
+                else:
+                    self.assertNotIn('text', preview)
+                self.assertEqual(len(opened), 1)
+                self.assertTrue(requested and all(0 <= size <= limit + 1 for size in requested), requested)
+
+            if len(source) <= limit:
+                with self.subTest(kind=kind, name=name, publication='grows while reading'):
+                    file.chmod(0o600)
+                    opened, requested = [], []
+                    append_at = len(source) + 1
+                    with (patch('builtins.open', observe(open_file, file, opened, requested, append_at=append_at)),
+                          patch('io.open', observe(open_io, file, opened, requested, append_at=append_at)),
+                          self.assertRaisesRegex(ValueError, 'changed')):
+                        dispatch(reader, 'POST', route, arguments, True)
+                    self.assertEqual(file.stat().st_size, limit + 17)
+                    self.assertTrue(requested and all(0 <= size <= limit + 1 for size in requested), requested)
+                    self.assertEqual(requested, [append_at])
+        original = files['text.txt']
+        results['text.txt'].write_bytes(original)
+        result_id = next(entry['id'] for entry in collection['files'] if entry['name'] == 'text.txt')
+        stored = self.service.store.get('artifact', result_id)
+        self.service.store.put('artifact', {**stored, 'size': len(original) + 1})
+        with self.assertRaisesRegex(ValueError, 'Collected result changed'):
+            dispatch(reader, 'POST', '/api/cluster/result', {'run_id': run['id'], 'name': 'text.txt'}, True)
+        self.assertEqual(len(LocalTransferWire.calls), calls)
+
     def test_reopen_collections_lists_only_saved_metadata_and_deduplicates_files(self):
         run, _ = self.terminal()
         scope = {"run_id": run["id"], "project_id": run["project_id"], "cluster_id": run["cluster_id"]}

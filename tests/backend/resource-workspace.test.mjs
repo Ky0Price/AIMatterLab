@@ -80,22 +80,35 @@ test('automatic approval replaces an exact workspace file but reviews destructiv
  assert.deepEqual(calls.map(([mode])=>mode),['write','confined_overwrite','job_preview']);
 });
 
-test('a lost SSH write receipt stays unknown and a verified pre-dispatch refusal clears its reservation',async()=>{
- const rows=new Map(),guard=()=>{},files={root:'/work',path:'/work',workspaceId:'workspace',identity:{...host,account:'user1'}};
- const catalog={get:(_kind,id)=>rows.get(id),put:(_kind,id,value)=>rows.set(id,value),remove:(_kind,id)=>rows.delete(id)};
- let calls=0,dispatched=false;
- const controller=createWorkspaceTerminalAuthorization({workspace:{forTerminal:()=>files},current:()=>scope,catalog,
-  connections:{async runWorkspaceCommand(){calls++;throw Object.assign(Error('ssh_control_timeout'),{operationDispatched:dispatched});}}});
- const execute=commands=>commands.execute({scope,ref:{...ref,resourceId:'remote'},leaseId:'lease',requestId:'request',command:'mkdir result',assertCurrent:guard});
- await assert.rejects(execute(controller),{operationDispatched:false});
- assert.equal(rows.size,0);
- dispatched=true;
- await assert.rejects(execute(controller),{operationDispatched:true});
- assert.equal(rows.size,1);
- const reopened=createWorkspaceTerminalAuthorization({workspace:{forTerminal:()=>files},current:()=>scope,catalog,
-  connections:{async runWorkspaceCommand(){assert.fail('unconfirmed command was replayed');}}});
- assert.equal((await execute(reopened)).execution_status,'unconfirmed');
- assert.equal(calls,2);
+test('fab486ad: SSH write reservations clear only with proof of no dispatch and retain ambiguous receipts across reopen',async t=>{
+ const parent=tmpdir(),root=mkdtempSync(join(parent,'aimlab-ssh-receipt-'));
+ const catalog=new Catalog(root),reader=new Catalog(root),guard=()=>{},files={root:'/work',path:'/work',workspaceId:'workspace',identity:{...host,account:'user1'}};
+ t.after(()=>{reader.db.close();catalog.db.close();rmSync(root,{recursive:true,force:true});});
+ await checkGenerated(async ({index,pick,string})=>{
+  const owner={...scope,threadId:`receipt-${index}`},leaseId=`lease-${index}`,requestId=`request-${index}`;
+  const command=`mkdir result-${string('abcdef')}`;
+  const refusal=pick(['verified-refusal','not-started','workspace-changed']);
+  const ambiguous=pick([{}, {operationDispatched:true}]);
+  const rows=()=>catalog.list('ssh-command-receipt');
+  const before=rows();
+  let calls=0;
+  const open=(store,runWorkspaceCommand)=>createWorkspaceTerminalAuthorization({workspace:{forTerminal:()=>files},
+   current:()=>owner,catalog:store,connections:{runWorkspaceCommand}});
+  const controller=open(catalog,async()=>{
+   calls++;
+   if(calls>1)throw Object.assign(Error('ssh_control_timeout'),ambiguous);
+   if(refusal==='workspace-changed')return {status:'changed',code:1,output:''};
+   throw Object.assign(Error('ssh_control_timeout'),refusal==='verified-refusal'?{operationDispatched:false}:{operationNotStarted:true});
+  });
+  const execute=commands=>commands.execute({scope:owner,ref:{...ref,resourceId:'remote'},leaseId,requestId,command,assertCurrent:guard});
+  await assert.rejects(execute(controller),/ssh_control_timeout|ssh_workspace_changed/);
+  assert.deepEqual(rows(),before,'proved pre-dispatch rejection must release the stored reservation');
+  await assert.rejects(execute(controller),{operationDispatched:true});
+  assert.equal(rows().length,before.length+1);
+  const reopened=open(reader,async()=>assert.fail('unconfirmed command was replayed'));
+  assert.equal((await execute(reopened)).execution_status,'unconfirmed');
+  assert.equal(calls,2);
+ });
 });
 
 test('an automatic overwrite or submission cannot dispatch after the human turn ends',async()=>{

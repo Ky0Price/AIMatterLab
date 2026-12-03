@@ -22,7 +22,7 @@ function fixture(t,{state='empty',withTask=true}={}){
  if(state)catalog.put('codex-thread-lifecycle','old',{id:'old',state});
  const codex=new EventEmitter();codex.process={};codex.activeTurns=new Set();let next=0;
  codex.close=()=>{codex.process=null;};codex.start=async()=>{codex.process={};};
- const f={catalog,records,events,calls,codex,task,attachments};
+ const f={root,catalog,records,events,calls,codex,task,attachments};
  codex.request=async(method,params)=>{calls.push({method,params});if(f.request)return f.request(method,params);if(method==='thread/resume')throw Error('no rollout found for thread');if(method==='thread/start')return {thread:{id:'fresh-'+(++next),turns:[]},model:'actual-model',reasoningEffort:'low'};return {};};
  const hub=new AgentHub({codex,catalog,root,settings:()=>({}),worker:()=>null,bindWorkerContext:()=>({rotated:false})});
  const workflowContext=createAgentWorkflowContext({records,activeTasks:new Map(),selectedProvider:()=> 'codex'});
@@ -60,6 +60,49 @@ test('450844b8: recovering an available replacement thread retains the exact dur
   assert.deepEqual(f.calls.map(call=>call.method),['thread/resume','thread/start']);
  });
 });
+
+test('the indexed recovery guard preserves the scan across legacy owners and cross-connection edits',async t=>{
+ t.mock.method(Date,'now',()=>25000);
+ await checkGenerated(async ({integer,index})=>{
+  const scenario=index%8;
+  const temperature=integer(250,500);
+  async function recover(indexed){
+   const f=fixture(t,{withTask:false});
+   if(!indexed)delete f.catalog.statements.tasksForConversation;
+   const list=f.catalog.list.bind(f.catalog);
+   let scans=0;
+   f.catalog.list=kind=>{if(kind==='agent-task')scans++;return list(kind);};
+   const task={id:'workflow',provider:'codex',threadId:'old',name:'Original workflow',updatedAt:3,parameters:{temperature}};
+   if(scenario!==0){
+    f.catalog.put('agent-task',task.id,task);
+    if(scenario%2===0)f.records.remember({provider:'codex',threadId:'old',taskId:task.id});
+   }
+   const second={...task,id:'other-workflow',updatedAt:2};
+   const row=JSON.stringify(second);
+   if(scenario===2)f.catalog.statements.put.run('agent-task',second.id,`{"threadId":"foreign",${row.slice(1)}`);
+   if(scenario===3)f.catalog.statements.put.run('agent-task',second.id,`${row.slice(0,-1)},"threadId":"foreign"}`);
+   if(scenario===4)f.catalog.statements.put.run('agent-task',second.id,Buffer.from(row.replace('"old"','"foreign"')));
+   if(scenario===5)f.catalog.statements.put.run('agent-task',second.id,'{');
+   const other=new Catalog(f.root);
+   try{
+    if(scenario>=6)f.request=async method=>{
+     if(method==='thread/resume')throw Error('no rollout found for thread');
+     other.put('agent-task',second.id,scenario===6?second:{...second,threadId:'foreign'});
+     return {thread:{id:'fresh-1',turns:[]}};
+    };
+    let result;
+    try{result={value:(await f.recover()).result};}catch(error){result={error:error.message};}
+    if(scenario===2||scenario===6)assert.match(result.error,/Multiple workflows/);
+    else assert.equal(result.value.studioRecovery.status,'recovered');
+    if(indexed)assert.equal(scans,0);
+    else assert(scans>0);
+    return {result,calls:f.calls,events:f.events,rows:f.catalog.db.prepare('SELECT * FROM records ORDER BY kind,id').all(),recovery:f.catalog.recovery()};
+   }finally{other.db.close();}
+  }
+  assert.deepEqual(await recover(true),await recover(false));
+ });
+});
+
 for(const state of [null,'unknown','pending','has_turns'])test('missing '+state+' history is not silently replaced',async t=>{
  const f=fixture(t,{state}),before=f.records.read(f.task.id),result=await f.recover();assert.equal(result.result.studioRecovery.status,'required');assert.equal(f.calls.length,1);assert.deepEqual(f.records.read(before.id),before);assert.equal(f.records.deleted('codex','old'),false);
 });

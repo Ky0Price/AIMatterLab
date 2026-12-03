@@ -17,8 +17,10 @@ import {createSshServiceRegistration} from '../../backend/main/compute/ssh-servi
 import {WorkerClient} from '../../agent/tools/worker-client.mjs';
 import {createAgentResourceRouting} from '../../agent/sessions/resource-routing.mjs';
 import {createAgentRequests} from '../../agent/sessions/requests.mjs';
+import {createFollowUpQueue} from '../../agent/sessions/follow-up-queue.mjs';
 import {scientificToolReadiness} from '../../agent/tools/scientific-tool-readiness.mjs';
 import {restoreTaskWorker} from '../../backend/main/compute/worker-restore.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 class FakeCodexBridge extends EventEmitter{
  constructor(provider,onStartThread){
@@ -330,7 +332,7 @@ test('deleting the active SSH conversation clears foreground workflow state with
  await assert.rejects(f.requests({provider:'codex',method:'turn/start',params:{threadId:'alpha',input:[{type:'text',text:'hi'}]}}),/Conversation was deleted/);
 });
 
-test('desktop/main conversation.delete forgets workflowContext and reconciles SSH terminal/service state when foreground cleared',()=>{
+function conversationDeleteHandler(){
  const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');
  const ast=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true);
  let deleteHandler='';
@@ -342,10 +344,53 @@ test('desktop/main conversation.delete forgets workflowContext and reconciles SS
  }
  visit(ast);
  assert(deleteHandler,'conversation.delete handler must exist in desktop/main.mjs');
+ return deleteHandler;
+}
+
+test('desktop/main conversation.delete forgets workflowContext and reconciles SSH terminal/service state when foreground cleared',()=>{
+ const deleteHandler=conversationDeleteHandler();
  assert.match(deleteHandler,/const\s+result\s*=\s*taskRecords\.remove\(id\)/);
  assert.match(deleteHandler,/workflowContext\.forget\(result\.provider,\s*result\.threadId\)/);
  assert.match(deleteHandler,/sharedTerminal\?\.reconcileContext\?\.\(\)/);
  assert.match(deleteHandler,/sshService\?\.reconcileContext\?\.\(\)/);
  assert.match(deleteHandler,/studio\/conversationTerminalChanged/);
  assert.match(deleteHandler,/studio\/computeResourceChanged/);
+});
+
+test('563a8c5e: desktop deletion waits for the original follow-up even before the provider marks a turn busy',async t=>{
+ const {catalog,records}=fixture(t),handler=conversationDeleteHandler();
+ const names=['chatAttachments','chatEvidence','conversationHistory','chatActivity','titleReviews','conversationTerminals','managedResources','workspaceTerminalAuthorization','resourceToolSetups','resourceActivity','userPermissions','scientificSkills'];
+ await checkGenerated(async ({index,pick,string})=>{
+  const provider=pick(['codex','deepseek','qwen']),peer=provider==='codex'?'deepseek':'codex';
+  const threadId=`queued-${index}-${string('abcdef')}`,id=`${provider}:${threadId}`;
+  records.remember({provider,threadId,name:'Queued original'});
+  const other=records.remember({provider:peer,threadId,name:'Other provider'});
+  let turn='previous-turn',begin,finish,attempts=0;
+  const entered=new Promise(resolve=>{begin=resolve;});
+  const hold=new Promise(resolve=>{finish=resolve;});
+  const agents={activeTurn:()=>turn,isBusy:()=>false,forget:()=>{}};
+  const followUpQueue=createFollowUpQueue({catalog,agents,capture:owner=>owner,
+   dispatch:async(_owner,_item,delivery)=>{begin();await hold;delivery.beforeDispatch();attempts++;return {turn:{id:'queued-turn'}};}});
+  const inert={forget:()=>{},removeThread:()=>{},remove:()=>{},clear:()=>{},context:{forget:()=>{}}};
+  const ports={...Object.fromEntries(names.map(name=>[name,inert])),catalog,taskRecords:records,agents,followUpQueue,
+   workflowContext:{forget:()=>false},sharedTerminal:null,sshService:null,emit:()=>{}};
+  const remove=new Function(...Object.keys(ports),`return (${handler})`)(...Object.values(ports));
+  try{
+   await followUpQueue.request({provider,threadId,action:'enqueue',after:turn,
+    item:{id:`queued-message-${index}`,text:'Follow up',planningMode:false,newWorkflow:false}});
+   const previous=turn;
+   turn=null;
+   followUpQueue.observe({provider,method:'turn/completed',params:{threadId,turn:{id:previous,status:'completed'}}});
+   await entered;
+   assert.throws(()=>remove({id}),/Stop this conversation before deleting it/,'a preparing queue must block deletion even when the provider is idle');
+   assert.equal(records.conversation(provider,threadId)?.id,id);
+   assert.equal(records.conversation(peer,threadId)?.id,other.id);
+   assert.equal(attempts,0);
+   finish();
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.equal(attempts,1);
+   assert.equal(remove({id}).id,id);
+   assert.equal(records.conversation(peer,threadId)?.id,other.id);
+  }finally{finish();followUpQueue.close();}
+ });
 });

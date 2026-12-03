@@ -106,6 +106,44 @@ test('conversation deletion uses the owned database keys despite misleading payl
  });
 });
 
+test('owner lookups preserve damaged BLOBs even when SQLite extracts a different owner',async t=>{
+ const {catalog}=fixture(t),records=bind(catalog);
+ await checkGenerated(({index,integer,pick})=>{
+  catalog.db.exec('DELETE FROM records; DELETE FROM record_recovery');
+  const provider=pick(['codex','kimi','qwen','deepseek','compatible']);
+  const threadId=pick(['owner','owned-β','owned-🧪']);
+  const other=threadId+'-unrelated-'+index;
+  const conversation=records.remember({provider,threadId,name:'Remove this conversation'});
+  const owned=save(catalog,'owned',provider,threadId,1);
+  const keep=save(catalog,'keep',provider,other,2);
+  const raw=Buffer.from(JSON.stringify({provider,threadId:other,updatedAt:integer(1,20)}));
+  catalog.statements.put.run('agent-task','historical-blob',raw);
+
+  assert.deepEqual(records.remove(conversation.id).taskIds,[owned.id]);
+  assert.deepEqual(catalog.get('agent-task','keep'),keep);
+  assert.deepEqual(catalog.statements.get.get('agent-task','historical-blob').data,new Uint8Array(raw));
+  assert.deepEqual(catalog.recovery().map(row=>[row.kind,row.id]),[['agent-task','historical-blob']]);
+ });
+});
+
+test('ownership follows the original decoder when old text has malformed UTF-8',async t=>{
+ const {catalog}=fixture(t),records=bind(catalog);
+ const insert=catalog.db.prepare("INSERT INTO records VALUES('agent-task',?,CAST(? AS TEXT))");
+ await checkGenerated(({index,pick,string})=>{
+  catalog.db.exec('DELETE FROM records; DELETE FROM record_recovery');
+  const provider=pick(['codex','kimi','qwen','deepseek','compatible']);
+  const prefix=string('abc')+'-'+index;
+  const conversation=records.remember({provider,threadId:prefix+'\ufffd',name:'Remove this conversation'});
+  const keep=save(catalog,'keep',provider,prefix,2);
+  const raw=Buffer.concat([Buffer.from(`{"id":"legacy","provider":"${provider}","threadId":"${prefix}`),
+   Buffer.from([pick([0x80,0x81,0xff])]),Buffer.from('","updatedAt":1}')]);
+  insert.run('legacy',raw);
+  assert.equal(records.bound(provider,conversation.threadId)?.id,'legacy');
+  assert.deepEqual(records.remove(conversation.id).taskIds,['legacy']);
+  assert.deepEqual(catalog.get('agent-task','keep'),keep);
+ });
+});
+
 test('a pre-index catalog reopens with both lookups and damaged-record recovery intact',t=>{
  const {root,catalog}=fixture(t);
  catalog.db.exec('DROP INDEX agent_task_owner');

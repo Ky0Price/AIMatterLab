@@ -19,7 +19,7 @@ from pathlib import Path
 from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES
 from studio_worker.infrastructure.run_state import (RunIdempotencyConflict, RunRevisionConflict, has_observed_run_revision,
                                                     require_run_revision, run_revision_view, updated_run_state, wire_run_revision)
-from studio_worker.infrastructure.util import atomic_json, contained, digest, leaf
+from studio_worker.infrastructure.util import atomic_json, contained, digest, leaf, read_bounded_unlinked, stable_file_snapshot
 from studio_worker.workspace.private_lineage import current_rows, private_copy_rows
 from studio_worker.compute.bound_cluster import COMPUTE_CHECK, bound_batch_body, confinement_source, invocation, job_root, private_engine
 from studio_worker.compute.run_rejection import run_preflight
@@ -35,6 +35,7 @@ _SCHEDULER_IDENTITY_CONFLICT = "Scheduler job identity differs from the original
 TRANSFER_CHUNK = 2 * 1024 * 1024
 TRANSFER_TOTAL = 128 * 1024 * 1024
 TRANSFER_FILES = 128
+TEXT_PREVIEW_LIMIT = 2 * 1024 * 1024
 # Names verified against the GPUMD/GPU-Sampling output contracts; other outputs
 # remain explicitly selectable relative to this run, rather than globbed.
 DEFAULT_COLLECT = (
@@ -285,6 +286,22 @@ def queue_dispatch_identity(target, policy):
 def roadmap_bound(run):
     owner = (run.get('bound_invocation') or {}).get('owner') or {}
     return owner.get('schema_version') == 2 and 'execution_id' in owner and 'snapshot_sha256' in owner
+
+
+def _preview_asset(path, asset, changed_error):
+    if not path.is_file() or path.is_symlink():
+        raise ValueError(changed_error)
+    content = None
+    if asset["size"] <= TEXT_PREVIEW_LIMIT:
+        content = read_bounded_unlinked(path, asset["size"],
+                                        scope_error=changed_error, changed_error=changed_error)
+        size, sha256 = len(content), hashlib.sha256(content).hexdigest()
+    else:
+        observed = stable_file_snapshot(path, max_bytes=asset["size"])
+        size, sha256 = observed["size"], observed["sha256"]
+    if (size, sha256) != (asset["size"], asset["sha256"]):
+        raise ValueError(changed_error)
+    return content
 
 
 def profile(value):
@@ -1106,15 +1123,12 @@ print('__STUDIO_JSON__'+json.dumps(out))
             raise ValueError("Select an input recorded in this run snapshot")
         root = Path(run["directory"])/"simulation"
         file = contained(root/name, [root])
-        if (root/name).is_symlink() or not file.is_file() or digest(file) != asset["sha256"] or file.stat().st_size != asset["size"]:
+        if (root/name).is_symlink():
             raise ValueError("Immutable input snapshot changed")
+        data = _preview_asset(file, asset, "Immutable input snapshot changed")
         result = {"name":name, "editable":False, "sha256":asset["sha256"], "size":asset["size"], "source_kind":asset.get("source_kind", "local")}
-        if asset["size"] > 2*1024*1024:
+        if data is None:
             return {**result, "preview_available":False, "reason":"Input exceeds the 2 MiB text preview bound"}
-        with open(file, "rb") as stream:
-            data = stream.read(2*1024*1024+1)
-        if len(data) != asset["size"] or hashlib.sha256(data).hexdigest() != asset["sha256"]:
-            raise ValueError("Immutable input snapshot changed during preview")
         try:
             if file.suffix.lower() in (".pt", ".pt2", ".pth", ".npy", ".npz", ".so", ".bin"):
                 raise UnicodeError("binary artifact")
@@ -1722,11 +1736,10 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 or asset.get("run_id") != identifier or asset.get("project_id") != run["project_id"]):
             raise ValueError("Collected artifact differs from the selected run")
         root=Path(run["directory"])/"results";target=contained(asset["path"],[root])
-        if not target.is_file() or target.is_symlink() or digest(target)!=asset["sha256"]:raise ValueError("Collected result changed")
+        data = _preview_asset(target, asset, "Collected result changed")
         result={"name":name,"size":asset["size"],"sha256":asset["sha256"],"artifact_id":asset["id"]}
-        if asset["size"]>2*1024*1024:return {**result,"preview_available":False,"reason":"Result exceeds text preview bound"}
-        data=target.read_bytes()
-        if hashlib.sha256(data).hexdigest()!=asset["sha256"]:raise ValueError("Collected result changed while reading")
+        if data is None:
+            return {**result,"preview_available":False,"reason":"Result exceeds text preview bound"}
         try:
             if b"\0" in data:raise UnicodeError()
             text=data.decode("utf8")
