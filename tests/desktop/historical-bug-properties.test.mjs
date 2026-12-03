@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {EventEmitter} from 'node:events';
 import fs from 'node:fs';
+import {createRequire} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {resolveCodexExecutable} from '../../desktop/platform/codex-executable.mjs';
 import {createCodexSubscriptionRuntime} from '../../desktop/platform/codex-subscription-runtime.mjs';
 import {createTerminalSession} from '../../desktop/platform/terminal-service/session.mjs';
+import {createUpdateFeeds} from '../../desktop/platform/update-feeds.mjs';
+import {electronUpdateFetch} from '../../desktop/platform/update-http.mjs';
+import {createWindowsSaveAs} from '../../desktop/platform/windows-save-as.mjs';
+import {launchDesktop, requireLaunchContext} from '../../scripts/desktop-launch.mjs';
+import {dependencyFingerprint, publishSourceOwner} from '../../scripts/source-start.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
@@ -88,3 +96,104 @@ test('c36fc2b4: no stale or foreign terminal resize/close reaches the PTY after 
     session.dispose?.();
   }
 }));
+
+test('6e1323f0: authenticated GitLab update redirects keep range requests and restrict credentials to their original host', () => checkGenerated(async ({integer, string}) => {
+  const first = integer(0, 2000), last = first+integer(0, 2000), range = `bytes=${first}-${last}`;
+  const token = `fixture-${string(letters)}`, asset = `${string(letters)}.exe`;
+  const host = 'https://git.nju.edu.cn';
+  const requests = [];
+  const version=`1.2.${integer(0,999)}`;
+  const net={request(options){
+    const request=new EventEmitter(),headers={};
+    requests.push({options,headers});
+    request.setHeader=(key,value)=>{headers[key]=value;};
+    request.end=()=>request.emit('redirect',302,'GET',requests.length===1?`${host}/api/v4/projects/12/releases/redirect`:`https://cdn.invalid/${asset}`);
+    request.abort=()=>request.emit('close');
+    return request;
+  }};
+  const feeds = createUpdateFeeds({signal:new AbortController().signal, tokenFor:() => token, fetchApi:(url, request) => {
+    if(requests.length<2)return electronUpdateFetch(net,url,{...request,version});
+    requests.push({options:{url},headers:request.headers});
+    return new Response('fixture',{status:206});
+  }});
+  assert.equal((await feeds.asset('nju',version,asset,{Range:range})).status,206);
+  assert.deepEqual(requests.map(entry => entry.headers.Range), [range,range,range]);
+  assert.deepEqual(requests.map(entry => entry.headers['PRIVATE-TOKEN']), [token,token,undefined]);
+  assert(requests.every(entry => !entry.options.url.includes(token)));
+  assert(requests.slice(0,2).every(entry => entry.options.redirect==='manual'&&entry.headers['User-Agent']===`AIMatterLab/${version}`));
+}));
+
+test('c6a92a42: Save As writes only the new chosen destination and publishes a fresh grant after success', () => checkGenerated(async ({pick, string, index}) => {
+  const before = path.join(os.tmpdir(), `old-${index}.py`);
+  const target = path.join(os.tmpdir(), `chosen-${index}`, `${string(letters)}.py`);
+  const grants = new Map([['old-grant',before]]), calls = [];
+  const outcome = pick(['success','cancelled','write-error']);
+  const text = string('x 1\n字🙂');
+  const save = createWindowsSaveAs({grants, uuid:() => 'new-grant',
+    choose:async value => {calls.push(['choose',value]);return {canceled:outcome==='cancelled',filePath:target};},
+    write:async (file,content) => {calls.push(['write',file,content]);assert.equal(grants.size,1);if(outcome==='write-error')throw Error('Write refused');},
+  });
+  const pending = save({content:text,name:'default.py',id:'old-grant'});
+  if (outcome === 'write-error') await assert.rejects(pending, /Write refused/);
+  else assert.deepEqual(await pending, outcome==='success'?{id:'new-grant',path:target,name:path.basename(target)}:null);
+  assert.deepEqual(calls, [['choose',{defaultPath:'default.py'}],...outcome==='cancelled'?[]:[['write',target,text]]]);
+  assert.equal(grants.get('old-grant'),before);
+  assert.equal(grants.get('new-grant'),outcome==='success'?target:undefined);
+}));
+
+test('5740cb83: restricted and indeterminate Windows launch probes cannot resolve or spawn a desktop', () => checkGenerated(async ({pick, string}) => {
+  const reason = pick(['restricted_token','incomplete','unavailable']);
+  const probe = () => reason==='incomplete'?{status:0,stdout:string(letters)}:{status:2,stdout:JSON.stringify({status:'blocked',reason})};
+  const preflight = () => requireLaunchContext({platform:'win32',probe});
+  await assert.rejects(launchDesktop({preflight,
+    resolveBinary:() => assert.fail('A rejected preflight cannot resolve Electron'),
+    spawnTarget:() => assert.fail('A rejected preflight cannot launch Electron'),
+  }), error => error.preflight.reason === (reason==='restricted_token'?'restricted_token':'token_probe_failed'));
+}));
+
+test('4548541f: dependency cache keys track dependency inputs and source locks publish complete owners exclusively', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aimlab-source-lock-properties-'));
+  t.after(() => fs.rmSync(root, {recursive:true,force:true}));
+  const manifest = path.join(root,'package.json');
+  await checkGenerated(({integer, pick, string, index}) => {
+    const packageBase = {name:'fixture',dependencies:{example:`1.${integer(0,900)}.0`},scripts:{build:'build fixture',prepare:'prepare fixture'}};
+    fs.writeFileSync(manifest,JSON.stringify(packageBase));
+    const before = dependencyFingerprint(root);
+    fs.writeFileSync(manifest,JSON.stringify({...packageBase,version:`8.${index}.0`,scripts:{...packageBase.scripts,build:string(letters)}}));
+    assert.equal(dependencyFingerprint(root), before);
+    const name=pick(['pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc']);
+    fs.writeFileSync(path.join(root,name),`changed-${index}`);
+    assert.notEqual(dependencyFingerprint(root), before);
+    const lock=path.join(root,`source-${index}.lock`), owner={pid:integer(1,9000),phase:'preparing',profile:`fixture-${string(letters)}`};
+    publishSourceOwner(lock,owner);
+    assert.throws(() => publishSourceOwner(lock,{...owner,phase:'foreign'}),{code:'EEXIST'});
+    assert.deepEqual(JSON.parse(fs.readFileSync(lock,'utf8')),owner);
+    assert(!fs.readdirSync(root).some(file => file.endsWith('.owner')));
+  });
+});
+
+test('2a004576: Electron launch resolves a distribution directory alias to the actual executable', async t => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-electron-link-property-'));
+  let alias;
+  t.after(() => {
+    if(alias) fs.rmSync(alias,{force:true});
+    fs.rmSync(root,{recursive:true,force:true});
+  });
+  const packageFile=createRequire(import.meta.url).resolve('electron/package.json');
+  const executable=fs.readFileSync(path.join(path.dirname(packageFile),'path.txt'),'utf8').trim();
+  const physical=path.join(root,'distribution');
+  fs.mkdirSync(path.dirname(path.join(physical,executable)),{recursive:true});
+  fs.writeFileSync(path.join(physical,executable),'inert fixture, never spawned');
+  const entry=new URL('../../scripts/desktop-launch.mjs',import.meta.url).href;
+  await checkGenerated(({string,index}) => {
+    const name=`alias-${index}-${string(letters)}`;
+    alias=path.join(root,name);
+    fs.symlinkSync(physical,alias,'junction');
+    const result=spawnSync(process.execPath,['--input-type=module','-e',`import {launchDesktop} from ${JSON.stringify(entry)};await launchDesktop({preflight:()=>{},spawnTarget:file=>console.log(file),args:[]});`],
+      {env:{...process.env,ELECTRON_OVERRIDE_DIST_PATH:alias},encoding:'utf8',windowsHide:true,timeout:10000});
+    assert.equal(result.status,0,result.stderr);
+    assert.equal(result.stdout.trim(),fs.realpathSync(path.join(physical,executable)));
+    fs.rmSync(alias,{force:true});
+    alias=undefined;
+  });
+});

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {loadRecoverableWorkbench} from '../../desktop/platform/workbench-recovery.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function deferred() {
@@ -36,6 +37,21 @@ test('a second rapid exit asks once and a deferred retry resumes on the next tra
   await tick();assert.equal(f.loads.length,3);f.loads[2].resolve();await tick();
   f.later();f.crash();await tick();assert.equal(f.loads.length,4);assert.equal(f.dialogs.length,1);
 });
+
+test('978df382: repeated renderer exits during recovery share one prompt and preserve an explicit later retry', () => checkGenerated(async ({integer,pick,index})=>{
+ const f=fixture();
+ await tick();f.loads[0].resolve();await f.task;
+ f.crash();await tick();
+ for(let crash=0;crash<integer(3,11);crash++)f.crash();
+ f.loads[1].reject(Error(`stale navigation ${index}`));await tick();
+ assert.equal(f.loads.length,2);assert.equal(f.dialogs.length,1);
+ const retry=pick([true,false]);
+ f.dialogs[0].resolve(retry);await tick();
+ if(!retry){assert.equal(f.window.hidden,true);for(let show=0;show<3;show++)f.window.emit('show');await tick();}
+ assert.equal(f.loads.length,3);f.loads[2].resolve();await tick();
+ assert.equal(f.dialogs.length,1);
+ f.window.emit('closed');
+}));
 test('a failed recovery navigation offers manual reload and a pending decision cannot revive a quitting desktop',async()=>{
   const f=fixture();await tick();f.loads[0].resolve();await f.task;
   f.crash();await tick();f.loads[1].reject(Error('read failed'));await tick();f.dialogs[0].resolve(true);await tick();

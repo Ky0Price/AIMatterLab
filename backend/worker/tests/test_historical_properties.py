@@ -1,6 +1,7 @@
 """Reproducible properties for historical worker fixes at their production entry points."""
 
 import json
+from hashlib import sha256
 import os
 from pathlib import Path
 import random
@@ -12,9 +13,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from studio_worker.compute.cluster import batch_script, private_copy_rows, resources
+from studio_worker.infrastructure.store import Store
 from studio_worker.tools.adapters import Adapter
 from studio_worker.transport import mcp
 from studio_worker.transport.routes import parse_gpu_rows
+from studio_worker.transport.runtime_projection import result_for_agent
 import test_scheduler_isolation as scheduler_fixture
 
 
@@ -29,6 +32,78 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_72ecbef5_retention_preserves_the_latest_ordered_events_and_saved_runs(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = Store(Path(root) / "retention")
+            try:
+                run = scheduler_fixture._running_run("observable-run", root)
+                store.add_run(run)
+                for seed, index, rng in generated():
+                    with self.subTest(seed=seed, case=index):
+                        store.prune_events(keep=0)
+                        size = rng.randint(5, 31)
+                        keep = rng.randint(0, size)
+                        for event in range(size):
+                            store.event(run["id"], {"position": event})
+                        original = store.events()
+                        self.assertEqual(len(original), size)
+                        self.assertEqual(store.prune_events(keep=keep), size-keep)
+                        expected = original[size-keep:]
+                        self.assertEqual(store.events(), expected)
+                        self.assertEqual(store.prune_events(keep=keep), 0)
+                        if expected:
+                            self.assertEqual(store.events(after=expected[0]["seq"]), expected[1:])
+                        self.assertEqual(store.run(run["id"])["status"], run["status"])
+            finally:
+                store.db.close()
+
+    def test_8acb76b2_observed_nonfinite_values_are_serialized_as_null_in_worker_state(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = Store(root)
+            try:
+                for seed, index, rng in generated():
+                    with self.subTest(seed=seed, case=index):
+                        identifier = f"measurement-{index}"
+                        values = [rng.choice([float("nan"),float("inf"),float("-inf")]),rng.uniform(-900, 900),rng.randint(-90,90)]
+                        permutation = list(range(len(values)))
+                        rng.shuffle(permutation)
+                        received = {"id":identifier,"observations":{"energy":[values[i] for i in permutation]}}
+                        expected = {"id":identifier,"observations":{"energy":[None if i==0 else values[i] for i in permutation]}}
+                        store.put("synthetic-measurement",received)
+                        store.event(identifier,{"measurement":received})
+                        self.assertEqual(store.get("synthetic-measurement",identifier),expected)
+                        self.assertEqual(store.events()[-1]["measurement"],expected)
+                        self.assertEqual(store.events()[-1]["run"],identifier)
+            finally:
+                store.db.close()
+
+    def test_57f7de1a_runtime_views_redact_source_location_and_require_the_exact_receipt(self):
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                environment = f"registered-{index}"
+                engine = rng.choice(["pydyn.md", "pydyn.sampling"])
+                identifier = "".join(rng.choices(string.ascii_letters,k=rng.randint(2,40)))
+                path = f"/fixture/private/{identifier}/pydyn/__init__.py"
+                raw = {
+                    "environment_id": environment, "engine":engine, "state":"observed", "scientific_status":"not_run",
+                    "modules":{"pydyn":{"status":"passed","file":path,"unknown_future_field":"must not be projected"}},
+                    "file_watch_inventory":[{"origin":path}],
+                }
+                receipt = sha256((json.dumps(raw, ensure_ascii=False,indent=2)+"\n").encode()).hexdigest()
+                value = {"status":"observed","environment_id":environment,"engine":engine,"facts":raw,"receipt":receipt}
+                args = {"environment_id":environment,"engine":engine}
+                result = result_for_agent("read_runtime_guide",value,args)
+                self.assertEqual(result["receipt"],receipt)
+                self.assertEqual(result["facts"]["scientific_status"],"not_run")
+                module=result["facts"]["modules"]["pydyn"]
+                self.assertEqual(module["file_identity"]["path_sha256"],sha256(path.encode()).hexdigest())
+                self.assertTrue(module["file_identity"]["redacted"])
+                self.assertNotIn(path,json.dumps(result))
+                self.assertNotIn("must not be projected",json.dumps(result))
+                self.assertEqual(raw["modules"]["pydyn"]["file"],path)
+                with self.assertRaisesRegex(ValueError,"selected identity"):
+                    result_for_agent("read_runtime_guide",value,{**args,"environment_id":"other"})
+
     def test_088aa7a7_private_copy_selection_follows_the_real_run_inputs(self):
         root = Path(tempfile.gettempdir()).resolve() / "synthetic-private-copy-properties"
         for seed, index, rng in generated():

@@ -1,6 +1,6 @@
 # 历史缺陷属性测试
 
-基线为 `eb365da8`。基线可达的 351 个 Git 提交中，提交消息筛出 112 个修复候选，97 个候选修改了测试目录或测试脚本。计数包含两条合并提交。已把 29 个历史提交与 33 个可执行属性关联，其中 25 个属于消息筛选结果。其余 87 个消息候选仍待逐缺陷归因和核对。单个提交可能含多个修复，未标明 `fix` 的提交也可能修复行为。提交数与缺陷数需要分别统计。[软件规范](../software-specification.md) · [历史版本记录](../../CHANGELOG.md) · [0.2.15 规格审核](spec-review-0.2.15.md)
+基线为 `eb365da8`。基线可达的 351 个 Git 提交中，提交消息筛出 112 个修复候选，97 个候选修改了测试目录或测试脚本。计数包含两条合并提交。现有 60 个可执行属性关联 56 个历史提交，其中 52 个属于消息筛选结果。仍有 60 个消息候选未关联生成属性。单个提交可能含多个修复，未标明 `fix` 的提交也可能修复行为。提交数与缺陷数需要分别统计。[软件规范](../software-specification.md) · [历史版本记录](../../CHANGELOG.md) · [0.2.15 规格审核](spec-review-0.2.15.md)
 
 `node scripts/audit-historical-properties.mjs` 从本地 Git 重建 351 条清单，逐条报告提交消息、历史测试路径和当前带提交编号的属性测试路径。可传入包含这些历史来源的本地提交 ID 重建其他基线。脚本在属性所标提交不存在时失败。清单中的历史测试路径只反映提交涉及的文件，属性的实证记录见下表。[清单生成入口](../../scripts/audit-historical-properties.mjs)
 
@@ -36,26 +36,52 @@
 | `e4c21903` | 模拟丢失登录证明时沿原 SSH 通道重试预览或确认，目录命令每次只发送一次。 | [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) | 旧 SSH 路由在证明超时后未发出新的挑战。 |
 | `088aa7a7` | 私有 CV 复制限制只匹配实际输入中的精确条目、所属项目目录与原作业目录，与输入排列无关。 | [项目授权与数据作用域](../contracts.md#项目授权) | 本次核对现行私有输入选择入口。 |
 | `70864167` | PyDyn 必需模块、引擎、解释器与注册源码位置必须匹配当前探测回执。不同解释器、缺少模块及同前缀的其他源码目录都被拒绝。 | [目标资源配置](../software-specification.md#目标资源配置) · [引擎输入](../contracts.md#引擎输入) | 本次核对现行回执校验。模块导入证据使用本地夹具。 |
+| `d01f8f8b` | 恢复流程草稿时使用原记录的作业服务目录、发行版和端口，拒绝转到同目录但不同端口的服务。 | [作业归属与恢复](../software-specification.md#作业归属与恢复) | 本次核对现行流程来源契约。 |
+| `0a881115` | 以任一登记别名选择 OPES，或保留的模式为 OPES，均不会误开本地私有偏置审核。冲突别名返回冲突原因。 | [流程节点的执行条件](../software-specification.md#流程节点的执行条件) · [Bias 契约](../contracts.md#bias) | 本次核对现行入口。 |
+| `339d9884` | SSH 指南打开时保留当前原作业目标，重复请求不改写待处理项，关闭后打开最近的不同目标。 | [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) | 本次核对现行指南组合逻辑。 |
+| `39bfe1aa` | 后台对话观察只更新跟随对话的项目，保留用户已明确选择的其他项目。 | [用户在工作台看见什么](../software-specification.md#用户在工作台看见什么) | 本次核对现行项目选择规则。 |
+| `ffc96c2a` | 无法读取的旧参数草稿保留原始字节。编辑器仍能开启，新修改可独立保存和恢复。 | [服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) | 旧构造器遇到损坏草稿时抛错。 |
+| `ac276106` | 部署错误保存原任务、目标和输入快照。不同任务或作业的成功回执不能解除原未知状态。 | [运行证据与结果](../software-specification.md#运行证据与结果) | 本次核对现行诊断日志作用域。 |
+| `c487d4f1` | 续算操作由引擎和已支持的 checkpoint 路线决定。GPUMD 采样入口仅对 static 开放。 | [续算](../contracts.md#续算) | 本次核对现行续算入口条件。 |
+| `190b1f47` | 流程步骤按自己当前文件的名称搜索。其他步骤和旧值不会被全局输入或记录误命中。 | [从交付物准备可执行的图](../software-specification.md#从交付物准备可执行的图) | 本次核对现行步骤文件搜索。 |
+| `6e1323f0` | 私有更新源使用原站点的凭据，跨站点下载保留 Range 范围并移除凭据。 | [Windows 发布和更新](windows-update-release.md) | 本次核对现行更新源。 |
+| `c6a92a42` | 另存总是先选择新目标，取消不写入。写入失败保留旧授权，写入成功才发放本次文件的授权。 | [Windows 文本另存](../contracts.md#windows文本另存) | 本次核对现行桌面文件入口。 |
+| `5740cb83` | Windows 启动令牌受限或无法核对时，不解析 Electron 也不启动进程。 | [Windows 启动诊断](windows-startup-diagnostics.md) | 旧版本尚无独立启动校验入口。 |
+| `4548541f` | 依赖缓存跟踪安装配置、锁文件和安装钩子，普通构建命令不触发重装。源码锁只发布完整记录并防止争用覆盖。 | [从源码启动桌面](../source-desktop.md) | 本次核对现行文件写入及源码锁。 |
+| `2a004576` | 启动入口将实际 Electron 可执行文件路径交给进程，支持重定位的发行目录链接。 | [Windows 启动诊断](windows-startup-diagnostics.md) | 旧启动把别名目录中的路径传给进程。 |
+| `7f9ee307` | 输出按任意字节切分时保留协议帧和 UTF-8 字符的顺序。完整超限行被拒绝，缓存始终有界。 | [服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) | 本次核对现行分帧入口。 |
+| `c824e3cf` | ACP 版本观察被取消后不会延迟启动或替换新进程。清理后旧进程监听器释放。 | [服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) | 旧实现仍复用取消前的启动，未创建新进程所需的版本观察。 |
+| `72ecbef5` | SQLite 事件保留按真实序号稳定剪裁，只删除旧事件，作业状态不变。 | [作业归属与恢复](../software-specification.md#作业归属与恢复) | 当时的独立事件保留入口尚未引入。 |
+| `8acb76b2` | SQLite 的普通对象与事件都将无穷大及 NaN 保存为 `null`，有限值和维度关系保留。 | [运行证据与结果](../software-specification.md#运行证据与结果) | 旧存储可回读原非有限值。 |
+| `57f7de1a` | 工具返回当前选定运行时的回执标识和源码路径摘要。模块路径、未知字段与文件观察清单不会随回执泄露。 | [服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) | 用前置模块公开入口读取夹具，旧回执含完整模块路径，现行回执只含路径摘要。 |
+| `cd19670c` | Tooltip 复合焦点与鼠标处理时，保留原生子控件的所有事件和点击入口。 | [工作台键盘与鼠标交互](../software-specification.md#用户在工作台看见什么) | 旧 Tooltip 覆盖子控件的焦点与鼠标处理。 |
+| `19677f5d` | 手工刷新部分失败时报告部分结果，旧资源请求迟到时不给新资源展示成功提示。 | [用户在工作台看见什么](../software-specification.md#用户在工作台看见什么) | 本次核对真实组件和隔离刷新回执。 |
+| `978df382` | 渲染恢复中连续退出只保留一个确认提示，推迟后可从托盘打开恢复。 | [用户在工作台看见什么](../software-specification.md#用户在工作台看见什么) | 本次核对现行工作台恢复入口。 |
+| `c59b63b2` | 草稿空间不能替代计算项目。只为默认情况建议唯一合格项目，并保留用户明确选择的项目。 | [本地测试与正式算力](../software-specification.md#本地测试与正式算力) · [项目授权](../contracts.md#项目授权) | 本次核对现行部署授权。 |
+| `e0998988` | 原服务恢复请求迟到时，切换目标、项目或来回切换的桌面所有权均能阻止旧连接附着。 | [作业归属与恢复](../software-specification.md#作业归属与恢复) | 本次核对真实 WorkerClient 恢复。 |
+| `82c2112a` | 保存的普通对话只有在原登记服务中读到同一项目才确认恢复。仅探知服务健康不算恢复。 | [作业归属与恢复](../software-specification.md#作业归属与恢复) · [服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) | 本次核对真实 WorkerClient 恢复。 |
+| `8a965d8a` | Codex CLI 版本偏离时，必须实际核对配置、技能和 MCP 清单；校验通过或被拒绝都不会自行发送消息和执行任务。 | [服务商接入](../software-specification.md#服务商上下文与隐私) | 本次核对现行 CLI 桥的正常握手入口。 |
+| `9bd43fee` | 没有模型缓存也可完成 Codex 首次登录准备；账户专用通道不会启动会话、模型或科学工具。 | [服务商接入](../software-specification.md#服务商上下文与隐私) | 本次核对现行账户准备入口，单独替换旧目录模块未重现首次连接缺陷。 |
+| `17fe4a1c` | 独立或提升的依赖布局下使用打包器依赖的版本校验，匹配包版本和安装清单，拒绝错误的发布标签。 | [Windows 工作区发布](windows-update-release.md) | 旧入口在隔离依赖布局中无法解析 `app-builder-lib`。 |
 | 本分支续修 | 指导模块通过异步文件句柄读取内容和状态。拒绝句柄写入及元数据变更，撤权后停止读取，关闭句柄仍然可用。 | [服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) · [指导文件 I/O](../../agent/skills/policy-io.mjs) | 已在 Windows 隔离文件上证明基线可把权限从 `0666` 改成 `0444`。修复后路由在调系统接口前拒绝，权限保留 `0666`，读取字节一致。 |
 
-修复前重放在忽略目录中的基线源码副本完成。每次只替换目标实现及所需的同一份前置契约，使用相同测试数据观察行为。表内缺少旧接口的行为只登记了当前结果。候选清单、原始重放输出和系统文件权限回执在 `.studio/historical-property-audit/`。
+已在 21 个历史提交的修复前源码中重现具体行为差异。重放在忽略目录中的基线源码副本完成。每次只替换目标实现及所需的同一份前置契约，使用相同测试数据观察行为。旧存储和旧元数据投影使用它们各自版本的正常函数入口读回相同数据。表内缺少旧接口或未重现差异的行为只记现行测试。候选清单、原始重放输出和系统文件权限回执在 `.studio/historical-property-audit/`。
+
+## 其余候选的核对状态
+
+七个消息匹配项 `2a39b263`、`c461f641`、`6fb53888`、`dfab3c19`、`211db116`、`66a03864` 和 `a70d0d0c` 属于 Playwright 夹具改造与开发版号更新。逐提交的修改限于检查脚本、文档和版本元数据，在当前记录中归为测试维护。`46310245` 虽以回归记录为标题，仍修改了视图、工具包和运行消息逻辑。综合提交 `03b4cd12`、`078d718d` 等也仍需按影响拆分，不能仅凭标题归类。已覆盖的 56 个提交中同样可能包含尚无对应属性的其他修复。发布后的行为核对需要继续结合首父提交差异和逐版变更说明。
 
 ## 重放方法
 
 测试使用当前 Node 和 Python worker 入口。每个生成属性执行 64 个独立案例。默认种子为 `3737137760`。失败报告包含可重放的种子和案例编号。针对某个断言重放时，通过 `STUDIO_PROPERTY_SEED` 指定种子，`STUDIO_PROPERTY_CASE` 指定从 `0` 到 `63` 的案例。清除案例环境变量后会恢复全量案例。Node 与 Python 的生成器独立，两个入口的同号案例各由自身的生成器产生。
 
 ```powershell
-$properties = @(
-  '--file=tests/agent/historical-bug-properties.test.mjs',
-  '--file=tests/backend/historical-bug-properties.test.mjs',
-  '--file=tests/contracts/historical-bug-properties.test.mjs',
-  '--file=tests/desktop/historical-bug-properties.test.mjs',
-  '--file=tests/frontend/historical-bug-properties.test.mjs',
-  '--file=tests/integration/shared-terminal-access.test.mjs',
-  '--file=tests/integration/ssh-workspace-timeout.test.mjs'
-)
+$audit = node scripts/audit-historical-properties.mjs | ConvertFrom-Json
+$properties = @($audit.inventory | ForEach-Object { $_.generatedProperties } |
+  Where-Object { $_ -like '*.test.mjs' } | Sort-Object -Unique |
+  ForEach-Object { '--file=' + $_ })
 node scripts/test-node.mjs @properties --test-name-pattern='^[0-9a-f]{8}:|^read-only guidance|^native read-only guidance'
 node scripts/test-worker.mjs --pattern=test_historical_properties.py
 ```
 
-默认种子和 `42` 各通过 29 个 Node 测试与 6 个 Python 测试。每个种子执行 34 个生成属性和 2,176 个案例，外加一个真实文件权限回归。属性使用 Electron 组件测试入口、真实 SQLite 保存与重读、实际 HTTP 终端网关、worker 的 Slurm 脚本生成器及 MCP 工具清单。集群、材料 API、模型服务和 GPU 观测使用本地夹具。此组证据的范围是软件契约与回归行为，实际 GPU、模型和生产集群未使用。[Agent 测试](../../tests/agent/historical-bug-properties.test.mjs) · [主进程测试](../../tests/backend/historical-bug-properties.test.mjs) · [契约测试](../../tests/contracts/historical-bug-properties.test.mjs) · [桌面测试](../../tests/desktop/historical-bug-properties.test.mjs) · [前端测试](../../tests/frontend/historical-bug-properties.test.mjs) · [worker 测试](../../backend/worker/tests/test_historical_properties.py)
+默认种子和 `42` 各通过 53 个 Node 测试和 9 个原生 Windows Python 测试，共计 7,808 个生成案例。每个种子执行 61 个生成属性和 3,904 个案例，外加一个真实文件权限回归。属性使用 Electron 组件测试入口、真实 SQLite 保存与重读、实际 HTTP 终端网关、worker 的 Slurm 脚本生成器及 MCP 工具清单。集群、材料 API、模型服务和 GPU 观测使用本地夹具。此组证据的范围是软件契约与回归行为，实际 GPU、模型和生产集群未使用。[Agent 测试](../../tests/agent/historical-bug-properties.test.mjs) · [主进程测试](../../tests/backend/historical-bug-properties.test.mjs) · [契约测试](../../tests/contracts/historical-bug-properties.test.mjs) · [桌面测试](../../tests/desktop/historical-bug-properties.test.mjs) · [前端测试](../../tests/frontend/historical-bug-properties.test.mjs) · [worker 测试](../../backend/worker/tests/test_historical_properties.py)

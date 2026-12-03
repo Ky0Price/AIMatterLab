@@ -11,6 +11,8 @@ def archived_resources(service):
     listing = getattr(service.store, 'list', None)
     if listing is None: return []  # Legacy read-only test harnesses have no activation store.
     activations = {item['configuration_id'] for item in listing('tool-activation')}
+    if not activations:
+        return []
     packages = {item['id']: item for item in listing('tool-package-version')}
     aliases = {item['id']: item.get('roots', []) for item in listing('tool-package-alias')}
     result = []; seen = set()
@@ -38,6 +40,8 @@ def archived_resources(service):
                         if path in seen: continue
                         seen.add(path); result.append({'path': path, 'role': role, 'package_id': package['package_id'], 'package_version': package['package_version'], 'configuration_id': configuration['id']})
     # Snapshot text readers must not bypass policy through copies of archived inputs.
+    if not result:
+        return result
     original = {item['path']: item for item in result}
     for run in service.store.runs() if hasattr(service.store, 'runs') else []:
         for item in run.get('snapshots', []):

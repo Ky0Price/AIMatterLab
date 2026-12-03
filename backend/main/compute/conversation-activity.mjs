@@ -7,6 +7,7 @@ const RUNS = 'conversation-compute-run';
 const runKey = (scope,sourceId,runId) => JSON.stringify([scope.provider,scope.threadId,scope.taskId,scope.projectId,sourceId,runId]);
 const paletteSize = 12;
 const scopeKey = (provider, threadId) => JSON.stringify([provider, threadId]);
+const sameRunScope=(row,scope)=>['provider','threadId','projectId','taskId'].every(field=>(row[field]??null)===(scope[field]??null));
 
 function compatibleReplacements(sources) {
   const compatible = new Map();
@@ -70,7 +71,10 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
        ...conflict?{reconciliationConflict:conflict}:{},operation,at,startedAt:observationStartedAt}});
     }else if(!previous)catalog.put(RUNS,id,row);
   }
-  function runsFor(scope){return catalog.list(RUNS).filter(r=>['provider','threadId','projectId','taskId'].every(k=>(r[k]??null)===(scope[k]??null)));}
+  function runsInConversation(scope){
+    return catalog.computeRunsForConversation?.(scope?.provider,scope?.threadId)??catalog.list(RUNS);
+  }
+  function runsFor(scope){return runsInConversation(scope).filter(row=>sameRunScope(row,scope));}
   function runConversations(permits, sources) {
     const compatibleSources = compatibleReplacements(sources);
     return catalog.list(RUNS).filter(row => !row.taskId && row.lastObservation && permits(row)).flatMap(row => {
@@ -82,8 +86,9 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
   function modelObservations(scope,attempts=[]){
     if(!scope.projectId)return [];
     const prior=new Set(attempts.map(row=>runKey(row,row.sourceId,row.runId)));
-    return catalog.list(RUNS).filter(row=>row.lastObservation&&
-     (['provider','threadId','projectId','taskId'].every(field=>(row[field]??null)===(scope[field]??null))||prior.has(runKey(row,row.sourceId,row.runId))))
+    const candidates=attempts.some(row=>row.provider!==scope.provider||row.threadId!==scope.threadId)?catalog.list(RUNS):runsInConversation(scope);
+    return candidates.filter(row=>row.lastObservation&&
+     (sameRunScope(row,scope)||prior.has(runKey(row,row.sourceId,row.runId))))
       .sort((a,b)=>b.lastObservation.startedAt-a.lastObservation.startedAt)
       .slice(0,12).map(({runId,kind,sourceId,lastObservation:{startedAt,...observation}})=>({runId,kind,sourceId,...observation}));
   }

@@ -10,14 +10,16 @@ const ownerThread="CASE WHEN json_valid(data) THEN json_extract(data,'$.threadId
 const rowJsonType='CASE WHEN json_valid(data) THEN json_type(data) END';
 const taskOwnerIndex=['agent-task','agent_task_owner'];
 const noticeOwnerIndex=['agent-service-notification','agent_service_notification_owner'];
+const attemptOwnerIndex=['managed-compute-submit-attempt','managed_compute_attempt_owner'];
+const runOwnerIndex=['conversation-compute-run','conversation_compute_run_owner'];
 const createOwnerIndex=(kind,index)=>`CREATE INDEX IF NOT EXISTS ${index} ON records(${ownerProvider},${ownerThread},id) WHERE kind='${kind}'`;
 const selectOwnerRows=(kind,index)=>`SELECT id,data FROM records WHERE kind='${kind}' AND (${ownerProvider})=? AND (${ownerThread})=?
         UNION ALL SELECT id,data FROM records INDEXED BY ${index}
         WHERE kind='${kind}' AND (${ownerProvider}) IS NULL AND (${ownerThread}) IS NULL AND (${rowJsonType}) IS NOT 'object'
         ORDER BY id`;
-function prepareNoticeOwnerIndex(db){
+function ensureOptionalOwnerIndex(db,definition){
  try{
-  db.exec(createOwnerIndex(...noticeOwnerIndex));
+  db.exec(createOwnerIndex(...definition));
   return true;
  }catch(error){
   // A second process can have the only writable transaction during upgrade.
@@ -38,7 +40,10 @@ export class Catalog {
     this.db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(kind TEXT,id TEXT,data TEXT,PRIMARY KEY(kind,id))');
     this.db.exec('CREATE TABLE IF NOT EXISTS record_recovery(kind TEXT,id TEXT,data TEXT,error TEXT,detected_at INTEGER,PRIMARY KEY(kind,id,data))');
     this.db.exec(createOwnerIndex(...taskOwnerIndex));
-    const indexedNotices=prepareNoticeOwnerIndex(this.db);
+    const optionalOwnerQueries=[['serviceNotificationsForConversation',noticeOwnerIndex],
+      ['computeAttemptsForConversation',attemptOwnerIndex],['computeRunsForConversation',runOwnerIndex]];
+    const indexedOwnerQueries=Object.fromEntries(optionalOwnerQueries.filter(([,definition])=>ensureOptionalOwnerIndex(this.db,definition))
+      .map(([statement,definition])=>[statement,selectOwnerRows(...definition)]));
     // Reuse bytecode for the fixed query set; values remain bound on every call.
     this.statements = Object.fromEntries(Object.entries({
       get:'SELECT data FROM records WHERE kind=? AND id=?',
@@ -47,7 +52,7 @@ export class Catalog {
       keys:'SELECT id FROM records WHERE kind=?',
       list:'SELECT id,data FROM records WHERE kind=?',
       tasksForConversation:selectOwnerRows(...taskOwnerIndex),
-      ...indexedNotices?{serviceNotificationsForConversation:selectOwnerRows(...noticeOwnerIndex)}:{},
+      ...indexedOwnerQueries,
       preserve:'INSERT OR IGNORE INTO record_recovery VALUES(?,?,?,?,?)',
       recovery:'SELECT kind,id,error,detected_at FROM record_recovery ORDER BY detected_at',
       localChanges:'SELECT total_changes() AS count',
@@ -115,8 +120,19 @@ export class Catalog {
     return this.#decodeList('agent-task',this.statements.tasksForConversation.all(provider,threadId));
   }
   serviceNotificationsForConversation(provider,threadId) {
-    const rows=this.statements.serviceNotificationsForConversation?.all(provider,threadId);
-    return rows&&this.#decodeList('agent-service-notification',rows);
+    return this.#listByOwner('serviceNotificationsForConversation',noticeOwnerIndex[0],provider,threadId);
+  }
+  computeAttemptsForConversation(provider,threadId) {
+    return this.#listByOwner('computeAttemptsForConversation',attemptOwnerIndex[0],provider,threadId);
+  }
+  computeRunsForConversation(provider,threadId) {
+    return this.#listByOwner('computeRunsForConversation',runOwnerIndex[0],provider,threadId);
+  }
+  #listByOwner(statement,kind,provider,threadId) {
+    // JS preserves code units that SQLite cannot round-trip as JSON text.
+    if(typeof provider!=='string'||typeof threadId!=='string'||!provider.isWellFormed()||!threadId.isWellFormed())return undefined;
+    const rows=this.statements[statement]?.all(provider,threadId);
+    return rows&&this.#decodeList(kind,rows);
   }
   #decodeList(kind,rows) {
     const values=[];

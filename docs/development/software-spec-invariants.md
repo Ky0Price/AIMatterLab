@@ -55,6 +55,24 @@
 
 该试验从一个已有输出、所有节点已通过的临时流程中调用实际完成逻辑，核对维护接口、工作流详情及不兼容预留。另覆盖五种记录类别共 41 种状态，确认未知与新状态保持等待。基线 `e21137c1` 的 `needs_review` 试验失败，其余核验在修复后通过。未停止或启动已运行的生产 worker。
 
+## 有限计划恢复及会话归属
+
+**恢复和额度。** 设下一计划时刻为 `d`，间隔 `I > 0`，当前时间 `t >= d`。跨过时刻后，worker 把记录向前移动 `floor((t-d)/I)+1` 个间隔。这是该时间网格中第一个严格晚于 `t` 的时刻。恢复入口只更新下次时间与计划状态，保持原计划身份、截止时间和计数。正常的派发路径在同一 worker 的存储锁内先核对当前计划余额和共享委托余额，认领一次后在同一事务保存轮次、单计划计数和原委托计数。对每次提交该事务归纳，两项计数每次认领恰加一，也不能超过各自上限。该证明要求一个 worker 控制同一作业库，并且所有轮次通过该认领入口。[计划派发与恢复](../../backend/worker/studio_worker/compute/managed_schedules.py) · [期限与数值约束](../../backend/worker/studio_worker/compute/managed_schedule_policy.py)
+
+[计划恢复实证](../../backend/worker/tests/test_spec_schedule_invariants.py)用受控时钟穷举两次检查的 45 种时刻对，每次可选择正常派发或恢复，共 180 条历史。测试通过真实 worker 路由及同一数据库的两个独立连接执行。比较计划和项目范围、截止时间、剩余额度、下次时刻、轮次与持久通知，并核对其他来源无权确认原通知，以及合法重复确认不会产生新轮次。试验使用本地计时计划和短额度，未运行真实 Slurm/LSF；实际调度、兼容升级中的 336 轮总额度和手动观察仍由原模块用例各自核查。
+
+**唤醒归属。** 桌面第一次检查当前项目和原会话，随后在原会话的轮次槽中重新检查。普通会话负责人标识由服务商、会话和项目共同派生；流程会话还要与保存的任务以及实际采用的项目相符。在 `Catalog` 写入已接收凭据之后才调用服务商，因此传输丢失后，重复唤醒只重放本地接收结论。该性质依赖每个桌面一次只执行同一会话的受控轮次，且多个 worker 仍可能有各自的独立所有者。[唤醒接收](../../agent/sessions/wake-delivery.mjs) · [会话轮次](../../agent/providers/conversation-agent-hub.mjs) · [主进程授权](../../desktop/platform/managed-workbench.mjs)
+
+[桌面唤醒实证](../../tests/agent/spec-wake-ownership-invariants.test.mjs)使用真实 SQLite Catalog 与会话轮次调度，枚举 20 种普通会话或流程会话在两个检查点发生的授权变化。还模拟服务商的响应丢失，重新打开 Catalog 后读取未确认记录，只观察到一次服务商派发入口。服务商调用由本地夹具提供，所有可执行动作保持原受控入口。
+
+## 科学产物的生产与实际消费
+
+**交接身份。** 下游根据被冻结的输入绑定查找源步骤和端口。消费前，worker 逐项核对源步骤、端口、生产作业号、冻结的版本和命令、运行目录、执行退出和实际文件哈希。任一项变化都会在消费前使相应断言失败。对有消费回执的分析器，产物被提交给交付验收之前还要核对实际所读输入的哈希和字节数、真实帧数、端口及回执版本。该性质依赖原 worker 的持久记录、实际工具和正常文件读取行为。哈希等价用于识别同一份内容，完全相同的字节还需原作业和端口身份才能证明来源。[下游输入核对](../../backend/worker/studio_worker/workspace/roadmap_execution.py) · [结果与消费证据](../../backend/worker/studio_worker/workspace/roadmap_outputs.py)
+
+[科学交接实证](../../backend/worker/tests/test_spec_scientific_handoff_invariants.py)包含八组原始产物与替换记录，覆盖原始路径、旧记录、运行标识、端口摘要、版本、退出回执、同字节换路径和同大小改内容。WSL 中运行内置 CPU 密度分析程序读取两帧合成轨迹，计算真实输出文件和摘要，再穷举五个消费回执字段的 32 种匹配组合。只有五项全部匹配时发布密度产物，其他组合保留失败原因。
+
+**实证反例。** 基线 `d9c4d68f` 接受了两个各自有限的帧时间 `-1e308` 和 `1e308`。算出的间隔超出浮点数范围后，旧 `interval_fs` 变成 `Infinity`，让“间隔至少 1”的数值验收通过。这个结果同时无法经冻结流程使用的严格 JSON 编码持久化。修复在发布产物事实时省略无法表示的间隔。两端的实际时间、有效帧数和密度文件仍保留，要求间隔值的验收显示失败。另测了 21 组有限端点与数值范围边界。实际分析程序和被冻结的原生工具文件保持原有内容。本轮未开展科学收敛验证。
+
 ## 逐段核对及证据边界
 
 | 规格条款 | 从条款与实现推导的不变量 | 当前证据 |
@@ -62,7 +80,7 @@
 | 计算资源、用途及硬限制 | 执行绑定明确的用途和版本化环境。CPU-only 作业不消耗 GPU 授权，正式本地资源须实施硬限制。SSH 可独立于 WSL 工作。 | 已定位[本地授权与运行限制](../../backend/worker/studio_worker/compute/local_resources.py)、[实际 GPU 分配](../../backend/worker/studio_worker/tools/adapters.py)。本轮 SQLite 实验只核对一次 GPU 授权变化。真实 Windows、WSL、SSH 与引擎适用范围各需实验。 |
 | 连接、会话与工作目录 | 认证、普通终端、会话租约和 worker 身份各有自己的状态与所有者。重新选择资源不能带走另一个会话或服务的权限，存档运行沿原来源读回。 | 已定位[SSH 控制器](../../backend/main/compute/ssh-connection-service.mjs)、[普通终端控制器](../../backend/main/compute/shared-terminal.mjs)及[任务来源匹配](../../contracts/compute/task-worker-binding.mjs)。完整并发租约历史尚未形式化。 |
 | 作业归属与恢复 | 运行状态由 worker 持有，桌面索引须带服务来源。断线后的未知尝试不重提。取消的确认与已进入终态分别看证据。 | 认领已证明并穷举。[本地保存与提交](../../backend/worker/studio_worker/compute/runs.py)、[集群合并](../../backend/worker/studio_worker/compute/cluster.py)、[本地未确认提交记录](../../backend/main/compute/managed-compute-attempts.mjs)有既有用例。真实调度器派发与取消数未由本实验核验。 |
-| worker 更新、旧作业与有限计划 | 可读格式兼容和满足控制动作所需的权限分别核对。兼容更新沿同一作业与计划继续，不兼容切换需确认空闲并保留原数据。 | 已定位[作业格式接口](../../contracts/compute/worker-job-format.mjs)、[服务来源及历史](../../backend/main/compute/worker-service-version.mjs)与[计划 API](../../backend/worker/studio_worker/compute/managed_schedules.py)。本轮没有现场升级、版本组合与计划恢复实验。 |
+| worker 更新、旧作业与有限计划 | 可读格式兼容和满足控制动作所需的权限分别核对。兼容更新沿同一作业与计划继续，不兼容切换需确认空闲并保留原数据。 | 已定位[作业格式接口](../../contracts/compute/worker-job-format.mjs)、[服务来源及历史](../../backend/main/compute/worker-service-version.mjs)与[计划 API](../../backend/worker/studio_worker/compute/managed_schedules.py)。同版本本机计划恢复已验证 180 条历史。现场升级与跨版本计划恢复仍待实证。 |
 | 多桌面共用工作区 | 先后两个请求依据当前保存权限决定，旧表单不可恢复撤销，迟到响应不可覆盖新版记录。重复同一意图与用户授权的新实验分别识别。 | 已穷举 SQLite 写入和授权顺序。[集群并发用例](../../backend/worker/tests/test_cluster_concurrency.py)与[前端来源读法](../../frontend/features/runs/selected-service-records.mjs)覆盖不同层。规范所需的两套客户端同接一个真实工作区，仍需单独实证。 |
 | 工具定义与版本 | 版本、程序来源、具名 I/O、默认值来源、最小用例与执行环境共同形成一个版本化定义。兼容更新不得改变已冻结引用。 | 通过两端 schema 同步检查。[包声明](../../contracts/tools/tool-package.mjs)、[worker 交付包](../../backend/worker/studio_worker/tools/package_contract.py)和[配置用例](../../backend/worker/tests/test_tool_configurations.py)用于接口核对。各工具的最小科学测试需在各自目标跑。 |
 | 目标配置、联用及执行 skill | 测试结论绑定当时的命令、环境和产物。同一 MD 进程内的在线组合需要联合测试。技能提供步骤及依据，授权另由实际用户、项目和服务决定。 | 已定位[工具组契约](../../contracts/tools/tool-group.mjs)、[目标配置测试](../../backend/worker/tests/test_tool_configurations.py)和[技能授权](../../agent/skills/read-policy.mjs)。未验证引擎组合或设备实际可用性。 |
@@ -75,11 +93,11 @@
 
 ## 复跑
 
-在本分支根目录执行以下命令。第一个在当前 Node 和 Python 上比较真实两端实现，第二个执行桌面记录相关用例。worker 测试入口在 Windows 下经 WSL 执行。没有 WSL 时可在 Windows 上直接运行同样的 worker 用例。
+在本分支根目录执行以下命令。第一个在当前 Node 和 Python 上比较真实两端实现，第二个执行桌面记录和唤醒相关用例。worker 测试入口在 Windows 下经 WSL 执行。没有 WSL 时可在 Windows 运行其他独立 worker 用例，真实密度适配器用例依赖 POSIX 文件打开选项。
 
 ```powershell
 node scripts/verify-spec-roadmap.mjs
-node scripts/test-node.mjs --file=tests/backend/spec-submit-attempt-invariants.test.mjs --file=tests/integration/spec-run-source-invariants.test.mjs
+node scripts/test-node.mjs --file=tests/backend/spec-submit-attempt-invariants.test.mjs --file=tests/integration/spec-run-source-invariants.test.mjs --file=tests/agent/spec-wake-ownership-invariants.test.mjs
 node scripts/test-worker.mjs "--pattern=test_spec_*_invariants.py"
 $env:PYTHONPATH = 'backend/worker'
 python -B -m unittest discover -s backend/worker/tests -p 'test_spec_*_invariants.py' -v

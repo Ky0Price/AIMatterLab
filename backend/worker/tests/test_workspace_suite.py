@@ -283,6 +283,35 @@ class WorkspaceIO(unittest.TestCase):
         self.assertTrue(r['binary'])
         self.assertIsNone(r['text'])
 
+    def test_authorized_input_roots_do_not_enumerate_unrelated_jobs(self):
+        from unittest.mock import patch
+        approved = self.root / 'approved' / 'approved.txt'
+        approved.write_text('from a registered root', encoding='utf-8')
+        self.call('write', name='owned.txt', content='from project inputs')
+        with patch.object(self.s.store, 'runs', side_effect=AssertionError('Unrelated job rows were decoded')):
+            for name, text in ((str(approved), 'from a registered root'), ('owned.txt', 'from project inputs')):
+                with self.subTest(name=name):
+                    self.assertEqual(self.call('read', name=name)['text'], text)
+
+    def test_historical_run_roots_are_readable_only_for_the_saved_project(self):
+        from random import Random
+        rng = Random(72531)
+        for index in range(24):
+            owner = rng.choice(('p', 'foreign'))
+            run_id = f'fixture-{index}'
+            directory = self.root / 'historical-runs' / run_id
+            directory.mkdir(parents=True)
+            path = directory / 'result.txt'
+            path.write_text(run_id, encoding='utf-8')
+            self.s.store.add_run({'id':run_id, 'project_id':owner, 'idempotency_key':run_id,
+                                  'request_hash':run_id, 'status':'succeeded', 'directory':str(directory)})
+            with self.subTest(owner=owner, run_id=run_id):
+                if owner == 'p':
+                    self.assertEqual(self.call('read', name=str(path))['text'], run_id)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'outside the authorized roots'):
+                        self.call('read', name=str(path))
+
     def test_bounded_reads_and_no_arbitrary_path_or_nested_write_escape(self):
         self.call('write', name='large.txt', content='a' * 300000)
         r = self.call('read', name='large.txt')

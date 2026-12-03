@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {followedProjectId} from '../../frontend/app/project-follow.mjs';
+import {enqueueSshGuide,takeQueuedSshGuide} from '../../frontend/app/ssh-guide-queue.mjs';
 import {createComposerDrafts} from '../../frontend/features/conversations/composer-drafts.mjs';
 import {messageMarkup} from '../../frontend/features/conversations/message-markup.mjs';
+import {createDiagnosticJournal, diagnosticContext, diagnosticCurrent} from '../../frontend/features/diagnostics/ui-diagnostics.mjs';
 import {appendLogChunks, logText} from '../../frontend/features/runs/log-buffer.mjs';
+import {runContinuation} from '../../frontend/features/runs/run-continuation.mjs';
 import {DeploymentOutbox} from '../../frontend/features/workflows/deployment-draft.mjs';
+import {DraftOutbox} from '../../frontend/features/workflows/draft-outbox.mjs';
+import {stepMatchesQuery} from '../../frontend/features/workflows/task-step-search.mjs';
 import {parameterDisplayLabel, parameterEditNotes} from '../../frontend/ui/parameter-label.mjs';
 import {agentHarness, conversation, deferred, memoryStorage} from '../helpers/agent-hooks.mjs';
 import {conversationSelectionHarness} from '../helpers/conversation-selection-hooks.mjs';
@@ -268,4 +274,90 @@ test('58f3d61d: field labels and notes never treat a text parameter as metadata'
   assert.deepEqual(parameterEditNotes(field, changes), {key, originalDescription:description});
   assert.equal(parameterEditNotes(field, {other:changes[key]}), null);
   assert.equal(parameterDisplayLabel({...field, label:''}), key);
+}));
+
+test('339d9884: an open SSH guide keeps its original destination and later opens the newest distinct request', () => checkGenerated(({integer, string, index}) => {
+  const initial = {request:{kind:'original-run', runId:`run-${index}`, taskId:`origin-${index}`}};
+  const first = enqueueSshGuide(null, null, initial);
+  let pending = first;
+  const changes = Array.from({length:integer(1, 12)}, (_, step) => ({request:{kind:'saved-profile', clusterId:`new-${step}`, version:integer(1, 10), name:string(letters)}}));
+  for (const request of changes) {
+    pending = enqueueSshGuide(pending.current, pending.queued, request);
+    pending = enqueueSshGuide(pending.current, pending.queued, structuredClone(initial));
+    assert.equal(pending.current, initial);
+    assert.equal(pending.queued, request);
+  }
+  assert.deepEqual(takeQueuedSshGuide(null, pending.queued), {current:changes.at(-1), queued:null});
+}));
+
+test('39bfe1aa: a later conversation observation cannot override an explicitly selected unrelated project', () => checkGenerated(({integer, string, index}) => {
+  const chosen = `manual-project-${index}`;
+  const observed = Array.from({length:integer(2, 12)}, (_, step) => `${step}-${string(letters)}`);
+  let followed = null, pinned = chosen, previous = null;
+  for (const project of observed) {
+    followed = followedProjectId(followed, previous, project);
+    pinned = followedProjectId(pinned, previous, project);
+    assert.equal(followed, project);
+    assert.equal(pinned, chosen);
+    assert.equal(followedProjectId(pinned, project, null), chosen);
+    previous = project;
+  }
+}));
+
+test('ffc96c2a: malformed persisted parameter drafts are preserved and isolated from subsequent edits', () => checkGenerated(({integer, pick, string, index}) => {
+  const storage = memoryStorage(), id = `task-${index}`, key = `studio.pending.${id}`;
+  const payload = pick(['{"incomplete":', '[]', 'null', JSON.stringify({temperature:{seq:0,value:300}}), JSON.stringify({temperature:{seq:1.5,value:300}})]);
+  storage.setItem(key, payload);
+  const outbox = new DraftOutbox(id, storage);
+  assert.equal(outbox.pendingCount, 0);
+  assert.equal(outbox.corrupt, payload);
+  assert.equal(storage.getItem(key + '.corrupt'), payload);
+  assert.equal(storage.getItem(key), null);
+  const field = `input.${string(letters)}`, value = integer(0, 1000);
+  outbox.stage(field, value);
+  const reopened = new DraftOutbox(id, storage);
+  assert.equal(reopened.pendingCount, 1);
+  assert.deepEqual(reopened.apply({}), {input:{[field.split('.').at(-1)]:value}});
+  assert.equal(storage.getItem(key + '.corrupt'), payload);
+}));
+
+test('ac276106: deployment diagnostics can resolve only from the original task execution', () => checkGenerated(({integer, pick, string, index}) => {
+  const id = `task-${index}`, artifactId = `run-${string(letters)}`;
+  const config = {target:'cluster', targetId:`cluster-${index}`, projectId:'project'};
+  const task = {id, provider:'codex', threadId:`thread-${index}`, parameters:{temperature:integer(250, 390)}, parameterRevision:2,
+    deployment:{revision:3, prepared:{artifactId}}, execution:{phase:'submitting', artifactId}};
+  const context = diagnosticContext(task, config, 'execute');
+  const journal = createDiagnosticJournal();
+  const diagnostic = journal.add(Error('lost receipt'), context);
+  assert(diagnosticCurrent(diagnostic,task,config));
+  assert(!diagnosticCurrent(diagnostic,task,{...config, targetId:'switched'}));
+  const phase = pick(['blocked','confirmed']);
+  journal.reconcile({...task,id:'unrelated',execution:{phase,artifactId}});
+  journal.reconcile({...task,execution:{phase,artifactId:'another-run'}});
+  assert.equal(journal.list(id)[0].resolution, undefined);
+  const settled = journal.reconcile({...task,execution:{phase,artifactId}});
+  assert.equal(settled[0].resolution.phase, phase);
+  assert.equal(settled[0].context.targetId, config.targetId);
+  assert.deepEqual(settled[0].context.inputParameters, task.parameters);
+}));
+
+test('c487d4f1: continuation affordance follows the checkpoint route and rejects incompatible GPUMD modes', () => checkGenerated(({pick, string}) => {
+  const valid = pick(['gpumd.md','hotpp.train','pydyn.md','pydyn.sampling']);
+  const unsupported = pick(['gpumd.neb','nep.train','bias.validate',`other.${string(letters)}`]);
+  const mode = pick(['opes','metad','wtmetad','static',undefined]);
+  assert.deepEqual(runContinuation(valid,mode), {allowed:true, reason:null});
+  assert.equal(runContinuation(unsupported,mode).allowed, false);
+  assert.equal(runContinuation('gpumd.sampling',mode).allowed, mode==='static');
+}));
+
+test('190b1f47: step search includes only the owning field and current file basename', () => checkGenerated(({string, pick}) => {
+  const suffix = `${string(letters)}.xyz`, old = `/old/legacy-${suffix}`;
+  const current = pick([`/data/current-${suffix}`,`C:\\data\\current-${suffix}`]);
+  const step = {id:'prepare', title:'input review', fields:[{key:'md.structure', label:'Structure', type:'file'}]};
+  const other = {...step, id:'other', fields:[{key:'md.reference', label:'Reference', type:'file'}]};
+  const parameters = {md:{structure:current, reference:old}, files:[old], notes:`old ${suffix}`};
+  const filename = `current-${suffix}`;
+  assert(stepMatchesQuery(step, parameters, filename.toUpperCase()));
+  assert(!stepMatchesQuery(other, parameters, filename));
+  assert(!stepMatchesQuery(step, parameters, `legacy-${suffix}`));
 }));

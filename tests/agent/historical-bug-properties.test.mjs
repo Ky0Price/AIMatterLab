@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {CodexApiBridge} from '../../agent/providers/codex-api.mjs';
+import {createJsonlFramer} from '../../agent/providers/jsonl-frames.mjs';
 import {policyIo} from '../../agent/skills/policy-io.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
@@ -80,4 +81,26 @@ test('49f30a25: connection notices reach clients before any conversation is crea
   bridge.receive({method,params});
   assert.deepEqual(events, [{method,params,provider:'compatible'}]);
   assert.equal(bridge.sessions.size, 0);
+}));
+
+test('7f9ee307: JSONL framing preserves UTF-8, byte bounds and order across native provider chunks', () => checkGenerated(({integer, string, pick}) => {
+  const expected=Array.from({length:integer(1, 24)}, (_, id) => JSON.stringify({id,text:string('字a\n🧪🙂',0,24)}));
+  const lines=expected.map(line => line+pick(['\n','\r\n']));
+  const limit=Math.max(...lines.map(line => Buffer.byteLength(line)-1));
+  const oversized=[], observed=[];
+  const framing=createJsonlFramer({maxBytes:limit,onFrame:line=>observed.push(line),onOversize:n=>oversized.push(n)});
+  const payload=Buffer.from(lines.join(''));
+  for (let cursor=0;cursor<payload.length;) {
+    const size=integer(1,27);
+    framing.feed(payload.subarray(cursor,cursor+size));
+    assert(framing.bufferedBytes<=limit);
+    cursor+=size;
+  }
+  assert.deepEqual(observed,expected);
+  assert.deepEqual(oversized,[]);
+  assert.equal(framing.bufferedBytes,0);
+  const excess=limit+integer(1,2048);
+  framing.feed(Buffer.from('x'.repeat(excess)+'\n{}\n'));
+  assert.deepEqual(oversized,[excess]);
+  assert.deepEqual(observed,[...expected,'{}']);
 }));

@@ -1,27 +1,17 @@
 """RunsMixin: implementation extracted from the legacy Service API."""
-from studio_worker.infrastructure.paths import WORKER_ROOT
-import base64
 from copy import deepcopy
-import io
-import zipfile
 import hashlib
 import json
-import os
 import re
 import secrets
 import shutil
-import subprocess
-import sys
-import threading
 import time
 from pathlib import Path
-from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES, SCIENTIFIC, process_env
+from studio_worker.tools.adapters import Adapter
 from studio_worker.infrastructure.run_state import RunIdempotencyConflict, RunRevisionConflict, require_run_revision
-from studio_worker.infrastructure.store import Store
-from studio_worker.compute.runtime_service import RuntimeServiceMixin
 from studio_worker.compute.run_rejection import run_preflight
 from studio_worker.compute.local_resources import allocation, formal_check
-from studio_worker.infrastructure.util import alive, atomic_json, contained, digest, identity, leaf, run_json
+from studio_worker.infrastructure.util import atomic_json, contained, digest
 
 TERMINAL = ("succeeded", "failed", "cancelled")
 

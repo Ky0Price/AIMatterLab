@@ -7,15 +7,21 @@ from pathlib import Path
 from studio_worker.infrastructure.util import contained,digest
 
 TEXT={'.py','.json','.yaml','.yml','.in','.txt','.cfg','.xyz','.extxyz','.cif','.pdb','.vasp','.md','.svg','.log','.out'}
+
+def project_input_roots(service, project):
+ yield from project['policy']['input_roots']
+ yield service.root/'projects'/project['id']/'inputs'
+ for run in service.store.runs():
+  if run['project_id']==project['id']:yield run['directory']
+
 def read_input(service,data):
  project=service.store.get('project',data['project_id']);name=data['name']
  if not isinstance(name,str) or not name or len(name)>4096:raise ValueError('Input name or authorized absolute path required')
  root=service.root/'projects'/project['id']/'inputs'
- roots=project['policy']['input_roots']+[str(root)]+[r['directory'] for r in service.store.runs() if r['project_id']==project['id']]
  raw=name if Path(name).is_absolute() else root/service.input_name(name)
  from studio_worker.tools.archive_guard import assert_guidance_read,guard_path_before_resolve
  guard_path_before_resolve(service,raw)
- path=contained(raw,roots)
+ path=contained(raw,project_input_roots(service,project))
  assert_guidance_read(service,path)
  if not path.is_file():raise ValueError('Input file does not exist')
  offset=data.get('offset',0)

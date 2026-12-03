@@ -1,26 +1,13 @@
 """MCP schemas, bounded protocol errors and Agent-facing projections."""
 import copy
 from functools import cache
-from studio_worker.infrastructure.paths import WORKER_ROOT
 import re
-import argparse
-import hmac
 import json
-import os
-import secrets
-import sys
-import subprocess
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from urllib.parse import urlparse, parse_qs
-from studio_worker.tools.adapters import Adapter, ENGINES
-from studio_worker.compute.service import Service
+from studio_worker.tools.adapters import ENGINES
 from studio_worker.transport.runtime_projection import result_for_agent
-from studio_worker.tools.templates import build_bias
-from studio_worker.transport.task_schema import TASK_DRAFT_SCHEMA, validate_task
+from studio_worker.transport.task_schema import TASK_DRAFT_SCHEMA
 from studio_worker.transport.roadmap_schema import ROADMAP_SCHEMA
 from studio_worker.transport.roadmap import RoadmapError
-from studio_worker.infrastructure.util import leaf, atomic_json, digest, contained
 
 TOOL_ROUTES = {
  "describe_engine":("POST","/api/engine/describe",{"engine":"string"}),

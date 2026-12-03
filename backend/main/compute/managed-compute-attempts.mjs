@@ -113,14 +113,20 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
    ...updated.state==='observed'&&observedClusterJobId(updated.jobId)?{jobId:updated.jobId}:{}};
  }
  function history(scope){
-  return (catalog.list?.(namespace)||[]).filter(row=>matchesConversation(row,scope)&&row.state!=='not_started');
+  const rows=catalog.computeAttemptsForConversation?.(scope?.provider,scope?.threadId)??catalog.list?.(namespace)??[];
+  return rows.filter(row=>matchesConversation(row,scope)&&row.state!=='not_started');
  }
- function list(scope){
-  return history(scope).filter(row=>row.state==='unconfirmed')
+ function summarize(rows){
+  return rows.filter(row=>row.state==='unconfirmed')
    .sort((a,b)=>b.startedAt-a.startedAt)
    .map(({runId,kind,resourceId,sourceId,taskId,turnId,attemptId,startedAt})=>({
     runId,kind,resourceId,sourceId,...taskId?{originalTaskId:taskId}:{},...turnId?{turnId}:{},attemptId,startedAt,state:inFlight.has(attemptId)?'awaiting_reply':'needs_original_observation',
    }));
  }
- return {assertAvailable,begin,finish,captureRead,list,originalAttempt,observeToolRun,history};
+ function list(scope){return summarize(history(scope));}
+ function conversationState(scope){
+  const rows=history(scope);
+  return {history:rows,attempts:summarize(rows)};
+ }
+ return {assertAvailable,begin,finish,captureRead,list,originalAttempt,observeToolRun,history,conversationState};
 }

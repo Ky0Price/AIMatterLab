@@ -236,8 +236,8 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
     return resources.publishWsl({profileId:profile.id,profileVersion:profile.version,distribution,root,port,runtime});
   }
   function conversationComputeState(scope){
-    const history=submitAttempts.history(scope);
-    return {observations:resourceActivity.modelObservations(scope,history),attempts:submitAttempts.list(scope)};
+    const {history,attempts}=submitAttempts.conversationState(scope);
+    return {observations:resourceActivity.modelObservations(scope,history),attempts};
   }
   return {resources,schedules,desktopTools,userMessage,publishLocal,conversationComputeState};
 }

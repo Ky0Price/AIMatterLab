@@ -1,5 +1,6 @@
 """Observe each output independently after the original invocation exits."""
 import csv
+import math
 from pathlib import Path
 import time
 
@@ -34,6 +35,10 @@ def collect_outputs(state, node, active, run, root):
             if observer is None and node['tool'] in TOOLS:
                 raise ValueError('Missing observer for registered output format')
             observed = observer(path) if observer else {**file_identity(path), 'facts': {}}
+            interval = observed['facts'].get('interval_fs')
+            if isinstance(interval, float) and not math.isfinite(interval):
+                # Finite frame endpoints can have a difference outside the float range.
+                del observed['facts']['interval_fs']
             exact_file(path)
             evidence.update(status='observed', **observed)
             produced[ref['resource']] = {**ref, **observed, 'path': str(path),
