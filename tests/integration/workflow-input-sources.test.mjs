@@ -124,6 +124,41 @@ test('creating or selecting a workspace retains authorized inputs and leaves ext
  assert.equal(missing.current().projectId,service.project.id);
 });
 
+test('a real worker attachment retains a manually replaced workflow input while its reply is in flight',async t=>{
+ if(windows&&probeWslAccess().status!=='allowed'){t.skip('Run from a Windows account with WSL access');return;}
+ const service=await startWorker(t);
+ const workspace=await service.request('POST','/api/studio-workspace/create',{id:'workspace-attach-live',name:'Attachment fixture',asset_mode:'copy'});
+ const asset=await service.request('POST','/api/studio-workspace/import',{project_id:workspace.id,source:service.remote,mode:'copy',role:'input'});
+ const old=await service.request('POST','/api/workspace/write',{project_id:workspace.id,name:'old.in',content:'old input'});
+ const current=await service.request('POST','/api/workspace/write',{project_id:workspace.id,name:'current.in',content:'reviewed replacement'});
+ const f=workflow(service,'Attach the registered asset without losing the current manual input');
+ const task=f.current(),binding={...f.worker.identity,port:f.worker.connectionTarget.port};
+ f.records.save({...task,projectId:workspace.id,workspaceChoice:'workspace',workspace:{...workspace,workerBinding:binding},
+  authoring:{...task.authoring,projectId:workspace.id,inputRoot:workspace.root}});
+ f.records.edit({id:task.id,changes:{files:[old.path]}});
+ const reached=Promise.withResolvers(),release=Promise.withResolvers();
+ const request=f.worker.request;
+ f.worker.request=async(...args)=>{
+  const answer=await request(...args);
+  if(args[1]==='/api/studio-workspace/read'){
+   assert.equal(answer.assets[0].sha256,asset.sha256);
+   reached.resolve();await release.promise;
+  }
+  return answer;
+ };
+ const controller=workspaceController({records:f.records,worker:f.worker,assertIdle(){},refreshContext:async()=>{}});
+ const pending=controller.attach({taskId:task.id,assetId:asset.id});
+ await reached.promise;
+ try{
+  f.records.edit({id:task.id,changes:{files:[current.path]}});
+ }finally{
+  release.resolve();
+ }
+ assert.deepEqual((await pending).parameters.files,[current.path,asset.path]);
+ assert.equal((await readTaskInput(f.records,f.worker,{taskId:task.id,path:asset.path})).sha256,asset.sha256);
+ assert.equal((await readTaskInput(f.records,f.worker,{taskId:task.id,path:current.path})).text,'reviewed replacement');
+});
+
 test('a desktop listing approval does not grant reading the listed file or survive a worker change',async t=>{
  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'workflow-approval-'));
  const file=path.join(directory,'model.xyz');await fs.writeFile(file,modelBytes);

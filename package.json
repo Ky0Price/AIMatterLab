@@ -136,8 +136,13 @@
         "to": "terminal-service",
         "filter": [
           "**/*.mjs",
-          "**/*.py"
+          "**/*.py",
+          "!ssh-service-locations.mjs"
         ]
+      },
+      {
+        "from": "contracts/compute/ssh-service-locations.mjs",
+        "to": "terminal-service/ssh-service-locations.mjs"
       },
       {
         "from": ".studio/agent-runtimes/node_modules",

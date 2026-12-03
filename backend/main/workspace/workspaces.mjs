@@ -2,6 +2,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {assertDeploymentWorker,deploymentWorker} from './deployment-state.mjs';
 import {ensureTaskAuthoring} from './task-authoring.mjs';
 import {linuxPath} from "../../../contracts/transport-policy.mjs";
+import {workflowInputPathKey} from '../../../contracts/workflows/task-input-fields.mjs';
 export function workspaceController({records,worker,chooseFile,refreshContext,assertIdle,selection,authorization,onBound=()=>{}}){
  let ticket=selection?.();const connection=worker.connection,epoch=worker.connectionEpoch,identity=deploymentWorker(worker),guard=()=>{const now=selection?.();if(selection&&(!ticket||!now||['serial','provider','threadId','taskId'].some(key=>ticket[key]!==now[key]))||worker.connection!==connection||epoch!==worker.connectionEpoch||!isDeepStrictEqual(identity,deploymentWorker(worker)))throw Error('工作区连接已变化，请恢复原连接并核对结果');};
  const request=async(...args)=>{guard();const result=await worker.request(...args);guard();return result;};
@@ -58,6 +59,22 @@ export function workspaceController({records,worker,chooseFile,refreshContext,as
   const fresh=records.read(task.id);guard();if(fresh.workspace?.id!==task.workspace.id)throw Error('工作区已切换，导入结果保留，请重新读取');
   fresh.workspace={...fresh.workspace,assets:[...(fresh.workspace.assets||[]).filter(a=>a.id!==asset.id),asset]};guard();records.save(fresh);return fresh;
  },
- async attach(value){check(value,['taskId','assetId']);assertIdle();const task=owner(value,true),workspace=await request('POST','/api/studio-workspace/read',{project_id:task.workspace?.id}),asset=workspace.assets.find(a=>a.id===value.assetId);if(!asset)throw Error('请选择此工作区已登记的文件');guard();records.edit({id:task.id,changes:{files:[...new Set([...(task.parameters.files||[]),asset.path])]}});return records.read(task.id);}
+ async attach(value){
+  check(value,['taskId','assetId']);assertIdle();
+  const task=owner(value,true),workspaceId=task.workspace?.id;
+  if(!workspaceId)throw Error('请先选择工作区');
+  const workspace=await request('POST','/api/studio-workspace/read',{project_id:workspaceId});
+  const fresh=owner(value,true);
+  if(workspace?.id!==workspaceId||fresh.workspace?.id!==workspaceId||fresh.workspaceChoice!==task.workspaceChoice)
+   throw Error('工作区已切换，请重新读取当前流程');
+  const asset=workspace.assets?.find(item=>item.id===value.assetId);
+  if(!asset||typeof asset.path!=='string'||!asset.path)throw Error('请选择此工作区已登记的文件');
+  const files=fresh.parameters.files||[],key=workflowInputPathKey(asset.path);
+  const contains=paths=>paths.some(file=>workflowInputPathKey(file)===key);
+  // A file present when the user asked to attach it may have been removed while we waited.
+  if(contains(files)||contains(task.parameters.files||[]))return fresh;
+  records.edit({id:task.id,changes:{files:[...files,asset.path]}});
+  return records.read(task.id);
+ }
  };
 }

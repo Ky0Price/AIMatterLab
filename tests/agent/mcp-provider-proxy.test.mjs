@@ -1,5 +1,30 @@
 import test from 'node:test';import assert from 'node:assert/strict';import http from 'node:http';import {WorkerClient} from "../../agent/tools/worker-client.mjs";
 import {checkGenerated} from '../helpers/historical-properties.mjs';
+import {McpProviderScopes} from '../../agent/tools/provider-scope.mjs';
+
+test('52da92a7: first owner binding updates the existing provider connection and invalidates earlier observed scope',()=>checkGenerated(({pick,integer,index})=>{
+ const scopes=new McpProviderScopes(),provider=pick(['codex','kimi','qwen','deepseek','compatible']);
+ const sessionId=pick([undefined,'session-owner-'+index]),foreignId='session-foreign-'+index;
+ const base={url:'http://127.0.0.1:'+integer(1024,65535),tokens:{mcp:'fixture-'+index}};
+ const connection=scopes.connection(provider,base,sessionId),foreign=scopes.connection(provider,base,foreignId);
+ const read=connection=>scopes.authenticate({host:new URL(connection.url).host,pathname:'/providers/'+provider+'/mcp',
+  authorization:'Bearer '+connection.tokens.mcp});
+ const prior=read(connection),unfilled=foreign.context;
+ const context={threadId:'thread-'+index,projectId:'project-'+index,taskId:'task-'+index,
+  environmentId:'environment-'+index,inputRoot:'/fixture/'+index};
+ assert.equal(prior.checkCurrent(),true);
+ const bound=scopes.bindContext(provider,context,{allowInitialFill:true,sessionId});
+ assert.deepEqual([bound.changed,bound.rotated,bound.epoch],[true,false,connection.epoch]);
+ assert.deepEqual(connection.context,context);
+ assert.equal(read(connection).threadId,context.threadId);
+ assert.equal(prior.checkCurrent(),false);
+ assert.deepEqual(foreign.context,unfilled);
+ assert.equal(read(foreign).threadId,null);
+ const rotated=scopes.bindContext(provider,{...context,projectId:'new-project-'+index},{allowInitialFill:true,sessionId});
+ assert.equal(rotated.rotated,true);
+ assert.equal(read(connection),null);
+ assert.equal(read(foreign).checkCurrent(),true);
+}));
 async function setup(t){
  const calls=[];const upstream=http.createServer(async(req,res)=>{assert.equal(req.headers.authorization,'Bearer worker-mcp');assert.equal(req.url,'/mcp');const chunks=[];for await(const chunk of req)chunks.push(chunk);const body=JSON.parse(Buffer.concat(chunks));calls.push(body);res.end(JSON.stringify({jsonrpc:'2.0',id:body.id,result:body.method==='tools/list'?{tools:[{name:'present_task'}]}:{content:[{type:'text',text:'upstream-science'}]}}));});await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));const w=new WorkerClient();w.upstream='http://127.0.0.1:'+upstream.address().port;w.connection={tokens:{mcp:'worker-mcp',admin:'worker-admin'},transport:'fixture-only'};
  const seen=[];w.setScopedTools([{name:'read_skill_route'}],async(name,args,scope)=>{seen.push({name,args,scope});return {provider:scope.provider};});await w.exposeTools({});

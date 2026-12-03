@@ -12,6 +12,7 @@ const taskOwnerIndex=['agent-task','agent_task_owner'];
 const noticeOwnerIndex=['agent-service-notification','agent_service_notification_owner'];
 const attemptOwnerIndex=['managed-compute-submit-attempt','managed_compute_attempt_owner'];
 const runOwnerIndex=['conversation-compute-run','conversation_compute_run_owner'];
+const sessionWorkspaceOwnerIndex=['resource-workspace-session','resource_workspace_session_owner'];
 const createOwnerIndex=(kind,index)=>`CREATE INDEX IF NOT EXISTS ${index} ON records(${ownerProvider},${ownerThread},id) WHERE kind='${kind}'`;
 const selectOwnerRows=(kind,index)=>`SELECT id,data FROM records WHERE kind='${kind}' AND (${ownerProvider})=? AND (${ownerThread})=?
         UNION ALL SELECT id,data FROM records INDEXED BY ${index}
@@ -68,7 +69,8 @@ export class Catalog {
     this.db.exec('CREATE TABLE IF NOT EXISTS record_recovery(kind TEXT,id TEXT,data TEXT,error TEXT,detected_at INTEGER,PRIMARY KEY(kind,id,data))');
     this.db.exec(createOwnerIndex(...taskOwnerIndex));
     const optionalOwnerQueries=[['serviceNotificationsForConversation',noticeOwnerIndex],
-      ['computeAttemptsForConversation',attemptOwnerIndex],['computeRunsForConversation',runOwnerIndex]];
+      ['computeAttemptsForConversation',attemptOwnerIndex],['computeRunsForConversation',runOwnerIndex],
+      ['sessionWorkspacesForConversation',sessionWorkspaceOwnerIndex]];
     const indexedOwnerQueries=Object.fromEntries(optionalOwnerQueries.filter(([,definition])=>ensureOptionalOwnerIndex(this.db,definition))
       .map(([statement,definition])=>[statement,selectOwnerRows(...definition)]));
     // Reuse bytecode for the fixed query set; values remain bound on every call.
@@ -202,6 +204,9 @@ export class Catalog {
   }
   computeRunsForConversation(provider,threadId) {
     return this.#listByOwner('computeRunsForConversation',runOwnerIndex[0],provider,threadId);
+  }
+  sessionWorkspacesForConversation(provider,threadId) {
+    return this.#listByOwner('sessionWorkspacesForConversation',sessionWorkspaceOwnerIndex[0],provider,threadId);
   }
   #listByOwner(statement,kind,provider,threadId) {
     // JS preserves code units that SQLite cannot round-trip as JSON text.

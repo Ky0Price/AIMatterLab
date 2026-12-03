@@ -15,6 +15,8 @@ const MAX_FILES=2048,MAX_BYTES=1024*1024*1024,MAX_FILE_BYTES=512*1024*1024;
 const WIN32_MAX_PATH=260;
 const standardDependencyDirectory='dependencies',compactDependencyDirectory='d';
 const nativePackage=(platform,arch)=>'@lydell/node-pty-'+platform+'-'+arch;
+const sourceServiceDirectory=fileURLToPath(new URL('../../../desktop/platform/terminal-service',import.meta.url));
+const locationsContract=fileURLToPath(new URL('../../../contracts/compute/ssh-service-locations.mjs',import.meta.url));
 const nativeFilesRoot=(dependencyDirectory,platform,arch)=>
  `${dependencyDirectory}/node_modules/${nativePackage(platform,arch)}`;
 const conptyConsole=(dependencyDirectory,platform,arch)=>
@@ -117,7 +119,11 @@ async function sourcePlan({nodeExecutable,servicePath,dependencyRoot,dependencyD
  for(const name of ['broker.mjs','session.mjs'])await add(path.join(path.dirname(servicePath),name),'service/'+name);
  const codec=path.join(path.dirname(servicePath),'response-codec.mjs');if(fs.existsSync(codec))await add(codec,'service/response-codec.mjs');
  const launcher=path.join(path.dirname(servicePath),'service-launch.mjs');if(fs.existsSync(launcher))await add(launcher,'service/service-launch.mjs');
- for(const name of ['ssh-connection.mjs','ssh-multiplex-helper.py','native-ssh.mjs','native-ssh-relay.py','managed-ssh-shells.mjs','shared-shell-service.mjs','run-observation-request.mjs','worker-delta.mjs','ssh-service-locations.mjs','workspace-probe.mjs','workspace-service.py','workspace-command.mjs']){const file=path.join(path.dirname(servicePath),name);if(fs.existsSync(file))await add(file,'service/'+name);}
+ const serviceDirectory=path.dirname(servicePath);
+ const locationsName='ssh-service-locations.mjs';
+ if(samePath(serviceDirectory,sourceServiceDirectory))await add(locationsContract,'service/'+locationsName);
+ else if(fs.existsSync(path.join(serviceDirectory,locationsName)))await add(path.join(serviceDirectory,locationsName),'service/'+locationsName);
+ for(const name of ['ssh-connection.mjs','ssh-multiplex-helper.py','native-ssh.mjs','native-ssh-relay.py','managed-ssh-shells.mjs','shared-shell-service.mjs','run-observation-request.mjs','worker-delta.mjs','workspace-probe.mjs','workspace-service.py','workspace-command.mjs']){const file=path.join(serviceDirectory,name);if(fs.existsSync(file))await add(file,'service/'+name);}
  if(entries.some(entry=>entry.path==='service/workspace-command.mjs'))
   await add(workspaceConfinementPath||fileURLToPath(new URL('../../worker/studio_worker/compute/workspace_confinement.py',import.meta.url)),'service/workspace-confinement.py');
  const resolver=createRequire(path.join(dependencyRoot,'runtime.cjs'));

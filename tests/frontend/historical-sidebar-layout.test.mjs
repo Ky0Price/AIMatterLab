@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {build} from 'esbuild';
+import ts from 'typescript';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const css=fs.readFileSync(new URL('../../frontend/app/layout.css',import.meta.url),'utf8');
@@ -15,6 +17,119 @@ async function withPage(run){
   const browser=await chromium.launch({channel,headless:true});
   try{await run(await browser.newPage());}finally{await browser.close();}
 }
+
+test('34e81527: the conversation menu keeps keyboard focus inside its dialog and restores the trigger',browserOptions,()=>withPage(async page=>{
+  const menuSource=new URL('../../frontend/features/conversations/ConversationMenu.tsx',import.meta.url);
+  const bundle=await build({
+    absWorkingDir:fileURLToPath(new URL('../..',import.meta.url)),bundle:true,format:'iife',jsx:'automatic',write:false,
+    define:{'process.env.NODE_ENV':JSON.stringify('production')},outfile:'menu-fixture.js',
+    stdin:{loader:'tsx',resolveDir:fileURLToPath(new URL('../..',import.meta.url)),contents:`
+      import {createRoot} from 'react-dom/client';
+      import {flushSync} from 'react-dom';
+      import ConversationMenu from './frontend/features/conversations/ConversationMenu';
+      import {Modal} from './frontend/ui/Dialogs';
+      const host=createRoot(document.querySelector('#root'));
+      window.renderMenu=({inDialog,group,index,name,scroll})=>{
+        window.menuCloseCount=0;
+        const trigger=<div id="scroller" style={{overflow:'auto',height:'150px',width:'330px'}}>
+          <div style={{height:'70px'}}/>
+          <ConversationMenu {...group?{group:{id:'group-'+index,name}}:
+            {conversation:{id:'chat-'+index,name},groups:[],onRename(){},onOrganize(){}}} onDelete={()=>{}}/>
+          <div style={{height:'230px'}}/>
+        </div>;
+        flushSync(()=>host.render(inDialog?<Modal title="History" onClose={()=>window.menuCloseCount++}>{trigger}</Modal>:trigger));
+        const scroller=document.querySelector('#scroller');
+        scroller.scrollTop=scroll;
+        scroller.querySelector('.conversation-menu-trigger').focus({preventScroll:true});
+      };
+    `},
+    plugins:[{name:'read-conversation-menu',setup(builder){
+      builder.onLoad({filter:/ConversationMenu\.tsx$/},()=>({contents:fs.readFileSync(menuSource,'utf8'),loader:'tsx'}));
+      builder.onLoad({filter:/conversation-menu\.css$/},()=>({
+        contents:fs.readFileSync(new URL('conversation-menu.css',menuSource),'utf8'),loader:'css'
+      }));
+    }}]
+  });
+  const contents=extension=>bundle.outputFiles.find(file=>file.path.endsWith(extension)).text;
+  await page.setContent(`<style>${contents('.css')}</style><style>
+    body { margin: 16px; } .modal { width: 370px; padding: 8px; border: 2px solid; }
+    .conversation-popover { width: 170px; } .conversation-menu-trigger { width: 32px; height: 28px; }
+  </style><div id="root"></div><div id="unrelated" style="height:24px;overflow:auto"><div style="height:100px"></div></div>`);
+  await page.addScriptTag({content:contents('.js')});
+  const view=()=>page.evaluate(()=>{
+    const menu=document.querySelector('.conversation-popover'),trigger=document.querySelector('.conversation-menu-trigger');
+    const items=[...(menu?.querySelectorAll('[role="menuitem"]:enabled')??[])];
+    return {parent:menu?.parentElement===document.querySelector('.modal')?'dialog':menu?.parentElement===document.body?'body':null,
+      activeIndex:items.indexOf(document.activeElement),items:items.length,closed:window.menuCloseCount,
+      expanded:trigger.getAttribute('aria-expanded'),triggerFocused:trigger===document.activeElement,
+      scroll:document.querySelector('#scroller').scrollTop};
+  });
+  await checkGenerated(async ({integer,pick,index})=>{
+    const group=pick([true,false]),key=pick(['ArrowUp','ArrowDown']),scroll=integer(6,47);
+    const name=pick(['Saved conversation','材料会话','Analysis history'])+' '+index;
+    for(const inDialog of [true,false]){
+      await page.evaluate(input=>window.renderMenu(input),{inDialog,group,index,name,scroll});
+      // Drain the browser's real scroll notification from establishing the fixture offset.
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      await page.keyboard.press(key);
+      const opened=await view();
+      assert.equal(opened.parent,inDialog?'dialog':'body');
+      assert.equal(opened.activeIndex,key==='ArrowDown'?0:opened.items-1);
+      assert.equal(opened.expanded,'true');
+      assert.equal(opened.scroll,scroll);
+      await page.evaluate(()=>{
+        const other=document.querySelector('#unrelated');
+        other.scrollTop=other.scrollTop?0:12;
+        other.dispatchEvent(new Event('scroll'));
+        document.querySelector('#scroller').dispatchEvent(new Event('scroll'));
+      });
+      assert.equal((await view()).expanded,'true');
+      await page.keyboard.press('Escape');
+      const closed=await view();
+      assert.deepEqual([closed.closed,closed.expanded,closed.triggerFocused,closed.scroll],[0,'false',true,scroll]);
+    }
+  });
+}));
+
+test('fcf946be: a late new-conversation receipt cannot steal focus after keyboard navigation',()=>{
+  const path=new URL('../../frontend/app/App.tsx',import.meta.url);
+  const ast=ts.createSourceFile('App.tsx',fs.readFileSync(path,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  let effect;
+  function visit(node){
+    if(ts.isCallExpression(node)&&node.expression.getText(ast)==='useEffect'&&node.arguments[1]?.getText(ast)==='[sessionSelection?.nonce]'&&
+       node.arguments[0].getText(ast).includes('.agent-panel .composer textarea'))effect=node.arguments[0].getText(ast);
+    ts.forEachChild(node,visit);
+  }
+  visit(ast);
+  assert(effect,'The composer focus effect must be reachable in the real App source');
+  const names=['document','requestAnimationFrame','cancelAnimationFrame','sessionSelection','conversationSelectionSeq','composerFocusRequest','inputSequence'];
+  const compiled=ts.transpileModule('const effect = '+effect,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const run=new Function(...names,compiled+'return effect();');
+  return checkGenerated(({integer,pick,index})=>{
+    const selection=integer(1,900),input=integer(1,900),layout={id:pick(['chat','workflow','terminal'])+'-'+index};
+    const cases=[
+      {active:layout,input:input+1,selection,originConnected:true,expected:layout},
+      {active:layout,input:input+1,selection,originConnected:false,expected:layout},
+      {active:'origin',input,selection:selection+1,originConnected:true,expected:'origin'},
+      {active:'origin',input,selection,originConnected:true,expected:'composer'},
+      {active:'body',input,selection,originConnected:false,expected:'composer'},
+      {active:layout,input,selection,originConnected:false,expected:'composer'}
+    ];
+    for(const fixture of cases){
+      const frames=[],origin={isConnected:fixture.originConnected},body={};
+      const doc={body,activeElement:fixture.active==='origin'?origin:fixture.active==='body'?body:fixture.active,
+        querySelector:selector=>{assert.equal(selector,'.agent-panel .composer textarea');return composer;}};
+      const composer={focus:()=>{doc.activeElement=composer;}};
+      const request={current:{origin,selection,input}};
+      run(doc,callback=>frames.push(callback),()=>{}, {new:true,nonce:'receipt-'+index},
+        {current:fixture.selection},request,{current:fixture.input});
+      assert.equal(frames.length,1);
+      frames[0]();
+      assert.equal(doc.activeElement,fixture.expected==='origin'?origin:fixture.expected==='composer'?composer:fixture.expected,
+        'Focus after the authoritative new-conversation receipt');
+    }
+  });
+});
 
 test('4a8b1e3f: long project summary labels ellipsize within the sidebar while keeping the original text',browserOptions,()=>withPage(async page=>{
     await page.setContent(`<style>${css}</style><div class="workspace-shell"><div class="conversation-sidebar" id="sidebar">

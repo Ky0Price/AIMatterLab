@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {createTaskConsumerTarget} from "../../backend/main/workspace/task-consumer-target.mjs";
 import {fixture as _imp_0_fixture} from "../helpers/consumer-target-fixture.mjs";
 import {digest as _imp_1_digest, reviewAuthority} from "../../backend/main/workspace/review-authority.mjs";
-import {createHash} from "node:crypto";
 import {consumerTargetScope, assertPreparedConsumerTarget, assertConsumerSnapshotReadback} from "../../backend/main/workspace/consumer-target-identity.mjs";
 import {withComputeProject} from "../helpers/deployment-worker-fixture.mjs";
 import {fixture as _imp_2_fixture, viewed, clone as _imp_3_clone, directory} from "../helpers/local-review-fixture.mjs";
@@ -62,12 +61,8 @@ for(const change of ['none','identity','stalled'])test('Full adopted UTF-8 pagin
 
 await __describe("consumer-target-identity", async () => {
 const test = __node_test;
-const h='a'.repeat(64),j='b'.repeat(64),digest=v=>createHash('sha256').update(v).digest('hex');
-function fixture(engine='gpumd.sampling'){
- const text='synthetic input\n',entries=[{name:'bias.pt',path:'/source/bias.pt',size:42,sha256:h,binary:true},{name:'model.xyz',path:'/source/model.xyz',size:Buffer.byteLength(text),sha256:digest(text),binary:false}],task={id:'task',provider:'codex',threadId:'thread',workflowVersion:2,parameterRevision:4,parameters:{engine},authoring:{environmentId:'authoring-CPU-env'}},config={target:'local',projectId:'project',targetId:'different-GPU-consumer-env',inputSource:'local',maxSeconds:60,directoryName:'short',resources:{cpus:1,gpus:1,memory_mb:1024,queue:'',account:''},gpu:0},science={engine,spec:{engine,parameters:{mode:'wtmetad',bias_file:'bias.pt',structure_file:'model.xyz',cv_size:1,cutoff:3}},entries,closureSha:j,authority:{kind:'local-human',id:'main-science-receipt',sha256:h},privateBindings:[{id:'private',spec_sha256:h,code_sha256:j,parameters_sha256:h}],consumerConstraints:{target:'local',projectId:'project',artifactBackend:'torchscript'}},project={id:'project',policy:{engines:['bias.validate','gpumd.sampling'],environments:[config.targetId],input_roots:['/source'],gpus:[0],max_seconds:120,max_concurrent:1}},runtime={status:'observed',receipt:h,facts:{state:'observed',environment_id:config.targetId,engine,configuration_sha256:j,executables:{python:'/target/python','gpu-sampling':'/target/gpu-sampling'},python:{executable:'/target/python3',registration_match:true},cuda:{available:true},file_observations_status:{status:'passed'},native_runtime:{status:'passed'},source_build_relation:{status:'not_run'}}};
- const sourcePaths=Object.fromEntries(entries.map(e=>[e.name,e.path])),run={id:'run',project_id:config.projectId,environment_id:config.targetId,engine,gpu:0,max_seconds:60,directory_name:'short',status:'draft',validation:{status:'not_run'},identity:null,environment_snapshot:{id:config.targetId,executables:{python:'/target/python'}},parameters:structuredClone(science.spec.parameters),inputs:sourcePaths,snapshots:entries.map(e=>({name:e.name,source:e.path,size:e.size,sha256:e.sha256})),private_cv_versions:[{entry_id:'private',spec_sha256:h,code_sha256:j,parameters_sha256:h}]},workerIdentity={kind:'immutable-run-environment-identity-v1',run_id:'run',project_id:config.projectId,environment_id:config.targetId,engine,configuration_sha256:j,interpreter:'/target/python'};
- const args={task,science,config,project,runtime,run,workerIdentity,sourcePaths};return {args,text};
-}
+const h='a'.repeat(64),j='b'.repeat(64);
+const fixture = _imp_0_fixture;
 const checked=f=>({...f.args,scope:consumerTargetScope(f.args)});
 test('target differs from authoring and configured/observed Python aliases remain separate',()=>{const f=fixture(),r=consumerTargetScope(f.args);assert.notEqual(r.environmentId,f.args.task.authoring.environmentId);assert.equal(r.configuredPython,'/target/python');assert.equal(r.observedPython,'/target/python3');assert.equal(r.scientificValidation,'not_run');assert.equal(r.configurationSha,j);assert.equal(assertPreparedConsumerTarget(checked(f)).requiresGuardedImmutableFileReadback,true);});
 test('bias.validate requires target CUDA without a native executable',()=>{const f=fixture('bias.validate');delete f.args.runtime.facts.executables['gpu-sampling'];delete f.args.runtime.facts.native_runtime;assert.equal(assertPreparedConsumerTarget(checked(f)).scientificValidation,'not_run');});

@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {createResourceWorkspace} from '../../backend/main/workspace/resource-workspace.mjs';
 import {hostedWorkspace} from '../../backend/main/compute/managed-ssh-hosting.mjs';
 import {resourceFingerprint} from '../../backend/main/compute/managed-compute-aliases.mjs';
@@ -146,6 +151,32 @@ function fixture({probe=(_value,run)=>run(),registration}={}){
  }},worker,resource:{capture:()=>epoch,assertCurrent:value=>{if(epoch!==value)throw Error('selection changed');},peek:()=>ref},current:()=>current,registration,now:()=>date});
  return {workspace,catalog,calls,profile,changeOwner:()=>epoch++,changeAccount:()=>{identity={...identity,account:'user2'};},tomorrow:()=>date+=120000,offline:()=>{online=false;},online:()=>{online=true;}};
 }
+
+test('329c9ee0: an ambiguous SSH workspace confirmation rechecks the exact root before retrying and shares its receipt',()=>checkGenerated(async ({pick,integer,index})=>{
+ const completed=pick([true,false]);
+ const code=pick(['ssh_workspace_timeout','ssh_workspace_unconfirmed','ssh_control_timeout','ssh_control_unavailable']);
+ const directory='/home/user1/workspace-'+index+'-'+integer(1,900);
+ let attempts=0;
+ const f=fixture({probe(value,run){
+  if(value.mode==='confirm'&&++attempts===1){
+   if(completed)run();
+   throw Error(code);
+  }
+  return run();
+ }});
+ const preview=await f.workspace.preview({...ref,directory}),request={...ref,confirmationId:preview.confirmationId};
+ const read=()=>f.workspace.read({profileId:ref.profileId,profileVersion:ref.profileVersion});
+ await assert.rejects(f.workspace.confirm(request),{message:code});
+ assert.equal(read().status,'unconfigured');
+ const [one,two]=await Promise.all([f.workspace.confirm(request),f.workspace.confirm(request)]);
+ assert.equal(one.status,'confirmed');
+ assert.deepEqual(two,one);
+ assert.deepEqual(await f.workspace.confirm(request),one);
+ assert.deepEqual(f.calls.map(({mode,directory})=>[mode,directory]),[
+  ['preview',directory],['confirm',directory],['preview',directory],...completed?[]:[['confirm',directory]]
+ ]);
+ assert.equal(read().workspaceId,one.workspaceId);
+}));
 
 test('legacy SSH source recovery distinguishes the unique original workspace from an ambiguous host',async()=>{
  const f=fixture(), preview=await f.workspace.preview(ref);
@@ -310,6 +341,49 @@ test('drafting finds the existing session directory and a later workflow reuses 
  const next=await f.workspace.forExecution({task:{...scope,id:planning.taskId},requestId:'later'});
  assert.equal(next.path,first.path);
  assert.equal(next.workspace_id,first.workspace_id);
+});
+
+test('workspace tool finds the exact saved owner and profile in indexed and fallback histories',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'studio-session-workspaces-'));
+ const catalog=new Catalog(root),kind='resource-workspace-session';
+ t.after(()=>{catalog.db.close();rmSync(root,{recursive:true,force:true});});
+ const hash=(...values)=>createHash('sha256').update(JSON.stringify(values)).digest('hex');
+ const fallback={get:catalog.get.bind(catalog),list:catalog.list.bind(catalog)};
+ await checkGenerated(async({index,integer,pick,string})=>{
+  const suffix=pick(['ascii','路径','🙂','\u0000end','\uD801']);
+  const owner={provider:pick(['codex','deepseek','compatible-codex']),threadId:`${index}-${suffix}`,checkCurrent:()=>true};
+  const account='user1',date='2026-11-20',base='/home/user1/AIMatterLab';
+  function save(id,profileId,who=owner){
+   const resourceId=hash(profileId,host.hostname,host.uid,host.machineId,account),workspaceId=hash(resourceId,base);
+   const taskNumber=integer(1,40),path=`${base}/workfile/${date}/task-${taskNumber}`;
+   const registrationKey=pick([workspaceId,hash('ssh-workspace-alias',profileId,workspaceId)]);
+   catalog.put('resource-workspace-registration',registrationKey,{resourceId,workspaceId,profileId,account,root:base,
+    directories:[base+'/workfile',base+'/software'],hostIdentity:host});
+   catalog.put(kind,id,{provider:who.provider,threadId:who.threadId,profileId,resourceId,workspaceId,date,receipt:{
+    resource_id:resourceId,workspace_id:workspaceId,provider:who.provider,thread_id:who.threadId,root:base,path,date,task_number:taskNumber,checked_at:realDate}});
+   return {status:'last_confirmed',resourceId,workspaceId,root:base,path,date,taskNumber,checkedAt:realDate,profileId};
+  }
+  const first=save(`${index}-a`,`${index}-a-${string('abc',1,5)}`),last=save(`${index}-z`,`${index}-z`);
+  if(index%2===0){
+   // Preserve processing for legacy records deeper than the SQLite JSON parser.
+   const id=`${index}-a`,record=catalog.get(kind,id),nest='['.repeat(1050)+'0'+']'.repeat(1050);
+   catalog.statements.put.run(kind,id,JSON.stringify(record).slice(0,-1)+',"oldField":'+nest+'}');
+  }
+  save(`${index}-other-provider`,`${index}-near-1`,{...owner,provider:owner.provider+'-other'});
+  save(`${index}-other-thread`,`${index}-near-2`,{...owner,threadId:owner.threadId+'-other'});
+  catalog.statements.put.run(kind,`${index}-not-a-record`,'[]');
+  const options={worker:{},current:()=>owner,resource:{peek:()=>null}};
+  const tool=createResourceWorkspace({...options,catalog}).callSessionTool;
+  const scan=createResourceWorkspace({...options,catalog:fallback}).callSessionTool;
+  const cases=[[{}, {status:'multiple',workspaces:[first,last]}],[{profile_id:first.profileId},first],
+   [{profile_id:last.profileId},last],[{profile_id:`${index}-absent`},{status:'unassigned'}]];
+  for(const [args,expected] of cases){
+   assert.deepEqual(await tool(args,owner),expected);
+   assert.deepEqual(await scan(args,owner),expected);
+  }
+  await assert.rejects(tool({}, {...owner,checkCurrent:()=>false}),/ssh_workspace_changed/);
+  assert(catalog.recovery().some(row=>row.id===`${index}-not-a-record`));
+ });
 });
 
 test('read-only preinstalled binaries and workspace effects classify by destination',()=>{

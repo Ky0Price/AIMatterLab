@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
 import {registerWorkspaceTaskRoutes} from "../../backend/main/workspace/routes.mjs";
+import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {TaskRecords} from "../../agent/sessions/task-records.mjs";
 import {snapshotIdentity} from "../../contracts/compute/deployment.mjs";
 
@@ -43,9 +46,9 @@ function fixture({workspaceIdentity={distribution:'Original',root:'/original'},t
   return {calls,saved,...mainRoutes({records,catalog,worker})};
 }
 
-function workflowFixture(){
+function workflowFixture(persistentCatalog){
   const data=new Map(),calls=[],events=[];
-  const catalog={get:(kind,id)=>structuredClone(data.get(kind+':'+id)),put:(kind,id,value)=>{data.set(kind+':'+id,structuredClone(value));return value;},list:kind=>[...data.entries()].filter(([key])=>key.startsWith(kind+':')).map(([,value])=>structuredClone(value))};
+  const catalog=persistentCatalog??{get:(kind,id)=>structuredClone(data.get(kind+':'+id)),put:(kind,id,value)=>{data.set(kind+':'+id,structuredClone(value));return value;},list:kind=>[...data.entries()].filter(([key])=>key.startsWith(kind+':')).map(([,value])=>structuredClone(value))};
   const records=new TaskRecords(catalog,event=>events.push(event));
   const task=records.create({provider:'codex',threadId:'thread',planningMode:true,workflowVersion:2,request:'Synthetic route fixture'});
   const binding={distribution:'Original',root:'/original',port:8888};
@@ -153,6 +156,87 @@ test('actual workspace handler joins identical in-flight imports, rejects confli
   release();assert.deepEqual(await one,await same);assert.equal(f.calls.length,1);
   assert.deepEqual(f.records.read(f.task.id).workspace.assets.map(asset=>asset.id),['asset']);
   await f.invoke('workspace.import',{...request});assert.equal(f.calls.length,2);
+});
+
+test('a workspace attachment preserves later manual inputs and approvals in the desktop catalog',async t=>{
+  const selected='/original/inputs/registered.xyz', existing='/original/inputs/original.xyz';
+  const later='/original/inputs/later.xyz', other='/original/inputs/reference.xyz';
+  const edits={add:files=>[...files,later],replace:()=>[later,other],
+               removeOther:files=>files.filter(file=>file!==existing),
+               removeAttachment:files=>files.filter(file=>file!==selected)};
+  const append=files=>[...new Set([...files,selected])];
+  for(const attached of [false,true])for(const order of ['edit-first','attach-first'])for(const [name,edit] of Object.entries(edits)){
+    await t.test(`${attached?'previously attached':'new asset'}, ${order}, ${name}`,async child=>{
+      const directory=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-attachment-'));
+      let catalog=new Catalog(directory);
+      child.after(()=>{catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+      const fixture=workflowFixture(catalog),taskId=fixture.task.id;
+      const initial=attached?[existing,selected,other]:[existing,other];
+      await fixture.invoke('task.edit',{id:taskId,changes:{files:initial}});
+      const ready=Promise.withResolvers(),release=Promise.withResolvers();
+      const original=fixture.records.read(taskId).workspace;
+      fixture.worker.request=async(method,route,body)=>{
+        fixture.calls.push({method,route,body});
+        assert.deepEqual({method,route,body},{method:'POST',route:'/api/studio-workspace/read',body:{project_id:original.id}});
+        ready.resolve();await release.promise;
+        return {...original,assets:[{id:'registered',path:selected}]};
+      };
+      const pending=fixture.invoke('workspace.attach',{taskId,assetId:'registered'});
+      await ready.promise;
+      let expected;
+      try{
+        if(order==='edit-first'){
+          const requested=edit(initial);
+          await fixture.invoke('task.edit',{id:taskId,changes:{files:requested,temperature:417}});
+          expected=attached&&!requested.includes(selected)?requested:append(requested);
+          release.resolve();
+          assert.deepEqual((await pending).parameters.files,expected);
+        }else{
+          release.resolve();
+          assert.deepEqual((await pending).parameters.files,append(initial));
+          expected=edit(append(initial));
+          await fixture.invoke('task.edit',{id:taskId,changes:{files:expected,temperature:417}});
+        }
+      }finally{
+        release.resolve();
+      }
+      assert.equal(fixture.calls.length,1);
+      catalog.db.close();catalog=new Catalog(directory);
+      const stored=new TaskRecords(catalog,()=>{}).read(taskId);
+      assert.deepEqual(stored.parameters.files,expected);
+      assert.equal(stored.parameters.temperature,417);
+      assert.deepEqual(stored.manualInputs.files.value,expected);
+      assert.deepEqual([...stored.manualInputs.files.approvedValues].sort(),[...expected].sort());
+    });
+  }
+});
+
+test('workspace attachment rejects a reply from a different workspace without editing the draft',async()=>{
+  const fixture=workflowFixture(),taskId=fixture.task.id;
+  const original=fixture.records.read(taskId);
+  fixture.worker.request=async()=>({id:'other-workspace',assets:[{id:'registered',path:'/other/hidden.xyz'}]});
+  await assert.rejects(fixture.invoke('workspace.attach',{taskId,assetId:'registered'}),/工作区/);
+  assert.deepEqual(fixture.records.read(taskId),original);
+});
+
+test('a removed Windows pathname stays removed when the attachment uses its WSL spelling',async()=>{
+  const fixture=workflowFixture(),taskId=fixture.task.id;
+  const original=fixture.records.read(taskId).workspace;
+  await fixture.invoke('task.edit',{id:taskId,changes:{files:['D:\\owned\\registered.xyz']}});
+  const reached=Promise.withResolvers(),release=Promise.withResolvers();
+  fixture.worker.request=async()=>{
+    reached.resolve();await release.promise;
+    return {...original,assets:[{id:'registered',path:'/mnt/d/owned/registered.xyz'}]};
+  };
+  const pending=fixture.invoke('workspace.attach',{taskId,assetId:'registered'});
+  await reached.promise;
+  try{
+    await fixture.invoke('task.edit',{id:taskId,changes:{files:[]}});
+  }finally{
+    release.resolve();
+  }
+  assert.deepEqual((await pending).parameters.files,[]);
+  assert.deepEqual(fixture.records.read(taskId).manualInputs.files.approvedValues,[]);
 });
 
 test('linking a stored run requires its original service and the requested record on both sides of the read',async()=>{
