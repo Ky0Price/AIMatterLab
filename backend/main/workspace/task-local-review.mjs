@@ -4,7 +4,7 @@ import {isDeepStrictEqual as equal} from 'node:util';
 import {scientificSpec} from "../../../contracts/compute/deployment.mjs";
 
 
-import {digest,reviewFingerprint,reviewAuthority} from './review-authority.mjs';
+import {digest,reviewFingerprint,reviewAuthority,guardedReviewRequests,hasTaskBinding,matchesAuthoringSelection,readReviewText} from './review-authority.mjs';
 import {remember} from './bounded-map.mjs';
 const clone=value=>structuredClone(value),hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value),object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const basename=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,191}$/.test(value)&&!['.','..'].includes(value);
@@ -16,26 +16,26 @@ function safeTask(task,verification=false,statusOnly=false){
  if(!task.composition||task.composition.status!=='rendered'||task.composition.render_blocked||task.composition.missing_fields?.length||task.composition.reasons?.length)throw Error('Complete and save the actual canonical graph/source before human review');
  if(!task.authoring?.projectId||!task.authoring.environmentId||!inputPath(task.authoring.inputRoot))throw Error('The owned registered authoring context is required');
 }
+const localReadPolicy = {
+ minimumSize: 0,
+ acceptOffset: (value, offset) => value.size === 0 || value.offset > offset,
+ invalidPage: 'Only bounded complete UTF-8 canonical inputs are supported; binary/oversized/invalid reads remain blocked',
+ changed: 'Input changed between preview pages',
+ incomplete: 'Full input readback hash/size differs',
+ tooManyPages: 'Input read exceeded bounded complete review pages',
+};
+
 /** Ignored candidate. Main must inject sender validation, native confirm, and a dedicated receipt store. No MCP method exists. */
 export function createTaskLocalReview({records,worker,current,assertHuman,confirm,receiptStore,uuid=randomUUID,now=Date.now}){
  const inspections=new Map(),epochs=new Map();
  function owner(taskId,verification=false,statusOnly=false){
   const task=records.read(taskId),selection=clone(current());
-  if(!selection||selection.provider!==task.provider||selection.threadId!==task.threadId||selection.taskId!==task.id||selection.projectId!==task.authoring?.projectId||selection.environmentId!==task.authoring?.environmentId||selection.inputRoot!==task.authoring?.inputRoot||!Number.isSafeInteger(selection.serial)||records.deleted(task.provider,task.threadId)||records.bound(task.provider,task.threadId)?.id!==task.id)throw Error('Select this current conversation-owned workflow for local review');
-  safeTask(task,verification,statusOnly);if(!worker.connection)throw Error('Connect the selected worker before local review');return {task,selection,verification,statusOnly,connection:worker.connection,workerState:clone(worker.connection)};
+  if(!matchesAuthoringSelection(task,selection)||!hasTaskBinding(records,task))throw Error('Select this current conversation-owned workflow for local review');
+  safeTask(task,verification,statusOnly);if(!worker.connection)throw Error('Connect the selected worker before local review');return {task,selection,verification,statusOnly,connection:worker.connection,state:clone(worker.connection)};
  }
- function guard(start){const next=owner(start.task.id,start.verification,start.statusOnly);if(!next.connection||next.connection!==start.connection||!equal(next.workerState,start.workerState)||!equal(next.selection,start.selection)||!equal(next.task,start.task))throw Error('Local review owner, task revision, environment or worker changed');}
+ const {guard,call}=guardedReviewRequests(worker,owner,'Local review owner, task revision, environment or worker changed');
  function human(event){if(assertHuman(event)!==true)throw Error('Only the actual trusted human interface can review local inputs');}
- async function call(start,target,args){guard(start);const value=await worker.request('POST',target,args);guard(start);return value;}
- async function file(start,filePath){
-  let offset=0,all='',expected=null;
-  for(let page=0;page<9;page++){
-   const value=await call(start,'/api/workspace/read',{project_id:start.task.authoring.projectId,name:filePath,offset});
-   if(value.path!==filePath||!hash(value.sha256)||!Number.isSafeInteger(value.size)||value.size<0||value.size>2*1024*1024||value.binary!==false||typeof value.text!=='string'||!Number.isSafeInteger(value.offset)||value.offset<=offset&&value.size!==0||value.offset>value.size)throw Error('Only bounded complete UTF-8 canonical inputs are supported; binary/oversized/invalid reads remain blocked');
-   const identity={sha256:value.sha256,size:value.size};if(expected&&!equal(expected,identity))throw Error('Input changed between preview pages');expected=identity;all+=value.text;
-   if(!value.truncated){if(value.offset!==value.size||Buffer.byteLength(all)!==value.size||digest(all)!==value.sha256)throw Error('Full input readback hash/size differs');return {path:filePath,...identity,text:all};}offset=value.offset;
-  }throw Error('Input read exceeded bounded complete review pages');
- }
+ const file=(snapshot,filePath)=>readReviewText(call,snapshot,filePath,localReadPolicy);
  async function closure(start){
   const task=start.task,spec=scientificSpec(task),root=task.authoring.inputRoot.replace(/\/$/,''),c=task.composition;
   if(!inputPath(c.graphPath)||!inputPath(c.sourcePath)||path.posix.basename(c.graphPath)!=='workflow.json'||path.posix.basename(c.sourcePath)!=='build_bias.py'||path.posix.dirname(c.sourcePath)!==path.posix.dirname(c.graphPath)||!c.graphPath.startsWith(root+'/'))throw Error('Canonical pair paths must remain in this owned workspace');

@@ -5,6 +5,7 @@ import {createConversationActivity} from '../../backend/main/compute/conversatio
 import {managedProjectAccess} from '../../backend/main/compute/managed-project-access.mjs';
 import {createRunActionIntents,createScheduleDelegations,runActionTarget} from '../../backend/main/compute/schedule-delegation.mjs';
 import {installManagedTray} from '../../desktop/platform/managed-tray.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function storage() {
  const data=new Map();
@@ -58,6 +59,27 @@ test('ordinary-chat job links project only confirmed authorized owners onto exac
   expected,{...expected,sourceId:'replacement'},
  ]);
 });
+test('ca74a5b2: a compatible newer terminal job receipt can only clear the exact observed job badge',()=>checkGenerated(({integer,pick,index})=>{
+ const activity=createConversationActivity({catalog:storage(),now:()=>200}),chat={...one,taskId:null};
+ const sourceId=`source-${index}`,replacementId=`takeover-${index}`,runId=`run-${index}`;
+ const record=id=>activity.recordRun({scope:chat,sourceId,runId:id,kind:'cluster-run'});
+ const scheduler=pick(['slurm','lsf']),jobId=String(integer(1,9999)),status=pick(['succeeded','failed','cancelled']);
+ const original={id:runId,projectId:chat.projectId,scheduler,jobId,status:'queued',updatedAt:100};
+ const next={...original,status,updatedAt:190,observedAt:189};
+ activity.acquired(chat,a);record(runId);
+ const badges=(current,previous=[original],compatible=true)=>activity.snapshot({resources:[a],sources:[
+  {id:sourceId,profileId:a.profileId,connected:true,runs:previous},
+  {id:replacementId,profileId:a.profileId,connected:true,runs:[current]},
+ ],historicalRunSources:compatible?[{id:replacementId,readSourceIds:[sourceId]}]:[]}).conversations[0].badges[0];
+ assert.deepEqual([badges(next).status,badges(next).observedAt],['idle',189]);
+ assert.equal(badges(next,[original],false).status,'queued');
+ const mismatch=pick([{id:`other-${index}`},{projectId:'other'},{scheduler:null},
+  {jobId:jobId+'0'},{observedAt:90,updatedAt:90}]);
+ assert.equal(badges({...next,...mismatch}).status,'queued');
+ const sibling={...original,id:`sibling-${index}`,jobId:jobId+'1'};record(sibling.id);
+ assert.equal(badges(next,[original,sibling]).status,'queued');
+}));
+
 test('a newer original-job observation clears a stale queued badge without clearing other jobs',()=>{
  const index=createConversationActivity({catalog:storage(),now:()=>200});
  const chat={...one,taskId:null};
@@ -86,6 +108,44 @@ test('terminal grant follows the verified project and target, schedule delegatio
  assert.equal(grants.assert(one,'upsert',{kind:'script'}),'user-1');assert.equal(grants.assert(one,'upsert',{kind:'wake_agent'}),'user-1');
  assert.throws(()=>grants.assert(two,'upsert',{kind:'poll'}));assert.throws(()=>grants.assert({...one,projectId:'elsewhere'},'upsert',{kind:'script'}));
 });
+
+test('policy snapshots preserve exact target decisions and refresh independently of live authorization',()=>checkGenerated(({integer,pick})=>{
+ const catalog=storage(),read=catalog.list.bind(catalog),kind='managed-project-terminal-access';
+ let reads=0;
+ catalog.list=key=>{if(key===kind)reads++;return read(key);};
+ const access=managedProjectAccess({catalog});
+ const current={kind:'ssh',profileId:'profile',targetFingerprint:'current'};
+ const obsolete={...current,targetFingerprint:'retired'};
+ const other={...current,profileId:'other'};
+ const resources=[current,obsolete,other];
+ const owner={projectId:'selected',taskId:'active-task'};
+ const allowed=pick([false,true]);
+ access.set(owner.projectId,current,allowed);
+ const projectCount=integer(6,24);
+ for(let index=0;index<projectCount;index++){
+  access.set('project-'+index,pick(resources),pick([false,true]));
+ }
+ catalog.put(kind,JSON.stringify(['legacy',current.profileId]),{projectId:'legacy',profileId:current.profileId,target:current.targetFingerprint});
+ const first=access.displaySnapshot();
+ assert.deepEqual(first.projects({...current,targetFingerprint:null}),[]);
+ assert.equal(reads,0);
+ for(const resource of [...resources,{...current,profileId:'unknown'}]){
+  const expected=read(kind).filter(row=>row.profileId===resource.profileId&&row.target===resource.targetFingerprint)
+   .map(row=>({projectId:row.projectId,allowed:row.allowed!==false}));
+  assert.deepEqual(first.decisions(resource),expected);
+  assert.deepEqual(first.projects(resource),expected.filter(row=>row.allowed).map(row=>row.projectId));
+ }
+ assert.equal(reads,1);
+ const revision=access.terminalRevision(owner,current);
+ access.set(owner.projectId,current,!allowed);
+ assert.equal(access.terminalRevision(owner,current),revision+1);
+ assert.equal(access.includes(owner.projectId,current),!allowed);
+ assert.equal(access.terminalDecision(owner,current),allowed?'denied':true);
+ assert.equal(access.terminalDecision(owner,obsolete),false);
+ assert.equal(first.decisions(current).find(row=>row.projectId===owner.projectId).allowed,allowed);
+ assert.equal(access.displaySnapshot().decisions(current).find(row=>row.projectId===owner.projectId).allowed,!allowed);
+ assert.equal(reads,2);
+}));
 
 test('schedule discussion grants nothing and a mixed affirmative request delegates polling only',()=>{
  const catalog=storage(),grants=createScheduleDelegations(catalog);

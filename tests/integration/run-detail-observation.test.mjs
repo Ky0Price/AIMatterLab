@@ -237,6 +237,22 @@ test('legacy locked continuation retries preserve their prior parsed payload and
  assert.deepEqual(parameters.checkpoint_files,['restart.xyz']);assert.equal(parameters.idempotency_key,'legacy-key');assert(Object.is(parameters.legacy,-0));
 });
 
+test('c507e2eb: a stale continuation form cannot replace another tab’s original pending request',()=>checkGenerated(async ({integer,index})=>{
+ const storage=memoryStorage(),key='studio.resume.r',h=harness({storage,request:async()=>({id:`child-${index}`})});
+ const pending={key:`previous-dispatch-${index}`,parameters:{checkpoint_files:[`checkpoint-${index}.xyz`],
+  continuation_run_in:`/owned/prior-${index}.in`,fixture_step:integer(1,9999)}};
+ try{
+  await h.flush();h.click('续算');await h.flush();
+  const editor=h.nodes().find(node=>typeof node.props?.onChange==='function'&&(node.props.engine==='gpumd.md'||node.type==='textarea'));
+  const fresh=JSON.stringify({checkpoint_files:['different.xyz'],continuation_run_in:`/owned/fresh-${index}.in`});
+  editor.props.onChange(editor.type==='textarea'?{target:{value:fresh}}:fresh);await h.flush();
+  storage.setItem(key,JSON.stringify(pending));h.click('创建续算草稿');await h.flush();
+  assert.deepEqual(h.calls,[]);assert.equal(storage.getItem(key),JSON.stringify(pending));
+  h.click('续算');await h.flush();h.click('重试同一续算请求');await h.flush();
+  assert.deepEqual(h.calls,[{target:'/api/run/resume',data:{run_id:'r',parameters:{...pending.parameters,idempotency_key:pending.key}}}]);
+ }finally{h.unmount();}
+}));
+
 test('a retained older form cannot replace a newly unconfirmed continuation',async t=>{
  const key='studio.resume.r',storage=memoryStorage(),h=harness({storage,request:async()=>({id:'next'})});t.after(h.unmount);
  await h.flush();h.click('续算');await h.flush();const editor=h.nodes().find(node=>node.props?.engine==='gpumd.md'&&typeof node.props.onChange==='function');

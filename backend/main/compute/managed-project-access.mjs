@@ -26,14 +26,21 @@ export function managedProjectAccess({catalog}) {
   function terminalRevision(scope,resource) {
     return revisions.get(id(scope.projectId,resource.profileId))??0;
   }
-  function projects(resource) {
-    if(!resource.targetFingerprint)return [];
-    return catalog.list(kind).filter(entry=>entry.profileId===resource.profileId&&entry.target===resource.targetFingerprint&&entry.allowed!==false).map(entry=>entry.projectId);
+  function display(read) {
+    const matching=resource=>resource.targetFingerprint?read(resource.profileId)
+      .filter(entry=>entry.profileId===resource.profileId&&entry.target===resource.targetFingerprint):[];
+    return {
+      projects:resource=>matching(resource).filter(entry=>entry.allowed!==false).map(entry=>entry.projectId),
+      decisions:resource=>matching(resource).map(entry=>({projectId:entry.projectId,allowed:entry.allowed!==false})),
+    };
   }
-  function decisions(resource) {
-    if(!resource.targetFingerprint)return [];
-    return catalog.list(kind).filter(entry=>entry.profileId===resource.profileId&&entry.target===resource.targetFingerprint)
-      .map(entry=>({projectId:entry.projectId,allowed:entry.allowed!==false}));
+  function displaySnapshot() {
+    // Limit the read to one synchronous UI projection. Authorization still reads the current row.
+    let byProfile;
+    return display(profileId=>{
+      byProfile??=Map.groupBy(catalog.list(kind),entry=>entry.profileId);
+      return byProfile.get(profileId)??[];
+    });
   }
-  return {includes,set,projects,terminalDecision,terminalRevision,decisions};
+  return {includes,set,terminalDecision,terminalRevision,...display(()=>catalog.list(kind)),displaySnapshot};
 }

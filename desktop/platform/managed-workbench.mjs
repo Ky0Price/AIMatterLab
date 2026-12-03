@@ -158,10 +158,11 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
     return {...resource,targetFingerprint:resourceFingerprint(config)};
   }
   function snapshot() {
+    const projectPolicies=projectAccess.displaySnapshot();
     const published=resources.snapshot().map(row=>{
       const detail=descriptor(row),style=resourceActivity.style(row);
       return {...row,color:style.color,serviceReady:!row.verificationPending&&row.serviceStatus==='ready',terminalReady:!row.verificationPending&&row.kind==='ssh',
-        authorizedProjects:projectAccess.projects(detail)};
+        authorizedProjects:projectPolicies.projects(detail)};
     });
     const historicalRunSources=resources.listSources({historicalRuns:true});
     const runConversations=resourceActivity.runConversations(row=>{
@@ -171,7 +172,10 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
     return {...resourceActivity.snapshot({resources:published,sources:schedules.snapshot().sources,historicalRunSources,turns:agents.turnStates(),tasks:records.tasks().map(taskForRecordIndex)}),runConversations,notices:attention.list().map(named)};
   }
   const consoleView=createManagedComputeConsole({profiles,terminal,resources,conversationTerminals,records,catalog,registration,worker,closeSsh,assertConnectionIdle,notify});
-  const consoleSnapshot=()=>consoleView.snapshot({projectAccess:resource=>projectAccess.decisions(descriptor(resource))});
+  const consoleSnapshot=()=>{
+    const projectPolicies=projectAccess.displaySnapshot();
+    return consoleView.snapshot({projectAccess:resource=>projectPolicies.decisions(descriptor(resource))});
+  };
   handle('compute.console.snapshot',value=>{fields(value,[]);return consoleSnapshot();});
   handle('compute.console.refresh',async value=>{fields(value,[]);await consoleView.refresh();return consoleSnapshot();});
   handle('compute.console.release',value=>consoleView.release(value));

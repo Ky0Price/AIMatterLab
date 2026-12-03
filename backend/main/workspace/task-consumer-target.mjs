@@ -2,7 +2,7 @@ import {remember} from './bounded-map.mjs';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {consumerTargetScope,assertPreparedConsumerTarget,assertConsumerSnapshotReadback} from './consumer-target-identity.mjs';
-import {digest,reviewFingerprint} from './review-authority.mjs';
+import {digest,reviewFingerprint,guardedReviewRequests,hasTaskBinding,matchesAuthoringSelection} from './review-authority.mjs';
 import {scientificSpec,validDeployment} from "../../../contracts/compute/deployment.mjs";
 import {describeWorkflowDeploymentScope} from './workflow-deployment-scope.mjs';
 
@@ -12,9 +12,9 @@ function request(v,keys){if(!object(v)||!equal(Object.keys(v).sort(),keys.slice(
 export function createTaskConsumerTarget({records,worker,current,assertHuman,scienceService,confirm,receiptStore,uuid=randomUUID,now=Date.now}){
  const challenges=new Map(),epochs=new Map();
  function human(e){if(assertHuman(e)!==true)throw Error('Trusted human target interface required');}
- function owner(id,verification=false){const task=records.read(id),selection=clone(current());if(!['bias.validate','gpumd.sampling'].includes(task.parameters?.engine)||task.workflowVersion!==2||!task.threadId||records.deleted(task.provider,task.threadId)||records.bound(task.provider,task.threadId)?.id!==task.id||!selection||selection.provider!==task.provider||selection.threadId!==task.threadId||selection.taskId!==task.id||selection.projectId!==task.authoring?.projectId||selection.environmentId!==task.authoring?.environmentId||selection.inputRoot!==task.authoring?.inputRoot||!Number.isSafeInteger(selection.serial)||!worker.connection)throw Error('Select this same workflow in its connected original authoring context');return {task,selection,verification,connection:worker.connection,state:clone(worker.connection)};}
- function guard(o){const n=owner(o.task.id,o.verification);if(!equal(o.task,n.task)||!equal(o.selection,n.selection)||o.connection!==n.connection||!equal(o.state,n.state))throw Error('Target workflow, selected config, owner, revision or worker changed');}
- async function call(o,method,url,args){guard(o);const v=await worker.request(method,url,args);guard(o);return v;}
+ function owner(id,verification=false){const task=records.read(id),selection=clone(current());if(!['bias.validate','gpumd.sampling'].includes(task.parameters?.engine)||task.workflowVersion!==2||!task.threadId||!hasTaskBinding(records,task)||!matchesAuthoringSelection(task,selection)||!worker.connection)throw Error('Select this same workflow in its connected original authoring context');return {task,selection,verification,connection:worker.connection,state:clone(worker.connection)};}
+ const {guard,call:requestWorker}=guardedReviewRequests(worker,owner,'Target workflow, selected config, owner, revision or worker changed');
+ const call=(snapshot,method,target,data)=>requestWorker(snapshot,target,data,method);
  async function observed(o,actual=false){
   const checked=await (actual?scienceService.verifyActual(o.task.id):scienceService.verify(o.task.id));guard(o);
   const science={...checked.data,closureSha:checked.receipt.closureSha,authority:checked.authority};

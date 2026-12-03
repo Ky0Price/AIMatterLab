@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sshUiHarness} from '../helpers/ssh-ui-hooks.mjs';
 import {deferred} from '../helpers/agent-hooks.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const file=new URL('../../frontend/features/compute/IndependentSshServiceSettings.tsx',import.meta.url);
 const profile={id:'profile',version:2,kind:'ssh',name:'Fixture',host:'fixture.invalid',username:'fixture',port:22,ssh_client:'/usr/bin/ssh',mode:'interactive'};
 const connection={schemaVersion:2,connectionId:'connection',profileId:'profile',profileVersion:2,status:'authenticated',authentication:'verified',capabilities:{multiplex:true},terminalSessionIds:['shell'],serviceIds:[],revision:1};
@@ -40,6 +41,28 @@ test('a requested original SSH master has priority and may not fall back when it
  assert.deepEqual(observed(),[connection.connectionId,other.connectionId]);
  assert.deepEqual(mutates(h),[]);
 });
+
+test('fcf946be: original-service maintenance cannot fall over to an authenticated sibling login',()=>checkGenerated(async ({integer,index,pick})=>{
+ const original={...connection,connectionId:`original-${index}`};
+ const alternatives=Array.from({length:integer(1,4)},(_,i)=>({...connection,connectionId:`alternate-${index}-${i}`}));
+ const active=pick(alternatives),picker='ssh-service-connection';
+ let connections=[...alternatives,original];
+ const h=harness({props:{activeResource:{kind:'ssh-connection',...active},initialConnectionId:original.connectionId},override(method,data,standard){
+  if(method==='compute.sshConnection.list')return {connections};
+  if(method==='compute.sshService.status')return {...connected,connectionId:data.connectionId};
+  return standard(method,data);
+ }});
+ try{
+  const observed=()=>h.calls.filter(call=>call.method==='compute.sshService.status').map(call=>call.data.connectionId);
+  await h.flush();assert.equal(h.id(picker).props.value,original.connectionId);
+  connections=alternatives;h.event({method:'studio/sshConnectionChanged'});await h.flush();
+  assert.equal(h.id(picker).props.value,'');assert(h.id('ssh-service-original-unavailable'));
+  assert.equal(h.id('ssh-service-update').props.disabled,true);h.click('ssh-service-update');await h.flush();
+  assert.deepEqual(observed(),[original.connectionId]);assert.deepEqual(mutates(h),[]);
+  const alternative=pick(alternatives);h.change(picker,alternative.connectionId);await h.flush();
+  assert.deepEqual(observed(),[original.connectionId,alternative.connectionId]);assert.deepEqual(mutates(h),[]);
+ }finally{h.unmount();}
+}));
 
 test('an original workflow without a proven SSH master requires an explicit choice even with one live candidate',async t=>{
  const h=harness({props:{activeResource:{kind:'ssh-connection',...connection},requireConnectionChoice:true},service:connected});

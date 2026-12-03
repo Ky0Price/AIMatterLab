@@ -5,7 +5,7 @@ import {createWorkerResourceReader} from '../compute/worker-resources.mjs';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {engineContracts} from "../../../contracts/tools/engine-contracts.mjs";
 import {parameterValue,setParameter,normalizeSteps,workflowMissing} from "../../../contracts/workflows/task-fields.mjs";
-import {digest} from './review-authority.mjs';
+import {digest,guardedReviewRequests,hasTaskBinding,matchesAuthoringSelection,readReviewText} from './review-authority.mjs';
 const clone=v=>structuredClone(v),object=v=>!!v&&typeof v==='object'&&!Array.isArray(v),hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v),base=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,191}$/.test(v);
 const owned=(p,root)=>typeof p==='string'&&p.startsWith(root.replace(/\/$/,'')+'/')&&!/[\\\0\r\n]/.test(p)&&!p.split('/').some(s=>s==='.'||s==='..');
 const nativeTypes={family:'text',cv_definition:'multiline',cv_units:'text',atom_selection:'list',pbc_convention:'text',cutoff:'number',output_file:'text'};
@@ -13,15 +13,23 @@ const contract=engineContracts.engines['pygas.build'];
 function request(v,keys){if(!object(v)||Object.keys(v).sort().join(',')!==keys.slice().sort().join(',')||typeof v.taskId!=='string'||!v.taskId||v.taskId.length>200)throw Error('Invalid typed stage request');}
 function missing(v){return v===undefined||v===null||v===''||Array.isArray(v)&&(!v.length||v.some(missing));}
 function valueValid(k,v){if(v===null||v===undefined||v==='')return true;if(['family','cv_definition','pbc_convention'].includes(k))return typeof v==='string'&&!!v.trim()&&v.length<=8000;if(k==='cutoff')return typeof v==='number'&&Number.isFinite(v)&&v>0;if(k==='cv_units')return Array.isArray(v)?v.length>0&&v.length<=16&&v.every(x=>typeof x==='string'&&!!x.trim()&&x.length<=80):typeof v==='string'&&!!v.trim()&&v.length<=80;if(k==='atom_selection'){const visit=(x,d=0)=>d<=2&&(Array.isArray(x)?x.length>0&&x.length<=512&&x.every(y=>visit(y,d+1)):Number.isSafeInteger(x)&&x>=0);return Array.isArray(v)&&visit(v);}return k==='output_file'&&base(v)&&v.endsWith('.pt');}
+const stageReadPolicy = {
+ minimumSize: 0,
+ acceptOffset: (value, offset) => value.offset >= offset && (!value.truncated || value.offset !== offset),
+ invalidPage: 'Only bounded complete UTF-8 stage inputs are supported',
+ changed: 'Stage input changed across read pages',
+ incomplete: 'Stage input full readback hash/size differs',
+ tooManyPages: 'Stage input read exceeds the bounded page limit',
+};
+
 /** Human-only same-task stage configuration. Never approves, builds or publishes input content. */
 export function createTaskStage({records,worker,current,assertHuman,uuid=randomUUID}){
  const readResource=createWorkerResourceReader(worker),adapterSource={path:'backend/worker/studio_worker/engine_contracts.json',sha256:digest(readResource('studio_worker/engine_contracts.json')),pointer:'/engines/pygas.build',scope:'Actual native required field names; field editors are an explicit AIMatterLab data adapter, not upstream defaults'};
  const drafts=new Map(),epochs=new Map();
  function human(event){if(assertHuman(event)!==true)throw Error('Trusted human desktop interface required');}
- function owner(taskId){const task=records.read(taskId),selection=clone(current());if(!['','pygas.build','bias.validate','gpumd.sampling'].includes(task.parameters?.engine||''))throw Error('This explicit stage editor supports canonical build and the two closed local consumer stages');if(task.workflowVersion!==2||!task.threadId||records.deleted(task.provider,task.threadId)||records.bound(task.provider,task.threadId)?.id!==task.id||!selection||selection.provider!==task.provider||selection.threadId!==task.threadId||selection.taskId!==task.id||selection.projectId!==task.authoring?.projectId||selection.environmentId!==task.authoring?.environmentId||selection.inputRoot!==task.authoring?.inputRoot||!Number.isSafeInteger(selection.serial))throw Error('Select this current conversation-owned workflow');if(!worker.connection)throw Error('Connect the current authoring worker');if(!task.authoring?.projectId||!task.authoring.environmentId||!owned(task.composition?.graphPath,task.authoring.inputRoot||''))throw Error('Save an owned canonical graph/source pair before stage configuration');return {task,selection,connection:worker.connection,state:clone(worker.connection)};}
- function guard(s){const next=owner(s.task.id);if(!equal(s.task,next.task)||!equal(s.selection,next.selection)||s.connection!==next.connection||!equal(s.state,next.state))throw Error('Stage owner, workflow revision, worker or authoring environment changed');}
- async function call(s,target,args){guard(s);const out=await worker.request('POST',target,args);guard(s);return out;}
- async function file(s,p){let text='',offset=0,identity;for(let page=0;page<9;page++){const v=await call(s,'/api/workspace/read',{project_id:s.task.authoring.projectId,name:p,offset});if(v.path!==p||v.binary!==false||!hash(v.sha256)||!Number.isSafeInteger(v.size)||v.size<0||v.size>2*1024*1024||typeof v.text!=='string'||!Number.isSafeInteger(v.offset)||v.offset<offset||v.offset>v.size||v.truncated&&v.offset===offset)throw Error('Only bounded complete UTF-8 stage inputs are supported');const id={sha256:v.sha256,size:v.size};if(identity&&!equal(identity,id))throw Error('Stage input changed across read pages');identity=id;text+=v.text;if(!v.truncated){if(v.offset!==v.size||Buffer.byteLength(text)!==v.size||digest(text)!==v.sha256)throw Error('Stage input full readback hash/size differs');return {path:p,...id,text};}offset=v.offset;}throw Error('Stage input read exceeds the bounded page limit');}
+ function owner(taskId){const task=records.read(taskId),selection=clone(current());if(!['','pygas.build','bias.validate','gpumd.sampling'].includes(task.parameters?.engine||''))throw Error('This explicit stage editor supports canonical build and the two closed local consumer stages');if(task.workflowVersion!==2||!task.threadId||!hasTaskBinding(records,task)||!matchesAuthoringSelection(task,selection))throw Error('Select this current conversation-owned workflow');if(!worker.connection)throw Error('Connect the current authoring worker');if(!task.authoring?.projectId||!task.authoring.environmentId||!owned(task.composition?.graphPath,task.authoring.inputRoot||''))throw Error('Save an owned canonical graph/source pair before stage configuration');return {task,selection,connection:worker.connection,state:clone(worker.connection)};}
+ const {guard,call}=guardedReviewRequests(worker,owner,'Stage owner, workflow revision, worker or authoring environment changed');
+ const file=(snapshot,filePath)=>readReviewText(call,snapshot,filePath,stageReadPolicy);
  async function load(s){
   const t=s.task,c=t.composition,root=t.authoring.inputRoot;if(c.status!=='rendered'||c.render_blocked||c.missing_fields?.length||c.reasons?.length||!owned(c.sourcePath,root)||path.posix.basename(c.graphPath)!=='workflow.json'||path.posix.basename(c.sourcePath)!=='build_bias.py'||path.posix.dirname(c.graphPath)!==path.posix.dirname(c.sourcePath))throw Error('Save and complete the current canonical graph/source first');
   const pair=await call(s,'/api/pygas/composition/read',{project_id:t.authoring.projectId,environment_id:t.authoring.environmentId,source_id:'pygas',workspace_id:t.id,path:c.graphPath});

@@ -2,6 +2,7 @@
 
 import ast
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 from hashlib import sha256
@@ -46,6 +47,49 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_c9579ff2_cluster_draft_rejects_stale_revisions_and_reuses_only_the_winning_intent(self):
+        from test_cluster import ClusterLifecycle, FakeSSH
+        from studio_worker.infrastructure.run_state import RunIdempotencyConflict, RunRevisionConflict
+        from studio_worker.server import dispatch
+
+        fixture = ClusterLifecycle()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for seed, index, rng in generated():
+                with self.subTest(seed=seed, case=index):
+                    original = fixture.cluster.prepare(fixture.spec(idempotency_key=f'parent-{index}'))
+                    identifier = original['id']
+                    ready = fixture.cluster.validate(identifier)
+                    revision = ready['action_revision']
+                    different_revision = revision + rng.randint(1, 30)
+                    choices = [{'name': f'Edit {index}-{option} {rng.randint(10,9999)}',
+                                'idempotency_key': f'edit-{index}-{option}'} for option in range(2)]
+                    rng.shuffle(choices)
+
+                    def revise(changes, expected=revision):
+                        return dispatch(fixture.service, 'POST', '/api/cluster/revise',
+                                        {'run_id': identifier, 'expected_revision': expected, 'changes': changes}, True)
+
+                    with self.assertRaises(RunRevisionConflict):
+                        revise({'name': choices[0]['name']}, different_revision)
+                    self.assertNotIn('superseded_by', fixture.cluster.raw(identifier))
+
+                    def edit(changes):
+                        try:
+                            return changes, revise(changes)
+                        except RunRevisionConflict:
+                            return None
+
+                    winners = [result for result in pool.map(edit, choices) if result is not None]
+                    self.assertEqual(len(winners), 1)
+                    changes, child = winners[0]
+                    self.assertEqual(revise(changes)['id'], child['id'])
+                    with self.assertRaises(RunIdempotencyConflict):
+                        revise({**changes, 'name': changes['name'] + ' changed'})
+                    self.assertEqual(fixture.cluster.raw(identifier)['superseded_by'], child['id'])
+                    self.assertEqual(FakeSSH.calls, [])
+
     def test_ff7353ff_cluster_validation_keeps_a_mismatched_gpumd_input_in_draft(self):
         from test_cluster import ClusterLifecycle, FakeSSH
 

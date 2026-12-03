@@ -1,8 +1,10 @@
 """Desktop-owned draft workspaces. Never grants calculation authorization."""
 import hashlib
+import os
+import secrets
 import shutil
 from pathlib import Path
-from studio_worker.infrastructure.util import leaf, contained, digest
+from studio_worker.infrastructure.util import leaf, contained, digest, stable_file_snapshot
 from studio_worker.tools.engine_contracts import CONTRACTS
 
 def ensure(service, data):
@@ -58,6 +60,35 @@ def ensure(service, data):
   if p.is_file() and not p.is_symlink() and len(p.relative_to(root).parts)<=4 and p.resolve().is_relative_to(root.resolve()):inputs.append({'path':str(p),'name':str(p.relative_to(root)),'size':p.stat().st_size})
  return {'engine_contracts':CONTRACTS,'inputs':inputs,'project':project,'input_root':str(root),'environment_id':environments[0]['id'] if environments else None,'environments':[{'id':e['id'],'name':e['name'],'repositories':e.get('repositories',{}),'runtime_validation':'not_run'} for e in environments],'imports':imported,'assets':[{'id':a['id'],'path':a['path'],'kind':a['kind'],'name':a['name']} for a in assets],'execution_authorized':False if project.get('authoring_only') else None}
 
+def _copy_adopted_file(source, destination, checksum):
+    if not destination.exists() and not destination.is_symlink():
+        staged = destination.parent / ('.adopt-' + secrets.token_hex(16))
+        temporary = staged.open('xb')
+        try:
+            with temporary, source.open('rb') as input_file:
+                shutil.copyfileobj(input_file, temporary)
+                temporary.flush()
+                os.fsync(temporary.fileno())
+            if digest(staged) != checksum:
+                raise ValueError('Draft input changed during adoption')
+            if destination.parent.resolve() != destination.parent:
+                raise ValueError('The target project input directory changed during adoption')
+            try:
+                if os.name == 'nt':
+                    # Windows rename, unlike POSIX rename, rejects an existing destination.
+                    os.rename(staged, destination)
+                else:
+                    os.link(staged, destination)
+                return
+            except FileExistsError:
+                pass  # A concurrent writer may have published the same bytes.
+        finally:
+            staged.unlink(missing_ok=True)
+    if (destination.is_symlink() or not destination.is_file() or
+            stable_file_snapshot(destination)['sha256'] != checksum):
+        raise ValueError('Existing adopted input differs; its contents were preserved')
+
+
 def adopt(service,data):
  source=service.store.get('project',data['source_project_id']);target=service.store.get('project',data['target_project_id'])
  paths=data['paths']
@@ -69,11 +100,12 @@ def adopt(service,data):
   try:file=contained(file,[root])
   except (ValueError,PermissionError):mapping[value]=value;continue # Target authorization still applies during prepare.
   if not file.is_file() or file.is_symlink():raise ValueError('Regular draft input required')
-  sha=digest(file);folder=contained(service.root/'projects'/target['id']/'inputs'/('adopt-'+sha[:24]),[service.root]);folder.mkdir(parents=True,exist_ok=True)
-  dest=contained(folder/leaf(file.name),[folder])
+  sha=stable_file_snapshot(file)['sha256'];folder=service.root/'projects'/target['id']/'inputs'/('adopt-'+sha[:24])
+  if contained(folder,[service.root])!=folder:raise ValueError('The target project input directory must not be a symbolic link')
+  folder.mkdir(parents=True,exist_ok=True)
+  dest=folder/leaf(file.name)
   from studio_worker.workspace.private_lineage import propagate
   propagate(service,[str(file)],target['id'])
-  shutil.copyfile(file,dest)
-  if digest(dest)!=sha:raise ValueError('Adopted input changed')
+  _copy_adopted_file(file,dest,sha)
   mapping[value]=str(dest)
  return {'paths':mapping,'scope':'Desktop input copy only; target authorization and submission gates unchanged'}

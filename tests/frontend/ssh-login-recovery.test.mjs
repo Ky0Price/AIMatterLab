@@ -70,6 +70,26 @@ test('failure before a connection ID exposes an explicit retry with the original
   assert.equal(h.id('ssh-connection-status').props.children,'正在认证');assert(!h.find(n=>n.props?.['data-testid']==='ssh-error-code'));assert.deepEqual(authorizationCalls(h),[]);
  }finally{h.unmount();}
 });
+test('56254b1c: managed login diagnostics distinguish the initiating action from its exact explicit retry',()=>checkGenerated(async ({integer,index})=>{
+ let opens=0;
+ const requestId=`login-${index}-${integer(10,9999)}`,code='terminal_start_failed';
+ const f=fixture({props:{request:{nonce:requestId,profileId:'profile',version:1,operationId:'compute.profile-connect'}},
+  open:()=>{if(++opens===1)throw Error(`${code} fixture-private-${index}`);
+   return {...pending,loginRequestId:requestId,status:'unavailable',error:{code:'ssh_master_unavailable'}};}}),{h}=f;
+ try{
+  await h.flush();for(let i=0,count=integer(1,3);i<count;i++)await h.tick(2000);
+  const diagnostics=()=>h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data);
+  assert.deepEqual(diagnostics(),[{edgeId:'compute.profile-connect',message:code}]);
+  h.click('ssh-login-retry');await h.flush();
+  assert.deepEqual(diagnostics(),[{edgeId:'compute.profile-connect',message:code},{edgeId:'terminal.ssh-retry',message:'ssh_master_unavailable'}]);
+  assert.match(h.id('ssh-error-operation').props.children,/@terminal\.ssh-retry$/);
+  const writes=h.calls.filter(call=>call.method==='compute.sshConnection.open');
+  assert.deepEqual(writes.map(call=>call.data.requestId),[requestId,requestId]);
+  assert(writes.every(call=>!Object.hasOwn(call.data,'operationId')));
+  assert.deepEqual(authorizationCalls(h),[]);
+ }finally{h.unmount();}
+}));
+
 test('the initiating managed SSH action and explicit retry have different edge IDs',async()=>{
  let opens=0;
  const f=fixture({props:{request:{nonce:'request',profileId:'profile',version:1,operationId:'compute.profile-connect'}},
