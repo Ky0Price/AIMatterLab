@@ -21,7 +21,7 @@ export function sshUiHarness(file,{props={},invoke}={}){
  const require=name=>{
   if(name==='../../api/operation-diagnostics')return operations;
   if(name.endsWith('/worker-job-format.mjs'))return workerJobFormat;
-  if(name.endsWith('ResourceWorkspaceReview'))return {default:'ResourceWorkspaceReview',sameWorkspaceTarget:(a,b)=>['connectionId','profileId','profileVersion'].every(key=>a[key]===b[key]),previewResourceWorkspace:async({connectionId,profileId,profileVersion})=>{
+  if(name.endsWith('ResourceWorkspaceReview'))return {default:'ResourceWorkspaceReview',sameWorkspaceTarget:(a,b)=>['connectionId','profileId','profileVersion'].every(key=>a[key]===b[key]),workspaceFailureMessage:(error,stage)=>operations.operationErrorMessage({preview:'compute.workspace-preview',confirm:'compute.workspace-confirm',handoff:'terminal.ssh-publish'}[stage],error,helper.exports.sshWorkspaceMessage(error,stage)),previewResourceWorkspace:async({connectionId,profileId,profileVersion})=>{
     const ref={connectionId,profileId,profileVersion};calls.push({method:'compute.resourceWorkspace.preview',data:ref});
     if(currentProps.workspacePreviewError)throw currentProps.workspacePreviewError;
     return currentProps.workspacePreview||{...ref,status:'confirmed',account:'worker',hostname:'fixture',root:'/fixture/AIMatterLab'};

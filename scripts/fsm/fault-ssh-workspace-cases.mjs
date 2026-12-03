@@ -12,6 +12,7 @@ async function openPanel(page,mode){
   if(mode==='service-update')f.service.runtimeComparison={status:'different',bundledRuntimeId:'fixture-old',remoteRuntimeId:'fixture-new',release:{order:'remote_newer'}};
   const gate=name=>new Promise((resolve,reject)=>{f[name]=(value,error)=>{delete f[name];if(error)reject(Error(error));else resolve(value);};});
   window.studio.invoke=async(method,data)=>{
+   if(method==='diagnostics.frontendError'){f.calls.push({method,data});return {recorded:true};}
    if(!method.startsWith('compute.')&&!method.startsWith('sharedTerminal.')&&method!=='updates.check')return prior(method,data);
    f.calls.push({method,data});
    if(method==='compute.sshConnection.list')return {connections:[connection]};
@@ -42,25 +43,39 @@ const pending=(p,key)=>p.waitForFunction(k=>typeof window.__test.sshFault[k]==='
 const finish=(p,key,value=null,error='')=>p.evaluate(([k,v,e])=>window.__test.sshFault[k](v,e),[key,value,error]);
 
 export async function faultSshWorkspaceCases({check}){
- for(const mode of ['scope','direct','confirm','publish'])await check('fault-ssh-workspace-'+mode,async page=>{
+ const phases={preview:['compute.workspace-preview','ssh_workspace_timeout'],confirm:['compute.workspace-confirm','ssh_workspace_changed'],publish:['terminal.ssh-publish','ssh_workspace_changed']};
+ for(const mode of ['scope','direct','preview','confirm','publish'])await check('fault-ssh-workspace-'+mode,async page=>{
   await openPanel(page,mode);const review=page.getByTestId('resource-workspace-review');
   await page.getByTestId('ssh-publish-resource').click();await pending(page,'preview');
   if(mode==='direct'){
    await exerciseFault(page,'c-83119c7b44e1ed37a9',async()=>{await finish(page,'preview');await pending(page,'publish');assert.equal(await review.count(),0);});
    await finish(page,'publish');await page.getByTestId('ssh-managed-status').waitFor();
+  }else if(mode==='preview'){
+   await exerciseFault(page,'c-221d03f8874b14a2f0',async()=>{
+    await finish(page,'preview',null,phases.preview[1]);
+    await review.getByText('远端工作区需要核对',{exact:true}).waitFor();
+    await review.getByText(/工作区核对超时.*@compute\.workspace-preview/).waitFor();
+    assert.equal(await review.getByTestId('resource-workspace-confirm').count(),0);
+   });
+   await review.getByTestId('resource-workspace-preview').click();await pending(page,'preview');await finish(page,'preview');
+   await review.getByTestId('resource-workspace-confirm').waitFor();
+   assert.equal(await review.getByText(/@compute\.workspace-preview/).count(),0);
   }else{
    await finish(page,'preview');const confirm=review.getByTestId('resource-workspace-confirm');await confirm.waitFor();
    if(mode==='scope'){
     await exerciseFault(page,'c-f722ea7eb135c2faaf',async()=>{await page.evaluate(()=>{const f=window.__test.sshFault;f.scope='different-chat';f.mount();});await review.waitFor({state:'detached'});await page.getByTestId('ssh-connection-status').waitFor();});
    }else{
     await confirm.click();await pending(page,'confirm');
-    if(mode==='confirm')await exerciseFault(page,'c-a7854ed390cf3f81a7',async()=>{await finish(page,'confirm',null,'ssh_workspace_changed');await review.getByText('目录确认待核对',{exact:true}).waitFor();await review.getByTestId('resource-workspace-preview').waitFor();assert.equal(await confirm.count(),0);});
-    else{await finish(page,'confirm');await pending(page,'publish');await exerciseFault(page,'c-80c39dd1b94b7e6cba',async()=>{await finish(page,'publish',null,'ssh_workspace_changed');await review.getByText('托管交接需要核对',{exact:true}).waitFor();await review.getByTestId('resource-workspace-preview').waitFor();assert.equal(await confirm.count(),0);});}
+    if(mode==='confirm')await exerciseFault(page,'c-a7854ed390cf3f81a7',async()=>{await finish(page,'confirm',null,phases.confirm[1]);await review.getByText('目录确认待核对',{exact:true}).waitFor();await review.getByText(/远端账号、连接或目录已变化.*@compute\.workspace-confirm/).waitFor();await review.getByTestId('resource-workspace-preview').waitFor();assert.equal(await confirm.count(),0);});
+    else{await finish(page,'confirm');await pending(page,'publish');await exerciseFault(page,'c-80c39dd1b94b7e6cba',async()=>{await finish(page,'publish',null,phases.publish[1]);await review.getByText('托管交接需要核对',{exact:true}).waitFor();await review.getByText(/远端账号、连接或目录已变化.*@terminal\.ssh-publish/).waitFor();await review.getByTestId('resource-workspace-preview').waitFor();assert.equal(await confirm.count(),0);});}
    }
   }
   const calls=await page.evaluate(()=>window.__test.sshFault.calls);
   assert.equal(calls.filter(row=>row.method==='compute.managed.publish').length,['direct','publish'].includes(mode)?1:0);
   assert.equal(calls.filter(row=>row.method==='compute.resourceWorkspace.confirm').length,['confirm','publish'].includes(mode)?1:0);
+  const expected=phases[mode];
+  const diagnosticMessage=mode==='publish'?`${expected[1]} 远端账号、连接或目录已变化。请核对原连接和实际工作区。`:expected?.[1];
+  assert.deepEqual(calls.filter(row=>row.method==='diagnostics.frontendError').map(row=>row.data),expected?[{edgeId:expected[0],message:diagnosticMessage}]:[]);
  });
  for(const mode of ['service-configure','service-mismatch','service-error','service-read','service-update'])await check('fault-ssh-'+mode,async page=>{
   await openPanel(page,mode);await page.getByTestId('ssh-managed-status').waitFor();
@@ -71,6 +86,7 @@ export async function faultSshWorkspaceCases({check}){
    await exerciseFault(page,'c-fbeadfe2174e422e64',async()=>{if(mode==='service-mismatch')await finish(page,'configure',{kind:'ssh',resourceId:'ssh:other',profileId:'different',profileVersion:1,connectionId:'different'});
     else await finish(page,'configure',null,'ssh_service_status_unconfirmed');
     const detail=page.getByTestId('ssh-diagnostic-toggle');await detail.waitFor();await detail.click();await page.getByTestId('ssh-login-error').waitFor();
+    assert.match(await page.getByTestId('ssh-error-operation').textContent(),/@compute\.console-prepare-service$/);
     assert.equal(await page.getByTestId('ssh-connection-status').getAttribute('data-state'),'authenticated');});
   }else if(mode==='service-error'){
    await prepare.waitFor();
@@ -85,5 +101,6 @@ export async function faultSshWorkspaceCases({check}){
   }
   const calls=await page.evaluate(()=>window.__test.sshFault.calls);
   assert.equal(calls.filter(row=>row.method==='compute.managed.configureService').length,['service-configure','service-mismatch'].includes(mode)?1:0);
+  if(['service-configure','service-mismatch'].includes(mode))assert.equal(calls.find(row=>row.method==='diagnostics.frontendError')?.data.edgeId,'compute.console-prepare-service');
  });
 }

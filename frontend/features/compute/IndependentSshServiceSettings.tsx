@@ -7,7 +7,7 @@ import {ChevronLeft,RefreshCw} from 'lucide-react';
 import {invoke} from '../../api/studio';
 import type {ComputeResourceState,SshComputeProfile,SshServiceRegistrationState} from '../../../contracts/dto/compute';
 import type {UpdateState} from '../../../contracts/dto/update';
-import {operationErrorMessage} from '../../api/operation-diagnostics';
+import {operationErrorMessage,type OperationId} from '../../api/operation-diagnostics';
 import {verifiedSshConnection,verifiedSshService,sshConnectionMessage,sshStateLabel,type SshConnectionState,type IndependentSshService} from './ssh-connection-types';
 import SshSchedulerSetup from './SshSchedulerSetup';
 import SshServiceObservation from './SshServiceObservation';
@@ -25,6 +25,11 @@ function serviceStopAction(state:IndependentSshService|null){
  if(state.status==='unknown'||state.status==='failed'&&(state.serviceActive===true||!!state.serviceId))return 'review';
 }
 const serviceStopLabels={cancel:'取消作业服务接入',close:'断开作业服务通道',review:'核对并关闭服务通道'} as const;
+type ServiceOperation='setup'|'reuse'|'check'|'update'|'stop';
+const serviceOperation={
+ setup:'compute.ssh-service-setup',reuse:'compute.ssh-service-reuse',check:'compute.ssh-service-check',
+ update:'compute.ssh-service-update',stop:'compute.ssh-service-disconnect',
+} satisfies Record<ServiceOperation,OperationId>;
 
 /** Explicit maintenance uses the authenticated master; active updates retain its verified original shell. */
 export default function IndependentSshServiceSettings({profile,activeResource,initialConnectionId,requireConnectionChoice=false,onLogin,onClose,onChanged,onBusyChange,suggestedWorkfileRoot,onSchedulerSaved,connectionBusy=false}:{profile:SshComputeProfile;activeResource?:ComputeResourceState|null;initialConnectionId?:string;requireConnectionChoice?:boolean;onLogin:(profile:SshComputeProfile)=>void|Promise<void>;onClose:()=>void;onChanged?:()=>void;onBusyChange?:(busy:boolean)=>void;suggestedWorkfileRoot?:string;onSchedulerSaved?:(item:{id:string;name?:string})=>void;connectionBusy?:boolean}){
@@ -40,7 +45,7 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
  const uncertainOriginal=currentConnection&&ownService?.status==='unknown'&&ownService.phase==='ready'&&ownService.serviceActive===true&&!!ownService.attemptId&&!!ownService.serviceId;
  const stopAction=serviceStopAction(ownService);
  const current=(ticket:number,own=profile)=>alive.current&&ticket===serial.current&&profileRef.current.id===own.id&&profileRef.current.version===own.version;
- async function refresh(){
+ async function refresh(manual=false){
   if(flight.current)return;
   const ticket=++serial.current;setLoading(true);
   try{
@@ -56,7 +61,10 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
    setSelected(id);
    const state=id?await invoke<IndependentSshService>('compute.sshService.status',{connectionId:id}):null;
    if(current(ticket))setService(state);
-  }catch(error){if(current(ticket))setNotice(t(sshConnectionMessage(error)));}
+  }catch(error){if(current(ticket)){
+   const message=t(sshConnectionMessage(error));
+   setNotice(manual?operationErrorMessage('compute.ssh-service-refresh',error,message):message);
+  }}
   finally{if(current(ticket))setLoading(false);}
  }
  async function selectConnection(id:string){
@@ -67,14 +75,16 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
   try{
    const state=await invoke<IndependentSshService>('compute.sshService.status',{connectionId:id});
    if(current(ticket))setService(state);
-  }catch(error){if(current(ticket))setNotice(t(sshConnectionMessage(error)));}
+  }catch(error){if(current(ticket))setNotice(operationErrorMessage('compute.ssh-service-refresh',error,t(sshConnectionMessage(error))));}
   finally{if(current(ticket))setLoading(false);}
  }
  async function observeService(){const ticket=serial.current,id=selectedRef.current;if(!id)return;try{const next=await invoke<IndependentSshService>('compute.sshService.status',{connectionId:id});if(current(ticket)&&selectedRef.current===id)setService(old=>old?.connectionId===next.connectionId&&(old?.revision??-1)>(next.revision??-1)?old:next);}catch{/* Main state supplies safe errors on the next observation. */}}
  useEffect(()=>{if(!selected)return;const timer=setInterval(()=>void observeService(),1000);return()=>clearInterval(timer);},[selected]);
  useEffect(()=>{alive.current=true;preferredConnection.current=initialPreference;void refresh();const off=window.studio?.onEvent(event=>{if(['studio/sshConnectionChanged','studio/sshServiceChanged'].includes(event.method)){if(flight.current)void observeService();else void refresh();}});return()=>{alive.current=false;serial.current++;off?.();onBusyChange?.(false);};},[profile.id,profile.version,initialPreference]);
- async function operate(mode:'setup'|'reuse'|'check'|'update'|'stop'){
+ async function operate(mode:ServiceOperation){
   if(flight.current||blocked.current||!connection)return;if(mode==='setup'&&!canStart||mode==='update'&&!canUpdate||mode==='reuse'&&!canStart&&!canAttach||mode==='check'&&!canCheck||mode==='stop'&&!stopAction)return;flight.current=true;const ticket=++serial.current,own=profile,id=connection.connectionId;setBusy(true);onBusyChange?.(true);setNotice(mode==='update'?t('正在申请更新作业服务…'):'');
+  const operation=serviceOperation[mode];
+  let settled=false,resultFailed=false;
   try{const observed=await invoke<SshConnectionState>('compute.sshConnection.state',{connectionId:id});if(!current(ticket,own)||selectedRef.current!==id||blocked.current)return;if(!verifiedSshConnection(observed)||observed.connectionId!==id||observed.profileId!==own.id||observed.profileVersion!==own.version)throw Error('Connection changed');if(mode!=='stop'&&(observed.status!=='authenticated'||observed.authentication!=='verified'||!observed.capabilities.multiplex))throw Error('Authentication not verified');
    let result:IndependentSshService;
    if(mode==='stop'||mode==='check'&&(ready||uncertainOriginal)){
@@ -89,16 +99,24 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
    }
    else {await invoke('compute.resource.activate',{kind:'ssh-connection',connectionId:id,profileId:own.id,profileVersion:own.version});if(!current(ticket,own)||blocked.current)return;result=await invoke('compute.sshService.connect',{connectionId:id,profileId:own.id,profileVersion:own.version,requestId:crypto.randomUUID(),mode,...mode==='update'&&ready?{expectedAttemptId:ownService?.attemptId}:{}});}
    if(!current(ticket,own))return;if(!verifiedSshService(result,id,mode==='stop'?ownService?.attemptId:undefined))throw Error('Service changed');setService(result);
+   settled=true;
    if(mode==='stop'?result.status==='disconnected'&&result.serviceActive!==true:result.workflowReady){
     toast.show({message:t(mode!=='stop'?'作业服务已连接，终端仍可使用。':stopAction==='cancel'?'已取消这次作业服务接入，SSH 终端仍可使用。':'此连接的作业服务通道已断开，SSH 终端仍可使用。')});
-   }else setNotice(t(mode==='stop'?'服务停止尚未确认，请核对原连接；不会自动重试。':'作业服务尚未就绪，请核对当前状态。'));
+   }else{
+    const message=t(mode==='stop'?'服务停止尚未确认，请核对原连接；不会自动重试。':'作业服务尚未就绪，请核对当前状态。');
+    resultFailed=result.status==='failed'||result.status==='unknown'||!!result.error?.code;
+    setNotice(resultFailed?operationErrorMessage(operation,Error(result.error?.code||message),message):message);
+   }
    const [saved,next]=await Promise.all([invoke<SshServiceRegistrationState>('compute.sshService.registration',{profileId:own.id,profileVersion:own.version}),invoke<IndependentSshService>('compute.sshService.status',{connectionId:id})]);
    if(!current(ticket,own)||selectedRef.current!==id)return;if(saved.profileId!==own.id||saved.profileVersion!==own.version||!verifiedSshService(next,id))throw Error('Connection changed');setRegistration(saved);setService(old=>old?.connectionId===next.connectionId&&(old?.revision??-1)>(next.revision??-1)?old:next);onChanged?.();
   }catch(error){if(current(ticket,own)){
    const serviceCode=serviceRejectedCode(error);
-   if(serviceCode==='ssh_service_desktop_update_available'||serviceCode==='worker_protocol_incompatible')setDesktopUpdateIssue({connectionId:id,code:serviceCode});
-   if(workspaceRecoveryCode(serviceCode))setWorkspaceIssueConnection(id);
-   setNotice(t(serviceCode?serviceErrorMessage(serviceCode):sshConnectionMessage(error)));
+   if(!settled&&(serviceCode==='ssh_service_desktop_update_available'||serviceCode==='worker_protocol_incompatible'))setDesktopUpdateIssue({connectionId:id,code:serviceCode});
+   if(!settled&&workspaceRecoveryCode(serviceCode))setWorkspaceIssueConnection(id);
+   if(!resultFailed){
+    const message=t(serviceCode?serviceErrorMessage(serviceCode):sshConnectionMessage(error));
+    setNotice(operationErrorMessage(settled?'compute.ssh-service-refresh':operation,error,message));
+   }
   }}finally{flight.current=false;if(alive.current){setBusy(false);onBusyChange?.(false);}}
  }
  const desktopUpdateCode=desktopUpdateIssue?.connectionId===selected?desktopUpdateIssue.code:ownService?.error?.code;
@@ -120,7 +138,7 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
  const canCheck=!!authenticated&&!busy&&!connectionBusy&&(ready||uncertainOriginal||canStart||canAttach);
  const canUpdate=!desktopUpdateRequired&&(canStart||!!authenticated&&!loading&&!busy&&!connectionBusy&&ready&&!!ownService?.attemptId);
  const reviewWorkspace=authenticated&&connection&&(registration?.status==='unconfigured'||workspaceRecoveryCode(ownService?.error?.code)||workspaceIssueConnection===selected);
- return <section className="ssh-service-settings" data-testid="ssh-service-settings"><div className="compute-resource-editor-title"><Button variant="icon" size="sm" className="icon-button" aria-label={t('返回连接列表')} disabled={busy} onClick={onClose}><ChevronLeft size={18} aria-hidden="true"/></Button><strong>{profile.name} · {t('作业服务设置')}</strong><Button variant="icon" size="sm" className="icon-button" aria-label={t('刷新作业服务设置')} disabled={busy||loading} onClick={()=>void refresh()}><RefreshCw size={15} aria-hidden="true"/></Button></div>
+ return <section className="ssh-service-settings" data-testid="ssh-service-settings"><div className="compute-resource-editor-title"><Button variant="icon" size="sm" className="icon-button" aria-label={t('返回连接列表')} disabled={busy} onClick={onClose}><ChevronLeft size={18} aria-hidden="true"/></Button><strong>{profile.name} · {t('作业服务设置')}</strong><Button variant="icon" size="sm" className="icon-button" aria-label={t('刷新作业服务设置')} disabled={busy||loading} onClick={()=>void refresh(true)}><RefreshCw size={15} aria-hidden="true"/></Button></div>
   <LoadingState busy={loading&&!registration} label={t('正在读取')}/>
   {!desktopUpdateRequired&&registration?.registration&&!canReadBundledJobFormat(ownService?.health??registration.registration)&&<Notice severity="warning">{t('此次更新与旧作业格式不兼容。请在原服务上核对所有任务均已完成，再更新。')}</Notice>}
   {registration&&<div className="ssh-service-registration">

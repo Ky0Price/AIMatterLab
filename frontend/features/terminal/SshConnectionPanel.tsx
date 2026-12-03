@@ -22,8 +22,8 @@ import type {UpdateState} from '../../../contracts/dto/update';
 import {operationErrorMessage} from '../../api/operation-diagnostics';
 import type {ComputeResourceState,ManagedSshServiceStatus,ResourceWorkspaceReference,SharedTerminalResizeRequest} from '../../../contracts/dto/compute';
 import type {AgentProvider,Conversation} from '../../../contracts/dto/agent';
-import {verifiedSshConnection,verifiedSshService,sshConnectionCode,sshConnectionMessage,sshWorkspaceMessage,workspaceReceiptPending,sshActionLabel,sshStateLabel,type SshConnectionState,type IndependentSshService} from '../compute/ssh-connection-types';
-import ResourceWorkspaceReview,{previewResourceWorkspace,sameWorkspaceTarget,type WorkspacePreview} from '../compute/ResourceWorkspaceReview';
+import {verifiedSshConnection,verifiedSshService,sshConnectionCode,sshConnectionMessage,workspaceReceiptPending,sshActionLabel,sshStateLabel,type SshConnectionState,type IndependentSshService} from '../compute/ssh-connection-types';
+import ResourceWorkspaceReview,{previewResourceWorkspace,sameWorkspaceTarget,workspaceFailureMessage,type WorkspacePreview} from '../compute/ResourceWorkspaceReview';
 
 type Shell={sessionId:string;serviceGrantPending?:boolean;conversationName?:string;humanInputSequence?:number;outputWait?:boolean;awaitingConversation?:boolean;conversationTerminal?:boolean;currentConversation?:boolean;connectionId?:string;resource?:{kind:string;connectionId?:string;profileId?:string;profileVersion?:number};name:string;owner:'human'|'agent';ownerEpoch:number;alive:boolean|null;expired?:boolean;output?:string;cursor?:number;dropped?:boolean};
 type PendingAction='workspace'|'publish'|'terminal';
@@ -361,11 +361,11 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
     if(preview&&!code.startsWith('ssh_workspace_')&&!workspaceReceiptPending(error)&&!['ssh_exec_unavailable','ssh_channel_refused','ssh_remote_terminal_unavailable'].includes(code))throw error;
     const currentPreview=preview&&sameWorkspaceTarget(preview,connection)?preview:undefined;
     const handoff=!changing&&currentPreview?.status==='confirmed'&&!currentPreview.conflict;
-    const initialError=t(sshWorkspaceMessage(error,handoff?'handoff':'preview'));
+    const initialError=workspaceFailureMessage(error,handoff?'handoff':'preview');
     setWorkspaceReview({...review,preview:currentPreview,initialError,resumeHandoff:handoff&&workspaceReceiptPending(error)});
    }
    if(!changing&&lessonTarget)onHandoffLesson?.('ssh-workspace',lessonTarget);
-  },'workspace');
+  },'workspace','terminal.ssh-publish','compute.managed.publish');
  }
  useEffect(()=>{
   const flow=login.current;
@@ -613,7 +613,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    if(!current())return;
    if(!next||!sameWorkspaceTarget(next,base))throw Error('ssh_service_status_unconfirmed');
    setPublication(next);
-  },'terminal',undefined,serviceAction);
+  },'terminal',update?'compute.managed-update-service':'compute.console-prepare-service',serviceAction);
  }
  const reviewService=!serviceReady&&serviceIdentityUnconfirmed(serviceIssue);
  const serviceWarning=ready&&serviceReady&&!!ownService?.warnings?.length;
@@ -660,6 +660,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    content:<>
     {reviewService&&<p data-testid="ssh-service-identity-notice">{t(shell?.alive===true?'SSH 认证有效；作业服务身份尚未核对，当前终端保留。':'SSH 认证有效；作业服务身份尚未核对。')}</p>}
     {serviceIssue&&<p>{t(serviceErrorMessage(serviceIssue))}</p>}
+    {!showConnectionIssue&&serviceActionDiagnostic&&serviceIssue===visibleDiagnostic?.code&&visibleDiagnostic?.reference&&<code data-testid="ssh-error-operation">{visibleDiagnostic.reference}</code>}
     {['worker_protocol_incompatible','ssh_service_desktop_update_available'].includes(serviceIssue||'')&&desktopUpdateControl}
     {serviceWarning&&<p>{t('工具清单待核对，可继续由 Agent 协助配置环境。')}</p>}
     {serviceIssue&&!canRepairEnvironment&&onServiceEnvironmentHelp&&lessonTarget&&<button type="button" className="button" data-testid="ssh-service-agent-help" data-guide-target="ssh-service-repair" onClick={()=>onServiceEnvironmentHelp(lessonTarget)}>{t('让 Agent 配置')}</button>}

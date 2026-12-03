@@ -135,6 +135,16 @@ test('each ordinary provider reaches the desktop-owned readonly lookup without a
   const value = await readReply(await request(connection, 'tools/call', {name: definition.name, arguments: {operation_id: 'chat.send'}}));
   assert.equal(value.results[0].action.operation_id, 'chat.send');
   assert.deepEqual(value.source, source);
+  const operation_id = 'compute.workspace-preview';
+  const operation_reference = manifest.appVersion + '@' + operation_id;
+  const diagnostic = await readReply(await request(connection, 'tools/call', {name: definition.name,
+   arguments: {query: 'SSH 远端总工作区核对失败 [' + operation_reference + ']'},
+  }));
+  assert.equal(diagnostic.status, 'passed');
+  assert.deepEqual(diagnostic.lookup, {operation_id, requested_version: manifest.appVersion, version_status: 'current'});
+  assert(diagnostic.results.some(({action}) => action.operation_reference === operation_reference &&
+   action.canvas_anchor === source.canvas + '#edge/' + action.id &&
+   action.cases.some(item => item.when && item.outcome)));
   endpoint.revokeProvider(provider, sessionId);
   assert.equal((await request(connection, 'tools/call', {name: definition.name, arguments: {query: '发送'}})).status, 403);
  }

@@ -130,7 +130,27 @@ test('a replacement service attempt cannot be stopped by a stale view',async()=>
 test('another connection service does not lock selection or starting this connection service',async()=>{const h=harness({service:{...connected,connectionId:'other'}});try{await h.flush();assert.equal(h.id('ssh-service-connection').props.disabled,false);assert.equal(h.id('ssh-service-reuse').props.disabled,false);}finally{h.unmount();}});
 test('unmount during proof refresh never starts a service',async()=>{const gate=deferred(),h=harness({override:(method,data,standard)=>method==='compute.sshConnection.state'?gate.promise:standard(method,data)});await h.flush();h.click('ssh-service-reuse');h.unmount();gate.resolve(connection);await h.flush();assert.deepEqual(mutates(h),[]);});
 test('login opens the profile authentication view without sending credentials or starting service',async()=>{const h=harness({connections:[]});try{await h.flush();h.click('ssh-service-login');await h.flush();assert.deepEqual(h.logins,[profile]);assert.deepEqual(mutates(h),[]);}finally{h.unmount();}});
-test('unknown stop acknowledgement is retained without claiming service shutdown',async()=>{const h=harness({service:connected,override:(method,data,standard)=>method==='compute.sshService.disconnect'?{...connected,status:'unknown',workflowReady:false,serviceActive:true}:standard(method,data)});try{await h.flush();h.click('ssh-service-stop');await h.flush();assert(h.all().some(node=>node.props?.role==='status'&&String(node.props.children).includes('服务停止尚未确认')));assert.deepEqual(h.toasts,[]);}finally{h.unmount();}});
+test('unknown stop acknowledgement records its reference without claiming service shutdown',async t=>{
+ const h=harness({service:connected,override:(method,data,standard)=>method==='compute.sshService.disconnect'
+  ?{...connected,status:'unknown',workflowReady:false,serviceActive:true,error:{code:'stop_timeout'}}:standard(method,data)});
+ t.after(h.unmount);await h.flush();h.click('ssh-service-stop');await h.flush();
+ assert(h.all().some(node=>node.props?.role==='status'&&/服务停止尚未确认.*@compute\.ssh-service-disconnect/.test(String(node.props.children))));
+ assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),[{edgeId:'compute.ssh-service-disconnect',message:'stop_timeout'}]);
+ assert.deepEqual(h.toasts,[]);
+});
+
+test('a rejected service update records the original operation and still offers workspace recovery',async t=>{
+ const h=harness({service:connected,override:(method,data,standard)=>{
+  if(method==='compute.sshService.connect')throw Error('ssh_service_discovery_unconfirmed');
+  return standard(method,data);
+ }});
+ t.after(h.unmount);await h.flush();h.click('ssh-service-update');await h.flush();
+ assert(h.all().some(node=>node.props?.role==='status'&&/尚无法从此工作区唯一确定原作业服务.*@compute\.ssh-service-update/.test(String(node.props.children))));
+ assert(h.find(node=>node.type==='default'&&node.props?.entry==='settings'));
+ assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),[{edgeId:'compute.ssh-service-update',message:'ssh_service_discovery_unconfirmed'}]);
+ assert.equal(starts(h).length,1);
+ assert(!h.calls.some(call=>call.method==='compute.sshService.disconnect'));
+});
 
 for(const mode of ['reuse','check'])test('a background connected service can explicitly '+mode+' its existing channel without setup or update',async()=>{const h=harness({service:{...connected,workflowReady:false}});try{await h.flush();assert.equal(h.id('ssh-service-'+mode).props.disabled,false);assert.equal(h.id('ssh-service-update').props.disabled,true);h.click('ssh-service-'+mode);await h.flush();assert.deepEqual(starts(h).map(call=>call.data.mode),[mode]);assert.equal(starts(h)[0].data.connectionId,'connection');assert(!h.calls.some(call=>call.method==='compute.sshConnection.open'||call.method.startsWith('sharedTerminal.')));}finally{h.unmount();}});
 test('an unknown background service cannot attach, update or implicitly start another channel',async()=>{const h=harness({service:{...connected,status:'unknown',workflowReady:false}});try{await h.flush();for(const mode of ['reuse','check','update']){assert.equal(h.id('ssh-service-'+mode).props.disabled,true);h.click('ssh-service-'+mode);await h.flush();}assert.deepEqual(starts(h),[]);}finally{h.unmount();}});

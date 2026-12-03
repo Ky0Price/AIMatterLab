@@ -66,6 +66,7 @@ async function mount(page,{theme='dark',language='zh-CN',workspaceRecovery=false
         if (workspaceRecovery) {
           const corrected='/home/fixture/Original data';
           if (method==='compute.resourceWorkspace.preview') {
+            if (f.workspacePreviewError) throw Error(f.workspacePreviewError);
             const checked=data.directory||root,existing=checked===corrected;
             return {...workspace,root:checked,directories:[checked+'/workfile',checked+'/software'],connectionId:b.connectionId,
               status:'confirmation_required',source:data.directory?'custom':'suggested',confirmationId:existing?'fixture-original-workspace':'fixture-unverified-workspace',
@@ -163,8 +164,17 @@ export async function frontendResourceConsoleCases({check,out}) {
     assert.equal(await review.getByTestId('resource-workspace-confirm').count(),0);
     await review.getByText('fixture@graphics.invalid',{exact:true}).waitFor();
     await capture('original-ssh-console-discovery-unknown');
-    await review.getByTestId('resource-workspace-path').fill('/home/fixture/Original data');
-    await review.getByTestId('resource-workspace-preview').click();
+    const directory=review.getByTestId('resource-workspace-path');
+    const preview=review.getByTestId('resource-workspace-preview');
+    await directory.fill('/home/fixture/Original data');
+    await page.evaluate(()=>{window.__test.workspacePreviewError='ssh_workspace_timeout';});
+    await preview.click();
+    await review.getByText(/工作区核对超时。可在原 SSH 连接上重试目录检查。 \[[^\s@]+@compute\.workspace-preview\]/).waitFor();
+    assert.equal(await directory.inputValue(),'/home/fixture/Original data');
+    assert.equal(await review.getByTestId('resource-workspace-confirm').count(),0);
+    await capture('original-ssh-console-discovery-timeout');
+    await page.evaluate(()=>{delete window.__test.workspacePreviewError;});
+    await preview.click();
     await review.getByText('/srv/original-job-service',{exact:true}).waitFor();
     assert.equal(await observation.getAttribute('data-status'),'existing');
     await capture('original-ssh-console-discovery-matched');
@@ -175,7 +185,8 @@ export async function frontendResourceConsoleCases({check,out}) {
     await detail.getByRole('button',{name:'准备作业服务',exact:true}).waitFor({state:'detached'});
     const receipt=await page.evaluate(()=>window.__test.consoleCalls.filter(row=>row.method.startsWith('compute.resourceWorkspace.')||row.method==='compute.managed.configureService'));
     assert.deepEqual(receipt.filter(row=>row.method==='compute.managed.configureService').map(row=>row.data),[target,target]);
-    assert.deepEqual(receipt.filter(row=>row.method==='compute.resourceWorkspace.preview').map(row=>row.data),[target,{...target,directory:'/home/fixture/Original data'}]);
+    const corrected={...target,directory:'/home/fixture/Original data'};
+    assert.deepEqual(receipt.filter(row=>row.method==='compute.resourceWorkspace.preview').map(row=>row.data),[target,corrected,corrected]);
     assert.deepEqual(receipt.filter(row=>row.method==='compute.resourceWorkspace.confirm').map(row=>row.data),[{...target,confirmationId:'fixture-original-workspace'}]);
     await writeFile(path.join(out,'original-ssh-console-discovery-receipt.json'),JSON.stringify(receipt,null,2));
   });

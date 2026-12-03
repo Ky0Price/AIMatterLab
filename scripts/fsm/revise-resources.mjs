@@ -342,6 +342,24 @@ export function reviseResources(graph) {
   add('ops.chooser.serviceOriginalUnavailable','ops.chooser.serviceReading','选择已登录的连接','input',
     '用户在同档案版本中明确选择一条现有连接。',
     '读取所选连接的服务状态，不自动提交维护操作。',sshSettings('async function selectConnection('));
+  const settingsReadFailure=sshSettings("setNotice(manual?operationErrorMessage('compute.ssh-service-refresh'");
+  const settingsSelection=sshSettings('async function selectConnection(');
+  const settingsActionFailure=sshSettings('setNotice(resultFailed?operationErrorMessage(operation');
+  const settingsActionException=sshSettings("setNotice(operationErrorMessage(settled?'compute.ssh-service-refresh'");
+  Object.assign(variant('ops.chooser.serviceReading'),{src:sshSettings('async function refresh(')});
+  Object.assign(variant('ops.chooser.servicePending'),{src:sshSettings('async function operate(')});
+  add('ops.chooser.serviceReading','ops.chooser.service','读取作业服务设置失败','auto',
+    '明确刷新、选中已有登录，或服务操作完成后再次读取时，没有获得原连接的完整设置回执。',
+    '显示原有检查提示和可查询的操作编号。可以刷新同一连接的作业服务设置。',settingsReadFailure,[settingsSelection,settingsActionException]);
+  for(const edge of owner.get('ops.chooser.servicePending').edges.filter(edge=>edge.button==='服务操作待核对')){
+    for(const c of edge.cases)c.otherSources=[...(c.otherSources||[]),settingsActionFailure,settingsActionException];
+  }
+  const workspaceFailure=workspace('setFailure({stage,input:directory,message:workspaceFailureMessage');
+  for(const id of ['term.workspace.previewing','term.workspace.confirming','term.workspace.publishing']){
+    for(const edge of owner.get(id).edges.filter(edge=>['目录预览失败','确认失败或结果待核对','确认失败，原目录仍可复查','发布失败，目录已确认','发布前置状态待核对'].includes(edge.button))){
+      for(const c of edge.cases)c.otherSources=[...(c.otherSources||[]),workspaceFailure];
+    }
+  }
 
   const settings = marker => source('features/settings/SettingsPage.tsx',marker);
   const save = settings('async function save()'), settingsState = owner.get('app.settings');

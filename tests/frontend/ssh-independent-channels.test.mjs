@@ -55,7 +55,8 @@ test('native login waits for human handoff and a workspace failure stays within 
   h.click('ssh-publish-resource');await h.flush();
   assert.deepEqual(writes(),['compute.sshConnection.completeLogin','compute.resourceWorkspace.preview']);
   const review=h.find(node=>node.type==='ResourceWorkspaceReview');
-  assert.match(review.props.initialError,/未返回有效的工作区回执/);
+  assert.match(review.props.initialError,/未返回有效的工作区回执.*@compute\.workspace-preview/);
+  assert.deepEqual(h.calls.filter(c=>c.method==='diagnostics.frontendError').map(c=>c.data),[{edgeId:'compute.workspace-preview',message:'ssh_workspace_unconfirmed'}]);
   assert.equal(review.props.target.connectionId,verified.connectionId);
   assert.equal(review.props.initial,undefined);
   assert(!h.find(node=>node.props?.['data-testid']==='ssh-login-error'));
@@ -116,6 +117,7 @@ for(const code of ['service_request_unconfirmed','worker_protocol_incompatible',
   h.click('ssh-managed-service-update');await h.flush();
   assert.deepEqual(updates().map(call=>call.data),[{...original,expectedRuntimeId:runtimeComparison.remoteRuntimeId,bundledRuntimeId:runtimeComparison.bundledRuntimeId}]);
   assert.equal(h.id('ssh-error-code').props.children,code);
+  assert.match(h.id('ssh-error-operation').props.children,/@compute\.managed-update-service$/);
   assert.equal(diagnosed[0].action,'compute.managed.updateService');
   assert.doesNotMatch(diagnosed[0].message,/DO_NOT_SURFACE/);
   assert.equal(h.id('ssh-connection-status').props['data-state'],'authenticated');
@@ -410,5 +412,6 @@ test('hosted idle SSH connection offers a prepare-service action and suppresses 
   await h.tick(2000);
   assert(!h.find(n=>n.props?.['data-testid']==='ssh-login-error'));
   assert(h.id('ssh-worker-error'));
+  assert.match(h.id('ssh-error-operation').props.children,/@compute\.console-prepare-service$/);
  }finally{h.unmount();}
 });

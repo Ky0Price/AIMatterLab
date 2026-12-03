@@ -2,6 +2,7 @@ import Notice from '../../ui/Notice';
 import Button from '../../ui/Button';
 import {useEffect,useRef,useState} from 'react';
 import {resourceWorkspaces} from '../../api/compute-resources';
+import {operationErrorMessage,type OperationId} from '../../api/operation-diagnostics';
 import type {ResourceWorkspacePreview,ResourceWorkspaceReference} from '../../../contracts/dto/compute';
 import {Modal} from '../../ui/Dialogs';
 import {t} from '../../ui/i18n';
@@ -11,10 +12,21 @@ import './resource-workspace.css';
 type Target=ResourceWorkspaceReference;
 export type ServiceRecovery='prepare'|'setup'|'settings';
 type Stage='preview'|'confirm'|'handoff';
+const workspaceOperation={
+ preview:'compute.workspace-preview',
+ confirm:'compute.workspace-confirm',
+ handoff:'terminal.ssh-publish',
+} satisfies Record<Stage,OperationId>;
 type Failure={stage:Stage;input:string;message:string};
 export type WorkspacePreview=ResourceWorkspacePreview;
 export function sameWorkspaceTarget(a:Target,b:Target){return a.connectionId===b.connectionId&&a.profileId===b.profileId&&a.profileVersion===b.profileVersion;}
 export function previewResourceWorkspace(target:Target,directory?:string){return resourceWorkspaces.preview({connectionId:target.connectionId,profileId:target.profileId,profileVersion:target.profileVersion,...directory===undefined?{}:{directory}});}
+export function workspaceFailureMessage(error:unknown,stage:Stage){
+ const code=sshConnectionCode(error);
+ const original=error instanceof Error?error.message:String(error);
+ const diagnostic=code&&!original.includes(code)?`${code} ${original}`:error;
+ return operationErrorMessage(workspaceOperation[stage],diagnostic,t(sshWorkspaceMessage(error,stage)));
+}
 
 export default function ResourceWorkspaceReview({target,resourceName,initial,initialError,resumeHandoff=false,isCurrent,onClose,onConfirmed,changing=false,serviceRecovery}:{target:Target;resourceName:string;initial?:WorkspacePreview;initialError?:string;resumeHandoff?:boolean;isCurrent:()=>boolean;onClose:()=>void;onConfirmed:(receipt:WorkspacePreview)=>void|Promise<void>;changing?:boolean;serviceRecovery?:ServiceRecovery}){
  const [preview,setPreview]=useState(initial),[directory,setDirectory]=useState(initial?.root??''),[reviewedInput,setReviewedInput]=useState(initialError&&!resumeHandoff?null:initial?.root??null);
@@ -53,7 +65,7 @@ export default function ResourceWorkspaceReview({target,resourceName,initial,ini
   }catch(error){
    if(isCurrent()){
     if(stage==='preview'||['ssh_workspace_changed','ssh_workspace_confirmation_required'].includes(sshConnectionCode(error)))setReviewedInput(null);
-    setFailure({stage,input:directory,message:t(sshWorkspaceMessage(error,stage))});
+    setFailure({stage,input:directory,message:workspaceFailureMessage(error,stage)});
    }
   }
   finally{flight.current=false;if(isCurrent())setPending(null);}

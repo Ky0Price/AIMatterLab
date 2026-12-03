@@ -78,7 +78,11 @@
     {"from":"ops.resources","kind":"nav","button":"打开原终端","to":"term.main"},
     {"from":"ops.resources.detail","kind":"nav","button":"打开原终端","to":"term.main"}
   ],
-  "compute.console-prepare-service": {"from":"ops.resources.detail","kind":"action","button":"准备作业服务","to":"ops.resources.pending"},
+  "compute.console-prepare-service": [
+    {"from":"ops.resources.detail","kind":"action","button":"准备作业服务","to":"ops.resources.pending"},
+    {"from":"term.ssh.hosted","kind":"action","button":"准备作业服务","to":"term.ssh.hosted"},
+    {"from":"term.ssh.issue","kind":"action","button":"重试作业服务","to":"term.ssh.hosted"}
+  ],
   "compute.console-project-access": {"from":"ops.resources.project","kind":"action","button":"允许终端／禁止终端","to":"ops.resources.pending"},
   "compute.console-refresh": {"from":"ops.resources","kind":"action","button":"刷新状态","to":"ops.resources"},
   "compute.console-refresh-detail": {"from":"ops.resources.detail","kind":"action","button":"刷新状态","to":"ops.resources"},
@@ -87,6 +91,10 @@
   "compute.console-retry": {"from":"ops.resources","kind":"action","button":"重试读取状态","to":"ops.resources"},
   "compute.console-use-workflow": {"from":"ops.resources.detail","kind":"action","button":"用于当前流程","to":"ops.resources.pending"},
   "compute.console-view-ssh": {"from":"ops.resources.detail","kind":"nav","button":"查看 SSH 连接／打开认证终端","to":"term.main"},
+  "compute.managed-update-service": [
+    {"from":"term.ssh.hosted","kind":"action","button":"更新此连接的作业服务","to":"term.ssh.hosted"},
+    {"from":"term.ssh.hosted","kind":"action","button":"切换到本地随包的服务构建","to":"term.ssh.hosted"}
+  ],
   "compute.profile-connect": {"from":"ops.chooser","kind":"action","button":"连接／恢复 SSH 连接／查看连接","to":"ops.chooser"},
   "compute.profile-connect-wsl": {"from":"ops.chooser","kind":"action","button":"连接本地 WSL","to":"ops.wsl"},
   "compute.profile-import-ssh": {"from":"ops.chooser","kind":"nav","button":"导入已有 SSH","to":"ops.chooser.import"},
@@ -96,7 +104,44 @@
   "compute.profile-save-ssh": {"from":"ops.chooser.sshEditor","kind":"action","button":"保存连接","to":"ops.chooser.saving"},
   "compute.profile-save-wsl": {"from":"ops.chooser.wslEditor","kind":"action","button":"保存连接","to":"ops.chooser.saving"},
   "compute.reread-wsl": {"from":"ops.wsl","kind":"action","button":"重新读取","to":"ops.wsl"},
+  "compute.ssh-service-check": {"from":"ops.chooser.service","kind":"action","button":"检查作业服务","to":"ops.chooser.service"},
+  "compute.ssh-service-disconnect": [
+    {"from":"ops.chooser.service","kind":"action","button":"断开作业服务通道","to":"ops.chooser.service"},
+    {"from":"ops.chooser.service","kind":"action","button":"取消作业服务接入","to":"ops.chooser.service"},
+    {"from":"ops.chooser.service","kind":"action","button":"核对并关闭服务通道","to":"ops.chooser.service"}
+  ],
+  "compute.ssh-service-refresh": [
+    {"from":"ops.chooser.service","kind":"action","button":"刷新作业服务设置","to":"ops.chooser.service"},
+    {"from":"ops.chooser.service","kind":"input","button":"已登录的连接","to":"ops.chooser.service"},
+    {"from":"ops.chooser.service","kind":"input","button":"选择已登录的连接","to":"ops.chooser.service"},
+    {"from":"ops.chooser.service","kind":"auto","button":"读取作业服务设置失败","to":"ops.chooser.service"}
+  ],
+  "compute.ssh-service-reuse": {"from":"ops.chooser.service","kind":"action","button":"连接已登记服务","to":"ops.chooser.service"},
+  "compute.ssh-service-setup": {"from":"ops.chooser.service","kind":"action","button":"首次设置并登记服务","to":"ops.chooser.service"},
+  "compute.ssh-service-update": {"from":"ops.chooser.service","kind":"action","button":"更新作业服务","to":"ops.chooser.service"},
   "compute.update-wsl": {"from":"ops.wsl.connecting","kind":"action","button":"按原来源更新作业服务","to":"ops.wsl.connecting"},
+  "compute.workspace-confirm": [
+    {"from":"term.workspace.review","kind":"action","button":"确认并交接","to":"term.workspace.confirming"},
+    {"from":"term.workspace.review","kind":"action","button":"确认更换工作区","to":"term.workspace.confirming"},
+    {"from":"term.workspace.review","kind":"action","button":"重试确认","to":"term.workspace.confirming"},
+    {"from":"term.workspace.confirming","kind":"auto","button":"确认失败或结果待核对","to":"term.workspace.review"},
+    {"from":"term.workspace.confirming","kind":"auto","button":"确认失败，原目录仍可复查","to":"term.workspace.review"}
+  ],
+  "compute.workspace-preview": [
+    {"from":"ops.resources.detail","kind":"nav","button":"交给工作台管理","to":"term.workspace.review"},
+    {"from":"ops.resources.detail","kind":"nav","button":"更换远端总工作区","to":"term.workspace.review"},
+    {"from":"ops.resources.detail","kind":"nav","button":"核对原工作区与作业服务","to":"term.workspace.review"},
+    {"from":"ops.chooser.service","kind":"nav","button":"核对原工作区与作业服务","to":"term.workspace.review"},
+    {"from":"setup.lesson.workspace","kind":"nav","button":"核对远端总工作区","to":"term.workspace.review"},
+    {"from":"term.ssh.shell","kind":"action","button":"交由 AIMatterLab 管理","to":"term.workspace.review"},
+    {"from":"term.ssh.shell","kind":"auto","button":"继续用户刚确认的首次交接","to":"term.workspace.review"},
+    {"from":"term.ssh.shell","kind":"action","button":"更换远端总工作区","to":"term.workspace.review"},
+    {"from":"term.ssh.hosted","kind":"auto","button":"打开已明确要求的总工作区核对","to":"term.workspace.review"},
+    {"from":"term.workspace.review","kind":"action","button":"重新核对","to":"term.workspace.review"},
+    {"from":"term.workspace.review","kind":"action","button":"核对目录","to":"term.workspace.review"},
+    {"from":"term.workspace.review","kind":"action","button":"重试核对目录","to":"term.workspace.review"},
+    {"from":"term.workspace.review","kind":"auto","button":"目录预览失败","to":"term.workspace.review"}
+  ],
   "conversation.archive": {"from":"chat.menu.open","kind":"action","button":"归档会话","to":"chat.menu.archivePending"},
   "conversation.delete": {"from":"chat.delete.confirm","kind":"action","button":"确认删除","to":"chat.delete.confirm"},
   "conversation.group-create": {"from":"chat.group.create","kind":"action","button":"创建分组","to":"chat.group.create"},
@@ -199,6 +244,13 @@
   "terminal.ssh-confirm-login": {"from":"term.ssh.auth","kind":"action","button":"登录完成，交由 AIMatterLab 管理","to":"term.ssh.auth"},
   "terminal.ssh-continue-login": {"from":"term.ssh.auth","kind":"action","button":"继续原登录","to":"term.ssh.auth"},
   "terminal.ssh-fallback-plain": {"from":"term.ssh.issue","kind":"nav","button":"打开普通 SSH 终端","to":"term.shared.empty"},
+  "terminal.ssh-publish": [
+    {"from":"term.workspace.review","kind":"auto","button":"首次交接已有确认目录","to":"term.workspace.publishing"},
+    {"from":"term.workspace.confirming","kind":"auto","button":"目录确认后交接","to":"term.workspace.publishing"},
+    {"from":"term.workspace.publishing","kind":"action","button":"继续交接","to":"term.workspace.publishing"},
+    {"from":"term.workspace.publishing","kind":"auto","button":"发布失败，目录已确认","to":"term.workspace.publishing"},
+    {"from":"term.workspace.publishing","kind":"auto","button":"发布前置状态待核对","to":"term.workspace.review"}
+  ],
   "terminal.ssh-relogin": {"from":"term.ssh.closingConfirm","kind":"action","button":"重新登录","to":"term.ssh.listing"},
   "terminal.ssh-retry": {"from":"term.ssh.issue","kind":"action","button":"刷新／重试／重新登录","to":"term.ssh.listing"},
   "terminal.take-over": {"from":"term.shared.agent","kind":"action","button":"我来操作","to":"term.shared.ownership"},
