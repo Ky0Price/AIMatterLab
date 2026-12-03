@@ -1,5 +1,6 @@
 """Reproducible properties for historical worker fixes at their production entry points."""
 
+import ast
 import base64
 import io
 import json
@@ -45,6 +46,35 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_421e0c27_bootstrap_starts_the_verified_runtime_instead_of_inheriting_login_directory(self):
+        source = Path(__file__).resolve().parents[1] / 'bootstrap.py'
+        syntax = ast.parse(source.read_text(encoding='utf-8'))
+        calls = [node for node in ast.walk(syntax) if isinstance(node, ast.Expr) and
+                 isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute) and
+                 isinstance(node.value.func.value, ast.Name) and node.value.func.value.id == 'subprocess' and node.value.func.attr == 'Popen']
+        self.assertEqual(len(calls), 1)
+        launch = compile(ast.Module(body=calls, type_ignores=[]), str(source), 'exec')
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                expected = f'/fixture/releases/{rng.randint(1, 9000)}/trusted-runtime-{index}'
+                original = f'/fixture/other-checkout-{index}'
+                root = f'/fixture/jobs-{index}'
+                port = rng.randint(1024, 65535)
+                observed = []
+
+                def popen(argv, *, cwd=original, **options):
+                    observed.append((argv, cwd, options))
+
+                env = {'PYTHONPATH': expected, 'STUDIO_REQUIRE_TOOL_DECLARATIONS': '0'}
+                exec(launch, {'sys': sys, 'args': SimpleNamespace(port=port), 'root': root,
+                              'expected_runtime': expected, 'env': env, 'log': object(),
+                              'subprocess': SimpleNamespace(Popen=popen, DEVNULL=-3)})
+                command, directory, options = observed.pop()
+                self.assertEqual(directory, expected)
+                self.assertEqual(command, [sys.executable, '-m', 'studio_worker.server', '--root', root, '--port', str(port)])
+                self.assertEqual(options['env'], env)
+                self.assertTrue(options['start_new_session'])
+
     def test_d0e1fca2_legacy_prose_blockers_are_distinct_from_typed_parameter_keys(self):
         for seed, index, rng in generated():
             with self.subTest(seed=seed, case=index):

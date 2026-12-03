@@ -31,20 +31,37 @@ for (const file of tests) {
 
 const isTestPath = file => /(?:^|\/)tests\//.test(file)
   || /(^|\/)(?:test|native-|.+-regression\.)[^/]*\.(?:mjs|py)$/.test(file);
+const firstParentLineage = new Set(git('rev-list', '--first-parent', normalizedRevision).trim().split(/\r?\n/));
+const immediateChanges = new Map(git('log', normalizedRevision, '--diff-merges=first-parent', '--root',
+  '--no-renames', '--format=%x1e%H', '--name-only').split('\x1e').filter(record => record.trim()).map(record => {
+    const [hash, ...files] = record.trim().split(/\r?\n/).filter(Boolean);
+    return [hash, files];
+  }));
+const isProductPath = file => !isTestPath(file) && /^(?:agent|backend|contracts|desktop|frontend|installation|shared|src|worker)\//.test(file);
 const rows = git('log', normalizedRevision, '--format=' + format, '--name-only').split('\x1e').filter(record => record.trim()).map(record => {
   const [commit, ...files] = record.trim().split(/\r?\n/).filter(Boolean);
   const [hash, subject] = commit.split('\x1f');
   const candidates = [...propertyPaths].filter(([id]) => hash.startsWith(id)).flatMap(([, files]) => files);
-  return {hash, subject, matchedFixMessage:matching.has(hash), historicalTestPaths:files.filter(isTestPath), generatedProperties:candidates};
+  const firstParentChangedPaths = immediateChanges.get(hash);
+  if (!firstParentChangedPaths) throw Error(`Missing first-parent inventory record for ${hash}`);
+  return {hash, subject, onFirstParentLineage:firstParentLineage.has(hash), matchedFixMessage:matching.has(hash),
+    historicalTestPaths:files.filter(isTestPath), firstParentChangedPaths, firstParentProductPaths:firstParentChangedPaths.filter(isProductPath),
+    generatedProperties:candidates};
 });
 const matched = rows.filter(row => row.matchedFixMessage);
 const withGeneratedProperties = rows.filter(row => row.generatedProperties.length);
+const productRows = rows.filter(row => row.firstParentProductPaths.length);
+const unmatchedProductRows = productRows.filter(row => !row.matchedFixMessage);
 const unresolvedLabels = [...propertyPaths.keys()].filter(id => !rows.some(row => row.hash.startsWith(id)));
 if (unresolvedLabels.length) throw Error(`Unknown property commit labels ${unresolvedLabels.join(', ')}`);
 
 console.log(JSON.stringify({
   revision:normalizedRevision,
   commits:rows.length,
+  firstParentLineageCommits:firstParentLineage.size,
+  commitsTouchingProductPaths:productRows.length,
+  unmatchedProductPathCommits:unmatchedProductRows.length,
+  uncoveredUnmatchedProductPathCommits:unmatchedProductRows.filter(row => !row.generatedProperties.length).length,
   messageCandidates:matched.length,
   candidatesTouchingTestPaths:matched.filter(row => row.historicalTestPaths.length).length,
   revisionsWithGeneratedProperties:withGeneratedProperties.length,

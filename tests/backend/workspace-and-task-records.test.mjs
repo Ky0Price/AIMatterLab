@@ -28,6 +28,7 @@ import {readTaskInput} from "../../backend/main/workspace/task-input-preview.mjs
 import {stageFixture, configured, nativeKeys} from "../helpers/task-stage-fixture.mjs";
 import {engineContracts} from "../../contracts/tools/engine-contracts.mjs";
 import {terminalExecutionCache} from "../../desktop/platform/terminal-execution-cache.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 await __describe("bounded-map", async () => {
 const test = __node_test;
@@ -97,6 +98,57 @@ test('delete-group input validation and unknown IDs never mutate the catalog',t=
  const {catalog,records}=fixture(t),before=catalog.db.prepare('SELECT * FROM records').all();
  for(const value of [null,{},[],{id:1},{id:''},{id:'x',deleteConversations:true},{id:'x'.repeat(201)},{id:'unknown'}])assert.throws(()=>records.deleteGroup(value));
  assert.deepEqual(catalog.db.prepare('SELECT * FROM records').all(),before);
+});
+test('listing existing and legacy conversations preserves provider ownership and the newest saved workflow',async t=>{
+ const {catalog,records,events}=fixture(t);
+ const providers=['codex','kimi','qwen','deepseek','compatible'];
+ await checkGenerated(({pick,index})=>{
+  const provider=pick(providers),other=pick(providers.filter(value=>value!==provider));
+  const threadId='shared-'+index,archivedId='archived-'+index;
+  const old={provider,threadId,name:'Original workflow',projectId:'original-project',id:'old-'+index,updatedAt:1};
+  const latest={...old,id:'new-'+index,name:'Latest workflow',updatedAt:2};
+  for(const task of (pick([false,true])?[latest,old]:[old,latest]))catalog.put('agent-task',task.id,task);
+  const sibling=records.remember({provider:other,threadId,name:'A separate conversation',projectId:'separate-project'});
+  const marker=pick(['deleted-conversation','retired-conversation-context']);
+  catalog.put(marker,provider+':'+archivedId,{threadId:archivedId,provider});
+  catalog.put('agent-task','archived-'+index,{...latest,id:'archived-'+index,threadId:archivedId});
+  events.length=0;
+  const listed=records.conversations();
+  assert.deepEqual(listed.find(row=>row.id===sibling.id),sibling);
+  assert.equal(listed.find(row=>row.id===provider+':'+threadId).taskId,latest.id);
+  assert.equal(listed.find(row=>row.id===provider+':'+threadId).projectId,latest.projectId);
+  assert(!listed.some(row=>row.threadId===archivedId));
+  assert.deepEqual(events.map(event=>event.params.conversation.id),[provider+':'+threadId]);
+  assert.equal(records.read(old.id).id,old.id);
+  events.length=0;
+  const byIdentity=values=>new Map(values.map(row=>[row.id,row]));
+  assert.deepEqual(byIdentity(records.conversations()),byIdentity(listed));
+  assert.deepEqual(events,[]);
+ });
+});
+test('a workflow retired by a second catalog connection during listing contributes no null row or update',async t=>{
+ const {root,catalog,records,events}=fixture(t),externalCatalog=new Catalog(root);
+ const external=new TaskRecords(externalCatalog,()=>{}),remember=records.remember.bind(records);
+ try{
+  await checkGenerated(({pick,index})=>{
+   const provider=pick(['codex','kimi','qwen','deepseek','compatible']),threadId='race-'+index;
+   const taskId='race-task-'+index,conversationId=provider+':'+threadId;
+   catalog.put('agent-task',taskId,{id:taskId,provider,threadId,updatedAt:index,name:'Pending backfill'});
+   records.remember=value=>{
+    if(value.provider===provider&&value.threadId===threadId){
+     external.remember(value);
+     external.remove(conversationId);
+    }
+    return remember(value);
+   };
+   try{
+    assert(records.conversations().every(row=>row&&row.id!==conversationId));
+    assert.equal(records.deleted(provider,threadId),true);
+    assert.equal(catalog.get('conversation',conversationId),null);
+    assert.deepEqual(events,[]);
+   }finally{records.remember=remember;}
+  });
+ }finally{externalCatalog.db.close();}
 });
 });
 

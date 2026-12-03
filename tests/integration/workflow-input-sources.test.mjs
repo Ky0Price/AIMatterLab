@@ -13,6 +13,7 @@ import {createWorkflowInputSources} from '../../backend/main/workspace/workflow-
 import {importTaskAsset} from '../../backend/main/workspace/task-asset-import.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
 import {workspaceController} from '../../backend/main/workspace/workspaces.mjs';
+import {explicitScientificInputs} from '../../backend/main/workspace/task-authoring.mjs';
 import {readTaskInput} from '../../backend/main/workspace/task-input-preview.mjs';
 import {prepareDeployment, saveDeployment} from '../../backend/main/workspace/task-deployment.mjs';
 import {createPrivateCvAccess} from '../../agent/tools/private-cv-access.mjs';
@@ -26,6 +27,19 @@ const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const uploadRoute='/api/studio-workspace/upload-input';
 const runInput='potential nep.txt\ntime_step 1\nensemble nvt_mttk temp 310 310 tperiod 100\nrun 200\n';
 const modelBytes=Buffer.from('1\nFixture structure\nH 0 0 0\n');
+
+test('ff7353ff: extracting explicit scientific inputs can preserve desktop paths before worker routing',()=>checkGenerated(({integer,index,pick})=>{
+ const drive=pick(['C','D','Q']);
+ const names=Array.from({length:integer(2,7)},(_,i)=>{
+  const root=i%3===0?`${drive}:\\Input files\\project-${index}\\`:`/data/project-${index}/`;
+  return `${root}material ${i}.${pick(['cif','pt','yaml','in'])}`;
+ });
+ const included=names.filter((_,i)=>i%2===0),excluded=names.filter((_,i)=>i%2===1);
+ const rules=[...included.map(name=>`Use "${name}".`),...excluded.map(name=>`Do not read "${name}".`)];
+ const text=[...rules,`Use "${included[0]}" again.`,`General work directory: /tmp/fixture-${index}`].join('\n');
+ assert.deepEqual(explicitScientificInputs(text,value=>value),included);
+ assert.deepEqual(explicitScientificInputs(text),included.map(linuxPath));
+}));
 
 async function startWorker(t){
  const script=fileURLToPath(new URL('../fixtures/workflow-input-worker.py',import.meta.url));

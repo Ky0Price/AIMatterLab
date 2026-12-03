@@ -6,6 +6,27 @@ function harness(root,extra={}){const calls=[],logs=[],children=[];const options
 async function stop(value){value.child.emit('exit',0);value.release();}
 test('first source start prepares pinned deps/build then launches current version with existing profile',async t=>{const root=fixture(t),h=harness(root),result=await startSource(h.options);assert.deepEqual(h.calls,['preflight','install --frozen-lockfile','run build','launch']);assert.ok(h.logs.some(line=>line.includes('9.8.7')));assert.equal(h.children[0].value.env.STUDIO_PROFILE_DIR,path.join(root,'.config'));assert.equal(h.children[0].value.env.STUDIO_DEV_URL,'');assert.deepEqual(h.children[0].value.args,[]);await stop(result);});
 test('second start reuses dependencies/build and same profile data',async t=>{const root=fixture(t),h=harness(root);await stop(await startSource(h.options));touch(root,'.config/settings.json','keep');h.calls.length=0;await stop(await startSource(h.options));assert.deepEqual(h.calls,['preflight','launch']);assert.equal(fs.readFileSync(path.join(root,'.config/settings.json'),'utf8'),'keep');});
+test('a warm source launch cannot mark an edit observed during its scan as built',async t=>{
+ const paths=['frontend/main.tsx','desktop/entry.mjs','backend/main/new.mjs','agent/providers/main.mjs',
+  'contracts/schema.json','scripts/command.mjs','installation/readme.md','index.html'];
+ for(const [index,file] of paths.entries()){
+  const root=fixture(t),h=harness(root),input=path.join(root,file),state=path.join(root,'.studio','source-entry','state.json');
+  touch(root,file,'built version '+index);await stop(await startSource(h.options));
+  const original=fs.readFileSync,built=original(state,'utf8');let reads=0;
+  const hook=t.mock.method(fs,'readFileSync',(path,...options)=>{
+   const bytes=original(path,...options);
+   if(path===input&&++reads===1)fs.writeFileSync(input,'unbuilt version '+index);
+   return bytes;
+  });
+  h.calls.length=0;
+  try{await stop(await startSource(h.options));}finally{hook.mock.restore();}
+  assert.deepEqual(h.calls,['preflight','launch']);
+  assert.equal(fs.readFileSync(state,'utf8'),built,'a warm launch must preserve the successful build stamp');
+  assert.equal(reads,1);
+  h.calls.length=0;await stop(await startSource(h.options));
+  assert.deepEqual(h.calls,['preflight','run build','launch']);
+ }
+});
 test('source change rebuilds without installing and lockfile change installs and rebuilds',async t=>{const root=fixture(t),h=harness(root);await stop(await startSource(h.options));touch(root,'frontend/main.tsx','changed');h.calls.length=0;await stop(await startSource(h.options));assert.deepEqual(h.calls,['preflight','run build','launch']);touch(root,'pnpm-lock.yaml','lockfileVersion: 9\n# changed');h.calls.length=0;await stop(await startSource(h.options));assert.deepEqual(h.calls,['preflight','install --frozen-lockfile','run build','launch']);});
 test('dependency build policy changes invalidate dependency preparation',async t=>{const root=fixture(t),h=harness(root);await stop(await startSource(h.options));touch(root,'pnpm-workspace.yaml','allowBuilds: {}');h.calls.length=0;await stop(await startSource(h.options));assert.ok(h.calls.includes('install --frozen-lockfile'));});
 test('failed install/build never launches, never marks new inputs successful, and releases lock',async t=>{for(const failed of ['install','run']){const root=fixture(t),h=harness(root),good=h.options.run;h.options.run=async args=>{if(args[0]===failed)throw Error('fixture failure');return good(args);};await assert.rejects(startSource(h.options),/fixture failure/);assert.ok(!h.calls.includes('launch'));assert.ok(!fs.existsSync(path.join(root,'.studio/source-entry/state.json')));assert.ok(!fs.existsSync(path.join(root,'.studio/source-entry/launch.lock')));}});

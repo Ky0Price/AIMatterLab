@@ -11,6 +11,24 @@ import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
 
+test('6fe1fe48: reopening an original job pins the read-only observation to the exact saved worker source',()=>checkGenerated(async ({pick,index})=>{
+  const rows=new Map(),catalog={get:(kind,id)=>rows.get(kind+id),put:(kind,id,value)=>rows.set(kind+id,value)};
+  const scope={provider:pick(['codex','kimi','qwen']),threadId:`existing-${index}`,projectId:`owned-${index}`};
+  const ref={kind:pick(['run','cluster-run']),sourceId:`original-source-${index}`,resourceId:`ssh:registration-${index}`,runId:`run-${index}`};
+  const attempt=`dsh-call-${index.toString(16).padStart(64,'0')}`,request=createComputeSubmitAttempts({catalog});
+  request.finish(request.begin(scope,ref,`turn-${index}`,attempt,'visible'),undefined);
+  const calls=[],reply=await request.observeToolRun(attempt,()=>({revision:1,context:scope}),async (caller,operation)=>{
+    calls.push(operation);
+    assert.equal(caller.threadId,scope.threadId);assert.equal(operation.expectedRunSourceId,ref.sourceId);
+    assert.equal(operation.resourceId,ref.resourceId);assert.equal(operation.target,'/mcp');assert.equal(operation.mcp,true);
+    assert.deepEqual(operation.data.params,{name:ref.kind==='run'?'run_status':'cluster_run_status',arguments:{run_id:ref.runId}});
+    operation.checkCurrent();
+    const data={jsonrpc:'2.0',id:operation.data.id,result:{content:[{type:'text',text:JSON.stringify({id:ref.runId,kind:ref.kind,project_id:scope.projectId,status:'running'})}]}};
+    return {status:200,data,observedSourceId:ref.sourceId};
+  });
+  assert.equal(reply.observedSourceId,ref.sourceId);assert.equal(calls.length,1);
+}));
+
 function isolatedCatalog(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aimlab-historical-catalog-'));
   let current;

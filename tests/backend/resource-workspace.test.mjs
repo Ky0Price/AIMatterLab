@@ -6,6 +6,7 @@ import {resourceFingerprint} from '../../backend/main/compute/managed-compute-al
 import {assertWorkerRoute,assertRendererWorkerRoute} from '../../contracts/transport-policy.mjs';
 import {classifyWorkspaceCommand,createWorkspaceTerminalAuthorization} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
 import {developerComputeAccess} from '../../backend/main/compute/developer-compute-access.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const ref={connectionId:'connection',profileId:'profile',profileVersion:1};
 const host={hostname:'login1',uid:1000,machineId:'machine'};
@@ -328,6 +329,19 @@ test('read-only preinstalled binaries and workspace effects classify by destinat
  assert.equal(classifyWorkspaceCommand('rm results.txt','/work','/work').reason,'destructive');
  assert.deepEqual(classifyWorkspaceCommand("cat > sbatch.sh <<'EOF'\n#!/bin/sh\necho ready\nEOF",'/work','/work').args,['sbatch.sh','#!/bin/sh\necho ready\n']);
 });
+
+test('ebd0277f: generated directory reads keep a bounded pipeline and release no request with a non-null output target',()=>checkGenerated(({index,integer,pick})=>{
+ const path=`fixture-${index}-${integer(0,999)}`,depth=integer(1,8),limit=integer(1,250);
+ const join=pick(['; ','\n']);
+ const commands=[`ls -ld "$HOME/${path}"`,`find "$HOME/${path}" -maxdepth ${depth} -type f 2>/dev/null | head -n ${limit}`];
+ const classify=command=>classifyWorkspaceCommand(command,'/work','/shared');
+ const batch=classify(commands.join(join));
+ assert.equal(batch.mode,'read_batch');
+ assert(batch.args[0].includes(`"$HOME"'/${path}'`));
+ assert(batch.args[0].includes(`'-maxdepth' '${depth}'`));
+ assert(batch.args[0].includes(`2>/dev/null | command 'head' '-n' '${limit}'`));
+ assert.equal(classify(commands.join(join).replace('/dev/null',`/shared/${path}.log`)).mode,'approved');
+}));
 
 test('the reported directory scan compiles only read-only commands and null redirections',()=>{
  const scan=String.raw`printf 'HOME=%s\n' "$HOME"; if [ -d "$HOME/workfile" ]; then find "$HOME/workfile" -maxdepth 4 -type f \( -iname '*hotpp*' -o -iname '*.yaml' \) -printf '%p\t%s bytes\n' 2>/dev/null | head -n 200; else echo 'NO_WORKFILE_DIR'; fi`;

@@ -138,9 +138,10 @@ export async function startSource({
    fs.rmSync(stateFile,{force:true});
    writeLog('构建当前源码… Building current source…');
    await run(['run','build'],{root,env:options.env});
+   // Generators can update tracked inputs. Only a successful build can publish
+   // a new fingerprint, including the final bytes those generators produced.
+   write(stateFile,{version:1,dependencies:dependencyFingerprint(root),source:sourceFingerprint(root)});
   }
-  // Build generators can update tracked contracts. Record successful final inputs.
-  write(stateFile,{version:1,dependencies:dependencyFingerprint(root),source:sourceFingerprint(root)});
   writeLog(build?'准备完成，启动桌面。Starting desktop.':'源码未变，直接启动。Source unchanged; starting desktop.');
   const child=await launch({preflight:()=>{},cwd:root,env:options.env,args:[]});
   write(lock,{pid:process.pid,phase:'ready',profile:options.profile});

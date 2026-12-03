@@ -20,6 +20,7 @@ import {createAgentRequests} from '../../agent/sessions/requests.mjs';
 import {workspaceAgentInstructions} from '../../agent/context/agent-settings.mjs';
 import {desktopFollowUpQueue} from '../../desktop/platform/follow-up-queue.mjs';
 import {scheduleOwnerId} from '../../desktop/platform/schedule-owner.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 class FakeBridge extends EventEmitter{
  constructor(provider){super();this.provider=provider;this.activeTurns=new Set();this.messages=new Map();this.calls=[];this.approvals=new Map();}
@@ -205,6 +206,33 @@ test('a plain fresh conversation opens and prompts without a selected resource o
  const bridge=f.agents.bridge('codex',started.thread.id);
  assert.match(JSON.stringify(bridge.messages.get(started.thread.id)),/Use list_compute_resources/);
 });
+
+test('6b21c5bd: a resource answer binds only after the provider accepts its original conversation turn',()=>checkGenerated(async ({index,integer,pick})=>{
+ const [provider,threadId]=pick([['codex','alpha'],['codex','beta'],['deepseek','gamma']]);
+ const requestId=integer(100,10000),label=`使用「集群 ${index}」(ssh:fixture-${index})`,decline='只看方案';
+ const chosen=[],f=fixture();
+ try{
+  f.agents.options.bindResourceQuestion=(scope,question)=>{
+   assert.equal(scope.threadId,threadId);assert(scope.checkCurrent());assert.deepEqual(question.labels,[label,decline]);
+   return value=>{if(scope.checkCurrent()&&value===label)chosen.push(value);};
+  };
+  await f.select(provider,threadId);const bridge=await f.activate(provider,threadId);await f.send(provider,threadId);
+  const offer=(id,turnId)=>bridge.emit('event',{id,method:'item/tool/requestUserInput',params:{threadId,turnId,
+   questions:[{id:'resource',question:'使用哪个集群？',options:[{label},{label:decline}]}]}});
+  const response=value=>({answers:{resource:{answers:[value]}}});
+  offer(requestId,`stale-turn-${index}`);
+  assert.throws(()=>f.agents.respond(provider,threadId,requestId,response(label)),/no longer belongs/);
+  assert.deepEqual(chosen,[]);
+  offer(requestId+1,`turn-${threadId}`);
+  const respond=bridge.respond;bridge.respond=()=>{throw Error('Provider rejected answer');};
+  assert.throws(()=>f.agents.respond(provider,threadId,requestId+1,response(label)),/rejected/);assert.deepEqual(chosen,[]);
+  bridge.respond=respond;
+  f.agents.respond(provider,threadId,requestId+1,response(decline));assert.deepEqual(chosen,[]);
+  offer(requestId+2,`turn-${threadId}`);f.agents.respond(provider,threadId,requestId+2,response(label));
+  assert.deepEqual(chosen,[label]);
+  assert.throws(()=>f.agents.respond(provider,threadId,requestId+2,response(label)),/no longer belongs/);
+ }finally{f.agents.close();}
+}));
 
 for(const [provider,threadId] of [['codex','alpha'],['deepseek','gamma']])test(provider+' composer selection is bound to the accepted question and its original turn',async t=>{
  const f=fixture(),submitted=[];t.after(()=>f.agents.close());

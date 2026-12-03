@@ -41,7 +41,21 @@ export class TaskRecords{
  conversations(){
   const values=(this.catalog.list?.('conversation')||[]).filter(c=>!this.deleted(c.provider,c.threadId));
   for(const c of values)if(!c.titleVersion){if(c.titleSource!=='manual')c.name=conversationTitle(c.name,{name:c.name,existing:true});c.titleVersion=1;c.titleSource??='automatic';this.catalog.put('conversation',c.id,c);}
-  for(const task of this.tasks().sort((a,b)=>b.updatedAt-a.updatedAt))if(task.threadId&&!this.deleted(task.provider,task.threadId)&&!values.some(c=>c.provider===task.provider&&c.threadId===task.threadId))values.push(this.remember({provider:task.provider,threadId:task.threadId,projectId:task.projectId,name:task.name,taskId:task.id}));
+  const owners=new Map();
+  const track=({provider,threadId})=>{
+   if(!owners.has(provider))owners.set(provider,new Set());
+   owners.get(provider).add(threadId);
+  };
+  for(const conversation of values)track(conversation);
+  const needsRecovery=task=>task.threadId&&!owners.get(task.provider)?.has(task.threadId);
+  const tasks=this.tasks();
+  if(tasks.some(needsRecovery)){
+   for(const task of tasks.sort((a,b)=>b.updatedAt-a.updatedAt)){
+    if(!needsRecovery(task)||this.deleted(task.provider,task.threadId))continue;
+    const conversation=this.remember({provider:task.provider,threadId:task.threadId,projectId:task.projectId,name:task.name,taskId:task.id});
+    if(conversation){values.push(conversation);track(conversation);}
+   }
+  }
   return values.sort((a,b)=>b.updatedAt-a.updatedAt);
  }
  remember(value){

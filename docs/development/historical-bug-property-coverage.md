@@ -1,8 +1,8 @@
 # 历史缺陷属性测试
 
-基线为 `eb365da8`。基线可达的 351 个 Git 提交中，提交消息筛出 112 个修复候选，97 个候选修改了测试目录或测试脚本。计数包含两条合并提交。现有 119 个可执行属性关联 114 个历史提交，其中 105 个属于消息筛选结果。其余 7 个消息候选已核实属于测试维护。一个提交可能包含多个修复，提交消息筛选之外也能发现修复。提交数与缺陷数需要分别统计。[软件规范](../software-specification.md) · [历史版本记录](../../CHANGELOG.md) · [0.2.15 规格审核](spec-review-0.2.15.md)
+基线为 `eb365da8`。基线可达的 351 个 Git 提交中，提交消息筛出 112 个修复候选，97 个候选修改了测试目录或测试脚本。计数包含两条合并提交。现有 127 个可执行属性关联 122 个历史提交，其中 105 个属于消息筛选结果。其余 7 个消息候选已核实属于测试维护。一个提交可能包含多个修复，提交消息筛选之外也能发现修复。提交数与缺陷数需要分别统计。[软件规范](../software-specification.md) · [历史版本记录](../../CHANGELOG.md) · [0.2.15 规格审核](spec-review-0.2.15.md)
 
-`node scripts/audit-historical-properties.mjs` 从本地 Git 重建 351 条清单，逐条报告提交消息、历史测试路径和当前带提交编号的属性测试路径。可传入包含这些历史来源的本地提交 ID 重建其他基线。脚本在属性所标提交不存在时失败。清单中的历史测试路径只反映提交涉及的文件，属性的实证记录见下表。[清单生成入口](../../scripts/audit-historical-properties.mjs)
+`node scripts/audit-historical-properties.mjs` 从本地 Git 重建 351 条清单，逐条报告提交消息、历史测试路径、与直接首父相比改动的路径和当前带提交编号的属性测试路径。根提交用空树对照，合并提交用第一父项对照。主线首父链有 292 个提交。可传入包含这些历史来源的本地提交 ID 重建其他基线。脚本在属性所标提交不存在时失败。清单中的历史测试路径只反映提交涉及的文件，属性的实证记录见下表。[清单生成入口](../../scripts/audit-historical-properties.mjs)
 
 | 修复来源 | 生成输入覆盖的行为 | 规格对照 | 修复前重放 |
 | --- | --- | --- | --- |
@@ -121,15 +121,25 @@
 | `c5a08aed` | SSH 控制证据未返回时，该连接和依赖会话保持未确认。其他连接继续可用，证据恢复后只恢复原连接。 | [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) | 旧控制台把未确认连接标为已失联。 |
 | `54cbc415` | 已保存工作流在打开或关闭计划模式后保留原会话和项目。发给 Provider 的当前上下文要求复用已授权资源，并沿用原执行授权。 | [弱校验与 Agent 自主性](../software-specification.md#弱校验与-agent-自主性) · [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) | 旧回合上下文遗漏复用原资源和工作区的指导。 |
 | `12a26dd9` | 已核实的 SSH 会话可多次选择同一个基础工作区。授权失效时不派发，重复登记只得到同一项目，且不给该工作区执行权限。 | [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) · [弱校验与 Agent 自主性](../software-specification.md#弱校验与-agent-自主性) | 旧版本尚无独立的基础工作区入口。 |
+| `6fe1fe48` | 聊天回看本地或集群作业时，请求沿原回执固定到已保存的 worker 读取来源。对外返回实际观测来源，传输只调用状态工具。 | [作业归属与恢复](../software-specification.md#作业归属与恢复) · [0.2.15 原作业恢复记录](../releases/aimatterlab-0.2.15.md) | 旧请求缺少严格的原作业读取来源参数。 |
+| `421e0c27` | worker 后台进程固定从已核验的运行时目录启动。随机工作目录和端口均按原请求传入。 | [作业归属与恢复](../software-specification.md#作业归属与恢复) · [Bootstrap 入口](../../backend/worker/bootstrap.py) | 原启动表达式继承了隔离夹具中的另一个登录目录。 |
+| `0c4121d5` | 私有 SSH 终端经过延迟登录提示后才取得 shell 证明。仅有回显或尚待人类选择目标时不得交出终端。 | [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) | 旧终端会话在 0 ms 写入探针并超时，夹具的 shell 在 500 ms 就绪。现行版在 500 ms 写入并确认。 |
+| `ff7353ff` | 提取输入时保留经明确引用的 Windows 与 Linux 路径，可在选定 worker 后转换。排除路径、重复项和目录不进入返回结果。 | [从交付物准备可执行的图](../software-specification.md#从交付物准备可执行的图) | 旧提取器不接受保留路径的映射，在路由之前已把 Windows 路径改成 `/mnt/`。 |
+| `ebd0277f` | 在有界 `find` 和 `head` 的只读目录检查中保留原目标和参数。把诊断输出从空设备改为实际目录时，必须走审批。 | [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) · [弱校验与 Agent 自主性](../software-specification.md#弱校验与-agent-自主性) | 旧识别器将正常目录检查判为需要审批。 |
+| `6b21c5bd` | 跨两个服务商的资源选择只在原对话和原回合收到 Provider 确认后生效。拒答、过时和重复应答不得改变资源。 | [本地测试与正式算力](../software-specification.md#本地测试与正式算力) · [0.1.25 对话资源选择记录](../releases/aimatterlab-0.1.25.md) | 旧会话协调器仍把过时回合的回答交给 Provider。 |
+| `2941a670` | 手工 SSH 登录经用户确认后交接到同一登录请求。工作区预览失败只留在工作区审阅，已核实的登录保持可用。 | [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) · [SSH 登录交接](ssh-login-authentication.md) | 旧面板在用户操作前发送登录确认。 |
+| `52ea41a0` | 窄结构卡片按真实图例换行扩展，保留画布高度和重置按钮。无窗口 Chromium 分别应用两种样式表次序并测量真实几何。 | [用户在工作台看见什么](../software-specification.md#用户在工作台看见什么) · [结构查看器样式](../../frontend/ui/heavy/visualization.css) | 旧两份样式按其中一种次序加载时，重置按钮底部为 1355 px，卡片底部为 434 px。 |
 | 本分支续修 | 指导模块通过异步文件句柄读取内容和状态。拒绝句柄写入及元数据变更，撤权后停止读取，关闭句柄仍然可用。 | [服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) · [指导文件 I/O](../../agent/skills/policy-io.mjs) | 已在 Windows 隔离文件上证明基线可把权限从 `0666` 改成 `0444`。修复后路由在调系统接口前拒绝，权限保留 `0666`，读取字节一致。 |
 
-已在 55 个历史提交的修复前源码中重现具体行为差异。另在现行界面分别恢复 `cfbdf798`、`54d121d5`、`b2159a11` 和 `ae03c478` 的旧规则，重现输入框隐藏、遗漏工具分组、旧文件覆盖新编辑和新审阅显示旧回执。重放通过基线源码副本或独立进程内的源码替换完成。旧实现沿用相同测试数据，迁移过的模块路径指向对应的现行依赖。旧存储和旧元数据投影使用各自版本的正常函数入口读回相同数据。表内只有现行测试的行为未计入修复前重放。候选清单、原始重放输出和系统文件权限回执在 `.studio/historical-property-audit/`。
+已在 63 个历史提交的修复前源码中重现具体行为差异。另在现行界面分别恢复 `cfbdf798`、`54d121d5`、`b2159a11` 和 `ae03c478` 的旧规则，重现输入框隐藏、遗漏工具分组、旧文件覆盖新编辑和新审阅显示旧回执。重放通过基线源码副本或独立进程内的源码替换完成。旧实现沿用相同测试数据，迁移过的模块路径指向对应的现行依赖。旧存储和旧元数据投影使用各自版本的正常函数入口读回相同数据。`0c4121d5` 在旧版和现行版均经终端会话的公开方法重放，`421e0c27` 在原启动表达式的进程调用处使用观察夹具，均未启动远端进程。表内只有现行测试的行为未计入修复前重放。候选清单、原始重放输出和系统文件权限回执在 `.studio/historical-property-audit/`。
 
 ## 其余候选的核对状态
 
 七个尚未关联属性的消息匹配项 `2a39b263`、`c461f641`、`6fb53888`、`dfab3c19`、`211db116`、`66a03864` 和 `a70d0d0c` 属于 Playwright 夹具与开发版号维护。它们的改动集中于测试夹具、脚本、说明和版本元数据。105 个其余关键词候选都至少关联一条属性。组合提交仍需拆成各自的产品行为，例如 `46310245` 的工具包长路径已有重放，消息索引迁移和其他视图修改需各自核对。`9c198281` 已验证文件授予表变化，阶段 DTO 的归属由既有契约测试覆盖。
 
-未命中消息筛选的 `819c94d2`、`21598864`、`c5a08aed`、`54cbc415` 和 `12a26dd9` 分别因认证记录保留、静默 PTY 停止、SSH 证据不确定、计划上下文和已核实工作区关联补入。仍待核对的未标注来源包括 `6fe1fe48` 的原作业只读回看、`52ea41a0` 的窄结构查看器和 `421e0c27` 的 worker 登录目录独立性。`34e81527` 的部署重读和终端交接已分开验证，其余会话菜单、工作流编辑及对话导航仍需分别核对。
+全量路径普查中，282 个提交涉及 `agent/`、`backend/`、`contracts/`、`desktop/`、`frontend/` 等产品目录；181 个未命中消息规则，其中 164 个尚无带提交编号的生成属性。这个数量涵盖新功能、接口、随包指导和其他改动，仍需按行为判断哪些属于修复。通过独立 `git diff <提交>^1 <提交>` 核对了 `56254b1c`、`df945a7a`、`c9579ff2` 与 `421e0c27` 的路径集合，分别一致为 79、61、296 和 3 条。
+
+人工核对范围包括主线末端 `2e8ab5ed` 至 `eb365da8` 的 22 个提交的首父路径清单，配合 0.2.15、0.2.16、0.2.18、0.2.19 的发布条目。补入八项的规则逐项核查了相关源码差异。其余提交只抽查了部分归属路径和条款，例如 `34e81527` 的菜单、流程编辑和导航，`46310245` 的消息索引迁移，`f8103b6a` 的历史消息检索失败后重试，以及 `fcf946be` 的服务维护、导航焦点和编辑器输入异常。现在仍没有这批组合提交内部缺陷的完整清单。[0.2.15](../releases/aimatterlab-0.2.15.md) · [0.2.16](../releases/aimatterlab-0.2.16.md) · [0.2.18](../releases/aimatterlab-0.2.18.md) · [0.2.19](../releases/aimatterlab-0.2.19.md)
 
 ## 重放方法
 
@@ -144,4 +154,4 @@ node scripts/test-node.mjs @properties --test-name-pattern='^[0-9a-f]{8}:|^read-
 node scripts/test-worker.mjs --pattern=test_historical_properties.py
 ```
 
-默认种子和 `42` 各通过 104 个 Node 测试和 17 个本地 WSL Python 测试，共计 15,360 个生成案例。每个种子执行 120 个生成属性和 7,680 个案例，外加一个真实文件权限回归。归档属性在实际 worker 使用的 Linux 文件系统接口上验证。侧栏使用无窗口 Edge 核对实际 CSS，工具包使用 Windows 的真实 Git 检查三个重定位来源，再用生成选择核对对应快照中的多个文件。其他属性覆盖 Electron 组件、真实 SQLite、HTTP 终端网关、Slurm 脚本生成器和 MCP 工具清单。集群、材料 API、模型服务和 GPU 观测使用本地夹具。此组证据的范围是软件契约与回归行为，实际 GPU、模型和生产集群未使用。[Agent 测试](../../tests/agent/historical-bug-properties.test.mjs) · [主进程测试](../../tests/backend/historical-bug-properties.test.mjs) · [契约测试](../../tests/contracts/historical-bug-properties.test.mjs) · [桌面测试](../../tests/desktop/historical-bug-properties.test.mjs) · [前端测试](../../tests/frontend/historical-bug-properties.test.mjs) · [worker 测试](../../backend/worker/tests/test_historical_properties.py)
+默认种子和 `42` 各通过 111 个 Node 测试和 18 个本地 WSL Python 测试，共计 16,384 个生成案例。每个种子执行 128 个生成属性和 8,192 个案例，外加一个真实文件权限回归。归档属性在实际 worker 使用的 Linux 文件系统接口上验证。侧栏和结构查看器使用无窗口 Edge 核对实际 CSS，工具包使用 Windows 的真实 Git 检查三个重定位来源，再用生成选择核对对应快照中的多个文件。其他属性覆盖 Electron 组件、真实 SQLite、HTTP 终端网关、Slurm 脚本生成器和 MCP 工具清单。集群、材料 API、模型服务和 GPU 观测使用本地夹具。此组证据的范围是软件契约与回归行为，实际 GPU、模型和生产集群未使用。[Agent 测试](../../tests/agent/historical-bug-properties.test.mjs) · [主进程测试](../../tests/backend/historical-bug-properties.test.mjs) · [契约测试](../../tests/contracts/historical-bug-properties.test.mjs) · [桌面测试](../../tests/desktop/historical-bug-properties.test.mjs) · [前端测试](../../tests/frontend/historical-bug-properties.test.mjs) · [worker 测试](../../backend/worker/tests/test_historical_properties.py)
