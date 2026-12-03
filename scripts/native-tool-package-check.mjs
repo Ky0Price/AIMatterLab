@@ -2,16 +2,12 @@
 // Directory dialog responses are test-selected; production IPC/domain replies are never replaced.
 import fs from 'node:fs';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
-import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
-import {desktopRoot,requireLaunchContext} from './desktop-launch.mjs';
-import {parseNativeCheckArgs,prepareNativeConversationCheck,launchPreparedNativeCheck,nativeRendererEvidence,openNativeSkillLibrary,nativeOfflineLifecycle,clickNativeToolControl} from './native-conversation-check.mjs';
+import {desktopRoot} from './desktop-launch.mjs';
+import {finishNativeToolCheck,nativeCheckMain,prepareNativeConversationCheck,runNativeToolCheck} from './native-conversation-check.mjs';
 import {createToolPackageRegistry} from '../backend/main/tools/package-registry.mjs';
 import {Catalog} from "../backend/main/workspace/catalog.mjs";
 
-const sha=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 export function prepareNativeToolPackageCheck({repoRoot=desktopRoot,...options}){
  const prepared=prepareNativeConversationCheck({repoRoot,...options}),base=path.join(prepared.target,'fixtures'),name='cpu-worker-reference-package';
  const roots=['initial','updated','moved'].map(part=>path.join(base,part,name));
@@ -22,10 +18,9 @@ export function prepareNativeToolPackageCheck({repoRoot=desktopRoot,...options})
  try{const registry=createToolPackageRegistry({catalog,storeRoot:path.join(base,'unused-inspection-store')});inspections=roots.map(package_root=>registry.inspect({package_root}));}finally{catalog.db.close();}
  if(inspections[0].package_version===inspections[1].package_version||inspections[1].package_version!==inspections[2].package_version)throw Error('Native package fixture identity is invalid');
  const config={...prepared.config,roots,versions:inspections.map(value=>value.package_version),packageId:inspections[0].package_id};
- const source="import {app,ipcMain,session,dialog} from 'electron';\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport {createHash} from 'node:crypto';\nimport assert from 'node:assert/strict';\n"+openNativeSkillLibrary.toString()+"\n"+nativeRendererEvidence.toString()+"\n"+nativeOfflineLifecycle.toString()+"\n"+clickNativeToolControl.toString()+"\nawait ("+nativeToolHarness.toString()+')('+JSON.stringify(config)+');\n';
- fs.writeFileSync(path.join(prepared.harness,'harness.mjs'),source);prepared.config=config;
- Object.assign(prepared.manifest,{scope:'Native package registration, update, relocation and offline configuration controls',fixture:{roots,versions:config.versions,dialog:'Explicit controlled folder selection; no physical file picker audit'},harnessSha256:sha(path.join(prepared.harness,'harness.mjs'))});
- fs.writeFileSync(path.join(prepared.target,'launch.json'),JSON.stringify(prepared.manifest,null,2)+'\n');return prepared;
+ return finishNativeToolCheck(prepared,nativeToolHarness,
+  harnessSha256=>({scope:'Native package registration, update, relocation and offline configuration controls',fixture:{roots,versions:config.versions,dialog:'Explicit controlled folder selection; no physical file picker audit'},harnessSha256}),
+  {config,dialog:true});
 }
 
 function nativeToolHarness(config){
@@ -70,9 +65,7 @@ function nativeToolHarness(config){
  save();return import(config.mainUrl).catch(finish);
 }
 
-export async function runNativeToolPackageCheck({args=process.argv.slice(2),repoRoot=desktopRoot}={}){
- const options=parseNativeCheckArgs(args),context=requireLaunchContext(),binary=createRequire(import.meta.url)('electron'),prepared=prepareNativeToolPackageCheck({repoRoot,...options});return launchPreparedNativeCheck({prepared,binary,context,repoRoot});
+export function runNativeToolPackageCheck(options){
+ return runNativeToolCheck(prepareNativeToolPackageCheck,options);
 }
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- try{const result=await runNativeToolPackageCheck();console.log(JSON.stringify(result));process.exitCode=result.status==='passed'?0:1;}catch(error){console.error(JSON.stringify({status:error.preflight?'blocked':'failed',reason:error.preflight?.reason,message:error.message}));process.exitCode=error.preflight?2:1;}
-}
+await nativeCheckMain(import.meta.url,runNativeToolPackageCheck);

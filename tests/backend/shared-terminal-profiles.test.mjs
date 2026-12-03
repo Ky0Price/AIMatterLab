@@ -1,4 +1,5 @@
 import {mockTerminalRuntime} from '../helpers/terminal-runtime-fixture.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {EventEmitter}from'node:events';import{PassThrough,Writable}from'node:stream';import{createCipheriv,createDecipheriv,randomBytes,randomUUID}from'node:crypto';
 import{createComputeProfiles}from"../../backend/main/compute/compute-profiles.mjs";import{createSharedTerminal}from"../../backend/main/compute/shared-terminal.mjs";
 const draft={kind:'ssh',name:'Public fixture',host:'example.invalid',username:'fixture-user',port:22,ssh_client:'C:\\fixture\\ssh.exe',mode:'key'};
@@ -13,6 +14,23 @@ function fixture(t){
  options.getSelectedResource=()=>selectedResource;options.selectionRevision=()=>resourceRevision;
  const controller=createSharedTerminal(options),open=(p=profile)=>controller.open({profileId:p.id,version:p.version,kind:'ssh',mode:p.mode});return {profiles,profile,controller,options,scope,worker,sessions,requests,spawns,open,hold:()=>{holdReady=true;},ready:()=>release,after:f=>{after=f;},selectResource:value=>{selectedResource=value;resourceRevision++;},update:(fields={})=>profiles.save({id:profile.id,expectedVersion:profiles.read({id:profile.id}).version,...draft,...fields})};
 }
+
+test('2c2cf26d: pending reads of a saved SSH terminal survive unrelated workbench worker changes',t=>checkGenerated(async ({index,pick})=>{
+ const f=fixture(t),session=await f.open();
+ let changed=false;
+ f.after(route=>{
+  if(changed||!route.endsWith('/state'))return;
+  changed=true;
+  if(pick([true,false]))f.worker.connectionEpoch++;
+  else f.worker.identity={root:'/fixture/another-worker-'+index};
+ });
+ const response=await f.controller.read({sessionId:session.id,ownerEpoch:session.ownerEpoch,cursor:0,maxBytes:16384});
+ assert.equal(changed,true);
+ assert.equal(response.sessionId,session.id);
+ assert.equal(response.chunks[0].data,'private authentication fixture');
+ assert.equal(f.spawns.length,1);
+}));
+
 test('saved desktop SSH profile opens and reuses independently of worker with exact mode/version',async t=>{const f=fixture(t),a=await f.open();assert.equal(a.kind,'ssh');assert.equal(f.spawns.length,1);const plan=f.requests.find(x=>x.route==='/sessions/open').body.launch;assert.equal(plan.file,'C:\\fixture\\ssh.exe');assert(plan.args.includes('BatchMode=yes'));assert.equal(JSON.stringify(a).includes('example.invalid'),false);f.worker.connection={new:true};f.worker.connectionEpoch++;assert.equal((await f.open()).id,a.id);assert.equal(f.requests.filter(x=>x.route==='/sessions/open').length,1);await assert.rejects(f.controller.open({kind:'ssh',profileId:f.profile.id,version:1,mode:'interactive'}),/saved_connection_changed/);await assert.rejects(f.controller.open({kind:'ssh',profileId:f.profile.id,clusterId:'other',version:1,mode:'key'}),/invalid_request/);});
 test('WSL client requires profile-owned distribution, never current worker/settings fallback',async t=>{const f=fixture(t),p=f.update({ssh_client:'/usr/bin/ssh',mode:'interactive'});await assert.rejects(f.open(p),/namespace_required/);assert.equal(f.spawns.length,0);const q=f.update({ssh_client:'/usr/bin/ssh',mode:'interactive',distribution:'Explicit Fixture Linux'});await f.open(q);const plan=f.requests.find(x=>x.route==='/sessions/open').body.launch;assert.match(plan.file,/wsl\.exe$/);assert.deepEqual(plan.args.slice(0,4),['--distribution','Explicit Fixture Linux','--exec','/usr/bin/ssh']);assert(!plan.args.includes('Must Not Guess This'));});
 test('registry profile/version changed during daemon startup cannot create an SSH PTY',async t=>{const f=fixture(t);f.hold();const p=f.open();while(!f.ready())await new Promise(r=>setImmediate(r));f.update({host:'changed.invalid'});f.ready()();await assert.rejects(p,/saved_connection_changed/);assert.equal(f.requests.filter(x=>x.route==='/sessions/open').length,0);assert.equal(f.sessions.size,0);});

@@ -26,6 +26,28 @@ function historyBridge(provider='qwen'){
 }
 function update(bridge,sessionUpdate,values={}){bridge.update({sessionId:'session',update:{sessionUpdate,...values}});}
 
+
+test('fb3bc8b5: concurrent ACP connects wait for the existing launched child to complete initialization',()=>checkGenerated(async ({integer})=>{
+ const f=fixture({automaticInitialize:false}),pending=f.bridge.start('fixture-cli',profile);
+ try{
+  f.finishProbe();
+  await tick();
+  assert.equal(f.children.length,1);
+  const child=f.children[0],initialize=child.messages.find(value=>value.method==='initialize'),settled=[];
+  const repeat=Array.from({length:integer(2,6)},()=>f.bridge.start('fixture-cli',profile).then(info=>{settled.push(info);return info;}));
+  try{
+   await tick();
+   assert.deepEqual(settled,[]);
+  }finally{
+   child.stdout.write(JSON.stringify({jsonrpc:'2.0',id:initialize.id,result:initialized})+'\n');
+   await Promise.allSettled([pending,...repeat]);
+  }
+  assert.deepEqual(await pending,initialized);
+  assert((await Promise.all(repeat)).every(info=>info?.protocolVersion===1));
+  assert.equal(f.children.length,1);
+ }finally{f.bridge.close();}
+}));
+
 test('Kimi ACP native question forms return selected labels and arrays in the original elicitation response',()=>{
  const {bridge,events}=historyBridge('kimi'),sent=[];
  bridge.send=value=>sent.push(value);

@@ -18,9 +18,26 @@ import {deferred} from "../helpers/settings-experience-hooks.mjs";
 import {createHash} from "node:crypto";
 import _imp_1_fs from "node:fs/promises";
 import {McpProviderScopes} from "../../agent/tools/provider-scope.mjs";
+import {checkGenerated} from "../helpers/historical-properties.mjs";
 
 await __describe("api-turn-selection", async () => {
 const test = __node_test;
+test('ee7b8cb8: a selected API model profile is confirmed before assembling its turn context',()=>checkGenerated(async ({index,pick})=>{
+ const provider=pick(['qwen','compatible']),model='api:fixture-'+index+':selected';
+ const order=[],runtime={
+  agents:{selectContext:async()=>{order.push('context');},bridge:actual=>{
+   assert.equal(actual,provider);
+   return {prepareTurnModel:params=>{assert.equal(params.model,model);order.push('profile');return ()=>order.push('verify');}};
+  }},
+  scientificSkills:{clearManagedSelection(){}},assertIdleAgent(){},
+  workflowContext:{begin:()=>({}),current:()=>({}),assert(){},synchronize:async(_ticket,bind)=>bind(provider,{})},
+  worker:{providerConnection:()=>{order.push('guidance');throw Error('fixture guidance boundary');}}
+ };
+ const rpc=createAgentRequests({runtime:()=>runtime});
+ await assert.rejects(rpc({provider,method:'turn/start',params:{threadId:'fixture-thread-'+index,model,input:[{type:'text',text:'Fixture request'}]}}),/fixture guidance boundary/);
+ assert.deepEqual(order.slice(0,3),['context','profile','guidance']);
+}));
+
 for(const provider of ['qwen','compatible'])test(provider+' resolves its exact model profile before public guidance assembly',async()=>{
  const calls=[],runtime={agents:{selectContext:async()=>{calls.push('synchronize');},bridge:value=>{assert.equal(value,provider);return {prepareTurnModel:params=>{assert.equal(params.model,'api:fixture:model-a');calls.push('profile');return ()=>calls.push('current');}};}},scientificSkills:{clearManagedSelection:()=>calls.push('clear')},assertIdleAgent(){},workflowContext:{begin:()=>({}),current:()=>({}),assert(){},synchronize:async(_ticket,bind)=>bind(provider,{})},worker:{providerConnection:()=>{calls.push('guidance-boundary');throw Error('fixture stopped before reading any guidance');}}};
  const rpc=createAgentRequests({runtime:()=>runtime});await assert.rejects(rpc({provider,method:'turn/start',params:{threadId:'fixture-thread',model:'api:fixture:model-a',input:[{type:'text',text:'Fixture'}]}}),/stopped before reading/);

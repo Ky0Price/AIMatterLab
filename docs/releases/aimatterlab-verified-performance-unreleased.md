@@ -6,6 +6,8 @@
 
 ## 性能
 
+两个 Worker 重放入口的主键实测及未确认作业的授权反例见[第二十六轮验收](aimatterlab-verified-performance-round26.md)。
+
 最新的侧栏原生配对和工具组创建恢复见[第二十五轮验收](aimatterlab-verified-performance-round25.md)。
 
 最近的分支实测见[第十六轮验收](aimatterlab-verified-performance-round16.md)、[第十七轮验收](aimatterlab-verified-performance-round17.md)、[第十八轮验收](aimatterlab-verified-performance-round18.md)、[第十九轮验收](aimatterlab-verified-performance-round19.md)、[第二十轮验收](aimatterlab-verified-performance-round20.md)、[第二十一轮验收](aimatterlab-verified-performance-round21.md)、[第二十二轮验收](aimatterlab-verified-performance-round22.md)、[第二十三轮验收](aimatterlab-verified-performance-round23.md)和[第二十四轮验收](aimatterlab-verified-performance-round24.md)。

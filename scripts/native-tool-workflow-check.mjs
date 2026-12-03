@@ -1,20 +1,11 @@
 // Explicit isolated Electron acceptance of the real C21 offline panel and navigation gates.
 // No workspace/run binding, worker reply, IPC result or provider state is fabricated.
-import fs from 'node:fs';
-import path from 'node:path';
-import {createHash} from 'node:crypto';
-import {createRequire} from 'node:module';
-import {fileURLToPath} from 'node:url';
-import {desktopRoot,requireLaunchContext} from './desktop-launch.mjs';
-import {parseNativeCheckArgs,prepareNativeConversationCheck,launchPreparedNativeCheck,nativeRendererEvidence,openNativeSkillLibrary,nativeOfflineLifecycle,clickNativeToolControl} from './native-conversation-check.mjs';
+import {desktopRoot} from './desktop-launch.mjs';
+import {finishNativeToolCheck,nativeCheckMain,prepareNativeConversationCheck,runNativeToolCheck} from './native-conversation-check.mjs';
 
-const sha=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 export function prepareNativeToolWorkflowCheck({repoRoot=desktopRoot,...options}){
- const prepared=prepareNativeConversationCheck({repoRoot,...options}),config=prepared.config;
- const source="import {app,ipcMain,session} from 'electron';\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport {createHash} from 'node:crypto';\nimport assert from 'node:assert/strict';\n"+openNativeSkillLibrary.toString()+"\n"+nativeRendererEvidence.toString()+"\n"+nativeOfflineLifecycle.toString()+"\n"+clickNativeToolControl.toString()+"\nawait ("+nativeWorkflowHarness.toString()+')('+JSON.stringify(config)+');\n';
- fs.writeFileSync(path.join(prepared.harness,'harness.mjs'),source);
- Object.assign(prepared.manifest,{scope:'Actual Electron C21 offline workbench panel, real draft persistence, readonly lookup failure and disabled execution gates',harnessSha256:sha(path.join(prepared.harness,'harness.mjs')),not_run:['connected workspace and active configuration','native prepared-step review and execution','native run-to-existing-step focus','model/compute/scientific execution','physical keyboard/pointer input','packaged executable']});
- fs.writeFileSync(path.join(prepared.target,'launch.json'),JSON.stringify(prepared.manifest,null,2)+'\n');return prepared;
+ return finishNativeToolCheck(prepareNativeConversationCheck({repoRoot,...options}),nativeWorkflowHarness,
+  harnessSha256=>({scope:'Actual Electron C21 offline workbench panel, real draft persistence, readonly lookup failure and disabled execution gates',harnessSha256,not_run:['connected workspace and active configuration','native prepared-step review and execution','native run-to-existing-step focus','model/compute/scientific execution','physical keyboard/pointer input','packaged executable']}));
 }
 
 function nativeWorkflowHarness(config){
@@ -57,9 +48,7 @@ function nativeWorkflowHarness(config){
  save();return import(config.mainUrl).catch(finish);
 }
 
-export async function runNativeToolWorkflowCheck({args=process.argv.slice(2),repoRoot=desktopRoot}={}){
- const options=parseNativeCheckArgs(args),context=requireLaunchContext(),binary=createRequire(import.meta.url)('electron'),prepared=prepareNativeToolWorkflowCheck({repoRoot,...options});return launchPreparedNativeCheck({prepared,binary,context,repoRoot});
+export function runNativeToolWorkflowCheck(options){
+ return runNativeToolCheck(prepareNativeToolWorkflowCheck,options);
 }
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- try{const result=await runNativeToolWorkflowCheck();console.log(JSON.stringify(result));process.exitCode=result.status==='passed'?0:1;}catch(error){console.error(JSON.stringify({status:error.preflight?'blocked':'failed',reason:error.preflight?.reason,message:error.message}));process.exitCode=error.preflight?2:1;}
-}
+await nativeCheckMain(import.meta.url,runNativeToolWorkflowCheck);

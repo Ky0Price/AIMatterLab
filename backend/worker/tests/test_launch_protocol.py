@@ -1,4 +1,6 @@
 """Crash/recovery and cancellation tests; no scientific engine is launched."""
+from concurrent.futures import ThreadPoolExecutor
+from itertools import product
 import json
 import os
 import subprocess
@@ -16,6 +18,8 @@ from studio_worker.compute import runner, scheduler as scheduler_module, launch_
 from studio_worker.compute.launch_protocol import LAUNCH_SCHEMA, launch_digest, CancellationPoll, CancellationUnavailable
 from studio_worker.transport.routes import dispatch
 from studio_worker.compute.runs import RunsMixin
+from studio_worker.compute.service import Service
+from studio_worker.infrastructure.store import Store
 from studio_worker.infrastructure.util import atomic_json
 from test_scheduler_isolation import _Scheduler, _queued_run, _FakeProcess
 
@@ -33,6 +37,112 @@ class _Child:
 
     def poll(self):
         return self.returncode
+
+
+class RecoveryAuthorization(unittest.TestCase):
+    def test_recovery_commit_uses_the_current_project_grant(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        inputs = root / 'inputs'
+        inputs.mkdir()
+        source = inputs / 'run.py'
+        source.write_text('# recovery fixture; never executed\n', encoding='utf-8')
+        service = Service(root / 'worker', schedule=False)
+        self.addCleanup(service.store.db.close)
+        self.addCleanup(service.close)
+        observer = Store(service.root)
+        self.addCleanup(observer.db.close)
+        environment = dispatch(service, 'POST', '/api/environments', {
+            'id': 'python', 'name': 'Recovery fixture', 'executables': {'python': sys.executable},
+        }, True)
+        policy = {'input_roots': [str(inputs)], 'environments': [environment['id']], 'engines': ['pydyn.md']}
+        other = dispatch(service, 'POST', '/api/projects', {'id': 'unrelated', 'name': 'Other project', 'policy': dict(policy)}, True)
+        original_reconcile = service.reconcile_run
+        host = {'machine': 'fixture-machine', 'boot': 'current-boot'}
+        changes = ('revoke_before_commit', 'edit_other_project', 'revoke_after_commit')
+
+        for index, (admin, proof, change, writer) in enumerate(product(
+            (False, True), ('child_never_started', 'worker_rebooted'), changes, ('desktop', 'independent_connection')
+        )):
+            with self.subTest(admin=admin, proof=proof, change=change, writer=writer):
+                project = dispatch(service, 'POST', '/api/projects',
+                                   {'id': f'project-{index}', 'name': 'Recovery owner', 'policy': dict(policy)}, True)
+                draft = dispatch(service, 'POST', '/api/runs/prepare', {'spec': {
+                    'project_id': project['id'], 'environment_id': environment['id'], 'engine': 'pydyn.md',
+                    'inputs': {'run.py': str(source)}, 'gpu': 0, 'max_seconds': 10, 'idempotency_key': f'recovery-{index}',
+                }}, True)
+                queued = service.store.update(draft, status='queued')
+                claim = f'claim-{index}'
+                launch = {'schema': LAUNCH_SCHEMA, 'protocol_version': 2, 'run_id': draft['id'],
+                          'claim': claim, 'store_root': str(service.root)}
+                service.store.claim_launch(queued, {'token': claim, 'schema': 1, 'protocol_version': 2,
+                                                    'host': host, 'payload_sha256': launch_digest(launch)})
+                directory = Path(draft['directory'])
+                atomic_json(directory / 'launch.json', launch)
+                if proof == 'worker_rebooted':
+                    atomic_json(directory / 'child.start.json', {'claim': claim, 'host': {**host, 'boot': 'old-boot'}})
+                before = observer.run(draft['id'])
+                entered, release = threading.Event(), threading.Event()
+
+                def pending_observation(run):
+                    original_reconcile(run)
+                    entered.set()
+                    if not release.wait(5):
+                        raise TimeoutError('fixture did not release recovery')
+
+                grant = 'environments' if admin else 'engines'
+                rejection = 'Environment is not authorized' if admin else 'Engine is not authorized'
+
+                def change_project(project_id):
+                    current = observer.get('project', project_id)
+                    updated = {**current, 'policy': {**current['policy'],
+                                                    'max_concurrent': current['policy']['max_concurrent'] + 1}}
+                    if project_id != other['id']:
+                        updated['policy'][grant] = []
+                    if writer == 'desktop':
+                        dispatch(service, 'POST', '/api/projects', updated, True)
+                    else:
+                        observer.put('project', updated)
+                    self.assertEqual(observer.get('project', project_id)['revision'], current['revision'] + 1)
+
+                def recover():
+                    return dispatch(service, 'POST', '/api/run/reconcile', {'run_id': draft['id']}, admin)
+
+                with patch.object(service, 'reconcile_run', side_effect=pending_observation), patch.object(
+                    launch_protocol, 'host_identity', return_value=host
+                ), ThreadPoolExecutor(max_workers=1) as pool:
+                    first = pool.submit(recover)
+                    try:
+                        self.assertTrue(entered.wait(5))
+                        if change == 'revoke_before_commit':
+                            change_project(project['id'])
+                        elif change == 'edit_other_project':
+                            change_project(other['id'])
+                    finally:
+                        release.set()
+                    error = None
+                    try:
+                        result = first.result(timeout=5)
+                    except PermissionError as denied:
+                        error = denied
+
+                stored = observer.run(draft['id'])
+                self.assertEqual(stored['launch_claim'], before['launch_claim'])
+                if change == 'revoke_before_commit':
+                    self.assertEqual(stored['status'], 'unknown', 'revoked recovery changed the durable run')
+                    self.assertEqual(stored, before)
+                    self.assertIsInstance(error, PermissionError)
+                    self.assertRegex(str(error), rejection)
+                else:
+                    self.assertIsNone(error)
+                    self.assertEqual(result['status'], 'cancelled')
+                    self.assertEqual(stored['reconciliation']['reason'], proof)
+                    if change == 'revoke_after_commit':
+                        change_project(project['id'])
+                        with self.assertRaisesRegex(PermissionError, rejection):
+                            recover()
+                        self.assertEqual(observer.run(draft['id']), stored)
 
 
 class LaunchProtocol(unittest.TestCase):

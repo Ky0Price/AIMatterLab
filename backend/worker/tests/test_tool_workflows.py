@@ -94,6 +94,32 @@ class ToolWorkflowLifecycle(unittest.TestCase):
         changed = copy.deepcopy(self.arguments); changed['name'] = 'Changed same request'
         with self.assertRaises(ValueError): self.api.create(changed)
 
+    def test_create_and_replay_use_exact_keys_as_unrelated_history_grows(self):
+        store = self.service.store
+        template = self.create()['execution']
+        previous_count = 0
+        for count in (0, 3, 17):
+            with self.subTest(history=count):
+                store.put_many([
+                    ('workflow-execution', {**template, 'id': f'unrelated-workflow-{index}'})
+                    for index in range(previous_count, count)
+                ])
+                previous_count = count
+                args = {**self.arguments, 'request_id': f'indexed-request-{count}'}
+                sql = []
+                store.db.set_trace_callback(sql.append)
+                try:
+                    created = self.call('tool-group/create', args)
+                    self.assertEqual(self.call('tool-group/create', args), created)
+                    with self.assertRaisesRegex(ValueError, 'used differently'):
+                        self.call('tool-group/create', {**args, 'name': 'Conflict with the original request'})
+                finally:
+                    store.db.set_trace_callback(None)
+                for kind in ('workflow-execution', 'tool-group-version'):
+                    reads = [query for query in sql if query.startswith(f"SELECT data FROM objects WHERE kind='{kind}'")]
+                    self.assertTrue(reads, (kind, sql))
+                    self.assertTrue(all(' AND id=' in query for query in reads), reads)
+
     def test_create_retries_keep_only_the_original_request_and_preserve_occupied_files(self):
         phases = ('after_mkdir', 'transaction_rollback', 'after_commit')
         for index, (phase, keep_file) in enumerate(product(phases, (False, True))):

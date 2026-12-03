@@ -25,12 +25,13 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from studio_worker.compute.cluster import batch_script, private_copy_rows, resources
 from studio_worker.infrastructure.store import Store
-from studio_worker.tools.adapters import Adapter
+from studio_worker.tools.adapters import Adapter, run_process_env
 from studio_worker.tools import environment_api
 from studio_worker.tools.declarations import DeclarationError, bind_operation
 from studio_worker.compute.compute_setup import adopt
 from studio_worker.compute.runtime_guides import RuntimeGuides
 import test_compute_setup as setup_fixture
+import test_desktop_launcher_install as desktop_install_fixture
 import test_environment_api as environment_fixture
 import test_environment_api_public_driver as public_driver_fixture
 import test_source_read_recovery as source_fixture
@@ -53,6 +54,52 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_65556652_cpu_only_process_environment_clears_inherited_gpu_visibility(self):
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                selected_gpu = rng.randint(0, 7)
+                inherited = ','.join(str(gpu) for gpu in rng.sample(range(8, 32), rng.randint(1, 4)))
+                run = {'engine': rng.choice(('pygas.reweight', 'pygas.opes-reweight')), 'environment_snapshot': {}}
+                with patch.dict(os.environ, {'CUDA_VISIBLE_DEVICES': inherited}):
+                    cpu_only = run_process_env({**run, 'gpu': None})
+                    gpu_run = run_process_env({**run, 'gpu': selected_gpu})
+                    self.assertEqual(cpu_only['CUDA_VISIBLE_DEVICES'], '')
+                    self.assertEqual(gpu_run['CUDA_VISIBLE_DEVICES'], str(selected_gpu))
+                    self.assertEqual(os.environ['CUDA_VISIBLE_DEVICES'], inherited)
+
+    def test_0316d1f1_install_propagates_proxy_or_stops_before_build(self):
+        entry = desktop_install_fixture.entry
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index), tempfile.TemporaryDirectory() as directory:
+                state = Path(directory)
+                endpoint = f"http://install-fixture-{index}.invalid:{rng.randint(2000, 30000)}"
+                config = {'desktop': {'install_dependencies': True}, '_config_path': str(state / 'config.json')}
+                calls = []
+                proxy_code = 0
+
+                def run(argv, **options):
+                    calls.append((argv, options))
+                    if any('network-environment.mjs' in value for value in argv):
+                        return subprocess.CompletedProcess(argv, proxy_code, json.dumps({'HTTPS_PROXY': endpoint}), '')
+                    if '--studio-install-verify' in argv:
+                        (state / 'desktop-install.json').write_text('{"status":"passed"}', encoding='utf-8')
+                    return subprocess.CompletedProcess(argv, 0, '{"status":"allowed"}', '')
+
+                with patch.object(entry.subprocess, 'run', side_effect=run):
+                    result = entry.desktop(config, state)
+                    self.assertEqual(result['status'], 'passed')
+                    build_calls = [(argv, options) for argv, options in calls if argv[0].startswith('pnpm')]
+                    self.assertEqual(len(build_calls), 2)
+                    self.assertTrue(all(options.get('env', {}).get('HTTPS_PROXY') == endpoint for _, options in build_calls))
+
+                    calls.clear()
+                    proxy_code = rng.randint(1, 6)
+                    blocked = entry.desktop(config, state)
+                    self.assertEqual((blocked['status'], blocked['reason']), ('blocked', 'desktop_proxy_unavailable'))
+                    self.assertFalse(any(argv[0].startswith('pnpm') for argv, _ in calls))
+
+
+
     def test_e78c7dd2_declared_inputs_bind_the_staged_name_and_leave_the_source_intact(self):
         for seed, index, rng in generated():
             with self.subTest(seed=seed, case=index):

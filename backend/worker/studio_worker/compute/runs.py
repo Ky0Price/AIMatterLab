@@ -438,6 +438,8 @@ class RunsMixin:
                 # Once committed terminal, any late supervisor is fenced out.
                 self.store.db.execute("BEGIN IMMEDIATE")
                 run = self.store.run(identifier)
+                # Project authorization may have changed during the initial observation.
+                self.authorize(run, execution=False)
                 if run["status"] in TERMINAL:
                     self.store.db.commit()
                     return run

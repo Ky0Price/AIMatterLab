@@ -18,6 +18,31 @@ import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 
 
+
+test('bdc68a74: a completed API test turn confirms model access only when it returned model output',()=>checkGenerated(async ({index,pick})=>{
+ const provider=pick(['deepseek','compatible']),model='fixture-model-'+index,methods=[];
+ let output=false;
+ const factory=()=>{
+  const bridge=new EventEmitter();bridge.start=async()=>{};bridge.close=()=>{};
+  bridge.request=async method=>{
+   methods.push(method);
+   if(method==='thread/start')return {thread:{id:'fixture-thread'},model};
+   if(method==='turn/start')queueMicrotask(()=>bridge.emit('event',{method:'turn/completed',params:{turn:{status:'completed',modelOutputReceived:output}}}));
+   return {};
+  };
+  return bridge;
+ };
+ const hub=new AgentHub({codex:new EventEmitter(),root:'fixture',catalog:{get:()=>null},vault:{get:()=>({model})},
+  settings:()=>({}),worker:()=>null,apiBridgeFactories:{[provider]:factory}});
+ await assert.rejects(hub.testConnection(provider),/完整模型回复/);
+ assert.notEqual(hub.loginStatus[provider]?.modelAccess,'passed');
+ output=true;
+ const receipt=await hub.testConnection(provider);
+ assert.deepEqual([receipt.status,receipt.model],['passed',model]);
+ assert.equal(hub.loginStatus[provider].modelAccess,'passed');
+ assert.deepEqual(methods,['model/list','thread/start','turn/start','model/list','thread/start','turn/start']);
+}));
+
 test('5773d2fc: closing the login flow cancels the exact pending Codex request once',()=>checkGenerated(async ({index,integer})=>{
  const codex=new EventEmitter(),calls=[],loginId='fixture-login-'+index+'-'+integer(100,999);
  codex.process={};

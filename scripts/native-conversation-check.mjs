@@ -246,8 +246,31 @@ export function nativeOfflineLifecycle({app,session,process,fs,assert,createHash
  return {save,finish,watch,evaluate,until,record,renderer};
 }
 
+function harnessSource(config,harness,helpers,electronImports='app,ipcMain,session'){
+ return [
+  "import {"+electronImports+"} from 'electron';",
+  "import fs from 'node:fs';",
+  "import path from 'node:path';",
+  "import {createHash} from 'node:crypto';",
+  "import assert from 'node:assert/strict';",
+  ...helpers.map(helper=>helper.toString()),
+  'await ('+harness.toString()+')('+JSON.stringify(config)+');',
+  '',
+ ].join('\n');
+}
+
 export function nativeHarnessSource(config){
- return "import {app,ipcMain,session} from 'electron';\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport {createHash} from 'node:crypto';\nimport assert from 'node:assert/strict';\n"+openNativeSkillLibrary.toString()+"\n"+nativeRendererEvidence.toString()+"\n"+nativeWorkerStatusEvidence.toString()+"\nawait ("+nativeHarness.toString()+')('+JSON.stringify(config)+');\n';
+ return harnessSource(config,nativeHarness,[openNativeSkillLibrary,nativeRendererEvidence,nativeWorkerStatusEvidence]);
+}
+
+export function finishNativeToolCheck(prepared,harness,describe,{config=prepared.config,dialog=false}={}){
+ const source=harnessSource(config,harness,[openNativeSkillLibrary,nativeRendererEvidence,nativeOfflineLifecycle,clickNativeToolControl],
+  dialog?'app,ipcMain,session,dialog':undefined);
+ fs.writeFileSync(path.join(prepared.harness,'harness.mjs'),source);
+ prepared.config=config;
+ Object.assign(prepared.manifest,describe(createHash('sha256').update(source).digest('hex')));
+ fs.writeFileSync(path.join(prepared.target,'launch.json'),JSON.stringify(prepared.manifest,null,2)+'\n');
+ return prepared;
 }
 
 export function prepareNativeConversationCheck({repoRoot=desktopRoot,out,timeoutMs=90000}){
@@ -279,7 +302,12 @@ export async function runNativeConversationCheck({args=process.argv.slice(2),rep
  return launchPreparedNativeCheck({prepared,binary,context,repoRoot,env,spawnTarget});
 }
 
-/** Launch only the prepared owned harness; shared by the two explicit native checks. */
+export async function runNativeToolCheck(prepare,{args=process.argv.slice(2),repoRoot=desktopRoot}={}){
+ const options=parseNativeCheckArgs(args),context=requireLaunchContext(),binary=createRequire(import.meta.url)('electron');
+ return launchPreparedNativeCheck({prepared:prepare({repoRoot,...options}),binary,context,repoRoot});
+}
+
+/** Launch only the prepared owned harness. */
 export async function launchPreparedNativeCheck({prepared,binary,context,repoRoot=desktopRoot,env=process.env,spawnTarget=spawn}){
  const launchFile=path.join(prepared.target,'launch.json'),options={timeoutMs:prepared.config.timeoutMs};
  const stdout=fs.openSync(path.join(prepared.target,'stdout.log'),'wx'),stderr=fs.openSync(path.join(prepared.target,'stderr.log'),'wx');let child,exit;
@@ -298,7 +326,10 @@ export async function launchPreparedNativeCheck({prepared,binary,context,repoRoo
  return {status:passed?'passed':'failed',version:prepared.config.version,out:prepared.target,checks:receipt?.checks?.length||0,exit:exit||null};
 }
 
-if(process.argv[1]&&fileURLToPath(import.meta.url)===path.resolve(process.argv[1])){
- try{const result=await runNativeConversationCheck();console.log(JSON.stringify(result));process.exitCode=result.status==='passed'?0:1;}
+export async function nativeCheckMain(url,run){
+ if(!process.argv[1]||fileURLToPath(url)!==path.resolve(process.argv[1]))return;
+ try{const result=await run();console.log(JSON.stringify(result));process.exitCode=result.status==='passed'?0:1;}
  catch(error){console.error(JSON.stringify({status:error.preflight?'blocked':'failed',reason:error.preflight?.reason,message:error.message}));process.exitCode=error.preflight?2:1;}
 }
+
+await nativeCheckMain(import.meta.url,runNativeConversationCheck);

@@ -22,6 +22,22 @@ test('global width clamp respects content dominance without overwriting saved pr
  try{await h.flush();divider(h).props.onChange(900);await h.flush();const max=Math.floor((1000-56)*.45);assert.equal(divider(h).props.max,max);assert.equal(agent(h).props.width,max);assert.equal(shell(h).props.style['--agent-width'],max+'px');assert.equal(storage.getItem('studio.overviewAgentWidth'),'900');assert.equal(storage.getItem('studio.agentWidth'),'1100');}finally{h.unmount();}
 });
 
+
+test('c37afe3a: single-pane selection controls appear only when needed in a saved conversation workspace',()=>checkGenerated(async ({integer,pick})=>{
+ const route=pick(['agent-task:layout-task','deployment:layout-task']);
+ const wide=fixture({section:route,width:integer(1430,1880),selected:true}).h;
+ const narrow=fixture({section:route,width:integer(560,640),selected:true}).h;
+ const switcher=(h,id)=>h.find(node=>node.props?.['data-testid']===id);
+ try{
+  await wide.flush();await narrow.flush();
+  assert.equal(agent(wide).props.hidden,false);
+  assert.throws(()=>switcher(wide,'show-agent'),/App fixture node not found/);
+  assert.throws(()=>switcher(wide,'show-workspace'),/App fixture node not found/);
+  assert(switcher(narrow,'show-agent'));
+  assert(switcher(narrow,'show-workspace'));
+ }finally{wide.unmount();narrow.unmount();}
+}));
+
 test('28b45034: global content retains its independent width and returning to a saved workflow restores the conversation layout',()=>checkGenerated(async ({integer,pick})=>{
  const width=integer(1040,2000),section=pick(['runs','skills','environments']);
  const {h,storage,bound}=fixture({section,width});
