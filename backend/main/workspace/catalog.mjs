@@ -48,6 +48,9 @@ export class Catalog {
     this.statements = Object.fromEntries(Object.entries({
       get:'SELECT data FROM records WHERE kind=? AND id=?',
       put:'INSERT OR REPLACE INTO records VALUES(?,?,?)',
+      putDshTurn:`UPDATE records SET data=json_set(json(?),'$.turns',json_extract(json_set(data,?,json(?)),'$.turns'))
+        WHERE kind=? AND id=? AND json_valid(data) AND json_type(data,'$.turns')='array'
+          AND json_array_length(data,'$.turns')=? AND json_valid(?)`,
       remove:'DELETE FROM records WHERE kind=? AND id=?',
       keys:'SELECT id FROM records WHERE kind=?',
       list:'SELECT id,data FROM records WHERE kind=?',
@@ -92,6 +95,9 @@ export class Catalog {
   readRevision() {
     // A transaction can see provisional changes which disappear after rollback.
     if(this.db.isTransaction!==false)return null;
+    return this.#storageRevision();
+  }
+  #storageRevision() {
     return `${this.statements.localChanges.get().count}:${this.statements.externalVersion.get().data_version}`;
   }
   /** Wrap old blob storage with a small JS projection for the latest/older display page. */
@@ -109,6 +115,24 @@ export class Catalog {
     const clean=transcriptRecord(kind,data);
     this.statements.put.run(kind,id,JSON.stringify(clean));
     return clean;
+  }
+  putDshTranscript(kind,id,data){
+    if(this.db.isTransaction!==false){this.put(kind,id,data);return null;}
+    return this.transaction(()=>{
+      this.put(kind,id,data);
+      return this.#storageRevision();
+    });
+  }
+  putDshTurn(kind,id,projected,previousLength,append,revision){
+    const clean=transcriptRecord(kind,projected), [turn]=clean.turns;
+    const receipt=JSON.stringify(clean);
+    clean.turns=[];
+    return this.transaction(()=>{
+      if(this.#storageRevision()!==revision)return null;
+      const {changes}=this.statements.putDshTurn.run(JSON.stringify(clean),append?'$.turns[#]':'$.turns[#-1]',JSON.stringify(turn),
+        kind,id,previousLength,receipt);
+      return changes===1?this.#storageRevision():null;
+    });
   }
   remove(kind,id){this.statements.remove.run(kind,id);}
   keys(kind){return this.statements.keys.all(kind).map(row=>row.id);}

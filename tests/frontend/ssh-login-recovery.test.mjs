@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import ts from 'typescript';
 import {sshUiHarness} from '../helpers/ssh-ui-hooks.mjs';
 import {createManagedComputeResources} from '../../backend/main/compute/managed-compute-resources.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const file=new URL('../../frontend/features/terminal/SshConnectionPanel.tsx',import.meta.url);
 const pending={schemaVersion:2,connectionId:'connection',profileId:'profile',profileVersion:1,loginRequestId:'request',status:'authenticating',authentication:'pending',capabilities:{multiplex:true},terminalSessionIds:[],serviceIds:[],revision:1};
 const shell={sessionId:'shell',connectionId:'connection',resource:{kind:'ssh-connection',connectionId:'connection',profileId:'profile',profileVersion:1},name:'Original shell',owner:'human',ownerEpoch:1,alive:true};
@@ -42,6 +43,25 @@ test('a delayed open receipt is recovered by request and saved profile, includin
   assert.deepEqual(authorizationCalls(h),[]);
  }finally{h.unmount();}
 });
+
+test('99b5ba94: recovering an existing SSH login rejects mismatched request and profile receipts before reopening any shell', () => checkGenerated(async ({integer,pick,index})=>{
+ const f=fixture({open:()=>{throw Error('terminal_open_unknown');}}),{h}=f;
+ try{
+  await h.flush();const before=f.postCount(),foreignCount=integer(1,5);
+  for(let i=0;i<foreignCount;i++){
+   const patch=pick([{loginRequestId:`foreign-${index}-${i}`},{profileVersion:2+i},{profileId:`profile-${index}-${i}`}]);
+   f.setStatus({connection:{...pending,...patch}});await h.tick(2000);
+   assert(h.id('ssh-login-retry'));
+   assert.equal(f.postCount(),before);
+  }
+  f.setStatus({connection:pending});await h.tick(2000);
+  assert(h.find(n=>n.type?.name==='ChannelTerminal'&&n.props.connection.connectionId===pending.connectionId));
+  assert.equal(h.calls.filter(call=>call.method==='compute.sshConnection.open').length,1);
+  assert(f.postCount()<=before+1);
+  assert(h.calls.filter(call=>call.method==='compute.sshConnection.completeLogin').every(call=>call.data.connectionId===pending.connectionId&&call.data.requestId===pending.loginRequestId));
+  assert.deepEqual(authorizationCalls(h),[]);
+ }finally{h.unmount();}
+}));
 test('failure before a connection ID exposes an explicit retry with the original request ID',async()=>{
  let calls=0;const f=fixture({open:data=>{assert.equal(data.requestId,'request');if(++calls===1)throw Error('terminal_start_failed');return pending;}}),{h}=f;
  try{

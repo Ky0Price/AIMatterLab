@@ -2,7 +2,7 @@
 
 对照基线为 `eb365da8fb17158ef97e64cc9b848bb98f40f909`，AIMatterLab 0.2.20 源码。所有运行使用隔离的本地数据或夹具。主分支、引擎仓库及已部署作业不参与此次修改。
 
-本页记录首轮。后续测量、规格反例和实际案例见[第二轮验收](aimatterlab-verified-performance-round2.md)和[第三轮验收](aimatterlab-verified-performance-round3.md)。
+本页记录首轮。后续测量、规格反例和实际案例见[第二轮验收](aimatterlab-verified-performance-round2.md)、[第三轮验收](aimatterlab-verified-performance-round3.md)和[第四轮验收](aimatterlab-verified-performance-round4.md)。
 
 ## 性能
 

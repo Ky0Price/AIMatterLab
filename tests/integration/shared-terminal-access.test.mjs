@@ -24,6 +24,23 @@ async function fixture(t,{provider='codex',privateTask=false,clock,desktopOnly=f
 }
 const data=result=>JSON.parse(result.value.result.content[0].text);
 
+test('32c6f37e: an SSH terminal handoff remains usable without granting scientific file access',async t=>{
+ const f=await fixture(t,{desktopOnly:true,privateTask:true});
+ await f.handoff();
+ await checkGenerated(async ({string,index})=>{
+  const text=`output-${index}-${string('a字🧪')}`;
+  f.terminals[0].output(text);
+  const terminal=await f.send('read_shared_terminal',{session_id:f.session.id});
+  assert.equal(terminal.value.result.isError,false);
+  assert(data(terminal).output.endsWith(text));
+  const scientific=await f.send('read_project_input',{project_id:`ungranted-${index}`,name:`${string('abc')}.py`});
+  assert.equal(scientific.value.result.isError,true);
+ });
+ assert.deepEqual(f.seen,[]);
+ assert.equal(f.policyCalls,0);
+ assert.deepEqual(f.terminals[0].writes,[]);
+});
+
 test('bb2ebdf4: every generated positive terminal page size preserves the negotiated floor and cursor', async t => {
  const f=await fixture(t,{desktopOnly:true});
  await f.handoff();

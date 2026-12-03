@@ -274,15 +274,7 @@ export function createAimlabToolRegistry({catalog, now = () => Date.now()} = {})
   function list() {
     return catalog.list(TOOL_KIND).map(summary).sort((left, right) => left.tool_id < right.tool_id ? -1 : left.tool_id > right.tool_id ? 1 : 0);
   }
-  function register({repo_root: repositoryRoot, commit = 'HEAD'} = {}) {
-    const report = inspectAimlabSource({repo_root: repositoryRoot, commit});
-    const existing = catalog.get(TOOL_KIND, report.id);
-    const existingVersion = catalog.get(VERSION_KIND, versionId(report.id, report.declaration_sha256));
-    if (existingVersion) {
-      if (existing?.current_declaration_sha256 === report.declaration_sha256) return read({tool_id: report.id});
-      fail('version already registered for another current revision: ' + report.id + '@' + report.declaration_sha256);
-    }
-    const revision = (existing?.revision || 0) + 1;
+  function publish(report, base, revision, versions) {
     const versionRecord = {
       schema_version: SCHEMA_VERSION,
       tool_id: report.id,
@@ -299,14 +291,13 @@ export function createAimlabToolRegistry({catalog, now = () => Date.now()} = {})
       registered_at: now()
     };
     const tool = {
-      schema_version: SCHEMA_VERSION,
-      tool_id: report.id,
+      ...base,
       name: report.name,
       revision,
       current_declaration_sha256: report.declaration_sha256,
       current_source_commit: report.source_commit,
       source_repo_root: report.source_repo_root,
-      versions: [...new Set([...(existing?.versions || []), report.declaration_sha256])],
+      versions: [...new Set([...versions, report.declaration_sha256])],
       updated_at: now()
     };
     catalog.transaction(() => {
@@ -314,6 +305,17 @@ export function createAimlabToolRegistry({catalog, now = () => Date.now()} = {})
       catalog.put(TOOL_KIND, report.id, tool);
     });
     return read({tool_id: report.id});
+  }
+  function register({repo_root: repositoryRoot, commit = 'HEAD'} = {}) {
+    const report = inspectAimlabSource({repo_root: repositoryRoot, commit});
+    const existing = catalog.get(TOOL_KIND, report.id);
+    const existingVersion = catalog.get(VERSION_KIND, versionId(report.id, report.declaration_sha256));
+    if (existingVersion) {
+      if (existing?.current_declaration_sha256 === report.declaration_sha256) return read({tool_id: report.id});
+      fail('version already registered for another current revision: ' + report.id + '@' + report.declaration_sha256);
+    }
+    return publish(report, {schema_version: SCHEMA_VERSION, tool_id: report.id},
+      (existing?.revision || 0) + 1, existing?.versions || []);
   }
   function update({tool_id: toolId, repo_root: repositoryRoot, commit = 'HEAD', expected_revision} = {}) {
     if (typeof toolId !== 'string' || !toolId) fail('tool_id is required');
@@ -323,36 +325,7 @@ export function createAimlabToolRegistry({catalog, now = () => Date.now()} = {})
     const report = inspectAimlabSource({repo_root: repositoryRoot, commit});
     if (report.id !== toolId) fail('declaration id changed: ' + report.id);
     if (report.declaration_sha256 === existing.current_declaration_sha256) return read({tool_id: toolId});
-    const versionRecord = {
-      schema_version: SCHEMA_VERSION,
-      tool_id: report.id,
-      declaration_sha256: report.declaration_sha256,
-      source_repo_root: report.source_repo_root,
-      source_commit: report.source_commit,
-      manifest_sha256: report.manifest_sha256,
-      manifest: report.manifest,
-      package_shape: report.package_shape,
-      files: report.files,
-      scope: 'definition_checked',
-      installation: {status: 'not_run'},
-      tests: {status: 'not_run'},
-      registered_at: now()
-    };
-    const tool = {
-      ...existing,
-      name: report.name,
-      revision: existing.revision + 1,
-      current_declaration_sha256: report.declaration_sha256,
-      current_source_commit: report.source_commit,
-      source_repo_root: report.source_repo_root,
-      versions: [...new Set([...existing.versions, report.declaration_sha256])],
-      updated_at: now()
-    };
-    catalog.transaction(() => {
-      catalog.put(VERSION_KIND, versionId(report.id, report.declaration_sha256), versionRecord);
-      catalog.put(TOOL_KIND, toolId, tool);
-    });
-    return read({tool_id: toolId});
+    return publish(report, existing, existing.revision + 1, existing.versions);
   }
   return {inspect: inspectAimlabSource, register, update, list, read};
 }

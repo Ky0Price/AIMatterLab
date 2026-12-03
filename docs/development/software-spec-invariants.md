@@ -33,6 +33,8 @@
 
 **仍存在的边界反例。** 人工构造已达到最大安全整数的作业修订 `9007199254740991`，将状态从 `queued` 改为 `running`。worker 生成修订 `9007199254740992`，其自身校验判为无效，桌面对应的 `observedRunRevision` 返回 `{}`，会省略预期修订。该反例发生在显式构造的协议边界，没有日常用量下达到此状态的证据。上面的 324 组试验仅涵盖普通修订号。这一行为仍待决定修订耗尽时的协议。[worker 修订逻辑](../../backend/worker/studio_worker/infrastructure/run_state.py) · [桌面修订传递](../../contracts/compute/run-operation-receipt.mjs)
 
+**修订表示的极限。** 假设同一作业允许任意多次修改，旧请求可以任意延迟，而且判断已过期只使用作业标识与 JavaScript 安全整数修订。安全整数只有有限个值，因此两个不同状态最终会共享一个修订。两者请求携带的标识完全相同，后到的旧请求无法据此与新请求区分。达到上限后循环或停在最大值都不能保持原判定。延伸修订标识需要修改双方契约，或在明确耗尽时限制依赖旧修订的动作并提供可恢复入口。本分支保持该边界反例供对照。
+
 ## 迟到的作业回执与提交结果
 
 **调度器观察顺序。** 每次针对非终态作业的主动查询，在持有 worker 存储锁时替换该作业的观察令牌。查询返回和查询报错都重新取同一行，在锁内核对令牌，且跳过已经终结的作业。只要所有观察写入都通过这一入口，对每一条能写入的响应，都可从令牌相等推出没有更新的请求在它之前登记。对提交顺序归纳，一旦状态进入终态，后续查询不发出调度器操作，已在途的查询也不能改写终态。读取当前项目策略发生在登记令牌之前，因此授权撤销后才发起的请求不会进入调度器。证明作用域是同一个 worker 及其 `Store` 锁。[集群观察实现](../../backend/worker/studio_worker/compute/cluster.py)
@@ -73,6 +75,18 @@
 
 **实证反例。** 基线 `d9c4d68f` 接受了两个各自有限的帧时间 `-1e308` 和 `1e308`。算出的间隔超出浮点数范围后，旧 `interval_fs` 变成 `Infinity`，让“间隔至少 1”的数值验收通过。这个结果同时无法经冻结流程使用的严格 JSON 编码持久化。修复在发布产物事实时省略无法表示的间隔。两端的实际时间、有效帧数和密度文件仍保留，要求间隔值的验收显示失败。另测了 21 组有限端点与数值范围边界。实际分析程序和被冻结的原生工具文件保持原有内容。本轮未开展科学收敛验证。
 
+## 工作区分配、终端授权与写入回执
+
+**工作目录的绑定。** worker 先以资源、服务商及会话生成唯一键，在 SQLite 写事务中保存第一次选择的身份、根目录、本地日期和认领标记。后续事务沿同一条记录找回目录，并以实际目录内的认领标记核对。若第一次操作在文件创建前中断，第二次仍读取原认领。若文件标记已经写完、目录编号尚未保存，第二次事务从原日期目录找回同一个标记并保存原编号。独立会话无法使用同一编号领取其目录，因为目录创建采用文件系统独占语义，已有名字会略过。该推导要求写者使用同一作业库、没有人为拷贝或删除目录标记，且底层 SQLite 锁和目录独占写入按预期生效。[worker 工作区分配](../../backend/worker/studio_worker/workspace/resource_workspace.py)
+
+[分配恢复试验](../../backend/worker/tests/test_spec_workspace_allocation_invariants.py)在本机 WSL 中执行真实 worker 路由、两个独立 SQLite 连接和临时文件系统。对照 24 种正常分配、创建前中断、标记写完后中断与不同工作区、日期及服务商的组合。恢复保留原路径与日期。另通过四个并发请求验证同会话共享一次分配、不同服务商和会话分配不同目录，预先存在的用户文件保持原内容。未使用真实站点认证，主机身份由固定夹具提供。
+
+**同一终端上的授权切换。** 保存的物理 shell 可以在可信流程中补上任务、项目、环境和输入根，映射到新的会话授权，而 shell 标识和所有者代次可以沿用。进入命令必须先通过新授权检查。控制器在执行前核对四项绑定，只使用同一次授权收到的暂存文本与工作目录。旧请求标识保留在原终端台账中，绑定变化时也不能借重放执行旧内容。由此可推出，同一 shell 即使被授权到新范围，也只有在新范围再次暂存的文本才能经 Enter 进入命令通道。该推导针对已走主进程工作区检查的共享终端，依赖上游撤销时更新会话绑定及验证当前授权。[终端授权切换](../../backend/main/compute/shared-terminal.mjs) · [工作区命令入口](../../backend/main/compute/workspace-terminal-authorization.mjs)
+
+基线 `318c5857` 出现两个反例。尚未发送的 `mkdir` 在接入新项目后按 Enter 会执行，原范围中的当前目录也会被新范围沿用。修复后新的授权从登记目录开始，并拒绝来自旧授权的请求标识。一组 [16 种绑定组合的试验](../../tests/backend/spec-workspace-terminal-invariants.test.mjs)覆盖同一终端上四项授权变化，另核对同一授权中的输入重放、跨会话和所有者代次的隔离。通过 [共享终端入口](../../tests/backend/shared-terminal-connections.test.mjs)也复查了同一真实控制器调用路径，底层 SSH 输出与执行器使用受控夹具。
+
+**已派发写入的持久化。** 对结构化命令，第一次产生副作用之前，以会话、资源与请求标识记录此次尝试，同时保存项目、工作区及命令的摘要。使用同一桌面目录的重复请求会因同一行已存在而只返回保存的结果或待核对状态。只有可信传输完全确定此前没有派发才清除该行；一次成功写回将原行变成可重复读取的完成结果。这个顺序要求同一 Catalog 写入事务的原子性，且传输如实标记是否派发。[写入约束和回执](../../backend/main/compute/workspace-terminal-authorization.mjs) · [真实 SQLite 的三种回执试验](../../tests/backend/spec-workspace-terminal-invariants.test.mjs)
+
 ## 逐段核对及证据边界
 
 | 规格条款 | 从条款与实现推导的不变量 | 当前证据 |
@@ -97,7 +111,7 @@
 
 ```powershell
 node scripts/verify-spec-roadmap.mjs
-node scripts/test-node.mjs --file=tests/backend/spec-submit-attempt-invariants.test.mjs --file=tests/integration/spec-run-source-invariants.test.mjs --file=tests/agent/spec-wake-ownership-invariants.test.mjs
+node scripts/test-node.mjs --file=tests/backend/spec-submit-attempt-invariants.test.mjs --file=tests/integration/spec-run-source-invariants.test.mjs --file=tests/agent/spec-wake-ownership-invariants.test.mjs --file=tests/backend/spec-workspace-terminal-invariants.test.mjs
 node scripts/test-worker.mjs "--pattern=test_spec_*_invariants.py"
 $env:PYTHONPATH = 'backend/worker'
 python -B -m unittest discover -s backend/worker/tests -p 'test_spec_*_invariants.py' -v

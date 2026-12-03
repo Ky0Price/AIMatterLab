@@ -1,6 +1,6 @@
 # 历史缺陷属性测试
 
-基线为 `eb365da8`。基线可达的 351 个 Git 提交中，提交消息筛出 112 个修复候选，97 个候选修改了测试目录或测试脚本。计数包含两条合并提交。现有 60 个可执行属性关联 56 个历史提交，其中 52 个属于消息筛选结果。仍有 60 个消息候选未关联生成属性。单个提交可能含多个修复，未标明 `fix` 的提交也可能修复行为。提交数与缺陷数需要分别统计。[软件规范](../software-specification.md) · [历史版本记录](../../CHANGELOG.md) · [0.2.15 规格审核](spec-review-0.2.15.md)
+基线为 `eb365da8`。基线可达的 351 个 Git 提交中，提交消息筛出 112 个修复候选，97 个候选修改了测试目录或测试脚本。计数包含两条合并提交。现有 73 个可执行属性关联 69 个历史提交，其中 65 个属于消息筛选结果。仍有 47 个消息候选未关联生成属性。单个提交可能含多个修复，未标明 `fix` 的提交也可能修复行为。提交数与缺陷数需要分别统计。[软件规范](../software-specification.md) · [历史版本记录](../../CHANGELOG.md) · [0.2.15 规格审核](spec-review-0.2.15.md)
 
 `node scripts/audit-historical-properties.mjs` 从本地 Git 重建 351 条清单，逐条报告提交消息、历史测试路径和当前带提交编号的属性测试路径。可传入包含这些历史来源的本地提交 ID 重建其他基线。脚本在属性所标提交不存在时失败。清单中的历史测试路径只反映提交涉及的文件，属性的实证记录见下表。[清单生成入口](../../scripts/audit-historical-properties.mjs)
 
@@ -63,13 +63,26 @@
 | `8a965d8a` | Codex CLI 版本偏离时，必须实际核对配置、技能和 MCP 清单；校验通过或被拒绝都不会自行发送消息和执行任务。 | [服务商接入](../software-specification.md#服务商上下文与隐私) | 本次核对现行 CLI 桥的正常握手入口。 |
 | `9bd43fee` | 没有模型缓存也可完成 Codex 首次登录准备；账户专用通道不会启动会话、模型或科学工具。 | [服务商接入](../software-specification.md#服务商上下文与隐私) | 本次核对现行账户准备入口，单独替换旧目录模块未重现首次连接缺陷。 |
 | `17fe4a1c` | 独立或提升的依赖布局下使用打包器依赖的版本校验，匹配包版本和安装清单，拒绝错误的发布标签。 | [Windows 工作区发布](windows-update-release.md) | 旧入口在隔离依赖布局中无法解析 `app-builder-lib`。 |
+| `f730d230` | 新会话收到实际标识后继承桌面选定的项目。保存会话归属后使用其记录，已有会话拒绝注入新建项目。 | [服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) | 旧上下文在新会话启动时返回空项目。 |
+| `3ab5adc1` | 回复进行中，迟到的作业服务确认保持待交接。回复结束后只给原会话、原选择和原服务尝试交接。 | [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) | 旧入口在回复完成前已给原会话授予主控。 |
+| `d648e49c` | 补充任务、项目、环境及输入路径后，同一会话继续使用原终端。会话被换出且收回终端后，原交接无法生效。 | [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) | 本次核对现行起草前授权与回执交接。 |
+| `450844b8` | 恢复代替原 Codex 上下文的新会话时，保留 SQLite 中原工作流的参数、产物、审阅与历史来源，不提交新回合。 | [从交付物准备可执行的图](../software-specification.md#从交付物准备可执行的图) · [会话与隐私](../software-specification.md#服务商上下文与隐私) | 旧版本尚无独立恢复入口。 |
+| `99b5ba94` | SSH 打开回执未知时，只从同一个请求、配置及修订号恢复登录界面。外来回执不能发起确认，匹配回执不会重复打开。 | [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) | 旧组件无法提供原登录等待回执的重试入口。 |
+| `e4c9eb06` | 验证重登后，只恢复原会话已持有的终端或服务能力。旧终端不可读，其他会话不能读取替换终端。 | [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) | 旧托管资源入口完成重登后未在原会话列出已获取的资源。 |
+| `32c6f37e` | 私有任务仅凭桌面终端交接即可读取获准的终端回执。终端交接没有为科学文件授予访问权限。 | [弱校验与 Agent 自主性](../software-specification.md#弱校验与-agent-自主性) · [共享终端](shared-terminal.md) | 旧版本尚无独立终端 MCP 入口。 |
+| `4eb8be49` | 历史产物保持原次序。只有本地运行、集群运行和配置记录提供对应导航，其他记录可看且无点击动作。 | [运行证据与结果](../software-specification.md#运行证据与结果) · [工作台交互](../software-specification.md#用户在工作台看见什么) | 旧视图为未知记录生成了无实际操作的按钮。 |
+| `615457b1` | 五个服务商各自保存未发送草稿。重开能找回原内容，明确新建生成独立草稿身份，继续编辑只覆盖该服务商的草稿指针。 | [服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) | 旧版本尚无独立草稿存储入口。 |
+| `354f2245` | GPUMD NEB 的文件控制字段可引用自己预审过的输入。Windows、WSL 或文件基名均解析到同名输入，其他目录拒绝绑定。 | [从交付物准备可执行的图](../software-specification.md#从交付物准备可执行的图) · [工具接入与版本化定义](../software-specification.md#工具接入与版本化定义) | 旧适配器没有把嵌套数组中的部分绝对路径解析成已准备的文件名。 |
+| `4a4d9c2c` | 修复 Agent 工具连接使用原任务回执端口。端口或根目录偏移时停止，不启动其他 worker 或断开 Provider。 | [作业归属与恢复](../software-specification.md#作业归属与恢复) · [连接、会话与工作目录](../software-specification.md#连接会话与工作目录) | 本次核对现行桌面连接入口。 |
+| `cfbdf798` | 从任务界面选择保存的普通会话后显示会话输入框。回到原任务时保持参数，导航本身不启动 worker 或执行。 | [工作台交互](../software-specification.md#用户在工作台看见什么) | 在现行界面复原旧选择规则后，窄屏仍隐藏普通会话输入框。 |
+| `33d151fd` | 工具契约生成在不同替换位置失败时恢复旧内容、移除原本不存在的文件并清理临时文件。重试后生成物可核对。 | [工具接入与版本化定义](../software-specification.md#工具接入与版本化定义) | 隔离注入后续文件替换失败，旧脚本留下已写入的 worker 契约，新脚本恢复原字节。 |
 | 本分支续修 | 指导模块通过异步文件句柄读取内容和状态。拒绝句柄写入及元数据变更，撤权后停止读取，关闭句柄仍然可用。 | [服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) · [指导文件 I/O](../../agent/skills/policy-io.mjs) | 已在 Windows 隔离文件上证明基线可把权限从 `0666` 改成 `0444`。修复后路由在调系统接口前拒绝，权限保留 `0666`，读取字节一致。 |
 
-已在 21 个历史提交的修复前源码中重现具体行为差异。重放在忽略目录中的基线源码副本完成。每次只替换目标实现及所需的同一份前置契约，使用相同测试数据观察行为。旧存储和旧元数据投影使用它们各自版本的正常函数入口读回相同数据。表内缺少旧接口或未重现差异的行为只记现行测试。候选清单、原始重放输出和系统文件权限回执在 `.studio/historical-property-audit/`。
+已在 28 个历史提交的修复前源码中重现具体行为差异，另对 `cfbdf798` 在现行界面恢复旧选择规则后观察到输入框隐藏。重放通过基线源码副本或独立进程内的源码替换完成。旧实现沿用相同测试数据，迁移过的模块路径指向对应的现行依赖。旧存储和旧元数据投影使用各自版本的正常函数入口读回相同数据。表内只有现行测试的行为未计入修复前重放。候选清单、原始重放输出和系统文件权限回执在 `.studio/historical-property-audit/`。
 
 ## 其余候选的核对状态
 
-七个消息匹配项 `2a39b263`、`c461f641`、`6fb53888`、`dfab3c19`、`211db116`、`66a03864` 和 `a70d0d0c` 属于 Playwright 夹具改造与开发版号更新。逐提交的修改限于检查脚本、文档和版本元数据，在当前记录中归为测试维护。`46310245` 虽以回归记录为标题，仍修改了视图、工具包和运行消息逻辑。综合提交 `03b4cd12`、`078d718d` 等也仍需按影响拆分，不能仅凭标题归类。已覆盖的 56 个提交中同样可能包含尚无对应属性的其他修复。发布后的行为核对需要继续结合首父提交差异和逐版变更说明。
+七个消息匹配项 `2a39b263`、`c461f641`、`6fb53888`、`dfab3c19`、`211db116`、`66a03864` 和 `a70d0d0c` 属于 Playwright 夹具改造与开发版号更新。逐提交的修改限于检查脚本、文档和版本元数据，在当前记录中归为测试维护。`46310245` 虽以回归记录为标题，仍修改了视图、工具包和运行消息逻辑。综合提交 `03b4cd12`、`078d718d` 等也仍需按影响拆分，不能仅凭标题归类。已覆盖的 69 个提交中同样可能包含尚无对应属性的其他修复。发布后的行为核对需要继续结合首父提交差异和逐版变更说明。
 
 ## 重放方法
 
@@ -84,4 +97,4 @@ node scripts/test-node.mjs @properties --test-name-pattern='^[0-9a-f]{8}:|^read-
 node scripts/test-worker.mjs --pattern=test_historical_properties.py
 ```
 
-默认种子和 `42` 各通过 53 个 Node 测试和 9 个原生 Windows Python 测试，共计 7,808 个生成案例。每个种子执行 61 个生成属性和 3,904 个案例，外加一个真实文件权限回归。属性使用 Electron 组件测试入口、真实 SQLite 保存与重读、实际 HTTP 终端网关、worker 的 Slurm 脚本生成器及 MCP 工具清单。集群、材料 API、模型服务和 GPU 观测使用本地夹具。此组证据的范围是软件契约与回归行为，实际 GPU、模型和生产集群未使用。[Agent 测试](../../tests/agent/historical-bug-properties.test.mjs) · [主进程测试](../../tests/backend/historical-bug-properties.test.mjs) · [契约测试](../../tests/contracts/historical-bug-properties.test.mjs) · [桌面测试](../../tests/desktop/historical-bug-properties.test.mjs) · [前端测试](../../tests/frontend/historical-bug-properties.test.mjs) · [worker 测试](../../backend/worker/tests/test_historical_properties.py)
+默认种子和 `42` 各通过 66 个 Node 测试和 9 个原生 Windows Python 测试，共计 9,472 个生成案例。每个种子执行 74 个生成属性和 4,736 个案例，外加一个真实文件权限回归。属性使用 Electron 组件测试入口、真实 SQLite 保存与重读、实际 HTTP 终端网关、worker 的 Slurm 脚本生成器及 MCP 工具清单。集群、材料 API、模型服务和 GPU 观测使用本地夹具。此组证据的范围是软件契约与回归行为，实际 GPU、模型和生产集群未使用。[Agent 测试](../../tests/agent/historical-bug-properties.test.mjs) · [主进程测试](../../tests/backend/historical-bug-properties.test.mjs) · [契约测试](../../tests/contracts/historical-bug-properties.test.mjs) · [桌面测试](../../tests/desktop/historical-bug-properties.test.mjs) · [前端测试](../../tests/frontend/historical-bug-properties.test.mjs) · [worker 测试](../../backend/worker/tests/test_historical_properties.py)

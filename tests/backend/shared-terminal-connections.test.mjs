@@ -3,6 +3,7 @@ import {createSharedTerminal} from '../../backend/main/compute/shared-terminal.m
 import {createConversationTerminals} from '../../agent/sessions/conversation-terminals.mjs';
 import {createComputeProfiles} from '../../backend/main/compute/compute-profiles.mjs';
 import {createSshConnections} from '../../desktop/platform/terminal-service/ssh-connection.mjs';
+import {createWorkspaceTerminalAuthorization} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
 import {mockTerminalRuntime} from '../helpers/terminal-runtime-fixture.mjs';
 
 function fixture(t,{unsupported=false,dropLoginAck=false,dropPrepareAck=false,dropAbort='none',leaseMs=30000,closeConfirmed=true,workspaceCommands=()=>null}={}){
@@ -222,8 +223,8 @@ test('conversation PTYs keep their original shell and deny cross-thread reads af
  f.change({projectId:'changed-project'});f.bridge.reconcileContext();f.change(original);assert.equal(f.bridge.hasCurrentGrant('codex',a.sessionId),false);
 });
 
-async function planningShell(t){
- const f=fixture(t),connection=await f.ready();f.select(connection);
+async function planningShell(t,options){
+ const f=fixture(t,options),connection=await f.ready();f.select(connection);
  f.change({provider:'deepseek',taskId:null,projectId:null,environmentId:null,inputRoot:null,serial:1});
  const ref={kind:'ssh-connection',connectionId:connection.connectionId,profileId:f.profile.id,profileVersion:f.profile.version};
  const service={peek:()=>({...ref,workflowReady:true,status:'connected',attemptId:'attempt'}),hasCurrentGrant:()=>true,reclaimTerminalHandoff(){}};
@@ -250,6 +251,31 @@ test('DeepSeek chat, task creation and first workspace binding retain the same P
  await write(bound);assert.deepEqual(pty.writes,['pwd\r']);assert.match((await f.read(bound)).output,/first output/);
  pty.emit('next output\r\n');const page=await f.bridge.callTool('read_shared_terminal',{session_id:id,cursor:initial.cursor},bound);
  assert.match(page.output,/next output/);assert.doesNotMatch(page.output,/first output/);
+});
+
+test('trusted SSH authoring rebinds the same terminal without executing retired staged commands',async t=>{
+ let commands;
+ const f=await planningShell(t,{workspaceCommands:()=>commands}),id=f.shell.sessionId,calls=[];
+ commands=createWorkspaceTerminalAuthorization({
+  workspace:{forTerminal:()=>({workspaceId:'fixture',root:'/fixture',path:'/fixture/work',identity:{}})},
+  current:f.context,connections:{async runWorkspaceCommand(value,guard){
+   guard();calls.push(value);
+   return {status:'result',code:0,output:''};
+  }},
+ });
+ const send=(requestId,args)=>f.bridge.callTool('write_shared_terminal',{session_id:id,request_id:requestId,...args},f.scope());
+ assert.equal((await send('original-stage',{data:'mkdir old-result'})).execution_status,'staged');
+ const grant=f.pool.prepareAuthoringGrant();
+ f.change({taskId:'real-task',projectId:'project',environmentId:'environment',inputRoot:'/project/input'});
+ grant(true);
+ const listed=await f.bridge.callTool('list_shared_terminals',{},f.scope());
+ assert.deepEqual(listed.sessions.map(s=>[s.sessionId,s.ownerEpoch]),[[id,f.shell.ownerEpoch]]);
+ assert.equal((await send('bound-enter',{action:'enter'})).execution_status,'empty');
+ assert.equal(calls.length,0);
+ await assert.rejects(send('original-stage',{data:'mkdir old-result'}),/terminal_context_changed/);
+ await send('bound-stage',{data:'mkdir new-result'});
+ assert.equal((await send('new-enter',{action:'enter'})).execution_status,'completed');
+ assert.deepEqual(calls.map(value=>value.args),[['new-result']]);
 });
 
 test('pending authoring cannot recreate a reclaimed shell, change projects or cross a selection',async t=>{

@@ -4,6 +4,7 @@ import {createComposerDrafts} from "../../frontend/features/conversations/compos
 
 import {agentHarness,conversation,memoryStorage} from "../helpers/agent-hooks.mjs";
 import {appWorkerHarness} from "../helpers/app-worker-hooks.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 for(const width of [1440,640])test('saved ordinary conversation opens chat from task workspace and preserves both drafts / 310 K at width '+width,async()=>{
  const storage=memoryStorage(),original={...conversation('codex','original'),name:'Original 310 K workflow',projectId:'owned-project',taskId:'owned-task'},plain={...conversation('codex','plain'),name:'Saved ordinary chat',projectId:'owned-project'},task={id:'owned-task',provider:'codex',threadId:'original',name:'310 K flow',projectId:'owned-project',parameters:{temperature:310},artifacts:[],steps:[]};
@@ -15,6 +16,32 @@ for(const width of [1440,640])test('saved ordinary conversation opens chat from 
  h.find(node=>node.type==='button'&&node.props?.children?.[0]?.props?.children===original.name).props.onClick();await h.flush();agent.render(agentProps());await agent.flush();await h.flush();assert.equal(agentProps().sessionSelection.conversation.id,original.id);assert.equal(agent.textarea().props.value,'Keep my unsent original-task draft');assert.equal(h.find(node=>node.type==='./AgentTaskPage').props.task.parameters.temperature,310);assert.equal(shell().props['data-primary-panel'],'workspace');assert.equal(agentProps().hidden,width===640,'Narrow task view retains its existing workspace priority');assert(shell().props.className.includes('agent-center'));assert.equal(storage.getItem('studio.agentWidth'),'420');
  const reread=createComposerDrafts(()=>storage);reread.activate('codex','original');assert.equal(reread.text(),'Keep my unsent original-task draft');reread.activate('codex','plain');assert.equal(reread.text(),'Keep my unsent ordinary-chat draft');assert.equal(task.parameters.temperature,310);assert(![...h.calls,...agent.calls].some(call=>call.method==='task.execute'||call.method==='agent.rpc'&&call.data.method==='turn/start'));agent.unmount();h.unmount();
 });
+
+test('cfbdf798: selecting a saved ordinary chat from a workflow brings the composer forward and reopens the same workflow',()=>checkGenerated(async ({integer,pick,index})=>{
+ const width=pick([640,1440]),provider=pick(['codex','kimi','qwen','compatible']);
+ const storage=memoryStorage(),taskId=`flow-${index}`;
+ const original={...conversation(provider,`original-${index}`),name:`Original ${index}`,taskId,projectId:'project'};
+ const plain={...conversation(provider,`plain-${index}`),name:`Ordinary ${index}`,projectId:'project'};
+ const task={id:taskId,provider,threadId:original.threadId,projectId:'project',parameters:{temperature:integer(250,700)},artifacts:[],steps:[]};
+ storage.setItem('studio.conversation',original.id);storage.setItem('studio.section',`agent-task:${taskId}`);
+ const h=appWorkerHarness({storage,width,override:(method,data,standard)=>{
+  if(method==='conversation.list')return [original,plain];
+  if(method==='conversation.select')return [original,plain].find(row=>row.id===data.id);
+  if(method==='task.list')return [task];
+  return standard(method,data);
+ }});
+ try{
+  const agent=()=>h.find(node=>node.type==='./Agent').props;
+  const panel=()=>h.find(node=>node.props?.className?.startsWith?.('shell workspace-shell')).props['data-primary-panel'];
+  const choose=row=>h.find(node=>node.type==='button'&&node.props?.children?.[0]?.props?.children===row.name).props.onClick();
+  await h.flush();assert.equal(panel(),'workspace');
+  await choose(plain);await h.flush();assert.equal(agent().sessionSelection.conversation.id,plain.id);
+  assert.equal(agent().hidden,false);assert.equal(panel(),'agent');
+  await choose(original);await h.flush();assert.equal(agent().sessionSelection.conversation.id,original.id);
+  assert.deepEqual(h.find(node=>node.type==='./AgentTaskPage').props.task.parameters,task.parameters);
+  assert.equal(panel(),'workspace');assert(!h.calls.some(call=>['worker.connect','task.execute'].includes(call.method)));
+ }finally{h.unmount();}
+}));
 
 for(const planning of [false,true])test('explicit fresh selection waits for main acknowledgement and rejects late old Agent owner callbacks '+planning,async()=>{
  const storage=memoryStorage(),original={...conversation('codex','original'),name:'Original workflow',taskId:'owned-task',projectId:'owned-project'},task={id:'owned-task',provider:'codex',threadId:'original',name:'Old flow',parameters:{temperature:310},artifacts:[],steps:[]};storage.setItem('studio.conversation',original.id);storage.setItem('studio.section','agent-task:owned-task');let acknowledge;const ready=new Promise(resolve=>acknowledge=resolve);

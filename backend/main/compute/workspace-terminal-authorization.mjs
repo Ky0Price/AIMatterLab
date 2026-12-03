@@ -338,6 +338,8 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
   async function operate({scope, ref, input, channel, assertCurrent, verifyConnection}) {
     const registered = workspace.forTerminal(ref, scope);
     const modeRevision=developerCompute?.revision(registered.workspaceId);
+    // Authoring can narrow the grant while retaining the same PTY and owner epoch.
+    const scopeBinding = JSON.stringify([scope.taskId, scope.projectId, scope.environmentId, scope.inputRoot]);
     const key = JSON.stringify([owning(scope), ref.connectionId, channel]);
     const guard = () => {
       assertCurrent();
@@ -355,11 +357,12 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
         }
         if (stages.size >= 128) fail('ssh_terminal_request_limit');
       }
-      entry = {owner: owning(scope), workspaceId:registered.workspaceId, path:registered.path, cwd:registered.path, staged:'', requests:new Map(), running:false, assertCurrent,modeRevision};
+      entry = {owner: owning(scope), scopeBinding, workspaceId:registered.workspaceId, path:registered.path, cwd:registered.path, staged:'', requests:new Map(), running:false, assertCurrent,modeRevision};
       stages.set(key,entry);
     }
     const signature = JSON.stringify(input), prior = entry.requests.get(input.requestId);
     if (prior) {
+      if (prior.scopeBinding !== scopeBinding) fail('terminal_context_changed');
       if (prior.signature !== signature) fail('terminal_invalid_request');
       if (!prior.retryRead) return prior.operation;
     }
@@ -367,10 +370,10 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
     if(entry.modeRevision!==modeRevision){entry.staged='';entry.modeRevision=modeRevision;}
     if (!prior && entry.requests.size >= 4096) fail('ssh_terminal_request_limit');
     entry.assertCurrent=assertCurrent;
-    if (entry.workspaceId !== registered.workspaceId || entry.path !== registered.path) {
-      Object.assign(entry,{workspaceId:registered.workspaceId,path:registered.path,cwd:registered.path,previousCwd:undefined,staged:''});
+    if (entry.scopeBinding !== scopeBinding || entry.workspaceId !== registered.workspaceId || entry.path !== registered.path) {
+      Object.assign(entry,{scopeBinding,workspaceId:registered.workspaceId,path:registered.path,cwd:registered.path,previousCwd:undefined,staged:''});
     }
-    const request = {signature,retryRead:false};
+    const request = {signature,scopeBinding,retryRead:false};
     const operation = Promise.resolve().then(async () => {
       guard();
       if (input.command !== undefined) {

@@ -10,6 +10,7 @@ import {TaskRecords} from "../../agent/sessions/task-records.mjs";
 import {createAgentWorkflowContext} from "../../agent/sessions/workflow-context.mjs";
 import {resumeConversationContext} from "../../agent/sessions/conversation-recovery.mjs";
 import {createChatAttachments} from '../../agent/sessions/chat-attachments.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function fixture(t,{state='empty',withTask=true}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-conversation-recovery-')),catalog=new Catalog(root),events=[],calls=[];
@@ -38,6 +39,26 @@ test('verified empty recovery keeps the same workflow, scientific review, assets
  assert.equal(f.catalog.get('conversation-context-history','codex:old').thread.preview,'original metadata');assert.equal(f.records.deleted('codex','old'),true);
  assert.equal(f.hub.codexThreadState('fresh-1').state,'empty');assert.deepEqual(f.calls.map(c=>c.method),['thread/resume','thread/start']);
  assert.equal(f.events.filter(e=>e.method==='studio/conversationContextChanged').length,1);assert.equal(f.workflowContext.current().taskId,before.id);
+});
+
+test('450844b8: recovering an available replacement thread retains the exact durable workflow and never replays a turn',async t=>{
+ await checkGenerated(async ({integer,string,pick,index})=>{
+  const state=pick(['empty','has_turns','unknown']),explicit=state!=='empty';
+  const f=fixture(t,{state});
+  const draft=f.records.read(f.task.id);
+  draft.parameters={temperature:integer(250,450),input:`/fixture/${string('abcdefghijklmnopqrstuvwxyz')}.in`};
+  draft.artifacts=[{id:`earlier-${index}`,kind:pick(['run','cluster-run'])}];
+  draft.review={status:'ready',revision:integer(1,20)};
+  const before=f.records.save(draft);
+  const history=structuredClone(f.catalog.get('thread','old'));
+  const {result}=await f.recover({explicit});
+  assert.equal(result.studioRecovery.status,'recovered');
+  const after=f.records.read(before.id);
+  for(const [field,value] of Object.entries(before))if(!['threadId','updatedAt'].includes(field))assert.deepEqual(after[field],value);
+  assert.equal(after.threadId,result.thread.id);
+  assert.deepEqual(f.catalog.get('conversation-context-history','codex:old').thread,history);
+  assert.deepEqual(f.calls.map(call=>call.method),['thread/resume','thread/start']);
+ });
 });
 for(const state of [null,'unknown','pending','has_turns'])test('missing '+state+' history is not silently replaced',async t=>{
  const f=fixture(t,{state}),before=f.records.read(f.task.id),result=await f.recover();assert.equal(result.result.studioRecovery.status,'required');assert.equal(f.calls.length,1);assert.deepEqual(f.records.read(before.id),before);assert.equal(f.records.deleted('codex','old'),false);
