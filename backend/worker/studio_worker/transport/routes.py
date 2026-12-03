@@ -207,7 +207,8 @@ def dispatch(service, method, path, data, admin=False):
             from studio_worker.compute.cluster import public
             return [public(p) for p in store.list("cluster")]
         if path == "/api/cluster-runs":
-            return [service.clusters.run(r["id"]) for r in _visible_records(store.list("cluster-run"), admin)]
+            from studio_worker.compute.cluster import cluster_run_view
+            return [cluster_run_view(row) for row in _visible_records(store.list("cluster-run"), admin)]
         if path == "/api/cluster-drafts":
             return _visible_records(store.list("cluster-draft"), admin)
         if path == "/api/runs":

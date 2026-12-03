@@ -359,6 +359,13 @@ def public(p):
     return value
 
 
+def cluster_run_view(record):
+    run = dict(record)
+    run["cluster"] = public(run.pop("cluster_snapshot"))
+    run.setdefault("action_revision", 0)
+    return run
+
+
 class SSH:
     def __init__(self, p, auth=None):
         self.p, self.auth = p, auth
@@ -1140,10 +1147,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
             return self.save(self.raw(identifier), **changes)
 
     def run(self, identifier):
-        r = dict(self.raw(identifier))
-        r["cluster"] = public(r.pop("cluster_snapshot"))
-        r.setdefault("action_revision", 0)
-        return r
+        return cluster_run_view(self.raw(identifier))
 
     def validate(self, identifier):
         r = self.raw(identifier)

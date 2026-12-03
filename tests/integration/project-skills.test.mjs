@@ -10,6 +10,52 @@ import {localSkills} from '../../agent/skills/skills.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 const body='---\nname: local-analysis\ndescription: User project analysis instructions\n---\nUse the selected project data only.\n';
 
+test('5d86f0f8: skill catalog and read return the same owned file identity after restart', t=>{
+ const workspace=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-historical-skill-receipt-'));
+ t.after(()=>fs.rmSync(workspace,{recursive:true,force:true}));
+ return checkGenerated(({string,pick,index})=>{
+  const root=path.join(workspace,'cache-'+index);
+  const scope={provider:pick(['codex','deepseek','qwen']),threadId:'chat-'+index,projectId:pick([null,'project-'+index]),checkCurrent:()=>true};
+  const store=()=>new ProjectSkills({root,current:()=>scope});
+  const first=store(),name='skill-'+string('abcdefghijklmnopqrstuvwxyz',4,10),library=pick(['user','current']);
+  const contents=body.replace('local-analysis',name)+`Case ${index}.\n`;
+  const empty=first.call('project_skill_catalog',{scope:library},scope);
+  assert.equal(typeof empty.directory,'string','The catalog includes the selected library directory');
+  assert.equal(path.isAbsolute(empty.directory),true,'The actual selected library has an address before the first save');
+  const write=first.call('write_project_skill',{scope:library,name,body:contents,expected_sha256:null},scope);
+  const restored=store(),catalog=restored.call('project_skill_catalog',{scope:library},scope);
+  const read=restored.call('read_project_skill',{scope:library,name},scope);
+  const stored=path.join(catalog.directory,name,'SKILL.md');
+  assert.equal(empty.directory,catalog.directory);
+  assert.deepEqual([write.path,read.path,read.sha256,read.body],[stored,stored,write.sha256,contents]);
+  assert.equal(fs.readFileSync(stored,'utf8'),contents);
+  assert.deepEqual(catalog.skills.map(row=>[row.name,row.sha256]),[[name,read.sha256]]);
+ });
+});
+
+test('c113f32d: an ordinary skill search identifies bundled and registered entries separately from owned libraries', t=>{
+ const workspace=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-historical-skill-identity-'));
+ t.after(()=>fs.rmSync(workspace,{recursive:true,force:true}));
+ return checkGenerated(({integer,pick,index})=>{
+  const root=path.join(workspace,'case-'+index),publicRoot=path.join(root,'studio skills'),search=path.join(root,'registered');
+  const scope={provider:'codex',threadId:'chat-'+index,projectId:pick([null,'project-'+index]),checkCurrent:()=>true};
+  const store=new ProjectSkills({root:path.join(root,'owned'),bundledRoot:publicRoot,current:()=>scope});
+  const write=(directory,name)=>{
+   const file=path.join(directory,name,'SKILL.md');
+   fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,body.replace('local-analysis',name));
+   return file;
+  };
+  const name='shared-'+integer(2,100),bundled=write(publicRoot,name),registered=write(search,name);
+  store.call('write_project_skill',{scope:'user',name,body:body.replace('local-analysis',name),expected_sha256:null},scope);
+  store.call('write_project_skill',{scope:'current',name,body:body.replace('local-analysis',name),expected_sha256:null},scope);
+  const rows=localSkills(pick([[root,search,publicRoot],[publicRoot,search,root]]),{projectSkills:store,bundledRoot:publicRoot});
+  assert.equal(rows.find(row=>row.path===bundled)?.source,'studio');
+  assert.equal(rows.find(row=>row.path===registered)?.source,'local registry');
+  assert.equal(rows.length,2);
+  assert.equal(store.call('read_project_skill',{scope:'current',name},scope).name,name);
+ });
+});
+
 test('manual skill discovery keeps bundled names separate from personal, project and retired cache directories',t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-library-split-'));
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));

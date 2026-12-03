@@ -1,14 +1,40 @@
+import {isDeepStrictEqual} from 'node:util';
 import {workspaceController} from "./workspaces.mjs";
 import {taskOperation} from "./task-operations.mjs";
 import {saveDeployment,prepareDeployment} from "./task-deployment.mjs";
-import {saveDeploymentDraft,deploymentContext,createDeploymentProject} from "./deployment-state.mjs";
+import {saveDeploymentDraft,deploymentContext,createDeploymentProject,deploymentWorker} from "./deployment-state.mjs";
 import {openDeploymentSession} from "./deployment-session.mjs";
 import {executeTask} from "./task-execution.mjs";
 import {readTaskInput} from "./task-input-preview.mjs";
 import {readTaskPygas,saveTaskPygas,initializeTaskPygas} from "./task-pygas.mjs";
 import {restoreTaskWorker} from "../compute/worker-restore.mjs";
-import {assertTaskWorker,taskWorkerSource} from "../../../contracts/compute/task-worker-binding.mjs";
+import {assertTaskWorker,sameWorkerBinding,taskWorkerSource} from "../../../contracts/compute/task-worker-binding.mjs";
 import {taskForRecordIndex} from "../compute/worker-service-version.mjs";
+
+const WORKSPACE_INDEX='workspace-index';
+
+function workspaceIndexId(workspace){
+  const {workerBinding}=workspace;
+  const source=taskForRecordIndex({workspace}).workerSourceId??[workerBinding.distribution,workerBinding.root];
+  return JSON.stringify(['workspace-source',source,workspace.id]);
+}
+
+function indexedWorkspace(catalog,worker,id){
+  if(!worker.identity)return;
+  let binding;
+  try{binding=deploymentWorker(worker);}catch{
+    if(worker.identity.kind==='ssh')return;
+    // A disconnected legacy local draft can still read its exact saved identity.
+  }
+  const matches=workspace=>workspace?.id===id&&(binding?sameWorkerBinding(workspace.workerBinding,worker):
+    isDeepStrictEqual(workspace.workerBinding,worker.identity));
+  if(binding){
+    const current=catalog.get?.(WORKSPACE_INDEX,workspaceIndexId({id,workerBinding:binding}));
+    if(matches(current))return current;
+  }
+  // Earlier catalogs keyed records by their path. Check the saved owner before reusing one.
+  return catalog.list(WORKSPACE_INDEX).find(matches);
+}
 
 export function createWorkflowDraft({records,catalog,worker,workflowContext,authoringAuthorization},value){
   const selected=workflowContext.current();
@@ -16,7 +42,7 @@ export function createWorkflowDraft({records,catalog,worker,workflowContext,auth
   try{
     let task=records.create(value);
     if(task.workflowVersion===2&&!task.authoring&&task.workspaceChoice===undefined){
-      const workspace=catalog.list('workspace-index').find(item=>item.id===task.projectId&&JSON.stringify(item.workerBinding)===JSON.stringify(worker.identity));
+      const workspace=indexedWorkspace(catalog,worker,task.projectId);
       task.workspaceChoice=workspace?'workspace':'pending';
       if(workspace)task.workspace=workspace;
       task=records.save(task);
@@ -34,7 +60,7 @@ export function registerWorkspaceTaskRoutes({
   handle('task.create',value=>createWorkflowDraft({records,catalog,worker,workflowContext,authoringAuthorization},value));
   const workspaces=()=>workspaceController({
     records,worker,selection:()=>workflowContext.current(),assertIdle,authorization:authoringAuthorization,
-    onBound:workspace=>catalog.put('workspace-index',workspace.workerBinding.distribution+':'+workspace.workerBinding.root+':'+workspace.id,{...workspace,assets:[]}),
+    onBound:workspace=>catalog.put(WORKSPACE_INDEX,workspaceIndexId(workspace),{...workspace,assets:[]}),
     chooseFile,
     refreshContext:async task=>{
       const current=workflowContext.current();

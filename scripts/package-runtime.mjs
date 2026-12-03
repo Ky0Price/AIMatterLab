@@ -93,6 +93,13 @@ export function validateApplicationImports(appDir){
     if(specifier.startsWith('.')||specifier.startsWith('file:')||isBuiltin(specifier)||specifier==='electron')return;
     if(specifier==='original-fs'&&name==='desktop/platform/app-update-transaction.mjs')return;
     if(externalPty&&specifier==='@lydell/node-pty'&&name==='desktop/platform/terminal-service/broker.mjs')return;
+    if(specifier==='#codex-config-toml'&&name==='desktop/platform/codex-env-import.mjs'){
+     const manifest=json(file(appDir,'package.json')),target='./dist/smol-toml/parse.mjs';
+     if(manifest.build?.extraMetadata?.imports?.[specifier]!==target||!manifest.build?.files?.includes('dist/**'))throw Error('Codex TOML parser is missing its packaged import');
+     file(appDir,target);
+     file(appDir,'dist/smol-toml/LICENSE');
+     return;
+    }
     throw Error('Application package requires unstaged bare module '+specifier+' in '+name);
    }
    function checkDynamic(node){

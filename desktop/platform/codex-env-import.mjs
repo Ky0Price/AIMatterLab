@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {parseEnv} from 'node:util';
-import {parse as parseToml} from '../vendor/smol-toml/parse.mjs';
+import {parse as parseToml} from '#codex-config-toml';
 
 const proxyKeys = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'ELECTRON_GET_USE_PROXY']);
 const modes = new Set(['proxy', 'full', 'none', 'cancel']);

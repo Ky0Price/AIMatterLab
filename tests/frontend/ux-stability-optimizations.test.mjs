@@ -4,8 +4,52 @@ import {agentHarness,conversation,memoryStorage} from '../helpers/agent-hooks.mj
 import {createReadingPositions,readingKey} from '../../frontend/features/conversations/reading-position.mjs';
 import {boundJobConversation,createJobConversationLookup} from '../../frontend/app/workspace-shell.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
+import {readSelectedServiceRecords,selectedRecordScope} from '../../frontend/features/runs/selected-service-records.mjs';
+import {messageForItem} from '../../frontend/features/conversations/message-mapping.mjs';
+import {titleReviewPrefix,titleReviewToolName} from '../../contracts/agent/conversation-title.mjs';
 
 const treeNodes=node=>Array.isArray(node)?node.flatMap(treeNodes):node&&typeof node==='object'?[node,...treeNodes(node.props?.children)]:[];
+
+test('e57aa229: fallback record reads are pinned to the verified service even when the selected profile remains the same',()=>checkGenerated(async ({integer,pick,index})=>{
+ const reference={connectionId:'active-'+index,profileId:'profile-'+index,profileVersion:integer(1,80)};
+ const scope=selectedRecordScope({kind:'ssh-connection',...reference},integer(1,90));
+ const sourceId=index.toString(16).padStart(64,'a'),changedId=index.toString(16).padStart(64,'b');
+ const original={...reference,sourceId,sourceKind:'ssh',status:'connected',serviceVersion:pick(['current','different'])};
+ for(const changed of [false,true]){
+  const calls=[];
+  let checks=0;
+  const result=await readSelectedServiceRecords({scope,current:()=>true,readHosted:async ref=>{assert.deepEqual(ref,reference);return null;},
+   readStatus:async()=>++checks===1||!changed?original:{...original,sourceId:changedId},
+   read:async (target,pinnedSource)=>{
+    calls.push([target,pinnedSource]);
+    if(target==='/api/cluster-runs')throw Error('Isolated list unavailable');
+    return [{id:'run-'+index}];
+   }});
+  assert.deepEqual(calls,[['/api/runs',sourceId],['/api/cluster-runs',sourceId]]);
+  if(changed)assert.deepEqual(result,{phase:'unavailable',sourceChanged:true});
+  else{
+   assert.deepEqual([result.phase,result.sourceId,result.serviceVersion],['ready',sourceId,original.serviceVersion]);
+   assert.deepEqual(result.records.map(record=>[record.status,record.value]),[['fulfilled',[{id:'run-'+index}]],['rejected',undefined]]);
+  }
+ }
+}));
+
+test('a66a23d1: restored history omits title-review control blocks and preserves user text and ordinary tool cards',()=>checkGenerated(({string,pick,index})=>{
+ const hex='0123456789abcdef';
+ const uuid=[8,4,4,4,12].map(length=>string(hex,length,length)).join('-');
+ const user=pick(['整理本次结构文件','Keep the latest project summary','核对计算记录'])+' '+index;
+ const fragment=titleReviewPrefix+uuid+' while answering this turn. Internal metadata only.';
+ const datum=text=>({type:'text',text});
+ for(const content of [[datum(user),datum(fragment)],[datum(user+'\n'+fragment)]]){
+  const item=messageForItem({id:'human-'+index,type:'userMessage',content});
+  assert.deepEqual(item,{id:'human-'+index,role:'user',text:user});
+ }
+ const literal=user+'\n'+titleReviewPrefix+'example shown verbatim';
+ assert.equal(messageForItem({id:'literal-'+index,type:'userMessage',content:[datum(literal)]}).text,literal);
+ const toolId='review-'+index;
+ assert.equal(messageForItem({id:toolId,type:'mcpToolCall',tool:titleReviewToolName,status:'completed'}),null);
+ assert.equal(messageForItem({id:toolId,type:'mcpToolCall',tool:'list_environments',status:'completed'}).id,toolId);
+}));
 
 test('collapsed tool groups hoist workflow and run CTAs and error groups auto-open with manual toggle override',async()=>{
  const opened=[];

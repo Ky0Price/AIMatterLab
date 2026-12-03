@@ -108,6 +108,22 @@ test('packaged main, contract, and studio-tool modules cannot acquire unstaged b
  }
 });
 
+test('the Codex TOML import resolves only to the generated parser and license inside the package',t=>{
+ const f=fixture(t),manifest=JSON.parse(fs.readFileSync(path.join(f.root,'package.json'),'utf8'));
+ const source="import {parse} from '#codex-config-toml';", parser='dist/smol-toml/parse.mjs';
+ f.write('desktop/platform/codex-env-import.mjs',source);
+ assert.throws(f.validate,/missing its packaged import/);
+ manifest.build={files:['dist/**'],extraMetadata:{imports:{'#codex-config-toml':'./'+parser}}};
+ f.write('package.json',manifest);
+ assert.throws(f.validate,/Package runtime file missing.*parse\.mjs/);
+ f.write(parser,'export function parse() {}');
+ assert.throws(f.validate,/Package runtime file missing.*LICENSE/);
+ f.write('dist/smol-toml/LICENSE','test fixture license');
+ assert(f.validate().sourceFiles>0);
+ f.write('agent/unrelated.mjs',source);
+ assert.throws(f.validate,/unstaged bare module #codex-config-toml/);
+});
+
 test('new dynamic bare imports and aliased createRequire calls are audited',t=>{
  const f=fixture(t);
  for(const source of ["const value=import('unstaged-dynamic-package');","import {createRequire as factory} from 'node:module'; const load=factory(import.meta.url); load('unstaged-dynamic-package');","const moduleName='unstaged-dynamic-package'; const value=import(moduleName);",...[

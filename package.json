@@ -5,6 +5,9 @@
   "private": true,
   "type": "module",
   "main": "desktop/entry.mjs",
+  "imports": {
+    "#codex-config-toml": "smol-toml"
+  },
   "scripts": {
     "source": "node scripts/source-start.mjs",
     "dev": "node scripts/stage-agents.mjs && node scripts/build-cli-installer.mjs && node scripts/sync-tool-contracts.mjs --check && node scripts/dev.mjs",
@@ -61,6 +64,7 @@
     "electron-builder": "26.15.3",
     "esbuild": "0.25.12",
     "playwright": "1.65.0",
+    "smol-toml": "1.9.1",
     "tar": "7.5.22",
     "typescript": "5.7.3",
     "vite": "6.4.1"
@@ -70,6 +74,11 @@
     "productName": "AIMatterLab",
     "beforeBuild": "scripts/package-runtime.mjs",
     "afterPack": "scripts/workspace-installer-files.mjs",
+    "extraMetadata": {
+      "imports": {
+        "#codex-config-toml": "./dist/smol-toml/parse.mjs"
+      }
+    },
     "directories": {
       "output": "release/v0.2.20"
     },

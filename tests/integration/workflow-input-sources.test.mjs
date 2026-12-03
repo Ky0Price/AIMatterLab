@@ -12,6 +12,8 @@ import {copyProjectInputs} from '../../backend/main/workspace/copy-project-input
 import {createWorkflowInputSources} from '../../backend/main/workspace/workflow-input-sources.mjs';
 import {importTaskAsset} from '../../backend/main/workspace/task-asset-import.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
+import {Catalog} from '../../backend/main/workspace/catalog.mjs';
+import {registerWorkspaceTaskRoutes} from '../../backend/main/workspace/routes.mjs';
 import {workspaceController} from '../../backend/main/workspace/workspaces.mjs';
 import {explicitScientificInputs} from '../../backend/main/workspace/task-authoring.mjs';
 import {readTaskInput} from '../../backend/main/workspace/task-input-preview.mjs';
@@ -157,6 +159,35 @@ test('a real worker attachment retains a manually replaced workflow input while 
  assert.deepEqual((await pending).parameters.files,[current.path,asset.path]);
  assert.equal((await readTaskInput(f.records,f.worker,{taskId:task.id,path:asset.path})).sha256,asset.sha256);
  assert.equal((await readTaskInput(f.records,f.worker,{taskId:task.id,path:current.path})).text,'reviewed replacement');
+});
+
+test('a named workspace from the real WSL service is inherited by the next draft after desktop restart',async t=>{
+ if(windows&&probeWslAccess().status!=='allowed'){t.skip('Run from a Windows account with WSL access');return;}
+ const service=await startWorker(t),directory=await fs.mkdtemp(path.join(os.tmpdir(),'studio-workspace-reopen-'));
+ const worker={connection:{health:{root:service.root}},connectionEpoch:1,
+  identity:{distribution:'Fixture WSL',root:service.root},connectionTarget:{port:8767},request:service.request};
+ let catalog=new Catalog(directory),owner;
+ t.after(async()=>{catalog.db.close();await fs.rm(directory,{recursive:true,force:true});});
+ function main(){
+  const routes=new Map(),records=new TaskRecords(catalog,()=>{});
+  const workflowContext={current:()=>owner,begin:()=>owner,synchronize:async(_,select)=>select('codex',{})};
+  registerWorkspaceTaskRoutes({handle:(name,action)=>routes.set(name,action),catalog,records,worker,workflowContext,
+   agents:{selectContext:async()=>{}},assertIdle(){}});
+  return routes;
+ }
+ let mainRoutes=main();
+ const draft={provider:'codex',threadId:'reopen-workspace',planningMode:true,workflowVersion:2,request:'Preserve the original WSL workspace'};
+ const first=await mainRoutes.get('task.create')(draft);
+ owner={serial:1,taskId:first.id,provider:first.provider,threadId:first.threadId};
+ const original=await mainRoutes.get('workspace.create')({taskId:first.id,name:'Original WSL workspace',directory:'real-workspace-reopen',mode:'copy'});
+ catalog.db.close();catalog=new Catalog(directory);mainRoutes=main();
+ const next=await mainRoutes.get('task.create')({...draft,newWorkflow:true});
+ assert.equal(next.workspaceChoice,'workspace');
+ assert.deepEqual(next.workspace,original.workspace);
+ assert.notEqual(next.id,first.id);
+ const registered=await service.request('POST','/api/studio-workspace/read',{project_id:next.workspace.id});
+ assert.equal(registered.root,next.workspace.root);
+ assert.equal(registered.name,next.workspace.name);
 });
 
 test('a desktop listing approval does not grant reading the listed file or survive a worker change',async t=>{

@@ -43,6 +43,30 @@ function isolatedCatalog(t) {
   };
 }
 
+test('403550fd: repeated catalog operations reuse fixed query plans without changing stored records',t=>{
+ const catalog=isolatedCatalog(t)(),original=catalog.db.prepare;
+ return checkGenerated(({integer,pick,index})=>{
+  const kind='fixture-group-'+index,foreign=kind+'-other';
+  const rows=Array.from({length:integer(3,12)},(_,n)=>({id:String(n).padStart(2,'0'),value:integer(-500,500),label:pick(['sample','样本','fixture'])}));
+  const calls=[];
+  catalog.db.prepare=function(sql){calls.push(sql);return original.call(this,sql);};
+  try{
+   for(const {id,...data} of rows){
+    catalog.put(kind,id,data);
+    catalog.put(foreign,id,{...data,value:data.value+1});
+    assert.deepEqual(catalog.get(kind,id),data);
+   }
+   const byId=(left,right)=>left.id.localeCompare(right.id);
+   assert.deepEqual(catalog.list(kind).sort(byId),rows);
+   assert.deepEqual(catalog.keys(kind).sort(),rows.map(row=>row.id));
+   for(const {id} of rows.filter((_,i)=>i%2===0))catalog.remove(kind,id);
+   assert.deepEqual(catalog.list(kind).sort(byId),rows.filter((_,i)=>i%2!==0));
+   assert.deepEqual(catalog.list(foreign).sort(byId),rows.map(row=>({...row,value:row.value+1})));
+   assert.equal(calls.length,0,'fixed statements do not recompile as the catalog grows');
+  }finally{catalog.db.prepare=original;}
+ });
+});
+
 test('1c9dc2e1: an inherited workspace lets its conversation save an isolated draft after scope checks', async t => {
   const open = isolatedCatalog(t), events = [];
   const records = new TaskRecords(open(), event => events.push(event));

@@ -52,14 +52,14 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-12-03T12:16:46.281Z",
+    "observed_at": "2026-12-03T14:17:52.065Z",
     "rule_input_sha256": "be667f33e53ab556fe0a17a833c3f2fbfc270b109bc1a7de7068fc460527124f",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "b15fce8ad009808d02c79dfd5125d7e0513435df6b9613ed30a0eeb6bbfd28ce",
-        "bytes": 108942,
+        "sha256": "ea64d8760f2f51cd19cea8f36e4948f7636351b9467a01cc2c631de195350cad",
+        "bytes": 109008,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
@@ -72,52 +72,52 @@
             331
           ],
           [
-            425,
-            466
+            432,
+            473
           ],
           [
-            602,
-            706
+            609,
+            713
           ],
           [
-            771,
-            812
+            778,
+            819
           ],
           [
-            963,
-            988
+            970,
+            995
           ],
           [
-            1022,
-            1030
+            1029,
+            1037
           ],
           [
-            1148,
-            1182
+            1152,
+            1186
           ],
           [
-            1198,
-            1258
+            1202,
+            1262
           ],
           [
-            1259,
-            1410
+            1263,
+            1414
           ],
           [
-            1412,
-            1490
+            1416,
+            1494
           ],
           [
-            1492,
-            1553
+            1496,
+            1557
           ],
           [
-            1680,
-            1727
+            1684,
+            1731
           ],
           [
-            1754,
-            1778
+            1758,
+            1782
           ]
         ],
         "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes exact project/key draft replay, the private-source copy gate, the request-owned poll token and the locked observation result.",

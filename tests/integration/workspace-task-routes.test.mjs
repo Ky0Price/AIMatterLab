@@ -60,6 +60,42 @@ function workflowFixture(persistentCatalog){
   return {...harness,records,task,worker,calls,events};
 }
 
+const sharedWorkspaceId='workspace-shared-source';
+const sharedWorkerRoot='/fixture/data';
+const sshWorkspaceIdentity={kind:'ssh',version:3,profileId:'original-profile',profileVersion:1,
+  hostIdentity:{hostname:'host.fixture',uid:1000,machineId:'fixture-machine'},root:sharedWorkerRoot,
+  runtime:`${sharedWorkerRoot}/runtimes/01234567890123456789`,runtimeId:'01234567890123456789',connectionId:'login-original'};
+
+function workspaceSource(identity,title,port=8767){
+  const workspace={id:sharedWorkspaceId,name:title,root:`${sharedWorkerRoot}/projects/${sharedWorkspaceId}/inputs`,directories:['reports'],asset_mode:'copy',assets:[]};
+  const health={root:identity.root,...identity.kind==='ssh'?{ssh_service:true,hostIdentity:identity.hostIdentity,runtime:identity.runtime}:{}};
+  const worker={identity,connection:{health},connectionEpoch:1,connectionTarget:{port},async request(method,route,body){
+    assert.equal(method,'POST');assert.equal(body.project_id,workspace.id);
+    if(route==='/api/studio-workspace/read')return structuredClone(workspace);
+    if(route==='/api/authoring/context')return {project:{id:workspace.id,authoring_only:true},input_root:workspace.root,environment_id:'fixture-python',imports:[]};
+    throw Error('Unexpected workspace route '+route);
+  }};
+  return {worker,workspace};
+}
+
+function openWorkspaceRoutes(catalog,worker){
+  const records=new TaskRecords(catalog,()=>{});
+  let current;
+  const workflowContext={current:()=>current,begin:()=>current,synchronize:async(_ticket,select)=>select('codex',{})};
+  const routes=mainRoutes({records,catalog,worker,workflowContext,agents:{active:'codex',selectContext:async()=>{}}});
+  return {records,...routes,useTask(task){current={serial:1,taskId:task.id,provider:task.provider,threadId:task.threadId};}};
+}
+
+async function createWorkspaceDraft(desktop,threadId,newWorkflow=false){
+  return desktop.invoke('task.create',{provider:'codex',threadId,newWorkflow,planningMode:true,workflowVersion:2,request:'Registered test workspace'});
+}
+
+async function indexWorkspace(desktop,threadId){
+  const task=await createWorkspaceDraft(desktop,threadId);
+  desktop.useTask(task);
+  return desktop.invoke('workspace.select',{taskId:task.id,workspaceId:sharedWorkspaceId});
+}
+
 test('registered workspace/task operations keep the actual main sender and shutdown boundary',async()=>{
   const f=fixture();assert.equal(f.handlers.size,24);assert(f.handlers.has('studio:task.roadmap.edit'));
   for(const changed of [
@@ -79,6 +115,79 @@ test('task creation binds only a workspace registered for the actual original wo
   const other=fixture({workspaceIdentity:{distribution:'Other',root:'/other'}}),pending=await other.invoke('task.create',{projectId:'project'});
   assert.equal(pending.workspaceChoice,'pending');assert(!pending.workspace);
   const legacy=fixture({taskVersion:1});assert.equal((await legacy.invoke('task.create',{projectId:'project'})).workflowVersion,1);assert.equal(legacy.saved.length,0);
+});
+
+test('the same registered workspace ID cannot replace another saved SSH source',async t=>{
+  const distinct=[
+    ['profile',identity=>{identity.profileId='second-profile';}],
+    ['profile version',identity=>{identity.profileVersion++;}],
+    ['account',identity=>{identity.hostIdentity.uid++;}],
+    ['host',identity=>{identity.hostIdentity.hostname='secondary.fixture';identity.hostIdentity.machineId='other-machine';}],
+    ['runtime',identity=>{identity.runtimeId='00000000000000000000';identity.runtime=`${sharedWorkerRoot}/runtimes/${identity.runtimeId}`;}],
+  ];
+  for(const [source,change] of distinct)for(const reverse of [false,true]){
+    await t.test(`${source}, ${reverse?'reverse':'forward'} arrival`,async child=>{
+      const directory=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-source-index-'));
+      const connections=[new Catalog(directory),new Catalog(directory)];
+      child.after(()=>{for(const catalog of connections)catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+      const other=structuredClone(sshWorkspaceIdentity);change(other);
+      const workers=[workspaceSource(structuredClone(sshWorkspaceIdentity),'First workspace').worker,workspaceSource(other,'Second workspace').worker];
+      const desktops=workers.map((worker,index)=>openWorkspaceRoutes(connections[index],worker));
+      const saved=[];
+      for(const index of reverse?[1,0]:[0,1])saved[index]=await indexWorkspace(desktops[index],`thread-${index}`);
+      const reopened=new Catalog(directory);connections.push(reopened);
+      const entries=reopened.list('workspace-index');
+      assert.equal(entries.length,2);
+      for(const [index,worker] of workers.entries()){
+        const desktop=openWorkspaceRoutes(reopened,worker);
+        const created=await createWorkspaceDraft(desktop,`thread-${index}`,true);
+        assert.equal(created.workspaceChoice,'workspace');
+        assert.deepEqual(created.workspace,saved[index].workspace);
+      }
+    });
+  }
+});
+
+test('fresh drafts reuse the saved workspace through SSH relogin and WSL port metadata',async t=>{
+  for(const kind of ['ssh','wsl'])await t.test(kind,async child=>{
+    const directory=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-relogin-'));
+    const catalog=new Catalog(directory);
+    child.after(()=>{catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+    const identity=kind==='ssh'?structuredClone(sshWorkspaceIdentity):{distribution:'Fixture Linux',root:sharedWorkerRoot};
+    const {worker}=workspaceSource(identity,kind+' workspace');
+    const original=await indexWorkspace(openWorkspaceRoutes(catalog,worker),'thread');
+    if(kind==='ssh'){
+      worker.identity={...worker.identity,connectionId:'second-login',sessionId:'current-session'};
+      worker.connectionTarget={port:8721};worker.connectionEpoch++;
+    }
+    const next=await createWorkspaceDraft(openWorkspaceRoutes(catalog,worker),'thread',true);
+    assert.equal(next.workspaceChoice,'workspace');
+    assert.deepEqual(next.workspace,original.workspace);
+    if(kind==='wsl'){
+      worker.connectionTarget={port:9001};
+      const other=await createWorkspaceDraft(openWorkspaceRoutes(catalog,worker),'thread',true);
+      assert.equal(other.workspaceChoice,'pending');
+      assert.equal(other.workspace,undefined);
+    }
+  });
+});
+
+test('legacy workspace indexes retain their binding and require current SSH verification',async t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-legacy-owner-'));
+  const catalog=new Catalog(directory);
+  t.after(()=>{catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+  const {connectionId,...identity}={...sshWorkspaceIdentity,version:2};
+  const {worker,workspace}=workspaceSource(identity,'Legacy SSH workspace');
+  const saved={...workspace,workerBinding:identity};
+  catalog.put('workspace-index',`undefined:${identity.root}:${workspace.id}`,saved);
+  const initial=openWorkspaceRoutes(catalog,worker);
+  initial.records.remember({provider:'codex',threadId:'legacy',projectId:workspace.id,name:'Legacy owner'});
+  assert.deepEqual((await createWorkspaceDraft(initial,'legacy')).workspace,saved);
+  worker.connection.health={...worker.connection.health,hostIdentity:{...worker.connection.health.hostIdentity,uid:2000}};
+  const changed=await createWorkspaceDraft(openWorkspaceRoutes(catalog,worker),'legacy',true);
+  assert.equal(changed.workspaceChoice,'pending');
+  assert.equal(changed.workspace,undefined);
+  assert.deepEqual(catalog.list('workspace-index'),[saved]);
 });
 
 test('list/read/edit retain existing record behavior without dispatching worker or creating a run',async()=>{
