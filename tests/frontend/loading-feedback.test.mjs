@@ -1,4 +1,4 @@
-import {fixtureControlModule,fixtureTreeNodes as nodes,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
+import {fixtureStateHooks,fixtureControlModule,fixtureTreeNodes as nodes,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,8 +8,7 @@ import {registerManagedRunRecords} from '../../desktop/platform/managed-run-reco
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 function mount(file,initial,dispatch=async()=>{}){
  const hooks=[],effects=[],timers=new Map(),calls=[],errors=[];let cursor=0,dirty=false,tree,props=initial,disposed=false,now=100000,timerId=0;
- const useState=initial=>{const i=cursor++;hooks[i]??={value:typeof initial==='function'?initial():initial};return [hooks[i].value,value=>{const next=typeof value==='function'?value(hooks[i].value):value;if(!Object.is(next,hooks[i].value)){hooks[i].value=next;dirty=true;}}];};
- const useRef=initial=>{const i=cursor++;return hooks[i]??(hooks[i]={current:initial});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;});
  const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((value,j)=>!Object.is(value,old.deps[j]))){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
  const jsx=(type,props)=>({type,props});
  const api=async(method,target,data,_scope,expectedSourceId)=>{calls.push({method,target,data,expectedSourceId});return dispatch(target,data);};

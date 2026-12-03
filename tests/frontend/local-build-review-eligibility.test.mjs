@@ -1,4 +1,4 @@
-import {fixtureControlModule,fixtureNotice,loadFrontendI18n,fixtureTreeNodes as flatten,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
+import {fixtureStateHooks,fixtureControlModule,fixtureNotice,loadFrontendI18n,fixtureTreeNodes as flatten,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
 import {workflowExperienceEnvironment} from '../helpers/workflow-experience-components.mjs';
 import {frontendSource} from "../helpers/frontend-source-paths.mjs";
 import test from 'node:test';
@@ -55,8 +55,7 @@ const actualTaskHasComposition=new Function(compile(hasCompositionSource+'; retu
 function harness(file,{task,language='zh-CN',api}={}){
  const hooks=[],effects=[],calls=[],reviews=[];let cursor=0,dirty=false,tree,props,alive=true;
  const values=new Map([['studio.language',language]]),storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};
- const useState=initial=>{const i=cursor++;if(!hooks[i])hooks[i]={value:typeof initial==='function'?initial():initial};return [hooks[i].value,next=>{const value=typeof next==='function'?next(hooks[i].value):next;if(!Object.is(value,hooks[i].value)){hooks[i].value=value;dirty=true;}}];};
- const useRef=initial=>{const i=cursor++;return hooks[i]??(hooks[i]={current:initial});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;});
  const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||!deps||deps.some((value,k)=>!Object.is(value,old.deps?.[k]))){const h={deps,cleanup:old?.cleanup};hooks[i]=h;effects.push(()=>{h.cleanup?.();h.cleanup=fn();});}};
  const jsx=(type,props)=>type===fixtureNotice?type(props):({type,props});
  const i18n={exports:loadFrontendI18n(storage)};

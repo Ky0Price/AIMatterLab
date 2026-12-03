@@ -1,6 +1,7 @@
 import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {checkGenerated} from '../tests/helpers/historical-properties.mjs';
 
 export async function frontendWorkflowExperienceCases({check,out}){
  const snapshot=(page,name)=>page.screenshot({path:path.join(out,name+'.png'),fullPage:true});
@@ -58,6 +59,92 @@ export async function frontendWorkflowExperienceCases({check,out}){
   assert.equal(await page.evaluate(()=>window.__test.selectedRun),'original-md-run');
   assert.deepEqual(await page.evaluate(()=>window.__test.calls),[{method:'task.roadmap.list',data:{taskId:'fixture'}}]);
   await snapshot(page,'roadmap-per-port-and-consumption-receipt');
+ });
+ await check('workflow-experience-roadmap-late-history-keeps-confirmed-receipt',async page=>{
+  await page.evaluate(async()=>{
+   const {default:Panel}=await import('/frontend/features/workflows/RoadmapExecutionPanel.tsx');
+   const {setLanguage}=await import('/frontend/ui/i18n.ts');
+   setLanguage('en');
+   window.roadmapHistoryProperty=async({index,retry,lateError,otherCount})=>{
+    const taskId='workflow-'+index,reads=[],calls=[];
+    const execution='execution-'+index,sha='f'.repeat(64);
+    const record=(id,job,owner=taskId)=>({task_id:owner,id,confirmed_at:1,snapshot_sha256:sha,status:'succeeded',goals:[],
+     nodes:{compute:{status:'passed',run_id:job,job_id:job}}});
+    const others=Array.from({length:otherCount},(_,offset)=>record('other-'+offset,'other-job-'+offset));
+    const prior=record(execution,'old-job'),confirmed=record(execution,'confirmed-job'),observed=record(execution,'observed-job');
+    const gate=Promise.withResolvers();
+    window.studio.invoke=(method,data)=>{
+     calls.push({method,data});
+     if(method==='task.roadmap.list'){const pending=Promise.withResolvers();reads.push(pending);return pending.promise;}
+     if(method==='task.roadmap.preview')return Promise.resolve({snapshot_sha256:sha,...retry?{retry_receipt:execution}:{},
+      snapshot:{task_id:taskId,name:'Saved workflow',original_request:'Analyze saved data',target:{project_id:'fixture',environment_id:'fixture',gpu:0,max_seconds:30},initial:{},steps:[],goals:[]}});
+     if(method==='task.roadmap.confirm')return gate.promise;
+     return Promise.reject(Error('Unexpected fixture IPC '+method));
+    };
+    const render=owner=>window.renderWithProviders(React.createElement(Panel,{key:taskId,taskId:owner,revision:owner,
+     connected:true,disabled:false,configured:true,defaultEnvironment:'fixture',environments:[],nodes:[],onRun(){}}));
+    const panel=()=>document.querySelector('[data-testid="roadmap-execution"]');
+    const historyAction=()=>panel().querySelector(':scope > section > .roadmap-receipt-heading > button');
+    const receiptButtons=()=>Array.from(panel().querySelectorAll('.roadmap-receipt-heading button.text-button'),button=>button.textContent);
+    async function until(predicate,label){
+     const limit=performance.now()+3000;
+     while(!predicate()){
+      if(performance.now()>limit)throw Error('Waiting for '+label);
+      await new Promise(requestAnimationFrame);
+     }
+    }
+    async function click(selector){
+     await until(()=>panel()?.querySelector(selector),'control '+selector);
+     panel().querySelector(selector).click();
+    }
+    const displayed=()=>({rows:receiptButtons(),historyError:!!panel().querySelector('[role="alert"]')});
+    render(taskId);
+    await until(()=>panel()&&!panel().open,'fresh closed panel');
+    await click(':scope > summary');
+    await until(()=>reads.length===1,'initial history');
+    reads[0].resolve(retry?[prior,...others]:others);
+    await until(()=>receiptButtons().length===otherCount+Number(retry),'saved history rows');
+    await click('[data-testid="roadmap-preview"]');
+    await until(()=>reads.length===2,'history request started by preview');
+    await click('[data-testid="roadmap-confirm"]');
+    await until(()=>calls.some(({method})=>method==='task.roadmap.confirm'),'confirm request');
+    // Resolve in the same browser turn, before React can run the replacement history effect.
+    gate.resolve(confirmed);
+    if(lateError)reads[1].reject(Error('Late previous read failed'));
+    else reads[1].resolve(retry?[prior,...others]:others);
+    await until(()=>reads.length===3,'refresh of confirmed execution');
+    const afterConfirm=displayed();
+    reads[2].reject(Error('Current history is temporarily unavailable'));
+    await until(()=>displayed().historyError,'current history failure');
+    const afterFailure=displayed();
+    historyAction().click();
+    await until(()=>reads.length===4,'manual retry');
+    reads[3].resolve([observed,...others]);
+    await until(()=>receiptButtons()[0]==='observed-job','fresh history');
+    const afterRetry=displayed();
+    historyAction().click();
+    await until(()=>reads.length===5,'pending read from previous scope');
+    render('next-'+taskId);
+    await until(()=>reads.length===6,'read from new scope');
+    reads[5].resolve([record('new-scope','new-scope-job','next-'+taskId)]);
+    await until(()=>receiptButtons()[0]==='new-scope-job','new scope receipt');
+    reads[4].resolve([prior,...others]);
+    await new Promise(requestAnimationFrame);
+    return {afterConfirm,afterFailure,afterRetry,afterSwitch:displayed(),calls};
+   };
+  });
+  await checkGenerated(async({index,integer,pick})=>{
+   const retry=pick([false,true]),lateError=index%2!==0,otherCount=integer(1,4);
+   const result=await page.evaluate(values=>window.roadmapHistoryProperty(values),{index,retry,lateError,otherCount});
+   const others=Array.from({length:otherCount},(_,offset)=>'other-job-'+offset);
+   assert.deepEqual(result.afterConfirm,{rows:['confirmed-job',...others],historyError:false});
+   assert.deepEqual(result.afterFailure,{rows:['confirmed-job',...others],historyError:true});
+   assert.deepEqual(result.afterRetry,{rows:['observed-job',...others],historyError:false});
+   assert.deepEqual(result.afterSwitch,{rows:['new-scope-job'],historyError:false});
+   assert.deepEqual(result.calls.filter(({method})=>method==='task.roadmap.confirm'),[{
+    method:'task.roadmap.confirm',data:{taskId:'workflow-'+index,snapshotSha256:'f'.repeat(64),environments:{},...retry?{retryReceipt:'execution-'+index}:{}},
+   }]);
+  });
  });
  await check('workflow-experience-entry-summary-direct-field-and-review-links',async page=>{
   await page.evaluate(async()=>{

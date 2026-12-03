@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import {compileFixtureComponent,fixtureNotice,loadOperationDiagnostics,fixtureTreeNodes as all} from './frontend-component-loader.mjs';
+import {fixtureStateHooks,compileFixtureComponent,fixtureNotice,loadOperationDiagnostics,fixtureTreeNodes as all} from './frontend-component-loader.mjs';
 import * as workerJobFormat from '../../contracts/compute/worker-job-format.mjs';
 const compile=file=>compileFixtureComponent(fs.readFileSync(file,'utf8'));
 const helper={exports:{}};new Function('module','exports',compile(new URL('../../frontend/features/compute/ssh-connection-types.ts',import.meta.url)))(helper,helper.exports);
@@ -10,8 +10,7 @@ const fixtureEmptyState=({title,body,action,...props})=>({type:'div',props:{...p
 const fixtureLoadingState=({busy=true,label,...props})=>busy?{type:'span',props:{...props,children:label}}:null;
 export function sshUiHarness(file,{props={},invoke}={}){
  const hooks=[],effects=[],calls=[],events=[],errors=[],toasts=[],timers=new Map();let nextTimer=0,cursor=0,dirty=false,disposed=false,tree,currentProps=props;
- const useState=initial=>{const id=cursor++;hooks[id]??={value:typeof initial==='function'?initial():initial};return [hooks[id].value,next=>{const value=typeof next==='function'?next(hooks[id].value):next;if(!Object.is(value,hooks[id].value)){hooks[id].value=value;dirty=true;}}];};
- const useRef=initial=>{const id=cursor++;return hooks[id]??={current:initial};};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;});
  const useEffect=(fn,deps)=>{const id=cursor++,old=hooks[id];if(!old||!deps||deps.some((value,index)=>!Object.is(value,old.deps[index]))){const entry={deps,cleanup:old?.cleanup};hooks[id]=entry;effects.push(()=>{entry.cleanup?.();entry.cleanup=fn();});}};
  const jsx=(type,props)=>[fixtureNotice,fixtureEmptyState,fixtureLoadingState].includes(type)?type(props):({type,props}),module={exports:{}};
  const call=async(method,data)=>{calls.push({method,data});if(method==='diagnostics.frontendError')return {reference:version+'@'+data.edgeId,recorded:true};return invoke(method,data);};

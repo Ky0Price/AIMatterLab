@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createRoadmapController} from '../../backend/main/workspace/roadmap-execution.mjs';
+import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {assertRendererWorkerRoute,assertWorkerRoute} from '../../contracts/transport-policy.mjs';
 import {wslSourceId} from '../../backend/main/compute/worker-service-version.mjs';
 
-function fixture(){
+function fixture({catalog,completed}={}){
  const hash='a'.repeat(64),workerBinding={distribution:'Fixture',root:'/worker',port:8999};
  const health={root:'/worker',name:'gpu-sampling-studio',roadmap_execution_schema:1};
  const owner={provider:'codex',threadId:'thread',taskId:'task',serial:1};
@@ -23,17 +27,58 @@ function fixture(){
   if(route.endsWith('/status'))return hooks.status?hooks.status():structuredClone(state);
   if(route.endsWith('/preview')||route.endsWith('/snapshot'))return {snapshot_sha256:hooks.preview(),snapshot:hooks.snapshot?.()||{task_id:task.id},...hooks.retryReceipt?{retry_receipt:hooks.retryReceipt}:{}};
   if(route.endsWith('/list'))return hooks.states();
-  if(route.endsWith('/confirm'))return structuredClone(state);
+  if(route.endsWith('/confirm'))return hooks.confirmed?hooks.confirmed():structuredClone(state);
   assert.fail(route);
  };
  const controller=createRoadmapController({worker,current:()=>owner,getTask:id=>id===task.id?task:null,
   getSettings:()=>({distribution:'Fixture',workerRoot:'/worker',workerPort:8999}),assertIdle:()=>{},
-  catalog:{get:(kind,id)=>index.get(kind==='roadmap-execution-index'?id:kind+':'+id),put:(_kind,id,data)=>index.set(id,structuredClone(data)),list:kind=>kind==='roadmap-execution-index'?[...index.values()]:hooks.attempts||[]},
+  catalog:catalog??{get:(kind,id)=>index.get(kind==='roadmap-execution-index'?id:kind+':'+id),put:(_kind,id,data)=>index.set(id,structuredClone(data)),list:kind=>kind==='roadmap-execution-index'?[...index.values()]:hooks.attempts||[]},
   sources:()=>hooks.sources(),sessionWorkspace:task=>hooks.sessionWorkspace(task),
-  allocateWorkspace:(...args)=>hooks.allocateWorkspace(...args),confirm:(...args)=>hooks.confirm(...args)});
+  allocateWorkspace:(...args)=>hooks.allocateWorkspace(...args),confirm:(...args)=>hooks.confirm(...args),completed});
  const request={taskId:'task',environments:{md:'per-node'}};
  return {controller,worker,owner,task,request,approval:{...request,snapshotSha256:hash},state,hooks,calls,index};
 }
+
+test('a delayed roadmap reply cannot replace a newer execution observation',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'roadmap-observation-order-'));
+ const catalog=new Catalog(root),reader=new Catalog(root),namespace='roadmap-execution-index';
+ t.after(()=>{reader.db.close();catalog.db.close();rmSync(root,{recursive:true,force:true});});
+ const transitions=[['running','passed'],['unknown','failed'],['failed','running']];
+ for(const [olderStatus,newerStatus] of transitions)for(const newerOperation of ['list','confirm'])for(const olderFinishesFirst of [false,true]){
+  await t.test(`${olderStatus} to ${newerStatus} via ${newerOperation}, older finishes first=${olderFinishesFirst}`,async()=>{
+   const delivered=[],f=fixture({catalog,completed:(_,row)=>delivered.push([row.id,row.status])});
+   const {controller,hooks,state,request,approval}=f;
+   catalog.remove(namespace,state.id);
+   const distinctDigest='b'.repeat(64),distinct={...state,status:'passed',snapshot_sha256:distinctDigest,
+    id:createHash('sha256').update(JSON.stringify([state.task_id,distinctDigest])).digest('hex')};
+   catalog.remove(namespace,distinct.id);
+   const older={...state,status:olderStatus},newer={...state,status:newerStatus};
+   const oldRead=Promise.withResolvers(),newRead=Promise.withResolvers();
+   const oldEntered=Promise.withResolvers(),newEntered=Promise.withResolvers();
+   let calls=0;
+   hooks.states=()=>{
+    if(!calls++){oldEntered.resolve();return oldRead.promise;}
+    newEntered.resolve();return newRead.promise;
+   };
+   hooks.confirmed=()=>{newEntered.resolve();return newRead.promise;};
+   const first=controller.list({taskId:request.taskId});
+   await oldEntered.promise;
+   const retry=newerStatus==='running';
+   if(retry)hooks.retryReceipt='c'.repeat(64);
+   const second=newerOperation==='list'?controller.list({taskId:request.taskId}):
+    controller.confirm({...approval,...retry?{retryReceipt:hooks.retryReceipt}:{}},{});
+   await newEntered.promise;
+   const finishOld=()=>oldRead.resolve([older,distinct]);
+   const finishNew=()=>newRead.resolve(newerOperation==='list'?[newer]:newer);
+   if(olderFinishesFirst){finishOld();await first;finishNew();await second;}
+   else {finishNew();await second;finishOld();await first;}
+   assert.equal(reader.get(namespace,state.id).observation.status,newerStatus);
+   assert.equal(reader.get(namespace,distinct.id).observation.status,'passed');
+   const deliveredForRun=delivered.filter(([id])=>id===state.id).map(([,status])=>status);
+   assert.deepEqual(deliveredForRun,olderFinishesFirst?[olderStatus,newerStatus]:[newerStatus]);
+  });
+ }
+});
 
 function evidenceFixture(){
  const f=fixture(),{state,hooks,index,task}=f,hash='b'.repeat(64),input='c'.repeat(64);

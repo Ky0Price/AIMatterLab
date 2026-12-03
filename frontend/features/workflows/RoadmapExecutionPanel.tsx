@@ -88,7 +88,7 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
  const overrides=Object.fromEntries(Object.entries(selected).filter(([key,id])=>id&&nodes.some(node=>node.id===key)));
  const scope=JSON.stringify([taskId,revision,connected,overrides,toolSetupRevision]),owner=useRef(scope);owner.current=scope;
  const evidencePreview=useRef<{scope:string;result:RoadmapPreview}|null>(null);
- const historyScope=useRef('');
+ const historyScope=useRef(''),historyRead=useRef(0);
  const observePreview=evidencePreview.current?.scope===scope;
  const live=useRef(true),operation=useRef(false),root=useRef<HTMLDetailsElement>(null);
  useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
@@ -117,17 +117,25 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
   const frame=requestAnimationFrame(()=>root.current?.querySelector('summary')?.focus());
   return ()=>cancelAnimationFrame(frame);
  },[focusKey]);
+ function refreshHistory(){
+  // Invalidate the pending list before React starts the replacement effect.
+  historyRead.current++;
+  setReload(value=>value+1);
+ }
  useEffect(()=>{
   if((!open&&!observePreview)||!canReadHistory){setHistoryPending(false);return;}
   let disposed=false,timer:ReturnType<typeof setTimeout>|undefined;
   async function read(){
+   if(disposed||owner.current!==scope)return;
+   const generation=++historyRead.current;
+   const current=()=>!disposed&&owner.current===scope&&historyRead.current===generation;
    setHistoryError('');setHistoryPending(true);
    try{
     const rows=await request('task.roadmap.list',{taskId});
-    if(disposed||owner.current!==scope)return;historyScope.current=scope;setHistory(rows);
-    if(rows.some(row=>row.status==='running'||row.status==='unknown'))timer=setTimeout(read,3000);
-   }catch(e){if(!disposed)setHistoryError(String((e as Error).message||e));}
-   finally{if(!disposed)setHistoryPending(false);}
+    if(!current())return;historyScope.current=scope;setHistory(rows);
+    if(rows.some(row=>row.status==='running'||row.status==='unknown'))timer=setTimeout(()=>{if(current())void read();},3000);
+   }catch(e){if(current())setHistoryError(String((e as Error).message||e));}
+   finally{if(current())setHistoryPending(false);}
   }
   void read();return()=>{disposed=true;if(timer)clearTimeout(timer);};
  },[scope,taskId,open,observePreview,connected,canReadHistory,reload]);
@@ -138,7 +146,7 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
    if(!submit){evidencePreview.current=null;onEvidence?.({});}
    if(submit&&review){
     const row=await request('task.roadmap.confirm',{taskId,snapshotSha256:review.snapshot_sha256,environments:overrides,...review.retry_receipt?{retryReceipt:review.retry_receipt}:{}});
-    if(live.current&&expected===owner.current&&row){setHistory(previous=>[row,...(previous||[]).filter(value=>value.id!==row.id)]);setReview(null);setReload(x=>x+1);}
+    if(live.current&&expected===owner.current&&row){refreshHistory();setHistory(previous=>[row,...(previous||[]).filter(value=>value.id!==row.id)]);setReview(null);}
    }else{
     const value=await request('task.roadmap.preview',{taskId,environments:overrides});if(live.current&&expected===owner.current){
      if('snapshot' in value)evidencePreview.current={scope:expected,result:value};
@@ -147,7 +155,7 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
      else{setMissing([]);setReview(value);onMissingToolQuestion?.();}
     }
    }
-  }catch(e){if(live.current&&expected===owner.current){setReview(null);setError(String((e as Error).message||e));setReload(x=>x+1);}}
+  }catch(e){if(live.current&&expected===owner.current){setReview(null);setError(String((e as Error).message||e));refreshHistory();}}
   finally{operation.current=false;if(live.current)setBusyAction(null);}
  }
  return <Disclosure className="card roadmap-execution" ref={root} open={open} onToggle={e=>setOpen(e.currentTarget.open)} data-testid="roadmap-execution" summary={<>{t('执行整张流程图')}</>}>
@@ -163,7 +171,7 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
   {review&&<Snapshot review={review}/>}
   {open&&<section aria-label={t('执行记录')}>
   <div className="roadmap-receipt-heading"><h3>{t('执行记录')}</h3>
-   <Button size="sm" loading={historyPending} disabled={!canReadHistory||busy} onClick={()=>setReload(x=>x+1)}>{t(historyPending?'正在读取执行回执…':historyError?'重试读取回执':'刷新回执')}</Button>
+   <Button size="sm" loading={historyPending} disabled={!canReadHistory||busy} onClick={refreshHistory}>{t(historyPending?'正在读取执行回执…':historyError?'重试读取回执':'刷新回执')}</Button>
   </div>
   {historyError&&<ErrorState title={t('暂时无法读取执行回执')} retained={history?.length?t('保留上次读取的执行回执。'):undefined} details={<pre>{historyError}</pre>}/>}
   {history?.map(row=><section className="roadmap-receipt" key={row.id} aria-label={t('执行回执')} data-guide-target="roadmap-results"><h4>{stateText(row.status)} · {row.id.slice(0,12)}</h4>

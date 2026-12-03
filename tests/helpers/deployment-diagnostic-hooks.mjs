@@ -1,6 +1,6 @@
 // Actual DeploymentPanel hooks with controlled promises; no worker/model/UI process.
 import fs from 'node:fs';
-import {compileFixtureComponent,fixtureControlModule,fixtureNotice,loadOperationDiagnostics,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
+import {fixtureStateHooks,compileFixtureComponent,fixtureControlModule,fixtureNotice,loadOperationDiagnostics,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
 import ts from 'typescript';
 import * as deployment from "../../contracts/compute/deployment.mjs";
 import * as taskFields from '../../contracts/workflows/task-fields.mjs';
@@ -32,8 +32,7 @@ export function deploymentHarness({initial=deploymentFixture(),override,properti
  const environments=[{id:'env-A',name:'Research environment A',executables:{python:'/fixture/A'}},{id:'env-B',name:'Research environment B',executables:{python:'/fixture/B'}}],project={id:'project',name:'Compute project',policy:{engines:['pydyn.md'],environments:['env-A','env-B'],gpus:[0],max_seconds:3600}};
  const props={task:structuredClone(initial.task),worker:true,projects:[project],environments,onTask(){},onRun(){},onError:error=>externalErrors.push(error),onRefresh:async()=>{refreshes++;if(servers.has(props.task.id)){props.task=structuredClone(servers.get(props.task.id));dirty=true;}}};
  Object.assign(props,properties);
- const useState=initial=>{const i=cursor++;if(!hooks[i])hooks[i]={value:typeof initial==='function'?initial():initial};return [hooks[i].value,next=>{const value=typeof next==='function'?next(hooks[i].value):next;if(!Object.is(value,hooks[i].value)){hooks[i].value=value;dirty=true;}}];};
- const useRef=initial=>{const i=cursor++;return hooks[i]??(hooks[i]={current:initial});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;});
  const useMemo=(fn,deps)=>{const i=cursor++;if(!hooks[i]||deps.some((v,j)=>!Object.is(v,hooks[i].deps[j])))hooks[i]={value:fn(),deps};return hooks[i].value;};
  const useEffect=(fn,deps)=>{const i=cursor++,previous=hooks[i];if(!previous||!deps||deps.some((v,j)=>!Object.is(v,previous.deps?.[j]))){const value={deps,cleanup:previous?.cleanup};hooks[i]=value;effects.push(()=>{value.cleanup?.();value.cleanup=fn();});}};
  const standard=async(method,data)=>{

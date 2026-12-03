@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {deferred} from './agent-hooks.mjs';
-import {compileFixtureComponent,frontendComponentLoader,loadOperationDiagnostics,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
+import {fixtureStateHooks,compileFixtureComponent,frontendComponentLoader,loadOperationDiagnostics,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
 const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
 
 const compiled=compileFixtureComponent(fs.readFileSync(new URL('../../frontend/features/settings/SettingsPage.tsx',import.meta.url),'utf8'));
 export function settingsPageHarness(extraProps={}){
  const hooks=[],effects=[],calls=[],saved=[],errors=[],toasts=[],gate=deferred();let cursor=0,tree,dirty=false;
  let settings={distribution:'Fixture Ubuntu',workerRoot:'~/fixture',workerPort:8767,codexPath:'codex',cwd:'',skillRoots:[],theme:'dark'};
- const useState=initial=>{const i=cursor++;hooks[i]??={value:typeof initial==='function'?initial():initial};return [hooks[i].value,value=>{hooks[i].value=typeof value==='function'?value(hooks[i].value):value;dirty=true;}];};
- const useRef=value=>{const i=cursor++;return hooks[i]??(hooks[i]={current:value});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;}, {notifyUnchanged:true});
  const useEffect=(fn,deps)=>{const i=cursor++;if(!hooks[i]){hooks[i]={};effects.push(()=>hooks[i].cleanup=fn());}};
  const operationDiagnostics=loadOperationDiagnostics();
  const module={exports:{}};

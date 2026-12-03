@@ -16,6 +16,31 @@ import {COMPUTE_ALIASES_SKILL,ProjectSkills} from '../../agent/skills/project-sk
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
+
+test('6d3f66ca: an explicit pre-dispatch refusal keeps the tool operation safely classified as unstarted',()=>checkGenerated(({index,pick})=>{
+ const message=pick(['Invalid parameter','Missing environment','Expected input'])+' '+index;
+ const state=properties=>JSON.parse(toolFailure(Object.assign(Error(message),properties),{dispatched:true}).content[0].text);
+ const stopped=state({operationNotStarted:true});
+ assert.equal(stopped.operation_state,'not_started');
+ assert.equal(stopped.status,'blocked');
+ assert.equal(stopped.automatic_retry,false);
+ const unconfirmed=state({});
+ assert.equal(unconfirmed.operation_state,'unconfirmed');
+ assert.equal(unconfirmed.status,'unknown');
+ assert.equal(unconfirmed.automatic_retry,false);
+}));
+
+test('5123ef2f: API bridge setup keeps its owning conversation profile across provider factories',()=>checkGenerated(({index,pick})=>{
+ const provider=pick(['deepseek','qwen','compatible']),profileId='conversation-profile-'+index;
+ const bridgeFactory=options=>({provider:options.provider,sessionProfileId:options.sessionProfileId});
+ const create=(sessionProfileId)=>new AgentHub({codex:new EventEmitter(),root:'fixture',catalog:{get:()=>null},
+  vault:{get:()=>null},settings:()=>({}),worker:()=>null,sessionProfileId,apiBridgeFactories:{[provider]:bridgeFactory}});
+ const first=create(profileId),second=create(profileId+'-other');
+ assert.deepEqual(first.createApiBridge(provider),{provider,sessionProfileId:profileId});
+ assert.deepEqual(second.createApiBridge(provider),{provider,sessionProfileId:profileId+'-other'});
+ assert.deepEqual(first.createApiBridge(provider),{provider,sessionProfileId:profileId});
+}));
+
 test('4e74c286: observing an active Codex account does not restart or replace its existing connection',()=>checkGenerated(async ({index,pick})=>{
  const calls=[],codex=new EventEmitter(),process={id:'running-'+index};
  const account={type:'chatgpt',name:'Fixture account '+index};

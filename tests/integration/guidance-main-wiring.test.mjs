@@ -17,6 +17,7 @@ import {providerId} from "../../agent/providers/contracts.mjs";
 import {assertRpc} from "../../contracts/transport-policy.mjs";
 import {toolGuidanceTarget} from "../../backend/main/compute/tool-guidance-target.mjs";
 import {createAgentRequests} from "../../agent/sessions/requests.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {ConversationTitleReviews} from '../../agent/sessions/conversation-title-reviews.mjs';
 import {createFrontendFsmTools} from '../../agent/tools/frontend-fsm.mjs';
 import {createAgentResourceRouting} from '../../agent/sessions/resource-routing.mjs';
@@ -124,6 +125,19 @@ test('actual main selects historical managed entry and reads its exact version o
  h.facts.archivedResources.push({id:'historical-delivery',role:'delivery',paths:[selection.path]});const before=h.sent.length;await assert.rejects(h.turn({input:[{type:'text',text:'WTMetaD'},selection]}),/archived/);assert.equal(h.sent.length,before);assert.equal((await h.invoke('skills.catalog')).find(value=>value.path===selection.path).enabled,false);
 });
 
+
+
+test('865fdae4: a plain conversation without selected skills sends the original input without eager library reads',t=>{
+ const h=harness(t,{state:'legacy_unconfigured',withOtherTool:true});
+ return checkGenerated(async ({index,pick})=>{
+  const input=[{type:'text',text:pick(['Compare these settings','Explain this thermodynamic quantity','Summarize this workflow'])+' '+index}];
+  await h.turn({input});
+  assert.deepEqual(h.sent.at(-1).input,input);
+  assert.equal(h.managedQueries,0);
+  assert.equal(h.scans,0);
+  assert.equal(h.reads,0);
+ });
+});
 
 test('ordinary first-turn guidance comes from the index without eagerly reading source or skill bodies',async t=>{
  const h=harness(t,{state:'legacy_unconfigured'});

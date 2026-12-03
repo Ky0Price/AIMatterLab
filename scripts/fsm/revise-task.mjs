@@ -281,7 +281,10 @@ export function reviseTask(graph) {
   revise('work.deploy_receipt',{src:anchor(files.deploy,'<DeploymentDiagnostics records=')});
   revise('chat.provider.failed',{see:'服务商连接没有完成，可显示认证入口或连接错误。',can:'按提示连接账号或重试服务商连接。',src:agent('const authError=authenticationError(error)')});
   for (const edge of state('work.roadmap_snapshot').edges.filter(e=>e.button==='确认并执行整张图')) {
-    for (const entry of edge.cases) entry.when='快照仍属于当前流程，目标已配置且在线，没有在途操作，并返回当前执行回执。';
+    for (const entry of edge.cases) {
+      entry.when='快照仍属于当前流程，目标已配置且在线，没有在途操作，并返回当前执行回执。';
+      if(entry.toVariant==='work.roadmap_receipt')entry.gain='显示本次执行回执并保留其它记录。刷新读取当前记录，忽略确认之前发出的迟到响应。';
+    }
   }
   const clusterMessage = marker => anchor('frontend/features/conversations/ChatMessage.tsx', marker);
   for (const edge of state(toolActivity).edges.filter(e=>e.button==='打开集群连接')) {

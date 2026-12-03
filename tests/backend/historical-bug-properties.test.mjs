@@ -11,6 +11,7 @@ import {managedToolReadiness} from '../../agent/tools/scientific-tool-readiness.
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {existingProfile} from '../../backend/main/compute/existing-ssh.mjs';
 import {WorkerClient} from '../../backend/main/compute/worker.mjs';
+import {readWorkerStatus} from '../../backend/main/compute/worker-status.mjs';
 import {createManagedComputeIntent,requestsComputeName} from '../../backend/main/compute/managed-compute-intent.mjs';
 import {softwareDocs} from '../../backend/main/tools/public-software-docs.mjs';
 import {discoverSources} from '../../backend/main/tools/source-projects.mjs';
@@ -23,6 +24,51 @@ import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
 
+
+
+test('eced487d: repeat planning reuses the bound conversation workflow until the user explicitly creates another',t=>{
+ const records=new TaskRecords(isolatedCatalog(t)(),()=>{});
+ return checkGenerated(({index,integer,pick})=>{
+  const provider=pick(['codex','kimi','qwen']),threadId='phase-'+index;
+  const input={provider,threadId,planningMode:true,request:'First workflow '+index};
+  const first=records.create(input);
+  records.attach(first.id,provider,threadId);
+  for(let attempt=0,count=integer(1,4);attempt<count;attempt++){
+   const reused=records.create({...input,request:'Repeat this workflow '+attempt});
+   assert.equal(reused.id,first.id);
+   assert.equal(reused.request,input.request);
+  }
+  const replacement=records.create({...input,newWorkflow:true,request:'Different workflow '+index});
+  assert.notEqual(replacement.id,first.id);
+  assert.equal(records.bound(provider,threadId).id,replacement.id);
+  assert.equal(records.read(first.id).request,input.request);
+ });
+});
+
+test('c86d4f99: concurrent status reads share one pending health check per worker connection',()=>checkGenerated(async ({index,integer})=>{
+ const root='/fixture/runtime-'+index,settings={distribution:'Fixture',workerRoot:root,workerPort:24000};
+ const checks=[],health={name:'gpu-sampling-studio',root};
+ const worker={connection:{health},identity:{kind:'wsl',distribution:settings.distribution,root},
+  connectionEpoch:1,request:(method,target)=>{
+   assert.deepEqual([method,target],['GET','/api/health']);
+   return new Promise(resolve=>checks.push(resolve));
+  }};
+ const read=()=>readWorkerStatus(worker,()=>settings,{timeoutMs:3000});
+ const earlier=Array.from({length:integer(2,6)},read),later=[];
+ try{
+  await Promise.resolve();
+  assert.equal(checks.length,1);
+  worker.connectionEpoch++;
+  later.push(read(),read());
+  await Promise.resolve();
+  assert.equal(checks.length,2);
+ }finally{
+  for(const resolve of checks)resolve(health);
+  await Promise.all([...earlier,...later]);
+ }
+ assert((await Promise.all(earlier)).every(value=>value.status==='unknown'));
+ assert((await Promise.all(later)).every(value=>value.status==='connected'));
+}));
 
 test('8b6b5a72: a scientific workflow offers the native NEB engine alongside existing GPUMD entries',t=>{
  const records=new TaskRecords(isolatedCatalog(t)(),()=>{});

@@ -8,6 +8,7 @@ import {TaskRecords} from '../../agent/sessions/task-records.mjs';
 import {saveDeployment,prepareDeployment} from '../../backend/main/workspace/task-deployment.mjs';
 import {saveDeploymentDraft} from '../../backend/main/workspace/deployment-state.mjs';
 import {executeTask} from '../../backend/main/workspace/task-execution.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const config={target:'local',targetId:'env',projectId:'compute',inputSource:'local',maxSeconds:30,directoryName:'attempt',gpu:0,resources:{cpus:1,gpus:0,memory_mb:512,queue:'',account:''}};
 function fixture(){
@@ -28,6 +29,19 @@ function fixture(){
  saveDeployment(records,{taskId:task.id,value:config},undefined,worker);
  return {records,task,worker,runs,keys,calls,hooks,prepare:()=>prepareDeployment(records,worker,{taskId:task.id}),execute:(run,{runChecks=false}={})=>executeTask(records,worker,{taskId:task.id,artifactId:run.id,inputReceipt:records.read(task.id).deployment.prepared.inputIdentity,runChecks})};
 }
+
+
+test('543a6a7e: a changed prepared input snapshot stops execution before validation or submission',()=>checkGenerated(async ({index,integer,pick})=>{
+ const f=fixture(),run=await f.prepare(),snapshot=f.runs.get(run.id).snapshots[0];
+ const start=f.calls.length;
+ if(pick([true,false]))snapshot.sha256=(index+1).toString(16).padStart(64,'0');
+ else snapshot.size+=integer(1,120);
+ const [outcome]=await Promise.allSettled([f.execute(run,{runChecks:true})]);
+ assert.deepEqual(f.calls.slice(start),['/api/run/status']);
+ assert.equal(outcome.status,'rejected');
+ assert.match(outcome.reason.message,/input snapshot identity changed/i);
+ assert.equal(f.records.read(f.task.id).execution,undefined);
+}));
 
 test('unreviewed and stale review states execute while findings remain failed',async()=>{
  for(const status of ['not_run','needs-information','failed']){

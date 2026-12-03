@@ -1,4 +1,4 @@
-import {compileFixtureComponent,fixtureControlModule,fixtureTreeText as text} from './frontend-component-loader.mjs';
+import {fixtureStateHooks,compileFixtureComponent,fixtureControlModule,fixtureTreeText as text} from './frontend-component-loader.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as modelProfiles from '../../contracts/agent/model-profiles.mjs';
@@ -7,8 +7,7 @@ export {deferred} from './frontend-component-loader.mjs';
 export function experienceHarness({component,props:initial={},invoke:dispatch=async()=>({})}){
  const hooks=[],effects=[],calls=[],errors=[],configured=[],toasts=[],events=new Set(),modules=new Map();let cursor=0,dirty=false,disposed=false,tree,nextToastId=0;
  let props={provider:'compatible',embedded:true,onClose(){},onConfigured:()=>configured.push(true),onError:error=>errors.push(error),projectId:'project-a',clusterId:'cluster-a',scope:'project-a:cluster-a:1',roots:['~/runs','~/inputs'],enabled:true,...initial};
- const useState=initial=>{const i=cursor++;hooks[i]??={value:typeof initial==='function'?initial():initial};return [hooks[i].value,value=>{hooks[i].value=typeof value==='function'?value(hooks[i].value):value;dirty=true;}];};
- const useRef=value=>{const i=cursor++;return hooks[i]??(hooks[i]={current:value});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;}, {notifyUnchanged:true});
  const useId=()=>{const i=cursor++;return 'fixture-field-'+i;};
  const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((value,j)=>!Object.is(value,old.deps[j]))){hooks[i]={deps};effects.push(()=>{old?.cleanup?.();if(!disposed)hooks[i].cleanup=fn();});}};
  const invoke=(method,data)=>{calls.push({method,data});return dispatch(method,data);},window={studio:{invoke,onEvent:fn=>{events.add(fn);return()=>events.delete(fn);}}};

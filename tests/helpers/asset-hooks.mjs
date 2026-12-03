@@ -1,4 +1,4 @@
-import {compileFixtureComponent,fixtureControlModule,fixtureStateNode,fixtureStates,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
+import {fixtureStateHooks,compileFixtureComponent,fixtureControlModule,fixtureStateNode,fixtureStates,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -6,8 +6,7 @@ export {deferred} from './frontend-component-loader.mjs';
 export function assetHarness({component='AssetInspector',override,props:initialProps={}}={}){
  const hooks=[],effects=[],calls=[],errors=[],saved=[],toasts=[];let cursor=0,dirty=false,disposed=false,tree;
  let props={worker:true,workerScope:'worker-a:1',projectId:'project-a',environments:[{id:'env-a',name:'Environment A'},{id:'env-b',name:'Environment B'}],onSaved:()=>saved.push(true),onError:error=>errors.push(error),...initialProps};
- const useState=initial=>{const index=cursor++;hooks[index]??={value:typeof initial==='function'?initial():initial};return [hooks[index].value,value=>{hooks[index].value=typeof value==='function'?value(hooks[index].value):value;dirty=true;}];};
- const useRef=value=>{const index=cursor++;return hooks[index]??(hooks[index]={current:value});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;}, {notifyUnchanged:true});
  const useEffect=(fn,deps)=>{const index=cursor++,previous=hooks[index];if(!previous||deps.some((value,i)=>!Object.is(value,previous.deps[i]))){hooks[index]={deps};effects.push(()=>{previous?.cleanup?.();if(!disposed)hooks[index].cleanup=fn();});}};
  const react={useState,useRef,useEffect},modules=new Map();
  const invoke=(method,data)=>{const call={method,data};calls.push(call);return override?override(call):Promise.resolve({});};
