@@ -55,6 +55,19 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
  const selectedTerminalReady=async()=>{const status=await resourceRouting.readiness(provider,params.threadId);check();if(status?.status!=='ready'||status.resource?.selectionId!==selectedSsh.selectionId)throw Error('请先将所选 SSH 终端交接给当前对话；不会改用其他计算资源。');};
  const synchronize=async()=>{check();await workflowContext.synchronize(ticket,(p,context)=>agents.selectContext(p,context));check();};
  const resumeCodex=()=>resumeConversationContext({records:taskRecords,workflowContext,agents,attachments:getAttachments?.(),ticket,threadId:params.threadId,model:params.model,excludeTurns:params.excludeTurns===true,publish:event=>emit('studio:event',event)});
+ const needsTurnResume=()=>provider==='codex'&&!agents.threadReady(params.threadId)&&!notification;
+ const requestTurnResume=()=>queued
+  ?agents.rpc(provider,'thread/resume',{threadId:params.threadId,...params.model?{model:params.model}:{}},{assertCurrent:check})
+  :resumeCodex();
+ function acceptTurnResume(resumed){
+  if(queued){
+   check();if(resumed?.thread?.id!==params.threadId)throw Error('Queued turn requires the original conversation');
+   return;
+  }
+  ticket=resumed.ticket;check();
+  if(resumed.result.studioRecovery?.status==='required')return resumed.result;
+  params={...params,threadId:resumed.result.thread.id};
+ }
  if(['thread/start','thread/resume','turn/start'].includes(method)){
   if(agents?.runInConversation)agents.assertContextIdle();else assertIdleAgent();
   if(method==='turn/start'){scientificSkills.clearManagedSelection?.(provider,params.threadId);setupInstructions?.clear?.(provider,params.threadId);}ticket=workflowContext.begin(provider,method==='thread/start'?null:params.threadId,studioInitialProjectId);
@@ -95,15 +108,9 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
  skillKey=provider+':'+params.threadId;
  if(method==='turn/start'&&terminalOnly){
   params=terminalOnlyTurn(params,{provider,resource:selectedSsh});check();
-  if(provider==='codex'&&!agents.threadReady(params.threadId)&&!notification){
-   if(queued){
-    const resumed=await agents.rpc(provider,'thread/resume',{threadId:params.threadId,...params.model?{model:params.model}:{}},{assertCurrent:check});
-    check();if(resumed?.thread?.id!==params.threadId)throw Error('Queued turn requires the original conversation');
-   }else{
-   const resumed=await resumeCodex();ticket=resumed.ticket;check();
-   if(resumed.result.studioRecovery?.status==='required')return resumed.result;
-   params={...params,threadId:resumed.result.thread.id};
-   }
+  if(needsTurnResume()){
+   const recovery=acceptTurnResume(await requestTurnResume());
+   if(recovery)return recovery;
   }
   if(selectedSsh)await selectedTerminalReady();else if(!sharedTerminal.hasCurrentGrant(provider))throw Error('终端交接所属会话已变化，请在当前对话重新交接。');
  }
@@ -119,15 +126,10 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
   definitionOnlyTurn=definitionOnly;
   const privateReview=params.reviewMode===true;
   await synchronize();
-  if(provider==='codex'&&!agents.threadReady(params.threadId)&&!notification){
-   if(queued){
-    const resumed=await agents.rpc(provider,'thread/resume',{threadId:params.threadId,...params.model?{model:params.model}:{}},{assertCurrent:check});
-    check();if(resumed?.thread?.id!==params.threadId)throw Error('Queued turn requires the original conversation');
-   }else{
-   const resumed=await resumeCodex();ticket=resumed.ticket;check();
-   if(resumed.result.studioRecovery?.status==='required')return resumed.result;
-   params={...params,threadId:resumed.result.thread.id};skillKey=provider+':'+params.threadId;bound=taskRecords.bound(provider,params.threadId);
-   }
+  if(needsTurnResume()){
+   const recovery=acceptTurnResume(await requestTurnResume());
+   if(recovery)return recovery;
+   if(!queued){skillKey=provider+':'+params.threadId;bound=taskRecords.bound(provider,params.threadId);}
   }
   if(managedOnly){
    const prepared=taskRecords.prepareTurnState(provider,params),first=prepared.params.input?.[0];

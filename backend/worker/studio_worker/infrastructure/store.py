@@ -13,6 +13,9 @@ from studio_worker.infrastructure.run_state import RunRevisionConflict, updated_
 
 SCHEMA_VERSION = 2
 _MISSING = object()
+_LIST_OBJECTS = "SELECT data FROM objects WHERE kind=?"
+_OBJECTS_KIND_ORDER = {"idx_objects_kind_status": "status", "idx_objects_kind_source": "sourceId",
+                       "idx_objects_kind_schedule": "scheduleId"}
 
 # SQLite reads the first duplicate JSON key, while json.loads reads the last.
 # Count the literal keys conservatively and treat escaped ASCII as ambiguous.
@@ -34,6 +37,8 @@ _LEGACY_WORKSPACE_ASSET = rf"""kind='workspace-asset' AND CASE
       OR length(data)-length(replace(data,'"project_id"',''))!=length('"project_id"')
       OR length(data)-length(replace(data,'"path"',''))!=length('"path"')
     END"""
+_WORKSPACE_ASSET_LEGACY_EXISTS = f"""EXISTS (
+    SELECT 1 FROM objects INDEXED BY idx_workspace_asset_legacy WHERE {_LEGACY_WORKSPACE_ASSET})"""
 
 
 def finite_json(value):
@@ -332,38 +337,42 @@ class Store:
 
     def list(self, kind):
         with self.database_access():
-            rows = self.db.execute("SELECT data FROM objects WHERE kind=?", (kind,)).fetchall()
+            rows = self.db.execute(_LIST_OBJECTS, (kind,)).fetchall()
         values = [json.loads(row[0]) for row in rows]
         if kind == "project":
             for value in values: value.setdefault("revision", 0)
         return values
 
-    def _workspace_asset(self, query, keys, matches):
+    def _can_index_workspace_assets(self, keys):
         max_int_digits = getattr(sys, "get_int_max_str_digits", lambda: 0)()
         compatible_decoder = sys.getrecursionlimit() > 128 and (
             max_int_digits == 0 or max_int_digits >= _WORKSPACE_ASSET_JSON_BYTES)
-        if self._workspace_asset_indexes and compatible_decoder and all(
+        return self._workspace_asset_indexes and compatible_decoder and all(
             isinstance(key, str) and "\0" not in key and not any(0xd800 <= ord(ch) <= 0xdfff for ch in key)
             for key in keys
-        ):
+        )
+
+    def _workspace_asset_rows(self, statement, keys):
+        try:
+            with self.database_access():
+                return self.db.execute(statement, keys).fetchall()
+        except sqlite3.OperationalError as error:
+            if not str(error).startswith("no such index: idx_workspace_asset_"):
+                raise
+            return None
+
+    def _workspace_asset(self, query, keys, matches):
+        if self._can_index_workspace_assets(keys):
             # Check legacy rows in the same snapshot as the indexed lookup.
             # A sentinel or two matches require the original scan and ordering.
-            statement = f"""SELECT NULL WHERE EXISTS (
-                SELECT 1 FROM objects INDEXED BY idx_workspace_asset_legacy WHERE {_LEGACY_WORKSPACE_ASSET})
-                UNION ALL {query} LIMIT 2"""
-            try:
-                with self.database_access():
-                    rows = self.db.execute(statement, keys).fetchall()
-            except sqlite3.OperationalError as error:
-                if not str(error).startswith("no such index: idx_workspace_asset_"):
-                    raise
-            else:
-                if not rows:
-                    return None
-                if len(rows) == 1 and rows[0][0] is not None:
-                    value = json.loads(rows[0][0])
-                    if matches(value):
-                        return value
+            rows = self._workspace_asset_rows(
+                f"SELECT NULL WHERE {_WORKSPACE_ASSET_LEGACY_EXISTS} UNION ALL {query} LIMIT 2", keys)
+            if rows == []:
+                return None
+            if rows and len(rows) == 1 and rows[0][0] is not None:
+                value = json.loads(rows[0][0])
+                if matches(value):
+                    return value
         return next((value for value in self.list("workspace-asset") if matches(value)), None)
 
     def workspace_asset_by_path(self, project, path):
@@ -375,6 +384,49 @@ class Store:
     def workspace_asset_by_id(self, identifier):
         return self._workspace_asset("SELECT data FROM objects WHERE kind='workspace-asset' AND id=?",
                                      (identifier,), lambda value: value["id"] == identifier)
+
+    def _workspace_asset_list_order(self):
+        if self.db.execute("PRAGMA reverse_unordered_selects").fetchone() != (0,):
+            return None
+        plan = self.db.execute("EXPLAIN QUERY PLAN " + _LIST_OBJECTS, ("workspace-asset",)).fetchall()
+        if len(plan) != 1:
+            return None
+        for index, field in _OBJECTS_KIND_ORDER.items():
+            if plan[0][3] == f"SEARCH objects USING INDEX {index} (kind=?)":
+                expression = f"json_extract(data, '$.{field}')"
+                definition = self.db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+                                             (index,)).fetchone()
+                if definition != (f"CREATE INDEX {index} ON objects(kind, {expression})",):
+                    return None
+                columns = self.db.execute(f"PRAGMA index_xinfo({index})").fetchall()
+                if any(column[1] == -1 and column[3] == 0 for column in columns):
+                    return expression
+        return None
+
+    def indexed_workspace_assets(self, project):
+        if not self._can_index_workspace_assets((project,)):
+            return None
+        with self.database_access():
+            schema = self.db.execute("PRAGMA schema_version").fetchone()
+            order = self._workspace_asset_list_order()
+            if order is None:
+                return None
+            # The old kind scan orders by the alternate key and then rowid.
+            # Keep sorting inside SQLite so text, booleans and numbers agree.
+            rows = self._workspace_asset_rows(f"""WITH legacy(found) AS (SELECT {_WORKSPACE_ASSET_LEGACY_EXISTS})
+                SELECT data FROM (
+                    SELECT data, {order} AS sort_key, rowid AS sort_id
+                    FROM objects INDEXED BY idx_workspace_asset_path
+                    WHERE kind='workspace-asset' AND typeof(data)='text' AND json_valid(data)
+                      AND json_extract(data,'$.project_id')=? AND NOT (SELECT found FROM legacy)
+                    UNION ALL SELECT NULL, NULL, NULL FROM legacy WHERE found
+                ) ORDER BY sort_key, sort_id""", (project,))
+            if rows is None or self.db.execute("PRAGMA schema_version").fetchone() != schema:
+                return None
+        if rows and rows[0][0] is None:
+            return None
+        values = [json.loads(raw) for (raw,) in rows]
+        return values if all(value["project_id"] == project for value in values) else None
 
     def db_exists(self, kind, identifier):
         with self.database_access():

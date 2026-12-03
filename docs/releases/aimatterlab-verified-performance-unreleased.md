@@ -6,6 +6,8 @@
 
 ## 性能
 
+单工作区读取、迟到取消和会话恢复整理见[第三十轮验收](aimatterlab-verified-performance-round30.md)。
+
 工作区资产导入、图片预览和历史画布精简见[第二十九轮验收](aimatterlab-verified-performance-round29.md)。
 
 后台会话删除、链接资产重试与历史属性核对见[第二十八轮验收](aimatterlab-verified-performance-round28.md)。

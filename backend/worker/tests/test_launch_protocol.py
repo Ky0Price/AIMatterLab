@@ -409,6 +409,72 @@ class LaunchProtocol(unittest.TestCase):
         self.assertTrue(child_stopped.is_set(), "Detached supervisor must observe the persisted cancellation")
         self.assertTrue(json.loads((self.directory / "exit.json").read_text())["cancelled"])
 
+    def test_late_supervisor_cancel_preserves_the_child_exit_without_a_signal(self):
+        histories = ("no_cancel", "already_exited", "group_exited_before_signal", "signal_delivered")
+        observer = Store(self.owner.store.root)
+        self.addCleanup(observer.db.close)
+        for index, (protocol, code, history) in enumerate(product((1, 2), (0, 37, -15), histories)):
+            with self.subTest(protocol=protocol, code=code, history=history):
+                identifier = f"late-cancel-{index}"
+                directory = self.root / identifier
+                (directory / "results").mkdir(parents=True)
+                launch = {"schema": LAUNCH_SCHEMA, "protocol_version": protocol,
+                          "run_id": identifier, "claim": identifier, "store_root": str(self.owner.store.root),
+                          "command": [sys.executable, "unused.py"], "environment": {}, "max_seconds": 10}
+                run = {**_queued_run(identifier, directory), "engine": "pydyn.md"}
+                self.owner.store.add_run(run)
+                self.owner.store.claim_launch(run, {"schema": 1, "token": identifier, "payload_sha256": launch_digest(launch)})
+                atomic_json(directory / "launch.json", launch)
+                handlers, attempts = {}, []
+                requested = history != "no_cancel"
+
+                class Child(_Child):
+                    visited = False
+                    returncode = None
+
+                    def poll(child):
+                        if not child.visited:
+                            child.visited = True
+                            if history in ("no_cancel", "already_exited"):
+                                child.returncode = code
+                            if requested:
+                                dispatch(self.owner, "POST", "/api/run/cancel", {"run_id": identifier}, admin=True)
+                        return child.returncode
+
+                child = Child()
+
+                def interrupt_supervisor(_run):
+                    self.assertTrue(observer.run(identifier)["cancel_requested"])
+                    handlers[runner.signal.SIGTERM](runner.signal.SIGTERM, None)
+                    return True
+
+                def signal_child(pid, sig):
+                    attempts.append((pid, sig))
+                    child.returncode = code
+                    if history == "group_exited_before_signal":
+                        raise ProcessLookupError
+
+                with patch.object(runner.signal, "signal", side_effect=handlers.__setitem__), patch.object(
+                    runner, "identity", return_value=OBSERVED
+                ), patch.object(runner.subprocess, "Popen", return_value=child) as spawn, patch.object(
+                    runner.os, "killpg", side_effect=signal_child, create=True
+                ), patch("studio_worker.compute.runs.Adapter.cancel", side_effect=interrupt_supervisor):
+                    runner.supervise(directory, {key: launch[key] for key in ("store_root", "run_id", "claim")})
+
+                self.assertEqual(spawn.call_count, 1)
+                expected_attempts = [(child.pid, runner.signal.SIGTERM)] if history in histories[2:] else []
+                self.assertEqual(attempts, expected_attempts)
+                receipt = json.loads((directory / "exit.json").read_text(encoding="utf-8"))
+                self.owner.reconcile_run(observer.run(identifier))
+                observed = dispatch(self.owner, "POST", "/api/run/status", {"run_id": identifier}, admin=False)
+                expected_cancelled = history == "signal_delivered"
+                final = "cancelled" if expected_cancelled else "succeeded" if code == 0 else "failed"
+                self.assertEqual(observed["status"], final)
+                self.assertEqual((receipt["exit_code"], receipt["cancelled"]), (code, expected_cancelled))
+                self.assertEqual(observed["exit"], receipt)
+                self.assertEqual(observer.run(identifier), self.owner.store.run(identifier))
+                self.assertEqual(observed.get("cancel_requested", False), requested)
+
     def test_legacy_launch_format_still_runs(self):
         atomic_json(self.directory / "launch.json", {"command": ["legacy"], "environment": {}, "max_seconds": 1})
         self.assertEqual(self.supervise(), 1)

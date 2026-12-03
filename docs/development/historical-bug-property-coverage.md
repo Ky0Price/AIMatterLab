@@ -1,6 +1,6 @@
 # 历史缺陷属性测试
 
-基线为 `eb365da8`。基线可达的 351 个 Git 提交中，提交消息筛出 112 个修复候选，97 个候选修改了测试目录或测试脚本。计数包含两条合并提交。现有 267 个可执行属性关联 234 个历史提交，其中 105 个属于消息筛选结果。其余 7 个消息候选已核实属于测试维护。一个提交可能包含多个修复，提交消息筛选之外也能发现修复。提交数与缺陷数需要分别统计。[软件规范](../software-specification.md) · [历史版本记录](../../CHANGELOG.md) · [0.2.15 规格审核](spec-review-0.2.15.md)
+基线为 `eb365da8`。基线可达的 351 个 Git 提交中，提交消息筛出 112 个修复候选，97 个候选修改了测试目录或测试脚本。计数包含两条合并提交。现有 269 个可执行属性关联 234 个历史提交，其中 105 个属于消息筛选结果。其余 7 个消息候选已核实属于测试维护。一个提交可能包含多个修复，提交消息筛选之外也能发现修复。提交数与缺陷数需要分别统计。[软件规范](../software-specification.md) · [历史版本记录](../../CHANGELOG.md) · [0.2.15 规格审核](spec-review-0.2.15.md)
 
 `node scripts/audit-historical-properties.mjs` 从本地 Git 重建 351 条清单，逐条报告提交消息、历史测试路径、与直接首父相比改动的路径和当前带提交编号的属性测试路径。根提交用空树对照，合并提交用第一父项对照。主线首父链有 292 个提交。可传入包含这些历史来源的本地提交 ID 重建其他基线。脚本在属性所标提交不存在时失败。清单中的历史测试路径只反映提交涉及的文件，属性的实证记录见下表。[清单生成入口](../../scripts/audit-historical-properties.mjs)
 
@@ -258,6 +258,8 @@
 | `65556652` | 未分配 GPU 的重加权进程清空继承的可见 GPU 列表。显式选择 GPU 时使用指定编号，并保留父进程原环境。 | [目标资源配置](../software-specification.md#目标资源配置) · [Worker 进程环境](../../backend/worker/studio_worker/tools/adapters.py) | 首父未分配 GPU 时仍继承夹具环境中的 `9,15,19`。 |
 | `37697805` | 已生成的私有计算指导可以沿用登记过的 Windows 换行版本摘要，读取归一化后的原指南，同时保留原始来源文件。实际指导文字变化或未知摘要仍会被拒绝。 | [服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) · [指导来源核对](../../agent/skills/skill-context.mjs) | 首父将同一份指导已登记的 CRLF 字节摘要认定为失效。 |
 | `a29aae59` | 项目登记在同一个存储锁内核对并写入项目策略。竞争线程只能在该次操作完成后取得锁。 | [目标资源配置](../software-specification.md#目标资源配置) · [项目登记](../../backend/worker/studio_worker/compute/registrations.py) | 首父校验期间，另一线程能进入同一个存储锁。 |
+| `37697805` | 编辑将来的工具组时，正在运行的原流程继续只读核对状态。 | [作业归属与恢复](../software-specification.md#作业归属与恢复) · [工具流程界面](../../frontend/features/workflows/useToolWorkflows.ts) | 首父定时器在编辑后失效，未请求原流程状态。 |
+| `a29aae59` | 通用运行时指导使用实际保存的本地部署环境。集群部署留在集群入口，未部署草稿沿用作者环境。 | [目标资源配置](../software-specification.md#目标资源配置) · [Agent 请求入口](../../agent/sessions/requests.mjs) | 首父对本地部署和集群部署都读取作者环境。 |
 | `65556652` | 老客户端保存只有名称和参数的表单时，保留已经存入同一条记录中的路线图。现行表单参数完整替换。 | [从交付物准备可执行的图](../software-specification.md#从交付物准备可执行的图) · [任务表单存储](../../backend/worker/studio_worker/infrastructure/store.py) | 在相同预置记录上运行首父保存分支，表单保存后原路线图消失。 |
 | 本分支续修 | 指导模块通过异步文件句柄读取内容和状态。拒绝句柄写入及元数据变更，撤权后停止读取，关闭句柄仍然可用。 | [服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) · [指导文件 I/O](../../agent/skills/policy-io.mjs) | 已在 Windows 隔离文件上证明基线可把权限从 `0666` 改成 `0444`。修复后路由在调系统接口前拒绝，权限保留 `0666`，读取字节一致。 |
 
@@ -295,7 +297,7 @@
 
 ## 组合提交内的优先行为清单
 
-提交清单中的分类以提交为单位。优先清单按独立行为记录 20 项，以软件规格、首父产品补丁或发布条目为依据。已有 16 项经首父失败、修复版通过和当前通过核实，其中本轮新增 7 项。另有 2 项分别核实为其他提交的原有契约和新入口接入，仍有 2 项缺少足够证据。清单以优先路径为范围，历史组合提交内全部行为仍待普查。
+提交清单中的分类以提交为单位。优先清单按独立行为记录 20 项，以软件规格、首父产品补丁或发布条目为依据。已有 18 项经首父失败、修复版通过和当前通过核实，其中本轮核实了剩余 2 项。另有 2 项分别核实为其他提交的原有契约和新入口接入。更广的历史组合提交内部行为仍待普查。
 
 | 修复来源 | 独立行为 | 核对结果 |
 | --- | --- | --- |
@@ -314,13 +316,17 @@
 | `39bfe1aa` | 调度器选中本地作业后，校验输入期间的取消状态不能被启动路径覆盖。 | 首父在校验夹具取消后把同一条 SQLite 记录写回 `running`。修复版和当前保持 `cancelled`，且不留该作业的进程登记。对照实际 `tick` 入口和两版调度器源码，进程创建使用替身。[作业归属与恢复](../software-specification.md#作业归属与恢复) |
 | `0a881115` | 本地消费者复核识别登记的 OPES 模式别名，清楚解释当前入口限制。 | 首父把所有非 `pygas.build` 引擎视为允许。修复版使用其当时的引擎别名表，和当前一样返回 `LOCAL_REVIEW_UNSUPPORTED_OPES`。两版消费者支持的模式别名相同。 |
 | `58f3d61d` | 已手工编辑字段的原始说明可在备注处读取，实际输入值独立保存。 | 首父只显示行内说明，缺少独立备注，修复版加入备注并将真实输入保留在编辑控件。回放历史说明分支及其标签判断，当前编辑事件仍只返回实际值。[字段组件测试](../../tests/frontend/task-parameter-files.test.mjs) |
-| `37697805` | 迁移前后，既有会话、执行和工具指导入口是否继续解释原持久记录。 | CRLF 私有指导来源已有反例。作业详情、集群页和对话主体除导入外分别有 16,201、38,382 和 50,596 个 UTF-8 字节逐字相同。其他路径的持久记录和新导入的传递依赖仍待核。 |
-| `a29aae59` | 已登记科学工具、活动配置与归档指导的读取归属。 | 原项目策略登记加锁已有反例。包契约和工具配置为新入口，已有源码检查新增可选的 `read_guard`，其接线与旧指导发现入口的交集仍待核。 |
+| `37697805` | 改动将来的工具组时，保留原流程的只读状态轮询。 | 首父旧定时器捕获的选择已经失效，下一次到期后没有核对请求。修复版按最新选择重新安排定时器，当前对一至四次随机编辑均只查询原流程。该证据与 CRLF 指导来源兼容属性独立。 |
+| `a29aae59` | 已保存的部署目标决定运行时指导的来源。 | 首父对已经部署的本地和集群工作流都读取作者环境。修复版和当前按已保存的本地目标查询，集群入口不发本地请求。未部署草稿仍查询原作者环境。既有源码检查及新配置入口的独立核对见下文。 |
 | `65556652` | 工作流准备入口按上下文选择既有工具步骤绑定或新路线图节点绑定。 | `prepare_binding`、`run_directory` 和 `assert_bound_run` 只新增路线图分派。去除新分派后，首父与修复版的三个函数参数和既有实现 AST 完全相同。本条是新入口接入，原有重加权环境与旧表单保存另有反例。 |
 | `c487d4f1` | 作业详情切换作业后丢弃先前仍在途的产物响应。 | 首父收集函数把原作业文件写入新作业页面，修复版和当前按作业身份忽略旧响应。测试在新列表已显示后交付旧回执。连接改变还有独立组件覆盖，本轮历史回放只测切换作业。[作业详情测试](../../tests/integration/run-detail-observation.test.mjs) |
 | `e8ba66a7` | 已存的对话草稿在发送前有显式恢复入口，恢复操作本身不发送。 | 首父保留文字却缺少恢复按钮。修复版和当前恢复原线程，之后只有显式发送产生一条属于原线程的请求。此前只验证了草稿归属和修订的测试使用独立的草稿模块，该模块在首父和修复版的 Git 对象相同。 |
 
-上一轮 9 项及本轮 7 项均用种子 `3737137760` 和 `42` 的案例 `0` 重现首父断言失败。修复版在两轮分别通过 1,152 和 896 个生成案例，每项每个种子执行 64 个案例。历史夹具直接加载修复前后的模块，或只替换表中指定的历史函数和界面判断。其余依赖保持同一测试环境，输入由相同生成器产生。[部署与草稿属性](../../tests/frontend/historical-bug-properties.test.mjs) · [启动缓存属性](../../tests/desktop/historical-bug-properties.test.mjs) · [调度器属性](../../backend/worker/tests/test_historical_properties.py)
+优先清单中的 9、7 和 2 项分别在三轮用种子 `3737137760` 和 `42` 的案例 `0` 重现首父断言失败。三轮修复版分别通过 1,152、896 和 256 个生成案例，每项每个种子执行 64 个案例。历史夹具直接加载修复前后的模块，或只替换表中指定的历史函数和界面判断。其余依赖保持同一测试环境，输入由相同生成器产生。[部署、草稿和流程属性](../../tests/frontend/historical-bug-properties.test.mjs) · [启动缓存属性](../../tests/desktop/historical-bug-properties.test.mjs) · [调度器属性](../../backend/worker/tests/test_historical_properties.py) · [实际 Agent 请求属性](../../tests/integration/task-planning-current-mode.test.mjs)
+
+对 `37697805` 比较了 11 对迁移前后的 Node 和 TypeScript 文件，包括作业详情与复核、集群、对话、任务和部署组件，以及对话草稿、待保存记录、部署、核对和引擎契约。排除顶层导入与再导出后，11 对源码正文逐字相同。另比较 8 对 Python 文件中 110 个按名称和作用域配对的函数，91 个完整 AST 相同。其余 19 个分别涉及 17 个导入归位、调度器启动时对同一个 Worker 根目录的引用，以及科学归档改用 28 个显式资源。旧归档有 17 个资源，当前有 32 个。用三版实际 Git 字节构造各自归档，并在隔离 Python 中从归档包导入回归函数。每版的 16 个空结果输入均返回相同的 `not_run` 指标。发布记录中的 Windows 摘要和祖先目录问题起源早于本提交，轮询缺陷已独立计数。[源码归位与分发记录](../v1.0.md#dev5完整源码归位与分发收尾) · [分发测试](../../backend/worker/tests/test_domain_distribution.py)
+
+对 `a29aae59` 比较了既有公开源码检查和新增配置后读取。移除该次新增的可选读取参数及条件后，历史 `inspect_source` 的函数 AST 与首父完全一致。首父、修复版、当前对同一批 16 个仅包含公开类和构造函数默认值的本地夹具返回相同目录、摘要、签名和片段。配置激活状态与执行指导是该提交引入的能力。修复版和当前各用两个种子独立验证已选配置指导时不会重复查询通用指导，该项属于新能力的契约。[工具配置生命周期](../v1.0.md#dev3工具定义配置与指导生命周期) · [源码检查](../../backend/worker/studio_worker/tools/source_projects.py)
 
 ## 重放方法
 
@@ -335,4 +341,4 @@ node scripts/test-node.mjs @properties --test-name-pattern='^[0-9a-f]{8}:|^read-
 node scripts/test-worker.mjs --pattern=test_historical_properties.py
 ```
 
-当前分支在默认种子和 `42` 下各通过 236 个 Node 测试和 33 个本地 WSL Python 测试。每个种子执行 268 个生成属性和 17,152 个生成案例，另有一个真实文件权限回归。两个种子合计 34,304 个生成案例。归档和文件导入属性在实际 worker 使用的 Linux 文件系统接口上验证。Windows SSH 中继分帧核对实际本地进程、输入输出字节和退出回执。侧栏和结构查看器用无窗口 Edge 核对实际 CSS，会话菜单及通知用同一浏览器核对真实弹窗组件和键盘焦点。工具包使用 Windows 的真实 Git 检查三个重定位来源，再用生成选择核对对应快照中的多个文件。安装工作区的源码发现读取真实目录和文件，Git 元数据查询使用隔离夹具。其他属性覆盖 Electron 组件、真实 SQLite、HTTP 终端网关、Slurm 脚本生成器和 MCP 工具清单。安装器组装使用本地真实文件和进度回调。SSH 专属通道使用本地连接回执夹具。集群、发布源、材料 API、模型服务和 GPU 观测使用本地夹具。此组证据的范围是软件契约与回归行为，实际 GPU、模型和生产集群未使用。[Agent 测试](../../tests/agent/historical-bug-properties.test.mjs) · [主进程测试](../../tests/backend/historical-bug-properties.test.mjs) · [契约测试](../../tests/contracts/historical-bug-properties.test.mjs) · [桌面测试](../../tests/desktop/historical-bug-properties.test.mjs) · [前端测试](../../tests/frontend/historical-bug-properties.test.mjs) · [键盘菜单测试](../../tests/frontend/historical-sidebar-layout.test.mjs) · [worker 测试](../../backend/worker/tests/test_historical_properties.py)
+当前分支的 Node 历史回归在默认种子和 `42` 下各通过 238 项，其中 237 个生成属性和一个真实文件权限回归，共 30,336 个 Node 生成案例。当前本地 WSL Python 历史回归在两个种子下各通过 33 项，提供 4,224 个生成案例，与 Node 合计 34,560 个。配置执行指导是 `a29aae59` 同次引入的新能力，其契约在当前两个种子另通过 128 个案例，独立于历史修复与生成案例计数。归档和文件导入属性在实际 worker 使用的 Linux 文件系统接口上验证。Windows SSH 中继分帧核对实际本地进程、输入输出字节和退出回执。侧栏和结构查看器用无窗口 Edge 核对实际 CSS，会话菜单及通知用同一浏览器核对真实弹窗组件和键盘焦点。工具包使用 Windows 的真实 Git 检查三个重定位来源，再用生成选择核对对应快照中的多个文件。安装工作区的源码发现读取真实目录和文件，Git 元数据查询使用隔离夹具。其他属性覆盖 Electron 组件、真实 SQLite、HTTP 终端网关、Slurm 脚本生成器和 MCP 工具清单。安装器组装使用本地真实文件和进度回调。SSH 专属通道使用本地连接回执夹具。集群、发布源、材料 API、模型服务和 GPU 观测使用本地夹具。此组证据的范围是软件契约与回归行为，实际 GPU、模型和生产集群未使用。[Agent 测试](../../tests/agent/historical-bug-properties.test.mjs) · [主进程测试](../../tests/backend/historical-bug-properties.test.mjs) · [契约测试](../../tests/contracts/historical-bug-properties.test.mjs) · [桌面测试](../../tests/desktop/historical-bug-properties.test.mjs) · [前端测试](../../tests/frontend/historical-bug-properties.test.mjs) · [键盘菜单测试](../../tests/frontend/historical-sidebar-layout.test.mjs) · [worker 测试](../../backend/worker/tests/test_historical_properties.py)

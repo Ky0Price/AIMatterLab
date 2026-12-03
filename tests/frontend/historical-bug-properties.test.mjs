@@ -385,6 +385,27 @@ test('55b0a79d: deployment draft retry preserves the newer saved input and origi
   assert.equal(new DeploymentOutbox(id, storage).pending, null);
 }));
 
+test('37697805: editing a future tool group preserves the selected execution read-only polling',()=>checkGenerated(async ({index,integer,pick,string})=>{
+  const h=toolWorkflowsHarness({withWorkflow:true});
+  const id='execution-A';
+  try{
+    await h.flush(); h.change('工具组执行快照',id); await h.flush();
+    h.click('tool-step-prepare-step-1'); await h.flush();
+    h.click('tool-step-execute-step-1'); await h.flush();
+    assert.equal(h.timers.size,1);
+    const before=h.calls.length, count=integer(1,4);
+    for(let step=0;step<count;step++){
+      const label=pick(['新工具组 ID','新工具组名称']);
+      h.change(label,`future-${index}-${step}-${string(letters)}`);
+      await h.flush(); h.tick(); await h.flush();
+      const observed=h.calls.slice(before).filter(call=>call.method==='tools.workflows.status');
+      assert.deepEqual(observed.map(call=>call.data.execution_id),Array(step+1).fill(id));
+      assert.equal(h.timers.size,1);
+    }
+    assert(h.calls.slice(before).every(call=>['tools.workflows.context','tools.workflows.status'].includes(call.method)));
+  }finally{h.unmount();}
+}));
+
 test('8767e6b3: a superseded prepare or execute callback cannot act on the previous workflow execution', () => checkGenerated(async ({pick, string, index}) => {
   const page = toolWorkflowsHarness({withWorkflow:true});
   const nextId = `execution-${index}-${string(letters)}`, stage = pick(['prepare','execute']);

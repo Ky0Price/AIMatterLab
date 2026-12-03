@@ -15,7 +15,7 @@ def _root(service,project):
  return root
 
 def describe(service,project):
- return _describe_workspaces(service, (project,))[0]
+ return _describe_workspaces(service, (project,), scoped=True)[0]
 
 
 def list_workspaces(service):
@@ -23,7 +23,7 @@ def list_workspaces(service):
  return _describe_workspaces(service, projects)
 
 
-def _describe_workspaces(service, projects):
+def _describe_workspaces(service, projects, *, scoped=False):
  views = []
  assets_by_project = {}
  for project in projects:
@@ -35,7 +35,10 @@ def _describe_workspaces(service, projects):
                 'asset_mode': project['studio_workspace']['asset_mode'],
                 'assets': assets_by_project.setdefault(identifier, [])})
  if assets_by_project:
-  for asset in service.store.list('workspace-asset'):
+  assets = service.store.indexed_workspace_assets(next(iter(assets_by_project))) if scoped else None
+  if assets is None:
+   assets = service.store.list('workspace-asset')
+  for asset in assets:
    owner = asset['project_id']
    if isinstance(owner, str) and owner in assets_by_project:
     assets_by_project[owner].append(asset)

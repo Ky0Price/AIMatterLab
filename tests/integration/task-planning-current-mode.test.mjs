@@ -37,6 +37,53 @@ function fixture({terminal=false,offlineTerminal=false,definition=false,managed=
  return {runtime,rows,sent,workerCalls,effects,request,send,create,restore,get records(){return runtime.taskRecords;},delayContext:()=>{const entered=deferred(),release=deferred();gate={entered,release};return {entered:entered.promise,release:release.resolve};}};
 }
 const lastTurn=f=>f.sent.filter(call=>call.method==='turn/start'||call.method==='turn/steer').at(-1).params;
+function workflowRuntimeGuidance(f,{engine,target,targetId,managed=false}){
+ const task=f.create(),lookups=[];
+ task.parameters={...task.parameters,engine};
+ if(target)task.deployment={revision:1,config:{target,targetId,projectId:'deployment-project'}};
+ f.records.save(task);
+ const workerRequest=f.runtime.worker.request;
+ f.runtime.worker.request=async(method,target,value)=>{
+  if(target!=='/api/runtime-guide')return workerRequest(method,target,value);
+  lookups.push({method,...value});
+  return {status:'passed',value:'Runtime guide from '+value.environment_id};
+ };
+ const context=f.runtime.scientificSkills.context;
+ context.mergeRuntime=(_key,_provider,base)=>base;
+ if(managed){
+  context.prepare=async()=>({guidanceKind:'execution',status:'passed',routes:[],attach:true,text:'Configured execution guidance for '+engine});
+  context.accept=()=>{};
+ }
+ return {task,lookups};
+}
+
+test('a29aae59: runtime guidance follows the saved deployment environment and never borrows a local environment for clusters',()=>checkGenerated(async ({index,pick,string})=>{
+ const engine=pick(['gpumd.md','pydyn.md']), selected=`environment-${index}-${string('abcd')}`;
+ const observed={};
+ for(const target of ['local','cluster',null]){
+  const f=fixture();
+  const {task,lookups}=workflowRuntimeGuidance(f,{engine,target,targetId:selected});
+  await f.send(false,{studioTaskId:task.id});
+  observed[target||'authoring']=lookups;
+  assert.equal(f.sent.length,1);
+ }
+ assert.deepEqual(observed,{
+  local:[{method:'POST',environment_id:selected,engine}],
+  cluster:[],
+  authoring:[{method:'POST',environment_id:'authoring',engine}],
+ });
+}));
+
+test('configured execution guidance prevents a redundant generic runtime guide read',()=>checkGenerated(async ({index,pick,string})=>{
+ const engine=pick(['gpumd.md','pydyn.md']),selected=`activated-${index}-${string('abcd')}`;
+ const f=fixture();
+ const {task,lookups}=workflowRuntimeGuidance(f,{engine,target:'local',targetId:selected,managed:true});
+ await f.send(false,{studioTaskId:task.id});
+ assert.deepEqual(lookups,[]);
+ assert.equal(f.sent.length,1);
+ assert(lastTurn(f).input.some(item=>item.type==='text'&&item.text==='Configured execution guidance for '+engine));
+}));
+
 function assertMode(turn,value){
  const text=turn.input.filter(block=>block.type==='text').map(block=>block.text).join('\n');
  assert(text.includes('planningMode='+value));assert(text.includes('supersedes earlier messages'));
