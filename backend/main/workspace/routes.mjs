@@ -88,7 +88,13 @@ export function registerWorkspaceTaskRoutes({
   },value));
   handle('task.deployment.createProject',value=>{assertIdle();return createDeploymentProject(records,worker,value);});
   handle('task.deployment.prepare',value=>prepareDeployment(records,worker,value,getLocalReview()));
-  handle('task.list',()=>catalog.list('agent-task').map(taskForRecordIndex));
+  handle('task.list',value=>{
+    if(value?.encoding!=='catalog-json-v1')return catalog.list('agent-task').map(taskForRecordIndex);
+    return {rows:catalog.encodedTaskList(task=>{
+      const indexed=taskForRecordIndex(task);
+      return indexed===task?undefined:indexed.workerSourceId;
+    })};
+  });
   handle('task.read',({id})=>records.read(id));
   handle('task.input.read',value=>readTaskInput(records,worker,value));
   handle('task.pygas.read',value=>readTaskPygas(records,worker,value));

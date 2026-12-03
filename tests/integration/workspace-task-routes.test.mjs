@@ -9,6 +9,7 @@ import {registerWorkspaceTaskRoutes} from "../../backend/main/workspace/routes.m
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {TaskRecords} from "../../agent/sessions/task-records.mjs";
 import {snapshotIdentity} from "../../contracts/compute/deployment.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 
 function mainRoutes({records,catalog,worker,workflowContext={current:()=>({})},agents={},dialog={showOpenDialog:async()=>({canceled:true})}}){
@@ -107,6 +108,46 @@ test('registered workspace/task operations keep the actual main sender and shutd
   assert.equal(await f.invoke('task.create',{projectId:'project'},{sender:{id:7,isDestroyed:()=>true}}),null);
   f.bridge.shutdown();assert.equal(await f.invoke('task.create',{projectId:'project'}),null);
   assert.equal(f.saved.length,0);
+});
+
+test('encoded workflow inventory preserves the full default list, source authority and damaged rows',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'task-inventory-'));
+ const catalog=new Catalog(root);
+ const {invoke}=mainRoutes({catalog});
+ try{
+  await checkGenerated(async({integer,pick,string})=>{
+   const sourceOptions=[null,{distribution:'Fixture',root:'/worker',port:8767},
+    {kind:'wsl',distribution:'Invalid WSL',root:'relative',port:0},
+    {kind:'ssh',profileId:'saved',profileVersion:2,root:'/worker',runtime:'/worker/runtimes/current',
+     runtimeId:'current',hostIdentity:{hostname:'fixture',uid:1001,machineId:'machine'}},{kind:'ssh'}];
+   catalog.transaction(()=>{
+    catalog.db.exec('DELETE FROM record_recovery; DELETE FROM records');
+    for(let index=0,count=integer(1,14);index<count;index++){
+     const field=pick(['deployment','deploymentDraft','workspace','authoring']),binding=pick(sourceOptions);
+     const task={...pick([true,false])?{id:'saved-alias-'+index}:{},provider:'deepseek',
+      threadId:'saved-thread-'+index,name:string('A零😀β"\n'),...binding?{[field]:{workerBinding:binding}}:{},
+      ...pick([true,false])?{workerSourceId:'saved-hint'}:{},
+      artifacts:[{id:'run-'+index,kind:pick(['run','cluster-run']),details:{label:'原记录',keys:[null,1,false]}}]};
+     catalog.put('agent-task','row-'+index,task);
+    }
+    catalog.statements.put.run('agent-task','legacy','{"name":"old","name":"saved","__proto__":{"own":true},"number":[-0,1e999,-1e999]}');
+    catalog.statements.put.run('agent-task','malformed','{"unfinished"');
+    catalog.statements.put.run('agent-task','not-object','[null,1]');
+   });
+   const encoded=await invoke('task.list',{encoding:'catalog-json-v1'});
+   const respectedDamage=catalog.recovery().map(({id,error})=>({id,error}));
+   const baseline=await invoke('task.list');
+   const decoded=encoded.rows.map(([id,json,workerSourceId])=>({
+    id,...JSON.parse(json),...workerSourceId===undefined?{}:{workerSourceId},
+   }));
+   assert.deepEqual(decoded,baseline);
+   assert.deepEqual(decoded.map(Object.keys),baseline.map(Object.keys));
+   assert.deepEqual(await invoke('task.list',{encoding:'unrecognized'}),baseline);
+   assert.deepEqual(respectedDamage.map(({id})=>id).sort(),['malformed','not-object']);
+   assert.deepEqual(catalog.recovery().map(({id,error})=>({id,error})),respectedDamage);
+  });
+  await assert.rejects(invoke('task.list',{encoding:'catalog-json-v1'},{senderFrame:{url:'https://foreign.invalid/'}}),/Untrusted IPC sender/);
+ }finally{catalog.db.close();fs.rmSync(root,{recursive:true,force:true});}
 });
 
 test('task creation binds only a workspace registered for the actual original worker',async()=>{

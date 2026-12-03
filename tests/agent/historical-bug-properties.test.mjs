@@ -14,6 +14,28 @@ import {COMPUTE_ALIASES_SKILL,ProjectSkills} from '../../agent/skills/project-sk
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
+test('51b9b582: a native JSON-RPC refusal and a missing response carry distinct Codex receipt evidence',()=>checkGenerated(async ({index,integer})=>{
+ const bridge=new CodexBridge(),sent=[];
+ bridge.send=message=>sent.push(message);
+ try{
+  const method='thread/read',params={threadId:'fixture-'+index};
+  const rejected=bridge.request(method,params).then(()=>assert.fail('Expected a refusal'),error=>error);
+  const code=integer(-32090,-32001),message='Fixture request declined '+index;
+  const id=sent.at(-1).id;
+  bridge.receive({jsonrpc:'2.0',id,error:{code,message}});
+  const result=await rejected;
+  assert.equal(result.message,message);
+  assert.equal(result.rpcResponse,true);
+  assert.equal(result.rpcCode,code);
+  const lost=bridge.request(method,params).then(()=>assert.fail('Expected a transport interruption'),error=>error);
+  const connection=Error('Fixture transport interrupted');
+  bridge.fail(connection);
+  assert.equal(await lost,connection);
+  assert.equal(Object.hasOwn(connection,'rpcResponse'),false);
+  assert.equal(bridge.pending.size,0);
+ }finally{bridge.close();}
+}));
+
 test('65c4f38f: Codex startup waits for the local defaults choice and cancellation prevents launching',()=>checkGenerated(async ({pick})=>{
  const calls=[];
  let continueStartup;

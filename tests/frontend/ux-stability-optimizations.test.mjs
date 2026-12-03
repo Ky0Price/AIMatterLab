@@ -16,6 +16,31 @@ import {titleReviewPrefix,titleReviewToolName} from '../../contracts/agent/conve
 
 const treeNodes=node=>Array.isArray(node)?node.flatMap(treeNodes):node&&typeof node==='object'?[node,...treeNodes(node.props?.children)]:[];
 
+test('a4c15875: the conversation workspace divider exposes keyboard operations and clamps to the visible bounds',()=>{
+ const jsx=(type,props)=>({type,props});
+ const render=frontendComponentLoader({
+  react:{useRef:current=>({current}),useLayoutEffect:()=>{}},
+  'react/jsx-runtime':{jsx,jsxs:jsx},'./i18n':{t:value=>value},
+ })('frontend/ui/PaneDivider.tsx').default;
+ return checkGenerated(({index,integer,pick})=>{
+  const min=integer(210,340),max=min+integer(5,90),value=integer(min,max),reverse=pick([true,false]);
+  const label='Workspace divider '+index,values=[];
+  const {props}=render({pane:'agent',label,value,min,max,onChange:next=>values.push(next),reverse});
+  assert.equal(props.role,'separator');
+  assert.equal(props['aria-label'],label);
+  assert.equal(props['aria-valuenow'],value);
+  assert.equal(props.tabIndex,0);
+  const clamp=next=>Math.min(max,Math.max(min,next));
+  const event=(key,preventDefault=()=>{})=>props.onKeyDown({key,preventDefault});
+  let consumed=0;
+  for(const key of ['ArrowLeft','ArrowRight','Home','End'])event(key,()=>{consumed++;});
+  event('Enter',()=>assert.fail('An unrelated key was consumed'));
+  const step=reverse?-32:32;
+  assert.equal(consumed,4);
+  assert.deepEqual(values,[clamp(value-step),clamp(value+step),min,max]);
+ });
+});
+
 test('255b770e: dismissing a first-run highlight preserves the current lesson and its return action',()=>{
  const shim=(type,props)=>({type,props});
  const component=frontendComponentLoader({

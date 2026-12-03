@@ -18,6 +18,21 @@ import {checkGenerated} from '../helpers/historical-properties.mjs';
 const letters = 'abcdefghijklmnopqrstuvwxyz';
 const digits = '0123456789';
 
+test('dbc33a2c: an explicit approved queue environment can be retained without restating a legacy partition',()=>checkGenerated(({index,integer,pick})=>{
+ const environment='reviewed-environment-'+index,queue='manual-'+index;
+ const config={target:'cluster',projectId:'fixture-project',targetId:'fixture-cluster',inputSource:'local',
+  maxSeconds:integer(30,120),directoryName:'fixture',gpu:0,
+  resources:{cpus:integer(1,8),gpus:0,memory_mb:4096}};
+ const selected=validDeployment({...config,queueSelection:'policy',resources:{...config.resources,queue_target_id:environment}});
+ assert.equal(selected.queueSelection,'policy');
+ assert.equal(selected.resources.queue_target_id,environment);
+ assert.equal(Object.hasOwn(selected.resources,'queue'),false);
+ const manual=validDeployment({...config,resources:{...config.resources,queue}});
+ assert.equal(manual.resources.queue,queue);
+ assert.equal(Object.hasOwn(manual.resources,'queue_target_id'),false);
+ assert.throws(()=>validDeployment({...config,target:pick(['cluster','local']),resources:{...config.resources,queue,queue_target_id:environment}}),/队列环境目标/);
+}));
+
 test('bf7418e5: native NEP prediction and analysis bind the filenames emitted by the actual native contract',()=>checkGenerated(({index,pick})=>{
  const prefix=pick(['/fixture/validation/','/fixture/held-out/'])+index+'/';
  const dataset=prefix+'arbitrary-evaluation.xyz';

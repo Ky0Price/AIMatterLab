@@ -1,17 +1,91 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import ts from 'typescript';
+import {managedToolReadiness} from '../../agent/tools/scientific-tool-readiness.mjs';
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {createManagedComputeIntent,requestsComputeName} from '../../backend/main/compute/managed-compute-intent.mjs';
 import {softwareDocs} from '../../backend/main/tools/public-software-docs.mjs';
+import {discoverSources} from '../../backend/main/tools/source-projects.mjs';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
 import {createConversationDraftTool} from '../../backend/main/workspace/workflow-draft-tool.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+test('3146c50a: managed tool readiness is reported for the selected conversation independently of local readiness',()=>{
+ const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');
+ const ast=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+ let scientific;
+ function visit(node){
+  if(ts.isFunctionDeclaration(node)&&node.name?.text==='scientificTools')scientific=node;
+  ts.forEachChild(node,visit);
+ }
+ visit(ast);
+ assert(scientific);
+ const dependencies=['agents','worker','resourceRouting','taskRecords','managedResources','managedToolReadiness','terminalMcp'];
+ const evaluate=new Function(...dependencies,scientific.getText(ast)+'\nreturn scientificTools;');
+ const names=['list_compute_resources','acquire_compute_resource','inspect_compute_service'];
+ return checkGenerated(async ({index,pick})=>{
+  const provider=pick(['deepseek','qwen','compatible']),threadId='thread-'+index;
+  const session={id:'session-'+index,threadId},connection={id:'tool-context-'+index};
+  const installed=pick([names,names.slice(0,2)]);
+  const bridge={process:{},info:{studioIsolation:{status:'verified',tools:installed.map(name=>'mcp__gpusampling__'+name)}}};
+  const binding=(actualProvider,actualThread,value)=>{
+   assert.deepEqual([actualProvider,actualThread],[provider,threadId]);return value;
+  };
+  const agents={
+   sessionIdentity:(p,t)=>binding(p,t,session),
+   bridge:(p,t)=>binding(p,t,bridge),
+   toolConnection:(p,t)=>binding(p,t,connection),
+  };
+  const local={status:'ready',count:8};
+  const routing={readiness:async(p,t)=>binding(p,t,local)};
+  const calls=[];
+  const terminalMcp={async observeToolNames(p,port){calls.push([p,port]);return names;}};
+  const read=evaluate(agents,{},routing,{bound:()=>null},true,managedToolReadiness,terminalMcp);
+  const result=await read(provider,threadId);
+  assert.deepEqual(calls,[[provider,connection]]);
+  assert.deepEqual([result.status,result.count,result.threadId,result.workflowBound],['ready',8,threadId,false]);
+  assert.equal(result.managedTools.status,installed.length===3?'ready':'blocked');
+  assert.equal(result.managedTools.count,installed.length);
+ });
+});
+
+test('27803071: HotPP source discovery uses its real setup layout and returns the original file receipt',t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'history-hotpp-source-'));
+ t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+ const fixture=path.join(directory,'hotpp'),packageDir=path.join(fixture,'hotpp'),setup=path.join(fixture,'setup.py');
+ fs.mkdirSync(packageDir,{recursive:true});
+ const revision='b'.repeat(40),calls=[];
+ const git=t.mock.method(childProcess,'execFileSync',(binary,args)=>{
+  assert.equal(binary,'git');
+  calls.push(args.slice(-2));
+  return args.at(-1)==='HEAD'?revision+'\n':'';
+ });
+ syncBuiltinESMExports();
+ t.after(()=>{git.mock.restore();syncBuiltinESMExports();});
+ return checkGenerated(({index,string})=>{
+  calls.length=0;
+  const text='# Fixture source '+index+' '+string(letters)+'\n';
+  fs.writeFileSync(setup,text);
+  const sources=discoverSources({roots:[fixture],ids:['hotpp']});
+  assert.equal(sources.length,1);
+  const [source]=sources;
+  assert.deepEqual([source.id,source.root,source.status],['hotpp',fs.realpathSync(fixture),'passed']);
+  assert.deepEqual(source.files,[{name:'setup.py',sha256:createHash('sha256').update(text).digest('hex')}]);
+  assert.deepEqual([source.commit,source.dirty],[revision,false]);
+  assert.deepEqual(calls,[['rev-parse','HEAD'],['status','--porcelain']]);
+  assert.equal(fs.readFileSync(setup,'utf8'),text);
+  assert.deepEqual(discoverSources({roots:[fixture],ids:['gpumd']}),[]);
+ });
+});
 
 test('4b0fee2b: software discovery lists the local catalog and keeps an exact guide commit without public queries',t=>{
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'history-source-catalog-'));

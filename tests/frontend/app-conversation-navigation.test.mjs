@@ -170,7 +170,8 @@ test('offline ordinary chat restores before requesting the task inventory, then 
 test('a delayed first task inventory preserves newer workflow updates and deletion events',()=>checkGenerated(async({index,integer,pick})=>{
  const storage=memoryStorage(),plain=conversation('deepseek','ordinary-'+index),pending=deferred();
  storage.setItem('studio.conversation',plain.id);
- const saved=Array.from({length:integer(3,8)},(_,i)=>({id:'saved-'+i,name:'Old title '+i,artifacts:[]}));
+ const saved=Array.from({length:integer(3,8)},(_,i)=>({id:'saved-'+i,name:'Old title '+i,artifacts:[],
+  ...i%2?{workerSourceId:'original-source-'+i}:{}}));
  const h=appWorkerHarness({storage,override:(method,data,standard)=>{
   if(method==='conversation.list')return [plain];
   if(method==='conversation.select')return plain;
@@ -195,10 +196,11 @@ test('a delayed first task inventory preserves newer workflow updates and deleti
     current.set(id,task);
    }
   }
-  pending.resolve(saved);await h.flush();
+  pending.resolve(index%2?saved:{rows:saved.map(({id,workerSourceId,...task})=>[id,JSON.stringify(task),workerSourceId])});
+  await h.flush();
   const visible=h.find(node=>node.type==='./JobsPage').props.tasks;
   assert.equal(visible.length,current.size);
   assert.deepEqual(new Map(visible.map(task=>[task.id,task])),current);
-  assert.equal(h.calls.filter(call=>call.method==='task.list').length,1);
+  assert.deepEqual(h.calls.filter(call=>call.method==='task.list'),[{method:'task.list',data:{encoding:'catalog-json-v1'}}]);
  }finally{h.unmount();}
 }));

@@ -221,6 +221,11 @@ export class Catalog {
   list(kind) {
     return this.#decodeList(kind,this.statements.list.all(kind));
   }
+  encodedTaskList(sourceId) {
+    const kind='agent-task';
+    // Keep each validated JSON value intact for the renderer and send the saved ID separately.
+    return this.#decodeList(kind,this.statements.list.all(kind),(task,row)=>[row.id,row.data,sourceId(task)]);
+  }
   tasksForConversation(provider,threadId) {
     const rows=this.statements.tasksForConversation?.all(provider,threadId,provider,threadId);
     return rows&&this.#decodeList('agent-task',rows);
@@ -250,10 +255,10 @@ export class Catalog {
     const rows=this.statements[statement]?.all(provider,threadId);
     return rows&&this.#decodeList(kind,rows);
   }
-  #decodeList(kind,rows) {
+  #decodeList(kind,rows,project=value=>value) {
     const values=[];
     for(const row of rows){
-      try{const value=this.decode(kind,row.id,row.data);if(!value||typeof value!=='object'||Array.isArray(value)){this.statements.preserve.run(kind,row.id,row.data,'Expected an object list record',Date.now());continue;}values.push({id:row.id,...value});}catch(error){if(error.code!=='catalog_record_corrupt')throw error;}
+      try{const value=this.decode(kind,row.id,row.data);if(!value||typeof value!=='object'||Array.isArray(value)){this.statements.preserve.run(kind,row.id,row.data,'Expected an object list record',Date.now());continue;}values.push(project({id:row.id,...value},row));}catch(error){if(error.code!=='catalog_record_corrupt')throw error;}
     }
     return values;
   }

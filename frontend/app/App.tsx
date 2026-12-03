@@ -536,8 +536,11 @@ export function App(){
   // the first task-consuming view is waiting for its complete saved inventory.
   const changes=new Map<string,any>();
   inventory.changes=changes;
-  void invoke<any[]>('task.list').then(values=>{
+  void invoke<any[]|{rows:[id:string,json:string,workerSourceId?:string|null][]}>('task.list',{encoding:'catalog-json-v1'}).then(response=>{
    if(!mounted.current)return;
+   const values=Array.isArray(response)?response:response.rows.map(([id,json,workerSourceId])=>({
+    id,...JSON.parse(json),...workerSourceId===undefined?{}:{workerSourceId},
+   }));
    const current=[...changes.values()].reverse().filter(Boolean);
    setAgentTasks([...current,...values.filter(task=>!changes.has(task.id))]);
    inventory.loaded=true;

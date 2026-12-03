@@ -453,6 +453,51 @@ test('a pending terminal acquisition sees policy changes committed through anoth
  }
 }));
 
+test('a terminal inventory retains only current channels after asynchronous observation',t=>checkGenerated(async ({index,pick})=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'managed-terminal-inventory-'));
+ const reader=new Catalog(root),writer=new Catalog(root);
+ const policy=managedProjectAccess({catalog:reader}),settings=managedProjectAccess({catalog:writer});
+ const f=fixture(t,{authorizeTerminal:policy.terminalDecision,terminalPolicyRevision:policy.terminalRevision});
+ const first=pick(['A','B']),second=first==='A'?'B':'A';
+ const change=['revoke','regrant','unrelated','release'][index%4];
+ const checked=index%8<4&&change!=='release'?first:second;
+ const scope={...f.owner,projectId:`terminal-inventory-${index}`};
+ const descriptor=id=>({...f.stored.get(id),profileId:id,targetFingerprint:resourceFingerprint(f.stored.get(id))});
+ const entered=deferred(),resume=deferred();
+ try{
+  for(const id of [first,second]){
+   await f.publish(id);
+   settings.set(scope.projectId,descriptor(id),true);
+  }
+  f.turn(scope,'用材料中心和图形中心分别跑');
+  const original=(await f.manager.acquire(scope,{resourceId:`ssh:${first}`})).terminal;
+  const other=(await f.manager.acquire(scope,{resourceId:`ssh:${second}`})).terminal;
+  const shell=f.connections.managedShell.bind(f.connections);
+  f.connections.managedShell=async(op,ref)=>{
+   const state=await shell(op,ref);
+   if(op==='state'&&ref.profileId===checked){entered.resolve();await resume.promise;}
+   return state;
+  };
+  const from=f.calls.length;
+  const pending=f.manager.callTerminalTool('list_compute_terminals',{},scope);
+  await entered.promise;
+  try{
+   if(change==='release')assert.equal((await f.manager.release(scope,{resourceId:original.resourceId})).status,'released');
+   else if(change==='unrelated')settings.set(scope.projectId+'-other',descriptor(first),false);
+   else{
+    settings.set(scope.projectId,descriptor(first),false);
+    if(change==='regrant')settings.set(scope.projectId,descriptor(first),true);
+   }
+  }finally{resume.resolve();}
+  assert.deepEqual((await pending).sessions,change==='unrelated'?[original,other]:[other]);
+  assert.deepEqual(f.calls.slice(from).filter(entry=>entry.op==='state').map(entry=>entry.ref.profileId),[first,second]);
+  assert.deepEqual(f.calls.slice(from).filter(entry=>entry.op!=='state').map(entry=>entry.op),change==='release'?['close']:[]);
+ }finally{
+  await f.manager.stop();
+  reader.db.close();writer.db.close();fs.rmSync(root,{recursive:true,force:true});
+ }
+}));
+
 test('an ambiguous target change still offers eligible candidates without dispatching either',async t=>{
  const f=fixture(t);
  f.stored.get('A').name='同名中心';
