@@ -7,6 +7,7 @@ import {ProjectSkills} from '../../agent/skills/project-skills.mjs';
 import {TerminalMcp} from '../../agent/tools/terminal-mcp.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {localSkills} from '../../agent/skills/skills.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const body='---\nname: local-analysis\ndescription: User project analysis instructions\n---\nUse the selected project data only.\n';
 
 test('manual skill discovery keeps bundled names separate from personal, project and retired cache directories',t=>{
@@ -169,6 +170,26 @@ test('failed new saves and interrupted legacy folders do not poison discovery',t
  const repaired=body.replace('name: local-analysis','name: interrupted');
  store.call('write_project_skill',{name:'interrupted',body:repaired,expected_sha256:null},scope);
  assert.equal(store.call('project_skill_catalog',{},scope).skills.length,2);
+});
+
+test('2604b233: discovery ignores interrupted skill folders and a retry publishes only the requested skill',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-generated-skill-recovery-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ return checkGenerated(({integer,pick,index})=>{
+  const current={provider:pick(['codex','kimi','compatible']),threadId:`chat-${index}`,projectId:`project-${index}`};
+  const scope={...current,checkCurrent:()=>true},store=new ProjectSkills({root,current:()=>current});
+  const target=store.directory(scope).target,files=Array.from({length:integer(1,6)},(_,i)=>`draft-${i}`);
+  for(const name of files)fs.mkdirSync(path.join(target,name));
+  const selected=pick(files),selectedBody=body.replace('name: local-analysis',`name: ${selected}`)+`恢复 ${index}\n`;
+  const catalog=()=>store.call('project_skill_catalog',{},scope).skills.map(item=>item.name);
+  assert.deepEqual(catalog(),[]);
+  assert.throws(()=>store.call('write_project_skill',{name:selected,body:selectedBody,expected_sha256:'f'.repeat(64)},scope),/revision/);
+  assert.deepEqual(catalog(),[]);
+  store.call('write_project_skill',{name:selected,body:selectedBody,expected_sha256:null},scope);
+  assert.deepEqual(catalog(),[selected]);
+  assert.equal(fs.readFileSync(path.join(target,selected,'SKILL.md'),'utf8'),selectedBody);
+  assert.deepEqual(fs.readdirSync(target,{withFileTypes:true}).filter(entry=>entry.isDirectory()).map(entry=>entry.name).sort(),files.sort());
+ });
 });
 
 test('metadata comes only from opening frontmatter and target name must agree',t=>{

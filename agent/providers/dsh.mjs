@@ -266,19 +266,19 @@ export class DshBridge extends EventEmitter{
   // Only the current turn can use a partial write. Reconciliation of older tools,
   // changed credentials and writes made by another connection rebuild the entire row.
   const revision=history&&this.catalog.readRevision?.();
-  const append=previous&&previous.length===history?.length-1&&previous.last===history.at(-2);
-  const replace=previous&&previous.length===history?.length&&previous.last===turn;
+  const append=previous&&previous.checkpoint.length===history?.length-1&&previous.last===history.at(-2);
+  const replace=previous&&previous.checkpoint.length===history?.length&&previous.last===turn;
   let checkpoint=null;
-  if(turn&&turn===history?.at(-1)&&(append||replace)&&revision!=null&&previous.revision===revision&&
+  if(turn&&turn===history?.at(-1)&&(append||replace)&&revision!=null&&previous.checkpoint.revision===revision&&
     previous.secrets.length===secrets.length&&previous.secrets.every((secret,index)=>secret===secrets[index])){
-   checkpoint=this.catalog.putDshTurn?.(this.historyKind,s.id,sanitizeProtocolTranscript({...s,turns:[turn]},secrets),previous.length,append,revision);
+   checkpoint=this.catalog.putDshTurn?.(this.historyKind,s.id,sanitizeProtocolTranscript({...s,turns:[turn]},secrets),previous.checkpoint,append);
   }
   if(checkpoint==null){
    const projected=sanitizeProtocolTranscript(s,secrets);
    if(revision!=null&&this.catalog.putDshTranscript)checkpoint=this.catalog.putDshTranscript(this.historyKind,s.id,projected);
    else this.catalog.put(this.historyKind,s.id,projected);
   }
-  if(checkpoint!=null)this.#savedTranscripts.set(s,{revision:checkpoint,secrets,length:history.length,last:history.at(-1)});
+  if(checkpoint!=null)this.#savedTranscripts.set(s,{checkpoint,secrets,last:history.at(-1)});
   else this.#savedTranscripts.delete(s);
  }
  refreshToolReceipt(row){

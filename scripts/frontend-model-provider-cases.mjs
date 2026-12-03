@@ -394,23 +394,49 @@ export async function frontendModelProviderCases({check,out,chooseComposerModel}
   assert.equal(await dialog.getByText(/测试调用成功/).count(),0);
   assert.deepEqual(await accountCalls(page),[['models.profiles.list','compatible'],['models.profiles.save','compatible']]);
   const samples=[];
-  for(const theme of ['dark','light']){
-   await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);
-   const colors=await exitButton(page).evaluate(button=>{
-    const {color,backgroundColor}=getComputedStyle(button);
-    const luminance=value=>value.match(/\d+/g).slice(0,3).map(Number).map(channel=>channel/255)
-     .map(channel=>channel<=0.04045?channel/12.92:((channel+0.055)/1.055)**2.4)
-     .reduce((sum,channel,index)=>sum+channel*[0.2126,0.7152,0.0722][index],0);
-    const [low,high]=[luminance(color),luminance(backgroundColor)].sort((a,b)=>a-b);
+  await page.evaluate(()=>{document.documentElement.dataset.theme='dark';});
+  for(const theme of ['light','dark']){
+   const colors=await exitButton(page).evaluate((button,theme)=>{
+    const colorTransitions=()=>button.getAnimations().filter(animation=>['color','background-color'].includes(animation.transitionProperty));
+    for(const transition of colorTransitions())transition.finish();
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=1;
+    const drawing=canvas.getContext('2d');
+    const luminance=value=>{
+     drawing.clearRect(0,0,1,1);drawing.fillStyle=value;drawing.fillRect(0,0,1,1);
+     return [...drawing.getImageData(0,0,1,1).data].slice(0,3).map(channel=>channel/255)
+      .map(channel=>channel<=0.04045?channel/12.92:((channel+0.055)/1.055)**2.4)
+      .reduce((sum,channel,index)=>sum+channel*[0.2126,0.7152,0.0722][index],0);
+    };
+    const measure=progress=>{
+     const {color,backgroundColor}=getComputedStyle(button);
+     const [low,high]=[luminance(color),luminance(backgroundColor)].sort((a,b)=>a-b);
+     return {progress,color,backgroundColor,contrast:(high+0.05)/(low+0.05)};
+    };
+    const previousTheme=document.documentElement.dataset.theme;
+    const before=measure(0);
+    document.documentElement.dataset.theme=theme;
+    // Flush styles so the browser creates any color transitions before sampling their timelines.
+    void getComputedStyle(button).color;
+    const transitions=colorTransitions();
+    for(const transition of transitions)transition.pause();
+    const progressValues=transitions.length?Array.from({length:17},(_,index)=>index/16):[1];
+    const frames=progressValues.map(progress=>{
+     for(const transition of transitions)transition.currentTime=Number(transition.effect.getTiming().duration)*progress;
+     return measure(progress);
+    });
+    for(const transition of transitions)transition.finish();
     const box=button.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
-    return {color,backgroundColor,contrast:(high+0.05)/(low+0.05),visible:button.contains(hit)};
-   });
-   assert(colors.contrast>=4.5);
-   assert.equal(colors.visible,true,'the completion action is visible while the form can scroll');
+    return {previousTheme,before,frames,visible:button.contains(hit),transitions:transitions.map(animation=>animation.transitionProperty)};
+   },theme);
    samples.push({theme,...colors});
    await page.screenshot({path:path.join(out,'account-dialog-done-'+theme+'.png'),animations:'disabled'});
   }
   await fs.writeFile(path.join(out,'account-dialog-done-contrast.json'),JSON.stringify(samples,null,2)+'\n');
+  assert.deepEqual(samples.map(({previousTheme,theme})=>[previousTheme,theme]),[['dark','light'],['light','dark']]);
+  for(const sample of samples){
+   assert([sample.before,...sample.frames].every(frame=>frame.contrast>=4.5),`${sample.previousTheme} → ${sample.theme} completion control contrast: ${JSON.stringify(sample)}`);
+   assert.equal(sample.visible,true,'the completion action is visible while the form can scroll');
+  }
   await dialog.getByTestId('provider-base-url').fill('https://unsaved.invalid/v1');
   await leaveAccount(page,'放弃修改并关闭');
   assert.deepEqual(await page.evaluate(()=>({configured:window.__accountDialogs.configured,tested:window.__accountDialogs.tested})),{configured:1,tested:0});

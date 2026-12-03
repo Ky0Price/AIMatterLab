@@ -14,6 +14,40 @@ import {toolValueResult} from "../../agent/tools/tool-failure.mjs";
 import {ScientificSkills, validateScientificConsent, normalizeScientificSharing} from "../../agent/skills/scientific-skills.mjs";
 import {PROVIDERS} from "../../agent/providers/contracts.mjs";
 import {deliverScientificTurn} from "../../agent/sessions/scientific-turn.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
+
+const test=__node_test;
+const nativeOutputReference='references/gpumd-native-output.json';
+const nativeOutputSkill='studio-md-workflow';
+const nativeOutputId=`${nativeOutputSkill}/${nativeOutputReference}`;
+const nativeOutputMap=JSON.parse(await fs.readFile(new URL('../../agent/skills/scientific-skill-map.json',import.meta.url),'utf8'));
+const nativeOutputDocument=JSON.parse(await fs.readFile(new URL(`../../agent/builtin-skills/${nativeOutputId}`,import.meta.url),'utf8'));
+const nativeOutputSha=data=>createHash('sha256').update(data).digest('hex');
+
+async function nativeOutputFixture(t){
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'studio-native-contract-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));const route=nativeOutputMap.functions.find(f=>f.id==='sampling.gpumd'),doc=structuredClone(nativeOutputDocument),publicRoots={},registered={};
+ for(const item of doc.source_receipt.local_files){const folder=registered[item.source_id]??=path.join(root,'registered',item.source_id),file=path.join(folder,item.path);await fs.mkdir(path.dirname(file),{recursive:true});const body='RAW_SOURCE_MUST_NOT_BE_SHARED '+item.source_id+' '+item.path;await fs.writeFile(file,body);item.sha256=nativeOutputSha(body);}
+ for(const id of route.skills){const skill=nativeOutputMap.skills.find(s=>s.id===id),folder=publicRoots[skill.source]??=path.join(root,'public',skill.source);for(const file of [...skill.files,...route.reference_files?.[id]||[]]){const target=path.join(folder,skill.folder,file);await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,id===nativeOutputSkill&&file===nativeOutputReference?JSON.stringify(doc,null,2)+'\n':file.endsWith('.json')?'{}':'# PUBLIC_SKILL_ONLY '+id);}}
+ const evidence=new PublicRuleEvidence(id=>registered[id]);let granted=true;const router=new ScientificSkillRouter({map:nativeOutputMap,sourceRoot:id=>publicRoots[id],consent:()=>granted,ruleEvidence:d=>evidence.inspect(d)});return{root,doc,registered,publicRoots,evidence,router,revoke:()=>{granted=false;}};
+}
+
+test('045ce204: GPUMD sampling output guidance is bounded and reports source match only for the exact observed bytes',async t=>{
+ const f=await nativeOutputFixture(t);
+ await checkGenerated(async ({pick,index})=>{
+  const provider=pick(PROVIDERS),entry=pick(f.doc.source_receipt.local_files);
+  const file=path.join(f.registered[entry.source_id],entry.path),original=await fs.readFile(file),matched=pick([true,false]);
+  try{
+   if(!matched)await fs.appendFile(file,`changed fixture ${index}`);
+   const output=await f.router.read(provider,'sampling.gpumd',nativeOutputId),wire=JSON.stringify(toolValueResult(output));
+   const result=JSON.parse(JSON.parse(wire).content[0].text);
+   assert.deepEqual(JSON.parse(result.text),f.doc);
+   assert.equal(result.attachments.length,1);
+   assert.equal(result.attachments[0].sha256,nativeOutputSha(result.text));
+   assert.equal(result.attachments[0].source_evidence.status,matched?'source_matched_reference':'reference_only');
+   assert(Buffer.byteLength(wire)<=24*1024);assert(!wire.includes('RAW_SOURCE_MUST_NOT_BE_SHARED'));assert(!wire.includes(f.root));
+  }finally{if(!matched)await fs.writeFile(file,original);}
+ });
+});
 
 await __describe("harness-routing", async () => {
 const test = __node_test;
@@ -136,18 +170,8 @@ test('focused document refuses linked reference directory',async t=>{
 
 await __describe("scientific-gpumd-native-output", async () => {
 const test = __node_test;
-const reference='references/gpumd-native-output.json',skillId='studio-md-workflow',sha=data=>createHash('sha256').update(data).digest('hex');
-const map=JSON.parse(await fs.readFile(new URL("../../agent/skills/scientific-skill-map.json",import.meta.url),'utf8')),document=JSON.parse(await fs.readFile(new URL("../../agent/builtin-skills/studio-md-workflow/"+reference,import.meta.url),'utf8'));
-async function fixture(t){
- const root=await fs.mkdtemp(path.join(os.tmpdir(),'studio-native-contract-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));const route=map.functions.find(f=>f.id==='sampling.gpumd'),doc=structuredClone(document),publicRoots={},registered={};
- for(const item of doc.source_receipt.local_files){const folder=registered[item.source_id]??=path.join(root,'registered',item.source_id),file=path.join(folder,item.path);await fs.mkdir(path.dirname(file),{recursive:true});const body='RAW_SOURCE_MUST_NOT_BE_SHARED '+item.source_id+' '+item.path;await fs.writeFile(file,body);item.sha256=sha(body);}
- for(const id of route.skills){const skill=map.skills.find(s=>s.id===id),folder=publicRoots[skill.source]??=path.join(root,'public',skill.source);for(const file of [...skill.files,...route.reference_files?.[id]||[]]){const target=path.join(folder,skill.folder,file);await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,id===skillId&&file===reference?JSON.stringify(doc,null,2)+'\n':file.endsWith('.json')?'{}':'# PUBLIC_SKILL_ONLY '+id);}}
- const evidence=new PublicRuleEvidence(id=>registered[id]);let granted=true;const router=new ScientificSkillRouter({map,sourceRoot:id=>publicRoots[id],consent:()=>granted,ruleEvidence:d=>evidence.inspect(d)});return{root,doc,registered,publicRoots,evidence,router,revoke:()=>{granted=false;}};
-}
-const native=result=>result.attachments.find(a=>a.name==='studio-md-workflow/'+reference);
-
-
-const documentId=skillId+'/'+reference;
+const reference=nativeOutputReference,skillId=nativeOutputSkill,sha=nativeOutputSha;
+const map=nativeOutputMap,document=nativeOutputDocument,fixture=nativeOutputFixture,documentId=nativeOutputId;
 test('output companion is attached only to sampling.gpumd, never changes input reference route',()=>{
  assert.deepEqual(map.functions.filter(f=>(f.reference_files?.[skillId]||[]).includes(reference)).map(f=>f.id),['sampling.gpumd']);assert(map.functions.find(f=>f.id==='sampling.gpumd').reference_files[skillId].includes('references/gpumd-native-input.json'));
 });
@@ -155,6 +179,7 @@ test('each provider receives the complete output contract through real MCP seria
  const f=await fixture(t);for(const provider of PROVIDERS){const result=await f.router.read(provider,'sampling.gpumd',documentId),wire=JSON.stringify(toolValueResult(result)),decoded=JSON.parse(JSON.parse(wire).content[0].text);assert.equal(decoded.status,'passed');assert.deepEqual(JSON.parse(decoded.text),f.doc);assert.equal(decoded.attachments.length,1);assert.equal(decoded.attachments[0].sha256,sha(decoded.text));assert.equal(decoded.attachments[0].source_evidence.status,'source_matched_reference');assert(Buffer.byteLength(wire)<=24*1024);assert(!wire.includes('RAW_SOURCE_MUST_NOT_BE_SHARED'));assert(!wire.includes(f.root));}
  await assert.rejects(f.router.read('codex','md.gpumd',documentId),/exact document_id/);f.revoke();const denied=await f.router.read('codex','sampling.gpumd',documentId);assert.equal(denied.status,'permission_required');assert.equal(denied.text,undefined);
 });
+
 test('source mismatch or missing source preserves reference_only without claiming target capability',async t=>{
  const f=await fixture(t),item=f.doc.source_receipt.local_files[0],file=path.join(f.registered[item.source_id],item.path);await fs.appendFile(file,'stale');let result=await f.router.read('codex','sampling.gpumd',documentId);assert.equal(result.status,'passed');assert.equal(result.attachments[0].source_evidence.status,'reference_only');await fs.unlink(file);result=await f.router.read('codex','sampling.gpumd',documentId);assert.equal(result.attachments[0].source_evidence.status,'reference_only');assert(!JSON.stringify(result).includes('RAW_SOURCE_MUST_NOT_BE_SHARED'));
 });

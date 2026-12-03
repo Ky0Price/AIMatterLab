@@ -3,12 +3,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {DshBridge} from '../../agent/providers/dsh.mjs';
 import {ApiModelBridge} from '../../agent/providers/api-model-bridge.mjs';
 
-function fixture(t,Bridge){
+function fixture(t,Bridge,{utf16=false}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-dsh-checkpoint-'));
+ if(utf16){
+  const directory=path.join(root,'candidate');fs.mkdirSync(directory);
+  const db=new DatabaseSync(path.join(directory,'catalog.sqlite'));
+  db.exec("PRAGMA encoding='UTF-16le'; CREATE TABLE fixture_encoding(marker INTEGER)");db.close();
+ }
  const candidate=new Catalog(path.join(root,'candidate')),full=new Catalog(path.join(root,'full'));
  const external=new Catalog(path.join(root,'candidate'));
  t.after(()=>{for(const catalog of [candidate,full,external])catalog.db.close();fs.rmSync(root,{recursive:true,force:true});});
@@ -18,7 +24,7 @@ function fixture(t,Bridge){
  candidate.putDshTurn=(...args)=>{const applied=patch(...args);if(applied)writes++;return applied;};
  const kind=bridge.historyKind;
  const session={id:'sk-identifier-must-survive',nativeId:'sk-same-native',harness:'dsh',schemaVersion:1,provider:bridge.provider,
-  name:'fixture',turns:[],updatedAt:1};
+  name:'fixture',relatedHistory:{turns:[]},turns:[],updatedAt:1,details:{turns:[]}};
  const raw=(catalog,id=session.id)=>catalog.db.prepare('SELECT data FROM records WHERE kind=? AND id=?').get(kind,id).data;
  function expectCheckpoint(turn,expectedWrites){
   const before=writes;
@@ -42,6 +48,7 @@ for(const Bridge of [DshBridge,ApiModelBridge]){
   for(let index=0;index<64;index++){
    const content=Array.from({length:index%5+1},(_,i)=>({type:'text',text:segments[(index*11+i*7)%segments.length]}));
    const turn={id:'sk-current-turn-'+index,status:'inProgress',items:[{id:'sk-model-item',type:'userMessage',content:[...content,{type:'image',fileId:'fixture'}]}]};
+   session.name=content[0].text;session.details.note=content.at(-1).text;
    session.turns.push(turn);session.updatedAt++;
    expectCheckpoint(turn,1);
    turn.items.push({id:'sk-tool-id',type:'mcpToolCall',arguments:{api_key:'hidden',data:content},status:'completed',result:{content}});
@@ -91,4 +98,24 @@ test('managed completion sends a thread summary while explicit history exposes e
  assert.deepEqual(thread,{id:session.id,provider:'deepseek',name:session.name,preview:session.name,updatedAt:session.updatedAt});
  assert.equal(candidate.get(kind,session.id).turns[1].status,'completed');
  assert.deepEqual((await bridge.request('thread/read',{threadId:session.id})).thread.turns.map(row=>row.items[0].text),['Earlier reply','Current reply']);
+});
+
+test('a UTF-16 SQLite catalog keeps the complete serialization path',t=>{
+ const {candidate,session,expectCheckpoint}=fixture(t,DshBridge,{utf16:true});
+ assert.equal(candidate.db.prepare('PRAGMA encoding').get().encoding,'UTF-16le');
+ expectCheckpoint(undefined,0);
+ const turn={id:'早期原始',items:[{id:'临时条目',type:'userMessage',text:'句子𠮷'}]};
+ session.turns.push(turn);expectCheckpoint(turn,0);
+ turn.status='completed';expectCheckpoint(turn,0);
+});
+
+test('byte checkpoints retain history past SQLite JSON query nesting limits',t=>{
+ const {candidate,kind,session,expectCheckpoint}=fixture(t,DshBridge);
+ let payload='deep historical evidence';
+ for(let depth=0;depth<1010;depth++)payload=[payload];
+ session.turns.push({id:'deep-history',items:[{id:'deep-item',type:'mcpToolCall',arguments:payload}]});
+ expectCheckpoint(undefined,0);
+ assert.equal(candidate.historyPage(kind,session.id,undefined,1),null);
+ const turn={id:'follow-up',status:'completed',items:[{id:'reply',type:'agentMessage',text:'Completed normally'}]};
+ session.turns.push(turn);expectCheckpoint(turn,1);
 });

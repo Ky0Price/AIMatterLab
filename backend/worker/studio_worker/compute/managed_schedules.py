@@ -594,7 +594,7 @@ class ManagedSchedules:
 
     def _maintain(self, row):
         active, now = row['active'], self.clock()
-        if active['phase'] == 'verify_cancel':
+        if active['phase'] in ('verify_cancel', 'verify_cancel_claimed'):
             return self._verify_cancellation(row)
         if row['stopRequestedAt'] is not None:
             return self._cancel_active(row)
@@ -669,8 +669,11 @@ class ManagedSchedules:
                 if row['id'] in skip:
                     continue
                 if active:
-                    if active['nextCheckAt'] is not None and active['nextCheckAt'] <= now:
-                        candidates.append((active['nextCheckAt'], row['id'], row))
+                    # The pump lock excludes an in-process observation. A durable
+                    # read claim left by an interrupted controller can be repeated.
+                    check_at = now if active['phase'] == 'verify_cancel_claimed' else active['nextCheckAt']
+                    if check_at is not None and check_at <= now:
+                        candidates.append((check_at, row['id'], row))
                     continue
                 status = row['status']
                 self._schedule_state(row, now)

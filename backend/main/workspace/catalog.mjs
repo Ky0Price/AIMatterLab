@@ -33,11 +33,20 @@ function transcriptRecord(kind,value){
  const {id,threadId,thread_id,provider,...content}=value;
  return {...sanitizeProtocolTranscript(content,[],{kind}),...id!==undefined?{id}:{},...threadId!==undefined?{threadId}:{},...thread_id!==undefined?{thread_id}:{},...provider!==undefined?{provider}:{}};
 }
+function transcriptEdges(record){
+ if(!Array.isArray(record.turns)||typeof record.toJSON==='function'||typeof record.turns.toJSON==='function')return null;
+ const fields=Object.entries(record),index=fields.findIndex(([key])=>key==='turns');
+ const members=entries=>JSON.stringify(Object.fromEntries(entries)).slice(1,-1);
+ const first=members(fields.slice(0,index)),last=members(fields.slice(index+1));
+ return {opening:'{'+(first?first+',':'')+'"turns":[',closing:']'+(last?','+last:'')+'}'};
+}
 export class Catalog {
+  #utf8;
   constructor(root) {
     fs.mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(path.join(root, 'catalog.sqlite'));
     this.db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(kind TEXT,id TEXT,data TEXT,PRIMARY KEY(kind,id))');
+    this.#utf8=this.db.prepare('PRAGMA encoding').get().encoding==='UTF-8';
     this.db.exec('CREATE TABLE IF NOT EXISTS record_recovery(kind TEXT,id TEXT,data TEXT,error TEXT,detected_at INTEGER,PRIMARY KEY(kind,id,data))');
     this.db.exec(createOwnerIndex(...taskOwnerIndex));
     const optionalOwnerQueries=[['serviceNotificationsForConversation',noticeOwnerIndex],
@@ -48,9 +57,9 @@ export class Catalog {
     this.statements = Object.fromEntries(Object.entries({
       get:'SELECT data FROM records WHERE kind=? AND id=?',
       put:'INSERT OR REPLACE INTO records VALUES(?,?,?)',
-      putDshTurn:`UPDATE records SET data=json_set(json(?),'$.turns',json_extract(json_set(data,?,json(?)),'$.turns'))
-        WHERE kind=? AND id=? AND json_valid(data) AND json_type(data,'$.turns')='array'
-          AND json_array_length(data,'$.turns')=? AND json_valid(?)`,
+      transcriptBytes:'SELECT length(CAST(data AS BLOB)) AS size FROM records WHERE kind=? AND id=?',
+      putDshTurn:`UPDATE records SET data=CAST(? || substr(CAST(data AS BLOB),?,?) || ? AS TEXT)
+        WHERE kind=? AND id=? AND length(CAST(data AS BLOB))=?`,
       remove:'DELETE FROM records WHERE kind=? AND id=?',
       keys:'SELECT id FROM records WHERE kind=?',
       list:'SELECT id,data FROM records WHERE kind=?',
@@ -117,21 +126,32 @@ export class Catalog {
     return clean;
   }
   putDshTranscript(kind,id,data){
-    if(this.db.isTransaction!==false){this.put(kind,id,data);return null;}
+    if(!this.#utf8||this.db.isTransaction!==false){this.put(kind,id,data);return null;}
     return this.transaction(()=>{
-      this.put(kind,id,data);
-      return this.#storageRevision();
+      const clean=this.put(kind,id,data),edges=transcriptEdges(clean);
+      if(!edges)return null;
+      const {size}=this.statements.transcriptBytes.get(kind,id);
+      const offset=Buffer.byteLength(edges.opening),end=size-Buffer.byteLength(edges.closing);
+      const length=clean.turns.length,tailBytes=length?Buffer.byteLength(JSON.stringify(clean.turns.at(-1))??'null'):0;
+      return {kind,id,revision:this.#storageRevision(),offset,historyBytes:end-offset,tailBytes,size,length};
     });
   }
-  putDshTurn(kind,id,projected,previousLength,append,revision){
-    const clean=transcriptRecord(kind,projected), [turn]=clean.turns;
-    const receipt=JSON.stringify(clean);
-    clean.turns=[];
+  putDshTurn(kind,id,projected,previous,append){
+    if(!this.#utf8||previous.kind!==kind||previous.id!==id)return null;
+    const clean=transcriptRecord(kind,projected),edges=transcriptEdges(clean);
+    if(!edges)return null;
+    const turn=JSON.stringify(clean.turns[0])??'null';
+    const separator=append&&previous.length?',':'';
+    // The offsets came from our own canonical UTF-8 write. Keep the committed
+    // prefix verbatim, including the comma before a turn that is replaced.
+    const retained=previous.historyBytes-(append?0:previous.tailBytes);
+    if(retained<0)return null;
+    const offset=Buffer.byteLength(edges.opening),tailBytes=Buffer.byteLength(turn);
+    const historyBytes=retained+separator.length+tailBytes,size=offset+historyBytes+Buffer.byteLength(edges.closing);
     return this.transaction(()=>{
-      if(this.#storageRevision()!==revision)return null;
-      const {changes}=this.statements.putDshTurn.run(JSON.stringify(clean),append?'$.turns[#]':'$.turns[#-1]',JSON.stringify(turn),
-        kind,id,previousLength,receipt);
-      return changes===1?this.#storageRevision():null;
+      if(this.#storageRevision()!==previous.revision)return null;
+      const {changes}=this.statements.putDshTurn.run(edges.opening,previous.offset+1,retained,separator+turn+edges.closing,kind,id,previous.size);
+      return changes===1?{kind,id,revision:this.#storageRevision(),offset,historyBytes,tailBytes,size,length:previous.length+Number(append)}:null;
     });
   }
   remove(kind,id){this.statements.remove.run(kind,id);}

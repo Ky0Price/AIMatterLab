@@ -8,6 +8,7 @@ import random
 import string
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +16,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from studio_worker.compute.cluster import batch_script, private_copy_rows, resources
 from studio_worker.infrastructure.store import Store
 from studio_worker.tools.adapters import Adapter
+from studio_worker.tools import environment_api
+from studio_worker.compute.compute_setup import adopt
+from studio_worker.compute.runtime_guides import RuntimeGuides
+import test_compute_setup as setup_fixture
+import test_environment_api as environment_fixture
+import test_environment_api_public_driver as public_driver_fixture
+import test_source_read_recovery as source_fixture
 from studio_worker.transport import mcp
 from studio_worker.transport.routes import parse_gpu_rows
 from studio_worker.transport.runtime_projection import result_for_agent
@@ -32,6 +40,118 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_5d01f16d_public_driver_selectors_return_exact_observed_excerpts_in_request_order(self):
+        fixture = public_driver_fixture.PublicDriverContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                ids = rng.sample(public_driver_fixture.NEW_IDS, rng.randint(1, 4))
+                result = fixture.read(api_symbols=ids)
+                excerpts = result["api_excerpts"]
+                self.assertEqual(excerpts["evaluation"], "not_evaluated")
+                self.assertEqual([item["symbol_id"] for item in excerpts["symbols"]], ids)
+                for item in excerpts["symbols"]:
+                    expected = fixture.manifest["contracts"][item["symbol_id"]]["excerpt_sha256"]
+                    self.assertEqual(sha256(item["code"].encode()).hexdigest(), expected)
+                    self.assertEqual(item["excerpt_sha256"], expected)
+
+    def test_19adb665_scoped_environment_api_reads_preserve_authorization_and_current_scientific_state(self):
+        fixture = environment_fixture.Tests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        symbols = ['pydyn/state.py::State.from_atoms', 'pydyn/dynamics/driver.py::Simulation.run',
+                   'pydyn/sampling/runtime.py::SamplingConfig', 'pydyn/forces/hotpp_force.py::MiaoForceModel.build_input']
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                authorization = fixture.project['policy']
+                fixture.project['authoring_only'] = rng.choice([True, False])
+                authorization['environments'] = rng.sample(['elsewhere-a', 'elsewhere-b', 'elsewhere-c'], rng.randint(0, 3)) + ['target']
+                rng.shuffle(authorization['environments'])
+                selectors = rng.sample(symbols, rng.randint(1, len(symbols)))
+                before = json.dumps(fixture.service.store.data, sort_keys=True)
+                result = fixture.read(api_symbols=selectors)
+                self.assertEqual([row['symbol_id'] for row in result['api_excerpts']['symbols']], selectors)
+                self.assertEqual(json.dumps(fixture.service.store.data, sort_keys=True), before)
+                self.assertFalse((fixture.root / 'runs').exists())
+                authorization['environments'].remove('target')
+                fixture.error('access_denied', lambda: fixture.read(api_symbols=selectors))
+                self.assertEqual(authorization['engines'], [])
+
+    def test_ef151d2c_missing_registered_git_observation_never_calls_git_or_repairs_the_receipt(self):
+        fixture = environment_fixture.Tests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                receipt = RuntimeGuides(fixture.root / 'runtime-guides').read(fixture.env, 'pydyn.sampling')
+                git = receipt['facts']['repositories']['pydyn']
+                key, value = rng.choice([('status', 'not_run'), ('dirty', None), ('commit', 'f' * rng.randint(1, 39))])
+                git[key] = value
+                with patch.object(RuntimeGuides,'read',return_value=receipt), \
+                        patch.object(environment_api,'git_identity',side_effect=AssertionError('Unexpected Git read')) as live, \
+                        patch.object(RuntimeGuides,'record',side_effect=AssertionError('Unexpected receipt write')) as write:
+                    fixture.error('source_git_observation_missing', fixture.read)
+                live.assert_not_called()
+                write.assert_not_called()
+
+    def test_a5759aaf_source_contract_receipts_preserve_typed_keys_and_leave_default_expressions_unevaluated(self):
+        fixture = source_fixture.SourceReadRecoveryTests()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        selectors = ['hotpp/entrypoints/train.py::DefaultPara', 'hotpp/entrypoints/train.py::main']
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                key, value = rng.randint(0, 20), rng.randint(-500, 500)
+                source = f"DefaultPara = {{{key}: None, '{key}': {value}, 'deferred': uncalled_{index}()}}\ndef main(value=None):\n    return value\n"
+                fixture.code.write_bytes(source.encode())
+                ids = rng.sample(selectors, len(selectors))
+                response, contract = fixture.call({'api_symbols': ids})
+                self.assertFalse(response.get('isError'))
+                excerpts = contract['public_api_contract']['api_excerpts']['symbols']
+                defaults = next(row for row in excerpts if 'default_tree' in row)
+                self.assertEqual(defaults['source']['sha256'], sha256(source.encode()).hexdigest())
+                first, second, deferred = defaults['default_tree']['tree']['entries']
+                self.assertEqual((first['key']['value'], first['value']['value']), (key, None))
+                self.assertEqual((second['key']['value'], second['value']['value']), (str(key), value))
+                self.assertEqual(deferred['value']['evaluation'], 'not_evaluated')
+
+    def test_8d7a4a95_confirmed_installation_discovery_reuses_explicit_registration_without_granting_or_running(self):
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                fixture = setup_fixture.ComputeSetup()
+                fixture.setUp()
+                try:
+                    original = fixture.service.register_environment({**fixture.spec, 'id': f'manual-{index}',
+                                                                      'name': f'Owned {rng.randint(1, 1000)}',
+                                                                      'version': rng.randint(1, 50)})
+                    request = {'identity':'snapshot', 'candidates':['candidate']}
+                    for _ in range(rng.randint(1, 4)):
+                        self.assertEqual(adopt(fixture.service, request)['environments'], [original])
+                    self.assertEqual(fixture.service.store.list('environment'), [original])
+                    self.assertEqual(fixture.service.store.list('project'), [])
+                    self.assertEqual(fixture.service.store.runs(), [])
+                finally:
+                    fixture.tearDown()
+
+    def test_0fbfff66_incompatible_native_loader_blocks_before_scientific_probe_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'staged-engine'
+            binary.write_bytes(b'\x7fELFfixture')
+            for seed, index, rng in generated():
+                with self.subTest(seed=seed, case=index):
+                    version = f'GLIBC_2.{rng.randint(25, 45)}'
+                    failure = SimpleNamespace(returncode=rng.randint(1, 7), stdout=f'{version} not found', stderr='')
+                    adapter = Adapter('gpumd.sampling')
+                    with patch.object(adapter,'executable',return_value=str(binary)), \
+                            patch('studio_worker.tools.adapters.shutil.which',return_value='/usr/bin/ldd'), \
+                            patch('studio_worker.tools.adapters.subprocess.run',return_value=failure) as loader, \
+                            patch('studio_worker.tools.adapters.run_json') as scientific_probe:
+                        with self.assertRaisesRegex(ValueError, f'Native ELF loader incompatible.*{version}'):
+                            adapter.probe({})
+                    loader.assert_called_once()
+                    scientific_probe.assert_not_called()
+
     def test_72ecbef5_retention_preserves_the_latest_ordered_events_and_saved_runs(self):
         with tempfile.TemporaryDirectory() as root:
             store = Store(Path(root) / "retention")

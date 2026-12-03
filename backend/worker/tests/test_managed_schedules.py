@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -800,6 +801,81 @@ class ManagedScheduleTest(unittest.TestCase):
         self.assertEqual(self.status(running)['lastResult']['status'], 'timed_out')
         self.assertEqual(self.clusters.raw(self.parent['id'])['status'], 'queued')
         self.assertEqual(sum(script.startswith('scancel ') for script, _, _ in self.calls), 1)
+
+    def check_restart_during_cancellation_observation(self, index, *, timed_out, outcome, interruptions):
+        self.calls.clear()
+        self.cancelled.clear()
+        self.wrong_identity = False
+        plan = self.script(scope={**self.scope, 'taskId': f'recovery-{index}'}, maxRuns=1)
+        self.time = plan['nextAt']
+        self.pump()
+        running = self.status(plan)
+        self.assertIsNotNone(running['active'], running['lastResult'])
+        child_id = running['active']['childId']
+        child_job = running['active']['jobId']
+        if timed_out:
+            self.time = running['active']['deadlineAt']
+            self.pump()
+        else:
+            self.schedules.stop(self.request(plan))
+        pending = self.status(plan)
+        self.assertEqual(pending['active']['phase'], 'verify_cancel')
+        self.assertEqual(pending['cancellation']['signalSent'], True)
+        self.assertEqual(self.cancelled, {child_job})
+        self.assertEqual(sum(script.startswith('scancel ') for script, _, _ in self.calls), 1)
+
+        class ControllerInterrupted(BaseException):
+            pass
+
+        def interrupt(_payload):
+            raise ControllerInterrupted
+
+        self.time = pending['active']['nextCheckAt']
+        if interruptions == 0:
+            self.close()
+            self.open()
+        for _ in range(interruptions):
+            self.before_poll = interrupt
+            count_before = len(self.calls)
+            with self.assertRaises(ControllerInterrupted):
+                self.pump(resume=True)
+            self.assertEqual(self.status(plan)['active']['phase'], 'verify_cancel_claimed')
+            self.assertEqual(len(self.calls), count_before + 1)
+            self.close()
+            self.open()
+        self.before_poll = None
+        if outcome == 'succeeded':
+            self.cancelled.remove(child_job)
+            self.terminal.add(child_id)
+        verified = outcome != 'unknown'
+        self.wrong_identity = not verified
+        count_before = len(self.calls)
+        self.pump(resume=True)
+        observed = self.status(plan)
+        self.assertEqual(observed['count'], 1)
+        self.assertIsNotNone(observed['lastResult'], 'The restarted controller did not reconcile the recorded check')
+        self.assertEqual(observed['lastResult']['childId'], child_id)
+        self.assertEqual(observed['lastResult']['status'], 'timed_out' if timed_out and verified else outcome)
+        self.assertEqual(observed['cancellation']['status'],
+                         {'cancelled': 'confirmed', 'succeeded': 'finished', 'unknown': 'unconfirmed'}[outcome])
+        self.assertEqual(observed['active'] is None, verified)
+        self.assertEqual(len(self.calls), count_before + 1, 'Only the original status observation can be repeated')
+        self.assertIsNone(self.calls[-1][1], 'Recovery did not send any job input')
+        self.assertEqual(sum(script.startswith('scancel ') for script, _, _ in self.calls), 1)
+        self.pump(resume=True)
+        self.assertEqual(len(self.calls), count_before + 1, 'A finished or unconfirmed read is not polled again automatically')
+        if not verified:
+            # Release the isolated fixture's queue slot after all assertions,
+            # so the next generated case starts with an independent child.
+            self.clusters.merge(child_id, status='cancelled')
+
+    def test_restart_recovers_only_read_observations_of_existing_cancellations(self):
+        cases = list(product((False, True), ('cancelled', 'succeeded', 'unknown'), (0, 1, 2)))
+        for index, (timed_out, outcome, interruptions) in enumerate(cases):
+            with self.subTest(timed_out=timed_out, outcome=outcome, interruptions=interruptions):
+                self.check_restart_during_cancellation_observation(
+                    index, timed_out=timed_out, outcome=outcome, interruptions=interruptions)
+        self.assertEqual(len(cases), 18)
 
     def test_script_details_keep_revision_and_history_out_of_passive_summary(self):
         original = self.script()

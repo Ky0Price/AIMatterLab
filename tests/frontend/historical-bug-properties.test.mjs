@@ -20,6 +20,29 @@ import {toolWorkflowsHarness, workflowRead} from '../helpers/tool-workflows-comp
 const treeNodes = node => Array.isArray(node) ? node.flatMap(treeNodes) : node && typeof node === 'object' ? [node, ...treeNodes(node.props?.children)] : [];
 const letters = 'abcdefghijklmnopqrstuvwxyz';
 
+test('54d121d5: compact tool summaries preserve every activity and its order across visible replies', () => checkGenerated(async ({integer,pick,index})=>{
+  const count=integer(2,6), turn=`turn-${index}`, id=`compact-chat-${index}`;
+  const expected=Array.from({length:count},(_,i)=>Array.from({length:integer(2,8)},(_,j)=>`call-${i}-${j}`));
+  const items=expected.flatMap((group,i)=>[
+    ...group.map(toolId=>({id:toolId,type:'mcpToolCall',tool:pick(['list_runs','list_environments','inspect_task']),status:'completed'})),
+    {id:`summary-${i}`,type:'agentMessage',text:`工具结果 ${i}`},
+  ]);
+  const h=agentHarness({props:{sessionSelection:{nonce:id,conversation:conversation('codex',id)}},
+    override:(method,data,standard)=>method==='agent.rpc'&&data.method==='thread/read'?{thread:{id,turns:[{id:turn,items}]}}:standard(method,data)});
+  try{
+    await h.flush();
+    const nodes=treeNodes(h.find(node=>node.props?.className==='chat-scroll'));
+    const groups=nodes.filter(node=>node.props?.['data-testid']==='tool-group');
+    assert.deepEqual(groups.map(group=>treeNodes(group).filter(node=>node.type==='./ChatMessage').map(node=>node.props.message.id)),expected);
+    for(const [i,group] of groups.entries()){
+      const summary=treeNodes(group).find(node=>node.type==='summary');
+      assert.match(summary.props.title,new RegExp(` ${expected[i].length}$`));
+      assert.equal(summary.props['data-message-id'],`tool-group:${expected[i][0]}`);
+    }
+    assert.deepEqual(nodes.filter(node=>node.type==='./ChatMessage'&&node.props.message.role==='agent').map(node=>node.props.message.id),expected.map((_,i)=>`summary-${i}`));
+  }finally{h.unmount();}
+}));
+
 test('a8192773: a blank provider item never splits terminal calls, while its later reply creates a real boundary', () => checkGenerated(async ({integer, pick, index}) => {
   const count = integer(2, 12), split = integer(1, count - 1);
   const tools = ['list_shared_terminals', 'read_shared_terminal', 'write_shared_terminal'];

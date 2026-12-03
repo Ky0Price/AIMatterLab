@@ -1,7 +1,25 @@
 import {withComputeProject} from "../helpers/deployment-worker-fixture.mjs";
 import {test} from 'node:test';import assert from 'node:assert/strict';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {manifestDefinitionCorrection as helper} from "../../backend/main/workspace/manifest-binding.mjs";import {prepareDeployment as prepareActualDeployment} from "../../backend/main/workspace/task-deployment.mjs";import {fixture,invoke,definition} from "../helpers/manifest-fixtures.mjs";
 test('synthetic failed WT/current/newdraft replay accepts only metadata correction and immutable old input read',async()=>{const f=fixture(),before=structuredClone({task:f.task,prior:f.prior,next:f.next});const correction=await invoke(helper,f);assert.equal(correction.kind,'unstarted-optional-manifest-definition');assert.deepEqual(correction.droppedFields,['bias.manifest_file','manifest_file']);assert.deepEqual(f.readCalls,[{id:f.prior.id,name:'bias.definition.json'}]);assert.deepEqual(f.task,before.task);assert.deepEqual(f.prior,before.prior);assert.deepEqual(f.next,before.next);});
+
+test('90dabe50: optional provenance can be repaired only for unstarted drafts with identical scientific inputs',()=>checkGenerated(async ({integer,pick,index})=>{
+ const f=fixture(),document=JSON.parse(f.readResult.text);
+ document.parameters.sigma=integer(1,100)/100;document.scope=`Generated provenance ${index}`;definition(f,document);
+ const before=structuredClone({task:f.task,prior:f.prior,next:f.next});
+ const correction=await invoke(helper,f);
+ assert.deepEqual(correction?.droppedFields,['bias.manifest_file','manifest_file']);
+ assert.deepEqual(f.readCalls,[{id:f.prior.id,name:'bias.definition.json'}]);
+ assert.deepEqual({task:f.task,prior:f.prior,next:f.next},before);
+ const breakIdentity=pick([
+  () => {f.next.snapshots[0].size++;},
+  () => {f.prior.started_at=index;},
+  () => {f.task.manualEdits['bias.manifest_file']=3;},
+ ]);
+ breakIdentity();f.readCalls.length=0;
+ assert.equal(await invoke(helper,f),null);assert.deepEqual(f.readCalls,[]);
+}));
 test('synthetic prepare replay binds only fresh draft, keeps old failed artifact and semantic not_run',async()=>{const f=fixture();let value=structuredClone(f.task),calls=[];const oldRecord=structuredClone(f.prior),records={read(){return structuredClone(value);},save(next){value=structuredClone(next);return next;}};const worker={async request(method,url,data){calls.push({method,url,data});if(url==='/api/runs/prepare')return structuredClone(f.next);if(url==='/api/run/status')return structuredClone(f.prior);if(url==='/api/run/input'){assert.deepEqual(data,{run_id:f.prior.id,name:'bias.definition.json'});return f.readResult;}throw Error('Unexpected endpoint '+url);}};const run=await prepareDeployment(records,worker,{taskId:f.task.id});assert.equal(run.id,f.next.id);assert.equal(value.inputBinding.artifactId,f.next.id);assert.equal(value.inputBinding.semanticStatus,'not_run');assert.equal(value.inputBinding.correction.previousArtifactId,f.prior.id);assert(value.artifacts.some(a=>a.id===f.prior.id));assert.equal(value.deployment.prepared.artifactId,f.next.id);assert.equal(run.validation.status,'not_run');assert.equal(value.review.status,'ready');assert.equal(calls.some(c=>/validate|submit|execute|workspace/.test(c.url)),false);assert.deepEqual(f.prior,oldRecord);});
 const rejects={
  cluster:f=>f.task.deployment.config.target='cluster',

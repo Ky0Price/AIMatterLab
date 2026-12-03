@@ -296,6 +296,25 @@ test('a temporary developer terminal is not restored as an ordinary session gran
  assert.deepEqual((await f.talk(owner,'list_compute_terminals')).sessions,[]);
 });
 
+test('6637d337: a revoked developer workspace authorization cannot resurrect its old conversation capability on verified SSH relogin',t=>checkGenerated(async ({pick,index})=>{
+ let selected=null;
+ const developer=developerComputeAccess({workspaceId:()=>selected,userTurn:()=>true});
+ const f=fixture(t,{developerCompute:developer}),owner=f.owner(pick(['codex','kimi','qwen']),`developer-${index}`,null,`workflow-${index}`);
+ const old=await f.open('main');await f.login(old);const published=await f.publish(old);await f.app.settle();
+ selected=published.workspace.workspaceId;developer.changed(null,selected);
+ f.message(owner,'检查测试工具');
+ const first=await f.talk(owner,'acquire_compute_resource',{resource_id:'ssh:main'});
+ assert.equal(first.status,'acquired');
+ assert.equal((await f.talk(owner,'list_compute_terminals')).sessions.length,1);
+ const before=selected;
+ selected=pick([null,`other-workspace-${index}`]);developer.changed(before,selected);f.app.resources.endDeveloperAccess(before);
+ await f.app.settle();f.lose(old);await f.app.settle();
+ const replacement=await f.open('main');await f.login(replacement);await f.app.settle();
+ assert.deepEqual(f.opens(replacement),[]);
+ assert.deepEqual((await f.talk(owner,'list_compute_terminals')).sessions,[]);
+ await assert.rejects(f.talk(owner,'read_compute_terminal',{session_id:first.terminal.sessionId}),/lease_required/);
+}));
+
 test('verified normal login replaces only the lost master and restores every originally assigned capability',async t=>{
  const f=fixture(t),a=f.owner('codex','same-thread'),b=f.owner('deepseek','same-thread'),denied=f.owner('codex','restricted','project','workflow');
  const old=await f.open('main'),other=await f.open('other');
