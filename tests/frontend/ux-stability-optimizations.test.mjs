@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import ts from 'typescript';
 import {agentHarness,conversation,memoryStorage} from '../helpers/agent-hooks.mjs';
 import {appWorkerHarness} from '../helpers/app-worker-hooks.mjs';
+import {frontendComponentLoader} from '../helpers/frontend-component-loader.mjs';
 import {createReadingPositions,readingKey} from '../../frontend/features/conversations/reading-position.mjs';
 import {boundJobConversation,createJobConversationLookup} from '../../frontend/app/workspace-shell.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
@@ -261,3 +262,56 @@ test('6a335f27: rebranded and legacy workspace context stay out of recovered use
  const example=prose+'\n\n'+label+'\n'+JSON.stringify({example:'human-authored'});
  assert.equal(project([datum(example)]),example);
 }));
+
+test('d984bf75: fresh outgoing messages carry send feedback while reopened messages retain ordinary text',()=>{
+ const jsx=(type,props)=>({type,props});
+ const label=value=>value;
+ const render=frontendComponentLoader({
+  react:{memo:component=>component},'react/jsx-runtime':{jsx,jsxs:jsx},
+  '../../ui/i18n':{t:label,tr:label},'../../ui/Button':{default:'button'},
+  '../../../contracts/product.json':{default:{name:'AIMatterLab'}},
+  './ToolActivity':{default:'activity'},'./MessageText':{default:'message'},'./ChatFiles':{ChatFiles:'files'},
+ })('frontend/features/conversations/ChatMessage.tsx').default;
+ return checkGenerated(({index,pick})=>{
+  const id='message-'+index,text=pick(['Original sample','原始结构'])+' '+index;
+  const restored=messageForItem({id,type:'userMessage',content:[{type:'text',text}]});
+  const fresh=render({message:{...restored,justSent:true},actions:{}}),history=render({message:restored,actions:{}});
+  assert.equal(fresh.props['data-just-sent'],true);
+  assert.equal(history.props['data-just-sent'],undefined);
+  for(const node of [fresh,history]){
+   assert.equal(node.props['data-message-id'],id);
+   assert.equal(treeNodes(node).find(item=>item.props?.className==='message-text')?.props.children,text);
+  }
+ });
+});
+
+test('28da774e: editor, chart and structure load only when their own panel opens',()=>{
+ const source=fs.readFileSync(new URL('../../frontend/ui/widgets.tsx',import.meta.url),'utf8');
+ const {outputText}=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}});
+ const evaluate=new Function('module','exports','require','self','window',outputText);
+ const panels=['CodeEditor','Chart','Structure'];
+ const modules={'CodeEditor':'./heavy/code-editor','Chart':'./heavy/chart','Structure':'./heavy/structure'};
+ const heavy=/^\.\/heavy\/|monaco-editor|^(?:echarts|three)(?:$|\/)/;
+ const jsx=(type,props)=>({type,props});
+ return checkGenerated(async ({index,pick})=>{
+  const module={exports:{}},loaded=[];
+  const dependencies={
+   react:{lazy:load=>({load}),Suspense:'suspense'},'react/jsx-runtime':{jsx,jsxs:jsx},
+   './i18n':{tr:value=>value},'./States':{LoadingState:'loading'},
+  };
+  const require=name=>{loaded.push(name);return dependencies[name]??{default:name};};
+  evaluate(module,module.exports,require,{},{addEventListener(){}});
+  assert.deepEqual(loaded.filter(name=>heavy.test(name)),[]);
+  const panel=pick(panels),options={
+   CodeEditor:{value:'line '+index,onChange:()=>{}},
+   Chart:{name:'lines-'+index,text:'0 1\n1 2\n'},
+   Structure:{data:{positions:[[index,0,0]],symbols:['Si'],n_atoms:1}}
+  }[panel];
+  const frame=module.exports[panel](options);
+  assert.equal(frame.type,'suspense');
+  assert.deepEqual(frame.props.children.props,options);
+  assert.deepEqual(loaded.filter(name=>heavy.test(name)),[]);
+  assert.equal((await frame.props.children.type.load()).default,modules[panel]);
+  assert.deepEqual(loaded.filter(name=>heavy.test(name)),[modules[panel]]);
+ });
+});

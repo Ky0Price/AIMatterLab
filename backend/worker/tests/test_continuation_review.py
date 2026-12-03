@@ -1,8 +1,10 @@
 import copy
 from hashlib import sha256
+from itertools import product
 import json
 import shutil
 import sqlite3
+import stat
 from concurrent.futures import ThreadPoolExecutor
 import sys
 import tempfile
@@ -120,8 +122,8 @@ class ContinuationReview(unittest.TestCase):
         events = store.events()
         revised = self.service.revise(parent['id'], changes, edits)
         self.assertEqual(store.run(parent['id'])['superseded_by'], revised['id'])
-        self.assertEqual(json.loads((Path(revised['directory'])/'reproduction.json').read_text()), revised)
-        self.assertEqual(Path(revised['inputs']['run.in']).read_text(), edits['run.in'])
+        self.assertEqual(json.loads((Path(revised['directory'])/'reproduction.json').read_text(encoding='utf-8')), revised)
+        self.assertEqual(Path(revised['inputs']['run.in']).read_text(encoding='utf-8'), edits['run.in'])
         self.assertEqual(self.service.input_file(revised['id'], 'run.in')['text'], edits['run.in'])
         with self.assertRaisesRegex(ValueError, 'different reviewed inputs'):
             self.service.revise(parent['id'], changes, {})
@@ -139,6 +141,84 @@ class ContinuationReview(unittest.TestCase):
             self.service.revise(parent['id'], changes, {})
         self.assertEqual(store.run(parent['id'])['status'], 'queued')
         self.assertIsNone(store.by_key(parent['project_id'], changes['idempotency_key']))
+
+    def test_review_rollback_removes_only_uncommitted_snapshots(self):
+        ancestor = self.parent()
+        store = self.service.store
+        variants = (None, '# 续算草稿', '# continuation Δ 🧪')
+        for index, (outcome, comment) in enumerate(product(('aborted', 'stale', 'committed'), variants)):
+            with self.subTest(outcome=outcome, comment=comment):
+                draft = self.service.resume(ancestor['id'], {
+                    'idempotency_key': f'original-{index}', 'checkpoint_files': ['restart.xyz'],
+                    'continuation_run_in': str(self.inputs / 'run.in'),
+                })
+                key = f'review-{index}'
+                text = f'potential nep.txt\n{comment}\nrun 3\n' if comment is not None else None
+                request = {'run_id': draft['id'], 'expected_revision': draft['action_revision'],
+                           'spec': {'name': f'修订 {index}', 'idempotency_key': key}, 'edits': {'run.in': text} if text else {}}
+                run_ids = {row['id'] for row in store.runs()}
+                original = Path(draft['directory']) / 'simulation' / 'run.in'
+                original_bytes = original.read_bytes()
+                project_inputs = self.service.root / 'projects' / draft['project_id'] / 'inputs'
+                sources = set(project_inputs.glob('review-*'))
+                add_run = store.add_run
+                observed = []
+
+                def prepare_commit(run, **options):
+                    observed.append(run)
+                    if outcome == 'stale':
+                        store.update(store.run(draft['id']), status='queued')
+                    add_run(run, **options)
+                    if outcome == 'committed':
+                        raise ConnectionError('reply lost after commit')
+
+                if outcome == 'aborted':
+                    with store.database_access(), store.db:
+                        store.db.execute("""CREATE TEMP TRIGGER fail_generated_review BEFORE UPDATE ON runs
+                                            BEGIN SELECT RAISE(ABORT, 'aborted review'); END""")
+                try:
+                    with patch.object(store, 'add_run', side_effect=prepare_commit):
+                        try:
+                            dispatch(self.service, 'POST', '/api/run/revise', request, True)
+                        except Exception as error:
+                            failure = error
+                        else:
+                            self.fail('test interruption did not reach the revision')
+                finally:
+                    if outcome == 'aborted':
+                        with store.database_access(), store.db:
+                            store.db.execute('DROP TRIGGER fail_generated_review')
+
+                self.assertEqual(len(observed), 1)
+                prepared = observed[0]
+                directory = Path(prepared['directory'])
+                self.assertEqual(original.read_bytes(), original_bytes)
+                self.assertFalse(original.stat().st_mode & stat.S_IWRITE)
+                if outcome == 'committed':
+                    self.assertIsInstance(failure, ConnectionError)
+                    self.assertEqual({row['id'] for row in store.runs()}, run_ids | {prepared['id']})
+                    self.assertEqual(store.run(draft['id'])['superseded_by'], prepared['id'])
+                    self.assertEqual(dispatch(self.service, 'POST', '/api/run/revise', request, True)['id'], prepared['id'])
+                    self.assertEqual(json.loads((directory / 'reproduction.json').read_bytes()), prepared)
+                    saved = directory / 'simulation' / 'run.in'
+                    self.assertFalse(saved.stat().st_mode & stat.S_IWRITE)
+                    readback = dispatch(self.service, 'POST', '/api/run/input', {'run_id': prepared['id'], 'name': 'run.in'}, True)
+                    self.assertEqual(readback['text'], text if text is not None else original.read_text(encoding='utf-8'))
+                    self.assertEqual(readback['sha256'], sha256(saved.read_bytes()).hexdigest())
+                    self.assertEqual(set(project_inputs.glob('review-*')) - sources,
+                                     {Path(prepared['inputs']['run.in']).parent} if text is not None else set())
+                else:
+                    self.assertFalse(directory.exists(), f'uncommitted directory survived {failure!r}')
+                    self.assertEqual(set(project_inputs.glob('review-*')), sources)
+                    self.assertEqual({row['id'] for row in store.runs()}, run_ids)
+                    if outcome == 'aborted':
+                        self.assertIsInstance(failure, sqlite3.IntegrityError)
+                        self.assertEqual(store.run(draft['id']), draft)
+                    else:
+                        self.assertIsInstance(failure, RunRevisionConflict)
+                        self.assertEqual(store.run(draft['id'])['status'], 'queued')
+                        self.assertIsNone(store.run(draft['id']).get('superseded_by'))
+                    self.assertIsNone(store.by_key(draft['project_id'], key))
 
     def test_legacy_complete_receipt_only_finishes_an_unsubmitted_parent(self):
         _, parent = self.child()

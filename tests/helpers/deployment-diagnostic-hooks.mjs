@@ -1,6 +1,6 @@
 // Actual DeploymentPanel hooks with controlled promises; no worker/model/UI process.
 import fs from 'node:fs';
-import {fixtureControlModule,fixtureNotice,loadOperationDiagnostics} from './frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureNotice,loadOperationDiagnostics,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
 import ts from 'typescript';
 import * as deployment from "../../contracts/compute/deployment.mjs";
 import * as taskFields from '../../contracts/workflows/task-fields.mjs';
@@ -87,9 +87,7 @@ export function deploymentHarness({initial=deploymentFixture(),override,properti
  const module={exports:{}};new Function('require','module','exports','localStorage',compiled)(require,module,module.exports,storage);
  function render(){cursor=0;dirty=false;tree=module.exports.default(props);}
  async function flush(){for(let i=0;i<20;i++){while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
- function all(node){if(Array.isArray(node))return node.flatMap(all);return !node||typeof node!=='object'?[]:[node,...all(node.props?.children)];}
  function find(predicate){const node=all(tree).find(predicate);if(!node)throw Error('Deployment fixture node not found');return node;}
- function text(node){if(Array.isArray(node))return node.map(text).join('');return node===null||node===undefined||typeof node==='boolean'?'':typeof node==='object'?text(node.props?.children):String(node);}
  function click(id){const node=find(node=>node.props?.['data-testid']===id);if(node.props.disabled)throw Error('Cannot activate disabled fixture button '+id);node.props.onClick();render();}
  function target(id){find(node=>node.type==='select'&&node.props['aria-label']==='部署环境').props.onChange({target:{value:id}});render();}
  function review(){const node=find(node=>node.props?.['data-testid']==='review-input-snapshots');if(node.props.disabled)throw Error('Cannot activate disabled fixture input review');node.props.onChange({target:{checked:true}});render();}

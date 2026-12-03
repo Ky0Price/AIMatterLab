@@ -1,6 +1,6 @@
 // Deterministic source-level Agent hook harness. No browser, desktop or model service.
 import fs from 'node:fs';
-import {fixtureControlModule,fixtureDisclosure,loadOperationDiagnostics} from './frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureDisclosure,loadOperationDiagnostics,fixtureTreeNodes as all} from './frontend-component-loader.mjs';
 import path from 'node:path';
 import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
@@ -135,7 +135,6 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
  currentProps={planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:error=>errors.push(String(error)),onConversation:value=>{conversations.push(value);if(value)storage.setItem('studio.conversation',value.id);else storage.removeItem('studio.conversation');},...props};
  function render(changes={}){currentProps={...currentProps,...changes};cursor=0;dirty=false;tree=module.exports.default(currentProps);return tree;}
  async function flush(){for(let i=0;i<18;i++){while(pending.length)pending.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
- function all(node){if(Array.isArray(node))return node.flatMap(value=>all(value));if(!node||typeof node!=='object')return [];return [node,...all(node.props?.children)];}
  const find=predicate=>{const found=all(tree).find(predicate);if(!found)throw Error('Source fixture node not found');return found;};
  const textarea=()=>find(node=>node.type==='textarea');
  function type(text){textarea().props.onChange({target:{value:text}});render();}

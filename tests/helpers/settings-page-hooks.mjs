@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 import {deferred} from './agent-hooks.mjs';
-import {frontendComponentLoader,loadOperationDiagnostics} from './frontend-component-loader.mjs';
+import {frontendComponentLoader,loadOperationDiagnostics,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
 const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
 
 const compiled=ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/settings/SettingsPage.tsx',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
@@ -27,8 +27,6 @@ export function settingsPageHarness(extraProps={}){
   return new Proxy({default:name},{get:(value,key)=>value[key]??key});
  },module,module.exports);
  function render(){cursor=0;dirty=false;tree=module.exports.default({settings,onChange:value=>{settings=value;dirty=true;},onClose(){},onSaved:value=>saved.push(value),onError:value=>errors.push(value),...extraProps});}
- const all=node=>Array.isArray(node)?node.flatMap(all):!node||typeof node!=='object'?[]:[node,...all(node.props?.children)];
- const text=node=>Array.isArray(node)?node.map(text).join(''):node==null||typeof node==='boolean'?'':typeof node==='object'?text(node.props?.children):String(node);
  const find=predicate=>{const value=all(tree).find(predicate);assert(value,'Settings fixture node not found');return value;};
  async function flush(){for(let i=0;i<5;i++){while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty)render();}}
  function unmount(){for(const hook of hooks)hook?.cleanup?.();}

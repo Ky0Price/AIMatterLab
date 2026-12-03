@@ -1,4 +1,4 @@
-import {fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureTreeNodes as all,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
 import __node_test, {describe as __describe} from 'node:test';
 import assert from "node:assert/strict";
 import {agentHarness, conversation, deferred as _imp_0_deferred, memoryStorage} from "../helpers/agent-hooks.mjs";
@@ -214,8 +214,6 @@ function harness(override){
  const require=name=>name.endsWith('/Toast')?{useToast:()=>toast}:fixtureControlModule(name)??(name==='react'?{useState,useEffect,useRef}:name==='react/jsx-runtime'?{jsx,jsxs:jsx,Fragment:'fragment'}:name==="../../api/studio"?{invoke}:name==="../../ui/i18n"?{t:x=>x}:new Proxy({},{get:(_t,key)=>String(key)}));
  const code=ts.transpileModule(fs.readFileSync(new URL("../../frontend/features/tools/SkillsWorkbench.tsx",import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
  const module={exports:{}};new Function('require','module','exports',code)(require,module,module.exports);
- const all=n=>Array.isArray(n)?n.flatMap(all):n&&typeof n==='object'?[n,...all(n.props?.children)]:[];
- const text=n=>Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.props?.children):n==null||typeof n==='boolean'?'':String(n);
  function render(){cursor=0;dirty=false;tree=module.exports.default(props);}
  async function flush(){for(let i=0;i<15;i++){while(effects.length)effects.shift()();await new Promise(r=>setImmediate(r));if(dirty)render();}}
  const find=fn=>{const n=all(tree).find(fn);assert(n);return n;};render();

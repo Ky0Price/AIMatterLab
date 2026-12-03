@@ -10,18 +10,25 @@ const ownerThread="CASE WHEN json_valid(data) THEN json_extract(data,'$.threadId
 const rowJsonType='CASE WHEN json_valid(data) THEN json_type(data) END';
 const exceptionalOwner=`(${ownerProvider}) IS NULL AND (${ownerThread}) IS NULL AND (${rowJsonType}) IS NOT 'object'`;
 const taskOwnerIndex=['agent-task','agent_task_owner'];
+// SQLite reads the first duplicate key, while JSON.parse retains the last.
+const ambiguousTaskOwner=`CASE WHEN json_valid(data) THEN
+  json_type(json_remove(data,'$.provider'),'$.provider') IS NOT NULL OR
+  json_type(json_remove(data,'$.threadId'),'$.threadId') IS NOT NULL ELSE 0 END`;
+const ambiguousTaskRows=`FROM records INDEXED BY agent_task_ambiguous_owner
+  WHERE kind='agent-task' AND (${ambiguousTaskOwner})`;
 const noticeOwnerIndex=['agent-service-notification','agent_service_notification_owner'];
 const attemptOwnerIndex=['managed-compute-submit-attempt','managed_compute_attempt_owner'];
 const runOwnerIndex=['conversation-compute-run','conversation_compute_run_owner'];
 const sessionWorkspaceOwnerIndex=['resource-workspace-session','resource_workspace_session_owner'];
 const createOwnerIndex=(kind,index)=>`CREATE INDEX IF NOT EXISTS ${index} ON records(${ownerProvider},${ownerThread},id) WHERE kind='${kind}'`;
-const selectOwnerRows=(kind,index)=>`SELECT id,data FROM records WHERE kind='${kind}' AND (${ownerProvider})=? AND (${ownerThread})=?
+const selectOwnerRows=(kind,index,additionalRows='')=>`SELECT id,data FROM records WHERE kind='${kind}' AND (${ownerProvider})=? AND (${ownerThread})=?
         UNION ALL SELECT id,data FROM records INDEXED BY ${index}
         WHERE kind='${kind}' AND ${exceptionalOwner}
+        ${additionalRows}
         ORDER BY id`;
-function ensureOptionalOwnerIndex(db,definition){
+function ensureOptionalIndex(db,sql){
  try{
-  db.exec(createOwnerIndex(...definition));
+  db.exec(sql);
   return true;
  }catch(error){
   // A second process can have the only writable transaction during upgrade.
@@ -69,10 +76,13 @@ export class Catalog {
     this.#utf8=this.db.prepare('PRAGMA encoding').get().encoding==='UTF-8';
     this.db.exec('CREATE TABLE IF NOT EXISTS record_recovery(kind TEXT,id TEXT,data TEXT,error TEXT,detected_at INTEGER,PRIMARY KEY(kind,id,data))');
     this.db.exec(createOwnerIndex(...taskOwnerIndex));
+    const verifiedTaskOwners=ensureOptionalIndex(this.db,
+      `CREATE INDEX IF NOT EXISTS agent_task_ambiguous_owner ON records(id)
+         WHERE kind='agent-task' AND (${ambiguousTaskOwner})`);
     const optionalOwnerQueries=[['serviceNotificationsForConversation',noticeOwnerIndex],
       ['computeAttemptsForConversation',attemptOwnerIndex],['computeRunsForConversation',runOwnerIndex],
       ['sessionWorkspacesForConversation',sessionWorkspaceOwnerIndex]];
-    const indexedOwnerQueries=Object.fromEntries(optionalOwnerQueries.filter(([,definition])=>ensureOptionalOwnerIndex(this.db,definition))
+    const indexedOwnerQueries=Object.fromEntries(optionalOwnerQueries.filter(([,definition])=>ensureOptionalIndex(this.db,createOwnerIndex(...definition)))
       .map(([statement,definition])=>[statement,selectOwnerRows(...definition)]));
     // Reuse bytecode for the fixed query set; values remain bound on every call.
     this.statements = Object.fromEntries(Object.entries({
@@ -84,11 +94,15 @@ export class Catalog {
       remove:'DELETE FROM records WHERE kind=? AND id=?',
       keys:'SELECT id FROM records WHERE kind=?',
       list:'SELECT id,data FROM records WHERE kind=?',
-      tasksForConversation:selectOwnerRows(...taskOwnerIndex),
-      taskConversationOwners:`SELECT DISTINCT (${ownerProvider}) AS provider,(${ownerThread}) AS threadId
+      ...verifiedTaskOwners?{
+        tasksForConversation:selectOwnerRows(...taskOwnerIndex,`UNION ALL SELECT id,data ${ambiguousTaskRows}
+          AND NOT ((${ownerProvider}) IS ? AND (${ownerThread}) IS ?)`),
+        taskConversationOwners:`SELECT DISTINCT (${ownerProvider}) AS provider,(${ownerThread}) AS threadId
         FROM records INDEXED BY agent_task_owner WHERE kind='agent-task' AND (${ownerThread}) IS NOT NULL AND (${ownerThread})!=''
         UNION ALL SELECT NULL,NULL WHERE EXISTS (
-          SELECT 1 FROM records INDEXED BY agent_task_owner WHERE kind='agent-task' AND ${exceptionalOwner})`,
+          SELECT 1 FROM records INDEXED BY agent_task_owner WHERE kind='agent-task' AND ${exceptionalOwner})
+        OR EXISTS (SELECT 1 ${ambiguousTaskRows})`,
+      }:{},
       ...indexedOwnerQueries,
       preserve:'INSERT OR IGNORE INTO record_recovery VALUES(?,?,?,?,?)',
       recovery:'SELECT kind,id,error,detected_at FROM record_recovery ORDER BY detected_at',
@@ -199,13 +213,14 @@ export class Catalog {
     return this.#decodeList(kind,this.statements.list.all(kind));
   }
   tasksForConversation(provider,threadId) {
-    return this.#decodeList('agent-task',this.statements.tasksForConversation.all(provider,threadId));
+    const rows=this.statements.tasksForConversation?.all(provider,threadId,provider,threadId);
+    return rows&&this.#decodeList('agent-task',rows);
   }
   taskOwnersCovered(hasOwner) {
     // JSON containers become text in SQLite, and lone UTF-16 surrogates
     // become replacement characters at the JavaScript boundary.
     const plainText=value=>typeof value==='string'&&!value.includes('\ufffd')&&!value.startsWith('{')&&!value.startsWith('[');
-    return this.statements.taskConversationOwners.all().every(({provider,threadId})=>
+    return this.statements.taskConversationOwners?.all().every(({provider,threadId})=>
       plainText(provider)&&plainText(threadId)&&hasOwner(provider,threadId));
   }
   serviceNotificationsForConversation(provider,threadId) {

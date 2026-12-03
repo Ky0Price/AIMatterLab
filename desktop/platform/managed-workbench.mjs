@@ -175,8 +175,9 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
       if(!Object.hasOwn(state,'task'))state.task=records.bound(row.provider,row.threadId);
       return !!authorizeRun(row,row,state.task);
     };
-    return {...resourceActivity.snapshot({resources:published,sources:schedules.snapshot().sources,historicalRunSources,
-      turns:agents.turnStates(),tasks:records.tasks().map(taskForRecordIndex),permitsRunConversation}),notices:attention.list().map(named)};
+    const {sources}=schedules.snapshot();
+    return {...resourceActivity.snapshot({resources:published,sources,historicalRunSources,turns:agents.turnStates(),
+      tasks:sources.length?records.tasks().map(taskForRecordIndex):[],permitsRunConversation}),notices:attention.list().map(named)};
   }
   const consoleView=createManagedComputeConsole({profiles,terminal,resources,conversationTerminals,records,catalog,registration,worker,closeSsh,assertConnectionIdle,notify});
   const consoleSnapshot=()=>{

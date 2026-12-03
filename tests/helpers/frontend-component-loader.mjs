@@ -6,6 +6,17 @@ import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
 
+export function fixtureTreeNodes(node) {
+ if (Array.isArray(node)) return node.flatMap(fixtureTreeNodes);
+ return node && typeof node === 'object' ? [node, ...fixtureTreeNodes(node.props?.children)] : [];
+}
+
+export function fixtureTreeText(node) {
+ if (Array.isArray(node)) return node.map(fixtureTreeText).join('');
+ if (node == null || typeof node === 'boolean') return '';
+ return typeof node === 'object' ? fixtureTreeText(node.props?.children) : String(node);
+}
+
 export function frontendComponentLoader(overrides = {}, localStorage) {
  const modules = new Map();
  function load(file) {

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import {fixtureControlModule,fixtureDisclosure} from './frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureDisclosure,fixtureTreeNodes as nodes,fixtureTreeText as text} from './frontend-component-loader.mjs';
 
 const sources=new Map();
 function compiled(file){if(!sources.has(file))sources.set(file,ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText);return sources.get(file);}
@@ -34,8 +34,6 @@ export function toolPanelRuntime({file,props,bridge,flushCycles,external}){
   new Function('require','module','exports','window','setTimeout','clearTimeout',compiled(file))(require,module,module.exports,bridge,(fn,delay)=>{const id=++timerSequence;timers.set(id,{fn,delay});return id;},id=>timers.delete(id));return module.exports;
  }
  const component=load(file).default;
- const nodes=node=>Array.isArray(node)?node.flatMap(nodes):node&&typeof node==='object'?[node,...nodes(node.props?.children)]:[];
- const text=node=>Array.isArray(node)?node.map(text).join(''):node==null||typeof node==='boolean'?'':typeof node==='object'?text(node.props?.children):String(node);
  function find(predicate){const node=nodes(tree).find(predicate);if(!node)throw Error('Panel fixture node not found');return node;}
  function render(){cursor=0;dirty=false;tree=component(props);}
  async function flush(){for(let i=0;i<flushCycles;i++){while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}

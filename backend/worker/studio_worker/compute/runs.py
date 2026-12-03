@@ -2,6 +2,7 @@
 from copy import deepcopy
 import hashlib
 import json
+import os
 import re
 import secrets
 import shutil
@@ -192,6 +193,12 @@ class RunsMixin:
                 if _workflow_context is None and not persisted:
                     durable = self.store.by_key(spec["project_id"], spec["idempotency_key"])
                     if durable is None or durable["id"] != identifier:
+                        if os.name == "nt":
+                            # Windows cannot unlink read-only files, even in a discarded candidate.
+                            for snapshot in snapshots:
+                                path = directory / "simulation" / snapshot["name"]
+                                if path.is_file() and path.resolve() == path:
+                                    path.chmod(0o644)
                         shutil.rmtree(directory)
                 raise
 

@@ -1,4 +1,4 @@
-import {fixtureControlModule} from './frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureTreeText as text} from './frontend-component-loader.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
@@ -36,7 +36,6 @@ export function experienceHarness({component,props:initial={},invoke:dispatch=as
  };const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;new Function('require','module','exports','window',compiled)(require,module,module.exports,window);return module.exports;}
  const Component=load(path.resolve('frontend/features/'+(component==='ModelProviders'?'settings/ModelProviders':component==='ProviderLogin'?'settings/ProviderLogin':component==='CliRuntimeDialog'?'settings/CliRuntimeDialog':'cluster/ClusterFiles')+'.tsx')).default;
  const all=node=>Array.isArray(node)?node.flatMap(all):!node||typeof node!=='object'?[]:[node,...all(node.props?.children),...all(node.props?.action)];
- const text=node=>Array.isArray(node)?node.map(text).join(''):node==null||typeof node==='boolean'?'':typeof node==='object'?text(node.props?.children):String(node);
  function render(next){if(next)props={...props,...next};cursor=0;dirty=false;tree=Component(props);}
  const find=predicate=>{const node=all(tree).find(predicate);if(!node)throw Error('Experience fixture node not found');return node;};
  const button=label=>find(node=>node.type==='button'&&text(node)===label);

@@ -1,4 +1,4 @@
-import {fixtureControlModule,fixtureStateNode,fixtureStates} from './frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureStateNode,fixtureStates,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
@@ -38,8 +38,6 @@ export function assetHarness({component='AssetInspector',override,props:initialP
  const file=component.startsWith('MaterialsProject')?'MaterialsProject':component;
  const module=load(path.resolve('frontend/features/assets/'+file+'.tsx')),Component=module[component]??module.default;
  function render(next){if(next)props={...props,...next};cursor=0;dirty=false;tree=Component(props);}
- const all=node=>Array.isArray(node)?node.flatMap(all):!node||typeof node!=='object'?[]:[node,...all(node.props?.children)];
- const text=node=>Array.isArray(node)?node.map(text).join(''):node==null||typeof node==='boolean'?'':typeof node==='object'?text(node.props?.children):String(node);
  const find=predicate=>{const found=all(tree).find(predicate);if(!found)throw Error('Asset fixture node not found');return found;};
  const byId=id=>find(node=>node.props?.['data-testid']===id);
  async function flush(){for(let i=0;i<8;i++){while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}

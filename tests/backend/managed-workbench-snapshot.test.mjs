@@ -69,3 +69,45 @@ test('managed snapshots reuse exact owners only within one response and keep per
   assert.equal(boundReads,1);
  });
 });
+
+test('the managed snapshot reads workflow history only while a worker source can contribute a badge',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'aimlab-snapshot-no-sources-')),catalog=new Catalog(root);
+ t.after(()=>{catalog.db.close();rmSync(root,{recursive:true,force:true});});
+ const activity=createConversationActivity({catalog,now:()=>200}),records=new TaskRecords(catalog,()=>{});
+ const handlers=new Map(),read=records.tasks.bind(records);
+ let taskReads=0;
+ records.tasks=()=>{taskReads++;return read();};
+ createManagedWorkbench({catalog,records,resourceActivity:activity,projectAccess:managedProjectAccess({catalog}),
+  profiles:{},registration:{},terminal:{connections:{}},workflow:{},agents:{turnStates:()=>[]},
+  handle:(name,handler)=>handlers.set(name,handler),dispatch:()=>{},notify:()=>{}});
+ const snapshot=()=>handlers.get('compute.managed.snapshot')({});
+ await checkGenerated(({index,integer,pick})=>{
+  catalog.db.exec('DELETE FROM records');
+  const sourceId='source-'+index,profileId='profile-'+index;
+  const owner={provider:pick(['codex','deepseek','kimi']),threadId:'thread-'+index,projectId:'p'};
+  const taskId='task-'+index,runId='run-'+index;
+  const kind=pick(['run','cluster-run']),observedAt=integer(1,180);
+  catalog.transaction(()=>{
+   catalog.put('agent-task',taskId,{id:taskId,...owner,workerSourceId:sourceId,artifacts:[{kind,id:runId}]});
+   for(let i=0;i<integer(1,12);i++)catalog.put('agent-task','unrelated-'+i,{id:'unrelated-'+i,
+    ...owner,threadId:'other-'+i,workerSourceId:'other-source',artifacts:[{kind,id:runId}]});
+   activity.style({id:profileId,kind:'ssh',name:'Retained worker'});
+  });
+  taskReads=0;
+  const empty=snapshot();
+  assert.deepEqual(empty.sources,[]);
+  assert.deepEqual(empty.conversations,[]);
+  assert.equal(taskReads,0);
+  catalog.put('managed-worker-snapshot',sourceId,{id:sourceId,profileId,kind:'ssh',schedules:[],
+   runs:[{id:runId,status:'succeeded',observedAt}]});
+  const available=snapshot();
+  assert.equal(available.sources.length,1);
+  assert.deepEqual(available.conversations.map(({provider,threadId,badges})=>[provider,threadId,
+   ...badges.map(badge=>[badge.profileId,badge.status,badge.observedAt])]),
+   [[owner.provider,owner.threadId,[profileId,'offline',observedAt]]]);
+  assert.equal(taskReads,1);
+  catalog.remove('managed-worker-snapshot',sourceId);
+  assert.deepEqual(snapshot(),empty);
+  assert.equal(taskReads,1);
+ });
+});

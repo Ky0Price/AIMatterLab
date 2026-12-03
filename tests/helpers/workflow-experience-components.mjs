@@ -6,7 +6,7 @@ import * as catalog from '../../frontend/features/workflows/workflow-catalog.mjs
 import * as fields from '../../contracts/workflows/task-fields.mjs';
 import * as inputFields from '../../contracts/workflows/task-input-fields.mjs';
 import * as groups from '../../frontend/ui/task-fields.mjs';
-import {fixtureControlModule,fixtureDisclosure,fixtureNotice,loadFrontendI18n} from './frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureDisclosure,fixtureNotice,loadFrontendI18n,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
 
 // Executes current component sources and their session store with deterministic
 // hooks; DOM/native interaction is covered separately by the browser cases.
@@ -47,8 +47,6 @@ export function workflowExperienceEnvironment(invoke=async()=>{throw Error('Unex
   new Function('require','module','exports','localStorage','window','setTimeout','clearTimeout',compiled)(
    require,module,module.exports,storage,window,timers.setTimeout,timers.clearTimeout);return module.exports;
  }
- const all=node=>Array.isArray(node)?node.flatMap(all):!node||typeof node!=='object'?[]:[node,...all(node.props?.children)];
- const text=node=>Array.isArray(node)?node.map(text).join(''):node==null||typeof node==='boolean'?'':typeof node==='object'?text(node.props?.children):String(node);
  function mount(file,props,name='default'){
   const Component=load(file)[name],h={hooks:[],effects:[],cursor:0,dirty:true,tree:null,props,disposed:false};
   function render(){active=h;h.cursor=0;h.dirty=false;h.tree=Component(h.props);active=null;}

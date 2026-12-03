@@ -134,3 +134,59 @@ test('conversation list skips full task decoding only when recovery cannot chang
   assert.deepEqual(indexed.recovery(),original.recovery());
  });
 });
+
+test('duplicate persisted identity keys use the last owner in both recovery and workflow binding',async t=>{
+ const indexed=fixture(t).catalog,original=fixture(t).catalog;
+ t.mock.method(Date,'now',()=>22000);
+ await checkGenerated(({index,integer,pick})=>{
+  const joined=(key,value)=>JSON.stringify(key)+':'+JSON.stringify(value);
+  const byProvider=index%2===0;
+  const ownerField=byProvider?'provider':'threadId';
+  const threadId=pick(['saved','材料','🧪','contains\u0000nul'])+'-'+integer(1,300);
+  const real=byProvider?{provider:'kimi',threadId}:{provider:'codex',threadId:threadId+'-current'};
+  const first={provider:'codex',threadId};
+  const aliases=byProvider?[String.raw`"\u0070rovider"`,String.raw`"provid\u0065r"`]:
+   [String.raw`"\u0074hreadId"`,String.raw`"thread\u0049d"`];
+  const spelling=pick([JSON.stringify(ownerField),...aliases]);
+  const finalSpelling=pick([JSON.stringify(ownerField),...aliases]);
+  const earlier=index%8===1?null:index%8===3?'':first[ownerField];
+  const nested={...first,provider:'keep-nested-owner'};
+  const last=index%8===5?null:real[ownerField];
+  const raw='{'+[joined('id','draft'),joined('name','Recovered task'),joined('updatedAt',10),
+   joined(byProvider?'threadId':'provider',byProvider?real.threadId:real.provider),
+   spelling+':'+JSON.stringify(earlier),joined('parameters',nested),finalSpelling+':'+JSON.stringify(last)].join(',')+'}';
+  const expected=JSON.parse(raw);
+  const normal={id:'older',...real,name:'Stored earlier',updatedAt:3};
+  for(const catalog of [indexed,original]){
+   catalog.db.exec('DELETE FROM records; DELETE FROM record_recovery;');
+   catalog.put('conversation',key(first.provider,first.threadId),{
+    id:key(first.provider,first.threadId),...first,name:'Saved',titleVersion:1,updatedAt:2});
+   if(index%4===0)catalog.put('agent-task',normal.id,normal);
+   catalog.statements.put.run('agent-task','draft',raw);
+  }
+  const a=[],b=[];
+  const projected=new TaskRecords(indexed,event=>a.push(event));
+  const complete=new TaskRecords({get:original.get.bind(original),put:original.put.bind(original),list:original.list.bind(original)},
+   event=>b.push(event));
+  assert.deepEqual(projected.bound(real.provider,real.threadId),complete.bound(real.provider,real.threadId));
+  if(expected.threadId)assert.deepEqual(projected.bound(real.provider,real.threadId),expected);
+  assert.deepEqual(projected.conversations(),complete.conversations());
+  assert.deepEqual(a,b);
+  assert.deepEqual(indexed.list('conversation'),original.list('conversation'));
+  assert.deepEqual(indexed.statements.get.get('agent-task','draft').data,raw);
+ });
+});
+
+test('opening an old catalog indexes existing exact and ambiguous owners without rewriting the rows',t=>{
+ const {root,catalog}=fixture(t);
+ const ambiguous='{"id":"cross","provider":"codex","provider":"kimi","threadId":"kept","name":"Legacy"}';
+ catalog.db.exec('DROP INDEX IF EXISTS agent_task_ambiguous_owner');
+ catalog.statements.put.run('agent-task','cross',ambiguous);
+ save(catalog,'exact','codex','kept',1);
+ const reopened=new Catalog(root);
+ try {
+  assert.equal(bind(reopened).bound('kimi','kept')?.id,'cross');
+  assert.equal(bind(reopened).bound('codex','kept')?.id,'exact');
+  assert.equal(reopened.statements.get.get('agent-task','cross').data,ambiguous);
+ } finally { reopened.db.close(); }
+});

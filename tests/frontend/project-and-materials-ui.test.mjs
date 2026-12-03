@@ -1,4 +1,4 @@
-import {frontendComponentLoader,loadFrontendI18n} from '../helpers/frontend-component-loader.mjs';
+import {frontendComponentLoader,loadFrontendI18n,fixtureTreeNodes as all,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
 import __node_test, {describe as __describe} from 'node:test';
 import {frontendSource} from "../helpers/frontend-source-paths.mjs";
 import assert from "node:assert/strict";
@@ -126,9 +126,7 @@ function harness({probe=()=>report(),runtimeGuide=({environment_id,engine})=>({s
  const module={exports:{}};new Function('require','module','exports','window','setInterval','clearInterval',compiled)(require,module,module.exports,{studio:{onEvent:()=>()=>{}}},()=>1,()=>{});
  function render(changes={}){props={...props,...changes};cursor=0;dirty=false;tree=module.exports.default(props);}
  async function flush(){for(let i=0;i<12;i++){while(pending.length)pending.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty)render();}}
- function all(node){if(Array.isArray(node))return node.flatMap(all);return !node||typeof node!=='object'?[]:[node,...all(node.props?.children)];}
  function find(predicate,root=tree){const found=all(root).find(predicate);if(!found)throw Error('Component fixture node not found');return found;}
- function text(node){if(Array.isArray(node))return node.map(text).join('');return node===null||node===undefined||typeof node==='boolean'?'':typeof node==='object'?text(node.props?.children):String(node);}
  const badge=()=>text(find(node=>node.props?.className==='tag',find(node=>node.props?.className==='compute-env-list')));
  const summary=()=>text(find(node=>node.props?.className==='compute-summary'));
  function check(count=1){const click=find(node=>node.type==='button'&&text(node)==='检查依赖与 GPU').props.onClick;for(let i=0;i<count;i++)click();render();}

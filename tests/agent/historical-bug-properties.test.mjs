@@ -5,10 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {CodexApiBridge} from '../../agent/providers/codex-api.mjs';
+import {ApiModelBridge} from '../../agent/providers/api-model-bridge.mjs';
 import {CodexBridge} from '../../agent/providers/codex.mjs';
 import {createJsonlFramer} from '../../agent/providers/jsonl-frames.mjs';
 import {installedModelCatalog} from '../../agent/providers/model-discovery.mjs';
 import {policyIo} from '../../agent/skills/policy-io.mjs';
+import {COMPUTE_ALIASES_SKILL,ProjectSkills} from '../../agent/skills/project-skills.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
@@ -177,5 +179,43 @@ test('01b905a6: bundled model discovery reads the resolved DSH dependency rather
   const result=installedModelCatalog(provider,{runtime:{modules,args:['node',launcher]}});
   const {type,...expected}=model;
   assert.deepEqual(result,[{...expected,reasoningEfforts:false}]);
+ });
+});
+
+test('4b35e74d: imported DeepSeek account reasoning choices retain their configured capabilities',()=>checkGenerated(({index,pick})=>{
+ const parsed={off:null,high:'high',...pick([{}, {max:'max'}])},id='model-'+index;
+ const model={id,reasoningEfforts:parsed},runtime=[{id:'low',name:'Provider runtime low'},{id:'high',name:'Provider runtime high'}];
+ for(const authMode of ['deepseek-account','api-key']){
+  const profile={id:'profile-'+index,name:'Fixture API',authMode,models:[model]};
+  const bridge=new ApiModelBridge({provider:'compatible',profiles:{list:()=>[profile]}});
+  bridge.selection={profile};
+  bridge.modelInfos=[{id,reasoning:{efforts:runtime,defaultEffort:'low'}}];
+  const [row]=bridge.modelCatalog().data;
+  const configured=authMode==='deepseek-account';
+  assert.deepEqual(row.supportedReasoningEfforts,configured?
+   Object.keys(parsed).map(reasoningEffort=>({reasoningEffort,description:reasoningEffort})):
+   runtime.map(({id,name})=>({reasoningEffort:id,description:name})));
+  assert.equal(row.defaultReasoningEffort,configured?'off':'low');
+ }
+}));
+
+test('5ecc6059: confirmed compute aliases save in the personal library while preserving the bundled skills',async t=>{
+ const directory=await fs.mkdtemp(path.join(os.tmpdir(),'history-alias-library-'));
+ t.after(()=>fs.rm(directory,{recursive:true,force:true}));
+ const bundled=path.join(directory,'bundled');
+ await fs.mkdir(bundled);
+ const marker=path.join(bundled,'manifest.json');
+ await fs.writeFile(marker,'{"builtin":true}');
+ return checkGenerated(async ({index,pick})=>{
+  const body='---\nname: '+COMPUTE_ALIASES_SKILL+'\ndescription: Fixture aliases\n---\n\nSelected '+pick(['Lab','模拟站'])+' '+index+'\n';
+  const args={checkCurrent:()=>true,expectedSha256:null,body};
+  const own=new ProjectSkills({root:path.join(directory,'user-cache-'+index),bundledRoot:bundled,current:()=>null});
+  const written=own.confirmedComputeAliases(args);
+  assert.equal(written.body,body);
+  assert.equal(own.confirmedComputeAliases({checkCurrent:()=>true}).sha256,written.sha256);
+  const overlap=new ProjectSkills({root:pick([bundled,path.join(bundled,'managed')]),bundledRoot:bundled,current:()=>null});
+  assert.throws(()=>overlap.confirmedComputeAliases(args),/skill cache separate from the built-in skill directory/);
+  assert.deepEqual(await fs.readdir(bundled),['manifest.json']);
+  assert.equal(await fs.readFile(marker,'utf8'),'{"builtin":true}');
  });
 });

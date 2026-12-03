@@ -1,4 +1,4 @@
-import {fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureTreeNodes as nodes,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,8 +19,6 @@ function mount(file,initial,dispatch=async()=>{}){
  new Function('require','module','exports','Date','setInterval','clearInterval',compiled)(require,module,module.exports,FakeDate,fn=>{timers.set(++timerId,fn);return timerId;},id=>timers.delete(id));
  function render(next={}){props={...props,...next,onError:error=>errors.push(error)};cursor=0;dirty=false;tree=module.exports.default(props);}
  async function flush(){for(let i=0;i<10;i++){while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
- const nodes=node=>Array.isArray(node)?node.flatMap(nodes):node&&typeof node==='object'?[node,...nodes(node.props?.children)]:[];
- const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null||typeof node==='boolean'?'':String(node);
  const find=predicate=>{const value=nodes(tree).find(predicate);assert(value,'component node exists');return value;};
  const button=label=>find(node=>node.type==='button'&&(typeof label==='string'?text(node)===label:label.test(text(node))));
  function unmount(){disposed=true;for(const hook of hooks)hook?.cleanup?.();}

@@ -10,6 +10,7 @@ import ts from 'typescript';
 import {resolveCodexExecutable} from '../../desktop/platform/codex-executable.mjs';
 import {createCodexSubscriptionRuntime} from '../../desktop/platform/codex-subscription-runtime.mjs';
 import {createTerminalSession,terminateOwnedPty} from '../../desktop/platform/terminal-service/session.mjs';
+import {createHumanInputWriter} from '../../frontend/features/terminal/human-input.mjs';
 import {createUpdateFeeds} from '../../desktop/platform/update-feeds.mjs';
 import {electronUpdateFetch} from '../../desktop/platform/update-http.mjs';
 import {createWindowsSaveAs} from '../../desktop/platform/windows-save-as.mjs';
@@ -18,6 +19,34 @@ import {dependencyFingerprint, publishSourceOwner} from '../../scripts/source-st
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+test('10c994b0: cumulative human input keeps one terminal usable beyond the legacy request ledger',()=>checkGenerated(async ({index,integer,pick})=>{
+ const writes=[];
+ let onExit;
+ const terminal={pid:123,write:data=>writes.push(data),resize(){},onData(){},onExit(callback){onExit=callback;},kill(){onExit({exitCode:0});}};
+ const plan={kind:'local',mode:'interactive',name:'Fixture local terminal',launch:{file:path.resolve('synthetic-shell'),cwd:process.cwd(),args:[]}};
+ const session=createTerminalSession({plan,pty:{spawn:()=>terminal}});
+ const write=createHumanInputWriter();
+ const total=integer(2049,2056),data=pick(['a','字','↦']);
+ let latest;
+ const send=async({sessionId,...input})=>{
+  assert.equal(sessionId,session.state().id);
+  latest={actor:'human',...input};
+  return session.input(latest);
+ };
+ try{
+  const initial=session.state(),renderer={...initial,sessionId:initial.id};
+  for(let i=0;i<total;i++)await write(send,renderer,'key-'+index+'-'+i,data);
+  assert.equal(session.state().humanInputSequence,total);
+  assert.equal(session.input(latest).duplicate,true);
+  assert.deepEqual(writes,Array(total).fill(data));
+  const next=session.owner({owner:'human',ownerEpoch:initial.ownerEpoch});
+  assert.equal(next.humanInputSequence,0);
+  await write(send,{...next,sessionId:next.id},'first-new-'+index,'!');
+  assert.equal(session.state().humanInputSequence,1);
+  assert.equal(writes.at(-1),'!');
+ }finally{session.dispose();}
+}));
 
 test('21598864: a silent not-yet-ready PTY waits for its native pipe and stops once, unless it already exited',()=>checkGenerated(({integer,pick})=>{
   const events=new EventEmitter(),stops=[],useDll=pick([true,false]),ended=pick([true,false]);

@@ -1,4 +1,4 @@
-import {fixtureControlModule,fixtureNotice,loadFrontendI18n} from '../helpers/frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureNotice,loadFrontendI18n,fixtureTreeNodes as flatten,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
 import {workflowExperienceEnvironment} from '../helpers/workflow-experience-components.mjs';
 import {frontendSource} from "../helpers/frontend-source-paths.mjs";
 import test from 'node:test';
@@ -52,8 +52,6 @@ shared.set('../../ui/ParameterFields',{workflowFileView,GroupedParameterFields:'
 const composer=ts.createSourceFile('PygasTaskComposer.tsx',source('PygasTaskComposer.tsx'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 const hasCompositionSource=composer.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='taskHasComposition').getText(composer).replace(/^export /,'');
 const actualTaskHasComposition=new Function(compile(hasCompositionSource+'; return taskHasComposition;'))();
-const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...flatten(node.props?.children)]:[];
-const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null||typeof node==='boolean'?'':String(node);
 function harness(file,{task,language='zh-CN',api}={}){
  const hooks=[],effects=[],calls=[],reviews=[];let cursor=0,dirty=false,tree,props,alive=true;
  const values=new Map([['studio.language',language]]),storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};

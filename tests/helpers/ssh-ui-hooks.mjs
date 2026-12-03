@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
-import {fixtureNotice,loadOperationDiagnostics} from './frontend-component-loader.mjs';
+import {fixtureNotice,loadOperationDiagnostics,fixtureTreeNodes as all} from './frontend-component-loader.mjs';
 import * as workerJobFormat from '../../contracts/compute/worker-job-format.mjs';
 const compile=file=>ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const helper={exports:{}};new Function('module','exports',compile(new URL('../../frontend/features/compute/ssh-connection-types.ts',import.meta.url)))(helper,helper.exports);
@@ -43,7 +43,6 @@ export function sshUiHarness(file,{props={},invoke}={}){
   return name.endsWith('useManagedResources')?{useManagedResources:()=>currentProps.managed||{resources:[],conversations:[],sources:[]}}:name==='react'?{useState,useRef,useEffect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='../../api/studio'?{invoke:call}:name.endsWith('ssh-connection-types')?helper.exports:name.endsWith('ssh-service-presentation')?presentation.exports:name==='../../ui/i18n'?{t:value=>value}:new Proxy({},{get:(_target,key)=>String(key)});
  };
  new Function('require','module','exports','window','crypto','setInterval','clearInterval',compile(file))(require,module,module.exports,window,{randomUUID},(fn,ms)=>{const id=++nextTimer;timers.set(id,{fn,ms});return id;},id=>timers.delete(id));
- const all=node=>Array.isArray(node)?node.flatMap(all):node&&typeof node==='object'?[node,...all(node.props?.children)]:[];
  const find=predicate=>all(tree).find(predicate),id=value=>{const node=find(node=>node.props?.['data-testid']===value);if(!node)throw Error('Missing UI node '+value);return node;};
  function render(next={}){currentProps={onError:error=>errors.push(String(error)),...currentProps,...next};cursor=0;dirty=false;tree=module.exports.default(currentProps);}
  async function flush(){for(let index=0;index<15;index++){while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
