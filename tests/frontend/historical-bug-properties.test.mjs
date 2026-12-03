@@ -12,7 +12,7 @@ import {resumedEffort} from '../../frontend/features/conversations/resume-effort
 import {appendLogChunks, logText} from '../../frontend/features/runs/log-buffer.mjs';
 import {runContinuation} from '../../frontend/features/runs/run-continuation.mjs';
 import {DeploymentOutbox} from '../../frontend/features/workflows/deployment-draft.mjs';
-import {DraftOutbox} from '../../frontend/features/workflows/draft-outbox.mjs';
+import {DraftOutbox,workflowOutbox} from '../../frontend/features/workflows/draft-outbox.mjs';
 import {stepMatchesQuery} from '../../frontend/features/workflows/task-step-search.mjs';
 import {parameterDisplayLabel, parameterEditNotes} from '../../frontend/ui/parameter-label.mjs';
 import {agentHarness, conversation, deferred, memoryStorage} from '../helpers/agent-hooks.mjs';
@@ -23,6 +23,50 @@ import {toolWorkflowsHarness, workflowRead} from '../helpers/tool-workflows-comp
 
 const treeNodes = node => Array.isArray(node) ? node.flatMap(treeNodes) : node && typeof node === 'object' ? [node, ...treeNodes(node.props?.children)] : [];
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+test('3708adfc: a guided new conversation preserves its explicitly selected provider and draft',()=>checkGenerated(async ({index,pick})=>{
+ const provider=pick(['codex','kimi','qwen','deepseek','compatible']);
+ const draft=pick(['Inspect this structure','核对初始结构'])+' '+index;
+ const pending=deferred(),calls=[];
+ const harness=conversationSelectionHarness({ports:{invoke:(method,data)=>{
+  calls.push([method,data]);
+  return pending.promise;
+ }}});
+ const work=harness.current().newConversation(false,draft,provider);
+ assert.deepEqual(calls,[['conversation.select',{new:true,provider}]]);
+ assert.equal(harness.render().sessionSelection.pending,true);
+ pending.resolve({});
+ assert.equal(await work,true);
+ const {sessionSelection,planningMode}=harness.render();
+ assert.equal(sessionSelection.provider,provider);
+ assert.equal(sessionSelection.initialPrompt,draft);
+ assert.equal(sessionSelection.new,true);
+ assert.equal(planningMode,false);
+ assert.equal(harness.errors.length,0);
+}));
+
+test('f7c80bc7: a late save acknowledgement from a closed editor does not discard its reopened draft edit',()=>checkGenerated(async ({index,integer})=>{
+ const local=memoryStorage(),taskId='workflow-'+index;
+ const initial=integer(220,350),next=initial+integer(1,40);
+ const before=workflowOutbox(taskId,local),acknowledge=deferred(),sent=[];
+ before.stage('temperature',initial);
+ const save=before.flush(async ({temperature})=>{
+  sent.push(temperature);
+  if(temperature===initial)await acknowledge.promise;
+  return {id:taskId,parameters:{temperature}};
+ });
+ const reopened=workflowOutbox(taskId,local);
+ try{
+  reopened.stage('temperature',next);
+  assert.deepEqual(reopened.apply({}),{temperature:next});
+ }finally{
+  acknowledge.resolve();
+  await save;
+ }
+ assert.deepEqual(sent,[initial,next]);
+ assert.equal(reopened.pendingCount,0);
+ assert.equal(local.getItem('studio.pending.'+taskId),null);
+}));
 
 test('34618532: deployment diagnostics keep the original frontend operation reference after receipt reconciliation',()=>checkGenerated(({index,integer,pick})=>{
  const journal=createDiagnosticJournal();

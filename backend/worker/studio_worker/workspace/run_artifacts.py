@@ -7,10 +7,12 @@ import json
 import re
 import time
 from pathlib import Path
+from studio_worker.compute.run_log import read_text_page
 from studio_worker.tools.adapters import Adapter
 from studio_worker.infrastructure.util import contained, stable_file_snapshot
 
 
+_TERMINAL_STATES = ("succeeded", "failed", "cancelled")
 _PRIVATE_DIAGNOSTIC = re.compile(
     r'''(\bBearer\s+)[^\s"'<>]+|((?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|'''
     r'''client[_-]?secret|private[_-]?key)["']?\s*[=:]\s*)(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,"'<>}]+)|\bsk-[A-Za-z0-9_-]+''',
@@ -91,8 +93,8 @@ class RunArtifactsMixin:
             return {"text": "", "offset": 0}
         with open(path, "rb") as stream:
             stream.seek(min(max(0, int(offset)), path.stat().st_size))
-            data = stream.read(256 * 1024)
-            return {"text": data.decode("utf-8", "replace"), "offset": stream.tell()}
+            text, offset = read_text_page(stream, 256 * 1024, finished=run["status"] in _TERMINAL_STATES)
+            return {"text": text, "offset": offset}
 
     def file(self, identifier, name, offset=0):
         run = self.store.run(identifier)
@@ -109,9 +111,8 @@ class RunArtifactsMixin:
             return {"name":name,"image":"data:"+mime+";base64,"+base64.b64encode(path.read_bytes()).decode(),"size":path.stat().st_size}
         with open(path, "rb") as stream:
             stream.seek(max(0, int(offset)))
-            data = stream.read(256 * 1024)
-            return {"name": name, "text": data.decode("utf-8", "replace"),
-                    "offset": stream.tell(), "size": path.stat().st_size}
+            text, offset = read_text_page(stream, 256 * 1024, finished=run["status"] in _TERMINAL_STATES)
+            return {"name": name, "text": text, "offset": offset, "size": path.stat().st_size}
 
     def export(self, identifier):
         run = self.store.run(identifier)

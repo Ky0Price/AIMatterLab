@@ -260,6 +260,12 @@ export function App(){
  const [groupDeleteTarget,setGroupDeleteTarget]=useState<{id:string;name:string}|null>(null),[groupDeleting,setGroupDeleting]=useState(false),groupDeletion=useRef(false);
  const [deleteTarget,setDeleteTarget]=useState<Conversation|null>(null),[deleting,setDeleting]=useState(false),conversationDeletion=useRef(false);
  const [agentTasks,setAgentTasks]=useState<any[]>([]),[clusterDraft,setClusterDraft]=useState<any>();
+ const taskInventory=useRef<{loaded:boolean;changes:Map<string,any>|null}>({loaded:false,changes:null});
+ function rememberTask(task:any){
+  const changes=taskInventory.current.changes;
+  if(changes){changes.delete(task.id);changes.set(task.id,task);}
+  setAgentTasks(old=>[task,...old.filter(value=>value.id!==task.id)]);
+ }
  const [plans,setPlans]=useState<Plan[]>([]),[agentIntent,setAgentIntent]=useState<AgentIntent>();
  const [section,setSection]=useState(()=>readPreference('studio.section')||'home'),[projects,setProjects]=useState<Project[]>([]),[environments,setEnvironments]=useState<Environment[]>([]),[runs,setRuns]=useState<Run[]>([]),[assets,setAssets]=useState<Artifact[]>([]);
  const sectionRef=useRef(section);sectionRef.current=section;
@@ -485,7 +491,7 @@ export function App(){
     if(!titleOnly&&!organizationOnly){setProjectId(current=>followedProjectId(current,previous.projectId,conversation.projectId));void refresh();}
    }
   }
-  if(event.method==='studio/taskUpdated'){const task=event.params.task;setAgentTasks(old=>[task,...old.filter(t=>t.id!==task.id)]);if(event.params.showFlow&&task.threadId===selectedConversationRef.current?.threadId&&task.provider===selectedConversationRef.current?.provider)setSection('agent-task:'+task.id);}
+  if(event.method==='studio/taskUpdated'){const task=event.params.task;rememberTask(task);if(event.params.showFlow&&task.threadId===selectedConversationRef.current?.threadId&&task.provider===selectedConversationRef.current?.provider)setSection('agent-task:'+task.id);}
  }),[]);
  projectPolicyOwner.current={worker:worker&&!disconnected,projectId,selection:conversationSelectionSeq.current,modal,saving:busy};
  const scopedRecords=!!selectedRecords&&recordService.scopeKey===selectedRecords.key;
@@ -514,7 +520,6 @@ export function App(){
   let disposed=false;const revision=settingsRevision.current;
   const restoreSequence=conversationSelectionSeq.current,list=invoke<Conversation[]>('conversation.list').then(values=>{if(!disposed)setConversations(values);return values;}).catch(error=>{if(!disposed)onError(error);return [];});
   void invoke<any[]>('conversation.groups').then(setChatGroups).catch(onError);
-  void invoke<any[]>('task.list').then(setAgentTasks).catch(()=>{});
   void invoke<Plan[]>('workflow.list').then(setPlans).catch(()=>{});
   const state=invoke('state').then(state=>{if(disposed)return;if(state.setupGuide){setGuideInfo(state.setupGuide);if(state.setupGuide.page!=='complete')setGuidePage(state.setupGuide.page);}if(revision!==settingsRevision.current)return;setLanguage(state.settings.language||'zh-CN');settingsKnown.current=true;settingsRef.current=state.settings;applySettings(state.settings);}).catch(error=>{if(!disposed)onError(error);}).finally(()=>finishSettings.current());
   void Promise.all([list,state]).then(async([values])=>{if(disposed)return;initialSelectionReady.current=true;if(restoreSequence!==conversationSelectionSeq.current)return;const previous=values.find(c=>c.id===storedConversation());if(previous)await chooseConversation(previous,true);else if(revision===settingsRevision.current&&explicitConnection.current===null)await observeWorker(undefined,false,true);});
@@ -523,6 +528,21 @@ export function App(){
   document.addEventListener('pointerdown',noteInput,true);
   document.addEventListener('keydown',handle,true);return()=>{cancelAnimationFrame(interactiveFrame);disposed=true;mounted.current=false;workerHydrationEpoch.current++;workerReady.current=false;finishSettings.current();document.removeEventListener('keydown',handle,true);document.removeEventListener('pointerdown',noteInput,true);};
  },[]);
+ const selectedTaskId=selectedConversationRef.current?.taskId;
+ useEffect(()=>{
+  const inventory=taskInventory.current;
+  if(inventory.loaded||inventory.changes||section==='home'&&!worker&&!selectedTaskId)return;
+  // The offline chat home only needs conversations. Preserve changes made while
+  // the first task-consuming view is waiting for its complete saved inventory.
+  const changes=new Map<string,any>();
+  inventory.changes=changes;
+  void invoke<any[]>('task.list').then(values=>{
+   if(!mounted.current)return;
+   const current=[...changes.values()].reverse().filter(Boolean);
+   setAgentTasks([...current,...values.filter(task=>!changes.has(task.id))]);
+   inventory.loaded=true;
+  }).catch(()=>{}).finally(()=>{inventory.changes=null;});
+ },[section,worker,selectedTaskId]);
  useEffect(()=>{
   document.documentElement.dataset.theme=settings.theme;
   document.documentElement.lang=settings.language||'zh-CN';
@@ -708,7 +728,7 @@ export function App(){
   const conversation=selectedConversationRef.current;if(agentBusy||conversation?.taskId!==taskId)return;
   const sequence=conversationSelectionSeq.current,epoch=beginWorkerGate();explicitConnection.current=epoch;setConnecting(true);
   const current=()=>mounted.current&&epoch===workerHydrationEpoch.current&&sequence===conversationSelectionSeq.current&&selectedConversationRef.current?.id===conversation.id;
-  try{const status=await readWorkerStatus();if(!current())return;if(status.status!=='connected'){if(!await openComputeGuide(taskId)||!current())return;}settingsKnown.current=true;const task=await invoke('task.authoring.bindWorker',{taskId});if(!current())return;setAgentTasks(old=>[task,...old.filter(value=>value.id!==taskId)]);if(!await observeWorker(taskId)||selectedConversationRef.current?.id!==conversation.id)return;setSessionSelection({nonce:crypto.randomUUID(),conversation});}
+  try{const status=await readWorkerStatus();if(!current())return;if(status.status!=='connected'){if(!await openComputeGuide(taskId)||!current())return;}settingsKnown.current=true;const task=await invoke('task.authoring.bindWorker',{taskId});if(!current())return;rememberTask(task);if(!await observeWorker(taskId)||selectedConversationRef.current?.id!==conversation.id)return;setSessionSelection({nonce:crypto.randomUUID(),conversation});}
   catch(error){if(current()){setWorkerRestoring(false);operationFailed('compute.bind-draft',error);}}
   finally{if(explicitConnection.current===epoch){explicitConnection.current=null;setConnecting(false);}}
  }
@@ -1219,11 +1239,13 @@ export function App(){
   if(deploymentOpening.current?.taskId===taskId)return deploymentOpening.current.promise;
   setRoadmapSetup(fromRoadmap?{taskId,section:'deployment:'+taskId}:undefined);
   const sequence=++conversationSelectionSeq.current;beginWorkerGate();openSeq.current++;setPrimaryPanel('workspace');setAgentIntent(undefined);setSection('deployment:'+taskId);
-  const promise=(async()=>{try{const value=await deploymentApi.open(taskId);if(sequence!==conversationSelectionSeq.current)return;const conversation=value.conversation;if(conversation.taskId!==taskId)throw Error(t('此流程的会话绑定已变化，请重新打开该流程。'));const changed=selectedConversationRef.current?.id!==conversation.id;if(changed){setSkill(undefined);conversationChanged(conversation);}if(conversation.projectId)setProjectId(conversation.projectId);setAgentTasks(old=>[value.task,...old.filter(task=>task.id!==taskId)]);setSection('deployment:'+taskId);if(!await observeWorker(taskId)||sequence!==conversationSelectionSeq.current)return;if(changed)setSessionSelection({nonce:crypto.randomUUID(),conversation});}catch(error){if(sequence===conversationSelectionSeq.current){setWorkerRestoring(false);operationFailed('deployment.open',error);}}})().finally(()=>{if(deploymentOpening.current?.promise===promise)deploymentOpening.current=null;});
+  const promise=(async()=>{try{const value=await deploymentApi.open(taskId);if(sequence!==conversationSelectionSeq.current)return;const conversation=value.conversation;if(conversation.taskId!==taskId)throw Error(t('此流程的会话绑定已变化，请重新打开该流程。'));const changed=selectedConversationRef.current?.id!==conversation.id;if(changed){setSkill(undefined);conversationChanged(conversation);}if(conversation.projectId)setProjectId(conversation.projectId);rememberTask(value.task);setSection('deployment:'+taskId);if(!await observeWorker(taskId)||sequence!==conversationSelectionSeq.current)return;if(changed)setSessionSelection({nonce:crypto.randomUUID(),conversation});}catch(error){if(sequence===conversationSelectionSeq.current){setWorkerRestoring(false);operationFailed('deployment.open',error);}}})().finally(()=>{if(deploymentOpening.current?.promise===promise)deploymentOpening.current=null;});
   deploymentOpening.current={taskId,promise};return promise;
  }
  function applyConversationDeletion(value:{id:string;taskIds:string[]}){
   const deleted=new Set(value.taskIds);setConversations(old=>old.filter(c=>c.id!==value.id));setAgentTasks(old=>old.filter(t=>!deleted.has(t.id)));
+  const pendingTasks=taskInventory.current.changes;
+  if(pendingTasks)for(const id of deleted)pendingTasks.set(id,null);
   for(const id of deleted)clearTaskDrafts(id);
   const removed=(id:string)=>(id.startsWith('agent-task:')&&deleted.has(id.slice(11)))||(id.startsWith('deployment:')&&deleted.has(id.slice(11)));
   setSection(old=>removed(old)?'home':old);

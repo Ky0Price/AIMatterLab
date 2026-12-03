@@ -5,6 +5,7 @@ import ts from 'typescript';
 import {agentHarness,conversation,memoryStorage} from '../helpers/agent-hooks.mjs';
 import {appWorkerHarness} from '../helpers/app-worker-hooks.mjs';
 import {frontendComponentLoader} from '../helpers/frontend-component-loader.mjs';
+import {runDetailHarness} from '../helpers/run-detail-hooks.mjs';
 import {createReadingPositions,readingKey} from '../../frontend/features/conversations/reading-position.mjs';
 import {boundJobConversation,createJobConversationLookup} from '../../frontend/app/workspace-shell.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
@@ -14,6 +15,58 @@ import {attachmentHeader} from '../../contracts/agent/chat-attachments.mjs';
 import {titleReviewPrefix,titleReviewToolName} from '../../contracts/agent/conversation-title.mjs';
 
 const treeNodes=node=>Array.isArray(node)?node.flatMap(treeNodes):node&&typeof node==='object'?[node,...treeNodes(node.props?.children)]:[];
+
+test('255b770e: dismissing a first-run highlight preserves the current lesson and its return action',()=>{
+ const shim=(type,props)=>({type,props});
+ const component=frontendComponentLoader({
+  react:{useRef:current=>({current}),useState:value=>[value,()=>{}]},
+  'react/jsx-runtime':{Fragment:'fragment',jsx:shim,jsxs:shim},
+  '../../ui/i18n':{languageText:(_english,value)=>value},
+  '../../ui/Tooltip':{default:'tooltip'},
+  './GuideSpotlight':{default:'spotlight'},
+  './guide-steps':{guideStep:()=>({heading:'Fixture lesson'}),setupLessonProgress:()=>({kind:'setup',current:1,total:3})},
+ })('frontend/features/onboarding/SetupLesson.tsx').default;
+ return checkGenerated(({pick})=>{
+  const lesson={destination:pick(['assets','runs','model-test','environments'])},english=pick([true,false]);
+  let shown=true,dismissed=0,returned=0;
+  const render=()=>treeNodes(component({lesson,english,showFocus:shown,
+   onDismiss:()=>{shown=false;dismissed++;},onReturn:()=>{returned++;}}));
+  const open=render().find(node=>node.type==='spotlight');
+  assert.equal(open?.props.step,lesson.destination);
+  open.props.onDismiss();
+  const remaining=render(),back=remaining.find(node=>node.props?.['data-testid']==='setup-lesson');
+  assert.equal(remaining.some(node=>node.type==='spotlight'),false);
+  assert.equal(back?.props['data-lesson'],lesson.destination);
+  back.props.onClick();
+  assert.deepEqual([dismissed,returned],[1,1]);
+ });
+});
+
+test('f7c80bc7: offline run logs display their state and retain previously read output',()=>checkGenerated(async ({index,pick})=>{
+ const line=pick(['sample finished','计算记录'])+' '+index+'\n';
+ const width=Buffer.byteLength(line);
+ const harness=runDetailHarness({observeLogs:true,props:{connected:false},request:async (target,data)=>{
+  assert.equal(target,'/api/run/log');
+  return data.offset===0?{offset:width,text:line}:{offset:width,text:''};
+ }});
+ const notice=()=>harness.nodes().find(node=>node.props?.['data-testid']==='run-log-observation');
+ try{
+  await harness.flush();
+  assert.match(harness.text(notice()??null),/日志连接暂不可用/);
+  assert.equal(harness.calls.length,0);
+  harness.render({connected:true});
+  await harness.flush();
+  assert.equal(notice(),undefined);
+  assert.match(harness.text(),new RegExp(line.trim()));
+  const calls=harness.calls.length;
+  harness.render({connected:false});
+  harness.tick();
+  await harness.flush();
+  assert.match(harness.text(notice()??null),/日志连接暂不可用/);
+  assert.match(harness.text(),new RegExp(line.trim()));
+  assert.equal(harness.calls.length,calls);
+ }finally{harness.unmount();}
+}));
 
 test('542fde26: recurring workspace refresh only loads assets in their own view',()=>{
  const source=fs.readFileSync(new URL('../../frontend/app/App.tsx',import.meta.url),'utf8');

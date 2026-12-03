@@ -56,8 +56,8 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "934ab014064bbfac6ec61d2d86b225097f7cf4b7ccfba466394738c10c439745",
-        "bytes": 109894,
+        "sha256": "404fd7262bb85d596f6c8b9ed1d5d22f88e39b7c9a2346f0018c4aaa2e941563",
+        "bytes": 109644,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
@@ -110,19 +110,34 @@
             1557
           ],
           [
-            1580,
-            1693
+            1559,
+            1571
           ],
           [
-            1695,
-            1742
+            1573,
+            1686
           ],
           [
-            1769,
-            1793
+            1688,
+            1735
+          ],
+          [
+            1762,
+            1786
           ]
         ],
-        "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes exact project/key draft replay, the private-source copy gate, the request-owned poll token, the locked observation result, and hash-verified collection recovery before atomic publication.",
+        "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes exact project/key draft replay, the private-source copy gate, the request-owned poll token, the locked observation result, byte-paged log retrieval, and hash-verified collection recovery before atomic publication.",
+        "observed_on": "2026-12-03"
+      },
+      {
+        "source_id": "studio-worker",
+        "path": "studio_worker/compute/run_log.py",
+        "sha256": "b93db6cc288ab46c69f10ddd6da0c4f2ae75199668c569fe1a4365702bee0095",
+        "bytes": 1150,
+        "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
+        "role": "shared_local_and_cluster_log_decoding",
+        "line_ranges": [[6, 24]],
+        "read_scope": "Byte offset and incomplete UTF-8 handling for active and terminal jobs, and bounded reads of the known file inside the original job directory.",
         "observed_on": "2026-12-03"
       },
       {

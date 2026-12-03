@@ -14,6 +14,63 @@ import {COMPUTE_ALIASES_SKILL,ProjectSkills} from '../../agent/skills/project-sk
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
+test('65c4f38f: Codex startup waits for the local defaults choice and cancellation prevents launching',()=>checkGenerated(async ({pick})=>{
+ const calls=[];
+ let continueStartup;
+ const choice=new Promise(resolve=>{continueStartup=resolve;});
+ const endProbe=Error('Fixture stopped after the resolved executable');
+ const bridge=new CodexBridge({host:{
+  envImport:{request(signal){
+   calls.push('choice');
+   return Promise.race([choice,new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('Fixture cancelled')),{once:true}))]);
+  }},
+  async resolveExecutable(){calls.push('resolve');throw endProbe;},
+  async execute(){assert.fail('Fixture must stop before an executable can run');}
+ }});
+ const cancel=pick([true,false]);
+ const started=bridge.launch('fixture-codex',null);
+ const settled=started.then(()=>assert.fail('Fixture should never spawn the bridge'),error=>error);
+ try{
+  await Promise.resolve();
+  assert.deepEqual(calls,['choice']);
+  if(cancel)bridge.close();
+  else continueStartup();
+  assert.match((await settled).message,cancel?/Fixture cancelled/:/cli_version_failed/);
+  assert.deepEqual(calls,cancel?['choice']:['choice','resolve']);
+ }finally{
+  continueStartup();
+  bridge.close();
+  await settled;
+ }
+}));
+
+test('5c75927d: a partially created skill directory cannot bypass the existing library size limit',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'history-skill-capacity-'));
+ t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const owner={provider:'codex',threadId:'fixture-chat'};
+ const scope={...owner,checkCurrent:()=>true};
+ const skills=new ProjectSkills({root,current:()=>owner});
+ const {directory:target}=skills.call('project_skill_catalog',{},scope);
+ const body=(name,text)=>'---\nname: '+name+'\ndescription: Fixture guidance\n---\n\n'+text+'\n';
+ await Promise.all(Array.from({length:64},async (_,index)=>{
+  const name='guide-'+index,directory=path.join(target,name);
+  await fs.mkdir(directory);
+  await fs.writeFile(path.join(directory,'SKILL.md'),body(name,'Original'));
+ }));
+ return checkGenerated(async ({index,integer})=>{
+  const name='new-guide-'+index,partial=path.join(target,name);
+  await fs.mkdir(partial);
+  assert.throws(()=>skills.call('write_project_skill',{name,body:body(name,'New guide'),expected_sha256:null},scope),/Project skill limit reached/);
+  assert.deepEqual(await fs.readdir(partial),[]);
+  await fs.rmdir(partial);
+  const existing='guide-'+integer(0,63);
+  const previous=skills.call('read_project_skill',{name:existing},scope);
+  const saved=skills.call('write_project_skill',{name:existing,body:body(existing,'Selected update '+index),expected_sha256:previous.sha256},scope);
+  assert.notEqual(saved.sha256,previous.sha256);
+  assert.equal(skills.call('project_skill_catalog',{},scope).skills.length,64);
+ });
+});
+
 test('f1a5eb7f: guidance rejects writable opens and known mutations before dispatch', () => checkGenerated(async ({pick, string}) => {
   const calls = [], policy = {assertCurrent(){}, assertReadable(){}, async revalidate(){}};
   const file = `/synthetic/${string('abcdefghijklmnopqrstuvwxyz')}`;

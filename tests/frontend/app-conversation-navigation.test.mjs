@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createComposerDrafts} from "../../frontend/features/conversations/composer-drafts.mjs";
 
-import {agentHarness,conversation,memoryStorage} from "../helpers/agent-hooks.mjs";
+import {agentHarness,conversation,deferred,memoryStorage} from "../helpers/agent-hooks.mjs";
 import {appWorkerHarness} from "../helpers/app-worker-hooks.mjs";
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
@@ -140,3 +140,65 @@ test('deleting a conversation clears active rename modal state for that conversa
   assert.throws(()=>h.find(n=>n.props?.['data-testid']==='conversation-name'));
  }finally{h.unmount();}
 });
+
+test('offline ordinary chat restores before requesting the task inventory, then reports the original Jobs records',async()=>{
+ const storage=memoryStorage(),plain=conversation('deepseek','ordinary'),flow={id:'saved-workflow',name:'Saved workflow',artifacts:[]};
+ storage.setItem('studio.conversation',plain.id);
+ const response=deferred();
+ const h=appWorkerHarness({storage,override:(method,data,standard)=>{
+  if(method==='conversation.list')return [plain];
+  if(method==='conversation.select')return plain;
+  if(method==='worker.restore')return {status:'disconnected',reason:'explicit_binding_missing',checkedAt:1};
+  if(method==='task.list')return response.promise;
+  return standard(method,data);
+ }});
+ try{
+  await h.flush();
+  assert.equal(h.find(node=>node.type==='./Agent').props.sessionSelection.conversation.id,plain.id);
+  assert.equal(h.calls.filter(call=>call.method==='task.list').length,0);
+  h.find(node=>node.props?.['data-testid']==='navigate-runs').props.onClick();
+  await h.flush();
+  assert.equal(h.calls.filter(call=>call.method==='task.list').length,1);
+  response.resolve([flow]);await h.flush();
+  assert.deepEqual(h.find(node=>node.type==='./JobsPage').props.tasks,[flow]);
+  h.find(node=>node.props?.['data-testid']==='navigate-home').props.onClick();await h.flush();
+  h.find(node=>node.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();
+  assert.equal(h.calls.filter(call=>call.method==='task.list').length,1);
+ }finally{h.unmount();}
+});
+
+test('a delayed first task inventory preserves newer workflow updates and deletion events',()=>checkGenerated(async({index,integer,pick})=>{
+ const storage=memoryStorage(),plain=conversation('deepseek','ordinary-'+index),pending=deferred();
+ storage.setItem('studio.conversation',plain.id);
+ const saved=Array.from({length:integer(3,8)},(_,i)=>({id:'saved-'+i,name:'Old title '+i,artifacts:[]}));
+ const h=appWorkerHarness({storage,override:(method,data,standard)=>{
+  if(method==='conversation.list')return [plain];
+  if(method==='conversation.select')return plain;
+  if(method==='worker.restore')return {status:'disconnected',checkedAt:1};
+  if(method==='task.list')return pending.promise;
+  return standard(method,data);
+ }});
+ try{
+  await h.flush();
+  h.find(node=>node.props?.['data-testid']==='navigate-runs').props.onClick();
+  await h.flush();
+  const current=new Map(saved.map(row=>[row.id,row]));
+  for(let turn=0;turn<integer(3,12);turn++){
+   const id=pick([...saved.map(task=>task.id),'new-task']);
+   if(id!=='new-task'&&!current.has(id))continue;
+   if(id!=='new-task'&&pick([false,true])){
+    h.emit({method:'studio/conversationDeleted',params:{id:'unrelated-conversation',taskIds:[id]}});
+    current.delete(id);
+   }else{
+    const task={id,name:'New title '+turn,artifacts:[]};
+    h.emit({method:'studio/taskUpdated',params:{task}});
+    current.set(id,task);
+   }
+  }
+  pending.resolve(saved);await h.flush();
+  const visible=h.find(node=>node.type==='./JobsPage').props.tasks;
+  assert.equal(visible.length,current.size);
+  assert.deepEqual(new Map(visible.map(task=>[task.id,task])),current);
+  assert.equal(h.calls.filter(call=>call.method==='task.list').length,1);
+ }finally{h.unmount();}
+}));

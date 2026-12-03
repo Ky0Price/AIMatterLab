@@ -1561,17 +1561,10 @@ print('__STUDIO_JSON__'+json.dumps(record))
         if name not in ("console.log","queue.out","queue.err","validation.stdout","validation.stderr"):
             raise ValueError("Select a bounded known log")
         p=r["cluster_snapshot"]
-        source="""
-import pathlib
-d=pathlib.Path(p['root']).expanduser().resolve()/p.get('directory',p['id']);f=(d/p['name']).resolve()
-if d.resolve() not in f.parents:raise ValueError('Invalid log path')
-text='';offset=0;present=f.is_file()
-if present:
- with open(f,'rb') as stream:
-  stream.seek(max(0,int(p['offset'])));text=stream.read(p['limit']).decode('utf8','replace');offset=stream.tell()
-print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':present}))
-"""
-        script=python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"name":name,"offset":offset,"limit":limit})
+        source = Path(__file__).with_name("run_log.py").read_text(encoding="utf-8")
+        source += "\nprint('__STUDIO_JSON__'+json.dumps(read_cluster_log(p)))"
+        script=python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"name":name,
+                                      "offset":offset,"limit":limit,"finished":r["status"] in TERMINAL})
         transport=self.transport(p)
         return parse_output(transport.run(script) if timeout is None else transport.run(script,timeout=timeout))
 
