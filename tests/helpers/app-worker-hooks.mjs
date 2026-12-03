@@ -17,10 +17,10 @@ import * as selectedServiceRecords from '../../frontend/features/runs/selected-s
 
 import {memoryStorage} from './agent-hooks.mjs';
 import {loadConversationSelection} from './conversation-selection-hooks.mjs';
-import {fixtureDisclosure,fixtureStateNode,fixtureStates,frontendComponentLoader,loadOperationDiagnostics} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureDisclosure,fixtureStateNode,fixtureStates,frontendComponentLoader,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
 const source=fs.readFileSync(new URL('../../frontend/app/App.tsx',import.meta.url),'utf8');
-const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const compiled=compileFixtureComponent(source);
 const connectionUi={exports:{}};new Function('module','exports',ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/compute/ssh-connection-types.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(connectionUi,connectionUi.exports);
 const compileRenderer=file=>ts.transpileModule(fs.readFileSync(new URL('../../frontend/'+file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const preferencesCompiled=compileRenderer('ui/preference-storage.ts');

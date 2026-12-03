@@ -5,12 +5,57 @@ import path from 'node:path';
 import test from 'node:test';
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {createManagedComputeIntent,requestsComputeName} from '../../backend/main/compute/managed-compute-intent.mjs';
+import {softwareDocs} from '../../backend/main/tools/public-software-docs.mjs';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
 import {createConversationDraftTool} from '../../backend/main/workspace/workflow-draft-tool.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+test('4b0fee2b: software discovery lists the local catalog and keeps an exact guide commit without public queries',t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'history-source-catalog-'));
+ t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+ const catalog=path.join(directory,'tool-sources.json');
+ const remote=target=>assert.fail('Bundled discovery made a public request to '+target);
+ return checkGenerated(async ({index,pick,string})=>{
+  const name='Fixture software '+index,id='fixture-tool-'+index,repo='fixture-repo-'+index;
+  const validated_commit=string('0123456789abcdef',40,40),guide=pick(['README.md','docs/guide with spaces.md']);
+  fs.writeFileSync(catalog,JSON.stringify([{id,name,aliases:[id],url:'https://github.com/fixture/'+repo+'.git',guide,branch:'main',validated_commit}]));
+  const listed=await softwareDocs('search_software_docs',{},remote,catalog);
+  assert.deepEqual(listed.results.map(row=>row.id),[id]);
+  assert.equal(listed.results[0].guide_url,'https://raw.githubusercontent.com/fixture/'+repo+'/'+validated_commit+'/'+guide.split('/').map(encodeURIComponent).join('/'));
+  const exact=await softwareDocs('search_software_docs',{software:pick([name,id]),version:validated_commit},remote,catalog);
+  assert.equal(exact.results.length,1);
+  assert.equal(exact.results[0].validated_commit,validated_commit);
+  assert.equal(exact.results[0].guide_url,listed.results[0].guide_url);
+ });
+});
+
+test('4b0fee2b: opening a pinned software guide preserves the exact source through API and raw retrieval',()=>checkGenerated(async ({index,pick,string})=>{
+ const revision=string('0123456789abcdef',40,40),repo='tool-'+index;
+ const file=pick(['README.md','docs/guide%20fixture.md']);
+ const raw='https://raw.githubusercontent.com/fixture/'+repo+'/'+revision+'/'+file;
+ const api='https://api.github.com/repos/fixture/'+repo+'/contents/'+file+'?ref='+revision;
+ const text='Fixture documentation '+index;
+ for(const available of [true,false]){
+  const calls=[];
+  const result=await softwareDocs('read_software_docs',{url:raw},async (target,{accept})=>{
+   const url=target.href;
+   calls.push(url);
+   if(url===api){
+    assert.equal(accept,'application/vnd.github.raw+json');
+    if(!available)throw Error('Fixture API unavailable');
+    return {url,type:accept,text};
+   }
+   assert.equal(url,raw);
+   if(available)throw Error('Fixture raw host unavailable');
+   return {url,type:'text/plain',text};
+  });
+  assert.deepEqual(calls,available?[api]:[api,raw]);
+  assert.deepEqual(result,{source:raw,text,truncated:false,...available?{retrieved_from:api}:{}});
+ }
+}));
 
 test('ccb7755d: a plain exact resource name resolves its identity independently from a longer similar name',()=>checkGenerated(({index,pick})=>{
  const manager=createManagedComputeIntent();

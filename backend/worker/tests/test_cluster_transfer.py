@@ -2,10 +2,12 @@
 import base64
 import hashlib
 import io
+from itertools import product
 import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -416,6 +418,92 @@ class ClusterTransfer(unittest.TestCase):
         LocalTransferWire.fail_chunk = 2
         with self.assertRaises(ConnectionError):self.clusters.collect(run['id'],['console.log','simulation/dump.xyz'])
         self.assert_no_partial_collection(run)
+
+    def test_collection_publication_retries_only_the_same_complete_result(self):
+        faults = ('rename_reply', 'database_abort', 'committed_reply')
+        copies = ('original', 'edited_file', 'different_run')
+        for index, (fault, copies_state) in enumerate(product(faults, copies)):
+            with self.subTest(fault=fault, copies=copies_state):
+                run, remote = self.terminal(idempotency_key=f'collection-recovery-{index}')
+                names = ['console.log', 'simulation/thermo.out']
+                request = {'run_id': run['id'], 'names': names}
+                scope = {key: run[key] for key in ('project_id', 'cluster_id')}
+                scope['run_id'] = run['id']
+                store = self.service.store
+                real_rename = os.rename
+                real_save = self.clusters.save
+
+                def lost_rename_reply(source, target):
+                    real_rename(source, target)
+                    raise ConnectionError('lost reply after candidate publication')
+
+                def lost_commit_reply(*args, **kwargs):
+                    real_save(*args, **kwargs)
+                    raise ConnectionError('lost reply after collection commit')
+
+                def collect():
+                    return dispatch(self.service, 'POST', '/api/cluster/collect', request, True)
+
+                with patch('studio_worker.cluster.time.time', return_value=100 + index):
+                    if fault == 'rename_reply':
+                        with patch('studio_worker.cluster.os.rename', side_effect=lost_rename_reply), self.assertRaises(ConnectionError):
+                            collect()
+                    elif fault == 'database_abort':
+                        with store.database_access(), store.db:
+                            store.db.execute("""CREATE TEMP TRIGGER abort_collection BEFORE INSERT ON objects
+                                WHEN new.kind = 'cluster-collection' BEGIN SELECT RAISE(ABORT, 'collection interrupted'); END""")
+                        with self.assertRaisesRegex(sqlite3.IntegrityError, 'collection interrupted'):
+                            collect()
+                    else:
+                        with patch.object(self.clusters, 'save', side_effect=lost_commit_reply), self.assertRaises(ConnectionError):
+                            collect()
+
+                local = Path(run['directory'])
+                collection, = (local / 'results').iterdir()
+                manifest_file = collection / 'collection.json'
+                manifest = json.loads(manifest_file.read_bytes())
+                committed = fault == 'committed_reply'
+                with self.subTest(check='atomic metadata'):
+                    self.assertEqual(store.db_exists('cluster-collection', manifest['id']), committed)
+                    self.assertEqual([store.db_exists('artifact', entry['artifact_id']) for entry in manifest['files']],
+                                     [committed] * len(names))
+                    self.assertEqual(self.clusters.raw(run['id']).get('collection_ids', []), [manifest['id']] if committed else [])
+                with self.subTest(check='public preview'):
+                    original = {**scope, 'name': names[0]}
+                    if committed:
+                        value = dispatch(self.service, 'POST', '/api/cluster/result', original, True)
+                        self.assertEqual(value['text'], (remote / names[0]).read_text(encoding='utf-8'))
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'Collect the selected recorded result first'):
+                            dispatch(self.service, 'POST', '/api/cluster/result', original, True)
+                if copies_state == 'edited_file':
+                    (collection / names[0]).write_bytes(b'independent local edit')
+                elif copies_state == 'different_run':
+                    manifest_file.write_text(json.dumps({**manifest, 'run_id': 'foreign-run'}), encoding='utf-8')
+                readback = {name: (collection / name).read_bytes() for name in [*names, 'collection.json']}
+
+                self.service.close()
+                store.db.close()
+                self.service = Service(self.root / 'service', schedule=False)
+                self.clusters = Clusters(self.service, transport=LocalTransferWire)
+                self.service.clusters = self.clusters
+                with patch('studio_worker.cluster.time.time', return_value=1000 + index):
+                    if copies_state == 'original':
+                        accepted = collect()
+                        self.assertEqual(accepted['manifest'], manifest)
+                        self.assertEqual(collect(), accepted)
+                        preview = dispatch(self.service, 'POST', '/api/cluster/result', {**scope, 'list': True}, True)
+                        self.assertEqual({row['name'] for row in preview['files']}, set(names))
+                        for row in accepted['files']:
+                            self.assertEqual(Path(row['path']).read_bytes(), (remote / row['name']).read_bytes())
+                    else:
+                        with self.assertRaises(ValueError):
+                            collect()
+                        self.assertEqual(self.clusters.raw(run['id']).get('collection_ids', []),
+                                         [manifest['id']] if fault == 'committed_reply' else [])
+                self.assertEqual({name: (collection / name).read_bytes() for name in readback}, readback)
+                self.assertEqual(list((local / 'results').iterdir()), [collection])
+                self.assertFalse(list(local.glob('.collect-*')))
 
     def test_existing_remote_or_local_content_conflict_is_never_overwritten(self):
         run, directory = self.terminal()

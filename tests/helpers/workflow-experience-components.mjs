@@ -1,12 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import ts from 'typescript';
 import assert from 'node:assert/strict';
 import * as catalog from '../../frontend/features/workflows/workflow-catalog.mjs';
 import * as fields from '../../contracts/workflows/task-fields.mjs';
 import * as inputFields from '../../contracts/workflows/task-input-fields.mjs';
 import * as groups from '../../frontend/ui/task-fields.mjs';
-import {fixtureControlModule,fixtureDisclosure,fixtureNotice,loadFrontendI18n,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureControlModule,fixtureDisclosure,fixtureNotice,loadFrontendI18n,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
 
 // Executes current component sources and their session store with deterministic
 // hooks; DOM/native interaction is covered separately by the browser cases.
@@ -22,7 +21,7 @@ export function workflowExperienceEnvironment(invoke=async()=>{throw Error('Unex
  const create=(type,props)=>[fixtureDisclosure,fixtureNotice,field,bar].includes(type)?type(props):({type,props});
  const jsx={jsx:create,jsxs:create,Fragment:'Fragment'};
  const messages=loadFrontendI18n(storage);
- function load(file){const filename=path.resolve(file);if(modules.has(filename))return modules.get(filename).exports;const module={exports:{}};modules.set(filename,module);const compiled=ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+ function load(file){const filename=path.resolve(file);if(modules.has(filename))return modules.get(filename).exports;const module={exports:{}};modules.set(filename,module);const compiled=compileFixtureComponent(fs.readFileSync(filename,'utf8'));
   const require=name=>{
    if(name.endsWith('/Field'))return {default:field};
    if(name.endsWith('/ActionBar'))return {default:bar};
@@ -57,4 +56,4 @@ export function workflowExperienceEnvironment(invoke=async()=>{throw Error('Unex
  }
  return {mount,load,storage,toasts,dismissedToasts};
 }
-export function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
+export {deferred} from './frontend-component-loader.mjs';

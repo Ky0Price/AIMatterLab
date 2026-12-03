@@ -1,11 +1,10 @@
 // Shared execution mechanics for AIMatterLab's two tool-panel component fixtures.
 import fs from 'node:fs';
 import path from 'node:path';
-import ts from 'typescript';
-import {fixtureControlModule,fixtureDisclosure,fixtureTreeNodes as nodes,fixtureTreeText as text} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureControlModule,fixtureDisclosure,fixtureTreeNodes as nodes,fixtureTreeText as text} from './frontend-component-loader.mjs';
 
 const sources=new Map();
-function compiled(file){if(!sources.has(file))sources.set(file,ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText);return sources.get(file);}
+function compiled(file){if(!sources.has(file))sources.set(file,compileFixtureComponent(fs.readFileSync(file,'utf8')));return sources.get(file);}
 
 export function toolPanelRuntime({file,props,bridge,flushCycles,external}){
  const hooks=[],effects=[],toasts=[],timers=new Map(),modules=new Map();let cursor=0,dirty=false,tree,disposed=false,timerSequence=0;

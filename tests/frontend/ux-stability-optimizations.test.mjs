@@ -78,6 +78,43 @@ test('e57aa229: fallback record reads are pinned to the verified service even wh
  }
 }));
 
+test('33c0dbce: run observation distinguishes a replaced connected service from an offline service',()=>checkGenerated(async ({index,integer,pick})=>{
+ const ref={connectionId:'connection-'+index,profileId:'profile-'+index,profileVersion:integer(1,30)};
+ const scope=selectedRecordScope({kind:'ssh-connection',...ref},index);
+ const current={...ref,status:'connected',sourceKind:'ssh',sourceId:index.toString(16).padStart(64,'a')};
+ const changes=[{connectionId:'another'},{profileId:'other-profile'},{profileVersion:ref.profileVersion+1}];
+ const foreign={...current,...pick(changes)};
+ for(const observed of [foreign,{status:'disconnected'}]){
+  for(const stage of ['before','after']){
+   let checks=0;
+   const calls=[];
+   const result=await readSelectedServiceRecords({scope,current:()=>true,
+    readStatus:async()=>++checks===1&&stage==='after'?current:observed,
+    read:async (target,sourceId)=>{calls.push([target,sourceId]);return [{id:'old-observation'}];}});
+   assert.deepEqual(result,{phase:'unavailable',...observed.status==='connected'?{sourceChanged:true}:{}});
+   assert.deepEqual(calls,stage==='before'?[]:[['/api/runs',current.sourceId],['/api/cluster-runs',current.sourceId]]);
+  }
+ }
+}));
+
+test('7fce01b4: a pyGAS constructor path supplied by the graph is not requested as a manual parameter',()=>{
+ const {nodeMissing}=frontendComponentLoader()('frontend/features/pygas/pygas-composer-state.ts');
+ return checkGenerated(({index,pick,integer})=>{
+  const name='FixtureCV'+index,atoms='atoms_path',file='pygas/base/colvar.py';
+  const entry={kind:'cv',name,source:{name:file,sha256:'a'.repeat(64)},params:[
+   {name:atoms,required:true,graph_supplied:'settings.atoms_path'},
+   {name:'samples',required:true,type_hint:'int'}
+  ]};
+  const options=pick([{}, {[atoms]:''}]),node={id:'cv-'+index,kind:'cv',class_name:name,params:{...options,samples:integer(1,80)}};
+  const graph={nodes:[node],edges:[]};
+  assert.deepEqual(nodeMissing(node,entry,graph),[]);
+  const manual={...node,params:{...node.params,[atoms]:'/fixture/wrong-'+index+'.xyz'}};
+  assert.deepEqual(nodeMissing(manual,entry,{...graph,nodes:[manual]}),[atoms]);
+  const invalid={...node,params:{...options,samples:1.5}};
+  assert.deepEqual(nodeMissing(invalid,entry,{...graph,nodes:[invalid]}),['samples']);
+ });
+});
+
 test('a66a23d1: restored history omits title-review control blocks and preserves user text and ordinary tool cards',()=>checkGenerated(({string,pick,index})=>{
  const hex='0123456789abcdef';
  const uuid=[8,4,4,4,12].map(length=>string(hex,length,length)).join('-');

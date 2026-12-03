@@ -10,12 +10,8 @@ const ownerThread="CASE WHEN json_valid(data) THEN json_extract(data,'$.threadId
 const rowJsonType='CASE WHEN json_valid(data) THEN json_type(data) END';
 const exceptionalOwner=`(${ownerProvider}) IS NULL AND (${ownerThread}) IS NULL AND (${rowJsonType}) IS NOT 'object'`;
 const taskOwnerIndex=['agent-task','agent_task_owner'];
-// SQLite reads the first duplicate key, while JSON.parse retains the last.
-const ambiguousTaskOwner=`CASE WHEN json_valid(data) THEN
-  json_type(json_remove(data,'$.provider'),'$.provider') IS NOT NULL OR
-  json_type(json_remove(data,'$.threadId'),'$.threadId') IS NOT NULL ELSE 0 END`;
-const ambiguousTaskRows=`FROM records INDEXED BY agent_task_ambiguous_owner
-  WHERE kind='agent-task' AND (${ambiguousTaskOwner})`;
+const textDuplicateIndex='agent_task_ambiguous_owner';
+const binaryDuplicateIndex='agent_task_binary_ambiguous_owner';
 const noticeOwnerIndex=['agent-service-notification','agent_service_notification_owner'];
 const attemptOwnerIndex=['managed-compute-submit-attempt','managed_compute_attempt_owner'];
 const runOwnerIndex=['conversation-compute-run','conversation_compute_run_owner'];
@@ -36,6 +32,21 @@ function ensureOptionalIndex(db,sql){
   if([5,6,8,13].includes(error.errcode&255))return false;
   throw error;
  }
+}
+function duplicateTaskRows(db){
+ // Reuse completed indexes on older catalogs. The binary intermediate avoids
+ // serializing the whole task back to JSON text while building a fresh index.
+ const existing=db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?");
+ const binary=!existing.get(textDuplicateIndex)&&
+  !!db.prepare("SELECT 1 FROM pragma_function_list WHERE name='jsonb_remove'").get();
+ const index=binary?binaryDuplicateIndex:textDuplicateIndex;
+ const remove=binary?'jsonb_remove':'json_remove';
+ // SQLite reads the first duplicate key, while JSON.parse retains the last.
+ const predicate=`kind='agent-task' AND (CASE WHEN json_valid(data) THEN
+  json_type(${remove}(data,'$.provider'),'$.provider') IS NOT NULL OR
+  json_type(${remove}(data,'$.threadId'),'$.threadId') IS NOT NULL ELSE 0 END)`;
+ if(!existing.get(index)&&!ensureOptionalIndex(db,`CREATE INDEX IF NOT EXISTS ${index} ON records(id) WHERE ${predicate}`))return null;
+ return `FROM records INDEXED BY ${index} WHERE ${predicate}`;
 }
 function transcriptRecord(kind,value,knownClean=false){
  if(!transcriptKind(kind))return value;
@@ -76,9 +87,7 @@ export class Catalog {
     this.#utf8=this.db.prepare('PRAGMA encoding').get().encoding==='UTF-8';
     this.db.exec('CREATE TABLE IF NOT EXISTS record_recovery(kind TEXT,id TEXT,data TEXT,error TEXT,detected_at INTEGER,PRIMARY KEY(kind,id,data))');
     this.db.exec(createOwnerIndex(...taskOwnerIndex));
-    const verifiedTaskOwners=ensureOptionalIndex(this.db,
-      `CREATE INDEX IF NOT EXISTS agent_task_ambiguous_owner ON records(id)
-         WHERE kind='agent-task' AND (${ambiguousTaskOwner})`);
+    const ambiguousTaskRows=duplicateTaskRows(this.db);
     const optionalOwnerQueries=[['serviceNotificationsForConversation',noticeOwnerIndex],
       ['computeAttemptsForConversation',attemptOwnerIndex],['computeRunsForConversation',runOwnerIndex],
       ['sessionWorkspacesForConversation',sessionWorkspaceOwnerIndex]];
@@ -94,7 +103,7 @@ export class Catalog {
       remove:'DELETE FROM records WHERE kind=? AND id=?',
       keys:'SELECT id FROM records WHERE kind=?',
       list:'SELECT id,data FROM records WHERE kind=?',
-      ...verifiedTaskOwners?{
+      ...ambiguousTaskRows?{
         tasksForConversation:selectOwnerRows(...taskOwnerIndex,`UNION ALL SELECT id,data ${ambiguousTaskRows}
           AND NOT ((${ownerProvider}) IS ? AND (${ownerThread}) IS ?)`),
         taskConversationOwners:`SELECT DISTINCT (${ownerProvider}) AS provider,(${ownerThread}) AS threadId

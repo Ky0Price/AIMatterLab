@@ -12,4 +12,4 @@ export function unifiedJobs(local:Run[],cluster:ClusterJob[]):Job[];
 export function filterJobs(jobs:Job[],options?:{location?:string;status?:string;since?:number;projectId?:string;query?:string}):Job[];
 type ConversationJob={location:Job['location'];run:{id:string;project_id?:string;studio_workflow_binding?:unknown;managed_child?:unknown}};
 export function boundJobConversation(job:ConversationJob,tasks:any[],conversations:Conversation[],sourceId?:string,runConversations?:ManagedRunConversation[]):Conversation|null;
-export function createJobConversationLookup(tasks:any[],conversations:Conversation[],runConversations?:ManagedRunConversation[]):(job:ConversationJob,sourceId?:string)=>Conversation|null;
+export function createJobConversationLookup(tasks:any[],conversations:Conversation[],runConversations?:ManagedRunConversation[],sourceIds?:(string|undefined)[]):(job:ConversationJob,sourceId?:string)=>Conversation|null;

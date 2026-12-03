@@ -1,6 +1,5 @@
-import {frontendComponentLoader,loadFrontendI18n,loadOperationDiagnostics} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,frontendComponentLoader,loadFrontendI18n,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 import fs from 'node:fs';
-import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
 import * as icons from 'lucide-react';
 import * as repair from '../../frontend/features/diagnostics/repair-request.mjs';
@@ -12,7 +11,7 @@ export function diagnosticComponents(){
  const i18n=loadFrontendI18n(localStorage);
  function load(file,dependencies){
   const component={exports:{}};
-  const compiled=ts.transpileModule(fs.readFileSync(new URL(file,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+  const compiled=compileFixtureComponent(fs.readFileSync(new URL(file,import.meta.url),'utf8'));
   new Function('require','module','exports',compiled)(name=>name==='react/jsx-runtime'?jsx:dependencies[name]??{},component,component.exports);
   return component.exports;
  }

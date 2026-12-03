@@ -1,9 +1,8 @@
-import {fixtureControlModule,fixtureStateNode,fixtureStates,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureControlModule,fixtureStateNode,fixtureStates,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import ts from 'typescript';
 
-export function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
+export {deferred} from './frontend-component-loader.mjs';
 export function assetHarness({component='AssetInspector',override,props:initialProps={}}={}){
  const hooks=[],effects=[],calls=[],errors=[],saved=[],toasts=[];let cursor=0,dirty=false,disposed=false,tree;
  let props={worker:true,workerScope:'worker-a:1',projectId:'project-a',environments:[{id:'env-a',name:'Environment A'},{id:'env-b',name:'Environment B'}],onSaved:()=>saved.push(true),onError:error=>errors.push(error),...initialProps};
@@ -32,7 +31,7 @@ export function assetHarness({component='AssetInspector',override,props:initialP
    if(name.startsWith('.'))return load(path.resolve(path.dirname(file),name+'.ts'));
    throw Error('Unexpected asset test dependency '+name);
   };
-  const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
+  const compiled=compileFixtureComponent(fs.readFileSync(file,'utf8'));
   new Function('require','module','exports',compiled)(require,module,module.exports);return module.exports;
  }
  const file=component.startsWith('MaterialsProject')?'MaterialsProject':component;

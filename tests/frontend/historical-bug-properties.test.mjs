@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {formatOperationReference,parseOperationReference} from '../../contracts/frontend/operation-diagnostics.mjs';
 import {followedProjectId} from '../../frontend/app/project-follow.mjs';
 import {enqueueSshGuide,takeQueuedSshGuide} from '../../frontend/app/ssh-guide-queue.mjs';
 import {createComposerDrafts} from '../../frontend/features/conversations/composer-drafts.mjs';
@@ -22,6 +23,24 @@ import {toolWorkflowsHarness, workflowRead} from '../helpers/tool-workflows-comp
 
 const treeNodes = node => Array.isArray(node) ? node.flatMap(treeNodes) : node && typeof node === 'object' ? [node, ...treeNodes(node.props?.children)] : [];
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+test('34618532: deployment diagnostics keep the original frontend operation reference after receipt reconciliation',()=>checkGenerated(({index,integer,pick})=>{
+ const journal=createDiagnosticJournal();
+ const artifactId='run-'+index,version='0.2.'+integer(1,50);
+ const config={target:pick(['local','cluster']),targetId:'resource-'+index,projectId:'created-project'};
+ const task={id:'workflow-'+index,provider:'codex',threadId:'thread-'+index,execution:{phase:'submitting',artifactId}};
+ const reference=formatOperationReference(version,'deployment.execute');
+ const context=diagnosticContext(task,config,'execute',artifactId);
+ const receipt=journal.add(Error('Fixture awaiting its original receipt'),context,reference);
+ assert.equal(receipt.operationReference,reference);
+ assert.deepEqual(parseOperationReference(receipt.operationReference),{version,operationId:'deployment.execute'});
+ assert.equal(journal.reconcile({...task,execution:{artifactId:'other-run',phase:'confirmed'}})[0].resolution,undefined);
+ const resolved=journal.reconcile({...task,execution:{artifactId,phase:'confirmed'}})[0];
+ assert.equal(resolved.operationReference,reference);
+ assert.equal(resolved.context.taskId,task.id);
+ assert.equal(resolved.resolution.phase,'confirmed');
+ assert.equal(journal.add(Error('Another operation'),context).operationReference,undefined);
+}));
 
 test('32084ff5: a restored provider keeps its explicit supported effort and falls back only to an advertised choice',()=>checkGenerated(({pick,index})=>{
  const values=['low','medium','high','xhigh'],selected=pick(values),other=values.find(value=>value!==selected);

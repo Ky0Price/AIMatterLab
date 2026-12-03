@@ -1,6 +1,6 @@
 // Actual DeploymentPanel hooks with controlled promises; no worker/model/UI process.
 import fs from 'node:fs';
-import {fixtureControlModule,fixtureNotice,loadOperationDiagnostics,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureControlModule,fixtureNotice,loadOperationDiagnostics,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
 import ts from 'typescript';
 import * as deployment from "../../contracts/compute/deployment.mjs";
 import * as taskFields from '../../contracts/workflows/task-fields.mjs';
@@ -22,7 +22,7 @@ const source=fs.readFileSync(new URL('../../frontend/features/workflows/Deployme
 const reviewSource=fs.readFileSync(new URL('../../frontend/features/workflows/useLocalReviewStatus.ts',import.meta.url),'utf8');
 const reviewCompiled=ts.transpileModule(reviewSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const contextCompiled=ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/workflows/useDeploymentContext.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
-const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const compiled=compileFixtureComponent(source);
 export function deploymentFixture(id='workflow-A'){
  const config={target:'local',projectId:'project',targetId:'env-A',inputSource:'local',directoryName:'run-'+id,maxSeconds:60,gpu:0,resources:{cpus:1,gpus:1,memory_mb:4096,queue:'',account:''}},run={id:'run-'+id,engine:'pydyn.md',status:'draft',snapshots:[{name:'run.py',sha256:'s'.repeat(64),size:42}]};
  const task={id,name:'Readable '+id,updatedAt:1,workflowVersion:2,parameterRevision:3,parameters:{engine:'pydyn.md'},review:{status:'ready',parameterRevision:3},artifacts:[{id:run.id,kind:'run'}],deployment:{revision:2,config,prepared:{artifactId:run.id,parameterRevision:3,deploymentRevision:2}}};task.deployment.prepared.inputIdentity=deployment.snapshotIdentity(task,run);return {task,run};

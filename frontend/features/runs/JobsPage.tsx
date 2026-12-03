@@ -4,7 +4,7 @@ import Disclosure from '../../ui/Disclosure';
 import {EmptyState,ErrorState,LoadingState} from '../../ui/States';
 import ManagedScheduleRecords from './ManagedScheduleRecords';
 import type {ManagedSnapshot} from '../../../contracts/dto/managed-compute';
-import {useState} from 'react';
+import {useMemo,useState} from 'react';
 import {Activity,ArrowUpRight,MessageSquare,RefreshCw,Search,Server} from 'lucide-react';
 import {StatusBadge,statusLabel} from "../../ui/StatusBadge";
 import {t} from "../../ui/i18n";
@@ -19,12 +19,25 @@ export type RecordObservation={at:number|null;stale:boolean;loaded:boolean;pause
 function time(value:number|undefined|null){return typeof value==='number'&&Number.isFinite(value)&&value>0?new Date(value*1000).toLocaleString():t('尚无记录');}
 export default function JobsPage({managed,managedPending=false,managedScheduleRefreshFailed=false,focusSchedule,local,cluster,observations,projects,projectId,tasks,conversations,worker,busy,canRefresh=worker,canOpen,servicePhase,serviceSourceChanged,recordDiagnostic,serviceSelection,readOnly=false,onRefresh,onOpen,onConversation}:{managed?:ManagedSnapshot;managedPending?:boolean;managedScheduleRefreshFailed?:boolean;focusSchedule?:{sourceId:string;scheduleId:string;nonce:string}|null;local:Run[];cluster:ClusterJob[];observations:{local:RecordObservation;cluster:RecordObservation};projects:Project[];projectId:string;tasks:any[];conversations:Conversation[];worker:boolean;busy:boolean;canRefresh?:boolean;canOpen?:(location:Job['location'])=>boolean;servicePhase?:'checking'|'ready'|'unavailable';serviceSourceChanged?:boolean;recordDiagnostic?:string;serviceSelection?:{services:HostedRunService[];connectionId:string;onSelect:(connectionId:string)=>void;onUse?:()=>void};readOnly?:boolean;onRefresh:()=>void;onOpen:(job:Job)=>void;onConversation:(conversation:Conversation)=>void}){
  const [location,setLocation]=useState('all'),[status,setStatus]=useState('all'),[period,setPeriod]=useState('all'),[query,setQuery]=useState(''),[allProjects,setAllProjects]=useState(true),[planningExpanded,setPlanningExpanded]=useState<boolean|null>(null);
- const observedJobs=unifiedJobs(local,cluster),planning=tasks.filter(task=>!task.execution?.runId&&!task.execution?.artifactId);
- const conversationByTaskId=new Map<string,Conversation>();
- for(const conversation of conversations)if(conversation.taskId&&!conversationByTaskId.has(conversation.taskId))conversationByTaskId.set(conversation.taskId,conversation);
- const findJobConversation=createJobConversationLookup(tasks,conversations,managedPending?undefined:managed?.runConversations);
- const statusCounts={running:0,queued:0,unknown:0};
- for(const job of observedJobs){if(job.run.status==='running')statusCounts.running++;else if(job.run.status==='queued')statusCounts.queued++;else if(job.run.status==='unknown')statusCounts.unknown++;}
+ const observedJobs=useMemo(()=>unifiedJobs(local,cluster),[local,cluster]);
+ const planning=useMemo(()=>tasks.filter(task=>!task.execution?.runId&&!task.execution?.artifactId),[tasks]);
+ const conversationByTaskId=useMemo(()=>{
+  const byTask=new Map<string,Conversation>();
+  for(const conversation of conversations)if(conversation.taskId&&!byTask.has(conversation.taskId))byTask.set(conversation.taskId,conversation);
+  return byTask;
+ },[conversations]);
+ const runConversations=managedPending?undefined:managed?.runConversations;
+ const {sourceId:localSource,sourceChanged:localSourceChanged}=observations.local;
+ const {sourceId:clusterSource,sourceChanged:clusterSourceChanged}=observations.cluster;
+ const findJobConversation=useMemo(()=>{
+  const sources=[...localSourceChanged?[]:[localSource],...clusterSourceChanged?[]:[clusterSource]];
+  return createJobConversationLookup(tasks,conversations,runConversations,sources);
+ },[tasks,conversations,runConversations,localSource,clusterSource,localSourceChanged,clusterSourceChanged]);
+ const statusCounts=useMemo(()=>{
+  const counts={running:0,queued:0,unknown:0};
+  for(const {run} of observedJobs)if(run.status==='running'||run.status==='queued'||run.status==='unknown')counts[run.status]++;
+  return counts;
+ },[observedJobs]);
  const since=period==='all'?0:Date.now()/1000-Number(period)*86400;
  const projectOnly=!!projectId&&!allProjects;
  const jobs=filterJobs(observedJobs,{location,status,since,query,projectId:projectOnly?projectId:''});

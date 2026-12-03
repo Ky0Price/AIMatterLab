@@ -53,7 +53,15 @@ const test = __node_test;
 const code=ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/runs/JobsPage.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
 function harness(initial={}){
  const now=Date.now()/1000,states=[],actions=[];let cursor=0,tree;let props={local:[{id:'local-running',name:'Older local run',project_id:'other',status:'running',engine:'pydyn.md',created_at:now-60*86400},{id:'local-done',name:'Finished local run',project_id:'current',status:'succeeded',engine:'pydyn.md',created_at:now}],cluster:[{id:'cluster-queued',name:'Cluster waiting',project_id:'current',status:'queued',engine:'gpumd.md',created_at:now},{id:'cluster-unknown',name:'Unconfirmed cluster run',project_id:'current',status:'unknown',engine:'gpumd.md',created_at:now}],observations:{local:{at:now,loaded:true,stale:false},cluster:{at:now,loaded:true,stale:true}},projects:[{id:'current',name:'Current project'},{id:'other',name:'Other project'}],projectId:'current',tasks:[],conversations:[],worker:true,busy:false,onRefresh:()=>actions.push('refresh'),onOpen:job=>actions.push(['open',job.key]),onConversation:conversation=>actions.push(['conversation',conversation.id]),...initial};
- const jsx=fixtureStateNode,module={exports:{}},require=name=>name==='../../ui/States'?fixtureStates:fixtureControlModule(name)??(name==='react'?{useState:initial=>{const i=cursor++;states[i]??={value:typeof initial==='function'?initial():initial};return [states[i].value,value=>{states[i].value=typeof value==='function'?value(states[i].value):value;}];}}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='../../app/workspace-shell.mjs'?shell:name==='../../ui/i18n'?{t:value=>value}:name==='../../ui/Dialogs'?{Badge:'Badge',statusNames:{running:'运行中',queued:'排队中',unknown:'待核对',succeeded:'已完成'}}:new Proxy({default:name},{get:(object,key)=>object[key]??key}));
+ const hooks={
+  useState(initial){const i=cursor++;states[i]??={value:typeof initial==='function'?initial():initial};return [states[i].value,value=>{states[i].value=typeof value==='function'?value(states[i].value):value;}];},
+  useMemo(compute,deps){
+   const i=cursor++,previous=states[i];
+   if(!previous||deps.some((value,index)=>!Object.is(value,previous.deps[index])))states[i]={value:compute(),deps};
+   return states[i].value;
+  },
+ };
+ const jsx=fixtureStateNode,module={exports:{}},require=name=>name==='../../ui/States'?fixtureStates:fixtureControlModule(name)??(name==='react'?hooks:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='../../app/workspace-shell.mjs'?shell:name==='../../ui/i18n'?{t:value=>value}:name==='../../ui/Dialogs'?{Badge:'Badge',statusNames:{running:'运行中',queued:'排队中',unknown:'待核对',succeeded:'已完成'}}:new Proxy({default:name},{get:(object,key)=>object[key]??key}));
  new Function('require','module','exports',code)(require,module,module.exports);
  const all=node=>Array.isArray(node)?node.flatMap(all):node&&typeof node==='object'?[node,...all(node.props?.children)]:[];
  const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null||typeof node==='boolean'?'':String(node);
@@ -108,13 +116,33 @@ test('ordinary chat job returns to its verified origin and hides foreign or unco
  assert.equal(shell.boundJobConversation({location:'cluster',run:{id:link.runId,project_id:link.projectId}},[],[chat],link.sourceId,[link]),chat);
  assert.equal(shell.boundJobConversation({location:'cluster',run:{id:link.runId,project_id:link.projectId,studio_workflow_binding:{}}},[],[chat],link.sourceId,[link]),null);
 });
+test('changing filters reuses run links, while switching the observed source rebuilds the exact links',()=>{
+ const calls=[];
+ const artifacts=source=>{
+  const rows=[{id:'cluster-queued',kind:'cluster-run'}];
+  rows[Symbol.iterator]=function*(){calls.push(source);yield* Array.prototype[Symbol.iterator].call(this);};
+  return rows;
+ };
+ const tasks=['source-a','source-b'].map(source=>({id:'task-'+source,provider:'codex',threadId:source,workerSourceId:source,artifacts:artifacts(source)}));
+ const conversations=tasks.map(task=>({id:task.threadId,taskId:task.id,provider:task.provider,threadId:task.threadId,name:'Chat for '+task.threadId}));
+ const h=harness({tasks,conversations,observations:{local:{loaded:true},cluster:{loaded:true,sourceId:'source-a'}}});
+ assert.deepEqual(calls,['source-a']);
+ assert.match(h.text(),/返回会话 · Chat for source-a/);
+ h.click('jobs-overview-queued');
+ h.change('搜索任务','Cluster');
+ assert.deepEqual(calls,['source-a']);
+ h.render({observations:{local:{loaded:true},cluster:{loaded:true,sourceId:'source-b'}}});
+ assert.deepEqual(calls,['source-a','source-b']);
+ assert.match(h.text(),/返回会话 · Chat for source-b/);
+ assert.doesNotMatch(h.text(),/返回会话 · Chat for source-a/);
+});
 });
 
 await __describe("jobs-tooltip", async () => {
 const test = __node_test;
 test('Jobs sync tooltip uses the actual button while offline/paused observations and timestamps remain visible',()=>{
  const jsx=(type,props)=>({type,props});const module={exports:{}};
- const require=name=>fixtureControlModule(name)??(name==='react'?{useState:value=>[value,()=>{}]}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==="../../app/workspace-shell.mjs"?shell:name==="../../ui/i18n"?{t:x=>x}:name==="../../ui/Tooltip"?{default:'Tooltip'}:new Proxy({},{get:(_t,k)=>String(k)}));
+ const require=name=>fixtureControlModule(name)??(name==='react'?{useState:value=>[value,()=>{}],useMemo:compute=>compute()}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==="../../app/workspace-shell.mjs"?shell:name==="../../ui/i18n"?{t:x=>x}:name==="../../ui/Tooltip"?{default:'Tooltip'}:new Proxy({},{get:(_t,k)=>String(k)}));
  const code=ts.transpileModule(fs.readFileSync(new URL("../../frontend/features/runs/JobsPage.tsx",import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
  new Function('require','module','exports',code)(require,module,module.exports);
  const all=n=>Array.isArray(n)?n.flatMap(all):n&&typeof n==='object'?[n,...all(n.props?.children)]:[];

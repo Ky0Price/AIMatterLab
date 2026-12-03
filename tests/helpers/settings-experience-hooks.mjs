@@ -1,10 +1,9 @@
-import {fixtureControlModule,fixtureTreeText as text} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureControlModule,fixtureTreeText as text} from './frontend-component-loader.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import ts from 'typescript';
 import * as modelProfiles from '../../contracts/agent/model-profiles.mjs';
 import * as transcript from '../../contracts/agent/transcript-sanitizer.mjs';
-export function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
+export {deferred} from './frontend-component-loader.mjs';
 export function experienceHarness({component,props:initial={},invoke:dispatch=async()=>({})}){
  const hooks=[],effects=[],calls=[],errors=[],configured=[],toasts=[],events=new Set(),modules=new Map();let cursor=0,dirty=false,disposed=false,tree,nextToastId=0;
  let props={provider:'compatible',embedded:true,onClose(){},onConfigured:()=>configured.push(true),onError:error=>errors.push(error),projectId:'project-a',clusterId:'cluster-a',scope:'project-a:cluster-a:1',roots:['~/runs','~/inputs'],enabled:true,...initial};
@@ -33,7 +32,7 @@ export function experienceHarness({component,props:initial={},invoke:dispatch=as
   if(name==='lucide-react')return new Proxy({},{get:(_,key)=>key});
   if(name.startsWith('.')){const base=path.resolve(path.dirname(file),name),resolved=['.ts','.tsx','.mjs'].map(ext=>base+ext).find(candidate=>fs.existsSync(candidate));if(resolved)return load(resolved);}
   throw Error('Unexpected experience dependency '+name);
- };const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;new Function('require','module','exports','window',compiled)(require,module,module.exports,window);return module.exports;}
+ };const compiled=compileFixtureComponent(fs.readFileSync(file,'utf8'));new Function('require','module','exports','window',compiled)(require,module,module.exports,window);return module.exports;}
  const Component=load(path.resolve('frontend/features/'+(component==='ModelProviders'?'settings/ModelProviders':component==='ProviderLogin'?'settings/ProviderLogin':component==='CliRuntimeDialog'?'settings/CliRuntimeDialog':'cluster/ClusterFiles')+'.tsx')).default;
  const all=node=>Array.isArray(node)?node.flatMap(all):!node||typeof node!=='object'?[]:[node,...all(node.props?.children),...all(node.props?.action)];
  function render(next){if(next)props={...props,...next};cursor=0;dirty=false;tree=Component(props);}

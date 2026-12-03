@@ -1,9 +1,8 @@
 import fs from 'node:fs';
-import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
-import {fixtureNotice,loadOperationDiagnostics,fixtureTreeNodes as all} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureNotice,loadOperationDiagnostics,fixtureTreeNodes as all} from './frontend-component-loader.mjs';
 import * as workerJobFormat from '../../contracts/compute/worker-job-format.mjs';
-const compile=file=>ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const compile=file=>compileFixtureComponent(fs.readFileSync(file,'utf8'));
 const helper={exports:{}};new Function('module','exports',compile(new URL('../../frontend/features/compute/ssh-connection-types.ts',import.meta.url)))(helper,helper.exports);
 const presentation={exports:{}};new Function('module','exports',compile(new URL('../../frontend/features/terminal/ssh-service-presentation.ts',import.meta.url)))(presentation,presentation.exports);
 const version=JSON.parse(fs.readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version;

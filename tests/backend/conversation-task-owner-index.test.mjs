@@ -180,7 +180,7 @@ test('duplicate persisted identity keys use the last owner in both recovery and 
 test('opening an old catalog indexes existing exact and ambiguous owners without rewriting the rows',t=>{
  const {root,catalog}=fixture(t);
  const ambiguous='{"id":"cross","provider":"codex","provider":"kimi","threadId":"kept","name":"Legacy"}';
- catalog.db.exec('DROP INDEX IF EXISTS agent_task_ambiguous_owner');
+ catalog.db.exec('DROP INDEX IF EXISTS agent_task_ambiguous_owner; DROP INDEX IF EXISTS agent_task_binary_ambiguous_owner');
  catalog.statements.put.run('agent-task','cross',ambiguous);
  save(catalog,'exact','codex','kept',1);
  const reopened=new Catalog(root);
@@ -189,4 +189,30 @@ test('opening an old catalog indexes existing exact and ambiguous owners without
   assert.equal(bind(reopened).bound('codex','kept')?.id,'exact');
   assert.equal(reopened.statements.get.get('agent-task','cross').data,ambiguous);
  } finally { reopened.db.close(); }
+});
+
+test('retained text and fresh binary recovery indexes classify the same legacy owner records',async t=>{
+ const fresh=fixture(t).catalog,{root,catalog:legacy}=fixture(t);
+ legacy.db.exec(`DROP INDEX IF EXISTS agent_task_binary_ambiguous_owner;
+  CREATE INDEX IF NOT EXISTS agent_task_ambiguous_owner ON records(id) WHERE kind='agent-task' AND
+  (CASE WHEN json_valid(data) THEN
+   json_type(json_remove(data,'$.provider'),'$.provider') IS NOT NULL OR
+   json_type(json_remove(data,'$.threadId'),'$.threadId') IS NOT NULL ELSE 0 END)`);
+ const text=new Catalog(root);
+ try{
+  assert.match(text.statements.taskConversationOwners.sourceSQL,/INDEXED BY agent_task_ambiguous_owner/);
+  if(fresh.db.prepare("SELECT 1 FROM pragma_function_list WHERE name='jsonb_remove'").get()){
+   assert.match(fresh.statements.taskConversationOwners.sourceSQL,/INDEXED BY agent_task_binary_ambiguous_owner/);
+  }
+  await checkGenerated(({index,pick})=>{
+   const threadId=pick(['甲','ordinary','🧪','null\u0000tail']);
+   const raw=pick([JSON.stringify({id:'task',provider:'codex',threadId,parameters:{provider:'nested'}}),
+    String.raw`{"id":"task","provider":null,"\u0070rovider":"codex","threadId":`+JSON.stringify(threadId)+'}',
+    String.raw`{"id":"task","provider":"codex","threadId":"alias","thread\u0049d":`+JSON.stringify(threadId)+'}',
+    '{"id":"task","provider":"codex","threadId":"first","threadId":null}', '[]', '{unclosed', 'null']);
+   for(const catalog of [fresh,text])catalog.statements.put.run('agent-task','task',raw);
+   assert.deepEqual(fresh.statements.taskConversationOwners.all(),text.statements.taskConversationOwners.all(),index);
+   assert.deepEqual(fresh.tasksForConversation('codex',threadId),text.tasksForConversation('codex',threadId),index);
+  });
+ }finally{text.db.close();}
 });

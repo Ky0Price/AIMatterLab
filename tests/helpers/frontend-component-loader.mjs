@@ -6,6 +6,14 @@ import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
 
+export const deferred = () => Promise.withResolvers();
+
+export function compileFixtureComponent(source, fileName) {
+ return ts.transpileModule(source, {fileName, compilerOptions: {
+  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
+ }}).outputText;
+}
+
 export function fixtureTreeNodes(node) {
  if (Array.isArray(node)) return node.flatMap(fixtureTreeNodes);
  return node && typeof node === 'object' ? [node, ...fixtureTreeNodes(node.props?.children)] : [];
@@ -34,9 +42,7 @@ export function frontendComponentLoader(overrides = {}, localStorage) {
    return load(resolved);
   };
   const source = fs.readFileSync(absolute, 'utf8');
-  const compiled = ts.transpileModule(source, {fileName: absolute, compilerOptions: {
-   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
-  }}).outputText;
+  const compiled = compileFixtureComponent(source, absolute);
   new Function('require', 'module', 'exports', 'localStorage', compiled)(resolve, module, module.exports, localStorage);
   return module.exports;
  }

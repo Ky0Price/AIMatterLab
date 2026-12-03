@@ -9,7 +9,7 @@ import {knownRunReconcile} from '../../contracts/workflows/known-run-reconcile.m
 import {observedRunRevision, workerRunOperationFailure} from '../../contracts/compute/run-operation-receipt.mjs';
 import {actualAuthoringWorker, assertTaskWorker, taskWorkerSettings, taskWorkerSource} from '../../contracts/compute/task-worker-binding.mjs';
 import {deploymentProjectId, deploymentProjectIssue} from '../../contracts/compute/deployment-authorization.mjs';
-import {engineContracts} from '../../contracts/tools/engine-contracts.mjs';
+import {adapterParameters,engineContracts} from '../../contracts/tools/engine-contracts.mjs';
 import {localReviewUnsupportedCode} from '../../contracts/workflows/local-review-eligibility.mjs';
 import {consoleMessage} from '../../desktop/platform/verification/console-message.mjs';
 import {normalizeSettings} from '../../desktop/settings-schema.mjs';
@@ -17,6 +17,19 @@ import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
 const digits = '0123456789';
+
+test('bf7418e5: native NEP prediction and analysis bind the filenames emitted by the actual native contract',()=>checkGenerated(({index,pick})=>{
+ const prefix=pick(['/fixture/validation/','/fixture/held-out/'])+index+'/';
+ const dataset=prefix+'arbitrary-evaluation.xyz';
+ const prediction={'nep.in':prefix+'control.in','train.xyz':dataset,'nep.txt':prefix+'model.txt'};
+ assert.deepEqual(adapterParameters('nep.eval',{},prediction),{});
+ assert.throws(()=>adapterParameters('nep.eval',{}, {'nep.in':prediction['nep.in'],'evaluation.xyz':dataset,'nep.txt':prediction['nep.txt']}),/train\.xyz/);
+ const output={'energy_train.out':prefix+'energy_train.out','force_train.out':prefix+'force_train.out'};
+ assert.deepEqual(adapterParameters('nep.analyze',{},output),{});
+ const absent=pick(Object.keys(output)),incomplete={...output};
+ delete incomplete[absent];
+ assert.throws(()=>adapterParameters('nep.analyze',{},incomplete),error=>error.message.includes(absent));
+}));
 
 test('3f2bcdb1: local deployment preserves explicit GPU IDs and rejects invalid selections instead of moving them to GPU zero',()=>checkGenerated(({index,integer,pick})=>{
  const config={target:'local',projectId:'fixture-'+index,targetId:'environment',maxSeconds:60,directoryName:'fixture',

@@ -1659,23 +1659,34 @@ print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':presen
                     artifacts.append(artifact)
                     files.append({"name":name, "size":meta["size"], "sha256":meta["sha256"], "artifact_id":asset_id})
                 previous = self.store.get("cluster-collection", collection_id) if self.store.db_exists("cluster-collection", collection_id) else None
-                record = previous or {"id":collection_id, "run_id":run["id"], "project_id":run["project_id"], "cluster_id":run["cluster_id"],
-                                      "files":files, "missing":missing, "created_at":time.time(), "transfer_status":"passed", "scope":"hash-verified file retrieval only"}
-                atomic_json(staging/"collection.json", record)
+                manifest_fields = {
+                    "id": collection_id, "run_id": run["id"], "project_id": run["project_id"], "cluster_id": run["cluster_id"],
+                    "files": files, "missing": missing, "transfer_status": "passed", "scope": "hash-verified file retrieval only",
+                }
                 if destination.exists():
                     for name, meta in observed.items():
                         file = self._local_directory(destination/name, destination)
                         if not file.is_file() or file.stat().st_size != meta["size"] or digest(file) != meta["sha256"]:
                             raise ValueError("Existing collection differs; refusing to overwrite")
-                    if not (destination/"collection.json").is_file() or json.loads((destination/"collection.json").read_text("utf8")) != record:
+                    path = self._local_directory(destination / "collection.json", destination)
+                    if not path.is_file():
                         raise ValueError("Existing collection manifest differs")
-                    shutil.rmtree(staging)
+                    record = json.loads(path.read_text("utf8"))
+                    if previous is None:
+                        # A worker may have published the files before the database commit.
+                        created_at = record.get("created_at") if isinstance(record, dict) else None
+                        if (type(created_at) not in (int, float) or not -math.inf < created_at < math.inf
+                                or record != {**manifest_fields, "created_at": created_at}):
+                            raise ValueError("Existing collection manifest differs")
+                    elif record != previous:
+                        raise ValueError("Existing collection manifest differs")
                 else:
+                    record = previous or {**manifest_fields, "created_at": time.time()}
+                    atomic_json(staging / "collection.json", record)
                     os.rename(staging, destination)
-                for artifact in artifacts:
-                    self.store.put("artifact", artifact)
-                self.store.put("cluster-collection", record)
-                self.save(latest, collection_ids=sorted(set(latest.get("collection_ids", [])) | {collection_id}))
+                related = [("artifact", artifact) for artifact in artifacts]
+                related.append(("cluster-collection", record))
+                self.save(latest, related=related, collection_ids=sorted(set(latest.get("collection_ids", [])) | {collection_id}))
                 return {"run":identifier, "manifest":record, "files":artifacts, "artifacts":artifacts}
         finally:
             if staging.exists():

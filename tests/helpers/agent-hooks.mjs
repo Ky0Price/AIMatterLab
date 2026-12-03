@@ -1,8 +1,7 @@
 // Deterministic source-level Agent hook harness. No browser, desktop or model service.
 import fs from 'node:fs';
-import {fixtureControlModule,fixtureDisclosure,loadOperationDiagnostics,fixtureTreeNodes as all} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureControlModule,fixtureDisclosure,loadOperationDiagnostics,fixtureTreeNodes as all} from './frontend-component-loader.mjs';
 import path from 'node:path';
-import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
 import * as codexVersion from '../../contracts/agent/codex-version.mjs';
 import * as transcript from '../../contracts/agent/transcript-sanitizer.mjs';
@@ -32,14 +31,13 @@ const fields={...fieldsOwner0,...fieldsOwner1,...fieldsOwner2};
 import {conversationSelectionHarness} from './conversation-selection-hooks.mjs';
 
 const source=fs.readFileSync(process.env.STUDIO_AGENT_SOURCE?path.resolve(process.env.STUDIO_AGENT_SOURCE):new URL('../../frontend/features/conversations/Agent.tsx',import.meta.url),'utf8');
-const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-const compileView=name=>ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/conversations/'+name+'.tsx',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const compiled=compileFixtureComponent(source);
+const compileView=name=>compileFixtureComponent(fs.readFileSync(new URL('../../frontend/features/conversations/'+name+'.tsx',import.meta.url),'utf8'));
 const chatCompiled=compileView('ChatMessage'),messagesCompiled=compileView('ConversationMessages'),composerCompiled=compileView('Composer'),questionsCompiled=compileView('ComposerQuestion');
 const fileModules=Object.fromEntries(['read-chat-file.ts','chat-file-text.ts','ChatFiles.tsx','ScientificTurnInputs.tsx','ExecutionEvidence.tsx'].map(file=>[
- './'+file.replace(/\.tsx?$/,''),ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/conversations/'+file,import.meta.url),'utf8'),
-  {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,
+ './'+file.replace(/\.tsx?$/,''),compileFixtureComponent(fs.readFileSync(new URL('../../frontend/features/conversations/'+file,import.meta.url),'utf8')),
 ]));
-export function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
+export {deferred} from './frontend-component-loader.mjs';
 export function memoryStorage(){const values=new Map();return {values,getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,String(value)),removeItem:key=>values.delete(key)};}
 export function conversation(provider,threadId){return {id:provider+':'+threadId,provider,threadId,name:threadId,projectId:null,taskId:null};}
 export function appConversationRecorder(storage){
@@ -99,7 +97,7 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
   if(name==='lucide-react')return new Proxy({},{get:(_target,key)=>String(key)});
   if(name==='../../ui/Notice'){
    const notice={exports:{}},source=fs.readFileSync(new URL('../../frontend/ui/Notice.tsx',import.meta.url),'utf8');
-   const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+   const compiled=compileFixtureComponent(source);
    new Function('require','module','exports',compiled)(require,notice,notice.exports);return notice.exports;
   }
   if(name==='../../ui/Disclosure')return {default:fixtureDisclosure};
