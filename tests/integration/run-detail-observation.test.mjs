@@ -131,6 +131,30 @@ test('e549bfc8: a terminal run status refreshes the visible output list and neve
  }finally{pending.resolve({run:'r',artifacts:[]});h.unmount();}
 }));
 
+test('c487d4f1: switching runs discards in-flight artifact responses from the previous run',()=>checkGenerated(async ({index,string})=>{
+ const pending=deferred();
+ const previous=`old-${index}-${string('abcd')}`, next=`new-${index}-${string('wxyz')}`;
+ const oldFile=`previous-${string('abcd')}.xyz`, currentFile=`current-${string('wxyz')}.xyz`;
+ const h=harness({props:{run:{id:previous,project_id:'p',environment_id:'e',directory:'/fixture/'+previous,
+  engine:'gpumd.md',status:'succeeded',parameters:{},validation:{},command:[],inputs:{},created_at:1}},
+  request:async(target,data)=>{
+   assert.equal(target,'/api/run/collect');
+   return data.run_id===previous?pending.promise:{run:next,artifacts:[{name:currentFile,size:41}]};
+  }});
+ try{
+  await h.flush();h.click('结果');await h.flush();
+  assert.deepEqual(collect(h).map(call=>call.data.run_id),[previous]);
+  h.render({run:{...h.run(),id:next,directory:'/fixture/'+next}});await h.flush();
+  h.click('结果');await h.flush();
+  assert.deepEqual(collect(h).map(call=>call.data.run_id),[previous,next]);
+  assert(h.text().includes(currentFile));
+  pending.resolve({run:previous,artifacts:[{name:oldFile,size:28}]});await h.flush();
+  assert(!h.text().includes(oldFile));
+  assert(h.text().includes(currentFile));
+  assert.deepEqual(h.errors,[]);
+ }finally{pending.resolve({run:previous,artifacts:[]});h.unmount();}
+}));
+
 test('b2159a11: out-of-order input previews retain the selected review file and its newer edits',()=>checkGenerated(async ({pick,index})=>{
  const pending=deferred(),files=['run.in','control.py'],first=pick(files),second=files.find(name=>name!==first);
  const fixture=harness({component:'RunReview',request:async(target,{name})=>{

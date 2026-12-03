@@ -56,6 +56,31 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_39bfe1aa_cancellation_during_snapshot_verification_stays_cancelled(self):
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index), tempfile.TemporaryDirectory() as root, ExitStack() as cleanup:
+                target = f"selected-{index}-{rng.randrange(10_000)}"
+                directory = Path(root) / target
+                directory.mkdir()
+                scheduler = scheduler_fixture._Scheduler(root)
+                cleanup.callback(scheduler.close)
+                scheduler.store.add_run(scheduler_fixture._queued_run(target, directory, rng.randrange(8)))
+                verified = []
+
+                def cancel_during_verification(run):
+                    verified.append(run["id"])
+                    self.assertEqual(scheduler.store.run(target)["status"], "queued")
+                    scheduler.store.update(run, status="cancelled")
+
+                scheduler.verify_snapshot = cancel_during_verification
+                module = scheduler_fixture.scheduler_module
+                cleanup.enter_context(patch.object(module.subprocess, "Popen", return_value=scheduler_fixture._FakeProcess()))
+                cleanup.enter_context(patch.object(module, "identity", return_value={"pid": 42, "start": "fixture", "boot": "fixture"}))
+                scheduler.tick()
+                self.assertEqual(verified, [target])
+                self.assertEqual(scheduler.store.run(target)["status"], "cancelled")
+                self.assertNotIn(target, scheduler.processes)
+
     def test_65556652_legacy_form_save_keeps_the_saved_roadmap(self):
         for seed, index, rng in generated():
             with self.subTest(seed=seed, case=index), tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:

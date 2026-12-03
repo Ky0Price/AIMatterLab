@@ -106,13 +106,13 @@ def import_asset(service,data):
  if not project.get('studio_workspace'):raise ValueError('A registered workspace is required')
  source=Path(data['source']);mode=data.get('mode',project['studio_workspace']['asset_mode'])
  if data['source'].startswith('~/'):source=source.expanduser()
- previous=next((a for a in service.store.list('workspace-asset') if a['project_id']==project['id'] and a['path']==str(source)),None)
+ previous=service.store.workspace_asset_by_path(project['id'],str(source))
  if previous:
   if source.is_file() and digest(source)==previous['sha256']:return previous
   raise ValueError('Registered workspace input changed; review its new contents before import')
  if not source.is_absolute() or not source.is_file() or source.is_symlink() or source.stat().st_size>512*1024*1024 or mode not in ('copy','link'):raise ValueError('Select a bounded regular source file and copy/link mode')
  source=source.resolve();sha=digest(source);identifier=project['id']+'-'+mode+'-'+sha
- old=next((a for a in service.store.list('workspace-asset') if a['id']==identifier),None)
+ old=service.store.workspace_asset_by_id(identifier)
  if old:
   target=Path(old['path'])
   if target.is_file() and digest(target)==sha:return old

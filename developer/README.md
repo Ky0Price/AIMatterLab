@@ -6,7 +6,7 @@
 
 在浏览器离线打开[前端状态机画布](frontend-state-machine.html)。用节点核对界面可见内容和可用动作，用连线核对操作前置条件、结果及对应源码。为受影响的连线分别走查正常路径和可触发的失败、恢复分支，可从画布导出记录。实拍用例与证据的组织方式见[控件走查说明](../docs/development/frontend-button-review-20261201.md)。
 
-每次修改前端，核对受影响的状态、连线、前置条件、结果和源码定位，按需更新状态机模型和报错操作映射。模型从[历史状态机索引](../docs/development/frontend-state-machine-20261201.json)与[当前修订脚本](../scripts/fsm/)合成。页面或行为变化记入对应的 `scripts/fsm/revise-*.mjs`。从包含历史基线提交的源码工作树运行以下命令，将模型、映射和生成文件中的变化一并纳入改动。
+每次修改前端，核对受影响的状态、连线、前置条件、结果和源码定位，按需更新状态机模型和报错操作映射。模型从[历史画布中的状态机索引](../docs/development/frontend-state-machine-20261201.html)与[当前修订脚本](../scripts/fsm/)合成。页面或行为变化记入对应的 `scripts/fsm/revise-*.mjs`。从包含历史基线提交的源码工作树运行以下命令，将模型、映射和生成文件中的变化一并纳入改动。
 
 ```powershell
 pnpm run build:frontend-fsm

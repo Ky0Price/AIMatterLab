@@ -167,6 +167,8 @@
 
 ## 工作区分配、终端授权与写入回执
 
+**工作区资产的记录重放。** 链接或复制导入先按原项目与现有目标路径查找已登记资产，随后按项目、导入方式和源摘要组成的标识查找旧版本。若 SQLite 不能可靠刻画当前对象中的旧记录，沿原列表逐项处理。可用索引的查询在同一快照内同时检查旧记录标记和有限个候选。对于原始 JSON 中三个所有者字段各唯一、字段都是字符串、记录标识与物理键相同且文本能被正常解码的快照，索引返回同原谓词的候选集合。为空时原扫描也找不到。唯一候选再经原字段相等规则核对。更多候选、歧义文本或不可用索引沿原扫描选择第一条，同样保留原扫描的错误结果。已登记文件内容核对和首次发布仍由原导入入口处理。该结论分别针对每一次查询读取快照，文件和权限变更由后续的原有逻辑处理。[链接和复制导入](../../backend/worker/studio_worker/workspace/workspace_layout.py) · [候选及回退](../../backend/worker/studio_worker/infrastructure/store.py)
+
 **链接导入遇到明确的过期项目修订可重试。** 固定相同项目、源文件以及导入名称，考虑一次链接导入发布目标后，项目修订检查拒绝保存权限的情形。首父 `8f818358` 保留了这次新链接，未登记资产。刷新项目再导入时，原有保护会拒绝覆盖未登记目标，合法重试无法继续。[并发授权规格](../software-specification.md#多台桌面同时使用一个远程工作区) · [链接导入](../../backend/worker/studio_worker/workspace/workspace_layout.py)
 
 **证明。** 目标在正常导入开始时空闲，排他创建链接得到文件身份。SQLite 将实际项目修订与请求修订比较，明确冲突便回滚该写入。随后清理仅接受类型、设备、inode、变更时间和指向均与此次发布一致的链接。于是在受控目录中，原链接仍在时移除它，已消失时可继续，身份已变化时保留现存目标。原项目的新修订保持有效。环境和源文件不变时，重新读取项目后可按空目标规则重新导入，成功后以原资产标识重放。推导针对一个 Worker、稳定的文件身份、明确 SQLite 冲突和成功完成的清理。进程在清理前退出、外部同时改写目标路径及其他文件系统故障，需分别核对。现有私有来源追踪规则仍按原入口执行。
@@ -232,6 +234,10 @@
 **已派发写入的持久化。** 对结构化命令，第一次产生副作用之前，以会话、资源与请求标识记录此次尝试，同时保存项目、工作区及命令的摘要。使用同一桌面目录的重复请求会因同一行已存在而只返回保存的结果或待核对状态。只有可信传输完全确定此前没有派发才清除该行；一次成功写回将原行变成可重复读取的完成结果。这个顺序要求同一 Catalog 写入事务的原子性，且传输如实标记是否派发。[写入约束和回执](../../backend/main/compute/workspace-terminal-authorization.mjs) · [真实 SQLite 的三种回执试验](../../tests/backend/spec-workspace-terminal-invariants.test.mjs)
 
 ## 逐段核对及证据边界
+
+**本地图片预览的字节上限与回执一致性。** 对已通过来源与文件路径核对的 PNG、JPG、JPEG 或 WebP，单次成功预览返回编码字节的确切长度，长度至多 4 MiB。证明以成功打开的描述符和正常二进制流的有界读取语义为前提。先对同一描述符检查大小，再请求至多上限加一字节，返回数据为字节串 `B`。若 `|B|` 超限，函数在编码前拒绝。否则 `size` 直接取 `|B|`，Base64 解码恰得 `B`，与之后路径变化无关。原子改名发生在打开前时读到新文件，发生在打开后时允许返回仍可读的旧文件。外部同时原位改写时只保证这些字节性质，科学内容是否构成一完整版本需要生产者另外保证。[运行证据规格](../software-specification.md#运行证据与结果) · [本地预览入口](../../backend/worker/studio_worker/workspace/run_artifacts.py)
+
+**实证。** 以实际 Worker 路由交错正常读取和原子发布，组合四类后缀、文件边界与发布时点。Windows 和 WSL 各使用 48 组。首父 `06db1fe1` 每端八组返回超限图片、十二组回执长度与解码字节数不符，另二十八组虽然返回正确数据，却观察到无界读取。修复后两端 48 组均通过。相关原路由回归 WSL 30 项、Windows 两项通过。[生成属性](../../backend/worker/tests/test_run_artifact_preview.py)
 
 **按需求加载任务目录。** 普通离线首页以会话列表恢复普通会话，缺少工作流绑定且留在首页时没有完整任务列表的消费者。进入任务、作业或部署视图、恢复有任务的会话或连接 Worker 时，仍请求原完整目录。设请求发出后，应用按观察顺序收到任务更新和删除回执。同一标识被更新时覆盖旧变化并移动到最近位置，删除记录为缺项。收到列表后去掉所有发生变化的旧行，再按原有方式把近期更新置前。对事件序列归纳，每个任务以最近一次已观察状态为准，同一标识不会同时来自旧列表和更新。性质依赖当前代码以相同标识处理通知和目录行，并且已成功取得目录。生成用例覆盖离线恢复、首次打开作业页和请求中更新或删除。实测还记录把读取工作推迟到作业页后的确认时间。[应用状态](../../frontend/app/App.tsx) · [导航属性](../../tests/frontend/app-conversation-navigation.test.mjs)
 
@@ -315,8 +321,8 @@ python -B -m unittest discover -s backend/worker/tests -p 'test_spec_*_invariant
 
 ```powershell
 $env:PYTHONPATH = 'backend/worker'
-python -B -c 'from studio_worker.infrastructure.run_state import updated_run_state, valid_run_revision; row=updated_run_state(dict(status="queued", action_revision=(1<<53)-1), dict(status="running")); print(row["action_revision"], valid_run_revision(row["action_revision"]))'
+python -B -c 'from studio_worker.infrastructure.run_state import updated_run_state, valid_run_revision, wire_run_revision; row=updated_run_state(dict(status="queued", action_revision=(1<<53)-1), dict(status="running")); stored=row["action_revision"]; wire=wire_run_revision(stored); print(stored, wire, valid_run_revision(wire))'
 node scripts/test-node.mjs --file=tests/contracts/run-revision-boundary.test.mjs
 ```
 
-最后两条命令分别输出 `9007199254740992 False` 和 `{}`，用于复查尚未解决的修订边界反例。
+第一条命令输出 `9007199254740992 r:0 True`。持久整数 `9007199254740992` 已超出 JSON 安全整数范围，当前读回与写入接口使用转换后的精确文本 `r:0`。第二条命令验证精确文本保持原值，以及损失精度的旧数字会被拒绝。

@@ -112,7 +112,7 @@
       "**/worker/**"
     ],
     "win": {
-      "icon": "build/icon.ico",
+      "icon": "docs/design/brand/horizon-am/AIMatterLab-dark.ico",
       "signtoolOptions": {
         "sign": "scripts/sign-windows-setup.mjs",
         "signingHashAlgorithms": ["sha256"]

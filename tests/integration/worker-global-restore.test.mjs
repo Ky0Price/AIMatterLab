@@ -30,6 +30,27 @@ test('no-owner desktop restores only its verified last-explicit existing service
  const f=fixture();try{const result=await f.restore();assert.equal(result.status,'connected');assert.deepEqual(Object.keys(result).sort(),['checkedAt','reason','scope','sourceId','status']);assert.match(result.sourceId,/^[a-f0-9]{64}$/);assert.equal(result.scope,'global');assert.deepEqual(f.calls.map(v=>v.attach||v.read?.workerRoot),['/fixture/worker','/fixture/worker']);assert.equal(f.calls[0].read.workerPort,8767);assert(!/synthetic|tokens|url|runtime|root|distribution/.test(JSON.stringify(result)));assert.equal(f.worker.connection.health.runtime,'/fixture/prior-runtime');}finally{f.close();}
 });
 
+test('190b1f47: a cold global workspace can read its previously verified service without starting a worker',()=>checkGenerated(async ({index,integer,pick,string})=>{
+ const f=fixture(),root=`/fixture/prior-${index}-${string('abcdefghijklmnopqrstuvwxyz')}`;
+ const binding={version:1,distribution:settings.distribution,root,port:settings.workerPort,
+  settingsSignature:[settings.distribution,settings.workerRoot,settings.workerPort],checkedAt:integer(1,90000)};
+ const healthState=pick(['connected','disconnected','unknown']);
+ f.binding(binding);
+ f.read(async observed=>{
+  assert.equal(observed.workerRoot,root);
+  return healthState==='connected'?descriptor(root):{status:healthState};
+ });
+ try{
+  let restored;
+  await assert.doesNotReject(async()=>{restored=await f.restore();},'The global workspace accepts a read-only recovery request');
+  assert.equal(restored.scope,'global');
+  assert.equal(restored.status,healthState);
+  assert.deepEqual(f.calls.filter(call=>call.read).map(call=>call.read.workerRoot),[root]);
+  assert.deepEqual(f.calls.filter(call=>call.attach).map(call=>call.attach),healthState==='connected'?[root]:[]);
+  assert(!f.calls.some(call=>call.method&&call.method!=='GET'));
+ }finally{f.close();}
+}));
+
 test('e0998988: a delayed original worker restoration cannot attach to a superseding project or source', () => checkGenerated(async ({pick,string,index})=>{
  const f=fixture(),read=deferred();
  try{

@@ -308,6 +308,29 @@ test('e8ba66a7: reopening and acknowledging a draft affect only its original own
   assert.equal(createComposerDrafts(storage).activate(provider, owner), '');
 }));
 
+test('e8ba66a7: a stored thread draft has an explicit restore action before it can send',()=>checkGenerated(async ({index,string})=>{
+  const storage=memoryStorage(), id=`existing-${index}-${string(letters)}`;
+  const text=`Keep ${string('abc字🙂 ')} in its original draft`;
+  storage.setItem('studio.conversation',`codex:${id}`);
+  const original=createComposerDrafts(()=>storage);
+  original.activate('codex',id);
+  original.edit(text);
+  const h=agentHarness({storage});
+  const turns=()=>h.calls.filter(call=>call.method==='agent.rpc'&&call.data.method==='turn/start');
+  try{
+    await h.flush(); h.click('agent-connect'); await h.flush();
+    assert.equal(h.textarea().props.value,text);
+    assert.equal(turns().length,0);
+    assert.doesNotThrow(()=>h.find(node=>node.props?.['data-testid']==='agent-restore-draft'),
+      'A stored draft offers explicit restoration before sending');
+    h.click('agent-restore-draft'); await h.flush();
+    assert.equal(h.textarea().props.value,text);
+    assert.equal(turns().length,0);
+    h.send(); await h.flush();
+    assert.deepEqual(turns().map(call=>call.data.params.threadId),[id]);
+  }finally{h.unmount();}
+}));
+
 test('6174f825: fresh conversation identity waits for main and rejects obsolete callbacks', () => checkGenerated(async ({pick, string, index}) => {
   const old = conversation(pick(['codex','kimi','qwen','deepseek','compatible']), `old-${index}`);
   const next = conversation(old.provider, `new-${index}`);
@@ -587,4 +610,28 @@ test('ac276106: completion of a deployment draft leaves a different task and its
     assert.equal(h.refreshes(),refreshes);
     assert.equal(h.journal.list(after.task.id).length,0);
   }finally{old.resolve(undefined); current.resolve(undefined); await h.flush(); h.unmount();}
+}));
+
+test('ac276106: a late execution error remains readable only under its original task and target',()=>checkGenerated(async ({index,integer,string})=>{
+  const first=deploymentFixture(`original-${index}-${string(letters)}`);
+  const next=deploymentFixture(`replacement-${index}-${string(letters)}`);
+  const temperature=integer(250,600);
+  first.task.parameters={...first.task.parameters,temperature};
+  const pending=deferred(), raw=`Lost execution receipt for ${first.run.id}`;
+  const h=deploymentHarness({initial:first,override:(method,data,standard)=>method==='task.execute'?pending.promise:standard(method,data)});
+  try{
+    await h.flush(); h.review(); h.click('execute-deployment'); await h.flush();
+    assert.equal(h.calls.filter(call=>call.method==='task.execute').length,1);
+    h.setTask(next.task,next.run); await h.flush();
+    pending.reject(Error(raw)); await h.flush();
+    assert.equal(h.props.task.id,next.task.id);
+    assert.deepEqual(h.diagnosticProps().records,[]);
+    const [diagnostic]=h.journal.list(first.task.id);
+    assert(diagnostic,'The original task retains a diagnostic after changing tasks');
+    assert.equal(diagnostic.raw,raw);
+    assert.equal(diagnostic.context.runId,first.run.id);
+    assert.equal(diagnostic.context.targetId,first.task.deployment.config.targetId);
+    assert.equal(diagnostic.context.inputParameters.temperature,temperature);
+    assert.deepEqual(h.externalErrors,[]);
+  }finally{pending.resolve(undefined); h.unmount();}
 }));

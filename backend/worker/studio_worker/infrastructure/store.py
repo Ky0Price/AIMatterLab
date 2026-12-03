@@ -14,6 +14,27 @@ from studio_worker.infrastructure.run_state import RunRevisionConflict, updated_
 SCHEMA_VERSION = 2
 _MISSING = object()
 
+# SQLite reads the first duplicate JSON key, while json.loads reads the last.
+# Count the literal keys conservatively and treat escaped ASCII as ambiguous.
+# Writes through encoded() use printable ASCII. Raw text outside that form
+# uses the old Python decoder, including invalid UTF-8 that JSON1 accepts.
+# Bound the fast path to small, shallow records that Python can also decode.
+_WORKSPACE_ASSET_JSON_BYTES = 2048
+_LEGACY_WORKSPACE_ASSET = rf"""kind='workspace-asset' AND CASE
+    WHEN typeof(data)!='text' OR NOT json_valid(data)
+      OR length(data)>{_WORKSPACE_ASSET_JSON_BYTES}
+      OR length(CAST(data AS BLOB))!=length(data) OR data GLOB '*[^ -~]*' THEN 1
+    WHEN length(data)-length(replace(replace(data,'[',''),'{{',''))>64 THEN 1
+    ELSE json_type(data,'$.id') IS NOT 'text'
+      OR json_type(data,'$.project_id') IS NOT 'text'
+      OR json_type(data,'$.path') IS NOT 'text'
+      OR json_extract(data,'$.id') IS NOT id
+      OR data GLOB '*\u00[0-7][0-9a-fA-F]*'
+      OR length(data)-length(replace(data,'"id"',''))!=length('"id"')
+      OR length(data)-length(replace(data,'"project_id"',''))!=length('"project_id"')
+      OR length(data)-length(replace(data,'"path"',''))!=length('"path"')
+    END"""
+
 
 def finite_json(value):
     """Normalize non-finite floats so persisted JSON and HTTP serialization agree."""
@@ -121,6 +142,7 @@ class Store:
                 """)
                 self._json_extract_supported = self._probe_json_extract()
                 self._roadmap_history_index = self._ensure_json_indexes()
+                self._workspace_asset_indexes = self._ensure_workspace_asset_indexes()
                 self.db.commit()
                 self._migrate()
             except BaseException:
@@ -158,6 +180,23 @@ class Store:
             except sqlite3.OperationalError:
                 # Older SQLite builds may disallow expression indexes or lack deterministic JSON1 flags.
                 return False
+        return True
+
+    def _ensure_workspace_asset_indexes(self):
+        if not self._json_extract_supported:
+            return False
+        self.db.execute("SAVEPOINT workspace_asset_indexes")
+        try:
+            self.db.execute("""CREATE INDEX IF NOT EXISTS idx_workspace_asset_path
+                ON objects(json_extract(data,'$.project_id'), json_extract(data,'$.path'))
+                WHERE kind='workspace-asset' AND typeof(data)='text' AND json_valid(data)""")
+            self.db.execute(f"""CREATE INDEX IF NOT EXISTS idx_workspace_asset_legacy
+                ON objects(kind) WHERE {_LEGACY_WORKSPACE_ASSET}""")
+        except sqlite3.OperationalError:
+            self.db.execute("ROLLBACK TO workspace_asset_indexes")
+            return False
+        finally:
+            self.db.execute("RELEASE workspace_asset_indexes")
         return True
 
     @contextmanager
@@ -298,6 +337,44 @@ class Store:
         if kind == "project":
             for value in values: value.setdefault("revision", 0)
         return values
+
+    def _workspace_asset(self, query, keys, matches):
+        max_int_digits = getattr(sys, "get_int_max_str_digits", lambda: 0)()
+        compatible_decoder = sys.getrecursionlimit() > 128 and (
+            max_int_digits == 0 or max_int_digits >= _WORKSPACE_ASSET_JSON_BYTES)
+        if self._workspace_asset_indexes and compatible_decoder and all(
+            isinstance(key, str) and "\0" not in key and not any(0xd800 <= ord(ch) <= 0xdfff for ch in key)
+            for key in keys
+        ):
+            # Check legacy rows in the same snapshot as the indexed lookup.
+            # A sentinel or two matches require the original scan and ordering.
+            statement = f"""SELECT NULL WHERE EXISTS (
+                SELECT 1 FROM objects INDEXED BY idx_workspace_asset_legacy WHERE {_LEGACY_WORKSPACE_ASSET})
+                UNION ALL {query} LIMIT 2"""
+            try:
+                with self.database_access():
+                    rows = self.db.execute(statement, keys).fetchall()
+            except sqlite3.OperationalError as error:
+                if not str(error).startswith("no such index: idx_workspace_asset_"):
+                    raise
+            else:
+                if not rows:
+                    return None
+                if len(rows) == 1 and rows[0][0] is not None:
+                    value = json.loads(rows[0][0])
+                    if matches(value):
+                        return value
+        return next((value for value in self.list("workspace-asset") if matches(value)), None)
+
+    def workspace_asset_by_path(self, project, path):
+        return self._workspace_asset("""SELECT data FROM objects INDEXED BY idx_workspace_asset_path
+            WHERE kind='workspace-asset' AND typeof(data)='text' AND json_valid(data)
+             AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.path')=?""",
+            (project, path), lambda value: value["project_id"] == project and value["path"] == path)
+
+    def workspace_asset_by_id(self, identifier):
+        return self._workspace_asset("SELECT data FROM objects WHERE kind='workspace-asset' AND id=?",
+                                     (identifier,), lambda value: value["id"] == identifier)
 
     def db_exists(self, kind, identifier):
         with self.database_access():

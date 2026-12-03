@@ -5,6 +5,7 @@ import * as fileBindings from '../../contracts/workflows/task-input-fields.mjs';
 import * as fieldLabels from '../../frontend/ui/parameter-label.mjs';
 import * as fieldPresentation from '../../frontend/ui/task-fields.mjs';
 import {fixtureDisclosure,frontendComponentLoader} from '../helpers/frontend-component-loader.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const jsx=(type,props)=>({type,props});
 let renderState;
@@ -67,6 +68,22 @@ function editPath(f,key,index,value){
  input(f.rows(key)[index]).props.onChange({currentTarget:{value}});
  input(f.rows(key)[index]).props.onBlur();
 }
+
+test('58f3d61d: field guidance is shown in its own disclosure and edits use the actual value',()=>checkGenerated(({index,string})=>{
+ const words='abcdefghijklmnopqrstuvwxyz';
+ const entry={...field(`sample${index}`,`Label ${string(words)}`,'text'),description:`Guidance ${string(words)}`};
+ const value=`Value ${string(words)}`,updated=`Updated ${string(words)}`;
+ const f=fixture({[entry.key]:value},{fields:[entry],manualEdits:{[entry.key]:index+1}});
+ const rendered=nodes(f.render());
+ const notes=rendered.find(node=>node.props?.className==='parameter-notes');
+ assert(notes,'Field guidance should be available through the notes disclosure');
+ assert(text(notes).includes(entry.description));
+ assert(!text(notes).includes(value));
+ const editable=rendered.find(node=>node.type==='input'&&node.props.value===value);
+ assert(editable,'Value remains in the editable field');
+ editable.props.onChange({target:{value:updated}});
+ assert.deepEqual(f.actions,[[entry.key,updated]]);
+}));
 
 test('declared roles own edits to the exact execution entry and keep same basenames in different directories distinct',()=>{
  const existing='/task/train/input.yaml',other='/task/eval/input.yaml',newConfig='/task/train/next.yaml';

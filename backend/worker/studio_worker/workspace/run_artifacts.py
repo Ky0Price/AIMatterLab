@@ -4,6 +4,7 @@ import io
 import zipfile
 import hashlib
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -105,10 +106,15 @@ class RunArtifactsMixin:
         if not path.is_file():
             raise ValueError("Artifact unavailable")
         if path.suffix.lower() in (".png",".jpg",".jpeg",".webp"):
-            if path.stat().st_size > 4*1024*1024:
+            limit = 4 * 1024 * 1024
+            with path.open("rb") as stream:
+                if os.fstat(stream.fileno()).st_size > limit:
+                    raise ValueError("Image preview limit is 4 MiB")
+                content = stream.read(limit + 1)
+            if len(content) > limit:
                 raise ValueError("Image preview limit is 4 MiB")
             mime="image/png" if path.suffix.lower()==".png" else "image/webp" if path.suffix.lower()==".webp" else "image/jpeg"
-            return {"name":name,"image":"data:"+mime+";base64,"+base64.b64encode(path.read_bytes()).decode(),"size":path.stat().st_size}
+            return {"name": name, "image": "data:" + mime + ";base64," + base64.b64encode(content).decode(), "size": len(content)}
         with open(path, "rb") as stream:
             stream.seek(max(0, int(offset)))
             text, offset = read_text_page(stream, 256 * 1024, finished=run["status"] in _TERMINAL_STATES)

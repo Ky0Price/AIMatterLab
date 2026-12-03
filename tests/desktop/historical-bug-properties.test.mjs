@@ -277,6 +277,30 @@ test('4548541f: dependency cache keys track dependency inputs and source locks p
   });
 });
 
+test('4548541f: a source lock never exposes a partial owner even if writing fails',t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-source-publication-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  return checkGenerated(({index,integer,pick,string})=>{
+    const file=path.join(root,`launch-${index}.lock`);
+    const owner={pid:integer(1,99999),phase:'preparing',profile:`isolated-${string(letters)}`};
+    const fail=pick([false,true]), write=fs.writeFileSync;
+    const observed=[];
+    const writeBoundary=t.mock.method(fs,'writeFileSync',(...args)=>{
+      observed.push(fs.existsSync(file)?fs.readFileSync(file,'utf8'):null);
+      if(fail)throw Error('Injected write failure');
+      return write(...args);
+    });
+    try{
+      if(fail)assert.throws(()=>publishSourceOwner(file,owner),/Injected write failure/);
+      else publishSourceOwner(file,owner);
+    }finally{writeBoundary.mock.restore();}
+    assert.deepEqual(observed,[null]);
+    if(fail)assert.equal(fs.existsSync(file),false);
+    else assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),owner);
+    assert(!fs.readdirSync(root).some(name=>name.endsWith('.owner')));
+  });
+});
+
 test('2a004576: Electron launch resolves a distribution directory alias to the actual executable', async t => {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-electron-link-property-'));
   let alias;
