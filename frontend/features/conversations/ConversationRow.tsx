@@ -7,6 +7,7 @@ import {t} from '../../ui/i18n';
 import {ConversationAttentionBadges,type AttentionValue} from './ConversationAttention';
 import ConversationMenu from './ConversationMenu';
 import ConversationResourceStatus from './ConversationResourceStatus';
+import type {ConversationDeletionControls} from './deletion-controls';
 
 export type ConversationRowActions={
  open:(conversation:Conversation)=>void;
@@ -24,7 +25,7 @@ type Props={
  attention?:ConversationActivity;
  pending:boolean;
  selected:boolean;
- deleting:boolean;
+ deletion:ConversationDeletionControls;
  historyEnabled:boolean;
  motion?:BadgeMotion;
  // The labels use the current locale through t(), so a language change invalidates the memo.
@@ -32,19 +33,19 @@ type Props={
  actions:RefObject<ConversationRowActions>;
 };
 
-export default memo(function ConversationRow({conversation,groups,activity,attention,pending,selected,deleting,historyEnabled,motion,actions}:Props){
+export default memo(function ConversationRow({conversation,groups,activity,attention,pending,selected,deletion,historyEnabled,motion,actions}:Props){
  return <div className="conversation-row">
   <Tooltip asChild content={conversation.name+(conversation.taskId?' · '+t('已关联计算流程'):'')}>
    <button data-control="row" className={'conversation-item '+(selected?'selected-conversation':'')} aria-current={selected?'true':undefined}
-    disabled={deleting} onClick={()=>actions.current.open(conversation)}>
+    ref={deletion.register} onClick={()=>{if(!deletion.pending)actions.current.open(conversation);}}>
     <span className="conversation-title">{conversation.name}</span>
     <ConversationResourceStatus activity={activity} pending={pending} waiting={!!attention?.pending.length} motion={motion}/>
    </button>
   </Tooltip>
   <ConversationAttentionBadges activity={attention} onSelect={value=>actions.current.attention(value)}/>
   {historyEnabled&&conversation.archived
-   ? <button className="text-button" type="button" disabled={deleting} onClick={()=>actions.current.archive(conversation)}>{t('恢复归档会话')}</button>
-   : <ConversationMenu conversation={conversation} groups={groups} disabled={!!activity?.replying} deleting={deleting}
+   ? <button className="text-button" type="button" ref={deletion.register} onClick={()=>{if(!deletion.pending)actions.current.archive(conversation);}}>{t('恢复归档会话')}</button>
+   : <ConversationMenu conversation={conversation} groups={groups} disabled={!!activity?.replying} deletion={deletion}
      onRename={()=>actions.current.rename(conversation)} onDelete={()=>actions.current.remove(conversation)}
      onOrganize={(pinned,groupId)=>actions.current.organize(conversation,pinned,groupId)} onArchive={historyEnabled?()=>actions.current.archive(conversation):undefined}/>}
  </div>;

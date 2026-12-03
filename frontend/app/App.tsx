@@ -27,6 +27,7 @@ import {useConversationSelection,storedConversation,storeConversation} from "../
 import ConversationCommands from "../features/conversations/ConversationCommands";
 import ConversationMenu from "../features/conversations/ConversationMenu";
 import ConversationRow,{type ConversationRowActions} from "../features/conversations/ConversationRow";
+import {createConversationDeletionControls} from "../features/conversations/deletion-controls";
 import {ConversationHistorySearch} from '../features/conversations/ConversationHistory';
 import type {ConversationAnchor,ConversationHistoryTarget} from '../../contracts/dto/conversation-history';
 import {conversationHistory,hasConversationHistory} from '../api/conversation-history';
@@ -259,6 +260,8 @@ export function App(){
  const [accountsProvider,setAccountsProvider]=useState<AgentProvider>('codex'),[renameTarget,setRenameTarget]=useState<Conversation|null>(null),[conversationName,setConversationName]=useState(''),[renaming,setRenaming]=useState(false);
  const [groupDeleteTarget,setGroupDeleteTarget]=useState<{id:string;name:string}|null>(null),[groupDeleting,setGroupDeleting]=useState(false),groupDeletion=useRef(false);
  const [deleteTarget,setDeleteTarget]=useState<Conversation|null>(null),[deleting,setDeleting]=useState(false),conversationDeletion=useRef(false);
+ const [deletionControls]=useState(createConversationDeletionControls);
+ useLayoutEffect(()=>deletionControls.setPending(deleting),[deletionControls,deleting]);
  const [agentTasks,setAgentTasks]=useState<any[]>([]),[clusterDraft,setClusterDraft]=useState<any>();
  const taskInventory=useRef<{loaded:boolean;changes:Map<string,any>|null;startedForJobsNavigation:boolean}>({loaded:false,changes:null,startedForJobsNavigation:false});
  function rememberTask(task:any){
@@ -1338,7 +1341,7 @@ export function App(){
  function conversationRow(c:Conversation){
   const activity=managed.conversations.find(item=>item.threadId===c.threadId&&item.provider===c.provider);
   return <ConversationRow key={c.id} conversation={c} groups={chatGroups} activity={activity} attention={activityByConversation.get(c.id)}
-   pending={managedPending} selected={selectedConversationId===c.id} deleting={deleting} historyEnabled={historyEnabled}
+   pending={managedPending} selected={selectedConversationId===c.id} deletion={deletionControls} historyEnabled={historyEnabled}
    motion={settings.resourceBadgeMotion} language={conversationLanguage} actions={conversationRowActions}/>;
  }
  async function reviewWorkflow(task:any){if(replying(task))return;const seq=++conversationSelectionSeq.current;beginWorkerGate();setAgentIntent(undefined);try{await settingsReady.current;if(seq!==conversationSelectionSeq.current)return;const conversation=await invoke<Conversation>('conversation.select',{id:task.provider+':'+task.threadId});if(seq!==conversationSelectionSeq.current)return;const changed=selectedConversationRef.current?.id!==conversation.id;if(changed){setSkill(undefined);conversationChanged(conversation);if(conversation.projectId)setProjectId(conversation.projectId);}if(!await observeWorker(conversation.taskId)||seq!==conversationSelectionSeq.current)return;if(changed){setSessionSelection({nonce:crypto.randomUUID(),conversation});setSection(conversation.taskId?'agent-task:'+conversation.taskId:'home');}setAgentVisible(true);setAgentIntent({id:crypto.randomUUID(),autoSend:true,reviewMode:true,threadId:task.threadId,provider:task.provider,taskId:task.id,text:t('复核当前计算流程 {id} 的手工参数与文件。请直接读取本轮提供的最新流程，检查科学条件和执行所需输入，更新同一流程并准备匹配当前参数的实际模块草稿。不要执行计算；请明确指出仍缺的信息。').replace('{id}',task.id)});}catch(e){onError(e);}}
@@ -1687,7 +1690,7 @@ export function App(){
    return row;
   });
   return {all,pinned,grouped,ungrouped};
- },[shownConversations,managed.conversations,managedPending,activityByConversation,chatGroups,selectedConversationId,deleting,settings.resourceBadgeMotion,historyEnabled,conversationLanguage]);
+ },[shownConversations,managed.conversations,managedPending,activityByConversation,chatGroups,selectedConversationId,deletionControls,settings.resourceBadgeMotion,historyEnabled,conversationLanguage]);
  const recentConversations=conversations.filter(conversation=>!conversation.archived&&(!retainedTask||conversation.taskId!==retainedTask.id)).slice(0,4);
  const openChatGroups=new Set(chatGroups.filter(group=>!collapsedChatGroups.includes(group.id)).map(group=>group.id));
  const sidebarConversationIds=new Set(sidebarExpanded&&!deleting?shownConversations.filter(conversation=>

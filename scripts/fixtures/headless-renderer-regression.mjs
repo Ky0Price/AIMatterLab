@@ -3,7 +3,7 @@ import {browserFixtureScript} from './browser-fixture.mjs';
 import {loadPlaywright} from './playwright.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {createServer} from 'vite';
+import {startFixtureServer} from './renderer-fixture-server.mjs';
 const {chromium}=await loadPlaywright({explainMissing:true});
 
 export async function rendererRegression({out,scope,workspace=false}){
@@ -24,11 +24,10 @@ window.renderTest=async(name,props={})=>{
 };
 </script></body></html>`);
  const harnessPath=path.join(out,'harness.html');
- const server=await createServer({cacheDir:path.join(out,'vite-cache'),optimizeDeps:{entries:[harnessPath]},
-  server:{port:0,strictPort:false,host:'127.0.0.1',watch:{ignored:()=>true},hmr:false}});
- await server.listen();
+ const {server,base}=await startFixtureServer({cacheDir:path.join(out,'vite-cache'),optimizeDeps:{entries:[harnessPath]},
+  server:{watch:{ignored:()=>true},hmr:false}});
  const route=path.relative(process.cwd(),harnessPath).split(path.sep).map(encodeURIComponent).join('/');
- const url=`http://127.0.0.1:${server.httpServer.address().port}/${route}`;
+ const url=base+'/'+route;
  const browser=await chromium.launch({channel:process.env.STUDIO_BROWSER_CHANNEL||'msedge',headless:true}).catch(async error=>{
   await server.close();
   throw error;

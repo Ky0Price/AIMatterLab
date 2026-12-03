@@ -1,9 +1,9 @@
 // Current React components with synthetic IPC only. No native or scientific acceptance.
+import {ignoreFixtureOutput,startFixtureServer} from './fixtures/renderer-fixture-server.mjs';
 import {bundledPlaywright} from './fixtures/playwright.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {createServer} from 'vite';
 const {chromium}=await bundledPlaywright();
 const out=path.resolve('validation/local/frontend-read-state-regression');await fs.mkdir(out,{recursive:true});
 await fs.writeFile(path.join(out,'harness.html'),`<html><body><div id="root"></div><script type="module">
@@ -15,8 +15,8 @@ const root=createRoot(document.getElementById('root'));
 function Hook({task,worker,nonce}){const read=useLocalReviewStatus(task,worker,nonce),ready=currentLocalReview(task,read);useLayoutEffect(()=>{window.fixture.trace.push({updatedAt:task.updatedAt,ready});});return React.createElement('pre',{'data-testid':'hook'},JSON.stringify({read,ready}));}
 window.mount=mode=>{function Host(){const[p,setP]=useState({task:window.fixture.task,worker:true,busy:false,nonce:0}),[width,setWidth]=useState(565);window.fixture.update=delta=>setP(v=>({...v,...delta,task:delta.task?{...v.task,...delta.task}:v.task}));const noop=()=>{};if(mode==='hook')return React.createElement(Hook,p);if(mode==='divider'||mode==='reverse')return React.createElement(React.Fragment,null,React.createElement(Divider,{label:'Synthetic pane',value:width,min:260,max:1000,reverse:mode==='reverse',onChange:v=>{window.fixture.widths.push(v);setWidth(v);}}),React.createElement('output',{'data-testid':'width'},width));if(mode==='workspace')return React.createElement(Workspace,{...p,onRefresh:noop,onError:e=>window.fixture.errors.push(String(e))});return React.createElement(mode==='deployment'?Deployment:Task,{...p,projects:[window.fixture.project],environments:[window.fixture.environment],theme:'dark',onTask:noop,onRun:noop,onError:e=>window.fixture.errors.push(String(e)),onRefresh:noop,onReview:noop,onCluster:noop,onSetup:noop,onAgent:noop,onReplace:noop,onDeploy:noop});}root.render(React.createElement(ToastProvider,null,React.createElement(Host)));};window.unmount=()=>root.render(React.createElement('div',null,'unmounted'));
 </script></body></html>`);
-const server=await createServer({cacheDir:path.join(out,'vite-cache'),server:{host:'127.0.0.1',port:0,strictPort:false,watch:{ignored:['**/validation/**','**/release/**','**/.studio/**']}}});await server.listen();
-const base='http://127.0.0.1:'+server.httpServer.address().port,checks=[];let browser;
+const {server,base}=await startFixtureServer({cacheDir:path.join(out,'vite-cache'),server:{watch:{ignored:ignoreFixtureOutput}}});
+const checks=[];let browser;
 async function check(name,mode,fn,{english=false,prepared=false}={}){
  const context=await browser.newContext(),page=await context.newPage();
  try{

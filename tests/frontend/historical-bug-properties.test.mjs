@@ -19,6 +19,7 @@ import {stepMatchesQuery} from '../../frontend/features/workflows/task-step-sear
 import {parameterDisplayLabel, parameterEditNotes} from '../../frontend/ui/parameter-label.mjs';
 import {agentHarness, conversation, deferred, memoryStorage} from '../helpers/agent-hooks.mjs';
 import {conversationSelectionHarness} from '../helpers/conversation-selection-hooks.mjs';
+import {deploymentFixture, deploymentHarness} from '../helpers/deployment-diagnostic-hooks.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {sshUiHarness} from '../helpers/ssh-ui-hooks.mjs';
 import {toolWorkflowsHarness, workflowRead} from '../helpers/tool-workflows-components.mjs';
@@ -509,11 +510,81 @@ test('c487d4f1: continuation affordance follows the checkpoint route and rejects
 test('190b1f47: step search includes only the owning field and current file basename', () => checkGenerated(({string, pick}) => {
   const suffix = `${string(letters)}.xyz`, old = `/old/legacy-${suffix}`;
   const current = pick([`/data/current-${suffix}`,`C:\\data\\current-${suffix}`]);
-  const step = {id:'prepare', title:'input review', fields:[{key:'md.structure', label:'Structure', type:'file'}]};
-  const other = {...step, id:'other', fields:[{key:'md.reference', label:'Reference', type:'file'}]};
-  const parameters = {md:{structure:current, reference:old}, files:[old], notes:`old ${suffix}`};
+  const type = pick(['file','files']);
+  const step = {id:'prepare', title:'input review', fields:[{key:'md.structure', label:'Structure', type}]};
+  const other = {...step, id:'other', fields:[{key:'md.reference', label:'Reference', type}]};
+  const owned = type==='file' ? current : [`/data/companion-${suffix}`,current];
+  const parameters = {md:{structure:owned, reference:type==='file'?old:[old]}, files:[old], notes:`old ${suffix}`};
   const filename = `current-${suffix}`;
   assert(stepMatchesQuery(step, parameters, filename.toUpperCase()));
   assert(!stepMatchesQuery(other, parameters, filename));
   assert(!stepMatchesQuery(step, parameters, `legacy-${suffix}`));
+  assert(stepMatchesQuery(other,parameters,'reference'));
+}));
+
+test('5ed66f53: deployment shows a reconciliation action only for a saved prepared run',()=>checkGenerated(async ({index,integer,string})=>{
+  const initial=deploymentFixture(`known-${index}-${string(letters)}`);
+  initial.task.deployment.revision=integer(1,50);
+  initial.task.deployment.prepared.deploymentRevision=initial.task.deployment.revision;
+  const h=deploymentHarness({initial});
+  const reconcile=node=>node.props?.['data-testid']==='reconcile-deployment-run'||node.type==='button'&&h.text(node)==='核对运行状态';
+  try{
+    await h.flush();
+    assert.equal(h.find(reconcile).props.disabled,false);
+    const before=h.calls.length;
+    h.setTask({...initial.task,deployment:{...initial.task.deployment,prepared:null}});
+    await h.flush();
+    assert.throws(()=>h.find(reconcile),/node not found/);
+    assert(!h.calls.slice(before).some(call=>['task.execute','task.deployment.prepare','worker.request'].includes(call.method)));
+  }finally{h.unmount();}
+}));
+
+test('34e81527: a deployment catalog for a different task shows a retryable error',()=>checkGenerated(async ({index,string})=>{
+  const initial=deploymentFixture(`requested-${index}-${string(letters)}`);
+  const foreign=`foreign-${string(letters)}`;
+  let reads=0;
+  const h=deploymentHarness({initial,override:async(method,data,standard)=>{
+    const value=await standard(method,data);
+    if(method!=='task.deployment.context'||++reads!==1)return value;
+    return {...value,taskId:foreign,environments:[{id:'foreign',name:foreign}]};
+  }});
+  const context=()=>h.find(node=>node.props?.['data-testid']==='deployment-context-state');
+  try{
+    await h.flush();
+    const notice=context();
+    assert.match(h.text(notice),/暂时无法读取此流程的计算环境/);
+    assert(!h.text(notice).includes(foreign));
+    assert.equal(h.find(node=>node.props?.['data-testid']==='execute-deployment').props.disabled,true);
+    h.find(node=>node.props?.onClick&&h.text(node)==='重新读取').props.onClick();
+    await h.flush();
+    assert.throws(context,/node not found/);
+    assert.equal(reads,2);
+    assert(!h.calls.some(call=>['task.execute','task.deployment.prepare','task.deployment.save','task.deployment.draft'].includes(call.method)));
+  }finally{h.unmount();}
+}));
+
+test('ac276106: completion of a deployment draft leaves a different task and its saving state untouched',()=>checkGenerated(async ({index,pick,string})=>{
+  const before=deploymentFixture(`before-${index}-${string(letters)}`);
+  const after=deploymentFixture(`after-${index}-${string(letters)}`);
+  const old=deferred(), current=deferred();
+  const h=deploymentHarness({initial:before,override:(method,data,standard)=>method==='task.deployment.draft'
+    ?(data.taskId===before.task.id?old.promise:current.promise):standard(method,data)});
+  const saving=()=>h.text(h.find(node=>node.props?.['data-testid']==='deployment-draft-status')).includes('正在保存');
+  try{
+    await h.flush(); h.target('env-B'); await h.flush();
+    assert(saving());
+    h.setTask(after.task,after.run); await h.flush();
+    assert.equal(saving(),false);
+    h.target('env-B'); await h.flush();
+    assert(saving());
+    const request=h.calls.find(call=>call.method==='task.deployment.draft'&&call.data.taskId===before.task.id).data;
+    const refreshes=h.refreshes();
+    if(pick([true,false])) old.resolve({...before.task,deploymentDraft:{revision:request.expectedRevision+1,config:request.value,lastMutationId:request.mutationId}});
+    else old.reject(Error(`Previous task failed ${index}`));
+    await h.flush();
+    assert(saving());
+    assert.equal(h.props.task.id,after.task.id);
+    assert.equal(h.refreshes(),refreshes);
+    assert.equal(h.journal.list(after.task.id).length,0);
+  }finally{old.resolve(undefined); current.resolve(undefined); await h.flush(); h.unmount();}
 }));

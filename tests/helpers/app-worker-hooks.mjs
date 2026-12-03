@@ -19,6 +19,7 @@ import {memoryStorage} from './agent-hooks.mjs';
 import {loadConversationSelection} from './conversation-selection-hooks.mjs';
 import {fixtureStateHooks,compileFixtureComponent,fixtureDisclosure,fixtureStateNode,fixtureStates,frontendComponentLoader,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
+const deletionControls=frontendComponentLoader()('frontend/features/conversations/deletion-controls.ts');
 const conversationRow=frontendComponentLoader({
  react:{memo:component=>component},'react/jsx-runtime':{jsx:fixtureStateNode,jsxs:fixtureStateNode},
  '../../ui/Tooltip':{default:'./Tooltip'},'../../ui/i18n':{t:value=>value},
@@ -107,6 +108,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../api/compute-resources')return loadNavigation('frontend/api/compute-resources.ts');
   if(name==='../api/conversation-history')return {hasConversationHistory:()=>window.studio?.conversationHistory===true};
   if(name==='../features/conversations/ConversationRow')return {default:conversationRow};
+  if(name==='../features/conversations/deletion-controls')return deletionControls;
   if(name==='react/jsx-runtime'){
    const jsx=(type,props)=>type===fixtureDisclosure?fixtureDisclosure(props):type===conversationRow?conversationRow(props):fixtureStateNode(type,props);
    return {jsx,jsxs:jsx,Fragment:'fragment'};

@@ -68,6 +68,77 @@ async function measureHistoryControls(page,directory,body,addSelection,theme,exc
 }
 
 export async function frontendConversationHistoryCases({check,out}){
+ for(const [width,entry,count,eventFirst] of [[1366,'sidebar',3,true],[1366,'history',9,false],[1024,'history',17,true]])await check(`conversation-delete-pending-controls-${width}-${entry}`,async page=>{
+  await page.setViewportSize({width,height:850});
+  await page.evaluate(count=>{
+   window.studio.conversationHistory=true;
+   const fixture=window.__test,prior=window.studio.invoke;
+   const row=(threadId,name,extra={})=>({id:'deepseek:'+threadId,provider:'deepseek',threadId,name,projectId:null,taskId:null,updatedAt:1,...extra});
+   const target=row('delete-owned','删除样例');
+   let rows=[target,row('archive-original','已有归档',{archived:true}),...Array.from({length:count},(_,i)=>row('keep-'+i,'保留 '+i,{pinned:i%3===0}))];
+   const emit=(method,params)=>fixture.events.forEach(listener=>listener({method,params,provider:'deepseek'}));
+   fixture.deleteProbe={calls:[],selection:0,late(){const late=row('late-survivor','迟到的会话');rows.push(late);emit('studio/conversationUpdated',{conversation:late});}};
+   window.studio.invoke=async(method,data)=>{
+    if(method==='conversation.list')return structuredClone(rows);
+    if(method==='conversation.select'){fixture.deleteProbe.selection++;return rows.find(value=>value.id===data.id)||null;}
+    if(method==='conversation.delete')return new Promise((resolve,reject)=>{
+     fixture.deleteProbe.calls.push(data);
+     fixture.deleteProbe.reject=()=>reject(Error('隔离删除拒绝'));
+     const receipt={id:target.id,threadId:target.threadId,provider:target.provider,taskIds:[]};
+     fixture.deleteProbe.publish=()=>emit('studio/conversationDeleted',receipt);
+     fixture.deleteProbe.resolve=()=>{rows=rows.filter(value=>value.id!==target.id);resolve(receipt);};
+    });
+    return prior(method,data);
+   };
+   return window.renderTest('App');
+  },count);
+  const sidebar=page.getByTestId('conversation-sidebar'),history=page.getByRole('dialog',{name:'历史会话',exact:true});
+  if(entry==='history'){
+   await page.getByTestId('open-conversation-history').click();
+   await history.getByText('已归档会话',{exact:true}).click();
+  }
+  const source=entry==='history'?history:sidebar;
+  const trigger=source.getByRole('button',{name:'会话菜单 · 删除样例',exact:true});
+  await trigger.press('ArrowDown');
+  await page.getByRole('menuitem',{name:'删除对话 · 删除样例',exact:true}).press('Enter');
+  const dialog=page.getByRole('dialog',{name:'删除对话',exact:true});
+  const confirm=dialog.getByRole('button',{name:'确认删除',exact:true});
+  const cancel=dialog.getByRole('button',{name:'取消',exact:true});
+  await page.waitForFunction(()=>document.activeElement?.textContent==='取消');
+  const rows=page.locator('.conversation-row .conversation-item');
+  const state=()=>rows.evaluateAll(buttons=>buttons.map(button=>[button.textContent,button.disabled]));
+  await confirm.press('Enter');
+  await page.waitForFunction(()=>window.__test.deleteProbe.calls.length===1);
+  await page.waitForFunction(()=>[...document.querySelectorAll('.conversation-row .conversation-item')].every(button=>button.disabled));
+  assert.equal(await cancel.isDisabled(),true);
+  if(entry==='history')assert.equal(await page.locator('.history-conversations .text-button').evaluate(button=>button.disabled),true);
+  await page.keyboard.press('Escape');await dialog.waitFor();
+  await confirm.evaluate(button=>button.click());
+  await page.evaluate(()=>window.__test.deleteProbe.late());
+  const late=source.getByRole('button',{name:'迟到的会话',exact:true});
+  await late.waitFor();assert.equal(await late.isDisabled(),true);
+  const blocked=await page.evaluate(()=>window.__test.deleteProbe.selection);
+  await late.evaluate(button=>button.click());
+  assert.equal(await page.evaluate(()=>window.__test.deleteProbe.selection),blocked);
+  await page.evaluate(()=>window.__test.deleteProbe.reject());
+  await page.getByRole('alert').filter({hasText:'隔离删除拒绝'}).waitFor();
+  await page.waitForFunction(()=>[...document.querySelectorAll('.conversation-row .conversation-item')].every(button=>!button.disabled));
+  assert((await state()).every(([,disabled])=>!disabled));
+  await confirm.press('Enter');
+  await page.waitForFunction(()=>window.__test.deleteProbe.calls.length===2);
+  await page.evaluate(eventFirst=>{
+   const probe=window.__test.deleteProbe;
+   if(eventFirst)probe.publish();
+   probe.resolve();
+  },eventFirst);
+  await dialog.waitFor({state:'detached'});
+  if(!eventFirst)await page.evaluate(()=>window.__test.deleteProbe.publish());
+  await trigger.waitFor({state:'detached'});
+  const survivors=(await state());
+  assert(survivors.length>=count+1);
+  assert(survivors.every(([label,disabled])=>label!=='删除样例'&&!disabled));
+  assert.deepEqual(await page.evaluate(()=>window.__test.deleteProbe.calls),[{id:'deepseek:delete-owned'},{id:'deepseek:delete-owned'}]);
+ });
  for(const width of [1024,1366])await check(`conversation-group-entry-at-${width}`,async page=>{
   const compact=width<1180;
   await page.setViewportSize({width,height:768});

@@ -258,6 +258,7 @@ test('4548541f: dependency cache keys track dependency inputs and source locks p
   const manifest = path.join(root,'package.json');
   await checkGenerated(({integer, pick, string, index}) => {
     const packageBase = {name:'fixture',dependencies:{example:`1.${integer(0,900)}.0`},scripts:{build:'build fixture',prepare:'prepare fixture'}};
+    fs.writeFileSync(path.join(root,'pnpm-lock.yaml'),`lockfileVersion: '9.0'\n# case ${index}\n`);
     fs.writeFileSync(manifest,JSON.stringify(packageBase));
     const before = dependencyFingerprint(root);
     fs.writeFileSync(manifest,JSON.stringify({...packageBase,version:`8.${index}.0`,scripts:{...packageBase.scripts,build:string(letters)}}));
@@ -265,6 +266,9 @@ test('4548541f: dependency cache keys track dependency inputs and source locks p
     const name=pick(['pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc']);
     fs.writeFileSync(path.join(root,name),`changed-${index}`);
     assert.notEqual(dependencyFingerprint(root), before);
+    const configuration = dependencyFingerprint(root);
+    fs.writeFileSync(manifest,JSON.stringify({...packageBase,scripts:{...packageBase.scripts,prepare:`prepare ${string(letters)}`}}));
+    assert.notEqual(dependencyFingerprint(root), configuration);
     const lock=path.join(root,`source-${index}.lock`), owner={pid:integer(1,9000),phase:'preparing',profile:`fixture-${string(letters)}`};
     publishSourceOwner(lock,owner);
     assert.throws(() => publishSourceOwner(lock,{...owner,phase:'foreign'}),{code:'EEXIST'});

@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import stat
 from pathlib import Path
 from studio_worker.infrastructure.util import contained, digest, leaf, publish_new_file
 
@@ -125,14 +126,30 @@ def import_asset(service,data):
  if folder.resolve()!=folder:raise ValueError('Asset folder must not be a symlink')
  target=folder/(sha[:12]+('-ref-' if mode=='link' else '-')+leaf(source.name))
  if target.exists() or target.is_symlink():raise ValueError('An unregistered target already exists; it will not be overwritten')
- if mode=='link':os.symlink(str(source),str(target))
+ if mode=='link':
+  os.symlink(str(source),str(target))
+  published_link=target.lstat()
  else:
   with source.open('rb') as inp,target.open('xb') as out:shutil.copyfileobj(inp,out,1024*1024)
  if digest(source)!=sha or digest(target)!=sha:raise ValueError('Asset changed during import; unconfirmed output retained for inspection')
  from studio_worker.workspace.private_lineage import propagate
  propagate(service,[str(source)],project['id'])
  if mode=='link' and str(source) not in project['policy']['input_roots']:
-  project['policy']['input_roots'].append(str(source));project=service.store.put('project',project)
+  project['policy']['input_roots'].append(str(source))
+  with service.store.lock:
+   try:
+    project=service.store.put('project',project)
+   except ValueError as error:
+    if str(error).startswith('project_edit_conflict:'):
+     # A stale project edit cannot commit the new linked asset. Release this attempt's link for a fresh retry.
+     try:
+      current_link=target.lstat()
+      if (stat.S_ISLNK(current_link.st_mode) and os.path.samestat(published_link,current_link) and
+          published_link.st_ctime_ns==current_link.st_ctime_ns and target.readlink()==source):
+       target.unlink()
+     except FileNotFoundError:
+      pass
+    raise
  asset={'id':identifier,'project_id':project['id'],'name':source.name,'path':str(target),'source':str(source),'sha256':sha,'role':role,'mode':mode,'validation':{'status':'not_run','scope':'Asset identity only; no format, model or scientific validation'}}
  return service.store.put('workspace-asset',asset)
 

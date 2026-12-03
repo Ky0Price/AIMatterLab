@@ -6,6 +6,8 @@
 
 ## 性能
 
+后台会话删除、链接资产重试与历史属性核对见[第二十八轮验收](aimatterlab-verified-performance-round28.md)。
+
 后台真实删除会话、Worker 重启授权及夹具精简见[第二十七轮验收](aimatterlab-verified-performance-round27.md)。
 
 两个 Worker 重放入口的主键实测及未确认作业的授权反例见[第二十六轮验收](aimatterlab-verified-performance-round26.md)。
