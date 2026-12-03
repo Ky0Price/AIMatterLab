@@ -1,9 +1,10 @@
 """Human-selected, named authoring workspaces. No engine grants or execution."""
+import json
 import os
 import re
 import shutil
 from pathlib import Path
-from studio_worker.infrastructure.util import contained, digest, atomic_json, leaf
+from studio_worker.infrastructure.util import contained, digest, leaf, publish_new_file
 
 LAYOUT=['assets/structures','assets/models','datasets','pygas/definitions','pygas/biases','pygas/analysis','pydyn/inputs','pydyn/runs','gpumd/inputs','gpumd/runs','nep/training','nep/evaluation','hotpp/training','hotpp/evaluation','torchnep/training','reports']
 
@@ -39,21 +40,65 @@ def _describe_workspaces(service, projects):
     assets_by_project[owner].append(asset)
  return views
 
-def create(service,data):
- identifier=leaf(data['id']);name=data['name'];mode=data['asset_mode']
- if not identifier.startswith('workspace-') or not re.fullmatch(r'[a-zA-Z0-9_-]{3,80}',identifier) or not isinstance(name,str) or not name.strip() or len(name)>80 or mode not in ('copy','link'):raise ValueError('Invalid workspace settings')
- previous=next((p for p in service.store.list('project') if p['id']==identifier),None)
- if previous:
-  if not previous.get('studio_workspace') or previous['name']!=name:raise ValueError('Workspace identity already belongs to a different project')
-  return describe(service,previous)
- root=service.root/'projects'/identifier/'inputs'
- if any(p.is_symlink() for p in [root,*root.parents]):raise ValueError('Workspace parent must not be a symlink')
- root.mkdir(parents=True,exist_ok=True)
- if root.resolve()!=root or any(root.iterdir()):raise ValueError('Choose a new empty workspace; existing files will not be replaced')
- for directory in LAYOUT:(root/directory).mkdir(parents=True)
- atomic_json(root/'studio-workspace.json',{'schema_version':1,'name':name,'directories':LAYOUT,'asset_mode':mode})
- project=service.register_project({'id':identifier,'name':name,'authoring_only':True,'studio_workspace':{'schema_version':1,'asset_mode':mode},'policy':{'engines':[],'gpus':[0],'max_seconds':3600,'max_concurrent':1,'input_roots':[str(root)],'environments':[e['id'] for e in service.store.list('environment') if e.get('executables',{}).get('python')],'clusters':[]}})
- return describe(service,project)
+def _creation_directory_identity(root):
+    if not root.is_dir() or root.resolve() != root:
+        raise ValueError('The original workspace directory is unavailable or linked')
+    info = root.stat()
+    return [info.st_dev, info.st_ino]
+
+
+def _save_creation_marker(root, metadata):
+    marker = root / 'studio-workspace.json'
+    if not marker.exists() and not marker.is_symlink():
+        content = json.dumps(metadata, ensure_ascii=False, indent=2)
+        if os.linesep != '\n':
+            content = content.replace('\n', os.linesep)
+        if publish_new_file(marker, lambda output: output.write(content.encode('utf-8')), directory=root.parent):
+            return
+    if marker.is_symlink() or not marker.is_file() or json.loads(marker.read_text(encoding='utf-8')) != metadata:
+        raise ValueError('Workspace metadata differs from the original creation settings')
+
+
+def create(service, data):
+    identifier, name, mode = leaf(data['id']), data['name'], data['asset_mode']
+    if (not identifier.startswith('workspace-') or not re.fullmatch(r'[a-zA-Z0-9_-]{3,80}', identifier) or
+            not isinstance(name, str) or not name.strip() or len(name) > 80 or mode not in ('copy', 'link')):
+        raise ValueError('Invalid workspace settings')
+    store = service.store
+    settings = {'id':identifier, 'name':name, 'asset_mode':mode}
+    with store.lock:
+        if store.db_exists('project', identifier):
+            previous = store.get('project', identifier)
+            if previous['name'] != name or (previous.get('studio_workspace') or {}).get('asset_mode') != mode:
+                raise ValueError('Workspace identity already belongs to a different project or settings')
+            return describe(service, previous)
+        root = _root(service, settings)
+        if store.db_exists('workspace-creation', identifier):
+            original = store.get('workspace-creation', identifier)
+            if any(original[key] != value for key, value in settings.items()):
+                raise ValueError('The original workspace creation used different settings')
+            if _creation_directory_identity(root) != original['directory_identity']:
+                raise ValueError('The original workspace directory changed')
+        else:
+            root.mkdir(parents=True, exist_ok=True)
+            identity = _creation_directory_identity(root)
+            if any(root.iterdir()):
+                raise ValueError('Choose a new empty workspace; existing files will not be replaced')
+            original = store.put('workspace-creation', {**settings, 'directory_identity':identity})
+        for directory in LAYOUT:
+            folder = root / directory
+            if folder.resolve() != folder:
+                raise ValueError('Workspace layout must not use symbolic links')
+            folder.mkdir(parents=True, exist_ok=True)
+        _save_creation_marker(root, {'schema_version':1, 'name':name, 'directories':LAYOUT, 'asset_mode':mode})
+        if _creation_directory_identity(root) != original['directory_identity']:
+            raise ValueError('The original workspace directory changed')
+        project = service.register_project({'id':identifier, 'name':name, 'authoring_only':True,
+            'studio_workspace':{'schema_version':1, 'asset_mode':mode},
+            'policy':{'engines':[], 'gpus':[0], 'max_seconds':3600, 'max_concurrent':1, 'input_roots':[str(root)],
+                      'environments':[e['id'] for e in store.list('environment') if e.get('executables', {}).get('python')],
+                      'clusters':[]}})
+        return describe(service, project)
 
 def import_asset(service,data):
  project=service.store.get('project',data['project_id']);root=_root(service,project)

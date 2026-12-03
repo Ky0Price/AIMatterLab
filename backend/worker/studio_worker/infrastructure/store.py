@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from contextlib import closing, contextmanager, nullcontext
+from itertools import islice
 from pathlib import Path
 from time import monotonic, sleep
 from studio_worker.infrastructure.run_state import RunRevisionConflict, updated_run_state
@@ -119,7 +120,7 @@ class Store:
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, time REAL, data TEXT);
                 """)
                 self._json_extract_supported = self._probe_json_extract()
-                self._ensure_json_indexes()
+                self._roadmap_history_index = self._ensure_json_indexes()
                 self.db.commit()
                 self._migrate()
             except BaseException:
@@ -137,7 +138,7 @@ class Store:
 
     def _ensure_json_indexes(self):
         if not self._json_extract_supported:
-            return
+            return False
         statements = (
             "CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(json_extract(data, '$.status'))",
             "CREATE INDEX IF NOT EXISTS idx_objects_kind_status ON objects(kind, json_extract(data, '$.status'))",
@@ -147,13 +148,17 @@ class Store:
                 json_extract(data,'$.project_id'), json_extract(data,'$.idempotency_key'))
                 WHERE kind='cluster-run' AND json_type(data,'$.project_id')='text'
                   AND json_type(data,'$.idempotency_key')='text'""",
+            """CREATE INDEX IF NOT EXISTS idx_roadmap_task_history ON objects(
+                json_extract(data,'$.task_id'), json_extract(data,'$.confirmed_at') DESC, id)
+                WHERE kind='roadmap-state' AND json_type(data,'$.task_id')='text'""",
         )
         for statement in statements:
             try:
                 self.db.execute(statement)
             except sqlite3.OperationalError:
                 # Older SQLite builds may disallow expression indexes or lack deterministic JSON1 flags.
-                break
+                return False
+        return True
 
     @contextmanager
     def database_access(self):
@@ -314,6 +319,13 @@ class Store:
         else:
             query += " AND json_extract(data,'$.task_id')=? ORDER BY json_extract(data,'$.confirmed_at') DESC"
         with self.database_access():
+            if not active and self._roadmap_history_index and isinstance(task_id, str):
+                rows = self.db.execute("""SELECT id, json_extract(data,'$.confirmed_at') AS confirmed_at
+                    FROM objects WHERE kind='roadmap-state' AND json_type(data,'$.task_id')='text'
+                      AND json_extract(data,'$.task_id')=? ORDER BY confirmed_at DESC""", (task_id,)).fetchall()
+                # The original scan order breaks equal timestamps for existing callers.
+                if not any(left[1] == right[1] for left, right in zip(rows, islice(rows, 1, None))):
+                    return [row[0] for row in rows]
             return [row[0] for row in self.db.execute(query,() if active else (task_id,))]
 
     def run(self, identifier):

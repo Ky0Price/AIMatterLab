@@ -21,6 +21,7 @@ import {workspaceAgentInstructions} from '../../agent/context/agent-settings.mjs
 import {desktopFollowUpQueue} from '../../desktop/platform/follow-up-queue.mjs';
 import {scheduleOwnerId} from '../../desktop/platform/schedule-owner.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
+import ts from 'typescript';
 
 class FakeBridge extends EventEmitter{
  constructor(provider){super();this.provider=provider;this.activeTurns=new Set();this.messages=new Map();this.calls=[];this.approvals=new Map();}
@@ -405,6 +406,39 @@ test('a completed reply cannot reopen or modify its conversation during the next
  assert.deepEqual(f.agents.turnStates().map(state=>state.turnId),['next-turn']);
  emit('turn/completed',{turn:{id:'next-turn',status:'completed'}});
  assert.equal(f.agents.isBusy('codex','alpha'),false);
+});
+
+test('4253231a: cold model tool discovery binds the saved conversation before receiving a tool lease',()=>{
+ const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');
+ const tree=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+ let workerCallback;
+ function locate(node){
+  if(ts.isNewExpression(node)&&node.expression.getText(tree)==='ConversationAgentHub'){
+   const config=node.arguments?.[0];
+   workerCallback=config?.properties?.find(prop=>prop.name?.getText(tree)==='worker')?.initializer?.getText(tree);
+  }
+  ts.forEachChild(node,locate);
+ }
+ locate(tree);assert(workerCallback);
+ return checkGenerated(({integer,pick,index})=>{
+  const provider=pick(['deepseek','qwen','compatible']),sessionId=`session-${index}-${integer(100,999)}`;
+  const context={threadId:`chat-${index}`,projectId:`project-${index}`,taskId:`task-${index}`,environmentId:`env-${index}`,inputRoot:`/fixture/${index}`};
+  const scopes=new McpProviderScopes(),base={url:'http://127.0.0.1:41411',tokens:{mcp:'inert-test-base'}};scopes.bind(base);
+  const terminal={bindProviderContext:(p,value,options)=>scopes.bindContext(p,value,options),
+   providerConnection:(p,id)=>scopes.connection(p,base,id)};
+  const resourceRouting=createAgentResourceRouting({managed:()=>({}),terminal:()=>terminal,worker:{bindProviderContext(){}}});
+  const workflowContext={current:()=>({...context,provider}),sessionId:()=>sessionId};
+  const connect=new Function('resourceRouting','workflowContext',`return (${workerCallback});`)(resourceRouting,workflowContext);
+  const first=connect(provider,sessionId);
+  const authenticate=connection=>scopes.authenticate({pathname:`/providers/${provider}/mcp`,host:'127.0.0.1:41411',authorization:`Bearer ${connection.tokens.mcp}`});
+  const lease=authenticate(first);
+  assert.deepEqual(Object.fromEntries(Object.keys(context).map(key=>[key,lease?.[key]])),context);
+  assert.equal(lease.sessionId,sessionId);
+  scopes.revoke(provider,sessionId);assert.equal(authenticate(first),null);
+  const second=connect(provider,sessionId);
+  assert.deepEqual(second.context,context);assert.notEqual(second.tokens.mcp,first.tokens.mcp);
+  assert.throws(()=>connect(provider,`foreign-${sessionId}`),/no longer belongs/);
+ });
 });
 
 test('tool discovery binds the saved conversation on a cold connect and explicit reconnect',async t=>{

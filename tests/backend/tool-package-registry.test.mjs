@@ -217,6 +217,50 @@ test('46310245: rerouting an unchanged package from a short source always reuses
  });
 }));
 
+test('deep Windows staging preserves the source commit, resource bytes and retained snapshot on registration and relocation',{
+ skip:process.platform!=='win32',timeout:120_000,
+},()=>fixture(async h=>{
+ const original=h.registry.inspect({package_root:h.packageRoot});
+ const originalGit=Object.fromEntries(['config','index','HEAD'].map(name=>[name,fs.readFileSync(path.join(h.repo,'.git',name))]));
+ const moved=path.join(h.root,'moved-source','atlas-package');
+ fs.mkdirSync(path.dirname(moved));fs.cpSync(h.packageRoot,moved,{recursive:true});
+ const checked=new Map();
+ await checkGenerated(({pick})=>{
+  const depth=pick([248,275,310]);
+  const name=`deep-${depth}`;
+  if(!checked.has(depth)){
+   const prefix=path.join(h.root,name,'store-');
+   const tail=path.join('staging','0'.repeat(36),'atlas-package',h.manifest.repository.path);
+   const storeRoot=prefix+'x'.repeat(depth-prefix.length-tail.length-1);
+   assert.equal(path.join(storeRoot,tail).length,depth);
+   const catalog=new Catalog(path.join(h.root,`catalog-${depth}`)),registry=createToolPackageRegistry({catalog,storeRoot});
+   try{
+    const registered=registry.register({package_root:h.packageRoot});
+    const snapshot=path.join(registered.snapshot_root,h.manifest.repository.path);
+    assert.equal(fs.readFileSync(path.join(snapshot,'.git','HEAD'),'utf8').trim(),original.source_commit);
+    assert(!fs.existsSync(path.join(snapshot,'.git','objects','info','alternates')));
+    assert(fs.readdirSync(path.join(storeRoot,'staging')).length===0);
+    const relocated=registry.relocate({package_id:original.package_id,expected_revision:1,package_root:moved});
+    assert.deepEqual(registry.read({package_id:original.package_id}),relocated);
+    const readback=path.join(h.root,`readback-${depth}`,'atlas-package');
+    fs.mkdirSync(path.dirname(readback));fs.cpSync(registered.snapshot_root,readback,{recursive:true,verbatimSymlinks:true});
+    assert.deepEqual(registry.inspect({package_root:readback}),original);
+    checked.set(depth,{registered,relocated});
+   }finally{catalog.db.close();}
+  }
+  const {registered,relocated}=checked.get(depth);
+  for(const record of [registered,relocated]){
+   assert.equal(record.source_commit,original.source_commit);
+   assert.equal(record.package_version,original.package_version);
+   assert.deepEqual(record.files,original.files);
+   assert.equal(record.snapshot_root,registered.snapshot_root);
+  }
+  const file=pick(original.files);
+  assert.equal(sha(fs.readFileSync(path.join(relocated.snapshot_root,file.path))),file.sha256);
+  for(const [key,bytes] of Object.entries(originalGit))assert.deepEqual(fs.readFileSync(path.join(h.repo,'.git',key)),bytes);
+ });
+}));
+
 test('full package relocation preserves version identity and snapshots while list/read never read guidance bodies',()=>fixture(h=>{
  const first=h.registry.register({package_root:h.packageRoot}),moved=path.join(h.root,'moved/atlas-package');fs.mkdirSync(path.dirname(moved));fs.cpSync(h.packageRoot,moved,{recursive:true});const relocated=h.registry.relocate({package_id:'atlas',expected_revision:1,package_root:moved});assert.equal(relocated.package_version,first.package_version);assert.equal(relocated.snapshot_root,first.snapshot_root);assert.equal(relocated.revision,2);
  fs.renameSync(h.packageRoot,h.packageRoot+'-removed');fs.renameSync(moved,moved+'-removed');const read=fs.readFileSync;fs.readFileSync=function(){throw Error('Daily metadata lookup must not open a package resource');};try{assert.equal(h.registry.list()[0].package_version,first.package_version);assert.equal(h.registry.read({package_id:'atlas'}).package_root,moved);}finally{fs.readFileSync=read;}

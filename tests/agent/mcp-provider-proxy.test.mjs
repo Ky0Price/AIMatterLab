@@ -1,4 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import http from 'node:http';import {WorkerClient} from "../../agent/tools/worker-client.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 async function setup(t){
  const calls=[];const upstream=http.createServer(async(req,res)=>{assert.equal(req.headers.authorization,'Bearer worker-mcp');assert.equal(req.url,'/mcp');const chunks=[];for await(const chunk of req)chunks.push(chunk);const body=JSON.parse(Buffer.concat(chunks));calls.push(body);res.end(JSON.stringify({jsonrpc:'2.0',id:body.id,result:body.method==='tools/list'?{tools:[{name:'present_task'}]}:{content:[{type:'text',text:'upstream-science'}]}}));});await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));const w=new WorkerClient();w.upstream='http://127.0.0.1:'+upstream.address().port;w.connection={tokens:{mcp:'worker-mcp',admin:'worker-admin'},transport:'fixture-only'};
  const seen=[];w.setScopedTools([{name:'read_skill_route'}],async(name,args,scope)=>{seen.push({name,args,scope});return {provider:scope.provider};});await w.exposeTools({});
@@ -44,6 +45,20 @@ test('Local tools reporting blocked do not become successful activity cards',asy
  const {w,call}=await setup(t);w.setLocalTools([{name:'search_materials_project'}],async()=>({status:'blocked',message:'No API key',candidates:[]}));
  const result=(await(await call(w.providerConnection('codex'),toolBody('search_materials_project'))).json()).result;assert.equal(result.isError,true);assert.equal(JSON.parse(result.content[0].text).status,'blocked');
 });
+test('fab486ad: generated local validation failures keep the tool operation in not-started state',async t=>{
+ const {w,call,calls}=await setup(t),observed=[];
+ w.setLocalTools([{name:'fixture_local'}],async(name,args)=>{observed.push({name,args});throw Error('Invalid local tool request');});
+ await checkGenerated(async ({index,integer,pick})=>{
+  const provider=pick(['codex','kimi','qwen','deepseek']),args={value:`fixture-${index}`,number:integer(1,999)};
+  const requested={id:index,method:'tools/call',params:{name:'fixture_local',arguments:args}};
+  const response=await call(w.providerConnection(provider),requested),body=await response.json();
+  assert.equal(response.status,200);assert.equal(body.id,index);assert.equal(body.result.isError,true);
+  const failure=JSON.parse(body.result.content[0].text);
+  assert.deepEqual([failure.status,failure.operation_state,failure.automatic_retry],['blocked','not_started',false]);
+  assert.deepEqual(observed.splice(0),[{name:'fixture_local',args}]);assert.deepEqual(calls,[]);
+ });
+});
+
 test('Entering a local handler does not make a validation rejection unconfirmed',async t=>{
  const {w,call,calls}=await setup(t);
  w.setLocalTools([{name:'fixture_local'}],async()=>{throw Error('Invalid local tool request');});

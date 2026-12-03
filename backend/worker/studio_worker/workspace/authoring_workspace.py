@@ -1,10 +1,8 @@
 """Desktop-owned draft workspaces. Never grants calculation authorization."""
 import hashlib
-import os
-import secrets
 import shutil
 from pathlib import Path
-from studio_worker.infrastructure.util import leaf, contained, digest, stable_file_snapshot
+from studio_worker.infrastructure.util import leaf, contained, digest, publish_new_file, stable_file_snapshot
 from studio_worker.tools.engine_contracts import CONTRACTS
 
 def ensure(service, data):
@@ -62,28 +60,18 @@ def ensure(service, data):
 
 def _copy_adopted_file(source, destination, checksum):
     if not destination.exists() and not destination.is_symlink():
-        staged = destination.parent / ('.adopt-' + secrets.token_hex(16))
-        temporary = staged.open('xb')
-        try:
-            with temporary, source.open('rb') as input_file:
-                shutil.copyfileobj(input_file, temporary)
-                temporary.flush()
-                os.fsync(temporary.fileno())
+        def write_copy(output):
+            with source.open('rb') as input_file:
+                shutil.copyfileobj(input_file, output)
+
+        def verify_copy(staged):
             if digest(staged) != checksum:
                 raise ValueError('Draft input changed during adoption')
             if destination.parent.resolve() != destination.parent:
                 raise ValueError('The target project input directory changed during adoption')
-            try:
-                if os.name == 'nt':
-                    # Windows rename, unlike POSIX rename, rejects an existing destination.
-                    os.rename(staged, destination)
-                else:
-                    os.link(staged, destination)
-                return
-            except FileExistsError:
-                pass  # A concurrent writer may have published the same bytes.
-        finally:
-            staged.unlink(missing_ok=True)
+
+        if publish_new_file(destination, write_copy, validate=verify_copy):
+            return
     if (destination.is_symlink() or not destination.is_file() or
             stable_file_snapshot(destination)['sha256'] != checksum):
         raise ValueError('Existing adopted input differs; its contents were preserved')

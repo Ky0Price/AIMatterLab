@@ -18,6 +18,7 @@ import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-co
 import {createConversationActivity} from '../../backend/main/compute/conversation-activity.mjs';
 import {TaskRecords} from '../../agent/sessions/task-records.mjs';
 import {registerManagedRunRecords} from '../../desktop/platform/managed-run-records.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const profile=(id,name)=>({id,kind:'ssh',version:1,name,host:'private-'+id+'.invalid',username:'private-user',port:22,
  ssh_client:'/usr/bin/ssh',distribution:'Private WSL',mode:'interactive',identity_file:'/secret/key',proxy_jump:[],via:[]});
@@ -98,6 +99,22 @@ function fixture(t,options={}){
  return {manager,make,owner,stored,states,profiles,connections,projectSkills,aliases,calls,shells,acquisitions,publish,turn,
   pauseOpen(){openGate=deferred();return openGate;},time:value=>{now=value;}};
 }
+
+test('de1cd3f2: publishing an authenticated SSH resource immediately returns the exact desktop connection receipt',t=>checkGenerated(async ({integer,pick,index})=>{
+ const f=fixture(t),target=pick(['A','B']),profile=f.stored.get(target),connectionId=`prepared-${target}-${index}`;
+ profile.version=integer(2,50);profile.name=`Approved target ${index}`;
+ f.states.set(connectionId,verified(connectionId,profile));
+ const ref={connectionId,profileId:target,profileVersion:profile.version};
+ const [first,retry]=await Promise.all([f.manager.publish(ref),f.manager.publish(ref)]);
+ const resourceId=`ssh:${target}`;
+ assert.deepEqual([first.resourceId,first.connectionId,first.profileId,first.profileVersion],[resourceId,connectionId,target,profile.version]);
+ assert.deepEqual(retry,first);
+ assert.deepEqual(f.manager.snapshot(),[first]);
+ assert.deepEqual(await f.manager.publish(ref),first);
+ const selection=await f.manager.list(f.owner),agentView=selection.resources.find(record=>record.resourceId===resourceId);
+ assert(agentView);assert(!Object.hasOwn(agentView,'connectionId'));
+ assert.deepEqual(f.calls,[]);
+}));
 
 test('desktop record reads work from a hosted service and fence replaced workspaces without a conversation lease',async t=>{
  const id='a'.repeat(64),runtimeId='b'.repeat(20),calls=[],gate=deferred(),entered=deferred();
@@ -348,6 +365,24 @@ test('reconnect verifies a recorded target and capability, unlike a discovery-on
  await assert.rejects(restarted.acquire(plan,{resourceId:'ssh:A'}),/project_grant_required/);
  assert.equal(f.calls.filter(({op})=>op==='open').length,2);
 });
+
+test('711cb9a6: revoking a project while its terminal decision is pending prevents channel dispatch',t=>checkGenerated(async ({pick,index})=>{
+ const rows=new Map(),catalog={get:(kind,id)=>rows.get(kind+id),put:(kind,id,value)=>rows.set(kind+id,value)};
+ const policy=managedProjectAccess({catalog}),entered=deferred(),continuePolicy=deferred();
+ const f=fixture(t,{authorizeTerminal:async(scope,resource)=>{
+  const captured=policy.terminalDecision(scope,resource);
+  entered.resolve();await continuePolicy.promise;return captured;
+ },terminalPolicyRevision:policy.terminalRevision});
+ const target=pick(['A','B']),resource=f.stored.get(target);
+ const concrete={...resource,profileId:target,targetFingerprint:resourceFingerprint(resource)};
+ await f.publish(target);policy.set(f.owner.projectId,concrete,true);
+ f.turn(f.owner,'请用'+resource.name,`property-turn-${index}`);
+ const acquisition=assert.rejects(f.manager.acquire(f.owner,{resourceId:`ssh:${target}`}),/project_grant_required/);
+ await entered.promise;
+ policy.set(f.owner.projectId,concrete,false);continuePolicy.resolve();await acquisition;
+ assert.deepEqual(f.calls.filter(({op})=>op==='open'),[]);assert.equal(f.shells.size,0);
+ assert.equal(f.manager.snapshot().find(row=>row.resourceId===`ssh:${target}`).connectionId,`conn-${target}`);
+}));
 
 test('an awaited terminal authorization cannot outlive explicit project revocation',async t=>{
  const rows=new Map(),catalog={get:(kind,id)=>rows.get(kind+id),put:(kind,id,value)=>rows.set(kind+id,value)};

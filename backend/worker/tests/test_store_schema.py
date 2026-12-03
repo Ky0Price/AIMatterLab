@@ -35,6 +35,40 @@ class StoreSchemaTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unknown environment-observation: missing'):
             store.get('environment-observation', 'missing')
 
+    def test_roadmap_history_index_preserves_selection_and_legacy_timestamp_ties(self):
+        from random import Random
+
+        store = Store(Path(self.tmp.name) / 'roadmap-history')
+        self.addCleanup(store.db.close)
+        if not store._roadmap_history_index:
+            self.skipTest('Requires SQLite expression indexes')
+        original = ("SELECT id FROM objects WHERE kind='roadmap-state' AND json_extract(data,'$.task_id')=? "
+                    "ORDER BY json_extract(data,'$.confirmed_at') DESC")
+        for seed in range(16):
+            with self.subTest(seed=seed):
+                task_id = f'workflow-{seed}'
+                random = Random(seed)
+                times = random.sample(range(100), 12)
+                if seed % 2 == 0:
+                    times[-1] = times[0]
+                rows = [('roadmap-state', {'id': f'{task_id}-{index:03d}', 'task_id': task_id,
+                         'confirmed_at': timestamp, 'status': 'succeeded'}) for index, timestamp in enumerate(times)]
+                rows.append(('roadmap-state', {'id': f'foreign-{seed}', 'task_id': task_id+'-foreign',
+                             'confirmed_at': 1000, 'status': 'running'}))
+                random.shuffle(rows)
+                store.put_many(rows)
+                expected = [row[0] for row in store.db.execute(original, (task_id,))]
+                traced = []
+                store.db.set_trace_callback(traced.append)
+                try:
+                    self.assertEqual(store.roadmap_ids(task_id=task_id), expected)
+                finally:
+                    store.db.set_trace_callback(None)
+                plans = [row[3] for row in store.db.execute('EXPLAIN QUERY PLAN '+traced[0])]
+                self.assertTrue(any('idx_roadmap_task_history' in plan for plan in plans))
+                self.assertEqual(len(traced), 2 if seed % 2 == 0 else 1)
+        self.assertEqual(set(store.roadmap_ids(active=True)), {f'foreign-{seed}' for seed in range(16)})
+
     def test_new_store_records_schema_version_and_reopen_keeps_it(self):
         store = Store(Path(self.tmp.name) / "service")
         self.assertEqual(store.schema_version, SCHEMA_VERSION)

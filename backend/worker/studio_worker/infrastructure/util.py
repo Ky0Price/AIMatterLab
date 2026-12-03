@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import secrets
 import subprocess
 from pathlib import Path
 
@@ -11,6 +12,29 @@ def atomic_json(path, value):
     temp = path.with_suffix(path.suffix + ".tmp")
     temp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(temp, path)
+
+
+def publish_new_file(destination, writer, *, directory=None, validate=None):
+    """Publish a complete file without replacing an existing name."""
+    staged = (directory or destination.parent) / ('.publish-' + secrets.token_hex(16))
+    output = staged.open('xb')
+    try:
+        with output:
+            writer(output)
+            output.flush()
+            os.fsync(output.fileno())
+        if validate is not None:
+            validate(staged)
+        try:
+            if os.name == 'nt':
+                os.rename(staged, destination)  # Windows rename rejects existing targets.
+            else:
+                os.link(staged, destination)
+        except FileExistsError:
+            return False
+        return True
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def digest(path):

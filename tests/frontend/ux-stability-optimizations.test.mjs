@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {agentHarness,conversation,memoryStorage} from '../helpers/agent-hooks.mjs';
 import {createReadingPositions,readingKey} from '../../frontend/features/conversations/reading-position.mjs';
 import {boundJobConversation,createJobConversationLookup} from '../../frontend/app/workspace-shell.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const treeNodes=node=>Array.isArray(node)?node.flatMap(treeNodes):node&&typeof node==='object'?[node,...treeNodes(node.props?.children)]:[];
 
@@ -37,6 +38,28 @@ test('collapsed tool groups hoist workflow and run CTAs and error groups auto-op
   assert.equal(group().props.open,false,'user can manually collapse an auto-opened error group');
  }finally{h.unmount();}
 });
+
+test('58d928e3: following generated chat growth performs one saved-position write and preserves manual reading anchors',()=>checkGenerated(({integer,pick,index})=>{
+ const storage=memoryStorage(),provider=pick(['codex','kimi','qwen','deepseek']);
+ const key=readingKey(provider,`chat-${index}`),turnId=`turn-${index}`,anchor=`message-${index}`;
+ let writes=0,scans=0,top=0;
+ const tracked={getItem:k=>storage.getItem(k),removeItem:k=>storage.removeItem(k),setItem:(k,v)=>{writes++;storage.setItem(k,v);}};
+ const item={dataset:{messageId:anchor,turnId},getBoundingClientRect:()=>({top,bottom:top+12})};
+ const node={scrollTop:0,scrollHeight:1,getBoundingClientRect:()=>{scans++;return {top:0};},
+  querySelectorAll:()=>{scans++;return [item];},scrollTo({top:value}){this.scrollTop=value;}};
+ const positions=createReadingPositions(()=>tracked);
+ for(let part=0,count=integer(2,30);part<count;part++){
+  node.scrollHeight+=integer(1,300);node.scrollTop=node.scrollHeight-integer(0,1);positions.save(key,node,true);
+ }
+ assert.deepEqual([writes,scans],[1,0]);assert.equal(positions.read(key).top,node.scrollTop);
+ const restored=createReadingPositions(()=>tracked);node.scrollTop=0;
+ assert.equal(restored.restore(key,node),true);assert.equal(node.scrollTop,node.scrollHeight);
+ top=integer(0,20);node.scrollTop=integer(40,200);
+ const manual=positions.save(key,node,false);assert.deepEqual([manual.anchor,manual.turnId,manual.offset],[anchor,turnId,top]);
+ positions.save(key,node,false);assert.equal(writes,2);
+ const original=node.scrollTop,offset=integer(1,50);top+=offset;
+ assert.equal(createReadingPositions(()=>tracked).restore(key,node),false);assert.equal(node.scrollTop,original+offset);
+}));
 
 test('reading positions skip DOM anchor queries and repeated storage writes while following latest messages',()=>{
  const storage=memoryStorage();

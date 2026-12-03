@@ -10,6 +10,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import random
+import sqlite3
 import string
 import sys
 import tempfile
@@ -49,6 +50,109 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_042d93c7_named_workspace_import_expands_the_workers_home_and_copies_exact_bytes(self):
+        from studio_worker.server import dispatch
+        from test_input_copies import WorkflowInputCopies
+
+        fixture = WorkflowInputCopies()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        workspace = dispatch(fixture.service, 'POST', '/api/studio-workspace/create',
+                             {'id': 'workspace-property', 'name': 'Copy fixture', 'asset_mode': 'link'}, True)
+        home = fixture.source.parent
+        original_expand = Path.expanduser
+
+        def expand(file):
+            if file.parts and file.parts[0] == '~':
+                return home.joinpath(*file.parts[1:])
+            return original_expand(file)
+
+        with patch.object(Path, 'expanduser', expand):
+            for seed, index, rng in generated():
+                with self.subTest(seed=seed, case=index):
+                    filename = f'{rng.choice(["material", "样本 input", "trajectory"])}-{index}.xyz'
+                    source = fixture.source / filename
+                    content = f'1\nFixture {index} {rng.randint(0,99999)}\nH 0 0 0\n'.encode()
+                    source.write_bytes(content)
+                    saved = dispatch(fixture.service, 'POST', '/api/studio-workspace/import', {
+                        'project_id': workspace['id'], 'source': '~/' + 'old sampling/' + filename, 'mode': 'copy',
+                    }, True)
+                    copy = Path(saved['path'])
+                    self.assertEqual(copy.parent, Path(workspace['root']) / 'assets/structures')
+                    self.assertEqual((saved['source'], saved['sha256'], saved['mode']), (str(source), sha256(content).hexdigest(), 'copy'))
+                    self.assertEqual(copy.read_bytes(), content)
+                    self.assertFalse(copy.is_symlink() or os.path.samefile(source, copy))
+                    self.assertEqual(source.read_bytes(), content)
+                    sources = fixture.service.store.get('project', workspace['id'])['policy']['input_roots']
+                    self.assertEqual(sources, [workspace['root']])
+                    self.assertEqual(fixture.service.store.runs(), [])
+
+    def test_563a8c5e_worker_restores_the_same_runs_when_optional_sqlite_features_fail(self):
+        from studio_worker.infrastructure import store as store_module
+        from test_store_schema import _run
+
+        original_connect = store_module._connect_worker_database
+        with tempfile.TemporaryDirectory() as directory:
+            for seed, index, rng in generated():
+                with self.subTest(seed=seed, case=index):
+                    root = Path(directory) / f'catalog-{index}'
+                    missing_json = rng.choice([False, True])
+                    denied = []
+
+                    def authorize(action, first, second, _database, _trigger):
+                        references_json = action == sqlite3.SQLITE_FUNCTION and second in ('json_extract', 'json_type', 'json_set')
+                        if missing_json and references_json:
+                            denied.append((action, first, second))
+                            return sqlite3.SQLITE_DENY
+                        return sqlite3.SQLITE_OK
+
+                    class NoExpressionIndexes:
+                        def __init__(self, db):
+                            self.db = db
+
+                        def __getattr__(self, name):
+                            return getattr(self.db, name)
+
+                        def check_statement(self, sql):
+                            if 'CREATE INDEX' in sql and 'json_extract' in sql:
+                                denied.append('expression index')
+                                raise sqlite3.OperationalError('non-deterministic functions prohibited in index expressions')
+
+                        def execute(self, sql, *args, **kwargs):
+                            self.check_statement(sql)
+                            return self.db.execute(sql, *args, **kwargs)
+
+                        def executescript(self, sql):
+                            self.check_statement(sql)
+                            return self.db.executescript(sql)
+
+                    def connect(*args, **kwargs):
+                        db = original_connect(*args, **kwargs)
+                        if missing_json:
+                            db.set_authorizer(authorize)
+                            return db
+                        return NoExpressionIndexes(db)
+
+                    records = [{**_run(f'record-{index}-{number}'), 'status': rng.choice(['draft', 'queued', 'running', 'unknown'])}
+                               for number in range(rng.randint(3, 10))]
+                    statuses = rng.sample(['draft', 'queued', 'running', 'unknown'], 2)
+                    with patch.object(store_module, '_connect_worker_database', side_effect=connect):
+                        store = store_module.Store(root)
+                        try:
+                            for record in records:
+                                store.add_run(record)
+                        finally:
+                            store.db.close()
+                        reopened = store_module.Store(root)
+                        try:
+                            expected = [record['id'] for record in records if record['status'] in statuses]
+                            self.assertEqual([row['id'] for row in reopened.runs_by_status(*statuses, ascending=True)], expected)
+                            self.assertEqual([row['id'] for row in reopened.runs_by_status(*statuses)], expected[::-1])
+                            self.assertEqual(reopened.run(records[0]['id']), records[0])
+                        finally:
+                            reopened.db.close()
+                    self.assertTrue(denied)
+
     def test_e549bfc8_ssh_observation_window_reuses_only_safe_receipts_after_eviction(self):
         path = Path(__file__).resolve().parents[3] / 'desktop/platform/terminal-service/python/bridge.py'
         spec = spec_from_file_location('historical_relay', path)
