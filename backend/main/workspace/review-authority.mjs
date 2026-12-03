@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
+import {remember} from './bounded-map.mjs';
 export function stable(value){if(Array.isArray(value))return value.map(stable);if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])]));return value;}
 export const digest=value=>createHash('sha256').update(typeof value==='string'?value:JSON.stringify(stable(value))).digest('hex');
 export function reviewFingerprint(task){return digest({id:task.id,provider:task.provider,threadId:task.threadId,workflowVersion:task.workflowVersion,projectId:task.projectId,parameterRevision:task.parameterRevision,parameters:task.parameters,steps:task.steps,missingFields:task.missingFields||[],authoring:{projectId:task.authoring?.projectId,environmentId:task.authoring?.environmentId,inputRoot:task.authoring?.inputRoot},composition:task.composition,customCv:task.customCv?Object.fromEntries(['id','specSha','codeSha','parametersSha','revision'].map(key=>[key,task.customCv[key]])):null});}
@@ -20,6 +21,22 @@ export function matchesAuthoringSelection(task, selection) {
 
 export function hasTaskBinding(records, task) {
  return !records.deleted(task.provider, task.threadId) && records.bound(task.provider, task.threadId)?.id === task.id;
+}
+
+export function hasAuthoringOwner(records, task, selection) {
+ return !!task.threadId && hasTaskBinding(records, task) && matchesAuthoringSelection(task, selection);
+}
+
+export function nextReviewEpoch(epochs, taskId) {
+ return remember(epochs, taskId, (epochs.get(taskId) || 0) + 1, {max:256});
+}
+
+export function requireConsumerRequest(value, keys, message) {
+ if (!value || typeof value !== 'object' || Array.isArray(value) ||
+     !isDeepStrictEqual(Object.keys(value).sort(), keys.slice().sort()) ||
+     typeof value.taskId !== 'string' || !value.taskId || value.taskId.length > 200) {
+  throw Error(message);
+ }
 }
 
 export function guardedReviewRequests(worker, owner, ownerChangedMessage) {
@@ -47,8 +64,11 @@ export async function readReviewText(call, snapshot, filePath, policy) {
   });
   if (value.path !== filePath || value.binary !== false || typeof value.sha256 !== 'string' ||
       !/^[a-f0-9]{64}$/.test(value.sha256) || !Number.isSafeInteger(value.size) ||
-      value.size < policy.minimumSize || value.size > 2 * 1024 * 1024 || typeof value.text !== 'string' ||
-      !Number.isSafeInteger(value.offset) || value.offset > value.size || !policy.acceptOffset(value, offset)) {
+      value.size < policy.minimumSize || value.size > 2 * 1024 * 1024) {
+   throw Error(policy.invalidMetadata ?? policy.invalidPage);
+  }
+  if (typeof value.text !== 'string' || !Number.isSafeInteger(value.offset) ||
+      value.offset > value.size || !policy.acceptOffset(value, offset)) {
    throw Error(policy.invalidPage);
   }
   const next = {sha256: value.sha256, size: value.size};

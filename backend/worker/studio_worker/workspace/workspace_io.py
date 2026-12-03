@@ -4,7 +4,7 @@ import hashlib
 import os
 import tempfile
 from pathlib import Path
-from studio_worker.infrastructure.util import contained,digest
+from studio_worker.infrastructure.util import contained, digest, publish_new_file, stable_file_snapshot
 
 TEXT={'.py','.json','.yaml','.yml','.in','.txt','.cfg','.xyz','.extxyz','.cif','.pdb','.vasp','.md','.svg','.log','.out'}
 
@@ -50,7 +50,17 @@ def write_input(service,data,admin=False):
   exists=target.exists();old=digest(target) if exists else None;expected=data.get('expected_sha256')
   if expected is not None and (not isinstance(expected,str) or len(expected)!=64 or expected!=old):raise ValueError('Input hash conflict; read the current input and review changes before retrying')
   if exists and old!=sha and not admin and expected is None:raise ValueError('Existing input needs expected_sha256 from read_project_input before replacement')
-  if old!=sha:
+  if old is None:
+   def write_new(stream):
+    os.chmod(stream.name, 0o600)
+    stream.write(encoded)
+
+   if not publish_new_file(target, write_new):
+    # A separate editor may have saved this name after the initial lookup.
+    if target.is_symlink() or not target.is_file() or stable_file_snapshot(target)['sha256']!=sha:
+     raise ValueError('Input hash conflict; read the current input and review changes before retrying')
+    old=sha
+  elif old!=sha:
    fd,temp=tempfile.mkstemp(prefix='.studio-write-',dir=target.parent)
    try:
     with os.fdopen(fd,'wb') as stream:stream.write(encoded)

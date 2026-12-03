@@ -32,7 +32,7 @@ const taskModule=new Function('t',ts.transpileModule(taskModuleSource,{compilerO
 const navigationModules=Object.fromEntries(['frontend/features/workflows/useToolWorkflowNavigation.ts','frontend/api/tool-workflows.ts','frontend/api/compute-resources.ts','frontend/api/studio.ts','frontend/features/ui-customization/useFrontendFsm.ts'].map(file=>[file,ts.transpileModule(fs.readFileSync(new URL('../../'+file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText]));
 // App tests explicitly acknowledge the child guide result; no automatic completion.
 export async function completeComputeGuide(h,connected){const guide=h.find(node=>node.type==='./ComputeConnectionGuide');guide.props.onClose(connected);await h.flush();return guide.props;}
-export function appWorkerHarness({override,storage=memoryStorage(),width=1440,managedResources=[],managedConversations=[]}={}){
+export function appWorkerHarness({override,storage=memoryStorage(),width=1440,managedResources=[],managedConversations=[],confirm=async()=>true}={}){
  const hooks=[],pending=[],listeners=[],calls=[],settings={distribution:'Saved Ubuntu',workerRoot:'~/saved',workerPort:8767,theme:'dark',skillRoots:[]};let cursor=0,dirty=false,tree,disposed=false;
  const notifications=[];
  const toast={show:options=>notifications.push(options),dismiss:()=>{}};
@@ -77,7 +77,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  const require=name=>{
   if(name==='../api/operation-diagnostics')return operationDiagnostics;
   if(name==='../ui/preference-storage')return preferences.exports;
-  if(name==='../ui/ConfirmDialog')return {useConfirm:()=>async()=>true,ConfirmDialog:'./ConfirmDialog'};
+  if(name==='../ui/ConfirmDialog')return {useConfirm:()=>confirm,ConfirmDialog:'./ConfirmDialog'};
   if(name==='../ui/Toast')return {useToast:()=>toast};
   if(name==='../ui/StatusBadge')return {statusLabel:value=>value};
   if(name==='../ui/Button')return {default:'button'};

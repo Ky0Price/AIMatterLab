@@ -27,6 +27,7 @@ from studio_worker.compute.cluster import batch_script, private_copy_rows, resou
 from studio_worker.infrastructure.store import Store
 from studio_worker.tools.adapters import Adapter
 from studio_worker.tools import environment_api
+from studio_worker.tools.declarations import DeclarationError, bind_operation
 from studio_worker.compute.compute_setup import adopt
 from studio_worker.compute.runtime_guides import RuntimeGuides
 import test_compute_setup as setup_fixture
@@ -52,6 +53,43 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_e78c7dd2_declared_inputs_bind_the_staged_name_and_leave_the_source_intact(self):
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                suffix = f'{index}-{rng.randint(100, 999)}'
+                port = f'data-{suffix}'
+                extension = rng.choice(('xyz', 'yaml', 'dat'))
+                staged_name = f'{port}.{extension}'
+                original = f'/fixture/source {index}/acquired-file.{extension}'
+                inputs = {staged_name: original}
+                spec = {'inputs': inputs, 'parameters': {}}
+                declaration = {'tool_id': 'fixture-tool', 'function': {
+                    'entrypoint': 'unused.py',
+                    'inputs': [{'id': port, 'required': True}],
+                    'operation': {'command': ['{python}', '--input', '{' + port + '}']},
+                }}
+                result = bind_operation(declaration, spec, {'executables': {'python': '/fixture/python'}})
+                self.assertEqual(result['argv'], ['/fixture/python', '--input', staged_name])
+                self.assertEqual(spec, {'inputs': {staged_name: original}, 'parameters': {}})
+
+    def test_bde10bbe_list_parameters_preserve_argument_order_and_boundaries(self):
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                values = [rng.choice(('Si', 'Ge', 'N', 2, 20)) for _ in range(rng.randint(2, 8))]
+                argument = 'selection'
+                declaration = {'tool_id': 'fixture-tool', 'function': {
+                    'entrypoint': 'unused.py',
+                    'parameters': [{'id': argument, 'required': True}],
+                    'operation': {'command': ['{python}', '--selection', '{selection}', '--report']},
+                }}
+                spec = {'inputs': {}, 'parameters': {argument: values}}
+                environment = {'executables': {'python': '/fixture/python'}}
+                result = bind_operation(declaration, spec, environment)
+                self.assertEqual(result['argv'], ['/fixture/python', '--selection', *map(str, values), '--report'])
+                declaration['function']['operation']['command'] = ['{python}', '--selection={selection}']
+                with self.assertRaisesRegex(DeclarationError, 'Array parameter cannot be embedded'):
+                    bind_operation(declaration, spec, environment)
+
     @unittest.skipUnless(sys.platform == 'linux', 'Linux SSH relay required')
     def test_eea5bbbf_native_relay_splits_output_below_the_console_carrier_width(self):
         source = Path(__file__).resolve().parents[3] / 'desktop/platform/terminal-service/native-ssh-relay.py'

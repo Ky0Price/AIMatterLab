@@ -9,15 +9,69 @@ import test from 'node:test';
 import ts from 'typescript';
 import {managedToolReadiness} from '../../agent/tools/scientific-tool-readiness.mjs';
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
+import {existingProfile} from '../../backend/main/compute/existing-ssh.mjs';
+import {WorkerClient} from '../../backend/main/compute/worker.mjs';
 import {createManagedComputeIntent,requestsComputeName} from '../../backend/main/compute/managed-compute-intent.mjs';
 import {softwareDocs} from '../../backend/main/tools/public-software-docs.mjs';
 import {discoverSources} from '../../backend/main/tools/source-projects.mjs';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
 import {createConversationDraftTool} from '../../backend/main/workspace/workflow-draft-tool.mjs';
+import {engineContracts} from '../../contracts/tools/engine-contracts.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+test('a0951d1f: importing a saved SSH connection preserves the explicit username and host without connecting',t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'history-ssh-identity-'));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const directory=path.join(home,'.codex'),saved=path.join(directory,'.codex-global-state.json');
+ fs.mkdirSync(directory);
+ return checkGenerated(({index,pick,integer})=>{
+  const port=integer(1024,60000),hostname='fixture-'+index+'.invalid',username='user-'+index;
+  const entry=pick([{hostname,username},{hostname:username+'@'+hostname}]);
+  const ref='connection-'+index;
+  const content=JSON.stringify({'codex-managed-remote-connections':[{hostId:ref,sshPort:port,...entry}]});
+  fs.writeFileSync(saved,content);
+  const profile=existingProfile(home,ref);
+  assert.deepEqual([profile.host,profile.username,profile.port],[hostname,username,port]);
+  assert.equal(fs.readFileSync(saved,'utf8'),content);
+ });
+});
+
+test('78e7d51b: failed worker starts preserve an actionable failure category until an explicit successful retry',()=>checkGenerated(async ({index,integer,pick})=>{
+ const worker=new WorkerClient(),raw='Fixture subprocess details '+index;
+ const [failure,category]=pick([
+  [Object.assign(Error(raw),{code:'ENOENT'}),'wsl_unavailable'],
+  [Object.assign(Error(raw),{stderr:'WSL_E_DISTRO_NOT_FOUND'}),'distribution_not_found'],
+  [Object.assign(Error(raw),{code:'ETIMEDOUT'}),'worker_connection_timeout']
+ ]);
+ const settings={distribution:'Fixture Linux',workerRoot:'/fixture/work',workerPort:integer(10000,30000)};
+ const calls=[];
+ let next=failure;
+ worker.open=async current=>{calls.push(current);if(next)throw next;return {ready:true};};
+ await assert.rejects(worker.connect(settings,null),error=>error===failure);
+ assert.equal(worker.connectionFailure?.code,category);
+ assert.equal(worker.connectionFailure.message.includes(raw),false);
+ assert.deepEqual(calls,[settings]);
+ next=null;
+ assert.deepEqual(await worker.connect(settings,null),{ready:true});
+ assert.equal(worker.connectionFailure,null);
+ assert.deepEqual(calls,[settings,settings]);
+}));
+
+test('f45198a8: newly created workflows offer every engine in the shared contract exactly once',t=>{
+ const records=new TaskRecords(isolatedCatalog(t)(),()=>{});
+ const supported=Object.keys(engineContracts.engines);
+ return checkGenerated(({index,pick})=>{
+  const provider=pick(['codex','kimi','qwen','deepseek','compatible']);
+  const task=records.create({provider,workflowVersion:2,planningMode:true,request:'Fixture review '+index});
+  const options=task.steps.flatMap(step=>step.fields).find(field=>field.key==='engine').options;
+  assert.deepEqual(options,supported);
+  assert.equal(new Set(options).size,supported.length);
+  assert.equal(task.parameters.engine,'');
+ });
+});
 
 test('3146c50a: managed tool readiness is reported for the selected conversation independently of local readiness',()=>{
  const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');

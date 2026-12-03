@@ -157,6 +157,7 @@ test('offline ordinary chat restores before requesting the task inventory, then 
   assert.equal(h.find(node=>node.type==='./Agent').props.sessionSelection.conversation.id,plain.id);
   assert.equal(h.calls.filter(call=>call.method==='task.list').length,0);
   h.find(node=>node.props?.['data-testid']==='navigate-runs').props.onClick();
+  assert.equal(h.calls.filter(call=>call.method==='task.list').length,1,'The accepted navigation starts reading before the destination renders');
   await h.flush();
   assert.equal(h.calls.filter(call=>call.method==='task.list').length,1);
   response.resolve([flow]);await h.flush();
@@ -164,6 +165,69 @@ test('offline ordinary chat restores before requesting the task inventory, then 
   h.find(node=>node.props?.['data-testid']==='navigate-home').props.onClick();await h.flush();
   h.find(node=>node.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();
   assert.equal(h.calls.filter(call=>call.method==='task.list').length,1);
+ }finally{h.unmount();}
+});
+
+test('an immediate task read rejection does not trigger a duplicate on the Jobs commit',()=>checkGenerated(async({index,integer,pick})=>{
+ const storage=memoryStorage(),plain=conversation('deepseek','ordinary-'+index);
+ storage.setItem('studio.conversation',plain.id);
+ const recovery=deferred(),task={id:'flow-'+index,name:'Saved workflow',artifacts:[]};
+ const h=appWorkerHarness({storage,override:(method,data,standard)=>{
+  if(method==='conversation.list')return [plain];
+  if(method==='conversation.select')return plain;
+  if(method==='worker.restore')return {status:'disconnected',checkedAt:1};
+  if(method==='task.list')return requests()===1?Promise.reject(Error('Saved list unavailable')):recovery.promise;
+  return standard(method,data);
+ }});
+ const requests=()=>h.calls.filter(call=>call.method==='task.list').length;
+ const go=page=>h.find(node=>node.props?.['data-testid']==='navigate-'+page).props.onClick();
+ try{
+  await h.flush();
+  assert.equal(requests(),0);
+  go('runs');
+  assert.equal(requests(),1);
+  if(pick([true,false]))await h.flush();
+  for(let i=0,count=integer(1,4);i<count;i++)go('runs');
+  await h.flush();
+  assert.equal(requests(),1);
+  go('home');await h.flush();
+  go('runs');assert.equal(requests(),2);
+  await h.flush();
+  recovery.resolve([task]);await h.flush();
+  assert.equal(requests(),2);
+  assert.deepEqual(h.find(node=>node.type==='./JobsPage').props.tasks,[task]);
+ }finally{h.unmount();}
+}));
+
+test('Jobs waits for approval to leave a modified editor before starting the inventory',async()=>{
+ const storage=memoryStorage(),first=deferred(),second=deferred();
+ storage.setItem('studio.section','editor');
+ let reads=0,confirmations=0;
+ const h=appWorkerHarness({storage,confirm:()=>[first,second][confirmations++].promise,override:(method,data,standard)=>{
+  if(method==='worker.restore')return {status:'disconnected',checkedAt:1};
+  if(method==='task.list'&&++reads===1)return Promise.reject(Error('Saved list unavailable'));
+  return standard(method,data);
+ }});
+ const go=()=>h.find(node=>node.props?.['data-testid']==='navigate-runs').props.onClick();
+ const editor=()=>h.find(node=>node.type==='CodeEditor');
+ try{
+  await h.flush();
+  assert.equal(reads,1);
+  editor().props.onChange('Keep unsaved scientific input');
+  await h.flush();
+  go();await h.flush();
+  assert.equal(confirmations,1);
+  assert.equal(reads,1);
+  first.resolve(false);await h.flush();
+  assert.equal(reads,1);
+  assert.equal(storage.getItem('studio.section'),'editor');
+  assert.equal(editor().props.value,'Keep unsaved scientific input');
+  go();await h.flush();
+  assert.equal(confirmations,2);
+  assert.equal(reads,1);
+  second.resolve(true);await h.flush();
+  assert.equal(reads,2);
+  assert.equal(storage.getItem('studio.section'),'runs');
  }finally{h.unmount();}
 });
 

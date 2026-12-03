@@ -316,6 +316,24 @@ test('observed common locations survive refresh, runtime update and controller r
  assert.equal(f.registry.read(request).registration.locations.workspaces[0].path,'/owned/project');
  const other=f.registry.remember(profile,{...updated,locations:undefined,hostIdentity:{...health.hostIdentity,machineId:'changed-host'}},{status:'ready',count:1});assert.equal(other.registration.locations,undefined);
 });
+
+test('0b3debbf: remembered SSH paths survive partial observations only for the same original host',()=>checkGenerated(({index,integer,pick})=>{
+ const f=fixture();
+ const now=integer(100,900),loginDirectory='/fixture/home-'+index,project=loginDirectory+'/project';
+ const projectId='workflow-'+index,skillsPath=loginDirectory+'/local-skills';
+ const evidence={schemaVersion:1,scope:'remote-observed',loginDirectory,observedAt:now,
+  workspaces:[{path:project,projectId,source:'worker-project'}],skills:[{path:skillsPath,source:'worker-cluster-skill'}]};
+ const tools={status:'ready',count:integer(1,5)};
+ const first=f.registry.remember(profile,{...health,locations:evidence},tools).registration;
+ assert.equal(first.locations?.workspaces[0].path,project);
+ const refresh=pick([health,{...health,locations:{...evidence,observedAt:now+1,workspaces:[],skills:[]}}]);
+ const saved=f.registry.remember(profile,refresh,tools).registration.locations;
+ assert.equal(saved.workspaces[0].path,project);
+ assert.equal(saved.workspaces[0].lastSeenAt,now);
+ assert.equal(saved.skills[0].path,skillsPath);
+ const other={...health,hostIdentity:{...health.hostIdentity,machineId:'another-'+index}};
+ assert.equal(f.registry.remember(profile,other,tools).registration.locations,undefined);
+}));
 test('location records reject traversal and do not accept local skill paths as remote observations',()=>{
  const f=fixture();for(const locations of [{schemaVersion:1,scope:'remote-observed',loginDirectory:'/owned/../other',observedAt:1,workspaces:[],skills:[]},{schemaVersion:1,scope:'local-profile',loginDirectory:'/owned/home',observedAt:1,workspaces:[],skills:[]}])assert.throws(()=>f.registry.remember(profile,{...health,locations},{status:'ready',count:1}),/locations_invalid/);
 });

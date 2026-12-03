@@ -260,7 +260,7 @@ export function App(){
  const [groupDeleteTarget,setGroupDeleteTarget]=useState<{id:string;name:string}|null>(null),[groupDeleting,setGroupDeleting]=useState(false),groupDeletion=useRef(false);
  const [deleteTarget,setDeleteTarget]=useState<Conversation|null>(null),[deleting,setDeleting]=useState(false),conversationDeletion=useRef(false);
  const [agentTasks,setAgentTasks]=useState<any[]>([]),[clusterDraft,setClusterDraft]=useState<any>();
- const taskInventory=useRef<{loaded:boolean;changes:Map<string,any>|null}>({loaded:false,changes:null});
+ const taskInventory=useRef<{loaded:boolean;changes:Map<string,any>|null;startedForJobsNavigation:boolean}>({loaded:false,changes:null,startedForJobsNavigation:false});
  function rememberTask(task:any){
   const changes=taskInventory.current.changes;
   if(changes){changes.delete(task.id);changes.set(task.id,task);}
@@ -528,12 +528,10 @@ export function App(){
   document.addEventListener('pointerdown',noteInput,true);
   document.addEventListener('keydown',handle,true);return()=>{cancelAnimationFrame(interactiveFrame);disposed=true;mounted.current=false;workerHydrationEpoch.current++;workerReady.current=false;finishSettings.current();document.removeEventListener('keydown',handle,true);document.removeEventListener('pointerdown',noteInput,true);};
  },[]);
- const selectedTaskId=selectedConversationRef.current?.taskId;
- useEffect(()=>{
+ function requestTaskInventory(){
   const inventory=taskInventory.current;
-  if(inventory.loaded||inventory.changes||section==='home'&&!worker&&!selectedTaskId)return;
-  // The offline chat home only needs conversations. Preserve changes made while
-  // the first task-consuming view is waiting for its complete saved inventory.
+  if(!mounted.current||inventory.loaded||inventory.changes)return;
+  // Preserve changes made while the first view waits for the saved inventory.
   const changes=new Map<string,any>();
   inventory.changes=changes;
   void invoke<any[]|{rows:[id:string,json:string,workerSourceId?:string|null][]}>('task.list',{encoding:'catalog-json-v1'}).then(response=>{
@@ -545,6 +543,16 @@ export function App(){
    setAgentTasks([...current,...values.filter(task=>!changes.has(task.id))]);
    inventory.loaded=true;
   }).catch(()=>{}).finally(()=>{inventory.changes=null;});
+ }
+ const selectedTaskId=selectedConversationRef.current?.taskId;
+ useEffect(()=>{
+  const inventory=taskInventory.current;
+  if(section===sectionRef.current&&inventory.startedForJobsNavigation){
+   inventory.startedForJobsNavigation=false;
+   if(section==='runs')return;
+  }
+  // An offline ordinary conversation needs no task inventory.
+  if(section!=='home'||worker||selectedTaskId)requestTaskInventory();
  },[section,worker,selectedTaskId]);
  useEffect(()=>{
   document.documentElement.dataset.theme=settings.theme;
@@ -917,9 +925,15 @@ export function App(){
  }
  async function go(id:string,cluster?:ClusterLocation){
   if(sectionRef.current==='editor'&&id!=='editor'&&editorDirtyRef.current&&!await confirmReplace())return false;
-  if(id!==sectionRef.current){rememberWorkspaceScroll();workspacePage.current='';}
+  const changingPage=id!==sectionRef.current;
+  if(changingPage){rememberWorkspaceScroll();workspacePage.current='';taskInventory.current.startedForJobsNavigation=false;}
   setClusterLocation(id==='ssh'?cluster:undefined);
   conversationSelectionSeq.current++;deploymentOpening.current=null;setPrimaryPanel('workspace');openSeq.current++;sectionRef.current=id;setSection(id);setSelected(id.startsWith('task:')?id.slice(5):null);
+  if(id==='runs'&&changingPage&&mounted.current){
+   // The accepted navigation and the inventory read can progress together.
+   taskInventory.current.startedForJobsNavigation=true;
+   requestTaskInventory();
+  }
   return true;
  }
  async function openClusterDraft(id:string){

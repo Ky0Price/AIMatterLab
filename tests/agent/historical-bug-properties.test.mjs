@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {constants} from 'node:fs';
+import {EventEmitter} from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,12 +8,27 @@ import test from 'node:test';
 import {CodexApiBridge} from '../../agent/providers/codex-api.mjs';
 import {ApiModelBridge} from '../../agent/providers/api-model-bridge.mjs';
 import {CodexBridge} from '../../agent/providers/codex.mjs';
+import {AgentHub} from '../../agent/providers/agent-hub.mjs';
 import {createJsonlFramer} from '../../agent/providers/jsonl-frames.mjs';
 import {installedModelCatalog} from '../../agent/providers/model-discovery.mjs';
 import {policyIo} from '../../agent/skills/policy-io.mjs';
 import {COMPUTE_ALIASES_SKILL,ProjectSkills} from '../../agent/skills/project-skills.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
+
+test('4e74c286: observing an active Codex account does not restart or replace its existing connection',()=>checkGenerated(async ({index,pick})=>{
+ const calls=[],codex=new EventEmitter(),process={id:'running-'+index};
+ const account={type:'chatgpt',name:'Fixture account '+index};
+ codex.process=process;
+ codex.start=async()=>{calls.push('start');codex.process={id:'unexpected restart'};};
+ codex.request=async method=>{calls.push(method);return {account};};
+ if(pick([true,false]))codex.starting=Promise.resolve();
+ const hub=new AgentHub({codex,catalog:{get:()=>null},root:'fixture',vault:{get:()=>null},
+  settings:()=>({codexPath:'fixture-local'}),worker:()=>null});
+ assert.deepEqual((await hub.account('codex')).account,account);
+ assert.deepEqual(calls,['account/read']);
+ assert.equal(codex.process,process);
+}));
 
 test('51b9b582: a native JSON-RPC refusal and a missing response carry distinct Codex receipt evidence',()=>checkGenerated(async ({index,integer})=>{
  const bridge=new CodexBridge(),sent=[];
