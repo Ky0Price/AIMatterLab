@@ -5,6 +5,7 @@ import {createComputeProfiles} from '../../backend/main/compute/compute-profiles
 import {createSshConnections} from '../../desktop/platform/terminal-service/ssh-connection.mjs';
 import {createWorkspaceTerminalAuthorization} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
 import {mockTerminalRuntime} from '../helpers/terminal-runtime-fixture.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function fixture(t,{unsupported=false,dropLoginAck=false,dropPrepareAck=false,dropAbort='none',leaseMs=30000,closeConfirmed=true,workspaceCommands=()=>null}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-connection-bridge-')),rows=new Map(),catalog={list:k=>[...rows].filter(([key])=>key.startsWith(k+':')).map(([,v])=>structuredClone(v)),get:(k,id)=>structuredClone(rows.get(k+':'+id)||null),put:(k,id,v)=>rows.set(k+':'+id,structuredClone({...v,id})),remove:(k,id)=>rows.delete(k+':'+id)},profiles=createComputeProfiles({catalog}),draft={kind:'ssh',name:'Fixture',host:'fixture.invalid',username:'fixture',port:2222,mode:'interactive',ssh_client:'/usr/bin/ssh',distribution:'Fixture Linux'},profile=profiles.save({expectedVersion:0,...draft}),sessions=new Map(),processes=[],requests=[];let config,resource=null,resourceRevision=0,context={provider:'codex',threadId:'owned-thread',taskId:'owned-task',projectId:'owned-project',environmentId:'owned-environment',inputRoot:'owned-input'},confirmGate,stateHook,ownerHook;
@@ -96,6 +97,31 @@ test('console reads multiple broker masters without selecting a conversation or 
  assert.equal((await f.bridge.connections.closeExact(original)).closed,true);
  assert.deepEqual(f.requests.find(row=>row.route.endsWith('/close')).body,{profileId:f.profile.id,profileVersion:1});
  assert.equal((await f.bridge.connections.state({connectionId:b.connectionId})).authentication,'verified');
+});
+
+test('13492b25: each SSH inventory can confirm absence only for its own successfully read rows',async t=>{
+ const f=fixture(t),omitted=await f.ready(),listed=await f.ready();
+ const shell=await f.bridge.connections.openShell({connectionId:listed.connectionId,requestId:'property-inventory-shell'});
+ const session=f.sessions.get(shell.id),readSession=session.state,readConnections=f.manager.list,readConnection=f.manager.state;
+ const connections=readConnections().connections.filter(row=>row.connectionId===listed.connectionId);
+ try{
+  await checkGenerated(async ({pick,index})=>{
+   const connectionListWorks=pick([true,false]),sessionListWorks=pick([true,false]),stateWorks=pick([true,false]);
+   f.manager.list=()=>({connections:connectionListWorks?connections:[null]});
+   f.manager.state=stateWorks?readConnection:()=>{throw Error(`Fixture state unavailable ${index}`);};
+   if(sessionListWorks)f.sessions.delete(shell.id);
+   else {f.sessions.set(shell.id,session);session.state=()=>{throw Error(`Fixture shell inventory unavailable ${index}`);};}
+   const inventory=await f.bridge.consoleInventory();
+   assert.equal(inventory.complete,connectionListWorks&&sessionListWorks);
+   const missingMaster=inventory.connections.find(row=>row.connectionId===omitted.connectionId);
+   const knownMaster=inventory.connections.find(row=>row.connectionId===listed.connectionId);
+   const missingShell=inventory.sessions.find(row=>row.sessionId===shell.id);
+   assert.equal(!!missingMaster.missing,connectionListWorks);
+   assert.equal(!!missingShell.missing,sessionListWorks);
+   assert.equal(!!knownMaster.missing,false);
+   if(!connectionListWorks||!stateWorks)assert.equal(knownMaster.verified,false);
+  });
+ }finally{f.manager.list=readConnections;f.manager.state=readConnection;session.state=readSession;f.sessions.set(shell.id,session);}
 });
 
 test('console distinguishes confirmed absence from failed inventory and connection state reads',async t=>{

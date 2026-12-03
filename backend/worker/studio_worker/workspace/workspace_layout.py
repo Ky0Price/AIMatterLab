@@ -13,8 +13,31 @@ def _root(service,project):
  return root
 
 def describe(service,project):
- if not project.get('studio_workspace'):raise ValueError('A registered AIMatterLab workspace is required')
- return {'id':project['id'],'name':project['name'],'root':str(_root(service,project)),'directories':LAYOUT,'asset_mode':project['studio_workspace']['asset_mode'],'assets':service.store.list('workspace-asset') and [a for a in service.store.list('workspace-asset') if a['project_id']==project['id']]}
+ return _describe_workspaces(service, (project,))[0]
+
+
+def list_workspaces(service):
+ projects = (project for project in service.store.list('project') if project.get('studio_workspace'))
+ return _describe_workspaces(service, projects)
+
+
+def _describe_workspaces(service, projects):
+ views = []
+ assets_by_project = {}
+ for project in projects:
+  if not project.get('studio_workspace'):
+   raise ValueError('A registered AIMatterLab workspace is required')
+  identifier = project['id']
+  root = _root(service, project)
+  views.append({'id': identifier, 'name': project['name'], 'root': str(root), 'directories': LAYOUT,
+                'asset_mode': project['studio_workspace']['asset_mode'],
+                'assets': assets_by_project.setdefault(identifier, [])})
+ if assets_by_project:
+  for asset in service.store.list('workspace-asset'):
+   owner = asset['project_id']
+   if isinstance(owner, str) and owner in assets_by_project:
+    assets_by_project[owner].append(asset)
+ return views
 
 def create(service,data):
  identifier=leaf(data['id']);name=data['name'];mode=data['asset_mode']

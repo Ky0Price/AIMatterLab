@@ -143,6 +143,10 @@ class Store:
             "CREATE INDEX IF NOT EXISTS idx_objects_kind_status ON objects(kind, json_extract(data, '$.status'))",
             "CREATE INDEX IF NOT EXISTS idx_objects_kind_source ON objects(kind, json_extract(data, '$.sourceId'))",
             "CREATE INDEX IF NOT EXISTS idx_objects_kind_schedule ON objects(kind, json_extract(data, '$.scheduleId'))",
+            """CREATE INDEX IF NOT EXISTS idx_cluster_run_request ON objects(
+                json_extract(data,'$.project_id'), json_extract(data,'$.idempotency_key'))
+                WHERE kind='cluster-run' AND json_type(data,'$.project_id')='text'
+                  AND json_type(data,'$.idempotency_key')='text'""",
         )
         for statement in statements:
             try:
@@ -324,6 +328,28 @@ class Store:
             row = self.db.execute("SELECT data FROM runs WHERE project=? AND key=?",
                                   (project, key)).fetchone()
         return json.loads(row[0]) if row else None
+
+    def cluster_run_by_key(self, project, key):
+        def matches(value):
+            return value["project_id"] == project and value.get("idempotency_key") == key
+
+        # Older SQLite JSON readers can truncate a string at NUL, and binding
+        # text cannot encode lone surrogates. Keep exact Python equality there.
+        if self._json_extract_supported and all(
+            isinstance(value, str) and "\0" not in value and not any(0xd800 <= ord(ch) <= 0xdfff for ch in value)
+            for value in (project, key)
+        ):
+            with self.database_access():
+                rows = self.db.execute("""SELECT data FROM objects
+                    WHERE kind='cluster-run' AND json_type(data,'$.project_id')='text'
+                      AND json_type(data,'$.idempotency_key')='text'
+                      AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.idempotency_key')=?""",
+                    (project, key)).fetchall()
+            candidates = [value for (raw,) in rows if matches(value := json.loads(raw))]
+            if len(candidates) < 2:
+                return candidates[0] if candidates else None
+        # Keep the old first-match selection for pre-existing duplicate rows.
+        return next((value for value in self.list("cluster-run") if matches(value)), None)
 
     def runs(self):
         with self.database_access():

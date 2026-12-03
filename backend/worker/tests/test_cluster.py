@@ -1,4 +1,4 @@
-import base64,io,json,re,shlex,sys,tarfile,tempfile,unittest
+import base64,io,json,random,re,shlex,sys,tarfile,tempfile,unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from studio_worker.service import Service
@@ -388,6 +388,42 @@ class ClusterLifecycle(unittest.TestCase):
     def test_idempotent_and_conflict(self):
         a=self.cluster.prepare(self.spec());b=self.cluster.prepare(self.spec());self.assertEqual(a["id"],b["id"])
         with self.assertRaises(ValueError):self.cluster.prepare(self.spec(name="different"))
+
+    def test_prepare_replay_matches_original_selection_across_legacy_and_indexed_histories(self):
+        store = self.service.store
+        rng = random.Random(869640891)
+        route = '/api/cluster/prepare'
+        for case in range(48):
+            key = f'case-{case}-{rng.randrange(1 << 24)}' + ('', '研究🔬', '\0suffix')[case % 3]
+            with self.subTest(case=case):
+                request = self.spec(idempotency_key=key)
+                original = dispatch(self.service, 'POST', route, {'spec': request}, False)
+                raw = self.cluster.raw(original['id'])
+                fixtures = [{**raw, 'id': f'u-{case}', 'project_id': 'another-project'},
+                            {**raw, 'id': f'v-{case}', 'idempotency_key': key + '\0different'}]
+                if case // 3 % 3 == 0:
+                    fixtures.append({**raw, 'id': f'a-{case}'})
+                if case // 3 % 3 == 1:
+                    fixtures.append({**raw, 'id': f'm-{case}', 'idempotency_key': None})
+                rng.shuffle(fixtures)
+                store.put_many([('cluster-run', fixture) for fixture in fixtures])
+                matching = next(run for run in store.list('cluster-run')
+                                if run['project_id'] == self.project['id'] and run.get('idempotency_key') == key)
+                expected = self.cluster.run(matching['id'])
+                original_support = store._json_extract_supported
+                try:
+                    for json_support in (original_support, False):
+                        store._json_extract_supported = json_support
+                        self.assertEqual(dispatch(self.service, 'POST', route, {'spec': request}, False), expected)
+                        with self.assertRaisesRegex(ValueError, 'Idempotency conflict'):
+                            dispatch(self.service, 'POST', route, {'spec': {**request, 'name': 'changed'}}, False)
+                finally:
+                    store._json_extract_supported = original_support
+        surrogate = {**raw, 'id': 'legacy-surrogate', 'idempotency_key': 'legacy-\ud800'}
+        store.put('cluster-run', surrogate)
+        self.assertEqual(store.cluster_run_by_key(self.project['id'], surrogate['idempotency_key']), surrogate)
+        self.assertFalse(FakeSSH.calls)
+
     def test_resource_and_cluster_authorization(self):
         with self.assertRaises(PermissionError):self.cluster.prepare(self.spec(resources={"cpus":65,"queue":"fixture"}))
         self.project["policy"]["clusters"]=[];self.service.store.put("project",self.project)

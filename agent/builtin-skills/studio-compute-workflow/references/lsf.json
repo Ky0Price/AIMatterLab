@@ -58,61 +58,69 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "b7eb79f1fa628041850360be7d27e085c5740793e0b096a224388c27ac84bc1f",
-        "bytes": 109586,
+        "sha256": "b15fce8ad009808d02c79dfd5125d7e0513435df6b9613ed30a0eeb6bbfd28ce",
+        "bytes": 108942,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
           [
-            283,
-            299
+            271,
+            287
           ],
           [
-            301,
-            343
+            289,
+            331
           ],
           [
-            437,
-            478
+            425,
+            466
           ],
           [
-            614,
-            718
+            602,
+            706
           ],
           [
-            783,
-            824
+            771,
+            812
           ],
           [
-            1158,
-            1192
+            963,
+            988
           ],
           [
-            1208,
-            1268
+            1022,
+            1030
           ],
           [
-            1269,
-            1420
+            1148,
+            1182
           ],
           [
-            1422,
-            1500
+            1198,
+            1258
           ],
           [
-            1502,
-            1563
+            1259,
+            1410
           ],
           [
-            1690,
-            1737
+            1412,
+            1490
           ],
           [
-            1764,
-            1788
+            1492,
+            1553
+          ],
+          [
+            1680,
+            1727
+          ],
+          [
+            1754,
+            1778
           ]
         ],
-        "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes the request-owned poll token and the locked observation result.",
+        "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes exact project/key draft replay, the private-source copy gate, the request-owned poll token and the locked observation result.",
         "observed_on": "2026-12-03"
       },
       {

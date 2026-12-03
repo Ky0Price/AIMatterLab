@@ -10,7 +10,7 @@ import {fixtureControlModule,fixtureDisclosure,fixtureNotice,loadFrontendI18n} f
 
 // Executes current component sources and their session store with deterministic
 // hooks; DOM/native interaction is covered separately by the browser cases.
-export function workflowExperienceEnvironment(invoke=async()=>{throw Error('Unexpected IPC');}){
+export function workflowExperienceEnvironment(invoke=async()=>{throw Error('Unexpected IPC');},timers={setTimeout,clearTimeout}){
  const modules=new Map();let active;
  const toasts=[],dismissedToasts=new Set();
  const toast={show:options=>toasts.push(options),dismiss:id=>dismissedToasts.add(id)};
@@ -44,7 +44,8 @@ export function workflowExperienceEnvironment(invoke=async()=>{throw Error('Unex
    if(name.startsWith('.')){const candidate=path.resolve(path.dirname(filename),name.endsWith('.mjs')?name:name+'.ts');if(fs.existsSync(candidate))return load(candidate);}
    return {default:name};
   };
-  new Function('require','module','exports','localStorage','window',compiled)(require,module,module.exports,storage,window);return module.exports;
+  new Function('require','module','exports','localStorage','window','setTimeout','clearTimeout',compiled)(
+   require,module,module.exports,storage,window,timers.setTimeout,timers.clearTimeout);return module.exports;
  }
  const all=node=>Array.isArray(node)?node.flatMap(all):!node||typeof node!=='object'?[]:[node,...all(node.props?.children)];
  const text=node=>Array.isArray(node)?node.map(text).join(''):node==null||typeof node==='boolean'?'':typeof node==='object'?text(node.props?.children):String(node);

@@ -46,6 +46,40 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_ff7353ff_cluster_validation_keeps_a_mismatched_gpumd_input_in_draft(self):
+        from test_cluster import ClusterLifecycle, FakeSSH
+
+        fixture = ClusterLifecycle()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        profile = fixture.cluster.register({'name': 'GPUMD property fixture', 'scheduler': 'lsf',
+            'target': 'fixture@example.test', 'port': 22, 'ssh_client': '/usr/bin/ssh',
+            'remote_root': '/tmp/studio-fixture', 'queue': 'fixture',
+            'environment': {'executables': {'python': '/usr/bin/python3', 'gpumd': '/usr/bin/python3'}}})
+        fixture.project['policy']['clusters'].append(profile['id'])
+        fixture.service.register_project(fixture.project)
+        (fixture.inputs / 'model.xyz').write_text('1\nfixture\nH 0 0 0\n', encoding='utf-8')
+        (fixture.inputs / 'nep.txt').write_text('fixture potential\n', encoding='utf-8')
+        files = {name: str(fixture.inputs / name) for name in ('run.in', 'model.xyz', 'nep.txt')}
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index):
+                temperature, steps, timestep = rng.randint(120, 1200), rng.randint(50, 15000), rng.choice([.25, .5, 1, 2])
+                (fixture.inputs / 'run.in').write_text(
+                    f'potential nep.txt\ntime_step {timestep}\nensemble nvt_mttk temp {temperature} {temperature} tperiod 100\nrun {steps}\n',
+                    encoding='utf-8')
+                parameters = {'temperature': temperature, 'steps': steps, 'time_step_fs': timestep}
+                spec = fixture.spec(engine='gpumd.md', cluster_id=profile['id'], inputs=files, parameters=parameters)
+                good = fixture.cluster.prepare({**spec, 'idempotency_key': f'good-{index}'})
+                self.assertEqual(fixture.cluster.validate(good['id'])['status'], 'ready')
+                wrong = rng.choice(list(parameters))
+                bad = fixture.cluster.prepare({**spec, 'idempotency_key': f'bad-{index}',
+                    'parameters': {**parameters, wrong: parameters[wrong] + 1}})
+                reason = 'Declared temperature differs' if wrong == 'temperature' else 'differs from run.in: ' + wrong
+                with self.assertRaisesRegex(ValueError, reason):
+                    fixture.cluster.validate(bad['id'])
+                self.assertEqual(fixture.cluster.run(bad['id'])['status'], 'draft')
+                self.assertEqual(FakeSSH.calls, [])
+
     def test_421e0c27_bootstrap_starts_the_verified_runtime_instead_of_inheriting_login_directory(self):
         source = Path(__file__).resolve().parents[1] / 'bootstrap.py'
         syntax = ast.parse(source.read_text(encoding='utf-8'))

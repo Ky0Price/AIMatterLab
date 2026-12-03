@@ -285,11 +285,11 @@ def dispatch(service, method, path, data, admin=False):
     if path in ('/api/studio-workspace/create','/api/studio-workspace/read','/api/studio-workspace/import','/api/studio-workspace/retain'):
         if method!='POST':raise ValueError('Use typed workspace POST actions')
         if not admin:raise PermissionError('Only the desktop can choose workspaces or import assets')
-        from studio_worker.workspace.workspace_layout import create,describe,import_asset,retain_inputs
+        from studio_worker.workspace.workspace_layout import create,describe,import_asset,list_workspaces,retain_inputs
         if path.endswith('/create'):return create(service,data)
         if path.endswith('/import'):return import_asset(service,data)
         if path.endswith('/retain'):return retain_inputs(service,data)
-        return describe(service,service.store.get('project',data['project_id'])) if data.get('project_id') else [describe(service,p) for p in service.store.list('project') if p.get('studio_workspace')]
+        return describe(service,store.get('project',data['project_id'])) if data.get('project_id') else list_workspaces(service)
     if path=="/api/source-projects":
         if not admin:raise PermissionError("Only desktop can register authoring sources")
         from studio_worker.tools.source_projects import inspect_source

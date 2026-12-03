@@ -19,22 +19,10 @@ from pathlib import Path
 from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES
 from studio_worker.infrastructure.run_state import RunIdempotencyConflict, RunRevisionConflict, require_run_revision, updated_run_state
 from studio_worker.infrastructure.util import atomic_json, contained, digest, leaf
-from studio_worker.workspace.private_lineage import current_rows
+from studio_worker.workspace.private_lineage import current_rows, private_copy_rows
 from studio_worker.compute.bound_cluster import COMPUTE_CHECK, bound_batch_body, confinement_source, invocation, job_root, private_engine
 from studio_worker.compute.run_rejection import run_preflight
 
-
-def private_copy_rows(rows, local_paths, runs, root):
-    """Rows whose owned project/run directories or exact paths this run selects."""
-    selected = []
-    for row in rows:
-        own = Path(root) / 'projects' / str(row['project_id']) / 'inputs'
-        directories = [own, *[Path(run['directory']) for run in runs if run['project_id'] == row['project_id']]]
-        exact = {Path(value).resolve() for value in row.get('paths', [])}
-        if any(source in exact or any(source == base or base in source.parents for base in directories)
-               for source in local_paths):
-            selected.append(row)
-    return selected
 
 TOKEN = re.compile(r"^[A-Za-z0-9_.@:/+-]+$")
 LSF_QUEUE_TOKEN = re.compile(r"^[A-Za-z0-9_.@:/+!-]+$")
@@ -988,7 +976,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
         if not isinstance(key, str) or not 1 <= len(key) <= 128:
             raise ValueError("Bounded idempotency key required")
         fingerprint = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
-        previous = next((r for r in self.store.list("cluster-run") if r["project_id"] == spec["project_id"] and r.get("idempotency_key") == key), None)
+        previous = self.store.cluster_run_by_key(spec["project_id"], key)
         if previous:
             if previous["request_hash"] != fingerprint:
                 raise RunIdempotencyConflict("Idempotency conflict: key already used for a different request")
@@ -1036,7 +1024,9 @@ print('__STUDIO_JSON__'+json.dumps(out))
         for name in local_inputs.keys() & inherited.keys():
             source, asset = inherited[name]
             local_paths.extend((source, Path(asset["source"])))
-        if private_copy_rows(current_rows(self.service),local_paths,self.store.runs(),self.service.root):raise ValueError('Private custom CV source cannot be copied to a remote task before a remote access contract is implemented')
+        lineage = current_rows(self.service)
+        if lineage and private_copy_rows(lineage, local_paths, self.store.runs(), self.service.root):
+            raise ValueError('Private custom CV source cannot be copied to a remote task before a remote access contract is implemented')
         identifier = secrets.token_hex(12)
         directory = self.service.root / "cluster-runs" / identifier
         (directory/"simulation").mkdir(parents=True)

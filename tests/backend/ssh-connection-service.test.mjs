@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import {prepareSshServiceResources} from '../../backend/main/compute/ssh-service-resources.mjs';
 import {connectionServiceFixture as fixture} from '../helpers/ssh-connection-service-fixture.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 test('new service setup verifies an authenticated connection, never borrows shell ownership, and grants nothing implicitly',async t=>{
  const f=fixture(t),s=await f.connect();assert.equal(s.schemaVersion,2);assert.equal(s.connectionId,'A');assert.equal(s.workflowReady,true);assert.equal(s.operator,'human');assert.equal(s.sessionId,undefined);assert.equal(s.terminalAccess,undefined);assert.equal(f.calls[0].open.ownerEpoch,undefined);assert.equal(f.worker.identity.version,3);assert.equal(f.worker.connection.transport,'ssh-connection');assert.equal(f.grant().operator,'agent');assert.equal(f.registration.read({profileId:'profile-A',profileVersion:1}).status,'configured');
@@ -322,6 +323,23 @@ test('selecting a hosted service tolerates observation refresh but rejects regis
   });
  }
 });
+
+test('d282b65e: a delayed health reply cannot overwrite a newer SSH service registration',t=>checkGenerated(async ({integer,pick})=>{
+ const f=fixture(t),original=await f.connect(),profile=f.profile('A');
+ const ref={profileId:profile.id,profileVersion:profile.version};
+ f.grant();
+ const gate=f.delayHealth(),pending=f.service.check({connectionId:'A',attemptId:original.attemptId});
+ await gate.started;
+ const saved=pick([true,false])?f.registration.markMaintenance(profile,'namespace_unsafe'):
+  f.registration.remember(profile,{...f.health('A'),port:integer(26000,49000)},{status:'ready',count:integer(1,20)});
+ gate.release();
+ const receipt=await pending;
+ assert.equal(receipt.workflowReady,false);
+ assert.deepEqual(f.registration.read(ref),saved);
+ assert.equal(f.service.hasCurrentGrant('codex'),false);
+ assert.equal(f.bases.get('A').authentication,'verified');
+ assert(!f.calls.some(call=>call.close));
+}));
 
 test('an attached worker health check cannot overwrite concurrent maintenance or a replacement registration',async t=>{
  for(const change of ['maintenance','replacement']){

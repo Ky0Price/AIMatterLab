@@ -406,6 +406,55 @@ class WorkspaceLayout(unittest.TestCase):
                 self.call(action, {}, admin=False)
         self.assertEqual(self.s.store.list('project'), [])
 
+    def test_workspace_list_reads_one_asset_snapshot_in_exact_owner_and_store_order(self):
+        from random import Random
+        from unittest.mock import patch
+
+        store = self.s.store
+        with patch.object(store, 'list', wraps=store.list) as read:
+            self.assertEqual(self.call('read', {}), [])
+            self.assertNotIn(('workspace-asset',), [call.args for call in read.call_args_list])
+
+        identities = ['workspace-prefix-more', 'workspace-empty', 'workspace-prefix', 'workspace-sole']
+        for identity in identities:
+            self.call('create', {'id': identity, 'name': f'工作区 {identity}', 'asset_mode': 'copy'})
+        ordinary = 'ordinary-project'
+        self.s.register_project({'id': ordinary, 'name': 'Unlisted project',
+                                 'policy': {'engines': [], 'input_roots': [str(self.s.root)]}})
+        source = _s4_Path(self.tmp.name) / 'same-source.xyz'
+        source.write_text('1\nfixture\nH 0 0 0\n')
+        for owner in ('workspace-prefix', 'workspace-prefix-more'):
+            self.call('import', {'project_id': owner, 'source': str(source), 'role': 'structure', 'mode': 'copy'})
+
+        random = Random(468)
+        owners = [identities[0], identities[2], identities[3], ordinary, 'missing-project']
+        for index in random.sample(range(48), 48):
+            asset = {'id': f'asset-{index:03d}', 'project_id': random.choice(owners), 'position': index}
+            store.put('workspace-asset', asset)
+        rows = store.list('workspace-asset')
+        projects = [row['id'] for row in store.list('project') if row.get('studio_workspace')]
+        before = store.db.total_changes
+        with patch.object(store, 'list', wraps=store.list) as read:
+            workspaces = self.call('read', {})
+            self.assertEqual([call.args for call in read.call_args_list].count(('workspace-asset',)), 1)
+        self.assertEqual([workspace['id'] for workspace in workspaces], projects)
+        for workspace in workspaces:
+            identity = workspace['id']
+            self.assertEqual(workspace['assets'], [asset for asset in rows if asset['project_id'] == identity])
+            with patch.object(store, 'list', wraps=store.list) as read:
+                self.assertEqual(self.call('read', {'project_id': identity}), workspace)
+                self.assertEqual([call.args for call in read.call_args_list].count(('workspace-asset',)), 1)
+        self.assertEqual(store.db.total_changes, before)
+
+    def test_workspace_reads_reject_a_replaced_root_in_single_and_list_views(self):
+        workspace = self.create()
+        root = _s4_Path(workspace['root'])
+        kept = root.rename(root.with_name('original-inputs'))
+        root.symlink_to(kept, target_is_directory=True)
+        for request in ({'project_id': workspace['id']}, {}):
+            with self.assertRaisesRegex(ValueError, 'Workspace must not use a symlink root'):
+                self.call('read', request)
+
     def test_copy_deduplicates_and_links_remain_links_with_exact_file_grants(self):
         w = self.create()
         source = _s4_Path(self.tmp.name) / 'atoms.xyz'
