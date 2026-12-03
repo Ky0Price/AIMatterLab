@@ -91,6 +91,21 @@ async function prepared(){const f=fixture(),seen=[];let run=null;const original=
  return original(method,target,args);
  };const view=await viewed(f);await f.service.confirm({taskId:'task',snapshotId:view.snapshotId},{});saveDeployment(f.records,{taskId:'task',value:config},f.service);return {f,seen,prepare:()=>prepareDeployment(f.records,f.worker,{taskId:'task'},f.service),run:()=>run};}
 
+
+test('1fcba1fb: a changed local review selection stops a pending execution before submit',()=>checkGenerated(async ({pick})=>{
+ const {f,seen,prepare}=await prepared(),run=await prepare(),start=seen.length;
+ const change=pick(['/api/run/status','/api/run/validate']),request=f.worker.request.bind(f.worker);
+ f.worker.request=async(method,target,args)=>{
+  const value=await request(method,target,args);
+  if(target===change)f.switch();
+  return value;
+ };
+ const value={taskId:'task',artifactId:run.id,inputReceipt:f.task().deployment.prepared.inputIdentity,runChecks:true};
+ const [outcome]=await Promise.allSettled([executeTask(f.records,f.worker,value,f.service)]);
+ assert.equal(seen.slice(start).includes('/api/run/submit'),false);
+ assert.equal(outcome.status,'rejected');
+}));
+
 test('Candidate same-task independent human receipt prepares exact real-reader snapshots but does not auto-validate/submit',async()=>{const {f,seen,prepare}=await prepared(),before=clone(f.task().review),run=await prepare();assert.equal(run.status,'draft');assert.deepEqual(seen,['/api/runs/prepare']);assert.equal(f.task().deployment.prepared.reviewAuthority.kind,'local-human');assert.equal(f.task().deployment.prepared.localInputLineage.length,3);assert.deepEqual(f.task().review,before);});
 test('Candidate execution retains full input receipt, actual target validation then submit, AI status remains independent',async()=>{const {f,seen,prepare}=await prepared(),run=await prepare();await assert.rejects(executeTask(f.records,f.worker,{runChecks:true,taskId:'task',artifactId:run.id,inputReceipt:'wrong'},f.service),/actual input snapshots/);assert.deepEqual(seen,['/api/runs/prepare']);const receipt=f.task().deployment.prepared.inputIdentity;const result=await executeTask(f.records,f.worker,{runChecks:true,taskId:'task',artifactId:run.id,inputReceipt:receipt},f.service);assert.equal(result.status,'queued');assert.deepEqual(seen,['/api/runs/prepare','/api/run/status','/api/run/validate','/api/run/status','/api/run/submit']);assert.equal(f.task().review.status,'not_run');});
 test('Optional review does not authorize a foreign runtime outside current project policy',async()=>{const {f,seen}=await prepared();saveDeployment(f.records,{taskId:'task',value:{...config,targetId:'foreign-env'}},f.service);const worker={...f.worker,request:(method,route,args)=>route==='/api/projects'?Promise.resolve([{id:'authoring',policy:{engines:['pygas.build'],environments:['env'],gpus:[0],max_seconds:60,max_concurrent:1}}]):f.worker.request(method,route,args)};await assert.rejects(prepareActualDeployment(f.records,worker,{taskId:'task'},f.service),/环境|授权|environment/);assert.equal(seen.length,0);});

@@ -17,6 +17,23 @@ import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 
+
+test('5773d2fc: closing the login flow cancels the exact pending Codex request once',()=>checkGenerated(async ({index,integer})=>{
+ const codex=new EventEmitter(),calls=[],loginId='fixture-login-'+index+'-'+integer(100,999);
+ codex.process={};
+ codex.request=async(method,params)=>{calls.push([method,params]);return {status:'canceled'};};
+ const hub=new AgentHub({codex,root:'fixture',catalog:{get:()=>null},vault:{get:()=>null},
+  settings:()=>({}),worker:()=>null});
+ hub.loginStatus.codex={phase:'authorizing',loginId};
+ hub.cancelLogin();
+ await Promise.resolve();
+ assert.deepEqual(calls,[['account/login/cancel',{loginId}]]);
+ hub.loginStatus.codex={...hub.loginStatus.codex,phase:'completed'};
+ hub.cancelLogin();
+ await Promise.resolve();
+ assert.equal(calls.length,1);
+}));
+
 test('6d3f66ca: an explicit pre-dispatch refusal keeps the tool operation safely classified as unstarted',()=>checkGenerated(({index,pick})=>{
  const message=pick(['Invalid parameter','Missing environment','Expected input'])+' '+index;
  const state=properties=>JSON.parse(toolFailure(Object.assign(Error(message),properties),{dispatched:true}).content[0].text);

@@ -4,12 +4,12 @@ import {isDeepStrictEqual as equal} from 'node:util';
 import {scientificSpec} from "../../../contracts/compute/deployment.mjs";
 
 
-import {digest,reviewFingerprint,reviewAuthority,guardedReviewRequests,nextReviewEpoch,hasTaskBinding,matchesAuthoringSelection,readReviewText} from './review-authority.mjs';
+import {digest,reviewFingerprint,reviewAuthority,guardedReviewRequests,nextReviewEpoch,hasTaskBinding,matchesAuthoringSelection,readReviewText,requireTaskRequest} from './review-authority.mjs';
 import {remember} from './bounded-map.mjs';
 const clone=value=>structuredClone(value),hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value),object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const basename=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,191}$/.test(value)&&!['.','..'].includes(value);
 function inputPath(value){return typeof value==='string'&&value.startsWith('/')&&!/[\\\r\n\0]/.test(value)&&!value.split('/').some(part=>part==='..'||part==='.');}
-function request(value,keys){if(!object(value)||Object.keys(value).sort().join(',')!==[...keys].sort().join(',')||typeof value.taskId!=='string'||!value.taskId||value.taskId.length>200)throw Error('Invalid typed local human review request');}
+const request=(value,keys)=>requireTaskRequest(value,keys,'Invalid typed local human review request');
 function safeTask(task,verification=false,statusOnly=false){
  if(task.workflowVersion!==2||task.parameters?.engine!=='pygas.build')throw Error('Local review supports only canonical pygas.build; GPUMD sampling/other engines need a separate closed input contract');
  if(statusOnly){if(!task.authoring?.projectId||!task.authoring.environmentId||!inputPath(task.authoring.inputRoot))throw Error('The owned registered authoring context is required');return;}

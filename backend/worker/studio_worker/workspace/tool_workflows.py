@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import secrets
 import time
 
 from studio_worker.workspace.group_contract import inspect_group
@@ -203,11 +204,21 @@ class ToolWorkflows:
                 steps.append({'id': source['id'], 'tool_id': source['tool_id'], 'package_version': source['package_version'], 'function_id': source['function_id'], 'configuration_id': current['configuration_id'], 'execution_skill_id': current['execution_skill_id'], 'execution_skill_sha256': current['execution_skill_sha256'], 'status': 'pending', 'reason': 'Not executed: explicit preparation and human review required', 'run_id': None, 'run_status': None, 'review': None})
             old_group = next((item for item in self.store.list('tool-group-version') if item['id'] == group['id']), None)
             if old_group is not None and encoded(old_group) != encoded(group): raise ValueError('Immutable worker tool-group version differs')
-            relative = 'projects/' + data['workspace_id'] + '/workflows'; main_name = data['directory_name'] + '-' + workflow_id
-            main_root = new_run_directory(self.service.root, relative, main_name)
+            relative = 'projects/' + data['workspace_id'] + '/workflows'
+            directory_name = data['directory_name']
+            main_name = directory_name + '-' + workflow_id
+            try:
+                main_root = new_run_directory(self.service.root, relative, main_name)
+            except FileExistsError:
+                # An interruption before the database commit may leave this path occupied.
+                # Reserve a separate directory without adopting or modifying its contents.
+                suffix = secrets.token_hex(12)
+                directory_name = directory_name[:63 - len(suffix)] + '-' + suffix
+                main_name = directory_name + '-' + workflow_id
+                main_root = new_run_directory(self.service.root, relative, main_name)
             execution_root = directory(self.service.root, relative + '/' + main_name + '/executions/' + execution_id)
             snapshot = {'schema_version': 1, 'workflow_id': workflow_id, 'workflow_revision': 1, 'workspace_id': data['workspace_id'], 'target': copy.deepcopy(data['target']), 'group': {'id': group['group_id'], 'version': group['group_version']}, 'root': str(execution_root), 'execution_order': compiled['execution_order'], 'steps': frozen_steps, 'scope': SCOPE}
-            workflow = {'schema_version': 2, 'id': workflow_id, 'project_id': data['target']['project_id'], 'workspace_id': data['workspace_id'], 'name': data['name'].strip(), 'directory_name': data['directory_name'], 'root': str(main_root), 'steps': copy.deepcopy(compiled['steps']), 'run_ids': [], 'tool_group_refs': [copy.deepcopy(snapshot['group'])], 'execution_ids': [execution_id], 'revision': 1, 'status': 'planned', 'execution_mode': 'manual_step_review'}
+            workflow = {'schema_version': 2, 'id': workflow_id, 'project_id': data['target']['project_id'], 'workspace_id': data['workspace_id'], 'name': data['name'].strip(), 'directory_name': directory_name, 'root': str(main_root), 'steps': copy.deepcopy(compiled['steps']), 'run_ids': [], 'tool_group_refs': [copy.deepcopy(snapshot['group'])], 'execution_ids': [execution_id], 'revision': 1, 'status': 'planned', 'execution_mode': 'manual_step_review'}
             execution = {'schema_version': 1, 'id': execution_id, 'workflow_id': workflow_id, 'revision': 1, 'status': 'planned', 'reason': None, 'execution_mode': 'manual_step_review', 'workspace_id': data['workspace_id'], 'target': copy.deepcopy(data['target']), 'group': copy.deepcopy(snapshot['group']), 'root': str(execution_root), 'steps': steps, 'snapshot': snapshot, 'snapshot_sha256': sha(encoded(snapshot)), 'request_sha256': request_sha, 'created_at': time.time(), 'scope': SCOPE, 'scientific_status': 'not_run'}
             self.store.put_many([('tool-group-version', old_group or group), ('workflow', workflow), ('workflow-execution', execution)])
             try: self._mirrors(workflow, execution)

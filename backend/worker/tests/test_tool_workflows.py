@@ -1,8 +1,11 @@
 """Real isolated CPU reference steps; no scientific engine, production Store or connection."""
 import copy
+from hashlib import sha256
+from itertools import product
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import time
@@ -14,6 +17,7 @@ from studio_worker.server import dispatch, mcp_tool_call, tools
 from studio_worker.tools.configurations import ToolConfigurations
 from studio_worker.tools.package_contract import load_package
 from studio_worker.workspace.group_contract import group_version
+from studio_worker.workspace import tool_workflows
 from studio_worker.workspace.tool_workflows import ToolWorkflows
 from test_tool_configurations import fixture
 
@@ -24,7 +28,7 @@ class ToolWorkflowLifecycle(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(); self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name); self.package, self.manifest = fixture(self.root)
         self.service = Service(self.root / 'worker', schedule=False)
-        self.addCleanup(self.service.store.db.close); self.addCleanup(self.service.close)
+        self.addCleanup(self.close_service)
         self.service.register_environment({'id': 'python', 'name': 'Existing system interpreter fixture', 'executables': {'python': sys.executable}})
         self.project = self.service.register_project({'id': 'compute', 'name': 'Explicit fixed CPU grant', 'policy': {'engines': ['installation.check'], 'gpus': [0], 'max_seconds': 30, 'max_concurrent': 1, 'input_roots': [str(self.root / 'explicit-inputs')], 'environments': ['python']}})
         self.workspace = dispatch(self.service, 'POST', '/api/studio-workspace/create', {'id': 'workspace-cpu', 'name': 'Explicit existing workspace', 'asset_mode': 'copy'}, admin=True)
@@ -43,6 +47,15 @@ class ToolWorkflowLifecycle(unittest.TestCase):
         text = json.dumps(definition, separators=(',', ':'))
         self.arguments = {'request_id': 'explicit-workflow-request', 'name': 'Reference flow', 'directory_name': 'reference', 'workspace_id': self.workspace['id'], 'target': {'target': 'local', 'project_id': 'compute', 'environment_id': 'python'}, 'tool_groups': [{'id': definition['id'], 'version': group_version(text), 'definition_text': text}], 'configurations': [{'step_id': step['id'], 'configuration_id': self.active['configuration_id']} for step in definition['steps']]}
         self.api = ToolWorkflows(self.service); self.baseline_runs = len(self.service.store.runs())
+
+    def close_service(self):
+        self.service.close()
+        self.service.store.db.close()
+
+    def reopen_service(self):
+        self.close_service()
+        self.service = Service(self.root / 'worker', schedule=False)
+        self.api = ToolWorkflows(self.service)
 
     def call(self, route, data, admin=True):
         return dispatch(self.service, 'POST', '/api/workflow/' + route, data, admin=admin)
@@ -76,9 +89,80 @@ class ToolWorkflowLifecycle(unittest.TestCase):
         self.assertEqual(self.service.store.list('project'), before)
         self.assertEqual(len(self.service.store.runs()), self.baseline_runs)
         self.assertTrue(Path(value['workflow']['root']).is_dir())
+        self.assertEqual(Path(value['workflow']['root']).name, self.arguments['directory_name'] + '-' + value['workflow']['id'])
         self.assertFalse(Path(value['workflow']['root']).is_relative_to(Path(self.workspace['root'])))
         changed = copy.deepcopy(self.arguments); changed['name'] = 'Changed same request'
         with self.assertRaises(ValueError): self.api.create(changed)
+
+    def test_create_retries_keep_only_the_original_request_and_preserve_occupied_files(self):
+        phases = ('after_mkdir', 'transaction_rollback', 'after_commit')
+        for index, (phase, keep_file) in enumerate(product(phases, (False, True))):
+            with self.subTest(phase=phase, keep_file=keep_file):
+                request_id = f'create-recovery-{index}'
+                arguments = {**self.arguments, 'request_id': request_id}
+                if keep_file:
+                    arguments['directory_name'] = 'long-' + 'a' * 59
+                workflow_id = 'workflow-' + sha256(request_id.encode()).hexdigest()[:24]
+                execution_id = 'execution-' + sha256(('first\0' + workflow_id).encode()).hexdigest()[:24]
+                original = self.service.root / 'projects' / arguments['workspace_id'] / 'workflows' / (
+                    arguments['directory_name'] + '-' + workflow_id)
+                unrelated = original / 'independent-input.txt'
+                store = self.service.store
+                before = {row['id'] for row in store.runs()}
+
+                def create():
+                    return self.call('tool-group/create', copy.deepcopy(arguments))
+
+                if phase == 'after_mkdir':
+                    mkdir = tool_workflows.new_run_directory
+
+                    def create_then_interrupt(*args):
+                        mkdir(*args)
+                        raise ConnectionError('Lost connection after reserving the directory')
+
+                    with patch.object(tool_workflows, 'new_run_directory', side_effect=create_then_interrupt), self.assertRaises(ConnectionError):
+                        create()
+                elif phase == 'transaction_rollback':
+                    with store.database_access(), store.db:
+                        store.db.execute("""CREATE TEMP TRIGGER interrupted_workflow BEFORE INSERT ON objects
+                                            WHEN new.kind = 'workflow-execution'
+                                            BEGIN SELECT RAISE(ABORT, 'interrupted workflow'); END""")
+                    with self.assertRaisesRegex(sqlite3.IntegrityError, 'interrupted workflow'):
+                        create()
+                else:
+                    put = store.put_many
+
+                    def commit_then_interrupt(rows):
+                        put(rows)
+                        raise ConnectionError('Lost response after workflow commit')
+
+                    with patch.object(store, 'put_many', side_effect=commit_then_interrupt), self.assertRaises(ConnectionError):
+                        create()
+                self.assertTrue(original.is_dir())
+                committed = phase == 'after_commit'
+                self.assertEqual(store.db_exists('workflow', workflow_id), committed)
+                if keep_file:
+                    unrelated.write_text('Independent work survives recovery\n', encoding='utf-8')
+                self.reopen_service()
+                recovered = create()
+                self.assertEqual((recovered['workflow']['id'], recovered['execution']['id']), (workflow_id, execution_id))
+                actual = Path(recovered['workflow']['root'])
+                self.assertEqual(actual == original, committed)
+                self.assertTrue(original.is_dir())
+                directory_name = recovered['workflow']['directory_name']
+                self.assertLessEqual(len(directory_name), 64)
+                self.assertEqual(actual.name, directory_name + '-' + workflow_id)
+                self.assertEqual(recovered['execution']['request_sha256'], tool_workflows.sha(tool_workflows.encoded(arguments)))
+                self.assertEqual(create(), recovered)
+                if keep_file:
+                    self.assertEqual(unrelated.read_text(encoding='utf-8'), 'Independent work survives recovery\n')
+                self.assertEqual({row['id'] for row in self.service.store.runs()}, before)
+                with self.assertRaisesRegex(ValueError, 'used differently'):
+                    self.call('tool-group/create', {**arguments, 'name': 'Different original request'})
+                prepared = self.prepare(recovered)
+                draft = Path(prepared['execution']['steps'][0]['review']['directory'])
+                self.assertTrue(draft.is_relative_to(actual / 'executions' / execution_id))
+                self.assertEqual(self.prepare(recovered), prepared)
 
     def test_group_text_hash_coverage_and_supported_subset_fail_before_creating_runs(self):
         invalid = copy.deepcopy(self.arguments); invalid['tool_groups'][0]['version'] = 'f' * 64

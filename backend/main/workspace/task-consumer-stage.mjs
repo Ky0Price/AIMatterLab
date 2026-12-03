@@ -2,11 +2,11 @@ import {remember} from './bounded-map.mjs';
 import {consumerPrefill} from './consumer-prefill.mjs';
 import {createWorkerResourceReader} from '../compute/worker-resources.mjs';
 import path from 'node:path';import {randomUUID} from 'node:crypto';import {readFileSync} from 'node:fs';import {isDeepStrictEqual as equal} from 'node:util';
-import {verifyConsumerInputs,renderConsumerInputs} from './consumer-input-closure.mjs';import {digest,guardedReviewRequests,nextReviewEpoch,requireConsumerRequest,hasAuthoringOwner,readReviewText} from './review-authority.mjs';import {scientificSpec} from "../../../contracts/compute/deployment.mjs";import {parameterValue,setParameter,normalizeSteps,workflowMissing} from "../../../contracts/workflows/task-fields.mjs";import {engineContracts} from "../../../contracts/tools/engine-contracts.mjs";
+import {verifyConsumerInputs,renderConsumerInputs} from './consumer-input-closure.mjs';import {digest,guardedReviewRequests,nextReviewEpoch,requireTaskRequest,hasAuthoringOwner,readReviewText} from './review-authority.mjs';import {scientificSpec} from "../../../contracts/compute/deployment.mjs";import {parameterValue,setParameter,normalizeSteps,workflowMissing} from "../../../contracts/workflows/task-fields.mjs";import {engineContracts} from "../../../contracts/tools/engine-contracts.mjs";
 const clone=v=>structuredClone(v),object=v=>!!v&&typeof v==='object'&&!Array.isArray(v),hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v),engines=['bias.validate','gpumd.sampling'];
 const absolute=v=>typeof v==='string'&&v.startsWith('/')&&!/[\\\0\r\n]/.test(v)&&!v.split('/').some(x=>x==='.'||x==='..');
 export const consumerNativeFields=['temperature_K','dt_fs','steps','cv_log_interval','cv_storage_interval','cv_change_interval','dump_thermo','dump_restart','dump_exyz'];
-const noText=({text,...v})=>v;const request=(value,keys)=>requireConsumerRequest(value,keys,'Invalid typed consumer stage request');
+const noText=({text,...v})=>v;const request=(value,keys)=>requireTaskRequest(value,keys,'Invalid typed consumer stage request');
 const consumerReadPolicy = {
  minimumSize: 1,
  acceptOffset: (value, offset) => value.offset > offset,

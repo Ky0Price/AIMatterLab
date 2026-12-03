@@ -6,6 +6,8 @@
 
 ## 性能
 
+最新的侧栏原生配对和工具组创建恢复见[第二十五轮验收](aimatterlab-verified-performance-round25.md)。
+
 最近的分支实测见[第十六轮验收](aimatterlab-verified-performance-round16.md)、[第十七轮验收](aimatterlab-verified-performance-round17.md)、[第十八轮验收](aimatterlab-verified-performance-round18.md)、[第十九轮验收](aimatterlab-verified-performance-round19.md)、[第二十轮验收](aimatterlab-verified-performance-round20.md)、[第二十一轮验收](aimatterlab-verified-performance-round21.md)、[第二十二轮验收](aimatterlab-verified-performance-round22.md)、[第二十三轮验收](aimatterlab-verified-performance-round23.md)和[第二十四轮验收](aimatterlab-verified-performance-round24.md)。
 
 普通对话的本地准备从扫描历史工作流变为按服务商和会话查 SQLite 索引，待审批项也只从当前会话读取。测量调用正式发送链路使用的 `TaskRecords.prepareTurnState`，包含与桌面相同的待审批项查询。使用 Windows x64、Node 24.22.3、SQLite 3.54.1，每个规模每版测 128 次，并对 16 个相同会话逐一比对返回内容。

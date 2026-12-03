@@ -2,9 +2,9 @@ import {remember} from './bounded-map.mjs';
 import {localReviewUnsupportedCode} from "../../../contracts/workflows/local-review-eligibility.mjs";
 import {createWorkerResourceReader} from '../compute/worker-resources.mjs';import {engineContracts} from "../../../contracts/tools/engine-contracts.mjs";
 import {randomUUID} from 'node:crypto';import {isDeepStrictEqual as equal} from 'node:util';
-import {verifyConsumerInputs} from './consumer-input-closure.mjs';import {scientificSpec} from "../../../contracts/compute/deployment.mjs";import {workflowMissing} from "../../../contracts/workflows/task-fields.mjs";import {digest,reviewFingerprint,reviewAuthority,guardedReviewRequests,nextReviewEpoch,requireConsumerRequest,hasAuthoringOwner,readReviewText} from './review-authority.mjs';
+import {verifyConsumerInputs} from './consumer-input-closure.mjs';import {scientificSpec} from "../../../contracts/compute/deployment.mjs";import {workflowMissing} from "../../../contracts/workflows/task-fields.mjs";import {digest,reviewFingerprint,reviewAuthority,guardedReviewRequests,nextReviewEpoch,requireTaskRequest,hasAuthoringOwner,readReviewText} from './review-authority.mjs';
 const clone=v=>structuredClone(v),hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);const metadata=({text,...v})=>v;
-const request=(value,keys)=>requireConsumerRequest(value,keys,'Invalid typed consumer input review request');
+const request=(value,keys)=>requireTaskRequest(value,keys,'Invalid typed consumer input review request');
 const inputReadPolicy = {
  minimumSize: 1,
  acceptOffset: (value, offset) => value.offset > offset,

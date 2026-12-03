@@ -19,6 +19,12 @@ import {memoryStorage} from './agent-hooks.mjs';
 import {loadConversationSelection} from './conversation-selection-hooks.mjs';
 import {fixtureStateHooks,compileFixtureComponent,fixtureDisclosure,fixtureStateNode,fixtureStates,frontendComponentLoader,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
+const conversationRow=frontendComponentLoader({
+ react:{memo:component=>component},'react/jsx-runtime':{jsx:fixtureStateNode,jsxs:fixtureStateNode},
+ '../../ui/Tooltip':{default:'./Tooltip'},'../../ui/i18n':{t:value=>value},
+ './ConversationAttention':{ConversationAttentionBadges:'ConversationAttentionBadges'},
+ './ConversationMenu':{default:'./ConversationMenu'},'./ConversationResourceStatus':{default:'ConversationResourceStatus'},
+})('frontend/features/conversations/ConversationRow.tsx').default;
 const source=fs.readFileSync(new URL('../../frontend/app/App.tsx',import.meta.url),'utf8');
 const compiled=compileFixtureComponent(source);
 const connectionUi={exports:{}};new Function('module','exports',ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/compute/ssh-connection-types.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(connectionUi,connectionUi.exports);
@@ -100,8 +106,9 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='react')return {useState,useRef,useEffect,useLayoutEffect,useMemo};
   if(name==='../api/compute-resources')return loadNavigation('frontend/api/compute-resources.ts');
   if(name==='../api/conversation-history')return {hasConversationHistory:()=>window.studio?.conversationHistory===true};
+  if(name==='../features/conversations/ConversationRow')return {default:conversationRow};
   if(name==='react/jsx-runtime'){
-   const jsx=(type,props)=>type===fixtureDisclosure?fixtureDisclosure(props):fixtureStateNode(type,props);
+   const jsx=(type,props)=>type===fixtureDisclosure?fixtureDisclosure(props):type===conversationRow?conversationRow(props):fixtureStateNode(type,props);
    return {jsx,jsxs:jsx,Fragment:'fragment'};
   }
   if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:typeof managedResources==='function'?managedResources():managedResources,conversations:managedConversations,sources:[],refreshSchedules:()=>void invoke('compute.managed.refresh',{}).catch(()=>{})})};

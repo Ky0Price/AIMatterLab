@@ -2,12 +2,12 @@ import {remember} from './bounded-map.mjs';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {consumerTargetScope,assertPreparedConsumerTarget,assertConsumerSnapshotReadback} from './consumer-target-identity.mjs';
-import {digest,reviewFingerprint,guardedReviewRequests,nextReviewEpoch,requireConsumerRequest,hasAuthoringOwner} from './review-authority.mjs';
+import {digest,reviewFingerprint,guardedReviewRequests,nextReviewEpoch,requireTaskRequest,hasAuthoringOwner} from './review-authority.mjs';
 import {scientificSpec,validDeployment} from "../../../contracts/compute/deployment.mjs";
 import {describeWorkflowDeploymentScope} from './workflow-deployment-scope.mjs';
 
 const clone=v=>structuredClone(v);
-const request=(value,keys)=>requireConsumerRequest(value,keys,'Invalid typed consumer target request');
+const request=(value,keys)=>requireTaskRequest(value,keys,'Invalid typed consumer target request');
 /** Separate main-owned target authority; no MCP, renderer config/path/hash authority or automatic confirmation. */
 export function createTaskConsumerTarget({records,worker,current,assertHuman,scienceService,confirm,receiptStore,uuid=randomUUID,now=Date.now}){
  const challenges=new Map(),epochs=new Map();

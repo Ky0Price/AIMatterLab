@@ -77,6 +77,12 @@
 
 **实证。** 首父的实际 React 面板在同一个浏览器回合收到确认和较早列表，保留四条无关记录并丢失刚确认的回执。修复后，两个 Edge 种子的 128 个生成案例全部通过，覆盖旧列表成功或失败、合法重试、保留记录、重新刷新及作用域切换。首父反例在修复后的 Windows Electron 沙盒渲染器中复跑通过。普通离线会话从本地只读指南核对了同一确认入口、状态机转换及结果说明。[面板回执属性](../../scripts/frontend-workflow-experience-cases.mjs)
 
+**固定工具组工作流的创建重试。** 用户从已选工作区和冻结工具组创建工作流后，可以通过桌面的原请求重试入口确认结果。首父 `87d4f09b` 先排他建立固定名称的目录，再写入工作流和执行记录。两步之间中断留下一次未登记的目录。重开后，同一请求每次重试都在建立同名目录时报错。[重复请求与执行证据](../software-specification.md#运行证据与结果) · [桌面重试入口](../../backend/main/workspace/tool-workflows.mjs)
+
+**证明。** 原请求标识生成稳定的工作流及执行标识，冻结配置和输入绑定保持原校验。已有 SQLite 执行时，只有原请求摘要相同才读回已登记执行及其原目录。尚未登记时，工作目录仍使用排他创建。默认目录已占用时，worker 先在至多 64 字符的实际目录名内附上随机后缀，再按原有规则把工作流标识接在后面。回执中的实际目录名仅在占用时变化，原请求体及摘要保留。先前目录及其文件保持原样。成功创建的路径随冻结快照和工作流一起提交，后续准备步骤沿用对同一受控父目录、实际目录名、工作流标识及冻结执行路径的原有核对。因此一旦同一请求提交，可继续使用相同路径和身份，提交前遗留的占用也不会妨碍再次创建。推导依赖每个数据根由一个 worker 持有、SQLite 原子提交、后缀未碰撞和 POSIX 排他无链接目录操作。目录与数据库在断电后的物理持久性及无法写入工作区的情况需要另行验证。[Worker 创建和准备](../../backend/worker/studio_worker/workspace/tool_workflows.py) · [排他目录操作](../../backend/worker/studio_worker/workspace/layout.py)
+
+**实证。** WSL 的真实 `/api/workflow/tool-group/create` 使用隔离 SQLite 和工具配置，分别在创建根目录之后、实际 SQLite 事务拒绝时、实际提交但回包丢失时中断。每个阶段分别保留空候选目录或加入独立手工文件，再关闭并重开 worker。首父四条未提交的重试均报 `FileExistsError`，另两条已提交重放正常。新版六条均保持原请求身份。正常步骤准备产生一个草稿，重复准备仍返回同一作业。不同内容的同键要求冲突。旧目录的独立文件保持原字节。正常无占用时继续使用默认目录。另以新版创建有占用且原输入为 64 字符的恢复目录，关闭后换用首父真实 Worker 源码重开同一 SQLite，原版的正常读取、准备及准备重放均通过。最终 WSL Worker 相关 46 项全部通过，Windows 和 WSL Node 的桌面控制器各 39 项通过。[工作流创建属性](../../backend/worker/tests/test_tool_workflows.py) · [桌面控制器回归](../../tests/backend/tool-workflow-controller.test.mjs)
+
 ## 不兼容升级时的活动判断
 
 某次已冻结工作流的所有步骤都通过，交付物仍需人工判断时，worker 将流程标为 `needs_review`，设置完成时间，并把它从可调度流程集合移出。旧维护接口却仍把这样的流程计作在途，导致不兼容升级可能一直等待。现有修复只按流程记录的 `needs_review` 判断其已结束。其他种类同名或不认识的状态保持保守。原流程与作业回执仍可读。[流程终态](../../backend/worker/studio_worker/workspace/roadmap_execution.py) · [升级门限](../../backend/worker/studio_worker/infrastructure/job_compatibility.py)

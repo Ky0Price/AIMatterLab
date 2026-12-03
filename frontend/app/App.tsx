@@ -1,7 +1,6 @@
 import MonitorAttention from '../features/runs/MonitorAttention';
 import type {ComputeConsoleChannel,ComputeConsoleResource,ComputeConsoleTerminal,ManagedResource,MonitorNotice} from '../../contracts/dto/managed-compute';
-import ConversationResourceStatus from '../features/conversations/ConversationResourceStatus';
-import {ConversationAttentionBadges,NextConversationAttention,type AttentionValue} from '../features/conversations/ConversationAttention';
+import {NextConversationAttention,type AttentionValue} from '../features/conversations/ConversationAttention';
 import {activityKey,nextConversationAttention,useConversationActivity} from '../features/conversations/useConversationActivity';
 import type {ConversationAttentionTarget} from '../../contracts/dto/conversation-activity';
 import {useManagedResources} from '../features/compute/useManagedResources';
@@ -27,6 +26,7 @@ import {useConversationSelection,storedConversation,storeConversation} from "../
 
 import ConversationCommands from "../features/conversations/ConversationCommands";
 import ConversationMenu from "../features/conversations/ConversationMenu";
+import ConversationRow,{type ConversationRowActions} from "../features/conversations/ConversationRow";
 import {ConversationHistorySearch} from '../features/conversations/ConversationHistory';
 import type {ConversationAnchor,ConversationHistoryTarget} from '../../contracts/dto/conversation-history';
 import {conversationHistory,hasConversationHistory} from '../api/conversation-history';
@@ -1323,22 +1323,23 @@ export function App(){
   }catch(error){operationFailed('conversation.group-create',error);}
   finally{setBusy(false);}
  }
- const conversationRowActions=useRef({modal,chooseConversation,openConversationAttention,archiveConversation,organizeConversation});
+ const rowActions:ConversationRowActions={
+  open(conversation){if(modal==='history')setModal('');void chooseConversation(conversation);},
+  attention:value=>void openConversationAttention(value),archive:conversation=>void archiveConversation(conversation),
+  organize:(conversation,pinned,groupId)=>void organizeConversation(conversation,pinned,groupId),
+  rename(conversation){setRenameTarget(conversation);setConversationName(conversation.name);},
+  remove:setDeleteTarget,
+ };
+ const conversationRowActions=useRef(rowActions);
  useLayoutEffect(()=>{
   // Reused rows still dispatch through the handlers from the latest committed view.
-  conversationRowActions.current={modal,chooseConversation,openConversationAttention,archiveConversation,organizeConversation};
+  conversationRowActions.current=rowActions;
  });
  function conversationRow(c:Conversation){
   const activity=managed.conversations.find(item=>item.threadId===c.threadId&&item.provider===c.provider);
-  const attention=activityByConversation.get(c.id);
-  return <div className="conversation-row" key={c.id}>
-   <Tooltip asChild content={c.name+(c.taskId?' · '+t('已关联计算流程'):'')}><button data-control="row" className={'conversation-item '+(selectedConversationId===c.id?'selected-conversation':'')} aria-current={selectedConversationId===c.id?'true':undefined} disabled={deleting} onClick={()=>{const actions=conversationRowActions.current;if(actions.modal==='history')setModal('');void actions.chooseConversation(c);}}>
-    <span className="conversation-title">{c.name}</span><ConversationResourceStatus activity={activity} pending={managedPending} waiting={!!attention?.pending.length} motion={settings.resourceBadgeMotion}/>
-   </button></Tooltip>
-   <ConversationAttentionBadges activity={attention} onSelect={value=>void conversationRowActions.current.openConversationAttention(value)}/>
-   {historyEnabled&&c.archived?<button className="text-button" type="button" disabled={deleting} onClick={()=>void conversationRowActions.current.archiveConversation(c)}>{t('恢复归档会话')}</button>:
-    <ConversationMenu conversation={c} groups={chatGroups} disabled={!!activity?.replying} deleting={deleting} onRename={()=>{setRenameTarget(c);setConversationName(c.name);}} onDelete={()=>setDeleteTarget(c)} onOrganize={(pinned,groupId)=>void conversationRowActions.current.organizeConversation(c,pinned,groupId)} onArchive={historyEnabled?()=>void conversationRowActions.current.archiveConversation(c):undefined}/>}
-  </div>;
+  return <ConversationRow key={c.id} conversation={c} groups={chatGroups} activity={activity} attention={activityByConversation.get(c.id)}
+   pending={managedPending} selected={selectedConversationId===c.id} deleting={deleting} historyEnabled={historyEnabled}
+   motion={settings.resourceBadgeMotion} language={conversationLanguage} actions={conversationRowActions}/>;
  }
  async function reviewWorkflow(task:any){if(replying(task))return;const seq=++conversationSelectionSeq.current;beginWorkerGate();setAgentIntent(undefined);try{await settingsReady.current;if(seq!==conversationSelectionSeq.current)return;const conversation=await invoke<Conversation>('conversation.select',{id:task.provider+':'+task.threadId});if(seq!==conversationSelectionSeq.current)return;const changed=selectedConversationRef.current?.id!==conversation.id;if(changed){setSkill(undefined);conversationChanged(conversation);if(conversation.projectId)setProjectId(conversation.projectId);}if(!await observeWorker(conversation.taskId)||seq!==conversationSelectionSeq.current)return;if(changed){setSessionSelection({nonce:crypto.randomUUID(),conversation});setSection(conversation.taskId?'agent-task:'+conversation.taskId:'home');}setAgentVisible(true);setAgentIntent({id:crypto.randomUUID(),autoSend:true,reviewMode:true,threadId:task.threadId,provider:task.provider,taskId:task.id,text:t('复核当前计算流程 {id} 的手工参数与文件。请直接读取本轮提供的最新流程，检查科学条件和执行所需输入，更新同一流程并准备匹配当前参数的实际模块草稿。不要执行计算；请明确指出仍缺的信息。').replace('{id}',task.id)});}catch(e){onError(e);}}
  const customCvInvoke:CustomCvInvoke=(method,request)=>invoke(method,request);

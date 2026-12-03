@@ -11,6 +11,7 @@ import {managedToolReadiness} from '../../agent/tools/scientific-tool-readiness.
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {existingProfile} from '../../backend/main/compute/existing-ssh.mjs';
 import {WorkerClient} from '../../backend/main/compute/worker.mjs';
+import {bundledWorkerRuntimeId} from '../../backend/main/compute/worker-service-version.mjs';
 import {readWorkerStatus} from '../../backend/main/compute/worker-status.mjs';
 import {createManagedComputeIntent,requestsComputeName} from '../../backend/main/compute/managed-compute-intent.mjs';
 import {softwareDocs} from '../../backend/main/tools/public-software-docs.mjs';
@@ -25,6 +26,21 @@ import {checkGenerated} from '../helpers/historical-properties.mjs';
 const letters = 'abcdefghijklmnopqrstuvwxyz';
 
 
+
+
+test('8b9bb733: desktop runtime hashes preserve installer byte ordering for Unicode filenames',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-historical-utf8-worker-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ return checkGenerated(({index,integer,pick})=>{
+  const source=path.join(root,String(index));fs.mkdirSync(source);
+  const bmp=String.fromCodePoint(integer(0xe000,0xe0ff)),astral=String.fromCodePoint(integer(0x10000,0x1002f));
+  const files=[['bootstrap.py','fixture'],['unit-'+bmp+'.py','first'],['unit-'+astral+'.py','second']];
+  for(const [name,contents] of pick([files,[...files].reverse()]))fs.writeFileSync(path.join(source,name),contents+index);
+  const expected=createHash('sha256');
+  for(const [name,contents] of files)expected.update(name).update(contents+index);
+  assert.equal(bundledWorkerRuntimeId(source),expected.digest('hex').slice(0,20));
+ });
+});
 
 test('eced487d: repeat planning reuses the bound conversation workflow until the user explicitly creates another',t=>{
  const records=new TaskRecords(isolatedCatalog(t)(),()=>{});

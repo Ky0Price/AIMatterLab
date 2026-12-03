@@ -31,7 +31,7 @@ export function nextReviewEpoch(epochs, taskId) {
  return remember(epochs, taskId, (epochs.get(taskId) || 0) + 1, {max:256});
 }
 
-export function requireConsumerRequest(value, keys, message) {
+export function requireTaskRequest(value, keys, message) {
  if (!value || typeof value !== 'object' || Array.isArray(value) ||
      !isDeepStrictEqual(Object.keys(value).sort(), keys.slice().sort()) ||
      typeof value.taskId !== 'string' || !value.taskId || value.taskId.length > 200) {

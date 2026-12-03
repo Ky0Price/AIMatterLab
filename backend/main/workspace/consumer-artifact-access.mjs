@@ -1,9 +1,9 @@
-import {guardedReviewRequests,nextReviewEpoch,hasAuthoringOwner} from './review-authority.mjs';
+import {guardedReviewRequests,nextReviewEpoch,hasAuthoringOwner,requireTaskRequest} from './review-authority.mjs';
 import path from 'node:path';import {randomUUID} from 'node:crypto';import {isDeepStrictEqual as equal} from 'node:util';
 import {remember} from './bounded-map.mjs';
 const clone=v=>structuredClone(v),hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v),name=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(v),canonical=v=>typeof v==='string'&&v.startsWith('/')&&!/[\\\0\r\n]/.test(v)&&!v.split('/').some(p=>p==='.'||p==='..');
 const versions=bindings=>bindings.map(b=>({entry_id:b.id,spec_sha256:b.spec_sha256,code_sha256:b.code_sha256,parameters_sha256:b.parameters_sha256}));
-function request(value,keys){if(!value||Array.isArray(value)||Object.keys(value).sort().join(',')!==keys.slice().sort().join(',')||typeof value.taskId!=='string'||!value.taskId||value.taskId.length>200)throw Error('Select only an opaque current workflow/artifact option');}
+const request=(value,keys)=>requireTaskRequest(value,keys,'Select only an opaque current workflow/artifact option');
 /** Main-only artifact metadata/adoption. Never accepts renderer paths, grants, environments or code. */
 export function createConsumerArtifactAccess({records,worker,current,assertHuman,uuid=randomUUID}){
  const selections=new Map(),epochs=new Map();

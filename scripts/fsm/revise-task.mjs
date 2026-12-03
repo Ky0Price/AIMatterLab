@@ -369,6 +369,10 @@ export function reviseTask(graph) {
   for(const [to,condition] of [['chat.question.input','用户问题'],['chat.decision.input','助手决定或审批'],['chat.workspaceApproval.input','终端工作区审批']])
     link('chat.attention.locating',to,'auto','问题／审批锚点出现',condition+'对应的请求已渲染','焦点移至目标请求，继续等待用户处理。','frontend/features/conversations/ConversationTurnActivity.tsx:53');
   revise('chat.menu.open',{can:'在侧栏或历史会话弹窗内选择菜单项。Escape 先关闭当前菜单，焦点回到会话行的菜单按钮。'});
+  const unarchiveRow=anchor('frontend/features/conversations/ConversationRow.tsx',"t('恢复归档会话')");
+  for(const edge of state('chat.history.list').edges.filter(e=>e.button==='恢复归档会话')){
+    for(const entry of edge.cases.filter(c=>c.fromVariant==='chat.history.archived'))entry.src=unarchiveRow;
+  }
   for (const edge of state('chat.menu.open').edges.filter(e=>e.button==='重命名')) {
     for (const entry of edge.cases) Object.assign(entry,{
       when:'已打开所选会话行的「会话菜单」，该行可操作。',

@@ -5,12 +5,12 @@ import {createWorkerResourceReader} from '../compute/worker-resources.mjs';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {engineContracts} from "../../../contracts/tools/engine-contracts.mjs";
 import {parameterValue,setParameter,normalizeSteps,workflowMissing} from "../../../contracts/workflows/task-fields.mjs";
-import {digest,guardedReviewRequests,nextReviewEpoch,hasAuthoringOwner,readReviewText} from './review-authority.mjs';
+import {digest,guardedReviewRequests,nextReviewEpoch,hasAuthoringOwner,readReviewText,requireTaskRequest} from './review-authority.mjs';
 const clone=v=>structuredClone(v),object=v=>!!v&&typeof v==='object'&&!Array.isArray(v),hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v),base=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,191}$/.test(v);
 const owned=(p,root)=>typeof p==='string'&&p.startsWith(root.replace(/\/$/,'')+'/')&&!/[\\\0\r\n]/.test(p)&&!p.split('/').some(s=>s==='.'||s==='..');
 const nativeTypes={family:'text',cv_definition:'multiline',cv_units:'text',atom_selection:'list',pbc_convention:'text',cutoff:'number',output_file:'text'};
 const contract=engineContracts.engines['pygas.build'];
-function request(v,keys){if(!object(v)||Object.keys(v).sort().join(',')!==keys.slice().sort().join(',')||typeof v.taskId!=='string'||!v.taskId||v.taskId.length>200)throw Error('Invalid typed stage request');}
+const request=(value,keys)=>requireTaskRequest(value,keys,'Invalid typed stage request');
 function missing(v){return v===undefined||v===null||v===''||Array.isArray(v)&&(!v.length||v.some(missing));}
 function valueValid(k,v){if(v===null||v===undefined||v==='')return true;if(['family','cv_definition','pbc_convention'].includes(k))return typeof v==='string'&&!!v.trim()&&v.length<=8000;if(k==='cutoff')return typeof v==='number'&&Number.isFinite(v)&&v>0;if(k==='cv_units')return Array.isArray(v)?v.length>0&&v.length<=16&&v.every(x=>typeof x==='string'&&!!x.trim()&&x.length<=80):typeof v==='string'&&!!v.trim()&&v.length<=80;if(k==='atom_selection'){const visit=(x,d=0)=>d<=2&&(Array.isArray(x)?x.length>0&&x.length<=512&&x.every(y=>visit(y,d+1)):Number.isSafeInteger(x)&&x>=0);return Array.isArray(v)&&visit(v);}return k==='output_file'&&base(v)&&v.endsWith('.pt');}
 const stageReadPolicy = {

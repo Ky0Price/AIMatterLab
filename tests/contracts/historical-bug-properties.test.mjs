@@ -3,7 +3,7 @@ import test from 'node:test';
 import {mpQuery} from '../../backend/main/tools/materials-project.mjs';
 import {clusterDeploymentChoice, scienceOnly, validDeployment} from '../../contracts/compute/deployment.mjs';
 import {validDeploymentDraft} from '../../contracts/compute/deployment-draft.mjs';
-import {setParameter} from '../../contracts/workflows/task-fields.mjs';
+import {fieldMissing,setParameter} from '../../contracts/workflows/task-fields.mjs';
 import {bindWorkflowInputFields, executionWorkflowParameters, workflowInputRoles} from '../../contracts/workflows/task-input-fields.mjs';
 import {knownRunReconcile} from '../../contracts/workflows/known-run-reconcile.mjs';
 import {observedRunRevision, workerRunOperationFailure} from '../../contracts/compute/run-operation-receipt.mjs';
@@ -17,6 +17,16 @@ import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const letters = 'abcdefghijklmnopqrstuvwxyz';
 const digits = '0123456789';
+
+test('ceea66f2: required nested workflow lists treat empty controls as missing and keep valid zero values',()=>checkGenerated(({integer,pick})=>{
+ const field={key:'controller.values',type:'list',required:true};
+ const valid=[[0,integer(1,64)],[false,integer(1,32)]];
+ const hole=pick([[],[null],[undefined],[''],[NaN]]);
+ const missing=[valid[0],[valid[1],hole]];
+ assert.equal(fieldMissing(field,{controller:{values:missing}}),true);
+ assert.equal(fieldMissing({...field,required:false},{controller:{values:missing}}),false);
+ assert.equal(fieldMissing(field,{controller:{values:valid}}),false);
+}));
 
 test('dbc33a2c: an explicit approved queue environment can be retained without restating a legacy partition',()=>checkGenerated(({index,integer,pick})=>{
  const environment='reviewed-environment-'+index,queue='manual-'+index;

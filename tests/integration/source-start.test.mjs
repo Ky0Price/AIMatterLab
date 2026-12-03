@@ -1,9 +1,29 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {EventEmitter} from 'node:events';
 import {startSource,sourceOptions,sourceFingerprint,dependencyFingerprint,publishSourceOwner} from '../../scripts/source-start.mjs';
+import {networkProxy} from '../../desktop/platform/network-proxy.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 function fixture(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimatterlab-source-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));fs.writeFileSync(path.join(root,'package.json'),JSON.stringify({name:'aimatterlab',version:'9.8.7'}));fs.writeFileSync(path.join(root,'pnpm-lock.yaml'),'lockfileVersion: 9');fs.mkdirSync(path.join(root,'frontend'));fs.writeFileSync(path.join(root,'frontend','main.tsx'),'original');return root;}
 function touch(root,file,value='fixture'){const full=path.join(root,file);fs.mkdirSync(path.dirname(full),{recursive:true});fs.writeFileSync(full,value);}
 function harness(root,extra={}){const calls=[],logs=[],children=[];const options={root,args:[],env:{STUDIO_DEV_URL:'http://unwanted'},preflight:()=>calls.push('preflight'),writeLog:v=>logs.push(v),run:async args=>{calls.push(args.join(' '));if(args[0]==='install'){touch(root,'node_modules/electron/dist/'+(process.platform==='win32'?'electron.exe':'electron'));touch(root,'node_modules/vite/bin/vite.js');}else{touch(root,'dist/index.html');touch(root,'.studio/agent-runtimes/manifest.json');}},launch:async value=>{calls.push('launch');const child=new EventEmitter();children.push({child,value});return child;},...extra};return {options,calls,logs,children};}
 async function stop(value){value.child.emit('exit',0);value.release();}
+
+test('5ebcf81b: source launch supplies discovered Windows proxy settings to build and desktop',t=>checkGenerated(async ({integer,index})=>{
+ const root=fixture(t),seen=[],h=harness(root),execute=h.options.run;
+ const port=integer(3000,16000),server='fixture-'+index+'.invalid:'+port;
+ h.options.prepareNetwork=({env,report})=>networkProxy({env,report,platform:'win32',readSystem:()=>({enabled:true,server,bypass:''})});
+ h.options.run=async(args,options)=>{seen.push(options.env);return execute(args,options);};
+ const result=await startSource(h.options);
+ try{
+  seen.push(h.children[0].value.env);
+  assert.equal(seen.length,3);
+  for(const env of seen){
+   assert.equal(env.HTTPS_PROXY,'http://'+server);
+   assert.equal(env.https_proxy,env.HTTPS_PROXY);
+   assert.equal(env.ELECTRON_GET_USE_PROXY,'1');
+  }
+ }finally{await stop(result);}
+}));
+
 test('first source start prepares pinned deps/build then launches current version with existing profile',async t=>{const root=fixture(t),h=harness(root),result=await startSource(h.options);assert.deepEqual(h.calls,['preflight','install --frozen-lockfile','run build','launch']);assert.ok(h.logs.some(line=>line.includes('9.8.7')));assert.equal(h.children[0].value.env.STUDIO_PROFILE_DIR,path.join(root,'.config'));assert.equal(h.children[0].value.env.STUDIO_DEV_URL,'');assert.deepEqual(h.children[0].value.args,[]);await stop(result);});
 test('second start reuses dependencies/build and same profile data',async t=>{const root=fixture(t),h=harness(root);await stop(await startSource(h.options));touch(root,'.config/settings.json','keep');h.calls.length=0;await stop(await startSource(h.options));assert.deepEqual(h.calls,['preflight','launch']);assert.equal(fs.readFileSync(path.join(root,'.config/settings.json'),'utf8'),'keep');});
 test('a warm source launch cannot mark an edit observed during its scan as built',async t=>{

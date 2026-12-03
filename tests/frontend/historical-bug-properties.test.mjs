@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs';
+import ts from 'typescript';
 import {formatOperationReference,parseOperationReference} from '../../contracts/frontend/operation-diagnostics.mjs';
 import {followedProjectId} from '../../frontend/app/project-follow.mjs';
 import {enqueueSshGuide,takeQueuedSshGuide} from '../../frontend/app/ssh-guide-queue.mjs';
@@ -23,6 +25,32 @@ import {toolWorkflowsHarness, workflowRead} from '../helpers/tool-workflows-comp
 
 const treeNodes = node => Array.isArray(node) ? node.flatMap(treeNodes) : node && typeof node === 'object' ? [node, ...treeNodes(node.props?.children)] : [];
 const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+
+test('8fa3034f: reopening a workflow editor starts with its persisted local edits after a failed save',()=>{
+ const file=fs.readFileSync(new URL('../../frontend/features/workflows/AgentTaskPage.tsx',import.meta.url),'utf8');
+ const ast=ts.createSourceFile('AgentTaskPage.tsx',file,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+ const initializers=[];
+ function visit(node){
+  if(ts.isVariableDeclaration(node)&&ts.isArrayBindingPattern(node.name)&&node.name.elements[0]?.name?.getText(ast)==='parameters'&&ts.isCallExpression(node.initializer)){
+   initializers.push(node.initializer.arguments[0].getText(ast));
+  }
+  ts.forEachChild(node,visit);
+ }
+ visit(ast);
+ assert.equal(initializers.length,1);
+ const initialize=new Function('task','outbox','return ('+initializers[0]+');');
+ return checkGenerated(async ({index,integer})=>{
+  const storage=memoryStorage(),task={id:'draft-'+index,parameters:{physics:{temperature:integer(200,260)}}};
+  const failed=new DraftOutbox(task.id,storage),value=integer(300,850);
+  failed.stage('physics.temperature',value);
+  await assert.rejects(failed.flush(async()=>{throw Error('Fixture disconnected');}),/disconnected/);
+  const reopened=new DraftOutbox(task.id,storage),state=initialize(task,reopened);
+  assert.deepEqual(typeof state==='function'?state():state,{physics:{temperature:value}});
+  assert.equal(reopened.pendingCount,1);
+  assert.notEqual(task.parameters.physics.temperature,value);
+ });
+});
 
 test('3708adfc: a guided new conversation preserves its explicitly selected provider and draft',()=>checkGenerated(async ({index,pick})=>{
  const provider=pick(['codex','kimi','qwen','deepseek','compatible']);
