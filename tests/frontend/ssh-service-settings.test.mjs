@@ -175,6 +175,34 @@ test('a rejected service update records the original operation and still offers 
  assert(!h.calls.some(call=>call.method==='compute.sshService.disconnect'));
 });
 
+test('cce53879: a failed SSH maintenance operation retains its diagnostic after a failed readback',()=>checkGenerated(async ({pick,string})=>{
+ const mode=pick(['update','stop']);
+ const write=mode==='update'?'compute.sshService.connect':'compute.sshService.disconnect';
+ const operation=mode==='update'?'compute.ssh-service-update':'compute.ssh-service-disconnect';
+ const read=pick(['compute.sshService.registration','compute.sshService.status']);
+ const code=mode==='update'?pick(['worker_health_invalid','ssh_service_discovery_unconfirmed']):'stop_timeout';
+ const later='Readback failed '+string('abcxyz',4,12);
+ let operated=false,readbacks=0;
+ const h=harness({service:connected,override(method,data,standard){
+  if(method===write){
+   operated=true;
+   return {...connected,status:'unknown',workflowReady:false,serviceActive:true,error:{code}};
+  }
+  if(operated&&method===read){readbacks++;throw Error(later);}
+  return standard(method,data);
+ }});
+ try{
+  await h.flush();h.click('ssh-service-'+mode);await h.flush();
+  assert.equal(readbacks,1);
+  const relevant=h.all().filter(node=>node.props?.role==='status').map(node=>String(node.props.children));
+  assert(relevant.some(text=>text.includes('@'+operation)),'the original maintenance failure must remain visible after failed readback');
+  assert(!relevant.some(text=>text.includes(later)));
+  assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),[{edgeId:operation,message:code}]);
+  assert.deepEqual(h.calls.filter(call=>['compute.sshService.connect','compute.sshService.disconnect'].includes(call.method)).map(call=>call.method),[write]);
+  assert.deepEqual(h.toasts,[]);
+ }finally{h.unmount();}
+}));
+
 for(const mode of ['reuse','check'])test('a background connected service can explicitly '+mode+' its existing channel without setup or update',async()=>{const h=harness({service:{...connected,workflowReady:false}});try{await h.flush();assert.equal(h.id('ssh-service-'+mode).props.disabled,false);assert.equal(h.id('ssh-service-update').props.disabled,true);h.click('ssh-service-'+mode);await h.flush();assert.deepEqual(starts(h).map(call=>call.data.mode),[mode]);assert.equal(starts(h)[0].data.connectionId,'connection');assert(!h.calls.some(call=>call.method==='compute.sshConnection.open'||call.method.startsWith('sharedTerminal.')));}finally{h.unmount();}});
 test('an unknown background service cannot attach, update or implicitly start another channel',async()=>{const h=harness({service:{...connected,status:'unknown',workflowReady:false}});try{await h.flush();for(const mode of ['reuse','check','update']){assert.equal(h.id('ssh-service-'+mode).props.disabled,true);h.click('ssh-service-'+mode);await h.flush();}assert.deepEqual(starts(h),[]);}finally{h.unmount();}});
 

@@ -6,6 +6,8 @@
 
 ## 性能
 
+审阅挑战失效、工具工作流和固定目录复用见[第三十三轮验收](aimatterlab-verified-performance-round33.md)。
+
 工作流索引、本地日志与文本预览及原生验证见[第三十二轮验收](aimatterlab-verified-performance-round32.md)。
 
 集群快照预览及本轮实证见[第三十一轮验收](aimatterlab-verified-performance-round31.md)。

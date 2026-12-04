@@ -47,6 +47,27 @@ test('ACP responses, errors and disconnect are distinct',async()=>{
   const lost=b.raw('session/prompt');b.disconnect(Error('connection lost'));await assert.rejects(lost,/connection lost/);
  }finally{b.close();}
 });
+test('a replacement ACP request excludes the original empty native session',()=>checkGenerated(async ({index,pick,string})=>{
+ const provider=pick(['kimi','qwen']),{b,sent,events}=bridge(provider);
+ const original=`original-${index}-${string('abcxyz',2,12)}`,fresh=`replacement-${index}-${string('abcxyz',2,12)}`;
+ b.current=original;
+ b.sessions.set(original,{id:original,turns:[],tools:new Map()});
+ b.profile={cwd:process.cwd()};
+ try{
+  const replacement=b.request('thread/start',{excludeThreadId:original});
+  if(sent[0]?.method==='session/new')b.receive({id:sent[0].id,result:{sessionId:fresh}});
+  const reply=await replacement;
+  assert.equal(reply.thread.id,fresh,'explicit replacement must never reuse the excluded empty native session');
+  assert.deepEqual(sent.map(frame=>frame.method),['session/new']);
+  assert.deepEqual(events.filter(event=>event.method==='thread/started').map(event=>event.params.thread.id),[fresh]);
+  const old=await b.request('thread/read',{threadId:original});
+  assert.equal(old.thread.id,original);
+  assert.deepEqual(old.thread.turns,[]);
+  const reused=await b.request('thread/start',{excludeThreadId:original});
+  assert.equal(reused.thread.id,fresh);
+  assert.deepEqual(sent.map(frame=>frame.method),['session/new']);
+ }finally{b.close();}
+}));
 test('ACP filesystem and shell requests always fail, including forged permissions',()=>{
  const {b,sent,events}=bridge();try{
   b.receive({id:10,method:'fs/write_text_file',params:{path:'upstream'}});

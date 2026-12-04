@@ -28,7 +28,8 @@ export function hasAuthoringOwner(records, task, selection) {
 }
 
 export function nextReviewEpoch(epochs, taskId) {
- return remember(epochs, taskId, (epochs.get(taskId) || 0) + 1, {max:256});
+ // A challenge can outlive its task's cache entry. Use an identity that cannot recur.
+ return remember(epochs, taskId, Symbol(), {max:256});
 }
 
 export function requireTaskRequest(value, keys, message) {

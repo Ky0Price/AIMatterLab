@@ -1,6 +1,6 @@
 # 历史缺陷属性测试
 
-基线为 `eb365da8`。基线可达的 351 个 Git 提交中，提交消息筛出 112 个修复候选，97 个候选修改了测试目录或测试脚本。计数包含两条合并提交。现有 275 个可执行属性关联 234 个历史提交，其中 105 个属于消息筛选结果。其余 7 个消息候选已核实属于测试维护。一个提交可能包含多个修复，提交消息筛选之外也能发现修复。提交数与缺陷数需要分别统计。[软件规范](../software-specification.md) · [历史版本记录](../../CHANGELOG.md) · [0.2.15 规格审核](spec-review-0.2.15.md)
+基线为 `eb365da8`。基线可达的 351 个 Git 提交中，提交消息筛出 112 个修复候选，97 个候选修改了测试目录或测试脚本。计数包含两条合并提交。现有 278 个可执行属性关联 234 个历史提交，其中 105 个属于消息筛选结果。其余 7 个消息候选已核实属于测试维护。一个提交可能包含多个修复，提交消息筛选之外也能发现修复。提交数与缺陷数需要分别统计。[软件规范](../software-specification.md) · [历史版本记录](../../CHANGELOG.md) · [0.2.15 规格审核](spec-review-0.2.15.md)
 
 `node scripts/audit-historical-properties.mjs` 从本地 Git 重建 351 条清单，逐条报告提交消息、历史测试路径、与直接首父相比改动的路径和当前带提交编号的属性测试路径。根提交用空树对照，合并提交用第一父项对照。主线首父链有 292 个提交。可传入包含这些历史来源的本地提交 ID 重建其他基线。脚本在属性所标提交不存在时失败。清单中的历史测试路径只反映提交涉及的文件，属性的实证记录见下表。[清单生成入口](../../scripts/audit-historical-properties.mjs)
 
@@ -352,6 +352,20 @@
 
 各属主模块分别以历史首父、原修复 `fab486ad` 或 `58d928e3` 的完整 Git 文件和现行文件隔离回放。部署面板、MCP 服务和其他依赖均取 `bc18619f` 的共同快照，传输与布局使用合成夹具。六次首父各在对应种子的案例 `0` 失败，原修复与当前版各通过 384 个生成案例。这里验证局部历史规则的变化和当前正常入口，原始日志及源码摘要见 `.studio/historical-property-audit/round32-replay-all.json`。
 
+## 配置草稿、计算授权与 SSH 运维回执
+
+| 修复来源 | 必须保持的行为 | 精确首父反例 |
+| --- | --- | --- |
+| `d282b65e` | SSH 等配置入口写入草稿的公开指南随原会话恢复。待发送消息取得快照后，原草稿的新编辑和后选指南可以保留。服务商不同的同号会话各自持有草稿。 | 首父写入文本却丢掉指南。重新创建草稿存储后文本仍在，公开指南为 `undefined`。实际草稿模块测试生成服务商、同号会话、编辑文本和指南身份。[服务商、上下文与隐私](../software-specification.md#服务商上下文与隐私) · [0.2.12 发布记录](../releases/aimatterlab-0.2.12.md) · [草稿属性](../../tests/frontend/agent-composer.test.mjs) |
+| `d282b65e` | Worker 明示仅供创作的项目有自己的观察结果，桌面端的计算授权投影返回空。同样的已验证目标在普通项目上可以投影出实际授权。 | 首父继续核对 SSH 或 WSL 目标，把仅供创作的项目返回为计算授权。测试运行正常授权读取入口并记录已认证 Worker 传输的调用路径。[目标资源配置](../software-specification.md#目标资源配置) · [0.2.12 发布记录](../releases/aimatterlab-0.2.12.md) · [项目授权属性](../../tests/backend/managed-compute-project-grants.test.mjs) |
+| `cce53879` | 已返回失败回执的 SSH 更新或断开保留原操作编号与错误码，随后一次登记或状态读取失败仍显示原诊断。原操作只派发一次。 | 首父接收失败回执后，后续只读查询的异常覆盖维护反馈。属性生成两类维护入口、原错误码和读取失败位置，走实际前端操作与诊断模块。[用户在工作台看见什么](../software-specification.md#用户在工作台看见什么) · [0.2.20 发布记录](../releases/aimatterlab-0.2.20.md) · [维护诊断属性](../../tests/frontend/ssh-service-settings.test.mjs) |
+
+**推导前提。** 草稿使用由服务商、草稿种类和会话标识组成的存储键。在持久化成功、草稿文字非空且指南有效时，重载由同一个键读取原指南。同一草稿控制器处理编辑与确认时，确认只有在修订号和文本均匹配时才清空文本，且只有这时或当前指南与快照的附件标识相同时才移除指南。因此先保存的新编辑加上不同附件标识的替换指南可一起保留。经认证的 Worker 返回有效且属于所查项目的 `authoring_only` 记录时，守卫先于环境与集群核对返回，授权入口只投影返回值中的实际授权字段，因此返回空值并且没有目标探测。反例发生在桌面授权投影，Worker 的执行权限保留独立校验。已核对的 SSH 维护失败回执先设置 `resultFailed` 和原操作诊断，之后读回异常的分支只有在 `resultFailed` 为假且操作仍属当前选择时才替换页面提示，`finally` 仅释放操作锁和忙碌状态。[草稿储存](../../frontend/features/conversations/composer-drafts.mjs) · [项目授权](../../backend/main/compute/managed-compute-services.mjs) · [维护面板](../../frontend/features/compute/IndependentSshServiceSettings.tsx)
+
+三项历史属性在种子 `3737137760` 和 `42` 的案例 `0` 重现六个首父失败。原修复版与当前入口各通过 384 个生成案例。每条回放使用首父和修复提交的完整拥有模块，其他依赖取 `2f934ef8` 的共同快照。日志、Git 提交与文件 SHA-256 见 `.studio/historical-property-audit/round33-replay-all.json`。
+
+Kimi 和 Qwen 恢复时排除原有空会话的能力首次由 `58d928e3` 引入。桥接入口用两个种子验证排除只约束指定的原空会话，新会话通过一次 `session/new` 建立，随后仍可正常复用。首父没有排除参数，两个种子各观测到一次原空会话被复用，引入版和当前各通过 128 个生成案例。[0.2.3 发布记录](../releases/aimatterlab-0.2.3.md) · [ACP 重建属性](../../tests/integration/providers.test.mjs)
+
 ## 重放方法
 
 测试使用当前 Node 和 Python worker 入口。每个生成属性执行 64 个独立案例。默认种子为 `3737137760`。失败报告包含可重放的种子和案例编号。针对某个断言重放时，通过 `STUDIO_PROPERTY_SEED` 指定种子，`STUDIO_PROPERTY_CASE` 指定从 `0` 到 `63` 的案例。清除案例环境变量后会恢复全量案例。Node 与 Python 的生成器独立，两个入口的同号案例各由自身的生成器产生。
@@ -365,4 +379,6 @@ node scripts/test-node.mjs @properties --test-name-pattern='^[0-9a-f]{8}:|^read-
 node scripts/test-worker.mjs --pattern=test_historical_properties.py
 ```
 
-第 32 轮的 Node 历史回归在默认种子和 `42` 下各通过 244 项，其中 243 个生成属性和一个真实文件权限回归，共 31,104 个 Node 生成案例。本机 WSL 的两个种子各通过 33 项 Python 历史属性，共 4,224 个生成案例。默认种子随 Worker 全量记录于 `.studio/verification/round32-worker-final.log`，种子 `42` 独立回执见 `.studio/historical-property-audit/round32-current-worker-42.log`。两端共通过 35,328 个生成案例。配置执行指导是 `a29aae59` 同次引入的新能力，其契约在 `1739a689` 的两个种子另通过 128 个案例，独立于历史修复与生成案例计数。归档和文件导入属性在实际 worker 使用的 Linux 文件系统接口上验证。Windows SSH 中继分帧核对实际本地进程、输入输出字节和退出回执。侧栏和结构查看器用无窗口 Edge 核对实际 CSS，会话菜单及通知用同一浏览器核对真实弹窗组件和键盘焦点。工具包使用 Windows 的真实 Git 检查三个重定位来源，再用生成选择核对对应快照中的多个文件。安装工作区的源码发现读取真实目录和文件，Git 元数据查询使用隔离夹具。其他属性覆盖 Electron 组件、真实 SQLite、HTTP 终端网关、Slurm 脚本生成器和 MCP 工具清单。安装器组装使用本地真实文件和进度回调。SSH 专属通道使用本地连接回执夹具。集群、发布源、材料 API、模型服务和 GPU 观测使用本地夹具。此组证据的范围是软件契约与回归行为，实际 GPU、模型和生产集群未使用。[Agent 测试](../../tests/agent/historical-bug-properties.test.mjs) · [主进程测试](../../tests/backend/historical-bug-properties.test.mjs) · [契约测试](../../tests/contracts/historical-bug-properties.test.mjs) · [桌面测试](../../tests/desktop/historical-bug-properties.test.mjs) · [前端测试](../../tests/frontend/historical-bug-properties.test.mjs) · [键盘菜单测试](../../tests/frontend/historical-sidebar-layout.test.mjs) · [worker 测试](../../backend/worker/tests/test_historical_properties.py)
+第 33 轮的 Node 历史回归在默认种子和 `42` 下各通过 247 项，含 246 个生成属性和一个真实文件权限回归，共 31,488 个生成案例。本机 WSL 的两次运行各通过 33 项 Python 历史属性，共 4,224 个生成案例。两端合计通过 35,712 个生成案例。本轮新增属性所在的四份 Node 测试文件也整套通过，合计 107 项。命令回执和索引位于 `.studio/historical-property-audit/`，文件名前缀为 `round33-current-`、`round33-test-files-current` 和 `round33-index`。
+
+归档和文件导入属性在实际 worker 使用的 Linux 文件系统接口上验证。Windows SSH 中继分帧核对实际本地进程、输入输出字节和退出回执。侧栏和结构查看器用无窗口 Edge 核对实际 CSS，会话菜单及通知用同一浏览器核对真实弹窗组件和键盘焦点。工具包使用 Windows 的真实 Git 检查三个重定位来源，再用生成选择核对对应快照中的多个文件。安装工作区的源码发现读取真实目录和文件，Git 元数据查询使用隔离夹具。其他属性覆盖 Electron 组件、真实 SQLite、HTTP 终端网关、Slurm 脚本生成器和 MCP 工具清单。安装器组装使用本地真实文件和进度回调。SSH 专属通道使用本地连接回执夹具。集群、发布源、材料 API、模型服务和 GPU 观测使用本地夹具。此组证据的范围是软件契约与回归行为，实际 GPU、模型和生产集群未使用。[Agent 测试](../../tests/agent/historical-bug-properties.test.mjs) · [主进程测试](../../tests/backend/historical-bug-properties.test.mjs) · [契约测试](../../tests/contracts/historical-bug-properties.test.mjs) · [桌面测试](../../tests/desktop/historical-bug-properties.test.mjs) · [前端测试](../../tests/frontend/historical-bug-properties.test.mjs) · [键盘菜单测试](../../tests/frontend/historical-sidebar-layout.test.mjs) · [worker 测试](../../backend/worker/tests/test_historical_properties.py)
