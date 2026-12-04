@@ -1,11 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {createResourceWorkspace} from '../../backend/main/workspace/resource-workspace.mjs';
 import {hostedWorkspace} from '../../backend/main/compute/managed-ssh-hosting.mjs';
 import {resourceFingerprint} from '../../backend/main/compute/managed-compute-aliases.mjs';
 import {assertWorkerRoute,assertRendererWorkerRoute} from '../../contracts/transport-policy.mjs';
 import {classifyWorkspaceCommand,createWorkspaceTerminalAuthorization} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
 import {developerComputeAccess} from '../../backend/main/compute/developer-compute-access.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const ref={connectionId:'connection',profileId:'profile',profileVersion:1};
 const host={hostname:'login1',uid:1000,machineId:'machine'};
@@ -74,22 +80,35 @@ test('automatic approval replaces an exact workspace file but reviews destructiv
  assert.deepEqual(calls.map(([mode])=>mode),['write','confined_overwrite','job_preview']);
 });
 
-test('a lost SSH write receipt stays unknown and a verified pre-dispatch refusal clears its reservation',async()=>{
- const rows=new Map(),guard=()=>{},files={root:'/work',path:'/work',workspaceId:'workspace',identity:{...host,account:'user1'}};
- const catalog={get:(_kind,id)=>rows.get(id),put:(_kind,id,value)=>rows.set(id,value),remove:(_kind,id)=>rows.delete(id)};
- let calls=0,dispatched=false;
- const controller=createWorkspaceTerminalAuthorization({workspace:{forTerminal:()=>files},current:()=>scope,catalog,
-  connections:{async runWorkspaceCommand(){calls++;throw Object.assign(Error('ssh_control_timeout'),{operationDispatched:dispatched});}}});
- const execute=commands=>commands.execute({scope,ref:{...ref,resourceId:'remote'},leaseId:'lease',requestId:'request',command:'mkdir result',assertCurrent:guard});
- await assert.rejects(execute(controller),{operationDispatched:false});
- assert.equal(rows.size,0);
- dispatched=true;
- await assert.rejects(execute(controller),{operationDispatched:true});
- assert.equal(rows.size,1);
- const reopened=createWorkspaceTerminalAuthorization({workspace:{forTerminal:()=>files},current:()=>scope,catalog,
-  connections:{async runWorkspaceCommand(){assert.fail('unconfirmed command was replayed');}}});
- assert.equal((await execute(reopened)).execution_status,'unconfirmed');
- assert.equal(calls,2);
+test('fab486ad: SSH write reservations clear only with proof of no dispatch and retain ambiguous receipts across reopen',async t=>{
+ const parent=tmpdir(),root=mkdtempSync(join(parent,'aimlab-ssh-receipt-'));
+ const catalog=new Catalog(root),reader=new Catalog(root),guard=()=>{},files={root:'/work',path:'/work',workspaceId:'workspace',identity:{...host,account:'user1'}};
+ t.after(()=>{reader.db.close();catalog.db.close();rmSync(root,{recursive:true,force:true});});
+ await checkGenerated(async ({index,pick,string})=>{
+  const owner={...scope,threadId:`receipt-${index}`},leaseId=`lease-${index}`,requestId=`request-${index}`;
+  const command=`mkdir result-${string('abcdef')}`;
+  const refusal=pick(['verified-refusal','not-started','workspace-changed']);
+  const ambiguous=pick([{}, {operationDispatched:true}]);
+  const rows=()=>catalog.list('ssh-command-receipt');
+  const before=rows();
+  let calls=0;
+  const open=(store,runWorkspaceCommand)=>createWorkspaceTerminalAuthorization({workspace:{forTerminal:()=>files},
+   current:()=>owner,catalog:store,connections:{runWorkspaceCommand}});
+  const controller=open(catalog,async()=>{
+   calls++;
+   if(calls>1)throw Object.assign(Error('ssh_control_timeout'),ambiguous);
+   if(refusal==='workspace-changed')return {status:'changed',code:1,output:''};
+   throw Object.assign(Error('ssh_control_timeout'),refusal==='verified-refusal'?{operationDispatched:false}:{operationNotStarted:true});
+  });
+  const execute=commands=>commands.execute({scope:owner,ref:{...ref,resourceId:'remote'},leaseId,requestId,command,assertCurrent:guard});
+  await assert.rejects(execute(controller),/ssh_control_timeout|ssh_workspace_changed/);
+  assert.deepEqual(rows(),before,'proved pre-dispatch rejection must release the stored reservation');
+  await assert.rejects(execute(controller),{operationDispatched:true});
+  assert.equal(rows().length,before.length+1);
+  const reopened=open(reader,async()=>assert.fail('unconfirmed command was replayed'));
+  assert.equal((await execute(reopened)).execution_status,'unconfirmed');
+  assert.equal(calls,2);
+ });
 });
 
 test('an automatic overwrite or submission cannot dispatch after the human turn ends',async()=>{
@@ -145,6 +164,32 @@ function fixture({probe=(_value,run)=>run(),registration}={}){
  }},worker,resource:{capture:()=>epoch,assertCurrent:value=>{if(epoch!==value)throw Error('selection changed');},peek:()=>ref},current:()=>current,registration,now:()=>date});
  return {workspace,catalog,calls,profile,changeOwner:()=>epoch++,changeAccount:()=>{identity={...identity,account:'user2'};},tomorrow:()=>date+=120000,offline:()=>{online=false;},online:()=>{online=true;}};
 }
+
+test('329c9ee0: an ambiguous SSH workspace confirmation rechecks the exact root before retrying and shares its receipt',()=>checkGenerated(async ({pick,integer,index})=>{
+ const completed=pick([true,false]);
+ const code=pick(['ssh_workspace_timeout','ssh_workspace_unconfirmed','ssh_control_timeout','ssh_control_unavailable']);
+ const directory='/home/user1/workspace-'+index+'-'+integer(1,900);
+ let attempts=0;
+ const f=fixture({probe(value,run){
+  if(value.mode==='confirm'&&++attempts===1){
+   if(completed)run();
+   throw Error(code);
+  }
+  return run();
+ }});
+ const preview=await f.workspace.preview({...ref,directory}),request={...ref,confirmationId:preview.confirmationId};
+ const read=()=>f.workspace.read({profileId:ref.profileId,profileVersion:ref.profileVersion});
+ await assert.rejects(f.workspace.confirm(request),{message:code});
+ assert.equal(read().status,'unconfigured');
+ const [one,two]=await Promise.all([f.workspace.confirm(request),f.workspace.confirm(request)]);
+ assert.equal(one.status,'confirmed');
+ assert.deepEqual(two,one);
+ assert.deepEqual(await f.workspace.confirm(request),one);
+ assert.deepEqual(f.calls.map(({mode,directory})=>[mode,directory]),[
+  ['preview',directory],['confirm',directory],['preview',directory],...completed?[]:[['confirm',directory]]
+ ]);
+ assert.equal(read().workspaceId,one.workspaceId);
+}));
 
 test('legacy SSH source recovery distinguishes the unique original workspace from an ambiguous host',async()=>{
  const f=fixture(), preview=await f.workspace.preview(ref);
@@ -311,6 +356,49 @@ test('drafting finds the existing session directory and a later workflow reuses 
  assert.equal(next.workspace_id,first.workspace_id);
 });
 
+test('workspace tool finds the exact saved owner and profile in indexed and fallback histories',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'studio-session-workspaces-'));
+ const catalog=new Catalog(root),kind='resource-workspace-session';
+ t.after(()=>{catalog.db.close();rmSync(root,{recursive:true,force:true});});
+ const hash=(...values)=>createHash('sha256').update(JSON.stringify(values)).digest('hex');
+ const fallback={get:catalog.get.bind(catalog),list:catalog.list.bind(catalog)};
+ await checkGenerated(async({index,integer,pick,string})=>{
+  const suffix=pick(['ascii','路径','🙂','\u0000end','\uD801']);
+  const owner={provider:pick(['codex','deepseek','compatible-codex']),threadId:`${index}-${suffix}`,checkCurrent:()=>true};
+  const account='user1',date='2026-11-20',base='/home/user1/AIMatterLab';
+  function save(id,profileId,who=owner){
+   const resourceId=hash(profileId,host.hostname,host.uid,host.machineId,account),workspaceId=hash(resourceId,base);
+   const taskNumber=integer(1,40),path=`${base}/workfile/${date}/task-${taskNumber}`;
+   const registrationKey=pick([workspaceId,hash('ssh-workspace-alias',profileId,workspaceId)]);
+   catalog.put('resource-workspace-registration',registrationKey,{resourceId,workspaceId,profileId,account,root:base,
+    directories:[base+'/workfile',base+'/software'],hostIdentity:host});
+   catalog.put(kind,id,{provider:who.provider,threadId:who.threadId,profileId,resourceId,workspaceId,date,receipt:{
+    resource_id:resourceId,workspace_id:workspaceId,provider:who.provider,thread_id:who.threadId,root:base,path,date,task_number:taskNumber,checked_at:realDate}});
+   return {status:'last_confirmed',resourceId,workspaceId,root:base,path,date,taskNumber,checkedAt:realDate,profileId};
+  }
+  const first=save(`${index}-a`,`${index}-a-${string('abc',1,5)}`),last=save(`${index}-z`,`${index}-z`);
+  if(index%2===0){
+   // Preserve processing for legacy records deeper than the SQLite JSON parser.
+   const id=`${index}-a`,record=catalog.get(kind,id),nest='['.repeat(1050)+'0'+']'.repeat(1050);
+   catalog.statements.put.run(kind,id,JSON.stringify(record).slice(0,-1)+',"oldField":'+nest+'}');
+  }
+  save(`${index}-other-provider`,`${index}-near-1`,{...owner,provider:owner.provider+'-other'});
+  save(`${index}-other-thread`,`${index}-near-2`,{...owner,threadId:owner.threadId+'-other'});
+  catalog.statements.put.run(kind,`${index}-not-a-record`,'[]');
+  const options={worker:{},current:()=>owner,resource:{peek:()=>null}};
+  const tool=createResourceWorkspace({...options,catalog}).callSessionTool;
+  const scan=createResourceWorkspace({...options,catalog:fallback}).callSessionTool;
+  const cases=[[{}, {status:'multiple',workspaces:[first,last]}],[{profile_id:first.profileId},first],
+   [{profile_id:last.profileId},last],[{profile_id:`${index}-absent`},{status:'unassigned'}]];
+  for(const [args,expected] of cases){
+   assert.deepEqual(await tool(args,owner),expected);
+   assert.deepEqual(await scan(args,owner),expected);
+  }
+  await assert.rejects(tool({}, {...owner,checkCurrent:()=>false}),/ssh_workspace_changed/);
+  assert(catalog.recovery().some(row=>row.id===`${index}-not-a-record`));
+ });
+});
+
 test('read-only preinstalled binaries and workspace effects classify by destination',()=>{
  assert.equal(classifyWorkspaceCommand('/usr/bin/squeue -u user1','/work','/work').mode,'read');
  assert.equal(classifyWorkspaceCommand('cp /project/input.xyz "results/my input.xyz"','/work','/work').mode,'copy');
@@ -328,6 +416,19 @@ test('read-only preinstalled binaries and workspace effects classify by destinat
  assert.equal(classifyWorkspaceCommand('rm results.txt','/work','/work').reason,'destructive');
  assert.deepEqual(classifyWorkspaceCommand("cat > sbatch.sh <<'EOF'\n#!/bin/sh\necho ready\nEOF",'/work','/work').args,['sbatch.sh','#!/bin/sh\necho ready\n']);
 });
+
+test('ebd0277f: generated directory reads keep a bounded pipeline and release no request with a non-null output target',()=>checkGenerated(({index,integer,pick})=>{
+ const path=`fixture-${index}-${integer(0,999)}`,depth=integer(1,8),limit=integer(1,250);
+ const join=pick(['; ','\n']);
+ const commands=[`ls -ld "$HOME/${path}"`,`find "$HOME/${path}" -maxdepth ${depth} -type f 2>/dev/null | head -n ${limit}`];
+ const classify=command=>classifyWorkspaceCommand(command,'/work','/shared');
+ const batch=classify(commands.join(join));
+ assert.equal(batch.mode,'read_batch');
+ assert(batch.args[0].includes(`"$HOME"'/${path}'`));
+ assert(batch.args[0].includes(`'-maxdepth' '${depth}'`));
+ assert(batch.args[0].includes(`2>/dev/null | command 'head' '-n' '${limit}'`));
+ assert.equal(classify(commands.join(join).replace('/dev/null',`/shared/${path}.log`)).mode,'approved');
+}));
 
 test('the reported directory scan compiles only read-only commands and null redirections',()=>{
  const scan=String.raw`printf 'HOME=%s\n' "$HOME"; if [ -d "$HOME/workfile" ]; then find "$HOME/workfile" -maxdepth 4 -type f \( -iname '*hotpp*' -o -iname '*.yaml' \) -printf '%p\t%s bytes\n' 2>/dev/null | head -n 200; else echo 'NO_WORKFILE_DIR'; fi`;

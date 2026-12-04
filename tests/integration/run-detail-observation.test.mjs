@@ -2,6 +2,7 @@ import contracts from '../../contracts/tools/engine-contracts.json' with {type:'
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import {runContinuation} from '../../frontend/features/runs/run-continuation.mjs';
 import {deferred,memoryStorage} from '../helpers/agent-hooks.mjs';
 import {runDetailHarness as harness} from '../helpers/run-detail-hooks.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const collect=h=>h.calls.filter(c=>c.target==='/api/run/collect');
 const observedLocalSource='a'.repeat(64);
 const observedLocalScope=JSON.stringify(['worker-source',observedLocalSource]);
@@ -113,6 +114,81 @@ test('first artifact tab reads once; tab switches preserve; manual refresh and r
  assert.equal(collect(h).length,1);h.click('刷新产物列表');await h.flush();assert(h.text().includes('file2.xyz'));h.unmount();
  h=harness({request});await h.flush();assert.equal(collect(h).length,0);h.click('结果');await h.flush();assert(h.text().includes('file3.xyz'));h.unmount();
 });
+
+test('e549bfc8: a terminal run status refreshes the visible output list and never publishes the older running response',()=>checkGenerated(async ({pick,index})=>{
+ const pending=deferred(),finished=pick(['succeeded','failed','cancelled']);
+ const h=harness({request:async target=>{
+  assert.equal(target,'/api/run/collect');
+  return collect(h).length===1?pending.promise:{run:'r',artifacts:[{name:`Final ${index}.xyz`,size:22}]};
+ }});
+ try{
+  h.render({run:{...h.run(),status:'running'}});await h.flush();h.click('结果');await h.flush();
+  assert.equal(collect(h).length,1);
+  h.render({run:{...h.run(),status:finished}});await h.flush();
+  assert.equal(collect(h).length,2);assert(h.text().includes(`Final ${index}.xyz`));
+  pending.resolve({run:'r',artifacts:[{name:`Old ${index}.xyz`,size:12}]});await h.flush();
+  assert(!h.text().includes(`Old ${index}.xyz`));assert(h.text().includes(`Final ${index}.xyz`));
+ }finally{pending.resolve({run:'r',artifacts:[]});h.unmount();}
+}));
+
+test('c487d4f1: switching runs discards in-flight artifact responses from the previous run',()=>checkGenerated(async ({index,string})=>{
+ const pending=deferred();
+ const previous=`old-${index}-${string('abcd')}`, next=`new-${index}-${string('wxyz')}`;
+ const oldFile=`previous-${string('abcd')}.xyz`, currentFile=`current-${string('wxyz')}.xyz`;
+ const h=harness({props:{run:{id:previous,project_id:'p',environment_id:'e',directory:'/fixture/'+previous,
+  engine:'gpumd.md',status:'succeeded',parameters:{},validation:{},command:[],inputs:{},created_at:1}},
+  request:async(target,data)=>{
+   assert.equal(target,'/api/run/collect');
+   return data.run_id===previous?pending.promise:{run:next,artifacts:[{name:currentFile,size:41}]};
+  }});
+ try{
+  await h.flush();h.click('结果');await h.flush();
+  assert.deepEqual(collect(h).map(call=>call.data.run_id),[previous]);
+  h.render({run:{...h.run(),id:next,directory:'/fixture/'+next}});await h.flush();
+  h.click('结果');await h.flush();
+  assert.deepEqual(collect(h).map(call=>call.data.run_id),[previous,next]);
+  assert(h.text().includes(currentFile));
+  pending.resolve({run:previous,artifacts:[{name:oldFile,size:28}]});await h.flush();
+  assert(!h.text().includes(oldFile));
+  assert(h.text().includes(currentFile));
+  assert.deepEqual(h.errors,[]);
+ }finally{pending.resolve({run:previous,artifacts:[]});h.unmount();}
+}));
+
+test('b2159a11: out-of-order input previews retain the selected review file and its newer edits',()=>checkGenerated(async ({pick,index})=>{
+ const pending=deferred(),files=['run.in','control.py'],first=pick(files),second=files.find(name=>name!==first);
+ const fixture=harness({component:'RunReview',request:async(target,{name})=>{
+  assert.equal(target,'/api/run/input');
+  return name===first?pending.promise:{editable:true,text:`exact preview ${index}`,name};
+ }});
+ try{
+  fixture.render({run:{...fixture.run(),status:'draft',inputs:Object.fromEntries(files.map(name=>[name,`/owned/${name}`]))}});
+  await fixture.flush();fixture.click(first);await fixture.flush();fixture.click(second);await fixture.flush();
+  const editor=()=>fixture.nodes().find(node=>node.type==='CodeEditor'&&node.props.language&&typeof node.props.onChange==='function');
+  assert.equal(editor()?.props.value,`exact preview ${index}`);
+  editor().props.onChange(`unsaved change ${index}`);await fixture.flush();
+  pending.resolve({editable:true,text:`late unrelated ${index}`,name:first});await fixture.flush();
+  assert.equal(editor()?.props.value,`unsaved change ${index}`);
+  assert.deepEqual(fixture.calls.map(call=>call.data.name),[first,second]);
+ }finally{pending.resolve({});fixture.unmount();}
+}));
+
+test('ae03c478: replacing the run under review leaves uncertain submission state attached only to the previous run',()=>checkGenerated(async ({integer,index})=>{
+ const retired=`previous-${index}`,revised=`revised-${index}`,next=`new-${index}`;
+ const h=harness({component:'RunReview',request:async(target,data)=>{
+  if(target==='/api/run/revise'){assert.equal(data.run_id,retired);return {...h.run(),id:revised,status:'ready',action_revision:4};}
+  if(target==='/api/run/submit')throw Error('Reply not received');
+  if(target==='/api/run/status')return {...h.run(),id:revised,status:'unknown'};
+  assert.fail(`Unexpected ${target}`);
+ }});
+ try{
+  h.render({run:{...h.run(),id:retired,status:'ready',action_revision:2,gpu:0,max_seconds:integer(30,500)}});await h.flush();
+  h.click('确认并执行');await h.flush();assert(h.text().includes('保留原修订任务'));
+  const callCount=h.calls.length;
+  h.render({run:{...h.run(),id:next,name:`New owner ${index}`,status:'ready',action_revision:2}});await h.flush();
+  assert(!h.text().includes('保留原修订任务'));assert(h.button('确认并执行'));assert.equal(h.calls.length,callCount);
+ }finally{h.unmount();}
+}));
 for(const transition of ['disconnect','identity','unmount','event'])test('late collect cannot publish after '+transition,async()=>{const gate=deferred(),h=harness({request:()=>gate.promise});await h.flush();h.click('结果');await h.flush();assert.equal(collect(h).length,1);if(transition==='disconnect')h.render({connected:false});if(transition==='identity')h.render({run:{...h.run(),directory:'/owned/other'}});if(transition==='unmount')h.unmount();if(transition==='event')h.emit();await h.flush();gate.resolve({run:'r',artifacts:[{name:'LATE_SECRET',size:1}]});await h.flush();assert(!h.text().includes('LATE_SECRET'));assert.equal(collect(h).length,1);if(transition==='unmount')assert.equal(h.lateWrites(),0);h.unmount();});
 test('failed observation replaces refresh with one retry and distinguishes a real empty directory',async()=>{
  let n=0;const h=harness({request:async()=>{if(!n++)throw Error('fixture unavailable');return{run:'r',artifacts:[]};}});
@@ -184,6 +260,22 @@ test('legacy locked continuation retries preserve their prior parsed payload and
  assert.equal(h.calls.length,1);const {parameters}=h.calls[0].data;
  assert.deepEqual(parameters.checkpoint_files,['restart.xyz']);assert.equal(parameters.idempotency_key,'legacy-key');assert(Object.is(parameters.legacy,-0));
 });
+
+test('c507e2eb: a stale continuation form cannot replace another tab’s original pending request',()=>checkGenerated(async ({integer,index})=>{
+ const storage=memoryStorage(),key='studio.resume.r',h=harness({storage,request:async()=>({id:`child-${index}`})});
+ const pending={key:`previous-dispatch-${index}`,parameters:{checkpoint_files:[`checkpoint-${index}.xyz`],
+  continuation_run_in:`/owned/prior-${index}.in`,fixture_step:integer(1,9999)}};
+ try{
+  await h.flush();h.click('续算');await h.flush();
+  const editor=h.nodes().find(node=>typeof node.props?.onChange==='function'&&(node.props.engine==='gpumd.md'||node.type==='textarea'));
+  const fresh=JSON.stringify({checkpoint_files:['different.xyz'],continuation_run_in:`/owned/fresh-${index}.in`});
+  editor.props.onChange(editor.type==='textarea'?{target:{value:fresh}}:fresh);await h.flush();
+  storage.setItem(key,JSON.stringify(pending));h.click('创建续算草稿');await h.flush();
+  assert.deepEqual(h.calls,[]);assert.equal(storage.getItem(key),JSON.stringify(pending));
+  h.click('续算');await h.flush();h.click('重试同一续算请求');await h.flush();
+  assert.deepEqual(h.calls,[{target:'/api/run/resume',data:{run_id:'r',parameters:{...pending.parameters,idempotency_key:pending.key}}}]);
+ }finally{h.unmount();}
+}));
 
 test('a retained older form cannot replace a newly unconfirmed continuation',async t=>{
  const key='studio.resume.r',storage=memoryStorage(),h=harness({storage,request:async()=>({id:'next'})});t.after(h.unmount);

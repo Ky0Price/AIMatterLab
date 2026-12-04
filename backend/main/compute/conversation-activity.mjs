@@ -7,6 +7,7 @@ const RUNS = 'conversation-compute-run';
 const runKey = (scope,sourceId,runId) => JSON.stringify([scope.provider,scope.threadId,scope.taskId,scope.projectId,sourceId,runId]);
 const paletteSize = 12;
 const scopeKey = (provider, threadId) => JSON.stringify([provider, threadId]);
+const sameRunScope=(row,scope)=>['provider','threadId','projectId','taskId'].every(field=>(row[field]??null)===(scope[field]??null));
 
 function compatibleReplacements(sources) {
   const compatible = new Map();
@@ -70,10 +71,13 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
        ...conflict?{reconciliationConflict:conflict}:{},operation,at,startedAt:observationStartedAt}});
     }else if(!previous)catalog.put(RUNS,id,row);
   }
-  function runsFor(scope){return catalog.list(RUNS).filter(r=>['provider','threadId','projectId','taskId'].every(k=>(r[k]??null)===(scope[k]??null)));}
-  function runConversations(permits, sources) {
+  function runsInConversation(scope){
+    return catalog.computeRunsForConversation?.(scope?.provider,scope?.threadId)??catalog.list(RUNS);
+  }
+  function runsFor(scope){return runsInConversation(scope).filter(row=>sameRunScope(row,scope));}
+  function runConversations(permits, sources, linkedRuns = catalog.list(RUNS)) {
     const compatibleSources = compatibleReplacements(sources);
-    return catalog.list(RUNS).filter(row => !row.taskId && row.lastObservation && permits(row)).flatMap(row => {
+    return linkedRuns.filter(row => !row.taskId && row.lastObservation && permits(row)).flatMap(row => {
       const {provider, threadId, projectId, kind, runId, sourceId} = row;
       return [...new Set([sourceId, ...(compatibleSources.get(sourceId) ?? [])])]
         .map(source => ({provider, threadId, projectId, kind, runId, sourceId:source}));
@@ -82,15 +86,18 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
   function modelObservations(scope,attempts=[]){
     if(!scope.projectId)return [];
     const prior=new Set(attempts.map(row=>runKey(row,row.sourceId,row.runId)));
-    return catalog.list(RUNS).filter(row=>row.lastObservation&&
-     (['provider','threadId','projectId','taskId'].every(field=>(row[field]??null)===(scope[field]??null))||prior.has(runKey(row,row.sourceId,row.runId))))
+    const candidates=attempts.some(row=>row.provider!==scope.provider||row.threadId!==scope.threadId)?catalog.list(RUNS):runsInConversation(scope);
+    return candidates.filter(row=>row.lastObservation&&
+     (sameRunScope(row,scope)||prior.has(runKey(row,row.sourceId,row.runId))))
       .sort((a,b)=>b.lastObservation.startedAt-a.lastObservation.startedAt)
       .slice(0,12).map(({runId,kind,sourceId,lastObservation:{startedAt,...observation}})=>({runId,kind,sourceId,...observation}));
   }
   function runKind(scope,sourceId,runId) {
     return catalog.get(RUNS,runKey(scope,sourceId,runId))?.kind;
   }
-  function snapshot({resources = [], sources = [], historicalRunSources = [], turns = [], tasks = []} = {}) {
+  function snapshot({resources = [], sources = [], historicalRunSources = [], turns = [], tasks = [], permitsRunConversation} = {}) {
+    const linkedRuns = catalog.list(RUNS);
+    const runLinks = permitsRunConversation && runConversations(permitsRunConversation, historicalRunSources, linkedRuns);
     const conversations = new Map();
     const styles = new Map(catalog.list(STYLE).map(item => [item.profileId, item]));
     const online = new Set(resources.map(resource => resource.profileId));
@@ -113,7 +120,8 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
       for (const profileId of history.profileIds) badge(owner, profileId);
     }
     for (const turn of turns) if (turn?.provider && turn.threadId && turn.busy !== false) row(turn).replying = true;
-    const linkedRuns = catalog.list(RUNS);
+    const linksBySource = sources.length && Map.groupBy(linkedRuns, link => link.sourceId);
+    const tasksBySource = sources.length && Map.groupBy(tasks, task => task.workerSourceId);
     const compatible = compatibleReplacements(historicalRunSources);
     const bySource = new Map(sources.map(source => [source.id,{source,runs:new Map((source.runs || []).map(run=>[run.id,run]))}]));
     for (const source of sources) {
@@ -146,9 +154,9 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
         else if (item.status !== 'running' && run.status === 'queued') item.status='queued';
         else if (item.status === 'idle' && run.status === 'unknown') item.status='unknown';
       };
-      for (const link of linkedRuns) if (link.sourceId === source.id) observe(row(link),link.runId,link.projectId,link.kind);
-      for (const task of tasks) {
-        if (task.workerSourceId !== source.id || !task.provider || !task.threadId) continue;
+      for (const link of linksBySource.get(source.id) ?? []) observe(row(link),link.runId,link.projectId,link.kind);
+      for (const task of tasksBySource.get(source.id) ?? []) {
+        if (!task.provider || !task.threadId) continue;
         for (const artifact of task.artifacts || []) {
           if (artifact.kind === 'cluster-run' || artifact.kind === 'run') observe(row(task),artifact.id,artifact.projectId||task.projectId,artifact.kind);
         }
@@ -165,7 +173,8 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
         }
       }
     }
-    return {resources,conversations:[...conversations.values()],sources:sources.map(source=>({...source,name:styles.get(source.profileId)?.label||source.kind}))};
+    return {resources,conversations:[...conversations.values()],sources:sources.map(source=>({...source,name:styles.get(source.profileId)?.label||source.kind})),
+      ...permitsRunConversation?{runConversations:runLinks}:{}};
   }
   return {style,label:profileId=>catalog.get(STYLE,profileId)?.label,acquired,recordRun,runKind,runsFor,runConversations,nextObservationStartedAt,modelObservations,snapshot,forget(provider,threadId){catalog.remove(HISTORY,scopeKey(provider,threadId));}};
 }

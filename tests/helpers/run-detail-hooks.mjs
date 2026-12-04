@@ -1,12 +1,12 @@
 import * as runReceipts from '../../contracts/compute/run-operation-receipt.mjs';
-import {fixtureStateNode,fixtureStates,loadOperationDiagnostics} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureStateNode,fixtureStates,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 import assert from 'node:assert/strict';import fs from 'node:fs';import ts from 'typescript';import {randomUUID} from 'node:crypto';import {runContinuation} from '../../frontend/features/runs/run-continuation.mjs';
 import {memoryStorage} from './agent-hooks.mjs';
 import {ObservedRead} from '../../frontend/api/observed-read.mjs';
 import * as reviewDraft from '../../frontend/features/runs/run-review-draft.mjs';
 import * as resumeParameters from '../../frontend/features/runs/resume-parameters.mjs';
 import {appendLogChunks} from '../../frontend/features/runs/log-buffer.mjs';
-const compiled=Object.fromEntries(['RunDetail','RunReview'].map(name=>[name,ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/runs/'+name+'.tsx',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText]));
+const compiled=Object.fromEntries(['RunDetail','RunReview'].map(name=>[name,compileFixtureComponent(fs.readFileSync(new URL('../../frontend/features/runs/'+name+'.tsx',import.meta.url),'utf8'))]));
 export function runDetailHarness({component='RunDetail',observeLogs=false,confirm=()=>true,storage=memoryStorage(),request=async()=>({run:'r',artifacts:[{name:'actual.xyz',size:12}]}),props={}}={}){
  const hooks=[],effects=[],calls=[],listeners=[],errors=[],timers=new Map();let timerId=0;let cursor=0,dirty=false,tree,disposed=false,currentProps,lateWrites=0;
  const useState=initial=>{const i=cursor++;hooks[i]??={value:typeof initial==='function'?initial():initial};return[hooks[i].value,v=>{if(disposed)lateWrites++;hooks[i].value=typeof v==='function'?v(hooks[i].value):v;dirty=true;}];};

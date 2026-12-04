@@ -9,6 +9,7 @@ import {createManagedComputeResources} from '../../backend/main/compute/managed-
 import {requestsComputeName} from '../../backend/main/compute/managed-compute-intent.mjs';
 import {createManagedComputeServices,managedWorkerProject} from '../../backend/main/compute/managed-compute-services.mjs';
 import {managedProjectAccess} from '../../backend/main/compute/managed-project-access.mjs';
+import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {taskForRecordIndex} from '../../backend/main/compute/worker-service-version.mjs';
 import {assertRendererWorkerRoute} from '../../contracts/transport-policy.mjs';
 import {developerComputeAccess} from '../../backend/main/compute/developer-compute-access.mjs';
@@ -18,6 +19,7 @@ import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-co
 import {createConversationActivity} from '../../backend/main/compute/conversation-activity.mjs';
 import {TaskRecords} from '../../agent/sessions/task-records.mjs';
 import {registerManagedRunRecords} from '../../desktop/platform/managed-run-records.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const profile=(id,name)=>({id,kind:'ssh',version:1,name,host:'private-'+id+'.invalid',username:'private-user',port:22,
  ssh_client:'/usr/bin/ssh',distribution:'Private WSL',mode:'interactive',identity_file:'/secret/key',proxy_jump:[],via:[]});
@@ -98,6 +100,22 @@ function fixture(t,options={}){
  return {manager,make,owner,stored,states,profiles,connections,projectSkills,aliases,calls,shells,acquisitions,publish,turn,
   pauseOpen(){openGate=deferred();return openGate;},time:value=>{now=value;}};
 }
+
+test('de1cd3f2: publishing an authenticated SSH resource immediately returns the exact desktop connection receipt',t=>checkGenerated(async ({integer,pick,index})=>{
+ const f=fixture(t),target=pick(['A','B']),profile=f.stored.get(target),connectionId=`prepared-${target}-${index}`;
+ profile.version=integer(2,50);profile.name=`Approved target ${index}`;
+ f.states.set(connectionId,verified(connectionId,profile));
+ const ref={connectionId,profileId:target,profileVersion:profile.version};
+ const [first,retry]=await Promise.all([f.manager.publish(ref),f.manager.publish(ref)]);
+ const resourceId=`ssh:${target}`;
+ assert.deepEqual([first.resourceId,first.connectionId,first.profileId,first.profileVersion],[resourceId,connectionId,target,profile.version]);
+ assert.deepEqual(retry,first);
+ assert.deepEqual(f.manager.snapshot(),[first]);
+ assert.deepEqual(await f.manager.publish(ref),first);
+ const selection=await f.manager.list(f.owner),agentView=selection.resources.find(record=>record.resourceId===resourceId);
+ assert(agentView);assert(!Object.hasOwn(agentView,'connectionId'));
+ assert.deepEqual(f.calls,[]);
+}));
 
 test('desktop record reads work from a hosted service and fence replaced workspaces without a conversation lease',async t=>{
  const id='a'.repeat(64),runtimeId='b'.repeat(20),calls=[],gate=deferred(),entered=deferred();
@@ -349,6 +367,24 @@ test('reconnect verifies a recorded target and capability, unlike a discovery-on
  assert.equal(f.calls.filter(({op})=>op==='open').length,2);
 });
 
+test('711cb9a6: revoking a project while its terminal decision is pending prevents channel dispatch',t=>checkGenerated(async ({pick,index})=>{
+ const rows=new Map(),catalog={get:(kind,id)=>rows.get(kind+id),put:(kind,id,value)=>rows.set(kind+id,value)};
+ const policy=managedProjectAccess({catalog}),entered=deferred(),continuePolicy=deferred();
+ const f=fixture(t,{authorizeTerminal:async(scope,resource)=>{
+  const captured=policy.terminalDecision(scope,resource);
+  entered.resolve();await continuePolicy.promise;return captured;
+ },terminalPolicyRevision:policy.terminalRevision});
+ const target=pick(['A','B']),resource=f.stored.get(target);
+ const concrete={...resource,profileId:target,targetFingerprint:resourceFingerprint(resource)};
+ await f.publish(target);policy.set(f.owner.projectId,concrete,true);
+ f.turn(f.owner,'请用'+resource.name,`property-turn-${index}`);
+ const acquisition=assert.rejects(f.manager.acquire(f.owner,{resourceId:`ssh:${target}`}),/project_grant_required/);
+ await entered.promise;
+ policy.set(f.owner.projectId,concrete,false);continuePolicy.resolve();await acquisition;
+ assert.deepEqual(f.calls.filter(({op})=>op==='open'),[]);assert.equal(f.shells.size,0);
+ assert.equal(f.manager.snapshot().find(row=>row.resourceId===`ssh:${target}`).connectionId,`conn-${target}`);
+}));
+
 test('an awaited terminal authorization cannot outlive explicit project revocation',async t=>{
  const rows=new Map(),catalog={get:(kind,id)=>rows.get(kind+id),put:(kind,id,value)=>rows.set(kind+id,value)};
  const policy=managedProjectAccess({catalog}),entered=deferred(),continuePolicy=deferred();
@@ -368,6 +404,99 @@ test('an awaited terminal authorization cannot outlive explicit project revocati
  await assert.rejects(acquired,/project_grant_required/);
  assert.equal(f.calls.filter(({op})=>op==='open').length,0);
 });
+
+test('a pending terminal acquisition sees policy changes committed through another SQLite connection',t=>checkGenerated(async ({index,integer,pick})=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'managed-terminal-policy-'));
+ const reader=new Catalog(root),writer=new Catalog(root);
+ const policy=managedProjectAccess({catalog:reader}),settings=managedProjectAccess({catalog:writer});
+ const entered=deferred(),resume=deferred();
+ let hold=true;
+ const f=fixture(t,{authorizeTerminal:async (scope,resource)=>{
+  const decision=policy.terminalDecision(scope,resource);
+  if(hold){hold=false;entered.resolve();await resume.promise;}
+  return decision;
+ },terminalPolicyRevision:policy.terminalRevision});
+ const projectId=`project-${integer(1,1000)}-${index}`,scope={...f.owner,projectId};
+ const target=pick(['A','B']),otherTarget=target==='A'?'B':'A';
+ const descriptor=id=>({...f.stored.get(id),profileId:id,targetFingerprint:resourceFingerprint(f.stored.get(id))});
+ const resource=descriptor(target),reference={resourceId:`ssh:${target}`};
+ const change=index%4;
+ try{
+  await f.publish(target);
+  if(index%8<4)writer.put('managed-project-terminal-access',JSON.stringify([projectId,target]),{
+   projectId,profileId:target,target:resource.targetFingerprint,allowed:true
+  });
+  else settings.set(projectId,resource,true);
+  f.turn(scope,'请用'+resource.name,`sqlite-policy-${index}`);
+  const outcome=f.manager.acquire(scope,reference).then(result=>({result}),error=>({error}));
+  await entered.promise;
+  try{
+   if(change===0){settings.set(projectId,resource,false);settings.set(projectId,resource,true);}
+   if(change===1)settings.set(projectId,resource,false);
+   if(change===2)settings.set(projectId+'-unrelated',resource,false);
+   if(change===3)settings.set(projectId,descriptor(otherTarget),false);
+  }finally{resume.resolve();}
+  const {result,error}=await outcome;
+  assert.equal(f.calls.filter(({op})=>op==='open').length,change<2?0:1,'terminal open dispatches');
+  if(change<2)assert.match(error?.message??'',/project_grant_required/);
+  else assert.ifError(error);
+  if(change===1)assert.equal(policy.terminalDecision(scope,resource),'denied');
+  else{
+   assert.equal(policy.terminalDecision(scope,resource),true);
+   if(change===0)assert.equal((await f.manager.acquire(scope,reference)).status,'acquired');
+   else assert.equal(result.status,'acquired');
+   assert.equal(f.calls.filter(({op})=>op==='open').length,1);
+  }
+ }finally{
+  await f.manager.stop();
+  reader.db.close();writer.db.close();fs.rmSync(root,{recursive:true,force:true});
+ }
+}));
+
+test('a terminal inventory retains only current channels after asynchronous observation',t=>checkGenerated(async ({index,pick})=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'managed-terminal-inventory-'));
+ const reader=new Catalog(root),writer=new Catalog(root);
+ const policy=managedProjectAccess({catalog:reader}),settings=managedProjectAccess({catalog:writer});
+ const f=fixture(t,{authorizeTerminal:policy.terminalDecision,terminalPolicyRevision:policy.terminalRevision});
+ const first=pick(['A','B']),second=first==='A'?'B':'A';
+ const change=['revoke','regrant','unrelated','release'][index%4];
+ const checked=index%8<4&&change!=='release'?first:second;
+ const scope={...f.owner,projectId:`terminal-inventory-${index}`};
+ const descriptor=id=>({...f.stored.get(id),profileId:id,targetFingerprint:resourceFingerprint(f.stored.get(id))});
+ const entered=deferred(),resume=deferred();
+ try{
+  for(const id of [first,second]){
+   await f.publish(id);
+   settings.set(scope.projectId,descriptor(id),true);
+  }
+  f.turn(scope,'用材料中心和图形中心分别跑');
+  const original=(await f.manager.acquire(scope,{resourceId:`ssh:${first}`})).terminal;
+  const other=(await f.manager.acquire(scope,{resourceId:`ssh:${second}`})).terminal;
+  const shell=f.connections.managedShell.bind(f.connections);
+  f.connections.managedShell=async(op,ref)=>{
+   const state=await shell(op,ref);
+   if(op==='state'&&ref.profileId===checked){entered.resolve();await resume.promise;}
+   return state;
+  };
+  const from=f.calls.length;
+  const pending=f.manager.callTerminalTool('list_compute_terminals',{},scope);
+  await entered.promise;
+  try{
+   if(change==='release')assert.equal((await f.manager.release(scope,{resourceId:original.resourceId})).status,'released');
+   else if(change==='unrelated')settings.set(scope.projectId+'-other',descriptor(first),false);
+   else{
+    settings.set(scope.projectId,descriptor(first),false);
+    if(change==='regrant')settings.set(scope.projectId,descriptor(first),true);
+   }
+  }finally{resume.resolve();}
+  assert.deepEqual((await pending).sessions,change==='unrelated'?[original,other]:[other]);
+  assert.deepEqual(f.calls.slice(from).filter(entry=>entry.op==='state').map(entry=>entry.ref.profileId),[first,second]);
+  assert.deepEqual(f.calls.slice(from).filter(entry=>entry.op!=='state').map(entry=>entry.op),change==='release'?['close']:[]);
+ }finally{
+  await f.manager.stop();
+  reader.db.close();writer.db.close();fs.rmSync(root,{recursive:true,force:true});
+ }
+}));
 
 test('an ambiguous target change still offers eligible candidates without dispatching either',async t=>{
  const f=fixture(t);

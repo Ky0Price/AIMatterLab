@@ -32,8 +32,7 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
     notify();
     if(row?.toolCallId)agents.bridge?.(row.provider,row.threadId)?.refreshToolReceipt?.(row);
   }});
-  function authorizeRun(scope,{sourceId,runId,kind,resourceId,readStatus}) {
-    const task=records.bound(scope.provider,scope.threadId);
+  function authorizeRun(scope,{sourceId,runId,kind,resourceId,readStatus},task=records.bound(scope.provider,scope.threadId)) {
     if(!scope.threadId||!scope.projectId||(task?.id??null)!==(scope.taskId??null))return null;
     const recorded=resourceActivity.runKind(scope,sourceId,runId);
     if(recorded)return !kind||recorded===kind?recorded:null;
@@ -158,20 +157,33 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
     return {...resource,targetFingerprint:resourceFingerprint(config)};
   }
   function snapshot() {
+    const projectPolicies=projectAccess.displaySnapshot();
     const published=resources.snapshot().map(row=>{
       const detail=descriptor(row),style=resourceActivity.style(row);
       return {...row,color:style.color,serviceReady:!row.verificationPending&&row.serviceStatus==='ready',terminalReady:!row.verificationPending&&row.kind==='ssh',
-        authorizedProjects:projectAccess.projects(detail)};
+        authorizedProjects:projectPolicies.projects(detail)};
     });
     const historicalRunSources=resources.listSources({historicalRuns:true});
-    const runConversations=resourceActivity.runConversations(row=>{
-      const chat=records.conversation(row.provider,row.threadId);
-      return chat?.projectId===row.projectId&&!chat.taskId&&!records.deleted(row.provider,row.threadId)&&!!authorizeRun(row,row);
-    },historicalRunSources);
-    return {...resourceActivity.snapshot({resources:published,sources:schedules.snapshot().sources,historicalRunSources,turns:agents.turnStates(),tasks:records.tasks().map(taskForRecordIndex)}),runConversations,notices:attention.list().map(named)};
+    const conversations=new Map();
+    const permitsRunConversation=row=>{
+      const key=JSON.stringify([row.provider,row.threadId]);
+      if(!conversations.has(key))conversations.set(key,{chat:records.conversation(row.provider,row.threadId)});
+      const state=conversations.get(key);
+      if(state.chat?.projectId!==row.projectId||state.chat.taskId)return false;
+      state.active??=!records.deleted(row.provider,row.threadId);
+      if(!state.active)return false;
+      if(!Object.hasOwn(state,'task'))state.task=records.bound(row.provider,row.threadId);
+      return !!authorizeRun(row,row,state.task);
+    };
+    const {sources}=schedules.snapshot();
+    return {...resourceActivity.snapshot({resources:published,sources,historicalRunSources,turns:agents.turnStates(),
+      tasks:sources.length?records.tasks().map(taskForRecordIndex):[],permitsRunConversation}),notices:attention.list().map(named)};
   }
   const consoleView=createManagedComputeConsole({profiles,terminal,resources,conversationTerminals,records,catalog,registration,worker,closeSsh,assertConnectionIdle,notify});
-  const consoleSnapshot=()=>consoleView.snapshot({projectAccess:resource=>projectAccess.decisions(descriptor(resource))});
+  const consoleSnapshot=()=>{
+    const projectPolicies=projectAccess.displaySnapshot();
+    return consoleView.snapshot({projectAccess:resource=>projectPolicies.decisions(descriptor(resource))});
+  };
   handle('compute.console.snapshot',value=>{fields(value,[]);return consoleSnapshot();});
   handle('compute.console.refresh',async value=>{fields(value,[]);await consoleView.refresh();return consoleSnapshot();});
   handle('compute.console.release',value=>consoleView.release(value));
@@ -236,8 +248,8 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
     return resources.publishWsl({profileId:profile.id,profileVersion:profile.version,distribution,root,port,runtime});
   }
   function conversationComputeState(scope){
-    const history=submitAttempts.history(scope);
-    return {observations:resourceActivity.modelObservations(scope,history),attempts:submitAttempts.list(scope)};
+    const {history,attempts}=submitAttempts.conversationState(scope);
+    return {observations:resourceActivity.modelObservations(scope,history),attempts};
   }
   return {resources,schedules,desktopTools,userMessage,publishLocal,conversationComputeState};
 }

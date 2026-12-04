@@ -13,6 +13,33 @@ NEIGHBOR_SHA='58e2a18477af49c8fe52333e4a7f59b7dbdcf15e9ea75b7339e68a2c06630ec3'
 PACKAGED_NEIGHBOR_SHA='10cceb112241592bee64cf929e25fb3dc6c9bcbd923debb36b5313661b797259'
 INVERSE_HELPER_SHA='103126cc960a84c860aaf3fb07367c4bb66cd3ee1b789d983e87f7a0ba2ba428'
 
+_BIAS_GRAPH_EDGES = (
+    ('input', 'pos', 'neighbor', 'pos'),
+    ('input', 'cell', 'neighbor', 'cell'),
+    ('input', 'side_array', 'neighbor', 'side_array'),
+    ('collect', 'cv', 'output', 'cv'),
+    ('collect', 'cv', 'bias', 'cv'),
+    ('input', 'cv_traj', 'bias', 'cv_traj'),
+    ('bias', 'bias', 'output', 'bias'),
+)
+
+
+def _fixed_nodes(nodes, kinds):
+    if len(nodes) != len(kinds) or any(sum(node.get('kind') == kind for node in nodes) != 1 for kind in kinds):
+        return None
+    by = {node['kind']: node for node in nodes}
+    return by if len({node['id'] for node in by.values()}) == len(kinds) else None
+
+
+def _matches_edges(graph, nodes, expected):
+    desired = {(nodes[a]['id'], b, nodes[c]['id'], d) for a, b, c, d in expected}
+    try:
+        actual = [(edge['source']['node'], edge['source']['port'], edge['target']['node'], edge['target']['port'])
+                  for edge in graph.get('edges', [])]
+    except (KeyError, TypeError):
+        return False
+    return len(actual) == len(desired) and set(actual) == desired
+
 def reviewed_neighbor(root,files):
  neighbor=source_path(root,'base/neighbor.py')
  if not packaged_source(root):return files.get(neighbor)==NEIGHBOR_SHA
@@ -27,16 +54,14 @@ def reviewed_neighbor(root,files):
 def supported_graph(graph):
  if graph.get('mode')!='metad':return False
  nodes=graph.get('nodes',[]);kinds=('input','neighbor','switch','cv','reduce','collect','output','bias')
- if len(nodes)!=len(kinds) or any(sum(n.get('kind')==kind for n in nodes)!=1 for kind in kinds):return False
- by={n['kind']:n for n in nodes};ids={k:n['id'] for k,n in by.items()}
- if len(set(ids.values()))!=len(kinds):return False
+ by=_fixed_nodes(nodes,kinds)
+ if by is None:return False
  if by['neighbor'].get('class_name') not in ('PCVectorLB','PCVectorTypesFilter') or by['cv'].get('class_name')!='CoordNum' or by['switch'].get('class_name')!='LessThanCubic' or by['reduce'].get('params')!={'operation':'mean'} or by['bias'].get('class_name')not in ('MetaDGaussianBias','WTMetaDGaussianBias','FFWTPDMetaDGaussianBias'):return False
  if any(n.get('output_size') is not None for n in nodes):return False
- expected=[('input','pos','neighbor','pos'),('input','cell','neighbor','cell'),('input','side_array','neighbor','side_array'),('neighbor','pcvector','cv','pcvector'),('neighbor','side_array','cv','side_array'),('switch','switch','cv','switch_func'),('cv','value','reduce','value'),('reduce','value','collect','value'),('collect','cv','output','cv'),('collect','cv','bias','cv'),('input','cv_traj','bias','cv_traj'),('input','bias_traj','bias','bias_traj'),('bias','bias','output','bias')]
- desired={(ids[a],b,ids[c],d)for a,b,c,d in expected}
- try:actual=[(e['source']['node'],e['source']['port'],e['target']['node'],e['target']['port'])for e in graph.get('edges',[])]
- except (KeyError,TypeError):return False
- return len(actual)==len(desired) and set(actual)==desired
+ expected=_BIAS_GRAPH_EDGES+(('neighbor','pcvector','cv','pcvector'),('neighbor','side_array','cv','side_array'),
+  ('switch','switch','cv','switch_func'),('cv','value','reduce','value'),('reduce','value','collect','value'),
+  ('input','bias_traj','bias','bias_traj'))
+ return _matches_edges(graph,by,expected)
 
 
 def supported_private_graph(graph):
@@ -45,21 +70,19 @@ def supported_private_graph(graph):
  bindings=graph.get('metadata',{}).get('studio_custom_cvs',[])
  if not isinstance(bindings,list)or len(bindings)!=1 or not isinstance(bindings[0],dict)or not isinstance(bindings[0].get('id'),str)or bindings[0].get('output_size')!=1:return False
  nodes=graph.get('nodes',[]);has_identity=any(node.get('kind')=='reduce'for node in nodes);kinds=('input','neighbor','cv','collect','output','bias')+(('reduce',)if has_identity else())
- if len(nodes)!=len(kinds)or any(sum(n.get('kind')==kind for n in nodes)!=1 for kind in kinds):return False
- by={n['kind']:n for n in nodes};ids={kind:node['id']for kind,node in by.items()}
- if len(set(ids.values()))!=len(kinds):return False
+ by=_fixed_nodes(nodes,kinds)
+ if by is None:return False
  if by['neighbor'].get('class_name')not in('PCVectorLB','PCVectorTypesFilter')or by['cv'].get('class_name')!=bindings[0].get('class_name')or by['cv']['id']!='custom_'+bindings[0].get('id','')or by['bias'].get('class_name')not in('MetaDGaussianBias','WTMetaDGaussianBias','FFWTPDMetaDGaussianBias','FlexibleWallBias'):return False
  if any(n.get('output_size')is not None for n in nodes):return False
  # Only the compiler's explicit scalar identity reshape preserves this one-component contract.
  if has_identity and by['reduce'].get('params')!={'operation':'identity'}:return False
- expected=[('input','pos','neighbor','pos'),('input','cell','neighbor','cell'),('input','side_array','neighbor','side_array'),('input','pos','cv','pos'),('input','cell','cv','cell'),('input','side_array','cv','side_array'),('cv','value','collect','value'),('collect','cv','output','cv'),('collect','cv','bias','cv'),('input','cv_traj','bias','cv_traj'),('bias','bias','output','bias')]
+ expected=[*_BIAS_GRAPH_EDGES,('input','pos','cv','pos'),('input','cell','cv','cell'),('input','side_array','cv','side_array')]
  if has_identity:
-  expected.remove(('cv','value','collect','value'));expected.extend([('cv','value','reduce','value'),('reduce','value','collect','value')])
+  expected.extend([('cv','value','reduce','value'),('reduce','value','collect','value')])
+ else:
+  expected.append(('cv','value','collect','value'))
  if by['bias']['class_name']!='FlexibleWallBias':expected.append(('input','bias_traj','bias','bias_traj'))
- desired={(ids[a],b,ids[c],d)for a,b,c,d in expected}
- try:actual=[(e['source']['node'],e['source']['port'],e['target']['node'],e['target']['port'])for e in graph.get('edges',[])]
- except(KeyError,TypeError):return False
- return len(actual)==len(desired)and set(actual)==desired
+ return _matches_edges(graph,by,expected)
 
 
 def private_producer(service,graph,producer):

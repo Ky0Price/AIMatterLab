@@ -5,33 +5,19 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {desktopRoot, requireLaunchContext, resolveDesktopBinary} from './desktop-launch.mjs';
 import {
- launchPreparedNativeCheck, nativeRendererEvidence, parseNativeCheckArgs, prepareNativeConversationCheck,
+ launchPreparedNativeCheck, nativeCheckLifecycle, nativeRendererEvidence, parseNativeCheckArgs, prepareNativeConversationCheck,
+ readNativeRendererEvidence,
 } from './native-conversation-check.mjs';
 
 function nativeCheck(config) {
  const receipt = {status:'running', version:config.version, checks:[], errors:[]};
- const save = () => fs.writeFileSync(config.receipt, JSON.stringify(receipt, null, 2) + '\n');
+ const {save,finish,isFinished} = nativeCheckLifecycle({app,process,fs},config,receipt,
+  {timeout:'Native frontend diagnostic test timed out'});
  const expectedFailure = 'Synthetic native settings failure';
  const references = name => config.version + '@' + name;
  const pending = new Map();
  const reported = [];
- let owner, finished = false;
- const finish = error => {
-  if (finished) return;
-  finished = true;
-  clearTimeout(deadline);
-  receipt.status = error ? 'failed' : 'passed';
-  if (error) receipt.errors.push(String(error.stack || error));
-  save();
-  const code = error ? 1 : 0;
-  process.exitCode = code;
-  app.once('will-quit', () => app.exit(code));
-  app.quit();
-  setTimeout(() => app.exit(code), 1500).unref();
- };
- const deadline = setTimeout(() => finish(Error('Native frontend diagnostic test timed out')), config.timeoutMs);
- process.on('uncaughtException', finish);
- process.on('unhandledRejection', finish);
+ let owner;
 
  assert.equal(process.env.STUDIO_PROFILE_DIR, config.profile);
  for (const folder of [config.profile, config.sessionData, config.appData]) fs.mkdirSync(folder);
@@ -89,7 +75,7 @@ function nativeCheck(config) {
   receipt.waitingFor = label;
   save();
   const deadline = Date.now() + 15000;
-  while (!finished && Date.now() < deadline) {
+  while (!isFinished() && Date.now() < deadline) {
    const value = await inspect();
    if (value) return value;
    await new Promise(resolve => setTimeout(resolve, 40));
@@ -121,14 +107,7 @@ function nativeCheck(config) {
  function record(name, details = {}) { delete receipt.waitingFor;receipt.checks.push({name, ...details});save(); }
 
  async function check() {
-  const digest = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-  assert.equal(digest(new URL(config.mainUrl)), config.mainSha256);
-  const renderer = nativeRendererEvidence({
-   preferences:owner.webContents.getLastWebPreferences(), configuredPreload:config.preload,
-   expectedHash:config.preloadSha256, actualHash:digest(config.preload),
-   sessionPreloads:owner.webContents.session.getPreloadScripts(),
-  });
-  assert.equal(app.getPath('userData'), config.profile);
+  const renderer = readNativeRendererEvidence({app,assert,fs,createHash},config,owner);
   assert.equal(app.getVersion(), config.version);
   await until('real renderer', () => evaluate("typeof window.studio?.invoke==='function' && typeof window.require==='undefined' && !!document.querySelector('.shell')"));
   const geometry=await evaluate("({width:innerWidth,height:innerHeight,sidebarExpanded:!document.querySelector('#workspace-sidebar')?.hidden})");
@@ -193,7 +172,9 @@ try {
   "import {app,BrowserWindow,ipcMain,session} from 'electron';",
   "import fs from 'node:fs';import path from 'node:path';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';",
   "import {Catalog} from " + JSON.stringify(catalog) + ";",
+  nativeCheckLifecycle.toString(),
   nativeRendererEvidence.toString(),
+  readNativeRendererEvidence.toString(),
   'await (' + nativeCheck.toString() + ')(' + JSON.stringify(prepared.config) + ');',
  ].join('\n');
  fs.writeFileSync(path.join(prepared.harness, 'harness.mjs'), source);

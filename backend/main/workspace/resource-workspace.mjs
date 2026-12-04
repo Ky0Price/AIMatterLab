@@ -379,7 +379,8 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if (scope && scope.checkCurrent?.() !== true) fail('ssh_workspace_changed');
     if (!owner?.provider || !owner.threadId) return {status: 'unassigned'};
     const selected = resource.peek(), identity = worker.identity;
-    const rows = catalog.list(SESSION).filter(row => row.provider === owner.provider && row.threadId === owner.threadId &&
+    const workspaces = catalog.sessionWorkspacesForConversation?.(owner.provider, owner.threadId) ?? catalog.list(SESSION);
+    const rows = workspaces.filter(row => row.provider === owner.provider && row.threadId === owner.threadId &&
       (!value.profileId || value.profileId === row.profileId));
     if (!rows.length) return {status: 'unassigned'};
     const matched = rows.filter(row => row.profileId === (value.profileId || selected?.profileId || identity?.profileId));

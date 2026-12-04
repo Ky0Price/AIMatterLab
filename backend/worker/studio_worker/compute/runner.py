@@ -23,19 +23,21 @@ def supervise(directory, expected_launch=None):
         # another child, even if the first supervisor crashed before Popen.
         return
     child, stopped, stopping_at = None, False, None
+    cancelled = False
     def signal_group(sig):
         try:
             os.killpg(child.pid, sig)
         except ProcessLookupError:
             # The group exited after poll(). Reap the child for its actual status.
-            pass
+            return False
+        return True
 
     def stop(_signal, _frame):
-        nonlocal stopped, stopping_at
+        nonlocal stopped, stopping_at, cancelled
         stopped = True
         if stopping_at is None and child is not None and child.poll() is None:
             stopping_at = time.monotonic()
-            signal_group(signal.SIGTERM)
+            cancelled = signal_group(signal.SIGTERM)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     observed = identity(os.getpid())
@@ -46,7 +48,7 @@ def supervise(directory, expected_launch=None):
     cleanup_unconfirmed = False
     try:
         if stopped:
-            raise RuntimeError("Cancelled before child launch")
+            raise InterruptedError("Cancelled before child launch")
         with ExitStack() as scope, open(directory / "console.log", "ab", buffering=0) as output:
             command, environment = launch["command"], launch["environment"]
             with child_launch_gate(directory, launch) as connection:
@@ -87,14 +89,14 @@ def supervise(directory, expected_launch=None):
                     reason = "time_limit"
                     stop(signal.SIGTERM, None)
                 if stopping_at is not None and time.monotonic() - stopping_at >= 5:
-                    signal_group(signal.SIGKILL)
+                    cancelled = signal_group(signal.SIGKILL) or cancelled
                     child.wait()
                     break
                 time.sleep(0.1)
             code = child.returncode
     except BaseException as exc:
-        if isinstance(exc, InterruptedError):
-            stopped = True
+        if child is None and isinstance(exc, InterruptedError):
+            cancelled = True
         cleanup_unconfirmed = isinstance(exc, AllocationCleanupUnconfirmed)
         reason = str(exc)
         code = -1
@@ -102,7 +104,7 @@ def supervise(directory, expected_launch=None):
             signal_group(signal.SIGKILL)
             child.wait()
     finally:
-        atomic_json(directory / "exit.json", {"exit_code": code, "cancelled": stopped,
+        atomic_json(directory / "exit.json", {"exit_code": code, "cancelled": cancelled,
                     "reason": reason, "started_at": started, "ended_at": time.time(),
                     **({"local_allocation_cleanup":"unknown"} if cleanup_unconfirmed else {}),
                     **({"launch_claim": launch["claim"]} if gated else {})})

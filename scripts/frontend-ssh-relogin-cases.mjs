@@ -1,8 +1,53 @@
 import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import pkg from '../package.json' with {type:'json'};
+import {formatOperationReference} from '../contracts/frontend/operation-diagnostics.mjs';
 
 export async function frontendSshReloginCases({check,out}){
+ await check('ssh-service-settings-preserves-newer-observation-across-unverified-replies',async page=>{
+  await page.evaluate(async()=>{
+   const {default:Settings}=await import('/frontend/features/compute/IndependentSshServiceSettings.tsx');
+   const profile={kind:'ssh',id:'status-profile',version:1,name:'Status fixture'};
+   const ref={connectionId:'status-connection',profileId:profile.id,profileVersion:profile.version};
+   const connection={...ref,schemaVersion:2,status:'authenticated',authentication:'verified',revision:1,capabilities:{multiplex:true},terminalSessionIds:[],serviceIds:[]};
+   const safe={...ref,schemaVersion:2,status:'connected',serviceActive:true,workflowReady:true,serviceId:'fixture-service',attemptId:'verified-attempt',operator:'human',revision:1};
+   const fixture=window.__test.serviceObservations={reads:0,calls:[],state:safe};
+   window.studio.invoke=async(method,data)=>{
+    fixture.calls.push({method,data});
+    if(method==='compute.sshConnection.list')return {connections:[connection]};
+    if(method==='compute.sshService.registration')return {...ref,status:'configured',registration:{checkedAt:1}};
+    if(method==='compute.sshService.status'){
+     if(fixture.holdNext){
+      fixture.holdNext=false;
+      return new Promise(resolve=>fixture.release=()=>resolve({...safe,status:'failed',workflowReady:false,revision:2}));
+     }
+     fixture.reads++;return fixture.state;
+    }
+    if(method==='worker.request'&&data.method==='GET'&&data.target==='/api/clusters')return [];
+    throw Error('Unexpected SSH service request '+method);
+   };
+   window.renderWithProviders(window.React.createElement(Settings,{profile,onClose(){},onLogin(){throw Error('Unexpected login');}}));
+  });
+  const view=page.getByTestId('ssh-service-settings');
+  await view.getByText('作业服务：已连接',{exact:false}).waitFor();
+  await page.evaluate(()=>{
+   const fixture=window.__test.serviceObservations;fixture.holdNext=true;fixture.state={...fixture.state,status:'unknown',workflowReady:false,revision:3};
+   document.querySelector('[aria-label="刷新作业服务设置"]').click();
+  });
+  await page.waitForFunction(()=>typeof window.__test.serviceObservations.release==='function');
+  await view.getByText('作业服务：状态未知',{exact:false}).waitFor();
+  await page.evaluate(()=>window.__test.serviceObservations.release());
+  await page.waitForFunction(()=>!document.querySelector('[aria-label="刷新作业服务设置"]')?.disabled);
+  assert.match(await view.innerText(),/作业服务：状态未知/);
+  const read=await page.evaluate(()=>{
+   const fixture=window.__test.serviceObservations;fixture.state={...fixture.state,schemaVersion:1,status:'failed',revision:4};return fixture.reads;
+  });
+  await page.waitForFunction(read=>window.__test.serviceObservations.reads>read,read);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.match(await view.innerText(),/作业服务：状态未知/);
+  assert.equal(await page.evaluate(()=>window.__test.serviceObservations.calls.some(call=>['compute.sshService.connect','compute.sshService.disconnect'].includes(call.method))),false);
+ });
  await check('ssh-service-original-check-reopens-scheduler-settings',async page=>{
   await page.evaluate(async()=>{
    const {default:Settings}=await import('/frontend/features/compute/IndependentSshServiceSettings.tsx');
@@ -194,6 +239,7 @@ export async function frontendSshReloginCases({check,out}){
   }
   const finish=gate=>page.evaluate(gate=>window.__test[gate](),gate);
   const edge=(from,to,button,action)=>captureTransition(page,{from:'term.workspace.'+from,to:to.startsWith('term.')?to:'term.workspace.'+to,button,action});
+  const diagnostic=(text,operation)=>review.getByText(`${text} [${formatOperationReference(pkg.version,operation)}]`,{exact:true});
   await edge('error','edit','修改路径',async()=>{
    await review.getByTestId('resource-workspace-path').fill('/fixture/node-two/workspace');
    await review.getByRole('button',{name:'核对目录',exact:true}).waitFor();
@@ -209,7 +255,7 @@ export async function frontendSshReloginCases({check,out}){
    await confirm.click();await waitStage(confirm,'正在确认目录…','finishWorkspaceConfirmation');
   });
   await edge('confirming','confirmError','确认失败，原目录仍可复查',async()=>{
-   await finish('finishWorkspaceConfirmation');await review.getByText('目录确认结果待核对。再次确认会先检查原目录。',{exact:true}).waitFor();
+   await finish('finishWorkspaceConfirmation');await diagnostic('目录确认结果待核对。再次确认会先检查原目录。','compute.workspace-confirm').waitFor();
   });
   assert.equal(await preview.count(),0);
   await edge('confirmError','confirming','重试确认',async()=>{
@@ -219,7 +265,7 @@ export async function frontendSshReloginCases({check,out}){
    await finish('finishRetryConfirmation');await waitStage(confirm,'正在交接…','finishWorkspaceHandoff');
   });
   await edge('publishing','resume','发布失败，目录已确认',async()=>{
-   await finish('finishWorkspaceHandoff');await review.getByText('目录已确认。可在原 SSH 连接上点击「继续交接」。',{exact:true}).waitFor();
+   await finish('finishWorkspaceHandoff');await diagnostic('目录已确认。可在原 SSH 连接上点击「继续交接」。','terminal.ssh-publish').waitFor();
   });
   assert.equal(await preview.count(),0);
   assert.equal(await review.getByText('目录已确认',{exact:true}).count(),1);

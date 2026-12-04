@@ -1,3 +1,4 @@
+import {hasRequestFields} from '../../../contracts/request-fields.mjs';
 /** Service capability on an independently authenticated SSH connection. */
 import {checkedSshLocations} from '../../../contracts/compute/ssh-service-locations.mjs';
 import {randomUUID} from 'node:crypto';
@@ -10,7 +11,7 @@ import {assertTaskWorker} from '../../../contracts/compute/task-worker-binding.m
 import {checkJobFormatUpdate} from '../../../contracts/compute/worker-job-format.mjs';
 const object=v=>!!v&&typeof v==='object'&&!Array.isArray(v),id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(v);
 const fail=code=>{throw Error(code);};
-const exact=(v,keys,required=keys)=>{if(!object(v)||Object.keys(v).some(k=>!keys.includes(k))||required.some(k=>!Object.hasOwn(v,k)))fail('ssh_service_invalid_request');};
+const exact=(v,keys,required=keys)=>{if(!hasRequestFields(v,keys,required))fail('ssh_service_invalid_request');};
 export function normalizeSshServiceHealth(value){
  const v=value?.health||value?.service?.health||value?.service||value,h=v?.hostIdentity||v?.host_identity||{hostname:v?.hostname,uid:v?.uid,machineId:v?.machineId},runtimeId=v?.runtimeId||v?.runtime_id;
  if(!object(v)||v.name!=='gpu-sampling-studio'||v.execution_policy!=='desktop-review-v1'||typeof v.root!=='string'||!v.root.startsWith('/')||typeof v.runtime!=='string'||!v.runtime.startsWith('/')||!(/^[a-f0-9]{20}$/).test(runtimeId||'')||typeof h.hostname!=='string'||!h.hostname||h.hostname.length>255||!Number.isSafeInteger(h.uid)||h.uid<0||typeof h.machineId!=='string'||!h.machineId||h.machineId.length>256||!Number.isInteger(v.port)||v.port<1024||v.port>65535)fail('ssh_service_identity_unavailable');

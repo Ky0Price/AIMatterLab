@@ -1,26 +1,11 @@
 """ToolOperationsMixin: implementation extracted from the legacy Service API."""
-from studio_worker.infrastructure.paths import WORKER_ROOT
-import base64
-from copy import deepcopy
-import io
-import zipfile
-import hashlib
 import json
 import os
-import re
 import secrets
-import shutil
-import subprocess
-import sys
-import threading
-import time
 from pathlib import Path
-from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES, SCIENTIFIC, process_env
-from studio_worker.infrastructure.store import Store
-from studio_worker.compute.runtime_service import RuntimeServiceMixin
-from studio_worker.infrastructure.util import alive, atomic_json, contained, digest, identity, leaf, run_json
-
-TERMINAL = ("succeeded", "failed", "cancelled")
+from studio_worker.tools.adapters import ENGINES, SCIENTIFIC, process_env
+from studio_worker.infrastructure.util import atomic_json, contained, digest, run_json
+from studio_worker.workspace.workspace_io import project_input_roots
 
 
 class ToolOperationsMixin:
@@ -72,7 +57,6 @@ class ToolOperationsMixin:
         if environment_id not in project["policy"]["environments"]:
             raise PermissionError("Environment is not authorized")
         environment = self.store.get("environment", environment_id)
-        roots = project["policy"]["input_roots"] + [str(self.root / "projects" / project_id / "inputs")] + [r["directory"] for r in self.store.runs() if r["project_id"] == project_id]
-        path = contained(path, roots)
+        path = contained(path, project_input_roots(self, project))
         return run_json(environment["executables"]["python"], SCIENTIFIC, kind,
                         {"path": str(path), "frame": frame,"intent":intent or {}}, process_env(environment))

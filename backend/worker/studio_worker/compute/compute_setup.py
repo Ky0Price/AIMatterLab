@@ -196,8 +196,12 @@ def readiness(service):
     environments=[]
     for env in service.store.list('environment'):
         discovery=env.get('discovery') or {}
-        sidecar=next((entry for entry in service.store.list('environment-observation') if entry['id']==env['id']),None)
-        if sidecar and sidecar['configuration']==signature({key:env.get(key,{}) for key in ('executables','repositories','variables')}):discovery=sidecar
+        sidecar=service.store.get('environment-observation',env['id'],default=None)
+        if (
+            sidecar and sidecar.get('id') == env['id']
+            and sidecar['configuration'] == signature({key: env.get(key, {}) for key in ('executables','repositories','variables')})
+        ):
+            discovery=sidecar
         observed=discovery.get('observation',{})
         environments.append({'id':env['id'],'name':env['name'],'executables':env.get('executables',{}),'repositories':env.get('repositories',{}),'discovery':discovery, 'cuda':observed.get('cuda',{}),'scientific_status':'not_run'})
     return {'environments':environments,'clusters':[public(p) for p in service.store.list('cluster')],'discovery':next(iter(service.store.list('compute-discovery')),None),'scope':'Registration and last observed discovery only; use exact-engine probe_environment/read_runtime_guide before deployment. No jobs submitted.'}

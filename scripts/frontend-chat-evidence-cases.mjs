@@ -183,8 +183,11 @@ export async function frontendChatEvidenceCases({check,out}){
    if(!await open.isVisible())await page.getByTestId('toggle-bottom-panel').click();
    await open.click();
    const source=page.locator('[data-source-kind="editor"]');
+   const chooser=source.locator('summary');
+   await chooser.waitFor({state:'visible'});
+   assert.equal(await chooser.count(),1);
    await captureTransition(page,{from:'chat.evidence.closed',to:'chat.evidence.open',button:'选取证据加入对话',action:async()=>{
-    const chooser=source.locator('summary');assert.equal(await chooser.count(),1);await chooser.click();
+    await chooser.click();
     await source.getByLabel('起始行',{exact:true}).waitFor();
    }});
    await captureState(page,'work.editor','源文件已打开，当前行范围和证据操作可见。');

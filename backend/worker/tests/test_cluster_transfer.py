@@ -2,10 +2,12 @@
 import base64
 import hashlib
 import io
+from itertools import product
 import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -322,6 +324,82 @@ class ClusterTransfer(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.clusters.result_file(run['id'], 'console.log')
 
+    def test_snapshot_previews_read_owned_bytes_once_and_bound_the_result_read(self):
+        limit = 2 * 1024 * 1024
+        files = {'empty.txt': b'', 'text.txt': '原始\n'.encode(), 'binary.bin': b'x\0y',
+                 'limit.txt': b'x' * limit, 'large.txt': b'x' * (limit + 1)}
+        for name, data in files.items():
+            (self.inputs / name).write_bytes(data)
+        run, remote = self.terminal(inputs={name: str(self.inputs / name) for name in ('run.py', *files)})
+        for name, data in files.items():
+            (remote / name).write_bytes(data)
+        collection = self.clusters.collect(run['id'], list(files))
+        results = {entry['name']: Path(entry['path']) for entry in collection['files']}
+        open_file, open_io = open, io.open
+        calls = len(LocalTransferWire.calls)
+        reader = self.service
+
+        def observe(opener, file, opened, requested, *, append_at=None):
+            identity = file.stat()
+            def wrapped(name, *args, **kwargs):
+                stream = opener(name, *args, **kwargs)
+                if isinstance(name, int):
+                    item = os.fstat(name)
+                    same_file = (item.st_dev, item.st_ino) == (identity.st_dev, identity.st_ino)
+                else:
+                    same_file = isinstance(name, (str, Path)) and Path(name) == file
+                if same_file:
+                    opened.append(name)
+                    read = stream.read
+                    def tracked(size=-1):
+                        requested.append(size)
+                        if append_at is not None and (size < 0 or size in (append_at, limit + 1)):
+                            with open_file(file, 'wb') as writer:
+                                writer.write(b'z' * (limit + 17))
+                        return read(size)
+                    stream.read = tracked
+                return stream
+            return wrapped
+
+        for kind, (name, source) in product(('input', 'result'), files.items()):
+            route = '/api/cluster/' + kind
+            arguments = {'run_id': run['id'], 'name': name}
+            file = (Path(run['directory']) / 'simulation' / name) if kind == 'input' else results[name]
+            with self.subTest(kind=kind, name=name):
+                opened, requested = [], []
+                with (patch('builtins.open', observe(open_file, file, opened, requested)),
+                      patch('io.open', observe(open_io, file, opened, requested))):
+                    preview = dispatch(reader, 'POST', route, arguments, True)
+                self.assertEqual((preview['size'], preview['sha256']), (len(source), hashlib.sha256(source).hexdigest()))
+                self.assertEqual(preview['preview_available'], name not in ('binary.bin', 'large.txt'))
+                if preview['preview_available']:
+                    self.assertEqual(preview['text'], source.decode())
+                else:
+                    self.assertNotIn('text', preview)
+                self.assertEqual(len(opened), 1)
+                self.assertTrue(requested and all(0 <= size <= limit + 1 for size in requested), requested)
+
+            if len(source) <= limit:
+                with self.subTest(kind=kind, name=name, publication='grows while reading'):
+                    file.chmod(0o600)
+                    opened, requested = [], []
+                    append_at = len(source) + 1
+                    with (patch('builtins.open', observe(open_file, file, opened, requested, append_at=append_at)),
+                          patch('io.open', observe(open_io, file, opened, requested, append_at=append_at)),
+                          self.assertRaisesRegex(ValueError, 'changed')):
+                        dispatch(reader, 'POST', route, arguments, True)
+                    self.assertEqual(file.stat().st_size, limit + 17)
+                    self.assertTrue(requested and all(0 <= size <= limit + 1 for size in requested), requested)
+                    self.assertEqual(requested, [append_at])
+        original = files['text.txt']
+        results['text.txt'].write_bytes(original)
+        result_id = next(entry['id'] for entry in collection['files'] if entry['name'] == 'text.txt')
+        stored = self.service.store.get('artifact', result_id)
+        self.service.store.put('artifact', {**stored, 'size': len(original) + 1})
+        with self.assertRaisesRegex(ValueError, 'Collected result changed'):
+            dispatch(reader, 'POST', '/api/cluster/result', {'run_id': run['id'], 'name': 'text.txt'}, True)
+        self.assertEqual(len(LocalTransferWire.calls), calls)
+
     def test_reopen_collections_lists_only_saved_metadata_and_deduplicates_files(self):
         run, _ = self.terminal()
         scope = {"run_id": run["id"], "project_id": run["project_id"], "cluster_id": run["cluster_id"]}
@@ -416,6 +494,92 @@ class ClusterTransfer(unittest.TestCase):
         LocalTransferWire.fail_chunk = 2
         with self.assertRaises(ConnectionError):self.clusters.collect(run['id'],['console.log','simulation/dump.xyz'])
         self.assert_no_partial_collection(run)
+
+    def test_collection_publication_retries_only_the_same_complete_result(self):
+        faults = ('rename_reply', 'database_abort', 'committed_reply')
+        copies = ('original', 'edited_file', 'different_run')
+        for index, (fault, copies_state) in enumerate(product(faults, copies)):
+            with self.subTest(fault=fault, copies=copies_state):
+                run, remote = self.terminal(idempotency_key=f'collection-recovery-{index}')
+                names = ['console.log', 'simulation/thermo.out']
+                request = {'run_id': run['id'], 'names': names}
+                scope = {key: run[key] for key in ('project_id', 'cluster_id')}
+                scope['run_id'] = run['id']
+                store = self.service.store
+                real_rename = os.rename
+                real_save = self.clusters.save
+
+                def lost_rename_reply(source, target):
+                    real_rename(source, target)
+                    raise ConnectionError('lost reply after candidate publication')
+
+                def lost_commit_reply(*args, **kwargs):
+                    real_save(*args, **kwargs)
+                    raise ConnectionError('lost reply after collection commit')
+
+                def collect():
+                    return dispatch(self.service, 'POST', '/api/cluster/collect', request, True)
+
+                with patch('studio_worker.cluster.time.time', return_value=100 + index):
+                    if fault == 'rename_reply':
+                        with patch('studio_worker.cluster.os.rename', side_effect=lost_rename_reply), self.assertRaises(ConnectionError):
+                            collect()
+                    elif fault == 'database_abort':
+                        with store.database_access(), store.db:
+                            store.db.execute("""CREATE TEMP TRIGGER abort_collection BEFORE INSERT ON objects
+                                WHEN new.kind = 'cluster-collection' BEGIN SELECT RAISE(ABORT, 'collection interrupted'); END""")
+                        with self.assertRaisesRegex(sqlite3.IntegrityError, 'collection interrupted'):
+                            collect()
+                    else:
+                        with patch.object(self.clusters, 'save', side_effect=lost_commit_reply), self.assertRaises(ConnectionError):
+                            collect()
+
+                local = Path(run['directory'])
+                collection, = (local / 'results').iterdir()
+                manifest_file = collection / 'collection.json'
+                manifest = json.loads(manifest_file.read_bytes())
+                committed = fault == 'committed_reply'
+                with self.subTest(check='atomic metadata'):
+                    self.assertEqual(store.db_exists('cluster-collection', manifest['id']), committed)
+                    self.assertEqual([store.db_exists('artifact', entry['artifact_id']) for entry in manifest['files']],
+                                     [committed] * len(names))
+                    self.assertEqual(self.clusters.raw(run['id']).get('collection_ids', []), [manifest['id']] if committed else [])
+                with self.subTest(check='public preview'):
+                    original = {**scope, 'name': names[0]}
+                    if committed:
+                        value = dispatch(self.service, 'POST', '/api/cluster/result', original, True)
+                        self.assertEqual(value['text'], (remote / names[0]).read_text(encoding='utf-8'))
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'Collect the selected recorded result first'):
+                            dispatch(self.service, 'POST', '/api/cluster/result', original, True)
+                if copies_state == 'edited_file':
+                    (collection / names[0]).write_bytes(b'independent local edit')
+                elif copies_state == 'different_run':
+                    manifest_file.write_text(json.dumps({**manifest, 'run_id': 'foreign-run'}), encoding='utf-8')
+                readback = {name: (collection / name).read_bytes() for name in [*names, 'collection.json']}
+
+                self.service.close()
+                store.db.close()
+                self.service = Service(self.root / 'service', schedule=False)
+                self.clusters = Clusters(self.service, transport=LocalTransferWire)
+                self.service.clusters = self.clusters
+                with patch('studio_worker.cluster.time.time', return_value=1000 + index):
+                    if copies_state == 'original':
+                        accepted = collect()
+                        self.assertEqual(accepted['manifest'], manifest)
+                        self.assertEqual(collect(), accepted)
+                        preview = dispatch(self.service, 'POST', '/api/cluster/result', {**scope, 'list': True}, True)
+                        self.assertEqual({row['name'] for row in preview['files']}, set(names))
+                        for row in accepted['files']:
+                            self.assertEqual(Path(row['path']).read_bytes(), (remote / row['name']).read_bytes())
+                    else:
+                        with self.assertRaises(ValueError):
+                            collect()
+                        self.assertEqual(self.clusters.raw(run['id']).get('collection_ids', []),
+                                         [manifest['id']] if fault == 'committed_reply' else [])
+                self.assertEqual({name: (collection / name).read_bytes() for name in readback}, readback)
+                self.assertEqual(list((local / 'results').iterdir()), [collection])
+                self.assertFalse(list(local.glob('.collect-*')))
 
     def test_existing_remote_or_local_content_conflict_is_never_overwritten(self):
         run, directory = self.terminal()

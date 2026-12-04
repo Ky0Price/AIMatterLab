@@ -1,7 +1,6 @@
 import MonitorAttention from '../features/runs/MonitorAttention';
 import type {ComputeConsoleChannel,ComputeConsoleResource,ComputeConsoleTerminal,ManagedResource,MonitorNotice} from '../../contracts/dto/managed-compute';
-import ConversationResourceStatus from '../features/conversations/ConversationResourceStatus';
-import {ConversationAttentionBadges,NextConversationAttention,type AttentionValue} from '../features/conversations/ConversationAttention';
+import {NextConversationAttention,type AttentionValue} from '../features/conversations/ConversationAttention';
 import {activityKey,nextConversationAttention,useConversationActivity} from '../features/conversations/useConversationActivity';
 import type {ConversationAttentionTarget} from '../../contracts/dto/conversation-activity';
 import {useManagedResources} from '../features/compute/useManagedResources';
@@ -27,6 +26,8 @@ import {useConversationSelection,storedConversation,storeConversation} from "../
 
 import ConversationCommands from "../features/conversations/ConversationCommands";
 import ConversationMenu from "../features/conversations/ConversationMenu";
+import ConversationRow,{type ConversationRowActions} from "../features/conversations/ConversationRow";
+import {createConversationDeletionControls} from "../features/conversations/deletion-controls";
 import {ConversationHistorySearch} from '../features/conversations/ConversationHistory';
 import type {ConversationAnchor,ConversationHistoryTarget} from '../../contracts/dto/conversation-history';
 import {conversationHistory,hasConversationHistory} from '../api/conversation-history';
@@ -68,7 +69,7 @@ import type {CompositionAssetImportResult} from "../features/pygas/CompositionAs
 import "../features/workflows/task-flow.css";
 import ViewBoundary from "../ui/ViewBoundary";
 import {tr} from "../ui/i18n";
-import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Home,Clock,History,KeyRound,GitBranch,Activity,Atom,Box,FileCode2,Folder,Layers3,FlaskConical,GraduationCap,Database,Server,Terminal,BookOpen,Search,Plus,ArrowUpRight,Settings as SettingsIcon,Sun,Moon,Minus,Square,X,RefreshCw,PanelLeftClose,PanelLeftOpen,PanelRightOpen,Play,ChevronRight,Save,PlugZap,Check,CheckCircle2,MessageSquare,ChevronDown,ChevronUp} from 'lucide-react';
 import {TaskCards,Relations,ToolPage,WorkflowPage} from "../features/workflows/Workflows";
 import {tasks,tools} from "../features/workflows/workflow-catalog.mjs";
@@ -259,7 +260,15 @@ export function App(){
  const [accountsProvider,setAccountsProvider]=useState<AgentProvider>('codex'),[renameTarget,setRenameTarget]=useState<Conversation|null>(null),[conversationName,setConversationName]=useState(''),[renaming,setRenaming]=useState(false);
  const [groupDeleteTarget,setGroupDeleteTarget]=useState<{id:string;name:string}|null>(null),[groupDeleting,setGroupDeleting]=useState(false),groupDeletion=useRef(false);
  const [deleteTarget,setDeleteTarget]=useState<Conversation|null>(null),[deleting,setDeleting]=useState(false),conversationDeletion=useRef(false);
+ const [deletionControls]=useState(createConversationDeletionControls);
+ useLayoutEffect(()=>deletionControls.setPending(deleting),[deletionControls,deleting]);
  const [agentTasks,setAgentTasks]=useState<any[]>([]),[clusterDraft,setClusterDraft]=useState<any>();
+ const taskInventory=useRef<{loaded:boolean;changes:Map<string,any>|null;startedForJobsNavigation:boolean}>({loaded:false,changes:null,startedForJobsNavigation:false});
+ function rememberTask(task:any){
+  const changes=taskInventory.current.changes;
+  if(changes){changes.delete(task.id);changes.set(task.id,task);}
+  setAgentTasks(old=>[task,...old.filter(value=>value.id!==task.id)]);
+ }
  const [plans,setPlans]=useState<Plan[]>([]),[agentIntent,setAgentIntent]=useState<AgentIntent>();
  const [section,setSection]=useState(()=>readPreference('studio.section')||'home'),[projects,setProjects]=useState<Project[]>([]),[environments,setEnvironments]=useState<Environment[]>([]),[runs,setRuns]=useState<Run[]>([]),[assets,setAssets]=useState<Artifact[]>([]);
  const sectionRef=useRef(section);sectionRef.current=section;
@@ -375,7 +384,7 @@ export function App(){
   onFreshSelected(){setAgentVisible(true);setPrimaryPanel('agent');setSection('home');},
   onSelectionError(error){setWorkerRestoring(false);onError(error);},onError
  });
- const activityByConversation=new Map(activityRows.map(row=>[activityKey(row),row]));
+ const activityByConversation=useMemo(()=>new Map(activityRows.map(row=>[activityKey(row),row])),[activityRows]);
  const nextAttention=nextConversationAttention(activityRows,new Set(conversations.map(row=>row.id)),attentionTarget);
  async function openConversationAttention(owner:AttentionValue){
   if(deleting||modal&&modal!=='history')return;
@@ -485,7 +494,7 @@ export function App(){
     if(!titleOnly&&!organizationOnly){setProjectId(current=>followedProjectId(current,previous.projectId,conversation.projectId));void refresh();}
    }
   }
-  if(event.method==='studio/taskUpdated'){const task=event.params.task;setAgentTasks(old=>[task,...old.filter(t=>t.id!==task.id)]);if(event.params.showFlow&&task.threadId===selectedConversationRef.current?.threadId&&task.provider===selectedConversationRef.current?.provider)setSection('agent-task:'+task.id);}
+  if(event.method==='studio/taskUpdated'){const task=event.params.task;rememberTask(task);if(event.params.showFlow&&task.threadId===selectedConversationRef.current?.threadId&&task.provider===selectedConversationRef.current?.provider)setSection('agent-task:'+task.id);}
  }),[]);
  projectPolicyOwner.current={worker:worker&&!disconnected,projectId,selection:conversationSelectionSeq.current,modal,saving:busy};
  const scopedRecords=!!selectedRecords&&recordService.scopeKey===selectedRecords.key;
@@ -514,7 +523,6 @@ export function App(){
   let disposed=false;const revision=settingsRevision.current;
   const restoreSequence=conversationSelectionSeq.current,list=invoke<Conversation[]>('conversation.list').then(values=>{if(!disposed)setConversations(values);return values;}).catch(error=>{if(!disposed)onError(error);return [];});
   void invoke<any[]>('conversation.groups').then(setChatGroups).catch(onError);
-  void invoke<any[]>('task.list').then(setAgentTasks).catch(()=>{});
   void invoke<Plan[]>('workflow.list').then(setPlans).catch(()=>{});
   const state=invoke('state').then(state=>{if(disposed)return;if(state.setupGuide){setGuideInfo(state.setupGuide);if(state.setupGuide.page!=='complete')setGuidePage(state.setupGuide.page);}if(revision!==settingsRevision.current)return;setLanguage(state.settings.language||'zh-CN');settingsKnown.current=true;settingsRef.current=state.settings;applySettings(state.settings);}).catch(error=>{if(!disposed)onError(error);}).finally(()=>finishSettings.current());
   void Promise.all([list,state]).then(async([values])=>{if(disposed)return;initialSelectionReady.current=true;if(restoreSequence!==conversationSelectionSeq.current)return;const previous=values.find(c=>c.id===storedConversation());if(previous)await chooseConversation(previous,true);else if(revision===settingsRevision.current&&explicitConnection.current===null)await observeWorker(undefined,false,true);});
@@ -523,6 +531,32 @@ export function App(){
   document.addEventListener('pointerdown',noteInput,true);
   document.addEventListener('keydown',handle,true);return()=>{cancelAnimationFrame(interactiveFrame);disposed=true;mounted.current=false;workerHydrationEpoch.current++;workerReady.current=false;finishSettings.current();document.removeEventListener('keydown',handle,true);document.removeEventListener('pointerdown',noteInput,true);};
  },[]);
+ function requestTaskInventory(){
+  const inventory=taskInventory.current;
+  if(!mounted.current||inventory.loaded||inventory.changes)return;
+  // Preserve changes made while the first view waits for the saved inventory.
+  const changes=new Map<string,any>();
+  inventory.changes=changes;
+  void invoke<any[]|{rows:[id:string,json:string,workerSourceId?:string|null][]}>('task.list',{encoding:'catalog-json-v1'}).then(response=>{
+   if(!mounted.current)return;
+   const values=Array.isArray(response)?response:response.rows.map(([id,json,workerSourceId])=>({
+    id,...JSON.parse(json),...workerSourceId===undefined?{}:{workerSourceId},
+   }));
+   const current=[...changes.values()].reverse().filter(Boolean);
+   setAgentTasks([...current,...values.filter(task=>!changes.has(task.id))]);
+   inventory.loaded=true;
+  }).catch(()=>{}).finally(()=>{inventory.changes=null;});
+ }
+ const selectedTaskId=selectedConversationRef.current?.taskId;
+ useEffect(()=>{
+  const inventory=taskInventory.current;
+  if(section===sectionRef.current&&inventory.startedForJobsNavigation){
+   inventory.startedForJobsNavigation=false;
+   if(section==='runs')return;
+  }
+  // An offline ordinary conversation needs no task inventory.
+  if(section!=='home'||worker||selectedTaskId)requestTaskInventory();
+ },[section,worker,selectedTaskId]);
  useEffect(()=>{
   document.documentElement.dataset.theme=settings.theme;
   document.documentElement.lang=settings.language||'zh-CN';
@@ -708,7 +742,7 @@ export function App(){
   const conversation=selectedConversationRef.current;if(agentBusy||conversation?.taskId!==taskId)return;
   const sequence=conversationSelectionSeq.current,epoch=beginWorkerGate();explicitConnection.current=epoch;setConnecting(true);
   const current=()=>mounted.current&&epoch===workerHydrationEpoch.current&&sequence===conversationSelectionSeq.current&&selectedConversationRef.current?.id===conversation.id;
-  try{const status=await readWorkerStatus();if(!current())return;if(status.status!=='connected'){if(!await openComputeGuide(taskId)||!current())return;}settingsKnown.current=true;const task=await invoke('task.authoring.bindWorker',{taskId});if(!current())return;setAgentTasks(old=>[task,...old.filter(value=>value.id!==taskId)]);if(!await observeWorker(taskId)||selectedConversationRef.current?.id!==conversation.id)return;setSessionSelection({nonce:crypto.randomUUID(),conversation});}
+  try{const status=await readWorkerStatus();if(!current())return;if(status.status!=='connected'){if(!await openComputeGuide(taskId)||!current())return;}settingsKnown.current=true;const task=await invoke('task.authoring.bindWorker',{taskId});if(!current())return;rememberTask(task);if(!await observeWorker(taskId)||selectedConversationRef.current?.id!==conversation.id)return;setSessionSelection({nonce:crypto.randomUUID(),conversation});}
   catch(error){if(current()){setWorkerRestoring(false);operationFailed('compute.bind-draft',error);}}
   finally{if(explicitConnection.current===epoch){explicitConnection.current=null;setConnecting(false);}}
  }
@@ -894,9 +928,15 @@ export function App(){
  }
  async function go(id:string,cluster?:ClusterLocation){
   if(sectionRef.current==='editor'&&id!=='editor'&&editorDirtyRef.current&&!await confirmReplace())return false;
-  if(id!==sectionRef.current){rememberWorkspaceScroll();workspacePage.current='';}
+  const changingPage=id!==sectionRef.current;
+  if(changingPage){rememberWorkspaceScroll();workspacePage.current='';taskInventory.current.startedForJobsNavigation=false;}
   setClusterLocation(id==='ssh'?cluster:undefined);
   conversationSelectionSeq.current++;deploymentOpening.current=null;setPrimaryPanel('workspace');openSeq.current++;sectionRef.current=id;setSection(id);setSelected(id.startsWith('task:')?id.slice(5):null);
+  if(id==='runs'&&changingPage&&mounted.current){
+   // The accepted navigation and the inventory read can progress together.
+   taskInventory.current.startedForJobsNavigation=true;
+   requestTaskInventory();
+  }
   return true;
  }
  async function openClusterDraft(id:string){
@@ -1219,11 +1259,13 @@ export function App(){
   if(deploymentOpening.current?.taskId===taskId)return deploymentOpening.current.promise;
   setRoadmapSetup(fromRoadmap?{taskId,section:'deployment:'+taskId}:undefined);
   const sequence=++conversationSelectionSeq.current;beginWorkerGate();openSeq.current++;setPrimaryPanel('workspace');setAgentIntent(undefined);setSection('deployment:'+taskId);
-  const promise=(async()=>{try{const value=await deploymentApi.open(taskId);if(sequence!==conversationSelectionSeq.current)return;const conversation=value.conversation;if(conversation.taskId!==taskId)throw Error(t('此流程的会话绑定已变化，请重新打开该流程。'));const changed=selectedConversationRef.current?.id!==conversation.id;if(changed){setSkill(undefined);conversationChanged(conversation);}if(conversation.projectId)setProjectId(conversation.projectId);setAgentTasks(old=>[value.task,...old.filter(task=>task.id!==taskId)]);setSection('deployment:'+taskId);if(!await observeWorker(taskId)||sequence!==conversationSelectionSeq.current)return;if(changed)setSessionSelection({nonce:crypto.randomUUID(),conversation});}catch(error){if(sequence===conversationSelectionSeq.current){setWorkerRestoring(false);operationFailed('deployment.open',error);}}})().finally(()=>{if(deploymentOpening.current?.promise===promise)deploymentOpening.current=null;});
+  const promise=(async()=>{try{const value=await deploymentApi.open(taskId);if(sequence!==conversationSelectionSeq.current)return;const conversation=value.conversation;if(conversation.taskId!==taskId)throw Error(t('此流程的会话绑定已变化，请重新打开该流程。'));const changed=selectedConversationRef.current?.id!==conversation.id;if(changed){setSkill(undefined);conversationChanged(conversation);}if(conversation.projectId)setProjectId(conversation.projectId);rememberTask(value.task);setSection('deployment:'+taskId);if(!await observeWorker(taskId)||sequence!==conversationSelectionSeq.current)return;if(changed)setSessionSelection({nonce:crypto.randomUUID(),conversation});}catch(error){if(sequence===conversationSelectionSeq.current){setWorkerRestoring(false);operationFailed('deployment.open',error);}}})().finally(()=>{if(deploymentOpening.current?.promise===promise)deploymentOpening.current=null;});
   deploymentOpening.current={taskId,promise};return promise;
  }
  function applyConversationDeletion(value:{id:string;taskIds:string[]}){
   const deleted=new Set(value.taskIds);setConversations(old=>old.filter(c=>c.id!==value.id));setAgentTasks(old=>old.filter(t=>!deleted.has(t.id)));
+  const pendingTasks=taskInventory.current.changes;
+  if(pendingTasks)for(const id of deleted)pendingTasks.set(id,null);
   for(const id of deleted)clearTaskDrafts(id);
   const removed=(id:string)=>(id.startsWith('agent-task:')&&deleted.has(id.slice(11)))||(id.startsWith('deployment:')&&deleted.has(id.slice(11)));
   setSection(old=>removed(old)?'home':old);
@@ -1284,17 +1326,23 @@ export function App(){
   }catch(error){operationFailed('conversation.group-create',error);}
   finally{setBusy(false);}
  }
+ const rowActions:ConversationRowActions={
+  open(conversation){if(modal==='history')setModal('');void chooseConversation(conversation);},
+  attention:value=>void openConversationAttention(value),archive:conversation=>void archiveConversation(conversation),
+  organize:(conversation,pinned,groupId)=>void organizeConversation(conversation,pinned,groupId),
+  rename(conversation){setRenameTarget(conversation);setConversationName(conversation.name);},
+  remove:setDeleteTarget,
+ };
+ const conversationRowActions=useRef(rowActions);
+ useLayoutEffect(()=>{
+  // Reused rows still dispatch through the handlers from the latest committed view.
+  conversationRowActions.current=rowActions;
+ });
  function conversationRow(c:Conversation){
   const activity=managed.conversations.find(item=>item.threadId===c.threadId&&item.provider===c.provider);
-  const attention=activityByConversation.get(c.id);
-  return <div className="conversation-row" key={c.id}>
-   <Tooltip asChild content={c.name+(c.taskId?' · '+t('已关联计算流程'):'')}><button data-control="row" className={'conversation-item '+(selectedConversationId===c.id?'selected-conversation':'')} aria-current={selectedConversationId===c.id?'true':undefined} disabled={deleting} onClick={()=>{if(modal==='history')setModal('');void chooseConversation(c);}}>
-    <span className="conversation-title">{c.name}</span><ConversationResourceStatus activity={activity} pending={managedPending} waiting={!!attention?.pending.length} motion={settings.resourceBadgeMotion}/>
-   </button></Tooltip>
-   <ConversationAttentionBadges activity={attention} onSelect={value=>void openConversationAttention(value)}/>
-   {historyEnabled&&c.archived?<button className="text-button" type="button" disabled={deleting} onClick={()=>void archiveConversation(c)}>{t('恢复归档会话')}</button>:
-    <ConversationMenu conversation={c} groups={chatGroups} disabled={!!activity?.replying} deleting={deleting} onRename={()=>{setRenameTarget(c);setConversationName(c.name);}} onDelete={()=>setDeleteTarget(c)} onOrganize={(pinned,groupId)=>void organizeConversation(c,pinned,groupId)} onArchive={historyEnabled?()=>void archiveConversation(c):undefined}/>}
-  </div>;
+  return <ConversationRow key={c.id} conversation={c} groups={chatGroups} activity={activity} attention={activityByConversation.get(c.id)}
+   pending={managedPending} selected={selectedConversationId===c.id} deletion={deletionControls} historyEnabled={historyEnabled}
+   motion={settings.resourceBadgeMotion} language={conversationLanguage} actions={conversationRowActions}/>;
  }
  async function reviewWorkflow(task:any){if(replying(task))return;const seq=++conversationSelectionSeq.current;beginWorkerGate();setAgentIntent(undefined);try{await settingsReady.current;if(seq!==conversationSelectionSeq.current)return;const conversation=await invoke<Conversation>('conversation.select',{id:task.provider+':'+task.threadId});if(seq!==conversationSelectionSeq.current)return;const changed=selectedConversationRef.current?.id!==conversation.id;if(changed){setSkill(undefined);conversationChanged(conversation);if(conversation.projectId)setProjectId(conversation.projectId);}if(!await observeWorker(conversation.taskId)||seq!==conversationSelectionSeq.current)return;if(changed){setSessionSelection({nonce:crypto.randomUUID(),conversation});setSection(conversation.taskId?'agent-task:'+conversation.taskId:'home');}setAgentVisible(true);setAgentIntent({id:crypto.randomUUID(),autoSend:true,reviewMode:true,threadId:task.threadId,provider:task.provider,taskId:task.id,text:t('复核当前计算流程 {id} 的手工参数与文件。请直接读取本轮提供的最新流程，检查科学条件和执行所需输入，更新同一流程并准备匹配当前参数的实际模块草稿。不要执行计算；请明确指出仍缺的信息。').replace('{id}',task.id)});}catch(e){onError(e);}}
  const customCvInvoke:CustomCvInvoke=(method,request)=>invoke(method,request);
@@ -1621,8 +1669,28 @@ export function App(){
   const timeout=setTimeout(()=>{if(workspacePage.current!==section&&!focusHeading())finish(content);},800);
   return()=>{clearTimeout(timeout);observer?.disconnect();};
  },[section,workspacePanelVisible,guideShowing,modal,command,computeChooser,sshGuide,computeGuide,clusterLocation?.focusSection]);
- const matchingConversations=conversations.filter(conversation=>conversationMatches(conversation,conversationSearch,projects.find(project=>project.id===conversation.projectId)?.name||''));
- const shownConversations=matchingConversations.filter(conversation=>!conversation.archived),archivedConversations=matchingConversations.filter(conversation=>conversation.archived);
+ const {shownConversations,archivedConversations}=useMemo(()=>{
+  const matches=conversations.filter(conversation=>conversationMatches(conversation,conversationSearch,projects.find(project=>project.id===conversation.projectId)?.name||''));
+  return {shownConversations:matches.filter(conversation=>!conversation.archived),archivedConversations:matches.filter(conversation=>conversation.archived)};
+ },[conversations,conversationSearch,projects]);
+ const conversationLanguage=getLanguage();
+ const conversationRows=useMemo(()=>{
+  const pinned:ReturnType<typeof conversationRow>[]=[],ungrouped:ReturnType<typeof conversationRow>[]=[];
+  const grouped=new Map<string,ReturnType<typeof conversationRow>[]>();
+  const all=shownConversations.map(conversation=>{
+   const row=conversationRow(conversation);
+   if(conversation.pinned)pinned.push(row);
+   else{
+    if(!conversation.groupId)ungrouped.push(row);
+    if(conversation.groupId!=null){
+     const group=grouped.get(conversation.groupId);
+     if(group)group.push(row);else grouped.set(conversation.groupId,[row]);
+    }
+   }
+   return row;
+  });
+  return {all,pinned,grouped,ungrouped};
+ },[shownConversations,managed.conversations,managedPending,activityByConversation,chatGroups,selectedConversationId,deletionControls,settings.resourceBadgeMotion,historyEnabled,conversationLanguage]);
  const recentConversations=conversations.filter(conversation=>!conversation.archived&&(!retainedTask||conversation.taskId!==retainedTask.id)).slice(0,4);
  const openChatGroups=new Set(chatGroups.filter(group=>!collapsedChatGroups.includes(group.id)).map(group=>group.id));
  const sidebarConversationIds=new Set(sidebarExpanded&&!deleting?shownConversations.filter(conversation=>
@@ -1798,7 +1866,7 @@ export function App(){
       <span className="nav-label">{t('常用工具')}</span>
       {pinnedTools.map(tool=><button type="button" data-control="navigation" aria-current={section==='tool:'+tool.id?'page':undefined} className="text-button" key={tool.id} onClick={()=>go('tool:'+tool.id)}>{t(tool.name)}</button>)}
      </div>}
-     {shownConversations.some(c=>c.pinned)&&<><div className="nav-label">{t('置顶')}</div>{shownConversations.filter(c=>c.pinned).map(conversationRow)}</>}
+     {!!conversationRows.pinned.length&&<><div className="nav-label">{t('置顶')}</div>{conversationRows.pinned}</>}
      <div className="chat-group-header"><span className="nav-label">{t('会话分组')}</span>
       <Button variant="icon" size="sm" aria-label={t('新建会话分组')} onClick={()=>openChatGroup()}><Plus size={15} aria-hidden="true"/></Button>
      </div>
@@ -1807,11 +1875,11 @@ export function App(){
       <span>{group.name}</span>
       <Button variant="icon" size="sm" aria-label={t('在分组中新建对话')+' · '+group.name} onClick={e=>{e.preventDefault();startGroupConversation(group.id);}}><Plus size={14} aria-hidden="true"/></Button>
       <ConversationMenu group={group} disabled={groupDeleting} onDelete={()=>setGroupDeleteTarget(group)}/>
-     </>}>{shownConversations.filter(c=>c.groupId===group.id&&!c.pinned).map(conversationRow)}</Disclosure>)}
+     </>}>{conversationRows.grouped.get(group.id)}</Disclosure>)}
      <div className="chat-group-header"><span className="nav-label">{t('未分组会话')}</span>
       <Button variant="icon" size="sm" aria-label={t('新建未分组会话')} onClick={()=>startGroupConversation(null)}><Plus size={14} aria-hidden="true"/></Button>
      </div>
-     {shownConversations.filter(c=>!c.groupId&&!c.pinned).map(conversationRow)}
+     {conversationRows.ungrouped}
      {!shownConversations.length&&conversationSearch.trim()&&<span className="muted">{t('没有匹配的会话')}</span>}</div>
     <div className="sidebar-bottom"><SidebarResource className={'resource-mini'+(workspaceComputeEntry?'':' compute-resource-entry')}
      {...workspaceComputeEntry?{'data-testid':'sidebar-compute-status'}:{type:'button' as const,'data-control':'secondary','data-testid':sidebarExpanded?'unified-compute-entry':undefined,'aria-label':t('连接计算资源'),onClick:openComputeResources}}>
@@ -2045,7 +2113,7 @@ export function App(){
    {historyEnabled&&<button className="text-button" type="button" aria-expanded={searchHistoryBody} onClick={()=>setSearchHistoryBody(previous=>!previous)}>{t(searchHistoryBody?'搜索会话':'搜索聊天正文')}</button>}
    {historyEnabled&&searchHistoryBody?<><p className="muted">{project?.name||t('未绑定项目')}</p><ConversationHistorySearch scope={{projectId:projectId||null}} conversations={conversations} onOpen={anchor=>void openHistoryLocation(anchor)}/></>:<>
     <label className="conversation-search"><Search size={16}/><input autoFocus aria-label={t('搜索历史会话')} placeholder={t('搜索会话')} value={conversationSearch} onChange={event=>setConversationSearch(event.target.value)}/></label>
-    <div className="history-conversations conversation-sidebar">{shownConversations.map(conversationRow)}{!shownConversations.length&&!archivedConversations.length&&<p className="muted">{t('没有匹配的会话')}</p>}{!!archivedConversations.length&&<Disclosure variant="section" summary={t('已归档会话')}>{archivedConversations.map(conversationRow)}</Disclosure>}</div>
+    <div className="history-conversations conversation-sidebar">{conversationRows.all}{!shownConversations.length&&!archivedConversations.length&&<p className="muted">{t('没有匹配的会话')}</p>}{!!archivedConversations.length&&<Disclosure variant="section" summary={t('已归档会话')}>{archivedConversations.map(conversationRow)}</Disclosure>}</div>
    </>}
    {!!chatGroups.length&&<Disclosure variant="section" summary={t('会话分组')}>
     <div className="history-conversations">{chatGroups.map(group=><Button key={group.id} size="sm" onClick={()=>startGroupConversation(group.id,true)}>

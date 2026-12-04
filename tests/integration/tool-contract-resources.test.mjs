@@ -8,14 +8,16 @@ import {spawnSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {syncToolContracts} from "../../scripts/sync-tool-contracts.mjs";
 import {engineContracts} from "../../contracts/tools/engine-contracts.mjs";
+import * as toolPackage from '../../contracts/tools/tool-package.mjs';
+import * as aimlabTools from '../../contracts/tools/aimlab-tools.mjs';
+import * as developerToolPackage from '../../developer/skills/studio-tool-integration/references/tool-package.mjs';
+import * as developerAimlabTools from '../../developer/skills/studio-tool-integration/references/aimlab-tools.mjs';
 
 import {bundledWorkerRuntimeId} from "../../backend/main/compute/worker-service-version.mjs";
 
 const checkout=fileURLToPath(new URL("../..",import.meta.url));
 const canonical=fs.readFileSync(new URL("../../contracts/tools/engine-contracts.json",import.meta.url));
 const packageSchema=fs.readFileSync(new URL("../../contracts/tools/tool-package.schema.json",import.meta.url));
-const packageValidator=fs.readFileSync(new URL("../../contracts/tools/tool-package.mjs",import.meta.url));
-const aimlabToolsContract=fs.readFileSync(new URL("../../contracts/tools/aimlab-tools.mjs",import.meta.url));
 const workerReference=fs.readFileSync(new URL("../../installation/examples/worker-smoke.py",import.meta.url));
 function temporary(t){
  const base=path.resolve(process.env.STUDIO_RESOURCE_TEST_ROOT||os.tmpdir());fs.mkdirSync(base,{recursive:true});
@@ -37,6 +39,13 @@ test('Node old public interface and standalone worker consume the exact canonica
  assert.equal(syncToolContracts({root:checkout,check:true}).status,'current');
 });
 
+test('desktop and the standalone developer skill share the same declaration implementations',()=>{
+ assert.deepEqual(Object.keys(toolPackage),Object.keys(developerToolPackage));
+ assert.deepEqual(Object.keys(aimlabTools),Object.keys(developerAimlabTools));
+ for(const name of Object.keys(toolPackage))assert.equal(toolPackage[name],developerToolPackage[name],name);
+ for(const name of Object.keys(aimlabTools))assert.equal(aimlabTools[name],developerAimlabTools[name],name);
+});
+
 test('build synchronizes resources and distributable files include canonical and standalone copies',()=>{
  const manifest=JSON.parse(fs.readFileSync(new URL("../../package.json",import.meta.url),'utf8'));
  assert.equal(manifest.scripts.build.split(/\s*&&\s*/)[0],'node scripts/sync-tool-contracts.mjs');
@@ -51,7 +60,12 @@ test('build synchronizes resources and distributable files include canonical and
  // electron-builder applies unpack filters to original source files, before FileSet.to.
  const require=createRequire(import.meta.url),electronBuilderRequire=createRequire(require.resolve('electron-builder/package.json'));
  const builderRequire=createRequire(electronBuilderRequire.resolve('app-builder-lib/package.json'));
- const {getFileMatchers}=builderRequire('./out/fileMatcher.js');
+ const {FileMatcher,getFileMatchers}=builderRequire('./out/fileMatcher.js');
+ const application=new FileMatcher(checkout,path.join(checkout,'release','test-declarations'),value=>value,manifest.build.files.filter(value=>typeof value==='string')).createFilter();
+ const references=path.join(checkout,'developer/skills/studio-tool-integration/references');
+ for(const name of ['aimlab-tools.mjs','tool-package.mjs','tool-package.schema.json']){
+  const file=path.join(references,name);assert(application(file,fs.statSync(file)),name);
+ }
  const [matcher]=getFileMatchers(manifest.build,'asarUnpack',path.join(checkout,'release','test-unpack'),{defaultSrc:checkout,globalOutDir:path.resolve(checkout,manifest.build.directories.output),macroExpander:value=>value,customBuildOptions:{}});
  const unpack=matcher.createFilter(),source=path.join(checkout,'backend','worker');let checked=0;
  function verify(directory){for(const item of fs.readdirSync(directory,{withFileTypes:true})){
@@ -68,14 +82,12 @@ test('synchronization preserves canonical bytes and check refuses stale output w
   const sourceName='contracts/workflows/'+name+'.schema.json';
   put(root,sourceName,fs.readFileSync(path.join(checkout,sourceName)));
  }
- put(root,'contracts/tools/tool-package.mjs',packageValidator);put(root,'contracts/tools/aimlab-tools.mjs',aimlabToolsContract);put(root,'installation/examples/worker-smoke.py',workerReference);
+ put(root,'installation/examples/worker-smoke.py',workerReference);
  assert.throws(()=>syncToolContracts({root,check:true}),/stale/);
  assert(!fs.existsSync(path.join(root,'backend/worker/studio_worker/engine_contracts.json')));
  assert.equal(syncToolContracts({root}).status,'updated');
  assert.equal(syncToolContracts({root,check:true}).status,'current');
- assert.deepEqual(fs.readFileSync(path.join(root,'developer/skills/studio-tool-integration/references/tool-package.mjs')),packageValidator);
  assert.deepEqual(fs.readFileSync(path.join(root,'developer/skills/studio-tool-integration/references/engine-contracts.json')),canonical);
- assert.deepEqual(fs.readFileSync(path.join(root,'developer/skills/studio-tool-integration/references/aimlab-tools.mjs')),aimlabToolsContract);
  const developerSchema=path.join(root,'developer/skills/studio-tool-integration/references/tool-package.schema.json');fs.writeFileSync(developerSchema,'stale');assert.throws(()=>syncToolContracts({root,check:true}),/stale/);assert.equal(fs.readFileSync(developerSchema,'utf8'),'stale');syncToolContracts({root});assert.deepEqual(fs.readFileSync(developerSchema),packageSchema);
  const target=path.join(root,'backend/worker/studio_worker/engine_contracts.json'),before=fs.readFileSync(target);
  fs.writeFileSync(source,Buffer.concat([canonical,Buffer.from('\n')]));

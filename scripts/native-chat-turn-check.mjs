@@ -9,8 +9,9 @@ import {parseArgs} from 'node:util';
 import {_electron} from 'playwright';
 import {desktopRoot,requireLaunchContext,resolveDesktopBinary} from './desktop-launch.mjs';
 requireLaunchContext();
-const {values}=parseArgs({options:{attachments:{type:'boolean'},'packaged-exe':{type:'string'},'expected-version':{type:'string'},'startup-only':{type:'boolean'}}});
-const packaged=!!values['packaged-exe'],startupOnly=!!values['startup-only'];
+const {values}=parseArgs({options:{attachments:{type:'boolean'},'packaged-exe':{type:'string'},'expected-version':{type:'string'},'startup-only':{type:'boolean'},timing:{type:'boolean'}}});
+const packaged=!!values['packaged-exe'],startupOnly=!!values['startup-only'],timing=!!values.timing;
+const timestamp=()=>performance.timeOrigin+performance.now();
 const expectedVersion=values['expected-version']??(!packaged?JSON.parse(await fs.readFile(path.join(desktopRoot,'package.json'),'utf8')).version:null);
 assert.match(expectedVersion??'',/^\d+\.\d+\.\d+(?:-[\w.]+)?$/,'Choose the expected packaged application version');
 const attachments=packaged||!!values.attachments;
@@ -38,9 +39,11 @@ await import(${JSON.stringify(nativeMain)});`);
 function sha256(bytes){return createHash('sha256').update(bytes).digest('hex');}
 async function fileSha256(file){const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);return hash.digest('hex');}
 function samePath(actual,expected){assert.equal(typeof actual,'string','Expected the runtime path for '+expected);assert.equal(path.relative(expected,actual),'');}
-const requests=[],held=new Map();
+const requests=[],held=new Map(),windows=[],httpTiming=[];
+let browserTiming,diskVerified;
 const examples=['Fixture first question','Fixture guidance for this reply','Fixture after this turn','Fixture continue after stop',...(attachments?['last line 221']:[])];
 const server=createServer(async(req,res)=>{
+ const arrived=timing?timestamp():null;
  let raw='';for await(const chunk of req)raw+=chunk;
  if(req.method!=='POST'||req.url!=='/v1/chat/completions'){res.writeHead(404);res.end();return;}
  let body;
@@ -57,10 +60,13 @@ const server=createServer(async(req,res)=>{
   res.writeHead(422);res.end('Unmatched local conversation example');return;
  }
  const n=requests.push(messages);
+ const row=timing?{request:n,arrived,accepted:timestamp()}:null;
+ if(row)httpTiming.push(row);
  res.writeHead(200,{'content-type':'text/event-stream'});
  const write=(delta,reason)=>res.write('data: '+JSON.stringify({id:'response-'+n,object:'chat.completion.chunk',created:n,model,choices:[{index:0,delta,finish_reason:reason}],...(reason?{usage:{prompt_tokens:17,completion_tokens:8,total_tokens:25}}:{})})+'\n\n');
+ if(row)row.firstChunk=timestamp();
  write({role:'assistant',content:'Visible fixture output '+n},null);
- const finish=()=>{write({},'stop');res.end('data: [DONE]\n\n');};
+ const finish=()=>{if(row)row.released=timestamp();write({},'stop');res.end('data: [DONE]\n\n');};
  if(n===1||n===3)held.set(n,finish);else finish();
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -80,10 +86,13 @@ Object.assign(env,{
 let app,page,phase='launch',runtime,artifacts,originalFigure,wireFigure;
 const rendererErrors=[];
 async function launch(){
+ const observation=timing?{launchRequested:timestamp()}:null;
  app=await _electron.launch({executablePath,cwd:packagedRoot??desktopRoot,args:packaged?[]:[wrapper],env,timeout:30000});
  page=await app.firstWindow({timeout:25000});page.setDefaultTimeout(12000);
+ if(observation)observation.firstWindow=timestamp();
  page.on('pageerror',error=>rendererErrors.push(error.message));
  await page.locator('.composer textarea').waitFor();
+ if(observation)observation.composerReady=timestamp();
  const observed=await app.evaluate(({app,BrowserWindow})=>{
   const web=BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
   const archive=app.getAppPath(),fs=process.getBuiltinModule('node:fs'),path=process.getBuiltinModule('node:path'),os=process.getBuiltinModule('node:os');
@@ -105,6 +114,15 @@ async function launch(){
  assert.equal(await page.locator('.version').innerText(),expectedVersion);
  assert.deepEqual([observed.sandbox,observed.contextIsolation,observed.nodeIntegration],[true,true,false]);
  assert.equal(await page.evaluate(()=>typeof window.require==='undefined'&&typeof window.process==='undefined'&&typeof window.studio?.invoke==='function'),true);
+ if(observation){
+  await page.waitForFunction(async()=>{
+   const result=await window.studio.invoke('diagnostics.performance',{});
+   return result.marks.some(mark=>mark.phase==='renderer-interactive');
+  });
+  observation.desktop=await page.evaluate(()=>window.studio.invoke('diagnostics.performance',{}));
+  observation.pid=observed.pid;
+  windows.push(observation);
+ }
  return observed;
 }
 async function assertPackagedHarness(){
@@ -129,15 +147,40 @@ async function checkConversation(){
  phase='startup';
  await page.getByRole('button',{name:/^(?:跳过引导|Skip setup(?: guide)?)$/i}).click();
  assert.deepEqual(await page.evaluate(()=>window.studio.invoke('conversation.list')),[]);
- await page.evaluate(async ({baseUrl,vision})=>{
-  window.studio.onEvent(e=>{if(e.method.startsWith('turn/')||e.method==='studio/codexDisconnected'){window.fixtureEvents??=[];window.fixtureEvents.push({method:e.method,turn:e.params?.turn?.id,status:e.params?.turn?.status,thread:e.params?.threadId});}});
+ await page.evaluate(async ({baseUrl,vision,observe})=>{
+  const now=()=>performance.timeOrigin+performance.now();
+  if(observe){
+   window.fixtureTiming={input:{},visible:{},turnEvents:[]};
+   const at=window.fixtureTiming;
+   document.addEventListener('keydown',event=>{
+    if(event.key==='Enter'&&event.target?.matches('.composer textarea')&&event.target.value==='Fixture first question')at.input.first??=now();
+   },true);
+   document.addEventListener('click',event=>{
+    const button=event.target?.closest('button');
+    if(button?.matches('[data-testid="agent-connect"]'))at.input.connect??=now();
+    if(button?.matches('.composer button.send')&&
+     document.querySelector('.composer textarea')?.value==='Fixture continue after stop')at.input.continue??=now();
+   },true);
+   new MutationObserver(()=>{
+    for(const element of document.querySelectorAll('.message-text')){
+     const match=/^Visible fixture output ([1-5])$/.exec(element.textContent.trim());
+     if(match&&element.getClientRects().length&&getComputedStyle(element).visibility==='visible')at.visible[match[1]]??=now();
+    }
+   }).observe(document.body,{childList:true,subtree:true,characterData:true});
+  }
+  window.studio.onEvent(e=>{if(e.method.startsWith('turn/')||e.method==='studio/codexDisconnected'){
+   window.fixtureEvents??=[];const item={method:e.method,turn:e.params?.turn?.id,status:e.params?.turn?.status,thread:e.params?.threadId};
+   window.fixtureEvents.push(item);
+   if(observe&&['turn/started','turn/completed'].includes(e.method))window.fixtureTiming.turnEvents.push({...item,observed:now()});
+  }});
   await window.studio.invoke('models.profiles.save',{profile:{id:'turn-check',provider:'compatible',name:'Local turn fixture',baseUrl,api:'openai-completions',models:[{id:'local-turn-fixture',input:vision?['text','image']:['text'],reasoningEfforts:false}],defaultModel:'local-turn-fixture'},apiKey:''});
- },{baseUrl:target,vision:attachments});
+ },{baseUrl:target,vision:attachments,observe:timing});
  phase='provider selection';await page.getByTestId('agent-options').click();
  await page.getByTestId('agent-provider').selectOption('compatible');
  await page.getByTestId('agent-connect').click();
  const composer=page.locator('.composer textarea');
  await page.getByTestId('agent-connect').waitFor({state:'hidden',timeout:45000});
+ if(timing)await page.evaluate(()=>{window.fixtureTiming.connected=performance.timeOrigin+performance.now();});
  if(await page.getByTestId('agent-options').getAttribute('aria-expanded')==='true')await page.getByTestId('agent-options').click();
  if(attachments){
   phase='select files in fresh draft';
@@ -219,6 +262,17 @@ async function checkConversation(){
  assert.deepEqual(history.turns.map(turn=>turn.status),['completed','cancelled','completed']);
  assert(history.turns[1].items.some(item=>item.text==='Visible fixture output 3'));
  const lastWire=JSON.stringify(requests[3]);for(const content of ['Fixture first question','Fixture guidance for this reply','Fixture after this turn','Visible fixture output 3','Fixture continue after stop'])assert(lastWire.includes(content),content);
+ if(timing){
+  browserTiming=await page.evaluate(()=>window.fixtureTiming);
+  const {DatabaseSync}=await import('node:sqlite');
+  const db=new DatabaseSync(path.join(profile,'studio','catalog.sqlite'),{readOnly:true});
+  try{
+   const saved=JSON.parse(db.prepare('SELECT data FROM records WHERE kind=? AND id=?').get('api-dsh-history',events[0].thread).data);
+   assert.deepEqual(saved.turns.map(turn=>turn.status),['completed','cancelled','completed']);
+   assert(saved.turns[2].items.some(item=>item.text==='Visible fixture output 4'));
+   diskVerified={statuses:saved.turns.map(turn=>turn.status),observed:timestamp()};
+  }finally{db.close();}
+ }
  if(attachments){
   phase='attachment-only clipboard turn';
   await composer.evaluate(element=>{const transfer=new DataTransfer();transfer.items.add(new File(['last line 221'],'clip.log',{type:'text/plain'}));element.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:transfer}));});
@@ -261,6 +315,15 @@ try{
  if(packaged&&!startupOnly){phase='bundled DSH receipts';artifacts.dsh=await assertPackagedHarness();}
  assert.deepEqual(rendererErrors,[]);
  const result={status:'passed',profile:'isolated',scope,runtime,artifacts,httpRequests:requests.length,...conversation};
+ if(timing){
+  result.timing={clock:'Process wall-clock time origin plus monotonic milliseconds',windows,http:httpTiming,browser:browserTiming,diskVerified,
+   observable:{launchRequested:'Host called the Playwright Electron launch entry',firstWindow:'Host observed the real BrowserWindow',
+    composerReady:'Host observed the visible composer',rendererInteractive:'Main recorded the production renderer animation-frame IPC',
+    input:'Renderer capture of the actual Enter or send button event',arrived:'Loopback server accepted the HTTP request before reading its body',
+    firstChunk:'Server was about to write the first real stream bytes',visible:'Renderer observed reply text and a visible client rect',
+    completed:'Renderer received turn/completed after main saved the completed turn',diskVerified:'Independent read-only SQLite check after completion'},
+   heldRequests:[1,3]};
+ }
  await fs.writeFile(path.join(dir,'result.json'),JSON.stringify(result,null,2));console.log(dir,result);
 }catch(error){
  console.error('phase',phase,dir,error.message);

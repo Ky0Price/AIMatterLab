@@ -1,31 +1,19 @@
 """Framework-neutral installer entry point. Keep configuration and evidence under ignored .studio/."""
 import argparse,base64,datetime,hashlib,json,os,subprocess,sys
 from pathlib import Path
+from runpy import run_path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"backend/worker"))
 REQUIRED=("desktop","target-probe","smoke")
-def claim_audit_root(location,guard,role):
-    path=Path(location).expanduser()
-    if '..' in path.parts:raise ValueError('Audit directory aliases are not allowed')
-    absolute=path.absolute();canonical=path.resolve()
-    if absolute!=canonical or path.is_symlink():raise ValueError('Audit directory aliases are not allowed')
-    if canonical.exists() and not canonical.is_dir():raise ValueError('Audit directory must be a dedicated directory')
-    expected={'schema_version':1,'mode':'reuse-existing','role':role,'root':str(canonical),'audit_id':guard['audit_id'],'fingerprint':guard['fingerprint']}
-    marker=canonical/'.studio-reuse-audit.json'
-    if marker.is_symlink():raise ValueError('Linked audit ownership markers are not allowed')
-    if marker.exists():
-        if not marker.is_file() or marker.stat().st_size>4096 or json.loads(marker.read_text(encoding='utf-8'))!=expected:raise ValueError('Audit directory ownership differs; choose new dedicated roots')
-        return expected
-    if canonical.exists() and any(canonical.iterdir()):raise ValueError('Existing nonempty directory is not owned by this audit; choose new dedicated roots')
-    canonical.mkdir(parents=True,exist_ok=True,mode=0o700)
-    with marker.open('x',encoding='utf-8') as stream:json.dump(expected,stream,sort_keys=True)
-    marker.chmod(0o600)
-    return expected
+claim_audit_root=run_path(str(ROOT/"installation/runtime.py"))["claim_audit_root"]
 
 def fingerprint(config):
     files=[ROOT/"INSTALL_AGENT.md",ROOT/"AGENTS.md",ROOT/"docs/one-prompt-install.md",ROOT/"installation/manifest.json",ROOT/"installation/runtime.py",ROOT/"scripts/one_prompt.py",ROOT/"package.json",ROOT/"pnpm-lock.yaml",ROOT/"index.html",ROOT/"vite.config.ts",ROOT/"tsconfig.json",ROOT/"backend/worker/studio_worker/engine_contracts.json",ROOT/"backend/worker/studio_worker/pygas-editor-hints.json",ROOT/"backend/worker/studio_worker/tool_package.schema.json"]
     for name in ("desktop-launch.mjs","start.mjs","dev.mjs","windows-launch-preflight.ps1","sync-tool-contracts.mjs","network-environment.mjs"):
         file=ROOT/"scripts"/name
+        if file.exists() or file.is_symlink():files.append(file)
+    for name in ("aimlab-tools.mjs", "tool-package.mjs", "tool-package.schema.json"):
+        file=ROOT/"developer/skills/studio-tool-integration/references"/name
         if file.exists() or file.is_symlink():files.append(file)
     # Explicit public source roots only: generated protocol coverage is unchanged,
     # and .studio packages, execution skills and private run evidence stay excluded.

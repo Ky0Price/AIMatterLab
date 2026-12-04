@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const require=createRequire(import.meta.url);
 const electronBuilderRequire=createRequire(require.resolve('electron-builder/package.json'));
@@ -62,3 +63,22 @@ for(const layout of ['isolated','hoisted'])for(const script of ['stage-dsh-runti
   }
  });
 }
+
+test('17fe4a1c: pinned build validation works through isolated and hoisted dependency layouts',async t=>{
+ const layouts=new Map();
+ for(const layout of ['isolated','hoisted']){
+  const root=fixture(t,layout),entry=path.join(root,'scripts','package-runtime.mjs');
+  const {validateReleaseMetadata}=await import(pathToFileURL(entry).href);
+  layouts.set(layout,{root,validateReleaseMetadata});
+ }
+ await checkGenerated(({integer,pick,index})=>{
+  const {root,validateReleaseMetadata}=layouts.get(pick([...layouts.keys()]));
+  const version=`${integer(1,90)}.${integer(0,90)}.${integer(0,90)}${index%2?`-dev.${index}`:''}`;
+  const app={version},manifest=path.join(root,'installation','manifest.json');
+  const render=release_revision=>fs.writeFileSync(manifest,JSON.stringify({version,release_revision}));
+  render(`v${version}`);
+  assert.deepEqual(validateReleaseMetadata(root,app),{packageVersion:version,releaseRevision:`v${version}`});
+  render(`${version}`);
+  assert.throws(()=>validateReleaseMetadata(root,app),/release versions disagree/);
+ });
+});

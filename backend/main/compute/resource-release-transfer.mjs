@@ -14,15 +14,16 @@ const sha=value=>createHash('sha256').update(value).digest('hex');
 
 async function streamRelease(source,file,open) {
  const {response}=await open(source.url,{signal:AbortSignal.timeout(180000)});
- const handle=await fs.open(file,'wx',0o600);
+ let handle;
  let size=0;
  try{
+  handle=await fs.open(file,'wx',0o600);
   for await(const chunk of response){
    size+=chunk.length;
    if(size>MAX_PACKAGE)throw Error('Release exceeds the transfer budget');
    await handle.writeFile(chunk);
   }
- }finally{response.destroy();await handle.close();}
+ }finally{response.destroy();await handle?.close();}
 }
 
 async function bundleRelease(source,dir,file,run=exec) {

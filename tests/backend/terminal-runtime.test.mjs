@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {prepareTerminalRuntime,probeWindowsTerminalRuntimeExecution,terminalRuntimeLayout} from '../../backend/main/compute/terminal-runtime.mjs';
 
 function fixture(t){
@@ -175,20 +176,28 @@ test('execution probe exposes only a fixed integrity receipt and strips injected
  for(const integrityRid of [0,4096])await assert.rejects(probeWindowsTerminalRuntimeExecution(path.resolve('fixture.exe'),{run:async()=>({stdout:JSON.stringify({schemaVersion:1,integrityRid})})}),/terminal_runtime_low_integrity/);
  await assert.rejects(probeWindowsTerminalRuntimeExecution(path.resolve('fixture.exe'),{run:async()=>({stdout:'unrecognized output'})}),/terminal_runtime_execution_unavailable/);
 });
-import {pathToFileURL} from 'node:url';
 test('published broker and its session dependencies load after the owned source copy is removed',async t=>{
  const f=fixture(t),directory=new URL('../../desktop/platform/terminal-service/',import.meta.url);
+ const locationsName='ssh-service-locations.mjs',locationsPath='contracts/compute/'+locationsName;
+ const locations=fs.readFileSync(new URL('../../'+locationsPath,import.meta.url));
  for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
-  if(entry.isFile()&&/\.(mjs|py)$/.test(entry.name))
+  if(entry.isFile()&&entry.name!==locationsName&&/\.(mjs|py)$/.test(entry.name))
    f.write('resources/terminal-service/'+entry.name,fs.readFileSync(new URL(entry.name,directory),'utf8'));
  }
+ f.write('resources/terminal-service/'+locationsName,locations.toString('utf8'));
  const canonical=fs.readFileSync(new URL('../../backend/worker/studio_worker/compute/workspace_confinement.py',import.meta.url));
  f.options.workspaceConfinementPath=f.write('resources/app.asar.unpacked/worker/workspace_confinement.py',canonical.toString('utf8'));
- const runtime=await f.prepare();for(const name of ['worker-delta.mjs','ssh-service-locations.mjs','native-ssh-relay.py','managed-ssh-shells.mjs'])assert(fs.existsSync(path.join(path.dirname(runtime.servicePath),name)));
+ const runtime=await f.prepare();
+ assert.deepEqual(await prepareTerminalRuntime({...f.options,servicePath:fileURLToPath(new URL('broker.mjs',directory))}),runtime);
  fs.rmSync(f.source,{recursive:true,force:true});
+ assert.deepEqual(fs.readFileSync(path.join(path.dirname(runtime.servicePath),locationsName)),locations);
  assert.deepEqual(fs.readFileSync(path.join(path.dirname(runtime.servicePath),'workspace-confinement.py')),canonical);
  const broker=await import(pathToFileURL(runtime.servicePath).href);assert.equal(typeof broker.startBroker,'function');
  const loaded=await import(pathToFileURL(path.join(path.dirname(runtime.servicePath),'session.mjs')).href);assert.equal(typeof loaded.createTerminalSession,'function');
  const delta=await import(pathToFileURL(path.join(path.dirname(runtime.servicePath),'worker-delta.mjs')).href);assert.equal(delta.deltaBundle({files:[]},[]).sourceBytes,0);
  const connection=await import(pathToFileURL(path.join(path.dirname(runtime.servicePath),'ssh-connection.mjs')).href);assert.equal(typeof connection.createSshConnections,'function');
+ const remoteLocations=await import(pathToFileURL(path.join(path.dirname(runtime.servicePath),locationsName)).href);
+ const observed={schemaVersion:1,scope:'remote-observed',loginDirectory:'/home/test',observedAt:1,workspaces:[],skills:[]};
+ assert.deepEqual(remoteLocations.checkedSshLocations(observed),observed);
+ assert.throws(()=>remoteLocations.checkedSshLocations({...observed,loginDirectory:'/home/../other'}),/ssh_service_locations_invalid/);
 });

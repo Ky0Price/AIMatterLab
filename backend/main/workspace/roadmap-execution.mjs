@@ -61,6 +61,7 @@ function registeredGroup(ref,groups,packages){
 
 export function createRoadmapController({worker,current,getSettings,getTask,catalog,groups,packages,assertIdle,confirm,allocateWorkspace,sessionWorkspace=()=>null,completed,sources=()=>[]}){
  const scope=createVerifiedWorkerScope({worker,current,getSettings,label:'Roadmap',allowSsh:true});
+ const pendingObservations=new Set();
  function owned(taskId){
   const owner=current(),task=getTask(taskId);
   if(task?.id!==taskId||task.workflowVersion!==2||owner?.taskId!==taskId||owner?.provider!==task.provider||!task.threadId||owner.threadId!==task.threadId)throw Error('请先打开此流程所属的会话。');
@@ -124,7 +125,8 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
   // Old index entries and previously unindexed 0.2.15 executions used format 1.
   function compatibleFormat(actual,format,id){
    if(!isSshWorkerBinding(binding))return true;
-   const rows=(id?[catalog.get(index,id)]:catalog.list(index)).filter(row=>row?.task_id===taskId&&sameSshWorkerData(row.worker_binding,binding));
+   const candidates=id?[catalog.get(index,id)]:(catalog.roadmapExecutionsForTask?.(taskId)??catalog.list(index));
+   const rows=candidates.filter(row=>row?.task_id===taskId&&sameSshWorkerData(row.worker_binding,binding));
    return rows.length?rows.some(row=>canReadSshRoadmapReceipt(row.worker_binding,row.job_record_schema,actual,format)):canReadSshRoadmapReceipt(binding,1,actual,format);
   }
   function assertFormat(actual,format,id){
@@ -165,16 +167,31 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
      !equal(stored.worker_binding,binding)&&!sameSshWorkerData(stored.worker_binding,binding)))throw Error('已保存执行回执的来源或快照不一致。');
   return stored;
  }
- function note(taskId,binding,row,format){
+ async function orderedObservation(read,publish){
+  const superseded=new Set();
+  pendingObservations.add(superseded);
+  try{
+   const result=await read();
+   publish(result,superseded);
+   return result;
+  }finally{pendingObservations.delete(superseded);}
+ }
+ function note(taskId,binding,row,format,superseded){
   if(row.task_id!==taskId||!hash(row.snapshot_sha256)||row.id!==executionId(taskId,row.snapshot_sha256))throw Error('Unexpected workflow execution receipt');
   const prior=storedReceipt(taskId,row.id,row.snapshot_sha256,binding);
   if(prior&&prior.confirmed_at!==row.confirmed_at)throw Error('已保存执行回执的确认时间不一致。');
+  if(superseded.has(row.id))return;
   const receipt=prior?{...prior}:{id:row.id,task_id:taskId,snapshot_sha256:row.snapshot_sha256,worker_binding:binding,job_record_schema:format,confirmed_at:row.confirmed_at};
   if(Object.keys(row.initial_private_versions||{}).length)delete receipt.observation;
   else receipt.observation={execution_id:row.id,snapshot_sha256:row.snapshot_sha256,status:row.status,observed_at:Date.now(),
    goals:row.goals.map(goal=>({resource:goal.resource,status:goal.status,producer:goal.artifact?.producer,sha256:goal.artifact?.sha256,
     checks:goal.checks.map(({requirement,status})=>({requirement,status}))}))};
   catalog.put(index,row.id,receipt);
+  // Only earlier requests still waiting on this execution can be stale.
+  for(const pending of pendingObservations){
+   if(pending===superseded)break;
+   pending.add(row.id);
+  }
   completed?.(getTask(taskId),row);
  }
  return {
@@ -232,16 +249,23 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
    const workspace=source.target.cluster_id?await allocateWorkspace({task:deploymentOwner(value.taskId),requestId:value.snapshotSha256},guard):null;
    if(source.workspace.choice==='session'&&(workspace?.workspace_id!==source.workspace.id||workspace?.path!==source.workspace.root))
     throw Error('ssh_workspace_changed');
-   guard();const state=await post('confirm',{plan:authorized,snapshot_sha256:value.snapshotSha256,...value.retryReceipt?{retry_receipt:value.retryReceipt}:{},...workspace?{workspace_receipt:workspace}:{}});
-   ticket.assert();if(state.snapshot_sha256!==value.snapshotSha256)throw Error('Worker confirmed a different snapshot');
-   note(value.taskId,ticket.binding,state,worker.connection.health.job_record_schema??1);return state;
+   guard();
+   return orderedObservation(
+    ()=>post('confirm',{plan:authorized,snapshot_sha256:value.snapshotSha256,...value.retryReceipt?{retry_receipt:value.retryReceipt}:{},...workspace?{workspace_receipt:workspace}:{}}),
+    (state,superseded)=>{
+     ticket.assert();if(state.snapshot_sha256!==value.snapshotSha256)throw Error('Worker confirmed a different snapshot');
+     note(value.taskId,ticket.binding,state,worker.connection.health.job_record_schema??1,superseded);
+    });
   },
   async list(value){
    request(value,['taskId']);const ticket=await observation(value.taskId);ticket.assert();
-   const states=await ticket.read('list',{task_id:value.taskId});ticket.assert();
-   for(const state of states)ticket.check(state.id);
-   for(const state of states)note(value.taskId,ticket.binding,state,ticket.format);
-   return states;
+   return orderedObservation(
+    ()=>ticket.read('list',{task_id:value.taskId}),
+    (states,superseded)=>{
+     ticket.assert();
+     for(const state of states)ticket.check(state.id);
+     for(const state of states)note(value.taskId,ticket.binding,state,ticket.format,superseded);
+    });
   },
   async snapshot(value){
    request(value,['taskId','executionId']);if(!hash(value.executionId))throw Error('Invalid execution identity');

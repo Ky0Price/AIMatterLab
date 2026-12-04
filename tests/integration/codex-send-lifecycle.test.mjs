@@ -11,6 +11,7 @@ import {AgentHub} from '../../agent/providers/agent-hub.mjs';
 import {codexRuntime} from '../../desktop/platform/codex-runtime.mjs';
 import {createAgentRequests} from '../../agent/sessions/requests.mjs';
 import {createAgentResourceRouting} from '../../agent/sessions/resource-routing.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -58,6 +59,27 @@ test('a conversation deleted while startup is pending never reaches the native t
  const f=fixture(t),connection=f.connect();await f.entered.promise;const request=f.hub.rpc('codex','thread/resume',{threadId:'existing'});request.catch(()=>{});f.deleteConversation();f.ready.resolve();await connection;
  await assert.rejects(request,/Conversation was deleted/);assert.equal(f.calls.some(method=>/^(thread|turn)\//.test(method)),false);
 });
+
+test('b9c263cf: startup verification fences queued sends to their selected conversation and rejects all unverified dispatches',t=>checkGenerated(async ({pick,index})=>{
+ const outcome=pick(['verified','verification-failed','provider-changed','conversation-deleted']);
+ const f=fixture(t,{verificationFailure:outcome==='verification-failed'}),connection=f.connect();
+ await f.entered.promise;
+ const pending=f.hub.rpc('codex','turn/start',{threadId:`selected-${index}`,input:[{type:'text',text:`synthetic ${index}`}]});
+ pending.catch(()=>{});
+ await tick();
+ assert(!f.calls.some(method=>/^(thread|turn)\//.test(method)));
+ if(outcome==='provider-changed')f.hub.active='qwen';
+ if(outcome==='conversation-deleted')f.deleteConversation();
+ f.ready.resolve();
+ if(outcome==='verified'){
+  await connection;assert.equal((await pending).turn.id,'fixture-turn');
+  assert.equal(f.calls.filter(method=>method==='turn/start').length,1);
+ }else{
+  if(outcome==='verification-failed')await assert.rejects(connection,/isolation/i);else await connection;
+  await assert.rejects(pending,/isolation|superseded|deleted/i);
+  assert(!f.calls.some(method=>/^(thread|turn)\//.test(method)));
+ }
+}));
 
 test('an unverified bridge without a pending handshake still fails closed',async()=>{
  const bridge=new CodexBridge({strictIsolation:true});bridge.process={stdin:{write:()=>assert.fail('No dispatch')},kill:()=>{}};try{await assert.rejects(bridge.request('turn/start',{threadId:'existing',input:[]}),/isolation has not been verified/);}finally{bridge.close();}

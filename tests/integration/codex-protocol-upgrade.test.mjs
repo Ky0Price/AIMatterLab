@@ -11,12 +11,13 @@ import {CodexBridge,PROTOCOL_VERSION,verifyProtocolVersion} from "../../agent/pr
 import {STUDIO_VERSION} from "../../desktop/platform/studio-version.mjs";
 import {codexRuntime} from '../../desktop/platform/codex-runtime.mjs';
 import {bootstrapSkills,ISOLATION_FEATURES} from "../../desktop/platform/codex-isolation.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 test('the bridge identifies the generated app-server protocol reference version',()=>{
- const version=JSON.parse(fs.readFileSync(new URL("../../desktop/generated/version.json",import.meta.url),'utf8'));
- assert.equal(version.version,PROTOCOL_VERSION);
- const client=fs.readFileSync(new URL("../../desktop/generated/ClientRequest.ts",import.meta.url),'utf8');
- for(const method of ['initialize','account/read','model/list','thread/start','thread/resume','thread/read','turn/start','turn/steer','turn/interrupt','config/read','skills/list','mcpServerStatus/list'])assert(client.includes('"method": "'+method+'"'));
+ const {version,clientRequests}=JSON.parse(fs.readFileSync(new URL('../../contracts/agent/codex-protocol-reference.json',import.meta.url),'utf8'));
+ assert.equal(version,PROTOCOL_VERSION);
+ assert.deepEqual(clientRequests,[...new Set(clientRequests)].sort());
+ for(const method of ['initialize','account/read','model/list','thread/start','thread/resume','thread/read','turn/start','turn/steer','turn/interrupt','config/read','skills/list','mcpServerStatus/list'])assert(clientRequests.includes(method),method);
 });
 
 test('older and newer valid CLI versions warn without blocking either isolation mode',()=>{
@@ -55,6 +56,33 @@ test('a different strict CLI publishes only startup-scoped capability proof afte
  assert.equal(info.studioCompatibility.versionWarning.severity,'warning');assert.deepEqual(events.filter(event=>event.method==='studio/codexVersionWarning'),[{method:'studio/codexVersionWarning',params:info.studioCompatibility}]);
  assert.deepEqual(x.calls,['initialize','initialized','config/read','skills/list','mcpServerStatus/list']);assert.equal(x.bridge.isolationReady,true);
  assert.equal(x.calls.some(method=>/^(thread|turn|account)\//.test(method)),false);x.bridge.close();assertCleared(x.bridge);
+});
+
+test('8a965d8a: CLI version compatibility depends on actual capability verification and does not dispatch a chat', async t=>{
+ await checkGenerated(async ({integer,pick,index})=>{
+  const version=`${integer(1,99)}.${integer(0,999)}.${integer(0,999)}-test.${index}`;
+  const bad=pick([null,'config/read','skills/list','mcpServerStatus/list']);
+  const x=launchFixture(t,{version,alter(method,response){
+   if(method!==bad)return;
+   if(method==='config/read')response.config.model_catalog_json=path.resolve('unverified-models.json');
+   if(method==='skills/list')response.data[0].skills=[{path:path.resolve('ungranted/SKILL.md'),enabled:true}];
+   if(method==='mcpServerStatus/list')response.data=[{name:'outside',tools:{ungranted:{}}}];
+  }}),events=[];
+  x.bridge.on('event',event=>events.push(event));
+  try{
+   if(bad){
+    await assert.rejects(x.bridge.start('fixture-cli'),error=>error.code==='STUDIO_CODEX_COMPATIBILITY_FAILED'&&error.stage==='effective_isolation');
+    assertCleared(x.bridge);
+    assert.equal(events.some(event=>event.method==='studio/codexVersionWarning'),false);
+   }else{
+    const info=await x.bridge.start('fixture-cli');
+    assert.equal(info.studioCompatibility.installedVersion,version);
+    assert.equal(info.studioCompatibility.status,'capabilities_verified');
+    assert.equal(events.filter(event=>event.method==='studio/codexVersionWarning').length,1);
+   }
+   assert.equal(x.calls.some(method=>/^(?:thread|turn|account)\//.test(method)),false);
+  }finally{x.bridge.close();}
+ });
 });
 test('authentication-only use reports its own status without a chat version popup',async t=>{
  const x=launchFixture(t,{version:'0.169.1'}),events=[];x.bridge.on('event',event=>events.push(event));

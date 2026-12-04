@@ -11,15 +11,17 @@ from studio_worker.infrastructure.util import leaf
 from studio_worker.workspace.input_copies import BLOCK, FILE_LIMIT, _directory, _identity
 
 
-def _file_size(fd):
+def _file_size(fd, *, link_count=1):
     info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != link_count:
+        if link_count == 2:
+            raise ValueError('The interrupted upload no longer has its two expected links')
         raise ValueError('An uploaded input must be a regular single-link file')
     return info.st_size
 
 
-def _verify(fd, size, checksum):
-    if _file_size(fd) != size:
+def _verify(fd, size, checksum, *, link_count=1):
+    if _file_size(fd, link_count=link_count) != size:
         raise ValueError('Uploaded input size differs')
     before = _identity(os.fstat(fd))
     digest = hashlib.sha256()
@@ -29,6 +31,14 @@ def _verify(fd, size, checksum):
             digest.update(block)
     if digest.hexdigest() != checksum or _identity(os.fstat(fd)) != before:
         raise ValueError('Uploaded input SHA-256 differs')
+    return before
+
+
+def _matches_entry(fd, parent, name):
+    try:
+        return os.path.samestat(os.fstat(fd), os.stat(name, dir_fd=parent, follow_symlinks=False))
+    except FileNotFoundError:
+        return False
 
 
 def upload_input(service, data):
@@ -55,6 +65,22 @@ def upload_input(service, data):
         service.store.put('artifact', {**receipt, 'id': asset_id, 'kind': kind})
         return {**receipt, 'asset_id': asset_id, 'kind': kind}
 
+    def verify_published(saved, final_dir, root_fd, project_fd):
+        if os.fstat(saved).st_nlink != 2:
+            _verify(saved, size, sha)
+            return
+        # Publication links the verified file first to avoid replacing existing inputs.
+        # An interrupted worker can leave precisely these two names for that inode.
+        if not _matches_entry(saved, project_fd, partial):
+            raise ValueError('The published input has an unexpected hard link')
+        verified = _verify(saved, size, sha, link_count=2)
+        if not (_matches_entry(root_fd, project_fd, root.name) and _matches_entry(final_dir, root_fd, folder) and
+                _matches_entry(saved, final_dir, name) and _matches_entry(saved, project_fd, partial) and
+                os.path.samestat(os.fstat(root_fd), root.stat()) and root.resolve() == root and
+                _identity(os.fstat(saved)) == verified):
+            raise ValueError('Project inputs changed during upload recovery')
+        os.unlink(partial, dir_fd=project_fd)
+
     with service.store.lock, _directory(root.parent) as project_fd, _directory(root) as root_fd:
         service.store.get('project', project_id)
         try:
@@ -69,7 +95,7 @@ def upload_input(service, data):
                     saved = None
                 if saved is not None:
                     try:
-                        _verify(saved, size, sha)
+                        verify_published(saved, final_dir, root_fd, project_fd)
                         return registered()
                     finally:
                         os.close(saved)

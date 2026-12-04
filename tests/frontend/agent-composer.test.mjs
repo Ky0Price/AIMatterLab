@@ -3,8 +3,33 @@ import assert from 'node:assert/strict';
 import {createComposerDrafts} from "../../frontend/features/conversations/composer-drafts.mjs";
 
 import {agentHarness,appConversationRecorder,conversation,deferred,memoryStorage} from "../helpers/agent-hooks.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const starts=h=>h.calls.filter(call=>call.method==='agent.rpc'&&call.data.method==='turn/start');
 function seed(storage,provider,id,text){const drafts=createComposerDrafts(()=>storage);drafts.activate(provider,id);drafts.edit(text);}
+
+test('d282b65e: a public setup guide persists with its original draft and a stale send cannot erase its replacement',()=>checkGenerated(({index,pick,string})=>{
+ const [provider,other]=pick([['codex','kimi'],['qwen','deepseek'],['compatible','codex']]);
+ const owner=`guide-owner-${index}`,storage=memoryStorage();
+ const old={attachmentId:`old-${index}`,name:'Connection setup',functionId:'cluster.connection-setup',fromDraft:true};
+ const newer={attachmentId:`new-${index}`,name:'Readiness checks',functionId:'installation.readiness',fromDraft:true};
+ const initial=string('Draft 文本abc',4,22).trim()||'setup';
+ const edit=string('Revised 编辑xyz',4,22).trim()||'follow-up';
+ const draft=createComposerDrafts(()=>storage);
+ draft.activate(other,owner);draft.edit('Different provider draft');
+ draft.appendToDraft(provider,owner,initial,[],{requireStorage:true,guide:old});
+ const loaded=createComposerDrafts(()=>storage);
+ loaded.activate(provider,owner);
+ assert.deepEqual(loaded.capture().guide,old,'the public guide must survive reload under its original owner');
+ assert.equal(loaded.text(),initial);
+ const sending=loaded.capture();
+ loaded.appendToDraft(provider,owner,edit,[],{requireStorage:true,guide:newer});
+ assert.equal(loaded.acknowledge(sending),false);
+ const reloaded=createComposerDrafts(()=>storage);
+ reloaded.activate(other,owner);
+ assert.deepEqual([reloaded.text(),reloaded.capture().guide],['Different provider draft',undefined]);
+ reloaded.activate(provider,owner);
+ assert.deepEqual([reloaded.text(),reloaded.capture().guide],[initial+'\n\n'+edit,newer]);
+}));
 
 test('Agent initially renders the selected provider/thread draft and restores across reload without sending',async()=>{
  const storage=memoryStorage();seed(storage,'qwen','empty-local','未发送的界面恢复测试草稿');storage.setItem('studio.conversation','qwen:empty-local');const hydration=deferred();

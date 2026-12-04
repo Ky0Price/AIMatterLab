@@ -1,4 +1,5 @@
 import {frontendComponentLoader,loadFrontendI18n} from '../helpers/frontend-component-loader.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {parameterDisplayLabel} from "../../frontend/ui/parameter-label.mjs";
 
 import fs from 'node:fs';import assert from 'node:assert/strict';import test from 'node:test';import ts from 'typescript';import React from 'react';import {renderToStaticMarkup as render} from 'react-dom/server';
@@ -9,6 +10,24 @@ const icon=()=>React.createElement('svg',{'aria-hidden':true});function evalNode
 const i18n={exports:loadFrontendI18n({getItem:()=>null,setItem:()=>{}})};
 const load=frontendComponentLoader();
 const all=n=>Array.isArray(n)?n.flatMap(all):React.isValidElement(n)?[n,...all(n.props.children)]:[];
+
+test('4eb8be49: saved workflow evidence retains order and exposes actions only for recognized run and setup records',()=>checkGenerated(({integer,pick,index})=>{
+ const actions=new Map([['run','run'],['cluster-run','cluster'],['cluster-setup','setup']]);
+ const kinds=['run','cluster-run','cluster-setup','workflow',`future-${index}`];
+ const values=Array.from({length:integer(5,13)},(_,i)=>({id:`record-${index}-${i}`,kind:kinds[i]??pick(kinds),name:`Evidence ${index}/${i}`}));
+ const calls=[];
+ const rows=all(evalNode(artifacts,{t:i18n.exports.t,task:{artifacts:values},ArrowUpRight:icon,
+  onRun:id=>calls.push(['run',id]),onCluster:id=>calls.push(['cluster',id]),onSetup:id=>calls.push(['setup',id]),
+ })).filter(node=>['tool-card','tool-card artifact-record'].includes(node.props.className));
+ const label=node=>React.Children.toArray(node.props.children).filter(child=>typeof child==='string').join('');
+ assert.deepEqual(rows.map(label),values.map(value=>value.name));
+ for(const [i,row] of rows.entries()){
+  const action=actions.get(values[i].kind);
+  assert.equal(row.type,action?'button':'div');
+  if(action)row.props.onClick();else assert.equal(row.props.onClick,undefined);
+ }
+ assert.deepEqual(calls,values.filter(value=>actions.has(value.kind)).map(value=>[actions.get(value.kind),value.id]));
+}));
 for(const language of ['zh-CN','en']){
  test(language+' artifact history preserves order and routes only actionable records',()=>{
   i18n.exports.setLanguage(language);

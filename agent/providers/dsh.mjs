@@ -14,6 +14,7 @@ import {attachmentLimits} from '../../contracts/agent/chat-attachments.mjs';
 const KIND='deepseek-dsh-history',SCHEMA=1;
 const textOf=content=>(content||[]).filter(v=>v.type==='text'&&typeof v.text==='string').map(v=>v.text).join('\n');
 const safeId=id=>typeof id==='string'&&id.length>0&&id.length<=200&&!/[\x00-\x1f]/.test(id);
+const sameSecrets=(previous,current)=>previous.length===current.length&&previous.every((secret,index)=>secret===current[index]);
 const prefix='mcp__gpusampling__';
 function markUnconfirmedTools(turn){
  const missing=(turn.items||[]).filter(item=>item.type==='mcpToolCall'&&(['inProgress','proposed'].includes(item.status)||
@@ -58,10 +59,12 @@ export function dshPublicThread(session,provider,catalog){
  return {id:session.id,provider,name:session.name||'',preview:session.name||'',turns,updatedAt:session.updatedAt};
 }
 export function markInterruptedDshTurns(turns){
+ let changed=false;
  for(const turn of turns||[]){
-  if(turn.status==='inProgress'){turn.status='failed';turn.error={message:'Previous reply was interrupted; it was not automatically replayed.'};}
-  if(['completed','failed','cancelled'].includes(turn.status))markUnconfirmedTools(turn);
+  if(turn.status==='inProgress'){turn.status='failed';turn.error={message:'Previous reply was interrupted; it was not automatically replayed.'};changed=true;}
+  if(['completed','failed','cancelled'].includes(turn.status)&&markUnconfirmedTools(turn).length)changed=true;
  }
+ return changed;
 }
 export function dshLegacyContext(turns){
  const rows=[];
@@ -71,12 +74,15 @@ export function dshLegacyContext(turns){
 
 /** AIMatterLab protocol adapter. The official DSH subprocess owns every model/tool loop. */
 export class DshBridge extends EventEmitter{
- constructor({root,catalog,credential,worker,executable,instructions=STUDIO_INSTRUCTIONS,fetchApi=fetch,host=dshRuntime,sessionProfileId}={}){
-  super();Object.assign(this,{root,catalog,getCredential:credential,getWorker:worker,executable,instructions,fetchApi,host,sessionProfileId});this.provider='deepseek';this.pending=new Map();this.questions=new Map();this.activeTurns=new Map();this.unconfirmedTurns=new Map();this.sessions=new Map();this.loaded=new Set();this.models=[];this.next=0;this.lifecycle=0;this.current=null;
+ #savedTranscripts=new WeakMap();
+ constructor({root,catalog,credential,worker,executable,instructions=STUDIO_INSTRUCTIONS,fetchApi=fetch,host=dshRuntime,sessionProfileId,sessionInfoMetadataOnly=false}={}){
+  super();Object.assign(this,{root,catalog,getCredential:credential,getWorker:worker,executable,instructions,fetchApi,host,sessionProfileId,sessionInfoMetadataOnly});this.provider='deepseek';this.pending=new Map();this.questions=new Map();this.activeTurns=new Map();this.unconfirmedTurns=new Map();this.sessions=new Map();this.loaded=new Set();this.models=[];this.next=0;this.lifecycle=0;this.current=null;
  }
  event(method,params,id){this.emit('event',this.cleanProtocol({provider:this.provider,method,params,...id===undefined?{}:{id}}));}
- cleanValue(value){return sanitizeTranscript(value,[this.getCredential()?.apiKey,this.getWorker()?.tokens?.mcp]);}
- cleanProtocol(value,options){return sanitizeProtocolTranscript(value,[this.getCredential()?.apiKey,this.getWorker()?.tokens?.mcp],options);}
+ transcriptSecrets(){return [this.getCredential()?.apiKey,this.getWorker()?.tokens?.mcp];}
+ cleanValue(value){return sanitizeTranscript(value,this.transcriptSecrets());}
+ cleanProtocol(value,options){return sanitizeProtocolTranscript(value,this.transcriptSecrets(),options);}
+ get historyKind(){return KIND;}
  clean(value){return redact(String(value),[this.getCredential()?.apiKey,this.getWorker()?.tokens?.mcp]);}
  async modelList({signal,assertCurrent=()=>{}}={}){
   const credential=structuredClone(this.getCredential());if(!credential)throw Error('请先保存 DeepSeek API 凭据');
@@ -107,23 +113,35 @@ export class DshBridge extends EventEmitter{
   if(this.activeTurns.size)throw Error('Stop the current reply before changing the DeepSeek runtime');
   if(this.unconfirmedTurns.size)throw Error('上一轮回复的结果仍待核对。请等待原回执，或明确断开并重连服务。');
   if(this.process||this.pending.size||this.isolationWaiter)this.stop({notify:false,preserveStart:true});
-  const generation=this.lifecycle,runtime=this.host.resolve({executable:this.executable}),profile=this.host.prepare(this.root,runtime,worker,this.instructions,{models:this.models,sessionProfileId:this.sessionProfileId});
-  let readyResolve,readyReject;const ready=new Promise((resolve,reject)=>{readyResolve=resolve;readyReject=reject;}),isolationWaiter={resolve:readyResolve,reject:readyReject};this.isolationWaiter=isolationWaiter;
-  const child=this.host.spawn(runtime.file,[...runtime.args,...profile.args],{cwd:profile.cwd,env:{...profile.env,DEEPSEEK_API_KEY:this.getCredential().apiKey}});this.process=child;this.contextKey=key;this.loaded.clear();
-  child.stdin?.on?.('error',()=>{if(this.process===child)this.stop({reason:'transport_error'});});
-  child.stderr?.on?.('data',()=>this.emit('diagnostic','DeepSeek Harness diagnostic received (private contents withheld)'));
-  child.on('error',()=>{if(this.process===child)this.stop({reason:'transport_error'});});
-  child.on('exit',()=>{if(this.process===child)this.stop({reason:'transport_closed'});});
-  this.framer=createJsonlFramer({maxBytes:4*1024*1024,onFrame:line=>{if(this.process!==child)return;try{this.receive(JSON.parse(line));}catch{this.stop({reason:'malformed_protocol'});}},onOversize:()=>{if(this.process===child)this.stop({reason:'oversized_frame'});}});
-  child.stdout.on('data',chunk=>{if(this.process===child)this.framer.feed(chunk);});
-  const timer=setTimeout(()=>readyReject(Error('DeepSeek Harness isolation readiness timed out')),30000);
+  const runtime=this.host.resolve({executable:this.executable}),profile=this.host.prepare(this.root,runtime,worker,this.instructions,{models:this.models,sessionProfileId:this.sessionProfileId});
+  return this.openTransport(runtime,{...profile,env:{...profile.env,DEEPSEEK_API_KEY:this.getCredential().apiKey}},{
+   contextKey:key,name:'DeepSeek Harness',initialize:{provider:'deepseek-official',model,reasoningEffort:effort,capabilities:{userQuestions:true}},
+   timeoutMessage:'DeepSeek Harness isolation readiness timed out',isolationError:'DeepSeek Harness 未通过运行组件与隔离检查',
+   onReady:()=>{this.model=model;this.effort=effort;},formatError:message=>this.clean(message)
+  });
+ }
+ async openTransport(runtime,profile,{contextKey,name,initialize,timeoutMessage,isolationError,isCurrent=()=>true,onReady,formatError,reportMalformed=false,
+  stderrMessage='DeepSeek Harness diagnostic received (private contents withheld)'}){
+  const generation=this.lifecycle;
+  let child,timer,isolationWaiter;
   try{
-   // Install the readiness rejection handler before initialization can fail.
-   // Leave the output budget to the official adapter and its model catalog.
-   const [info,isolation]=await Promise.all([this.raw('initialize',{cwd:profile.cwd,provider:'deepseek-official',model,reasoningEffort:effort,approvalRequests:true,capabilities:{userQuestions:true}}),ready]);
-   if(info?.serverInfo?.name!=='deepseek-harness-sdk-runtime'||generation!==this.lifecycle||this.process!==child||isolation?.status!=='verified')throw Error('DeepSeek Harness 未通过运行组件与隔离检查');
-   this.model=model;this.effort=effort;this.modelInfos=isolation.models||[];this.info={transport:'dsh-sdk-jsonl',agentInfo:{name:'DeepSeek Harness',version:runtime.version},studioIsolation:isolation};return this.info;
-  }catch(error){if(this.process===child)this.stop({notify:false});throw Error(this.clean(error.message));}finally{clearTimeout(timer);if(this.isolationWaiter===isolationWaiter)this.isolationWaiter=null;}
+   child=this.host.spawn(runtime.file,[...runtime.args,...profile.args],{cwd:profile.cwd,env:profile.env});
+   this.process=child;this.contextKey=contextKey;this.loaded.clear();
+   child.stdin?.on?.('error',()=>{if(this.process===child)this.stop({reason:'transport_error'});});
+   child.stderr?.on?.('data',()=>this.emit('diagnostic',stderrMessage));
+   child.on('error',()=>{if(this.process===child)this.stop({reason:'transport_error'});});
+   child.on('exit',()=>{if(this.process===child)this.stop({reason:'transport_closed'});});
+   this.framer=createJsonlFramer({maxBytes:4*1024*1024,onFrame:line=>{if(this.process!==child)return;try{this.receive(JSON.parse(line));}catch{if(reportMalformed)this.emit('diagnostic','Invalid DSH protocol frame (private contents withheld)');this.stop({reason:'malformed_protocol'});}},onOversize:()=>{if(this.process===child)this.stop({reason:'oversized_frame'});}});
+   child.stdout.on('data',chunk=>{if(this.process===child)this.framer.feed(chunk);});
+   const {promise:ready,resolve,reject}=Promise.withResolvers();
+   isolationWaiter={resolve,reject};this.isolationWaiter=isolationWaiter;
+   // Shutdown can reject readiness even if initialization throws before Promise.all.
+   void ready.catch(()=>{});
+   timer=setTimeout(()=>reject(Error(timeoutMessage)),30000);
+   const [info,isolation]=await Promise.all([this.raw('initialize',{cwd:profile.cwd,...initialize,approvalRequests:true}),ready]);
+   if(info?.serverInfo?.name!=='deepseek-harness-sdk-runtime'||generation!==this.lifecycle||this.process!==child||isolation?.status!=='verified'||!isCurrent())throw Error(isolationError);
+   onReady();this.modelInfos=isolation.models||[];this.info={transport:'dsh-sdk-jsonl',agentInfo:{name,version:runtime.version},studioIsolation:isolation};return this.info;
+  }catch(error){if(child&&this.process===child)this.stop({notify:false});throw Error(formatError(error.message));}finally{clearTimeout(timer);if(isolationWaiter&&this.isolationWaiter===isolationWaiter)this.isolationWaiter=null;}
  }
  send(value){if(!this.process||this.process.stdin.destroyed)throw Error('请先连接 DeepSeek Harness');this.process.stdin.write(JSON.stringify({jsonrpc:'2.0',...value})+'\n');}
  raw(method,params={},timeout=45000,onLateResponse,waitingForUser){
@@ -176,7 +194,7 @@ export class DshBridge extends EventEmitter{
    const p=message.params,s=this.byNative(p?.sessionId),active=s&&(this.activeTurns.get(s.id)||this.unconfirmedTurns.get(s.id));
    if(!active||!validDshToolCallId(p.toolCallId)||!['unknown','notStarted'].includes(p.state))return;
    const item=active.turn.items.find(item=>item.toolCallId===p.toolCallId&&['submit_compute_run','submit_cluster_run','submit_run'].includes(item.tool));
-   if(item){item.workerOutcome=p.state;item.status=p.state;this.save(s);this.event('studio/toolReceipt',{threadId:s.id,turnId:active.turn.id,item:applySubmitObservation(item,this.provider,s.id,active.turn,this.catalog)});}
+   if(item){item.workerOutcome=p.state;item.status=p.state;this.save(s,active.turn);this.event('studio/toolReceipt',{threadId:s.id,turnId:active.turn.id,item:applySubmitObservation(item,this.provider,s.id,active.turn,this.catalog)});}
    return;
   }
   if(message.method==='session.event')this.sessionEvent(message.params);
@@ -248,31 +266,80 @@ export class DshBridge extends EventEmitter{
    const item={id,type:'contextCompaction'};
    turn.items.push(item);this.event('item/completed',{threadId:s.id,turnId:turn.id,item});
   }
-  s.updatedAt=Date.now();this.save(s);
+  s.updatedAt=Date.now();this.save(s,turn);
  }
- save(s){this.catalog.put(KIND,s.id,this.cleanProtocol(s));}
+ save(s,turn){
+  const secrets=this.transcriptSecrets(),previous=this.#savedTranscripts.get(s),history=Array.isArray(s.turns)?s.turns:null;
+  // Only the current turn can use a partial write. Reconciliation of older tools,
+  // changed credentials and writes made by another connection rebuild the entire row.
+  const revision=history&&this.catalog.readRevision?.();
+  const append=previous&&previous.checkpoint.length===history?.length-1&&previous.last===history.at(-2);
+  const replace=previous&&previous.checkpoint.length===history?.length&&previous.last===turn;
+  let checkpoint=null;
+  if(turn&&turn===history?.at(-1)&&(append||replace)&&revision!=null&&previous.checkpoint.revision===revision&&sameSecrets(previous.secrets,secrets)){
+   checkpoint=this.catalog.putDshTurn?.(this.historyKind,s.id,sanitizeProtocolTranscript({...s,turns:[turn]},secrets),previous.checkpoint,append);
+  }
+  if(checkpoint==null){
+   const projected=sanitizeProtocolTranscript(s,secrets);
+   if(revision!=null&&this.catalog.putDshTranscript)checkpoint=this.catalog.putDshTranscript(this.historyKind,s.id,projected);
+   else this.catalog.put(this.historyKind,s.id,projected);
+  }
+  if(checkpoint!=null)this.#savedTranscripts.set(s,{checkpoint,secrets,last:history.at(-1)});
+  else this.#savedTranscripts.delete(s);
+ }
  refreshToolReceipt(row){
   const session=this.sessions.get(row.threadId),turn=session?.turns.find(t=>t.id===row.chatTurnId);
   const item=turn?.items.find(value=>value.toolCallId===row.toolCallId);
   if(item)this.event('studio/toolReceipt',{threadId:session.id,turnId:turn.id,item:applySubmitObservation(item,this.provider,session.id,turn,this.catalog)});
  }
  publicThread(s){return this.cleanProtocol(dshPublicThread(s,this.provider,this.catalog));}
+ historyProjectionSecrets(){return this.transcriptSecrets();}
+ readLiveHistoryPage(threadId,before,limit,liveTurn){
+  const session=this.sessions.get(threadId),history=session?.turns;
+  if(session?.id!==threadId||session.harness!=='dsh'||session.schemaVersion!==SCHEMA||
+    session.provider!==undefined&&session.provider!==this.provider||!Array.isArray(history)||!Number.isSafeInteger(limit)||limit<1)return null;
+  const secrets=this.historyProjectionSecrets().filter(secret=>typeof secret==='string'&&secret),ids=new Set();
+  let end=before===undefined?history.length:-1;
+  // Validate the lightweight identity sequence. Missing, duplicated or redacted
+  // turn IDs require the original complete projection for cursor assignment.
+  for(const [index,turn] of history.entries()){
+   const id=turn?.id;
+   if(!safeId(id)||ids.has(id)||secrets.some(secret=>id.includes(secret))||
+     turn.items!=null&&(!Array.isArray(turn.items)||turn.items.some(item=>!item||typeof item!=='object'||Array.isArray(item))))return null;
+   ids.add(id);
+   if(id===before)end=index;
+  }
+  if(end<0||liveTurn&&!ids.has(liveTurn.id))return null;
+  const start=Math.max(0,end-limit);
+  const {turns}=sanitizeProtocolTranscript(dshPublicThread({...session,turns:history.slice(start,end)},this.provider,this.catalog),secrets);
+  return {turns,hasEarlier:start>0};
+ }
+ readStoredTranscript(id){
+  if(!this.catalog.readDshTranscript)return {value:this.catalog.get(this.historyKind,id)};
+  const secrets=this.transcriptSecrets();
+  return {...this.catalog.readDshTranscript(this.historyKind,id,secrets),secrets};
+ }
  session(id){
   if(!safeId(id))throw Error('Invalid DeepSeek conversation');let s=this.sessions.get(id);if(s)return s;
-  s=this.catalog.get(KIND,id);
-  if(s){if(s.id!==id||s.schemaVersion!==SCHEMA||s.harness!=='dsh')throw Error('Unsupported DeepSeek Harness conversation version');s=structuredClone(s);}
+  const saved=this.readStoredTranscript(id);s=saved.value;
+  if(s){if(s.id!==id||s.schemaVersion!==SCHEMA||s.harness!=='dsh')throw Error('Unsupported DeepSeek Harness conversation version');}
   else{
    const rawOld=this.catalog.get('deepseek-history',id);if(!rawOld)throw Error('Unknown DeepSeek conversation');const old=this.cleanProtocol(rawOld);this.catalog.put('deepseek-history',id,old);
    s={schemaVersion:SCHEMA,harness:'dsh',id,nativeId:randomUUID(),nativeStarted:false,legacyContextPending:true,name:old.name||'',model:old.model,effort:old.effort==='none'?'off':old.effort,turns:structuredClone(old.turns||[]),updatedAt:old.updatedAt||Date.now(),migration:{from:'studio-api-loop',version:1}};
   }
-  return this.restoreSession(s);
+  return this.restoreSession(s,saved);
  }
- restoreSession(value){
-  const session=this.cleanProtocol(value);
+ restoreSession(value,{checkpoint,secrets}={}){
+  const reusable=checkpoint&&sameSecrets(secrets,this.transcriptSecrets());
+  const session=reusable?value:this.cleanProtocol(value);
   // The live MCP lease supplies workflow scope, including for old histories.
+  const hasOldContext=Object.hasOwn(session,'toolContext');
   delete session.toolContext;
-  markInterruptedDshTurns(session.turns);
-  this.sessions.set(session.id,session);this.save(session);return session;
+  const repaired=markInterruptedDshTurns(session.turns);
+  this.sessions.set(session.id,session);
+  if(reusable&&!hasOldContext&&!repaired)this.#savedTranscripts.set(session,{checkpoint,secrets,last:session.turns.at(-1)});
+  else this.save(session);
+  return session;
  }
  async ensureSession(s){
   if(this.loaded.has(s.id))return;
@@ -327,7 +394,7 @@ export class DshBridge extends EventEmitter{
     id:randomUUID(),type:'userMessage',...(clientUserMessageId?{clientUserMessageId}:{}),
     content:text,text:textOf(text)
    })]},active={turn,output:false};
-   s.turns.push(turn);s.model=model;s.effort=effort;s.legacyContextPending=false;s.nativeStarted=true;s.name||=text.map(i=>i.text).join(' ').trim().slice(0,60);s.updatedAt=Date.now();this.activeTurns.set(s.id,active);this.save(s);
+   s.turns.push(turn);s.model=model;s.effort=effort;s.legacyContextPending=false;s.nativeStarted=true;s.name||=text.map(i=>i.text).join(' ').trim().slice(0,60);s.updatedAt=Date.now();this.activeTurns.set(s.id,active);this.save(s,turn);
    const contentBlocks=[...historical?[{type:'text',text:historical}]:[],...input];
    const toolSet=inventoryDigest(this.info?.studioIsolation?.tools);
    const observation=observeAdapterInput({threadId:s.id,turnId:turn.id,adapter:'dsh',input:contentBlocks,tools:toolSet&&{scope:'dsh-guarded-names',...toolSet}});
@@ -384,7 +451,7 @@ export class DshBridge extends EventEmitter{
   const receipt=this.controlTurn(threadId,expectedTurnId,'steer',text,assertCurrent).then(result=>{
    if(!result?.applied)throw Error('这轮回复已经结束，当前引导未发送。');
    const item={id:itemId,type:'userMessage',clientUserMessageId,content,text};
-   active.turn.items.push(item);session.updatedAt=Date.now();this.save(session);
+   active.turn.items.push(item);session.updatedAt=Date.now();this.save(session,active.turn);
    this.event('item/completed',{threadId,turnId:expectedTurnId,item});
    return {turnId:expectedTurnId};
   });
@@ -432,7 +499,7 @@ export class DshBridge extends EventEmitter{
   active.turn.lateReceipt={status,...message?{message:this.clean(message)}:{}};
   const notice=status==='completed'?'原服务已完成上一轮回复，聊天保留超时前收到的内容。':status==='cancelled'?'原服务已确认上一轮回复被中断。':'原服务已确认上一轮回复失败。';
   active.turn.error={message:message?notice+' '+this.clean(message):notice};
-  s.updatedAt=Date.now();this.save(s);
+  s.updatedAt=Date.now();this.save(s,active.turn);
   this.event('studio/sessionReady',{threadId:s.id,turnId:active.turn.id,status,message:notice});
  }
  finish(s,active,status,message){
@@ -443,8 +510,10 @@ export class DshBridge extends EventEmitter{
   for(const [id,request]of this.questions)if(request.turn===turn)this.resolveUserChoice(id,request);
   if(message)turn.error={message:this.clean(message)};
   for(const item of markUnconfirmedTools(turn))this.event('item/completed',{threadId:s.id,turnId:turn.id,item:applySubmitObservation(item,this.provider,s.id,turn,this.catalog)});
-  s.updatedAt=Date.now();this.save(s);
-  this.event('studio/sessionInfo',{thread:this.publicThread(s)});
+  s.updatedAt=Date.now();this.save(s,turn);
+  // The managed hub remembers the thread summary here. Explicit history reads still project the transcript.
+  const thread=this.sessionInfoMetadataOnly?this.cleanProtocol({thread:{id:s.id,provider:this.provider,name:s.name||'',preview:s.name||'',updatedAt:s.updatedAt}}).thread:this.publicThread(s);
+  this.event('studio/sessionInfo',{thread});
   this.event('turn/completed',{threadId:s.id,turn:{id:turn.id,status,stopReason:status==='completed'?'end_turn':status,modelOutputReceived:status==='completed'&&active.output,...turn.operationState?{operationState:turn.operationState}:{},...turn.error?{error:turn.error}:{}}});
  }
  respond(id,result){

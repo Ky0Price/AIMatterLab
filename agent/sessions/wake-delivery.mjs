@@ -7,10 +7,16 @@ const label=id=>`[AIMatterLab scheduled service notification ${id}]`;
 const message=record=>({id:'service:'+record.id,type:'serviceMessage',text:record.text,createdAt:record.createdAt});
 const notificationTurn=row=>({id:'service:'+row.id,status:'completed',items:[message(row)]});
 
+export function serviceNotificationRows(catalog,provider,threadId){
+ const indexed=typeof threadId==='string'&&threadId.isWellFormed()&&typeof provider==='string'&&provider.isWellFormed();
+ const rows=(indexed?catalog.serviceNotificationsForConversation?.(provider,threadId):null)??catalog.list(namespace);
+ return rows.filter(row=>row.provider===provider&&row.threadId===threadId);
+}
+
 // Desktop-only notices have no provider turn. A scheduled wake has its own
 // matching user item in native history and stays attached to that turn.
 export function desktopNotificationTurns(catalog,provider,threadId){
- return catalog.list(namespace).filter(row=>!row.scheduleId&&row.provider===provider&&row.threadId===threadId)
+ return serviceNotificationRows(catalog,provider,threadId).filter(row=>!row.scheduleId)
   .map(notificationTurn).sort((a,b)=>b.items[0].createdAt-a.items[0].createdAt||a.id.localeCompare(b.id));
 }
 
@@ -23,7 +29,7 @@ export function nativeTurnTime(turn){
 
 /** Reconcile the local notification with any matching item in native history. */
 export function serviceHistory(catalog,provider,threadId,turns=[],{appendUnmatched=true}={}){
- const rows=catalog.list(namespace).filter(value=>value.provider===provider&&value.threadId===threadId);
+ const rows=serviceNotificationRows(catalog,provider,threadId);
  if(!rows.length)return turns;
  const known=new Map(rows.map(row=>[row.id,row])),remaining=new Map(known);
  const history=turns.map(turn=>({

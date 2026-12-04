@@ -1,4 +1,5 @@
-import {fixtureControlModule,fixtureNotice,loadFrontendI18n} from '../helpers/frontend-component-loader.mjs';
+import {fixtureStateHooks,fixtureControlModule,fixtureNotice,loadFrontendI18n,fixtureTreeNodes as flatten,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
+import {workflowExperienceEnvironment} from '../helpers/workflow-experience-components.mjs';
 import {frontendSource} from "../helpers/frontend-source-paths.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -46,16 +47,15 @@ const source=name=>readFileSync(frontendSource(name),'utf8');
 const compile=code=>ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const pageSource=source('AgentTaskPage.tsx'),shared=new Map();
 for(const name of [...pageSource.matchAll(/from ['"]([^'"]+\.mjs)['"]/g)].map(match=>match[1]))shared.set(name,await import(new URL(name,frontendSource('AgentTaskPage.tsx'))));
+const {workflowFileView}=workflowExperienceEnvironment().load('frontend/ui/ParameterFields.tsx');
+shared.set('../../ui/ParameterFields',{workflowFileView,GroupedParameterFields:'GroupedParameterFields'});
 const composer=ts.createSourceFile('PygasTaskComposer.tsx',source('PygasTaskComposer.tsx'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 const hasCompositionSource=composer.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='taskHasComposition').getText(composer).replace(/^export /,'');
 const actualTaskHasComposition=new Function(compile(hasCompositionSource+'; return taskHasComposition;'))();
-const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...flatten(node.props?.children)]:[];
-const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null||typeof node==='boolean'?'':String(node);
 function harness(file,{task,language='zh-CN',api}={}){
  const hooks=[],effects=[],calls=[],reviews=[];let cursor=0,dirty=false,tree,props,alive=true;
  const values=new Map([['studio.language',language]]),storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};
- const useState=initial=>{const i=cursor++;if(!hooks[i])hooks[i]={value:typeof initial==='function'?initial():initial};return [hooks[i].value,next=>{const value=typeof next==='function'?next(hooks[i].value):next;if(!Object.is(value,hooks[i].value)){hooks[i].value=value;dirty=true;}}];};
- const useRef=initial=>{const i=cursor++;return hooks[i]??(hooks[i]={current:initial});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;});
  const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||!deps||deps.some((value,k)=>!Object.is(value,old.deps?.[k]))){const h={deps,cleanup:old?.cleanup};hooks[i]=h;effects.push(()=>{h.cleanup?.();h.cleanup=fn();});}};
  const jsx=(type,props)=>type===fixtureNotice?type(props):({type,props});
  const i18n={exports:loadFrontendI18n(storage)};

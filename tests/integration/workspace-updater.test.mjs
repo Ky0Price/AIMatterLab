@@ -8,6 +8,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {gzipSync} from 'node:zlib';
 import {readSignedRelease,signingPayload,setupName,newerRelease} from '../../desktop/platform/update-release.mjs';
 import {createWorkspaceUpdater} from '../../desktop/platform/workspace-updater.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
 const hash = bytes => createHash('sha512').update(bytes).digest('base64');
@@ -158,6 +159,28 @@ test('GitHub is checked first; a single user action downloads, verifies and star
   const verified=api.states.find(s=>s.phase==='verifying');
   assert.equal(verified.received,3);assert.equal(verified.assembled,bytes.length);
   assert.ok(verified.automatic);
+});
+
+test('b66d60d1: release discovery accepts the signed primary feed before consulting the mirror',async t=>{
+ const {api,client,info}=await fixture(t);
+ await checkGenerated(async ({integer,pick})=>{
+  const primaryVersion='0.1.'+integer(18,70),mirrorVersion='0.1.'+integer(71,150),missing=pick([false,true]);
+  function release(version){
+   const url=setupName(version);
+   return signed({...info,version,path:url,files:[{...info.files[0],url}]});
+  }
+  api.requests.length=0;
+  api.response=url=>{
+   if(!url.pathname.includes('latest.yml'))return null;
+   if(url.hostname==='github.com')return missing?new Response(null,{status:503}):new Response(release(primaryVersion));
+   return new Response(release(mirrorVersion));
+  };
+  const state=await client().check();
+  assert.equal(state.source,missing?'nju':'github');
+  assert.equal(state.version,missing?mirrorVersion:primaryVersion);
+  assert.deepEqual([...new Set(api.requests.map(({url})=>new URL(url).hostname))],missing?['github.com','git.nju.edu.cn']:['github.com']);
+  assert.deepEqual(api.installs,[]);
+ });
 });
 
 test('an unavailable GitHub feed or installer can use the NJU mirror',async t=>{

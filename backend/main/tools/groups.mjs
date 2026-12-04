@@ -1,7 +1,8 @@
+import {hasRequestFields} from '../../../contracts/request-fields.mjs';
 import {createHash} from 'node:crypto';
 import {compileToolGroup,toolGroupIdentityText} from '../../../contracts/tools/tool-group.mjs';
 
-const exact=(value,keys,required=keys)=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key))||required.some(key=>!Object.hasOwn(value,key)))throw Error('Exact typed tool group request required');};
+const exact=(value,keys,required=keys)=>{if(!hasRequestFields(value,keys,required))throw Error('Exact typed tool group request required');};
 const hash=value=>createHash('sha256').update(value,'utf8').digest('hex');
 const versionId=(id,version)=>hash(id+'\0'+version);
 const versionPattern=/^[a-f0-9]{64}$/;

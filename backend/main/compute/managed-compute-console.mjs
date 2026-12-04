@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {performance} from 'node:perf_hooks';
 import {isDeepStrictEqual} from 'node:util';
 import {readExistingWorker} from './existing-worker.mjs';
 import {normalizeSshServiceHealth} from './ssh-connection-service.mjs';
@@ -36,11 +37,21 @@ function profileTarget(target) {
 const result = (status,checkedAt = null) => ({status,checkedAt});
 
 export function createManagedComputeConsole({profiles, terminal, resources, conversationTerminals, records, catalog,
-  registration, worker, closeSsh, assertConnectionIdle = () => {}, notify, now = Date.now, readLocal = readExistingWorker}) {
+  registration, worker, closeSsh, assertConnectionIdle = () => {}, notify, now = Date.now,
+  monotonicNow = () => performance.now(), readLocal = readExistingWorker}) {
   let brokerInventory = null, refreshing = null, latestCheck = null;
   let foregroundCheck = null;
   const services = new Map(), shells = new Map(), localChecks = new Map(), localOperations = new Set();
-  const recent = row => row?.checkedAt != null && now() - row.checkedAt <= freshMs;
+  const observationTimes = new WeakMap();
+  const recordObservation = value => {
+    const row = {...value,checkedAt:now()};
+    observationTimes.set(row,monotonicNow());
+    return row;
+  };
+  const recent = row => {
+    const age = monotonicNow() - observationTimes.get(row);
+    return age >= 0 && age <= freshMs;
+  };
   const observable = value => value?.status === 'online' && !recent(value) ? result('unknown',value.checkedAt) : value;
 
   function foregroundBinding(saved = profiles.list()) {
@@ -240,16 +251,17 @@ export function createManagedComputeConsole({profiles, terminal, resources, conv
       const absentSessions = value.complete ? trackedSessions : new Set();
       for (const row of value.connections) absentConnections.delete(row.connectionId);
       for (const row of value.sessions) absentSessions.delete(row.sessionId);
-      brokerInventory = {...value,absentConnections,absentSessions,checkedAt:now()};
+      brokerInventory = recordObservation({...value,absentConnections,absentSessions});
     },() => {
-      brokerInventory = {...(brokerInventory ?? {connections:[],sessions:[]}),complete:false,absentConnections:new Set(),absentSessions:new Set(),checkedAt:now()};
+      brokerInventory = recordObservation({...(brokerInventory ?? {connections:[],sessions:[]}),complete:false,
+        absentConnections:new Set(),absentSessions:new Set()});
       brokerInventory.connections = brokerInventory.connections.map(row => ({...row,verified:false,missing:false}));
       brokerInventory.sessions = brokerInventory.sessions.map(row => ({...row,verified:false,missing:false}));
     });
     const observe = async (probe, map, key, extra, onError = 'unknown') => {
       let status;
       try { status = await probe() ? 'online' : 'lost'; } catch { status = onError; }
-      map.set(key,{...extra,...result(status,now())});
+      map.set(key,recordObservation({...extra,status}));
     };
     await brokerRead;
     const {entries,channels} = resources.consoleEntries(), observed = brokerInventory.connections;
@@ -276,7 +288,7 @@ export function createManagedComputeConsole({profiles, terminal, resources, conv
     }
     if (front && !front.profile) {
       checks.push(inspectForeground(front).catch(()=>false).then(live=>{
-        foregroundCheck={epoch:front.epoch,...result(live?'online':'lost',now())};
+        foregroundCheck=recordObservation({epoch:front.epoch,status:live?'online':'lost'});
       }));
     }
     await Promise.all(checks);
@@ -324,7 +336,7 @@ export function createManagedComputeConsole({profiles, terminal, resources, conv
       await resources.publishWsl({...target,distribution:profile.distribution,port:profile.port,root:health.root,runtime:health.runtime});
       return {status:'attached'};
     } catch (error) {
-      localChecks.set(key,result('lost',now()));
+      localChecks.set(key,recordObservation({status:'lost'}));
       throw error;
     } finally { localOperations.delete(key);notify(); }
   }
@@ -345,7 +357,7 @@ export function createManagedComputeConsole({profiles, terminal, resources, conv
     if ((front?.epoch ?? null) !== target.foregroundEpoch || (managed?.generation ?? null) !== target.generation) fail('managed_compute_resource_unavailable');
     if (managed?.generation) await resources.detachLocalFromConsole({...target,resourceId:managed.resourceId},front?detachForeground:undefined);
     else if (front) detachForeground();
-    localChecks.set(key,result('offline',now()));notify();
+    localChecks.set(key,recordObservation({status:'offline'}));notify();
     return {status:'disconnected'};
   }
   return {snapshot,refresh,release,disconnectSsh,attachLocal,detachLocal};

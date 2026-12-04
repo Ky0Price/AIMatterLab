@@ -8,6 +8,7 @@ import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {createManagedSchedules} from '../../backend/main/compute/managed-schedules.mjs';
 import {assertWorkerRoute, assertRendererWorkerRoute} from '../../contracts/transport-policy.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const scope = {provider: 'codex', threadId: 'origin-thread', taskId: 'origin-task', projectId: 'origin-project', runId: 'parent-run'};
 const request = {sourceId: 'origin', scheduleId: 'plan'};
@@ -70,6 +71,23 @@ function fixture(t) {
   }
   return {catalog, state, source, create, start};
 }
+
+test('5ecc6059: recent observations retain completed finite monitor records without starting them again',async t=>{
+ const f=fixture(t),controller=f.create();
+ f.state.sources=[f.source()];
+ return checkGenerated(async ({index,integer})=>{
+  const owner={...scope,runId:'observed-run-'+index};
+  f.state.clock+=1;
+  f.state.schedules=[plan({id:'completed-'+index,scope:owner,status:'completed',count:integer(1,48),nextAt:null})];
+  f.state.calls.length=0;
+  const response=await controller.refresh('origin');
+  const durable=response.sources.find(source=>source.id==='origin')?.schedules.find(row=>row.id==='completed-'+index);
+  assert.equal(durable?.status,'completed');
+  assert.equal(durable?.count,f.state.schedules[0].count);
+  assert.deepEqual(durable?.scope,owner);
+  assert.deepEqual(f.state.calls.map(({action})=>action),['snapshot']);
+ });
+});
 
 test('idle and finished sources receive no recurring commands and refresh is passive', async t => {
   const f = fixture(t);

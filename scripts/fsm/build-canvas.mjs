@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
 import {operationBindings,operationTransitionKey,parseOperationReference} from '../../contracts/frontend/operation-diagnostics.mjs';
-import {appVersion,baselineFile,canvasFile,guideFile,frontendModules,hash,operationFile,portableInputsDigest,readSource as read,sourceDigest} from './portable-canvas.mjs';
+import {appVersion,canvasFile,guideFile,frontendModules,hash,operationFile,portableInputsDigest,readBaseline,readSource as read,sourceDigest} from './portable-canvas.mjs';
 import {reviseCustomization} from './revise-customization.mjs';
 import {reviseShell} from './revise-shell.mjs';
 import {reviseTask} from './revise-task.mjs';
@@ -16,7 +16,7 @@ import {reviseOriginalWorkerUpdate} from './revise-original-worker-update.mjs';
 import {projectUserInterfaceGuide,serializeUserInterfaceGuide} from './user-interface-guide.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
-const base=JSON.parse(read(baselineFile));
+const base=readBaseline();
 const graph=structuredClone(base);
 const baseline=base.commit;
 const args=process.argv.slice(2);

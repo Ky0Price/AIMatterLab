@@ -17,6 +17,7 @@ import {restoreTaskWorker} from "../../backend/main/compute/worker-restore.mjs";
 import {stableSshWorkerBinding} from "../../contracts/compute/task-worker-binding.mjs";
 import {spawn} from "node:child_process";
 import {preferredSshRuntime, carrySshRuntimePreference, globalSshBindingForProfile} from "../../backend/main/compute/ssh-runtime-preference.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 await __describe("ssh-service-resources", async () => {
 const test = __node_test;
@@ -51,6 +52,27 @@ test('package release evidence comes from the shipped worker metadata and compar
  assert.equal(compareWorkerPackageVersions('0.9.99','0.10.0').order,'bundled_newer');
  assert.equal(compareWorkerPackageVersions('0.10.0','0.10.0').order,'same');
  assert.equal(compareWorkerPackageVersions('0.10.0-rc1','0.10.0'),undefined);
+});
+
+test('df945a7a: worker maintenance identifies the bundled package release from the verified bytes',t=>{
+ const source=fixture(t),metadata=path.join(source,'pyproject.toml');
+ return checkGenerated(({integer,pick,index})=>{
+  const parts=[integer(0,5),integer(9,50),integer(0,99)],version=parts.join('.');
+  const newest=[parts[0],parts[1]+1,0].join('.');
+  const variant=pick(['release','pre-release','other-package']);
+  const name=variant==='other-package'?'different-package':'gpusampling-worker';
+  const declaration=variant==='pre-release'?version+'-rc1':version;
+  const literal=`[project]\nname = "${name}"\nversion = "${declaration}"\n[extra]\nversion = "9.0.0"\n`;
+  fs.writeFileSync(metadata,literal);
+  const options={profileId:`service-${index}`,describePackage:true};
+  const bundle=prepareSshServiceResources(source,options);
+  assert.equal(bundle.workerPackageVersion,variant==='release'?version:undefined);
+  const receipt=bundle.payload.files.find(file=>file.path==='pyproject.toml');
+  assert.equal(Buffer.from(receipt.base64,'base64').toString(),literal);
+  assert.equal(receipt.sha256,createHash('sha256').update(literal).digest('hex'));
+  assert.equal(compareWorkerPackageVersions(newest,bundle.workerPackageVersion)?.order,variant==='release'?'remote_newer':undefined);
+  assert.equal(prepareSshServiceResources(source,{...options,describePackage:false}).workerPackageVersion,undefined);
+ });
 });
 
 test('missing worker entry fails instead of sending a partial install',t=>{const root=fixture(t);fs.unlinkSync(path.join(root,'runtime_resources.py'));assert.throws(()=>prepareSshServiceResources(root,{profileId:'owned-profile'}),/resources_incomplete/);});

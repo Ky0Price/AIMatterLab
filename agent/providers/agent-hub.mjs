@@ -114,6 +114,7 @@ export class AgentHub extends EventEmitter{
  createApiBridge(provider,overrides={}){
   const options={provider,instructions:this.instructions,root:this.root,catalog:this.catalog,credential:()=>this.vault.get(provider),worker:()=>this.bridgeWorkers.get(provider),sessionProfileId:this.sessionProfileId,...this.fetchApi?{fetchApi:this.fetchApi}:{},...overrides};
   if(this.apiBridgeFactories[provider])return this.apiBridgeFactories[provider](options);
+   options.sessionInfoMetadataOnly=true;
    if(provider==='deepseek')return new DshBridge(options);
    options.profiles=overrides.profiles||this.modelProfiles;
    options.credential=()=>{try{return options.profiles.resolve(provider,bridge.model).credential;}catch{return null;}};

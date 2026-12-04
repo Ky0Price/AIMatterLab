@@ -49,4 +49,32 @@ export function upsertItemMessage(messages,item,turnId){
  return messages.some(matches)?messages.map(value=>matches(value)?message:value):[...messages,message];
 }
 
+function deltaMessage({id,delta,turnId},previous){
+ const location=turnId?{turnId,itemId:id}:{};
+ return previous?{...previous,text:previous.text+delta,...location}:{id,role:'agent',text:delta,...location};
+}
+
+const acceptsDelta=(message,{turnId})=>!turnId||!message.turnId||message.turnId===turnId;
+
+export function appendMessageDeltas(messages,batch){
+ if(!batch.length)return messages;
+ if(batch.length===1){
+  const entry=batch[0],position=messages.findIndex(message=>message.id===entry.id&&acceptsDelta(message,entry));
+  if(position<0)return [...messages,deltaMessage(entry)];
+  const previous=messages[position],next=messages.slice();
+  for(let at=position;at>=0;at=messages.indexOf(previous,at+1))next[at]=deltaMessage(entry,previous);
+  return next;
+ }
+ const next=messages.slice(),byId=new Map(batch.map(({id})=>[id,[]]));
+ next.forEach(({id},position)=>byId.get(id)?.push(position));
+ for(const entry of batch){
+  const positions=byId.get(entry.id),position=positions.find(at=>acceptsDelta(next[at],entry));
+  if(position===undefined){positions.push(next.length);next.push(deltaMessage(entry));continue;}
+  const previous=next[position];
+  // The earliest compatible row owns the delta, including IDs reused in other turns.
+  for(const at of positions)if(next[at]===previous)next[at]=deltaMessage(entry,previous);
+ }
+ return next;
+}
+
 export function replayMessages(turns=[]){const messages=[],indices=new Map();for(const turn of turns)for(const item of turn.items||[]){const message=located(messageForItem(item),turn.id,item);if(!message)continue;const key=messageKey(message),index=indices.get(key);if(index===undefined){indices.set(key,messages.length);messages.push(message);}else messages[index]=message;}return messages;}

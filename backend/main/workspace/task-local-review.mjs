@@ -4,38 +4,36 @@ import {isDeepStrictEqual as equal} from 'node:util';
 import {scientificSpec} from "../../../contracts/compute/deployment.mjs";
 
 
-import {digest,reviewFingerprint,reviewAuthority} from './review-authority.mjs';
-import {remember} from './bounded-map.mjs';
+import {digest,reviewFingerprint,guardedReviewRequests,hasTaskBinding,matchesAuthoringSelection,readReviewText,requireTaskRequest,createInputReview,reviewEntryMetadata,reviewClosureDigest} from './review-authority.mjs';
 const clone=value=>structuredClone(value),hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value),object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const basename=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,191}$/.test(value)&&!['.','..'].includes(value);
 function inputPath(value){return typeof value==='string'&&value.startsWith('/')&&!/[\\\r\n\0]/.test(value)&&!value.split('/').some(part=>part==='..'||part==='.');}
-function request(value,keys){if(!object(value)||Object.keys(value).sort().join(',')!==[...keys].sort().join(',')||typeof value.taskId!=='string'||!value.taskId||value.taskId.length>200)throw Error('Invalid typed local human review request');}
+const request=(value,keys)=>requireTaskRequest(value,keys,'Invalid typed local human review request');
 function safeTask(task,verification=false,statusOnly=false){
  if(task.workflowVersion!==2||task.parameters?.engine!=='pygas.build')throw Error('Local review supports only canonical pygas.build; GPUMD sampling/other engines need a separate closed input contract');
  if(statusOnly){if(!task.authoring?.projectId||!task.authoring.environmentId||!inputPath(task.authoring.inputRoot))throw Error('The owned registered authoring context is required');return;}
  if(!task.composition||task.composition.status!=='rendered'||task.composition.render_blocked||task.composition.missing_fields?.length||task.composition.reasons?.length)throw Error('Complete and save the actual canonical graph/source before human review');
  if(!task.authoring?.projectId||!task.authoring.environmentId||!inputPath(task.authoring.inputRoot))throw Error('The owned registered authoring context is required');
 }
+const localReadPolicy = {
+ minimumSize: 0,
+ acceptOffset: (value, offset) => value.size === 0 || value.offset > offset,
+ invalidPage: 'Only bounded complete UTF-8 canonical inputs are supported; binary/oversized/invalid reads remain blocked',
+ changed: 'Input changed between preview pages',
+ incomplete: 'Full input readback hash/size differs',
+ tooManyPages: 'Input read exceeded bounded complete review pages',
+};
+
 /** Ignored candidate. Main must inject sender validation, native confirm, and a dedicated receipt store. No MCP method exists. */
 export function createTaskLocalReview({records,worker,current,assertHuman,confirm,receiptStore,uuid=randomUUID,now=Date.now}){
- const inspections=new Map(),epochs=new Map();
  function owner(taskId,verification=false,statusOnly=false){
   const task=records.read(taskId),selection=clone(current());
-  if(!selection||selection.provider!==task.provider||selection.threadId!==task.threadId||selection.taskId!==task.id||selection.projectId!==task.authoring?.projectId||selection.environmentId!==task.authoring?.environmentId||selection.inputRoot!==task.authoring?.inputRoot||!Number.isSafeInteger(selection.serial)||records.deleted(task.provider,task.threadId)||records.bound(task.provider,task.threadId)?.id!==task.id)throw Error('Select this current conversation-owned workflow for local review');
-  safeTask(task,verification,statusOnly);if(!worker.connection)throw Error('Connect the selected worker before local review');return {task,selection,verification,statusOnly,connection:worker.connection,workerState:clone(worker.connection)};
+  if(!matchesAuthoringSelection(task,selection)||!hasTaskBinding(records,task))throw Error('Select this current conversation-owned workflow for local review');
+  safeTask(task,verification,statusOnly);if(!worker.connection)throw Error('Connect the selected worker before local review');return {task,selection,verification,statusOnly,connection:worker.connection,state:clone(worker.connection)};
  }
- function guard(start){const next=owner(start.task.id,start.verification,start.statusOnly);if(!next.connection||next.connection!==start.connection||!equal(next.workerState,start.workerState)||!equal(next.selection,start.selection)||!equal(next.task,start.task))throw Error('Local review owner, task revision, environment or worker changed');}
+ const {guard,call}=guardedReviewRequests(worker,owner,'Local review owner, task revision, environment or worker changed');
  function human(event){if(assertHuman(event)!==true)throw Error('Only the actual trusted human interface can review local inputs');}
- async function call(start,target,args){guard(start);const value=await worker.request('POST',target,args);guard(start);return value;}
- async function file(start,filePath){
-  let offset=0,all='',expected=null;
-  for(let page=0;page<9;page++){
-   const value=await call(start,'/api/workspace/read',{project_id:start.task.authoring.projectId,name:filePath,offset});
-   if(value.path!==filePath||!hash(value.sha256)||!Number.isSafeInteger(value.size)||value.size<0||value.size>2*1024*1024||value.binary!==false||typeof value.text!=='string'||!Number.isSafeInteger(value.offset)||value.offset<=offset&&value.size!==0||value.offset>value.size)throw Error('Only bounded complete UTF-8 canonical inputs are supported; binary/oversized/invalid reads remain blocked');
-   const identity={sha256:value.sha256,size:value.size};if(expected&&!equal(expected,identity))throw Error('Input changed between preview pages');expected=identity;all+=value.text;
-   if(!value.truncated){if(value.offset!==value.size||Buffer.byteLength(all)!==value.size||digest(all)!==value.sha256)throw Error('Full input readback hash/size differs');return {path:filePath,...identity,text:all};}offset=value.offset;
-  }throw Error('Input read exceeded bounded complete review pages');
- }
+ const file=(snapshot,filePath)=>readReviewText(call,snapshot,filePath,localReadPolicy);
  async function closure(start){
   const task=start.task,spec=scientificSpec(task),root=task.authoring.inputRoot.replace(/\/$/,''),c=task.composition;
   if(!inputPath(c.graphPath)||!inputPath(c.sourcePath)||path.posix.basename(c.graphPath)!=='workflow.json'||path.posix.basename(c.sourcePath)!=='build_bias.py'||path.posix.dirname(c.sourcePath)!==path.posix.dirname(c.graphPath)||!c.graphPath.startsWith(root+'/'))throw Error('Canonical pair paths must remain in this owned workspace');
@@ -65,15 +63,25 @@ export function createTaskLocalReview({records,worker,current,assertHuman,confir
   }
   return {engine:spec.engine,spec,graph:pair.graph,composition:clone(c),catalogFiles:clone(pair.catalog.source.files),runtimeReceipt:runtime.receipt,runtimeConfigurationSha:runtime.facts.configuration_sha256,runtimeInterpreter:runtime.facts.python.executable,runtimeConfiguredInvocation:runtime.facts.executables.python,privateBindings:clone(privateBindings),entries};
  }
- const publicEntry=({text,...entry})=>entry;
- const fingerprint=value=>digest({...value,entries:value.entries.map(({id,text,...entry})=>entry)});
- function inspection(value){const v=inspections.get(value.snapshotId);if(!v||v.taskId!==value.taskId||v.used||epochs.get(v.taskId)!==v.epoch)throw Error('Local review challenge is stale or already used');return v;}
- async function inspect(value,event){request(value,['taskId']);human(event);const start=owner(value.taskId),epoch=(epochs.get(value.taskId)||0)+1;remember(epochs,value.taskId,epoch,{max:256});const data=await closure(start);guard(start);human(event);if(epochs.get(value.taskId)!==epoch)throw Error('A newer local review replaced this challenge');const id=uuid(),v={id,taskId:value.taskId,epoch,selection:start.selection,fingerprint:reviewFingerprint(start.task),closure:data,closureSha:fingerprint(data),viewed:new Set(),used:false};remember(inspections,id,v,{max:64});return {taskId:value.taskId,snapshotId:id,scope:'local-human-input-review-v1',parameterRevision:start.task.parameterRevision,engine:data.engine,entries:data.entries.map(publicEntry),parameters:clone(start.task.parameters),steps:clone(start.task.steps||[]),graph:clone(data.graph),runtimeReceiptSha:data.runtimeReceipt,aiReview:clone(start.task.review),canConfirm:false,scientificValidation:'not_run'};}
- async function read(value,event){request(value,['taskId','snapshotId','entryId']);human(event);const v=inspection(value),start=owner(value.taskId);if(!equal(start.selection,v.selection)||reviewFingerprint(start.task)!==v.fingerprint)throw Error('Reviewed workflow identity changed');const entry=v.closure.entries.find(item=>item.id===value.entryId);if(!entry)throw Error('Select only an opaque listed review entry');const actual=await file(start,entry.path);if(actual.sha256!==entry.sha256||actual.size!==entry.size)throw Error('The actual input changed after inspection');human(event);inspection(value);v.viewed.add(entry.id);return {...publicEntry(entry),text:actual.text,complete:true,canConfirm:v.viewed.size===v.closure.entries.length};}
- async function confirmReview(value,event){request(value,['taskId','snapshotId']);human(event);const v=inspection(value);if(v.viewed.size!==v.closure.entries.length)throw Error('Open every actual listed input before local confirmation');v.used=true;const start=owner(value.taskId);if(!equal(start.selection,v.selection)||reviewFingerprint(start.task)!==v.fingerprint)throw Error('Local review is stale');const before=await closure(start);if(fingerprint(before)!==v.closureSha)throw Error('Saved source/runtime/dependency identity changed before confirmation');human(event);const accepted=await confirm({taskId:start.task.id,projectId:start.task.authoring.projectId,environmentId:start.task.authoring.environmentId,inputRoot:start.task.authoring.inputRoot,parametersSha:digest(start.task.parameters),runtimeInterpreter:before.runtimeInterpreter,runtimeConfiguredInvocation:before.runtimeConfiguredInvocation,runtimeConfigurationSha:before.runtimeConfigurationSha,parameterRevision:start.task.parameterRevision,scope:'Local input completeness only; target validation and human execution remain required',entries:before.entries.map(publicEntry),composition:before.composition,runtimeReceiptSha:before.runtimeReceipt,privateBindings:before.privateBindings},event);guard(start);human(event);if(accepted!==true)return {status:'cancelled',taskId:value.taskId};const after=await closure(start);if(fingerprint(after)!==v.closureSha)throw Error('Saved inputs/runtime changed during native confirmation');human(event);guard(start);const receipt={kind:'local-human-input-review-v1',id:uuid(),taskId:value.taskId,provider:start.task.provider,threadId:start.task.threadId,target:'local',engine:after.engine,confirmedAt:now(),fingerprint:v.fingerprint,closureSha:v.closureSha,closure:{...after,entries:after.entries.map(publicEntry)},scientificValidation:'not_run'};receiptStore.put(receipt.id,clone(receipt));const task=records.read(value.taskId);task.localInputReview={receiptId:receipt.id,kind:receipt.kind,status:'confirmed',parameterRevision:task.parameterRevision};if(task.deployment){delete task.deployment.prepared;delete task.deployment.request;}records.save(task);return {status:'confirmed',taskId:value.taskId,receipt:clone(receipt),aiReview:clone(task.review)};}
- function authority(task,target='local'){return reviewAuthority(task,{target,receipt:task.localInputReview?.receiptId?receiptStore.get(task.localInputReview.receiptId):null});}
- async function verify(taskId){const start=owner(taskId,true),receipt=receiptStore.get(start.task.localInputReview?.receiptId);if(!authority(start.task))throw Error('A current independent local human receipt is required');const data=await closure(start);if(fingerprint(data)!==receipt.closureSha)throw Error('Local reviewed files/source/runtime changed; review the current actual inputs');return {authority:authority(start.task),receipt:clone(receipt),data};}
- async function verifyActual(taskId){const start=owner(taskId,true),data=await closure(start),sha= fingerprint(data);return {authority:{kind:'input-observation',id:sha,sha256:sha},receipt:{closureSha:sha},data};}
+ const review=createInputReview({records,receiptStore,owner,guard,human,request,closure,file,confirm,uuid,now,
+  inspectDetails:data=>({runtimeReceiptSha:data.runtimeReceipt}),
+  statusDetails:task=>({taskId:task.id,fileCheck:'Saved human receipt identity only; current files and ABI are not validated by status. Re-read at prepare and execute'}),
+  afterRead:(_snapshot,event)=>human(event),
+  afterRecheck:(snapshot,event)=>{human(event);guard(snapshot);},
+  confirmation:({task},before)=>({taskId:task.id,projectId:task.authoring.projectId,environmentId:task.authoring.environmentId,
+   inputRoot:task.authoring.inputRoot,parametersSha:digest(task.parameters),runtimeInterpreter:before.runtimeInterpreter,
+   runtimeConfiguredInvocation:before.runtimeConfiguredInvocation,runtimeConfigurationSha:before.runtimeConfigurationSha,
+   parameterRevision:task.parameterRevision,scope:'Local input completeness only; target validation and human execution remain required',
+   entries:before.entries.map(reviewEntryMetadata),composition:before.composition,runtimeReceiptSha:before.runtimeReceipt,privateBindings:before.privateBindings}),
+  messages:{staleChallenge:'Local review challenge is stale or already used',superseded:'A newer local review replaced this challenge',
+   changedOwner:'Reviewed workflow identity changed',unknownEntry:'Select only an opaque listed review entry',
+   changedEntry:'The actual input changed after inspection',unopened:'Open every actual listed input before local confirmation',
+   staleConfirmation:'Local review is stale',changedBefore:'Saved source/runtime/dependency identity changed before confirmation',
+   changedAfter:'Saved inputs/runtime changed during native confirmation'},
+ });
+ const {authority}=review;
+ async function verify(taskId){const start=owner(taskId,true),receipt=receiptStore.get(start.task.localInputReview?.receiptId);if(!authority(start.task))throw Error('A current independent local human receipt is required');const data=await closure(start);if(reviewClosureDigest(data)!==receipt.closureSha)throw Error('Local reviewed files/source/runtime changed; review the current actual inputs');return {authority:authority(start.task),receipt:clone(receipt),data};}
+ async function verifyActual(taskId){const start=owner(taskId,true),data=await closure(start),sha=reviewClosureDigest(data);return {authority:{kind:'input-observation',id:sha,sha256:sha},receipt:{closureSha:sha},data};}
  async function verifyPrepared(taskId,run,config,sourcePaths,execution=false,actual=false){
   const checked=await (actual?verifyActual(taskId):verify(taskId)),start=owner(taskId,true),receipt=checked.receipt,data=checked.data;
   if(config.target!=='local'||config.inputSource!=='local'||config.targetId!==start.task.authoring.environmentId||run.engine!==data.engine||run.project_id!==config.projectId||run.environment_id!==config.targetId||run.environment_snapshot?.id!==config.targetId||(execution?!['draft','ready'].includes(run.status):run.status!=='draft'||run.validation?.status!=='not_run')||run.identity||run.started_at||run.exit||!equal(run.parameters,data.spec.parameters))throw Error('Only a fresh unstarted local draft in the registered runtime may match the actual input observation');
@@ -99,6 +107,5 @@ export function createTaskLocalReview({records,worker,current,assertHuman,confir
  }
  function beginOperation(taskId){const start=owner(taskId,true);return {taskId,selection:start.selection,connection:start.connection,workerState:start.workerState,fingerprint:reviewFingerprint(start.task),receiptId:start.task.localInputReview?.receiptId,deployment:clone({config:start.task.deployment?.config,revision:start.task.deployment?.revision})};}
  function assertOperation(token){const start=owner(token.taskId,true);if(start.connection!==token.connection||!equal(start.workerState,token.workerState)||!equal(start.selection,token.selection)||reviewFingerprint(start.task)!==token.fingerprint||start.task.localInputReview?.receiptId!==token.receiptId||!equal({config:start.task.deployment?.config,revision:start.task.deployment?.revision},token.deployment))throw Error('Local review operation owner/selection/input/deployment changed');}
- function status(value,event){request(value,['taskId']);human(event);const start=owner(value.taskId,false,true),valueAuthority=authority(start.task);guard(start);human(event);return {taskId:start.task.id,parameterRevision:start.task.parameterRevision,provider:start.task.provider,threadId:start.task.threadId,status:valueAuthority?.kind==='local-human'?'current':start.task.localInputReview?'stale':'not_run',authority:valueAuthority?.kind==='local-human'?valueAuthority:null,scope:'local',fileCheck:'Saved human receipt identity only; current files and ABI are not validated by status. Re-read at prepare and execute'};}
- return {inspect,read,confirm:confirmReview,status,authority,verify,verifyActual,verifyPrepared,verifyPreparedActual:(id,run,config,paths,execution=false)=>verifyPrepared(id,run,config,paths,execution,true),beginOperation,assertOperation};
+ return {...review,verify,verifyActual,verifyPrepared,verifyPreparedActual:(id,run,config,paths,execution=false)=>verifyPrepared(id,run,config,paths,execution,true),beginOperation,assertOperation};
 }

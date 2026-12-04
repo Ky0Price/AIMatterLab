@@ -1,26 +1,13 @@
 """MCP schemas, bounded protocol errors and Agent-facing projections."""
 import copy
 from functools import cache
-from studio_worker.infrastructure.paths import WORKER_ROOT
 import re
-import argparse
-import hmac
 import json
-import os
-import secrets
-import sys
-import subprocess
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from urllib.parse import urlparse, parse_qs
-from studio_worker.tools.adapters import Adapter, ENGINES
-from studio_worker.compute.service import Service
+from studio_worker.tools.adapters import ENGINES
 from studio_worker.transport.runtime_projection import result_for_agent
-from studio_worker.tools.templates import build_bias
-from studio_worker.transport.task_schema import TASK_DRAFT_SCHEMA, validate_task
+from studio_worker.transport.task_schema import TASK_DRAFT_SCHEMA
 from studio_worker.transport.roadmap_schema import ROADMAP_SCHEMA
 from studio_worker.transport.roadmap import RoadmapError
-from studio_worker.infrastructure.util import leaf, atomic_json, digest, contained
 
 TOOL_ROUTES = {
  "describe_engine":("POST","/api/engine/describe",{"engine":"string"}),
@@ -133,8 +120,12 @@ def _tool_definitions():
                 "resources":{"type":"object","required":["queue","cpus","gpus","memory_mb"],"properties":{"queue":{"type":"string"},"cpus":{"type":"integer","minimum":1},"gpus":{"type":"integer","minimum":0},"memory_mb":{"type":"integer","minimum":1},"account":{"type":"string"}}}}}
         if name=="write_project_input":schema["properties"]["expected_sha256"]={"type":"string","pattern":"^[0-9a-f]{64}$"}
         if name in ("submit_run", "submit_cluster_run", "cancel_run", "cancel_cluster_run"):
-            schema["properties"]["expected_revision"] = {"type": "integer", "minimum": 0, "maximum": (1 << 53) - 1,
-                "description": "Optional action_revision of the exact run you observed. Read the current run after a conflict."}
+            from studio_worker.infrastructure.run_state import EXTENDED_RUN_REVISION_PATTERN, MAX_NUMERIC_RUN_REVISION
+            schema["properties"]["expected_revision"] = {
+                "anyOf": [{"type": "integer", "minimum": 0, "maximum": MAX_NUMERIC_RUN_REVISION},
+                          {"type": "string", "pattern": EXTENDED_RUN_REVISION_PATTERN}],
+                "description": "Send the exact action_revision from the run you observed. Required with extended revisions. Read the current run after a conflict.",
+            }
         if name=="collect_artifacts":schema["properties"]["names"]={"type":"array","items":{"type":"string"},"maxItems":128,"description":"Optional exact files for stable artifact snapshots; omit for bounded live metadata."}
         if name=="inspect_asset":schema["properties"]["kind"]={"type":"string","enum":["structure","dataset","regression"]}
         if name != "present_task":

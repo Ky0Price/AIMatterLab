@@ -11,6 +11,7 @@ import {createComputeResourceBinding} from "../../backend/main/compute/resource-
 import {saveComputeProfileWithEnvironment} from "../../backend/main/compute/compute-profile-environment-save.mjs";
 import {existingConnections, existingProfile, rememberXshellSession} from "../../backend/main/compute/existing-ssh.mjs";
 import {createManagedComputeResources} from "../../backend/main/compute/managed-compute-resources.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 await __describe("compute-onboarding", async () => {
 const test = __node_test;
@@ -133,8 +134,9 @@ test('normalized update preview is side-effect free and preserves an unchanged v
  const f=await fixture(t),next=previewComputeProfileUpdate(f.profile,f.request);assert.equal(next.version,2);assert.deepEqual(next.serviceEnvironment,f.request.serviceEnvironment);assert.equal(f.registry.read({id:f.profile.id}).version,1);assert.equal(previewComputeProfileUpdate(f.profile,{id:f.profile.id,expectedVersion:1,...content}).version,1);assert.throws(()=>previewComputeProfileUpdate(f.profile,{...f.request,expectedVersion:2}),/profile_changed/);assert.throws(()=>previewComputeProfileUpdate(f.profile,{...f.request,serviceEnvironment:{python:'python;id',activation:''}}),/invalid_request/);
 });
 
-test('saving SSH Python environment preserves managed SSH hosting on the updated version without probing',async t=>{
+test('563a8c5e: an adopted SSH environment advances hosting on the original connection and an active service fences further edits',async t=>checkGenerated(async ({index,string})=>{
  const f=await fixture(t),calls=[];
+ const python=`/fixture/venv-${index}-${string('abc')}/bin/python`;
  let openRequests=0,failPrepare=true,readyService={id:'service-active',generation:'gen-active',health:{},verify:async()=>({})};
  const terminal={
   connections:{
@@ -150,19 +152,28 @@ test('saving SSH Python environment preserves managed SSH hosting on the updated
  assert.equal(resource.profileVersion,1);
  for(let i=0;i<10&&managedResources.snapshot().find(item=>item.profileId===f.profile.id)?.serviceStatus==='preparing';i++)await new Promise(resolve=>setImmediate(resolve));
  calls.length=0;
- const result=await saveComputeProfileWithEnvironment({profiles:f.profiles,terminal:f.terminal,resource:f.binding,managedResources,assertIdle:()=>{}},f.request);
+ const ports={profiles:f.profiles,terminal:f.terminal,resource:f.binding,managedResources,assertIdle:()=>{}};
+ const request={...f.request,serviceEnvironment:{...f.request.serviceEnvironment,python}};
+ const result=await saveComputeProfileWithEnvironment(ports,request);
  assert.equal(result.version,2);
+ assert.equal(result.serviceEnvironment.python,python);
+ assert.equal(f.catalog.get('managed-ssh-hosting',f.profile.id)?.profileVersion,2,'the stored hosting record must adopt the saved profile version');
  const updated=managedResources.snapshot().find(item=>item.profileId===f.profile.id);
- assert.equal(updated.profileVersion,2);
+ assert.equal(updated?.profileVersion,2);
+ assert.equal(updated.connectionId,resource.connectionId);
  assert.equal(updated.serviceStatus,'configuration_required');
- assert.equal(f.catalog.get('managed-ssh-hosting',f.profile.id).profileVersion,2);
  assert.deepEqual(calls,[]);
  assert.equal(openRequests,0);
 
  failPrepare=false;
  await managedResources.configureService({connectionId:f.sessionId,profileId:f.profile.id,profileVersion:2});
  assert.throws(()=>managedResources.assertProfileEnvironmentUpdate(result),/compute_profile_environment_in_use/);
-});
+ const before=structuredClone(f.events);
+ await assert.rejects(saveComputeProfileWithEnvironment(ports,{...request,expectedVersion:2,
+  serviceEnvironment:{...request.serviceEnvironment,python:python+'-next'}}),/compute_profile_environment_in_use/);
+ assert.equal(f.profiles.read({id:f.profile.id}).version,2);
+ assert.deepEqual(f.events,before);
+}));
 });
 
 await __describe("compute-profile-removal", async () => {

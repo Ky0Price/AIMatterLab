@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 import {lookupUserInterfaceGuide} from '../../agent/context/user-interface-guide.mjs';
 import {formatOperationReference,operationBindings,operationTransitionKey,parseOperationReference} from '../../contracts/frontend/operation-diagnostics.mjs';
 import operationEdges from '../../contracts/frontend/operation-edges.json' with {type:'json'};
@@ -22,6 +25,12 @@ function readGraph() {
  assert(payload,'Generated state machine payload missing');
  return JSON.parse(payload.trimEnd().slice(prefix.length,-1)).graph;
 }
+
+test('the archived canvas still exports the original analysis JSON byte for byte',()=>{
+ const exporter=fileURLToPath(new URL('../../scripts/fsm/portable-canvas.mjs',import.meta.url));
+ const output=execFileSync(process.execPath,[exporter,'--export-baseline'],{cwd:os.tmpdir(),maxBuffer:4*1024*1024});
+ assert.equal(createHash('sha256').update(output).digest('hex'),'fed8b5d21f5969bc2f6075d1da6d0e1679b167048d3204a5fe92ba9d9602446a');
+});
 
 test('operation references round-trip through the visible copy formats',()=>{
  const operationId = 'deployment.execute';

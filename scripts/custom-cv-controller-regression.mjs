@@ -1,5 +1,5 @@
-import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';import {createServer} from 'vite';import {pathToFileURL} from 'node:url';
-import {requireLaunchContext} from './desktop-launch.mjs';
+import {loadPlaywright} from './fixtures/playwright.mjs';
+import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';import {createServer} from 'vite';import {requireLaunchContext} from './desktop-launch.mjs';
 const native=process.env.STUDIO_CUSTOM_CV_NATIVE==='1';
 if(native)requireLaunchContext();
 const out=path.resolve(process.env.STUDIO_CUSTOM_CV_OUTPUT||'validation/local/custom-cv-ui/controller'),base=path.relative(process.cwd(),out).split(path.sep).join('/');
@@ -7,8 +7,7 @@ if(!base||path.isAbsolute(base)||base.startsWith('../'))throw Error('Custom CV e
 await fs.mkdir(out,{recursive:true});
 const harness=await fs.readFile('scripts/fixtures/custom-cv-harness.html','utf8');
 await fs.writeFile(path.join(out,'harness.html'),harness.replaceAll('../../../frontend/','/frontend/'));
-let mod;
-try{mod=await import('playwright');}catch{mod=await import(pathToFileURL(path.resolve(path.dirname(process.execPath),'../node_modules/playwright/index.mjs')).href);}
+const mod=await loadPlaywright({useOverride:false});
 const server=await createServer({cacheDir:path.join(out,'vite-cache'),optimizeDeps:{entries:[path.join(out,'harness.html')]},
  server:{host:'127.0.0.1',port:0,strictPort:false,watch:{ignored:()=>true},hmr:false}});
 await server.listen();

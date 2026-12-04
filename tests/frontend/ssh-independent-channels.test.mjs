@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sshUiHarness} from '../helpers/ssh-ui-hooks.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const file=new URL('../../frontend/features/terminal/SshConnectionPanel.tsx',import.meta.url);
 const connection={schemaVersion:2,connectionId:'connection',profileId:'profile',profileVersion:1,status:'authenticated',authentication:'verified',capabilities:{multiplex:true},terminalSessionIds:['shell'],serviceIds:['service'],revision:1};
 const shell={sessionId:'shell',connectionId:'connection',name:'Independent shell',owner:'human',ownerEpoch:2,alive:true,resource:{kind:'ssh-connection',connectionId:'connection'}};
@@ -32,6 +33,36 @@ for(const code of ['worker_protocol_incompatible','ssh_service_existing_offline'
   assert(!h.calls.some(call=>['compute.managed.configureService','compute.sshService.connect','compute.sshConnection.open'].includes(call.method)));
  }finally{h.unmount();}
 });
+
+test('2941a670: manual SSH handoff identifies the current login and isolates its workspace failure',()=>checkGenerated(async ({index,integer,pick})=>{
+ const requestId=`login-${index}-${integer(1024,65535)}`;
+ const pending={...connection,status:'authenticating',authentication:'pending',terminalSessionIds:[],serviceIds:[],
+  loginRequestId:requestId,capabilities:{multiplex:false,manualHandoff:true}};
+ const verified={...connection,terminalSessionIds:[],serviceIds:[],loginRequestId:requestId};
+ const error=pick(['ssh_workspace_unconfirmed','connection_unconfirmed','profile_changed']);
+ let state=pending;
+ const h=await selected({props:{workspacePreviewError:Error(error)},override(method,ref){
+  if(method==='compute.sshConnection.list')return {connections:[state]};
+  if(method==='compute.sshConnection.loginStatus')return {connection:state,login:{status:state===pending?'waiting_authentication':'complete'}};
+  if(method==='compute.sshConnection.completeLogin'){
+   assert.deepEqual(ref,{connectionId:pending.connectionId,requestId,userConfirmed:true});
+   state=verified;return {connection:verified,login:{status:'complete'}};
+  }
+  if(method==='sharedTerminal.list')return {sessions:[]};
+ }});
+ try{
+  const actions=()=>h.calls.filter(call=>/completeLogin|resourceWorkspace\.preview|openShell|managed\.publish/.test(call.method));
+  for(let i=0,count=integer(1,4);i<count;i++){await h.tick(700);await h.tick(2000);}
+  assert.deepEqual(actions(),[]);
+  h.click('ssh-publish-resource');await h.flush();
+  assert.deepEqual(actions().map(call=>call.method),['compute.sshConnection.completeLogin','compute.resourceWorkspace.preview']);
+  const review=h.find(node=>node.type==='ResourceWorkspaceReview');
+  assert.equal(review.props.target.connectionId,verified.connectionId);
+  assert.equal(review.props.initial,undefined);assert.match(review.props.initialError,/@compute\.workspace-preview/);
+  assert(!h.find(node=>node.props?.['data-testid']==='ssh-login-error'));
+  assert.equal(h.id('ssh-connection-status').props['data-state'],'authenticated');
+ }finally{h.unmount();}
+}));
 
 test('native login waits for human handoff and a workspace failure stays within workspace review',async()=>{
  const pending={...connection,status:'authenticating',authentication:'pending',terminalSessionIds:[],serviceIds:[],

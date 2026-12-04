@@ -6,6 +6,43 @@ import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
 
+export const deferred = () => Promise.withResolvers();
+
+export function fixtureStateHooks(hooks, takeSlot, notify, {notifyUnchanged = false} = {}) {
+ function useState(initial) {
+  const index = takeSlot();
+  hooks[index] ??= {value: typeof initial === 'function' ? initial() : initial};
+  return [hooks[index].value, next => {
+   const value = typeof next === 'function' ? next(hooks[index].value) : next;
+   if (notifyUnchanged || !Object.is(hooks[index].value, value)) {
+    hooks[index].value = value;
+    notify();
+   }
+  }];
+ }
+ function useRef(initial) {
+  return hooks[takeSlot()] ??= {current: initial};
+ }
+ return {useState, useRef};
+}
+
+export function compileFixtureComponent(source, fileName) {
+ return ts.transpileModule(source, {fileName, compilerOptions: {
+  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
+ }}).outputText;
+}
+
+export function fixtureTreeNodes(node) {
+ if (Array.isArray(node)) return node.flatMap(fixtureTreeNodes);
+ return node && typeof node === 'object' ? [node, ...fixtureTreeNodes(node.props?.children)] : [];
+}
+
+export function fixtureTreeText(node) {
+ if (Array.isArray(node)) return node.map(fixtureTreeText).join('');
+ if (node == null || typeof node === 'boolean') return '';
+ return typeof node === 'object' ? fixtureTreeText(node.props?.children) : String(node);
+}
+
 export function frontendComponentLoader(overrides = {}, localStorage) {
  const modules = new Map();
  function load(file) {
@@ -23,9 +60,7 @@ export function frontendComponentLoader(overrides = {}, localStorage) {
    return load(resolved);
   };
   const source = fs.readFileSync(absolute, 'utf8');
-  const compiled = ts.transpileModule(source, {fileName: absolute, compilerOptions: {
-   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
-  }}).outputText;
+  const compiled = compileFixtureComponent(source, absolute);
   new Function('require', 'module', 'exports', 'localStorage', compiled)(resolve, module, module.exports, localStorage);
   return module.exports;
  }

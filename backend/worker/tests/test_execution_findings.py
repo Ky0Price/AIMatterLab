@@ -2,8 +2,10 @@
 import base64
 import io
 import json
+import os
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -238,6 +240,91 @@ class ExecutionFindings(unittest.TestCase):
             log = next(item for item in manifest['included_files'] if item['path']=='execution-check.json')
             self.assertEqual(log['sha256'], util.hashlib.sha256(archive.read(log['path'])).hexdigest())
             self.assertEqual(json.loads(archive.read(log['path']))['status'], 'failed')
+
+    @unittest.skipUnless(os.name == 'posix', 'Runs a bounded local child under the POSIX supervisor')
+    def test_export_keeps_the_observed_exit_when_the_diagnostic_file_changes(self):
+        for outcome, code, status in (('success', 0, 'succeeded'), ('failure', 37, 'failed'),
+                                      ('cancel', None, 'cancelled'), ('timeout', None, 'failed')):
+            with self.subTest(outcome=outcome):
+                source = self.inputs / 'run.py'
+                if code is None:
+                    source.write_text("from pathlib import Path\nimport time\nPath('child-ready').touch()\ntime.sleep(15)\n")
+                else:
+                    source.write_text(f'raise SystemExit({code})\n')
+                run = dispatch(self.service, 'POST', '/api/runs/prepare', {'spec':{
+                    'project_id':self.project['id'], 'environment_id':self.environment['id'], 'engine':'pydyn.md',
+                    'gpu':0, 'max_seconds':1 if outcome == 'timeout' else 5,
+                    'inputs':{'run.py':str(source)}, 'idempotency_key':f'exit-witness-{outcome}',
+                }}, True)
+                request = {'run_id':run['id']}
+                queued = dispatch(self.service, 'POST', '/api/run/submit', request, True)
+                self.assertEqual(queued['status'], 'queued')
+                self.service.dispatch()
+                root = Path(run['directory'])
+                if outcome == 'cancel':
+                    deadline = time.monotonic() + 6
+                    while not (root/'results'/'child-ready').is_file() and time.monotonic() < deadline:
+                        time.sleep(.025)
+                    self.assertTrue((root/'results'/'child-ready').is_file())
+                    dispatch(self.service, 'POST', '/api/run/cancel', request, True)
+                deadline = time.monotonic() + 8
+                while True:
+                    self.service.reconcile()
+                    stored = self.service.store.run(run['id'])
+                    if stored['status'] in ('succeeded', 'failed', 'cancelled') or time.monotonic() >= deadline:
+                        break
+                    time.sleep(.025)
+                self.assertEqual(stored['status'], status, stored)
+                observed = stored['exit']
+                if code is None:
+                    self.assertLess(observed['exit_code'], 0)
+                else:
+                    self.assertEqual(observed['exit_code'], code)
+                self.assertEqual(observed['reason'], 'time_limit' if outcome == 'timeout' else None)
+                self.assertIs(observed['cancelled'], outcome in ('cancel', 'timeout'))
+                self.assertEqual(observed['launch_claim'], stored['launch_claim']['token'])
+
+                path = root/'exit.json'
+                original = path.read_bytes()
+                self.service.close()
+                self.service.store.db.close()
+                self.service = Service(self.root / 'worker', schedule=False)
+                variants = (original, None, b'{"exit_code":99,"cancelled":false}', b'{incomplete')
+                for index, data in enumerate(variants):
+                    with self.subTest(diagnostic=index):
+                        if data is None:
+                            path.unlink()
+                        else:
+                            path.write_bytes(data)
+                        bundle = dispatch(self.service, 'POST', '/api/run/export', request, True)
+                        with zipfile.ZipFile(io.BytesIO(base64.b64decode(bundle['base64']))) as archive:
+                            manifest = json.loads(archive.read('reproduction.json'))
+                            expected = {key:observed[key] for key in ('exit_code', 'cancelled', 'reason', 'started_at', 'ended_at')}
+                            self.assertEqual(manifest['execution'].get('exit'), expected)
+                            self.assertEqual(manifest['execution']['status'], status)
+                            self.assertEqual(manifest['validation'], stored['validation'])
+                            if data is None:
+                                self.assertIn('exit.json', {item['path'] for item in manifest['omitted_outputs']})
+                            else:
+                                self.assertEqual(archive.read('exit.json'), data)
+                                item = next(item for item in manifest['included_files'] if item['path'] == 'exit.json')
+                                self.assertEqual((item['kind'], item['sha256']), ('log', util.hashlib.sha256(data).hexdigest()))
+                        self.assertEqual(self.service.store.run(run['id']), stored)
+
+    def test_export_never_promotes_a_disk_only_exit_to_a_worker_receipt(self):
+        run = self.prepare()
+        path = Path(run['directory'])/'exit.json'
+        path.write_text('{"exit_code":0}', encoding='utf-8')
+        for status in ('draft', 'unknown', 'succeeded'):
+            with self.subTest(status=status):
+                current = self.service.store.run(run['id'])
+                self.service.store.update(current, status=status)
+                bundle = dispatch(self.service, 'POST', '/api/run/export', {'run_id':run['id']}, True)
+                with zipfile.ZipFile(io.BytesIO(base64.b64decode(bundle['base64']))) as archive:
+                    execution = json.loads(archive.read('reproduction.json'))['execution']
+                    self.assertNotIn('exit', execution)
+                    self.assertEqual(execution['status'], status)
+                    self.assertEqual(archive.read('exit.json'), b'{"exit_code":0}')
 
     def test_export_preserves_failed_check_and_blocked_probe_with_bounded_diagnostics(self):
         run = self.prepare(); request = {'run_id':run['id']}

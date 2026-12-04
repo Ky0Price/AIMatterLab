@@ -1,5 +1,6 @@
 """Setup discovery tests; mocked receipts never count as scientific evidence."""
 import json,sys,tempfile,time,unittest
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -58,6 +59,44 @@ class ComputeSetup(unittest.TestCase):
   adopted=adopt(self.service,{'identity':'snapshot','candidates':['candidate']})
   self.assertEqual(adopted['environments'][0],original);self.assertEqual(self.service.store.get('environment','manual'),original)
   self.assertTrue(readiness(self.service)['environments'][0]['cuda']['torch']['available'])
+ def test_readiness_requires_the_original_environment_and_configuration(self):
+  store = self.service.store
+  keys = ('executables', 'repositories', 'variables')
+  changes = ({}, {'executables': {'python': str(self.root/'new-python')}},
+             {'repositories': {'pydyn': str(self.root/'new-repository')}},
+             {'variables': {'OMP_NUM_THREADS': '2'}})
+  original_signature = signature({key: self.spec[key] for key in keys})
+  expected = {}
+  for index, (change, has_embedded, has_sidecar) in enumerate(product(changes, (False, True), (False, True))):
+   identity = f'env-{index}'
+   embedded = {'observed_at': index, 'observation': {'cuda': {'status': f'embedded-{index}'}}} if has_embedded else {}
+   sidecar = {'id': identity, 'configuration': original_signature, 'observed_at': 100 + index,
+              'observation': {'cuda': {'status': f'observed-{index}'}}}
+   self.service.register_environment({**self.spec, **change, 'id': identity, 'discovery': embedded})
+   if has_sidecar:
+    store.put('environment-observation', sidecar)
+   expected[identity] = sidecar if has_sidecar and not change else embedded
+  store.put('environment-observation', {'id': 'detached', 'configuration': original_signature,
+            'observation': {'cuda': {'status': 'detached'}}})
+  before = store.db.total_changes
+  for admin in (False, True):
+   result = dispatch(self.service, 'GET', '/api/compute/readiness', {}, admin=admin)
+   self.assertEqual({env['id']: env['discovery'] for env in result['environments']}, expected)
+   for env in result['environments']:
+    self.assertEqual(env['cuda'], expected[env['id']].get('observation', {}).get('cuda', {}))
+    self.assertEqual(env['scientific_status'], 'not_run')
+  self.assertEqual(store.db.total_changes, before)
+ def test_readiness_does_not_display_an_observation_with_a_foreign_payload_identity(self):
+  self.service.register_environment({**self.spec, 'id': 'selected'})
+  foreign = {'id': 'other', 'configuration': signature({key: self.spec[key] for key in ('executables', 'repositories', 'variables')}),
+             'observation': {'cuda': {'status': 'foreign'}}}
+  store = self.service.store
+  with store.database_access(), store.db:
+   store.db.execute('INSERT INTO objects (kind,id,data) VALUES (?,?,?)',
+                    ('environment-observation', 'selected', json.dumps(foreign)))
+  report = readiness(self.service)['environments'][0]
+  self.assertEqual(report['discovery'], {})
+  self.assertEqual(report['cuda'], {})
  def test_failed_discovery_is_explicit_no_environment_is_registered(self):
   with patch('studio_worker.compute.compute_setup.candidates',return_value=[str(self.python)]),patch('studio_worker.compute.compute_setup.native_paths',return_value={}),patch('studio_worker.compute.compute_setup.subprocess.run',side_effect=OSError('fixture')):
    result=discover(self.service,force=True)

@@ -6,6 +6,7 @@ import ts from 'typescript';
 import {taskWorkerSource,taskWorkerSettings,sameWorkerBinding} from "../../contracts/compute/task-worker-binding.mjs";
 
 import {deferred} from "../helpers/agent-hooks.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {createAgentResourceRouting} from '../../agent/sessions/resource-routing.mjs';
 const source=fs.readFileSync(new URL("../../desktop/main.mjs",import.meta.url),'utf8'),parsed=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
 let registration;const visit=node=>{if(ts.isExpressionStatement(node)&&ts.isCallExpression(node.expression)&&node.expression.expression.getText(parsed)==='handle'&&node.expression.arguments[0]?.text==='agent.connect')registration=node;node.forEachChild(visit);};visit(parsed);assert(registration);
@@ -21,6 +22,20 @@ test('explicit user tool repair only repairs provider on the verified original s
 for(const scenario of ['offline','wrong-binding','late-owner','late-source'])test('explicit repair refuses '+scenario+' without switching/starting compute or closing provider',{timeout:5000},async()=>{const f=verified();let pending;if(scenario==='offline')f.setStatus('disconnected');if(scenario==='wrong-binding')f.worker.identity={distribution:'Other',root:'/global-other'};if(scenario.startsWith('late-')){pending=deferred();f.readLater(()=>pending.promise);}const action=f.run({provider:'codex',repairTools:true});if(pending){if(scenario==='late-owner')f.switch();else f.changeSource();pending.resolve({status:'connected'});}await assert.rejects(action,/连接计算资源/);assert.deepEqual(f.calls,['worker.status']);});
 
 test('tool repair legacy locator uses verified original port and never global settings; missing receipt requires guide',{timeout:5000},async()=>{const f=verified();f.setTask({id:'flow',provider:'codex',threadId:'thread',deployment:{workerBinding:{distribution:'Fixture',root:'/original'}}});await assert.rejects(f.run({provider:'codex',repairTools:true}),/端口/);assert.deepEqual(f.calls,[]);f.calls.length=0;f.setReceipt({version:1,scope:taskTransportScope(f.task),root:'/original',port:9012,runtime:'/oldbundle',executionPolicy:'desktop-review-v1',checkedAt:1});await f.run({provider:'codex',repairTools:true});assert(!f.calls.includes('worker.connect'));assert(f.calls.includes('agents.disconnect:codex'));});
+
+test('4a4d9c2c: account repair uses the task receipt port and fails closed if the observed source differs',()=>checkGenerated(async ({integer,pick,index})=>{
+ const provider=pick(['codex','kimi','qwen','deepseek','compatible']),port=integer(10_000,60_000);
+ const f=verified();f.worker.connectionTarget.port=port;
+ f.setTask({id:`flow-${index}`,provider,threadId:`thread-${index}`,deployment:{workerBinding:{distribution:'Fixture',root:'/original'}}});
+ f.setReceipt({version:1,scope:taskTransportScope(f.task),root:'/original',port,runtime:'/original-bundle',executionPolicy:'desktop-review-v1',checkedAt:integer(1,1_000)});
+ await f.run({provider,repairTools:true});
+ assert.equal(f.target.workerPort,port);assert.equal(f.target.workerRoot,'/original');
+ assert.deepEqual(f.calls,['worker.status',`agents.disconnect:${provider}`,`agent.connect:${provider}`,'emit']);
+ f.calls.length=0;
+ if(pick([true,false]))f.worker.connectionTarget.port=port+1;else f.worker.identity.root='/another';
+ await assert.rejects(f.run({provider,repairTools:true}),/连接计算资源/);
+ assert.deepEqual(f.calls,['worker.status']);
+}));
 
 test('tool repair uses stronger verified task locator over unique stale lower port and rejects changed evidence',{timeout:5000},async()=>{const f=verified();f.worker.connectionTarget.port=8999;f.setTask({id:'flow',provider:'codex',threadId:'thread',deployment:{workerBinding:{distribution:'Fixture',root:'/original'}},authoring:{workerBinding:{distribution:'Fixture',root:'/original',port:8888}}});f.setReceipt({version:1,scope:taskTransportScope(f.task),root:'/original',port:8999,runtime:'/old',executionPolicy:'desktop-review-v1',checkedAt:1});await f.run({provider:'codex',repairTools:true});assert.equal(f.target.workerPort,8999);assert(!f.calls.includes('worker.connect'));f.calls.length=0;f.task.authoring.workerBinding.port=8887;await assert.rejects(f.run({provider:'codex',repairTools:true}),/连接计算资源/);assert(!f.calls.includes('agents.disconnect:codex'));});
 

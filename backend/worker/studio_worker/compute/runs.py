@@ -1,27 +1,19 @@
 """RunsMixin: implementation extracted from the legacy Service API."""
-from studio_worker.infrastructure.paths import WORKER_ROOT
-import base64
 from copy import deepcopy
-import io
-import zipfile
 import hashlib
 import json
 import os
 import re
 import secrets
 import shutil
-import subprocess
-import sys
-import threading
 import time
-from pathlib import Path
-from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES, SCIENTIFIC, process_env
-from studio_worker.infrastructure.run_state import RunIdempotencyConflict, RunRevisionConflict, require_run_revision
-from studio_worker.infrastructure.store import Store
-from studio_worker.compute.runtime_service import RuntimeServiceMixin
+from pathlib import Path, PurePosixPath
+from studio_worker.tools.adapters import Adapter
+from studio_worker.infrastructure.run_state import (RunIdempotencyConflict, RunRevisionConflict, has_observed_run_revision,
+                                                    require_run_revision, wire_run_revision)
 from studio_worker.compute.run_rejection import run_preflight
 from studio_worker.compute.local_resources import allocation, formal_check
-from studio_worker.infrastructure.util import alive, atomic_json, contained, digest, identity, leaf, run_json
+from studio_worker.infrastructure.util import atomic_json, contained, digest
 
 TERMINAL = ("succeeded", "failed", "cancelled")
 
@@ -42,7 +34,7 @@ def _reviewed_continuation(metadata, snapshots):
 
 
 class RunsMixin:
-    def prepare(self, spec, *, _workflow_context=None, _review=None, _resume_request_hash=None):
+    def prepare(self, spec, *, _workflow_context=None, _review=None, _resume=None):
         from studio_worker.compute.ssh_service import require_local_execution
         require_local_execution(self)
         spec = dict(spec)
@@ -57,6 +49,7 @@ class RunsMixin:
         if _review is not None:
             review_parent, review_changes, edit_hash = _review
             spec["revision_of"] = review_parent["id"]
+        resume_request_hash, resume_hashes = _resume if _resume is not None else (None, {})
         if set(spec) & {'studio_workflow_binding', 'workflow_execution_id', 'workflow_step_id', 'workflow_context', 'workflow_directory', '_workflow_context'}:
             raise PermissionError('Workflow run binding is worker-owned')
         if _workflow_context is not None:
@@ -81,7 +74,7 @@ class RunsMixin:
             previous = self.store.by_key(spec["project_id"], spec["idempotency_key"])
             if previous:
                 existing_resume = previous.get("resume_request_hash")
-                same_request = (existing_resume == _resume_request_hash if existing_resume and _resume_request_hash
+                same_request = (existing_resume == resume_request_hash if existing_resume and resume_request_hash
                                 else previous["request_hash"] == request_hash)
                 if not same_request:
                     raise RunIdempotencyConflict("Idempotency key already used for a different request")
@@ -151,8 +144,11 @@ class RunsMixin:
                                 "size": destination.stat().st_size}
                     if name in inherited_inputs and snapshot["sha256"] != inherited_inputs[name]["sha256"]:
                         raise ValueError("Reviewed input snapshot changed: " + name)
+                    if name in resume_hashes:
+                        expected, message = resume_hashes[name]
+                        if snapshot["sha256"] != expected:
+                            raise ValueError(message + ": " + name)
                     snapshots.append(snapshot)
-                    destination.chmod(0o444)
                 check_fresh_gpumd = spec["engine"] in ("gpumd.md", "gpumd.sampling") and not spec.get("parent_run")
                 input_contract = (Adapter(spec["engine"]).input_contract(spec, directory / "simulation")
                                   if spec["engine"] == "gpumd.neb" or check_fresh_gpumd else None)
@@ -174,10 +170,12 @@ class RunsMixin:
                     run.update(review_changes=review_changes, review_edit_hash=edit_hash)
                     if review_parent.get("continuation_metadata"):
                         run["continuation_metadata"] = _reviewed_continuation(review_parent["continuation_metadata"], snapshots)
-                if _resume_request_hash is not None:
-                    run["resume_request_hash"] = _resume_request_hash
+                if resume_request_hash is not None:
+                    run["resume_request_hash"] = resume_request_hash
                     if run["engine"] in ("gpumd.md", "gpumd.sampling"):
                         run["continuation_metadata"] = self._gpumd_continuation(run)
+                for snapshot in snapshots:
+                    (directory / "simulation" / snapshot["name"]).chmod(0o444)
                 atomic_json(directory / "reproduction.json", run)
                 if _review is None:
                     self.store.add_run(run)
@@ -195,6 +193,12 @@ class RunsMixin:
                 if _workflow_context is None and not persisted:
                     durable = self.store.by_key(spec["project_id"], spec["idempotency_key"])
                     if durable is None or durable["id"] != identifier:
+                        if os.name == "nt":
+                            # Windows cannot unlink read-only files, even in a discarded candidate.
+                            for snapshot in snapshots:
+                                path = directory / "simulation" / snapshot["name"]
+                                if path.is_file() and path.resolve() == path:
+                                    path.chmod(0o644)
                         shutil.rmtree(directory)
                 raise
 
@@ -330,7 +334,7 @@ class RunsMixin:
             require_local_execution(self)
             run = self.store.run(identifier)
             self.authorize(run)
-            if run.get("superseded_by") and expected_revision is not None:
+            if run.get("superseded_by") and has_observed_run_revision(expected_revision):
                 raise RunRevisionConflict("This run was superseded; review the current draft")
             if run["status"] in ("queued", "running", "unknown", *TERMINAL):
                 return run
@@ -362,7 +366,7 @@ class RunsMixin:
         except Exception as exc:
             with run_preflight(), self.store.lock:
                 current = self.store.run(identifier)
-                require_run_revision(current, run.get("action_revision", 0))
+                require_run_revision(current, wire_run_revision(run.get("action_revision", 0)))
                 if current["status"] in ("draft", "ready"):
                     self.store.update(current, execution_check={"status":"failed", "required":True,
                                                                "message":str(exc), "checked_at":time.time()})
@@ -370,7 +374,7 @@ class RunsMixin:
         with self.store.lock:
             with run_preflight():
                 current = self.store.run(identifier)
-                require_run_revision(current, run.get("action_revision", 0))
+                require_run_revision(current, wire_run_revision(run.get("action_revision", 0)))
                 if current.get('studio_workflow_binding'):
                     from studio_worker.workspace.tool_workflows import assert_bound_run
                     assert_bound_run(self, current, workflow_context, 'submitting')
@@ -385,8 +389,8 @@ class RunsMixin:
                 self.authorize(run, execution=False)
                 if run.get("cancel_requested"):
                     previous = run.get("cancellation") or {}
-                    if (expected_revision is None or previous.get("signal_sent") is not False or
-                            previous.get("requested_revision") == expected_revision or
+                    if (not has_observed_run_revision(expected_revision) or previous.get("signal_sent") is not False or
+                            wire_run_revision(previous.get("requested_revision")) == expected_revision or
                             run.get("launch_claim") or run["status"] in TERMINAL):
                         return run
                 require_run_revision(run, expected_revision)
@@ -434,6 +438,8 @@ class RunsMixin:
                 # Once committed terminal, any late supervisor is fenced out.
                 self.store.db.execute("BEGIN IMMEDIATE")
                 run = self.store.run(identifier)
+                # Project authorization may have changed during the initial observation.
+                self.authorize(run, execution=False)
                 if run["status"] in TERMINAL:
                     self.store.db.commit()
                     return run
@@ -486,8 +492,11 @@ class RunsMixin:
             require_run_revision(run, expected_revision)
             if run["status"] not in TERMINAL or run.get("superseded_by"):
                 raise ValueError("A continuation requires a terminal parent")
-        inputs = {x["name"]:str(Path(run["directory"])/"simulation"/x["name"]) for x in run["snapshots"]}
-        results = Path(run["directory"])/"results"
+        directory = Path(run["directory"])
+        inherited_paths = {item["name"]: str(directory / "simulation" / item["name"]) for item in run["snapshots"]}
+        inputs = dict(inherited_paths)
+        results = directory / "results"
+        paired_hashes = {}
         names = parameters.get("checkpoint_files", [])
         for name in names:
             self.input_name(name)
@@ -527,14 +536,16 @@ class RunsMixin:
                 manifest_name = parameters.get("paired_manifest")
                 if manifest_name not in names:
                     raise ValueError("Explicit paired_manifest required")
-                manifest = json.loads((results/manifest_name).read_text())
+                manifest_bytes = Path(inputs[manifest_name]).read_bytes()
+                manifest = json.loads(manifest_bytes)
                 if manifest.get("schema") != "pydyn-pygas-pair-v1":
                     raise ValueError("Unknown paired checkpoint schema")
+                paired_hashes[manifest_name] = hashlib.sha256(manifest_bytes).hexdigest()
                 for entry in manifest["files"].values():
-                    name = str(Path(manifest_name).parent/entry["path"])
+                    name = str(PurePosixPath(manifest_name).parent / entry["path"])
                     self.input_name(name)
                     target = contained(results/name,[results])
-                    if digest(target) != entry["sha256"]:
+                    if paired_hashes.setdefault(name, entry["sha256"]) != entry["sha256"]:
                         raise ValueError("Paired checkpoint hash mismatch")
                     inputs[name] = str(target)
         else:
@@ -551,4 +562,9 @@ class RunsMixin:
                     child_parameters[group].pop(derived_field, None)
         spec.update(inputs=inputs,parameters=child_parameters,
             parent_run=run["id"],name=run["name"]+" → continuation",idempotency_key=key)
-        return self.prepare(spec, _resume_request_hash=resume_request_hash)
+        resume_hashes = {
+            item["name"]: (item["sha256"], "Inherited continuation input snapshot changed")
+            for item in run["snapshots"] if inputs.get(item["name"]) == inherited_paths[item["name"]]
+        }
+        resume_hashes.update((name, (expected, "Paired checkpoint hash mismatch")) for name, expected in paired_hashes.items())
+        return self.prepare(spec, _resume=(resume_request_hash, resume_hashes))

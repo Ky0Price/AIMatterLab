@@ -6,6 +6,7 @@ import {managedProjectAccess} from '../../backend/main/compute/managed-project-a
 import {resourceFingerprint} from '../../backend/main/compute/managed-compute-aliases.mjs';
 import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools.mjs';
 import {toolFailure,toolValueResult} from '../../agent/tools/tool-failure.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function fixture(t,{serviceReady=true,selectionCatalog}={}) {
  const profiles=new Map(),states=new Map(),shells=new Map(),store=new Map(),calls=[],shellRequests=[],cancelled=new Set(),control={};
@@ -141,6 +142,25 @@ test('checking a compute environment offers its sole candidate and a confirmed s
  assert((await acquire()).terminal.sessionId);
  assert.equal((await acquire()).reused,true);
  assert.equal(f.shellRequests.filter(call=>call.op==='open').length,1);
+});
+
+test('382181f4: the compute picker omits each resource explicitly excluded in the current chat',async t=>{
+ const f=fixture(t);
+ const resources=await Promise.all(['计算甲','计算乙','计算丙'].map(async (name,index)=>({name,id:await f.host('picker-'+index,name)})));
+ return checkGenerated(async ({index,pick})=>{
+  const excluded=pick(resources);
+  const scope={...f.scope,threadId:'picker-'+index};
+  const access=pick(['terminal','service']);
+  f.speak('请查看集群队列。不要使用「'+excluded.name+'」',scope);
+  await f.gateway.call('list_compute_resources',{},scope);
+  const acquire=()=>f.gateway.call('acquire_compute_resource',{alias:'cluster',access},scope);
+  const receipt=await acquire();
+  assert.equal(receipt.status,'choice_required');
+  assert.deepEqual(receipt.candidates.map(candidate=>candidate.resourceId).sort(),resources.filter(row=>row!==excluded).map(row=>row.id).sort());
+  assert.deepEqual(await acquire(),receipt);
+  assert.equal(f.shellRequests.length,0);
+  assert.equal(f.calls.length,0);
+ });
 });
 
 test('ordinary dialog answers bind the displayed name and ID to the inventory from the same turn',async t=>{

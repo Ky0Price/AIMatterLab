@@ -8,6 +8,9 @@ export function reviseShell(graph) {
     return 'frontend/app/App.tsx:'+(i+1);
   };
   const state = id => graph.states.find(s=>s.id===id);
+  const setupAccount=state('setup.account'),modelEdit=state('app.modelEdit');
+  setupAccount.see='当前服务商的配置及错误。账号已配置、没有未保存修改且没有待处理操作时，底部的「完成」在深浅主题切换时保持可读。';
+  modelEdit.can='编辑服务和模型，保存配置或单独测试模型。弹窗内完成配置后，可用底部的「完成」退出。';
   const shell=state('app.shell'),home=state('app.home'),commands=state('app.commands'),tools=state('app.tools');
   const toggle=at('data-testid="toggle-navigation"'),dock=at('data-testid="toggle-bottom-panel"');
   shell.see = '标题栏、当前工作区、主导航、助手与底部面板。宽窗可用固定在标题栏的同一按钮收放导航。';

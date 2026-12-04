@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {assetHarness,deferred} from '../helpers/asset-hooks.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function setup(){const pending=[];const h=assetHarness({override:call=>{const gate=deferred();pending.push({...gate,call});return gate.promise;}});h.change('asset-environment','env-a');h.change('asset-path','/inputs/a.xyz');return {h,pending};}
 const result=value=>({n_atoms:value,positions:[[0,0,0]],symbols:['Cu'],cell:[]});
@@ -47,6 +48,26 @@ test('file picker response does not replace a path edited while the picker was o
 test('returning to the original input identity does not revive its abandoned preview request',async()=>{
  const {h,pending}=setup();try{await h.flush();h.byId('asset-preview').props.onClick();h.change('asset-path','/inputs/b.xyz');h.change('asset-path','/inputs/a.xyz');h.byId('asset-preview').props.onClick();pending[0].resolve(result(1));await h.flush();assert(!h.all().some(node=>node.type==='Structure'));assert(h.byId('asset-preview').props.disabled);pending[1].resolve(result(2));await h.flush();assert.equal(h.find(node=>node.type==='Structure').props.data.n_atoms,2);}finally{h.unmount();}
 });
+
+test('f507a4b7: an asset preview failure stays local and explicit retry preserves the path and frame',()=>checkGenerated(async ({integer,pick,index})=>{
+ const pending=[],path=`/workspace/${pick(['materials','含空格 directory'])}/file-${index}.xyz`;
+ const frame=integer(0,30),environment=pick(['env-a','env-b']);
+ const h=assetHarness({override:call=>{const gate=deferred();pending.push({...gate,call});return gate.promise;}});
+ try{
+  h.change('asset-environment',environment);h.change('asset-path',path);h.change('asset-frame',String(frame));await h.flush();
+  h.byId('asset-preview').props.onClick();pending[0].reject(Error(`Fixture preview-${index} unavailable`));await h.flush();
+  assert.deepEqual(h.errors,[]);
+  const retry=h.byId('asset-preview');
+  assert.match(h.text(h.find(node=>node.props?.id===retry.props['aria-describedby'])),/Fixture preview-/);
+  assert.equal(h.byId('asset-path').props.value,path);assert.equal(h.byId('asset-frame').props.value,frame);
+  assert.equal(pending.length,1);assert.equal(retry.props.disabled,false);
+  retry.props.onClick();pending[1].resolve(result(index+1));await h.flush();
+  const request={method:'POST',target:'/api/inspect',data:{project_id:'project-a',environment_id:environment,path,kind:'structure',frame}};
+  assert.deepEqual(h.calls.map(call=>call.data),[request,request]);
+  assert.equal(h.find(node=>node.type==='Structure').props.data.n_atoms,index+1);
+  assert.deepEqual(h.saved,[]);assert.deepEqual(h.toasts,[]);
+ }finally{h.unmount();}
+}));
 
 test('current inspection errors are visible and a manual retry can succeed',async()=>{
  const {h,pending}=setup();

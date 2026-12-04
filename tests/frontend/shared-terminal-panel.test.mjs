@@ -1,5 +1,5 @@
 import * as humanInput from '../../frontend/features/terminal/human-input.mjs';
-import {loadOperationDiagnostics} from '../helpers/frontend-component-loader.mjs';
+import {fixtureStateHooks,loadOperationDiagnostics} from '../helpers/frontend-component-loader.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import ts from 'typescript';import {randomUUID}from'node:crypto';
 const compiled=ts.transpileModule(fs.readFileSync(new URL("../../frontend/features/terminal/SharedTerminalPanel.tsx",import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const presentation={exports:{}};new Function('module','exports',ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/terminal/ssh-service-presentation.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(presentation,presentation.exports);
@@ -10,8 +10,7 @@ const session=(id='owned')=>({sessionId:id,name:id,kind:'local',mode:'interactiv
 function harness({request={nonce:'first',kind:'local',mode:'interactive'},override}={}){
  const hooks=[],effects=[],calls=[],errors=[],views=[],timers=new Map(),timeouts=[],observers=[],events=new Map(),sessions=new Map();let cursor=0,tree,dirty=false,disposed=false,font=13,fits=0,nextTimer=0;
  const props={visible:true,canShare:true,request,onError:e=>errors.push(e)};
- const useState=initial=>{const i=cursor++;if(!hooks[i])hooks[i]={value:typeof initial==='function'?initial():initial};return[hooks[i].value,next=>{const value=typeof next==='function'?next(hooks[i].value):next;if(!Object.is(value,hooks[i].value)){hooks[i].value=value;dirty=true;}}];};
- const useRef=initial=>{const i=cursor++;return hooks[i]??(hooks[i]={current:initial});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;});
  const useEffect=(fn,deps)=>{const i=cursor++,prior=hooks[i];if(!prior||deps.some((v,j)=>!Object.is(v,prior.deps[j]))){const slot={deps,cleanup:prior?.cleanup};hooks[i]=slot;effects.push(()=>{slot.cleanup?.();slot.cleanup=fn();});}};
  class Terminal{element={remove:()=>{this.detached=true;}};constructor(value){this.options=value;this.writes=[];this.cols=100;this.rows=30;views.push(this);}loadAddon(addon){this.addon=addon;}open(){timeouts.push(()=>assert(!this.disposed,'Queued xterm viewport initialization requires a live renderer'));}focus(){}write(v){this.writes.push(v);}onData(fn){this.input=fn;return{dispose(){}};}dispose(){this.disposed=true;this.addon.disposed=true;}}
  class FitAddon{fit(){assert(!this.disposed,'Fit cannot run after disposal');fits++;}}

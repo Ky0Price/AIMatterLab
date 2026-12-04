@@ -55,7 +55,7 @@
 
 ## Windows 图标
 
-2026-11-14 的 Windows x64 重打包使用[深紫底双峰 ICO](../../build/icon.ico)。Windows 打包配置将它嵌入便携启动器和桌面主程序。完整图标版存放在 `release/v0.1.0-dark-icon/`，包含便携 EXE、Windows ZIP 和对应的 `SHA256SUMS.txt`。
+2026-11-14 的 Windows x64 重打包使用[深紫底双峰 ICO](../design/brand/horizon-am/AIMatterLab-dark.ico)。Windows 打包配置将它嵌入便携启动器和桌面主程序。完整图标版存放在 `release/v0.1.0-dark-icon/`，包含便携 EXE、Windows ZIP 和对应的 `SHA256SUMS.txt`。
 
 | 状态 | 本次范围与结果 |
 | --- | --- |

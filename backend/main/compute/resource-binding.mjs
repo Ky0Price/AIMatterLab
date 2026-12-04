@@ -1,3 +1,4 @@
+import {hasRequestFields} from '../../../contracts/request-fields.mjs';
 /** Selected SSH resource reference; terminal authority and worker facts stay separate. */
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
@@ -5,7 +6,7 @@ import {isDeepStrictEqual as equal} from 'node:util';
 const KIND='compute-resource-selection',KEY='active';
 const object=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(value);
-function exact(value,keys){if(!object(value)||Object.keys(value).some(key=>!keys.includes(key))||keys.some(key=>!Object.hasOwn(value,key)))throw Error('compute_resource_invalid_request');}
+function exact(value,keys){if(!hasRequestFields(value,keys))throw Error('compute_resource_invalid_request');}
 function reference(value){return object(value)&&value.schemaVersion===1&&id(value.selectionId)&&value.kind==='ssh-terminal'&&id(value.profileId)&&Number.isSafeInteger(value.profileVersion)&&value.profileVersion>0&&id(value.sessionId);}
 function connectionReference(value){return object(value)&&value.schemaVersion===2&&id(value.selectionId)&&value.kind==='ssh-connection'&&id(value.connectionId)&&id(value.profileId)&&Number.isSafeInteger(value.profileVersion)&&value.profileVersion>0;}
 const empty=()=>({schemaVersion:1,selectionId:null,kind:null,profileId:null,profileVersion:null,sessionId:null,status:'none',operator:'unknown',processStatus:'unknown',alive:null,agentReady:false,reason:null,authentication:'not_observed',managedRuns:false});

@@ -12,6 +12,19 @@ def current_rows(service):
  return [row for row in rows if not(not row.get('versioned_copy')and row.get('source_project_id')==row['project_id']and(row['entry_id'],row['workspace_id'],row['project_id'])in direct)]
 
 
+def private_copy_rows(rows, local_paths, runs, root):
+    """Rows whose owned project/run directories or exact paths the copy selects."""
+    selected = []
+    for row in rows:
+        own = Path(root) / 'projects' / str(row['project_id']) / 'inputs'
+        directories = [own, *[Path(run['directory']) for run in runs if run['project_id'] == row['project_id']]]
+        exact = {Path(value).resolve() for value in row.get('paths', [])}
+        if any(source in exact or any(source == base or base in source.parents for base in directories)
+               for source in local_paths):
+            selected.append(row)
+    return selected
+
+
 def versions_for(service,paths):
  sources=[Path(value).expanduser().resolve()for value in paths];result=[];rows=current_rows(service)
  for source in sources:
@@ -35,12 +48,8 @@ def versions_for(service,paths):
 def propagate(service,paths,target_project):
  rows=current_rows(service)
  if not rows:return []
- sources=[Path(value).expanduser().resolve()for value in paths];runs=service.store.runs();selected=[]
- for row in rows:
-  own=service.root/'projects'/row['project_id']/'inputs'
-  directories=[own,*[Path(run['directory'])for run in runs if run['project_id']==row['project_id']]]
-  exact={Path(value).resolve()for value in row.get('paths',[])}
-  if any(source in exact or any(source==base or base in source.parents for base in directories)for source in sources):selected.append(row)
+ sources=[Path(value).expanduser().resolve()for value in paths]
+ selected=private_copy_rows(rows,sources,service.store.runs(),service.root)
  # Persist BEFORE copying any bytes. Keep these records if a later prepare fails.
  versions=versions_for(service,paths)
  for row in selected:

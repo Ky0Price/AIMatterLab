@@ -2,6 +2,7 @@
 import base64
 from copy import deepcopy
 import hashlib
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ from linux_capabilities import fixture_ssh_identity, workspace_isolation_limitat
 
 from studio_worker.compute.service import Service
 from studio_worker.compute.ssh_service import scheduler_profile
-from studio_worker.tools.resource_tools import SETUP, execution_skill, resolve_invocation
+from studio_worker.tools.resource_tools import SETUP, ResourceTools, execution_skill, resolve_invocation
 from studio_worker.tools import resource_tool_git
 from studio_worker.tools.resource_tool_manifest import file_receipt
 from studio_worker.transport.routes import dispatch
@@ -250,6 +251,64 @@ printf '%s;fixture\\n' "$$"
         self.assertEqual(failed['status'],'failed',failed)
         self.assertEqual(failed['test']['outputs']['report']['checks']['contains'],'failed')
         self.assertEqual(self.submission_count(),2)
+
+    def test_reused_tests_keep_the_original_output_digest_even_if_replacements_pass(self):
+        script = self.root/'evidence-source.sh'
+        script.write_bytes(self.script)
+        cases = product((False, True), ('original', 'different_valid', 'different_invalid', 'legacy_receipt', 'later_edit'))
+        for index, (explicit, output) in enumerate(cases):
+            with self.subTest(explicit=explicit, output=output):
+                definition = {**self.definition, 'version':f'1.{index}',
+                              'source':{'kind':'installed','executable':str(script)}}
+                first = self.plan('custom', definition, f'evidence-original-{index}')
+                first_count = self.submission_count()
+                self.start(first)
+                active = self.wait_for_activation(first)
+                self.assertEqual(active['status'], 'active', active)
+                self.assertEqual(self.submission_count(), first_count + 1)
+                original = active['test']
+                report = Path(original['directory'])/'simulation'/'report.json'
+                original_bytes = report.read_bytes()
+                self.assertEqual(original['outputs']['report']['sha256'], sha(original_bytes))
+                replacement = b'{"result":"ok","later_edit":1}\n'
+                changed = {
+                    'original':original_bytes,
+                    'different_valid':replacement,
+                    'different_invalid':b'{"result":"invalid","later_edit":1}\n',
+                    'legacy_receipt':original_bytes,
+                    'later_edit':original_bytes,
+                }[output]
+                report.write_bytes(changed)
+                historical = original
+                if output == 'legacy_receipt':
+                    record = self.service.store.get(SETUP, first['id'])
+                    historical = {key:value for key,value in original.items() if key != 'outputs'}
+                    self.service.store.put(SETUP, {**record, 'test':historical})
+                choice = {'prior_run_id':original['run_id']} if explicit else {}
+                second = self.plan('custom', definition, f'evidence-reuse-{index}', **choice)
+                edit_seen = []
+                read_outputs = ResourceTools._used_outputs
+
+                def read_then_edit(tools, current, run):
+                    results = read_outputs(tools, current, run)
+                    if (output == 'later_edit' and not edit_seen and current['id'] == second['id'] and
+                            run['id'] == original['run_id']):
+                        report.write_bytes(replacement)
+                        edit_seen.append(run['id'])
+                    return results
+
+                with patch.object(ResourceTools, '_used_outputs', read_then_edit):
+                    self.start(second)
+                    finished = self.wait_for_activation(second)
+                self.assertEqual(finished['status'], 'active', finished)
+                test = finished['test']
+                reused = output in ('original', 'later_edit')
+                self.assertEqual(edit_seen, [original['run_id']] if output == 'later_edit' else [])
+                self.assertEqual((test['reused'], test['run_id'] == original['run_id']), (reused, reused))
+                self.assertEqual(test['outputs'], original['outputs'])
+                self.assertEqual(report.read_bytes(), replacement if output == 'later_edit' else changed)
+                self.assertEqual(self.submission_count(), first_count + 1 + (not reused))
+                self.assertEqual(self.call('status', self.ref(first))['test'], historical)
 
     def test_release_fallback_resumes_partial_and_activates(self):
         definition=deepcopy(self.definition)

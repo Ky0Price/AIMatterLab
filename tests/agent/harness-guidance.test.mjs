@@ -10,6 +10,7 @@ import {AgentHub} from '../../agent/providers/agent-hub.mjs';
 import {ScientificSkillRouter} from '../../agent/skills/scientific-skill-router.mjs';
 import {ScientificSkills} from '../../agent/skills/scientific-skills.mjs';
 import {fileURLToPath} from 'node:url';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 // The shipped 0.2.7 runtime guide, independent of future edits to the current guide.
 const runtimeGuide027=[
@@ -83,6 +84,23 @@ test('ACP profiles deliver the same bounded AIMatterLab core and progressive ski
   assert.equal(qwen.args[qwen.args.indexOf('--append-system-prompt')+1],STUDIO_INSTRUCTIONS);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('db0ee6ce: upgrading an installed workspace reads its owner notes once beneath the current guide',t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'studio-historical-guide-upgrade-'));
+ t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+ const file=path.join(directory,'AGENTS.md');
+ const guide012=fs.readFileSync(new URL('../fixtures/workspace-guide-v0.1.12.md',import.meta.url),'utf8').replaceAll('\r\n','\n').trim();
+ const guide011=guide012.slice(0,guide012.lastIndexOf('\n\n'));
+ const stock=fs.readFileSync(new URL('../../installation/workspace-guide.md',import.meta.url),'utf8').replaceAll('\r\n','\n').trim();
+ return checkGenerated(({index,pick})=>{
+  const guide=pick([guide011,stock]),notes='Owner diffraction notes '+index+'\n\n    Keep this example indented.';
+  const text=[guide,notes].join('\n\n').replaceAll('\n',pick(['\n','\r\n']));
+  fs.writeFileSync(file,text);
+  assert.equal(workspaceAgentInstructions({directory}),STUDIO_INSTRUCTIONS+'\n\n## Local workspace AGENTS.md\n\n'+notes);
+  assert.equal(fs.readFileSync(file,'utf8'),text);
+ });
+});
+
 test('the installed workspace contributes its own short index once and falls back safely',t=>{
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-workspace-index-'));
  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));

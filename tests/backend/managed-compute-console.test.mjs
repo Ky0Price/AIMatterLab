@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createManagedComputeConsole} from '../../backend/main/compute/managed-compute-console.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const profile = (id,kind='ssh') => ({id,kind,name:'Resource '+id,version:1,host:id+'.invalid',port:22,mode:'interactive'});
 const local = {...profile('L','wsl'),port:8790,distribution:'Fixture',root:'~/fixture-worker'};
@@ -12,7 +13,7 @@ const channel = (id,provider,options={}) => ({...entry(id),provider,threadId:'sa
   sessionId:'shell-'+provider+'-'+id,status:'assigned',serviceOnly:false,busy:false,expired:false,...options});
 const independent = {profileId:'L',profileVersion:1,kind:'wsl',resourceId:'wsl:L',generation:'local-generation',serviceStatus:'ready'};
 
-function fixture(worker) {
+function fixture(worker,{realElapsed=false}={}) {
   const model = {entries:[entry('A',{generation:'private-1',serviceStatus:'ready'}),entry('B')],
     channels:[channel('A','codex',{projectId:'fixture-project'}),channel('A','deepseek',{serviceOnly:true,sessionId:null}),
       channel('B','codex',{busy:true}),channel('B','qwen',{status:'preparing',sessionId:null})]};
@@ -43,6 +44,7 @@ function fixture(worker) {
     records:{conversations:()=>['codex','deepseek','kimi','qwen'].map(provider=>({id:provider+':same-thread',provider,threadId:'same-thread',name:provider+' conversation',projectId:null}))},
     catalog:{list:key=>key==='workspace-index'?[{id:'fixture-project',name:'Original project'}]:[]},registration:{read:()=>({status:'unconfigured'})},worker,
     async closeSsh(target){current.calls.push(['disconnect',target]);return {status:'closed',closed:true};},notify:()=>{},now:()=>current.now,
+    ...realElapsed?{}:{monotonicNow:()=>current.elapsed??current.now},
     async readLocal(target){current.calls.push(['probe local',target]);return {status:'connected',connection:{health:{name:'gpu-sampling-studio',root:'/fixture/worker',runtime:'/fixture/runtime',execution_policy:'desktop-review-v1'}}};}
   });
   return {api,current,model,resource:id=>api.snapshot().resources.find(row=>row.profileId===id)};
@@ -99,6 +101,57 @@ test('negative or expired evidence does not promote cached transport, channel or
   assert.equal(resource('A').capacity,null);
 });
 
+test('elapsed observation freshness is independent of system-clock adjustments',async t=>{
+  for(const elapsed of [0,45000,45001,120000])for(const adjustment of [-3600000,0,3600000]){
+    await t.test(`${elapsed}ms elapsed, ${adjustment}ms wall adjustment`,async()=>{
+      const health={name:'gpu-sampling-studio',execution_policy:'desktop-review-v1',root:'/fixture/foreground',runtime:'/fixture/runtime'};
+      const worker={identity:{distribution:'Independent',root:health.root},connection:{health},connectionEpoch:1,
+        connectionTarget:{port:9090},forward:async()=>({status:200,data:health})};
+      const {api,current,model,resource}=fixture(worker);
+      model.entries.push(independent);
+      model.channels.push({...independent,provider:'qwen',threadId:'same-thread',status:'assigned',leaseId:'local-qwen',serviceOnly:true,sessionId:null,busy:false});
+      current.elapsed=1000;
+      const observedAt=current.now;
+      await api.refresh();
+      assert.equal(resource('A').master.status,'online');
+      assert.equal(resource('L').channels[0].status,'assigned');
+      assert.equal(api.snapshot().foregroundLocal.service.status,'online');
+
+      current.elapsed+=elapsed;
+      current.now+=elapsed+adjustment;
+      const expected=elapsed<=45000?'online':'unknown';
+      const assigned=expected==='online'?'assigned':'unknown';
+      const a=resource('A'),wsl=resource('L'),foreground=api.snapshot().foregroundLocal;
+      assert.equal(a.master.checkedAt,observedAt);
+      assert.equal(a.master.status,expected);
+      assert.equal(a.service.status,expected);
+      assert.equal(a.canDisconnect,expected==='online');
+      assert.equal(a.terminals[0].status,expected);
+      assert(a.channels.every(channel=>channel.status===assigned));
+      assert.equal(wsl.service.status,expected);
+      assert.equal(wsl.channels[0].status,assigned);
+      assert.equal(foreground.service.status,expected);
+      assert.equal(foreground.service.checkedAt,observedAt);
+      assert.deepEqual(current.calls,[['inventory']]);
+
+      await api.refresh();
+      const refreshed=resource('A');
+      assert.equal(refreshed.master.status,'online');
+      assert.equal(refreshed.master.checkedAt,current.now);
+      assert.equal(api.snapshot().foregroundLocal.service.status,'online');
+    });
+  }
+});
+
+test('the actual process clock still accepts a fresh observation after a wall-time jump',async()=>{
+  const {api,current,resource}=fixture(undefined,{realElapsed:true});
+  const observedAt=current.now;
+  await api.refresh();
+  current.now+=3600000;
+  const master=resource('A').master;
+  assert.deepEqual(master,{status:'online',checkedAt:observedAt});
+});
+
 test('a listed SSH master awaiting a control reply keeps dependent observations unconfirmed',async()=>{
   const {api,current,resource}=fixture();
   await api.refresh();
@@ -120,6 +173,21 @@ test('a listed SSH master awaiting a control reply keeps dependent observations 
   await api.refresh();
   assert.equal(resource('A').master.status,'lost');
 });
+
+test('c5a08aed: a missing SSH control proof leaves the selected connection unconfirmed while other connections stay usable',()=>checkGenerated(async ({integer,pick})=>{
+ const {api,current,resource}=fixture(),[first,other]=current.broker.connections;
+ await api.refresh();assert.equal(resource('A').master.status,'online');
+ const scenario=pick(['pending-row','partial-inventory','close-unconfirmed']);
+ if(scenario==='pending-row')current.broker.connections=[{...first,verified:false,verificationPending:true},other];
+ if(scenario==='partial-inventory')current.broker={...current.broker,complete:false,connections:[other]};
+ if(scenario==='close-unconfirmed')current.broker.connections=[{...first,status:'unavailable',authentication:'lost',closeUnconfirmed:true},other];
+ for(let count=0,checks=integer(1,4);count<checks;count++)await api.refresh();
+ const uncertain=resource('A');assert.equal(uncertain.master.status,'unknown');assert.equal(uncertain.service.status,'unknown');
+ assert(uncertain.channels.every(row=>row.status==='unknown'));
+ assert.equal(resource('B').master.status,'online');assert(current.calls.every(call=>call[0]==='inventory'));
+ current.broker={...current.broker,complete:true,connections:[first,other]};
+ await api.refresh();assert.equal(resource('A').master.status,'online');assert.equal(resource('A').service.status,'online');
+}));
 
 test('a control failure while checking the SSH service is inconclusive even when the master is online',async()=>{
   const {api,current,resource}=fixture();

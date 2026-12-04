@@ -1,4 +1,4 @@
-import {frontendComponentLoader,loadFrontendI18n} from '../helpers/frontend-component-loader.mjs';
+import {fixtureStateHooks,frontendComponentLoader,loadFrontendI18n,fixtureTreeNodes as all,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
 import __node_test, {describe as __describe} from 'node:test';
 import {frontendSource} from "../helpers/frontend-source-paths.mjs";
 import assert from "node:assert/strict";
@@ -118,17 +118,14 @@ const report=(available=true,engine='pydyn.md')=>({scope:{engine},cuda_available
 function deferred(){let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};}
 function harness({probe=()=>report(),runtimeGuide=({environment_id,engine})=>({status:'not_run',environment_id,engine,reason:'No observed runtime guide'}),readiness={environments:[],clusters:[]}}={}){
  const hooks=[],pending=[],calls=[],errors=[];let cursor=0,dirty=false,tree,props={worker:true,workerGeneration:0,environments:[structuredClone(environment)],onRefresh(){},onConnect(){},onManual(){},onAgent(){},onCluster(){},onError:error=>errors.push(String(error))};
- const useState=initial=>{const i=cursor++;if(!hooks[i])hooks[i]={value:typeof initial==='function'?initial():initial};return [hooks[i].value,next=>{const value=typeof next==='function'?next(hooks[i].value):next;if(!Object.is(value,hooks[i].value)){hooks[i].value=value;dirty=true;}}];};
- const useRef=initial=>{const i=cursor++;return hooks[i]??(hooks[i]={current:initial});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;});
  const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j]))){const value={deps,cleanup:old?.cleanup};hooks[i]=value;pending.push(()=>{value.cleanup?.();value.cleanup=fn();});}};
  const api=async(method,target,data)=>{calls.push({method,target,data});if(target==='/api/compute/readiness')return readiness;if(target==='/api/environments/drafts')return [];if(target==='/api/probe')return probe(data);if(target==='/api/runtime-guide')return runtimeGuide(data);throw Error('Unexpected fixture request');};
  const require=name=>{if(name==='react')return {useState,useRef,useEffect};if(name==='react/jsx-runtime')return {jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};if(["../../api/worker","../../api/studio","../../ui/presentation/engines"].includes(name))return {api,invoke:()=>{throw Error('No compute setup authorized');},engines:[['pydyn.md','PyDyn MD'],['gpumd.md','GPUMD MD']]};if(name==="../../ui/i18n")return {t:value=>value};return new Proxy({},{get:(_target,key)=>String(key)});};
  const module={exports:{}};new Function('require','module','exports','window','setInterval','clearInterval',compiled)(require,module,module.exports,{studio:{onEvent:()=>()=>{}}},()=>1,()=>{});
  function render(changes={}){props={...props,...changes};cursor=0;dirty=false;tree=module.exports.default(props);}
  async function flush(){for(let i=0;i<12;i++){while(pending.length)pending.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty)render();}}
- function all(node){if(Array.isArray(node))return node.flatMap(all);return !node||typeof node!=='object'?[]:[node,...all(node.props?.children)];}
  function find(predicate,root=tree){const found=all(root).find(predicate);if(!found)throw Error('Component fixture node not found');return found;}
- function text(node){if(Array.isArray(node))return node.map(text).join('');return node===null||node===undefined||typeof node==='boolean'?'':typeof node==='object'?text(node.props?.children):String(node);}
  const badge=()=>text(find(node=>node.props?.className==='tag',find(node=>node.props?.className==='compute-env-list')));
  const summary=()=>text(find(node=>node.props?.className==='compute-summary'));
  function check(count=1){const click=find(node=>node.type==='button'&&text(node)==='检查依赖与 GPU').props.onClick;for(let i=0;i<count;i++)click();render();}

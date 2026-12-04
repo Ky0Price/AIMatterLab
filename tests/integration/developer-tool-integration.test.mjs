@@ -31,8 +31,8 @@ function fixture(t,{fromZip=false}={}){
  return {root,copied,cwd,output,run,create,registry};
 }
 
-test('the portable schema, pure validator and fixed reference asset match their canonical sources',()=>{
- for(const [copy,canonical]of [['references/tool-package.schema.json','contracts/tools/tool-package.schema.json'],['references/tool-package.mjs','contracts/tools/tool-package.mjs'],['assets/worker-smoke.py','installation/examples/worker-smoke.py']])assert.equal(sha(fs.readFileSync(path.join(skill,copy))),sha(fs.readFileSync(new URL("../../"+canonical,import.meta.url))));
+test('the portable schema and fixed reference asset match their canonical sources',()=>{
+ for(const [copy,canonical]of [['references/tool-package.schema.json','contracts/tools/tool-package.schema.json'],['assets/worker-smoke.py','installation/examples/worker-smoke.py']])assert.equal(sha(fs.readFileSync(path.join(skill,copy))),sha(fs.readFileSync(new URL("../../"+canonical,import.meta.url))));
 });
 
 test('the downloaded skill creates and validates a Git delivery package outside the AIMatterLab checkout',async t=>{

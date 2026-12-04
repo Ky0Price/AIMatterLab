@@ -1,3 +1,4 @@
+import {hasRequestFields} from '../../../contracts/request-fields.mjs';
 import {managedResourceTools} from '../../../contracts/agent/managed-compute-capabilities.mjs';
 import {randomUUID} from 'node:crypto';
 import {schedulerInspectionPath,schedulerObservation} from '../../../contracts/compute/scheduler-observation.mjs';
@@ -46,7 +47,7 @@ const runMutations=new Map([
 ]);
 
 function exact(value,keys,required=[]){
- if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key))||required.some(key=>!Object.hasOwn(value,key)))fail('managed_compute_invalid_request');
+ if(!hasRequestFields(value,keys,required))fail('managed_compute_invalid_request');
 }
 const tools=managedResourceTools(sharedTerminalTools);
 
@@ -442,7 +443,11 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
  function terminalPolicyGuard(scope,resource){
   const revision=terminalPolicyRevision(scope,resource);
   const workspaceId=resource.workspaceRegistration?.workspaceId,modeRevision=developerCompute?.revision(workspaceId);
-  return ()=>{if(revision!==terminalPolicyRevision(scope,resource)||modeRevision!==developerCompute?.revision(workspaceId))throw Error('managed_compute_project_grant_required');};
+  return ({required=true}={})=>{
+   const current=revision===terminalPolicyRevision(scope,resource)&&modeRevision===developerCompute?.revision(workspaceId);
+   if(!current&&required)throw Error('managed_compute_project_grant_required');
+   return current;
+  };
  }
  function developerAccess(scope,resource){
   return !!resource&&resource.kind==='ssh'&&!!terminalAuthorization&&
@@ -1089,12 +1094,22 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
  async function callTerminalTool(name,args,scope){
   liveScope(scope);
   if(name==='list_compute_terminals'){
-   exact(args,[]);const sessions=[];
+   exact(args,[]);
+   const owns=lease=>!lease.releasing&&leases.get(lease.key)===lease&&equal(lease.scope,ownerOf(scope))&&
+    lease.projectId===projectOf(scope)&&saved(lease.resource)&&intent.permitsUse(scope,lease.resource)&&
+    (!lease.developerWorkspaceId||developerAccess(scope,lease.resource));
+   const observed=[];
    for(const lease of [...leases.values()]){
-    if(!lease.terminal?.shell||lease.releasing||!equal(lease.scope,ownerOf(scope))||lease.projectId!==projectOf(scope))continue;
-    if(!saved(lease.resource)||!intent.permitsUse(scope,lease.resource))continue;
-    if(await allowed(scope,lease.resource,'terminal')&&await verifyShell(lease,scope))sessions.push(shellView(lease,readyShell(lease)));
+    const shell=lease.terminal?.shell;
+    if(!shell||!owns(lease))continue;
+    const policyCurrent=terminalPolicyGuard(scope,lease.resource);
+    if(await allowed(scope,lease.resource,'terminal')&&await verifyShell(lease,scope))observed.push({lease,shell,policyCurrent});
    }
+   // A later channel's observation can outlive the authority for an earlier one.
+   liveScope(scope);
+   const sessions=observed.filter(({lease,shell,policyCurrent})=>
+    owns(lease)&&readyShell(lease)===shell&&policyCurrent({required:false})
+   ).map(({lease,shell})=>shellView(lease,shell));
    return {sessions};
   }
   if(!['read_compute_terminal','write_compute_terminal'].includes(name))fail('managed_compute_invalid_request');

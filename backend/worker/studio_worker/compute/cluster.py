@@ -17,24 +17,13 @@ import threading
 import time
 from pathlib import Path
 from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES
-from studio_worker.infrastructure.run_state import RunIdempotencyConflict, RunRevisionConflict, require_run_revision, updated_run_state
-from studio_worker.infrastructure.util import atomic_json, contained, digest, leaf
-from studio_worker.workspace.private_lineage import current_rows
+from studio_worker.infrastructure.run_state import (RunIdempotencyConflict, RunRevisionConflict, has_observed_run_revision,
+                                                    require_run_revision, run_revision_view, updated_run_state, wire_run_revision)
+from studio_worker.infrastructure.util import atomic_json, contained, digest, leaf, read_bounded_unlinked, stable_file_snapshot
+from studio_worker.workspace.private_lineage import current_rows, private_copy_rows
 from studio_worker.compute.bound_cluster import COMPUTE_CHECK, bound_batch_body, confinement_source, invocation, job_root, private_engine
 from studio_worker.compute.run_rejection import run_preflight
 
-
-def private_copy_rows(rows, local_paths, runs, root):
-    """Rows whose owned project/run directories or exact paths this run selects."""
-    selected = []
-    for row in rows:
-        own = Path(root) / 'projects' / str(row['project_id']) / 'inputs'
-        directories = [own, *[Path(run['directory']) for run in runs if run['project_id'] == row['project_id']]]
-        exact = {Path(value).resolve() for value in row.get('paths', [])}
-        if any(source in exact or any(source == base or base in source.parents for base in directories)
-               for source in local_paths):
-            selected.append(row)
-    return selected
 
 TOKEN = re.compile(r"^[A-Za-z0-9_.@:/+-]+$")
 LSF_QUEUE_TOKEN = re.compile(r"^[A-Za-z0-9_.@:/+!-]+$")
@@ -46,6 +35,7 @@ _SCHEDULER_IDENTITY_CONFLICT = "Scheduler job identity differs from the original
 TRANSFER_CHUNK = 2 * 1024 * 1024
 TRANSFER_TOTAL = 128 * 1024 * 1024
 TRANSFER_FILES = 128
+TEXT_PREVIEW_LIMIT = 2 * 1024 * 1024
 # Names verified against the GPUMD/GPU-Sampling output contracts; other outputs
 # remain explicitly selectable relative to this run, rather than globbed.
 DEFAULT_COLLECT = (
@@ -298,6 +288,22 @@ def roadmap_bound(run):
     return owner.get('schema_version') == 2 and 'execution_id' in owner and 'snapshot_sha256' in owner
 
 
+def _preview_asset(path, asset, changed_error):
+    if not path.is_file() or path.is_symlink():
+        raise ValueError(changed_error)
+    content = None
+    if asset["size"] <= TEXT_PREVIEW_LIMIT:
+        content = read_bounded_unlinked(path, asset["size"],
+                                        scope_error=changed_error, changed_error=changed_error)
+        size, sha256 = len(content), hashlib.sha256(content).hexdigest()
+    else:
+        observed = stable_file_snapshot(path, max_bytes=asset["size"])
+        size, sha256 = observed["size"], observed["sha256"]
+    if (size, sha256) != (asset["size"], asset["sha256"]):
+        raise ValueError(changed_error)
+    return content
+
+
 def profile(value):
     p = dict(value)
     if isinstance(p.get("import_review"), dict) and p["import_review"].get("requires_review") is True:
@@ -369,6 +375,12 @@ def public(p):
     if health.get('observed_at') and (health.get('version')!=p.get('version') or time.time()-health['observed_at']>900):health['status']='stale'
     value['connection_check']=health
     return value
+
+
+def cluster_run_view(record):
+    run = dict(record)
+    run["cluster"] = public(run.pop("cluster_snapshot"))
+    return run_revision_view(run)
 
 
 class SSH:
@@ -988,7 +1000,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
         if not isinstance(key, str) or not 1 <= len(key) <= 128:
             raise ValueError("Bounded idempotency key required")
         fingerprint = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
-        previous = next((r for r in self.store.list("cluster-run") if r["project_id"] == spec["project_id"] and r.get("idempotency_key") == key), None)
+        previous = self.store.cluster_run_by_key(spec["project_id"], key)
         if previous:
             if previous["request_hash"] != fingerprint:
                 raise RunIdempotencyConflict("Idempotency conflict: key already used for a different request")
@@ -1036,7 +1048,9 @@ print('__STUDIO_JSON__'+json.dumps(out))
         for name in local_inputs.keys() & inherited.keys():
             source, asset = inherited[name]
             local_paths.extend((source, Path(asset["source"])))
-        if private_copy_rows(current_rows(self.service),local_paths,self.store.runs(),self.service.root):raise ValueError('Private custom CV source cannot be copied to a remote task before a remote access contract is implemented')
+        lineage = current_rows(self.service)
+        if lineage and private_copy_rows(lineage, local_paths, self.store.runs(), self.service.root):
+            raise ValueError('Private custom CV source cannot be copied to a remote task before a remote access contract is implemented')
         identifier = secrets.token_hex(12)
         directory = self.service.root / "cluster-runs" / identifier
         (directory/"simulation").mkdir(parents=True)
@@ -1109,15 +1123,12 @@ print('__STUDIO_JSON__'+json.dumps(out))
             raise ValueError("Select an input recorded in this run snapshot")
         root = Path(run["directory"])/"simulation"
         file = contained(root/name, [root])
-        if (root/name).is_symlink() or not file.is_file() or digest(file) != asset["sha256"] or file.stat().st_size != asset["size"]:
+        if (root/name).is_symlink():
             raise ValueError("Immutable input snapshot changed")
+        data = _preview_asset(file, asset, "Immutable input snapshot changed")
         result = {"name":name, "editable":False, "sha256":asset["sha256"], "size":asset["size"], "source_kind":asset.get("source_kind", "local")}
-        if asset["size"] > 2*1024*1024:
+        if data is None:
             return {**result, "preview_available":False, "reason":"Input exceeds the 2 MiB text preview bound"}
-        with open(file, "rb") as stream:
-            data = stream.read(2*1024*1024+1)
-        if len(data) != asset["size"] or hashlib.sha256(data).hexdigest() != asset["sha256"]:
-            raise ValueError("Immutable input snapshot changed during preview")
         try:
             if file.suffix.lower() in (".pt", ".pt2", ".pth", ".npy", ".npz", ".so", ".bin"):
                 raise UnicodeError("binary artifact")
@@ -1150,10 +1161,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
             return self.save(self.raw(identifier), **changes)
 
     def run(self, identifier):
-        r = dict(self.raw(identifier))
-        r["cluster"] = public(r.pop("cluster_snapshot"))
-        r.setdefault("action_revision", 0)
-        return r
+        return cluster_run_view(self.raw(identifier))
 
     def validate(self, identifier):
         r = self.raw(identifier)
@@ -1419,7 +1427,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
                     self.save(current,error=_SUBMISSION_REPLY_UNAVAILABLE)
         return self.run(identifier)
 
-    def poll(self, identifier, *, managed=None, timeout=None):
+    def poll(self, identifier, *, managed=None, timeout=None, observation_token=None):
         with self.store.lock:
             r=self.raw(identifier);self.allowed(r["project_id"],r["cluster_id"])
             scheduler = getattr(self.service, 'managed_schedules', None)
@@ -1430,7 +1438,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 return self.run(identifier)
             # Additive per-request ownership; legacy records need no migration.
             # Only the latest started poll may commit a success or failure reply.
-            token=secrets.token_hex(16)
+            token=secrets.token_hex(16) if observation_token is None else observation_token
             self.save(r,observation_token=token,identity_verified=False)
         p=r["cluster_snapshot"]
         source = Path(__file__).with_name("scheduler_observation.py").read_text(encoding="utf-8")
@@ -1482,6 +1490,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 self.save(current,status=status,job_id=job_id,scheduler_state=state,connection_action=None,reconciliation_evidence=evidence,
                           scientific_validation=validation,execution_check=result.get('execution_check',current.get('execution_check')),exit=receipt,identity_verified=verified,
                           observed_at=time.time() if verified or receipt else current.get('observed_at'))
+                return self.run(identifier)
         except Exception as error:
             with self.store.lock:
                 current=self.raw(identifier)
@@ -1496,7 +1505,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 if current.get("error") != _SUBMISSION_REPLY_UNAVAILABLE:
                     changes["error"] = "SSH or scheduler state unavailable; no resubmission"
                 self.save(current,status="unknown",**changes)
-        return self.run(identifier)
+                return self.run(identifier)
 
     def cancel(self, identifier, *, managed=None, timeout=None, require_known=False, expected_revision=None):
         # Record the user's intent before even the status query can lose its
@@ -1513,8 +1522,8 @@ print('__STUDIO_JSON__'+json.dumps(record))
                     managed = scheduler.explicit_parent_cancel
                 previous = before.get("cancellation") or {}
                 if identifier in self._cancelling or (before.get("cancel_requested") and
-                        (expected_revision is None or previous.get("signal_sent") is not False or
-                         previous.get("requested_revision") == expected_revision or before["status"] in TERMINAL)):
+                        (not has_observed_run_revision(expected_revision) or previous.get("signal_sent") is not False or
+                         wire_run_revision(previous.get("requested_revision")) == expected_revision or before["status"] in TERMINAL)):
                     return self.run(identifier)
                 require_run_revision(before, expected_revision)
                 if require_known and before['status'] not in ('queued', 'running'):
@@ -1566,17 +1575,10 @@ print('__STUDIO_JSON__'+json.dumps(record))
         if name not in ("console.log","queue.out","queue.err","validation.stdout","validation.stderr"):
             raise ValueError("Select a bounded known log")
         p=r["cluster_snapshot"]
-        source="""
-import pathlib
-d=pathlib.Path(p['root']).expanduser().resolve()/p.get('directory',p['id']);f=(d/p['name']).resolve()
-if d.resolve() not in f.parents:raise ValueError('Invalid log path')
-text='';offset=0;present=f.is_file()
-if present:
- with open(f,'rb') as stream:
-  stream.seek(max(0,int(p['offset'])));text=stream.read(p['limit']).decode('utf8','replace');offset=stream.tell()
-print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':present}))
-"""
-        script=python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"name":name,"offset":offset,"limit":limit})
+        source = Path(__file__).with_name("run_log.py").read_text(encoding="utf-8")
+        source += "\nprint('__STUDIO_JSON__'+json.dumps(read_cluster_log(p)))"
+        script=python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"name":name,
+                                      "offset":offset,"limit":limit,"finished":r["status"] in TERMINAL})
         transport=self.transport(p)
         return parse_output(transport.run(script) if timeout is None else transport.run(script,timeout=timeout))
 
@@ -1664,23 +1666,34 @@ print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':presen
                     artifacts.append(artifact)
                     files.append({"name":name, "size":meta["size"], "sha256":meta["sha256"], "artifact_id":asset_id})
                 previous = self.store.get("cluster-collection", collection_id) if self.store.db_exists("cluster-collection", collection_id) else None
-                record = previous or {"id":collection_id, "run_id":run["id"], "project_id":run["project_id"], "cluster_id":run["cluster_id"],
-                                      "files":files, "missing":missing, "created_at":time.time(), "transfer_status":"passed", "scope":"hash-verified file retrieval only"}
-                atomic_json(staging/"collection.json", record)
+                manifest_fields = {
+                    "id": collection_id, "run_id": run["id"], "project_id": run["project_id"], "cluster_id": run["cluster_id"],
+                    "files": files, "missing": missing, "transfer_status": "passed", "scope": "hash-verified file retrieval only",
+                }
                 if destination.exists():
                     for name, meta in observed.items():
                         file = self._local_directory(destination/name, destination)
                         if not file.is_file() or file.stat().st_size != meta["size"] or digest(file) != meta["sha256"]:
                             raise ValueError("Existing collection differs; refusing to overwrite")
-                    if not (destination/"collection.json").is_file() or json.loads((destination/"collection.json").read_text("utf8")) != record:
+                    path = self._local_directory(destination / "collection.json", destination)
+                    if not path.is_file():
                         raise ValueError("Existing collection manifest differs")
-                    shutil.rmtree(staging)
+                    record = json.loads(path.read_text("utf8"))
+                    if previous is None:
+                        # A worker may have published the files before the database commit.
+                        created_at = record.get("created_at") if isinstance(record, dict) else None
+                        if (type(created_at) not in (int, float) or not -math.inf < created_at < math.inf
+                                or record != {**manifest_fields, "created_at": created_at}):
+                            raise ValueError("Existing collection manifest differs")
+                    elif record != previous:
+                        raise ValueError("Existing collection manifest differs")
                 else:
+                    record = previous or {**manifest_fields, "created_at": time.time()}
+                    atomic_json(staging / "collection.json", record)
                     os.rename(staging, destination)
-                for artifact in artifacts:
-                    self.store.put("artifact", artifact)
-                self.store.put("cluster-collection", record)
-                self.save(latest, collection_ids=sorted(set(latest.get("collection_ids", [])) | {collection_id}))
+                related = [("artifact", artifact) for artifact in artifacts]
+                related.append(("cluster-collection", record))
+                self.save(latest, related=related, collection_ids=sorted(set(latest.get("collection_ids", [])) | {collection_id}))
                 return {"run":identifier, "manifest":record, "files":artifacts, "artifacts":artifacts}
         finally:
             if staging.exists():
@@ -1723,11 +1736,10 @@ print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':presen
                 or asset.get("run_id") != identifier or asset.get("project_id") != run["project_id"]):
             raise ValueError("Collected artifact differs from the selected run")
         root=Path(run["directory"])/"results";target=contained(asset["path"],[root])
-        if not target.is_file() or target.is_symlink() or digest(target)!=asset["sha256"]:raise ValueError("Collected result changed")
+        data = _preview_asset(target, asset, "Collected result changed")
         result={"name":name,"size":asset["size"],"sha256":asset["sha256"],"artifact_id":asset["id"]}
-        if asset["size"]>2*1024*1024:return {**result,"preview_available":False,"reason":"Result exceeds text preview bound"}
-        data=target.read_bytes()
-        if hashlib.sha256(data).hexdigest()!=asset["sha256"]:raise ValueError("Collected result changed while reading")
+        if data is None:
+            return {**result,"preview_available":False,"reason":"Result exceeds text preview bound"}
         try:
             if b"\0" in data:raise UnicodeError()
             text=data.decode("utf8")

@@ -1,4 +1,4 @@
-export function observedRunRevision(revision: number | undefined): {expected_revision?: number};
+export function observedRunRevision(revision: number | `r:${number}` | undefined): {expected_revision?: number | `r:${number}`};
 export const executionNotStartedPrefix: string;
 export function observedClusterJobId(value: unknown): boolean;
 export interface RunOperationFailure {

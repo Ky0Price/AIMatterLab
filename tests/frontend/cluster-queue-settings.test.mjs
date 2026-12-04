@@ -1,4 +1,4 @@
-import {fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
+import {fixtureStateHooks,fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,7 +13,8 @@ function fixture({override,approved=false,legacy=false,missingPaid=false,paidOve
  if(missingPaid)delete policy.paid;if(paidOverride!==undefined)policy.paid=paidOverride;
  const project={id:'project',name:'Project',policy:{engines:['pydyn.md'],gpus:[0],input_roots:['/owned'],environments:['env'],max_seconds:40,max_concurrent:1,clusters:['other'],cluster_queue_policies:{other:{preserved:true},cluster:policy}}};
  let latest=structuredClone(project);latest.policy.newer_field='preserve newest';
- const useState=initial=>{const i=index++;if(!(i in hooks))hooks[i]={value:typeof initial==='function'?initial():initial};return [hooks[i].value,v=>{hooks[i].value=typeof v==='function'?v(hooks[i].value):v;dirty=true;}];},useRef=initial=>{const i=index++;return hooks[i]??(hooks[i]={current:initial});},useEffect=(fn,deps)=>{const i=index++,old=hooks[i];if(!old||deps.some((v,j)=>v!==old.deps[j])){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>index++,()=>{dirty=true;}, {notifyUnchanged:true});
+ const useEffect=(fn,deps)=>{const i=index++,old=hooks[i];if(!old||deps.some((v,j)=>v!==old.deps[j])){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
  const api=async(method,path,data)=>{calls.push({method,path,data:structuredClone(data)});const intercepted=override?.(method,path,data);if(intercepted!==undefined)return intercepted;if(path==='/api/environments')return [{id:'env',name:'Registered environment',...target('a').environment}];if(path==='/api/engines')return ['pydyn.md','gpumd.md'];if(path==='/api/projects'&&method==='GET')return structuredClone([latest]);if(path==='/api/cluster/profile')return structuredClone(profile);if(path==='/api/projects'&&method==='POST'){latest=structuredClone(data);return latest;}throw Error('Unexpected route '+path);};
  const field=({children,error})=>({type:'div',props:{children:[children({'aria-describedby':error?'field-error':undefined}),error]}});
  const jsx=(type,props)=>type===field?field(props):({type,props}),module={exports:{}};

@@ -2,19 +2,12 @@
 Checks a saved primitive, not a whole pyGAS bias or consuming MD implementation.
 """
 def bounded_bytes(path,limit):
- import os,stat
  from pathlib import Path
+ from studio_worker.infrastructure.util import read_bounded_unlinked
  path=Path(path).absolute()
  if path.is_symlink()or path.resolve()!=path:raise ValueError('Linked numerical input refused')
- descriptor=os.open(path,os.O_RDONLY|getattr(os,'O_NOFOLLOW',0))
- try:
-  before=os.fstat(descriptor)
-  if not stat.S_ISREG(before.st_mode)or before.st_size>limit:raise ValueError('Numerical input exceeds bounded regular-file scope')
-  with os.fdopen(descriptor,'rb',closefd=False)as stream:raw=stream.read(limit+1)
-  after=os.fstat(descriptor);current=path.stat()
-  if len(raw)>limit or path.is_symlink()or path.resolve()!=path or (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns)or(after.st_dev,after.st_ino)!=(current.st_dev,current.st_ino):raise ValueError('Numerical input changed during bounded read')
- finally:os.close(descriptor)
- return raw
+ return read_bounded_unlinked(path,limit,scope_error='Numerical input exceeds bounded regular-file scope',
+                              changed_error='Numerical input changed during bounded read')
 
 
 def check(payload):

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createSshConnections} from '../../desktop/platform/terminal-service/ssh-connection.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const profile = {id:'workspace-fixture',version:1,kind:'ssh',mode:'interactive',host:'fixture.invalid',
   username:'fixture',port:22,ssh_client:'/usr/bin/ssh',proxy_jump:[]};
@@ -59,6 +60,53 @@ async function nativeWorkspace(t) {
   }
   return {manager,ref,messages,ready,result,pong,frame};
 }
+
+test('e4c21903: a lost proof retries on the original SSH route without repeating directory confirmation', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  await checkGenerated(async ({index, integer}) => {
+    const f = await nativeWorkspace(t);
+    const request = async (confirm, start, dropBefore, dropAfter) => {
+      const pending = f.manager.workspace({...f.ref, mode:confirm ? 'confirm' : 'preview', ...confirm ? {directory:root, expected:identity}: {}});
+      void pending.catch(() => {});
+      await nextTurn();
+      if (!confirm) { f.ready(); await nextTurn(); }
+      let offset = start;
+      async function proof(drop) {
+        const first = f.messages[offset++];
+        assert.equal(first[0], 'ping');
+        if (drop) {
+          const early = integer(0, 4999);
+          t.mock.timers.tick(early);
+          assert.equal(f.messages.length, offset, 'Ownership proof remains pending until its deadline');
+          t.mock.timers.tick(5000-early);
+          await nextTurn();
+          const retry = f.messages[offset++];
+          assert.equal(retry?.[0], 'ping', 'The original SSH channel must send another ownership proof');
+          assert.notEqual(first[1], retry[1]);
+          f.pong(first);
+          f.pong(retry);
+        } else f.pong(first);
+        await nextTurn();
+      }
+      if (confirm) await proof(dropBefore);
+      f.result(f.messages[offset++], confirm ? 'ok' : 'missing');
+      await nextTurn();
+      await proof(dropAfter);
+      const value = await pending;
+      assert.deepEqual(value.identity, identity);
+      assert.equal(value.root, root);
+      assert.equal(value.ready, confirm);
+      assert.equal(f.messages.slice(start).filter(([type]) => type==='exec').length, 1);
+      return offset;
+    };
+    try {
+      const next = await request(false, 0, false, !!(index & 1));
+      await request(true, next, !!(index & 2), !!(index & 4));
+    } finally {
+      await f.manager.closeAll();
+    }
+  });
+});
 
 test('the first Windows workspace preview survives a lost postflight pong, and confirm executes only once across proof retries', async t => {
   t.mock.timers.enable({apis:['setTimeout']});

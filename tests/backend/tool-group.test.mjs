@@ -9,6 +9,7 @@ import {Catalog} from "../../backend/main/workspace/catalog.mjs";
 import {compileToolGroup,toolGroupIdentityText} from "../../contracts/tools/tool-group.mjs";
 import {createToolGroupRecords} from "../../backend/main/tools/groups.mjs";
 import {validateToolPackage,validateToolPorts,toolParameterValues,portableResourcePath} from "../../contracts/tools/tool-package.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {toolDefinition,groupDefinition,packageVersion,port} from "../helpers/tool-definitions.mjs";
 
 function compile(group=groupDefinition(),manifest=toolDefinition(),version=packageVersion){return compileToolGroup(group,identity=>{assert.deepEqual(identity,{id:'data-tool',version:packageVersion});return {manifest,version};});}
@@ -83,6 +84,26 @@ function recordsFixture(t){
  const packages={read:({package_id,package_version})=>{calls++;if(!enabled)throw Error('Package metadata must not be reloaded during frozen reads');assert.equal(package_id,'data-tool');assert.equal(package_version,packageVersion);return {package_version:packageVersion,manifest:toolDefinition()};}};
  let records=createToolGroupRecords({catalog,packages,now:()=>time});return {root,get catalog(){return catalog;},get records(){return records;},get calls(){return calls;},set time(value){time=value;},disablePackageReads(){enabled=false;},reopen(){catalog.db.close();catalog=new Catalog(root);records=createToolGroupRecords({catalog,packages,now:()=>time});}};
 }
+
+
+test('c8cb94f3: an edited tool group preserves the previous compiled version for its reviewed workflow',t=>{
+ const h=recordsFixture(t);
+ return checkGenerated(({index,integer})=>{
+  const definition=groupDefinition(),firstCount=integer(1,50);
+  definition.id='fixture-group-'+index;
+  const step=definition.steps.find(value=>value.id==='first');
+  step.parameters={count:firstCount};
+  const first=h.records.save({definition,expected_revision:0});
+  step.parameters={count:firstCount+1};
+  const current=h.records.save({definition,expected_revision:first.revision});
+  assert.match(first.version??'',/^[a-f0-9]{64}$/);
+  assert.notEqual(current.version,first.version);
+  const frozen=h.records.read({id:definition.id,version:first.version});
+  assert.equal(frozen.compiled.steps[0].parameters.count,firstCount);
+  assert.equal(frozen.execution_status,'not_run');
+  assert.equal(h.records.read({id:definition.id}).compiled.steps[0].parameters.count,firstCount+1);
+ });
+});
 
 test('frozen group identity binds exact UTF8 JSON text while compiler output remains only definition_checked',t=>{
  const h=recordsFixture(t),definition=groupDefinition();definition.name='Unicode 组 😀';const text=JSON.stringify(definition),expected=sha('studio.tool-group/1\0'+text);assert.equal(toolGroupIdentityText(text),'studio.tool-group/1\0'+text);assert.throws(()=>toolGroupIdentityText('raw \ud800'),/UTF-8/);

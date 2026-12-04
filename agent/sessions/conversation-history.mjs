@@ -4,7 +4,7 @@ import {conversationText,conversationTurnTitle,historyTextItem} from '../../cont
 import {redactTranscriptText,sanitizeProtocolTranscript} from '../../contracts/agent/transcript-sanitizer.mjs';
 import {titleReviewToolName} from '../../contracts/agent/conversation-title.mjs';
 import {attachmentHeader,chatAttachmentRefs} from '../../contracts/agent/chat-attachments.mjs';
-import {desktopNotificationTurns,nativeTurnTime,serviceHistory} from './wake-delivery.mjs';
+import {desktopNotificationTurns,nativeTurnTime,serviceHistory,serviceNotificationRows} from './wake-delivery.mjs';
 
 const pageSize=30, directoryPageSize=100, maxMatches=60;
 const bookmarkKind='conversation-bookmarks';
@@ -15,6 +15,7 @@ const unsupported=error=>error?.rpcResponse===true&&(error.rpcCode===-32601||/no
 const recordShape=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(key=>keys.includes(key));
 const clip=(value,length)=>value.length>length?value.slice(0,length)+'…':value;
 const visibleTool=item=>['mcpToolCall','webSearch','commandExecution','fileChange'].includes(item?.type)&&item.tool!==titleReviewToolName;
+const terminalHistoryStatuses=new Set(['completed','failed','interrupted','cancelled','canceled']);
 
 // Persist/return references to display identity, never provider paths or a whole thread.
 function anchorRequest(value,extra=[]){
@@ -57,7 +58,16 @@ function legacyAcpTurns(turns){
 }
 
 function mergeLiveItems(turn,live){
- return {...turn,...live,items:[...new Map([...turn.items,...live.items].map(item=>[item.id,item])).values()]};
+ const items=new Map(turn.items.map(item=>[item.id,item]));
+ for(const item of live.items){
+  const saved=items.get(item.id);
+  // A stream can lag behind the provider's history read for the very same item.
+  if(saved?.type==='agentMessage'&&typeof saved.text==='string'&&
+     (item.type!=='agentMessage'||typeof item.text!=='string'||!item.text.startsWith(saved.text)))continue;
+  items.set(item.id,item);
+ }
+ const status=terminalHistoryStatuses.has(turn.status)?turn.status:live.status??turn.status;
+ return {...turn,...live,status,items:[...items.values()]};
 }
 
 function directoryEntry(turn){
@@ -177,6 +187,7 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   const {threadId}=owner;
   const {response,limit}=await nativeList('thread/turns/list',{threadId,limit:limitRequested,sortDirection:'desc',itemsView,...cursor?{cursor}:{}});
   if(!Array.isArray(response?.data)||response.data.length>limit||response.data.some(turn=>!exactId(turn?.id))||response.nextCursor!=null&&typeof response.nextCursor!=='string')throw Error('Invalid provider history page');
+  if(cursor&&response.nextCursor===cursor)throw Error('Invalid provider history cursor');
   assertUnchanged(owner);
   return {turns:stableHistoryTurns(response.data.slice().reverse()),cursor:response.nextCursor||null};
  }
@@ -219,7 +230,7 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   const {provider,threadId}=owner;
   // A scheduled note can be materialized under a different native item ID.
   // Its compatibility projection needs the complete local transcript.
-  if(catalog.list('agent-service-notification').some(row=>row.provider===provider&&row.threadId===threadId))return null;
+  if(serviceNotificationRows(catalog,provider,threadId).length)return null;
   const value=agents.readSavedHistoryPage?.(provider,threadId,before,pageSize);
   if(!value)return null;
   const turns=stableHistoryTurns(value.turns),older=value.hasEarlier?cursorFor(owner,'local',turns[0]?.id):null;
@@ -315,7 +326,6 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   if(cursor.kind==='local')return local();
   return mode(owner,async()=>{
    const page=await nativePage(owner,cursor.value,'summary',directoryPageSize);
-   if(page.cursor&&page.cursor===cursor.value)throw Error('Invalid provider history cursor');
    return presentDirectory(owner,page.turns,cursorFor(owner,'native',page.cursor),!cursor.value);
   },local);
  }

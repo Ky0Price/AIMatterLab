@@ -9,7 +9,7 @@ from studio_worker.tools.adapters import ENGINES
 from studio_worker.compute.run_rejection import run_preflight
 from studio_worker.transport.task_schema import validate_task
 from studio_worker.infrastructure.util import leaf, digest, contained
-from studio_worker.infrastructure.run_state import valid_run_revision
+from studio_worker.infrastructure.run_state import UNOBSERVED_RUN_REVISION, run_revision_view, valid_run_revision
 
 
 def parse_gpu_rows(text):
@@ -56,11 +56,11 @@ def gpu_inventory(run=subprocess.run):
 
 
 def run_action_options(data, *, cancel=False):
-    options = {}
+    options = {'expected_revision': UNOBSERVED_RUN_REVISION}
     with run_preflight():
         if 'expected_revision' in data:
             if not valid_run_revision(data['expected_revision']):
-                raise ValueError('Expected run revision must be a nonnegative safe integer')
+                raise ValueError('Expected run revision must be a nonnegative safe integer or an exact extended token')
             options['expected_revision'] = data['expected_revision']
         if cancel and 'require_known' in data:
             if data['require_known'] is not True:
@@ -70,7 +70,7 @@ def run_action_options(data, *, cancel=False):
 
 
 def run_view(run):
-    return {"action_revision": 0, **run}
+    return run_revision_view({"action_revision": 0, **run})
 
 
 def _conversation_project(project_id):
@@ -207,7 +207,8 @@ def dispatch(service, method, path, data, admin=False):
             from studio_worker.compute.cluster import public
             return [public(p) for p in store.list("cluster")]
         if path == "/api/cluster-runs":
-            return [service.clusters.run(r["id"]) for r in _visible_records(store.list("cluster-run"), admin)]
+            from studio_worker.compute.cluster import cluster_run_view
+            return [cluster_run_view(row) for row in _visible_records(store.list("cluster-run"), admin)]
         if path == "/api/cluster-drafts":
             return _visible_records(store.list("cluster-draft"), admin)
         if path == "/api/runs":
@@ -285,11 +286,11 @@ def dispatch(service, method, path, data, admin=False):
     if path in ('/api/studio-workspace/create','/api/studio-workspace/read','/api/studio-workspace/import','/api/studio-workspace/retain'):
         if method!='POST':raise ValueError('Use typed workspace POST actions')
         if not admin:raise PermissionError('Only the desktop can choose workspaces or import assets')
-        from studio_worker.workspace.workspace_layout import create,describe,import_asset,retain_inputs
+        from studio_worker.workspace.workspace_layout import create,describe,import_asset,list_workspaces,retain_inputs
         if path.endswith('/create'):return create(service,data)
         if path.endswith('/import'):return import_asset(service,data)
         if path.endswith('/retain'):return retain_inputs(service,data)
-        return describe(service,service.store.get('project',data['project_id'])) if data.get('project_id') else [describe(service,p) for p in service.store.list('project') if p.get('studio_workspace')]
+        return describe(service,store.get('project',data['project_id'])) if data.get('project_id') else list_workspaces(service)
     if path=="/api/source-projects":
         if not admin:raise PermissionError("Only desktop can register authoring sources")
         from studio_worker.tools.source_projects import inspect_source

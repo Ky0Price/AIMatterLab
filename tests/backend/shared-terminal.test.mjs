@@ -8,6 +8,7 @@ import {EventEmitter} from 'node:events';
 import {PassThrough,Writable} from 'node:stream';
 import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
 import {createSharedTerminal,buildTerminalLaunch,terminalChildEnvironment,sharedTerminalTools} from "../../backend/main/compute/shared-terminal.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const profile={id:'fixture-cluster',version:3,host:'example.invalid',username:'fixture-user',port:22,ssh_client:'/usr/bin/ssh',identity_file:'',proxy_jump:[],via:[]};
 function harness(t){
@@ -50,6 +51,14 @@ test('SSH client/key namespace and existing route are explicit',()=>{
  const via=buildTerminalLaunch({...profile,via:['hop.invalid']},'key',{platform:'linux',cwd});assert.match(via.args.at(-1),/^ssh -tt /);assert.throws(()=>buildTerminalLaunch({...profile,via:['bad; command']},'key',{cwd}),/route_review_required/);
 });
 test('daemon environment excludes secrets and injection flags',()=>{const e=terminalChildEnvironment({PATH:'fixture',SystemRoot:'C:\\Windows',SSH_AUTH_SOCK:'/fixture/agent',MP_API_KEY:'secret',NODE_OPTIONS:'--import=x',ELECTRON_RUN_AS_NODE:'0',HTTPS_PROXY:'secret'});assert.deepEqual(e,{PATH:'fixture',SystemRoot:'C:\\Windows',SSH_AUTH_SOCK:'/fixture/agent',ELECTRON_RUN_AS_NODE:'1'});});
+
+test('dcd006c2: SSH startup receives the exact ProgramData path and only string-valued inherited system variables',()=>checkGenerated(({integer,pick,index})=>{
+ const programData=`${pick(['C','D','E'])}:\\Program Data ${index}\\共享`;
+ const path=pick(['C:\\Windows\\System32','/usr/bin','']);
+ const env={ProgramData:programData,PATH:path,USERPROFILE:`D:\\User${index}`,SSH_AUTH_SOCK:integer(1,32),
+  MP_API_KEY:`synthetic-${index}`,HTTPS_PROXY:'synthetic-only',NODE_OPTIONS:'--trace-warnings',ELECTRON_RUN_AS_NODE:'0'};
+ assert.deepEqual(terminalChildEnvironment(env),{ProgramData:programData,PATH:path,USERPROFILE:env.USERPROFILE,ELECTRON_RUN_AS_NODE:'1'});
+}));
 test('human open launches detached once, encrypts descriptor, reuses route and returns safe opaque state',async t=>{
  const h=harness(t),[a,b]=await Promise.all([h.bridge.open({kind:'local',mode:'interactive'}),h.bridge.open({kind:'local',mode:'interactive'})]);assert.equal(a.sessionId,b.sessionId);assert.equal(h.spawns.length,1);assert.equal(h.requests.filter(x=>x.route==='/sessions/open').length,1);assert.equal(h.spawns[0].options.detached,true);assert.equal(h.spawns[0].options.env.ELECTRON_RUN_AS_NODE,'1');assert.equal(h.spawns[0].options.env.MP_API_KEY,undefined);assert.equal(h.spawns[0].options.env.NODE_OPTIONS,undefined);assert.equal(h.spawns[0].child.detached,true);
  assert.deepEqual(Object.keys(h.configured).sort(),['controlToken','dependencyRoot','instanceId','runtimeRoot']);assert.equal(h.configured.dependencyRoot,h.options.dependencyRoot);assert(h.configured.runtimeRoot.startsWith(h.options.runtimeRoot+path.sep));assert.equal(fs.existsSync(h.options.dependencyRoot),false);assert(!fs.readFileSync(path.join(h.options.root,'brokers-v2-'+h.options.desktopSessionId+'.bin')).includes(Buffer.from(h.configured.controlToken)));assert.equal(JSON.stringify(a).includes('never-render'),false);assert(!Object.hasOwn(a,'pid'));assert.equal(h.bridge.detach(),undefined);

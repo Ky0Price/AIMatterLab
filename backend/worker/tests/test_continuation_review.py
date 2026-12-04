@@ -1,6 +1,10 @@
 import copy
+from hashlib import sha256
+from itertools import product
 import json
+import shutil
 import sqlite3
+import stat
 from concurrent.futures import ThreadPoolExecutor
 import sys
 import tempfile
@@ -38,6 +42,50 @@ class ContinuationReview(unittest.TestCase):
         self.service.store.db.close()
         self.service = Service(self.root/'worker', schedule=False)
 
+    def test_http_and_mcp_run_actions_keep_exact_revisions_above_the_safe_integer(self):
+        from studio_worker.server import mcp_tool_call
+        max_safe = (1 << 53) - 1
+        _, draft = self.child()
+        store = self.service.store
+        identifier = draft['id']
+
+        def observe():
+            return dispatch(self.service, 'POST', '/api/run/status', {'run_id': identifier}, True)
+
+        def cancel(**options):
+            return dispatch(self.service, 'POST', '/api/run/cancel', {'run_id': identifier, **options}, True)
+
+        for offset in (0, 1, 9, 99, 10**12, 10**32):
+            with self.subTest(offset=offset):
+                saved = {**draft, 'action_revision': max_safe + offset}
+                with store.database_access(), store.db:
+                    store.db.execute('UPDATE runs SET data=? WHERE id=?', (json.dumps(saved), identifier))
+                if offset == 0:
+                    self.assertEqual(observe()['action_revision'], max_safe)
+                store.update(saved, status='queued')
+                expected = f'r:{offset}'
+                self.assertEqual(observe()['action_revision'], expected)
+                self.assertEqual(store.run(identifier)['action_revision'], max_safe + offset + 1)
+                with self.assertRaises(RunRevisionConflict):
+                    cancel()
+                observed_before = max_safe if offset == 0 else f'r:{offset - 1}'
+                with self.assertRaises(RunRevisionConflict):
+                    cancel(expected_revision=observed_before)
+                for invalid in (max_safe+1, 'r:00', 'r:1\n', True):
+                    with self.assertRaisesRegex(ValueError, 'Expected run revision'):
+                        cancel(expected_revision=invalid)
+                mcp = mcp_tool_call(self.service, {
+                    'name': 'cancel_run', 'arguments': {'run_id': identifier},
+                })
+                self.assertTrue(mcp['isError'])
+                self.assertEqual(json.loads(mcp['content'][0]['text'])['operation_state'], 'not_started')
+                self.assertEqual(observe()['status'], 'queued')
+                result = cancel(expected_revision=expected)
+                self.assertEqual((result['status'], result['action_revision']), ('cancelled', f'r:{offset + 1}'))
+                self.assertEqual(store.run(identifier)['action_revision'], max_safe + offset + 2)
+        self.reopen_worker()
+        self.assertEqual(observe()['action_revision'], f'r:{10**32+1}')
+
     def test_interrupted_revision_rolls_back_child_and_events_then_can_retry(self):
         _, parent = self.child()
         store = self.service.store
@@ -74,8 +122,8 @@ class ContinuationReview(unittest.TestCase):
         events = store.events()
         revised = self.service.revise(parent['id'], changes, edits)
         self.assertEqual(store.run(parent['id'])['superseded_by'], revised['id'])
-        self.assertEqual(json.loads((Path(revised['directory'])/'reproduction.json').read_text()), revised)
-        self.assertEqual(Path(revised['inputs']['run.in']).read_text(), edits['run.in'])
+        self.assertEqual(json.loads((Path(revised['directory'])/'reproduction.json').read_text(encoding='utf-8')), revised)
+        self.assertEqual(Path(revised['inputs']['run.in']).read_text(encoding='utf-8'), edits['run.in'])
         self.assertEqual(self.service.input_file(revised['id'], 'run.in')['text'], edits['run.in'])
         with self.assertRaisesRegex(ValueError, 'different reviewed inputs'):
             self.service.revise(parent['id'], changes, {})
@@ -93,6 +141,84 @@ class ContinuationReview(unittest.TestCase):
             self.service.revise(parent['id'], changes, {})
         self.assertEqual(store.run(parent['id'])['status'], 'queued')
         self.assertIsNone(store.by_key(parent['project_id'], changes['idempotency_key']))
+
+    def test_review_rollback_removes_only_uncommitted_snapshots(self):
+        ancestor = self.parent()
+        store = self.service.store
+        variants = (None, '# 续算草稿', '# continuation Δ 🧪')
+        for index, (outcome, comment) in enumerate(product(('aborted', 'stale', 'committed'), variants)):
+            with self.subTest(outcome=outcome, comment=comment):
+                draft = self.service.resume(ancestor['id'], {
+                    'idempotency_key': f'original-{index}', 'checkpoint_files': ['restart.xyz'],
+                    'continuation_run_in': str(self.inputs / 'run.in'),
+                })
+                key = f'review-{index}'
+                text = f'potential nep.txt\n{comment}\nrun 3\n' if comment is not None else None
+                request = {'run_id': draft['id'], 'expected_revision': draft['action_revision'],
+                           'spec': {'name': f'修订 {index}', 'idempotency_key': key}, 'edits': {'run.in': text} if text else {}}
+                run_ids = {row['id'] for row in store.runs()}
+                original = Path(draft['directory']) / 'simulation' / 'run.in'
+                original_bytes = original.read_bytes()
+                project_inputs = self.service.root / 'projects' / draft['project_id'] / 'inputs'
+                sources = set(project_inputs.glob('review-*'))
+                add_run = store.add_run
+                observed = []
+
+                def prepare_commit(run, **options):
+                    observed.append(run)
+                    if outcome == 'stale':
+                        store.update(store.run(draft['id']), status='queued')
+                    add_run(run, **options)
+                    if outcome == 'committed':
+                        raise ConnectionError('reply lost after commit')
+
+                if outcome == 'aborted':
+                    with store.database_access(), store.db:
+                        store.db.execute("""CREATE TEMP TRIGGER fail_generated_review BEFORE UPDATE ON runs
+                                            BEGIN SELECT RAISE(ABORT, 'aborted review'); END""")
+                try:
+                    with patch.object(store, 'add_run', side_effect=prepare_commit):
+                        try:
+                            dispatch(self.service, 'POST', '/api/run/revise', request, True)
+                        except Exception as error:
+                            failure = error
+                        else:
+                            self.fail('test interruption did not reach the revision')
+                finally:
+                    if outcome == 'aborted':
+                        with store.database_access(), store.db:
+                            store.db.execute('DROP TRIGGER fail_generated_review')
+
+                self.assertEqual(len(observed), 1)
+                prepared = observed[0]
+                directory = Path(prepared['directory'])
+                self.assertEqual(original.read_bytes(), original_bytes)
+                self.assertFalse(original.stat().st_mode & stat.S_IWRITE)
+                if outcome == 'committed':
+                    self.assertIsInstance(failure, ConnectionError)
+                    self.assertEqual({row['id'] for row in store.runs()}, run_ids | {prepared['id']})
+                    self.assertEqual(store.run(draft['id'])['superseded_by'], prepared['id'])
+                    self.assertEqual(dispatch(self.service, 'POST', '/api/run/revise', request, True)['id'], prepared['id'])
+                    self.assertEqual(json.loads((directory / 'reproduction.json').read_bytes()), prepared)
+                    saved = directory / 'simulation' / 'run.in'
+                    self.assertFalse(saved.stat().st_mode & stat.S_IWRITE)
+                    readback = dispatch(self.service, 'POST', '/api/run/input', {'run_id': prepared['id'], 'name': 'run.in'}, True)
+                    self.assertEqual(readback['text'], text if text is not None else original.read_text(encoding='utf-8'))
+                    self.assertEqual(readback['sha256'], sha256(saved.read_bytes()).hexdigest())
+                    self.assertEqual(set(project_inputs.glob('review-*')) - sources,
+                                     {Path(prepared['inputs']['run.in']).parent} if text is not None else set())
+                else:
+                    self.assertFalse(directory.exists(), f'uncommitted directory survived {failure!r}')
+                    self.assertEqual(set(project_inputs.glob('review-*')), sources)
+                    self.assertEqual({row['id'] for row in store.runs()}, run_ids)
+                    if outcome == 'aborted':
+                        self.assertIsInstance(failure, sqlite3.IntegrityError)
+                        self.assertEqual(store.run(draft['id']), draft)
+                    else:
+                        self.assertIsInstance(failure, RunRevisionConflict)
+                        self.assertEqual(store.run(draft['id'])['status'], 'queued')
+                        self.assertIsNone(store.run(draft['id']).get('superseded_by'))
+                    self.assertIsNone(store.by_key(draft['project_id'], key))
 
     def test_legacy_complete_receipt_only_finishes_an_unsubmitted_parent(self):
         _, parent = self.child()
@@ -175,6 +301,99 @@ class ContinuationReview(unittest.TestCase):
         self.assertEqual(resume(parameters)['id'], first['id'])
         with self.assertRaises(RunIdempotencyConflict):
             resume({**parameters, 'checkpoint_files': ['different.xyz']})
+
+    def assert_continuation_snapshot(self, parent, parameters, source, expected, timing, error):
+        runs = {row['id'] for row in self.service.store.runs()}
+        directories = set((self.service.root / 'runs').iterdir())
+        original = source.read_bytes()
+        mode = source.stat().st_mode
+        copyfile = shutil.copyfile
+
+        def replace():
+            source.chmod(0o644)
+            source.write_bytes(original + b'\nchanged during continuation')
+
+        def changing_copy(current, destination, *args, **kwargs):
+            chosen = Path(current) == source
+            if chosen and timing == 'before_copy':
+                replace()
+            result = copyfile(current, destination, *args, **kwargs)
+            if chosen and timing == 'after_copy':
+                replace()
+            return result
+
+        try:
+            with patch.object(shutil, 'copyfile', side_effect=changing_copy):
+                try:
+                    child = dispatch(self.service, 'POST', '/api/run/resume', {
+                        'run_id': parent['id'], 'expected_revision': parent['action_revision'],
+                        'parameters': parameters,
+                    }, True)
+                except ValueError as rejected:
+                    self.assertEqual(timing, 'before_copy')
+                    self.assertRegex(str(rejected), error)
+                    self.assertNotEqual(source.read_bytes(), original)
+                    self.assertEqual({row['id'] for row in self.service.store.runs()}, runs)
+                    self.assertEqual(set((self.service.root / 'runs').iterdir()), directories)
+                    return
+            self.assertEqual(child['parent_run'], parent['id'])
+            self.assertEqual({row['id'] for row in self.service.store.runs()}, runs | {child['id']})
+            snapshots = {item['name']: item['sha256'] for item in child['snapshots']}
+            self.assertEqual({name: snapshots[name] for name in expected}, expected)
+            self.assertEqual({name: sha256((Path(child['directory']) / 'simulation' / name).read_bytes()).hexdigest()
+                              for name in expected}, expected)
+            self.assertEqual(source.read_bytes() == original, timing == 'unchanged')
+            self.assertNotEqual(timing, 'before_copy')
+        finally:
+            source.chmod(0o644)
+            source.write_bytes(original)
+            source.chmod(mode)
+
+    def test_continuation_inherited_inputs_match_parent_digests_at_copy(self):
+        parent = self.parent()
+        source = Path(parent['directory']) / 'simulation' / 'nep.txt'
+        expected = {'nep.txt': next(item['sha256'] for item in parent['snapshots'] if item['name'] == 'nep.txt')}
+        for timing in ('unchanged', 'before_copy', 'after_copy'):
+            with self.subTest(timing=timing):
+                self.assert_continuation_snapshot(parent, {
+                    'checkpoint_files': ['restart.xyz'], 'continuation_run_in': str(self.inputs / 'run.in'),
+                    'idempotency_key': 'inherited-' + timing,
+                }, source, expected, timing, 'Inherited continuation input snapshot changed: nep.txt')
+
+    def test_continuation_paired_manifest_and_members_match_exact_copied_bytes(self):
+        files = {'run.py': 'synthetic continuation driver', 'bias.pt': 'synthetic bias', 'model.xyz': 'synthetic structure'}
+        paths = {name: self.inputs / name for name in files}
+        for name, contents in files.items():
+            paths[name].write_text(contents)
+        parent = self.service.prepare({
+            'project_id': self.project['id'], 'environment_id': self.env['id'], 'engine': 'pydyn.sampling',
+            'gpu': 0, 'max_seconds': 60, 'inputs': {name: str(file) for name, file in paths.items()},
+            'parameters': {'structure_file': 'model.xyz', 'bias_file': 'bias.pt', 'cv_size': 1, 'cutoff': 4, 'mode': 'static'},
+            'idempotency_key': 'paired-parent',
+        })
+        self.service.store.update(parent, status='succeeded', exit_code=0)
+        parent = self.service.store.run(parent['id'])
+        results = Path(parent['directory']) / 'results'
+        generation = results / 'generation'
+        generation.mkdir()
+        members = {'md': ('md.chk', b'synthetic md checkpoint'), 'sampling': ('sampling.chk', b'synthetic sampling checkpoint')}
+        manifest = {'schema': 'pydyn-pygas-pair-v1', 'files': {
+            kind: {'path': name, 'sha256': sha256(contents).hexdigest()}
+            for kind, (name, contents) in members.items()
+        }}
+        for name, contents in members.values():
+            (generation / name).write_bytes(contents)
+        (generation / 'pair.json').write_text(json.dumps(manifest))
+        paths = {f'generation/{name}': generation / name for name in ('pair.json', *(name for name, _ in members.values()))}
+        expected = {name: sha256(file.read_bytes()).hexdigest() for name, file in paths.items()}
+        for name, source in paths.items():
+            for timing in ('unchanged', 'before_copy', 'after_copy'):
+                with self.subTest(name=name, timing=timing):
+                    self.assert_continuation_snapshot(parent, {
+                        'checkpoint_files': ['generation/pair.json'], 'paired_manifest': 'generation/pair.json',
+                        'continuation_script': str(self.inputs / 'run.py'),
+                        'idempotency_key': 'paired-' + source.name + '-' + timing,
+                    }, source, expected, timing, 'Paired checkpoint hash mismatch')
 
     def test_same_local_submission_executes_import_checks_once(self):
         script = self.inputs / 'run.py'

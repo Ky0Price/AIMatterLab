@@ -2,9 +2,9 @@
 import ast
 import hashlib
 import re
-import os
 import json
 from pathlib import Path
+from studio_worker.infrastructure.util import read_bounded_unlinked
 from studio_worker.tools.pygas_sources import (
  CATALOG_SOURCE, CATEGORY_SOURCES, GRAPH_SOURCE, SETTINGS_SOURCES, source_path,
 )
@@ -14,14 +14,8 @@ CONSTANTS=("EXCLUDED_CV","EXCLUDED_BIAS","EXCLUDED_SWITCH","EXCLUDED_NEIGHBOR","
 def _read(root,relative):
  path=root/relative;limit=2*1024*1024
  if path.is_symlink() or path.resolve()!=path or not path.is_file():raise ValueError("Unsafe or unavailable public catalog file")
- descriptor=os.open(path,os.O_RDONLY|getattr(os,"O_NOFOLLOW",0))
- try:
-  before=os.fstat(descriptor)
-  if before.st_size>limit:raise ValueError("Oversized public catalog file")
-  with os.fdopen(descriptor,"rb",closefd=False) as stream:data=stream.read(limit+1)
-  after=os.fstat(descriptor);current=path.stat()
-  if len(data)>limit or path.is_symlink() or path.resolve()!=path or (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns) or (after.st_dev,after.st_ino)!=(current.st_dev,current.st_ino):raise ValueError("Public catalog changed during read")
- finally:os.close(descriptor)
+ data=read_bounded_unlinked(path,limit,scope_error="Oversized public catalog file",
+                            changed_error="Public catalog changed during read",require_regular=False)
  return data.decode("utf-8"),hashlib.sha256(data).hexdigest()
 
 def _literal(node):

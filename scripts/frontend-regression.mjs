@@ -1,8 +1,9 @@
 // Isolated browser renderer checks. No real worker/provider/SSH or science jobs.
+import {browserFixtureScript} from './fixtures/browser-fixture.mjs';
+import {loadPlaywright} from './fixtures/playwright.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {createServer} from 'vite';
 import {requireLaunchContext} from './desktop-launch.mjs';
 import {frontendReviewCases} from './frontend-review-cases.mjs';
@@ -51,10 +52,7 @@ import {frontendClusterEnvironmentCases} from './frontend-cluster-environment-ca
 import {frontendWorkerUpgradeCases} from './frontend-worker-upgrade-cases.mjs';
 import {frontendOriginalWorkerUpdateCases} from './frontend-original-worker-update-cases.mjs';
 import {frontendCompletionCases} from './frontend-completion-cases.mjs';
-let playwright;
-try{playwright=await import('playwright');}
-catch(error){const module=process.env.STUDIO_PLAYWRIGHT_MODULE||path.resolve(path.dirname(process.execPath),'../node_modules/playwright/index.mjs');try{playwright=await import(pathToFileURL(module).href);}catch{throw Error('Playwright is required for renderer checks. Set STUDIO_PLAYWRIGHT_MODULE to its index.mjs path.',{cause:error});}}
-const {chromium,_electron}=playwright;
+const {chromium,_electron}=await loadPlaywright({explainMissing:true});
 const native=process.env.STUDIO_FRONTEND_NATIVE==='1';
 const nativeHidden=process.env.STUDIO_FRONTEND_NATIVE_HIDDEN==='1';
 const nativeReuse=process.env.STUDIO_FRONTEND_NATIVE_REUSE==='1';
@@ -157,14 +155,7 @@ async function fixture(){
  const errors=[];page.on('pageerror',error=>{errors.push(String(error));console.error('Renderer error:',error.stack||String(error));});
  // Native shards share the Windows compositor. Keep the actionability wait
  // separate from scenarios that assert an explicit response-time deadline.
- page.setDefaultTimeout(native&&shard?12500:5000);await page.addInitScript(()=>{
-  const settings={distribution:'Ubuntu',workerRoot:'fixture',workerPort:8767,codexPath:'codex',cwd:'/fixture',skillRoots:[],theme:'dark',language:'zh-CN',agentProvider:'codex'};
-  const environment={id:'env',name:'Fixture environment',executables:{python:'/fixture/python'}};
-  const project={id:'project',name:'Fixture project',policy:{engines:['pydyn.md'],gpus:[0],max_seconds:3600,max_concurrent:1,input_roots:['/fixture'],environments:['env']}};
-  const run={id:'run',name:'Fixture run',engine:'pydyn.md',project_id:'project',environment_id:'env',status:'draft',gpu:0,max_seconds:60,directory:'/fixture/run',validation:{status:'not_run'},created_at:1,updated_at:1,command:[],parameters:{temperature:300},inputs:{'run.py':'/fixture/run.py'}};
-  const test=window.__test={settings,environment,project,run,events:[],calls:[],offline:false};
-  window.studio={onEvent:fn=>{test.events.push(fn);return()=>{test.events=test.events.filter(x=>x!==fn);};},invoke:async(method,data)=>{
-   test.calls.push({method,data});
+ page.setDefaultTimeout(native&&shard?12500:5000);await page.addInitScript({content:browserFixtureScript(String.raw`
    if(method==='scientific.skills'){
     const shared=(test.settings.pygasSkillProviders||[]).includes(data.provider);
     return {schema_version:1,functions:[
@@ -173,7 +164,6 @@ async function fixture(){
      {id:'analysis.opes',title:'OPES',phase:'analysis',engines:['pygas.opes-reweight'],tools:[],status:'implemented',sources:['pygas','studio'],permission:shared?'allowed':'permission_required',source_status:'registered'}
     ],sharing:{...test.settings.scientificSkillProviders||{},pygas:test.settings.pygasSkillProviders||[]},source_scope:'Only public allowlisted skills'};
    }
-    if(method==='skills.catalog')return [{name:'Fixture public skill',path:'/fixture/skills/public/SKILL.md',description:'Synthetic explicitly selected public skill'}];
     if(['codex.envImport.pending','compute.managed.snapshot','updates.status','conversation.activity.list'].includes(method)){
       if(data&&Object.keys(data).length)throw Error('Unexpected startup query parameters');
       if(method==='codex.envImport.pending')return null;
@@ -185,45 +175,26 @@ async function fixture(){
    if(method==='conversation.createGroup'){const group={id:'group-'+test.calls.length,name:data.name};test.chatGroups=[...(test.chatGroups||[]),group];return group;}
    if(method==='conversation.organize'){const c={...test.conversation,...data};test.conversation=c;test.events.forEach(fn=>fn({method:'studio/conversationUpdated',params:{conversation:c}}));return c;}
    if(method==='workspace.list')return {status:'ready',taskId:data.taskId,workspaces:[]};
-   if(method==='compute.managed.snapshot')return {resources:[],conversations:[],sources:[]};
-   if(method==='state')return {settings:test.settings,threads:[],ssh:[]};
    if(method==='frontendFsm.read')return {revision:0,baseRevision:'renderer-fixture',previousBaseRevision:null,catalog:{nodes:[],actions:[],placements:[],buttons:[],draft:null},nodes:[],edges:[],buttons:[],issues:[]};
    if(method==='task.deployment.context'){const projects=test.deploymentProjects||window.props?.projects||[test.project],environments=window.props?.environments||[test.environment],clusters=await window.studio.invoke('worker.request',{method:'GET',target:'/api/clusters'});return {taskId:data.taskId,worker:{distribution:'Ubuntu',root:'/synthetic-worker'},projects,environments,clusters};}
    if(method==='task.deployment.draft'){const current=test.task||window.props?.task;if(!current)throw Error('Synthetic task missing');const revision=current.deploymentDraft?.revision||0;if(data.expectedRevision!==revision)throw Error('Synthetic deployment conflict');test.task={...current,deploymentDraft:{revision:revision+1,config:data.value,lastMutationId:data.mutationId,workerBinding:{distribution:'Ubuntu',root:'/synthetic-worker'}}};return test.task;}
    if(method==='task.deployment.createProject'){const project=await window.studio.invoke('worker.request',{method:'POST',target:'/api/projects',data:data.spec});test.created=project;test.deploymentProjects=[...(window.props?.projects||[test.project]).filter(item=>item.id!==project.id),project];test.task={...test.task,deploymentDraft:{revision:(test.task.deploymentDraft?.revision||0)+1,config:{...data.config,projectId:project.id},lastMutationId:data.requestId}};return {project,task:test.task};}
    if(method==='task.deployment.open'){const task=test.task||window.props?.task;if(!task||task.id!==data.taskId)throw Error('Synthetic workflow mismatch');return {task,conversation:{id:task.provider+':'+task.threadId,provider:task.provider||'codex',threadId:task.threadId||'fixture-thread',name:task.name,projectId:task.projectId,taskId:task.id}};}
-   if(['task.list','workflow.list','ssh.existing','conversation.list'].includes(method))return [];
+   if(['task.list','conversation.list'].includes(method))return [];
    if(method==='conversation.remember'){test.conversation={...(test.conversation||{}),id:data.provider+':'+data.threadId,provider:data.provider,threadId:data.threadId,name:data.name||window.titleForIntent(data.intent),projectId:data.projectId,taskId:test.task?.id||null};return test.conversation;}
    if(method==='conversation.select')return test.conversation;
    if(method==='agent.queue'&&data.action==='read')return {queue:{provider:data.provider,threadId:data.threadId,revision:0,items:[],after:null,pause:null}};
-   if(method==='task.create'){if(!test.task||data.newWorkflow)test.task={id:'task-'+test.calls.length,provider:data.provider,threadId:data.threadId,parameters:{},artifacts:[],updatedAt:1};test.conversation.taskId=test.task.id;return test.task;}
-   if(method==='task.pygas.read')return {taskId:data.taskId,composition:null,graph:null,assets:[],catalog:{schema_version:1,status:'passed',source:{files:{}},catalog:{cv:[],bias:[],switch:[],neighbor:[]}}};
-   if(method==='task.read')return test.task;
-   if(method==='task.edit'){const current=structuredClone(test.task||{id:data.id,parameters:{},updatedAt:1});for(const [key,value] of Object.entries(data.changes)){const parts=key.split('.');let node=current.parameters;for(const part of parts.slice(0,-1))node=node[part]||(node[part]={});node[parts.at(-1)]=value;}current.updatedAt++;test.task=current;return current;}
-   if(method==='task.execute')return {...test.run,status:'queued'};
-   if(method==='settings'){test.settings={...test.settings,...data};return test.settings;}
    if(method==='worker.connect'){test.workerStatus={status:'connected',checkedAt:Date.now()};test.events.forEach(fn=>fn({method:'studio/workerConnected'}));return {};}
    if(method==='worker.status')return test.workerStatus||JSON.parse(localStorage.getItem('__fixture.workerStatus')||'null')||{status:'disconnected',checkedAt:1};
    if(method==='worker.restore')return {...data,status:'connected',checkedAt:1};
-   if(['agent.connect','agent.tools'].includes(method))return method==='agent.tools'?{status:'ready',count:26}:{tools:{status:'ready',count:26}};
-   if(['agent.disconnect','agent.login.cancel'].includes(method))return {};
    if(method==='agent.account')return {account:{type:'chatgpt'},credentialStored:true,requiresOpenaiAuth:true,modelAccess:'not_run'};
-   if(method==='agent.rpc'){
-    if(data.method==='model/list')return {data:[{model:'fixture-model',isDefault:true,supportedReasoningEfforts:[]}]};
-    if(data.method==='thread/list')return {data:[]};if(data.method==='thread/start')return {thread:{id:'fixture-thread'}};
-    if(data.method==='turn/start')return {turn:{id:'fixture-turn'}};return {};
+   if(method==='worker.request'){
+    if(test.offline)throw Error('Fixture disconnection');
+    const {target}=data;
+    if(test.responses?.[target])return test.responses[target](data);
+    if(target==='/api/runtime-guide')return {status:'not_run',environment_id:data.data.environment_id,engine:data.data.engine};
    }
-   if(method!=='worker.request')throw Error('Unexpected fixture IPC: '+method);
-   if(test.offline)throw Error('Fixture disconnection');const {target}=data;if(test.responses?.[target])return test.responses[target](data);
-   if(target==='/api/runtime-guide')return {status:'not_run',environment_id:data.data.environment_id,engine:data.data.engine};
-   if(target==='/api/projects')return [test.project];if(target==='/api/environments')return [test.environment];
-   if(target==='/api/runs')return [test.run];if(['/api/assets','/api/gpu','/api/clusters','/api/cluster-runs'].includes(target))return [];
-   if(target==='/api/run/status')return test.run;if(target==='/api/run/log')return {offset:0,text:''};
-   if(target==='/api/cluster/status')return {...test.run,cluster:{scheduler:'slurm'},cluster_id:'cluster',resources:{cpus:1},snapshots:[{name:'run.py'}],script:'# fixture',scientific_validation:{status:'not_run'}};
-   if(target==='/api/run/input')return {editable:true,text:'print("fixture")',sha256:'fixture'};
-   throw Error('Unexpected fixture route: '+target);
-  }};
- });
+ `)});
  const coldStart=results.length===0;
  await page.goto(base+'/'+harnessPath,{timeout:coldStart?120000:30000,waitUntil:coldStart?'domcontentloaded':'load'});
  await page.waitForFunction(()=>typeof window.renderTest==='function');
@@ -2141,17 +2112,16 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.keyboard.press('Tab');assert.notEqual(await p.evaluate(()=>document.activeElement?.tagName),'BODY');if(await p.getByTestId('show-workspace').count())await p.getByTestId('show-workspace').first().click();await p.getByTestId('agent-task-page').evaluate(node=>{for(let current=node;current;current=current.parentElement)current.scrollTop=0;});await p.screenshot({path:path.join(out,'joint-'+language+'-'+theme+'-'+layout+'-'+font+'px.png'),fullPage:true});
  });
 
- await check('offline-ordinary-chat-negated-workflow-creates-no-task',async p=>{
+ async function checkOfflineOrdinaryChat(p,message){
   await p.evaluate(()=>{const original=window.studio.invoke;window.__test.openedTasks=[];window.__test.chatErrors=[];window.studio.invoke=async(method,data)=>{if(method==='agent.connect')return {tools:{status:'blocked',count:0,message:'Fixture worker offline; chat remains available'}};if(method==='agent.tools')return {status:'blocked',count:0};return original(method,data);};return window.renderTest('Agent',{planningMode:false,onPlanningModeChange:()=>{},context:'{}',onOpenTask:id=>window.__test.openedTasks.push(id),onError:error=>window.__test.chatErrors.push(String(error))});});
-  await p.getByTestId('agent-connect').click();await openAgentOptions(p);await p.getByTestId('provider-access').waitFor();await p.locator('.composer textarea').fill('这是软件界面验收。请只精确回复 FINAL_UI_CHAT_OK，不调用工具、不读取文件、不新建流程。');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='agent.rpc'&&call.data?.method==='turn/start'));assert.equal(await p.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.create').length),0);assert.deepEqual(await p.evaluate(()=>window.__test.openedTasks),[]);assert.deepEqual(await p.evaluate(()=>window.__test.chatErrors),[]);assert.equal(await p.evaluate(()=>window.__test.calls.find(call=>call.method==='agent.rpc'&&call.data?.method==='turn/start').data.params.planningMode),false);assert.equal(await p.evaluate(()=>window.__test.calls.some(call=>call.method==='task.execute'||call.method==='worker.request')),false);
- });
+  await p.getByTestId('agent-connect').click();await openAgentOptions(p);await p.getByTestId('provider-access').waitFor();await p.locator('.composer textarea').fill(message);await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='agent.rpc'&&call.data?.method==='turn/start'));assert.equal(await p.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.create').length),0);assert.deepEqual(await p.evaluate(()=>window.__test.openedTasks),[]);assert.deepEqual(await p.evaluate(()=>window.__test.chatErrors),[]);assert.equal(await p.evaluate(()=>window.__test.calls.find(call=>call.method==='agent.rpc'&&call.data?.method==='turn/start').data.params.planningMode),false);assert.equal(await p.evaluate(()=>window.__test.calls.some(call=>call.method==='task.execute'||call.method==='worker.request')),false);
+ }
+
+ await check('offline-ordinary-chat-negated-workflow-creates-no-task',p=>checkOfflineOrdinaryChat(p,'这是软件界面验收。请只精确回复 FINAL_UI_CHAT_OK，不调用工具、不读取文件、不新建流程。'));
  await check('positive-new-workflow-with-no-execution-is-a-distinct-draft',async p=>{
   await p.evaluate(()=>{window.__test.task={id:'existing-flow',parameters:{},artifacts:[]};return window.renderTest('Agent',{planningMode:true,onPlanningModeChange:()=>{},context:'{}',projectId:'project',onOpenTask:id=>window.__test.newDraft=id,onError:error=>{throw error;}});});await p.getByTestId('agent-connect').click();await openAgentOptions(p);await p.getByTestId('provider-access').waitFor();await p.locator('.composer textarea').fill('请新建一个计算流程，但不要执行计算。');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='task.create'));const value=await p.evaluate(()=>window.__test.calls.find(call=>call.method==='task.create').data);assert.equal(value.newWorkflow,true);assert.notEqual(await p.evaluate(()=>window.__test.task.id),'existing-flow');assert.equal(await p.evaluate(()=>window.__test.calls.some(call=>call.method==='task.execute')),false);
  });
- await check('offline-explanatory-workflow-question-stays-in-chat',async p=>{
-  await p.evaluate(()=>{const original=window.studio.invoke;window.__test.openedTasks=[];window.__test.chatErrors=[];window.studio.invoke=async(method,data)=>{if(method==='agent.connect')return {tools:{status:'blocked',count:0,message:'Fixture worker offline; chat remains available'}};if(method==='agent.tools')return {status:'blocked',count:0};return original(method,data);};return window.renderTest('Agent',{planningMode:false,onPlanningModeChange:()=>{},context:'{}',onOpenTask:id=>window.__test.openedTasks.push(id),onError:error=>window.__test.chatErrors.push(String(error))});});
-  await p.getByTestId('agent-connect').click();await openAgentOptions(p);await p.getByTestId('provider-access').waitFor();await p.locator('.composer textarea').fill('新建流程是什么意思？');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='agent.rpc'&&call.data?.method==='turn/start'));assert.equal(await p.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.create').length),0);assert.deepEqual(await p.evaluate(()=>window.__test.openedTasks),[]);assert.deepEqual(await p.evaluate(()=>window.__test.chatErrors),[]);assert.equal(await p.evaluate(()=>window.__test.calls.find(call=>call.method==='agent.rpc'&&call.data?.method==='turn/start').data.params.planningMode),false);assert.equal(await p.evaluate(()=>window.__test.calls.some(call=>call.method==='task.execute'||call.method==='worker.request')),false);
- });
+ await check('offline-explanatory-workflow-question-stays-in-chat',p=>checkOfflineOrdinaryChat(p,'新建流程是什么意思？'));
 
  await check('scientific-skills-discovery-independent-and-explicit-consent',async p=>{
   await p.evaluate(()=>{window.__test.settings.pygasSkillProviders=['codex'];return window.renderTest('SkillsWorkbench',{provider:'kimi',settings:window.__test.settings,onSaved:s=>window.__test.savedResources=s,onSelect:s=>window.__test.attachment=s,onError:e=>{throw e;}});});await p.getByLabel('查找任务或工具',{exact:true}).fill('analysis.wtmetad');const wt=p.locator('.skill-function').filter({hasText:'WTMetaD 重加权'});assert.equal(await wt.getByRole('button').isEnabled(),true);assert.match(await wt.locator('.skill-route-meta').innerText(),/AIMatterLab/);await wt.getByRole('button').click();assert.equal(await p.evaluate(()=>window.__test.attachment.functionId),'analysis.wtmetad');await p.getByLabel('查找任务或工具',{exact:true}).fill('analysis.opes');const route=p.locator('.skill-function').filter({hasText:'OPES 重加权'});assert.equal(await route.getByRole('button').isDisabled(),true);assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>['agent.connect','codex.rpc','agent.rpc'].includes(c.method))),false);await p.locator('.skill-config>summary').click();await p.locator('.skill-sharing-options').getByLabel('pyGAS',{exact:true}).check();assert.deepEqual(await p.evaluate(()=>window.__test.settings.pygasSkillProviders),['codex']);assert.equal(await p.locator('.skill-sharing-options').getByLabel('GPUMD',{exact:true}).isChecked(),false);await p.getByTestId('save-scientific-skills').click();await p.waitForFunction(()=>window.__test.settings.pygasSkillProviders.includes('kimi'));assert.deepEqual(await p.evaluate(()=>window.__test.settings.pygasSkillProviders),['codex','kimi']);assert.equal(await p.evaluate(()=>Object.keys(window.__test.settings.scientificSkillProviders||{}).length),0);await p.waitForFunction(()=>!document.querySelector('.skill-function button').disabled);await route.getByRole('button').click();const selection=await p.evaluate(()=>window.__test.attachment);assert.equal(selection.functionId,'analysis.opes');assert.equal(typeof selection.attachmentId,'string');assert.equal(selection.path,undefined);

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {findStudioRepository, resolveStudioProfileBase, studioProfileRoot} from '../../desktop/platform/studio-profile.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function checkout(name='aimatterlab') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-profile-'));
@@ -58,4 +59,26 @@ test('legacy checkout and renamed build resolve the same existing profile', () =
   assert.equal(findStudioRepository(root),root);
   assert.equal(studioProfileRoot({isPackaged:true,portableDir:path.join(root,'release','new'),execPath:path.join(root,'release','new','AIMatterLab.exe')}),profile);
   assert.equal(fs.readFileSync(sentinel,'utf8'),'preserved');
+});
+
+test('377fc912: renaming a checkout preserves the closest owned profile under either product name',t=>{
+ const outer=checkout('gpu-sampling-studio');
+ t.after(()=>fs.rmSync(outer,{recursive:true,force:true}));
+ return checkGenerated(({index,integer,pick})=>{
+  const root=path.join(outer,'workspace-'+index);
+  const entry=path.join(root,'desktop'),profile=path.join(root,'.config');
+  fs.mkdirSync(entry,{recursive:true});
+  fs.mkdirSync(profile);
+  fs.writeFileSync(path.join(entry,'main.mjs'),'// fixture startup');
+  const marker=path.join(profile,'owned-preferences');
+  fs.writeFileSync(marker,'Preserved sample '+index);
+  const built=path.join(root,...Array.from({length:integer(1,7)},(_,i)=>'build-'+i));
+  const args=pick([{appRoot:built,isPackaged:false},{isPackaged:true,execPath:path.join(built,'AIMatterLab.exe'),portableDir:built}]);
+  for(const name of ['gpu-sampling-studio','aimatterlab']){
+   fs.writeFileSync(path.join(root,'package.json'),JSON.stringify({name}));
+   assert.equal(findStudioRepository(built),root);
+   assert.equal(studioProfileRoot(args),profile);
+   assert.equal(fs.readFileSync(marker,'utf8'),'Preserved sample '+index);
+  }
+ });
 });

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const source=fs.readFileSync(new URL("../../frontend/ui/Tooltip.tsx",import.meta.url),'utf8');
 function fixture({width=1000,height=800,top=300,left=980,popupWidth=300,popupHeight=100,asChild=false,inDialog=false,activate=false}={}){
  let index=0,tree,clock=0,next=0;const hooks=[],timers=new Map(),listeners=new Map();
@@ -64,3 +65,20 @@ test('asChild preserves child handlers while adding tooltip handlers',()=>{
  trigger(shown).props.onMouseLeave();trigger(shown).props.onBlur();assert.deepEqual(h.childEvents,['mouseenter','focus','mouseleave','blur']);
  h.unmount();
 });
+
+test('cd19670c: composited tooltip focus and pointer events preserve every real child handler', () => checkGenerated(({integer,pick})=>{
+ const h=fixture({asChild:true,inDialog:pick([false,true])});
+ const events={onMouseEnter:'mouseenter',onFocus:'focus',onMouseLeave:'mouseleave',onBlur:'blur'};
+ const expected=[];
+ const child=()=>{const rendered=h.render();return rendered.type==='summary'?rendered:trigger(rendered);};
+ try{
+  for(let action=0;action<15;action++){
+   const name=pick(Object.keys(events)),node=child();
+   node.props[name]();expected.push(events[name]);
+   h.advance(integer(0,500));
+   assert.deepEqual(h.childEvents,expected);
+   assert.equal(child().props.onClick(),'native-summary-handler');
+  }
+ }finally{h.unmount();}
+ assert.equal(h.timers.size,0);
+}));

@@ -5,6 +5,7 @@ import {graphAuthorityFacts} from "../../backend/main/workspace/composition-auth
 import {formatPreparedTaskTurn,formatGraphAuthorityContext} from "../../agent/context/task-turn-context.mjs";
 import {TaskRecords} from "../../agent/sessions/task-records.mjs";
 import {createConversationActivity} from '../../agent/sessions/conversation-activity.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function fixture(Records=WorkspaceTaskRecords){
  const rows=new Map(),events=[];
@@ -28,6 +29,27 @@ function workflow(records){
  task.inputBinding={parameters:{temperature:300,cv:{atoms_zero_based:[[0,1,2,3]]},evidence:{hashes:['fixture-evidence']}}};
  return records.save(task);
 }
+
+test('46a896be: prepared turns retain original workflow intent, manual edits and current missing inputs',()=>checkGenerated(({integer,pick,index})=>{
+ const {records}=fixture(),task=workflow(records),temperature=integer(320,900);
+ const missing=pick(['md.reference','md.structure','md.potential']),request=pick(['原始目标','Original target'])+' '+index;
+ task.request=request;
+ task.steps[0].fields.push({key:missing,label:'Selected file',type:'text',required:true});
+ records.save(task);
+ const edited=records.edit({id:task.id,changes:{'bias.temp':temperature}});
+ const prepare=threadId=>records.prepareTurnState('codex',{threadId,studioTaskId:task.id,planningMode:true,reviewMode:false});
+ const snapshot=prepare(task.threadId).interaction.workflow;
+ assert.equal(snapshot.originalRequest,request);
+ assert.deepEqual(snapshot.manualEdits,{'bias.temp':edited.parameterRevision});
+ assert.equal(snapshot.parameters.bias.temp,temperature);
+ assert.deepEqual(snapshot.missingFields,[missing]);
+ assert.equal(snapshot.reviewStatus,'not_run');
+
+ records.edit({id:task.id,changes:{[missing]:`input-${index}.xyz`}});
+ assert.deepEqual(snapshot.missingFields,[missing]);
+ assert.deepEqual(prepare(task.threadId).interaction.workflow.missingFields,[]);
+ assert.throws(()=>prepare('other-thread-'+index),/bound|会话/i);
+}));
 
 test('Workspace preparation owns binding and review state, returning only isolated facts',()=>{
  const {records,rows,events}=fixture(),task=workflow(records);

@@ -7,6 +7,7 @@ import ts from 'typescript';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {parameterValue,fieldMissing} from "../../contracts/workflows/task-fields.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 
 const source=fs.readFileSync(new URL("../../frontend/features/workflows/AgentTaskPage.tsx",import.meta.url),'utf8');
@@ -47,3 +48,10 @@ test('matrix and ragged nested values use dimensions or row count; file summarie
 test('actual key-parameter title retains the readable label after an edit and still locates the exact field',()=>{
  const f=fixture([0,1,2],'list',{'cv.atoms':2});assert.match(f.html,/>Atoms</);assert.doesNotMatch(f.html,/>cv\.atoms</);buttons(f.element)[0].props.onClick();assert.deepEqual(f.calls,[['cv-step','cv.atoms']]);assert.deepEqual(f.parameters,f.before);
 });
+
+test('d22ebcf2: a contiguous atom group becomes a bounded read-only summary with exact field navigation',()=>checkGenerated(({integer})=>{
+ const start=integer(0,200),count=integer(8,160),values=Array.from({length:count},(_,i)=>start+i),f=fixture(values);
+ assert.equal(f.fieldSummary(f.field),`${count} 项 · ${start}–${start+count-1}`);
+ buttons(f.element)[0].props.onClick();
+ assert.deepEqual(f.calls,[['cv-step','cv.atoms']]);assert.deepEqual(f.parameters,f.before);
+}));

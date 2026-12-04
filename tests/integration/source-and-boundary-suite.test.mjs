@@ -29,6 +29,7 @@ import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {createRequire} from "node:module";
 import {NATIVE_CEILING, projectModelCatalog, prepareModelCeiling, assertModelCeiling, verifiedModel} from "../../desktop/platform/codex-model-ceiling.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 await __describe("source-domain-boundary", async () => {
 const test = __node_test;
@@ -82,6 +83,28 @@ test('the composer binds compiler ports to either reviewed source path',async()=
  assert.equal(catalogGraphContract(catalog,'metad').source.name,packaged);
  catalog.source.files[packaged]='0'.repeat(64);
  assert.equal(catalogGraphContract(catalog,'metad'),undefined);
+});
+
+test('391a0bf8: pyGAS compiler ports bind the declared receipt path despite a conflicting compatibility file',async()=>{
+ const source=fs.readFileSync(new URL('../../frontend/features/pygas/pygas-composer-state.ts',import.meta.url),'utf8');
+ const {outputText}=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}});
+ const {catalogGraphContract,compilerGraphModes}=await import('data:text/javascript;base64,'+Buffer.from(outputText).toString('base64'));
+ const fixture=JSON.parse(fs.readFileSync(new URL('../fixtures/pygas-renderer-catalog.json',import.meta.url),'utf8'));
+ return checkGenerated(({pick,string,index})=>{
+  const hex='0123456789abcdef',legacy='tools/graph_workflow.py',packaged='pygas/tools/graph_workflow.py';
+  const mode=pick(Object.keys(fixture.ports.templates)),expected=string(hex,64,64),compatibility=string(hex,64,64);
+  const catalog=structuredClone(fixture);
+  Object.assign(catalog.ports,{source_path:packaged,source_sha256:expected});
+  Object.assign(catalog.source.files,{[legacy]:compatibility,[packaged]:expected});
+  const before=structuredClone(catalog);
+  assert.deepEqual(catalogGraphContract(catalog,mode)?.source,{name:packaged,line:1,sha256:expected});
+  assert(compilerGraphModes(catalog,{files:catalog.source.files}).includes(mode));
+  assert.deepEqual(catalog,before);
+  catalog.ports.source_sha256=compatibility;
+  assert.equal(catalogGraphContract(catalog,mode),undefined,'The compatibility digest cannot satisfy the declared packaged source');
+  catalog.ports.source_path=legacy;
+  assert.equal(catalogGraphContract(catalog,mode)?.source.sha256,compatibility,`Existing legacy registration ${index} remains usable`);
+ });
 });
 });
 

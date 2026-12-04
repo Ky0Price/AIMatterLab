@@ -1,3 +1,5 @@
+import {isDeepStrictEqual} from 'node:util';
+import {assertTaskWorker,taskWorkerSource} from '../../../contracts/compute/task-worker-binding.mjs';
 import {normalizeSteps,parameterValue} from "../../../contracts/workflows/task-fields.mjs";
 
 function referenced(task,path){
@@ -9,9 +11,13 @@ export async function readTaskInput(records,worker,value){
  const task=records.read(value.taskId);
  if(!task.projectId||!referenced(task,value.path))throw Error('Preview requires a saved file reference in the current task');
  const revision=task.parameterRevision,projectId=task.projectId;
+ const binding=taskWorkerSource(task)?.binding,connection=worker.connection,epoch=worker.connectionEpoch;
+ assertTaskWorker(task,worker);
  // Existing project grants are authoritative. This route never writes inputs or grants.
  const result=await worker.request('POST','/api/workspace/read',{project_id:projectId,name:value.path});
  const current=records.read(value.taskId);
  if(current.projectId!==projectId||current.parameterRevision!==revision||!referenced(current,value.path))throw Error('Task input changed while loading; reopen the current file');
+ if(worker.connection!==connection||worker.connectionEpoch!==epoch||!isDeepStrictEqual(taskWorkerSource(current)?.binding,binding))throw Error('Task input source changed while loading; reconnect the original service and reopen the file');
+ assertTaskWorker(current,worker);
  return result;
 }

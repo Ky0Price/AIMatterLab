@@ -68,6 +68,9 @@ def _unfinished(db):
         row = json.loads(raw)
         if kind == 'managed-schedule':
             waiting = bool(row.get('active')) or row['status'] not in ('stopped', 'completed', 'expired', 'exhausted')
+        elif kind == 'roadmap-state' and row['status'] == 'needs_review':
+            # Every invocation has finished. The remaining acceptance check is manual.
+            waiting = False
         else:
             waiting = row['status'] not in (idle_runs if kind == 'cluster-run' else idle_workflows)
         if waiting:

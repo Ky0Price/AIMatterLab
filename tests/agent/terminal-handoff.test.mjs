@@ -15,6 +15,7 @@ import {AgentHub} from '../../agent/providers/agent-hub.mjs';
 import {McpProviderScopes} from '../../agent/tools/provider-scope.mjs';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {createChatAttachments} from '../../agent/sessions/chat-attachments.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 // Actual handoff, request and workflow ownership controllers; synthetic provider and
 // terminal ports. No CLI, SSH, model request, authentication or scientific execution.
@@ -34,6 +35,25 @@ function fixture(options={}){
 }
 const handoff={sessionId:'terminal-a',ownerEpoch:1,owner:'agent',provider:'codex'};
 const until=async predicate=>{for(let i=0;i<30&&!predicate();i++)await new Promise(resolve=>setImmediate(resolve));assert(predicate());};
+
+test('34e81527: an existing plain terminal joins only its exact saved conversation without reopening a provider',()=>checkGenerated(async ({pick,index})=>{
+ const scenario=pick(['valid','session','version','selected-connection']);
+ const f=fixture(),threadId=`saved-${index}`;
+ delete f.session.connectionId;
+ f.session.resource={kind:'ssh-terminal',profileId:'profile-a',profileVersion:1};
+ const selection={schemaVersion:1,kind:'ssh-terminal',sessionId:'terminal-a',selectionId:`selected-${index}`,profileId:'profile-a',profileVersion:1};
+ if(scenario==='session')selection.sessionId=`outdated-${index}`;
+ if(scenario==='version')selection.profileVersion=2;
+ if(scenario==='selected-connection')Object.assign(selection,{schemaVersion:2,kind:'ssh-connection',connectionId:'connection-a'});
+ f.selection(selection);
+ f.records.remember({provider:'codex',threadId,name:`Saved ${index}`,projectId:null});f.workflowContext.begin('codex',threadId);
+ if(scenario==='valid'){
+  assert.equal((await f.controller.owner(handoff)).owner,'agent');assert.deepEqual(f.calls.map(call=>call.method),['owner']);
+ }else{
+  await assert.rejects(f.controller.owner(handoff),/terminal_context_changed/);assert.deepEqual(f.calls,[]);
+ }
+ assert.equal(f.workflowContext.current().threadId,threadId);
+}));
 
 test('explicit plain SSH handoff verifies the actual shell and shares it only with the selected saved chat',async()=>{
  const f=fixture();

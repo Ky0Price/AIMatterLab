@@ -7,6 +7,7 @@ import {WSL_ACCESS_DENIED_MESSAGE} from '../../desktop/platform/wsl-access.mjs';
 import {WorkerClient} from '../../backend/main/compute/worker.mjs';
 
 import {assertWorkerRoute} from "../../contracts/transport-policy.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const defer=()=>{let resolve;return {promise:new Promise(done=>{resolve=done;}),resolve:value=>resolve(value)};};
 function fixture({bound=true,connected=false,existing=false,legacy=false,names=['Saved Distro','Default'],inventoryError,discoveryFailure=false,serviceVersion='current',afterStartVersion='current',dataRootStatus='available',dataRootSchemaStatus=dataRootStatus,dataRootWait}={}){
  let version=serviceVersion;
@@ -220,6 +221,23 @@ for(const existing of [true,false])test('preserved existing data '+(existing?'at
 test('missing or wrong existing data fails before switch, registration, install or settings persistence',async()=>{
  const f=fixture({bound:false,dataRootStatus:'unavailable'}),p=await f.api.plan({intent:'existing',distribution:'Default'});const r=await run(f,p);assert.equal(r.error.code,'existing_root_unavailable');assert.deepEqual(f.calls,[['dataRoot']]);
 });
+
+test('69271f66: existing service choices preserve data registrations and a missing or unproved database prevents a new process',()=>checkGenerated(async ({integer,pick,index})=>{
+ const state=pick(['attach','host','missing','unverified-schema']),root=`/data-existing-${index}/worker`,port=integer(10_000,60_000);
+ const f=fixture({bound:false,existing:state==='attach',dataRootStatus:state==='missing'?'unavailable':'available',
+  dataRootSchemaStatus:['missing','unverified-schema'].includes(state)?'unavailable':'available'});
+ const before=structuredClone(f.task),plan=await f.api.plan({distribution:'Default',intent:'existing',advanced:{root,port}});
+ const result=await run(f,plan);
+ assert.equal(result.target.root,root);assert.equal(result.target.port,port);
+ assert(!f.calls.some(call=>['bindSources','POST'].includes(call[0])));
+ assert.equal(f.calls.filter(call=>call[0]==='start').length,state==='host'?1:0);
+ assert.deepEqual(f.task,before);
+ if(['missing','unverified-schema'].includes(state)){
+  assert.equal(result.error.code,'existing_root_unavailable');assert(!f.calls.some(call=>call[0]==='saveSettings'));
+ }else{
+  assert.equal(result.connection,'connected');assert.equal(result.discovery,'not_run');assert.equal(result.canUpdate,false);
+ }
+}));
 test('existing data proof cannot continue after owner changes; omitted taskId cannot replace selected task',async()=>{
  const wait=defer(),f=fixture({bound:false,dataRootWait:wait.promise}),p=await f.api.plan({intent:'existing',distribution:'Default'}),pending=run(f,p);await new Promise(r=>setImmediate(r));f.setSelection({taskId:'flow',provider:'codex',threadId:'thread'});wait.resolve();await pending;assert.deepEqual(f.calls,[['dataRoot']]);await assert.rejects(f.api.plan({newSource:true,intent:'existing'}));await assert.rejects(f.api.plan({intent:'existing',distribution:'Default'}));await assert.rejects(f.api.plan({intent:'arbitrary'}));
 });

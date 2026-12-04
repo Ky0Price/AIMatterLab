@@ -17,10 +17,17 @@ import * as selectedServiceRecords from '../../frontend/features/runs/selected-s
 
 import {memoryStorage} from './agent-hooks.mjs';
 import {loadConversationSelection} from './conversation-selection-hooks.mjs';
-import {fixtureDisclosure,fixtureStateNode,fixtureStates,frontendComponentLoader,loadOperationDiagnostics} from './frontend-component-loader.mjs';
+import {fixtureStateHooks,compileFixtureComponent,fixtureDisclosure,fixtureStateNode,fixtureStates,frontendComponentLoader,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
+const deletionControls=frontendComponentLoader()('frontend/features/conversations/deletion-controls.ts');
+const conversationRow=frontendComponentLoader({
+ react:{memo:component=>component},'react/jsx-runtime':{jsx:fixtureStateNode,jsxs:fixtureStateNode},
+ '../../ui/Tooltip':{default:'./Tooltip'},'../../ui/i18n':{t:value=>value},
+ './ConversationAttention':{ConversationAttentionBadges:'ConversationAttentionBadges'},
+ './ConversationMenu':{default:'./ConversationMenu'},'./ConversationResourceStatus':{default:'ConversationResourceStatus'},
+})('frontend/features/conversations/ConversationRow.tsx').default;
 const source=fs.readFileSync(new URL('../../frontend/app/App.tsx',import.meta.url),'utf8');
-const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const compiled=compileFixtureComponent(source);
 const connectionUi={exports:{}};new Function('module','exports',ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/compute/ssh-connection-types.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(connectionUi,connectionUi.exports);
 const compileRenderer=file=>ts.transpileModule(fs.readFileSync(new URL('../../frontend/'+file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const preferencesCompiled=compileRenderer('ui/preference-storage.ts');
@@ -32,17 +39,17 @@ const taskModule=new Function('t',ts.transpileModule(taskModuleSource,{compilerO
 const navigationModules=Object.fromEntries(['frontend/features/workflows/useToolWorkflowNavigation.ts','frontend/api/tool-workflows.ts','frontend/api/compute-resources.ts','frontend/api/studio.ts','frontend/features/ui-customization/useFrontendFsm.ts'].map(file=>[file,ts.transpileModule(fs.readFileSync(new URL('../../'+file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText]));
 // App tests explicitly acknowledge the child guide result; no automatic completion.
 export async function completeComputeGuide(h,connected){const guide=h.find(node=>node.type==='./ComputeConnectionGuide');guide.props.onClose(connected);await h.flush();return guide.props;}
-export function appWorkerHarness({override,storage=memoryStorage(),width=1440,managedResources=[],managedConversations=[]}={}){
+export function appWorkerHarness({override,storage=memoryStorage(),width=1440,managedResources=[],managedConversations=[],confirm=async()=>true}={}){
  const hooks=[],pending=[],listeners=[],calls=[],settings={distribution:'Saved Ubuntu',workerRoot:'~/saved',workerPort:8767,theme:'dark',skillRoots:[]};let cursor=0,dirty=false,tree,disposed=false;
- const notifications=[];
+ const notifications=[],conversationActivity=[];
  const toast={show:options=>notifications.push(options),dismiss:()=>{}};
- const useState=initial=>{const index=cursor++;if(!hooks[index])hooks[index]={value:typeof initial==='function'?initial():initial};return [hooks[index].value,next=>{const value=typeof next==='function'?next(hooks[index].value):next;if(!Object.is(value,hooks[index].value)){hooks[index].value=value;dirty=true;}}];};
- const useRef=initial=>{const index=cursor++;return hooks[index]??(hooks[index]={current:initial});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;});
  const layoutEffects=[];
  const scheduleEffect=(queue,fn,deps)=>{const index=cursor++,previous=hooks[index];if(!previous||!deps||deps.some((value,i)=>!Object.is(value,previous.deps?.[i]))){const record={deps,cleanup:previous?.cleanup,fn};hooks[index]=record;queue.push(()=>{record.cleanup?.();record.cleanup=fn();});}};
  const useEffect=(fn,deps)=>scheduleEffect(pending,fn,deps);
  const useLayoutEffect=(fn,deps)=>scheduleEffect(layoutEffects,fn,deps);
  const useCallback=(callback,deps)=>{const index=cursor++;if(!hooks[index]||deps.some((value,i)=>!Object.is(value,hooks[index].deps[i])))hooks[index]={callback,deps};return hooks[index].callback;};
+ const useMemo=(factory,deps)=>{const index=cursor++;if(!hooks[index]||deps.some((value,i)=>!Object.is(value,hooks[index].deps[i])))hooks[index]={value:factory(),deps};return hooks[index].value;};
  const standard=async(method,data)=>{
   if(method==='compute.resource.status')return {schemaVersion:1,selectionId:null,kind:null,profileId:null,profileVersion:null,sessionId:null,status:'none',operator:'unknown',processStatus:'unknown',alive:null,agentReady:false,reason:null,authentication:'not_observed',managedRuns:false};
   if(method==='state')return {settings};
@@ -77,7 +84,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
  const require=name=>{
   if(name==='../api/operation-diagnostics')return operationDiagnostics;
   if(name==='../ui/preference-storage')return preferences.exports;
-  if(name==='../ui/ConfirmDialog')return {useConfirm:()=>async()=>true,ConfirmDialog:'./ConfirmDialog'};
+  if(name==='../ui/ConfirmDialog')return {useConfirm:()=>confirm,ConfirmDialog:'./ConfirmDialog'};
   if(name==='../ui/Toast')return {useToast:()=>toast};
   if(name==='../ui/StatusBadge')return {statusLabel:value=>value};
   if(name==='../ui/Button')return {default:'button'};
@@ -97,15 +104,17 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../features/workflows/task-drafts')return {clearTaskDrafts:id=>calls.push({method:'fixture.clearTaskDrafts',data:{id}})};
   if(name==='./ssh-guide-queue.mjs')return sshGuideQueue;
   if(name==='../features/runs/selected-service-records.mjs')return selectedServiceRecords;
-  if(name==='react')return {useState,useRef,useEffect,useLayoutEffect};
+  if(name==='react')return {useState,useRef,useEffect,useLayoutEffect,useMemo};
   if(name==='../api/compute-resources')return loadNavigation('frontend/api/compute-resources.ts');
   if(name==='../api/conversation-history')return {hasConversationHistory:()=>window.studio?.conversationHistory===true};
+  if(name==='../features/conversations/ConversationRow')return {default:conversationRow};
+  if(name==='../features/conversations/deletion-controls')return deletionControls;
   if(name==='react/jsx-runtime'){
-   const jsx=(type,props)=>type===fixtureDisclosure?fixtureDisclosure(props):fixtureStateNode(type,props);
+   const jsx=(type,props)=>type===fixtureDisclosure?fixtureDisclosure(props):type===conversationRow?conversationRow(props):fixtureStateNode(type,props);
    return {jsx,jsxs:jsx,Fragment:'fragment'};
   }
   if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:typeof managedResources==='function'?managedResources():managedResources,conversations:managedConversations,sources:[],refreshSchedules:()=>void invoke('compute.managed.refresh',{}).catch(()=>{})})};
-  if(name==="../features/conversations/useConversationActivity")return {useConversationActivity:()=>[],nextConversationAttention:()=>undefined,activityKey:({provider,threadId})=>provider+':'+threadId};
+  if(name==="../features/conversations/useConversationActivity")return {useConversationActivity:()=>conversationActivity,nextConversationAttention:()=>undefined,activityKey:({provider,threadId})=>provider+':'+threadId};
   if(name==='../features/conversations/EvidenceSelection')return {EvidenceConversation:{Provider:'EvidenceConversation.Provider'},EvidenceSelection:'EvidenceSelection'};
   if(name==="../features/conversations/ConversationResourceStatus")return {__esModule:true,default:'ConversationResourceStatus'};
   if(name==="../features/conversations/useConversationSelection")return conversationSelection;

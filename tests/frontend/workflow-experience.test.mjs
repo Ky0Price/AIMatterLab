@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workflowExperienceEnvironment,deferred} from '../helpers/workflow-experience-components.mjs';
 import {buildStage,consumerStage,privateCv,taskComposition,workflowTask} from '../fixtures/frontend-workflow-experience.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const workflow='frontend/features/workflows/Workflows.tsx',build='frontend/features/workflows/TaskStageEditor.tsx',consumer='frontend/features/workflows/ConsumerStageEditor.tsx',custom='frontend/features/custom-cv/CustomCvWorkbench.tsx';
 const composer='frontend/features/pygas/PygasTaskComposer.tsx',page='frontend/features/workflows/AgentTaskPage.tsx';
 const sessionStore=env=>env.load('frontend/ui/session-drafts.ts');
@@ -25,6 +26,41 @@ test('build stage retains edits across connection and task changes, and requires
 test('consumer reread rebinds only exact asset identity and preserves values across stage changes',async()=>{
  const env=workflowExperienceEnvironment();let read=0;const proposals=[];const h=env.mount(consumer,{taskId:'task-A',revision:1,workerReady:true,api:{inspect:async({taskId,engine})=>consumerStage(taskId,1,++read,engine),propose:async value=>{proposals.push(value);return {taskId:'task-A',engine:'gpumd.sampling',proposalId:'p',files:[]};}},onSaved(){}});await h.flush();h.find(node=>node.props?.id==='consumer-stage-engine').props.onChange({target:{value:'gpumd.sampling'}});await h.flush();h.id('consumer-stage-inspect').props.onClick();await h.flush();h.find(node=>node.type==='GroupedParameterFields').props.onChange('temperature_K',325);h.find(node=>node.props?.id==='consumer-nep').props.onChange({target:{value:'potential-1'}});await h.flush();h.props({workerReady:false});await h.flush();h.props({workerReady:true});await h.flush();assert.equal(h.id('consumer-stage-preview').props.disabled,true);h.id('consumer-stage-inspect').props.onClick();await h.flush();assert.equal(h.find(node=>node.props?.id==='consumer-nep').props.value,'potential-2');h.id('consumer-stage-preview').props.onClick();await h.flush();assert.equal(proposals[0].values.temperature_K,325);assert.equal(proposals[0].selections.potentialId,'potential-2');h.find(node=>node.props?.id==='consumer-stage-engine').props.onChange({target:{value:'bias.validate'}});await h.flush();h.find(node=>node.props?.id==='consumer-stage-engine').props.onChange({target:{value:'gpumd.sampling'}});await h.flush();assert.equal(h.find(node=>node.type==='GroupedParameterFields').props.parameters.temperature_K,325);assert.equal(h.id('consumer-stage-preview').props.disabled,true);h.unmount();
 });
+test('34e81527: a reused or ambiguous consumer asset identity cannot authorize the next preview',()=>{
+ const env=workflowExperienceEnvironment();
+ return checkGenerated(async ({integer,pick,index})=>{
+  const taskId=`consumer-property-${index}`,temperature=integer(120,900),proposals=[];
+  const original=consumerStage(taskId),potential=original.assets[0];
+  const kind=pick(['wrong-digest','wrong-size','ambiguous','exact-original','unique-replacement']);
+  const replacement={...potential,id:`new-potential-${index}`};
+  const candidates={
+   'wrong-digest':[{...potential,sha256:'e'.repeat(64)}],
+   'wrong-size':[{...potential,size:potential.size+integer(1,30)}],
+   ambiguous:[replacement,{...replacement,id:`other-potential-${index}`}],
+   'exact-original':[replacement,potential],
+   'unique-replacement':[replacement],
+  }[kind];
+  const next={...original,inspectionId:`inspection-reopened-${index}`,assets:[...candidates,original.assets[1]]};
+  let reads=0;
+  const h=env.mount(consumer,{taskId,revision:1,workerReady:true,api:{inspect:async()=>reads++?next:original,
+   propose:async value=>{proposals.push(value);return {taskId,engine:'gpumd.sampling',proposalId:'preview',files:[]};}},onSaved(){}});
+  const field=id=>h.find(node=>node.props?.id===id).props;
+  const inspect=async()=>{h.id('consumer-stage-inspect').props.onClick();await h.flush();};
+  try{
+   await h.flush();field('consumer-stage-engine').onChange({target:{value:'gpumd.sampling'}});await h.flush();
+   await inspect();field('consumer-nep').onChange({target:{value:potential.id}});await h.flush();
+   h.find(node=>node.type==='GroupedParameterFields').props.onChange('temperature_K',temperature);await h.flush();
+   await inspect();
+   const expected=kind==='exact-original'?potential.id:kind==='unique-replacement'?replacement.id:null;
+   assert.equal(h.find(node=>node.type==='GroupedParameterFields').props.parameters.temperature_K,temperature);
+   assert.equal(h.id('consumer-stage-preview').props.disabled,expected===null);
+   assert.equal(field('consumer-nep').value,expected??'__unavailable__');
+   h.id('consumer-stage-preview').props.onClick();await h.flush();
+   assert.deepEqual(proposals.map(value=>value.selections.potentialId),expected===null?[]:[expected]);
+  }finally{h.unmount();}
+ });
+});
+
 test('unknown stage save retains the submitted draft and requires a reread without retry',async()=>{
  const env=workflowExperienceEnvironment();let saves=0;const h=env.mount(build,{taskId:'unknown',revision:1,workerReady:true,api:{inspect:async()=>buildStage('unknown'),save:async()=>{saves++;throw Error('Connection lost');}},onSaved(){}});await h.flush();h.id('stage-inspect').props.onClick();await h.flush();h.find(node=>node.type==='ParameterFields'&&node.props.fields[0].key==='cutoff').props.onChange('cutoff',5);await h.flush();h.id('stage-save').props.onClick();await h.flush();assert.equal(h.id('stage-save').props.disabled,true);assert.match(h.text(h.id('stage-draft-retained')),/保存结果尚待核对/);assert.equal(saves,1);h.id('stage-inspect').props.onClick();await h.flush();assert.equal(saves,1);h.unmount();
 });

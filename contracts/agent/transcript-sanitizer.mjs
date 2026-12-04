@@ -1,17 +1,32 @@
 // One projection for model/provider text before it enters AIMatterLab history or UI.
 // Credentials remain private transport configuration, never transcript fields.
-const sensitiveKey=/^(?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|client[_-]?secret|private[_-]?key)$/i;
-export function redactTranscriptText(value,secrets=[]){
- let text=String(value);
- for(const secret of [...new Set(secrets.filter(v=>typeof v==='string'&&v))].sort((a,b)=>b.length-a.length))text=text.replaceAll(secret,'[redacted]');
+const sensitiveFields='(?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|client[_-]?secret|private[_-]?key)';
+const sensitiveKey=new RegExp(`^${sensitiveFields}$`,'i');
+const possibleRedaction=new RegExp(String.raw`\\u|sk-|bearer|${sensitiveFields}`,'i');
+const transcriptSecrets=secrets=>secrets.filter(value=>typeof value==='string'&&value);
+// The caller must also prove that these bytes equal JSON.stringify of the parsed
+// record. Unicode escapes and unmatched credential code units take the full path.
+export function canonicalJsonMayNeedRedaction(data,secrets=[]){
+ return possibleRedaction.test(data)||transcriptSecrets(secrets).some(secret=>!secret.isWellFormed()||data.includes(JSON.stringify(secret).slice(1,-1)));
+}
+function redactKnown(text,secrets){
+ for(const secret of secrets)text=text.replaceAll(secret,'[redacted]');
+ return text;
+}
+function projectText(text,secrets){
+ text=redactKnown(text,secrets);
  return text.replace(/\bsk-[A-Za-z0-9_-]*/g,'[redacted]').replace(/(Bearer\s+)[^\s"'<>]+/gi,'$1[redacted]')
   .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|client[_-]?secret)["']?\s*[=:]\s*["']?)[^\s,"'<>}]+/gi,'$1[redacted]');
 }
+const orderedSecrets=secrets=>[...new Set(secrets)].sort((a,b)=>b.length-a.length);
+export function redactTranscriptText(value,secrets=[]){
+ return projectText(String(value),orderedSecrets(transcriptSecrets(secrets)));
+}
 export function sanitizeTranscript(value,secrets=[]){
- return projectTranscript(value,secrets,false);
+ return projectTranscript(value,orderedSecrets(transcriptSecrets(secrets)),false);
 }
 function projectTranscript(value,secrets,omitNativeUserImages){
- if(typeof value==='string')return redactTranscriptText(value,secrets);
+ if(typeof value==='string')return projectText(value,secrets);
  if(Array.isArray(value))return value.map(item=>projectTranscript(item,secrets,omitNativeUserImages));
  if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([key,item])=>{
   if(sensitiveKey.test(key)&&item!=null)return [key,'[redacted]'];
@@ -25,8 +40,8 @@ function projectTranscript(value,secrets,omitNativeUserImages){
 // Only call at a trusted protocol/history boundary. Arbitrary tool payloads
 // remain covered by sanitizeTranscript, including properties named id.
 export function sanitizeProtocolTranscript(value,secrets=[],{kind,omitNativeUserImages=false}={}){
- const clean=projectTranscript(value,secrets,omitNativeUserImages);
- const ids=(source,target,keys)=>{if(!source||!target)return;for(const key of keys){let text=source[key];if(typeof text!=='string'&&typeof text!=='number')continue;if(typeof text==='string')for(const secret of secrets.filter(v=>typeof v==='string'&&v))text=text.replaceAll(secret,'[redacted]');target[key]=text;}};
+ const known=transcriptSecrets(secrets),clean=projectTranscript(value,orderedSecrets(known),omitNativeUserImages);
+ const ids=(source,target,keys)=>{if(!source||!target)return;for(const key of keys){const text=source[key];if(typeof text==='string')target[key]=redactKnown(text,known);else if(typeof text==='number')target[key]=text;}};
  const item=(source,target)=>{if(!source||!target)return;ids(source,target,['id']);};
  const turn=(source,target)=>{if(!source||!target)return;ids(source,target,['id']);for(let index=0;index<(source.items||[]).length;index++)item(source.items[index],target.items?.[index]);};
  const thread=(source,target)=>{if(!source||!target)return;ids(source,target,['id','nativeId','provider']);for(const key of ['turns','nativeTurns','legacyTurns'])for(let index=0;index<(source[key]||[]).length;index++)turn(source[key][index],target[key]?.[index]);};

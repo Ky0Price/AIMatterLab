@@ -1,26 +1,9 @@
 """RegistrationsMixin: implementation extracted from the legacy Service API."""
-from studio_worker.infrastructure.paths import WORKER_ROOT
-import base64
-from copy import deepcopy
-import io
-import zipfile
-import hashlib
-import json
-import os
-import re
 import secrets
-import shutil
-import subprocess
-import sys
-import threading
 import time
 from pathlib import Path
-from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES, SCIENTIFIC, allocated_gpu, process_env
-from studio_worker.infrastructure.store import Store
-from studio_worker.compute.runtime_service import RuntimeServiceMixin
-from studio_worker.infrastructure.util import alive, atomic_json, contained, digest, identity, leaf, run_json
-
-TERMINAL = ("succeeded", "failed", "cancelled")
+from studio_worker.tools.adapters import ENGINES, SUPPORTED_ENGINES, allocated_gpu
+from studio_worker.infrastructure.util import leaf
 
 
 def _gpu_id(value):

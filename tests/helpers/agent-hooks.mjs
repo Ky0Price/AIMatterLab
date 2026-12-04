@@ -1,8 +1,7 @@
 // Deterministic source-level Agent hook harness. No browser, desktop or model service.
 import fs from 'node:fs';
-import {fixtureControlModule,fixtureDisclosure,loadOperationDiagnostics} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureControlModule,fixtureDisclosure,loadOperationDiagnostics,fixtureTreeNodes as all} from './frontend-component-loader.mjs';
 import path from 'node:path';
-import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
 import * as codexVersion from '../../contracts/agent/codex-version.mjs';
 import * as transcript from '../../contracts/agent/transcript-sanitizer.mjs';
@@ -32,14 +31,13 @@ const fields={...fieldsOwner0,...fieldsOwner1,...fieldsOwner2};
 import {conversationSelectionHarness} from './conversation-selection-hooks.mjs';
 
 const source=fs.readFileSync(process.env.STUDIO_AGENT_SOURCE?path.resolve(process.env.STUDIO_AGENT_SOURCE):new URL('../../frontend/features/conversations/Agent.tsx',import.meta.url),'utf8');
-const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-const compileView=name=>ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/conversations/'+name+'.tsx',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const compiled=compileFixtureComponent(source);
+const compileView=name=>compileFixtureComponent(fs.readFileSync(new URL('../../frontend/features/conversations/'+name+'.tsx',import.meta.url),'utf8'));
 const chatCompiled=compileView('ChatMessage'),messagesCompiled=compileView('ConversationMessages'),composerCompiled=compileView('Composer'),questionsCompiled=compileView('ComposerQuestion');
 const fileModules=Object.fromEntries(['read-chat-file.ts','chat-file-text.ts','ChatFiles.tsx','ScientificTurnInputs.tsx','ExecutionEvidence.tsx'].map(file=>[
- './'+file.replace(/\.tsx?$/,''),ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/conversations/'+file,import.meta.url),'utf8'),
-  {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,
+ './'+file.replace(/\.tsx?$/,''),compileFixtureComponent(fs.readFileSync(new URL('../../frontend/features/conversations/'+file,import.meta.url),'utf8')),
 ]));
-export function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
+export {deferred} from './frontend-component-loader.mjs';
 export function memoryStorage(){const values=new Map();return {values,getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,String(value)),removeItem:key=>values.delete(key)};}
 export function conversation(provider,threadId){return {id:provider+':'+threadId,provider,threadId,name:threadId,projectId:null,taskId:null};}
 export function appConversationRecorder(storage){
@@ -47,7 +45,7 @@ export function appConversationRecorder(storage){
  const onConversation=value=>{h.current().conversationChanged(value);h.render();selections.push(h.current().selectedConversationId);rows.splice(0,rows.length,...h.current().conversations);};
  return {onConversation,selectedConversationRef,selections,rows};
 }
-export function agentHarness({storage=memoryStorage(),props={},override}={}){
+export function agentHarness({storage=memoryStorage(),props={},override,historyEnabled=false}={}){
  const hooks=[],pending=[],events=[],calls=[],errors=[],conversations=[],toasts=[],intervals=new Map();let cursor=0,dirty=false,tree,currentProps,disposed=false,nextInterval=0;
  const noticeHooks=new Map();
  let activeHooks=hooks;
@@ -99,7 +97,7 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
   if(name==='lucide-react')return new Proxy({},{get:(_target,key)=>String(key)});
   if(name==='../../ui/Notice'){
    const notice={exports:{}},source=fs.readFileSync(new URL('../../frontend/ui/Notice.tsx',import.meta.url),'utf8');
-   const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+   const compiled=compileFixtureComponent(source);
    new Function('require','module','exports',compiled)(require,notice,notice.exports);return notice.exports;
   }
   if(name==='../../ui/Disclosure')return {default:fixtureDisclosure};
@@ -126,7 +124,10 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
   if(["./workflow-intent.mjs","../../../contracts/workflows/task-fields.mjs","../../ui/task-fields.mjs"].includes(name))return fields;
   if(["../../api/studio","../../api/agent"].includes(name))return {invoke,recoverConversation:data=>invoke('agent.recover',data)};
   if(name==='../../api/operation-diagnostics')return operationDiagnostics;
-  if(name==='../../api/conversation-history')return {hasConversationHistory:()=>false};
+  if(name==='../../api/conversation-history')return {hasConversationHistory:()=>historyEnabled,conversationHistory:{
+   page:args=>invoke('conversation.history.page',args),locate:args=>invoke('conversation.history.locate',args)
+  }};
+  if(name==='./ConversationHistory')return {ConversationHistoryToolbar:'ConversationHistoryToolbar',OlderConversationPage:'OlderConversationPage'};
   if(name==="../../ui/i18n"||name==='./i18n')return {t:value=>value,tr:value=>value};
   return {default:name};
  };
@@ -135,7 +136,6 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
  currentProps={planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:error=>errors.push(String(error)),onConversation:value=>{conversations.push(value);if(value)storage.setItem('studio.conversation',value.id);else storage.removeItem('studio.conversation');},...props};
  function render(changes={}){currentProps={...currentProps,...changes};cursor=0;dirty=false;tree=module.exports.default(currentProps);return tree;}
  async function flush(){for(let i=0;i<18;i++){while(pending.length)pending.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
- function all(node){if(Array.isArray(node))return node.flatMap(value=>all(value));if(!node||typeof node!=='object')return [];return [node,...all(node.props?.children)];}
  const find=predicate=>{const found=all(tree).find(predicate);if(!found)throw Error('Source fixture node not found');return found;};
  const textarea=()=>find(node=>node.type==='textarea');
  function type(text){textarea().props.onChange({target:{value:text}});render();}

@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 import {ISOLATION_FEATURES,constrainedRequest} from '../../desktop/platform/codex-isolation.mjs';
 import {AgentHub} from '../../agent/providers/agent-hub.mjs';
 import {EventEmitter} from 'node:events';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 test('first login needs no native model cache and authentication cannot dispatch conversations or scientific tools',async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-codex-fresh-auth-')),sourceHome=path.join(root,'empty-native');fs.mkdirSync(sourceHome);
@@ -22,6 +23,22 @@ test('first login needs no native model cache and authentication cannot dispatch
  fs.writeFileSync(path.join(root,'studio/subscription-home/models_cache.json'),'invalid');
  fs.writeFileSync(path.join(sourceHome,'models_cache.json'),JSON.stringify(cache));
  await assert.rejects(host.prepareIsolation('fixture-cli',path.join(root,'invalid-cache'),{},null,dependencies),error=>error.failure==='model_metadata_invalid');
+});
+
+test('9bd43fee: a first Codex sign-in with no model cache exposes account operations only',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-first-login-properties-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const runtime={execute:async(_file,args)=>({stdout:args[0]==='features'?[...ISOLATION_FEATURES,'skip_host_skill_discovery'].map(key=>key+' stable true').join('\n'):'[]'})};
+ const host=createCodexSubscriptionRuntime({root:path.join(root,'studio'),sourceHome:path.join(root,'empty-native'),runtime});
+ await checkGenerated(async ({pick,string,index})=>{
+  const isolation=await host.prepareIsolation('fixture-cli',path.join(root,`login-${index}`),{},null,{probe:async()=>[],authenticationOnly:true});
+  assert.equal(isolation.catalog,undefined);
+  assert.equal(isolation.worker,null);
+  const allowed=pick(['account/read','account/login/start','account/logout','model/list']);
+  const blocked=pick(['thread/start','thread/resume','thread/read','turn/start','turn/steer','mcpServer/tool/call']);
+  assert.deepEqual(constrainedRequest(allowed,{},isolation),{});
+  assert.throws(()=>constrainedRequest(blocked,{threadId:`old-${string('abcdefghijklmnopqrstuvwxyz')}`},isolation),/authentication connection/);
+ });
 });
 
 test('account inspection and login start a tool-free authentication connection before full model validation',async()=>{

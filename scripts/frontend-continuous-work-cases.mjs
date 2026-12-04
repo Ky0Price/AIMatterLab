@@ -5,6 +5,161 @@ import {packageRecord,configurationRecord} from '../tests/helpers/tool-packages-
 import {workflowRead} from '../tests/helpers/tool-workflows-components.mjs';
 
 export async function frontendContinuousWorkCases({check,out}){
+ await check('continuous-work-late-update-check-rejection-keeps-ready-observation',async page=>{
+  await page.evaluate(async()=>{
+   const {SoftwareUpdate,useWorkspaceUpdate}=await import('/frontend/features/settings/SoftwareUpdate.tsx');
+   const fixture=window.__test, original=window.studio.invoke;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='updates.status')return {phase:'idle',sequence:1,currentVersion:'0.2.20'};
+    if(method==='updates.check')return new Promise((_resolve,reject)=>{fixture.rejectUpdate=reject;});
+    return original(method,data);
+   };
+   function Screen(){return window.React.createElement(SoftwareUpdate,useWorkspaceUpdate());}
+   window.renderWithProviders(window.React.createElement(Screen));
+  });
+  await page.getByRole('button',{name:'检查更新',exact:true}).click();
+  await page.waitForFunction(()=>!!window.__test.rejectUpdate);
+  await page.evaluate(()=>{
+   const event={method:'studio/update',params:{phase:'ready',sequence:2,currentVersion:'0.2.20',version:'0.2.21'}};
+   for(const receive of window.__test.events)receive(event);
+  });
+  const ready=page.getByText('更新已就绪，可在方便时重启。',{exact:true});
+  await ready.waitFor();
+  await page.evaluate(async()=>{
+   window.__test.rejectUpdate(Error('Delayed check transport rejected'));
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  assert.equal(await ready.isVisible(),true);
+  assert.equal(await page.getByText('检查或安装更新失败。',{exact:true}).count(),0);
+ });
+ await check('continuous-work-roadmap-preview-needs-new-check-after-reconnecting',async page=>{
+  await page.evaluate(async()=>{
+   const {default:Panel}=await import('/frontend/features/workflows/RoadmapExecutionPanel.tsx');
+   const fixture=window.__test;fixture.previews=[];
+   window.studio.invoke=async(method,data)=>{
+    fixture.calls.push({method,data});
+    if(method==='task.roadmap.list')return [];
+    if(method==='task.roadmap.preview')return new Promise(resolve=>fixture.previews.push(resolve));
+    throw Error('Unexpected isolated roadmap request');
+   };
+   fixture.renderConnection=connected=>window.renderWithProviders(window.React.createElement(Panel,{
+    taskId:'same-roadmap',revision:'same-revision',connected,configured:true,disabled:false,
+    nodes:[],environments:[],onRun(){},focusKey:'open',
+   }));
+   fixture.finishPreview=(index,label)=>fixture.previews[index]({snapshot_sha256:'a'.repeat(64),
+    snapshot:{original_request:label,initial:{},target:{environment_id:'fixture'},steps:[],goals:[]}});
+   fixture.renderConnection(true);
+  });
+  const preview=page.getByTestId('roadmap-preview'), confirm=page.getByTestId('roadmap-confirm');
+  await preview.click();
+  await page.waitForFunction(()=>window.__test.previews.length===1);
+  await page.evaluate(async()=>{
+   window.__test.renderConnection(false);
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   window.__test.renderConnection(true);
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   window.__test.finishPreview(0,'Expired roadmap');
+  });
+  await page.getByRole('button',{name:'核对执行快照',exact:true}).waitFor();
+  assert.equal(await confirm.count(),0);
+  assert.equal(await page.getByText('Expired roadmap',{exact:true}).count(),0);
+  await preview.click();
+  await page.waitForFunction(()=>window.__test.previews.length===2);
+  await page.evaluate(()=>window.__test.finishPreview(1,'Current roadmap'));
+  await page.getByText('Current roadmap',{exact:true}).waitFor();
+  assert.equal(await confirm.isVisible(),true);
+  assert.equal(await page.evaluate(()=>window.__test.calls.filter(row=>row.method==='task.roadmap.confirm').length),0);
+ });
+ await check('continuous-work-roadmap-queue-read-error-survives-edit-and-reopen-retries',async page=>{
+  await page.evaluate(async()=>{
+   const {default:Panel}=await import('/frontend/features/workflows/RoadmapExecutionPanel.tsx');
+   const fixture=window.__test;
+   fixture.queueReads=[];
+   window.studio.invoke=async(method,data)=>{
+    fixture.calls.push({method,data});
+    if(method==='task.roadmap.list')return [];
+    if(method==='task.deployment.context')return new Promise((resolve,reject)=>fixture.queueReads.push({resolve,reject}));
+    throw Error('Unexpected roadmap operation');
+   };
+   fixture.renderRevision=revision=>window.renderWithProviders(window.React.createElement(Panel,{
+    taskId:'queue-roadmap',revision,cluster:true,connected:true,configured:true,disabled:false,
+    defaultEnvironment:'cluster',projectId:'project',nodes:[{id:'step',label:'Step'}],environments:[],onRun(){},
+   }));
+   fixture.renderRevision('r1');
+  });
+  const panel=page.getByTestId('roadmap-execution'),summary=panel.locator(':scope > summary');
+  await summary.click();
+  await page.waitForFunction(()=>window.__test.queueReads.length===1);
+  await page.evaluate(async()=>{
+   window.__test.renderRevision('r2');
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   window.__test.queueReads[0].reject(Error('Queue directory unavailable'));
+  });
+  await panel.getByText('Queue directory unavailable',{exact:true}).waitFor();
+  await summary.click();
+  await page.waitForFunction(()=>!document.querySelector('[data-testid="roadmap-execution"]').open);
+  await summary.click();
+  await page.waitForFunction(()=>window.__test.queueReads.length===2);
+  await page.evaluate(()=>window.__test.queueReads[1].resolve({taskId:'queue-roadmap',
+   clusters:[{id:'cluster',version:1,queue_targets:[{id:'q',queue:'Recovered queue',enabled:true}]}],
+   projects:[{id:'project',policy:{cluster_queue_policies:{cluster:{profile_version:1,new_submission_order:['q']}}}}],
+  }));
+  await panel.locator('summary').filter({hasText:'各步骤的队列与环境'}).click();
+  await panel.locator('option[value="q"]').waitFor({state:'attached'});
+  assert.equal(await panel.locator('option[value="q"]').textContent(),'Recovered queue · q');
+  assert.equal(await panel.getByText('Queue directory unavailable',{exact:true}).count(),0);
+  assert.deepEqual(await page.evaluate(()=>window.__test.calls.map(call=>call.method)
+   .filter(method=>method!=='task.roadmap.list')),['task.deployment.context','task.deployment.context']);
+ });
+ await check('continuous-work-consumer-target-confirmation-follows-rendered-revision',async page=>{
+  await page.evaluate(async()=>{
+   const {default:DeploymentPanel}=await import('/frontend/features/workflows/DeploymentPanel.tsx');
+   const f=window.__test,original=window.studio.invoke;
+   const task={id:'consumer-revision',name:'Consumer review',provider:'codex',threadId:'consumer',workflowVersion:2,
+    parameters:{engine:'bias.validate'},parameterRevision:1,updatedAt:1,steps:[],artifacts:[],workspaceChoice:'draft',
+    deployment:{revision:1,config:{target:'local',projectId:'project',targetId:'env',inputSource:'local',directoryName:'consumer-review',
+     maxSeconds:60,gpu:0,resources:{cpus:1,gpus:1,memory_mb:1024,queue:'',account:''}}}};
+   f.targetStatusReads=[];f.targetAdvisoryCommits=[];
+   window.studio.invoke=async(method,data)=>{
+    if(method==='task.consumerTarget.status'){
+     f.calls.push({method,data});
+     return new Promise(resolve=>f.targetStatusReads.push(resolve));
+    }
+    if(method==='task.localReview.status')return {taskId:task.id,provider:task.provider,threadId:task.threadId,
+     parameterRevision:f.consumerRevision,scope:'local',status:'not_run'};
+    return original(method,data);
+   };
+   function Probe({task}){
+    window.React.useLayoutEffect(()=>{
+     f.targetAdvisoryCommits.push({revision:task.parameterRevision,
+      advisory:!!document.querySelector('[data-testid="deployment-target-advisory"]')});
+    },[task]);
+    return window.React.createElement(DeploymentPanel,{task,worker:true,projects:[],environments:[],
+     onTask(){},onRun(){},onError(){},onRefresh(){}});
+   }
+   f.renderConsumerRevision=revision=>{
+    f.consumerRevision=revision;
+    window.renderWithProviders(window.React.createElement(Probe,{task:{...task,parameterRevision:revision}}));
+   };
+   f.confirmConsumerRevision=(index,parameterRevision)=>f.targetStatusReads[index]({
+    taskId:task.id,parameterRevision,deploymentRevision:1,status:'current',
+   });
+   f.renderConsumerRevision(1);
+  });
+  const advisory=page.getByTestId('deployment-target-advisory');
+  await advisory.waitFor();
+  await page.waitForFunction(()=>window.__test.targetStatusReads.length===1);
+  await page.evaluate(()=>window.__test.confirmConsumerRevision(0,1));
+  await advisory.waitFor({state:'hidden'});
+  await page.evaluate(()=>window.__test.renderConsumerRevision(2));
+  await advisory.waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.__test.targetAdvisoryCommits),
+   [{revision:1,advisory:true},{revision:2,advisory:true}]);
+  await page.waitForFunction(()=>window.__test.targetStatusReads.length===2);
+  await page.evaluate(()=>window.__test.confirmConsumerRevision(1,2));
+  await advisory.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.execute').length),0);
+ });
  await check('continuous-work-current-wording-app-advanced-inputs-are-advisory',async page=>{
   await page.evaluate(()=>{const f=window.__test,original=window.studio.invoke;f.conversation={id:'codex:wording',provider:'codex',threadId:'wording',name:'Wording review',projectId:'project',taskId:null};localStorage.setItem('studio.conversation',f.conversation.id);window.studio.invoke=async(method,data)=>method==='conversation.list'?[f.conversation]:method==='worker.status'?{status:'connected',checkedAt:1}:method==='worker.request'&&['/api/runs','/api/cluster-runs'].includes(data.target)?[]:original(method,data);return window.renderTest('App');});
   await page.getByTestId('navigate-home').filter({visible:true}).click();await page.locator('.recent-runs').waitFor();assert.match(await page.locator('.recent-runs').innerText(),/尚无运行记录|尚未读取运行记录/);

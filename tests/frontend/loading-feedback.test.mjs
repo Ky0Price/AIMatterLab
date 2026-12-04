@@ -1,4 +1,4 @@
-import {fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
+import {fixtureStateHooks,fixtureControlModule,fixtureTreeNodes as nodes,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,8 +8,7 @@ import {registerManagedRunRecords} from '../../desktop/platform/managed-run-reco
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 function mount(file,initial,dispatch=async()=>{}){
  const hooks=[],effects=[],timers=new Map(),calls=[],errors=[];let cursor=0,dirty=false,tree,props=initial,disposed=false,now=100000,timerId=0;
- const useState=initial=>{const i=cursor++;hooks[i]??={value:typeof initial==='function'?initial():initial};return [hooks[i].value,value=>{const next=typeof value==='function'?value(hooks[i].value):value;if(!Object.is(next,hooks[i].value)){hooks[i].value=next;dirty=true;}}];};
- const useRef=initial=>{const i=cursor++;return hooks[i]??(hooks[i]={current:initial});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;});
  const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((value,j)=>!Object.is(value,old.deps[j]))){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
  const jsx=(type,props)=>({type,props});
  const api=async(method,target,data,_scope,expectedSourceId)=>{calls.push({method,target,data,expectedSourceId});return dispatch(target,data);};
@@ -19,8 +18,6 @@ function mount(file,initial,dispatch=async()=>{}){
  new Function('require','module','exports','Date','setInterval','clearInterval',compiled)(require,module,module.exports,FakeDate,fn=>{timers.set(++timerId,fn);return timerId;},id=>timers.delete(id));
  function render(next={}){props={...props,...next,onError:error=>errors.push(error)};cursor=0;dirty=false;tree=module.exports.default(props);}
  async function flush(){for(let i=0;i<10;i++){while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
- const nodes=node=>Array.isArray(node)?node.flatMap(nodes):node&&typeof node==='object'?[node,...nodes(node.props?.children)]:[];
- const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null||typeof node==='boolean'?'':String(node);
  const find=predicate=>{const value=nodes(tree).find(predicate);assert(value,'component node exists');return value;};
  const button=label=>find(node=>node.type==='button'&&(typeof label==='string'?text(node)===label:label.test(text(node))));
  function unmount(){disposed=true;for(const hook of hooks)hook?.cleanup?.();}

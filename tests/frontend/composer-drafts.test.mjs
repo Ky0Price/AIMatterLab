@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createComposerDrafts} from "../../frontend/features/conversations/composer-drafts.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 
 function fixture(){const values=new Map();let next=0;const storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};return {values,storage,create:()=>createComposerDrafts(()=>storage,()=>String(++next))};}
@@ -56,6 +57,22 @@ test('a deliberate new conversation has a fresh identity and per-provider blank 
  const f=fixture(),drafts=f.create();drafts.edit('blank codex');drafts.activate('qwen');assert.equal(drafts.text(),'');drafts.edit('blank qwen');drafts.activate('codex');assert.equal(drafts.text(),'blank codex');
  assert.equal(f.create().text(),'blank codex');drafts.activate('codex',null,true);assert.equal(drafts.text(),'');drafts.edit('fresh blank');assert.equal(f.create().text(),'fresh blank');
 });
+
+test('615457b1: reopening restores provider-specific unsent drafts and a deliberate fresh draft isolates subsequent edits',()=>checkGenerated(({integer,pick,index})=>{
+ const providers=['codex','qwen','kimi','deepseek','compatible'];
+ const f=fixture(),drafts=f.create(),expected=new Map();
+ for(const provider of providers){
+  const value=`${provider} 未发送 ${index} ${integer(1,9999)}`;
+  drafts.activate(provider);drafts.edit(value);expected.set(provider,value);
+ }
+ const reopened=f.create();
+ for(const [provider,value] of expected){reopened.activate(provider);assert.equal(reopened.text(),value);}
+ const selected=pick(providers);reopened.activate(selected);const prior=reopened.attachmentOwner();
+ reopened.activate(selected,null,true);assert.equal(reopened.text(),'');assert.notEqual(reopened.attachmentOwner().draftId,prior.draftId);
+ const fresh=`Fresh ${index}`;reopened.edit(fresh);expected.set(selected,fresh);
+ const next=f.create();
+ for(const [provider,value] of expected){next.activate(provider);assert.equal(next.text(),value);}
+}));
 test('only the captured unchanged draft clears on acknowledgement; identical retyping and newer owner text survive',()=>{
  const f=fixture(),drafts=f.create();drafts.activate('codex','first');drafts.edit('submitted');const sent=drafts.capture();drafts.edit('newer text');assert.equal(drafts.acknowledge(sent),false);assert.equal(drafts.text(),'newer text');
  drafts.edit('submitted');assert.equal(drafts.acknowledge(sent),false);const current=drafts.capture();drafts.activate('qwen','second');drafts.edit('another owner');assert.equal(drafts.acknowledge(current),true);assert.equal(drafts.text(),'another owner');drafts.activate('codex','first');assert.equal(drafts.text(),'');

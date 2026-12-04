@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {conversationReceiptKind,createConversationActivity} from '../../agent/sessions/conversation-activity.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function fixture(test){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-conversation-activity-'));
@@ -95,4 +96,89 @@ test('live approvals disappear on resolve, expiry or disconnect and are never lo
  f.approve({provider:'codex',threadId:'a',approvalId:'terminal-check',expiresAt:0});
  emit('studio/codexDisconnected',{});
  assert.deepEqual(service.snapshot(),[]);
+});
+
+test('an owner pending lookup matches sidebar projection without examining unrelated unread chats',t=>{
+ const {catalog,known}=fixture(t),reads=[];
+ let approval;
+ for(let i=0;i<80;i++){
+  const threadId='unread-'+i,id='codex:'+threadId;
+  known.add(id);
+  catalog.put(conversationReceiptKind,id,{provider:'codex',threadId,turnId:'historic',receiptId:id,at:1,read:false});
+ }
+ const service=createConversationActivity({catalog,now:()=>10,terminalApproval:()=>approval,
+  exists:(provider,threadId)=>{const id=provider+':'+threadId;reads.push(id);return known.has(id);}});
+ const emit=session(service,'codex','a');
+ emit('turn/started',started('turn-a'));
+ emit('item/permissions/requestApproval',{turnId:'turn-a',permissions:{}},3);
+ const cases=[
+  {provider:'codex',threadId:'a',approvalId:'terminal-check',at:1,expiresAt:20},
+  {provider:'codex',threadId:'a',approvalId:'expired',at:1,expiresAt:9},
+  {provider:'deepseek',threadId:'a',approvalId:'other-owner',at:1,expiresAt:20},
+  undefined,
+ ];
+ for(const active of cases){
+  approval=active;
+  for(const [provider,threadId] of [['codex','a'],['deepseek','a'],['codex','c'],['codex','unread-1']]){
+   const projected=service.snapshot().find(row=>row.provider===provider&&row.threadId===threadId)?.pending??[];
+   reads.length=0;
+   assert.deepEqual(service.pendingFor(provider,threadId),projected);
+   assert(reads.every(id=>id===provider+':'+threadId));
+  }
+ }
+ approval=cases[0];
+ known.delete('codex:a');
+ assert.deepEqual(service.pendingFor('codex','a'),[]);
+ assert.deepEqual(service.pendingFor('codex:a',''),[]);
+});
+
+test('unread activity retains receipt order through renewal, acknowledgement, and owner removal',async t=>{
+ const {catalog}=fixture(t),reads=[];
+ await checkGenerated(({index,integer,pick})=>{
+  catalog.db.exec('DELETE FROM records');
+  const shared='thread-'+index;
+  const owners=[{provider:'codex',threadId:shared},{provider:'deepseek',threadId:shared},
+   {provider:'kimi',threadId:shared+'-other'}];
+  const id=row=>row.provider+':'+row.threadId;
+  const visible=new Set(owners.map(id));
+  const seed=owners.map((owner,slot)=>({...owner,receiptId:'old-'+slot,turnId:'previous-'+slot,
+   itemId:'result-'+slot,at:integer(1,999),read:slot===0||slot===2&&pick([true,false])}));
+  catalog.transaction(()=>{for(const row of [...seed].reverse())catalog.put(conversationReceiptKind,id(row),row);});
+  let issued=0;
+  const service=createConversationActivity({catalog,uuid:()=>`new-${index}-${++issued}`,now:()=>2000,
+   exists:(provider,threadId)=>{const owner=provider+':'+threadId;reads.push(owner);return visible.has(owner);}});
+  const order=catalog.list(conversationReceiptKind).map(id);
+  const projected=()=>service.snapshot().flatMap(row=>row.unread?[[id(row),row.unread.receiptId]]:[]);
+  const expected=()=>{
+   const rows=new Map(catalog.list(conversationReceiptKind).map(row=>[id(row),row]));
+   return order.filter(owner=>visible.has(owner)&&rows.has(owner)&&!rows.get(owner).read)
+    .map(owner=>[owner,rows.get(owner).receiptId]);
+  };
+  const [first,second]=owners;
+  const firstEvent=session(service,first.provider,first.threadId),secondEvent=session(service,second.provider,second.threadId);
+  assert.deepEqual(projected(),expected());
+  firstEvent('turn/started',started('replacement'));
+  firstEvent('turn/completed',replied('replacement'));
+  assert.deepEqual(projected(),expected());
+  const renewed=catalog.get(conversationReceiptKind,id(first)).receiptId;
+  assert.deepEqual(service.markRead({...first,receiptId:seed[0].receiptId}),{acknowledged:false});
+  assert.deepEqual(service.markRead({...second,receiptId:renewed}),{acknowledged:false});
+  assert.deepEqual(projected(),expected());
+  assert.deepEqual(service.markRead({...first,receiptId:renewed}),{acknowledged:true});
+  assert.deepEqual(projected(),expected());
+  secondEvent('turn/started',started('another'));
+  reads.length=0;
+  assert.equal(service.snapshot().find(row=>id(row)===id(second)).unread.receiptId,seed[1].receiptId);
+  assert.equal(reads.filter(owner=>owner===id(second)).length,1);
+  secondEvent('studio/codexDisconnected',{});
+  visible.delete(id(second));
+  assert.deepEqual(projected(),expected());
+  visible.add(id(second));
+  assert.deepEqual(projected(),expected());
+  service.forget(first.provider,first.threadId);
+  order.splice(order.indexOf(id(first)),1);order.push(id(first));
+  firstEvent('turn/started',started('reopened'));
+  firstEvent('turn/completed',replied('reopened'));
+  assert.deepEqual(projected(),expected());
+ });
 });
