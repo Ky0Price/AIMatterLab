@@ -5,6 +5,55 @@ import {packageRecord,configurationRecord} from '../tests/helpers/tool-packages-
 import {workflowRead} from '../tests/helpers/tool-workflows-components.mjs';
 
 export async function frontendContinuousWorkCases({check,out}){
+ await check('continuous-work-consumer-target-confirmation-follows-rendered-revision',async page=>{
+  await page.evaluate(async()=>{
+   const {default:DeploymentPanel}=await import('/frontend/features/workflows/DeploymentPanel.tsx');
+   const f=window.__test,original=window.studio.invoke;
+   const task={id:'consumer-revision',name:'Consumer review',provider:'codex',threadId:'consumer',workflowVersion:2,
+    parameters:{engine:'bias.validate'},parameterRevision:1,updatedAt:1,steps:[],artifacts:[],workspaceChoice:'draft',
+    deployment:{revision:1,config:{target:'local',projectId:'project',targetId:'env',inputSource:'local',directoryName:'consumer-review',
+     maxSeconds:60,gpu:0,resources:{cpus:1,gpus:1,memory_mb:1024,queue:'',account:''}}}};
+   f.targetStatusReads=[];f.targetAdvisoryCommits=[];
+   window.studio.invoke=async(method,data)=>{
+    if(method==='task.consumerTarget.status'){
+     f.calls.push({method,data});
+     return new Promise(resolve=>f.targetStatusReads.push(resolve));
+    }
+    if(method==='task.localReview.status')return {taskId:task.id,provider:task.provider,threadId:task.threadId,
+     parameterRevision:f.consumerRevision,scope:'local',status:'not_run'};
+    return original(method,data);
+   };
+   function Probe({task}){
+    window.React.useLayoutEffect(()=>{
+     f.targetAdvisoryCommits.push({revision:task.parameterRevision,
+      advisory:!!document.querySelector('[data-testid="deployment-target-advisory"]')});
+    },[task]);
+    return window.React.createElement(DeploymentPanel,{task,worker:true,projects:[],environments:[],
+     onTask(){},onRun(){},onError(){},onRefresh(){}});
+   }
+   f.renderConsumerRevision=revision=>{
+    f.consumerRevision=revision;
+    window.renderWithProviders(window.React.createElement(Probe,{task:{...task,parameterRevision:revision}}));
+   };
+   f.confirmConsumerRevision=(index,parameterRevision)=>f.targetStatusReads[index]({
+    taskId:task.id,parameterRevision,deploymentRevision:1,status:'current',
+   });
+   f.renderConsumerRevision(1);
+  });
+  const advisory=page.getByTestId('deployment-target-advisory');
+  await advisory.waitFor();
+  await page.waitForFunction(()=>window.__test.targetStatusReads.length===1);
+  await page.evaluate(()=>window.__test.confirmConsumerRevision(0,1));
+  await advisory.waitFor({state:'hidden'});
+  await page.evaluate(()=>window.__test.renderConsumerRevision(2));
+  await advisory.waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.__test.targetAdvisoryCommits),
+   [{revision:1,advisory:true},{revision:2,advisory:true}]);
+  await page.waitForFunction(()=>window.__test.targetStatusReads.length===2);
+  await page.evaluate(()=>window.__test.confirmConsumerRevision(1,2));
+  await advisory.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.execute').length),0);
+ });
  await check('continuous-work-current-wording-app-advanced-inputs-are-advisory',async page=>{
   await page.evaluate(()=>{const f=window.__test,original=window.studio.invoke;f.conversation={id:'codex:wording',provider:'codex',threadId:'wording',name:'Wording review',projectId:'project',taskId:null};localStorage.setItem('studio.conversation',f.conversation.id);window.studio.invoke=async(method,data)=>method==='conversation.list'?[f.conversation]:method==='worker.status'?{status:'connected',checkedAt:1}:method==='worker.request'&&['/api/runs','/api/cluster-runs'].includes(data.target)?[]:original(method,data);return window.renderTest('App');});
   await page.getByTestId('navigate-home').filter({visible:true}).click();await page.locator('.recent-runs').waitFor();assert.match(await page.locator('.recent-runs').innerText(),/尚无运行记录|尚未读取运行记录/);

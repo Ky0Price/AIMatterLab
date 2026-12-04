@@ -185,6 +185,13 @@ export function reviseTask(graph) {
   rename('work.deploy','准备提交草稿','准备输入快照',src('deploy',189));
   const save=state('work.deploy').edges.find(e=>e.button==='仅保存运行设置');
   if(save) for(const c of save.cases)c.when='更多运行操作已展开，目标有效且没有待处理操作';
+  const consumerStatus='frontend/features/workflows/useConsumerTargetStatus.ts';
+  link('work.deploy','work.deploy','auto','消费目标复核状态变化',
+    '切换消费任务、归属、版本、引擎或连接，或用户在同一页面重新核对。',
+    '首帧按当前范围显示待核对提示。晚到的旧回执不改变提示。',anchor(consumerStatus,'return scope.enabled && confirmed === scope'));
+  link('work.deploy','work.deploy','auto','消费目标复核状态变化',
+    '当前范围仍有效，作业服务返回相同任务和修订的已确认状态。',
+    '收起当前范围的待核对提示。人工核对仍为可选，运行时单独核对实际输入和环境。',anchor(files.deploy,'data-testid="deployment-target-advisory"'));
   rename('work.assets','检查并登记','登记资产','frontend/features/assets/AssetInspector.tsx:49');
   rename('work.asset_search','搜索结构 / 重新搜索','搜索结构',src('mp',55));
   const preview='work.run_file_preview', filesState='work.run_files', curve='work.run_curve';
