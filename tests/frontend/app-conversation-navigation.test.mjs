@@ -5,6 +5,53 @@ import {createComposerDrafts} from "../../frontend/features/conversations/compos
 import {agentHarness,conversation,deferred,memoryStorage} from "../helpers/agent-hooks.mjs";
 import {appWorkerHarness} from "../helpers/app-worker-hooks.mjs";
 import {checkGenerated} from '../helpers/historical-properties.mjs';
+import {fixtureTreeNodes} from '../helpers/frontend-component-loader.mjs';
+
+test('older history keeps its visible order when the provider cycles cursors across clicks',()=>checkGenerated(async ({index,integer,string})=>{
+ const chat=conversation('codex','history-cycle-'+index);
+ const depth=integer(2,6),loopAt=integer(0,depth-2);
+ const cursorPrefix=string('abc0123-_',4,18);
+ const cursors=Array.from({length:depth},(_,i)=>cursorPrefix+'-'+i);
+ const turn=(id)=>({id,status:'completed',items:[{id:'reply',type:'agentMessage',text:'Saved '+id}]});
+ const newest=turn('newest'),older=cursors.map((_cursor,i)=>turn('older-'+i));
+ const fresh=turn('authoritative-older');
+ let healthy=false;
+ const view=agentHarness({historyEnabled:true,props:{sessionSelection:{conversation:chat,nonce:'opening'}},override:(method,data,standard)=>{
+  if(method!=='conversation.history.page')return standard(method,data);
+  assert.equal(data.conversationId,chat.id);
+  const renderPage=(turn,before,atLatest=false)=>({conversation:chat,turns:[turn],before,atLatest,bookmarks:[]});
+  if(data.before===undefined)return renderPage(newest,cursors[0],true);
+  const i=cursors.indexOf(data.before);
+  assert(i>=0);
+  if(i+1<depth)return renderPage(older[i],cursors[i+1]);
+  return healthy?renderPage(fresh,null):renderPage(older[i],cursors[loopAt]);
+ }});
+ const messages=()=>fixtureTreeNodes(view.render()).filter(node=>node.type==='./ChatMessage').map(node=>node.props.message.turnId);
+ const nextPage=async()=>{
+  const button=view.find(node=>node.type==='OlderConversationPage');
+  assert(!button.props.disabled);
+  button.props.onLoad();await view.flush();
+ };
+ try{
+  await view.flush();assert.deepEqual(messages(),[newest.id]);
+  for(let i=0;i<depth-1;i++)await nextPage();
+  const beforeCycle=[...older.slice(0,-1).map(entry=>entry.id).reverse(),newest.id];
+  assert.deepEqual(messages(),beforeCycle);
+  await nextPage();
+  assert.deepEqual(messages(),beforeCycle,'a response that cycles the cursor cannot reorder the visible history');
+  assert(view.errors.some(value=>value.includes('Invalid provider history cursor')));
+
+  healthy=true;
+  await nextPage();
+  assert.deepEqual(messages(),[fresh.id,...beforeCycle]);
+  assert.equal(view.calls.filter(call=>call.method==='conversation.history.page').at(-1).data.before,cursors.at(-1));
+
+  view.render({sessionSelection:{conversation:chat,nonce:'reopening'}});await view.flush();
+  assert.deepEqual(messages(),[newest.id]);
+  await nextPage();
+  assert.deepEqual(messages(),[older[0].id,newest.id]);
+ }finally{view.unmount();}
+}));
 
 for(const width of [1440,640])test('saved ordinary conversation opens chat from task workspace and preserves both drafts / 310 K at width '+width,async()=>{
  const storage=memoryStorage(),original={...conversation('codex','original'),name:'Original 310 K workflow',projectId:'owned-project',taskId:'owned-task'},plain={...conversation('codex','plain'),name:'Saved ordinary chat',projectId:'owned-project'},task={id:'owned-task',provider:'codex',threadId:'original',name:'310 K flow',projectId:'owned-project',parameters:{temperature:310},artifacts:[],steps:[]};

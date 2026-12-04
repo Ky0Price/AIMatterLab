@@ -26,6 +26,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from studio_worker.compute.cluster import batch_script, private_copy_rows, resources
 from studio_worker.compute.registrations import RegistrationsMixin
+from studio_worker.compute.service import Service
 from studio_worker.infrastructure.store import Store
 from studio_worker.tools.adapters import Adapter, run_process_env
 from studio_worker.tools import environment_api
@@ -56,6 +57,64 @@ def generated():
 
 
 class HistoricalWorkerProperties(unittest.TestCase):
+    def test_named_authoring_imports_keep_distinct_assets_for_identical_content(self):
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index), tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:
+                root = Path(directory)
+                worker = Service(root / 'worker', schedule=False)
+                cleanup.callback(worker.store.db.close)
+                cleanup.callback(worker.close)
+                body = {'workspace_id': 'owned-task', 'name': 'Explicit selected input fixture'}
+
+                def request(**options):
+                    return dispatch(worker, 'POST', '/api/authoring/context', {**body, **options}, admin=True)
+
+                context = request()
+                project = context['project']['id']
+                content = rng.randbytes(rng.randrange(1, 400))
+                checksum = sha256(content).hexdigest()
+                names = [f'{prefix}-{rng.randrange(100_000):05d}{rng.choice((".dat", ".pt", ".xyz"))}'
+                         for prefix in ('one', 'two')]
+                sources = [root / name for name in names]
+                for source in sources:
+                    source.write_bytes(content)
+                paths = [str(source) for source in sources]
+
+                # A legacy row has a stable ID that prior selectors may still reference.
+                legacy = None
+                mode = index % 3
+                if mode == 1:
+                    legacy = 'import-' + project + '-' + checksum[:16]
+                    first = Path(context['input_root']) / ('import-' + checksum[:16]) / names[0]
+                    first.parent.mkdir()
+                    first.write_bytes(content)
+                    worker.store.put('artifact', {'id': legacy, 'project_id': project,
+                        'name': first.name, 'path': str(first), 'kind': 'input', 'sha256': checksum,
+                        'size': len(content), 'metadata': {'source': paths[0]}})
+
+                rng.shuffle(paths)
+                if mode == 2:
+                    with ThreadPoolExecutor(max_workers=2) as clients:
+                        responses = list(clients.map(lambda path: request(project_id=project, selected_paths=[path]), paths))
+                    imports = [item for response in responses for item in response['imports']]
+                else:
+                    imports = request(project_id=project, selected_paths=paths)['imports']
+                self.assertEqual({Path(item['path']).name for item in imports}, set(names))
+                self.assertTrue(all(item['sha256'] == checksum and item['status'] == 'passed' for item in imports))
+
+                listed = request(project_id=project)
+                by_path = {asset['path']: asset for asset in listed['assets']}
+                self.assertEqual(set(by_path), {item['path'] for item in imports})
+                self.assertEqual(len({asset['id'] for asset in by_path.values()}), len(names))
+                if legacy:
+                    self.assertEqual(by_path[str(first)]['id'], legacy)
+                for path, asset in by_path.items():
+                    self.assertEqual(Path(path).read_bytes(), content)
+                    self.assertEqual(worker.store.get('artifact', asset['id'])['path'], path)
+                replayed = request(project_id=project, selected_paths=list(reversed(paths)))
+                self.assertEqual({asset['path']: asset['id'] for asset in replayed['assets']},
+                                 {path: asset['id'] for path, asset in by_path.items()})
+
     def test_39bfe1aa_cancellation_during_snapshot_verification_stays_cancelled(self):
         for seed, index, rng in generated():
             with self.subTest(seed=seed, case=index), tempfile.TemporaryDirectory() as root, ExitStack() as cleanup:

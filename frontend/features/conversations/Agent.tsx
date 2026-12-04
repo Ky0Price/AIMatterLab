@@ -197,6 +197,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   finally{readingFiles.current.delete(snapshot.entry);if(mounted.current)refreshFiles();}
  }
  const historyOperation=useRef<{kind:HistoryPageOperation}|null>(null);
+ const consumedHistoryCursors=useRef(new Set<string>());
  const jumpRead=useRef(''),historyTargetHandled=useRef(''),historyDetails=useRef(new Set<string>());
  const messageDetail=useRef(loadMessageDetail);messageDetail.current=loadMessageDetail;
  const [retrying,setRetrying]=useState<{threadId:string;turnId:string}|null>(null);
@@ -457,7 +458,10 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
    if(!current()||operation!==historyOperation.current)return;
    if(next.conversation.id!==historyConversationId)throw Error('History belongs to a different conversation');
    if(kind==='latest'&&!next.atLatest)throw Error('Latest history page was not returned');
+   if(before&&next.before&&(next.before===before||consumedHistoryCursors.current.has(next.before)))throw Error('Invalid provider history cursor');
    const added=pageMessages(next);
+   // Each successful older read consumes its input once in this visible history chain.
+   if(before)consumedHistoryCursors.current.add(before);else consumedHistoryCursors.current.clear();
    if(kind==='latest')focusHistoryLog();
    setMessages(previous=>mergeResumedMessages(added,liveAtStart?previous.filter(message=>liveAtStart.get(messageKey(message))!==message):previous));
    setSavedHistoryPage(previous=>({...next,atLatest:kind==='older'?previous?.atLatest??true:next.atLatest}));
@@ -857,6 +861,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
     for(const request of requests)if(isUserInputRequest(request))restoreQuestion(request);
     setRequests(requests);
    }else if(!active?.busy)forgetQuestions(selectedProvider,id);
+   consumedHistoryCursors.current.clear();
    setThread(id);threadRef.current=id;setSavedHistoryPage(page);setMessages(live=>mergeResumedMessages(list,live));setHistoryLoad(null);setWorkflowId(conversation.taskId);setThreads(old=>[{id, name:conversation.name},...old.filter(value=>value.id!==id&&value.id!==originalId)]);setImportOpen(false);conversationRef.current?.(conversation,nonce);
   }catch(e){if(current()){
    const message=redactTranscriptText(e instanceof Error?e.message:String(e));
@@ -867,7 +872,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
  useEffect(()=>{
   if(!sessionSelection||handledSelection.current===sessionSelection.nonce)return;handledSelection.current=sessionSelection.nonce;const seq=++selectionSeq.current;
   leaveDisplayedTurn();
-  historyOperation.current=null;setSavedHistoryPage(null);setPaging(null);setLatestHistoryError('');setHistoryJump(undefined);
+  historyOperation.current=null;consumedHistoryCursors.current.clear();setSavedHistoryPage(null);setPaging(null);setLatestHistoryError('');setHistoryJump(undefined);
   if(sessionSelection.conversation){
    const selected=sessionSelection.conversation,owner=drafts.attachmentOwner();
    if(sessionSelection.adoptedDraftId&&owner.provider===selected.provider&&!owner.threadId&&owner.draftId===sessionSelection.adoptedDraftId)drafts.rebind(drafts.capture(),selected.threadId);

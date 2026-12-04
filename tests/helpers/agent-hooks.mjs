@@ -45,7 +45,7 @@ export function appConversationRecorder(storage){
  const onConversation=value=>{h.current().conversationChanged(value);h.render();selections.push(h.current().selectedConversationId);rows.splice(0,rows.length,...h.current().conversations);};
  return {onConversation,selectedConversationRef,selections,rows};
 }
-export function agentHarness({storage=memoryStorage(),props={},override}={}){
+export function agentHarness({storage=memoryStorage(),props={},override,historyEnabled=false}={}){
  const hooks=[],pending=[],events=[],calls=[],errors=[],conversations=[],toasts=[],intervals=new Map();let cursor=0,dirty=false,tree,currentProps,disposed=false,nextInterval=0;
  const noticeHooks=new Map();
  let activeHooks=hooks;
@@ -124,7 +124,10 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
   if(["./workflow-intent.mjs","../../../contracts/workflows/task-fields.mjs","../../ui/task-fields.mjs"].includes(name))return fields;
   if(["../../api/studio","../../api/agent"].includes(name))return {invoke,recoverConversation:data=>invoke('agent.recover',data)};
   if(name==='../../api/operation-diagnostics')return operationDiagnostics;
-  if(name==='../../api/conversation-history')return {hasConversationHistory:()=>false};
+  if(name==='../../api/conversation-history')return {hasConversationHistory:()=>historyEnabled,conversationHistory:{
+   page:args=>invoke('conversation.history.page',args),locate:args=>invoke('conversation.history.locate',args)
+  }};
+  if(name==='./ConversationHistory')return {ConversationHistoryToolbar:'ConversationHistoryToolbar',OlderConversationPage:'OlderConversationPage'};
   if(name==="../../ui/i18n"||name==='./i18n')return {t:value=>value,tr:value=>value};
   return {default:name};
  };

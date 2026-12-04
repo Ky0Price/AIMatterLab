@@ -280,6 +280,9 @@ export function reviseTask(graph) {
   link(dirLoading,directory,'auto','回合目录读取完成','当前请求有效，返回末页','显示可键盘浏览的目录标记。',src('directory',37));
   link(dirLoading,dirError,'auto','回合目录读取失败','原会话的一个目录请求失败','显示重试入口并保留已有条目。',src('directory',44));
   link(dirError,dirLoading,'action','重试读取对话目录','目录显示错误','重新读取当前会话的目录。',src('directory',126));
+  link('chat.history.latest','chat.history.latest','auto','历史分页回执未前进',
+    '继续向前读取时，收到相同或本次浏览中已经使用过的游标。',
+    '保留当前历史顺序与原分页位置，显示加载失败，允许沿原位置重试。',agent('consumedHistoryCursors.current.has(next.before)'));
   const reviewUncertain='work.review_uncertain',readOriginalReview=runReview('onClick={()=>void readOriginal(pendingRun.id,setPendingRun)}');
   revise(reviewUncertain,{see:'执行反馈尚未确认，显示原修订及内嵌运行详情。',can:'用「核对原记录」刷新同一修订及其当前状态。',src:readOriginalReview});
   dropCases((entry,edge)=>entry.fromVariant===reviewUncertain&&edge.button==='核对原记录'&&entry.toVariant==='work.run');
@@ -293,6 +296,19 @@ export function reviseTask(graph) {
       if(entry.toVariant==='work.roadmap_receipt')entry.gain='显示本次执行回执并保留其它记录。刷新读取当前记录，忽略确认之前发出的迟到响应。';
     }
   }
+  const roadmapPanel='frontend/features/workflows/RoadmapExecutionPanel.tsx';
+  link('work.roadmap_snapshot','work.roadmap_exec','auto','快照核对范围变化',
+    '任务、草稿、目标或服务连接变化，即使随后回到相同目标。',
+    '隐藏旧快照及确认入口，忽略迟到的预览回执。重新核对当前范围后才能确认。',anchor(roadmapPanel,'const value=preview?.scope===scope'));
+  link('app.updates','app.updates','auto','更新回执晚到',
+    '主进程已报告更新的序号，或已有更新的操作请求，较早的传输回复随后失败。',
+    '保持已经观察的更新状态；仅当前范围的失败可以改变状态。',anchor('frontend/features/settings/SoftwareUpdate.tsx','if (attempt!==latestAction.current'));
+  link('chat.attach.reading','chat.composer.draft','auto','本地 PDF 初始化失败',
+    'PDF 读取进程已启动，但本地解析器初始化或读取失败。',
+    '结束本次读取，释放原读取进程，原草稿保留并显示失败原因。',anchor('frontend/features/conversations/read-pdf-text.ts','port.terminate();'));
+  link('work.run_logs','work.run_logs','auto','等待观察时连接变化',
+    '读取已安排但尚未派发，原连接或页面在等待期间失效。',
+    '跳过原读取并保留上次观察，需要时在新连接上重新读取。',anchor('frontend/api/observed-read.mjs','current()?this.read():undefined'));
   const clusterMessage = marker => anchor('frontend/features/conversations/ChatMessage.tsx', marker);
   for (const edge of state(toolActivity).edges.filter(e=>e.button==='打开集群连接')) {
     for (const entry of edge.cases)Object.assign(entry,{gain:'打开集群连接配置，继续核对需人工处理的连接。',src:clusterMessage('data-testid="agent-open-cluster"')});
@@ -314,7 +330,7 @@ export function reviseTask(graph) {
   const moved = new Map([
     [files.deploy+':93',anchor(files.deploy,'function reportError(')],
     [files.run+':193',anchor(files.run,'onClick={()=>void createResume()}')],
-    ['frontend/features/workflows/RoadmapExecutionPanel.tsx:89',anchor('frontend/features/workflows/RoadmapExecutionPanel.tsx','useEffect(()=>{evidencePreview.current=null;setReview(null);')],
+    ['frontend/features/workflows/RoadmapExecutionPanel.tsx:89',anchor(roadmapPanel,'const value=preview?.scope===scope')],
     ['frontend/features/workflows/RoadmapExecutionPanel.tsx:139',anchor('frontend/features/workflows/RoadmapExecutionPanel.tsx','data-testid="roadmap-confirm"')],
     ['frontend/features/runs/RunReview.tsx:122',runReview("if(current()&&connectedRef.current)try{const observed=")],
     ['frontend/features/runs/RunReview.tsx:125',runReview('let submitted:Run;')],

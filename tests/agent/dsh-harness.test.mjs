@@ -19,6 +19,7 @@ import {chatAttachmentRefs} from '../../contracts/agent/chat-attachments.mjs';
 import {TerminalMcp} from '../../agent/tools/terminal-mcp.mjs';
 import {toolValueResult} from '../../agent/tools/tool-failure.mjs';
 import {softwareDocDefinitions,softwareDocs} from '../../backend/main/tools/public-software-docs.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function catalog(){const values=new Map();return {get:(k,id)=>values.get(k+':'+id),put:(k,id,v)=>values.set(k+':'+id,structuredClone(v)),values};}
 function temporary(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-dsh-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));return root;}
@@ -88,6 +89,46 @@ test('A cancelled DSH launch cannot clear the readiness waiter of an immediate r
   child.stdin.on('data',data=>{const request=JSON.parse(String(data));if(sequence!==2)return;setImmediate(()=>{child.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{serverInfo:{name:'deepseek-harness-sdk-runtime'}}})+'\n');child.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'studio/dshIsolation',params:{status:'verified',tools:[],nativeTools:0}})+'\n');});});return child;
  }};
  const b=fixtureBridge({host}),first=b.start(),rejected=assert.rejects(first,/closed/);await new Promise(r=>setImmediate(r));assert.equal(spawns,1);b.close();const second=b.start();await rejected;assert.equal((await second).studioIsolation.status,'verified');assert.equal(spawns,2);assert(b.process);b.close();
+});
+test('a synchronous DSH spawn failure leaves no readiness waiter and permits explicit reconnect', async () => {
+ await checkGenerated(async ({integer,pick,index})=>{
+  const failures=integer(1,3),reason=pick(['working directory unavailable','cannot allocate child process','executable unavailable']);
+  let attempts=0,initialized=0,killed=0;
+  const host={
+   resolve:()=>({file:'fixture-dsh',args:[],version:'fixture'}),
+   prepare:()=>({cwd:process.cwd(),args:[],env:{}}),
+   spawn:()=>{
+    if(++attempts<=failures)throw Error(reason);
+    const child=new EventEmitter();
+    child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();child.kill=()=>{killed++;};
+    child.stdin.on('data',chunk=>{
+     const request=JSON.parse(String(chunk));
+     assert.equal(request.method,'initialize');initialized++;
+     setImmediate(()=>{
+      child.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{serverInfo:{name:'deepseek-harness-sdk-runtime'}}})+'\n');
+      child.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'studio/dshIsolation',params:{status:'verified',tools:[],nativeTools:0}})+'\n');
+     });
+    });
+    return child;
+   }
+  };
+  const bridge=fixtureBridge({host});
+  for(let attempt=1;attempt<=failures;attempt++){
+   await assert.rejects(bridge.start(),{message:reason});
+   assert.equal(attempts,attempt);
+   assert.equal(initialized,0);
+   assert(!bridge.process);
+   assert(!bridge.isolationWaiter,'a failed spawn must leave no isolation waiter');
+   assert.equal(bridge.pending.size,0);
+   if((index+attempt)%2===0)bridge.close();
+  }
+  try{
+   assert.equal((await bridge.start()).studioIsolation.status,'verified');
+   assert.equal(attempts,failures+1);
+   assert.equal(initialized,1);
+  }finally{bridge.close();}
+  assert.equal(killed,1);
+ });
 });
 test('Legacy DSH migration preserves public history and never replays tool calls or private reasoning',()=>{
  const store=catalog(),old={id:'old-public-id',name:'Kept conversation',model:'deepseek-flash',effort:'none',messages:[{role:'assistant',reasoning_content:'PRIVATE_CHAIN',tool_calls:[{id:'UNKNOWN_OPERATION'}]}],turns:[{id:'old-turn',status:'inProgress',items:[{type:'userMessage',text:'Original user question'},{type:'agentMessage',text:'Original answer'},{id:'UNKNOWN_OPERATION',type:'mcpToolCall',status:'inProgress',arguments:{secret:'PRIVATE_TOOL_DATA'}}]}]};store.put('deepseek-history',old.id,old);

@@ -123,21 +123,25 @@ export class DshBridge extends EventEmitter{
  async openTransport(runtime,profile,{contextKey,name,initialize,timeoutMessage,isolationError,isCurrent=()=>true,onReady,formatError,reportMalformed=false,
   stderrMessage='DeepSeek Harness diagnostic received (private contents withheld)'}){
   const generation=this.lifecycle;
-  let readyResolve,readyReject;const ready=new Promise((resolve,reject)=>{readyResolve=resolve;readyReject=reject;}),isolationWaiter={resolve:readyResolve,reject:readyReject};this.isolationWaiter=isolationWaiter;
-  const child=this.host.spawn(runtime.file,[...runtime.args,...profile.args],{cwd:profile.cwd,env:profile.env});this.process=child;this.contextKey=contextKey;this.loaded.clear();
-  child.stdin?.on?.('error',()=>{if(this.process===child)this.stop({reason:'transport_error'});});
-  child.stderr?.on?.('data',()=>this.emit('diagnostic',stderrMessage));
-  child.on('error',()=>{if(this.process===child)this.stop({reason:'transport_error'});});
-  child.on('exit',()=>{if(this.process===child)this.stop({reason:'transport_closed'});});
-  this.framer=createJsonlFramer({maxBytes:4*1024*1024,onFrame:line=>{if(this.process!==child)return;try{this.receive(JSON.parse(line));}catch{if(reportMalformed)this.emit('diagnostic','Invalid DSH protocol frame (private contents withheld)');this.stop({reason:'malformed_protocol'});}},onOversize:()=>{if(this.process===child)this.stop({reason:'oversized_frame'});}});
-  child.stdout.on('data',chunk=>{if(this.process===child)this.framer.feed(chunk);});
-  const timer=setTimeout(()=>readyReject(Error(timeoutMessage)),30000);
+  let child,timer,isolationWaiter;
   try{
-   // Install the readiness rejection handler before initialization can fail.
+   child=this.host.spawn(runtime.file,[...runtime.args,...profile.args],{cwd:profile.cwd,env:profile.env});
+   this.process=child;this.contextKey=contextKey;this.loaded.clear();
+   child.stdin?.on?.('error',()=>{if(this.process===child)this.stop({reason:'transport_error'});});
+   child.stderr?.on?.('data',()=>this.emit('diagnostic',stderrMessage));
+   child.on('error',()=>{if(this.process===child)this.stop({reason:'transport_error'});});
+   child.on('exit',()=>{if(this.process===child)this.stop({reason:'transport_closed'});});
+   this.framer=createJsonlFramer({maxBytes:4*1024*1024,onFrame:line=>{if(this.process!==child)return;try{this.receive(JSON.parse(line));}catch{if(reportMalformed)this.emit('diagnostic','Invalid DSH protocol frame (private contents withheld)');this.stop({reason:'malformed_protocol'});}},onOversize:()=>{if(this.process===child)this.stop({reason:'oversized_frame'});}});
+   child.stdout.on('data',chunk=>{if(this.process===child)this.framer.feed(chunk);});
+   const {promise:ready,resolve,reject}=Promise.withResolvers();
+   isolationWaiter={resolve,reject};this.isolationWaiter=isolationWaiter;
+   // Shutdown can reject readiness even if initialization throws before Promise.all.
+   void ready.catch(()=>{});
+   timer=setTimeout(()=>reject(Error(timeoutMessage)),30000);
    const [info,isolation]=await Promise.all([this.raw('initialize',{cwd:profile.cwd,...initialize,approvalRequests:true}),ready]);
    if(info?.serverInfo?.name!=='deepseek-harness-sdk-runtime'||generation!==this.lifecycle||this.process!==child||isolation?.status!=='verified'||!isCurrent())throw Error(isolationError);
    onReady();this.modelInfos=isolation.models||[];this.info={transport:'dsh-sdk-jsonl',agentInfo:{name,version:runtime.version},studioIsolation:isolation};return this.info;
-  }catch(error){if(this.process===child)this.stop({notify:false});throw Error(formatError(error.message));}finally{clearTimeout(timer);if(this.isolationWaiter===isolationWaiter)this.isolationWaiter=null;}
+  }catch(error){if(child&&this.process===child)this.stop({notify:false});throw Error(formatError(error.message));}finally{clearTimeout(timer);if(isolationWaiter&&this.isolationWaiter===isolationWaiter)this.isolationWaiter=null;}
  }
  send(value){if(!this.process||this.process.stdin.destroyed)throw Error('请先连接 DeepSeek Harness');this.process.stdin.write(JSON.stringify({jsonrpc:'2.0',...value})+'\n');}
  raw(method,params={},timeout=45000,onLateResponse,waitingForUser){

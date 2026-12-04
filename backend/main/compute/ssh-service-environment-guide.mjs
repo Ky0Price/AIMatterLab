@@ -20,12 +20,22 @@ function unlinkedAncestors(target){
   if(path.dirname(current)===current)break;
  }
 }
-export function writeSshServiceEnvironmentGuide(root,profile){
+function guideTarget(root,profile){
  if(typeof root!=='string'||!path.isAbsolute(root)||/[\x00-\x1f\x7f]/.test(root))fail();
  const body=sshServiceEnvironmentGuide(profile),directory=path.join(root,profile.id),target=path.join(directory,'SKILL.md');
  if(path.relative(root,directory)!==profile.id)fail();
- unlinkedAncestors(directory);fs.mkdirSync(directory,{recursive:true,mode:0o700});unlinkedAncestors(directory);
- if(fs.existsSync(target)){const stat=fs.lstatSync(target);if(stat.isSymbolicLink()||!stat.isFile()||stat.nlink!==1)fail();if(fs.readFileSync(target,'utf8')===body)return target;}
+ unlinkedAncestors(directory);
+ const stat=fs.lstatSync(target,{throwIfNoEntry:false});
+ if(stat&&(stat.isSymbolicLink()||!stat.isFile()||stat.nlink!==1))fail();
+ return {body,directory,target,exists:!!stat};
+}
+export function validateSshServiceEnvironmentGuide(root,profile){ guideTarget(root,profile); }
+
+export function writeSshServiceEnvironmentGuide(root,profile){
+ const {directory}=guideTarget(root,profile);
+ fs.mkdirSync(directory,{recursive:true,mode:0o700});
+ const {body,target,exists}=guideTarget(root,profile);
+ if(exists&&fs.readFileSync(target,'utf8')===body)return target;
  const temporary=path.join(directory,'.SKILL.'+randomUUID()+'.tmp');
  try{fs.writeFileSync(temporary,body,{encoding:'utf8',mode:0o600,flag:'wx'});fs.renameSync(temporary,target);}
  catch(error){if(fs.existsSync(temporary))fs.unlinkSync(temporary);throw error;}

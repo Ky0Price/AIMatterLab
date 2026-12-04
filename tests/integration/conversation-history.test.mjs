@@ -15,6 +15,7 @@ import {attachmentHeader} from '../../contracts/agent/chat-attachments.mjs';
 import {dshToolCallId} from '../../agent/providers/dsh-policy.mjs';
 import {toolAttemptNamespace} from '../../contracts/compute/run-operation-receipt.mjs';
 import {desktopNotificationTurns} from '../../agent/sessions/wake-delivery.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function fixture(t,nativeRequest){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimatterlab-history-'));
@@ -55,6 +56,61 @@ test('native history lookup and search stop when the provider cycles through cur
  await assert.rejects(history.locate({conversationId:chat.id,turnId:'missing'}),/Invalid provider history cursor/);
  assert.deepEqual(await history.search({conversationId:chat.id,query:'missing'}),{matches:[],unavailable:1});
  assert.deepEqual(calls,[...Array(3).fill('thread/turns/list'),...Array(3).fill('thread/items/list')]);
+});
+
+test('native conversation pages reject non-advancing cursors without losing valid history', async t => {
+ let reply, requests;
+ const {records,history}=fixture(t,async (method,params)=>{
+  assert.equal(method,'thread/turns/list');
+  requests.push(params.cursor);
+  return reply;
+ });
+ await checkGenerated(async ({string,index})=>{
+  const cursor=string('abcd0123-_',4,45);
+  const chat=records.remember({provider:'codex',threadId:'paging-property-'+index});
+  const first={id:'newest-'+index,status:'completed',items:[]};
+  const older={id:'older-'+index,status:'completed',items:[]};
+  requests=[];
+  reply={data:[first],nextCursor:cursor};
+  const newest=await history.page({conversationId:chat.id});
+  assert.deepEqual(newest.turns,[first]);
+  await assert.rejects(history.page({conversationId:chat.id,before:newest.before}),/Invalid provider history cursor/);
+  reply={data:[older],nextCursor:null};
+  const last=await history.page({conversationId:chat.id,before:newest.before});
+  assert.deepEqual(last.turns,[older]);
+  assert.equal(last.before,null);
+  assert.deepEqual(requests,[undefined,cursor,cursor]);
+ });
+});
+
+test('native history projection keeps a terminal turn and its full text during late live overlays', async t => {
+ let persisted, live;
+ const {records,agents,history}=fixture(t,async (method,params)=>{
+  assert.equal(method,'thread/turns/list');
+  assert.equal(params.threadId,live.threadId);
+  return {data:[persisted],nextCursor:null};
+ });
+ agents.historySession=(provider,threadId)=>provider==='codex'&&threadId===live.threadId?{turn:live.turn}:null;
+ await checkGenerated(async ({integer,pick,string,index})=>{
+  const chat=records.remember({provider:'codex',threadId:'live-history-property-'+index});
+  const text=string('abc中文123',8,40),prefixLength=integer(1,text.length-1);
+  const answer={type:'agentMessage',id:'answer',text};
+  const user={type:'userMessage',id:'user',content:[{type:'text',text:'Fixture question'}]};
+  const status=pick(['completed','failed','interrupted','cancelled','canceled']);
+  persisted={id:'turn-'+index,status,items:[user,answer]};
+  live={threadId:chat.threadId,turn:{id:persisted.id,status:'inProgress',items:[{...answer,text:text.slice(0,prefixLength)}]}};
+  const stale=await history.page({conversationId:chat.id});
+  assert.equal(stale.turns[0].status,status);
+  assert.deepEqual(stale.turns[0].items,[{id:user.id,type:user.type,content:user.content},{id:answer.id,type:answer.type,text}]);
+
+  persisted={...persisted,status:'inProgress'};
+  const extension=text+string('abc中文123',1,20);
+  live.turn={...live.turn,status:'completed',items:[{...answer,text:extension}]};
+  const newer=await history.page({conversationId:chat.id});
+  assert.equal(newer.turns[0].status,'completed');
+  assert.equal(newer.turns[0].items[1].text,extension);
+  assert.equal(persisted.items[1].text,text);
+ });
 });
 
 test('local DSH first page, stable before cursor, precise Chinese and job searches, deletion and reversible archive',async t=>{

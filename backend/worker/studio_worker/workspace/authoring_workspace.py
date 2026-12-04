@@ -48,7 +48,15 @@ def ensure(service, data):
   if not target.exists():shutil.copyfile(path,target)
   if digest(target)!=sha:raise ValueError('Imported structure hash mismatch')
   imported.append({'source':str(path),'path':str(target),'sha256':sha,'status':'passed','scope':'Copied explicit user input; scientific validation not yet performed'})
-  service.store.put('artifact',{'id':'import-'+project['id']+'-'+sha[:16],'project_id':project['id'],'name':target.name,'path':str(target),'kind':'structure' if structure else 'input','sha256':sha,'size':target.stat().st_size,'metadata':{'source':str(path),'validation':{'status':'not_run','scope':'Explicit user file copied; scientific/format validation not yet run'}}})
+  prefix='import-'+project['id']+'-'
+  legacy_id=prefix+sha[:16]
+  identifier=prefix+hashlib.sha256((target.name+'\0'+sha).encode('utf-8')).hexdigest()
+  with service.store.lock:
+   # Existing selections retain their ID. A different name with the same bytes is another asset.
+   previous=service.store.get('artifact',legacy_id,default=None)
+   if previous and previous.get('project_id')==project['id'] and previous.get('path')==str(target) and previous.get('sha256')==sha:
+    identifier=legacy_id
+   service.store.put('artifact',{'id':identifier,'project_id':project['id'],'name':target.name,'path':str(target),'kind':'structure' if structure else 'input','sha256':sha,'size':target.stat().st_size,'metadata':{'source':str(path),'validation':{'status':'not_run','scope':'Explicit user file copied; scientific/format validation not yet run'}}})
  environments=[e for e in service.store.list('environment') if e['id'] in project['policy']['environments'] and e.get('executables',{}).get('python')]
  environments.sort(key=lambda e:(not any(w in (e['id']+' '+e['name']).lower() for w in ('authoring','编写')),not bool(e.get('repositories',{}).get('pygas')),e['id']))
  assets=[a for a in service.store.list('artifact') if a.get('project_id')==project['id']]

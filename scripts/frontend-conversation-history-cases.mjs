@@ -68,6 +68,48 @@ async function measureHistoryControls(page,directory,body,addSelection,theme,exc
 }
 
 export async function frontendConversationHistoryCases({check,out}){
+ await check('conversation-history-cursor-cycle-preserves-rows-and-retries-original-page',async page=>{
+  await page.evaluate(()=>{
+   window.studio.conversationHistory=true;
+   const fixture=window.__test, prior=window.studio.invoke;
+   const row={id:'deepseek:cursor-cycle',provider:'deepseek',threadId:'cursor-cycle',name:'History cursor',taskId:null,projectId:null,updatedAt:1};
+   fixture.olderReads=[];
+   const response=(id,before,atLatest=false)=>({conversation:row,before,atLatest,bookmarks:[],
+    turns:[{id,status:'completed',items:[{id:'answer-'+id,type:'agentMessage',text:id}]}]});
+   window.studio.invoke=async(method,data)=>{
+    if(method==='conversation.list')return [row];
+    if(method==='conversation.select')return row;
+    if(method==='conversation.history.directory')return {entries:[],before:null};
+    if(method==='conversation.history.page'){
+     if(!data.before)return response('recent-page','older-a',true);
+     fixture.olderReads.push(data.before);
+     if(data.before==='older-a')return response('middle-page','older-b');
+     if(data.before==='older-b')return response('earlier-page',fixture.releaseCycle?null:'older-a');
+     throw Error('Unexpected history cursor');
+    }
+    return prior(method,data);
+   };
+   localStorage.setItem('studio.conversation',row.id);
+   return window.renderTest('App');
+  });
+  const earlier=page.getByRole('button',{name:'加载更早消息',exact:true});
+  const messages=()=>page.locator('.message.agent[data-turn-id]').evaluateAll(elements=>elements.map(element=>element.dataset.turnId));
+  await page.getByText('recent-page',{exact:true}).waitFor();
+  await earlier.click();
+  await page.getByText('middle-page',{exact:true}).waitFor();
+  await earlier.click();
+  await page.waitForFunction(()=>window.__test.olderReads.length===2);
+  const raw=page.locator('pre.diagnostic-raw').filter({hasText:'Invalid provider history cursor'}).first();
+  await raw.waitFor({state:'attached'});
+  await page.locator('details').filter({has:raw}).locator('summary').filter({hasText:'完整原始诊断'}).first().click();
+  await raw.waitFor();
+  assert.deepEqual(await messages(),['middle-page','recent-page']);
+  await page.evaluate(()=>{window.__test.releaseCycle=true;});
+  await earlier.click();
+  await page.getByText('earlier-page',{exact:true}).waitFor();
+  assert.deepEqual(await messages(),['earlier-page','middle-page','recent-page']);
+  assert.deepEqual(await page.evaluate(()=>window.__test.olderReads),['older-a','older-b','older-b']);
+ });
  for(const [width,entry,count,eventFirst] of [[1366,'sidebar',3,true],[1366,'history',9,false],[1024,'history',17,true]])await check(`conversation-delete-pending-controls-${width}-${entry}`,async page=>{
   await page.setViewportSize({width,height:850});
   await page.evaluate(count=>{

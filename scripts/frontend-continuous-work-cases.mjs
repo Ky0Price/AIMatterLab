@@ -5,6 +5,71 @@ import {packageRecord,configurationRecord} from '../tests/helpers/tool-packages-
 import {workflowRead} from '../tests/helpers/tool-workflows-components.mjs';
 
 export async function frontendContinuousWorkCases({check,out}){
+ await check('continuous-work-late-update-check-rejection-keeps-ready-observation',async page=>{
+  await page.evaluate(async()=>{
+   const {SoftwareUpdate,useWorkspaceUpdate}=await import('/frontend/features/settings/SoftwareUpdate.tsx');
+   const fixture=window.__test, original=window.studio.invoke;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='updates.status')return {phase:'idle',sequence:1,currentVersion:'0.2.20'};
+    if(method==='updates.check')return new Promise((_resolve,reject)=>{fixture.rejectUpdate=reject;});
+    return original(method,data);
+   };
+   function Screen(){return window.React.createElement(SoftwareUpdate,useWorkspaceUpdate());}
+   window.renderWithProviders(window.React.createElement(Screen));
+  });
+  await page.getByRole('button',{name:'检查更新',exact:true}).click();
+  await page.waitForFunction(()=>!!window.__test.rejectUpdate);
+  await page.evaluate(()=>{
+   const event={method:'studio/update',params:{phase:'ready',sequence:2,currentVersion:'0.2.20',version:'0.2.21'}};
+   for(const receive of window.__test.events)receive(event);
+  });
+  const ready=page.getByText('更新已就绪，可在方便时重启。',{exact:true});
+  await ready.waitFor();
+  await page.evaluate(async()=>{
+   window.__test.rejectUpdate(Error('Delayed check transport rejected'));
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  assert.equal(await ready.isVisible(),true);
+  assert.equal(await page.getByText('检查或安装更新失败。',{exact:true}).count(),0);
+ });
+ await check('continuous-work-roadmap-preview-needs-new-check-after-reconnecting',async page=>{
+  await page.evaluate(async()=>{
+   const {default:Panel}=await import('/frontend/features/workflows/RoadmapExecutionPanel.tsx');
+   const fixture=window.__test;fixture.previews=[];
+   window.studio.invoke=async(method,data)=>{
+    fixture.calls.push({method,data});
+    if(method==='task.roadmap.list')return [];
+    if(method==='task.roadmap.preview')return new Promise(resolve=>fixture.previews.push(resolve));
+    throw Error('Unexpected isolated roadmap request');
+   };
+   fixture.renderConnection=connected=>window.renderWithProviders(window.React.createElement(Panel,{
+    taskId:'same-roadmap',revision:'same-revision',connected,configured:true,disabled:false,
+    nodes:[],environments:[],onRun(){},focusKey:'open',
+   }));
+   fixture.finishPreview=(index,label)=>fixture.previews[index]({snapshot_sha256:'a'.repeat(64),
+    snapshot:{original_request:label,initial:{},target:{environment_id:'fixture'},steps:[],goals:[]}});
+   fixture.renderConnection(true);
+  });
+  const preview=page.getByTestId('roadmap-preview'), confirm=page.getByTestId('roadmap-confirm');
+  await preview.click();
+  await page.waitForFunction(()=>window.__test.previews.length===1);
+  await page.evaluate(async()=>{
+   window.__test.renderConnection(false);
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   window.__test.renderConnection(true);
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   window.__test.finishPreview(0,'Expired roadmap');
+  });
+  await page.getByRole('button',{name:'核对执行快照',exact:true}).waitFor();
+  assert.equal(await confirm.count(),0);
+  assert.equal(await page.getByText('Expired roadmap',{exact:true}).count(),0);
+  await preview.click();
+  await page.waitForFunction(()=>window.__test.previews.length===2);
+  await page.evaluate(()=>window.__test.finishPreview(1,'Current roadmap'));
+  await page.getByText('Current roadmap',{exact:true}).waitFor();
+  assert.equal(await confirm.isVisible(),true);
+  assert.equal(await page.evaluate(()=>window.__test.calls.filter(row=>row.method==='task.roadmap.confirm').length),0);
+ });
  await check('continuous-work-consumer-target-confirmation-follows-rendered-revision',async page=>{
   await page.evaluate(async()=>{
    const {default:DeploymentPanel}=await import('/frontend/features/workflows/DeploymentPanel.tsx');
