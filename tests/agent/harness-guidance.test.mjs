@@ -10,6 +10,7 @@ import {AgentHub} from '../../agent/providers/agent-hub.mjs';
 import {ScientificSkillRouter} from '../../agent/skills/scientific-skill-router.mjs';
 import {ScientificSkills} from '../../agent/skills/scientific-skills.mjs';
 import {fileURLToPath} from 'node:url';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 // The shipped 0.2.7 runtime guide, independent of future edits to the current guide.
 const runtimeGuide027=[
@@ -53,7 +54,8 @@ test('ACP profiles deliver the same bounded AIMatterLab core and progressive ski
  try{
   const document=fs.readFileSync(new URL('../../agent/context/AGENTS.md',import.meta.url),'utf8').replaceAll('\r\n','\n').trim();
   assert.equal(STUDIO_INSTRUCTIONS,document);
-  assert(Buffer.byteLength(document)<4608, 'Keep detailed procedures in focused references');
+  assert(Buffer.byteLength(document)<4736, 'Keep detailed procedures in focused references');
+  assert.match(document,/lookup_user_interface_guide` first/);
   assert.match(document,/first user message/);assert.match(document,/exact advertised document_id/);
   assert.match(document,/draft-only, no-build, no-run and stop/);assert.match(document,/Shell and job-service grants are separate/);
   assert.match(document,/Inspect an unknown operation without replaying it/);
@@ -82,6 +84,23 @@ test('ACP profiles deliver the same bounded AIMatterLab core and progressive ski
   assert.equal(qwen.args[qwen.args.indexOf('--append-system-prompt')+1],STUDIO_INSTRUCTIONS);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('db0ee6ce: upgrading an installed workspace reads its owner notes once beneath the current guide',t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'studio-historical-guide-upgrade-'));
+ t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+ const file=path.join(directory,'AGENTS.md');
+ const guide012=fs.readFileSync(new URL('../fixtures/workspace-guide-v0.1.12.md',import.meta.url),'utf8').replaceAll('\r\n','\n').trim();
+ const guide011=guide012.slice(0,guide012.lastIndexOf('\n\n'));
+ const stock=fs.readFileSync(new URL('../../installation/workspace-guide.md',import.meta.url),'utf8').replaceAll('\r\n','\n').trim();
+ return checkGenerated(({index,pick})=>{
+  const guide=pick([guide011,stock]),notes='Owner diffraction notes '+index+'\n\n    Keep this example indented.';
+  const text=[guide,notes].join('\n\n').replaceAll('\n',pick(['\n','\r\n']));
+  fs.writeFileSync(file,text);
+  assert.equal(workspaceAgentInstructions({directory}),STUDIO_INSTRUCTIONS+'\n\n## Local workspace AGENTS.md\n\n'+notes);
+  assert.equal(fs.readFileSync(file,'utf8'),text);
+ });
+});
+
 test('the installed workspace contributes its own short index once and falls back safely',t=>{
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-workspace-index-'));
  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
@@ -122,6 +141,7 @@ test('workspace upgrades remove the longest shipped guide and preserve custom no
  // This fixture came from the 0.1.12 setup executable. Its last paragraph
  // was appended to the otherwise identical guide shipped with 0.1.11.
  const guide012=fs.readFileSync(new URL('../fixtures/workspace-guide-v0.1.12.md',import.meta.url),'utf8').trim();
+ const guide0214=fs.readFileSync(new URL('../fixtures/workspace-guide-v0.2.14.md',import.meta.url),'utf8').replaceAll('\r\n','\n').trim();
  const guide011=guide012.slice(0,guide012.lastIndexOf('\n\n'));
  const oldTail=guide012.slice(guide011.length).trim();
  const notes='## My diffraction notes\n\n    Preserve this indentation.\n\nRead the powder-indexing skill.';
@@ -131,7 +151,7 @@ test('workspace upgrades remove the longest shipped guide and preserve custom no
   assert.equal(workspaceAgentInstructions({directory}),expected);
   assert.equal(fs.readFileSync(file,'utf8'),body);
  }
- for(const guide of [guide011,guide012]){
+ for(const guide of [guide011,guide012,guide0214]){
   check(guide+'\n');
   check([guide,notes].join('\n\n').replaceAll('\n','\r\n')+'\r\n',notes);
  }

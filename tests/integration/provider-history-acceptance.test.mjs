@@ -65,7 +65,7 @@ for(const provider of ['qwen','compatible'])for(const change of ['removed','revo
  const result=await request('thread/read',{includeTurns:true});
  assert.deepEqual([result.thread.provider,result.thread.id,result.studioSession.busy],[provider,id,false]);
  assert.equal(result.thread.turns[0].items[0].text,'Saved result [redacted]');
- assert.equal(result.thread.turns[1].items[0].status,'failed');
+ assert.equal(result.thread.turns[1].items[0].status,'unknown');
  assert.equal(result.thread.turns[2].items[0].text,'Worker note Bearer [redacted]');
  assert.doesNotMatch(JSON.stringify(result),/synthetic-|source\.invalid|private-native-session/);
  assert.deepEqual(h.catalog.get('api-dsh-history',id),snapshot);

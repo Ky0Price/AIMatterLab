@@ -1,15 +1,45 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import ts from 'typescript';import {randomUUID} from 'node:crypto';import {deferred} from "../helpers/agent-hooks.mjs";
+import {fixtureStateHooks,loadOperationDiagnostics} from '../helpers/frontend-component-loader.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
+const operationDiagnostics=loadOperationDiagnostics();
 const compiled=ts.transpileModule(fs.readFileSync(new URL("../../frontend/features/compute/ComputeConnectionGuide.tsx",import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const review=()=>({planId:'plan',status:'review',phase:'review',scope:'task',taskId:'flow',ownerName:'Original',locked:true,distributions:['Original'],target:{distribution:'Original',root:'/original',port:8888},connection:'not_run',discovery:'not_run',finished:false});
 function harness({plan=review(),connect,cancel,props={}}={}){
  const hooks=[],effects=[],frames=new Map(),intervals=new Map(),calls=[],focus=[],closed=[],toasts=[];let cursor=0,tree,dirty=false,alive=true,frame=0;
- const useState=initial=>{const i=cursor++;if(!hooks[i])hooks[i]={value:typeof initial==='function'?initial():initial};return [hooks[i].value,next=>{hooks[i].value=typeof next==='function'?next(hooks[i].value):next;dirty=true;}];};const useRef=initial=>{const i=cursor++;return hooks[i]??(hooks[i]={current:initial});};const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((value,k)=>value!==old.deps[k])){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;}, {notifyUnchanged:true});
+ const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((value,k)=>value!==old.deps[k])){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
  const jsx=(type,props)=>{if(props?.ref&&!props.ref.current)props.ref.current={focus:()=>focus.push(type)};return type==='Notice'?{type,props:{...props,role:props.severity==='error'?'alert':'status'}}:{type,props};};
  const invoke=async(method,data)=>{calls.push({method,data});if(method==='compute.connection.plan')return typeof plan==='function'?await plan(data):await plan;if(method==='compute.connection.connect')return connect?await connect:{...review(),status:'connected',phase:'finished',connection:'connected',discovery:'failed',finished:true,error:{code:'discovery_failed',message:'partial'}};if(method==='compute.connection.cancel')return cancel||{...review(),status:'cancelled',connection:'not_run',finished:true};if(method==='compute.connection.status')return {...review(),status:'connecting',phase:'verifying_service'};throw Error('Unexpected IPC');};
- const require=name=>name==='react'?{useState,useRef,useEffect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx,Fragment:'fragment'}:name==="../../api/studio"?{invoke}:name==="../../ui/Dialogs"?{Modal:'Modal'}:name==="../../ui/Notice"?{default:"Notice"}:name==="../../ui/Disclosure"?{default:"details"}:name==="../../ui/Toast"?{useToast:()=>({show:value=>toasts.push(value)})}:{};const module={exports:{}};
+ const require=name=>name==='react'?{useState,useRef,useEffect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx,Fragment:'fragment'}:name==="../../api/studio"?{invoke}:name==='../../api/operation-diagnostics'?operationDiagnostics:name==="../../ui/Dialogs"?{Modal:'Modal'}:name==="../../ui/Notice"?{default:"Notice"}:name==="../../ui/Disclosure"?{default:"details"}:name==="../../ui/Toast"?{useToast:()=>({show:value=>toasts.push(value)})}:name==='../../ui/States'?{ErrorState:'ErrorState',LoadingState:'LoadingState'}:{};const module={exports:{}};
  new Function('require','module','exports','crypto','requestAnimationFrame','cancelAnimationFrame','setInterval','clearInterval',compiled)(require,module,module.exports,{randomUUID},fn=>{frames.set(++frame,fn);return frame;},id=>frames.delete(id),fn=>{intervals.set(++frame,fn);return frame;},id=>intervals.delete(id));
  function render(){cursor=0;dirty=false;tree=module.exports.default({taskId:'flow',onClose:value=>closed.push(value),...props});}async function flush(){for(let i=0;i<12;i++){while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&alive)render();for(const [id,fn]of frames){frames.delete(id);fn();}}}function all(node){return Array.isArray(node)?node.flatMap(all):node&&typeof node==='object'?[node,...all(node.props?.children)]:[];}function find(predicate){const value=all(tree).find(predicate);assert(value,'Guide source node missing');return value;}function text(node){return Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node===null||node===undefined||typeof node==='boolean'?'':String(node);}function unmount(){alive=false;for(const hook of hooks)hook?.cleanup?.();}render();return {calls,focus,closed,toasts,flush,find,text,unmount,interact:()=>tree.props.onKeyDownCapture(),poll:async()=>{for(const fn of intervals.values())await fn();}};
 }
+
+test('3c164781: a failed initial WSL plan keeps a single recovery action on the original target',()=>checkGenerated(async ({pick,integer,index})=>{
+ const taskId='workflow-'+index,profile={id:'profile-'+index,version:integer(1,50)},language=pick(['zh','en']);
+ const props=pick([{taskId},{taskId:undefined,profile}]);
+ const expected={...props.taskId?{taskId}:{profileId:profile.id,profileVersion:profile.version}};
+ let attempts=0;
+ const h=harness({props:{...props,language},plan:()=>{
+  if(++attempts===1)throw Error('Synthetic plan read failure '+index);
+  return {...review(),...props.taskId?{taskId}:{}};
+ }});
+ try{
+  await h.flush();
+  const alert=h.find(node=>node.type==='ErrorState');
+  assert.equal(alert.props.action.props['data-guide-target'],'wsl-review');
+  assert.equal(alert.props.action.props.disabled,false);
+  assert.throws(()=>h.find(node=>node.type==='button'&&node.props['data-guide-target']==='wsl-review'));
+  const readCalls=()=>h.calls.filter(call=>call.method==='compute.connection.plan').map(({data})=>data);
+  assert.deepEqual(readCalls(),[expected]);
+  alert.props.action.props.onClick();
+  await h.flush();
+  assert.deepEqual(readCalls(),[expected,expected]);
+  assert.throws(()=>h.find(node=>node.type==='ErrorState'));
+  assert.equal(h.find(node=>node.props?.className==='connection-review').type,'section');
+  assert.equal(h.calls.filter(call=>call.method==='compute.connection.connect').length,0);
+ }finally{h.unmount();}
+}));
 
 test('read-only planning and refresh do not invalidate recovery, but one explicit commit notifies before dispatch',async()=>{let starts=0,h;h=harness({props:{onConnectStart:()=>{assert.equal(h.calls.filter(c=>c.method==='compute.connection.connect').length,0);starts++;}}});try{await h.flush();assert.equal(starts,0);h.find(n=>n.type==='button'&&h.text(n)==='重新读取').props.onClick();await h.flush();assert.equal(starts,0);assert.deepEqual(h.toasts,[{message:'连接摘要已重新读取',testId:'connection-reread-feedback'}]);const commit=h.find(n=>n.type==='button'&&n.props.className==='button primary').props.onClick;commit();commit();await h.flush();assert.equal(starts,1);assert.equal(h.calls.filter(c=>c.method==='compute.connection.connect').length,1);}finally{h.unmount();}});
 for(const abandoned of ['cancelled','unmounted'])test('a captured connection action cannot dispatch after its guide is '+abandoned,async()=>{let starts=0;const h=harness({props:{onConnectStart:()=>starts++}});try{await h.flush();const commit=h.find(n=>n.type==='button'&&n.props.className==='button primary').props.onClick;if(abandoned==='cancelled'){h.find(n=>n.type==='button'&&h.text(n)==='取消').props.onClick();await h.flush();}else h.unmount();commit();await h.flush();assert.equal(starts,0);assert(!h.calls.some(c=>c.method==='compute.connection.connect'));}finally{h.unmount();}});

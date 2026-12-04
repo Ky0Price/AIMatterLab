@@ -300,6 +300,7 @@
       "title": "工作台功能、技能分层与源码排查",
       "engines": [],
       "skills": ["studio-main-agent"],
+      "tools": ["lookup_user_interface_guide"],
       "status": "bundled_product_guidance",
       "phase": "discovery",
       "reference_files": {"studio-main-agent": ["references/workbench.md", "references/source-navigation.md", "references/scientific-methods.md"]}

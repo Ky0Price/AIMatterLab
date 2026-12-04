@@ -14,7 +14,8 @@ LOGS = ('console.log', 'queue.out', 'queue.err')
 SCHEDULER_TERMINAL = frozenset(('COMPLETED', 'DONE', 'FAILED', 'EXIT', 'CANCELLED', 'TIMEOUT', 'OUT_OF_MEMORY'))
 SCOPE_KEYS = ('provider', 'threadId', 'taskId', 'projectId', 'runId')
 PLAN_KEYS = ('name', 'intervalSeconds', 'maxRuns', 'expiresAt', 'timeoutSeconds', 'action', 'script', 'wakeText')
-UPSERT_KEYS = ('sourceId', 'scope', 'kind', 'key', 'delegationId', 'mutationId', 'expectedRevision', *PLAN_KEYS)
+TAKEOVER_KEYS = ('previousSourceIds', 'scheduleId', 'existingOnly', 'replayOnly')
+UPSERT_KEYS = ('sourceId', 'scope', 'kind', 'key', 'delegationId', 'mutationId', 'expectedRevision', *PLAN_KEYS, *TAKEOVER_KEYS)
 
 
 def fields(value, allowed, required=()):
@@ -27,6 +28,16 @@ def identifier(value):
     if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:+@~-]{0,511}', value):
         raise ValueError('Invalid managed schedule identifier')
     return value
+
+
+def previous_sources(data, source):
+    values = data.get('previousSourceIds', [])
+    if not isinstance(values, list):
+        raise ValueError('Invalid previous worker sources')
+    sources = [identifier(value) for value in values]
+    if source in sources or len(sources) != len(set(sources)):
+        raise ValueError('Previous worker sources must be distinct from the selected source')
+    return sources
 
 
 def number(value, minimum, maximum):

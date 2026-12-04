@@ -16,14 +16,19 @@ import {createResourceToolController} from '../backend/main/compute/resource-too
 import {resourceSessionWorkspaceTool} from '../backend/main/workspace/resource-workspace.mjs';
 import {ProjectSkills} from '../agent/skills/project-skills.mjs';
 import {softwareDocDefinitions} from '../backend/main/tools/public-software-docs.mjs';
+import {userInterfaceGuideDefinition} from '../agent/context/user-interface-guide.mjs';
 
 const documentedControls = [
   ['studio-compute-workflow/SKILL.md', 'frontend/features/terminal/SshConnectionPanel.tsx', ['登录完成，交由 AIMatterLab 管理','交由 AIMatterLab 管理']],
   ['studio-compute-workflow/references/base-workspace.md', 'frontend/features/compute/ComputeConnectionChooser.tsx', ['编辑连接', '高级：基础工作区']],
   ['studio-compute-workflow/references/job-service-connection.md', 'frontend/features/compute/ComputeConnectionChooser.tsx', ['高级：Python 环境']],
-  ['studio-workflow-roadmap/SKILL.md', 'frontend/features/workflows/RoadmapExecutionPanel.tsx', ['按流程图执行', '核对执行快照', '确认并执行整张图']],
+  ['studio-workflow-roadmap/SKILL.md', 'frontend/features/workflows/RoadmapExecutionPanel.tsx', ['执行整张流程图', '核对执行快照', '确认并执行整张图']],
+  ['studio-main-agent/references/workbench.md', 'frontend/features/workflows/AgentTaskPage.tsx', ['让 Agent 复核', '人工核对输入（不发给模型）', '配置当前任务运行']],
+  ['studio-main-agent/references/workbench.md', 'frontend/features/workflows/DeploymentPanel.tsx', ['准备输入快照', '保存并运行']],
+  ['studio-main-agent/references/workbench.md', 'frontend/features/assets/AssetInspector.tsx', ['预览结构帧', '登记资产']],
+  ['studio-data-workflow/references/studio-viewer.json', 'frontend/features/runs/RunDetail.tsx', ['刷新产物列表', '重试读取列表', '结构预览']],
   ['studio-main-agent/references/workbench.md', 'frontend/features/tools/ToolPackagesPanel.tsx', ['随版本收录的源码仓库','选择并检查工具包','登记此工具包']],
-  ['studio-main-agent/references/workbench.md', 'frontend/features/tools/ResourceToolSetup.tsx', ['查看执行技能','补写执行技能']],
+  ['studio-main-agent/references/workbench.md', 'frontend/features/tools/ResourceToolSetup.tsx', ['查看执行技能','读取配置回执和执行技能','补写执行技能']],
   ['studio-main-agent/references/workbench.md', 'frontend/features/compute/ComputeResourceConsole.tsx', ['配置此资源的科学工具','远端总工作区']],
   ['studio-tool-onboarding/SKILL.md', 'frontend/app/App.tsx', ['第三方工具包', '配置资源工具']],
   ['studio-tool-onboarding/SKILL.md', 'frontend/features/tools/ToolPackagesPanel.tsx', ['选择并检查工具包', '登记此工具包']],
@@ -86,7 +91,7 @@ export function checkSkillContracts({projectDir, map, documents}) {
   const desktopNames = [...MaterialsProject.prototype.tools(), baseWorkspaceTool, copyProjectInputsTool, ...workflowInputSourceTools, currentPairTool].map(tool => tool.name);
   for (const match of read('desktop/main.mjs').matchAll(/const\s+(?:proposalTool|privateReader)\s*=\s*\{\s*name\s*:\s*["']([^"']+)["']/g)) desktopNames.push(match[1]);
   const knownTools = new Set([...workerNames, ...desktopNames].filter(name => Object.hasOwn(SCIENTIFIC_TOOL_ACCESS, name)));
-  for (const tool of [...managedTools,...createResourceToolController({}).tools(),resourceSessionWorkspaceTool,...ProjectSkills.prototype.tools(),...softwareDocDefinitions]) knownTools.add(tool.name);
+  for (const tool of [...managedTools,...createResourceToolController({}).tools(),resourceSessionWorkspaceTool,...ProjectSkills.prototype.tools(),...softwareDocDefinitions,userInterfaceGuideDefinition]) knownTools.add(tool.name);
   const routes = new Map(map.functions.map(route => [route.id, route]));
   for (const route of routes.values()) {
     checkProductName([route.title, route.status, route.adaptation].join(' '), route.id);

@@ -1,4 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {createProjectPolicyEditor,editableProjectSpec,projectPolicyChanges} from "../../frontend/features/compute/project-policy-edit.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const clone=structuredClone;
 function fixture(){let current=true,rows=[{id:'original',name:'Compute',unknown_top:{keep:[1,2]},policy:{engines:['pygas.build'],gpus:[0],max_seconds:60,max_concurrent:1,input_roots:['/old'],environments:['env'],future_policy:{keep:true}}}],reads=0,writes=[],hooks={};const api=createProjectPolicyEditor({projectId:'original',engines:['pygas.build','gpumd.sampling'],current:()=>current,read:async()=>{reads++;await hooks.read?.(reads);return clone(rows);},write:async value=>{writes.push(clone(value));await hooks.write?.();rows=[clone(value)];return clone(value);}});return {api,hooks,writes,rows:()=>clone(rows),mutate:fn=>fn(rows),switch:()=>current=false,reads:()=>reads};}
@@ -10,6 +11,17 @@ for(const change of [rows=>rows[0].policy.gpus.push(1),rows=>rows[0].unknown_top
 for(const phase of ['open','save'])test('Authoring-only refused at '+phase+' without upgrade',async()=>{const f=fixture();if(phase==='save'){const spec=await draft(f);spec.name='Changed';f.mutate(rows=>rows[0].authoring_only=true);await assert.rejects(f.api.save(spec),/authoring_only/);}else{f.mutate(rows=>rows[0].authoring_only=true);await assert.rejects(f.api.open(),/authoring_only/);}assert.equal(f.writes.length,0);});
 for(const property of ['id','authoring_only','unknown_top'])test('Editable JSON cannot supply '+property,async()=>{const f=fixture(),spec=await draft(f);spec.name='Changed';spec[property]=property==='id'?'other':true;await assert.rejects(f.api.save(spec),/invalid_fields/);assert.equal(f.writes.length,0);});
 test('Unknown policy JSON cannot replace preserved future fields',async()=>{const f=fixture(),spec=await draft(f);spec.policy.future_policy={keep:false};await assert.rejects(f.api.save(spec),/invalid_fields/);assert.equal(f.writes.length,0);});
+test('Local purpose changes persist under the original project identity with explicit hard limits',async()=>{
+ const f=fixture(),spec=await draft(f);
+ for(const invalid of [{purpose:'compute'},{purpose:'compute',cpus:1,memory_mb:0},{purpose:'test',cpus:10}]){
+  await assert.rejects(f.api.save({...spec,policy:{...spec.policy,local_compute:invalid}}),/invalid_fields/);
+ }
+ spec.policy.local_compute={purpose:'compute',cpus:4,memory_mb:2048};
+ assert.deepEqual((await f.api.save(spec)).policy.local_compute,spec.policy.local_compute);
+ const next=fixture();next.mutate(rows=>{rows[0].policy.local_compute=spec.policy.local_compute;});
+ const reduced=await draft(next);reduced.policy.local_compute={purpose:'test'};
+ assert.deepEqual((await next.api.save(reduced)).policy.local_compute,{purpose:'test'});
+});
 test('An explicit zero-GPU edit retains the same project, environments and other policy fields',async()=>{
  const f=fixture(),spec=await draft(f),before=f.rows()[0];
  spec.policy.gpus=[];
@@ -34,6 +46,16 @@ test('Dedicated installation grants can be retained while editing GPU IDs in the
  await assert.rejects(generic.api.save(before),/invalid_fields/);
  assert.equal(generic.writes.length,0);
 });
+
+test('03b4cd12: an explicit cluster installation grant stays attached to the existing project and its original limits',()=>checkGenerated(async ({integer,index})=>{
+ const local=fixture(),existing=local.rows()[0],setting=await draft(local);
+ setting.policy.engines=['installation.check'];
+ await assert.rejects(local.api.save(setting),/invalid_fields/);assert.deepEqual(local.writes,[]);
+ setting.policy.clusters=Array.from({length:integer(1,5)},(_,i)=>`registered-${index}-${i}`);
+ const result=await local.api.save(setting);
+ assert.deepEqual(result,{...existing,policy:{...existing.policy,engines:['installation.check'],clusters:setting.policy.clusters}});
+ assert.equal(local.writes.length,1);
+}));
 test('Changed worker/selection during latest read causes zero POST',async()=>{const f=fixture(),spec=await draft(f);spec.name='Changed';f.hooks.read=async n=>{if(n===2)f.switch();};await assert.rejects(f.api.save(spec),/unavailable/);assert.equal(f.writes.length,0);});
 test('Late changed owner after dispatched save reports unconfirmed,never claims cancellation',async()=>{const f=fixture(),spec=await draft(f);spec.name='Changed';f.hooks.write=async()=>f.switch();await assert.rejects(f.api.save(spec),/save_unconfirmed/);assert.equal(f.writes.length,1);assert.equal(f.rows()[0].name,'Changed');});
 test('No changes or optional absent clusters do not POST',async()=>{const f=fixture(),spec=await draft(f);spec.policy.clusters=[];await assert.rejects(f.api.save(spec),/no_changes/);assert.equal(f.writes.length,0);assert.deepEqual(projectPolicyChanges(editableProjectSpec(f.rows()[0]),spec),[]);});

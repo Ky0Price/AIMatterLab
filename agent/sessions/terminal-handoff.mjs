@@ -39,8 +39,13 @@ export function createTerminalHandoff({terminal,workflowContext,agents,records,r
    if(session&&(!equal(session.resource,stamp.resource)||session.kind!==stamp.kind||!restamp&&session.ownerEpoch!==stamp.ownerEpoch))fail();
    if(restamp&&stamp.ownerEpoch!==data.ownerEpoch)fail();
    const selected=resource.selection;
-   if(selected&&(found.kind!=='ssh'||selected.schemaVersion!==2||selected.kind!=='ssh-connection'||selected.connectionId!==found.connectionId||selected.profileId!==found.resource?.profileId||selected.profileVersion!==found.resource?.profileVersion))fail();
-   if(found.kind==='ssh'&&(!selected||found.resource?.kind!=='ssh-connection'))throw Error('terminal_connection_reauthentication_required');
+   if(selected){
+    if(found.kind!=='ssh'||selected.profileId!==found.resource?.profileId||selected.profileVersion!==found.resource?.profileVersion)fail();
+    if(selected.kind==='ssh-terminal'){
+     if(selected.schemaVersion!==1||selected.sessionId!==found.sessionId||found.resource.kind!=='ssh-terminal'||found.connectionId||!terminal.ownsSession(found.sessionId))fail();
+    }else if(selected.schemaVersion!==2||selected.kind!=='ssh-connection'||found.resource.kind!=='ssh-connection'||selected.connectionId!==found.connectionId)fail();
+   }
+   if(found.kind==='ssh'&&!selected)throw Error('terminal_connection_reauthentication_required');
    if(found.kind==='ssh'&&found.resource){
     const state=await terminal.resourceState({sessionId:data.sessionId});assertCurrent();
     if(state.sessionId!==found.sessionId||!equal(state.resource,found.resource)||state.operator!=='human'||state.ownerEpoch!==found.ownerEpoch||state.alive!==true||state.processStatus!=='running')fail();
@@ -53,6 +58,15 @@ export function createTerminalHandoff({terminal,workflowContext,agents,records,r
   if(resource.selection?.kind==='ssh-connection')preparation=resourceRouting.prepareHandoff?.({provider,capability:'terminal',connectionId:resource.selection.connectionId,sessionId:data.sessionId});
   try{
   if(beforeAgentHandoff){await beforeAgentHandoff({sessionId:data.sessionId,ownerEpoch:data.ownerEpoch,provider});initialCurrent();await verifySession(initialCurrent,{restamp:true});}
+  if(resource.selection?.kind==='ssh-terminal'&&initialConversation&&agents.active===provider){
+   const current=()=>{
+    initialCurrent();
+    const saved=records.conversation(provider,initial.threadId);
+    if(agents.active!==provider||!saved||['id','provider','threadId','taskId','projectId'].some(key=>saved[key]!==initialConversation[key]))fail();
+   };
+   current();const result=await terminal.owner(data,{assertCurrent:current,conversation:true});current();
+   return result;
+  }
   if(initial?.threadId){await agents.selectContext(provider,providerContext(initial));initialCurrent();}
   await agents.connect(provider);initialCurrent();if(agents.active!==provider)fail();
   await verifySession(initialCurrent);assertIdle();initialCurrent();
@@ -79,7 +93,7 @@ export function createTerminalHandoff({terminal,workflowContext,agents,records,r
   if(started)conversation=records.remember({provider,threadId:started.thread.id,projectId:null});
   if(started&&(!conversation||conversation.provider!==provider||conversation.threadId!==started.thread.id))fail();
   selectedCurrent();
-  await verifySession(selectedCurrent);const result=await terminal.owner(data,{assertCurrent:selectedCurrent});selectedCurrent();
+  await verifySession(selectedCurrent);const result=await terminal.owner(data,{assertCurrent:selectedCurrent,...resource.selection?.kind==='ssh-terminal'?{conversation:true}:{}});selectedCurrent();
   if(draftId)adoptDraft(provider,draftId,selected.threadId);
   return {...result,...conversation?{conversation}:{},...draftId?{adoptedDraftId:draftId}:{}};
   }finally{preparation?.release();}

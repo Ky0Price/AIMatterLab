@@ -1,11 +1,11 @@
 // Launch the real Electron build with its normal profile. No worker or model calls.
+import {loadPlaywright} from './fixtures/playwright.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {pathToFileURL,fileURLToPath} from 'node:url';
+import {fileURLToPath} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-let playwright;
-try{playwright=await import('playwright');}catch{playwright=await import(pathToFileURL(process.env.STUDIO_PLAYWRIGHT_MODULE||path.resolve(path.dirname(process.execPath),'../node_modules/playwright/index.mjs')).href);}
+const playwright=await loadPlaywright();
 const version=JSON.parse(await fs.readFile(path.join(root,'package.json'),'utf8')).version;
 const executable=process.env.STUDIO_STARTUP_EXECUTABLE;
 const mode=executable?'packaged':'source';

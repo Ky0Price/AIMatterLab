@@ -1,5 +1,7 @@
+import {captureState,captureTransition} from './fsm/capture.mjs';
 // Natural job-list interaction using synthetic records; no worker or scheduler access.
 import assert from 'node:assert/strict';
+import {exerciseFault} from './fsm/fault-condition.mjs';
 import path from 'node:path';
 export async function frontendJobsExperienceCases({check,out}){
  async function show(page,{narrow=false,missing=false}={}){await page.evaluate(async({narrow,missing})=>{
@@ -9,6 +11,15 @@ export async function frontendJobsExperienceCases({check,out}){
   window.testRoot.render(window.React.createElement(JobsPage,f.props));
  },{narrow,missing});await page.getByTestId('jobs-page').waitFor();}
  const noActions=async page=>assert.deepEqual(await page.evaluate(()=>window.__jobsFixture.actions),[]);
+ await check('fault-app-unknown-job-filter',async page=>{
+  await show(page);const card=page.getByTestId('jobs-overview-unknown'),query=page.getByLabel('搜索任务',{exact:true});
+  await query.fill('cluster');
+  const verify=async(expected,on)=>{assert.equal(await card.getAttribute('aria-pressed'),String(on));assert.equal(await page.getByLabel('任务状态筛选',{exact:true}).inputValue(),expected);assert.equal(await query.inputValue(),'cluster');await noActions(page);};
+  for(const [id,expected,on] of [['c-16038d7028a686d64f','unknown',true],['c-f100d64310f3c8fa4e','all',false],['c-e51f693402aac6d165','unknown',true]]){
+   if(id==='c-e51f693402aac6d165')await page.getByTestId('jobs-overview-running').click();
+   await exerciseFault(page,id,async()=>{await card.click();await verify(expected,on);});
+  }
+ });
  await check('experience-jobs-secondary-filters-are-keyboard-accessible',async page=>{
   await show(page,{narrow:true});
   const more=page.locator('.jobs-more-filters>summary'),time=page.getByLabel('任务时间筛选',{exact:true});
@@ -23,10 +34,22 @@ export async function frontendJobsExperienceCases({check,out}){
  });
  await check('experience-round2-jobs-global-count-preserves-other-filters',async page=>{
   await show(page);await page.getByLabel('计算位置筛选',{exact:true}).selectOption('cluster');await page.locator('.jobs-more-filters>summary').click();await page.getByLabel('任务时间筛选',{exact:true}).selectOption('1');await page.getByLabel('任务项目筛选',{exact:true}).selectOption('current');await page.getByLabel('搜索任务',{exact:true}).fill('not-found');await page.getByTestId('jobs-empty').getByText('没有匹配的运行记录',{exact:true}).waitFor();
-  await page.getByTestId('jobs-overview-running').click();assert.equal(await page.locator('.job-record').count(),0);for(const [label,value] of [['计算位置筛选','cluster'],['任务时间筛选','1'],['任务项目筛选','current']])assert.equal(await page.getByLabel(label,{exact:true}).inputValue(),value);assert.equal(await page.getByLabel('搜索任务',{exact:true}).inputValue(),'not-found');assert.equal(await page.getByLabel('任务状态筛选',{exact:true}).inputValue(),'running');assert.equal(await page.getByTestId('jobs-overview-running').getAttribute('aria-pressed'),'true');await page.screenshot({path:path.join(out,'round2-jobs-global-running.png'),fullPage:true});await noActions(page);
+  await captureTransition(page,{from:'app.runs',to:'app.runs.status',button:'运行中',action:async()=>{
+    await page.getByTestId('jobs-overview-running').click();await page.getByTestId('jobs-overview-running').and(page.locator('[aria-pressed=true]')).waitFor();
+  }});assert.equal(await page.locator('.job-record').count(),0);for(const [label,value] of [['计算位置筛选','cluster'],['任务时间筛选','1'],['任务项目筛选','current']])assert.equal(await page.getByLabel(label,{exact:true}).inputValue(),value);assert.equal(await page.getByLabel('搜索任务',{exact:true}).inputValue(),'not-found');assert.equal(await page.getByLabel('任务状态筛选',{exact:true}).inputValue(),'running');assert.equal(await page.getByTestId('jobs-overview-running').getAttribute('aria-pressed'),'true');await page.screenshot({path:path.join(out,'round2-jobs-global-running.png'),fullPage:true});
+  await captureTransition(page,{from:'app.runs.status',to:'app.runs',button:'运行中',action:async()=>{
+    await page.getByTestId('jobs-overview-running').press('Space');await page.getByTestId('jobs-overview-running').and(page.locator('[aria-pressed=false]')).waitFor();
+  }});
+  assert.equal(await page.getByTestId('jobs-overview-running').getAttribute('aria-pressed'),'false');
+  assert.equal(await page.getByLabel('任务状态筛选',{exact:true}).inputValue(),'all');
+  assert.equal(await page.getByLabel('搜索任务',{exact:true}).inputValue(),'not-found');await noActions(page);
  });
  await check('experience-round2-jobs-seven-plans-expand-and-focus',async page=>{
-  await show(page);assert.equal(await page.locator('#planning-overview').evaluate(node=>node.open),false);await page.getByTestId('jobs-overview-planning').click();assert.equal(await page.locator('#planning-overview').evaluate(node=>node.open),true);assert.equal(await page.locator('.planning-cards>button').count(),7);assert.equal(await page.locator('#planning-overview>summary').evaluate(node=>node===document.activeElement),true);const bounds=await page.locator('#planning-overview>summary').boundingBox();const viewportHeight=await page.evaluate(()=>window.innerHeight);assert(bounds.y>=0&&bounds.y+bounds.height<=viewportHeight,JSON.stringify({bounds,viewportHeight}));assert(await page.evaluate(()=>{const root=document.getElementById('root');return root.scrollTop>0||root.scrollHeight<=root.clientHeight;}));await page.screenshot({path:path.join(out,'round2-jobs-planning-expanded.png'),fullPage:true});await page.locator('#planning-overview>summary').press('Enter');await page.waitForFunction(()=>!document.getElementById('planning-overview').open);await page.getByTestId('jobs-overview-planning').click();await page.getByRole('button',{name:'Planning flow 7 pydyn.md · 待完善',exact:true}).click();assert.deepEqual(await page.evaluate(()=>window.__jobsFixture.actions),[['conversation','conversation-planning-6']]);
+  await show(page);assert.equal(await page.locator('#planning-overview').evaluate(node=>node.open),false);await captureTransition(page,{from:'app.runs',to:'app.runs.planning',button:'正在规划',action:async()=>{
+    await page.getByTestId('jobs-overview-planning').click();assert.equal(await page.locator('#planning-overview').evaluate(node=>node.open),true);
+  }});assert.equal(await page.locator('.planning-cards>button').count(),7);assert.equal(await page.locator('#planning-overview>summary').evaluate(node=>node===document.activeElement),true);const bounds=await page.locator('#planning-overview>summary').boundingBox();const viewportHeight=await page.evaluate(()=>window.innerHeight);assert(bounds.y>=0&&bounds.y+bounds.height<=viewportHeight,JSON.stringify({bounds,viewportHeight}));assert(await page.evaluate(()=>{const root=document.getElementById('root');return root.scrollTop>0||root.scrollHeight<=root.clientHeight;}));await page.screenshot({path:path.join(out,'round2-jobs-planning-expanded.png'),fullPage:true});await captureTransition(page,{from:'app.runs.planning',to:'app.runs',button:'规划中的计算流程',action:async()=>{
+    await page.locator('#planning-overview>summary').press('Enter');await page.waitForFunction(()=>!document.getElementById('planning-overview').open);
+  }});await page.getByTestId('jobs-overview-planning').click();await page.getByRole('button',{name:'Planning flow 7 pydyn.md · 待完善',exact:true}).click();assert.deepEqual(await page.evaluate(()=>window.__jobsFixture.actions),[['conversation','conversation-planning-6']]);
  });
  await check('experience-round2-jobs-narrow-large-text-reset-and-source-status',async page=>{
   await show(page,{narrow:true});await page.getByLabel('搜索任务',{exact:true}).fill('long-search-without-a-match-'.repeat(5));await page.getByTestId('jobs-empty').waitFor();await page.getByRole('button',{name:'清除筛选，查看全部记录',exact:true}).click();assert.equal(await page.locator('.job-record').count(),4);assert.equal(await page.getByLabel('搜索任务',{exact:true}).inputValue(),'');await page.getByTestId('jobs-overview-unknown').click();assert.equal(await page.locator('.job-record').count(),1);await page.getByText('上次记录 · 请核对原作业',{exact:true}).waitFor();const overflow=await page.evaluate(()=>{const root=document.getElementById('root');return {width:root.clientWidth,content:root.scrollWidth,page:document.querySelector('.jobs-page').getBoundingClientRect().width};});assert(overflow.content<=overflow.width+1,JSON.stringify(overflow));await page.getByTestId('jobs-filter-summary').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'round2-jobs-narrow-filters.png'),fullPage:true});await noActions(page);

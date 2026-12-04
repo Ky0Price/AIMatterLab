@@ -1,6 +1,7 @@
 // Actual React/xterm with controlled IPC. No real connection or terminal process.
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {captureState,captureTransition} from './fsm/capture.mjs';
 
 async function mount(page){
  await page.evaluate(async()=>{
@@ -54,8 +55,18 @@ export async function frontendTerminalRecoveryCases({check,out}){
   const opened=await page.evaluate(()=>window.__test.terminalRecovery.calls.filter(row=>row.method==='sharedTerminal.open').map(row=>row.data));
   assert.deepEqual(opened[0],{kind:'ssh',mode:'interactive',profileId:'saved-recovery-profile',version:4});
   assert.deepEqual({...opened[1],requestId:undefined},{...opened[0],newConnection:true,requestId:undefined});assert.match(opened[1].requestId,/^[a-f0-9-]{36}$/);
-  await page.evaluate(()=>window.__test.terminalRecovery.finish());
-  await page.locator('.shared-terminal-host .xterm-screen').waitFor();
+  const plain='term.shared.human.plainSsh';
+  await captureTransition(page,{from:'term.shared.opening',to:plain,button:'会话可用并附加',description:'隔离 IPC 返回用户主动另开的普通 SSH 会话。',action:async()=>{
+   await page.evaluate(()=>window.__test.terminalRecovery.finish());
+   await page.locator('.shared-terminal-host .xterm-screen').waitFor();
+   await page.getByText('普通 SSH 终端',{exact:true}).waitFor();
+   await page.getByText('由你操作',{exact:true}).waitFor();
+   const handoff=page.getByTestId('shared-terminal-handoff');
+   assert.equal(await handoff.count(),1);
+   assert.equal(await handoff.textContent(),'登录完成，交给 Agent');
+   assert.equal(await handoff.isEnabled(),true);
+  }});
+  await captureState(page,plain,'普通 SSH 模式显示由你操作，可在完成登录后显式交出当前终端。');
   assert.equal(await page.getByTestId('shared-terminal-recovery').count(),0);
   const state=await page.evaluate(()=>window.__test.terminalRecovery);
   assert(!state.calls.some(row=>row.method==='sharedTerminal.close'));assert(!state.errors.some(error=>error.includes('PRIVATE_HOST_TOKEN_OUTPUT')));

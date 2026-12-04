@@ -5,12 +5,33 @@ import path from 'node:path';
 import os from 'node:os';
 import {createRequire} from 'node:module';
 import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {stageDshRuntime,validateStagedDshRuntime} from '../../scripts/stage-dsh-runtime.mjs';
 import {stageCoreRuntimes} from '../../scripts/stage-agents.mjs';
 import {resolveDshRuntime} from '../../desktop/platform/dsh-runtime.mjs';
+import {managedComputeCapabilities} from '../../contracts/agent/managed-compute-capabilities.mjs';
 
 const roots=['@deepseek-ai/dsh','@deepseek-ai/dsh-sdk-minimal','@deepseek-ai/dsh-mcp-client','@deepseek-ai/dsh-llm-pi-ai'],version='0.2.2-rc.1';
+
+test('the DSH policy from the package resource mapping imports outside the application archive',()=>{
+ const source=fileURLToPath(new URL('../../',import.meta.url));
+ const resources=fs.mkdtempSync(path.join(os.tmpdir(),'studio-policy-'));
+ try{
+  const app=JSON.parse(fs.readFileSync(path.join(source,'package.json'),'utf8'));
+  const shipped=app.build.extraResources.filter(file=>file.to.startsWith('studio-dsh/'));
+  for(const file of shipped){
+   const destination=path.join(resources,file.to);
+   fs.mkdirSync(path.dirname(destination),{recursive:true});
+   fs.copyFileSync(path.join(source,file.from),destination);
+  }
+  const entry=path.join(resources,'studio-dsh/agent/providers/dsh-policy.mjs');
+  const probe=spawnSync(process.execPath,['--input-type=module','-e',
+   'const {dshToolAllowed}=await import(process.argv[1]);const names=JSON.parse(process.argv[2]);'+
+   'if(!names.every(name=>dshToolAllowed(name,false))||dshToolAllowed("submit_run",false)||!dshToolAllowed("submit_run",true))process.exit(2);',
+   pathToFileURL(entry).href,JSON.stringify(managedComputeCapabilities.dshVisible)],{encoding:'utf8',cwd:resources});
+  assert.equal(probe.status,0,probe.stderr);
+ }finally{fs.rmSync(resources,{recursive:true,force:true});}
+});
 function fixture({bundle=false}={}){
  // Windows' sandbox allows temporary files while restricting directory reads of
  // some temp ancestors that esbuild checks during module resolution.

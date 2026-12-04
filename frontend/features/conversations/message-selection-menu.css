@@ -1,0 +1,13 @@
+@layer features {
+  .chat-selection-add {
+    position: fixed;
+    inset: 0 auto auto 0;
+    visibility: hidden;
+    z-index: var(--z-popover);
+    max-inline-size: calc(100vw - 16px);
+    border-color: var(--hairline-strong);
+    background: var(--surface-glass-strong);
+    box-shadow: var(--shadow-sm);
+    user-select: none;
+  }
+}

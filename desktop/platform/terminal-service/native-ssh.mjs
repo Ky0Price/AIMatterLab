@@ -4,7 +4,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { StringDecoder } from 'node:string_decoder';
-import { drainOwnedConpty, TerminalFault } from './session.mjs';
+import { drainOwnedConpty, terminateOwnedPty, TerminalFault } from './session.mjs';
 
 const fault = (code) => new TerminalFault(code, 409);
 const toWindows = (value) =>
@@ -123,7 +123,7 @@ export async function openNativeSsh({ pty, plan, onPrivate, onLost, assertCurren
     challenge?.reject(error);
     challenge = null;
     for (const channel of [...channels.values()]) channel.end({ exitCode: null, signal: null }, error);
-    if (!exitEvent) try { term?.kill(); } catch {}
+    if (!exitEvent && term) try { terminateOwnedPty(term,true); } catch {}
     if (code !== 'ssh_connection_changed') onLost(code);
   }
   function relayExited() {
@@ -340,7 +340,9 @@ export async function openNativeSsh({ pty, plan, onPrivate, onLost, assertCurren
       exits.clear();
     });
   } catch (error) {
-    const code = error.code === 'ssh_connection_changed' ? error.code : 'ssh_client_unavailable';
+    const code = error?.code === 'ssh_connection_changed' ? error.code
+      : /^Failed to load conpty\.dll, error code: 206$/.test(error?.message)
+        ? 'terminal_runtime_path_too_long' : 'terminal_start_failed';
     terminate(code);
     throw fault(code);
   }

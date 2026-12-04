@@ -8,4 +8,8 @@ if(version!==PROTOCOL_VERSION) throw new Error('Update and verify the bridge bef
 const directory=path.resolve('desktop/generated');
 fs.mkdirSync(directory,{recursive:true});
 execFileSync(codex,['app-server','generate-ts','--out',directory],{stdio:'inherit',windowsHide:true});
+const client=fs.readFileSync(path.join(directory,'ClientRequest.ts'),'utf8');
+const clientRequests=Array.from(client.matchAll(/"method":\s*"([^"]+)"/g),match=>match[1]).sort();
+if(!clientRequests.includes('initialize')||new Set(clientRequests).size!==clientRequests.length)throw new Error('Unexpected generated ClientRequest format');
 fs.writeFileSync(path.join(directory,'version.json'),JSON.stringify({version},null,2));
+fs.writeFileSync(new URL('../contracts/agent/codex-protocol-reference.json',import.meta.url),JSON.stringify({version,clientRequests},null,2)+'\n');

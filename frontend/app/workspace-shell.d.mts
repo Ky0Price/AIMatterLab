@@ -1,6 +1,7 @@
 import {type Conversation} from '../../contracts/dto/agent';
 import {type Run,type ClusterRun} from '../../contracts/dto/runs';
-export const toolGroups:{id:string;label:string;tools:string[];pages:string[]}[];
+import type {ManagedRunConversation} from '../../contracts/dto/managed-compute';
+export const toolGroups:{id:string;label:string;tools:string[];pages:string[];collapsible?:boolean}[];
 export function initialBottomExpanded(read:(key:string)=>string|null):boolean;
 export function conversationMatches(conversation:Conversation,query:string,projectName?:string):boolean;
 export function computeProjectForSelection(projectId:string,task?:any):string;
@@ -9,5 +10,6 @@ export type Job={key:string;location:'local';run:Run}|{key:string;location:'clus
 export function jobKey(job:Run|ClusterJob):string;
 export function unifiedJobs(local:Run[],cluster:ClusterJob[]):Job[];
 export function filterJobs(jobs:Job[],options?:{location?:string;status?:string;since?:number;projectId?:string;query?:string}):Job[];
-export function boundJobConversation(job:Job,tasks:any[],conversations:Conversation[],sourceId?:string):Conversation|null;
-export function createJobConversationLookup(tasks:any[],conversations:Conversation[]):(job:Job,sourceId?:string)=>Conversation|null;
+type ConversationJob={location:Job['location'];run:{id:string;project_id?:string;studio_workflow_binding?:unknown;managed_child?:unknown}};
+export function boundJobConversation(job:ConversationJob,tasks:any[],conversations:Conversation[],sourceId?:string,runConversations?:ManagedRunConversation[]):Conversation|null;
+export function createJobConversationLookup(tasks:any[],conversations:Conversation[],runConversations?:ManagedRunConversation[],sourceIds?:(string|undefined)[]):(job:ConversationJob,sourceId?:string)=>Conversation|null;

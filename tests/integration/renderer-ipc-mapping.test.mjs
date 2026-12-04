@@ -5,6 +5,8 @@ import path from 'node:path';
 import {execSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
+import vm from 'node:vm';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 // Static guard for the renderer IPC contract: every channel the preload bridge
 // exposes must be registered by a main-process handler, and every statically
@@ -42,7 +44,9 @@ function productionChannels(){
    const source=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
    const visit=node=>{if(ts.isVariableDeclaration(node)&&ts.isIdentifier(node.name)&&node.initializer&&ts.isObjectLiteralExpression(node.initializer)&&text.includes('Object.keys('+node.name.text+')'))for(const member of node.initializer.properties){if(member.name&&(ts.isIdentifier(member.name)||ts.isStringLiteral(member.name)))literals.add(member.name.text);}ts.forEachChild(node,visit);};visit(source);
   }
-  for(const match of text.matchAll(/\bhandle\('([^']+)'/g)){
+  // The helper registers studio: methods. Direct ipcMain.handle channels
+  // are checked below only when they belong to that public bridge.
+  for(const match of text.matchAll(/(?<!\.)\bhandle\('([^']+)'/g)){
    let name=match[1];
    if(name==='studio:')continue;
    if(name.startsWith('studio:'))name=name.slice(7);
@@ -76,4 +80,27 @@ test('preload exposes each channel once and rejects unknown channels at runtime'
  assert.equal(new Set(methods).size,methods.length,'duplicate preload channel entries');
  const text=fs.readFileSync(path.join(root,'desktop/preload.cjs'),'utf8');
  assert.match(text,/if\(!methods\.has\(method\)\) return Promise\.reject\(new Error\('Unsupported method'\)\)/);
+ assert(methods.includes('conversation.history.directory'));
+ assert(!methods.includes('conversation.history.bookmark')&&!methods.includes('conversation.history.branch'));
+});
+
+test('078d718d: retired terminal channels cannot be invoked while typed shared-terminal methods and event cleanup stay available',()=>{
+ let bridge;const calls=[],listeners=new Map(),window={addEventListener(){}};window.top=window;
+ const ipcRenderer={invoke:async(channel,data)=>{calls.push({channel,data});return {received:true};},
+  on:(name,listener)=>listeners.set(name,listener),removeListener:(name,listener)=>{assert.equal(listeners.get(name),listener);listeners.delete(name);}};
+ vm.runInNewContext(fs.readFileSync(path.join(root,'desktop/preload.cjs'),'utf8'),{
+  window,document:{},require:()=>({ipcRenderer,contextBridge:{exposeInMainWorld(name,api){assert.equal(name,'studio');bridge=api;}}}),
+ });
+ assert.equal(bridge.onTerminal,undefined);
+ return checkGenerated(async ({integer,pick,index})=>{
+  const before=calls.length,retired=pick(['terminal.input','terminal.close']),allowed=pick(['sharedTerminal.input','sharedTerminal.read','sharedTerminal.close']);
+  const data={sessionId:`fixture-${index}`,ownerEpoch:integer(1,64)};
+  await assert.rejects(bridge.invoke(retired,data),/Unsupported method/);assert.equal(calls.length,before);
+  assert.deepEqual(await bridge.invoke(allowed,data),{received:true});
+  assert.deepEqual(calls.at(-1),{channel:`studio:${allowed}`,data});
+  const messages=[],dispose=bridge.onEvent(value=>messages.push(value));
+  const observation={method:'studio/terminalChanged',params:{sessionId:data.sessionId}};
+  listeners.get('studio:event')({},observation);assert.deepEqual(messages,[observation]);
+  dispose();assert.equal(listeners.size,0);
+ });
 });

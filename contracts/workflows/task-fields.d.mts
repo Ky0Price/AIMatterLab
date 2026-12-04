@@ -1,4 +1,4 @@
-export interface TaskField {key:string;label:string;type:string;required:boolean;unit?:string;description?:string;options?:string[];advanced?:boolean;default?:string|number|boolean|null;default_source?:string}
+export interface TaskField {key:string;label:string;type:string;required:boolean;unit?:string;description?:string;options?:string[];advanced?:boolean;reference_only?:boolean;default?:string|number|boolean|null;default_source?:string}
 
 export interface TaskStep {id:string;title:string;description?:string;tool?:string;optional?:boolean;fields:TaskField[]}
 
@@ -20,5 +20,6 @@ export function workflowMissing(steps:any[],parameters?:Record<string,any>,missi
 
 
 export function isFieldKey(key:unknown):boolean;
+export function isWorkflowReferenceKey(key:unknown):boolean;
 
 export function missingRequirements(missing?:string[]):string[];

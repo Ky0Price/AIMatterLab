@@ -3,7 +3,9 @@ import {createSharedTerminal} from '../../backend/main/compute/shared-terminal.m
 import {createConversationTerminals} from '../../agent/sessions/conversation-terminals.mjs';
 import {createComputeProfiles} from '../../backend/main/compute/compute-profiles.mjs';
 import {createSshConnections} from '../../desktop/platform/terminal-service/ssh-connection.mjs';
+import {createWorkspaceTerminalAuthorization} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
 import {mockTerminalRuntime} from '../helpers/terminal-runtime-fixture.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function fixture(t,{unsupported=false,dropLoginAck=false,dropPrepareAck=false,dropAbort='none',leaseMs=30000,closeConfirmed=true,workspaceCommands=()=>null}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-connection-bridge-')),rows=new Map(),catalog={list:k=>[...rows].filter(([key])=>key.startsWith(k+':')).map(([,v])=>structuredClone(v)),get:(k,id)=>structuredClone(rows.get(k+':'+id)||null),put:(k,id,v)=>rows.set(k+':'+id,structuredClone({...v,id})),remove:(k,id)=>rows.delete(k+':'+id)},profiles=createComputeProfiles({catalog}),draft={kind:'ssh',name:'Fixture',host:'fixture.invalid',username:'fixture',port:2222,mode:'interactive',ssh_client:'/usr/bin/ssh',distribution:'Fixture Linux'},profile=profiles.save({expectedVersion:0,...draft}),sessions=new Map(),processes=[],requests=[];let config,resource=null,resourceRevision=0,context={provider:'codex',threadId:'owned-thread',taskId:'owned-task',projectId:'owned-project',environmentId:'owned-environment',inputRoot:'owned-input'},confirmGate,stateHook,ownerHook;
@@ -95,6 +97,31 @@ test('console reads multiple broker masters without selecting a conversation or 
  assert.equal((await f.bridge.connections.closeExact(original)).closed,true);
  assert.deepEqual(f.requests.find(row=>row.route.endsWith('/close')).body,{profileId:f.profile.id,profileVersion:1});
  assert.equal((await f.bridge.connections.state({connectionId:b.connectionId})).authentication,'verified');
+});
+
+test('13492b25: each SSH inventory can confirm absence only for its own successfully read rows',async t=>{
+ const f=fixture(t),omitted=await f.ready(),listed=await f.ready();
+ const shell=await f.bridge.connections.openShell({connectionId:listed.connectionId,requestId:'property-inventory-shell'});
+ const session=f.sessions.get(shell.id),readSession=session.state,readConnections=f.manager.list,readConnection=f.manager.state;
+ const connections=readConnections().connections.filter(row=>row.connectionId===listed.connectionId);
+ try{
+  await checkGenerated(async ({pick,index})=>{
+   const connectionListWorks=pick([true,false]),sessionListWorks=pick([true,false]),stateWorks=pick([true,false]);
+   f.manager.list=()=>({connections:connectionListWorks?connections:[null]});
+   f.manager.state=stateWorks?readConnection:()=>{throw Error(`Fixture state unavailable ${index}`);};
+   if(sessionListWorks)f.sessions.delete(shell.id);
+   else {f.sessions.set(shell.id,session);session.state=()=>{throw Error(`Fixture shell inventory unavailable ${index}`);};}
+   const inventory=await f.bridge.consoleInventory();
+   assert.equal(inventory.complete,connectionListWorks&&sessionListWorks);
+   const missingMaster=inventory.connections.find(row=>row.connectionId===omitted.connectionId);
+   const knownMaster=inventory.connections.find(row=>row.connectionId===listed.connectionId);
+   const missingShell=inventory.sessions.find(row=>row.sessionId===shell.id);
+   assert.equal(!!missingMaster.missing,connectionListWorks);
+   assert.equal(!!missingShell.missing,sessionListWorks);
+   assert.equal(!!knownMaster.missing,false);
+   if(!connectionListWorks||!stateWorks)assert.equal(knownMaster.verified,false);
+  });
+ }finally{f.manager.list=readConnections;f.manager.state=readConnection;session.state=readSession;f.sessions.set(shell.id,session);}
 });
 
 test('console distinguishes confirmed absence from failed inventory and connection state reads',async t=>{
@@ -222,8 +249,8 @@ test('conversation PTYs keep their original shell and deny cross-thread reads af
  f.change({projectId:'changed-project'});f.bridge.reconcileContext();f.change(original);assert.equal(f.bridge.hasCurrentGrant('codex',a.sessionId),false);
 });
 
-async function planningShell(t){
- const f=fixture(t),connection=await f.ready();f.select(connection);
+async function planningShell(t,options){
+ const f=fixture(t,options),connection=await f.ready();f.select(connection);
  f.change({provider:'deepseek',taskId:null,projectId:null,environmentId:null,inputRoot:null,serial:1});
  const ref={kind:'ssh-connection',connectionId:connection.connectionId,profileId:f.profile.id,profileVersion:f.profile.version};
  const service={peek:()=>({...ref,workflowReady:true,status:'connected',attemptId:'attempt'}),hasCurrentGrant:()=>true,reclaimTerminalHandoff(){}};
@@ -250,6 +277,31 @@ test('DeepSeek chat, task creation and first workspace binding retain the same P
  await write(bound);assert.deepEqual(pty.writes,['pwd\r']);assert.match((await f.read(bound)).output,/first output/);
  pty.emit('next output\r\n');const page=await f.bridge.callTool('read_shared_terminal',{session_id:id,cursor:initial.cursor},bound);
  assert.match(page.output,/next output/);assert.doesNotMatch(page.output,/first output/);
+});
+
+test('trusted SSH authoring rebinds the same terminal without executing retired staged commands',async t=>{
+ let commands;
+ const f=await planningShell(t,{workspaceCommands:()=>commands}),id=f.shell.sessionId,calls=[];
+ commands=createWorkspaceTerminalAuthorization({
+  workspace:{forTerminal:()=>({workspaceId:'fixture',root:'/fixture',path:'/fixture/work',identity:{}})},
+  current:f.context,connections:{async runWorkspaceCommand(value,guard){
+   guard();calls.push(value);
+   return {status:'result',code:0,output:''};
+  }},
+ });
+ const send=(requestId,args)=>f.bridge.callTool('write_shared_terminal',{session_id:id,request_id:requestId,...args},f.scope());
+ assert.equal((await send('original-stage',{data:'mkdir old-result'})).execution_status,'staged');
+ const grant=f.pool.prepareAuthoringGrant();
+ f.change({taskId:'real-task',projectId:'project',environmentId:'environment',inputRoot:'/project/input'});
+ grant(true);
+ const listed=await f.bridge.callTool('list_shared_terminals',{},f.scope());
+ assert.deepEqual(listed.sessions.map(s=>[s.sessionId,s.ownerEpoch]),[[id,f.shell.ownerEpoch]]);
+ assert.equal((await send('bound-enter',{action:'enter'})).execution_status,'empty');
+ assert.equal(calls.length,0);
+ await assert.rejects(send('original-stage',{data:'mkdir old-result'}),/terminal_context_changed/);
+ await send('bound-stage',{data:'mkdir new-result'});
+ assert.equal((await send('new-enter',{action:'enter'})).execution_status,'completed');
+ assert.deepEqual(calls.map(value=>value.args),[['new-result']]);
 });
 
 test('pending authoring cannot recreate a reclaimed shell, change projects or cross a selection',async t=>{
@@ -431,7 +483,7 @@ test('connection listing rejects duplicate ids, changed fixed profile identity a
 test('older revisions never excuse foreign profile or login identities and safe failure causes remain visible',async t=>{
  const f=fixture(t),c=await f.ready(),row=f.manager.list().connections[0];
  for(const patch of [{profileId:'foreign-profile'},{loginRequestId:'foreign-login'}]){f.manager.list=()=>({connections:[{...row,...patch,revision:row.revision-1}]});await assert.rejects(f.bridge.connections.list({}),/ssh_connection_changed/);}
- for(const [index,code]of ['terminal_start_failed','terminal_runtime_low_integrity','PRIVATE_UNTRUSTED_ERROR'].entries()){
+ for(const [index,code]of ['terminal_start_failed','terminal_runtime_low_integrity','terminal_runtime_path_too_long','ssh_windows_client_unavailable','PRIVATE_UNTRUSTED_ERROR'].entries()){
   f.manager.list=()=>({connections:[{...row,revision:row.revision+index+1,status:'unavailable',authentication:'not_observed',error:{code,message:'PRIVATE_ERROR_DETAIL'}}]});
   const observed=(await f.bridge.connections.list({})).connections[0];assert.equal(observed.error?.code,code==='PRIVATE_UNTRUSTED_ERROR'?undefined:code);assert(!JSON.stringify(observed).includes('PRIVATE_'));
  }

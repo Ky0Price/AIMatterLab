@@ -1,6 +1,7 @@
-import {fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
+import {fixtureStateHooks,fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import ts from 'typescript';
 import {appWorkerHarness} from "../helpers/app-worker-hooks.mjs";import {deferred,memoryStorage} from "../helpers/agent-hooks.mjs";import {workspacePresentation} from "../../frontend/features/workflows/workspace-presentation.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const feedback=h=>h.text(h.find(n=>n.props?.['data-testid']==='manual-refresh-feedback'));
 test('App explicit toolbar and Jobs sync share refresh feedback; startup does not claim manual completion',async()=>{
@@ -21,10 +22,29 @@ test('App refresh partial/all failures do not claim complete and old owner canno
  const settings=h.openSettings();settings.onChange({...settings.settings,distribution:'Different fixture source'});await h.flush();wait.resolve([]);await h.flush();assert.throws(()=>feedback(h));assert.equal(h.notifications.length,0);h.unmount();
 });
 
+test('19677f5d: manual refresh reports partial reads and discards late feedback from the previous owner', () => checkGenerated(async ({pick,string})=>{
+ let readFailure='',pending;
+ const h=appWorkerHarness({override:(method,data,standard)=>{
+  if(method==='worker.request'&&readFailure===data.target)throw Error('Synthetic inventory read failed');
+  if(method==='worker.request'&&data.target==='/api/projects'&&pending)return pending.promise;
+  return standard(method,data);
+ }});
+ try{
+  await h.flush();
+  const click=()=>h.find(node=>node.type==='button'&&node.props?.['aria-label']==='刷新').props.onClick();
+  readFailure=pick(['/api/runs','/api/projects','/api/environments']);
+  click();await h.flush();assert.match(feedback(h),/部分记录未刷新/);
+  readFailure='';pending=deferred();click();await h.flush();assert.match(feedback(h),/正在同步/);
+  const settings=h.openSettings();
+  settings.onChange({...settings.settings,distribution:`Other ${string('abcdefghijklmnopqrstuvwxyz')}`});
+  await h.flush();pending.resolve([]);await h.flush();
+  assert.throws(()=>feedback(h));assert.equal(h.notifications.length,0);
+ }finally{pending?.resolve([]);h.unmount();}
+}));
+
 function workspaceHarness(invoke){
  const hooks=[],effects=[],errors=[],toasts=[];const toast={show:entry=>toasts.push(entry)};let cursor=0,dirty=false,tree,alive=true,props={task:{id:'one',provider:'codex',threadId:'thread',parameters:{},workspaceChoice:'draft',authoring:{inputRoot:'/owned'}},worker:true,busy:false,onRefresh:()=>{},onError:e=>errors.push(e)};
- const useState=initial=>{const i=cursor++;hooks[i]??={value:typeof initial==='function'?initial():initial};return[hooks[i].value,next=>{hooks[i].value=typeof next==='function'?next(hooks[i].value):next;dirty=true;}];};
- const useRef=initial=>{const i=cursor++;return hooks[i]??(hooks[i]={current:initial});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;}, {notifyUnchanged:true});
  const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((v,j)=>v!==old.deps[j])){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
  const jsx=(type,props)=>({type,props}),module={exports:{}};const imports={'react':{useState,useRef,useEffect},'react/jsx-runtime':{jsx,jsxs:jsx},"../../api/studio":{invoke},"../../ui/i18n":{t:x=>x},"./workspace-presentation.mjs":{workspacePresentation},"../../ui/Toast":{useToast:()=>toast}};
  const code=ts.transpileModule(fs.readFileSync(new URL("../../frontend/features/workflows/WorkspacePanel.tsx",import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;

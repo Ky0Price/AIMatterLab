@@ -2,6 +2,37 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {conversationSelectionHarness} from "../helpers/conversation-selection-hooks.mjs";
 import {conversation,deferred,memoryStorage} from "../helpers/agent-hooks.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
+
+test('1a59d6e5: async approval preserves the dirty editor until the original chat selection is approved',()=>checkGenerated(async ({pick,index})=>{
+ const owned=conversation('codex','current-'+index),target=conversation('qwen','target-'+index);
+ const fresh=pick([true,false]),decision=pick(['deny','allow','changed','unmount']);
+ const gate=deferred(),calls=[];
+ let confirmations=0;
+ const h=conversationSelectionHarness({ports:{editorDirty:true,confirmReplace:()=>{confirmations++;return gate.promise;},
+  invoke:async(method,data)=>{calls.push([method,data]);return data.new?{fresh:true}:target;}}});
+ h.current().conversationChanged(owned);
+ h.render();
+ const choose=()=>h.current().chooseConversation(target);
+ const start=()=>h.current().newConversation(true,'draft seed '+index);
+ const selection=fresh?start():choose(),competing=fresh?choose():start();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(calls,[],'No desktop selection may happen during the approval prompt');
+ assert.equal(confirmations,1);
+ if(decision==='changed')h.current().conversationSelectionSeq.current++;
+ if(decision==='unmount')h.unmount();
+ gate.resolve(decision!=='deny');
+ await Promise.all([selection,competing]);
+ h.render();
+ if(decision==='allow'){
+  assert.deepEqual(calls,[['conversation.select',fresh?{new:true}:{id:target.id}]]);
+  assert.equal(h.current().sessionSelection?.new===true,fresh);
+ }else{
+  assert.deepEqual(calls,[]);
+  assert.equal(h.current().selectedConversationRef.current,owned);
+  assert.equal(h.storage.getItem('studio.conversation'),owned.id);
+ }
+}));
 
 test('conversation hook reads only the saved preference before explicit selection',()=>{
  const storage=memoryStorage();storage.setItem('studio.conversation','codex:previous');
@@ -89,7 +120,9 @@ test('fresh failure and failed rollback retain the exact retry mode and seed wit
 
 test('saved selection failures report through the shell gate while storage failures never block owner changes',async()=>{
  const failure=Error('selection rejected'),errors=[],h=conversationSelectionHarness({ports:{invoke:()=>Promise.reject(failure),onSelectionError:error=>errors.push(error)}});
- await h.current().chooseConversation(conversation('codex','rejected'));assert.deepEqual(errors,[failure]);assert.deepEqual(h.errors,[]);assert.equal(h.current().sessionSelection,undefined);
+ await h.current().chooseConversation(conversation('codex','rejected'));
+ assert.equal(errors.length,1);assert.equal(errors[0].message,failure.message);assert.equal(errors[0].stack,failure.stack);assert.equal(errors[0].cause,failure);
+ assert.deepEqual(h.errors,[]);assert.equal(h.current().sessionSelection,undefined);
  const storage={getItem(){throw Error('unavailable');},setItem(){throw Error('quota');},removeItem(){throw Error('unavailable');}},local=conversationSelectionHarness({storage}),selected=conversation('qwen','local');
  local.current().conversationChanged(selected);local.render();assert.equal(local.current().selectedConversationRef.current,selected);assert.equal(local.current().selectedConversationId,selected.id);local.current().conversationChanged(null);local.render();assert.equal(local.current().selectedConversationRef.current,null);assert.deepEqual(local.errors,[]);
 });

@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {scientificSpec} from "../../contracts/compute/deployment.mjs";
 import {engineContracts,adapterParameters} from "../../contracts/tools/engine-contracts.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 test('MAGUS surface modes require the selected input, not the other operation’s files',()=>{
  const e='magus.tool';assert.deepEqual(adapterParameters(e,{mode:'mine-substrate'},{layers:'source'}),{mode:'mine-substrate'});
@@ -60,6 +61,20 @@ test('NEB nested file mapping rejects foreign sources, traversal, mixed invalid 
  task.parameters.neb={final_file:null,trajectory_input:true,initial_file:'is.xyz'};
  assert.equal(scientificSpec(task).parameters.neb.final_file,null);
 });
+
+test('354f2245: GPUMD NEB file controls bind exact owned basenames across path spellings and preserve reviewed parameters',()=>checkGenerated(({integer,pick,index})=>{
+ const dir=`neb-${index}`,names=['run.in',`initial-${index}.xyz`,`final-${index}.xyz`,`potential-${index}.txt`];
+ const references=name=>[`D:\\${dir}\\${name}`,`/mnt/d/${dir}/${name}`,name];
+ const paths=names.map(name=>references(name)[0]);
+ const [,initial,final,potential]=names;
+ const maxSteps=integer(1,10_000);
+ const neb={initial_file:pick(references(initial)),final_file:pick(references(final)),potential_file:pick(references(potential)),structure_files:[pick(references(initial)),pick(references(final))],max_steps:maxSteps};
+ const task={parameters:{engine:'gpumd.neb',files:paths,neb}},original=structuredClone(task);
+ assert.deepEqual(scientificSpec(task).parameters.neb,{initial_file:initial,final_file:final,potential_file:potential,structure_files:[initial,final],max_steps:maxSteps});
+ assert.deepEqual(task,original);
+ task.parameters.neb[ pick(['initial_file','final_file','potential_file']) ]=`D:\\foreign\\${pick([initial,final,potential])}`;
+ assert.throws(()=>scientificSpec(task),/actual scientific files/);
+}));
 
 
 test('Numerical force-check subset preserves complete CV provenance and rejects hidden science',()=>{

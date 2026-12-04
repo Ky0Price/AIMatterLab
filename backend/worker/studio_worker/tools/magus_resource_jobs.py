@@ -48,7 +48,7 @@ def choices(service, workspace, definitions, projects):
         original, engine = active['target'], active['engine']
         for project in projects:
             policy = project['policy']
-            if (project.get('authoring_only') or engine not in policy['engines'] or
+            if (project['id'] != original['project_id'] or project.get('authoring_only') or engine not in policy['engines'] or
                     original['cluster_id'] not in policy.get('clusters', [])):
                 continue
             gpus = recipe_gpus(active['manifest']['id'])
@@ -89,8 +89,8 @@ def prepare(service, data):
     if type(data['max_seconds']) is not int:
         raise ValueError('Use integer run duration')
     env = target_for(service, original, project['id'], engine, resources, data['max_seconds'])
-    tool = resolve_invocation(service, engine, data['parameters'], environment_id=env['id'],
-                              cluster_id=profile['id'], activation_id=active['id'])
+    tool = resolve_invocation(service, engine, data['parameters'], project_id=project['id'], environment_id=env['id'],
+                              cluster_id=profile['id'], queue=original['queue'], queue_target_id=original.get('queue_target_id'), activation_id=active['id'])
     if not tool or tool['argv'] is None:
         raise ValueError('Review this MAGUS installation, parameters and environment on the selected resource')
     if active['manifest']['id'] in ('magus-mutate','magus-tool-inputslab'):
@@ -295,8 +295,8 @@ def recheck(service, run):
     owner = bound['owner']
     workspace = verified_workspace(service, owner['resource_id'], owner['workspace_id'])
     active = service.store.get(ACTIVE, owner['activation_id'])
-    tool = resolve_invocation(service, run['engine'], run['parameters'], environment_id=active['target']['environment_id'],
-                              cluster_id=run['cluster_id'], activation_id=active['id'])
+    tool = resolve_invocation(service, run['engine'], run['parameters'], project_id=run['project_id'], environment_id=active['target']['environment_id'],
+                              cluster_id=run['cluster_id'], queue=active['target']['queue'], queue_target_id=active['target'].get('queue_target_id'), activation_id=active['id'])
     state = owner.get('restart')
     suffix = ['--restart',state['parent_run']] if state else []
     if (not tool or tool['version'] != bound['version'] or [*tool['argv'],*suffix] != run['command'] or

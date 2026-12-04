@@ -1,4 +1,4 @@
-import {fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureTreeNodes as all,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -40,8 +40,6 @@ function harness({plan=reviewed(),override,language='en',autoUnmount=true,onWork
  function render(){cursor=0;dirty=false;tree=module.exports.default({request:requestValue,language,onWorkerUpdate,onClose:()=>{closed.push(true);events.push('onClose');if(autoUnmount)unmount();}});}
  function advanceFrame(){const batch=[...frames.values()];frames.clear();batch.forEach(fn=>fn());}
  async function flush({paint=true}={}){for(let i=0;i<10;i++){while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&alive)render();if(paint)advanceFrame();}}
- const all=node=>Array.isArray(node)?node.flatMap(all):node&&typeof node==='object'?[node,...all(node.props?.children)]:[];
- const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null||typeof node==='boolean'?'':String(node);
  function find(predicate){const result=all(tree).find(predicate);assert(result,'Actual guide source node missing');return result;}
  function click(label){tree.props.onPointerDownCapture();find(node=>node.type==='button'&&text(node).includes(label)).props.onClick();}
  function unmount(){if(!alive)return;alive=false;events.push('unmounted');for(const hook of hooks)hook?.cleanup?.();}

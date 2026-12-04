@@ -30,7 +30,7 @@ class _Scheduler(SchedulerMixin):
     def close(self):
         self.store.db.close()
 
-    def authorize(self, run):
+    def authorize(self, run, *, execution=True):
         return self.store.get("project", run["project_id"]), {}
 
     def verify_snapshot(self, run):
@@ -129,7 +129,18 @@ class SchedulerReconcileIsolation(unittest.TestCase):
         self.scheduler.tick()
         (directory / "exit.json").write_text(json.dumps({"exit_code": 1, "cancelled": False}))
         self.scheduler.tick()
-        self.assertEqual(self.scheduler.store.run("a")["status"], "failed")
+        recovered = self.scheduler.store.run("a")
+        self.assertEqual(recovered["status"], "failed")
+        self.assertIsNone(recovered.get("receipt_error"))
+
+    def test_malformed_exit_code_or_cancellation_remains_unknown(self):
+        for identifier, receipt in (("boolean", {"exit_code": False}), ("missing", {"exit_code": None}),
+                                    ("text", {"exit_code": 0, "cancelled": "false"})):
+            self.add(identifier, receipt=receipt)
+        self.scheduler.tick()
+        for run in self.scheduler.store.runs():
+            self.assertEqual(run["status"], "unknown")
+            self.assertIn("Malformed run receipt", run["receipt_error"])
 
     def test_tick_dispatches_queued_work_even_when_another_receipt_is_corrupt(self):
         self.add("a", corrupt=True, project="other")

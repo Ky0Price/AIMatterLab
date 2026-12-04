@@ -10,6 +10,8 @@ import {spawnCli,prepareProfile} from '../../desktop/platform/provider-runtime.m
 import {bootstrapSkills,prepareIsolation,ISOLATION_FEATURES} from '../../desktop/platform/codex-isolation.mjs';
 import {CodexBridge,PROTOCOL_VERSION} from '../../agent/providers/codex.mjs';
 import {AcpBridge} from '../../agent/providers/acp.mjs';
+import {STUDIO_VERSION} from '../../desktop/platform/studio-version.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {AgentHub} from '../../agent/providers/agent-hub.mjs';
 
 const privateFields={MP_API_KEY:'synthetic-materials',AWS_SECRET_ACCESS_KEY:'synthetic-aws',
@@ -75,6 +77,26 @@ test('actual provider child process excludes synthetic parent secrets and poison
  const env=JSON.parse(output);noPrivate(env,['OPENAI_API_KEY','QWEN_API_KEY','ELECTRON_RUN_AS_NODE']);assert.equal(env.OPENAI_API_KEY,'explicit-qwen-key');assert.equal(env.QWEN_API_KEY,'');assert.equal(env.STUDIO_QWEN_API_KEY,'explicit-qwen-key');assert.equal(env.QWEN_HOME,profile.home);assert.equal(env.ELECTRON_RUN_AS_NODE,'1');assert.equal(env.PATH,process.env.PATH);
  assert.equal(fs.readFileSync(path.join(profile.home,'settings.json'),'utf8').includes('explicit-qwen-key'),false);
 });
+
+
+test('d582a4ce: ACP initialization advertises the version of the running desktop build',()=>checkGenerated(async ({index,integer,pick})=>{
+ const provider=pick(['kimi','qwen']),observed=[];
+ const profile={cwd:process.cwd(),env:{},args:['--fixture',String(index)]};
+ const host={version:STUDIO_VERSION,spawnCli(_executable,args){
+  if(args[0]==='--version'){
+   const probe=new EventEmitter();
+   probe.stdout=new PassThrough();probe.kill=()=>{};
+   queueMicrotask(()=>{probe.stdout.write(provider+' 2.1.'+integer(0,20));probe.emit('exit',0);});
+   return probe;
+  }
+  const process=child(()=>({protocolVersion:1}));
+  process.stdin.on('data',raw=>{const message=JSON.parse(raw);if(message.method==='initialize')observed.push(message.params.clientInfo.version);});
+  return process;
+ }};
+ const bridge=new AcpBridge(provider,{host});
+ try{await bridge.start('fixture-cli',profile);assert.deepEqual(observed,[STUDIO_VERSION]);}
+ finally{bridge.close();}
+}));
 
 test('ACP version and main launches carry the trusted provider identity and saved profile',async t=>{
  const root=temporary(t),profile=prepareProfile(root,'qwen',{model:'synthetic-model',apiKey:'explicit-qwen-key',baseUrl:'https://qwen.invalid/v1'}),calls=[];

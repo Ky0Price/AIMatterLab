@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {confirmFreshSshShell} from '../../desktop/platform/terminal-service/session.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 // Drive the terminal at the same waitRead/typed-input boundary as the broker,
 // with a controlled clock so stalled terminals never cost a real 15 seconds.
@@ -31,6 +32,21 @@ test('a delayed login discards early input; the first managed challenge waits fo
  await setup.confirm();
  assert.deepEqual(setup.writes.map(x=>x.time),[1500]);
 });
+
+test('0c4121d5: private SSH startup needs a distinct shell proof and waits through synthetic login banners',()=>checkGenerated(async ({integer,pick,index})=>{
+ const ready=250*integer(2,8),mode=pick(['proved','echo-only','interactive']);
+ const prompt=pick(['fixture$ ','fixture% ','fixture# ']);
+ const shell=terminal({output:time=>time===250?`Welcome fixture ${index}\r\n`:time===ready
+   ?mode==='interactive'?'Choose an asset: ':prompt:'',
+   onWrite:({data,proof})=>mode==='proved'?`${data}\r\n${proof}\r\n`:`${data}\r\nfixture$ `});
+ if(mode==='proved'){await shell.confirm();assert.deepEqual(shell.writes.map(call=>call.time),[ready]);}
+ else if(mode==='interactive'){
+  await assert.rejects(shell.confirm(),{code:'ssh_shell_interaction_required'});assert.deepEqual(shell.writes,[]);
+ }else{
+  await assert.rejects(shell.confirm(),{code:'ssh_shell_readiness_timeout'});
+  assert(shell.writes.length>=1);assert(shell.writes.every(call=>call.time>=ready));
+ }
+}));
 
 test('a silent startup can discard the first harmless challenge and later answer from the same private PTY',async()=>{
  const setup=terminal({output:t=>t===6750?'fixture% ':'',

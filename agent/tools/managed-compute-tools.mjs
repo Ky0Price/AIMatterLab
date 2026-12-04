@@ -1,50 +1,16 @@
+import {managedServiceTools as definitions} from '../../contracts/agent/managed-compute-capabilities.mjs';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {scheduleOwnerId} from '../../desktop/platform/schedule-owner.mjs';
-import {workerRunOperationFailure} from '../../contracts/compute/run-operation-receipt.mjs';
+import {clusterReceiptConflict,observedClusterJobId,workerRunOperationFailure} from '../../contracts/compute/run-operation-receipt.mjs';
 
-const id={type:'string',minLength:1,maxLength:200};
-const finiteInteger=(minimum,maximum)=>({type:'integer',minimum,maximum});
-const schema=(properties,required)=>({type:'object',properties,required,additionalProperties:false});
-const tool=(name,description,inputSchema,readOnlyHint=false)=>({name,description,inputSchema,annotations:{readOnlyHint}});
-const runRef={resource_id:id,run_id:id};
-const scheduleRef={resource_id:id,schedule_id:id};
-const kinds=['poll','action','script','wake_agent'];
 const runActions=new Map([
  ['validate_compute_run','validate'],['submit_compute_run','submit'],['cancel_compute_run','cancel']
 ]);
-const prepareFields={
- name:id,engine:id,idempotency_key:{type:'string',minLength:1,maxLength:128},
- max_seconds:finiteInteger(1,2147483647),inputs:{type:'object',additionalProperties:{type:'string'},maxProperties:128},
- parameters:{type:'object',additionalProperties:true,maxProperties:256}
-};
-
-const definitions=[
- tool('inspect_compute_service','Inspect the exact resource leased by this conversation, including in ordinary chat. Use probe_scheduler:true for a requested bounded observation of visible queues. Read project_access for the scoped project_id. For unobserved, use project_access_reason and any project_access_step or project_access_http_status to report why verification failed. Service readiness and queue observations are independent of project authorization. The target ID arrays list only matching project grants. Empty arrays do not describe the service inventory.',schema({resource_id:id,probe_scheduler:{type:'boolean'}},['resource_id']),true),
- tool('prepare_compute_run','Prepare an independent job in ordinary chat or a workflow draft on the acquired service. Use an authorized project and target. Standalone input paths are on that worker: paths relative to the project inputs directory or absolute paths under its granted roots.',schema({
-  resource_id:id,kind:{enum:['run','cluster-run']},
-  spec:schema({...prepareFields,environment_id:id,gpu:finiteInteger(0,65535),cluster_id:id,resources:schema({queue:id,queue_target_id:id,account:id,qos:id,cpus:finiteInteger(1,2147483647),gpus:finiteInteger(0,2147483647),memory_mb:finiteInteger(1,2147483647)},[])},['engine','max_seconds','inputs','idempotency_key'])
- },['resource_id','kind','spec'])),
- tool('read_compute_run_status','Observe one run linked to this conversation or its workflow on the acquired service.',schema(runRef,['resource_id','run_id']),true),
- tool('read_compute_run_log','Read a bounded log from one run linked to this conversation or its workflow on the acquired service.',schema({...runRef,name:{enum:['console.log','queue.out','queue.err']},offset:finiteInteger(0,Number.MAX_SAFE_INTEGER)},['resource_id','run_id','name']),true),
- tool('validate_compute_run','Validate one linked immutable run on its original acquired service. AIMatterLab asks for confirmation when the current delegation needs it.',schema(runRef,['resource_id','run_id'])),
- tool('submit_compute_run','Submit one linked draft on its original acquired service. For a new independent job, use the exact draft prepared for this user turn. AIMatterLab asks for confirmation when needed. Observe the original run after an uncertain response.',schema(runRef,['resource_id','run_id'])),
- {...tool('cancel_compute_run','Request cancellation of one linked run on its original acquired service. AIMatterLab asks for confirmation when needed. Read status to confirm the result.',schema(runRef,['resource_id','run_id'])),annotations:{readOnlyHint:false,destructiveHint:true}},
- tool('list_task_schedules','List schedules owned by this conversation or its workflow on the acquired service.',schema({resource_id:id},['resource_id']),true),
- tool('task_schedule_status','Read the status of one schedule owned by this conversation or its workflow.',schema(scheduleRef,['resource_id','schedule_id']),true),
- tool('stop_task_schedule','Stop future occurrences of one schedule owned by this conversation or its workflow.',schema(scheduleRef,['resource_id','schedule_id'])),
- tool('attach_task_schedule','Create or revise a bounded schedule on the acquired service for this conversation or its workflow. Supply an authorized linked run for poll, action and script. A wake_agent schedule wakes this conversation at the requested interval. Expiry is Unix time in seconds.',schema({
-  ...runRef,kind:{enum:kinds},key:id,name:id,schedule_id:id,mutation_id:id,expected_revision:finiteInteger(0,Number.MAX_SAFE_INTEGER),interval_seconds:finiteInteger(1,2147483647),max_runs:finiteInteger(1,336),expires_at:finiteInteger(1,253402300799),timeout_seconds:finiteInteger(1,2147483647),
-  action:schema({type:{enum:['status','read_log']},name:{enum:['console.log','queue.out','queue.err']},offset:finiteInteger(0,Number.MAX_SAFE_INTEGER)},['type']),
-  script:schema({language:{enum:['bash','python']},text:{type:'string',minLength:1,maxLength:65536},resources:schema({cpus:finiteInteger(1,2147483647),gpus:finiteInteger(0,2147483647),memory_mb:finiteInteger(1,2147483647)},[])},['language','text']),
-  wake_text:{type:'string',minLength:1,maxLength:2048}
- },['resource_id','kind','mutation_id']))
-];
-export const MANAGED_SERVICE_TOOL_NAMES=Object.freeze(definitions.map(value=>value.name));
 const byName=new Map(definitions.map(value=>[value.name,value.inputSchema]));
 const readOnlyTools=new Set(definitions.filter(tool=>tool.annotations.readOnlyHint).map(tool=>tool.name));
 const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
-function valid(value,rules){
+function valid(value,rules,field='arguments'){
  if(rules.enum)return rules.enum.includes(value);
  if(rules.type==='string')return typeof value==='string'&&value.length>=rules.minLength&&value.length<=rules.maxLength&&!value.includes('\0');
  if(rules.type==='integer')return Number.isSafeInteger(value)&&value>=rules.minimum&&value<=rules.maximum;
@@ -52,7 +18,9 @@ function valid(value,rules){
  if(!record(value)||rules.maxProperties&&Object.keys(value).length>rules.maxProperties)return false;
  if(rules.additionalProperties===true)return true;
  if(rules.additionalProperties?.type==='string')return Object.entries(value).every(([key,item])=>key.length<=512&&typeof item==='string'&&item.length<=4096);
- return rules.required.every(key=>Object.hasOwn(value,key))&&Object.entries(value).every(([key,item])=>Object.hasOwn(rules.properties,key)&&valid(item,rules.properties[key]));
+ const missing=rules.required.find(key=>!Object.hasOwn(value,key));
+ if(missing)throw deny('Invalid managed compute tool arguments: missing '+field+'.'+missing);
+ return Object.entries(value).every(([key,item])=>Object.hasOwn(rules.properties,key)&&valid(item,rules.properties[key],field+'.'+key));
 }
 const logTools={run:'read_log','cluster-run':'cluster_read_log'};
 const statusTools={run:'run_status','cluster-run':'cluster_run_status'};
@@ -64,6 +32,11 @@ function observedRun(value,{kind,runId,projectId}){
  if(kind==='cluster-run'&&value.kind!==undefined&&value.kind!=='cluster-run'||kind==='run'&&value.kind==='cluster-run')throw Error('The worker returned a different run kind');
  const bounded=value=>typeof value==='string'&&value.length>0&&value.length<=128?value:null;
  const connection=value.connection_action;
+ const evidence=kind==='cluster-run'&&clusterReceiptConflict(value);
+ if(evidence){
+  return {id:value.id,kind,status:'unknown',job_id:null,reconciliation_evidence:evidence,
+   operation_state:'unconfirmed',automatic_retry:false,next_step:'Check the conflicting receipts on this original worker before another write.'};
+ }
  return {id:value.id,kind,status:value.status,job_id:bounded(value.job_id),
   ...(record(value.validation)?{validation:{status:bounded(value.validation.status)}}:{}),
   ...(record(value.execution_check)?{execution_check:{status:bounded(value.execution_check.status),required:value.execution_check.required===true}}:{}),
@@ -77,7 +50,7 @@ function requiresWorkflowReview(task,runId){
 }
 
 /** The model selects an acquired resource and operation. Main supplies every owner and worker identity. */
-export function createManagedComputeTools({resources,schedules,assertWorkflow,authorizeTask=async()=>{},assertScheduleIntent,requestScheduleApproval,assertRunIntent,assertRunSource,captureRunPreparation,onRunObserved=()=>{},requestResourceChoice}){
+export function createManagedComputeTools({resources,schedules,assertWorkflow,authorizeTask=async()=>{},assertScheduleIntent,requestScheduleApproval,assertRunIntent,assertRunSource,captureRunPreparation,onRunObserved=()=>{},nextObservationStartedAt=Date.now,requestResourceChoice}){
  function scheduleIntent(scope,operation,args){
   try{
    const delegation=assertScheduleIntent?.(scope,operation,args);
@@ -101,10 +74,10 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
   if(typeof service?.sourceId!=='string'||!service.sourceId)throw Error('managed_compute_service_changed');
   return {task,service,sourceId:service.sourceId,assertCurrent};
  }
- function runKind({task,scope,runId,sourceId,resourceId}){
-  const kind=assertRunSource?.({task,scope,runId,sourceId,resourceId});
-  if(!['run','cluster-run'].includes(kind))throw Error('Select an exact run linked to this conversation and original service');
-  return kind;
+ function runKind({task,scope,runId,sourceId,resourceId,kind,readStatus}){
+  const actual=assertRunSource?.({task,scope,runId,sourceId,resourceId,kind,readStatus});
+  if(!['run','cluster-run'].includes(actual)||kind&&kind!==actual)throw Error('Select an exact run linked to this conversation and original service');
+  return actual;
  }
  function runInputs(task,scope,inputs,service){
   const relative=value=>typeof value==='string'&&value.length>0&&!value.includes('\\')&&!value.includes('\0')&&!value.startsWith('/')&&value.split('/').every(part=>part&&part!=='.'&&part!=='..');
@@ -120,9 +93,9 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
   if(!Object.entries(inputs).every(([name,file])=>relative(name)&&relative(file)&&selected.has(file)))throw Error('Run inputs must be selected or generated for this exact workflow');
   return inputs;
  }
- async function callWorker(scope,resourceId,assertCurrent,name,args,dispatch,signal){
+ async function callWorker(scope,{resourceId,sourceId},assertCurrent,name,args,dispatch,signal,toolCallId){
   const rpcId='managed-run-operation',data={jsonrpc:'2.0',id:rpcId,method:'tools/call',params:{name,arguments:args}};
-  const response=await resources.serviceRequest(scope,{resourceId,method:'POST',target:'/mcp',mcp:true,data,timeoutMs:20000,checkCurrent:assertCurrent,onDispatch:dispatch,...signal?{signal}:{}});
+  const response=await resources.serviceRequest(scope,{resourceId,expectedSourceId:sourceId,method:'POST',target:'/mcp',mcp:true,data,timeoutMs:20000,checkCurrent:assertCurrent,onDispatch:dispatch,...signal?{signal}:{},...toolCallId?{toolCallId}:{}});
   assertCurrent();
   const failure=workerRunOperationFailure(response,rpcId);
   if(failure)throw Object.assign(Error(failure.message),{workerFailure:failure});
@@ -131,14 +104,14 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
   if(typeof text!=='string'||Buffer.byteLength(text)>256*1024)throw Error('The worker reply exceeds the run tool limit');
   try{return JSON.parse(text);}catch{throw Error('The worker returned an invalid run receipt');}
  }
- async function call(name,args,scope,{signal}={}){
+ async function call(name,args,scope,{signal,toolCallId}={}){
   if(resources.owns(name)){
    const receipt=await resources.callTool(name,args,scope,{signal});
    if(name!=='acquire_compute_resource'||receipt.status!=='choice_required'||!requestResourceChoice)return receipt;
    const confirm=resources.bindComputeChoice(scope,receipt.candidates.map(candidate=>candidate.resourceId));
    return requestResourceChoice(scope,receipt,{access:args.access,signal,confirm});
   }
-  const operation={dispatched:false,readOnly:readOnlyTools.has(name),run:null};
+  const operation={dispatched:false,readOnly:readOnlyTools.has(name),run:null,observationStartedAt:0,toolCallId};
   try{return await perform(name,args,scope,operation,signal);}catch(error){
    throw Object.assign(error,{operationDispatched:operation.dispatched,readOnlyOperation:operation.readOnly,...operation.run});
   }
@@ -146,7 +119,10 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
  async function perform(name,args,scope,operation,signal){
   const shape=byName.get(name);
   if(!shape||!valid(args,shape))throw deny('Invalid managed compute tool arguments');
-  const dispatch=()=>{operation.dispatched=true;};
+  const dispatch=()=>{
+   operation.dispatched=true;
+   operation.observationStartedAt=nextObservationStartedAt();
+  };
   const preparation=name==='prepare_compute_run'?captureRunPreparation?.(scope):undefined;
   if(name==='inspect_compute_service'){
    const {assertCurrent}=await checkedOwner(scope,args.resource_id);
@@ -158,16 +134,25 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
    throw Object.assign(error,{operationNotStarted:true});
   });
   const {resource_id:resourceId,run_id:runId,schedule_id:scheduleId}=args;
-  const anchor=id=>runKind({task,scope,runId:id,sourceId,resourceId});
+  const source={resourceId,sourceId};
+  const serviceKind={ssh:'cluster-run',wsl:'run'}[service.kind];
+  const runScope=(id,originalSourceId,readStatus)=>({task,scope,runId:id,sourceId:originalSourceId,resourceId,kind:serviceKind,readStatus});
+  const anchor=(id,readStatus,originalSourceId=sourceId)=>runKind(runScope(id,originalSourceId,readStatus));
+  function readableRunSource(id,readStatus){
+   if(!service.readSourceIds?.length||assertRunSource?.(runScope(id,sourceId,readStatus)))return sourceId;
+   const matches=[...new Set(service.readSourceIds)].filter(original=>assertRunSource?.(runScope(id,original,readStatus)));
+   if(matches.length!==1)throw deny('Select an exact run linked to this conversation and original service');
+   return matches[0];
+  }
   if(name==='prepare_compute_run'){
    const {kind,spec}=args,cluster=kind==='cluster-run';
    if(cluster?!(service.clusterIds||[]).includes(spec.cluster_id)||spec.environment_id!==undefined||spec.gpu!==undefined:!(service.environmentIds||[]).includes(spec.environment_id)||spec.gpu===undefined||spec.cluster_id!==undefined||spec.resources!==undefined)throw Error('Choose the matching authorized environment or cluster and its required run parameters');
    const inputs=runInputs(task,scope,spec.inputs,service);
    const idempotency_key=createHash('sha256').update(JSON.stringify([scope.provider,scope.threadId,scope.taskId,scope.projectId,sourceId,spec.idempotency_key,...preparation?[preparation.turnId]:[]])).digest('hex');
-   const value=await callWorker(scope,resourceId,assertCurrent,cluster?'prepare_cluster_run':'prepare_run',{spec:{...spec,inputs,project_id:scope.projectId,idempotency_key}},dispatch);
+   const value=await callWorker(scope,source,assertCurrent,cluster?'prepare_cluster_run':'prepare_run',{spec:{...spec,inputs,project_id:scope.projectId,idempotency_key}},dispatch);
    if(!record(value)||typeof value.id!=='string'||value.project_id!==scope.projectId||!['prepared','draft','ready','needs_auth','needs_human_auth'].includes(value.status))throw Error('The original worker did not return an exact prepared draft receipt');
    if(['prepared','draft','ready'].includes(value.status)){
-    const entry={scope,task,sourceId,resourceId,kind,runId:value.id,operation:'prepare',observation:observedRun(value,{kind,runId:value.id,projectId:scope.projectId})};
+    const entry={scope,task,sourceId,resourceId,kind,runId:value.id,operation:'prepare',observationStartedAt:operation.observationStartedAt,observation:observedRun(value,{kind,runId:value.id,projectId:scope.projectId})};
     const newlyLinked=await onRunObserved(entry);
     assertCurrent();
     if(newlyLinked!==false)preparation?.record(entry);
@@ -175,13 +160,15 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
    assertCurrent();return {id:value.id,kind,status:value.status};
   }
   if(name==='read_compute_run_status'||name==='read_compute_run_log'){
-   const kind=anchor(runId),readLog=name==='read_compute_run_log';
+   const readLog=name==='read_compute_run_log';
+   const originalSourceId=readableRunSource(runId,!readLog);
+   const kind=anchor(runId,!readLog,originalSourceId);
    operation.run={originalRunId:runId,originalRunKind:kind};
-   const value=await callWorker(scope,resourceId,assertCurrent,(readLog?logTools:statusTools)[kind],{run_id:runId,...readLog?{name:args.name,offset:args.offset??0}:{}},dispatch);
-   anchor(runId);
+   const value=await callWorker(scope,source,assertCurrent,(readLog?logTools:statusTools)[kind],{run_id:runId,...readLog?{name:args.name,offset:args.offset??0}:{}},dispatch);
+   anchor(runId,!readLog,originalSourceId);
    if(readLog)return value;
    const observation=observedRun(value,{kind,runId,projectId:scope.projectId});
-   await onRunObserved({scope,task,sourceId,resourceId,kind,runId,observation});assertCurrent();return observation;
+   await onRunObserved({scope,task,sourceId:originalSourceId,observedSourceId:sourceId,resourceId,kind,runId,operation:'status',observationStartedAt:operation.observationStartedAt,observation});assertCurrent();return originalSourceId===sourceId?observation:{...observation,original_source_id:originalSourceId,observed_source_id:sourceId};
   }
   const runAction=runActions.get(name);
   if(runAction){
@@ -196,23 +183,35 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
    checkOperation();
    let value;
    try{
-    value=await callWorker(scope,resourceId,checkOperation,runAction+(kind==='cluster-run'?'_cluster_run':'_run'),{run_id:runId},dispatch,signal);
+    value=await callWorker(scope,source,checkOperation,runAction+(kind==='cluster-run'?'_cluster_run':'_run'),{run_id:runId},dispatch,signal,runAction==='submit'?operation.toolCallId:undefined);
    }catch(error){
     if(runAction==='submit'&&kind==='cluster-run')void schedules.refresh?.(sourceId).catch(()=>{});
     throw error;
    }
    const observation=observedRun(value,{kind,runId,projectId:scope.projectId});
-   await onRunObserved({scope,task,sourceId,resourceId,kind,runId,operation:runAction,observation});
-   assertCurrent();return observation.status==='unknown'?{...observation,operation_state:'unconfirmed',automatic_retry:false,
+   await onRunObserved({scope,task,sourceId,resourceId,kind,runId,operation:runAction,observationStartedAt:operation.observationStartedAt,observation});
+   assertCurrent();
+   if(observation.reconciliation_evidence?.conflict)return observation;
+   if(runAction==='submit'&&kind==='cluster-run'&&observation.status==='unknown'&&observedClusterJobId(observation.job_id))
+    return {...observation,submission_state:'confirmed',automatic_retry:false,next_step:'Read the scheduler state of this exact original run.'};
+   return observation.status==='unknown'?{...observation,operation_state:'unconfirmed',automatic_retry:false,
     next_step:'Read the status of this exact original run before another write.'}:observation;
   }
   const owner={provider:scope.provider,threadId:scope.threadId,taskId:scheduleOwnerId(scope),projectId:scope.projectId};
-  const current=()=>schedules.snapshot().sources.find(source=>source.id===sourceId)?.schedules.filter(item=>scheduleOwner(item,sourceId,owner))||[];
+  const visibleSources=new Set([sourceId,...(service.readSourceIds||[])]);
+  const ownedSchedules=()=>schedules.snapshot().sources
+   .filter(source=>visibleSources.has(source.id))
+   .flatMap(source=>source.schedules.filter(item=>scheduleOwner(item,source.id,owner)));
+  function exactSchedule(id){
+   const matches=ownedSchedules().filter(item=>item.id===id);
+   if(matches.length>1)throw deny('Multiple original sources contain this schedule ID; check the original schedule in the desktop.');
+   return matches[0];
+  }
   const operationFor=beforeScheduleDispatch=>({assertCurrent,request:async(method,target,data)=>{
    assertCurrent();
    const observed=await resources.resolveService(scope,resourceId);
    if(observed?.sourceId!==sourceId)throw deny('The acquired resource changed its original service identity');
-   const result=await resources.serviceRequest(scope,{resourceId,method,target,data,checkCurrent:assertCurrent,beforeScheduleDispatch,onDispatch:dispatch});
+   const result=await resources.serviceRequest(scope,{resourceId,expectedSourceId:sourceId,method,target,data,checkCurrent:assertCurrent,beforeScheduleDispatch,onDispatch:dispatch});
    assertCurrent();
    if(result?.status!==200)throw Error('The original service did not confirm the schedule request');
    return result.data;
@@ -229,28 +228,38 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
     if(scheduleIntent(scope,action,selection)!==intent)throw deny('managed_schedule_task_delegation_required');
    }};
   }
-  if(name==='list_task_schedules')return {schedules:current()};
+  if(name==='list_task_schedules')return {schedules:ownedSchedules()};
   if(!service.supportsManagedSchedules)throw deny('managed_compute_worker_update_required');
   if(name==='task_schedule_status'||name==='stop_task_schedule'){
-   const item=current().find(value=>value.id===scheduleId);
+   const item=exactSchedule(scheduleId);
    if(!item)throw Error('This schedule is not registered to this conversation on the original service');
-   if(item.scope.runId)anchor(item.scope.runId);
+   if(item.scope.runId)anchor(item.scope.runId,true,item.sourceId);
    const stopping=name==='stop_task_schedule';
    const approval=stopping?await confirmSchedule('stop',args,{schedule_id:scheduleId,name:item.name,kind:item.kind,run_id:item.scope.runId}):null;
-   const result=await schedules[stopping?'stop':'status']({sourceId,scheduleId},operationFor(approval?.assert));
+   const result=await schedules[stopping?'stop':'status']({sourceId:item.sourceId,scheduleId},operationFor(approval?.assert));
    assertCurrent();return result;
   }
   const {kind,key:requestedKey,name:displayName,mutation_id:mutationId,expected_revision:expectedRevision,interval_seconds:intervalSeconds,max_runs:maxRuns,expires_at:expiresAt,timeout_seconds:timeoutSeconds,action,script,wake_text:wakeText}=args;
-  const editing=expectedRevision!==undefined||scheduleId!==undefined,previous=editing&&current().find(item=>item.id===scheduleId&&item.revision===expectedRevision);
-  if(editing&&(!previous||previous.kind!==kind||requestedKey!==undefined&&requestedKey!==previous.key||runId!==undefined&&runId!==previous.scope.runId||typeof previous.delegationId!=='string'))throw Error('Read the current schedule and use its exact ID and revision when editing');
+  const editing=expectedRevision!==undefined||scheduleId!==undefined;
+  const previous=editing?exactSchedule(scheduleId):null;
+  // The worker checks mutation replay before revision CAS. Its committed receipt
+  // can already be in the index when the requesting conversation retries.
+  if(editing&&(!previous||expectedRevision===undefined||previous.kind!==kind||requestedKey!==undefined&&requestedKey!==previous.key||runId!==undefined&&runId!==previous.scope.runId||typeof previous.delegationId!=='string'))throw Error('Read the current schedule and use its exact ID and revision when editing');
   const targetRun=runId??previous?.scope.runId??null,key=requestedKey??previous?.key;
-  if(kind!=='wake_agent'||targetRun)anchor(targetRun);
+  if(kind!=='wake_agent'||targetRun){
+   // A run bound only to an older source may recover a lost creation receipt.
+   // The main process checks that binding again and limits the worker to replay.
+   const runSource=previous?.sourceId??readableRunSource(targetRun,false);
+   anchor(targetRun,false,runSource);
+  }
   if(!editing&&(kind==='wake_agent'&&!wakeText||kind==='action'&&!action||kind==='script'&&(!script||!key)))throw Error('Schedule payload does not match the selected operation');
   const effectiveIntent=kind==='action'&&action===undefined&&previous?{...args,action:previous.action}:args;
   const {resource_id:_resource,mutation_id:_mutation,...details}=effectiveIntent;
   const approval=await confirmSchedule('upsert',effectiveIntent,{...details,run_id:targetRun});
   const delegationId=previous?previous.delegationId:approval.intent;
-  const request=Object.fromEntries(Object.entries({sourceId,scope:{...owner,runId:targetRun},kind,key,name:displayName,mutationId,expectedRevision,intervalSeconds,maxRuns,expiresAt,timeoutSeconds,action,script,wakeText,delegationId}).filter(([,value])=>value!==undefined));
+  const planSourceId=previous?.sourceId??sourceId;
+  const request=Object.fromEntries(Object.entries({sourceId:planSourceId,...(previous&&planSourceId!==sourceId?{scheduleId}:{}),
+   scope:{...owner,runId:targetRun},kind,key,name:displayName,mutationId,expectedRevision,intervalSeconds,maxRuns,expiresAt,timeoutSeconds,action,script,wakeText,delegationId}).filter(([,value])=>value!==undefined));
   const result=await schedules.upsert(request,operationFor(approval.assert));
   assertCurrent();return result;
  }

@@ -19,6 +19,9 @@ import {createAgentResourceRouting} from '../../agent/sessions/resource-routing.
 import {createAgentRequests} from '../../agent/sessions/requests.mjs';
 import {workspaceAgentInstructions} from '../../agent/context/agent-settings.mjs';
 import {desktopFollowUpQueue} from '../../desktop/platform/follow-up-queue.mjs';
+import {scheduleOwnerId} from '../../desktop/platform/schedule-owner.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
+import ts from 'typescript';
 
 class FakeBridge extends EventEmitter{
  constructor(provider){super();this.provider=provider;this.activeTurns=new Set();this.messages=new Map();this.calls=[];this.approvals=new Map();}
@@ -205,6 +208,33 @@ test('a plain fresh conversation opens and prompts without a selected resource o
  assert.match(JSON.stringify(bridge.messages.get(started.thread.id)),/Use list_compute_resources/);
 });
 
+test('6b21c5bd: a resource answer binds only after the provider accepts its original conversation turn',()=>checkGenerated(async ({index,integer,pick})=>{
+ const [provider,threadId]=pick([['codex','alpha'],['codex','beta'],['deepseek','gamma']]);
+ const requestId=integer(100,10000),label=`使用「集群 ${index}」(ssh:fixture-${index})`,decline='只看方案';
+ const chosen=[],f=fixture();
+ try{
+  f.agents.options.bindResourceQuestion=(scope,question)=>{
+   assert.equal(scope.threadId,threadId);assert(scope.checkCurrent());assert.deepEqual(question.labels,[label,decline]);
+   return value=>{if(scope.checkCurrent()&&value===label)chosen.push(value);};
+  };
+  await f.select(provider,threadId);const bridge=await f.activate(provider,threadId);await f.send(provider,threadId);
+  const offer=(id,turnId)=>bridge.emit('event',{id,method:'item/tool/requestUserInput',params:{threadId,turnId,
+   questions:[{id:'resource',question:'使用哪个集群？',options:[{label},{label:decline}]}]}});
+  const response=value=>({answers:{resource:{answers:[value]}}});
+  offer(requestId,`stale-turn-${index}`);
+  assert.throws(()=>f.agents.respond(provider,threadId,requestId,response(label)),/no longer belongs/);
+  assert.deepEqual(chosen,[]);
+  offer(requestId+1,`turn-${threadId}`);
+  const respond=bridge.respond;bridge.respond=()=>{throw Error('Provider rejected answer');};
+  assert.throws(()=>f.agents.respond(provider,threadId,requestId+1,response(label)),/rejected/);assert.deepEqual(chosen,[]);
+  bridge.respond=respond;
+  f.agents.respond(provider,threadId,requestId+1,response(decline));assert.deepEqual(chosen,[]);
+  offer(requestId+2,`turn-${threadId}`);f.agents.respond(provider,threadId,requestId+2,response(label));
+  assert.deepEqual(chosen,[label]);
+  assert.throws(()=>f.agents.respond(provider,threadId,requestId+2,response(label)),/no longer belongs/);
+ }finally{f.agents.close();}
+}));
+
 for(const [provider,threadId] of [['codex','alpha'],['deepseek','gamma']])test(provider+' composer selection is bound to the accepted question and its original turn',async t=>{
  const f=fixture(),submitted=[];t.after(()=>f.agents.close());
  const label='使用「测试机」(ssh:fixture)';
@@ -378,6 +408,39 @@ test('a completed reply cannot reopen or modify its conversation during the next
  assert.equal(f.agents.isBusy('codex','alpha'),false);
 });
 
+test('4253231a: cold model tool discovery binds the saved conversation before receiving a tool lease',()=>{
+ const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');
+ const tree=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+ let workerCallback;
+ function locate(node){
+  if(ts.isNewExpression(node)&&node.expression.getText(tree)==='ConversationAgentHub'){
+   const config=node.arguments?.[0];
+   workerCallback=config?.properties?.find(prop=>prop.name?.getText(tree)==='worker')?.initializer?.getText(tree);
+  }
+  ts.forEachChild(node,locate);
+ }
+ locate(tree);assert(workerCallback);
+ return checkGenerated(({integer,pick,index})=>{
+  const provider=pick(['deepseek','qwen','compatible']),sessionId=`session-${index}-${integer(100,999)}`;
+  const context={threadId:`chat-${index}`,projectId:`project-${index}`,taskId:`task-${index}`,environmentId:`env-${index}`,inputRoot:`/fixture/${index}`};
+  const scopes=new McpProviderScopes(),base={url:'http://127.0.0.1:41411',tokens:{mcp:'inert-test-base'}};scopes.bind(base);
+  const terminal={bindProviderContext:(p,value,options)=>scopes.bindContext(p,value,options),
+   providerConnection:(p,id)=>scopes.connection(p,base,id)};
+  const resourceRouting=createAgentResourceRouting({managed:()=>({}),terminal:()=>terminal,worker:{bindProviderContext(){}}});
+  const workflowContext={current:()=>({...context,provider}),sessionId:()=>sessionId};
+  const connect=new Function('resourceRouting','workflowContext',`return (${workerCallback});`)(resourceRouting,workflowContext);
+  const first=connect(provider,sessionId);
+  const authenticate=connection=>scopes.authenticate({pathname:`/providers/${provider}/mcp`,host:'127.0.0.1:41411',authorization:`Bearer ${connection.tokens.mcp}`});
+  const lease=authenticate(first);
+  assert.deepEqual(Object.fromEntries(Object.keys(context).map(key=>[key,lease?.[key]])),context);
+  assert.equal(lease.sessionId,sessionId);
+  scopes.revoke(provider,sessionId);assert.equal(authenticate(first),null);
+  const second=connect(provider,sessionId);
+  assert.deepEqual(second.context,context);assert.notEqual(second.tokens.mcp,first.tokens.mcp);
+  assert.throws(()=>connect(provider,`foreign-${sessionId}`),/no longer belongs/);
+ });
+});
+
 test('tool discovery binds the saved conversation on a cold connect and explicit reconnect',async t=>{
  let f;
  const scopes=[];
@@ -453,6 +516,10 @@ test('one wake is admitted in its own idle conversation and reconciled with nati
  assert.equal(await wake(delivery),false);
  assert.equal(dispatched,0);
  a.finish('alpha');
+ const task=f.records.bound('codex','alpha');
+ f.catalog.put('agent-task',task.id,{...task,authoring:{projectId:'new-project'}});
+ assert.equal(await wake(delivery),'discarded');
+ f.catalog.put('agent-task',task.id,task);
  assert.equal(await wake(delivery),true);assert.equal(await wake(delivery),true);
  assert.equal(dispatched,1);assert.equal(f.context.current().threadId,'beta');
  assert.equal(f.agents.turnOrigin('codex','alpha'),'service');
@@ -460,6 +527,29 @@ test('one wake is admitted in its own idle conversation and reconciled with nati
  assert.deepEqual(history.flatMap(turn=>turn.items).map(({id,text,type})=>[id,text,type]),[['service:delivery-1',delivery.text,'serviceMessage']]);
  assert.equal(f.events.filter(event=>event.method==='studio/serviceNotification').length,1);
  assert.equal(serviceHistory(f.catalog,'codex','beta').length,0);
+});
+
+test('a scheduled wake in ordinary chat uses its project-bound conversation owner and never creates a workflow',async t=>{
+ const f=fixture();t.after(()=>f.agents.close());
+ const chat={provider:'codex',threadId:'plain',projectId:'project-alpha',taskId:null};
+ f.catalog.put('conversation','codex:plain',{...chat,id:'codex:plain'});
+ await f.select('codex','beta');
+ const bridge=await f.activate(chat.provider,chat.threadId);
+ const dispatch=productionRequests(f,{recordUserTurn:()=>assert.fail('A scheduled wake cannot create human authorization')});
+ const wake=createAgentWakeDelivery({catalog:f.catalog,agents:f.agents,dispatch});
+ const delivery={id:'plain-due',scheduleId:'plain-plan',text:'Read the scheduled observation.',
+  scope:{...chat,taskId:scheduleOwnerId(chat)}};
+ assert.equal(await wake({...delivery,scope:{...delivery.scope,taskId:'unrelated-workflow'}}),'discarded');
+ f.catalog.put('conversation','codex:plain',{...chat,projectId:'other-project',id:'codex:plain'});
+ assert.equal(await wake(delivery),'discarded');
+ f.catalog.put('conversation','codex:plain',{...chat,id:'codex:plain'});
+ assert.equal(await wake(delivery),true);
+ assert.equal(await wake(delivery),true);
+ assert.equal(f.catalog.get('agent-service-notification',delivery.id).status,'acknowledged');
+ assert.equal(bridge.calls.filter(([method])=>method==='turn/start').length,1);
+ assert.equal(f.agents.turnOrigin('codex','plain'),'service');
+ assert.equal(f.records.bound('codex','plain'),undefined);
+ assert.equal(f.context.current().threadId,'beta');
 });
 
 test('the relocated personal library reaches new native conversations without restarting active sessions',async t=>{

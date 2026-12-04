@@ -4,13 +4,16 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  monaco-editor@0.52.2: 14f64fac1455f5500c22a791ec2a941d129958f8ff269c152442c3cbff266f97
+
 importers:
 
   .:
     dependencies:
       '@monaco-editor/react':
         specifier: 4.7.0
-        version: 4.7.0(monaco-editor@0.52.2)(react-dom@19.0.0(react@19.0.0))(react@19.0.0)
+        version: 4.7.0(monaco-editor@0.52.2(patch_hash=14f64fac1455f5500c22a791ec2a941d129958f8ff269c152442c3cbff266f97))(react-dom@19.0.0(react@19.0.0))(react@19.0.0)
       '@xterm/addon-fit':
         specifier: 0.10.0
         version: 0.10.0(@xterm/xterm@5.5.0)
@@ -28,7 +31,7 @@ importers:
         version: 0.468.0(react@19.0.0)
       monaco-editor:
         specifier: 0.52.2
-        version: 0.52.2
+        version: 0.52.2(patch_hash=14f64fac1455f5500c22a791ec2a941d129958f8ff269c152442c3cbff266f97)
       pdfjs-dist:
         specifier: 6.5.438
         version: 6.5.438
@@ -55,8 +58,8 @@ importers:
         specifier: 0.2.2-rc.1
         version: 0.2.2-rc.1(4141e16b8362049b973e0370ddcf1f5a)
       '@lydell/node-pty':
-        specifier: 1.2.0-beta.10
-        version: 1.2.0-beta.10
+        specifier: 1.2.0-beta.14
+        version: 1.2.0-beta.14
       '@moonshot-ai/kimi-code':
         specifier: 2.1.1
         version: 2.1.1
@@ -87,6 +90,9 @@ importers:
       playwright:
         specifier: 1.65.0
         version: 1.65.0
+      smol-toml:
+        specifier: 1.9.1
+        version: 1.9.1
       tar:
         specifier: 7.5.22
         version: 7.5.22
@@ -3619,8 +3625,18 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
+  '@lydell/node-pty-darwin-arm64@1.2.0-beta.14':
+    resolution: {integrity: sha512-C0Zxnl8rTrW/ngu1CKb1NoIiBxoCDL+9SpFSkOaV5MytE7pFN/qTVDFtuIOruE1SL6v17A71jI9bpUIBHn6jJA==}
+    cpu: [arm64]
+    os: [darwin]
+
   '@lydell/node-pty-darwin-x64@1.2.0-beta.10':
     resolution: {integrity: sha512-aZoIK6HtJO5BiT4ELm683U4dyHtt8b7wNgq3NJqYAQwSXrcPv576Z8vY3BIulVxfcFkht/SPLKou9TtdFXdNpg==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@lydell/node-pty-darwin-x64@1.2.0-beta.14':
+    resolution: {integrity: sha512-P77aRx2TzjmlX6D3XUjTEi4rxvjkJA8VIBwUwe23pphg5DKdc9/g5Y+IsN3KX3lmNmKFVTBIbKcNkl+n8Cgwiw==}
     cpu: [x64]
     os: [darwin]
 
@@ -3629,8 +3645,18 @@ packages:
     cpu: [arm64]
     os: [linux]
 
+  '@lydell/node-pty-linux-arm64@1.2.0-beta.14':
+    resolution: {integrity: sha512-xZclf3acgWmHi7VMZeVBUJRyJQf78pjCkeBf3ofT/5Xvn5QkRICCZJXtcg1f2lJoCtdF1OWHkeddmJgVDOSv6Q==}
+    cpu: [arm64]
+    os: [linux]
+
   '@lydell/node-pty-linux-x64@1.2.0-beta.10':
     resolution: {integrity: sha512-J9HnxvSzEeMH748+Ul1VrmCLWMo7iCVJy9EGijRR62+YO/Yk5GaCydUTZ+KzlH0/X5aTrgt5cfiof4vx45tRRg==}
+    cpu: [x64]
+    os: [linux]
+
+  '@lydell/node-pty-linux-x64@1.2.0-beta.14':
+    resolution: {integrity: sha512-ijTyPgkECpLkrBqs/uuasaXgjv/lQf+5am19ywF6SQ6PsreHZgT36h2j5cdFTN551KHFEDMl6fCgMPDxEEyqxg==}
     cpu: [x64]
     os: [linux]
 
@@ -3639,13 +3665,26 @@ packages:
     cpu: [arm64]
     os: [win32]
 
+  '@lydell/node-pty-win32-arm64@1.2.0-beta.14':
+    resolution: {integrity: sha512-yw1R4qPtspu0w2p4YhoYuznfQQsdHrVtQnKVDKYTjyuqzF720JZyIdfTRQ0Fl8ChcNesLIrq1kIBfkDPy7CXgg==}
+    cpu: [arm64]
+    os: [win32]
+
   '@lydell/node-pty-win32-x64@1.2.0-beta.10':
     resolution: {integrity: sha512-ExFgWrzyldNAMi45U9PLIOu+g/RatP+f0c/dZxaooifME6yLW32BoHveH26/TtoAjZyJrc2iL0u48pgnR1fzmg==}
     cpu: [x64]
     os: [win32]
 
+  '@lydell/node-pty-win32-x64@1.2.0-beta.14':
+    resolution: {integrity: sha512-aenTbinERVvWgCQkFwqj9SOR+t/1ZVJ8RqMAk6nB9Lh7oiuRCDzVfs0fNhHRw7JtURZ4jG4i51jou0uXg2yrIw==}
+    cpu: [x64]
+    os: [win32]
+
   '@lydell/node-pty@1.2.0-beta.10':
     resolution: {integrity: sha512-Fv+A3+MZVA8qhkBIZsM1E6dCdHNMyXXz22mAYiMWd03LlyK///F3OH6CKPX9mj4id7LUlxpr45yPzyBVy9aDPw==}
+
+  '@lydell/node-pty@1.2.0-beta.14':
+    resolution: {integrity: sha512-RjQis46eBwL9xyDvfXqVsNS2JZ5zQQK/QAYsNE5j8sYPTf4/OpG5Ghm92WGn+w4Rsk3LTpj2adpaZM9Cb8rzDA==}
 
   '@malept/cross-spawn-promise@2.0.0':
     resolution: {integrity: sha512-1DpKU0Z5ThltBwjNySMC14g0CkbyhCaz9FkhxqNsZI6uAPJXFS8cMXlBKo26FJ8ZuW6S9GCMcR9IO5k2X5/9Fg==}
@@ -5873,6 +5912,10 @@ packages:
   simple-update-notifier@2.0.0:
     resolution: {integrity: sha512-a2B9Y0KlNXl9u/vsW6sTIu9vGEpfKu2wRV6l1H3XEas/0gUIzGzBoP/IouTcUQbm9JWZLH3COxyn03TYlFax6w==}
     engines: {node: '>=10'}
+
+  smol-toml@1.9.1:
+    resolution: {integrity: sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ==}
+    engines: {node: '>= 18'}
 
   source-map-js@1.2.2:
     resolution: {integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==}
@@ -10651,19 +10694,37 @@ snapshots:
   '@lydell/node-pty-darwin-arm64@1.2.0-beta.10':
     optional: true
 
+  '@lydell/node-pty-darwin-arm64@1.2.0-beta.14':
+    optional: true
+
   '@lydell/node-pty-darwin-x64@1.2.0-beta.10':
+    optional: true
+
+  '@lydell/node-pty-darwin-x64@1.2.0-beta.14':
     optional: true
 
   '@lydell/node-pty-linux-arm64@1.2.0-beta.10':
     optional: true
 
+  '@lydell/node-pty-linux-arm64@1.2.0-beta.14':
+    optional: true
+
   '@lydell/node-pty-linux-x64@1.2.0-beta.10':
+    optional: true
+
+  '@lydell/node-pty-linux-x64@1.2.0-beta.14':
     optional: true
 
   '@lydell/node-pty-win32-arm64@1.2.0-beta.10':
     optional: true
 
+  '@lydell/node-pty-win32-arm64@1.2.0-beta.14':
+    optional: true
+
   '@lydell/node-pty-win32-x64@1.2.0-beta.10':
+    optional: true
+
+  '@lydell/node-pty-win32-x64@1.2.0-beta.14':
     optional: true
 
   '@lydell/node-pty@1.2.0-beta.10':
@@ -10674,6 +10735,16 @@ snapshots:
       '@lydell/node-pty-linux-x64': 1.2.0-beta.10
       '@lydell/node-pty-win32-arm64': 1.2.0-beta.10
       '@lydell/node-pty-win32-x64': 1.2.0-beta.10
+    optional: true
+
+  '@lydell/node-pty@1.2.0-beta.14':
+    optionalDependencies:
+      '@lydell/node-pty-darwin-arm64': 1.2.0-beta.14
+      '@lydell/node-pty-darwin-x64': 1.2.0-beta.14
+      '@lydell/node-pty-linux-arm64': 1.2.0-beta.14
+      '@lydell/node-pty-linux-x64': 1.2.0-beta.14
+      '@lydell/node-pty-win32-arm64': 1.2.0-beta.14
+      '@lydell/node-pty-win32-x64': 1.2.0-beta.14
 
   '@malept/cross-spawn-promise@2.0.0':
     dependencies:
@@ -10752,10 +10823,10 @@ snapshots:
     dependencies:
       state-local: 1.0.7
 
-  '@monaco-editor/react@4.7.0(monaco-editor@0.52.2)(react-dom@19.0.0(react@19.0.0))(react@19.0.0)':
+  '@monaco-editor/react@4.7.0(monaco-editor@0.52.2(patch_hash=14f64fac1455f5500c22a791ec2a941d129958f8ff269c152442c3cbff266f97))(react-dom@19.0.0(react@19.0.0))(react@19.0.0)':
     dependencies:
       '@monaco-editor/loader': 1.7.0
-      monaco-editor: 0.52.2
+      monaco-editor: 0.52.2(patch_hash=14f64fac1455f5500c22a791ec2a941d129958f8ff269c152442c3cbff266f97)
       react: 19.0.0
       react-dom: 19.0.0(react@19.0.0)
 
@@ -12348,7 +12419,7 @@ snapshots:
     dependencies:
       minimist: 1.2.8
 
-  monaco-editor@0.52.2: {}
+  monaco-editor@0.52.2(patch_hash=14f64fac1455f5500c22a791ec2a941d129958f8ff269c152442c3cbff266f97): {}
 
   ms@2.0.0: {}
 
@@ -12939,6 +13010,8 @@ snapshots:
   simple-update-notifier@2.0.0:
     dependencies:
       semver: 7.8.5
+
+  smol-toml@1.9.1: {}
 
   source-map-js@1.2.2: {}
 

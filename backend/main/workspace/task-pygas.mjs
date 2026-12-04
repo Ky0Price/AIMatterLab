@@ -1,12 +1,26 @@
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
+import {assertTaskWorker,taskWorkerSource} from '../../../contracts/compute/task-worker-binding.mjs';
 import {sourceAuthority,synchronizeGraphMirrors,reviewGraph} from './composition-authority.mjs';
 const pairs=['workflow.json','build_bias.py'];
 const operations=new WeakMap(),pendingReads=new WeakMap();
 const anchor=task=>JSON.stringify({id:task.id,provider:task.provider,threadId:task.threadId,projectId:task.projectId,authoring:task.authoring,parameterRevision:task.parameterRevision,composition:task.composition,files:task.parameters?.files});
 function beginOperation(records,task,expectedPath,write=false){let states=operations.get(records);if(!states){states=new Map();operations.set(records,states);}const previous=states.get(task.id);if(previous?.writePending)throw Error('A CV graph/source save is in progress; reload after it finishes');const token=(previous?.token||0)+1;states.set(task.id,{token,writePending:write});return {id:task.id,token,anchor:anchor(task),expectedPath,write};}
-function assertOperation(records,owner){const current=records.read(owner.id);if(operations.get(records)?.get(owner.id)?.token!==owner.token||anchor(current)!==owner.anchor||records.deleted(current.provider,current.threadId)||records.bound(current.provider,current.threadId)?.id!==current.id)throw Error('CV workflow changed during the request; reload the current saved pair');return current;}
+function assertOperation(records,owner){const current=records.read(owner.id);if(operations.get(records)?.get(owner.id)?.token!==owner.token||anchor(current)!==owner.anchor||records.deleted(current.provider,current.threadId)||records.bound(current.provider,current.threadId)?.id!==current.id)throw Error('CV workflow changed during the request; reload the current saved pair');owner.checkService?.(current);return current;}
 function finishOperation(records,owner){const current=operations.get(records)?.get(owner?.id);if(current?.token===owner.token)current.writePending=false;}
+
+const authoringSource=task=>task.authoring?.workerBinding?{authoring:task.authoring}:task;
+function compositionService(task,worker){
+ const source=authoringSource(task);
+ assertTaskWorker(source,worker);
+ const binding=taskWorkerSource(source)?.binding,{connection,connectionEpoch}=worker;
+ return {worker,connection,connectionEpoch,checkService(current){
+  const currentSource=authoringSource(current);
+  if(worker.connection!==connection||worker.connectionEpoch!==connectionEpoch||!isDeepStrictEqual(taskWorkerSource(currentSource)?.binding,binding))
+   throw Error('CV authoring service changed during the request; reconnect the original service and reload the saved pair');
+  assertTaskWorker(currentSource,worker);
+ }};
+}
 
 function taskContext(records,value){
  if(!value||typeof value.taskId!=='string')throw Error('Select the conversation-owned task');
@@ -51,18 +65,27 @@ export function bindComposition(records,id,result,owner,origin=owner?.origin||'r
  return isDeepStrictEqual(task,original)?task:records.save(task);
 }
 export async function readTaskPygas(records,worker,value){
- const {task,args}=taskContext(records,value),key=JSON.stringify([task.id,anchor(task),args]);
+ const {task,args}=taskContext(records,value),service=compositionService(task,worker),key=JSON.stringify([task.id,anchor(task),args]);
  let reads=pendingReads.get(records);if(!reads){reads=new Map();pendingReads.set(records,reads);}
- const existing=reads.get(key);if(existing)return structuredClone(await existing);
- const owner=beginOperation(records,task,args.path||task.authoring.inputRoot.replace(/\/$/,'')+'/cv-'+task.id+'/workflow.json');
- const pending=Promise.resolve().then(async()=>{const result=await worker.request('POST','/api/pygas/composition/read',args);assertOperation(records,owner);if(result.graph)bindComposition(records,task.id,result,owner);return {taskId:task.id,...result};});reads.set(key,pending);
- try{return structuredClone(await pending);}finally{if(reads.get(key)===pending)reads.delete(key);}
+ const existing=reads.get(key);
+ if(existing?.worker===worker&&existing.connection===service.connection&&existing.connectionEpoch===service.connectionEpoch)return structuredClone(await existing.promise);
+ const owner={...beginOperation(records,task,args.path||task.authoring.inputRoot.replace(/\/$/,'')+'/cv-'+task.id+'/workflow.json'),checkService:service.checkService};
+ const promise=Promise.resolve().then(async()=>{
+  assertOperation(records,owner);
+  const result=await worker.request('POST','/api/pygas/composition/read',args);
+  assertOperation(records,owner);
+  if(result.graph)bindComposition(records,task.id,result,owner);
+  return {taskId:task.id,...result};
+ });
+ const pending={...service,promise};reads.set(key,pending);
+ try{return structuredClone(await promise);}finally{if(reads.get(key)===pending)reads.delete(key);}
 }
 export async function saveTaskPygas(records,worker,value,normalize=false){
  const {task,args}=taskContext(records,value);
  if(!value.expected||typeof value.expected!=='object'||!value.catalog_files||typeof value.catalog_files!=='object'||!normalize&&(!value.graph||typeof value.graph!=='object'))throw Error('Current pair hashes, source catalog and structured graph are required');
  if(!args.path)throw Error('Prepare the initial graph in this conversation before editing');
- const invalidated=invalidateComposition(records,task.id),owner={...beginOperation(records,invalidated,args.path,true),origin:normalize?'normalize':'human'};
+ const {checkService}=compositionService(task,worker);
+ const invalidated=invalidateComposition(records,task.id),owner={...beginOperation(records,invalidated,args.path,true),origin:normalize?'normalize':'human',checkService};
  try{const result=await worker.request('POST',normalize?'/api/pygas/composition/normalize':'/api/pygas/composition/save',{...args,expected:value.expected,catalog_files:value.catalog_files,...normalize?{repair:task.composition?.status==='blocked'}:{graph:value.graph}});
  bindComposition(records,task.id,result,owner);return {taskId:task.id,...result};}finally{finishOperation(records,owner);}
 }
@@ -75,7 +98,8 @@ export async function initializeTaskPygas(records,worker,value,currentSelection)
  const selection=currentSelection(),selected=JSON.stringify(selection);
  const assertSelected=()=>{const actual=currentSelection();if(!actual||JSON.stringify(actual)!==selected||actual.provider!==task.provider||actual.threadId!==task.threadId||actual.taskId!==task.id||actual.projectId!==args.project_id||actual.environmentId!==args.environment_id||actual.inputRoot!==task.authoring.inputRoot)throw Error('Select this workflow in its current conversation before creating a graph');};
  assertSelected();
- const invalidated=invalidateComposition(records,task.id),expectedPath=task.authoring.inputRoot.replace(/\/$/,'')+'/cv-'+task.id+'/workflow.json',owner={...beginOperation(records,invalidated,expectedPath,true),origin:'human'};
+ const {checkService}=compositionService(task,worker);
+ const invalidated=invalidateComposition(records,task.id),expectedPath=task.authoring.inputRoot.replace(/\/$/,'')+'/cv-'+task.id+'/workflow.json',owner={...beginOperation(records,invalidated,expectedPath,true),origin:'human',checkService};
  try{
   const result=await worker.request('POST','/api/pygas/composition/initialize',{...args,expected:value.expected,catalog_files:value.catalog_files,files:task.parameters?.files||[]});
   assertSelected();assertOperation(records,owner);

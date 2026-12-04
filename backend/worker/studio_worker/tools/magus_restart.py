@@ -72,6 +72,7 @@ def resume(service,parent,request):
         state=checkpoint(work,parent.get('parameters',{}),inputs)
         inputs.update({name:str(work/name) for name in state['files']});expected.update(state['files'])
         spec={k:parent[k] for k in ('project_id','environment_id','engine','gpu','max_seconds')};spec.update(parent_run=parent['id'],inputs=inputs,parameters=parent.get('parameters',{}),name=parent['name']+' → restart',idempotency_key=key)
+        if 'local_resources' in parent:spec['local_resources']=parent['local_resources']
         return service.prepare(spec,_magus_restart=({'parent_run':parent['id'],**state},expected))
 
 

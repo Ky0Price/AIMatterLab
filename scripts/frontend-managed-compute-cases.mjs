@@ -1,6 +1,8 @@
 // Actual App interactions. Provider, worker, authorization and scheduler results are fixtures.
 import assert from 'node:assert/strict';
+import {exerciseFault} from './fsm/fault-condition.mjs';
 import path from 'node:path';
+import {captureState,captureTransition} from './fsm/capture.mjs';
 
 const names = ['活跃会话 A', '活跃会话 B', '有定时提醒的会话', '需要换行的长会话名称与资源徽记'];
 const row = (page, name) => page.getByTestId('conversation-sidebar').locator('.conversation-row')
@@ -64,6 +66,7 @@ async function managedApp(page, {manyBadges = false, monitorNotices = false} = {
           delegationExhausted:false,createdAt:now + (1-index),acknowledgedAt:null};
       });
     }
+    if(monitorNotices==='deferred')f.pendingNotices=f.managed.notices.splice(0);
     f.emitManaged = (method = 'studio/managedActivity') => f.events.slice().forEach(callback => callback({method}));
     const original = window.studio.invoke;
     window.studio.invoke = async (method, data) => {
@@ -136,6 +139,13 @@ async function managedApp(page, {manyBadges = false, monitorNotices = false} = {
 }
 
 export async function frontendManagedComputeCases({check, out}) {
+  await check('fault-app-monitor-arrival-and-dismiss',async page=>{
+    await managedApp(page,{monitorNotices:'deferred'});
+    const notice=page.getByTestId('monitor-budget-notice');
+    await page.locator('.workspace-shell').waitFor();assert.equal(await notice.count(),0);
+    await exerciseFault(page,'c-61073e72fee1438c64',async()=>{await page.evaluate(()=>{const f=window.__test;f.managed.notices=[f.pendingNotices[0]];f.emitManaged();});await notice.getByRole('button',{name:'知道了'}).waitFor();});
+    await exerciseFault(page,'c-dbf26b8ba2c9cd1652',async()=>{await notice.getByRole('button',{name:'知道了'}).click();await notice.waitFor({state:'detached'});await page.waitForFunction(()=>Boolean(window.__test.managed.notices[0].acknowledgedAt));});
+  });
   const capture = (page, file) => page.screenshot({path:path.join(out, file + '.png')});
 
   await check('managed-compute-experience-concurrent-conversations-and-clock', async page => {
@@ -244,6 +254,7 @@ export async function frontendManagedComputeCases({check, out}) {
       }
     };
     await notice.getByText('巡检已达上限 · 2',{exact:true}).waitFor();
+    await captureState(page,'app.notice','存在两条已耗尽巡检额度的通知；当前提示标出原服务与作业');
     await repeatSnapshots();
     assert.equal(await notice.count(),1);
     assert.match(await notice.innerText(),/结果集群 B · 72727 · 最近状态 排队中/);
@@ -255,10 +266,12 @@ export async function frontendManagedComputeCases({check, out}) {
     assert.match(await notice.innerText(),/自动巡检次数已用完。.*请自行关注原作业的后续状态。/s);
     await capture(page,'managed-exhausted-monitor-notice');
 
-    await notice.getByRole('button',{name:'查看运行记录',exact:true}).click();
-    await notice.waitFor({state:'hidden'});
     const jobs = page.getByTestId('jobs-page');
     const original = jobs.getByTestId('managed-schedule-record').filter({hasText:'原服务巡检计划'});
+    await captureTransition(page,{from:'app.notice',to:'work.schedules',button:'查看运行记录',action:async()=>{
+      await notice.getByRole('button',{name:'查看运行记录',exact:true}).click();await notice.waitFor({state:'hidden'});
+      await original.getByText('关联作业 · exhausted-fixture-run',{exact:true}).waitFor();
+    }});
     const peer = jobs.getByTestId('managed-schedule-record').filter({hasText:'其他服务巡检计划'});
     await page.waitForFunction(() => document.activeElement?.querySelector('strong')?.textContent === '原服务巡检计划');
     await original.getByText('关联作业 · exhausted-fixture-run',{exact:true}).waitFor();

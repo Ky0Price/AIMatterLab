@@ -59,7 +59,7 @@
 
   .cluster-readiness {
     display: grid;
-    grid-template-columns: repeat(4,minmax(0,1fr));
+    grid-template-columns: repeat(3,minmax(0,1fr));
     gap: var(--space-3);
     margin: 0 0 var(--space-3);
   }
@@ -82,25 +82,34 @@
     border-color: var(--accent);
   }
 
+  .cluster-readiness button[aria-current] {
+    box-shadow: inset 0 -2px var(--accent);
+  }
+
   .cluster-readiness-title {
     color: var(--text);
   }
 
-  .cluster-readiness :is(small,time) {
+  .cluster-readiness-info {
+    display: grid;
+    gap: var(--space-1);
+  }
+
+  .cluster-readiness-info :is(small,time) {
     color: var(--muted);
     font-size: var(--font-meta);
     line-height: 1.35;
   }
 
-  .cluster-readiness strong {
+  .cluster-readiness-info strong {
     color: var(--muted);
   }
 
-  .cluster-readiness [data-state=verified] strong {
+  [data-state=verified] > .cluster-readiness-info strong {
     color: var(--green);
   }
 
-  .cluster-readiness :is([data-state=stale],[data-state=expired],[data-state=failed]) strong {
+  :is([data-state=stale],[data-state=expired],[data-state=failed]) > .cluster-readiness-info strong {
     color: var(--warn);
   }
 
@@ -198,7 +207,15 @@
     margin-bottom: var(--space-3);
   }
 
-  .cluster-science-environment:focus-visible {
+  .cluster-science-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    margin-block-start: var(--space-4);
+  }
+
+  :is(.cluster-science-environment,.cluster-queues-section):focus-visible {
     outline: 1px solid var(--accent);
     outline-offset: 3px;
   }
@@ -257,10 +274,6 @@
   }
 
   @container cluster-page (max-width:520px) {
-    .cluster-readiness {
-      grid-template-columns: repeat(2,minmax(0,1fr));
-    }
-
     .cluster-environment-entry {
       grid-template-columns: minmax(0,1fr);
       gap: var(--space-2);
@@ -268,7 +281,7 @@
     }
   }
 
-  @container cluster-page (max-width:270px) {
+  @container cluster-page (max-width:345px) {
     .cluster-readiness {
       grid-template-columns: minmax(0,1fr);
     }

@@ -1,5 +1,7 @@
+import {managedComputeCapabilities} from '../../contracts/agent/managed-compute-capabilities.mjs';
 import {codexRuntime} from '../../desktop/platform/codex-runtime.mjs';
 import {createHash} from 'node:crypto';
+import {observeAdapterInput,observeAdapterPromise,observeMcpInventory,trackNormalizedTurnInputs} from '../sessions/turn-input-manifest.mjs';
 import { EventEmitter } from 'node:events';
 import { ATTACHMENT_FRAME_BYTES, createJsonlFramer } from './jsonl-frames.mjs';
 import path from 'node:path';
@@ -7,6 +9,7 @@ import {agentEnvironment} from '../../desktop/platform/agent-environment.mjs';
 import {isolationPreparationDiagnostic} from '../../desktop/platform/codex-isolation.mjs';
 import {sanitizeTranscript,sanitizeProtocolTranscript,createTranscriptStream} from '../../contracts/agent/transcript-sanitizer.mjs';
 import {isCodexVersion} from '../../contracts/agent/codex-version.mjs';
+import {frontendFsmToolNames} from '../tools/frontend-fsm.mjs';
 export const PROTOCOL_VERSION = '0.165.0-alpha.1.2';
 const resourceCatalogFields=new Map([
   ['list_mcp_resources','resources'],
@@ -24,11 +27,6 @@ function nativeCatalogDiscovery(item){
   return item.server==='codex'&&resourceCatalogFields.has(item.tool)&&
     validCatalogSelection(item.arguments)&&item.arguments.server==null;
 }
-const managedToolApprovals=[
-  'list_compute_resources','acquire_compute_resource','release_compute_resource','run_compute_command',
-  'list_compute_terminals','read_compute_terminal','write_compute_terminal','inspect_compute_service',
-  'prepare_compute_run','read_compute_run_status','read_compute_run_log','validate_compute_run','submit_compute_run','cancel_compute_run',
-];
 const accountRequestMessages=Object.freeze({
   'account/read':'账户状态读取失败，请刷新账户状态后重试。',
   'account/login/start':'登录失败，请重新登录。',
@@ -124,10 +122,10 @@ export class CodexBridge extends EventEmitter {
       if(!isolation)args.push('-c','mcp_servers.gpusampling.enabled=true');
       if(!isolation)args.push('-c', 'mcp_servers.gpusampling.url=' + JSON.stringify(worker.url + '/mcp'),
         '-c', 'mcp_servers.gpusampling.bearer_token_env_var="GSS_MCP_TOKEN"');
-      for(const tool of ['write_shared_terminal','scientific_skill_catalog','read_scientific_skill','inspect_pygas_catalog','read_runtime_guide','read_custom_cv','import_materials_project','create_structure','render_pygas_workflow','propose_custom_cv','present_task','draft_cluster_setup','prepare_cluster_run','prepare_run','resume_run','write_project_input','create_workflow','validate_run','submit_run','cancel_run','reconcile_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run'])
+      for(const tool of ['lookup_user_interface_guide',...Object.values(frontendFsmToolNames),'write_shared_terminal','scientific_skill_catalog','read_scientific_skill','inspect_pygas_catalog','read_runtime_guide','read_custom_cv','import_materials_project','create_structure','render_pygas_workflow','propose_custom_cv','present_task','draft_cluster_setup','prepare_cluster_run','prepare_run','resume_run','write_project_input','create_workflow','validate_run','submit_run','cancel_run','reconcile_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run'])
         args.push('-c','mcp_servers.gpusampling.tools.'+tool+'.approval_mode="approve"');
       // These are transport prompts. The main-owned tool still verifies the lease and operation.
-      if(this.managedApprovalAttached)for(const tool of managedToolApprovals)
+      if(this.managedApprovalAttached)for(const tool of managedComputeCapabilities.codexDesktopApproval)
         args.push('-c','mcp_servers.gpusampling.tools.'+tool+'.approval_mode="approve"');
       env.GSS_MCP_TOKEN = worker.tokens.mcp;
     }
@@ -233,6 +231,7 @@ export class CodexBridge extends EventEmitter {
   async isolatedRequest(method,params,timeout,assertCurrent=()=>{}){
     if(!this.isolationReady||!this.isolation)throw Error('Codex isolation has not been verified');
     const child=this.process,generation=this.lifecycle;if(method==='turn/start'&&this.isolation.catalog)params={...params,model:params.model??this.threadModels.get(params.threadId)??this.isolation.defaultModel};const scoped=this.host.constrainedRequest(method,params,this.isolation);
+    if(method==='turn/start')trackNormalizedTurnInputs(params.input,scoped.input);
     if(method==='thread/fork'){
       const result=await this.rawRequest(method,scoped,timeout);assertCurrent();
       if(this.process!==child||this.lifecycle!==generation)throw Error('Codex isolation changed during the branch action');
@@ -240,7 +239,7 @@ export class CodexBridge extends EventEmitter {
       return result;
     }
     if(['thread/start','thread/resume','turn/start','turn/steer'].includes(method)){
-      const summary=await this.host.verifyIsolation((...args)=>this.rawRequest(...args),this.isolation,['turn/start','turn/steer'].includes(method)?{threadId:params.threadId}:{});
+      const summary=await this.host.verifyIsolation((...args)=>this.rawRequest(...args),this.isolation,['turn/start','turn/steer'].includes(method)?{threadId:params.threadId,onToolInventory:names=>observeMcpInventory(params.threadId,names)}:{});
       if(this.process!==child||this.lifecycle!==generation||!this.isolationReady)throw Error('Codex isolated context changed before dispatch');this.recordIsolationSummary(summary);
     }
     assertCurrent();const result=await this.rawRequest(method,scoped,timeout);assertCurrent();
@@ -257,11 +256,12 @@ export class CodexBridge extends EventEmitter {
   }
   rawRequest(method, params = {}, timeout = 120000) {
     const id = this.next++;
-    return new Promise((resolve, reject) => {
+    const observation=method==='turn/start'&&observeAdapterInput({threadId:params.threadId,adapter:'codex',input:params.input});
+    return observeAdapterPromise(new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(method + ' timed out')); }, timeout);
       this.pending.set(id, { resolve, reject, timer, method });
       try { this.send({ id, method, params }); } catch (e) { clearTimeout(timer); this.pending.delete(id); reject(e); }
-    });
+    }),observation);
   }
   async answerResourceCatalog(message){
     const child=this.process,generation=this.lifecycle,isolation=this.isolation;

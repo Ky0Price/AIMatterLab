@@ -1,8 +1,9 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Download,RefreshCw} from 'lucide-react';
 import type {UpdateAccess,UpdateSource,UpdateState} from '../../../contracts/dto/update';
 import {version} from '../../../package.json';
 import {invoke} from '../../api/studio';
+import {operationErrorMessage,type OperationId} from '../../api/operation-diagnostics';
 import {t} from '../../ui/i18n';
 import Tooltip from '../../ui/Tooltip';
 import Notice from '../../ui/Notice';
@@ -14,19 +15,30 @@ import './software-update.css';
 type Action = 'updates.check'|'updates.run';
 export function useWorkspaceUpdate() {
   const [state,setState] = useState<UpdateState>({phase:'disabled',currentVersion:version,sequence:-1});
+  const sequence = useRef(-1), latestAction = useRef(0);
   function accept(next:UpdateState|null) {
-    if (next) setState(previous => next.sequence >= previous.sequence ? next : previous);
+    if (!next || !(next.sequence >= sequence.current)) return;
+    sequence.current=next.sequence;
+    setState(previous => next.sequence >= previous.sequence ? next : previous);
   }
   useEffect(() => {
     if (!window.studio) return;
     let open = true;
-    const off = window.studio.onEvent(event => { if (event.method === 'studio/update') accept(event.params); });
+    const off = window.studio.onEvent(event => { if (open && event.method === 'studio/update') accept(event.params); });
     void invoke<UpdateState>('updates.status',{}).then(next => { if (open) accept(next); }).catch(()=>{});
-    return () => { open=false; off(); };
+    return () => { open=false; latestAction.current++; off(); };
   },[]);
-  async function act(action:Action) {
-    try { accept(await invoke<UpdateState>(action,{})); }
-    catch (error) { setState(previous=>({...previous,phase:'error',detail:String(error)})); }
+  async function act(action:Action,operation?:OperationId) {
+    const attempt=++latestAction.current, observed=sequence.current;
+    const failure=(error:unknown)=>operation?operationErrorMessage(operation,error,t('检查或安装更新失败。')):String(error);
+    try {
+      const next=await invoke<UpdateState>(action,{});
+      accept(operation&&next?.phase==='error'?{...next,detail:failure(Error('desktop_update_check_failed'))}:next);
+    } catch (error) {
+      if (attempt!==latestAction.current || observed!==sequence.current) return;
+      const detail=failure(error);
+      setState(previous=>previous.sequence===observed?{...previous,phase:'error',detail}:previous);
+    }
   }
   return {state,act};
 }
@@ -100,7 +112,7 @@ function ReleaseAccess({recheck}:{recheck:()=>Promise<void>}) {
       placeholder={saved?.[source]?t('已保存令牌，可输入新令牌替换'):undefined} disabled={busy} onChange={event=>setToken(event.target.value)}/></label>
     <small>{source==='nju'?t('令牌需要 read_api 权限。'):t('令牌需要此仓库的 Contents 只读权限。')}</small>
     <div className="button-row"><Button disabled={busy||!token.trim()} disabledReason={t(busy?'正在处理…':'请输入访问令牌。')} onClick={()=>void save(token.trim())}>{t('保存并检查')}</Button>
-      {saved?.[source]&&<Button disabled={busy} disabledReason={t('正在处理…')} onClick={()=>void save(null)}>{t('移除令牌')}</Button>}</div>
+      {saved?.[source]&&<Button data-control="danger" disabled={busy} disabledReason={t('正在处理…')} onClick={()=>void save(null)}>{t('移除令牌')}</Button>}</div>
     {error&&<Notice severity="error" compact>{error}</Notice>}
   </Disclosure>;
 }

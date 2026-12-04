@@ -40,7 +40,7 @@ function checkedFacts(value){
 
 /** Resolve backend facts before consulting any guidance filesystem or root resolver. */
 export async function resolveReadPolicy({resolveGuidance=async()=>legacyGuidanceFacts(),assertScope=()=>{}}={},scope={}){
- assertScope(scope);const facts=checkedFacts(await resolveGuidance(scope));assertScope(scope);
+ assertScope(scope);const facts=await resolveGuidance(scope);assertScope(scope);
  return createReadPolicy(facts,{scope,assertScope,reload:resolveGuidance});
 }
 

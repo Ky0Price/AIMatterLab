@@ -151,6 +151,35 @@ class ToolConfigurationContract(unittest.TestCase):
         unauthorized = copy.deepcopy(self.project); unauthorized['policy']['engines'] = ['pydyn.md']; self.service.store.put('project', unauthorized)
         with self.assertRaises(PermissionError): self.api.execute(self.mutation(record))
 
+    def test_registry_and_project_replays_read_exact_keys(self):
+        store = self.service.store
+        project = {'project_id': 'tool-config-' + 'a' * 24, 'name': 'Exact receipt project',
+                   'environment_id': self.plan_args['target']['environment_id']}
+        create = lambda: dispatch(self.service, 'POST', '/api/tool-configuration/project/create', project, admin=True)
+        expected_project = create()
+        expected_package = self.api.register(self.registration)
+        expected_plan = self.plan()
+        for count in (0, 2, 13):
+            with self.subTest(history=count):
+                store.put_many([
+                    (kind, {**record, 'id': f'unrelated-{count}-{index}'})
+                    for kind, record in (('tool-package-version', expected_package),
+                                         ('tool-configuration', expected_plan))
+                    for index in range(count)
+                ])
+                sql = []
+                store.db.set_trace_callback(sql.append)
+                try:
+                    self.assertEqual(create(), expected_project)
+                    self.assertEqual(self.api.register(self.registration), expected_package)
+                    self.assertEqual(self.plan(), expected_plan)
+                finally:
+                    store.db.set_trace_callback(None)
+                for kind in ('project', 'tool-package-version', 'tool-package-alias', 'tool-configuration'):
+                    reads = [query for query in sql if query.startswith(f"SELECT data FROM objects WHERE kind='{kind}'")]
+                    self.assertTrue(reads, (kind, sql))
+                    self.assertTrue(all(' AND id=' in query for query in reads), reads)
+
     def test_alias_union_preserves_immutable_version_and_general_commands_are_unsupported(self):
         before = self.service.store.list('tool-package-version')
         for name in ('origin-one', 'origin-two'):
@@ -383,7 +412,8 @@ class ToolConfigurationContract(unittest.TestCase):
         # Import before instrumentation: module loading itself is not guidance I/O.
         from studio_worker.tools.guidance_state import guidance_state
         from studio_worker.server import mcp_tool_call
-        with patch.object(ToolConfigurations, 'status', side_effect=AssertionError('No runtime validation')), patch.object(ToolConfigurations, 'read', side_effect=AssertionError('No skill body')), patch.object(ToolConfigurations, 'execute', side_effect=AssertionError('No execution')), patch.object(Path, 'stat', side_effect=AssertionError('No stat')), patch.object(Path, 'open', side_effect=AssertionError('No open')), patch.object(Path, 'read_text', side_effect=AssertionError('No guide text')), patch.object(Path, 'read_bytes', side_effect=AssertionError('No guide bytes')), patch.object(Path, 'resolve', side_effect=AssertionError('No filesystem resolution')):
+        # Acquire the WSL 1 SQLite file lock before checking for guidance file access.
+        with self.service.store.database_access(), patch.object(ToolConfigurations, 'status', side_effect=AssertionError('No runtime validation')), patch.object(ToolConfigurations, 'read', side_effect=AssertionError('No skill body')), patch.object(ToolConfigurations, 'execute', side_effect=AssertionError('No execution')), patch.object(Path, 'stat', side_effect=AssertionError('No stat')), patch.object(Path, 'open', side_effect=AssertionError('No open')), patch.object(Path, 'read_text', side_effect=AssertionError('No guide text')), patch.object(Path, 'read_bytes', side_effect=AssertionError('No guide bytes')), patch.object(Path, 'resolve', side_effect=AssertionError('No filesystem resolution')):
             metadata = dispatch(self.service, 'POST', '/api/tool-guidance/state', {}, admin=True)
         self.assertEqual(len(metadata['configurations']), 1)
         self.assertEqual(metadata['configurations'][0]['configuration_id'], record['id'])

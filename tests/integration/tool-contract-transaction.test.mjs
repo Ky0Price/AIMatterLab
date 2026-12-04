@@ -5,11 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {syncToolContracts} from "../../scripts/sync-tool-contracts.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const canonical=fs.readFileSync(new URL("../../contracts/tools/engine-contracts.json",import.meta.url));
 const packageSchema=fs.readFileSync(new URL("../../contracts/tools/tool-package.schema.json",import.meta.url));
-const packageValidator=fs.readFileSync(new URL("../../contracts/tools/tool-package.mjs",import.meta.url));
-const aimlabToolsContract=fs.readFileSync(new URL("../../contracts/tools/aimlab-tools.mjs",import.meta.url));
 const workerReference=fs.readFileSync(new URL("../../installation/examples/worker-smoke.py",import.meta.url));
 
 function temporary(t){
@@ -26,8 +25,6 @@ test('multi-resource synchronization stages files and rolls a failed update back
  put(root,'contracts/tools/tool-package.schema.json',packageSchema);
  put(root,'contracts/workflows/roadmap.schema.json',fs.readFileSync(new URL('../../contracts/workflows/roadmap.schema.json',import.meta.url)));
  put(root,'contracts/workflows/task-draft.schema.json',fs.readFileSync(new URL('../../contracts/workflows/task-draft.schema.json',import.meta.url)));
- put(root,'contracts/tools/tool-package.mjs',packageValidator);
- put(root,'contracts/tools/aimlab-tools.mjs',aimlabToolsContract);
  put(root,'installation/examples/worker-smoke.py',workerReference);
  const target=put(root,'backend/worker/studio_worker/engine_contracts.json','{"old":true}');
  let renames=0;
@@ -42,3 +39,29 @@ test('multi-resource synchronization stages files and rolls a failed update back
  assert.equal(syncToolContracts({root,check:true}).status,'current');
  assert.equal(fs.readFileSync(target).equals(canonical),true);
 });
+
+test('33d151fd: a failure at any generated contract replacement restores each prior file and removes new files',t=>checkGenerated(({integer,pick,index})=>{
+ const root=temporary(t);
+ put(root,'contracts/tools/engine-contracts.json',canonical);
+ put(root,'contracts/tools/tool-package.schema.json',packageSchema);
+ put(root,'installation/examples/worker-smoke.py',workerReference);
+ for(const name of ['roadmap','task-draft']){
+  put(root,`contracts/workflows/${name}.schema.json`,fs.readFileSync(new URL(`../../contracts/workflows/${name}.schema.json`,import.meta.url)));
+ }
+ const files=syncToolContracts({root}).resources.map(({resource})=>path.join(root,resource));
+ const prior=files.map((file,i)=>{
+  if(pick([true,false])){fs.unlinkSync(file);return null;}
+  const bytes=Buffer.from(`previous ${index}/${i} 结果`);fs.writeFileSync(file,bytes);return bytes;
+ });
+ const stop=integer(1,files.length);let replacements=0;
+ assert.throws(()=>syncToolContracts({root},{rename(from,to){
+  if(++replacements===stop)throw Error('injected replacement fault');
+  fs.renameSync(from,to);
+ }}),/injected replacement fault/);
+ for(const [i,file] of files.entries()){
+  if(prior[i])assert.deepEqual(fs.readFileSync(file),prior[i]);else assert.equal(fs.existsSync(file),false);
+  assert(fs.readdirSync(path.dirname(file)).every(name=>!name.endsWith('.tmp')&&!name.endsWith('.restore')));
+ }
+ assert.equal(syncToolContracts({root}).status,'updated');
+ assert.equal(syncToolContracts({root,check:true}).status,'current');
+}));

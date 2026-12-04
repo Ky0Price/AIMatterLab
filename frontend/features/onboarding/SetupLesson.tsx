@@ -20,11 +20,11 @@ export default function SetupLesson({lesson,page,english,showFocus,onDismiss,onR
     <div className="lesson-controls" role="group" aria-label={languageText(english,'引导课节')}>
       <span className="lesson-progress" data-testid="setup-lesson-progress">{progress}</span>
       <Tooltip asChild content={heading}><span className="lesson-goal" title={heading} tabIndex={0}>{heading}</span></Tooltip>
-      <Tooltip asChild content={highlight}><button ref={rehighlight} type="button" className="setup-help lesson-highlight" data-testid="setup-lesson-rehighlight"
+      <Tooltip asChild content={highlight}><button data-control="quiet" ref={rehighlight} type="button" className="setup-help lesson-highlight" data-testid="setup-lesson-rehighlight"
         aria-label={highlight} onClick={()=>{setHighlightAttempt(attempt=>attempt+1);onRehighlight();}}>
         <Scan size={15} aria-hidden="true"/><span>{highlight}</span>
       </button></Tooltip>
-      <Tooltip asChild content={back}><button type="button" className="setup-help lesson-return" data-testid="setup-lesson" data-lesson={lesson.destination}
+      <Tooltip asChild content={back}><button data-control="navigation" type="button" className="setup-help lesson-return" data-testid="setup-lesson" data-lesson={lesson.destination}
         aria-label={back} onClick={onReturn}>
         <ArrowUpLeft size={15} aria-hidden="true"/><span>{back}</span>
       </button></Tooltip>

@@ -1,4 +1,4 @@
-import {analyzeRoadmap,resolveRoadmapInput,type WorkflowRoadmap,type RoadmapPort,type RoadmapFinding} from '../../../contracts/workflows/roadmap.mjs';
+import {analyzeRoadmap,resolveRoadmapInput,withRoadmapPrerequisites,type WorkflowRoadmap,type RoadmapPort,type RoadmapFinding} from '../../../contracts/workflows/roadmap.mjs';
 import {t} from '../../ui/i18n';
 import type {ToolGroupCompiled,ToolGroupRecord} from '../../../contracts/dto/tools';
 import {caption,distinguish,type Caption} from './roadmap-caption';
@@ -22,12 +22,15 @@ const messages:Record<RoadmapFinding['code'],string>={
  no_outputs:'待定义目标产物',input_needed:'待提供',ambiguous_file:'有同名文件，需指定来源',confirm:'待确认',no_source:'缺少来源',unused_input:'未连到目标产物',unused_step:'未连到目标产物',unused_resource:'未关联到端口或目标',
 };
 export type GraphNode={
+ offersPostprocessor?:boolean;
+ evidence?:import('./roadmap-tool-evidence').ToolEvidence;
  key:string;kind:'input'|'step'|'output'|'missing';label:string;caption:Caption;subtitle:string;issues:string[];notes:string[];
  x:number;y:number;width:number;height:number;column:number;inputs:RoadmapPort[];outputs:RoadmapPort[];
  field?:string;confirm?:boolean;requirements?:string[];outputPitch?:number;
  runtime?:Partial<Record<'top'|'bottom',{id:string;label:string;caption:Caption}>>;
+ components?:{id:string;label:string;role:string;caption:Caption}[];
 };
-export interface GraphEdge {from:string;to:string;resource:string;path:string}
+export type GraphEdge={from:string;to:string;path:string}&({kind:'data';resource:string}|{kind:'order';label:string});
 export interface RoadmapDrawing {
  nodes:GraphNode[];edges:GraphEdge[];handoffs:{resource:string;caption:Caption;from:string;x:number;y:number}[];width:number;height:number;
  labels:Map<string,string>;formats:Map<string,string>;requirements:Map<string,string[]>;findings:string[];goalCount:number;
@@ -44,6 +47,7 @@ export function layoutRoadmap(plan:WorkflowRoadmap,parameters:Record<string,unkn
  const {depths,goals,findings:allFindings}=analyzeRoadmap(plan,parameters);
  const findings=source==='group'?[]:source==='legacy'?allFindings.filter(item=>item.code==='no_outputs'||item.code==='input_needed'):allFindings;
  const labels=new Map(plan.resources.map(item=>[item.id,item.label]));
+ const stepLabels=new Map(plan.steps.map(step=>[step.id,step.label]));
  const formats=new Map(plan.resources.map(item=>[item.id,item.format||'']));
  const requirements=new Map(plan.resources.map(item=>[item.id,item.requirements||[]]));
  const resourceById=new Map(plan.resources.map(item=>[item.id,item]));
@@ -83,17 +87,22 @@ export function layoutRoadmap(plan:WorkflowRoadmap,parameters:Record<string,unkn
    const display=step.runtime_labels?.[side],label=display?.label||id;
    runtime[side]={id,label,caption:caption(label,display?.short_label,id,t('运行组件'))};
   }
-  const modules=Object.values(runtime);distinguish(modules.map(m=>m.caption));
+  const components=step.components?.map(item=>({...item,label:item.label||item.id,
+   caption:caption(item.label||item.id,item.short_label,item.id,t('运行组件'))}));
+  const modules=[...Object.values(runtime),...(components||[])];distinguish(modules.map(m=>m.caption));
   // Handoff names need separate tracks only on the side that carries them.
   const outputPitch=Math.max(18,...step.outputs.filter(p=>consumed.has(p.resource)&&!final.has(p.resource)).map(p=>resourceNames.get(p.resource)!.lines.length*14+10));
   const portHeight=Math.max((step.inputs.length-1)*14,(step.outputs.length-1)*outputPitch)+18;
-  nodes.push({key:'step:'+step.id,kind:'step',label:step.label,caption:name,subtitle:step.tool,issues:notesFor(step.id,true),notes:[],
-   x:0,y:0,width:Math.max(94,name.width+55,...modules.map(m=>m.caption.width*.8+28)),height:Math.max(44,name.lines.length*19+16,portHeight),
-   column:depths[step.id],inputs:step.inputs,outputs:step.outputs,outputPitch,runtime:modules.length?runtime:undefined});
+  const prerequisites=step.depends_on?.map(id=>stepLabels.get(id)||id);
+  nodes.push({key:'step:'+step.id,kind:'step',label:step.label,caption:name,subtitle:step.tool,issues:notesFor(step.id,true),
+   notes:prerequisites?.length?[t('先决步骤')+' · '+prerequisites.join('、')]:[],
+   x:0,y:0,width:Math.max(source==='task'?150:94,name.width+55,...modules.map(m=>m.caption.width*.8+28)),height:Math.max(44,name.lines.length*19+16,portHeight)+(source==='task'?18:0),
+   column:depths[step.id],inputs:step.inputs,outputs:step.outputs,outputPitch,runtime:Object.keys(runtime).length?runtime:undefined,components});
  });
  plan.outputs.forEach(id=>boundary(id,'output',finalColumn));
  const columns=Array.from({length:finalColumn+1},(_,index)=>nodes.filter(node=>node.column===index));
- const blockHeight=(node:GraphNode)=>node.height+companionHeight(node.runtime?.top?.caption)+companionHeight(node.runtime?.bottom?.caption);
+ const blockHeight=(node:GraphNode)=>node.height+companionHeight(node.runtime?.top?.caption)+companionHeight(node.runtime?.bottom?.caption)
+  +(node.components||[]).reduce((height,item)=>height+companionHeight(item.caption),0);
  const gapY=15;
  const heights=columns.map(column=>column.reduce((sum,node)=>sum+blockHeight(node)+gapY,0)-gapY);
  const contentHeight=Math.max(68,...heights);
@@ -104,16 +113,19 @@ export function layoutRoadmap(plan:WorkflowRoadmap,parameters:Record<string,unkn
  }
  const links=nodes.flatMap(node=>{
   const ports=node.kind==='output'?[{resource:node.key.slice(7)}]:node.inputs;
-  return ports.flatMap((port,index)=>{const source=sources.get(port.resource);return source?[{source,node,index,resource:port.resource}]:[];});
+  return ports.flatMap((port,index)=>{const source=sources.get(port.resource);return source?[{source,node,index,resource:port.resource,key:port.resource}]:[];});
  });
+ const stepNodes=new Map(nodes.filter(node=>node.kind==='step').map(node=>[node.key.slice(5),node]));
+ const ordering=plan.steps.flatMap(step=>(step.depends_on||[]).map(id=>({source:{node:stepNodes.get(id)!,index:0},
+  node:stepNodes.get(step.id)!,index:0,resource:undefined,key:'order:'+id+':'+step.id})));
  // Long handoffs travel above intervening boxes, including their runtime annotations.
  const lanes=new Map<string,number>(),departures=columns.map(()=>new Set<string>()),arrivals=columns.map(()=>new Set<string>());
  const named=columns.map(()=>new Set<string>());
- for(const {source,node,resource} of links){
-  if(source.node.kind==='step'&&!final.has(resource))named[source.node.column].add(resource);
+ for(const {source,node,resource,key} of [...links,...ordering]){
+  if(resource&&source.node.kind==='step'&&!final.has(resource))named[source.node.column].add(resource);
   if(node.column-source.node.column<=1)continue;
-  if(!lanes.has(resource))lanes.set(resource,lanes.size);
-  departures[source.node.column].add(resource);arrivals[node.column].add(resource);
+  if(!lanes.has(key))lanes.set(key,lanes.size);
+  departures[source.node.column].add(key);arrivals[node.column].add(key);
  }
  const tracks=named.map(ids=>ids.size?Math.max(...[...ids].map(id=>resourceNames.get(id)!.width*.8))+16:0);
  const overhead=lanes.size?8+lanes.size*10:0;
@@ -134,28 +146,39 @@ export function layoutRoadmap(plan:WorkflowRoadmap,parameters:Record<string,unkn
   const {node,index}=sources.get(resource)!,name=resourceNames.get(resource)!;
   handoffs.push({from:node.key,resource,caption:name,x:node.x+node.width+tracks[node.column]/2,y:node.y+portY(node,'outputs',index)});
  }
- const edges=links.map(({source,node,index,resource})=>{
-  const from=source.node,ax=from.x+from.width,ay=from.y+(from.kind==='step'?portY(from,'outputs',source.index):from.height/2);
-  const bx=node.x-4,by=node.y+(node.kind==='step'?portY(node,'inputs',index):node.height/2);
+ const edges:GraphEdge[]=[...links,...ordering].map(({source,node,index,resource,key})=>{
+  const from=source.node,ax=from.x+from.width,ay=from.y+(resource?(from.kind==='step'?portY(from,'outputs',source.index):from.height/2):5);
+  const bx=node.x-4,by=node.y+(resource?(node.kind==='step'?portY(node,'inputs',index):node.height/2):5);
   const start=ax+tracks[from.column],mid=(start+bx)/2;
   let path='M '+point(ax,ay)+' H '+start+' C '+point(mid,ay)+' '+point(mid,by)+' '+point(bx,by);
   if(node.column-from.column>1){
-   const lane=8+lanes.get(resource)!*10;
-   const leave=start+12+[...departures[from.column]].indexOf(resource)*8;
-   const enter=bx-12-[...arrivals[node.column]].indexOf(resource)*8;
+   const lane=8+lanes.get(key)!*10;
+   const leave=start+12+[...departures[from.column]].indexOf(key)*8;
+   const enter=bx-12-[...arrivals[node.column]].indexOf(key)*8;
    path='M '+point(ax,ay)+' H '+(leave-5)+' Q '+point(leave,ay)+' '+point(leave,ay-5)+' V '+(lane+5)+' Q '+point(leave,lane)+' '+point(leave+5,lane)+' H '+(enter-5)+' Q '+point(enter,lane)+' '+point(enter,lane+5)+' V '+(by-5)+' Q '+point(enter,by)+' '+point(enter+5,by)+' H '+bx;
   }
-  return {from:from.key,to:node.key,resource,path};
+  return {from:from.key,to:node.key,path,...(resource?{kind:'data',resource} as const:{kind:'order',label:t('先决步骤')+' · '+from.label+' → '+node.label} as const)};
  });
- const stepLabels=new Map(plan.steps.map(step=>[step.id,step.label]));
  const descriptions=findings.map(item=>[item.resource?labels.get(item.resource):item.step?stepLabels.get(item.step):'',t(messages[item.code])].filter(Boolean).join(' · '));
  return {nodes,edges,handoffs,labels,formats,requirements,findings:descriptions,goalCount:plan.outputs.length,width:Math.max(110,right+12),height:contentHeight+overhead+24};
 }
 
 // A frozen group already has resolved bindings. Project those exact ports, keeping
 // defaults, literals and ordering-only dependencies distinct from produced artifacts.
-export function layoutFrozenGroup(group:ToolGroupCompiled):RoadmapDrawing{
+function groupPrerequisites(definitionText?:string):Map<string,string[]>{
+ if(!definitionText)return new Map();
+ const definition=JSON.parse(definitionText) as {steps:{id:string;depends_on?:string[]}[]};
+ return new Map(definition.steps.map(step=>[step.id,step.depends_on||[]]));
+}
+
+export function withFrozenGroupPrerequisites(plan:WorkflowRoadmap,group?:ToolGroupRecord):WorkflowRoadmap{
+ if(!group?.definition_text||plan.tool_group?.id!==group.id||plan.tool_group.version!==group.version)return plan;
+ return withRoadmapPrerequisites(plan,group.definition.steps);
+}
+
+export function layoutFrozenGroup(group:ToolGroupCompiled,definitionText?:string):RoadmapDrawing{
  const plan:WorkflowRoadmap={schema_version:1,resources:[],inputs:[],steps:[],outputs:[]};
+ const prerequisites=groupPrerequisites(definitionText);
  const notes=new Map<string,string[]>(),roles=new Map<string,string>();
  function resource(label:string,format?:string,short?:string){
   const id='r'+plan.resources.length;plan.resources.push({id,label,format,short_label:short&&short.length<=16?short:undefined});return id;
@@ -176,10 +199,10 @@ export function layoutFrozenGroup(group:ToolGroupCompiled):RoadmapDrawing{
    }
    return {port,resource:id};
   });
-  const orderOnly=step.depends_on.filter(id=>!incoming.has(id));
-  notes.set('step:'+step.id,[step.package_version,...(orderOnly.length?[t('先决步骤')+' · '+orderOnly.join(', ')]:[])]);
+  const depends_on=prerequisites.get(step.id)||step.depends_on.filter(id=>!incoming.has(id));
+  notes.set('step:'+step.id,[step.package_version]);
   const tool=step.tool_id+' / '+step.function_id;
-  plan.steps.push({id:step.id,tool,label:step.id+' · '+tool,short_label:step.id.length<=16?step.id:undefined,inputs,
+  plan.steps.push({id:step.id,tool,label:step.id+' · '+tool,short_label:step.id.length<=16?step.id:undefined,inputs,depends_on,
    outputs:[...outputPorts.get(step.id)!].map(([port,id])=>({port,resource:id}))});
  }
  const aliases=new Map<string,string[]>();

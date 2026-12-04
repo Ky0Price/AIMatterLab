@@ -6,7 +6,7 @@ export function missingRollout(error){return error?.code==='STUDIO_CODEX_ROLLOUT
 function anchor(records,provider,threadId){
  const conversation=records.conversation(provider,threadId),task=records.bound(provider,threadId);
  if(!conversation||records.deleted(provider,threadId))throw Error('A saved current conversation is required');
- if(records.tasks().filter(value=>value.provider===provider&&value.threadId===threadId).length>1)throw Error('Multiple workflows require an explicit migration');
+ if(records.ownedTasks(provider,threadId).length>1)throw Error('Multiple workflows require an explicit migration');
  if(task&&['validating','submitting','unknown'].includes(task.execution?.phase))throw Error('Reconcile the existing execution request before rebuilding its conversation connection');
  return {conversation:structuredClone(conversation),task:task?structuredClone(task):null};
 }

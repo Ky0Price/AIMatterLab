@@ -49,7 +49,7 @@ async function probeDshPolicy(tools,{workflow=false,connected=true}={}){
   const request=JSON.parse(options.body);
   mcpCalls.push(request);
   assert.equal(request.method,'tools/list');
-  return Response.json({result:{tools:structuredClone(tools)}});
+  return Response.json({jsonrpc:'2.0',id:request.id,result:{tools:structuredClone(tools)}});
  };
  try{
   const ctx={

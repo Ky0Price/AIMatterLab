@@ -13,6 +13,7 @@ import {SelectedManagedGuidance} from "../../agent/skills/selected-managed-guida
 import {resolveReadPolicy} from "../../agent/skills/read-policy.mjs";
 import {managedToolSkillContext} from "../../agent/skills/managed-tool-context.mjs";
 import {bindResourceToolDefinition,functionToolId} from "../../backend/main/compute/resource-tool-definition.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex'),nullFile=process.platform==='win32'?'NUL':'/dev/null';
 const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('GIT_')&&key!=='NODE_OPTIONS')),GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:nullFile,GIT_TERMINAL_PROMPT:'0'};
@@ -75,6 +76,30 @@ test('a selected immutable package advertises its exact command and can bind a c
  assert.throws(()=>bindResourceToolDefinition(binding.record,selectedDefinition,{...draft,source:{...draft.source,commit:'f'.repeat(40)}}),/exact Git commit/);
  guidance.clear(scope.provider,scope.threadId);
  assert.throws(binding.check,/current conversation/);
+}));
+
+test('754d6402: multi-function resource definitions retain only the chosen function and its typed parameters',()=>checkGenerated(({integer,pick,index})=>{
+ const packageId=`fixture-${index}`,functions=['run.alpha','run.beta'],selected=pick(functions),sibling=functions.find(id=>id!==selected);
+ const version='a'.repeat(64),commit='b'.repeat(40),temperature=integer(80,800),steps=integer(1,4000);
+ const filename=id=>id.split('.').at(-1)+'.py';
+ const selectedInputs=[{id:'steps',type:'integer',required:true},{id:'temperature',type:'number',required:false,default:temperature}];
+ const record={immutable:true,package_id:packageId,package_version:version,source_commit:commit,manifest_sha256:'c'.repeat(64),
+  files:functions.map((id,i)=>({path:'src/'+filename(id),kind:'file',sha256:String(i+1).repeat(64),git_object:String(i+5).repeat(40)})),
+  manifest:{repository:{path:'src'},functions:functions.map(id=>({id,entrypoint:'src/'+filename(id),inputs:[],
+   outputs:[{id:'output',type:'file',format:'json'}],parameters:id===selected?selectedInputs:[],
+   operation:{command:['{python}','{entrypoint}',...id===selected?['{steps}','{temperature}']:[],'{output}']},tests:[`case-${id}`]})),
+   tests:{cases:functions.map(id=>({id:`case-${id}`,function_id:id,expected_outputs:[{path:'result.json',format:'json'}]}))}}};
+ const selection={package_ref:`receipt-${index}`,function_id:selected,test_case_id:`case-${selected}`};
+ const draft={id:packageId+'--'+selected.replace('.','-'),source:{kind:'git',commit,executable:filename(selected)},interpreter:'python',
+  argv:['{param:steps}','{param:temperature}','{output:output}'],inputs:{},outputs:{output:{filename:'result.json',format:'json'}},
+  test:{parameters:{steps,temperature:temperature+1},outputs:{output:{json_keys:['value']}}}};
+ const receipt=bindResourceToolDefinition(record,selection,draft);
+ assert.equal(receipt.function_id,selected);
+ assert.equal(receipt.entrypoint_git_object,record.files[functions.indexOf(selected)].git_object);
+ assert.deepEqual(receipt.parameter_specs,{steps:{type:'integer',required:true},temperature:{type:'number',required:false,default:temperature}});
+ assert.throws(()=>bindResourceToolDefinition(record,selection,{...draft,id:packageId}),/function-scoped tool ID/);
+ assert.throws(()=>bindResourceToolDefinition(record,{...selection,test_case_id:`case-${sibling}`},draft),/belonging/);
+ assert.throws(()=>bindResourceToolDefinition(record,selection,{...draft,test:{...draft.test,parameters:{steps:steps+.5}}}),/parameter type differs/);
 }));
 
 test('multi-function packages require distinct function-scoped IDs, preserve parameter contracts, and emit cross-platform Git blob OIDs',()=>fixture(async h=>{
@@ -160,6 +185,80 @@ test('Windows long-path snapshots support registration, relocation and retained 
  const moved=path.join(h.root,'moved',id+'-package');fs.mkdirSync(path.dirname(moved));fs.cpSync(packageRoot,moved,{recursive:true});const relocated=registry.relocate({package_id:id,expected_revision:1,package_root:moved});assert.equal(relocated.package_version,first.package_version);assert.equal(relocated.snapshot_root,first.snapshot_root);assert.deepEqual(registry.inspect({package_root:first.snapshot_root}).files,first.files);
  const movedRepo=path.join(moved,h.manifest.repository.path);write(path.join(movedRepo,'src/main.py'),'# inert updated long-path version; never execute\n');git(movedRepo,['add','.']);git(movedRepo,['commit','-m','Long path version fixture']);h.manifest.repository.commit=git(movedRepo,['rev-parse','HEAD']).trim();write(path.join(moved,'tool.json'),JSON.stringify(h.manifest,null,2)+'\n');
  const updated=registry.update({package_id:id,expected_revision:2,package_root:moved});assert.notEqual(updated.package_version,first.package_version);assert.equal(updated.versions.length,2);const old=registry.read({package_id:id,package_version:first.package_version});assert.equal(old.snapshot_root,first.snapshot_root);assert.equal(registry.inspect({package_root:old.snapshot_root}).source_commit,first.source_commit);assert.equal(fs.readFileSync(path.join(old.snapshot_root,h.manifest.repository.path,'src/main.py'),'utf8'),'# inert version one; never execute\n');assert.equal(registry.read({package_id:id}).package_version,updated.package_version);assert.equal(sha(fs.readFileSync(path.join(repo,'.git/config'))),before.config);assert.equal(sha(fs.readFileSync(path.join(repo,'.git/index'))),before.index);
+}));
+
+test('46310245: rerouting an unchanged package from a short source always reuses its deeply nested Windows snapshot',{
+ skip:process.platform!=='win32',timeout:120_000,
+},()=>fixture(async h=>{
+ const id=h.manifest.id;
+ const tail=path.join('versions',id,'0'.repeat(64),id+'-package',h.manifest.repository.path,'.git','objects','info');
+ const length=265-tail.length-1,prefix=path.join(h.root,'long-store-');
+ assert(length>prefix.length);
+ const registry=createToolPackageRegistry({catalog:h.catalog,storeRoot:prefix+'x'.repeat(length-prefix.length)});
+ const original=registry.register({package_root:h.packageRoot});
+ const snapshot=path.join(original.snapshot_root,h.manifest.repository.path,'.git','objects','info');assert.equal(snapshot.length,265);
+ const roots=['short','relocated-workspace','archived-definition-location'].map(name=>{
+  const file=path.join(h.root,name,`${id}-package`);fs.mkdirSync(path.dirname(file));fs.cpSync(h.packageRoot,file,{recursive:true});return file;
+ });
+ let current=original;const checked=new Map();
+ await checkGenerated(({pick})=>{
+  const root=pick(roots);
+  if(!checked.has(root)){
+   current=registry.relocate({package_id:id,expected_revision:current.revision,package_root:root});checked.set(root,current);
+  }
+  const receipt=checked.get(root),selected=pick(original.files.filter(item=>item.kind==='file'));
+  assert.equal(receipt.package_version,original.package_version);assert.equal(receipt.snapshot_root,original.snapshot_root);
+  assert.equal(receipt.source_commit,original.source_commit);
+  assert.equal(receipt.installation.status,'not_run');assert.equal(receipt.tests.status,'not_run');
+  assert.equal(receipt.versions.length,1);assert.equal(receipt.package_root,root);
+  assert((registry.read({package_id:id}).package_roots).includes(root));
+  const relative=selected.path.split('/');
+  assert.deepEqual(fs.readFileSync(path.join(root,...relative)),fs.readFileSync(path.join(receipt.snapshot_root,...relative)));
+ });
+}));
+
+test('deep Windows staging preserves the source commit, resource bytes and retained snapshot on registration and relocation',{
+ skip:process.platform!=='win32',timeout:120_000,
+},()=>fixture(async h=>{
+ const original=h.registry.inspect({package_root:h.packageRoot});
+ const originalGit=Object.fromEntries(['config','index','HEAD'].map(name=>[name,fs.readFileSync(path.join(h.repo,'.git',name))]));
+ const moved=path.join(h.root,'moved-source','atlas-package');
+ fs.mkdirSync(path.dirname(moved));fs.cpSync(h.packageRoot,moved,{recursive:true});
+ const checked=new Map();
+ await checkGenerated(({pick})=>{
+  const depth=pick([248,275,310]);
+  const name=`deep-${depth}`;
+  if(!checked.has(depth)){
+   const prefix=path.join(h.root,name,'store-');
+   const tail=path.join('staging','0'.repeat(36),'atlas-package',h.manifest.repository.path);
+   const storeRoot=prefix+'x'.repeat(depth-prefix.length-tail.length-1);
+   assert.equal(path.join(storeRoot,tail).length,depth);
+   const catalog=new Catalog(path.join(h.root,`catalog-${depth}`)),registry=createToolPackageRegistry({catalog,storeRoot});
+   try{
+    const registered=registry.register({package_root:h.packageRoot});
+    const snapshot=path.join(registered.snapshot_root,h.manifest.repository.path);
+    assert.equal(fs.readFileSync(path.join(snapshot,'.git','HEAD'),'utf8').trim(),original.source_commit);
+    assert(!fs.existsSync(path.join(snapshot,'.git','objects','info','alternates')));
+    assert(fs.readdirSync(path.join(storeRoot,'staging')).length===0);
+    const relocated=registry.relocate({package_id:original.package_id,expected_revision:1,package_root:moved});
+    assert.deepEqual(registry.read({package_id:original.package_id}),relocated);
+    const readback=path.join(h.root,`readback-${depth}`,'atlas-package');
+    fs.mkdirSync(path.dirname(readback));fs.cpSync(registered.snapshot_root,readback,{recursive:true,verbatimSymlinks:true});
+    assert.deepEqual(registry.inspect({package_root:readback}),original);
+    checked.set(depth,{registered,relocated});
+   }finally{catalog.db.close();}
+  }
+  const {registered,relocated}=checked.get(depth);
+  for(const record of [registered,relocated]){
+   assert.equal(record.source_commit,original.source_commit);
+   assert.equal(record.package_version,original.package_version);
+   assert.deepEqual(record.files,original.files);
+   assert.equal(record.snapshot_root,registered.snapshot_root);
+  }
+  const file=pick(original.files);
+  assert.equal(sha(fs.readFileSync(path.join(relocated.snapshot_root,file.path))),file.sha256);
+  for(const [key,bytes] of Object.entries(originalGit))assert.deepEqual(fs.readFileSync(path.join(h.repo,'.git',key)),bytes);
+ });
 }));
 
 test('full package relocation preserves version identity and snapshots while list/read never read guidance bodies',()=>fixture(h=>{

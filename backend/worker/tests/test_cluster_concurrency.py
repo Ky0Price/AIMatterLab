@@ -15,6 +15,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from studio_worker.compute.cluster import Clusters, PlanningAdapter
 from studio_worker.compute.service import Service
+from studio_worker.infrastructure.run_state import RunIdempotencyConflict, RunRevisionConflict
+from studio_worker.server import dispatch, mcp_tool_call
 
 
 def payload(script):
@@ -79,6 +81,31 @@ class ClusterConcurrentState(unittest.TestCase):
         self.cluster.submit(identifier)
         return identifier
 
+    def test_observations_and_mcp_submission_use_exact_extended_revision(self):
+        maximum = (1 << 53) - 1
+        for offset in (0, 1, 99, 10**24):
+            with self.subTest(offset=offset):
+                identifier = self.ready(f'extended-{offset}')
+                run = self.cluster.raw(identifier)
+                self.service.store.put('cluster-run', {**run, 'action_revision': maximum+1+offset})
+                status = dispatch(self.service, 'POST', '/api/cluster/observation', {'run_id': identifier}, True)
+                self.assertEqual(status['action_revision'], f'r:{offset}')
+                story = {item['id']: item for item in dispatch(self.service, 'GET', '/api/cluster-runs', {}, True)}
+                self.assertEqual(story[identifier]['action_revision'], status['action_revision'])
+                request = {'name': 'submit_cluster_run', 'arguments': {'run_id': identifier}}
+                for invalid in ({}, {'expected_revision': maximum}, {'expected_revision': f'r:{offset+1}'}):
+                    rejected = mcp_tool_call(self.service, {**request, 'arguments': {**request['arguments'], **invalid}})
+                    receipt = json.loads(rejected['content'][0]['text'])
+                    self.assertEqual((receipt['code'], receipt['operation_state']), ('run_revision_conflict', 'not_started'))
+                self.assertEqual(self.cluster.raw(identifier)['status'], 'ready')
+                if offset == 10**24:
+                    result = mcp_tool_call(self.service, {**request, 'arguments': {
+                        **request['arguments'], 'expected_revision': status['action_revision'],
+                    }})
+                    self.assertFalse(result['isError'])
+                    self.assertEqual(self.cluster.raw(identifier)['status'], 'queued')
+
+
     def synchronized_archive(self):
         original = self.cluster.archive
         barrier = threading.Barrier(2)
@@ -110,14 +137,43 @@ class ClusterConcurrentState(unittest.TestCase):
         identifier = self.ready()
         original = self.cluster.raw(identifier)
         self.synchronized_archive()
+        request = {'run_id': identifier, 'expected_revision': original['action_revision']}
+        def submit(_):
+            return dispatch(self.service, 'POST', '/api/cluster/submit', request, True)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            list(pool.map(self.cluster.submit, [identifier, identifier]))
+            list(pool.map(submit, range(2)))
         self.assertEqual(sum(data is not None for _, data in self.calls), 1)
         self.assertEqual(self.cluster.submit(identifier)['status'], 'queued')
         current = self.cluster.raw(identifier)
         self.assertEqual(current['nonce'], original['nonce'])
         self.assertEqual(current['idempotency_key'], original['idempotency_key'])
         self.assertEqual(len(self.calls), 1)
+
+    def test_same_parent_cluster_revisions_conflict_but_exact_retry_reuses_the_child(self):
+        identifier = self.ready()
+        revision = self.cluster.run(identifier)['action_revision']
+        requests = [{'name': name, 'idempotency_key': name} for name in ('first', 'second')]
+        def revise(changes):
+            return dispatch(self.service, 'POST', '/api/cluster/revise',
+                            {'run_id': identifier, 'expected_revision': revision, 'changes': changes}, True)
+        def edit(changes):
+            try:
+                return changes, revise(changes)
+            except RunRevisionConflict:
+                return changes, None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            replies = list(pool.map(edit, requests))
+        succeeded = [(changes, row) for changes, row in replies if row is not None]
+        self.assertEqual(len(succeeded), 1)
+        changes, child = succeeded[0]
+        self.assertEqual(revise(changes)['id'], child['id'])
+        with self.assertRaises(RunIdempotencyConflict):
+            revise({**changes, 'name': 'changed content'})
+        self.assertEqual(self.cluster.raw(identifier)['superseded_by'], child['id'])
+        self.assertEqual(len(self.service.store.list('cluster-run')), 2)
+        other_parent = self.ready('other-parent')
+        with self.assertRaises(RunIdempotencyConflict):
+            self.cluster.revise(other_parent, changes)
 
     def test_archive_failure_preserves_ready_without_dispatch_or_reservation(self):
         identifier = self.ready()
@@ -367,6 +423,7 @@ class ClusterConcurrentState(unittest.TestCase):
 
     def test_concurrent_cancel_dispatches_one_command_and_retains_the_original_request(self):
         identifier = self.submitted()
+        original_revision = self.cluster.run(identifier)['action_revision']
         entered, release = threading.Event(), threading.Event()
         def waiting(script, data):
             if script == 'bkill 123':
@@ -376,10 +433,10 @@ class ClusterConcurrentState(unittest.TestCase):
             return reply(job_id='123',scheduler_state='RUN',identity_verified=True)
         self.callback = waiting
         with ThreadPoolExecutor(max_workers=1) as pool:
-            first = pool.submit(self.cluster.cancel,identifier)
+            first = pool.submit(self.cluster.cancel, identifier, expected_revision=original_revision)
             try:
                 self.assertTrue(entered.wait(5))
-                pending = self.cluster.cancel(identifier)
+                pending = self.cluster.cancel(identifier, expected_revision=original_revision)
                 self.assertTrue(pending['cancel_requested'])
                 self.assertIsNone(pending['cancellation']['signal_sent'])
             finally:
@@ -388,6 +445,48 @@ class ClusterConcurrentState(unittest.TestCase):
         self.assertEqual([script for script,_ in self.calls].count('bkill 123'),1)
         self.assertEqual(result['cancellation']['requested_at'],pending['cancellation']['requested_at'])
         self.assertIs(result['cancellation']['signal_sent'],True)
+
+    def test_stale_cancel_from_mcp_is_blocked_and_lost_signal_reply_cannot_be_replayed(self):
+        identifier = self.submitted()
+        queued = self.cluster.run(identifier)
+        running = self.cluster.poll(identifier)
+        self.assertGreater(running['action_revision'], queued['action_revision'])
+        self.assertEqual(self.cluster.poll(identifier)['action_revision'], running['action_revision'])
+        stale = {'run_id': identifier, 'expected_revision': queued['action_revision']}
+        result = mcp_tool_call(self.service, {'name': 'cancel_cluster_run', 'arguments': stale})
+        failure = json.loads(result['content'][0]['text'])
+        self.assertEqual((failure['code'], failure['operation_state']), ('run_revision_conflict', 'not_started'))
+        self.assertFalse(self.cluster.raw(identifier).get('cancel_requested'))
+
+        def lost(script, data):
+            if script == 'bkill 123':
+                raise ConnectionError('reply lost')
+            return reply(job_id='123', scheduler_state='RUN', identity_verified=True)
+
+        self.callback = lost
+        current = {'run_id': identifier, 'expected_revision': running['action_revision']}
+        with self.assertRaisesRegex(ConnectionError, 'reply lost'):
+            dispatch(self.service, 'POST', '/api/cluster/cancel', current, True)
+        self.service.close()
+        self.service.store.db.close()
+        self.service = Service(self.root / 'service', schedule=False)
+        self.cluster = Clusters(self.service, transport=self.transport)
+        self.service.clusters = self.cluster
+        replay = dispatch(self.service, 'POST', '/api/cluster/cancel', current, True)
+        self.assertTrue(replay['cancel_requested'])
+        self.assertIsNone(replay['cancellation']['signal_sent'])
+        self.assertEqual([script for script, _ in self.calls].count('bkill 123'), 1)
+
+    def test_inconsistent_scheduler_id_cannot_replace_the_run_identity_or_receive_cancel(self):
+        identifier = self.submitted()
+        original = self.cluster.run(identifier)
+        self.callback = lambda script, data: reply(job_id='999', scheduler_state='RUN', identity_verified=True)
+        with self.assertRaisesRegex(ValueError, 'unverified scheduler identity'):
+            self.cluster.cancel(identifier, expected_revision=original['action_revision'])
+        result = self.cluster.run(identifier)
+        self.assertEqual(result['job_id'], original['job_id'])
+        self.assertIs(result['cancellation']['signal_sent'], False)
+        self.assertFalse(any(script.startswith('bkill') for script, _ in self.calls))
 
     def late_submission_reply(self, failure):
         identifier = self.ready()

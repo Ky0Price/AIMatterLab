@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {exerciseFault} from './fsm/fault-condition.mjs';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 
@@ -220,26 +221,39 @@ export async function frontendManagedToolCases({check,out}){
   assert.deepEqual(calls[0].data.manifest.test.inputs['model-NEP-nep'],{path:'/fixture/workfile/models/carbon.nep'});
   assert.deepEqual(calls[0].data.manifest.argv,['search-nep']);assert.equal(calls[0].data.queue_target_id,resourceTestTarget.queue_target_id);
  });
+ await check('fault-app-tool-route-drafts',async page=>{
+  const panel=await openResourceToolForm(page);
+  for(const [from,to,id] of [['fresh','fresh','c-a47d0549c6e500c198'],['existing','fresh','c-db393d35cdc0575cae'],['custom','fresh','c-bebee36a42b8555aaf'],['existing','existing','c-f9532d8b75df2f934f'],['custom','existing','c-1d7ab39b7dbee33730'],['fresh','custom','c-542cbb3d0d7fb3a765'],['custom','custom','c-ceaa73e9cf8543ec2e']]){
+   const control=route=>panel.getByTestId('resource-tool-'+route);
+   await control(from).click();assert.equal(await control(from).getAttribute('aria-pressed'),'true');
+   await exerciseFault(page,id,async()=>{await control(to).click();await panel.getByTestId('resource-tool-target').waitFor();assert.equal(await control(to).getAttribute('aria-pressed'),'true');});
+  }
+ });
  for(const language of ['zh-CN','en'])await check(`experience-resource-tool-json-field-errors-${language}`,async page=>{
    const panel=await openResourceToolForm(page,language);
    await openAdvancedJson(panel);
    const fields=language==='en'?['Command arguments (JSON)','Inputs and outputs (JSON)','Test inputs and resources (JSON)']:['命令参数（JSON）','输入输出（JSON）','测试输入与资源（JSON）'];
    const reasons=language==='en'?['Invalid JSON syntax.','Command arguments must be a JSON array of strings.','Enter a JSON object.']:['JSON 语法有误。','运行参数必须是 JSON 字符串列表。','请填写 JSON 对象。'];
-  const submit=panel.getByTestId('resource-tool-plan'),alert=panel.getByRole('alert');
+  const submit=panel.getByTestId('resource-tool-plan');
   const good=['["{output:summary}"]','{"inputs":{},"outputs":{"summary":{"filename":"summary.txt","format":"text"}},"dependencies":["fixture"]}','{"inputs":{},"max_seconds":120}'];
-  const inputs=['argv','io','test'].map(field=>panel.getByTestId('resource-tool-'+field));
+  const inputs=fields.map(name=>panel.getByRole('textbox',{name,exact:true}));
   for(let i=0;i<3;i++)await inputs[i].fill(good[i]);
   for(const [i,syntax,shape] of [[0,'["first" "second"]','[42]'],[1,'{"inputs":{} "outputs":{}}','null'],[2,'{"inputs":{} "max_seconds":120}','[]']]){
    for(const [value,reason] of [[syntax,reasons[0]],[shape,reasons[i===0?1:2]]]){
     await inputs[i].fill(value);await submit.click();
-    const error=alert.filter({hasText:`${fields[i]} · ${reason}`});await error.waitFor();
+    const error=panel.getByText(reason,{exact:true});await error.waitFor();
+    const errorId=await error.getAttribute('id');
+    assert(errorId,'field feedback has an accessible reference');
+    assert((await inputs[i].getAttribute('aria-describedby')??'').split(/\s+/).includes(errorId),'feedback is associated with the edited field');
+    assert.equal(await inputs[i].getAttribute('aria-invalid'),'true');
     assert.equal(await inputs[i].inputValue(),value,'preserve the field text for correction');
+    if(i===0&&value===syntax)await page.screenshot({path:path.join(out,`resource-tool-json-${language}.png`)});
    }
    await inputs[i].fill(good[i]);
   }
   assert.equal(await page.evaluate(()=>window.__test.manualToolCalls.some(call=>call.method==='tools.resource.plan')),false);
   await submit.click();await panel.getByTestId('resource-tool-receipt').waitFor();
-   const operations=await planCalls(page);
+  const operations=await planCalls(page);
   assert.equal(operations.length,1);
   const {method,data}=operations[0];assert.equal(method,'tools.resource.plan');
   assert.equal(data.resource_id,'ssh:tool-check-profile');assert.equal(data.profile_version,7);assert.equal(data.route,'custom');
@@ -477,6 +491,11 @@ export async function frontendManagedToolCases({check,out}){
   await page.evaluate(()=>{const f=window.__test.toolPoll;f.row={...f.row,revision:3,status:'active',stage:'active',message:'Current activation receipt'};});
   await receipt.getByTestId('resource-tool-refresh').click();
   await receipt.getByText('Current activation receipt',{exact:true}).waitFor();
+  await exerciseFault(page,'c-a73680a1c7d0cb7902',async()=>{
+   await page.evaluate(()=>{const f=window.__test.toolPoll;f.row={...f.row,revision:4,status:'failed',stage:'test',message:'Tool execution failed on original target'};});
+   await receipt.getByTestId('resource-tool-refresh').click();
+   await receipt.getByText('Tool execution failed on original target',{exact:true}).waitFor();
+  });
   const after=await statusCalls();assert(after.length>before);
   for(const call of after)assert.deepEqual(call,{method:'tools.resource.status',data:{resource_id:'ssh:poll-fixture',profile_version:6,setup_id:'checking-tool'}});
  });

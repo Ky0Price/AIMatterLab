@@ -18,6 +18,9 @@
     box-sizing: border-box;
   }
 
+  .modal:has(> .conversation-popover) { position: relative; }
+  .conversation-popover[data-dialog-popover] { position: absolute; }
+
   .conversation-popover>button {
     display: flex;
     align-items: center;

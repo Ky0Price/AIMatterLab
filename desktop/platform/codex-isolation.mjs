@@ -34,7 +34,7 @@ export function isolationPreparationDiagnostic(error){
 }
 function preparationError(failure,message){const error=Error(message);error.code='STUDIO_CODEX_ISOLATION_PREPARATION';error.failure=failure;return error;}
 export const ISOLATION_FEATURES=['apps','plugins','remote_plugin','plugin_sharing','recommended_plugins','tool_suggest','code_mode','code_mode_host','code_mode_tool_search','code_mode_only','code_mode_only_strict_3p_tools','code_mode_prewarm','shell_tool','shell_snapshot','unified_exec','unified_exec_tty','browser_annotation_api','browser_use','browser_use_external','browser_use_full_cdp_access','computer_use','image_generation','in_app_browser','memories','external_agent_memory_import','guardian_conversation_history_tools','multi_agent','multi_agent_v2','multi_agent_v2_dynamic_tools','agent_message_board','workspace_dependencies','artifact','skill_search','skill_mcp_dependency_install','hooks','view_image','context_management','goals','sleep_tool','request_permissions_tool'];
-const PUBLIC_INSTRUCTIONS='You are AIMatterLab. Use the conversation inputs and authorized AIMatterLab tools. Prefer internal evidence for AIMatterLab release facts. Read bundled guides with scientific_skill_catalog and read_scientific_skill. Use public web search, scientific literature or upstream documentation to fill gaps or cross-check. Internal and public lookups may run in parallel. Compare evidence and cite the relevant revisions. Keep research local when the user explicitly asks for offline or internal-only sources. list_mcp_resources and list_mcp_resource_templates may list the current catalog without a server argument or target an available server by name. An empty list is valid.';
+const PUBLIC_INSTRUCTIONS='You are AIMatterLab. Use the conversation inputs and authorized AIMatterLab tools. Prefer internal evidence for AIMatterLab release facts. Use lookup_user_interface_guide first for app controls, behavior and UI error references. Read bundled guides with scientific_skill_catalog and read_scientific_skill. Use public web search, scientific literature or upstream documentation to fill gaps or cross-check. Internal and public lookups may run in parallel. Compare evidence and cite the relevant revisions. Keep research local when the user explicitly asks for offline or internal-only sources. list_mcp_resources and list_mcp_resource_templates may list the current catalog without a server argument or target an available server by name. An empty list is valid.';
 const canonical=p=>{const value=path.resolve(p).replaceAll('\\','/');return process.platform==='win32'?value.toLowerCase():value;};
 export function toml(value){if(typeof value==='string')return JSON.stringify(value);if(typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value))return String(value);if(Array.isArray(value))return '['+value.map(toml).join(',')+']';if(object(value))return '{ '+Object.entries(value).map(([k,v])=>JSON.stringify(k)+' = '+toml(v)).join(',')+' }';throw Error('Unsupported isolated configuration value');}
 export const overrideArgs=value=>Object.entries(value).flatMap(([key,v])=>['-c',key+'='+toml(v)]);
@@ -60,6 +60,7 @@ export async function prepareIsolation(executable,root,baseConfig={},worker,{exe
  const bootstrap={...isolationConfiguration(owned,ambient),...catalog?{model_catalog_json:catalog.path}:{}};
  let paths;try{paths=await probe(executable,overrideArgs({...baseConfig,...bootstrap}),owned.cwd);}catch{throw preparationError('skill_bootstrap_failed','Isolated native skill inventory bootstrap failed');}
  const config={...isolationConfiguration(owned,ambient,paths),web_search:provider==='codex'&&!authenticationOnly?'live':'disabled',...catalog?{model_catalog_json:catalog.path}:{}};
+ if(provider==='codex'&&!authenticationOnly&&known.has('default_mode_request_user_input'))config['features.default_mode_request_user_input']=true;
  if(worker){
   let endpoint;try{endpoint=new URL(worker.url);}catch{throw preparationError('worker_endpoint_unscoped','A scoped AIMatterLab loopback worker is required');}
   const scope='/providers/'+provider;
@@ -112,19 +113,19 @@ export function constrainedRequest(method,params,isolation){
  if(/^(command|fs|process|config\/.*write|externalAgentConfig|skills\/config\/write|mcpServer\/tool\/call|mcpServer\/resource\/read)/.test(method))throw Error('Native privileged RPC is unavailable in AIMatterLab isolation');return params;
 }
 export function assertInstructionSources(response,isolation){if(response?.cwd!==undefined&&canonical(response.cwd)!==canonical(isolation.cwd)||!Array.isArray(response?.instructionSources)||response.instructionSources.some(p=>canonical(p)!==canonical(isolation.instructions)))throw Error('Unexpected native instruction source');}
-export async function verifyIsolation(request,isolation,{threadId}={}){
+export async function verifyIsolation(request,isolation,{threadId,onToolInventory}={}){
  const config=(await request('config/read',{includeLayers:false,cwd:isolation.cwd})).config;assertEffectiveConfiguration(config,isolation);if(isolation.catalog)isolation.defaultModel=config.model;
  const skills=await request('skills/list',{cwds:[isolation.cwd],forceReload:true});skillPaths(skills);if(skills.data.some(entry=>entry.skills.some(skill=>skill.enabled!==false)))throw Error('Native skills remain enabled');
- let cursor=null,count=0,studioTools=0;const warnings=new Set();
+ let cursor=null,count=0,studioTools=0;const warnings=new Set(),toolNames=[];
  for(let page=0;page<8;page++){
   const value=await request('mcpServerStatus/list',{limit:100,detail:'full',...cursor?{cursor}:{},...threadId?{threadId}:{}});if(!Array.isArray(value?.data))throw Error('Invalid effective MCP inventory');
   for(const server of value.data){
    const tools=Object.keys(server.tools||{}),resources=[...(server.resources||[]),...(server.resourceTemplates||[])];
    if(server.name!=='gpusampling'||!isolation.worker){if(tools.length||resources.length)throw Error('Unscoped MCP capabilities are exposed');}
-   else{if(resources.length)throw Error('Unscoped AIMatterLab MCP resources are exposed');if(server.toolsError)warnings.add('studio_tool_inventory_unavailable');if(threadId&&Object.hasOwn(server,'runtimeStatus')&&server.runtimeStatus!=='connected')warnings.add('studio_tool_runtime_unavailable');studioTools+=tools.length;}
+   else{if(resources.length)throw Error('Unscoped AIMatterLab MCP resources are exposed');if(server.toolsError)warnings.add('studio_tool_inventory_unavailable');if(threadId&&Object.hasOwn(server,'runtimeStatus')&&server.runtimeStatus!=='connected')warnings.add('studio_tool_runtime_unavailable');studioTools+=tools.length;if(onToolInventory)toolNames.push(...tools);}
    count++;
   }
-  cursor=value.nextCursor;if(!cursor){if(isolation.worker&&!studioTools)warnings.add('studio_tool_inventory_unavailable');return {status:'verified',ambientServersDisabled:isolation.ambientCount,nativeSkillsEnabled:0,studioTools,servers:count,...warnings.size?{warnings:[...warnings]}:{}};}
+  cursor=value.nextCursor;if(!cursor){if(isolation.worker&&!studioTools)warnings.add('studio_tool_inventory_unavailable');if(!warnings.size)onToolInventory?.(toolNames);return {status:'verified',ambientServersDisabled:isolation.ambientCount,nativeSkillsEnabled:0,studioTools,servers:count,...warnings.size?{warnings:[...warnings]}:{}};}
  }
  throw Error('MCP inventory exceeds bounded verification');
 }

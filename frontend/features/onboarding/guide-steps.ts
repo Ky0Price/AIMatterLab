@@ -50,9 +50,9 @@ const steps: Record<GuideStep, Step> = {
     ['ssh-edit','查看登录提示，需要修正主机或账号时，从这里编辑连接。','Read the sign-in message. Use this button if you need to correct the host or account.']
   ]},
   'ssh-workspace': {title:['确认远端总工作区','Confirm the remote workspace'],targets:[
+    ['ssh-workspace-confirm','核对远端账号和已解析的绝对路径，按当前按钮确认目录或继续交接。workfile 保存计算文件，software 存放新工具。','Check the remote account and resolved absolute path. Use this action to confirm the directory or continue the handoff. Workfile holds calculation files and software holds new tools.'],
     ['ssh-workspace-path','在这里核对或修改目录。点击「核对目录」查看远端解析的绝对路径。','Review or edit the directory here. Use Review path to see the resolved remote path.'],
-    ['ssh-workspace-preview','先核对目录，让远端解析路径并检查目录项。','Review the directory to resolve the remote path and check its entries.'],
-    ['ssh-workspace-confirm','核对资源、账号和绝对路径。workfile 保存每次计算的文件，software 存放新工具。确认后开始准备作业服务。','Review the resource, account and absolute path. Workfile holds calculation files and software holds newly installed tools. Confirm to start preparing the job service.']
+    ['ssh-workspace-preview','核对当前路径，让远端解析绝对目录并检查目录项。','Review the current path to resolve the remote directory and check its entries.'],
   ]},
   'ssh-service-observe': {title:['检查作业服务','Check the job service'],targets:[
     ['ssh-service-repair','作业服务没有就绪时，可在原资源对话中准备一条环境检查草稿。','If the service is unavailable, draft an environment check for the original resource.'],

@@ -2,11 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {createServer} from 'node:http';
+import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
+import {dshToolCallId} from '../../agent/providers/dsh-policy.mjs';
+import {toolActivity} from '../../frontend/features/conversations/tool-activity.mjs';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {EventEmitter} from 'node:events';import {PassThrough} from 'node:stream';
 import {DshBridge,dshLegacyContext,dshPublicItemId,normalizeDshPublicTurns} from '../../agent/providers/dsh.mjs';
 import {DSH_QUESTION_TOOL,dshToolAllowed,checkDshInventory} from '../../agent/providers/dsh-policy.mjs';
+import {inventoryDigest,prepareManifestWorkflow,readTurnInputManifest,withTurnInputManifest} from '../../agent/sessions/turn-input-manifest.mjs';
 import {dshRuntime,prepareDshProfile,scopedDshWorker} from '../../desktop/platform/dsh-runtime.mjs';
 import {baseWorkspaceTool} from '../../backend/main/workspace/base-workspace.mjs';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
@@ -15,6 +19,7 @@ import {chatAttachmentRefs} from '../../contracts/agent/chat-attachments.mjs';
 import {TerminalMcp} from '../../agent/tools/terminal-mcp.mjs';
 import {toolValueResult} from '../../agent/tools/tool-failure.mjs';
 import {softwareDocDefinitions,softwareDocs} from '../../backend/main/tools/public-software-docs.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function catalog(){const values=new Map();return {get:(k,id)=>values.get(k+':'+id),put:(k,id,v)=>values.set(k+':'+id,structuredClone(v)),values};}
 function temporary(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-dsh-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));return root;}
@@ -85,9 +90,49 @@ test('A cancelled DSH launch cannot clear the readiness waiter of an immediate r
  }};
  const b=fixtureBridge({host}),first=b.start(),rejected=assert.rejects(first,/closed/);await new Promise(r=>setImmediate(r));assert.equal(spawns,1);b.close();const second=b.start();await rejected;assert.equal((await second).studioIsolation.status,'verified');assert.equal(spawns,2);assert(b.process);b.close();
 });
+test('a synchronous DSH spawn failure leaves no readiness waiter and permits explicit reconnect', async () => {
+ await checkGenerated(async ({integer,pick,index})=>{
+  const failures=integer(1,3),reason=pick(['working directory unavailable','cannot allocate child process','executable unavailable']);
+  let attempts=0,initialized=0,killed=0;
+  const host={
+   resolve:()=>({file:'fixture-dsh',args:[],version:'fixture'}),
+   prepare:()=>({cwd:process.cwd(),args:[],env:{}}),
+   spawn:()=>{
+    if(++attempts<=failures)throw Error(reason);
+    const child=new EventEmitter();
+    child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();child.kill=()=>{killed++;};
+    child.stdin.on('data',chunk=>{
+     const request=JSON.parse(String(chunk));
+     assert.equal(request.method,'initialize');initialized++;
+     setImmediate(()=>{
+      child.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{serverInfo:{name:'deepseek-harness-sdk-runtime'}}})+'\n');
+      child.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'studio/dshIsolation',params:{status:'verified',tools:[],nativeTools:0}})+'\n');
+     });
+    });
+    return child;
+   }
+  };
+  const bridge=fixtureBridge({host});
+  for(let attempt=1;attempt<=failures;attempt++){
+   await assert.rejects(bridge.start(),{message:reason});
+   assert.equal(attempts,attempt);
+   assert.equal(initialized,0);
+   assert(!bridge.process);
+   assert(!bridge.isolationWaiter,'a failed spawn must leave no isolation waiter');
+   assert.equal(bridge.pending.size,0);
+   if((index+attempt)%2===0)bridge.close();
+  }
+  try{
+   assert.equal((await bridge.start()).studioIsolation.status,'verified');
+   assert.equal(attempts,failures+1);
+   assert.equal(initialized,1);
+  }finally{bridge.close();}
+  assert.equal(killed,1);
+ });
+});
 test('Legacy DSH migration preserves public history and never replays tool calls or private reasoning',()=>{
  const store=catalog(),old={id:'old-public-id',name:'Kept conversation',model:'deepseek-flash',effort:'none',messages:[{role:'assistant',reasoning_content:'PRIVATE_CHAIN',tool_calls:[{id:'UNKNOWN_OPERATION'}]}],turns:[{id:'old-turn',status:'inProgress',items:[{type:'userMessage',text:'Original user question'},{type:'agentMessage',text:'Original answer'},{id:'UNKNOWN_OPERATION',type:'mcpToolCall',status:'inProgress',arguments:{secret:'PRIVATE_TOOL_DATA'}}]}]};store.put('deepseek-history',old.id,old);
- const b=fixtureBridge({catalog:store}),s=b.session(old.id);assert.equal(s.id,old.id);assert.notEqual(s.nativeId,old.id);assert.equal(s.schemaVersion,1);assert.equal(s.effort,'off');assert.equal(s.turns[0].status,'failed');assert.equal(s.turns[0].items[2].status,'failed');assert.deepEqual(store.get('deepseek-history',old.id),old);
+ const b=fixtureBridge({catalog:store}),s=b.session(old.id);assert.equal(s.id,old.id);assert.notEqual(s.nativeId,old.id);assert.equal(s.schemaVersion,1);assert.equal(s.effort,'off');assert.equal(s.turns[0].status,'failed');assert.equal(s.turns[0].items[2].status,'unknown');assert.deepEqual(store.get('deepseek-history',old.id),old);
  const reference=dshLegacyContext(s.turns);assert(reference.includes('Original user question'));assert(reference.includes('Original answer'));assert(!reference.includes('PRIVATE_CHAIN'));assert(!reference.includes('PRIVATE_TOOL_DATA'));assert(!reference.includes('UNKNOWN_OPERATION'));assert.equal(s.nativeStarted,false);b.close();
 });
 
@@ -142,6 +187,18 @@ function messagesStream(index,{tool,text='Official harness fixture output',model
  const events=[{type:'message_start',message:{id:'fixture-message-'+index,type:'message',role:'assistant',model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:12,output_tokens:0}}},{type:'content_block_start',index:0,content_block:tool?{type:'tool_use',id:'fixture-call-'+index,name:tool.name,input:{}}:{type:'text',text:''}},{type:'content_block_delta',index:0,delta:tool?{type:'input_json_delta',partial_json:JSON.stringify(tool.args||{})}:{type:'text_delta',text}},{type:'content_block_stop',index:0},{type:'message_delta',delta:{stop_reason:stopReason,stop_sequence:null},usage:{output_tokens:3}},{type:'message_stop'}];
  return events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join('');
 }
+test('the official DSH session stores input hashes and the inventory enforced by the guarded prompt',async t=>{
+ const f=await nativeFixture(t,{responses:[{text:'verified fixture reply'}]});
+ const info=await f.b.start(),{thread}=await f.b.request('thread/start'),done=completion(f.b);
+ const input=[{type:'text',text:'private DSH fixture input'}];
+ const workflow=prepareManifestWorkflow({id:'dsh-workflow',parameterRevision:4},{block:input[0]});
+ const {turn}=await withTurnInputManifest({catalog:f.store,provider:'deepseek',threadId:thread.id,requestId:'dsh-input-test',workflow,sourceInput:input,resources:[],skills:[],files:[]},()=>f.b.request('turn/start',{threadId:thread.id,input}));
+ await done;
+ const row=readTurnInputManifest(f.store,{provider:'deepseek',threadId:thread.id,turnId:turn.id});
+ assert.equal(row.adapter,'dsh');assert.equal(row.delivery,'acknowledged');assert.equal(row.inputs.length,1);assert.equal(row.workflow.parameterRevision,4);
+ assert.deepEqual(row.tools,{scope:'dsh-guarded-names',...inventoryDigest(info.studioIsolation.tools)});assert(!JSON.stringify(row).includes(input[0].text));
+});
+
 async function nativeFixture(t,{responses=[{tool:{name:'mcp__gpusampling__run_status',args:{id:'fixture'}}},{}],toolCatalog,allowDiscovery=()=>true,toolsConnected=true,toolCall=()=>({status:'fixture-only'}),worker,modelListing}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-dsh-native-')),store=catalog(),calls=[],events=[],children=[];let count=0,held;
  const server=createServer(async(req,res)=>{
@@ -190,6 +247,83 @@ async function nativeFixture(t,{responses=[{tool:{name:'mcp__gpusampling__run_st
 }
 function nextEvent(b,method){return new Promise((resolve,reject)=>{const listener=event=>{if(event.method===method){clearTimeout(timer);b.off('event',listener);resolve(event);}};const timer=setTimeout(()=>{b.off('event',listener);reject(Error('Missing fixture event '+method));},15000);b.on('event',listener);});}
 const completion=b=>nextEvent(b,'turn/completed').then(event=>event.params.turn);
+
+test('official DSH classifies a lost submission receipt and only the original worker observation can settle it',{timeout:90000},async t=>{
+ const entered=Promise.withResolvers(),release=Promise.withResolvers(),args={resource_id:'resource-one',run_id:'run-one'};
+ const tool='submit_compute_run',definition={name:tool,description:'Submit the selected fixture run',inputSchema:{type:'object',properties:{resource_id:{type:'string'},run_id:{type:'string'}},required:['resource_id','run_id']}};
+ let writes=0,row,threadId,scope;
+ const ref={sourceId:'source-one',resourceId:args.resource_id,kind:'cluster-run',runId:args.run_id};
+ const f=await nativeFixture(t,{toolCatalog:[definition],responses:[{tool:{name:'mcp__gpusampling__'+tool,args}},{}],async toolCall(params){
+  writes++;
+  const turn=f.b.activeTurns.get(threadId).turn;
+  assert.match(params._meta.studioToolCallId,/^dsh-call-[a-f0-9]{64}$/);
+  row=attempts.begin(scope,ref,'authorized-human-request',params._meta.studioToolCallId,turn.id);
+  attempts.finish(row,undefined);entered.resolve();await release.promise;
+  return {id:ref.runId,job_id:'314',project_id:scope.projectId,status:'queued'};
+ }});
+ const attempts=createComputeSubmitAttempts({catalog:f.store,onChange:row=>row&&f.b.refreshToolReceipt(row)});
+ await f.b.start();({thread:{id:threadId}}=await f.b.request('thread/start'));
+ scope={provider:'deepseek',threadId,projectId:'project-one'};
+ const stopped=completion(f.b);
+ await f.b.request('turn/start',{threadId,input:[{type:'text',text:'Submit the selected run'}]});
+ try{
+  await Promise.race([entered.promise,stopped.then(()=>{throw Error('Turn ended before dispatch');})]);
+  const started=f.events.filter(e=>e.method==='item/started'&&e.params.item.tool===tool).map(e=>e.params.item);
+  assert.deepEqual(started.map(item=>item.status),['proposed','inProgress']);
+  assert.equal(started[0].toolCallId,row.toolCallId);
+  f.children.at(-1).kill();await stopped;
+ }finally{release.resolve();}
+ f.b.sessions.clear();
+ await f.b.start();const resumed=await f.b.request('thread/resume',{threadId});
+ const item=resumed.thread.turns[0].items.find(item=>item.tool===tool);
+ assert.equal(item.recoveryCode,'TOOL_OUTCOME_UNKNOWN');
+ assert.equal(toolActivity(item).state,'unknown');
+ assert.ok(item.originalRun);assert.equal(item.originalRun.sourceId,ref.sourceId);assert.equal(item.originalRun.jobId,undefined);
+ assert.throws(()=>attempts.begin(scope,ref,'another-request'),/unconfirmed/);
+ assert.equal(attempts.captureRead({...scope,threadId:'other'},ref),undefined);
+ assert.equal(attempts.captureRead(scope,{...ref,sourceId:'other'}),undefined);
+ function read(run){attempts.captureRead(scope,ref)({status:200,data:{jsonrpc:'2.0',id:'status',result:{content:[{type:'text',text:JSON.stringify(run)}]}}},'status');}
+ const run={id:ref.runId,kind:ref.kind,job_id:'314',project_id:scope.projectId,status:'queued'};
+ read({...run,project_id:'other'});read({...run,reconciliation_evidence:{conflict:'job_id_mismatch'}});
+ assert.equal(f.b.publicThread(f.b.session(threadId)).turns[0].items.find(i=>i.tool===tool).status,'unknown');
+ read(run);
+ const event=f.events.findLast(e=>e.method==='studio/toolReceipt');
+ assert.equal(event.params.item.status,'submitted');assert.equal(event.params.item.originalRun.jobId,'314');
+ f.b.sessions.clear();
+ const reopened=await f.b.request('thread/read',{threadId});
+ const saved=reopened.thread.turns[0].items.find(i=>i.tool===tool);
+ assert.deepEqual(saved.originalRun,event.params.item.originalRun);assert.equal(toolActivity(saved).state,'submitted');
+ read({...run,reconciliation_evidence:{conflict:'job_id_mismatch',job_ids:['314','315']}});
+ const conflicted=f.events.findLast(e=>e.method==='studio/toolReceipt').params.item;
+ assert.equal(toolActivity(conflicted).state,'unknown');assert.equal(conflicted.originalRun.jobId,undefined);
+ assert.deepEqual(conflicted.originalRun.reconciliationEvidence,{conflict:'job_id_mismatch',job_ids:['314','315']});
+ f.b.sessions.clear();
+ const afterConflict=await f.b.request('thread/read',{threadId});
+ assert.deepEqual(afterConflict.thread.turns[0].items.find(i=>i.tool===tool).originalRun,conflicted.originalRun);
+ read(run);
+ assert.equal(f.events.findLast(e=>e.method==='studio/toolReceipt').params.item.originalRun.jobId,'314');
+ assert.equal(writes,1);assert.equal(f.count,1);
+});
+
+test('official recovery distinguishes an unstarted proposal from a started call without trusting tool prose',async()=>{
+ const require=createRequire(path.join(dshRuntime.resolve().modules,'@deepseek-ai','dsh','package.json'));
+ const {interruptedTurnClosers}=await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-session')).href);
+ const b=fixtureBridge(),turn={id:'public-turn',status:'inProgress',items:[]},s={id:'public-thread',nativeId:'native-session',turns:[turn],schemaVersion:1,harness:'dsh'};
+ b.sessions.set(s.id,s);b.activeTurns.set(s.id,{turn});
+ const events=[],emit=(type,data)=>{const event={type,seq:events.length,time:1,data};events.push(event);b.sessionEvent({sessionId:s.nativeId,event});};
+ const base={turn:1,step:0};
+ emit('turn/start',{turn:1});emit('step/start',base);
+ const blocks=['never','started'].map(id=>({type:'tool-call',id,name:'mcp__gpusampling__run_status',arguments:{}}));
+ emit('assistant/message',{...base,message:{id:'model',content:blocks}});
+ emit('tool/call',{...base,callId:'started',name:blocks[1].name});
+ for(const event of interruptedTurnClosers(events).filter(e=>e.type==='tool/result'))b.sessionEvent({sessionId:s.nativeId,event});
+ const items=turn.items.filter(i=>i.type==='mcpToolCall');
+ assert.deepEqual(items.map(i=>[i.status,i.recoveryCode]),[['notStarted','TOOL_NOT_STARTED'],['unknown','TOOL_OUTCOME_UNKNOWN']]);
+ assert.equal(items[0].toolCallId,dshToolCallId(s.nativeId,1,0,'never'));
+ emit('tool/result',{...base,turn:2,message:{source:{callId:'started'},content:[{type:'text',text:'{"job_id":"234"}'}]}});
+ assert.equal(items[1].status,'unknown');assert.equal(items[1].originalRun,undefined);
+ b.close();
+});
 
 test('the official DeepSeek vision route sends selected image bytes and a Files reference to its original endpoint',{timeout:60000},async t=>{
  const f=await nativeFixture(t,{toolsConnected:false,responses:[{}]}),bridge=f.b;

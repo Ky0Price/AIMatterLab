@@ -1,10 +1,13 @@
 {
   "name": "aimatterlab",
   "productName": "AIMatterLab",
-  "version": "0.2.13",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "main": "desktop/entry.mjs",
+  "imports": {
+    "#codex-config-toml": "smol-toml"
+  },
   "scripts": {
     "source": "node scripts/source-start.mjs",
     "dev": "node scripts/stage-agents.mjs && node scripts/build-cli-installer.mjs && node scripts/sync-tool-contracts.mjs --check && node scripts/dev.mjs",
@@ -14,6 +17,9 @@
     "check:contracts": "node scripts/sync-tool-contracts.mjs --check",
     "check:docs": "node scripts/check-doc-links.mjs",
     "check:frontend-style": "node scripts/check-frontend-style.mjs",
+    "build:frontend-fsm": "node scripts/fsm/build-canvas.mjs --portable",
+    "check:frontend-fsm": "node scripts/fsm/build-canvas.mjs --portable --check",
+    "review:frontend-fsm": "node scripts/fsm/build-canvas.mjs",
     "check:package-runtime": "node scripts/package-runtime.mjs --validate",
     "test": "node scripts/test-node.mjs",
     "test:worker": "node scripts/test-worker.mjs",
@@ -47,7 +53,7 @@
     "@deepseek-ai/dsh-mcp-client": "0.2.2-rc.1",
     "@deepseek-ai/dsh-llm-pi-ai": "0.2.2-rc.1",
     "@deepseek-ai/dsh-sdk-minimal": "0.2.2-rc.1",
-    "@lydell/node-pty": "1.2.0-beta.10",
+    "@lydell/node-pty": "1.2.0-beta.14",
     "@moonshot-ai/kimi-code": "2.1.1",
     "@qwen-code/qwen-code": "0.24.7",
     "@types/react": "19.0.3",
@@ -58,6 +64,7 @@
     "electron-builder": "26.15.3",
     "esbuild": "0.25.12",
     "playwright": "1.65.0",
+    "smol-toml": "1.9.1",
     "tar": "7.5.22",
     "typescript": "5.7.3",
     "vite": "6.4.1"
@@ -67,19 +74,25 @@
     "productName": "AIMatterLab",
     "beforeBuild": "scripts/package-runtime.mjs",
     "afterPack": "scripts/workspace-installer-files.mjs",
+    "extraMetadata": {
+      "imports": {
+        "#codex-config-toml": "./dist/smol-toml/parse.mjs"
+      }
+    },
     "directories": {
-      "output": "release/v0.2.13"
+      "output": "release/v0.3.1"
     },
     "files": [
       "dist/**",
       "desktop/**",
-      "!desktop/generated/**/*.ts",
+      "!desktop/generated/**",
       "backend/main/**",
       "agent/**",
       "!agent/builtin-skills/**",
       "contracts/**",
       "!contracts/dto/**",
       "!contracts/**/*.d.mts",
+      "developer/skills/studio-tool-integration/references/{aimlab-tools.mjs,tool-package.mjs,tool-package.schema.json}",
       "CHANGELOG.md",
       {
         "from": "backend/worker",
@@ -99,7 +112,7 @@
       "**/worker/**"
     ],
     "win": {
-      "icon": "build/icon.ico",
+      "icon": "docs/design/brand/horizon-am/AIMatterLab-dark.ico",
       "signtoolOptions": {
         "sign": "scripts/sign-windows-setup.mjs",
         "signingHashAlgorithms": ["sha256"]
@@ -132,8 +145,13 @@
         "to": "terminal-service",
         "filter": [
           "**/*.mjs",
-          "**/*.py"
+          "**/*.py",
+          "!ssh-service-locations.mjs"
         ]
+      },
+      {
+        "from": "contracts/compute/ssh-service-locations.mjs",
+        "to": "terminal-service/ssh-service-locations.mjs"
       },
       {
         "from": ".studio/agent-runtimes/node_modules",
@@ -166,7 +184,11 @@
       },
       {
         "from": "agent/providers/dsh-policy.mjs",
-        "to": "studio-dsh/dsh-policy.mjs"
+        "to": "studio-dsh/agent/providers/dsh-policy.mjs"
+      },
+      {
+        "from": "contracts/agent/managed-compute-capabilities.mjs",
+        "to": "studio-dsh/contracts/agent/managed-compute-capabilities.mjs"
       },
       {
         "from": "agent/builtin-skills",

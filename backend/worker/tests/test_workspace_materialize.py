@@ -76,6 +76,9 @@ class RootAndParentRaces(unittest.TestCase):
     self.assertFalse(list(other.rglob('input.in')))
  def test_parent_swap_to_symlink_does_not_redirect_and_created_file_is_cleaned(self):
   from unittest.mock import patch
+  from linux_capabilities import open_directory_rename_limitation
+  limitation=open_directory_rename_limitation(self.root)
+  if limitation:self.skipTest(limitation)
   parent=self.root/'projects/owned/inputs/stage';parent.mkdir(parents=True);other=self.root/'other';other.mkdir();moved=self.root/'original-stage';link=os.link
   def swap(source,target,**kwargs):parent.rename(moved);parent.symlink_to(other,target_is_directory=True);return link(source,target,**kwargs)
   with patch.object(module.os,'link',side_effect=swap),self.assertRaisesRegex(ValueError,'linked or replaced'):self.create()

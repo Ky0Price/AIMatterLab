@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {createResourceWorkspace} from '../../backend/main/workspace/resource-workspace.mjs';
 import {managedProjectAccess} from '../../backend/main/compute/managed-project-access.mjs';
@@ -295,6 +296,25 @@ test('a temporary developer terminal is not restored as an ordinary session gran
  assert.deepEqual((await f.talk(owner,'list_compute_terminals')).sessions,[]);
 });
 
+test('6637d337: a revoked developer workspace authorization cannot resurrect its old conversation capability on verified SSH relogin',t=>checkGenerated(async ({pick,index})=>{
+ let selected=null;
+ const developer=developerComputeAccess({workspaceId:()=>selected,userTurn:()=>true});
+ const f=fixture(t,{developerCompute:developer}),owner=f.owner(pick(['codex','kimi','qwen']),`developer-${index}`,null,`workflow-${index}`);
+ const old=await f.open('main');await f.login(old);const published=await f.publish(old);await f.app.settle();
+ selected=published.workspace.workspaceId;developer.changed(null,selected);
+ f.message(owner,'检查测试工具');
+ const first=await f.talk(owner,'acquire_compute_resource',{resource_id:'ssh:main'});
+ assert.equal(first.status,'acquired');
+ assert.equal((await f.talk(owner,'list_compute_terminals')).sessions.length,1);
+ const before=selected;
+ selected=pick([null,`other-workspace-${index}`]);developer.changed(before,selected);f.app.resources.endDeveloperAccess(before);
+ await f.app.settle();f.lose(old);await f.app.settle();
+ const replacement=await f.open('main');await f.login(replacement);await f.app.settle();
+ assert.deepEqual(f.opens(replacement),[]);
+ assert.deepEqual((await f.talk(owner,'list_compute_terminals')).sessions,[]);
+ await assert.rejects(f.talk(owner,'read_compute_terminal',{session_id:first.terminal.sessionId}),/lease_required/);
+}));
+
 test('verified normal login replaces only the lost master and restores every originally assigned capability',async t=>{
  const f=fixture(t),a=f.owner('codex','same-thread'),b=f.owner('deepseek','same-thread'),denied=f.owner('codex','restricted','project','workflow');
  const old=await f.open('main'),other=await f.open('other');
@@ -338,6 +358,30 @@ test('verified normal login replaces only the lost master and restores every ori
  await assert.rejects(f.talk(planned,'write_compute_terminal',{session_id:terminal.terminal.sessionId,request_id:'example',action:'enter'}),/lease_required/);
  assert.equal(f.calls.filter(row=>row.operation==='input').length,1);
  assert.deepEqual(f.catalog.get('resource-workspace-default','main'),registeredWorkspace);
+});
+
+test('e4c9eb06: verified relogin restores only the original chat capability and invalidates its old terminal',async t=>{
+ await checkGenerated(async ({pick,string,index})=>{
+  const f=fixture(t),owner=f.owner(pick(['codex','kimi']),`original-${index}`);
+  const other=f.owner(owner.provider,`other-${string('abcdefghijklmnopqrstuvwxyz')}`),access=pick(['terminal','service']);
+  const original=await f.open('main');await f.login(original);await f.publish(original);
+  f.message(owner,'用 ssh:main');
+  const before=await f.talk(owner,'acquire_compute_resource',{resource_id:'ssh:main',access});
+  assert.equal(before.status,'acquired');
+  f.lose(original);await f.app.settle();
+  const replacement=await f.open('main');await f.login(replacement);await f.app.settle();
+  const after=(await f.talk(owner,'list_compute_terminals')).sessions;
+  const scoped=(await f.talk(owner,'list_compute_resources')).resources.find(row=>row.resourceId==='ssh:main');
+  assert.equal(scoped.acquired,true);
+  assert.equal(after.length,access==='terminal'?1:0);
+  assert.equal(f.opens(replacement).length,access==='terminal'?1:0);
+  if(access==='terminal'){
+   assert.notEqual(after[0].sessionId,before.terminal.sessionId);
+   await assert.rejects(f.talk(owner,'read_compute_terminal',{session_id:before.terminal.sessionId}),/lease_required/);
+   await assert.rejects(f.talk(other,'read_compute_terminal',{session_id:after[0].sessionId}),/lease_required/);
+  }
+  assert.deepEqual((await f.talk(other,'list_compute_terminals')).sessions,[]);
+ });
 });
 
 test('a timeout preserves the previous binding, concurrent logins adopt exactly one replacement and ignore late receipts',async t=>{
@@ -469,10 +513,10 @@ test('desktop main wiring orders agent.disconnect cleanly, clears stale bindings
  assert.match(source,/onClosed:\s*connectionId=>\{[\s\S]*?computeResource\.clearConnection\?\.\(connectionId\)/);
  assert.match(source,/handle\('compute\.profiles\.remove'[\s\S]*?managedResources\?\.forgetProfile[\s\S]*?computeResource\.clearProfile/);
  assert.match(source,/computeResource\.clearLegacyTerminal\?\.\(\)/);
- for(const route of ['compute\\.connection\\.connect','worker\\.connect']){
-  const match=source.match(new RegExp(`handle\\('${route}'[\\s\\S]*?\\}\\);`));
-  assert(match,`expected ${route} handler`);
-  assert.match(match[0],/state\.status!=='unavailable'&&state\.alive!==false/);
-  assert.match(match[0],/computeResource\.clear\(\{selectionId:state\.selectionId\}\)/);
- }
+ assert.match(source,/handle\('compute\.connection\.connect',value=>connectToLocalResource\(\(\)=>computeConnection\.connect\(value\)\)\)/);
+ assert.match(source,/handle\('worker\.connect',\(\)=>connectToLocalResource\(async\(\)=>\{/);
+ const localConnect=source.match(/async function connectToLocalResource\(connect\) \{([\s\S]*?)\r?\n\}/);
+ assert(localConnect,'expected shared local connection handler');
+ assert.match(localConnect[1],/state\.selectionId!==before\.selection\.selectionId\|\|state\.status!=='unavailable'&&state\.alive!==false/);
+ assert.match(localConnect[1],/computeResource\.clear\(\{selectionId:state\.selectionId\}\)/);
 });

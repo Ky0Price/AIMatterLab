@@ -6,6 +6,7 @@ import path from 'node:path';
 import {PassThrough} from 'node:stream';
 import test from 'node:test';
 import {AcpBridge} from '../../agent/providers/acp.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const profile={args:['acp'],cwd:process.cwd(),env:{}};
 const initialized={protocolVersion:1,agentInfo:{version:'2.1.1'}};
@@ -24,6 +25,57 @@ function historyBridge(provider='qwen'){
  const events=[];bridge.on('event',event=>events.push(event));return {bridge,events};
 }
 function update(bridge,sessionUpdate,values={}){bridge.update({sessionId:'session',update:{sessionUpdate,...values}});}
+
+
+test('fb3bc8b5: concurrent ACP connects wait for the existing launched child to complete initialization',()=>checkGenerated(async ({integer})=>{
+ const f=fixture({automaticInitialize:false}),pending=f.bridge.start('fixture-cli',profile);
+ try{
+  f.finishProbe();
+  await tick();
+  assert.equal(f.children.length,1);
+  const child=f.children[0],initialize=child.messages.find(value=>value.method==='initialize'),settled=[];
+  const repeat=Array.from({length:integer(2,6)},()=>f.bridge.start('fixture-cli',profile).then(info=>{settled.push(info);return info;}));
+  try{
+   await tick();
+   assert.deepEqual(settled,[]);
+  }finally{
+   child.stdout.write(JSON.stringify({jsonrpc:'2.0',id:initialize.id,result:initialized})+'\n');
+   await Promise.allSettled([pending,...repeat]);
+  }
+  assert.deepEqual(await pending,initialized);
+  assert((await Promise.all(repeat)).every(info=>info?.protocolVersion===1));
+  assert.equal(f.children.length,1);
+ }finally{f.bridge.close();}
+}));
+
+test('Kimi ACP native question forms return selected labels and arrays in the original elicitation response',()=>{
+ const {bridge,events}=historyBridge('kimi'),sent=[];
+ bridge.send=value=>sent.push(value);
+ bridge.activeTurns.set('session','turn');
+ const oneOf=['Energy','Trajectory'].map(label=>({const:label,title:label,description:'Review '+label}));
+ try{
+  const params={mode:'form',sessionId:'session',toolCallId:'native/ask',
+   message:'Which result?\nWhich frames?',requestedSchema:{type:'object',required:['q0','q1'],properties:{
+    q0:{type:'string',title:'Result',oneOf},q1:{type:'array',title:'Frames',minItems:1,items:{anyOf:oneOf}}
+   }}};
+  bridge.receive({id:31,method:'elicitation/create',params});
+  const question=events.at(-1);
+  assert.equal(question.method,'item/tool/requestUserInput');assert.equal(question.id,31);
+  assert.equal(question.params.threadId,'session');assert.equal(question.params.turnId,'turn');
+  assert.deepEqual(question.params.questions.map(q=>[q.id,q.question,q.multiSelect]),[['q0','Which result?',false],['q1','Which frames?',true]]);
+  assert.throws(()=>bridge.respond(31,{answers:{q0:{answers:['unknown']}}}),/Select the offered/);
+  assert.equal(sent.length,0);
+  bridge.respond(31,{answers:{q0:{answers:['Trajectory']},q1:{answers:['Trajectory','Energy']}}});
+  assert.deepEqual(sent,[{id:31,result:{action:'accept',content:{q0:'Trajectory',q1:['Energy','Trajectory']}}}]);
+  assert.throws(()=>bridge.respond(31,{}),/resolved/);
+  bridge.receive({id:33,method:'elicitation/create',params});
+  assert.equal(events.at(-1).params.canDismiss,true);
+  bridge.respond(33,{action:'cancel'});assert.deepEqual(sent.at(-1),{id:33,result:{action:'cancel'}});
+  bridge.receive({id:32,method:'session/request_permission',params:{sessionId:'session',toolCall:{title:'AskUserQuestion',toolCallId:'other',content:[{type:'content',content:{type:'text',text:'Which run?'}}]},options:[{optionId:'q0_opt_0',name:'Existing',kind:'allow_once'}]}});
+  assert.equal(events.at(-1).params.message,'Which run?');bridge.respond(32,{optionId:'q0_opt_0'});
+  assert.deepEqual(sent.at(-1),{id:32,result:{outcome:{outcome:'selected',optionId:'q0_opt_0'}}});
+ }finally{bridge.close();}
+});
 
 test('ACP thread/read retains tool input, failure receipts and original turn ordering',async()=>{
  const {bridge,events}=historyBridge();try{
@@ -87,6 +139,31 @@ test('ACP close after probe completion still invalidates the queued startup cont
   assert.equal(f.children.length,0);assert.equal(f.bridge.process,null);
  }finally{f.bridge.close();}
 });
+
+test('c824e3cf: cancelling an ACP version probe cannot spawn or replace a newer provider process', () => checkGenerated(async ({pick, string, index}) => {
+ const f=fixture(), configured=`fixture-${string('abcdefghijklmnopqrstuvwxyz')}`;
+ const startOrder=pick(['cancel-before-exit','cancel-after-exit']);
+ try{
+  const first=f.bridge.start(configured,profile),rejected=assert.rejects(first,/cancelled|bridge closed/);
+  void rejected.catch(()=>{});
+  if(startOrder==='cancel-after-exit')f.finishProbe(0);
+  f.bridge.close();
+  const second=f.bridge.start(`${configured}-new-${index}`,profile);
+  if(f.probes.length!==2)f.finishProbe(0);
+  assert.equal(f.probes.length,2,'A fresh start must create its own version probe');
+  f.finishProbe(1);
+  await rejected;
+  await second;
+  if(startOrder==='cancel-before-exit')f.finishProbe(0);
+  await tick();
+  assert.equal(f.children.length,1);
+  assert.equal(f.bridge.process,f.children[0]);
+  assert.equal(f.children[0].killed,0);
+  assert.equal(f.probes[0].stdout.listenerCount('data'),0);
+  f.probes[0].emit('close');
+  assert.equal(f.probes[0].listenerCount('error'),0);
+ }finally{f.bridge.close();}
+}));
 
 test('ACP immediate close safely drains a real missing-executable spawn error',{timeout:3000},async()=>{
  let probe,spawns=0;const errors=[];

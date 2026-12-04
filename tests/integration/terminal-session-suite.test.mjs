@@ -10,7 +10,7 @@ import {startBroker, readInitialization, validateInitialization} from "../../des
 import fs from "node:fs";
 import {createRequire} from "node:module";
 import {spawn} from "node:child_process";
-import {once} from "node:events";
+import {EventEmitter,once} from "node:events";
 import {createTerminalSession, TerminalFault} from "../../desktop/platform/terminal-service/session.mjs";
 import {terminalOnlyTurn} from "../../agent/sessions/terminal-turn.mjs";
 import {constrainedRequest} from "../../desktop/platform/codex-isolation.mjs";
@@ -29,11 +29,96 @@ test('bounded response gzip decodes exact content and rejects CRC, length, trunc
 await __describe("terminal-session-http", async () => {
 const test = __node_test;
 const token='a'.repeat(64),config=()=>({controlToken:token,instanceId:randomUUID(),runtimeRoot:process.cwd(),dependencyRoot:process.cwd()});
-function fakePty(){const spawned=[];return{spawned,spawn:(...args)=>{let output,exit;const child={pid:100+spawned.length,onData:f=>output=f,onExit:f=>exit=f,write:s=>child.writes.push(s),writes:[],resize(){},kill(){exit({exitCode:0});},output:s=>output(s)};spawned.push({args,child});return child;}};}
+function fakePty(initialPid=index=>100+index){
+ const spawned=[],notifications=new EventEmitter();
+ return {spawned,
+  async waitForSpawn(index,signal){
+   while(!spawned[index])await once(notifications,'spawn',{signal});
+   return spawned[index].child;
+  },
+  spawn(...args){
+   const events=new EventEmitter();
+   let exited=false;
+   const listen=(event,callback)=>{
+    events.on(event,callback);
+    return {dispose:()=>events.off(event,callback)};
+   };
+   const child={pid:initialPid(spawned.length),writes:[],kills:0,
+    onData:callback=>listen('data',callback),onExit:callback=>listen('exit',callback),
+    write:value=>child.writes.push(value),resize(){},output:value=>events.emit('data',value),
+    exit(exitCode=0){if(!exited){exited=true;events.emit('exit',{exitCode});}},
+    kill(){child.kills++;child.exit();}
+   };
+   spawned.push({args,child});
+   notifications.emit('spawn');
+   return child;
+  }
+ };
+}
 const plan=()=>({kind:'local',mode:'interactive',name:'Test only',launch:{file:path.resolve('fixture-shell.exe'),args:[],cwd:process.cwd()}});
 async function request(origin,target,body,headers={}){return new Promise((resolve,reject)=>{const r=http.request(origin+target,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,...body===undefined?{}:{'Content-Type':'application/json'},...headers}},response=>{let text='';response.on('data',x=>text+=x);response.on('end',()=>resolve({status:response.statusCode,body:JSON.parse(text)}));});r.on('error',reject);r.end(body===undefined?undefined:JSON.stringify(body));});}
 test('loopback broker rejects wrong capability, Host, Origin and query without exposing token or arguments',async()=>{const p=fakePty(),b=await startBroker(config(),{pty:p});try{assert.deepEqual(Object.keys(b.ready).sort(),['instanceId','origin','pid']);for(const [target,headers]of [['/health',{Authorization:'Bearer wrong'}],['/health',{Origin:b.ready.origin}],['/health',{Host:'evil.invalid'}],['/health?token=bad',{}]]){const r=await request(b.ready.origin,target,undefined,headers);assert(r.status>=400,JSON.stringify({target,headers,status:r.status}));assert(!JSON.stringify(r.body).includes(token));}assert.equal(p.spawned.length,0);}finally{await b.close();}});
 test('open/list/ownership/input/read/close are typed; disconnecting HTTP never ends PTY; four-session cap and explicit shutdown',async()=>{const p=fakePty(),b=await startBroker(config(),{pty:p});try{const opened=await request(b.ready.origin,'/sessions/open',plan());assert.equal(opened.status,200);const s=opened.body,base='/sessions/'+s.id;p.spawned[0].child.output('private');assert.equal((await request(b.ready.origin,base+'/read',{actor:'agent',ownerEpoch:1,scope:{provider:'codex',threadId:'x'}})).status,423);assert.equal((await request(b.ready.origin,base+'/owner',{owner:'agent',ownerEpoch:1,scope:{provider:'codex',threadId:'x'}})).status,200);p.spawned[0].child.output('public');const read=await request(b.ready.origin,base+'/read',{actor:'agent',ownerEpoch:2,scope:{provider:'codex',threadId:'x'}});assert.equal(read.body.chunks.map(x=>x.data).join(''),'public');assert((await request(b.ready.origin,base+'/input',{actor:'agent',ownerEpoch:2,scope:{provider:'codex',threadId:'x'},requestId:'one',data:'x'})).body.accepted);assert((await request(b.ready.origin,base+'/input',{actor:'agent',ownerEpoch:2,scope:{provider:'codex',threadId:'x'},requestId:'one',data:'x'})).body.duplicate);assert.equal(p.spawned[0].child.writes.length,1);for(let i=0;i<3;i++)assert.equal((await request(b.ready.origin,'/sessions/open',plan())).status,200);assert.equal((await request(b.ready.origin,'/sessions/open',plan())).status,409);assert.equal((await request(b.ready.origin,'/sessions')).body.sessions.length,4);assert.equal((await request(b.ready.origin,base+'/close',{actor:'agent',ownerEpoch:2,scope:{provider:'codex',threadId:'x'}})).status,200);assert.equal((await request(b.ready.origin,'/sessions')).body.sessions.length,3);await request(b.ready.origin,'/shutdown',{});}finally{await b.close();}});
+test('broker open waits for a positive PID from a silent terminal before listing it',{timeout:10000},async t=>{
+ const p=fakePty(()=>0),b=await startBroker(config(),{pty:p});
+ t.after(()=>b.close());
+ const origin=b.ready.origin,pending=request(origin,'/sessions/open',plan());
+ const child=await p.waitForSpawn(0,t.signal);
+ assert.deepEqual((await request(origin,'/sessions')).body.sessions,[]);
+ child.pid=4321;
+ const opened=await pending;
+ assert.equal(opened.status,200);
+ assert.equal(opened.body.pid,4321);
+ assert.equal(child.kills,0);
+ assert.deepEqual((await request(origin,'/sessions')).body.sessions,[opened.body]);
+});
+test('broker keeps the output received while the terminal PID is zero for the first read',{timeout:10000},async t=>{
+ const p=fakePty(()=>0),b=await startBroker(config(),{pty:p});
+ t.after(()=>b.close());
+ const origin=b.ready.origin,pending=request(origin,'/sessions/open',plan());
+ const child=await p.waitForSpawn(0,t.signal);
+ child.output('First startup line\r\n');
+ child.output('Second startup line\r\n');
+ child.pid=4322;
+ const opened=await pending;
+ assert.equal(opened.status,200);
+ assert.equal(opened.body.pid,4322);
+ const read=await request(origin,'/sessions/'+opened.body.id+'/read',{actor:'human',ownerEpoch:1,cursor:0});
+ assert.equal(read.status,200);
+ assert.equal(read.body.chunks.map(chunk=>chunk.data).join(''),'First startup line\r\nSecond startup line\r\n');
+});
+test('concurrent pending terminals count toward the broker cap and a process exiting without a PID releases its slot',{timeout:10000},async t=>{
+ const p=fakePty(index=>index<4?0:4444),b=await startBroker(config(),{pty:p});
+ t.after(()=>b.close());
+ const origin=b.ready.origin;
+ const pending=Array.from({length:4},()=>request(origin,'/sessions/open',plan()));
+ const exited=await p.waitForSpawn(3,t.signal);
+ assert.deepEqual(await request(origin,'/sessions/open',plan()),{status:409,body:{error:'session_limit'}});
+ assert.equal(p.spawned.length,4);
+ assert.deepEqual((await request(origin,'/sessions')).body.sessions,[]);
+ exited.exit(7);
+ const expectedPids=[4401,4402,4403];
+ for(const [index,pid] of expectedPids.entries())p.spawned[index].child.pid=pid;
+ const completed=await Promise.all(pending);
+ assert.deepEqual(completed.filter(result=>result.status!==200),[{status:502,body:{error:'spawn_failed'}}]);
+ assert.deepEqual(completed.filter(result=>result.status===200).map(result=>result.body.pid).sort((a,b)=>a-b),expectedPids);
+ const replacement=await request(origin,'/sessions/open',plan());
+ assert.equal(replacement.status,200);
+ assert.equal(replacement.body.pid,4444);
+ assert.equal((await request(origin,'/sessions')).body.sessions.length,4);
+});
+test('broker shutdown cancels a pending terminal open and kills that child once',{timeout:10000},async t=>{
+ let resolveShutdown;
+ const stopped=new Promise(resolve=>{resolveShutdown=resolve;});
+ const p=fakePty(()=>0),b=await startBroker(config(),{pty:p,onShutdown:resolveShutdown});
+ t.after(()=>b.close());
+ const origin=b.ready.origin,pending=request(origin,'/sessions/open',plan());
+ const child=await p.waitForSpawn(0,t.signal);
+ assert.deepEqual(await request(origin,'/shutdown',{}),{status:200,body:{stopped:true}});
+ assert.deepEqual(await pending,{status:503,body:{error:'service_stopping'}});
+ await stopped;
+ assert.equal(child.kills,1);
+});
 test('bootstrap is single exact bounded JSONL, no token alias; EOF after initialization does not request shutdown',async()=>{const s=new PassThrough(),pending=readInitialization(s),value=config();s.end(JSON.stringify(value)+'\n');assert.deepEqual(await pending,value);for(const v of [{token,instanceId:randomUUID(),runtimeRoot:process.cwd(),dependencyRoot:process.cwd()},{...config(),other:true},{...config(),port:-1}])assert.throws(()=>validateInitialization(v));const missing=config();delete missing.dependencyRoot;assert.throws(()=>validateInitialization(missing));assert.throws(()=>validateInitialization({...config(),dependencyRoot:'relative'}));const big=new PassThrough(),rejected=readInitialization(big);big.end('x'.repeat(16385));await assert.rejects(rejected,/invalid_initialization/);});
 
 test('human takeover while an input body is pending rejects stale agent bytes before PTY dispatch',async()=>{const p=fakePty(),b=await startBroker(config(),{pty:p});try{const opened=(await request(b.ready.origin,'/sessions/open',plan())).body,base='/sessions/'+opened.id,scope={provider:'codex',threadId:'owned'};await request(b.ready.origin,base+'/owner',{owner:'agent',ownerEpoch:1,scope});const body=JSON.stringify({actor:'agent',scope,ownerEpoch:2,requestId:'late',data:'do not execute'});let sent;const pending=new Promise((resolve,reject)=>{sent=http.request(b.ready.origin+base+'/input',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}},res=>{let text='';res.on('data',x=>text+=x);res.on('end',()=>resolve({status:res.statusCode,body:JSON.parse(text)}));});sent.on('error',reject);sent.write(body.slice(0,20));});await new Promise(r=>setImmediate(r));await request(b.ready.origin,base+'/owner',{owner:'human',ownerEpoch:2});sent.end(body.slice(20));const result=await pending;assert.equal(result.status,423);assert.deepEqual(p.spawned[0].child.writes,[]);}finally{await b.close();}});
@@ -42,7 +127,7 @@ test('human takeover while an input body is pending rejects stale agent bytes be
 await __describe("terminal-session-native", async () => {
 const test = __node_test;
 test('owned local ConPTY daemon survives bootstrap EOF, preserves real shell PID/exit and hides pre-handoff output',{skip:process.platform!=='win32'||process.env.STUDIO_TEST_TERMINAL_NATIVE!=='1',timeout:20000},async()=>{
- const dependencyRoot=process.cwd(),runtimeRoot=fs.mkdtempSync(path.join(process.cwd(),'.studio/terminal-native-runtime-')),binary=createRequire(import.meta.url)('electron'),token='b'.repeat(64),instanceId=randomUUID(),env=Object.fromEntries(['SystemRoot','WINDIR','ComSpec','PATH','PATHEXT','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA'].filter(k=>typeof process.env[k]==='string').map(k=>[k,process.env[k]]));env.ELECTRON_RUN_AS_NODE='1';const child=spawn(binary,[path.resolve("desktop/platform/terminal-service/broker.mjs")],{env,stdio:['pipe','pipe','pipe'],windowsHide:true});let stderr='';child.stderr.on('data',x=>stderr+=x);let exit;child.once('exit',(code,signal)=>exit={code,signal});let origin;
+ const dependencyRoot=path.dirname(fs.realpathSync(path.resolve('node_modules'))),runtimeRoot=fs.mkdtempSync(path.join(process.cwd(),'.studio/terminal-native-runtime-')),binary=createRequire(import.meta.url)('electron'),token='b'.repeat(64),instanceId=randomUUID(),env=Object.fromEntries(['SystemRoot','WINDIR','ComSpec','PATH','PATHEXT','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA'].filter(k=>typeof process.env[k]==='string').map(k=>[k,process.env[k]]));env.ELECTRON_RUN_AS_NODE='1';const child=spawn(binary,[path.resolve("desktop/platform/terminal-service/broker.mjs")],{env,stdio:['pipe','pipe','pipe'],windowsHide:true});let stderr='';child.stderr.on('data',x=>stderr+=x);let exit;child.once('exit',(code,signal)=>exit={code,signal});let origin;
  try{const ready=await new Promise((resolve,reject)=>{let text='';const timer=setTimeout(()=>reject(Error('owned daemon readiness timeout')),8000);child.once('error',reject);child.once('exit',()=>{if(!origin)reject(Error('owned daemon exited before ready'));});child.stdout.on('data',x=>{text+=x;const i=text.indexOf('\n');if(i>=0){clearTimeout(timer);try{const value=JSON.parse(text.slice(0,i));origin=value.origin;resolve(value);}catch(e){reject(e);}}});child.stdin.end(JSON.stringify({controlToken:token,instanceId,runtimeRoot,dependencyRoot})+'\n');});assert.equal(ready.instanceId,instanceId);assert.equal(ready.pid,child.pid);assert(!JSON.stringify(ready).includes(token));
  const call=async(route,body)=>{const r=await fetch(origin+route,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,...body===undefined?{}:{'Content-Type':'application/json'}},...body===undefined?{}:{body:JSON.stringify(body)}});const v=await r.json();assert.equal(r.status,200,JSON.stringify(v));return v;};await new Promise(r=>setTimeout(r,100));assert.equal((await call('/health')).instanceId,instanceId);
  const opened=await call('/sessions/open',{kind:'local',mode:'interactive',name:'Owned local ConPTY test',launch:{file:path.join(process.env.SystemRoot,'System32/cmd.exe'),args:['/d','/q'],cwd:runtimeRoot,env}}),route='/sessions/'+opened.id;assert(opened.pid>0);assert.equal(opened.owner,'human');

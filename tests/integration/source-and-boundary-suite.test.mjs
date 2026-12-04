@@ -29,6 +29,7 @@ import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {createRequire} from "node:module";
 import {NATIVE_CEILING, projectModelCatalog, prepareModelCeiling, assertModelCeiling, verifiedModel} from "../../desktop/platform/codex-model-ceiling.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 await __describe("source-domain-boundary", async () => {
 const test = __node_test;
@@ -53,6 +54,57 @@ test('source discovery checks real entry points, de-duplicates, records hashes w
  try{const root=path.join(tmp,'pygas');fs.mkdirSync(path.join(root,'base'),{recursive:true});fs.mkdirSync(path.join(root,'tools'));fs.writeFileSync(path.join(root,'pyproject.toml'),'name="pygas"');fs.writeFileSync(path.join(root,'base/colvar.py'),'# real source');fs.writeFileSync(path.join(root,'tools/graph_workflow.py'),'# renderer');
  const list=discoverSources({cwd:path.join(tmp,'studio'),roots:[root,root]});assert.equal(list.length,1);assert.deepEqual(discoverSources({cwd:path.join(tmp,'studio'),roots:[root],ids:[]}),[]);assert.equal(discoverSources({roots:[root],ids:['pygas']}).length,1);assert.equal(list[0].files.length,3);assert.equal(list[0].files[0].sha256.length,64);assert.match(sourceContext(list),/inspect_source_project/);assert.match(sourceContext(list),/render_pygas_workflow/);fs.unlinkSync(path.join(root,'base/colvar.py'));assert.equal(discoverSources({roots:[root]}).length,0);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+test('source discovery binds packaged pyGAS implementations without compatibility shims',()=>{
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'studio-source-'));
+ try{
+  const root=path.join(tmp,'pygas');
+  const paths=['pyproject.toml','pygas/__init__.py','pygas/base/colvar.py','pygas/tools/graph_workflow.py','pygas/tools/catalog.py'];
+  for(const relative of paths){
+   const target=path.join(root,relative);
+   fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,'fixture');
+  }
+  const [source]=discoverSources({roots:[root],ids:['pygas']});
+  assert.deepEqual(source.files.map(file=>file.name),paths.filter(relative=>relative!=='pygas/__init__.py'));
+  fs.unlinkSync(path.join(root,'pygas/tools/catalog.py'));
+  assert.deepEqual(discoverSources({roots:[root],ids:['pygas']}),[]);
+ }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+test('the composer binds compiler ports to either reviewed source path',async()=>{
+ const source=fs.readFileSync(new URL('../../frontend/features/pygas/pygas-composer-state.ts',import.meta.url),'utf8');
+ const {outputText}=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}});
+ const {catalogGraphContract}=await import('data:text/javascript;base64,'+Buffer.from(outputText).toString('base64'));
+ const catalog=JSON.parse(fs.readFileSync(new URL('../fixtures/pygas-renderer-catalog.json',import.meta.url),'utf8'));
+ const legacy='tools/graph_workflow.py',packaged='pygas/tools/graph_workflow.py';
+ assert.equal(catalogGraphContract(catalog,'metad').source.name,legacy);
+ catalog.ports.source_path=packaged;
+ catalog.source.files[packaged]=catalog.source.files[legacy];
+ delete catalog.source.files[legacy];
+ assert.equal(catalogGraphContract(catalog,'metad').source.name,packaged);
+ catalog.source.files[packaged]='0'.repeat(64);
+ assert.equal(catalogGraphContract(catalog,'metad'),undefined);
+});
+
+test('391a0bf8: pyGAS compiler ports bind the declared receipt path despite a conflicting compatibility file',async()=>{
+ const source=fs.readFileSync(new URL('../../frontend/features/pygas/pygas-composer-state.ts',import.meta.url),'utf8');
+ const {outputText}=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}});
+ const {catalogGraphContract,compilerGraphModes}=await import('data:text/javascript;base64,'+Buffer.from(outputText).toString('base64'));
+ const fixture=JSON.parse(fs.readFileSync(new URL('../fixtures/pygas-renderer-catalog.json',import.meta.url),'utf8'));
+ return checkGenerated(({pick,string,index})=>{
+  const hex='0123456789abcdef',legacy='tools/graph_workflow.py',packaged='pygas/tools/graph_workflow.py';
+  const mode=pick(Object.keys(fixture.ports.templates)),expected=string(hex,64,64),compatibility=string(hex,64,64);
+  const catalog=structuredClone(fixture);
+  Object.assign(catalog.ports,{source_path:packaged,source_sha256:expected});
+  Object.assign(catalog.source.files,{[legacy]:compatibility,[packaged]:expected});
+  const before=structuredClone(catalog);
+  assert.deepEqual(catalogGraphContract(catalog,mode)?.source,{name:packaged,line:1,sha256:expected});
+  assert(compilerGraphModes(catalog,{files:catalog.source.files}).includes(mode));
+  assert.deepEqual(catalog,before);
+  catalog.ports.source_sha256=compatibility;
+  assert.equal(catalogGraphContract(catalog,mode),undefined,'The compatibility digest cannot satisfy the declared packaged source');
+  catalog.ports.source_path=legacy;
+  assert.equal(catalogGraphContract(catalog,mode)?.source.sha256,compatibility,`Existing legacy registration ${index} remains usable`);
+ });
 });
 });
 
@@ -182,8 +234,8 @@ await __describe("dev25-entry-repairs", async () => {
 const test = __node_test;
 const read=name=>fs.readFileSync(frontendSource(name),'utf8');
 function nodes(source){const ast=ts.createSourceFile('view.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),all=[];function walk(n){all.push(n);ts.forEachChild(n,walk);}walk(ast);return{ast,all};}
-test('actual saved stage entry hides unsupported MD and unsaved ownership, preserves closed stage engines',()=>{const{ast,all}=nodes(read('AgentTaskPage.tsx'));const stage=all.find(n=>ts.isJsxSelfClosingElement(n)&&n.tagName.getText(ast)==='TaskStageEditor');let expression=stage;while(expression&&!ts.isJsxExpression(expression))expression=expression.parent;const eligibility=all.find(n=>ts.isVariableDeclaration(n)&&n.name.getText(ast)==='buildStageEditable').initializer.getText(ast);const code=ts.transpileModule('const buildStageEditable='+eligibility+';return '+expression.expression.getText(ast),{compilerOptions:{jsx:ts.JsxEmit.React,module:ts.ModuleKind.CommonJS}}).outputText;const render=(task,mode='metad',owner=true,loading=false,locked=false)=>renderToStaticMarkup(new Function('React','task','composition','compositionOwner','t','TaskStageEditor','compositionUnsaved','busy','saving','saveError','state','worker','taskStageApi','onRefresh','stageDrafts',code)(React,task,{owner:owner?'owner':'old',loading,savedGraphMode:mode},'owner',x=>x,props=>React.createElement('button',{disabled:props.disabled},'Inspect'),false,false,false,false,{locked},true,{},()=>{},[]));const base={id:'owned',workflowVersion:2,threadId:'thread',authoring:{projectId:'project',environmentId:'env',inputRoot:'/owned'},composition:{status:'rendered',graphPath:'/owned/workflow.json',sourcePath:'/owned/build_bias.py',graph_sha256:'a'.repeat(64),source_sha256:'b'.repeat(64)}};assert.equal(render({...base,parameters:{engine:'gpumd.md'}}),'');for(const engine of['','pygas.build','bias.validate','gpumd.sampling'])assert.match(render({...base,parameters:{engine}}),/Inspect/);for(const mode of['opes',undefined])assert.equal(render({...base,parameters:{engine:'pygas.build'}},mode===undefined?'unknown':mode),'');for(const mode of['metad','cvonly'])assert.match(render({...base,parameters:{engine:'pygas.build'}},mode),/Inspect/);assert.equal(render(base,'metad',false),'');assert.equal(render(base,'metad',true,true),'');for(const key of['status','sourcePath','graph_sha256','source_sha256'])assert.equal(render({...base,composition:{...base.composition,[key]:key==='status'?'draft':''}}),'');assert.match(render(base,'metad',true,false,true),/disabled=/);for(const change of[{composition:null},{authoring:{}},{threadId:null}])assert.equal(render({...base,...change,parameters:{engine:'pygas.build'}}),'');});
-test('actual palette connection callback opens same chooser without local guide, service or source action',()=>{const{ast,all}=nodes(read('App.tsx'));const call=all.find(n=>ts.isCallExpression(n)&&n.expression.getText(ast)==='computeConnectionCommandMatches');const button=call.parent.right;const attr=button.openingElement.attributes.properties.find(n=>n.name?.getText(ast)==='onClick');const code=ts.transpileModule('return ('+attr.initializer.expression.getText(ast)+')',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;const calls=[];const action=new Function('setCommand','setPaletteSearch','setComputeChooser','requestAnimationFrame','connectWorker',code)(v=>calls.push(['command',v]),v=>calls.push(['search',v]),v=>calls.push(['chooser',v]),fn=>fn(),()=>calls.push(['FORBIDDEN-local-connect']));action();assert.deepEqual(calls,[['command',false],['search',''],['chooser',true]]);});
+test('actual saved stage entry hides unsupported MD and unsaved ownership, preserves closed stage engines',()=>{const{ast,all}=nodes(read('AgentTaskPage.tsx'));const stage=all.find(n=>ts.isJsxSelfClosingElement(n)&&n.tagName.getText(ast)==='TaskStageEditor');let expression=stage;while(expression&&!ts.isJsxExpression(expression))expression=expression.parent;const eligibility=all.find(n=>ts.isVariableDeclaration(n)&&n.name.getText(ast)==='buildStageEditable').initializer.getText(ast);const code=ts.transpileModule('const buildStageEditable='+eligibility+';return '+expression.expression.getText(ast),{compilerOptions:{jsx:ts.JsxEmit.React,module:ts.ModuleKind.CommonJS}}).outputText;const render=(task,mode='metad',owner=true,loading=false,locked=false)=>renderToStaticMarkup(new Function('React','task','composition','compositionOwner','t','TaskStageEditor','compositionUnsaved','busy','saving','saveError','state','worker','taskStageApi','onRefresh','stageDrafts','Disclosure',code)(React,task,{owner:owner?'owner':'old',loading,savedGraphMode:mode},'owner',x=>x,props=>React.createElement('button',{disabled:props.disabled},'Inspect'),false,false,false,false,{locked},true,{},()=>{},[],({children})=>children));const base={id:'owned',workflowVersion:2,threadId:'thread',authoring:{projectId:'project',environmentId:'env',inputRoot:'/owned'},composition:{status:'rendered',graphPath:'/owned/workflow.json',sourcePath:'/owned/build_bias.py',graph_sha256:'a'.repeat(64),source_sha256:'b'.repeat(64)}};assert.equal(render({...base,parameters:{engine:'gpumd.md'}}),'');for(const engine of['','pygas.build','bias.validate','gpumd.sampling'])assert.match(render({...base,parameters:{engine}}),/Inspect/);for(const mode of['opes',undefined])assert.equal(render({...base,parameters:{engine:'pygas.build'}},mode===undefined?'unknown':mode),'');for(const mode of['metad','cvonly'])assert.match(render({...base,parameters:{engine:'pygas.build'}},mode),/Inspect/);assert.equal(render(base,'metad',false),'');assert.equal(render(base,'metad',true,true),'');for(const key of['status','sourcePath','graph_sha256','source_sha256'])assert.equal(render({...base,composition:{...base.composition,[key]:key==='status'?'draft':''}}),'');assert.match(render(base,'metad',true,false,true),/disabled=/);for(const change of[{composition:null},{authoring:{}},{threadId:null}])assert.equal(render({...base,...change,parameters:{engine:'pygas.build'}}),'');});
+test('actual palette connection callback opens same chooser without local guide, service or source action',()=>{const{ast,all}=nodes(read('App.tsx'));const call=all.find(n=>ts.isCallExpression(n)&&n.expression.getText(ast)==='computeConnectionCommandMatches');const button=call.parent.right;const attr=button.openingElement.attributes.properties.find(n=>n.name?.getText(ast)==='onClick');const code=ts.transpileModule('return ('+attr.initializer.expression.getText(ast)+')',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;const calls=[];const action=new Function('setCommand','setPaletteSearch','setComputeChooser','requestAnimationFrame','connectWorker',code)(v=>calls.push(['command',v]),v=>calls.push(['search',v]),v=>calls.push(['chooser',v]),fn=>fn(),()=>calls.push(['FORBIDDEN-local-connect']));action();assert.deepEqual(calls,[['command',false],['search',''],['chooser','general']]);});
 
 test('actual RunReview keeps inherited metadata outside editable parameters and shows compact contextual tooltip',()=>{const source=read('RunReview.tsx'),{ast,all}=nodes(source),header=all.find(n=>ts.isJsxElement(n)&&n.openingElement.tagName.getText(ast)==='h4');const code=ts.transpileModule('return ('+header.getText(ast)+')',{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;const render=run=>renderToStaticMarkup(new Function('React','run','t','Tooltip',code)(React,run,x=>x,({content,children})=>React.createElement('span',{'aria-description':content},children)));assert.doesNotMatch(render({}),/继承值|checkpoint/);const html=render({continuation_metadata:{parameter_scope:'inherited_unverified'}});assert.match(html,/继承值/);assert.match(html,/checkpoint 速度尚未检查/);assert.match(html,/参数仍可编辑/);const fields=all.find(n=>ts.isJsxSelfClosingElement(n)&&n.tagName.getText(ast)==='ParameterFields');const args=Object.fromEntries(fields.attributes.properties.filter(ts.isJsxAttribute).map(a=>[a.name.text,a.initializer?.expression?.getText(ast)]));assert.equal(args.parameters,'JSON.parse(parameters)');const disabled=new Function('working','draft','return ('+args.disabled+')');assert.equal(disabled(false,{conflict:false}),false);for(const [working,conflict] of [[true,false],[false,true],[true,true]])assert.equal(disabled(working,{conflict}),true);assert(!args.fields.includes('continuation_metadata'));});
 

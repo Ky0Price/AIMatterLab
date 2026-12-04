@@ -1,4 +1,4 @@
-import {fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
+import {fixtureStateHooks,fixtureControlModule,fixtureTreeNodes as all,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
 import __node_test, {describe as __describe} from 'node:test';
 import assert from "node:assert/strict";
 import {agentHarness, conversation, deferred as _imp_0_deferred, memoryStorage} from "../helpers/agent-hooks.mjs";
@@ -19,6 +19,27 @@ const tools=h=>{try{return h.find(node=>node.props?.['data-testid']==='agent-too
 const calls=(h,method)=>h.calls.filter(call=>call.method==='agent.rpc'&&call.data.method===method);
 const missing=(h,id)=>assert.throws(()=>h.find(node=>node.props?.['data-testid']===id));
 async function connected({resource=human,toolState={status:'ready',count:3},override,props={}}={}){const h=agentHarness({props:{computeResource:resource,...props},override:(method,data,standard)=>method==='agent.connect'?{tools:toolState}:override?override(method,data,standard):standard(method,data)});await h.flush();h.click('agent-connect');await h.flush();return h;}
+
+for(const [outcome,opens] of [['typed login required',true],['account read confirms missing',true],['auth error confirmed by account read',true],['unconfirmed auth error',false],['unrelated connection error',false]]){
+ test('manual Codex connect opens the exact account only when required: '+outcome,async()=>{
+  const accounts=[];
+  const h=agentHarness({props:{onOpenAccounts:provider=>accounts.push(provider)},override:(method,data,standard)=>{
+   if(method==='agent.connect'){
+    if(outcome==='typed login required')return {loginRequired:true,provider:'codex'};
+    if(outcome.includes('auth error'))throw Error('Authentication unavailable');
+    if(outcome==='unrelated connection error')throw Error('Provider process did not start');
+   }
+   if(method==='agent.account')return outcome==='unconfirmed auth error'?{metadataUnavailable:true}:{requiresOpenaiAuth:true,account:null};
+   return standard(method,data);
+  }});
+  try{
+   await h.flush();h.click('agent-connect');await h.flush();
+   assert.deepEqual(accounts,opens?['codex']:[]);
+   assert.equal(h.calls.filter(c=>c.method==='agent.account').length,outcome==='typed login required'||outcome==='unrelated connection error'?0:1);
+   assert(!h.calls.some(c=>c.method==='agent.login'||c.method==='agent.rpc'&&c.data.method==='turn/start'));
+  }finally{h.unmount();}
+ });
+}
 
 test('connected service awaiting handoff overrides stale ready tools in banner, options and composer',async()=>{const h=await connected();try{h.type('Retain until this conversation has access');assert.match(JSON.stringify(notice(h)),/交给 Agent.*授权当前对话/);assert.doesNotMatch(JSON.stringify(notice(h)),/重新连接服务商/);missing(h,'agent-ssh-reconnect');assert.equal(tools(h).props['data-status'],'blocked');assert.match(JSON.stringify(tools(h)),/SSH 作业服务待交接/);assert.equal(sendButton(h).props.disabled,true);h.send();await h.flush();assert.equal(calls(h,'thread/start').length,0);assert.equal(calls(h,'turn/start').length,0);assert.equal(h.textarea().props.value,'Retain until this conversation has access');h.emit({provider:'codex',method:'studio/toolsStatus',params:{status:'ready',count:9}});await h.flush();assert.equal(sendButton(h).props.disabled,true);}finally{h.unmount();}});
 test('a grant owned by another conversation requests take-control and handoff, not provider reconnect',async()=>{const h=await connected({resource:{...ready,agentReady:false}});try{assert.match(JSON.stringify(notice(h)),/当前对话尚无此作业服务权限.*接管/);missing(h,'agent-ssh-reconnect');h.type('kept');assert.equal(sendButton(h).props.disabled,true);}finally{h.unmount();}});
@@ -45,7 +66,31 @@ test('a route change during preparation retains the draft instead of sending ove
 await __describe("model-selection", async () => {
 const test = __node_test;
 const catalog=[{id:'api:a:one',model:'api:a:one',profileId:'a',isDefault:true,supportedReasoningEfforts:[{reasoningEffort:'off'},{reasoningEffort:'high'}],defaultReasoningEffort:'off'},{id:'api:a:two',model:'api:a:two',profileId:'a',supportedReasoningEfforts:[{reasoningEffort:'off'},{reasoningEffort:'high'}],defaultReasoningEffort:'off'}];
-test('reasoning preferences are remembered independently for each configured model',async()=>{const storage=memoryStorage();storage.setItem('studio.effort.qwen.api:a:one','high');storage.setItem('studio.effort.qwen.api:a:two','off');const h=agentHarness({storage,override:async(method,data,standard)=>method==='state'?{settings:{agentProvider:'qwen'}}:method==='agent.rpc'&&['model/list','model/select'].includes(data.method)?{data:catalog}:standard(method,data)});try{await h.flush();h.click('agent-connect');await h.flush();assert.equal(h.find(v=>v.props?.['data-testid']==='composer-effort').props.value,'high');h.find(v=>v.props?.['data-testid']==='composer-model').props.onChange({target:{value:'api:a:two'}});await h.flush();assert.equal(h.find(v=>v.props?.['data-testid']==='composer-effort').props.value,'off');h.find(v=>v.props?.['data-testid']==='composer-model').props.onChange({target:{value:'api:a:one'}});await h.flush();assert.equal(h.find(v=>v.props?.['data-testid']==='composer-effort').props.value,'high');assert.deepEqual(h.errors,[]);}finally{h.unmount();}});
+test('reasoning preferences are remembered independently for each configured model',async()=>{
+ const storage=memoryStorage(),one='api:a:one',two='api:a:two';
+ const menu=h=>h.find(node=>node.type==='./ComposerModelMenu').props;
+ const open=async()=>{
+  const h=agentHarness({storage,override:async(method,data,standard)=>method==='state'?{settings:{agentProvider:'qwen'}}:
+   method==='agent.rpc'&&['model/list','model/select'].includes(data.method)?{data:catalog}:standard(method,data)});
+  await h.flush();h.click('agent-connect');await h.flush();return h;
+ };
+ const h=await open();
+ try{
+  menu(h).onSelect(one,'high');await h.flush();
+  assert.equal(menu(h).effort,'high');
+  menu(h).onSelect(two,'off');await h.flush();
+  assert.equal(menu(h).model,two);assert.equal(menu(h).effort,'off');
+  assert.equal(storage.getItem('studio.effort.qwen.'+one),'high');
+  assert.equal(storage.getItem('studio.effort.qwen.'+two),'off');
+  assert.deepEqual(h.errors,[]);
+ }finally{h.unmount();}
+ for(const [model,effort] of [[one,'high'],[two,'off']]){
+  storage.setItem('studio.model.qwen',model);
+  const reopened=await open();
+  try{assert.equal(menu(reopened).model,model);assert.equal(menu(reopened).effort,effort);}
+  finally{reopened.unmount();}
+ }
+});
 });
 
 await __describe("provider-login-experience", async () => {
@@ -161,16 +206,13 @@ function harness(override){
  const hooks=[],effects=[],calls=[],toasts=[];let cursor=0,dirty=false,tree;
  const toast={show:entry=>toasts.push(entry)};
  const props={provider:'codex',settings:{},onSaved(){},onSelect(){},onError(){}};
- const useState=initial=>{const i=cursor++;if(!hooks[i])hooks[i]={value:typeof initial==='function'?initial():initial};return [hooks[i].value,value=>{hooks[i].value=typeof value==='function'?value(hooks[i].value):value;dirty=true;}];};
- const useRef=value=>{const i=cursor++;return hooks[i]??(hooks[i]={current:value});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;}, {notifyUnchanged:true});
  const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((v,j)=>v!==old.deps[j])){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
  const jsx=(type,props)=>({type,props});
  const invoke=async(method,data)=>{calls.push({method,data});const v=override?.(method,data);if(v!==undefined)return await v;if(method==='scientific.skills')return {schema_version:1,functions:[]};if(method==='skills.catalog')return [];if(method==='state')return {settings:{}};throw Error('Unexpected write');};
  const require=name=>name.endsWith('/Toast')?{useToast:()=>toast}:fixtureControlModule(name)??(name==='react'?{useState,useEffect,useRef}:name==='react/jsx-runtime'?{jsx,jsxs:jsx,Fragment:'fragment'}:name==="../../api/studio"?{invoke}:name==="../../ui/i18n"?{t:x=>x}:new Proxy({},{get:(_t,key)=>String(key)}));
  const code=ts.transpileModule(fs.readFileSync(new URL("../../frontend/features/tools/SkillsWorkbench.tsx",import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
  const module={exports:{}};new Function('require','module','exports',code)(require,module,module.exports);
- const all=n=>Array.isArray(n)?n.flatMap(all):n&&typeof n==='object'?[n,...all(n.props?.children)]:[];
- const text=n=>Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.props?.children):n==null||typeof n==='boolean'?'':String(n);
  function render(){cursor=0;dirty=false;tree=module.exports.default(props);}
  async function flush(){for(let i=0;i<15;i++){while(effects.length)effects.shift()();await new Promise(r=>setImmediate(r));if(dirty)render();}}
  const find=fn=>{const n=all(tree).find(fn);assert(n);return n;};render();
@@ -182,7 +224,13 @@ test('real resources component reports refresh completion for empty catalogs wit
  h.refresh();await h.flush();assert.match(h.text(h.status()),/已刷新/);assert.deepEqual(h.toasts,[{message:'已刷新'}]);assert(!h.calls.some(c=>c.method==='settings'));h.unmount();
 });
 test('partial catalog results retain errors and do not announce success',async()=>{
- const h=harness(m=>m==='scientific.skills'?Promise.reject(Error('catalog unavailable')):undefined);await h.flush();assert.equal(h.text(h.status()),'');assert.match(h.text(h.find(n=>n.props?.title==='暂时无法读取全部科学资源').props.details),/功能目录读取失败/);assert.equal(h.toasts.length,0);h.unmount();
+ let unavailable=true;
+ const h=harness(m=>m==='scientific.skills'&&unavailable?Promise.reject(Error('catalog unavailable')):undefined);
+ await h.flush();assert.equal(h.text(h.status()),'');assert.equal(h.toasts.length,0);
+ const error=h.find(n=>n.props?.title==='暂时无法读取全部科学资源'),retry=h.find(n=>n.props?.['data-testid']==='refresh-scientific-resources');
+ assert.match(h.text(error.props.details),/功能目录读取失败/);assert(!error.props.action);assert.equal(h.text(retry),'重试读取资源');
+ unavailable=false;retry.props.onClick();retry.props.onClick();await h.flush();
+ assert.equal(h.calls.filter(call=>call.method==='scientific.skills').length,2);assert.match(h.text(h.status()),/已刷新/);h.unmount();
 });
 test('late old-provider refresh cannot announce completion in the new provider',async()=>{
  const old=deferred(),next=deferred();const h=harness((m,d)=>m==='scientific.skills'?(d.provider==='codex'?old.promise:next.promise):undefined);await h.flush();h.props.provider='kimi';h.render();await h.flush();old.resolve({schema_version:1,functions:[]});await h.flush();assert.equal(h.text(h.status()),'');next.resolve({schema_version:1,functions:[]});await h.flush();assert.match(h.text(h.status()),/已刷新/);h.unmount();

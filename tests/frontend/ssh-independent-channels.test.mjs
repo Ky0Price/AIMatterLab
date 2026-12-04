@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sshUiHarness} from '../helpers/ssh-ui-hooks.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const file=new URL('../../frontend/features/terminal/SshConnectionPanel.tsx',import.meta.url);
 const connection={schemaVersion:2,connectionId:'connection',profileId:'profile',profileVersion:1,status:'authenticated',authentication:'verified',capabilities:{multiplex:true},terminalSessionIds:['shell'],serviceIds:['service'],revision:1};
 const shell={sessionId:'shell',connectionId:'connection',name:'Independent shell',owner:'human',ownerEpoch:2,alive:true,resource:{kind:'ssh-connection',connectionId:'connection'}};
@@ -10,6 +11,72 @@ const channel=h=>h.find(n=>n.type?.name==='ChannelTerminal');
 const managedCalls=h=>h.calls.filter(c=>c.method==='compute.managed.publish');
 const legacyCalls=h=>h.calls.filter(c=>['compute.resource.activate','sharedTerminal.owner','compute.sshService.owner','compute.sshService.connect','agent.rpc'].includes(c.method));
 const snapshot=resource=>({resources:[resource],conversations:[],sources:[]});
+
+test('registration mismatch offers the original workspace review directly on the SSH service card',async t=>{
+ const state={...service,status:'failed',serviceActive:false,workflowReady:false,error:{code:'ssh_service_registration_identity_changed'}};
+ const h=await selected({props:{managed:snapshot({...published,serviceReady:false}),managedService:{...state,profileId:'profile',profileVersion:1}}});
+ t.after(h.unmount);
+ assert(h.id('ssh-service-identity-notice'));
+ assert.match(JSON.stringify(h.id('ssh-worker-error')),/与此 SSH 连接已保存的登记不一致/);
+ const entry=h.find(n=>n.props?.entry==='terminal');
+ assert.deepEqual(entry.props.target,{connectionId:'connection',profileId:'profile',profileVersion:1});
+ assert.equal(entry.props.disabled,false);
+ assert.equal(channel(h).props.inputState.locked,false);
+ assert.deepEqual(legacyCalls(h),[]);
+ assert(!h.calls.some(c=>['compute.managed.configureService','compute.managed.updateService','compute.resourceWorkspace.confirm'].includes(c.method)));
+});
+
+for(const code of ['worker_protocol_incompatible','ssh_service_existing_offline','connection_unconfirmed'])test('an authenticated SSH login opens the human shell while its service reports '+code,async()=>{
+ const attempts=[];
+ let opened=false;
+ const h=await selected({override:(method,data)=>{
+  if(method==='compute.sshConnection.list')return {connections:[{...connection,terminalSessionIds:opened?[shell.sessionId]:[]}]};
+  if(method==='sharedTerminal.list')return {sessions:opened?[shell]:[]};
+  if(method==='compute.sshService.status')return {...service,status:'failed',serviceActive:false,workflowReady:false,error:{code}};
+  if(method==='compute.sshConnection.openShell'){
+   attempts.push(data.requestId);
+   if(attempts.length===1)throw Error('terminal_shell_open_unknown');
+   opened=true;return shell;
+  }
+ }});
+ try{
+  h.click('ssh-open-shell');await h.flush();
+  h.click('ssh-open-shell');await h.flush();
+  assert.equal(attempts.length,2);assert.equal(attempts[0],attempts[1]);
+  assert.equal(channel(h).props.shell.owner,'human');assert.equal(channel(h).props.inputState.locked,false);
+  assert(!h.calls.some(call=>['compute.managed.configureService','compute.sshService.connect','compute.sshConnection.open'].includes(call.method)));
+ }finally{h.unmount();}
+});
+
+test('2941a670: manual SSH handoff identifies the current login and isolates its workspace failure',()=>checkGenerated(async ({index,integer,pick})=>{
+ const requestId=`login-${index}-${integer(1024,65535)}`;
+ const pending={...connection,status:'authenticating',authentication:'pending',terminalSessionIds:[],serviceIds:[],
+  loginRequestId:requestId,capabilities:{multiplex:false,manualHandoff:true}};
+ const verified={...connection,terminalSessionIds:[],serviceIds:[],loginRequestId:requestId};
+ const error=pick(['ssh_workspace_unconfirmed','connection_unconfirmed','profile_changed']);
+ let state=pending;
+ const h=await selected({props:{workspacePreviewError:Error(error)},override(method,ref){
+  if(method==='compute.sshConnection.list')return {connections:[state]};
+  if(method==='compute.sshConnection.loginStatus')return {connection:state,login:{status:state===pending?'waiting_authentication':'complete'}};
+  if(method==='compute.sshConnection.completeLogin'){
+   assert.deepEqual(ref,{connectionId:pending.connectionId,requestId,userConfirmed:true});
+   state=verified;return {connection:verified,login:{status:'complete'}};
+  }
+  if(method==='sharedTerminal.list')return {sessions:[]};
+ }});
+ try{
+  const actions=()=>h.calls.filter(call=>/completeLogin|resourceWorkspace\.preview|openShell|managed\.publish/.test(call.method));
+  for(let i=0,count=integer(1,4);i<count;i++){await h.tick(700);await h.tick(2000);}
+  assert.deepEqual(actions(),[]);
+  h.click('ssh-publish-resource');await h.flush();
+  assert.deepEqual(actions().map(call=>call.method),['compute.sshConnection.completeLogin','compute.resourceWorkspace.preview']);
+  const review=h.find(node=>node.type==='ResourceWorkspaceReview');
+  assert.equal(review.props.target.connectionId,verified.connectionId);
+  assert.equal(review.props.initial,undefined);assert.match(review.props.initialError,/@compute\.workspace-preview/);
+  assert(!h.find(node=>node.props?.['data-testid']==='ssh-login-error'));
+  assert.equal(h.id('ssh-connection-status').props['data-state'],'authenticated');
+ }finally{h.unmount();}
+}));
 
 test('native login waits for human handoff and a workspace failure stays within workspace review',async()=>{
  const pending={...connection,status:'authenticating',authentication:'pending',terminalSessionIds:[],serviceIds:[],
@@ -33,7 +100,8 @@ test('native login waits for human handoff and a workspace failure stays within 
   h.click('ssh-publish-resource');await h.flush();
   assert.deepEqual(writes(),['compute.sshConnection.completeLogin','compute.resourceWorkspace.preview']);
   const review=h.find(node=>node.type==='ResourceWorkspaceReview');
-  assert.match(review.props.initialError,/未返回有效的工作区回执/);
+  assert.match(review.props.initialError,/未返回有效的工作区回执.*@compute\.workspace-preview/);
+  assert.deepEqual(h.calls.filter(c=>c.method==='diagnostics.frontendError').map(c=>c.data),[{edgeId:'compute.workspace-preview',message:'ssh_workspace_unconfirmed'}]);
   assert.equal(review.props.target.connectionId,verified.connectionId);
   assert.equal(review.props.initial,undefined);
   assert(!h.find(node=>node.props?.['data-testid']==='ssh-login-error'));
@@ -74,9 +142,52 @@ for(const code of ['exec_unavailable','channel_refused','channel_timeout'])test(
 function fixture(extra={}){let state=structuredClone(connection),currentService=structuredClone(service),sessions=[structuredClone(shell)];const h=sshUiHarness(file,{props:{visible:true,request:{nonce:'request',profileId:'profile',version:1},provider:'codex',canShare:true,onError(){},...extra.props},invoke:async(method,data)=>{if(extra.override){const value=extra.override(method,data);if(value!==undefined){if(method==='sharedTerminal.owner'&&value.service){currentService=structuredClone(value.service);sessions=[structuredClone(value)];}return value;}}if(method==='compute.sshConnection.list')return {connections:[state]};if(method==='compute.sshConnection.open'||method==='compute.sshConnection.confirm')return state;if(method==='compute.sshConnection.loginStatus')return {connection:state,login:{status:state.status==='authenticated'?'complete':'waiting_authentication'}};if(method==='compute.sshService.status')return currentService;if(method==='sharedTerminal.list')return {sessions};if(method==='compute.resource.status')return {kind:'ssh-connection',schemaVersion:2,connectionId:'connection',status:'selected'};if(method==='compute.managed.publish')return published;if(method==='compute.sshConnection.openShell')return shell;if(method==='sharedTerminal.owner'){sessions=[{...shell,owner:data.owner,ownerEpoch:3}];return sessions[0];}if(method==='sharedTerminal.close'){sessions=[];return {closed:true};}if(method==='compute.sshService.owner'){currentService={...currentService,operator:data.owner};return currentService;}if(method==='compute.sshService.disconnect'){currentService={...currentService,status:'disconnected',workflowReady:false,serviceActive:false};return currentService;}if(method==='compute.sshConnection.close'){state={...state,status:'closed',authentication:'lost',terminalSessionIds:[],serviceIds:[],revision:2,closed:true};return state;}throw Error('Unexpected channel call '+method);}});return h;}
 async function selected(extra){const h=fixture(extra);await h.flush();return h;}
 
+for(const code of ['service_request_unconfirmed','worker_protocol_incompatible','job_format_requires_finished_tasks']){
+ test('managed SSH update preserves the bounded service diagnostic for '+code,async t=>{
+  const diagnosed=[];
+  const original={connectionId:connection.connectionId,profileId:connection.profileId,profileVersion:connection.profileVersion};
+  const runtimeComparison={status:'different',remoteRuntimeId:'a'.repeat(20),bundledRuntimeId:'b'.repeat(20),release:{order:'bundled_newer'}};
+  const h=await selected({
+   props:{request:{nonce:'review',...original,version:original.profileVersion,exact:true,reviewServiceVersion:true},
+    managed:snapshot(published),managedService:{...service,...original,runtimeComparison},onError:error=>diagnosed.push(error)},
+   override:method=>{
+    if(method==='compute.managed.updateService')throw Error('IPC returned '+code+' DO_NOT_SURFACE');
+   },
+  });
+  t.after(h.unmount);
+  assert.equal(h.id('ssh-service-version-difference').props.forceOpen,true);
+  const updates=()=>h.calls.filter(call=>call.method==='compute.managed.updateService');
+  assert.deepEqual(updates(),[]);
+  assert.equal(h.id('ssh-managed-service-update').props.disabled,false);
+  h.click('ssh-managed-service-update');await h.flush();
+  assert.deepEqual(updates().map(call=>call.data),[{...original,expectedRuntimeId:runtimeComparison.remoteRuntimeId,bundledRuntimeId:runtimeComparison.bundledRuntimeId}]);
+  assert.equal(h.id('ssh-error-code').props.children,code);
+  assert.match(h.id('ssh-error-operation').props.children,/@compute\.managed-update-service$/);
+  assert.equal(diagnosed[0].action,'compute.managed.updateService');
+  assert.doesNotMatch(diagnosed[0].message,/DO_NOT_SURFACE/);
+  assert.equal(h.id('ssh-connection-status').props['data-state'],'authenticated');
+  assert(!h.calls.some(call=>['compute.sshConnection.open','compute.sshService.connect','compute.managed.configureService'].includes(call.method)));
+ });
+}
+
 test('unconfirmed service health keeps verified SSH and shell, and offers only the exact service settings review',async()=>{const edits=[],h=await selected({props:{onConfigureSsh:value=>edits.push(value)},override:method=>method==='compute.sshService.status'?{...service,status:'unknown',workflowReady:false,error:{code:'worker_health_invalid'}}:undefined});try{assert.equal(channel(h).props.shell.owner,'human');assert(!h.find(n=>n.props?.['data-testid']==='ssh-login-retry'));assert(h.id('ssh-service-identity-notice'));assert(!h.find(n=>n.type==='progress'));h.click('ssh-service-review');await h.flush();assert.deepEqual(edits,[{profileId:'profile',profileVersion:1,section:'service'}]);assert(!h.calls.some(c=>['compute.sshConnection.open','compute.sshService.connect','compute.sshService.disconnect','sharedTerminal.owner'].includes(c.method)));}finally{h.unmount();}});
 
 test('a healthy legacy runtime remains usable and does not block the human shell',async()=>{const h=await selected({override:method=>method==='compute.sshService.status'?{...service,health:{version:'legacy-fixture',runtimeId:'a'.repeat(20)}}:undefined});try{assert(h.id('ssh-worker-ready'));assert.equal(channel(h).props.shell.owner,'human');assert(!h.find(n=>n.props?.['data-testid']==='ssh-service-identity-notice'));assert(!h.calls.some(c=>c.method==='compute.sshService.connect'));}finally{h.unmount();}});
+
+test('a newer SSH worker offers a local update check while keeping the shell and service ready',async()=>{
+ const runtimeComparison={status:'different',remoteRuntimeId:'a'.repeat(20),bundledRuntimeId:'b'.repeat(20),jobRecordsCompatible:false,
+  release:{remoteVersion:'0.2.18',bundledVersion:'0.2.17',order:'remote_newer'}};
+ const h=await selected({override:method=>method==='compute.sshService.status'?{...service,runtimeComparison}:
+  method==='updates.check'?{phase:'available'}:undefined});
+ try{
+  assert(h.id('ssh-worker-ready'));
+  assert.equal(channel(h).props.shell.owner,'human');
+  assert(!h.find(node=>node.props?.['data-testid']==='ssh-managed-service-update'));
+  h.click('ssh-check-desktop-update');await h.flush();
+  assert.equal(h.calls.filter(call=>call.method==='updates.check').length,1);
+  assert(!h.calls.some(call=>['updates.run','compute.managed.updateService','compute.sshService.connect'].includes(call.method)));
+ }finally{h.unmount();}
+});
 test('incomplete inventory shows a warning while the verified service and human shell stay usable',async()=>{const h=await selected({override:method=>method==='compute.sshService.status'?{...service,warnings:['tools_unavailable']}:undefined});try{assert.equal(h.id('ssh-worker-ready').props.children,'作业服务已连接');assert.match(JSON.stringify(h.id('ssh-worker-warning')),/协助配置/);assert.equal(channel(h).props.inputState.locked,false);assert.equal(channel(h).props.shell.owner,'human');assert(!h.find(n=>n.props?.['data-testid']==='ssh-worker-preparing'));}finally{h.unmount();}});
 test('publishing leaves terminal input unlocked and coalesces repeated clicks while awaiting the receipt',async()=>{
  let finish;const h=await selected({override:method=>method==='compute.managed.publish'?new Promise(resolve=>finish=resolve):undefined});
@@ -230,7 +341,7 @@ test('an authenticated view with no remaining shell never recreates a user-close
 test('login completion with a different connection cannot publish a shell or authorize a resource',async()=>{
  const pending={...connection,status:'authenticating',authentication:'pending',loginRequestId:'original-request',terminalSessionIds:[]};const h=fixture({override:method=>method==='compute.sshConnection.list'?{connections:[pending]}:method==='compute.sshConnection.loginStatus'?{connection:{...connection,connectionId:'other'},shell,login:{status:'complete'}}:undefined});try{await h.flush();assert(!channel(h)?.props.shell);assert.deepEqual(managedCalls(h),[]);assert.deepEqual(legacyCalls(h),[]);assert.equal(h.id('ssh-error-code').props.children,'ssh_connection_changed');}finally{h.unmount();}
 });
-for(const code of ['ssh_control_unavailable','ssh_client_unavailable','terminal_runtime_low_integrity','terminal_runtime_execution_unavailable'])test('local failure '+code+' has a specific cause and edits only the original profile',async()=>{
+for(const code of ['ssh_control_unavailable','ssh_client_unavailable','terminal_runtime_low_integrity','terminal_runtime_execution_unavailable','terminal_runtime_path_too_long'])test('local failure '+code+' has a specific cause and edits only the original profile',async()=>{
  const unavailable={...connection,status:'unavailable',authentication:'not_observed',error:{code},terminalSessionIds:[],serviceIds:[]};const edits=[];let opened=false;const h=fixture({props:{onConfigureSsh:ref=>edits.push(ref)},override:method=>{if(method==='compute.sshConnection.list')return {connections:opened?[unavailable]:[]};if(method==='compute.sshConnection.open'){opened=true;return unavailable;}}});try{await h.flush();const alert=h.id('ssh-login-error');assert(!JSON.stringify(alert).includes('操作结果尚未确认'));assert(!JSON.stringify(alert).includes('配置 WSL/Linux'));h.click('ssh-error-edit');assert.deepEqual(edits,[{profileId:'profile',profileVersion:1}]);assert(!h.calls.some(c=>c.method==='compute.profiles.save'||c.method==='compute.sshConnection.completeLogin'));}finally{h.unmount();}
 });
 test('connection settings target the exact saved connection without changing its client',async()=>{const edits=[],h=await selected({props:{onConfigureSsh:ref=>edits.push(ref)}});try{h.click('ssh-edit-connection');assert.deepEqual(edits,[{profileId:'profile',profileVersion:1}]);assert(!h.calls.some(c=>c.method==='compute.profiles.save'));}finally{h.unmount();}});
@@ -346,5 +457,6 @@ test('hosted idle SSH connection offers a prepare-service action and suppresses 
   await h.tick(2000);
   assert(!h.find(n=>n.props?.['data-testid']==='ssh-login-error'));
   assert(h.id('ssh-worker-error'));
+  assert.match(h.id('ssh-error-operation').props.children,/@compute\.console-prepare-service$/);
  }finally{h.unmount();}
 });

@@ -42,6 +42,15 @@ ROADMAP_SCHEMA = json.loads(r'''{
           "parameter_field":{"type":"string","maxLength":200,"description":"Optional dot path into the task form containing this invocation's engine parameters."},
           "label": {"type": "string", "pattern": "\\S", "maxLength": 160},
           "short_label": {"type":"string","pattern":"^\\S(?:[^\\r\\n]*\\S)?$","maxLength":16,"description":"Compact display name for this invocation. Keep its full name in label."},
+          "depends_on": {"type":"array","maxItems":79,"items":{"type":"string","pattern":"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"},"description":"Step IDs that must succeed before this invocation starts. Transfer input data through named ports."},
+          "components": {"type":"array","maxItems":16,"description":"Components bound inside this invocation by its execution adapter.","items":{
+            "type":"object","additionalProperties":false,"required":["id","role"],"properties":{
+              "id":{"type":"string","pattern":"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"},
+              "role":{"type":"string","pattern":"^[a-z][a-z0-9._-]{0,63}$"},
+              "label":{"type":"string","pattern":"\\S","maxLength":160},
+              "short_label":{"type":"string","pattern":"^\\S(?:[^\\r\\n]*\\S)?$","maxLength":16}
+            }
+          }},
           "runtime_labels": {"type":"object","additionalProperties":false,"description":"Display names for the corresponding runtime ports. An omitted full label uses the original runtime name.","properties":{
             "top":{"type":"object","additionalProperties":false,"required":["short_label"],"properties":{"short_label":{"type":"string","pattern":"^\\S(?:[^\\r\\n]*\\S)?$","maxLength":16},"label":{"type":"string","pattern":"\\S","maxLength":160}}},
             "bottom":{"type":"object","additionalProperties":false,"required":["short_label"],"properties":{"short_label":{"type":"string","pattern":"^\\S(?:[^\\r\\n]*\\S)?$","maxLength":16},"label":{"type":"string","pattern":"\\S","maxLength":160}}}
@@ -54,7 +63,7 @@ ROADMAP_SCHEMA = json.loads(r'''{
             "type": "object", "additionalProperties": false, "required": ["port", "resource"],
             "properties": {"port": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"}, "resource": {"type": "string", "maxLength": 64}}
           }},
-          "runtime": {"type": "object", "additionalProperties": false, "description": "Named in-process components of this invocation, attached at its top/bottom midpoint.",
+          "runtime": {"type": "object", "additionalProperties": false, "description": "Legacy named in-process components. New drafts use components.",
             "properties": {"top": {"type": "string", "pattern": "\\S", "maxLength": 120}, "bottom": {"type": "string", "pattern": "\\S", "maxLength": 120}}
           }
         }

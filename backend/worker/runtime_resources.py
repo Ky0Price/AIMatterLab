@@ -50,8 +50,13 @@ def verify_tool_contract(source):
 
 def runtime_identity(source, names):
     source = Path(source).resolve()
+    return runtime_content_identity({name: (source / name).read_bytes() for name in names})
+
+
+def runtime_content_identity(files):
+    """Hash the ordered release snapshot using the desktop's existing identity."""
     digest = hashlib.sha256()
-    for name in names:
+    for name, content in files.items():
         digest.update(name.encode("utf-8"))
-        digest.update((source / name).read_bytes())
+        digest.update(content)
     return digest.hexdigest()[:20]

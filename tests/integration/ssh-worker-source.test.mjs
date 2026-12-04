@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {actualAuthoringWorker,isSshWorkerBinding,sameWorkerBinding,taskWorkerSettings,validTaskWorkerSource} from '../../contracts/compute/task-worker-binding.mjs';
 import {readWorkerStatus} from '../../backend/main/compute/worker-status.mjs';
-import {workerObservationEvidence} from '../../backend/main/compute/worker-service-version.mjs';
+import {workerObservationEvidence,requestClusterDetailFromSource,requestClusterActionFromSource,requestLocalRunFromSource} from '../../backend/main/compute/worker-service-version.mjs';
 import {restoreTaskWorker} from '../../backend/main/compute/worker-restore.mjs';
 import {rememberExplicitWorker,explicitWorkerReceipt,taskWorkerTarget,validExplicitBinding} from '../../backend/main/compute/explicit-worker-binding.mjs';
 import {deploymentWorker} from '../../backend/main/workspace/deployment-state.mjs';
@@ -25,6 +25,68 @@ test('SSH health observation is real, readonly, bounded and returns only opaque 
 function independentConnection(f,connectionId='owned-connection-A'){
  f.worker.identity={...f.worker.identity,version:3,connectionId};f.worker.connection.transport='ssh-connection';f.worker.connectionTarget={...f.worker.identity,serviceId:'owned-service',port:40000};return connectionId;
 }
+
+test('cluster actions dispatch once only to the observed foreground worker',async()=>{
+ for(const operation of ['submit','cancel','revise']){
+  const f=fixture();independentConnection(f);
+  const {sourceId}=workerObservationEvidence(f.worker),reply=Promise.withResolvers(),calls=[];
+  const data={run_id:'same-number',expected_revision:3};
+  f.worker.request=(...args)=>{calls.push(args);return reply.promise;};
+  const act=source=>requestClusterActionFromSource(f.worker,'POST','/api/cluster/'+operation,data,source);
+  await assert.rejects(act('b'.repeat(64)),/cluster_source_changed/);
+  assert.equal(calls.length,0);
+  const pending=act(sourceId);
+  assert.deepEqual(calls,[['POST','/api/cluster/'+operation,data]]);
+  f.worker.connectionEpoch++;
+  reply.resolve({id:'same-number'});
+  await assert.rejects(pending,/cluster_source_changed/);
+  assert.equal(calls.length,1);
+ }
+});
+
+test('local run mutations require the observed foreground source before request and after reply',async()=>{
+ for(const operation of ['submit','cancel','revise','resume']){
+  const {worker}=fixture();
+  worker.identity={distribution:'Fixture WSL',root:identity.root};
+  worker.connectionTarget={port:8767};
+  const {sourceId}=workerObservationEvidence(worker),reply=Promise.withResolvers(),calls=[];
+  const data={run_id:'same-id',expected_revision:3};
+  worker.request=(...args)=>{calls.push(args);return reply.promise;};
+  const request=source=>requestLocalRunFromSource(worker,'POST','/api/run/'+operation,data,source);
+  await assert.rejects(request('b'.repeat(64)),/run_source_changed/);
+  assert.equal(calls.length,0);
+  const pending=request(sourceId);
+  assert.deepEqual(calls,[['POST','/api/run/'+operation,data]]);
+  worker.connectionEpoch++;
+  if(operation==='resume')reply.reject(Error('old worker response'));
+  else reply.resolve({id:'same-id'});
+  await assert.rejects(pending,/run_source_changed/);
+  assert.equal(calls.length,1);
+ }
+});
+
+test('result listing, preview and collection keep the observed source before dispatch and on reply',async()=>{
+ for(const [method,route] of [['GET','/api/cluster-runs'],['POST','/api/cluster/result'],['POST','/api/cluster/collect'],['POST','/api/cluster/observation'],['POST','/api/cluster/status'],['POST','/api/cluster/log']]){
+  const f=fixture();independentConnection(f);
+  const {sourceId}=workerObservationEvidence(f.worker);
+  const input=method==='GET'?undefined:{run_id:'same-number'};
+  const request=id=>requestClusterDetailFromSource(f.worker,method,route,input,id);
+  let count=0;
+  f.worker.request=async(actualMethod,target,data)=>{
+   count++;assert.equal(actualMethod,method);assert.equal(target,route);assert.deepEqual(data,input);return {run_id:'same-number'};
+  };
+  await assert.rejects(requestClusterDetailFromSource(f.worker,'POST','/api/cluster/submit',input,sourceId),/Invalid scoped/);
+  await assert.rejects(request('b'.repeat(64)),/cluster_source_changed/);
+  assert.equal(count,0);
+  assert.deepEqual(await request(sourceId),{run_id:'same-number'});
+  const reply=Promise.withResolvers();
+  f.worker.request=()=>reply.promise;
+  const reading=request(sourceId);
+  f.worker.connectionEpoch++;
+  reply.resolve({run_id:'same-number'});
+  await assert.rejects(reading,/cluster_source_changed/);
+ }
+});
 
 test('verified version3 SSH status exposes the exact connection separately from the stable worker source across relogin',async()=>{
  const f=fixture(),connectionId=independentConnection(f),first=await readWorkerStatus(f.worker,()=>f.settings);assert.equal(first.connectionId,connectionId);assert.equal(first.status,'connected');assert.equal(workerObservationEvidence(f.worker).connectionId,connectionId);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {assetHarness,deferred} from '../helpers/asset-hooks.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function setup(){const pending=[];const h=assetHarness({override:call=>{const gate=deferred();pending.push({...gate,call});return gate.promise;}});h.change('asset-environment','env-a');h.change('asset-path','/inputs/a.xyz');return {h,pending};}
 const result=value=>({n_atoms:value,positions:[[0,0,0]],symbols:['Cu'],cell:[]});
@@ -48,8 +49,37 @@ test('returning to the original input identity does not revive its abandoned pre
  const {h,pending}=setup();try{await h.flush();h.byId('asset-preview').props.onClick();h.change('asset-path','/inputs/b.xyz');h.change('asset-path','/inputs/a.xyz');h.byId('asset-preview').props.onClick();pending[0].resolve(result(1));await h.flush();assert(!h.all().some(node=>node.type==='Structure'));assert(h.byId('asset-preview').props.disabled);pending[1].resolve(result(2));await h.flush();assert.equal(h.find(node=>node.type==='Structure').props.data.n_atoms,2);}finally{h.unmount();}
 });
 
+test('f507a4b7: an asset preview failure stays local and explicit retry preserves the path and frame',()=>checkGenerated(async ({integer,pick,index})=>{
+ const pending=[],path=`/workspace/${pick(['materials','含空格 directory'])}/file-${index}.xyz`;
+ const frame=integer(0,30),environment=pick(['env-a','env-b']);
+ const h=assetHarness({override:call=>{const gate=deferred();pending.push({...gate,call});return gate.promise;}});
+ try{
+  h.change('asset-environment',environment);h.change('asset-path',path);h.change('asset-frame',String(frame));await h.flush();
+  h.byId('asset-preview').props.onClick();pending[0].reject(Error(`Fixture preview-${index} unavailable`));await h.flush();
+  assert.deepEqual(h.errors,[]);
+  const retry=h.byId('asset-preview');
+  assert.match(h.text(h.find(node=>node.props?.id===retry.props['aria-describedby'])),/Fixture preview-/);
+  assert.equal(h.byId('asset-path').props.value,path);assert.equal(h.byId('asset-frame').props.value,frame);
+  assert.equal(pending.length,1);assert.equal(retry.props.disabled,false);
+  retry.props.onClick();pending[1].resolve(result(index+1));await h.flush();
+  const request={method:'POST',target:'/api/inspect',data:{project_id:'project-a',environment_id:environment,path,kind:'structure',frame}};
+  assert.deepEqual(h.calls.map(call=>call.data),[request,request]);
+  assert.equal(h.find(node=>node.type==='Structure').props.data.n_atoms,index+1);
+  assert.deepEqual(h.saved,[]);assert.deepEqual(h.toasts,[]);
+ }finally{h.unmount();}
+}));
+
 test('current inspection errors are visible and a manual retry can succeed',async()=>{
- const {h,pending}=setup();try{await h.flush();h.byId('asset-preview').props.onClick();pending[0].reject(Error('Fixture inspection rejected'));await h.flush();assert.match(h.text(h.find(node=>node.props?.title==='无法读取结构预览')),/Fixture inspection rejected/);assert.equal(h.errors.length,0);assert(!h.byId('asset-preview').props.disabled);h.find(node=>node.type==='button'&&h.text(node)==='重试预览').props.onClick();pending[1].resolve(result(2));await h.flush();assert.equal(h.find(node=>node.type==='Structure').props.data.n_atoms,2);assert(!h.all().some(node=>node.props?.title==='无法读取结构预览'));}finally{h.unmount();}
+ const {h,pending}=setup();
+ try{
+  await h.flush();h.byId('asset-preview').props.onClick();pending[0].reject(Error('Fixture inspection rejected'));await h.flush();
+  const retry=h.byId('asset-preview'),error=h.find(node=>node.props?.id===retry.props['aria-describedby']);
+  assert.match(h.text(error),/Fixture inspection rejected/);assert(!error.props.action);assert.equal(h.errors.length,0);
+  assert(!retry.props.disabled);assert.equal(h.text(retry),'重试预览');assert.equal(h.text(h.byId('asset-register')),'登记资产');
+  retry.props.onClick();pending[1].resolve(result(2));await h.flush();
+  assert.equal(h.find(node=>node.type==='Structure').props.data.n_atoms,2);assert(!h.all().some(node=>node.props?.title==='无法读取结构预览'));
+  assert.deepEqual(h.calls.map(call=>call.data.target),['/api/inspect','/api/inspect']);
+ }finally{h.unmount();}
 });
 
 test('preview requires a current project, path, registered environment and integer frame',async()=>{

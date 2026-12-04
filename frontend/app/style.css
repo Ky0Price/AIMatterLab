@@ -1,4 +1,4 @@
-@layer tokens, base, components, layout, features, legacy;
+@layer tokens, base, components, layout, features, legacy, controls, feedback;
 
 @import '../ui/tokens.css';
 @import '../ui/base.css';

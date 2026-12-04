@@ -28,6 +28,14 @@
     "tools/cv_bias_gui_server.py",
     "tools/graph_workflow.py"
   ],
+  "packaged_source_fallback": [
+    "pygas/base/colvar.py",
+    "pygas/base/bias.py",
+    "pygas/base/switch.py",
+    "pygas/base/neighbor.py",
+    "pygas/tools/catalog.py",
+    "pygas/tools/graph_workflow.py"
+  ],
   "rules": {
     "zh-CN": [
       "按实际版本检查 CV、Bias、Switch、Neighbor 库和图节点，区分源码默认值、示例值、结构推导值和试运行提案。",

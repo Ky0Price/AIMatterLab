@@ -4,6 +4,7 @@ import type {TypedInvoke} from '../../../contracts/dto/ipc';
 import type {ClusterRun} from '../../../contracts/dto/runs';
 import type {MagusJobChoice,ResourceToolRef,ResourceToolManifest,ResourceToolLibrary} from '../../../contracts/dto/resource-tools';
 import {invoke} from '../../api/studio';
+import {operationErrorMessage,type OperationId} from '../../api/operation-diagnostics';
 import {t} from '../../ui/i18n';
 import ClusterResults from '../cluster/ClusterResults';
 import {SuiteSelector} from './MagusSelfTest';
@@ -30,13 +31,13 @@ export default function MagusResourceJobs({resource,library,suspended}:{resource
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;epoch.current++;};},[]);
  useEffect(()=>{epoch.current++;flight.current=false;setBusy(false);},[suspended]);
  const choice=choices.find(c=>keyOf(c)===key),recipe=library.magus_recipes?.find(r=>r.id===choice?.recipe_id);
- async function operation(work:()=>Promise<ClusterRun>,submission=false){
+ async function operation(work:()=>Promise<ClusterRun>,submission=false,operationId:OperationId='magus.prepare-job'){
   if(flight.current||suspended)return;flight.current=true;setBusy(true);setError('');const before=epoch.current;
   try{const r=await work();if(mounted.current&&before===epoch.current){setRun(r);setUncertain(false);}}
-  catch(e){if(mounted.current&&before===epoch.current){setError(errorText(e));if(submission)setUncertain(true);}}
+  catch(e){if(mounted.current&&before===epoch.current){setError(operationErrorMessage(operationId,e));if(submission)setUncertain(true);}}
   finally{if(mounted.current&&before===epoch.current){flight.current=false;setBusy(false);}}
  }
- const open=(id:string)=>void operation(()=>request('tools.resource.magusJob',{...resource,action:'read',run_id:id}));
+ const open=(id:string)=>void operation(()=>request('tools.resource.magusJob',{...resource,action:'read',run_id:id}),false,'magus.open-job');
  return <section className="card" data-testid="magus-science-jobs"><h3>{t('运行 MAGUS 作业')}</h3>
   {!run&&<><p>{t('使用此资源上已通过测试的功能。本次科学作业使用你选择的项目文件。')}</p>
    {choices.length?<label>{t('项目、环境、队列与功能')}<select data-testid="magus-science-target" value={key} disabled={busy||suspended} onChange={e=>{setKey(e.currentTarget.value);setError('');}}><option value="">{t('请选择')}</option>{choices.map(c=><option value={keyOf(c)} key={keyOf(c)}>{c.project_name} · {c.environment_id} · {c.scheduler} {c.queue} · {library.magus_recipes?.find(r=>r.id===c.recipe_id)?.name||c.recipe_id}{c.magus_kim?' · '+c.magus_kim.model.id:''} · {c.activation_id.slice(0,8)}</option>)}</select></label>:<p>{t('尚无项目获准使用已测试的 MAGUS 功能。请先完成队列测试，再在计算项目中授权该功能。')}</p>}
@@ -49,12 +50,12 @@ export default function MagusResourceJobs({resource,library,suspended}:{resource
    {run.bound_invocation?.owner?.magus_input_manifest&&<p>{t('项目输入清单')} · <code>{run.bound_invocation.owner.magus_input_manifest.source}</code><br/>SHA-256 · <code>{run.bound_invocation.owner.magus_input_manifest.sha256}</code></p>}
    {queuedSearch(run.engine)&&<QueueChildren run={run}/>}
     {run.bound_invocation?.owner?.restart&&<p data-testid="magus-queue-checkpoint">{t('父作业')} · <code>{run.bound_invocation.owner.restart.parent_run}</code> · Job ID {run.bound_invocation.owner.restart.parent_job_id} · {t('重做代数')}：{run.bound_invocation.owner.restart.generation} · {t('检查点文件数')}：{Object.keys(run.bound_invocation.owner.restart.files).length}</p>}
-    {['private.magus-search','private.magus-search-nep','private.magus-search-ml-nep','private.magus-search-vasp'].includes(run.engine)&&['failed','cancelled'].includes(run.status)&&(run.exit||run.identity_verified)&&run.execution_check?.status==='passed'&&<button type="button" className="button" data-testid="magus-queue-restart" disabled={busy||uncertain||suspended} onClick={()=>void operation(()=>request('tools.resource.magusJob',{...resource,run_id:run.id,action:'restart'}))}>{t('创建续算草稿')}</button>}
+    {['private.magus-search','private.magus-search-nep','private.magus-search-ml-nep','private.magus-search-vasp'].includes(run.engine)&&['failed','cancelled'].includes(run.status)&&(run.exit||run.identity_verified)&&run.execution_check?.status==='passed'&&<button type="button" className="button" data-testid="magus-queue-restart" disabled={busy||uncertain||suspended} onClick={()=>void operation(()=>request('tools.resource.magusJob',{...resource,run_id:run.id,action:'restart'}),false,'magus.restart-job')}>{t('创建续算草稿')}</button>}
     <dl>{run.snapshots.map(f=><div key={f.name}><dt>{f.name}</dt><dd><code>{f.source}</code><br/>SHA-256 · <code>{f.sha256}</code></dd></div>)}</dl>
    <details><summary>{t('将执行的提交脚本')}</summary><pre>{run.script}</pre></details>
-   {['draft','ready'].includes(run.status)&&<button type="button" className="button primary" disabled={busy||uncertain||suspended} data-testid="magus-science-submit" onClick={()=>void operation(()=>request('tools.resource.magusJob',{...resource,run_id:run.id,action:'submit'}),true)}>{t('审阅完成，提交到集群')}</button>}
-   <button type="button" className="button" disabled={busy||suspended} onClick={()=>void operation(()=>request('tools.resource.magusJob',{...resource,run_id:run.id,action:'status'}))}>{t('核对原作业状态')}</button>
-   {['queued','running'].includes(run.status)&&!run.cancellation&&<button type="button" className="button" disabled={busy||uncertain||suspended} onClick={()=>{if(window.confirm(t('取消已核对的队列作业？')+' '+run.job_id))void operation(()=>request('tools.resource.magusJob',{...resource,run_id:run.id,action:'cancel'}),true);}}>{t('取消队列作业')}</button>}
+   {['draft','ready'].includes(run.status)&&<button type="button" className="button primary" disabled={busy||uncertain||suspended} data-testid="magus-science-submit" onClick={()=>void operation(()=>request('tools.resource.magusJob',{...resource,run_id:run.id,action:'submit'}),true,'run.cluster-submit')}>{t('审阅完成，提交到集群')}</button>}
+   <button type="button" className="button" disabled={busy||suspended} onClick={()=>void operation(()=>request('tools.resource.magusJob',{...resource,run_id:run.id,action:'status'}),false,'magus.status-job')}>{t('核对原作业状态')}</button>
+   {['queued','running'].includes(run.status)&&!run.cancellation&&<button type="button" className="button" disabled={busy||uncertain||suspended} onClick={()=>{if(window.confirm(t('取消已核对的队列作业？')+' '+run.job_id))void operation(()=>request('tools.resource.magusJob',{...resource,run_id:run.id,action:'cancel'}),true,'run.cluster-cancel');}}>{t('取消队列作业')}</button>}
    {run.cancellation&&<p role="status">{t('取消请求')} · {run.cancellation.status}</p>}
    {uncertain&&<p role="status">{t('请先核对原作业状态，不要重新准备或提交。')}</p>}
    <ClusterResults key={run.id} run={run} connected={!suspended} onError={e=>setError(errorText(e))} access={(action,name,frame)=>request('tools.resource.magusResults',{...resource,run_id:run.id,action,...name!==undefined&&{name},...frame!==undefined&&{frame}})}/>

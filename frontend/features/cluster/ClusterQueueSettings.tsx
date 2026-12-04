@@ -11,6 +11,13 @@ import {type Project,type Environment,type ClusterQueueTarget,type ClusterQueueP
 import {getLanguage,t} from "../../ui/i18n";
 import './cluster.css';
 
+function policyFingerprint(value:unknown){
+ return JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(name=>[name,item[name]])):item);
+}
+function authorizationBaseline(project:Project|undefined,clusterId:string){
+ return policyFingerprint([project?.policy.clusters?.includes(clusterId)??false,project?.policy.cluster_queue_policies?.[clusterId]]);
+}
+
 export function queuePolicy(profile:ClusterQueueProfile,project?:Project):ClusterQueuePolicy{
  const saved=structuredClone(project?.policy.cluster_queue_policies?.[profile.id||'']||{profile_version:profile.version||0,allowed_target_ids:[],new_submission_order:[],paid:{}});
  return {...saved,paid:{permitted:false,conditions_known:false,conditions:'',...saved.paid}};
@@ -23,6 +30,7 @@ export default function ClusterQueueSettings({profile,project,worker,busy,profil
  const toast=useToast();
  const [policy,setPolicy]=useState(()=>queuePolicy(profile,project)),[approving,setApproving]=useState(false),[notice,setNotice]=useState(''),[environments,setEnvironments]=useState<Environment[]>([]),[engines,setEngines]=useState<string[]>([]),[jsonDrafts,setJsonDrafts]=useState<Record<string,string>>({}),[invalid,setInvalid]=useState<Record<string,boolean>>({});
  const approvalPending=useRef(false);
+ const reviewedAuthorization=useRef(authorizationBaseline(project,profile.id||''));
  const mounted=useRef(false),sequence=useRef(0),scope=useRef('');scope.current=JSON.stringify([profile.id,profile.version,project?.id,profileDirty,busy,worker]);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;sequence.current++;};},[]);
  useEffect(()=>{if(!visible||!worker)return;let current=true;void Promise.all([api<Environment[]>('GET','/api/environments'),api<string[]>('GET','/api/engines')]).then(([values,routes])=>{if(current){setEnvironments(values);setEngines(routes.filter(engine=>!engine.startsWith('magus.')));}}).catch(error=>{if(current)onError(error);});return()=>{current=false;};},[visible,worker,profile.id,profile.version]);
@@ -50,14 +58,17 @@ export default function ClusterQueueSettings({profile,project,worker,busy,profil
   const current=()=>mounted.current&&sequence.current===ticket&&scope.current===wanted;
   try{const [projects,saved]=await Promise.all([api<Project[]>('GET','/api/projects'),api<ClusterQueueProfile>('POST','/api/cluster/profile',{cluster_id:id})]);if(!current())return;
    const latest=projects.find(value=>value.id===project!.id);if(!latest||saved.version!==version)throw Error(t('连接版本或项目已变化，请重新读取。'));
+   if(authorizationBaseline(latest,id)!==reviewedAuthorization.current){
+    onRefresh();throw Error('project_edit_conflict');
+   }
    const approved={...structuredClone(policy),profile_version:version};
    const updated=await api<Project>('POST','/api/projects',{...latest,policy:{...latest.policy,clusters:[...new Set([...(latest.policy.clusters||[]),id])],cluster_queue_policies:{...latest.policy.cluster_queue_policies,[id]:approved}}});if(!current())return;
-   const stable=(value:any):string=>JSON.stringify(value,(key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(name=>[name,item[name]])):item);
-   if(stable(updated?.policy?.cluster_queue_policies?.[id])!==stable(approved))throw Error(t('队列策略未按批准内容保存，请重新读取。'));
+   if(policyFingerprint(updated?.policy?.cluster_queue_policies?.[id])!==policyFingerprint(approved))throw Error(t('队列策略未按批准内容保存，请重新读取。'));
+   reviewedAuthorization.current=authorizationBaseline(updated,id);
    setPolicy(approved);toast.show({message:t('队列策略已批准')});onRefresh();
   }catch(error){if(current())onError(String(error).includes('project_edit_conflict')?new Error(t('项目记录已变化，请关闭后重新打开并检查最新授权。')):error);}finally{approvalPending.current=false;if(mounted.current&&sequence.current===ticket)setApproving(false);}
  }
- function reset(){sequence.current++;setApproving(false);setPolicy(queuePolicy(profile,project));setNotice('');}
+ function reset(){sequence.current++;setApproving(false);reviewedAuthorization.current=authorizationBaseline(project,profile.id||'');setPolicy(queuePolicy(profile,project));setNotice('');}
  function boundedTest(target:ClusterQueueTarget){if(!onQueueTest)return;const saved=queuePolicy(profile,project);if(profileDirty||!profile.id||!saved||saved.profile_version!==profile.version||!saved.allowed_target_ids.includes(target.id)||!target.enabled||target.usage_class==='unknown'||target.usage_class==='paid'&&(!saved.paid.permitted||!saved.paid.conditions_known))return;const engines=target.engines.filter(engine=>project!.policy.engines.includes(engine));if(!engines.length)return;const paid=target.usage_class==='paid'?saved.paid.limits:undefined;const limits={...target.limits,max_seconds:Math.min(target.limits.max_seconds,project!.policy.max_seconds)};if(paid)for(const key of ['cpus','gpus','memory_mb','max_seconds'] as const)limits[key]=Math.min(limits[key],paid[key]);void Promise.resolve(onQueueTest(queueTestPrompt(profile.id,{...target,engines,limits}))).catch(onError);}
  return <section className="card cluster-queue-settings" data-testid="cluster-queue-settings">
   <div className="queue-settings-heading"><h3>{t('队列与环境')}</h3><Button  data-testid="queue-add" disabled={disabled} onClick={()=>add()}>{t('添加队列目标')}</Button></div>

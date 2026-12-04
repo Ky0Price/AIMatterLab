@@ -9,6 +9,9 @@ export function deploymentProjectIssue(project,config,engine){
  if(!config.targetId)return {code:'target-required',message:remote?'请选择已登记的集群。':'请选择已登记的计算环境。'};
  if(!Array.isArray(allowed)||!allowed.includes(config.targetId))return {code:'target',message:remote?'此集群不在项目的计算范围内，请检查项目设置。':'此计算环境不在项目的计算范围内，请检查项目设置。'};
  if(!remote){
+  const local=policy.local_compute;
+  if(config.localPurpose==='compute'&&local?.purpose!=='compute')return {code:'local-purpose',message:'此项目尚未授权正式本地计算，请核对项目设置。'};
+  if(local?.purpose==='compute'&&['cpus','memory_mb'].some(key=>!Number.isSafeInteger(config.resources?.[key])||config.resources[key]<1||config.resources[key]>local[key]))return {code:'local-resources',message:'本地 CPU 或内存请求超出项目授权，请调整部署资源或项目限额。'};
   const gpu=config.gpu===undefined?0:config.gpu;
   if(!isLocalGpuId(gpu)||!validLocalGpuIds(policy.gpus))return {code:'gpu',message:'本地 GPU 编号或项目授权列表无效，请核对部署和项目设置。'};
   const fixedCpu=engine==='installation.check'||engine==='trajectory.density';

@@ -1,5 +1,6 @@
 """Detached supervisor: completion receipts survive worker and desktop closure."""
 import argparse
+from contextlib import ExitStack
 import json
 import os
 import signal
@@ -9,6 +10,7 @@ import time
 from pathlib import Path
 from studio_worker.infrastructure.util import atomic_json, identity
 from studio_worker.tools import magus_adapter as magus
+from studio_worker.compute.local_resources import AllocationCleanupUnconfirmed
 from studio_worker.compute.launch_protocol import (child_launch_gate, claim_supervisor, uses_launch_protocol,
                                                    CancellationPoll, CancellationUnavailable)
 
@@ -21,15 +23,25 @@ def supervise(directory, expected_launch=None):
         # A second supervisor cannot overwrite identity/exit evidence or start
         # another child, even if the first supervisor crashed before Popen.
         return
-    child, stopped = None, False
+    child, stopped, stopping_at = None, False, None
+    cancelled = False
+    def signal_group(sig):
+        try:
+            os.killpg(child.pid, sig)
+        except ProcessLookupError:
+            # The group exited after poll(). Reap the child for its actual status.
+            return False
+        return True
+
     magus_output = None
     forced_cleanup = False
     capture_stderr = False
     def stop(_signal, _frame):
-        nonlocal stopped
+        nonlocal stopped, stopping_at, cancelled
         stopped = True
-        if child and child.poll() is None:
-            os.killpg(child.pid, signal.SIGTERM)
+        if stopping_at is None and child is not None and child.poll() is None:
+            stopping_at = time.monotonic()
+            cancelled = signal_group(signal.SIGTERM)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     observed = identity(os.getpid())
@@ -37,10 +49,11 @@ def supervise(directory, expected_launch=None):
         observed = {**observed, "launch_claim": launch["claim"]}
     atomic_json(directory / "identity.json", observed)
     started, code, reason = time.time(), -1, None
+    cleanup_unconfirmed = False
     try:
         if stopped:
-            raise RuntimeError("Cancelled before child launch")
-        with open(directory / "console.log", "ab", buffering=0) as output:
+            raise InterruptedError("Cancelled before child launch")
+        with ExitStack() as scope, open(directory / "console.log", "ab", buffering=0) as output:
             magus_run = launch.get("magus_run")
             if magus_run is not None:
                 magus.verify_runtime(magus_run)
@@ -65,11 +78,20 @@ def supervise(directory, expected_launch=None):
                     forced_cleanup = magus.utilities.force_cleanup(launch['command'][1:])
                     # Capture outside the disposable working copy until native --force finishes.
                     magus_output = ((directory if forced_cleanup else directory/'results') / magus.utilities.OUT).open('xb')
-            with child_launch_gate(directory, launch):
+            command, environment = launch["command"], launch["environment"]
+            with child_launch_gate(directory, launch) as connection:
                 if stopped:
                     raise InterruptedError("Cancelled before child launch")
-                child = subprocess.Popen(launch["command"], cwd=directory / "results",
-                                         env=launch["environment"], stdout=magus_output or output, stderr=subprocess.STDOUT if capture_stderr else output,
+                if launch.get("local_compute"):
+                    from studio_worker.compute.local_resources import confined_launch, resource_scope
+                    from studio_worker.compute.launch_protocol import read_claimed_run
+                    from studio_worker.tools.adapters import allocated_gpu
+                    run = read_claimed_run(connection, directory, launch)
+                    group = scope.enter_context(resource_scope(run, launch["store_root"], connection))
+                    command, environment = scope.enter_context(confined_launch(
+                        group, command, environment, directory / "results", allocated_gpu(run)))
+                child = subprocess.Popen(command, cwd=directory / "results",
+                                         env=environment, stdout=magus_output or output, stderr=subprocess.STDOUT if capture_stderr else output,
                                          stdin=subprocess.PIPE if forced_cleanup else subprocess.DEVNULL, start_new_session=True)
                 if forced_cleanup:
                     child.stdin.write(b'y\n'); child.stdin.close()
@@ -78,8 +100,8 @@ def supervise(directory, expected_launch=None):
                     observed_child = {**observed_child, "launch_claim": launch["claim"]}
                 atomic_json(directory / "child.json", observed_child)
             if stopped:
-                os.killpg(child.pid, signal.SIGTERM)
-            deadline, stopping_at = time.monotonic() + launch["max_seconds"], None
+                stop(signal.SIGTERM, None)
+            deadline = time.monotonic() + launch["max_seconds"]
             cancellation = CancellationPoll()
             while child.poll() is None:
                 if gated and not stopped:
@@ -96,19 +118,20 @@ def supervise(directory, expected_launch=None):
                 if time.monotonic() > deadline and not stopped:
                     reason = "time_limit"
                     stop(signal.SIGTERM, None)
-                if stopped:
-                    if stopping_at is None:
-                        stopping_at = time.monotonic()
-                    if time.monotonic() - stopping_at > 5:
-                        os.killpg(child.pid, signal.SIGKILL)
+                if stopping_at is not None and time.monotonic() - stopping_at >= 5:
+                    cancelled = signal_group(signal.SIGKILL) or cancelled
+                    child.wait()
+                    break
                 time.sleep(0.1)
             code = child.returncode
     except BaseException as exc:
-        if isinstance(exc, InterruptedError):
-            stopped = True
+        if child is None and isinstance(exc, InterruptedError):
+            cancelled = True
+        cleanup_unconfirmed = isinstance(exc, AllocationCleanupUnconfirmed)
         reason = str(exc)
+        code = -1
         if child and child.poll() is None:
-            os.killpg(child.pid, signal.SIGKILL)
+            signal_group(signal.SIGKILL)
             child.wait()
     finally:
         if magus_output is not None:
@@ -120,8 +143,9 @@ def supervise(directory, expected_launch=None):
                         copyfileobj(captured,out)
                 except OSError as error:
                     code,reason=-1,'Could not record the native cleanup report: '+str(error)
-        atomic_json(directory / "exit.json", {"exit_code": code, "cancelled": stopped,
+        atomic_json(directory / "exit.json", {"exit_code": code, "cancelled": cancelled,
                     "reason": reason, "started_at": started, "ended_at": time.time(),
+                    **({"local_allocation_cleanup":"unknown"} if cleanup_unconfirmed else {}),
                     **({"launch_claim": launch["claim"]} if gated else {})})
 
 

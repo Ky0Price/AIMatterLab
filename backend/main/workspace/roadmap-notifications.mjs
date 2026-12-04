@@ -1,11 +1,15 @@
 import {sshSourceId,wslSourceId} from '../compute/worker-service-version.mjs';
-import {sameSshWorkerData} from '../../../contracts/compute/task-worker-binding.mjs';
+import {canReadSshRoadmapReceipt,observedSshRoadmapFormat} from './roadmap-execution.mjs';
 
 const finalStates=new Set(['passed','needs_review','failed','blocked','cancelled']);
 const namespace='agent-service-notification';
-function sourceFor(binding,sources){
- const ssh=binding?.kind==='ssh',id=ssh?sshSourceId(binding):wslSourceId(binding);
- return sources.find(source=>source.id===id)||(ssh&&sources.find(source=>source.kind==='ssh'&&sameSshWorkerData(binding,source.binding)));
+function sourceFor(ref,sources){
+ const binding=ref.worker_binding;
+ if(binding?.kind!=='ssh')return sources.find(source=>source.id===wslSourceId(binding));
+ const id=sshSourceId(binding);
+ const candidates=sources.filter(source=>source.kind==='ssh'&&source.health?.roadmap_execution_schema===1&&
+  canReadSshRoadmapReceipt(binding,ref.job_record_schema,source.binding,source.health.job_record_schema??1));
+ return candidates.find(source=>source.id===id)||candidates[0];
 }
 
 export function createRoadmapNotifications({catalog,sources,emit,english=()=>false,now=Date.now}){
@@ -31,10 +35,14 @@ export function createRoadmapNotifications({catalog,sources,emit,english=()=>fal
     const online=sources();
     for(const ref of catalog.list('roadmap-execution-index')){
      if(catalog.get(namespace,'roadmap-'+ref.id))continue;
-     const task=catalog.get('agent-task',ref.task_id),source=sourceFor(ref.worker_binding,online);
+     const task=catalog.get('agent-task',ref.task_id),source=sourceFor(ref,online);
      if(!task?.threadId||!source||source.health?.roadmap_execution_schema!==1)continue;
      try{
-      const row=await source.request('POST','/api/workflow/roadmap/status',{task_id:ref.task_id,execution_id:ref.id});
+      const beforeDispatch=source.kind==='ssh'?health=>{
+       const format=observedSshRoadmapFormat(ref.worker_binding,source.binding,health);
+       if(!canReadSshRoadmapReceipt(ref.worker_binding,ref.job_record_schema,source.binding,format))throw Error('原流程的作业记录格式未匹配。');
+      }:undefined;
+      const row=await source.request('POST','/api/workflow/roadmap/status',{task_id:ref.task_id,execution_id:ref.id},{beforeDispatch});
       if(row.id===ref.id&&row.snapshot_sha256===ref.snapshot_sha256&&row.task_id===task.id&&catalog.get('agent-task',task.id)?.threadId===task.threadId)this.completed(task,row);
      }catch{/* The original worker retries observation after its transport is available. */}
     }

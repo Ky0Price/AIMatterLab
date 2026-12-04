@@ -146,6 +146,40 @@ for(const count of [0,1,2,9])test('Generated ID skips all '+count+' existing par
 test('Noncontiguous existing suffixes never overwrite authored groups or change their names',()=>{const steps=[step('parameters','a'),step('parameters-1','b'),step('parameters-3','c')],out=normalizeSteps(steps,{a:1,b:2,c:3,x:4});assert.equal(out.at(-1).id,'parameters-2');assert.deepEqual(out.slice(0,3).map(s=>s.id),steps.map(s=>s.id));});
 test('Actual duplicate authored IDs still reject; no silent renaming/deduplication',()=>{assert.throws(()=>normalizeSteps([step('same','a'),step('same','b')],{a:1,b:2}),/Invalid workflow step/);assert.throws(()=>normalizeSteps([step('parameters','a'),step('parameters','b')],{a:1,b:2}),/Invalid workflow step/);});
 test('Unknown missing requirements remain blockers and are not changed by generated names',()=>{const p={a:1},steps=[step('parameters','a')],once=normalizeSteps(steps,p,['未知科学条件','pending']);assert.deepEqual(normalizeSteps(once,p,['未知科学条件','pending']),once);assert.deepEqual(workflowMissing(once,p,['未知科学条件','pending']).sort(),['未知科学条件','pending'].sort());});
+test('An older training draft keeps authored fields and groups inferred controls without changing its inputs',()=>{
+ const parameters={
+  engine:'hotpp.train',
+  files:['/work/input.yaml','/work/train.xyz','/work/validation.xyz'],
+  training:{config:'/work/input.yaml',train_file:'/work/train.xyz',validation_file:'/work/validation.xyz',epochs:8,
+   Train:{maxEpoch:8,weight:[1,10],Optimizer:{type:'AdamW',learningRate:0.001}}},
+  optimizer:{type:'AdamW',lr:0.001},
+  loss:{weights:{energy:1,force:10}},
+ };
+ const steps=[{id:'parameters-training',title:'已保存的训练输入',description:'原训练说明',fields:[
+  {key:'training.config',label:'训练配置',type:'file',required:true},
+ ]}];
+ const original=structuredClone({parameters,steps});
+ const missing=['training.steps','训练集划分尚未确认'];
+ const groups=normalizeSteps(steps,parameters,missing);
+ assert.deepEqual(groups[0],steps[0]);
+ const actual=Object.fromEntries(groups.slice(1).map(group=>[group.id,group.fields.map(field=>[field.key,field.label])]));
+ assert.deepEqual(actual,{
+  'parameters-files':[['files','科学输入文件'],['training.train_file','训练数据'],['training.validation_file','验证数据']],
+  'parameters-training-1':[['training.epochs','训练轮数'],['training.Train.maxEpoch','最大训练轮数'],['training.steps','训练步数']],
+  'parameters-tuning':[['training.Train.weight','损失权重'],['training.Train.Optimizer.type','优化器类型'],['training.Train.Optimizer.learningRate','学习率'],
+   ['optimizer.type','优化器类型'],['optimizer.lr','学习率'],['loss.weights.energy','能量损失权重'],['loss.weights.force','力损失权重']],
+  parameters:[['engine','计算引擎']],
+ });
+ assert.deepEqual(workflowMissing(groups,parameters,missing),missing);
+ assert.deepEqual(normalizeSteps(groups,parameters,missing),groups);
+ assert.deepEqual({parameters,steps},original);
+});
+test('Other workflows keep their ungrouped fallback and infer only the relevant label context',()=>{
+ const parameters={dynamics:{steps:50},format:{type:'xyz'},neb:{optimizer:{type:'fire'}}};
+ const groups=normalizeSteps(['Prepare inputs'],parameters);
+ assert.deepEqual(groups.map(group=>group.id),['step-0','parameters']);
+ assert.deepEqual(groups[1].fields.map(field=>field.label),['模拟步数','type','优化器类型']);
+});
 test('Real typed stage-save roundtrip with persisted parameters group and retained aliases renders valid normalized steps',async()=>{const f=stageFixture();f.mutate(t=>{t.parameters.cv.output_size=1;t.parameters.cv.custom_draft_id='private';t.steps.push({id:'parameters',title:'Saved existing parameter group',fields:[{key:'cv.output_size',label:'output_size',type:'number',required:true},{key:'cv.custom_draft_id',label:'custom draft',type:'text',required:true}]});});const privateBefore=structuredClone(f.task().customCv),originalCv=structuredClone(f.task().parameters.cv);await configured(f);const t=f.task(),n=normalizeSteps(t.steps,t.parameters,t.missingFields);assert.deepEqual(normalizeSteps(n,t.parameters,t.missingFields),n);assert.deepEqual(workflowMissing(n,t.parameters,t.missingFields),[]);assert.equal(new Set(n.map(s=>s.id)).size,n.length);assert.equal(t.parameters.cv.ell,originalCv.ell);assert.equal(t.parameters.cv.formula,originalCv.formula);assert.equal(t.parameters.engine,'pygas.build');assert.deepEqual(t.customCv,privateBefore);assert.equal(t.review.status,'not_run');assert.equal(t.deployment.prepared,undefined);assert.equal(f.calls.some(x=>/prepare|validate|sharing/.test(x.target)),false);});
 });
 

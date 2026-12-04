@@ -104,4 +104,63 @@ class BoundedFormula(unittest.TestCase):
     else:(r.root/'.git/linked').symlink_to(r.root/'entries')
     with self.assertRaises(ValueError):r.approve_formula(item['id'],item['expected'])
 
+class BoundedSourceProperties(unittest.TestCase):
+    def test_three_scientific_readers_preserve_bytes_and_reject_observed_changes(self):
+        import hashlib
+        import os
+        import random
+        from unittest.mock import patch
+
+        from studio_worker.tools.custom_cv_numerics import bounded_bytes
+        from studio_worker.tools.pygas_catalog import _read
+
+        rng = random.Random(260316)
+        readers = (
+            (lambda path, limit: bounded_bytes(path, limit), 257, 'Numerical input exceeds', 'Numerical input changed'),
+            (lambda path, limit: Registry.__new__(Registry)._bytes(path, limit), 257, 'Private object exceeds', 'Private object changed'),
+            (lambda path, limit: _read(path.parent, path.name), 2 * 1024 * 1024, 'Oversized public catalog', 'Public catalog changed'),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for index, (read, limit, scope_error, changed_error) in enumerate(readers):
+                source = root / 'source.py'
+                for size in (0, 1, limit - 1, limit, limit + 1, *rng.sample(range(2, limit - 1), 8)):
+                    with self.subTest(reader=index, size=size):
+                        raw = bytes([rng.randrange(32, 127)]) * size
+                        source.write_bytes(raw)
+                        if size <= limit:
+                            expected = (raw.decode('utf-8'), hashlib.sha256(raw).hexdigest()) if index == 2 else raw
+                            self.assertEqual(read(source, limit), expected)
+                        else:
+                            with self.assertRaisesRegex(ValueError, scope_error):
+                                read(source, limit)
+
+                if os.name == 'posix':
+                    linked = root / 'linked.py'
+                    linked.symlink_to(source)
+                    with self.subTest(reader=index, change='link'), self.assertRaisesRegex(ValueError, 'Linked|Unsafe'):
+                        read(linked, limit)
+                    linked.unlink()
+
+                    for change in ('append', 'replace'):
+                        with self.subTest(reader=index, change=change):
+                            source.write_bytes(b'original')
+                            replacement = root / 'replacement.py'
+                            replacement.write_bytes(b'original')
+                            fstat = os.fstat
+                            calls = []
+
+                            def observe(descriptor):
+                                calls.append(descriptor)
+                                if len(calls) == 2 and change == 'replace':
+                                    os.replace(replacement, source)
+                                if len(calls) == 2 and change == 'append':
+                                    with source.open('ab') as stream:
+                                        stream.write(b'new')
+                                return fstat(descriptor)
+
+                            with patch.object(os, 'fstat', side_effect=observe), self.assertRaisesRegex(ValueError, changed_error):
+                                read(source, limit)
+
+
 if __name__=='__main__':unittest.main()

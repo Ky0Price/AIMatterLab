@@ -5,11 +5,31 @@ import {createHash,randomUUID,randomBytes} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 import {deltaBundle} from './worker-delta.mjs';
 import {decodeGzipResponse} from './response-codec.mjs';
+import {isRunObservationRequest,runObservationRequestPrefix} from './run-observation-request.mjs';
 import {serviceLaunch,validateServiceEnvironment} from './service-launch.mjs';
 export class TerminalFault extends Error{constructor(code,status=400){super(code);this.code=code;this.status=status;}}
 // The bundled node-pty ConPTY DLL waits for a final console byte to drain its
 // worker. An owned SSH PTY can exit silently, leaving that worker's pipe alive.
 export function drainOwnedConpty(terminal){terminal._agent?._conoutSocketWorker?.dispose?.();}
+const pendingConptyStops=new WeakSet();
+export function terminateOwnedPty(terminal,useConptyDll=false){
+ if(pendingConptyStops.has(terminal))return;
+ if(terminal._isReady!==false||typeof terminal._agent?.kill!=='function')return terminal.kill();
+ // Public kill waits for terminal output, which a silent child may never send.
+ // The output worker must have connected its pipe before the native stop.
+ const stop=()=>{
+  terminal._agent.kill();
+  if(useConptyDll)drainOwnedConpty(terminal);
+ };
+ if(terminal.pid>0)return stop();
+ pendingConptyStops.add(terminal);
+ terminal.once('ready_datapipe',()=>{
+  // A natural exit can win this race. The caller confirms closure from
+  // onExit; a failed stop must leave a subsequent close free to retry.
+  try{if(terminal.pid>0&&terminal._agent.exitCode===undefined)stop();}
+  catch{pendingConptyStops.delete(terminal);}
+ });
+}
 const fail=(code,status)=>{throw new TerminalFault(code,status);};
 const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 export function exact(value,keys,required=keys){if(!object(value)||Object.keys(value).some(k=>!keys.includes(k))||required.some(k=>!Object.hasOwn(value,k)))fail('invalid_request');}
@@ -21,7 +41,7 @@ const MAX_RING=512*1024,CHUNK=16384,MAX_READ_CHUNKS=512;
 export function terminalOutputChunks(text){const out=[];let current='',bytes=0;for(const c of text){const n=Buffer.byteLength(c);if(bytes+n>CHUNK){out.push(current);current='';bytes=0;}current+=c;bytes+=n;}if(current)out.push(current);return out;}
 const SERVICE_PREFIX='__STUDIO_SERVICE_V1__:',MAX_INSTALL=16*1024*1024,MAX_REPLY=8*1024*1024;
 const SERVICE_PHASES=new Set(['preparing_environment','waiting_python','checking_cache','transferring_transport','transferring_worker','preparing_runtime','starting_worker','checking_health','ready','stopping','returning_terminal']);
-const REMOTE_ERRORS=new Set(['environment_activation_failed','python_start_failed','python_unsupported','sqlite_unavailable','tty_unavailable','invalid_hello','protocol_failed','transport_hash_mismatch','transport_cache_invalid','worker_hash_mismatch','worker_cache_invalid','namespace_unsafe','permission_denied','storage_unavailable','worker_start_timeout','worker_start_failed','worker_identity_unavailable','worker_health_invalid','service_request_unconfirmed','internal_error']);
+const REMOTE_ERRORS=new Set(['environment_activation_failed','python_start_failed','python_unsupported','sqlite_unavailable','tty_unavailable','invalid_hello','protocol_failed','transport_hash_mismatch','transport_cache_invalid','worker_hash_mismatch','worker_cache_invalid','namespace_unsafe','permission_denied','storage_unavailable','worker_start_timeout','worker_start_failed','job_format_requires_finished_tasks','worker_identity_unavailable','worker_health_invalid','worker_protocol_incompatible','service_request_unconfirmed','internal_error']);
 REMOTE_ERRORS.add('maintenance_required');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const version=value=>Array.isArray(value)&&value.length===3&&value.every(n=>Number.isInteger(n)&&n>=0&&n<=65535);
@@ -94,7 +114,9 @@ function serviceHealth(value){
  if(value.bridge_capabilities!==undefined&&(!Array.isArray(value.bridge_capabilities)||value.bridge_capabilities.length>1||value.bridge_capabilities.some(item=>item!=='scheduler-inspection-v1')))fail('service_identity_failed',502);
  if(value.runtime_manifest_sha256!==undefined&&(!/^[a-f0-9]{64}$/.test(value.runtime_manifest_sha256)||value.runtime_manifest_sha256.slice(0,20)!==value.runtime_id)||value.runtime_source_scope!==undefined&&!['observed-legacy-cache','verified-cached-manifest','shipped-manifest'].includes(value.runtime_source_scope))fail('service_identity_failed',502);
  let locations;if(value.locations!==undefined){try{locations=checkedSshLocations(value.locations);}catch{fail('service_identity_failed',502);}}
- return {...locations?{locations}:{},...Object.fromEntries(['name','execution_policy','root','runtime','runtime_id','hostname','uid','machineId','port','transport_kind'].map(key=>[key,value[key]])),...value.bridge_capabilities?{bridge_capabilities:[...value.bridge_capabilities]}:{},...value.runtime_manifest_sha256?{runtime_manifest_sha256:value.runtime_manifest_sha256}:{},...value.runtime_source_scope?{runtime_source_scope:value.runtime_source_scope}:{}};
+ const workerPackageVersion=value.runtime_manifest_sha256&&typeof value.worker_package_version==='string'&&
+  /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(value.worker_package_version)?value.worker_package_version:undefined;
+ return {...locations?{locations}:{},...Object.fromEntries(['name','execution_policy','root','runtime','runtime_id','hostname','uid','machineId','port','transport_kind'].map(key=>[key,value[key]])),...value.bridge_capabilities?{bridge_capabilities:[...value.bridge_capabilities]}:{},...value.runtime_manifest_sha256?{runtime_manifest_sha256:value.runtime_manifest_sha256}:{},...value.runtime_source_scope?{runtime_source_scope:value.runtime_source_scope}:{},...workerPackageVersion?{worker_package_version:workerPackageVersion}:{}};
 }
 /** A private machine lane on this exact SSH PTY. No second process or login. */
 function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,available,publish,timeouts={},privateServiceChannel=false}){
@@ -202,9 +224,17 @@ function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,a
   if(kind==='RESPONSE'&&s.phase==='connected'){
    const item=s.pending.get(id);if(!item)return;if(!Number.isInteger(value.status)||value.status<100||value.status>599||!Object.hasOwn(value,'data'))fail('service_protocol_failed',502);
    clearTimeout(item.timer);s.pending.delete(id);const result=structuredClone(value),bytes=Buffer.byteLength(JSON.stringify(result));
-   // Keep the digest ledger after dropping a large old reply: an old request ID
-   // may be refused, but must never become eligible for execution again.
-   item.promise=s.cachedBytes+bytes<=MAX_REPLY?Promise.resolve(result):null;if(item.promise)s.cachedBytes+=bytes;
+    // Completed observations have a bounded receipt window. Mutation IDs remain
+    // bound even after their response bytes are discarded.
+    if(item.observation){
+     s.completedObservations.push(id);
+     if(s.completedObservations.length>64){
+      const oldest=s.completedObservations.shift();
+      s.cachedBytes-=s.requests.get(oldest).cachedBytes;s.requests.delete(oldest);
+     }
+    }
+    item.promise=s.cachedBytes+bytes<=MAX_REPLY?Promise.resolve(result):null;
+    item.cachedBytes=item.promise?bytes:0;s.cachedBytes+=item.cachedBytes;
    item.resolve(result);item.resolve=null;item.reject=null;return;
   }
   if(kind==='COMPRESSED_BEGIN'){
@@ -313,7 +343,7 @@ function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,a
   const nonce=randomBytes(32).toString('hex');let launch;try{launch=serviceLaunch((v2?'python3 -I -u -c ':'python3 -u -c ')+shellQuote(launcher)+' '+shellQuote(nonce),nonce,environment);}catch{fail('invalid_request');}
   available();if(kind!=='ssh')fail('service_requires_ssh',409);if(active())fail('service_active',423);if(request.ownerEpoch!==epoch())fail('owner_changed',409);if(starts.size>=16)fail('request_limit',429);
   flushPublic();reserve(request);buffer='';noise=0;fragments.clear();fragmentBytes=0;
-  const s=current={id:randomUUID(),requestId:request.requestId,active:true,status:'connecting',phase:'bootstrap',publicPhase:'waiting_python',borrowed:request.borrowed===true,v2,hello,workerPayload:v2?payload:null,transportBytes,workerPacked,nonce,install:v2?null:install,installSha:hash(install),count:Math.ceil(install.length/2048),sent:0,acked:0,cachedBytes:0,pending:new Map(),requests:new Map()};
+  const s=current={id:randomUUID(),requestId:request.requestId,active:true,status:'connecting',phase:'bootstrap',publicPhase:'waiting_python',borrowed:request.borrowed===true,v2,hello,workerPayload:v2?payload:null,transportBytes,workerPacked,nonce,install:v2?null:install,installSha:hash(install),count:Math.ceil(install.length/2048),sent:0,acked:0,cachedBytes:0,pending:new Map(),requests:new Map(),completedObservations:[]};
   const promise=new Promise((resolve,reject)=>{s.startResolve=resolve;s.startReject=reject;});promise.catch(()=>{});starts.set(request.requestId,{digest,promise});
   if(environment)s.publicPhase='preparing_environment';
   if(v2)s.firstTimer=setTimeout(()=>fault('python_response_timeout'),Math.min(environment?30000:15000,timeouts.start??120000));
@@ -329,10 +359,12 @@ function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,a
   if(value.timeoutMs!==undefined&&(!Number.isInteger(value.timeoutMs)||value.timeoutMs<250||value.timeoutMs>245000))fail('invalid_request');
   if(!serviceId(value.requestId)||!['GET','POST'].includes(value.method)||typeof value.mcp!=='boolean'||!bounded(value.target,8192)||!value.target.startsWith(value.mcp?'/mcp':'/api/')||value.target.startsWith('//')||/[\r\n#\\]/.test(value.target)||value.mcp&&value.target!=='/mcp')fail('invalid_request');
   const s=current;if(!s?.active||s.status!=='connected'||s.phase!=='connected')fail('service_unavailable',409);if(value.serviceId!==s.id)fail('service_changed',409);
+  const observation=value.requestId.startsWith(runObservationRequestPrefix);
+  if(observation&&!isRunObservationRequest(value.method,value.target,value.mcp))fail('invalid_request');
   const packet={method:value.method,target:value.target,...Object.hasOwn(value,'data')?{data:value.data}:{},mcp:value.mcp};let encoded;try{encoded=JSON.stringify(packet);}catch{fail('invalid_request');}if(Buffer.byteLength(encoded)>4*1024*1024)fail('request_too_large',413);
   const digest=createHash('sha256').update(encoded).digest('hex'),previous=s.requests.get(value.requestId);if(previous){if(previous.digest!==digest)fail('request_changed',409);if(!previous.promise)fail('service_reply_unavailable',409);return previous.promise;}
   if(s.requests.size>=4096)fail('request_limit',429);if(s.pending.size>=8)fail('service_busy',429);
-  let item;const promise=new Promise((resolve,reject)=>{item={resolve,reject};});promise.catch(()=>{});item.digest=digest;item.promise=promise;s.requests.set(value.requestId,item);s.pending.set(value.requestId,item);
+  let item;const promise=new Promise((resolve,reject)=>{item={resolve,reject,observation};});promise.catch(()=>{});item.digest=digest;item.promise=promise;s.requests.set(value.requestId,item);s.pending.set(value.requestId,item);
   item.timer=setTimeout(()=>fault('service_request_unknown'),Math.min(value.timeoutMs??245000,timeouts.request??245000));write('REQUEST',value.requestId,packet);return promise;
  }
  function stop(value){
@@ -353,16 +385,32 @@ function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,a
  function dispose(){flushPublic();if(!current)return;fault('service_disconnected');clearTimeout(current.stopTimer);current.stopReject?.(new TerminalFault('service_disconnected',410));current.active=false;current.status='disconnected';}
  return {active,state,start,request,stop,cancelStart,receive,publicOutput,flushPublic,dispose,hideMarker:value=>promptPrefixes.add(value)};
 }
+// Windows ConPTY connects asynchronously. Attach the session's output and exit
+// listeners immediately, and publish it only once the real child PID is known.
+export async function openTerminalSession(options,assertCurrent=()=>{}){
+ const session=createTerminalSession(options);
+ try{
+  const deadline=Date.now()+8000;
+  for(;;){
+   assertCurrent();
+   const {pid,alive}=session.state();
+   if(Number.isSafeInteger(pid)&&pid>0)return session;
+   if(pid!==0||!alive||Date.now()>=deadline)fail('spawn_failed',502);
+   await new Promise(resolve=>setTimeout(resolve,20));
+  }
+ }catch(error){session.dispose();throw error;}
+}
+
 export function createTerminalSession({pty,plan,id=randomUUID(),now=Date.now,serviceTimeouts,connectionId,privateServiceChannel=false,useConptyDll=false}){
  if(typeof privateServiceChannel!=='boolean'||privateServiceChannel&&connectionId!==undefined)fail('invalid_request');
  if(connectionId!==undefined&&(typeof connectionId!=='string'||!/^[a-f0-9-]{36}$/i.test(connectionId)))fail('invalid_request');
- const value=validateOpen(plan);let terminal;try{terminal=pty.spawn(value.launch.file,value.launch.args,{name:'xterm-256color',cols:100,rows:30,cwd:value.launch.cwd,env:value.launch.env??Object.fromEntries(['SystemRoot','WINDIR','ComSpec','PATH','PATHEXT','TEMP','TMP','USERPROFILE'].filter(k=>typeof process.env[k]==='string').map(k=>[k,process.env[k]])),...useConptyDll?{useConptyDll:true}:{}});}catch{fail('spawn_failed',502);}if(!Number.isSafeInteger(terminal.pid)||terminal.pid<=0){try{terminal.kill();}catch{}fail('spawn_failed',502);}
+ const value=validateOpen(plan);let terminal;try{terminal=pty.spawn(value.launch.file,value.launch.args,{name:'xterm-256color',cols:100,rows:30,cwd:value.launch.cwd,env:value.launch.env??Object.fromEntries(['SystemRoot','WINDIR','ComSpec','PATH','PATHEXT','TEMP','TMP','USERPROFILE'].filter(k=>typeof process.env[k]==='string').map(k=>[k,process.env[k]])),...useConptyDll?{useConptyDll:true}:{}});}catch{fail('spawn_failed',502);}if(!Number.isSafeInteger(terminal.pid)||terminal.pid<0){try{terminal.kill();}catch{}fail('spawn_failed',502);}
  const createdAt=now(),expiresAt=createdAt+(value.ttlMs??86400000);let alive=true,exitCode=null,exitSignal=null,owner='human',ownerEpoch=1,scope=null,readFloor=0,sequence=0,ringBytes=0,ring=[],closed=false,dimensions={cols:100,rows:30},borrowing=false;const requests=new Map(),readWaiters=new Set();let humanInputSequence=0,lastHumanInput=null;
  let terminating=false;
  function terminate(){
   if(!alive||terminating)return;
   terminating=true;
-  try{terminal.kill();}catch(error){terminating=false;throw error;}
+  try{terminateOwnedPty(terminal,useConptyDll);}catch(error){terminating=false;throw error;}
  }
  const wakeReaders=()=>{for(const wake of [...readWaiters])wake();};
  const shellMarker='__STUDIO_SHELL_READY_'+randomBytes(12).toString('hex')+'_',shellCounter='STUDIO_PROMPT_'+randomBytes(8).toString('hex');let shellIntegrated=false,shellReady=false,shellTail='',shellSequence=0;

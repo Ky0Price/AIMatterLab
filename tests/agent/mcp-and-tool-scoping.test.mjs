@@ -11,6 +11,7 @@ import {TaskRecords} from "../../backend/main/workspace/task-records.mjs";
 import http from "node:http";
 import {WorkerClient} from "../../agent/tools/worker-client.mjs";
 import {spawn} from "node:child_process";
+import {once} from "node:events";
 import {createInterface} from "node:readline";
 import {fileURLToPath} from "node:url";
 import {assertWorkerRoute, assertRendererWorkerRoute} from "../../contracts/transport-policy.mjs";
@@ -107,6 +108,25 @@ test('service failure does not acquire an ungranted shell or reconnect automatic
 test('captured scientific request is invalidated by service reclaim even if shell permission remains valid',()=>{const f=fixture();f.grant(true);f.shellGrant(true);const captured=f.routing.scope('codex','turn/start');captured.assertCurrent();f.grant(false);assert.throws(captured.assertCurrent);assert.doesNotThrow(()=>f.routing.scope('codex','turn/start').assertCurrent(),'a new explicitly terminal-only request may use its existing shell grant');});
 test('captured shell request cannot silently become a service request after shell reclaim',()=>{const f=fixture();f.shellGrant(true);const captured=f.routing.scope('codex','turn/start');f.grant(true);f.shellGrant(false);assert.throws(captured.assertCurrent);});
 test('a legacy terminal record cannot become authenticated by inference or borrowed grants',async()=>{const f=fixture();f.grant(true);f.shellGrant(true);f.legacy();assert.equal(f.routing.providerConnection('codex'),undefined);assert.equal((await f.routing.readiness('codex')).reason,'legacy_connection_requires_login');assert.throws(()=>f.routing.scope('codex','turn/start').assertCurrent());});
+test('explicit ordinary SSH sharing exposes only the owned shell to the same chat until reclaimed',async()=>{
+ const selection={schemaVersion:1,kind:'ssh-terminal',selectionId:'selected',sessionId:'original',profileId:'profile',profileVersion:1};
+ const endpoint={transport:'desktop-terminal'};
+ let granted=true;
+ const resource={peek:()=>selection,capture:()=>({selection}),assertCurrent(){},
+  status:async()=>({...selection,status:'selected',processStatus:'running',operator:'agent',agentReady:granted,authentication:'not_observed'})};
+ const routing=createAgentResourceRouting({
+  resource:()=>resource,
+  sharedTerminal:()=>({ownsSession:id=>id==='original',hasCurrentGrant:(provider,id,{threadId})=>granted&&provider==='codex'&&id==='original'&&threadId==='mine'}),
+  terminal:()=>({providerConnection:()=>endpoint}),worker:{},agents:()=>({}),
+ });
+ assert.equal(routing.providerConnection('codex',undefined,{threadId:'mine'}),endpoint);
+ assert.equal(routing.providerConnection('codex',undefined,{threadId:'other'}),undefined);
+ assert.equal((await routing.readiness('codex','mine')).scientificStatus,'blocked');
+ assert.equal((await routing.readiness('codex','other')).status,'blocked');
+ const turn=routing.scope('codex','turn/start',{threadId:'mine'});turn.assertCurrent();
+ granted=false;assert.throws(()=>turn.assertCurrent());
+ assert.equal(routing.workerSelected('codex'),false);
+});
 test('another connection or service identity cannot supply the selected scientific route',async()=>{const f=fixture();f.grant(true);f.worker.connectionTarget.serviceId='other';assert.equal(f.routing.workerSelected('codex'),false);assert.equal((await f.routing.readiness('codex')).status,'blocked');assert.equal(f.routing.turnContext('codex'),null);});
 test('resource context explains progressive setup and serialized terminal access without leaking credentials',()=>{const f=fixture();f.grant(true);const text=f.routing.turnContext('codex');assert.match(text,/managed service uses its own channel/);assert.match(text,/explicitly selects a shared-shell service transport, ordinary input resumes after its exchange is confirmed/);assert.match(text,/Incomplete inventory.*warnings/);assert.match(text,/inspect_compute_resource/);assert.doesNotMatch(text,/shellIndependent|reserved_for_service_protocol|service-token|shell-token|30001/);assert.equal(f.routing.turnContext('deepseek'),null);});
 test('a restored hosted chat gets original SSH recovery guidance without a current lease',()=>{
@@ -199,9 +219,66 @@ test('Unified MCP gateway augments tool inventory without exposing desktop/admin
 await __describe("workspace-materialize-transport", async () => {
 const test = __node_test;
 const route='/api/workspace/materialize';
-async function connected(t){const pythonPath=fileURLToPath(new URL("../fixtures/workspace-materialize-server.py",import.meta.url));const child=spawn(process.platform==='win32'?'wsl.exe':'python3',process.platform==='win32'?['-d',process.env.STUDIO_TEST_WSL_DISTRIBUTION,'--','python3',pythonPath.replaceAll('\\','/').replace(/^([A-Za-z]):\//,(_,drive)=>'/mnt/'+drive.toLowerCase()+'/')]:[pythonPath],{stdio:['pipe','pipe','pipe'],windowsHide:true}),lines=createInterface({input:child.stdout});let error='';child.stderr.on('data',v=>error+=v);const item=await Promise.race([new Promise((resolve,reject)=>{lines.once('line',v=>resolve(JSON.parse(v)));child.once('error',reject);child.once('exit',code=>reject(Error('fixture server exited '+code+' '+error)));}),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('fixture startup timeout '+error)),15000);timer.unref();})]);const worker=new WorkerClient();worker.upstream='http://127.0.0.1:'+item.port;worker.connection={url:worker.upstream,tokens:{admin:'synthetic-admin',mcp:'synthetic-mcp'}};
-const relay=worker.relay=spawn(process.platform==='win32'?'wsl.exe':'python3',process.platform==='win32'?['-d',process.env.STUDIO_TEST_WSL_DISTRIBUTION,'--','python3',item.relay,'--root',item.root,'--port',String(item.port)]:[item.relay,'--root',item.root,'--port',String(item.port)],{stdio:['pipe','pipe','pipe'],windowsHide:true}),relayLines=createInterface({input:relay.stdout});relay.stderr.on('data',v=>error+=v);relayLines.on('line',line=>{const value=JSON.parse(line),pending=worker.pending.get(value.id);if(pending){clearTimeout(pending.timer);worker.pending.delete(value.id);pending.resolve(value);}});
-t.after(async()=>{const relayExit=new Promise(resolve=>relay.once('exit',resolve));worker.close();await relayExit;child.stdin.end('stop\n');await new Promise(resolve=>child.once('exit',resolve));lines.close();relayLines.close();assert.equal(error,'');});return worker;}
+function startFixture(args){
+ const win=process.platform==='win32';
+ const child=spawn(win?'wsl.exe':'python3',win?['-d',process.env.STUDIO_TEST_WSL_DISTRIBUTION,'--','python3',...args]:args,
+  {stdio:['pipe','pipe','pipe'],windowsHide:true});
+ const lines=createInterface({input:child.stdout});
+ let stderr='',spawnError;
+ child.stderr.setEncoding('utf8').on('data',value=>stderr+=value);
+ child.on('error',error=>{spawnError=error;});
+ child.stdin.on('error',()=>{}); // A fixture that exited first can close its pipe before cleanup.
+ const done=new Promise(resolve=>child.once('close',(code,signal)=>resolve({code,signal,spawnError,stderr})));
+ return {child,lines,done};
+}
+async function bounded(promise,timeout,message){
+ let timer;
+ try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(message)),timeout);})]);}
+ finally{clearTimeout(timer);}
+}
+async function stopFixture(fixture,name,input){
+ try{
+  if(!fixture.child.stdin.destroyed)fixture.child.stdin.end(input);
+  let result;
+  try{result=await bounded(fixture.done,5000,name+' did not stop after closing stdin');}
+  catch(error){
+   fixture.child.kill();
+   await bounded(fixture.done,5000,name+' did not exit after termination');
+   throw error;
+  }
+  if(result.spawnError)throw result.spawnError;
+  assert.deepEqual(result,{code:0,signal:null,spawnError:undefined,stderr:''},name+' exit');
+ }finally{fixture.lines.close();}
+}
+async function connected(t){
+ const pythonPath=fileURLToPath(new URL("../fixtures/workspace-materialize-server.py",import.meta.url));
+ const launchPath=process.platform==='win32'?pythonPath.replaceAll('\\','/').replace(/^([A-Za-z]):\//,(_,drive)=>'/mnt/'+drive.toLowerCase()+'/'):pythonPath;
+ const server=startFixture([launchPath]),worker=new WorkerClient();
+ let relay;
+ t.after(async()=>{
+  // Let the fixture drain the worker relay by EOF. In normal production close()
+  // owns termination. Here the test owns both spawned fixture processes.
+  worker.relay=null;
+  worker.close();
+  try{if(relay)await stopFixture(relay,'materialize relay');}
+  finally{await stopFixture(server,'materialize server','stop\n');}
+ });
+ const [line]=await bounded(Promise.race([
+  once(server.lines,'line'),
+  server.done.then(({code,spawnError,stderr})=>{throw Error('materialize server exited before readiness ('+code+'): '+stderr,{cause:spawnError});})
+ ]),45000,'materialize server startup timed out');
+ const item=JSON.parse(line);
+ worker.upstream='http://127.0.0.1:'+item.port;
+ worker.connection={url:worker.upstream,tokens:{admin:'synthetic-admin',mcp:'synthetic-mcp'}};
+ relay=startFixture([item.relay,'--root',item.root,'--port',String(item.port)]);
+ worker.relay=relay.child;
+ relay.lines.on('line',line=>{
+  const value=JSON.parse(line),pending=worker.pending.get(value.id);
+  if(pending){clearTimeout(pending.timer);worker.pending.delete(value.id);pending.resolve(value);}
+ });
+ void relay.done.then(({code,spawnError,stderr})=>worker.reject(Error('materialize relay exited ('+code+'): '+stderr,{cause:spawnError})));
+ return worker;
+}
 test('internal materialization route is allowed while renderer aliases remain denied',()=>{assert.doesNotThrow(()=>assertWorkerRoute('POST',route));for(const value of [route,route+'/',route+'?x=1',route+'#x'])assert.throws(()=>assertRendererWorkerRoute('POST',value));assert.throws(()=>assertWorkerRoute('GET',route));});
 test('real WorkerClient reaches actual copied Python dispatch/atomic creator; identical retry and conflict preserve bytes',{skip:process.platform==='win32'&&!process.env.STUDIO_TEST_WSL_DISTRIBUTION},async t=>{const w=await connected(t),data={project_id:'owned',name:'stage/run.in',content:'run 12\n'};const a=await w.request('POST',route,data),b=await w.request('POST',route,data);assert.equal(a.status,'created');assert.equal(b.status,'identical');assert.equal(a.sha256,b.sha256);await assert.rejects(()=>w.request('POST',route,{...data,content:'run 999\n'}),/never overwrite/);assert.equal((await w.request('POST',route,data)).sha256,a.sha256);});
 test('actual Python dispatch rejects MCP/nonadmin and arbitrary overwrite fields',{skip:process.platform==='win32'&&!process.env.STUDIO_TEST_WSL_DISTRIBUTION},async t=>{const w=await connected(t),data={project_id:'owned',name:'stage/run.in',content:'run 12\n'},response=await w.forward('POST',route,data,true);assert.equal(response.status,403);await assert.rejects(()=>w.request('POST',route,{...data,expected_sha256:null}),/Exact typed/);assert.equal((await w.request('POST',route,data)).status,'created');});

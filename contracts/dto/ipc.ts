@@ -1,6 +1,7 @@
 import type {ManagedSnapshot,ManagedSchedule,PublishedSshResource,ComputeConsoleSnapshot,ComputeConsoleRelease,ComputeConsoleSshRef,ComputeConsoleProfileRef,ComputeConsoleLocalRef} from './managed-compute';
 import type {Conversation} from './agent';
-import type {ConversationAnchor,ConversationHistoryPage,ConversationHistoryItem,ConversationHistorySearchRequest,ConversationHistorySearchResult,ConversationBookmark,ConversationBranchResult} from './conversation-history';
+import type {TurnInputManifest,TurnInputIndex} from './turn-input-manifest';
+import type {ConversationAnchor,ConversationHistoryPage,ConversationHistoryItem,ConversationHistorySearchRequest,ConversationHistorySearchResult,ConversationTurnDirectoryPage} from './conversation-history';
 import type {AgentQueueRequest,AgentQueueResult} from './agent-queue';
 import type {ConversationActivity,ConversationReadReceipt} from './conversation-activity';
 import type {ConversationApproval,ConversationApprovalOwner} from './conversation-approvals';
@@ -8,12 +9,14 @@ import type {ChatEvidenceDifference,ChatEvidenceRequest,ChatEvidenceStageRequest
 import type {ResourceWorkspaceReference,ManagedSshServiceStatus,ManagedSshServiceUpdateRequest,SshServiceState,SharedTerminalOwnerRequest,SharedTerminalOwnerResult} from './compute';
 import type {UpdateAccess,UpdateSource,UpdateState} from './update';
 import type {Project,ComputeResourceActivation,ComputeResourceState,BaseWorkspaceRequest,BaseWorkspaceResult,ResourceWorkspacePreviewRequest,ResourceWorkspaceConfirmRequest,ResourceWorkspaceReadRequest,ResourceWorkspaceReadResult,ResourceWorkspacePreview,SessionWorkspaceResult,TerminalWorkspaceApproval,TerminalWorkspaceDecision} from './compute';
-import type {Run,ClusterRun} from './runs';
+import type {Run,ClusterRun,ManagedRunRecords,ManagedRunRead} from './runs';
 import type {TaskEditRequest,TaskExecuteRequest,TaskInputReadRequest,TaskInputReadResult,TaskLinkRunRequest} from './workspace';
 import type {DeploymentContext,DeploymentDraftRequest,DeploymentSaveRequest,DeploymentProjectRequest,TaskRecord} from './deployment';
 import type {ToolWorkflowContext,ToolWorkflowCreate,ToolWorkflowReference,ToolWorkflowPrepare,ToolWorkflowExecute,ToolWorkflowRead,ToolWorkflowIndex,ToolWorkflowLocation} from './tool-workflows';
-import type {RoadmapPreview,RoadmapExecution,RoadmapMissingTools} from './roadmap-execution';
+import type {RoadmapEditRequest,RoadmapPreview,RoadmapExecution,RoadmapMissingTools,RoadmapEvidence} from './roadmap-execution';
 import type {ResourceToolRef,ResourceToolSetupRef,ResourceToolSetup,ResourceToolPlan,ResourceToolReview,ResourceToolFileRequest,ResourceToolDiscovery,ResourceToolLibrary,ResourceToolSourcePick} from './resource-tools';
+import type {FrontendErrorRequest,FrontendErrorResult} from './diagnostics';
+import type {FrontendFsmSnapshot,FrontendFsmEditRequest,FrontendFsmEditResult,FrontendFsmActivateRequest,FrontendFsmActivateResult} from './frontend-fsm';
 
 type Route<Request,Response>={request:Request;response:Response};
 export type CodexEnvImportMode='none'|'proxy'|'full'|'cancel';
@@ -23,16 +26,21 @@ export interface CodexEnvImportPrompt {
 }
 /** Critical authoring/execution boundary. Authorization remains a main/worker responsibility. */
 export interface StudioIpcMap {
+ 'onboarding.resetPreferences':Route<Record<string,never>,import('./setup-guide').ResetPreferencesResult>;
+ 'diagnostics.frontendError':Route<FrontendErrorRequest,FrontendErrorResult>;
+ 'frontendFsm.read':Route<Record<string,never>,FrontendFsmSnapshot>;
+ 'frontendFsm.edit':Route<FrontendFsmEditRequest,FrontendFsmEditResult>;
+ 'frontendFsm.activate':Route<FrontendFsmActivateRequest,FrontendFsmActivateResult>;
  'agent.attachments.import':Route<import('./chat-attachments').ChatImportRequest,import('./chat-attachments').ChatAttachmentRef[]>;
  'agent.attachments.preview':Route<import('./chat-attachments').ChatPreviewRequest,import('./chat-attachments').ChatAttachmentPreview>;
  'sharedTerminal.owner':Route<SharedTerminalOwnerRequest,SharedTerminalOwnerResult>;
+ 'conversation.history.inputs':Route<{conversationId:string;turnIds:string[];unlinked:boolean}|{conversationId:string;attemptId:string},TurnInputManifest|TurnInputIndex|null>;
  'conversation.history.page':Route<{conversationId:string;before?:string},ConversationHistoryPage>;
+ 'conversation.history.directory':Route<{conversationId:string;before?:string},ConversationTurnDirectoryPage>;
  'conversation.history.locate':Route<ConversationAnchor,ConversationHistoryPage>;
  'conversation.history.detail':Route<Required<ConversationAnchor>,ConversationHistoryItem>;
  'conversation.history.search':Route<ConversationHistorySearchRequest,ConversationHistorySearchResult>;
- 'conversation.history.bookmark':Route<ConversationAnchor & {bookmarked:boolean},ConversationBookmark[]>;
  'conversation.history.archive':Route<{id:string;archived:boolean},Conversation>;
- 'conversation.history.branch':Route<ConversationAnchor & {revision?:string},ConversationBranchResult>;
  'agent.queue':Route<AgentQueueRequest,AgentQueueResult>;
  'conversation.activity.list':Route<Record<string,never>,ConversationActivity[]>;
  'conversation.activity.markRead':Route<ConversationReadReceipt,{acknowledged:boolean}>;
@@ -41,11 +49,14 @@ export interface StudioIpcMap {
  'chat.evidence.stage':Route<ChatEvidenceStageRequest,import('./chat-attachments').ChatAttachmentRef[]>;
  'chat.evidence.compare':Route<ChatEvidenceRequest,ChatEvidenceDifference|null>;
  'chat.evidence.remember':Route<ChatEvidenceRequest,{revision:string}>;
- 'worker.request':Route<{method:string;target:string;data?:unknown;projectScope?:ResourceWorkspaceReference},unknown>;
+ 'worker.request':Route<{method:string;target:string;data?:unknown;projectScope?:ResourceWorkspaceReference;expectedSourceId?:string},unknown>;
  'codex.envImport.pending':Route<Record<string,never>,CodexEnvImportPrompt|null>;
  'codex.envImport.decide':Route<{requestId:string;mode:CodexEnvImportMode;useModelDefaults?:boolean;useSystemProxy?:boolean},null>;
  'compute.managed.refresh':Route<Record<string,never>,ManagedSnapshot>;
  'compute.managed.snapshot':Route<Record<string,never>,ManagedSnapshot>;
+ 'compute.managed.observeToolRun':Route<{toolCallId:string},{state:'observed'|'unconfirmed'|'not_started';jobId?:string;observedSourceId?:string;reconciliationEvidence?:{conflict:string;job_ids?:string[]}}>;
+ 'compute.managed.runRecords':Route<ResourceWorkspaceReference,ManagedRunRecords|null>;
+ 'compute.managed.readRun':Route<ManagedRunRead,unknown>;
  'compute.managed.publish':Route<{connectionId:string;profileId:string;profileVersion:number},PublishedSshResource>;
  'compute.managed.configureService':Route<{connectionId:string;profileId:string;profileVersion:number},PublishedSshResource>;
  'compute.managed.serviceStatus':Route<ResourceWorkspaceReference,ManagedSshServiceStatus>;
@@ -79,9 +90,11 @@ export interface StudioIpcMap {
  'updates.accessStatus':Route<Record<string,never>,UpdateAccess>;
  'updates.setAccess':Route<{source:UpdateSource;token:string|null},UpdateAccess>;
  'task.roadmap.preview':Route<{taskId:string;environments:Record<string,string>},RoadmapPreview|RoadmapMissingTools>;
- 'task.roadmap.confirm':Route<{taskId:string;snapshotSha256:string;environments:Record<string,string>},RoadmapExecution|null>;
+ 'task.roadmap.edit':Route<RoadmapEditRequest,TaskRecord>;
+ 'task.roadmap.confirm':Route<{taskId:string;snapshotSha256:string;environments:Record<string,string>;retryReceipt?:string},RoadmapExecution|null>;
  'task.roadmap.list':Route<{taskId:string},RoadmapExecution[]>;
  'task.roadmap.snapshot':Route<{taskId:string;executionId:string},RoadmapPreview>;
+ 'task.roadmap.evidence':Route<{conversationId:string;turnId:string},RoadmapEvidence>;
  'task.read':Route<{id:string},TaskRecord>;
  'task.edit':Route<TaskEditRequest,TaskRecord>;
  'task.input.read':Route<TaskInputReadRequest,TaskInputReadResult>;

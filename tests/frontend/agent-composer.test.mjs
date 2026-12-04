@@ -3,8 +3,33 @@ import assert from 'node:assert/strict';
 import {createComposerDrafts} from "../../frontend/features/conversations/composer-drafts.mjs";
 
 import {agentHarness,appConversationRecorder,conversation,deferred,memoryStorage} from "../helpers/agent-hooks.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const starts=h=>h.calls.filter(call=>call.method==='agent.rpc'&&call.data.method==='turn/start');
 function seed(storage,provider,id,text){const drafts=createComposerDrafts(()=>storage);drafts.activate(provider,id);drafts.edit(text);}
+
+test('d282b65e: a public setup guide persists with its original draft and a stale send cannot erase its replacement',()=>checkGenerated(({index,pick,string})=>{
+ const [provider,other]=pick([['codex','kimi'],['qwen','deepseek'],['compatible','codex']]);
+ const owner=`guide-owner-${index}`,storage=memoryStorage();
+ const old={attachmentId:`old-${index}`,name:'Connection setup',functionId:'cluster.connection-setup',fromDraft:true};
+ const newer={attachmentId:`new-${index}`,name:'Readiness checks',functionId:'installation.readiness',fromDraft:true};
+ const initial=string('Draft 文本abc',4,22).trim()||'setup';
+ const edit=string('Revised 编辑xyz',4,22).trim()||'follow-up';
+ const draft=createComposerDrafts(()=>storage);
+ draft.activate(other,owner);draft.edit('Different provider draft');
+ draft.appendToDraft(provider,owner,initial,[],{requireStorage:true,guide:old});
+ const loaded=createComposerDrafts(()=>storage);
+ loaded.activate(provider,owner);
+ assert.deepEqual(loaded.capture().guide,old,'the public guide must survive reload under its original owner');
+ assert.equal(loaded.text(),initial);
+ const sending=loaded.capture();
+ loaded.appendToDraft(provider,owner,edit,[],{requireStorage:true,guide:newer});
+ assert.equal(loaded.acknowledge(sending),false);
+ const reloaded=createComposerDrafts(()=>storage);
+ reloaded.activate(other,owner);
+ assert.deepEqual([reloaded.text(),reloaded.capture().guide],['Different provider draft',undefined]);
+ reloaded.activate(provider,owner);
+ assert.deepEqual([reloaded.text(),reloaded.capture().guide],[initial+'\n\n'+edit,newer]);
+}));
 
 test('Agent initially renders the selected provider/thread draft and restores across reload without sending',async()=>{
  const storage=memoryStorage();seed(storage,'qwen','empty-local','未发送的界面恢复测试草稿');storage.setItem('studio.conversation','qwen:empty-local');const hydration=deferred();
@@ -144,18 +169,22 @@ test('Agent options collapse into a summary while connection and repair remain o
  h.click('agent-options');await h.flush();assert.equal(region().props.hidden,true);assert.equal(h.calls.length,calls);
  h.click('agent-connect');await h.flush();
  assert.match(h.find(n=>n.props?.['data-testid']==='agent-options-summary').props.children,/Codex/);
- assert.equal(contains(region(),'agent-model'),true);assert.equal(contains(region(),'agent-effort'),true);
+ assert.equal(contains(region(),'agent-model'),false);assert.equal(contains(region(),'agent-effort'),false);
  h.find(n=>n.props?.['data-testid']==='agent-tool-repair');
  assert.equal(contains(region(),'agent-tool-repair'),false);
  assert.equal(starts(h).length,0);h.unmount();
 });
 
 
-test('planning checkbox, contextual help and current-flow action share one composer row',async()=>{
+test('planning and its contextual help are in the composer toolbar beside attachments',async()=>{
  const h=agentHarness({props:{sessionSelection:{nonce:'bound-inline',conversation:{...conversation('codex','bound'),taskId:'owned-task'}}},override:(method,data,standard)=>method==='conversation.remember'?{...conversation(data.provider,data.threadId),taskId:'owned-task'}:standard(method,data)});await h.flush();
- const row=h.find(n=>n.props?.className==='agent-compose-context');
+ const row=h.find(n=>n.props?.className==='composer-bottom');
  const visit=n=>Array.isArray(n)?n.flatMap(visit):n&&typeof n==='object'?[n,...visit(n.props?.children)]:[];
- const nodes=visit(row);assert(nodes.some(n=>n.props?.['data-testid']==='agent-planning-mode'));assert(nodes.some(n=>n.props?.label==='任务规划模式'&&n.props?.content==='此对话已绑定流程，可直接用自然语言调整'));assert(nodes.some(n=>n.props?.['data-testid']==='agent-current-workflow'));
+ const nodes=visit(row);
+ assert(nodes.some(n=>n.props?.['data-testid']==='chat-file-add'));
+ assert(nodes.some(n=>n.props?.['data-testid']==='agent-planning-mode'&&n.props.type==='checkbox'));
+ assert.match(JSON.stringify(row),/此对话已绑定流程，可直接用自然语言调整/);
+ assert(visit(h.find(n=>n.props?.className==='composer')).some(n=>n.props?.['data-testid']==='agent-current-workflow'));
  assert.equal(starts(h).length,0);h.unmount();
 });
 
@@ -167,7 +196,7 @@ for(const phase of ['resume','remember'])test('nonce-bound queue seed survives l
 
 test('current-flow shortcut is hidden only for the same actually visible workflow, without clearing draft or owner',async()=>{const opens=[],bound={...conversation('codex','cleanup-bound'),taskId:'owned-task'};const h=agentHarness({props:{sessionSelection:{nonce:'cleanup-bound',conversation:bound},visibleWorkflowId:'owned-task',onOpenTask:id=>opens.push(id)},override:(method,data,standard)=>method==='conversation.remember'?bound:standard(method,data)});await h.flush();h.type('Preserve unsent draft');assert.throws(()=>h.find(n=>n.props?.['data-testid']==='agent-current-workflow'),/not found/);for(const visibleWorkflowId of [null,'other-task']){h.render({visibleWorkflowId});await h.flush();h.click('agent-current-workflow');assert.equal(h.textarea().props.value,'Preserve unsent draft');}assert.deepEqual(opens,['owned-task','owned-task']);h.render({visibleWorkflowId:'owned-task'});await h.flush();assert.throws(()=>h.find(n=>n.props?.['data-testid']==='agent-current-workflow'),/not found/);assert.equal(starts(h).length,0);h.unmount();});
 
-test('switching to a new chat after viewing local API history reconnects the API provider automatically',async()=>{
+test('clearing local API history selection skips connecting and explicitly starting a new chat reconnects',async()=>{
  const qwenChat={...conversation('qwen','local-1'),name:'Local Qwen'};
  const h=agentHarness({
   props:{sessionSelection:{nonce:'qwen-history',conversation:qwenChat}},
@@ -182,6 +211,9 @@ test('switching to a new chat after viewing local API history reconnects the API
  try{
   await h.flush();
   const connectsBefore=h.calls.filter(c=>c.method==='agent.connect').length;
+  h.render({sessionSelection:{nonce:'qwen-selection-cleared'}});
+  await h.flush();
+  assert.equal(h.calls.filter(c=>c.method==='agent.connect').length,connectsBefore);
   h.render({sessionSelection:{nonce:'qwen-fresh',new:true}});
   await h.flush();
   const connectsAfter=h.calls.filter(c=>c.method==='agent.connect'&&c.data?.provider==='qwen').length;

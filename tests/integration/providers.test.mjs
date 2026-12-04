@@ -1,10 +1,12 @@
 import {EventEmitter} from 'node:events';
+import {PassThrough} from 'node:stream';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {AcpBridge,toolResult,toolName} from "../../agent/providers/acp.mjs";
 import {CredentialVault} from "../../desktop/platform/credential-vault.mjs";
 import {prepareProfile,cliCommand} from "../../desktop/platform/provider-runtime.mjs";
 import {qwenCredentials,providerId,redact} from "../../agent/providers/contracts.mjs";
 import {loginUrl,AgentHub} from "../../agent/providers/agent-hub.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 function bridge(provider='kimi'){const b=new AcpBridge(provider),sent=[],events=[];b.process={stdin:{write:value=>sent.push(JSON.parse(value))},kill(){}};b.on('event',event=>events.push(event));return {b,sent,events};}
 function temporary(){return fs.mkdtempSync(path.join(os.tmpdir(),'studio-providers-'));}
 test('Provider identifiers, endpoints and CLI paths are bounded',()=>{
@@ -45,6 +47,27 @@ test('ACP responses, errors and disconnect are distinct',async()=>{
   const lost=b.raw('session/prompt');b.disconnect(Error('connection lost'));await assert.rejects(lost,/connection lost/);
  }finally{b.close();}
 });
+test('a replacement ACP request excludes the original empty native session',()=>checkGenerated(async ({index,pick,string})=>{
+ const provider=pick(['kimi','qwen']),{b,sent,events}=bridge(provider);
+ const original=`original-${index}-${string('abcxyz',2,12)}`,fresh=`replacement-${index}-${string('abcxyz',2,12)}`;
+ b.current=original;
+ b.sessions.set(original,{id:original,turns:[],tools:new Map()});
+ b.profile={cwd:process.cwd()};
+ try{
+  const replacement=b.request('thread/start',{excludeThreadId:original});
+  if(sent[0]?.method==='session/new')b.receive({id:sent[0].id,result:{sessionId:fresh}});
+  const reply=await replacement;
+  assert.equal(reply.thread.id,fresh,'explicit replacement must never reuse the excluded empty native session');
+  assert.deepEqual(sent.map(frame=>frame.method),['session/new']);
+  assert.deepEqual(events.filter(event=>event.method==='thread/started').map(event=>event.params.thread.id),[fresh]);
+  const old=await b.request('thread/read',{threadId:original});
+  assert.equal(old.thread.id,original);
+  assert.deepEqual(old.thread.turns,[]);
+  const reused=await b.request('thread/start',{excludeThreadId:original});
+  assert.equal(reused.thread.id,fresh);
+  assert.deepEqual(sent.map(frame=>frame.method),['session/new']);
+ }finally{b.close();}
+}));
 test('ACP filesystem and shell requests always fail, including forged permissions',()=>{
  const {b,sent,events}=bridge();try{
   b.receive({id:10,method:'fs/write_text_file',params:{path:'upstream'}});
@@ -161,9 +184,7 @@ test('ACP version probe timeout kills the probe, drains late errors and removes 
  probe.emit('close');assert.equal(probe.listenerCount('error'),0,'settle-safe error listener is removed once the process closes');
 });
 
-test('ACP capability-first connection accepts a compatible newer CLI version with a non-blocking warning while rejecting invalid version or protocol',async()=>{
- const {PassThrough}=await import('node:stream');
- function makeHost(cliVersion,initReply){
+function inertAcpHost(cliVersion,initReply){
   return {version:'fixture',spawnCli:(_executable,args)=>{
    const child=new EventEmitter();child.stderr=new EventEmitter();child.kill=()=>{};child.stdin=new PassThrough();
    if(args[0]==='--version'){child.stdout=new EventEmitter();process.nextTick(()=>{child.stdout.emit('data',Buffer.from('kimi '+cliVersion));child.emit('exit',0);});return child;}
@@ -171,16 +192,36 @@ test('ACP capability-first connection accepts a compatible newer CLI version wit
    child.stdin.on('data',chunk=>{const message=JSON.parse(String(chunk));child.stdout.write(JSON.stringify({jsonrpc:'2.0',id:message.id,result:initReply})+'\n');});
    return child;
   }};
- }
- const newer=new AcpBridge('kimi',{host:makeHost('2.3.0',{protocolVersion:1,agentInfo:{version:'2.3.0'}})});
+}
+
+test('58d928e3: ACP admits a compatible differing CLI version and rejects an unsupported handshake',()=>checkGenerated(async ({integer,pick})=>{
+ const version=[integer(4,13),integer(0,49),integer(0,99)].join('.'),profile={args:['acp'],cwd:process.cwd(),env:{}};
+ const valid=new AcpBridge('kimi',{host:inertAcpHost(version,{protocolVersion:1,agentInfo:{version}})});
+ try{
+  const info=await valid.start('kimi',profile);
+  assert.equal(info.protocolVersion,1);assert.equal(valid.compatibility.installedVersion,version);
+  assert.equal(valid.compatibility.baselineMatch,false);
+  assert.deepEqual(valid.compatibility.versionWarning,{code:'STUDIO_CLI_VERSION_DIFFERENCE',severity:'warning'});
+ }finally{valid.close();}
+ const mode=pick(['unsupported protocol','invalid version']);
+ const invalid=new AcpBridge('kimi',{host:inertAcpHost(mode==='invalid version'?'unknown-build':version,
+  {protocolVersion:mode==='unsupported protocol'?integer(2,11):1})});
+ try{
+  await assert.rejects(invalid.start('kimi',profile),mode==='unsupported protocol'?/Unsupported ACP protocol/:/version output was not recognized/);
+  assert.equal(invalid.process??null,null);
+ }finally{invalid.close();}
+}));
+
+test('ACP capability-first connection accepts a compatible newer CLI version with a non-blocking warning while rejecting invalid version or protocol',async()=>{
+ const newer=new AcpBridge('kimi',{host:inertAcpHost('2.3.0',{protocolVersion:1,agentInfo:{version:'2.3.0'}})});
  const info=await newer.start('kimi',{args:['acp'],cwd:process.cwd(),env:{}},undefined);
  assert.equal(info.protocolVersion,1);
  assert.equal(newer.compatibility.baselineMatch,false);
  assert.equal(newer.compatibility.installedVersion,'2.3.0');
  assert.equal(newer.compatibility.versionWarning.code,'STUDIO_CLI_VERSION_DIFFERENCE');
  newer.close();
- const invalidVersion=new AcpBridge('kimi',{host:makeHost('not-a-semver',{protocolVersion:1})});
+ const invalidVersion=new AcpBridge('kimi',{host:inertAcpHost('not-a-semver',{protocolVersion:1})});
  await assert.rejects(()=>invalidVersion.start('kimi',{args:['acp'],cwd:process.cwd(),env:{}},undefined),/version output was not recognized/);
- const badProtocol=new AcpBridge('kimi',{host:makeHost('2.3.0',{protocolVersion:2})});
+ const badProtocol=new AcpBridge('kimi',{host:inertAcpHost('2.3.0',{protocolVersion:2})});
  await assert.rejects(()=>badProtocol.start('kimi',{args:['acp'],cwd:process.cwd(),env:{}},undefined),/Unsupported ACP protocol/);
 });

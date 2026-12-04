@@ -1,0 +1,42 @@
+@layer features {
+ .custom-fsm-buttons,.custom-fsm-edges,.custom-fsm-actions,.custom-fsm-upgrade-actions {
+  display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3);min-width:0;
+ }
+
+ .custom-fsm-buttons .aml-button,.custom-fsm-edges .aml-button {max-inline-size:100%;min-inline-size:0;}
+ .custom-fsm-buttons .aml-button>span,.custom-fsm-edges .aml-button>span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+ .custom-fsm-edges .aml-button>svg {flex:none;}
+
+ .custom-fsm-buttons.custom-fsm-rail {display:grid;gap:var(--space-2);}
+ .navigation-rail .custom-fsm-buttons .aml-button {color:var(--accent);background:var(--fill-active);}
+ .navigation-rail .custom-fsm-buttons .aml-button:hover {background:var(--accent-bg);}
+ .custom-fsm-sidebar {padding-block:var(--space-2) var(--space-4);}
+ .custom-fsm-workspace-entries {
+  flex:none;display:grid;gap:var(--space-3);padding:var(--space-3) var(--space-5);max-block-size:min(23vh,152px);
+  overflow:auto;border-bottom:1px solid var(--hairline);background:var(--surface-chrome);
+ }
+ .modal-body>.custom-fsm-edges,.compute-resource-manager>.custom-fsm-edges {margin-block-start:var(--space-4);}
+ .custom-fsm-surface {display:grid;justify-items:start;gap:var(--space-5);min-width:0;outline:none;}
+ .custom-fsm-surface p {margin:0;white-space:pre-wrap;overflow-wrap:anywhere;}
+
+ .custom-fsm-settings,.custom-fsm-group,.custom-fsm-editor,.custom-fsm-entry-main {
+  display:grid;align-content:start;gap:var(--space-4);min-width:0;
+ }
+ .custom-fsm-group,.custom-fsm-editor {
+  padding:var(--space-4) var(--space-5);border:1px solid var(--hairline);border-radius:var(--radius-sm);background:var(--fill-subtle);
+ }
+ .custom-fsm-editor {border-color:var(--hairline-strong);}
+ .custom-fsm-group-heading,.custom-fsm-entry {display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3);justify-content:space-between;}
+ .custom-fsm-group-heading h3,.custom-fsm-editor h3 {margin:0;font-size:var(--font-body);font-weight:600;}
+ .custom-fsm-group-heading h3 {display:flex;align-items:center;gap:var(--space-3);}
+ .custom-fsm-group-heading h3 svg {color:var(--accent);flex:none;}
+ .custom-fsm-group ul {list-style:none;display:grid;gap:var(--space-2);margin:0;padding:0;}
+ .custom-fsm-entry {padding-block:var(--space-3);border-top:1px solid var(--hairline);}
+ .custom-fsm-entry-main {flex:1;gap:var(--space-1);overflow-wrap:anywhere;}
+ .custom-fsm-entry-main strong {font-weight:560;}
+ .custom-fsm-entry-main :is(span,small) {font-size:var(--font-meta);margin:0;}
+ .custom-fsm-entry-main .custom-fsm-issue {color:var(--warning);}
+ .custom-fsm-fields {display:grid;gap:var(--space-4);margin:0;padding:0;border:0;min-width:0;}
+ .custom-fsm-actions,.custom-fsm-upgrade-actions {justify-content:flex-end;}
+ .custom-fsm-compatibility-revision {overflow-wrap:anywhere;}
+}

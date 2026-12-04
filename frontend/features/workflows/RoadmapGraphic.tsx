@@ -1,6 +1,7 @@
 import {useId} from 'react';
 import {Activity,CircleHelp,Cpu,LogIn,Package} from 'lucide-react';
 import {t} from '../../ui/i18n';
+import {evidenceLabel} from './roadmap-tool-evidence';
 import {companionHeight,portY,type GraphNode,type RoadmapDrawing} from './roadmap-layout';
 import type {Caption} from './roadmap-caption';
 
@@ -30,8 +31,9 @@ export function RoadmapGraphic({graph,mini=false,selected}:{graph:RoadmapDrawing
  };
  return <>
   <defs><marker id={arrow} markerWidth="5" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L5 3 L0 6Z" fill="context-stroke"/></marker></defs>
-  {graph.edges.map((edge,i)=><path key={i} d={edge.path} data-full-name={mini?undefined:graph.labels.get(edge.resource)}
-   className={'roadmap-edge'+(selected===edge.from||selected===edge.to?' highlighted':'')+(edge.from.startsWith('missing:')?' unresolved':'')} markerEnd={'url(#'+arrow+')'}/>)}
+  {graph.edges.map((edge,i)=><path key={i} d={edge.path} data-edge-kind={edge.kind}
+   data-full-name={mini?undefined:edge.kind==='data'?graph.labels.get(edge.resource):edge.label}
+   className={'roadmap-edge'+(edge.kind==='order'?' ordering':'')+(selected===edge.from||selected===edge.to?' highlighted':'')+(edge.from.startsWith('missing:')?' unresolved':'')} markerEnd={'url(#'+arrow+')'}/>)}
   {graph.nodes.map(node=>{
    const {kind,width:w,height:h}=node,step=kind==='step',Icon=roleStyle[kind].icon;
    return <g key={node.key} transform={`translate(${node.x} ${node.y})`}>
@@ -41,7 +43,8 @@ export function RoadmapGraphic({graph,mini=false,selected}:{graph:RoadmapDrawing
      {!mini&&<>
       {step&&<rect className="roadmap-chip" x={10} y={h/2-13} width={26} height={26} rx={6}/>}
       <Icon className="roadmap-glyph" x={step?14:12} y={h/2-9} size={18} strokeWidth={1.8}/>
-      <Name name={node.caption} x={step?43:37} y={h/2}/>
+      <Name name={node.caption} x={step?43:37} y={node.evidence?h/2-8:h/2}/>
+      {node.evidence&&<text className={'roadmap-tool-status '+node.evidence.status} x={w/2} y={h-6} textAnchor="middle" data-testid={'tool-evidence-'+node.key.slice(5)}>{t(evidenceLabel(node.evidence))}</text>}
       {node.issues.length>0&&kind!=='missing'&&<g className="roadmap-issue" transform={`translate(${w-8} ${kind==='output'?h-2:2})`}>
        <circle r="5.5"/><path d="M0 -2.5v2.6 M0 2v.5"/></g>}
      </>}
@@ -57,6 +60,16 @@ export function RoadmapGraphic({graph,mini=false,selected}:{graph:RoadmapDrawing
      const center=y+(top?-1:1)*(10+height/2);
      return <g key={side} className="roadmap-runtime" data-side={side} {...target(full,node.key,'同次执行内调用')}>
       <path className="runtime-link" d={`M${w/2} ${y}v${top?-10:10}`}/><circle cx={w/2} cy={y} r={2}/>
+      <rect x={(w-width)/2} y={center-height/2} width={width} height={height} rx={height/2}/>
+      {!mini&&<><Activity x={(w-width)/2+5} y={center-6} size={12}/><Name small name={name} x={(w-width)/2+21} y={center}/></>}
+     </g>;
+    })}
+    {node.components?.map((component,index,all)=>{
+     const {caption:name,label:full}=component;
+     const y=h+all.slice(0,index).reduce((offset,item)=>offset+companionHeight(item.caption),0);
+     const height=companionHeight(name)-12,width=name.width*.8+26,center=y+10+height/2;
+     return <g key={component.id} className="roadmap-runtime" data-component-role={component.role} {...target(full,node.key,'同次执行内调用')}>
+      <path className="runtime-link" d={`M${w/2} ${y}v10`}/><circle cx={w/2} cy={y} r={2}/>
       <rect x={(w-width)/2} y={center-height/2} width={width} height={height} rx={height/2}/>
       {!mini&&<><Activity x={(w-width)/2+5} y={center-6} size={12}/><Name small name={name} x={(w-width)/2+21} y={center}/></>}
      </g>;

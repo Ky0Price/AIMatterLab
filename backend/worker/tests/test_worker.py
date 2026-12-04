@@ -91,6 +91,9 @@ class Lifecycle(unittest.TestCase):
         run=self.service.prepare(self.spec(project_id=project['id'],environment_id=env['id'],engine="gpumd.md",inputs={name:str(self.inputs/name) for name in ("model.xyz","run.in")}))
         with patch.object(Adapter,"runtime_check",side_effect=ValueError("Native ELF loader incompatible: GLIBC_2.34 not found")):
             checked=self.service.validate(run['id'])
+            with self.assertRaisesRegex(ValueError,"GLIBC_2.34"):
+                self.service.submit(run['id'])
+            self.assertEqual(self.service.store.run(run['id'])['execution_check']['status'],'failed')
         self.assertEqual(checked['status'],'draft')
         self.assertEqual(checked['validation']['status'],'failed')
         self.assertEqual(checked['provenance']['status'],'blocked')
@@ -240,9 +243,69 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaises(PermissionError):
             dispatch(self.service, "POST", "/api/projects", self.project, admin=False)
 
+    def test_run_inventory_and_status_follow_conversation_scope(self):
+        from studio_worker.server import mcp_tool_call
+        project = self.service.register_project({
+            "id": "workflow-scope-fixture", "name": "scoped", "policy": self.project["policy"],
+            "conversation_scope": {"owner": "fixture", "workflow": "fixture"},
+        })
+        ordinary = self.service.prepare(self.spec())
+        scoped = self.service.prepare(self.spec(project_id=project["id"]))
+
+        def call(name, **arguments):
+            return mcp_tool_call(self.service, {"name": name, "arguments": arguments})
+
+        self.assertEqual([row["id"] for row in json.loads(call("list_runs")["content"][0]["text"])],
+                         [ordinary["id"]])
+        self.assertFalse(call("run_status", run_id=ordinary["id"])["isError"])
+        denied = call("run_status", run_id=scoped["id"])
+        self.assertTrue(denied["isError"])
+        self.assertEqual(json.loads(denied["content"][0]["text"])["operation_state"], "not_started")
+        self.assertEqual(dispatch(self.service, "POST", "/api/run/status", {"run_id": scoped["id"]},
+                                  admin=True)["id"], scoped["id"])
+        self.assertEqual(len(dispatch(self.service, "GET", "/api/runs", {}, admin=True)), 2)
+
+    def test_review_inherits_the_recorded_bytes_and_checks_their_digest(self):
+        parent = self.service.prepare(self.spec())
+        original = self.service.input_file(parent["id"], "run.py")["text"]
+        (self.inputs / "run.py").write_text("changed outside review")
+        changes = {"idempotency_key": "first-review", "inputs": parent["inputs"]}
+        revised = dispatch(self.service, "POST", "/api/run/revise",
+                           {"run_id": parent["id"], "spec": changes, "edits": {}}, admin=True)
+        self.assertEqual(self.service.input_file(revised["id"], "run.py")["text"], original)
+
+        snapshot = Path(revised["directory"]) / "simulation/run.py"
+        snapshot.chmod(0o600)
+        snapshot.write_text("damaged snapshot")
+        with self.assertRaisesRegex(ValueError, "Reviewed input snapshot changed"):
+            self.service.revise(revised["id"], {"idempotency_key": "damaged-review"}, {})
+        self.assertEqual(self.service.store.run(revised["id"])["status"], "draft")
+        self.assertIsNone(self.service.store.by_key(parent["project_id"], "damaged-review"))
+
     def test_single_scheduler_authority(self):
         with self.assertRaises(BlockingIOError):
             Service(self.root / "service", schedule=False)
+
+    def test_close_keeps_authority_until_an_inflight_monitor_drains(self):
+        import threading
+        release = threading.Event()
+        self.service.cluster_monitor = threading.Thread(target=release.wait)
+        self.service.cluster_monitor.start()
+        closing = threading.Thread(target=self.service.close)
+        closing.start()
+        try:
+            self.assertTrue(self.service.stop_event.wait(3))
+            self.assertTrue(closing.is_alive())
+            from studio_worker.tools.resource_tools import ResourceTools
+            with patch.object(threading.Thread, "start") as start:
+                ResourceTools(self.service)._kick({"id": "setup", "status": "testing"})
+                start.assert_not_called()
+            with self.assertRaises(BlockingIOError):
+                Service(self.root / "service", schedule=False)
+        finally:
+            release.set()
+            closing.join(3)
+        self.assertFalse(closing.is_alive())
 
     def test_registered_python_symlink_preserves_virtual_environment(self):
         from studio_worker.adapters import Adapter

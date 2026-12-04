@@ -19,16 +19,21 @@ function visit(directory){for(const item of fs.readdirSync(path.join(root,direct
 for(const directory of roots)visit(directory);
 for(const file of files){
  const source=ts.createSourceFile(file,fs.readFileSync(path.join(root,file),'utf8'),ts.ScriptTarget.Latest,true,file.endsWith('.tsx')?ts.ScriptKind.TSX:ts.ScriptKind.TS);
- const record=node=>{if(ts.isStringLiteralLike(node))edges.push({from:file,specifier:node.text});};
+ const record=(node,dynamic=false)=>{if(ts.isStringLiteralLike(node))edges.push({from:file,specifier:node.text,dynamic});};
  function walk(node){
   if(ts.isImportDeclaration(node)||ts.isExportDeclaration(node)){if(node.moduleSpecifier)record(node.moduleSpecifier);}
-  else if(ts.isCallExpression(node)&&(node.expression.kind===ts.SyntaxKind.ImportKeyword||ts.isIdentifier(node.expression)&&node.expression.text==='require')){if(node.arguments.length===1)record(node.arguments[0]);}
+  else if(ts.isCallExpression(node)&&(node.expression.kind===ts.SyntaxKind.ImportKeyword||ts.isIdentifier(node.expression)&&node.expression.text==='require')){if(node.arguments.length===1)record(node.arguments[0],node.expression.kind===ts.SyntaxKind.ImportKeyword);}
   ts.forEachChild(node,walk);
  }
  walk(source);
 }
+const archiveBuild='scripts/build-cli-installer.mjs';
+const archiveSource='scripts/cli-archive-source.mjs';
+const archiveOutput='dist/cli-installer/archive.mjs';
 function resolved(edge){
  const base=path.resolve(root,path.dirname(edge.from),edge.specifier);
+ // A source checkout resolves this lazy, build-generated import through its source owner.
+ if(base===path.resolve(root,archiveOutput))return edge.from==='backend/main/compute/cli-runtime.mjs'&&edge.dynamic?archiveSource:null;
  for(const ending of extensions)if(fs.existsSync(base+ending)&&fs.statSync(base+ending).isFile())return slash(path.relative(root,base+ending));
  for(const ending of extensions.slice(1))if(fs.existsSync(path.join(base,'index'+ending)))return slash(path.relative(root,path.join(base,'index'+ending)));
  return null;
@@ -40,6 +45,21 @@ const isNode=value=>value.startsWith('node:')||value==='electron'||builtins.has(
 test('actual production import graph resolves after moving source owners',()=>{
  assert(files.length>100);assert(relative.length>100);
  assert.deepEqual(relative.filter(edge=>!edge.to),[]);
+});
+
+test('the CLI runtime archive import resolves through its bundled source and packaging contract',()=>{
+ const [edge,...others]=relative.filter(({to})=>to===archiveSource);
+ assert.equal(others.length,0);
+ assert.equal(edge?.from,'backend/main/compute/cli-runtime.mjs');
+ assert.equal(edge?.dynamic,true);
+ assert.equal(slash(path.relative(root,path.resolve(root,path.dirname(edge.from),edge.specifier))),archiveOutput);
+ const build=fs.readFileSync(path.join(root,archiveBuild),'utf8');
+ assert(build.includes(`entryPoints:[path.resolve('${archiveSource}')]`));
+ assert(build.includes(`outfile:path.resolve('${archiveOutput}')`));
+ assert.match(fs.readFileSync(path.join(root,archiveSource),'utf8'),/^export async function extractNpmArchive\b/m);
+ const manifest=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+ for(const name of ['dev','build','start'])assert(manifest.scripts[name].includes(`node ${archiveBuild}`),`${name} builds the CLI archive module`);
+ assert(manifest.build.files.includes('dist/**'));
 });
 
 test('renderer implementations have no case-insensitive extension resolution collisions',()=>{

@@ -1,10 +1,41 @@
+import {captureState,captureTransition} from './fsm/capture.mjs';
 // Actual DOM interactions with synthetic model profiles and IPC, never a live key.
 import assert from 'node:assert/strict';
+import {exerciseFault} from './fsm/fault-condition.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-export async function frontendModelProviderCases({check,out}){
- await check('model-providers-list-loading-failure-retry-and-empty',async page=>{
-  await page.evaluate(()=>{
+export async function frontendModelProviderCases({check,out,chooseComposerModel}){
+ for(const event of ['login','cancel','ready'])await check('fault-app-account-'+event,async page=>{
+  await page.evaluate(event=>{
+   const prior=window.studio.invoke,f=window.__test;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='agent.account')return {provider:data.provider,requiresOpenaiAuth:true,phase:'signed_out'};
+    if(method==='agent.login'){if(data.provider!=='codex')throw Error('Wrong provider');return {provider:'codex',phase:'authorizing',userCode:'FIXTURE-LOGIN'};}
+    if(method==='agent.cli.inspect'){if(data.provider!=='kimi')throw Error('Wrong CLI');return {provider:'kimi',status:'missing'};}
+    if(method==='agent.cli.install'){if(data.provider!=='kimi'||!data.requestId)throw Error('Invalid installation');f.ticket=data;return new Promise(resolve=>f.finishInstall=resolve);}
+    if(method==='agent.cli.cancel'){if(data.requestId!==f.ticket.requestId||data.provider!==f.ticket.provider)throw Error('Wrong cancellation');f.cancelled=data;return {cancelled:true};}
+    return prior(method,data);
+   };
+   return window.renderTest('AccountCenter',{provider:event==='login'?'codex':'kimi',busy:false,onError(){}});
+  },event);
+  const account=page.getByTestId('account-center');
+  if(event==='login'){
+   await account.getByRole('button',{name:'开始登录',exact:true}).click();await account.getByText('FIXTURE-LOGIN',{exact:true}).waitFor();
+   await exerciseFault(page,'c-c23017e26c0e44f03a',async()=>{await page.evaluate(()=>window.__test.events.forEach(fn=>fn({method:'studio/login',provider:'codex',params:{phase:'cancelled'}})));await account.getByText('FIXTURE-LOGIN',{exact:true}).waitFor({state:'detached'});await account.getByRole('button',{name:'重新登录',exact:true}).waitFor();});return;
+  }
+  await account.getByRole('button',{name:'开始 Kimi 登录'}).click();
+  const cli=page.getByTestId('cli-runtime-dialog');await cli.getByTestId('cli-download').click();
+  await page.waitForFunction(()=>typeof window.__test.finishInstall==='function');
+  await exerciseFault(page,event==='cancel'?'c-1e5be9b67208136d77':'c-333cc14b8ad633da6c',async()=>{
+   if(event==='cancel')await cli.getByTestId('cli-cancel').click();
+   else await page.evaluate(()=>window.__test.finishInstall({provider:'kimi',status:'ready'}));
+   await cli.waitFor({state:'detached'});await account.getByRole('button',{name:'开始 Kimi 登录'}).waitFor();
+   if(event==='cancel'){assert.deepEqual(await page.evaluate(()=>window.__test.cancelled),await page.evaluate(()=>window.__test.ticket));await page.evaluate(()=>window.__test.finishInstall({provider:'kimi',status:'missing'}));}
+   else await account.getByText('CLI 已就绪，请继续登录。',{exact:true}).waitFor();
+  });
+ });
+ for(const provider of ['compatible','qwen'])await check(provider==='compatible'?'model-providers-list-loading-failure-retry-and-empty':'fault-app-qwen-profile-read-again',async page=>{
+  await page.evaluate(provider=>{
    const invoke=window.studio.invoke;
    window.__test.profileReads=0;
    window.studio.invoke=(method,data)=>{
@@ -14,9 +45,9 @@ export async function frontendModelProviderCases({check,out}){
     });
     return Promise.resolve([]);
    };
-   return window.renderTest('ProviderLogin',{provider:'compatible',onClose(){},onConfigured(){},onError(){}});
-  });
-  const dialog=page.getByRole('dialog',{name:'模型与 API'});
+   return window.renderTest('ProviderLogin',{provider,onClose(){},onConfigured(){},onError(){}});
+  },provider);
+  const dialog=page.getByRole('dialog');
   await dialog.getByRole('status').filter({hasText:'正在读取服务商配置…'}).waitFor();
   await page.evaluate(()=>window.__test.failProfileRead());
   await dialog.getByRole('alert').filter({hasText:'无法读取服务商配置。'}).waitFor();
@@ -26,8 +57,10 @@ export async function frontendModelProviderCases({check,out}){
   await dialog.locator('pre').filter({hasText:'Fixture profile read unavailable'}).waitFor();
   const retry=dialog.getByRole('button',{name:'重新读取',exact:true});
   assert.equal(await retry.getAttribute('data-variant'),'primary');
-  await retry.press('Enter');
-  await dialog.getByRole('heading',{name:'尚无服务商配置'}).waitFor();
+  await exerciseFault(page,provider==='qwen'?'c-431dd5e37706446f7f':'c-05132e2a5d73006d9e',async()=>{
+   await retry.press('Enter');
+   await dialog.getByRole('heading',{name:'尚无服务商配置'}).waitFor();
+  });
   assert.equal(await dialog.getByTestId('add-api-provider').getAttribute('data-variant'),'primary');
   assert.equal(await page.evaluate(()=>window.__test.profileReads),2);
  });
@@ -49,20 +82,21 @@ export async function frontendModelProviderCases({check,out}){
    const connect=page.getByTestId('agent-connect');
    if(!await connect.isVisible())await page.getByTestId('agent-options').click();
    await connect.click();
-   const model=page.getByTestId('agent-model'),effort=page.getByTestId('agent-effort');
+   const model=page.getByTestId('composer-model');
    await page.locator('.composer textarea').fill('Synthetic selection check');
    const send=page.getByRole('button',{name:'发送',exact:true});
    if(scenario!=='matched'){
     const review=page.getByTestId('codex-model-defaults-review');await review.waitFor();
+    await captureState(page,'chat.provider.defaults','本机默认模型或推理等级不在当前可选目录。');
     assert.match(await review.innerText(),scenario==='missing-model'?/unlisted/:/unlisted-effort/);
     assert(await send.isDisabled());
-    await model.selectOption('native-model');await effort.selectOption('high');
-    await review.getByRole('button',{name:'确认使用所选配置'}).click();
+    await chooseComposerModel(page,'native-model','high');
     await review.waitFor({state:'detached'});
    }
    await page.waitForFunction(()=>localStorage.getItem('studio.codex.appliedDefaults')==='fixture-import');
-   assert.equal(await model.inputValue(),'native-model');
-   assert.equal(await effort.inputValue(),'high');
+   assert.equal(await model.getAttribute('data-model'),'native-model');
+   assert.equal(await model.getAttribute('data-effort'),'high');
+   assert.equal(await page.evaluate(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start')),false);
    await send.click();
    await page.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start'));
    const turn=await page.evaluate(()=>window.__test.calls.find(c=>c.method==='agent.rpc'&&c.data.method==='turn/start').data.params);
@@ -95,6 +129,7 @@ export async function frontendModelProviderCases({check,out}){
    if(index)await page.evaluate(()=>window.showImport());
    await dialog.waitFor();
    const proxy=dialog.getByLabel('仅迁移代理变量'),full=dialog.getByLabel('复制整份 .env');
+   if(!index)await captureState(page,'chat.codexEnv.choice','首次使用的显式迁移选择；仅使用合成设置。');
    assert(await proxy.isChecked());assert.equal(await full.isChecked(),false);
    if(!index){const modelDefaults=dialog.getByLabel('沿用本机默认模型和推理强度');assert.equal(await modelDefaults.isChecked(),false);await modelDefaults.check();}
    if(mode==='full'){await full.check();assert.equal(await proxy.isChecked(),false);}
@@ -189,10 +224,19 @@ export async function frontendModelProviderCases({check,out}){
   await visionModel.locator('summary').press('Enter');
   assert.equal(await textToggle.isChecked(),false);
   assert.equal(await visionToggle.isChecked(),true);
-  await textToggle.press('Space');
+  await captureTransition(page,{from:'app.modelEdit',to:'app.modelEdit.dirty',button:'编辑服务商配置',action:async()=>{
+   await textToggle.press('Space');await page.getByText('有未保存修改；保存后再验证连接。',{exact:true}).first().waitFor();
+  }});
   await visionToggle.press('Space');
-  await page.getByTestId('save-api-provider').click();
-  await page.waitForFunction(()=>window.__localModelFixture.saved.revision===2);
+  await page.getByTestId('provider-name').fill('Edited local fixture');
+  const currentRow=page.getByTestId('provider-row-fixture-local');
+  assert.equal(await currentRow.getAttribute('data-control'),'row');
+  await captureTransition(page,{from:'app.modelEdit.dirty',to:'app.modelEdit.dirty',button:'选择当前配置行',action:()=>currentRow.press('Enter')});
+  assert.equal(await page.getByTestId('provider-name').inputValue(),'Edited local fixture');
+  assert.equal(await textToggle.isChecked(),true);
+  await captureTransition(page,{from:'app.modelEdit.dirty',to:'app.modelEdit',button:'保存服务商配置',action:async()=>{
+   await page.getByTestId('save-api-provider').click();await page.waitForFunction(()=>window.__localModelFixture.saved.revision===2);
+  }});
   assert.deepEqual(await page.evaluate(()=>window.__localModelFixture.saved.models.map(model=>model.input)),[['text','image'],['text']]);
   await page.getByTestId('provider-row-fixture-local').click();
   assert.equal(await textToggle.isChecked(),true);
@@ -350,23 +394,49 @@ export async function frontendModelProviderCases({check,out}){
   assert.equal(await dialog.getByText(/测试调用成功/).count(),0);
   assert.deepEqual(await accountCalls(page),[['models.profiles.list','compatible'],['models.profiles.save','compatible']]);
   const samples=[];
-  for(const theme of ['dark','light']){
-   await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);
-   const colors=await exitButton(page).evaluate(button=>{
-    const {color,backgroundColor}=getComputedStyle(button);
-    const luminance=value=>value.match(/\d+/g).slice(0,3).map(Number).map(channel=>channel/255)
-     .map(channel=>channel<=0.04045?channel/12.92:((channel+0.055)/1.055)**2.4)
-     .reduce((sum,channel,index)=>sum+channel*[0.2126,0.7152,0.0722][index],0);
-    const [low,high]=[luminance(color),luminance(backgroundColor)].sort((a,b)=>a-b);
+  await page.evaluate(()=>{document.documentElement.dataset.theme='dark';});
+  for(const theme of ['light','dark']){
+   const colors=await exitButton(page).evaluate((button,theme)=>{
+    const colorTransitions=()=>button.getAnimations().filter(animation=>['color','background-color'].includes(animation.transitionProperty));
+    for(const transition of colorTransitions())transition.finish();
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=1;
+    const drawing=canvas.getContext('2d');
+    const luminance=value=>{
+     drawing.clearRect(0,0,1,1);drawing.fillStyle=value;drawing.fillRect(0,0,1,1);
+     return [...drawing.getImageData(0,0,1,1).data].slice(0,3).map(channel=>channel/255)
+      .map(channel=>channel<=0.04045?channel/12.92:((channel+0.055)/1.055)**2.4)
+      .reduce((sum,channel,index)=>sum+channel*[0.2126,0.7152,0.0722][index],0);
+    };
+    const measure=progress=>{
+     const {color,backgroundColor}=getComputedStyle(button);
+     const [low,high]=[luminance(color),luminance(backgroundColor)].sort((a,b)=>a-b);
+     return {progress,color,backgroundColor,contrast:(high+0.05)/(low+0.05)};
+    };
+    const previousTheme=document.documentElement.dataset.theme;
+    const before=measure(0);
+    document.documentElement.dataset.theme=theme;
+    // Flush styles so the browser creates any color transitions before sampling their timelines.
+    void getComputedStyle(button).color;
+    const transitions=colorTransitions();
+    for(const transition of transitions)transition.pause();
+    const progressValues=transitions.length?Array.from({length:17},(_,index)=>index/16):[1];
+    const frames=progressValues.map(progress=>{
+     for(const transition of transitions)transition.currentTime=Number(transition.effect.getTiming().duration)*progress;
+     return measure(progress);
+    });
+    for(const transition of transitions)transition.finish();
     const box=button.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
-    return {color,backgroundColor,contrast:(high+0.05)/(low+0.05),visible:button.contains(hit)};
-   });
-   assert(colors.contrast>=4.5);
-   assert.equal(colors.visible,true,'the completion action is visible while the form can scroll');
+    return {previousTheme,before,frames,visible:button.contains(hit),transitions:transitions.map(animation=>animation.transitionProperty)};
+   },theme);
    samples.push({theme,...colors});
    await page.screenshot({path:path.join(out,'account-dialog-done-'+theme+'.png'),animations:'disabled'});
   }
   await fs.writeFile(path.join(out,'account-dialog-done-contrast.json'),JSON.stringify(samples,null,2)+'\n');
+  assert.deepEqual(samples.map(({previousTheme,theme})=>[previousTheme,theme]),[['dark','light'],['light','dark']]);
+  for(const sample of samples){
+   assert([sample.before,...sample.frames].every(frame=>frame.contrast>=4.5),`${sample.previousTheme} → ${sample.theme} completion control contrast: ${JSON.stringify(sample)}`);
+   assert.equal(sample.visible,true,'the completion action is visible while the form can scroll');
+  }
   await dialog.getByTestId('provider-base-url').fill('https://unsaved.invalid/v1');
   await leaveAccount(page,'放弃修改并关闭');
   assert.deepEqual(await page.evaluate(()=>({configured:window.__accountDialogs.configured,tested:window.__accountDialogs.tested})),{configured:1,tested:0});
@@ -379,6 +449,140 @@ export async function frontendModelProviderCases({check,out}){
  });
 
  await check('model-providers-composer-model-and-reasoning-selection',async page=>{
-  await page.evaluate(()=>{const original=window.studio.invoke;window.__modelTurns=[];window.studio.invoke=async(method,data)=>{if(method==='agent.rpc'&&data.method==='model/list'||method==='agent.rpc'&&data.method==='model/select')return {data:[{id:'api:a:model-a',model:'api:a:model-a',displayName:'Model A',providerName:'Provider A',profileId:'a',isDefault:true,supportedReasoningEfforts:[{reasoningEffort:'off'},{reasoningEffort:'high'}],defaultReasoningEffort:'off'},{id:'api:a:model-b',model:'api:a:model-b',displayName:'Model B',providerName:'Provider A',profileId:'a',supportedReasoningEfforts:[]},{id:'api:b:model-c',model:'api:b:model-c',displayName:'Model C',providerName:'Provider B',profileId:'b',supportedReasoningEfforts:[]}]};if(method==='agent.rpc'&&data.method==='turn/start')window.__modelTurns.push(data.params);return original(method,data);};return window.renderTest('Agent',{planningMode:false,onPlanningModeChange(){},context:'{}',onError:error=>window.__test.modelError=String(error)});});await page.getByTestId('agent-options').click();await page.getByTestId('agent-provider').selectOption('qwen');await page.getByTestId('agent-connect').click();await page.waitForFunction(()=>document.querySelector('[data-testid=agent-model]')||document.querySelector('[data-testid=composer-model]'));if(await page.getByTestId('agent-options').getAttribute('aria-expanded')==='true')await page.getByTestId('agent-options').click();await page.getByTestId('composer-model').waitFor();await page.getByTestId('composer-effort').selectOption('high');await page.getByTestId('composer-model').selectOption('api:a:model-b');await page.waitForFunction(()=>document.querySelector('[data-testid=composer-effort]')?.disabled);await page.getByTestId('composer-model').selectOption('api:a:model-a');await page.getByTestId('composer-effort').selectOption('high');await page.locator('.composer textarea').fill('Synthetic model selection question');await page.getByRole('button',{name:'发送',exact:true}).click();await page.waitForFunction(()=>window.__modelTurns.length===1);const turn=await page.evaluate(()=>window.__modelTurns[0]);assert.equal(turn.model,'api:a:model-a');assert.equal(turn.effort,'high');await page.evaluate(()=>window.__test.events.forEach(fn=>fn({provider:'qwen',method:'turn/completed',params:{threadId:'fixture-thread',turn:{id:'fixture-turn',status:'completed'}}})));await page.waitForFunction(()=>!document.querySelector('[data-testid=composer-model]').disabled);assert.equal(await page.locator('[data-testid=composer-model] option[value="api:b:model-c"]').isDisabled(),true);await page.screenshot({path:path.join(out,'composer-model-effort.png')});
+  await page.evaluate(async()=>{
+   const original=window.studio.invoke,test=window.__test;
+   const {default:Agent}=await import('/frontend/features/conversations/Agent.tsx');
+   test.modelSelections=[];
+   window.studio.invoke=async(method,data)=>{
+    if(method==='agent.rpc'&&['model/list','model/select'].includes(data.method)){
+     if(data.method==='model/select')test.modelSelections.push(data.params.model);
+     return {data:[
+      {id:'api:a:model-a',model:'api:a:model-a',displayName:'Model A with a long catalog name',providerName:'Provider A',profileId:'a',isDefault:true,
+       supportedReasoningEfforts:[{reasoningEffort:'off'},{reasoningEffort:'high'}],defaultReasoningEffort:'off'},
+      {id:'api:a:model-b',model:'api:a:model-b',displayName:'Model B',providerName:'Provider A',profileId:'a',supportedReasoningEfforts:[]},
+      {id:'api:b:model-c',model:'api:b:model-c',displayName:'Model C',providerName:'Provider B',profileId:'b',supportedReasoningEfforts:[]},
+     ]};
+    }
+    return original(method,data);
+   };
+   document.documentElement.dataset.theme='dark';
+   function Host(){
+    const [planningMode,onPlanningModeChange]=window.React.useState(false);
+    return window.React.createElement(Agent,{planningMode,onPlanningModeChange,context:'{}',onError:error=>test.modelError=String(error)});
+   }
+   window.renderWithProviders(window.React.createElement(Host));
+  });
+  await page.getByTestId('agent-options').click();
+  await page.getByTestId('agent-provider').selectOption('qwen');
+  await page.getByTestId('agent-connect').click();
+  const composer=page.locator('.composer'),textarea=composer.locator('textarea'),toolbar=composer.locator('.composer-bottom');
+  const planning=toolbar.getByTestId('agent-planning-mode'),trigger=toolbar.getByTestId('composer-model');
+  const menu=page.getByTestId('composer-model-menu'),efforts=page.getByTestId('composer-effort');
+  const row=model=>menu.locator(`button[data-model="${model}"]`);
+  const selection=effort=>efforts.locator(`button[data-effort="${effort}"]`);
+  const turns=()=>page.evaluate(()=>window.__test.calls.filter(c=>c.method==='agent.rpc'&&c.data.method==='turn/start').map(c=>c.data.params));
+  const modelA='api:a:model-a',modelB='api:a:model-b';
+  const withinViewport=locator=>locator.evaluate(element=>{
+   const {top,right,bottom,left}=element.getBoundingClientRect();
+   return left>=-1&&right<=innerWidth+1&&top>=-1&&bottom<=innerHeight+1;
+  });
+  const focused=locator=>locator.evaluate(element=>document.activeElement===element);
+  await trigger.waitFor();
+  assert.equal(await trigger.getAttribute('data-model'),modelA);
+  assert.equal(await trigger.getAttribute('data-effort'),'off');
+  assert.equal(await page.getByTestId('agent-model').count(),0);
+  assert.equal(await page.getByTestId('agent-effort').count(),0);
+  assert.doesNotMatch(await composer.innerText(),/Enter\s*发送|Shift\+Enter/);
+  const attached=await toolbar.getByTestId('chat-file-add').boundingBox();
+  const planBox=await planning.locator('xpath=ancestor::label[1]').boundingBox();
+  assert(attached&&planBox,'The attachment and planning controls are visible');
+  assert(planBox.x>=attached.x+attached.width-1&&planBox.x-attached.x-attached.width<24);
+  assert(Math.abs(planBox.y+planBox.height/2-attached.y-attached.height/2)<4);
+  await captureTransition(page,{from:'chat.composer.draft',to:'chat.composer.planning',button:'任务规划模式',action:async()=>{
+    await planning.press('Space');
+    assert.equal(await planning.isChecked(),true);
+  }});
+  await captureTransition(page,{from:'chat.composer.planning',to:'chat.composer.draft',button:'取消任务规划模式',action:async()=>{
+    await planning.press('Space');
+    assert.equal(await planning.isChecked(),false);
+  }});
+  assert.deepEqual(await turns(),[]);
+
+  await captureTransition(page,{from:'chat.composer.draft',to:'chat.composer.model',button:'对话模型',action:async()=>{
+    await trigger.press('Enter');
+    await menu.waitFor();
+  }});
+  assert.equal(await focused(row(modelA)),true);
+  await captureTransition(page,{from:'chat.composer.model',to:'chat.composer.effort',button:'展开推理等级',action:async()=>{
+    await page.keyboard.press('ArrowRight');
+    await efforts.waitFor();
+  }});
+  assert.equal(await selection('off').getAttribute('aria-checked'),'true');
+  await captureTransition(page,{from:'chat.composer.effort',to:'chat.composer.model',button:'返回模型列表',action:async()=>{
+    await page.keyboard.press('Escape');
+    await efforts.waitFor({state:'hidden'});
+  }});
+  assert.equal(await focused(row(modelA)),true);
+  await captureTransition(page,{from:'chat.composer.model',to:'chat.composer.draft',button:'Escape',action:async()=>{
+    await page.keyboard.press('Escape');
+    await menu.waitFor({state:'hidden'});
+  }});
+  assert.equal(await focused(trigger),true);
+
+  await trigger.click();
+  await row(modelB).hover();
+  assert.equal(await row(modelB).getAttribute('role'),'menuitemradio');
+  assert.equal(await efforts.count(),0);
+  await captureTransition(page,{from:'chat.composer.model',to:'chat.composer.draft',button:'选择模型',action:async()=>{
+    await row(modelB).click();
+    await page.locator(`[data-testid="composer-model"][data-model="${modelB}"]`).waitFor();
+  }});
+  assert.equal(await trigger.getAttribute('data-effort'),'');
+  await menu.waitFor({state:'hidden'});
+  await trigger.click();
+  await row(modelA).hover();
+  await efforts.waitFor();
+  assert.equal(await trigger.getAttribute('data-model'),modelB);
+  assert.deepEqual(await page.evaluate(()=>window.__test.modelSelections),[modelB]);
+  assert.equal(await withinViewport(menu),true);
+  assert.equal(await withinViewport(efforts),true);
+  await page.screenshot({path:path.join(out,'composer-model-effort.png'),animations:'disabled'});
+  await captureTransition(page,{from:'chat.composer.effort',to:'chat.composer.draft',button:'选择推理等级',action:async()=>{
+    await selection('high').click();
+    await page.locator(`[data-testid="composer-model"][data-model="${modelA}"][data-effort="high"]`).waitFor();
+  }});
+  await menu.waitFor({state:'hidden'});
+  await efforts.waitFor({state:'hidden'});
+  assert.deepEqual(await page.evaluate(()=>window.__test.modelSelections),[modelB,modelA]);
+
+  await page.setViewportSize({width:430,height:740});
+  await page.evaluate(()=>{document.documentElement.dataset.theme='light';});
+  await toolbar.scrollIntoViewIfNeeded();
+  assert.equal(await withinViewport(toolbar),true);
+  assert.equal(await toolbar.evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
+  assert.equal(await trigger.locator('.composer-model-effort').evaluate(element=>element.scrollWidth<=element.clientWidth+1),true,
+   'A long model name leaves enough room for the current effort');
+  await textarea.fill('Synthetic model selection');
+  await trigger.press('Enter');await menu.waitFor();await page.keyboard.press('ArrowRight');
+  await efforts.waitFor();
+  assert.equal(await selection('high').getAttribute('aria-checked'),'true');
+  assert.equal(await withinViewport(menu),true);
+  assert.equal(await withinViewport(efforts),true);
+  await page.screenshot({path:path.join(out,'composer-model-effort-narrow-light.png'),animations:'disabled'});
+  await textarea.click();await menu.waitFor({state:'detached'});await efforts.waitFor({state:'detached'});
+  await textarea.press('End');await textarea.press('Shift+Enter');await textarea.pressSequentially('continuation');
+  assert.equal(await textarea.inputValue(),'Synthetic model selection\ncontinuation');
+  assert.deepEqual(await turns(),[]);
+  await textarea.press('Enter');
+  await page.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start'));
+  const [turn]=await turns();
+  assert.equal(turn.model,modelA);
+  assert.equal(turn.effort,'high');
+  assert.equal(turn.planningMode,false);
+  assert.doesNotMatch(await composer.innerText(),/Enter\s*排队|Shift\+Enter/);
+  await page.evaluate(()=>window.__test.events.forEach(fn=>fn({provider:'qwen',method:'turn/completed',params:{threadId:'fixture-thread',turn:{id:'fixture-turn',status:'completed'}}})));
+  await trigger.click();
+  assert.equal(await row('api:b:model-c').isDisabled(),true);
+  assert.equal(await page.evaluate(()=>window.__test.modelError),undefined);
  });
 }

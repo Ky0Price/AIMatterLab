@@ -8,10 +8,12 @@ import {createScheduleDelegations,createRunActionIntents,runActionTarget} from '
 import {taskForRecordIndex} from '../../backend/main/compute/worker-service-version.mjs';
 import {taskWorkerSource} from '../../contracts/compute/task-worker-binding.mjs';
 import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools.mjs';
+import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {createAgentWakeDelivery} from '../../agent/sessions/wake-delivery.mjs';
 import {randomUUID} from 'node:crypto';
 import {scheduleOwnerId} from './schedule-owner.mjs';
 import {resourceSessionWorkspaceTool} from '../../backend/main/workspace/resource-workspace.mjs';
+import {registerManagedRunRecords} from './managed-run-records.mjs';
 
 function fields(value,expected) {
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==expected.length||
@@ -26,11 +28,18 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
   const named=notice=>({...notice,resourceName:resourceActivity.label(notice.profileId)||notice.profileId});
   const attention=createMonitorAttention({catalog,announce:notice=>announce(named(notice))});
   const updated=()=>{if(schedules)attention.reconcile(schedules.snapshot().sources);notify();};
-  function authorizeRun(scope,{sourceId,runId,kind}) {
-    const task=records.bound(scope.provider,scope.threadId);
+  const submitAttempts=createComputeSubmitAttempts({catalog,onChange:row=>{
+    notify();
+    if(row?.toolCallId)agents.bridge?.(row.provider,row.threadId)?.refreshToolReceipt?.(row);
+  }});
+  function authorizeRun(scope,{sourceId,runId,kind,resourceId,readStatus},task=records.bound(scope.provider,scope.threadId)) {
     if(!scope.threadId||!scope.projectId||(task?.id??null)!==(scope.taskId??null))return null;
     const recorded=resourceActivity.runKind(scope,sourceId,runId);
     if(recorded)return !kind||recorded===kind?recorded:null;
+    if(readStatus){
+      const kinds=(kind?[kind]:['run','cluster-run']).filter(kind=>submitAttempts.originalAttempt(scope,{sourceId,runId,kind,resourceId}));
+      if(kinds.length===1)return kinds[0];
+    }
     if(!task)return null;
     if((task.authoring?.projectId||task.projectId)!==scope.projectId||taskForRecordIndex(task).workerSourceId!==sourceId)return null;
     const artifacts=(task.artifacts||[]).filter(a=>a.id===runId&&['run','cluster-run'].includes(a.kind)&&(!kind||a.kind===kind));
@@ -53,6 +62,7 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
   const resources=createManagedComputeResources({terminal,profiles,selectionCatalog:catalog,aliases:createManagedComputeAliases({projectSkills}),
     services:createManagedComputeServices({connections:terminal.connections,registration,source:workerSource,transportSource:sshTransportSource}),
     resourceWorkspace,serviceRegistration:registration,terminalAuthorization,developerCompute,onConnectionLost,onConnectionReplaced,
+    submitAttempts,runTurnIdentity:runIntents.turnIdentity,runChatTurnIdentity:scope=>agents.historySession?.(scope.provider,scope.threadId)?.turn?.id,
     restoreOwner:({provider,threadId})=>{
       if(records.deleted(provider,threadId)||!records.conversation(provider,threadId)&&!records.bound(provider,threadId))return null;
       return workflow.currentFor(provider,threadId);
@@ -123,11 +133,13 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
       const {run_id:runId,resource_id:resourceId}=args;
       if(!permitsRunAction(scope,action,runId,resourceId,sourceId)&&!runApprovalTurn(scope,{action,runId,resourceId,sourceId}))throw Error('managed_run_user_instruction_required');
     },
-    assertRunSource:({scope,sourceId,runId,kind})=>{const actual=authorizeRun(scope,{sourceId,runId,kind});if(!actual)throw Error('managed_compute_original_run_unconfirmed');return actual;},
+    assertRunSource:({scope,...ref})=>authorizeRun(scope,ref),
     captureRunPreparation:scope=>liveHumanTurn(scope)?runIntents.capturePreparation(scope):undefined,
+    nextObservationStartedAt:resourceActivity.nextObservationStartedAt,
     onRunObserved:entry=>{
       const wasLinked=entry.operation==='prepare'&&!!authorizeRun(entry.scope,{sourceId:entry.sourceId,runId:entry.runId});
-      resourceActivity.recordRun(entry);
+      const original=entry.operation==='status'&&submitAttempts.originalAttempt(entry.scope,entry);
+      resourceActivity.recordRun(original?{...entry,scope:{...entry.scope,taskId:original.taskId}}:entry);
       notify();void schedules.refresh(entry.sourceId).catch(()=>{});
       return !wasLinked;
     }
@@ -145,15 +157,33 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
     return {...resource,targetFingerprint:resourceFingerprint(config)};
   }
   function snapshot() {
+    const projectPolicies=projectAccess.displaySnapshot();
     const published=resources.snapshot().map(row=>{
       const detail=descriptor(row),style=resourceActivity.style(row);
       return {...row,color:style.color,serviceReady:!row.verificationPending&&row.serviceStatus==='ready',terminalReady:!row.verificationPending&&row.kind==='ssh',
-        authorizedProjects:projectAccess.projects(detail)};
+        authorizedProjects:projectPolicies.projects(detail)};
     });
-    return {...resourceActivity.snapshot({resources:published,sources:schedules.snapshot().sources,turns:agents.turnStates(),tasks:records.tasks().map(taskForRecordIndex)}),notices:attention.list().map(named)};
+    const historicalRunSources=resources.listSources({historicalRuns:true});
+    const conversations=new Map();
+    const permitsRunConversation=row=>{
+      const key=JSON.stringify([row.provider,row.threadId]);
+      if(!conversations.has(key))conversations.set(key,{chat:records.conversation(row.provider,row.threadId)});
+      const state=conversations.get(key);
+      if(state.chat?.projectId!==row.projectId||state.chat.taskId)return false;
+      state.active??=!records.deleted(row.provider,row.threadId);
+      if(!state.active)return false;
+      if(!Object.hasOwn(state,'task'))state.task=records.bound(row.provider,row.threadId);
+      return !!authorizeRun(row,row,state.task);
+    };
+    const {sources}=schedules.snapshot();
+    return {...resourceActivity.snapshot({resources:published,sources,historicalRunSources,turns:agents.turnStates(),
+      tasks:sources.length?records.tasks().map(taskForRecordIndex):[],permitsRunConversation}),notices:attention.list().map(named)};
   }
   const consoleView=createManagedComputeConsole({profiles,terminal,resources,conversationTerminals,records,catalog,registration,worker,closeSsh,assertConnectionIdle,notify});
-  const consoleSnapshot=()=>consoleView.snapshot({projectAccess:resource=>projectAccess.decisions(descriptor(resource))});
+  const consoleSnapshot=()=>{
+    const projectPolicies=projectAccess.displaySnapshot();
+    return consoleView.snapshot({projectAccess:resource=>projectPolicies.decisions(descriptor(resource))});
+  };
   handle('compute.console.snapshot',value=>{fields(value,[]);return consoleSnapshot();});
   handle('compute.console.refresh',async value=>{fields(value,[]);await consoleView.refresh();return consoleSnapshot();});
   handle('compute.console.release',value=>consoleView.release(value));
@@ -161,6 +191,12 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
   handle('compute.console.attachLocal',value=>consoleView.attachLocal(value));
   handle('compute.console.detachLocal',value=>consoleView.detachLocal(value));
   handle('compute.managed.snapshot',value=>{fields(value,[]);return snapshot();});
+  handle('compute.managed.observeToolRun',async value=>{
+    fields(value,['toolCallId']);
+    return submitAttempts.observeToolRun(value.toolCallId,()=>workflow.selectedOwner(),resources.serviceRequest);
+  });
+  registerManagedRunRecords({handle,desktopRunSource:resources.desktopRunSource,bundledRuntimeId:()=>worker?.bundledRuntimeId,
+    onInspect:sourceId=>{void schedules.refresh(sourceId).catch(()=>{});}});
   handle('compute.managed.refresh',async value=>{fields(value,[]);await schedules.refresh();return snapshot();});
   handle('compute.managed.publish',value=>resources.publish(value));
   handle('compute.managed.configureService',value=>resources.configureService(value));
@@ -211,5 +247,9 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
     resourceActivity.style(profile);
     return resources.publishWsl({profileId:profile.id,profileVersion:profile.version,distribution,root,port,runtime});
   }
-  return {resources,schedules,desktopTools,userMessage,publishLocal};
+  function conversationComputeState(scope){
+    const {history,attempts}=submitAttempts.conversationState(scope);
+    return {observations:resourceActivity.modelObservations(scope,history),attempts};
+  }
+  return {resources,schedules,desktopTools,userMessage,publishLocal,conversationComputeState};
 }

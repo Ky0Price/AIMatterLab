@@ -1,7 +1,105 @@
+import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import pkg from '../package.json' with {type:'json'};
+import {formatOperationReference} from '../contracts/frontend/operation-diagnostics.mjs';
 
 export async function frontendSshReloginCases({check,out}){
+ await check('ssh-registration-identity-experience-review-original-workspace-and-return',async page=>{
+  const target={connectionId:'identity-original',profileId:'identity-profile',profileVersion:4};
+  await page.evaluate(async target=>{
+   const root='/fixture/original/workspace',name='Fixture SSH',calls=[];
+   const connection={...target,schemaVersion:2,status:'authenticated',authentication:'verified',revision:1,
+    capabilities:{multiplex:true},terminalSessionIds:[],serviceIds:[]};
+   const hosted={...target,kind:'ssh',resourceId:'ssh:'+target.profileId,name,serviceReady:false,serviceStatus:'configuration_required'};
+   const service={...target,schemaVersion:2,status:'failed',operator:'human',serviceActive:false,workflowReady:false,
+    error:{code:'ssh_service_registration_identity_changed'}};
+   window.__test.identityReviewCalls=calls;
+   window.studio.invoke=async(method,data)=>{
+    calls.push({method,data});
+    if(method==='compute.sshConnection.list')return {connections:[connection]};
+    if(method==='sharedTerminal.list')return {sessions:[]};
+    if(method==='compute.managed.snapshot')return {resources:[hosted],conversations:[],sources:[]};
+    if(method==='compute.sshService.status')return {...service,status:'idle',error:undefined};
+    if(method==='compute.managed.serviceStatus')return service;
+    if(method==='compute.resourceWorkspace.preview')return {...target,schemaVersion:2,resourceName:name,root,account:'fixture',hostname:'node.invalid',
+     directories:[root+'/workfile',root+'/software'],status:'confirmation_required',confirmationId:'fixture-review',
+     serviceDiscovery:'existing',existingServiceRoot:'/fixture/original/service'};
+    if(method==='compute.resourceWorkspace.cancel')return {};
+    throw Error('Unexpected registration review operation: '+method);
+   };
+   const Panel=(await import('/frontend/features/terminal/SshConnectionPanel.tsx')).default;
+   window.renderWithProviders(React.createElement(Panel,{visible:true,provider:'codex',resourceScope:'fixture-chat',
+    request:{nonce:'fixture-identity',profileId:target.profileId,version:target.profileVersion,connectionId:target.connectionId,exact:true,profileName:name},
+    onError:error=>{throw error;}}));
+  },target);
+  await page.getByTestId('ssh-diagnostic-toggle').click();
+  const card=page.getByTestId('ssh-worker-error');
+  await card.getByText(/与此 SSH 连接已保存的登记不一致/).waitFor();
+  assert.match(await card.getByTestId('ssh-service-identity-notice').innerText(),/SSH 认证有效/);
+  await page.screenshot({path:path.join(out,'ssh-registration-identity-card.png')});
+  await card.getByTestId('ssh-service-review-workspace').click();
+  const review=page.getByRole('dialog',{name:'核对原工作区与作业服务'});
+  await review.getByText('/fixture/original/service',{exact:true}).waitFor();
+  await review.getByText('fixture@node.invalid',{exact:true}).waitFor();
+  await page.screenshot({path:path.join(out,'ssh-registration-original-workspace.png')});
+  await review.getByRole('button',{name:'返回作业服务',exact:true}).click();
+  await review.waitFor({state:'detached'});
+  assert(await card.getByTestId('ssh-service-review-workspace').isVisible());
+  const calls=await page.evaluate(()=>window.__test.identityReviewCalls);
+  assert(calls.some(c=>c.method==='compute.managed.serviceStatus'));
+  for(const call of calls.filter(c=>c.method==='compute.managed.serviceStatus'))assert.deepEqual(call.data,target);
+  assert.deepEqual(calls.filter(c=>c.method.startsWith('compute.resourceWorkspace.')),[
+   {method:'compute.resourceWorkspace.preview',data:target},
+   {method:'compute.resourceWorkspace.cancel',data:{...target,confirmationId:'fixture-review'}},
+  ]);
+  const observed=new Set(['compute.sshConnection.list','sharedTerminal.list','compute.managed.snapshot','compute.sshService.status',
+   'compute.managed.serviceStatus','compute.resourceWorkspace.preview','compute.resourceWorkspace.cancel']);
+  assert.deepEqual(calls.filter(c=>!observed.has(c.method)),[]);
+ });
+ await check('ssh-service-settings-preserves-newer-observation-across-unverified-replies',async page=>{
+  await page.evaluate(async()=>{
+   const {default:Settings}=await import('/frontend/features/compute/IndependentSshServiceSettings.tsx');
+   const profile={kind:'ssh',id:'status-profile',version:1,name:'Status fixture'};
+   const ref={connectionId:'status-connection',profileId:profile.id,profileVersion:profile.version};
+   const connection={...ref,schemaVersion:2,status:'authenticated',authentication:'verified',revision:1,capabilities:{multiplex:true},terminalSessionIds:[],serviceIds:[]};
+   const safe={...ref,schemaVersion:2,status:'connected',serviceActive:true,workflowReady:true,serviceId:'fixture-service',attemptId:'verified-attempt',operator:'human',revision:1};
+   const fixture=window.__test.serviceObservations={reads:0,calls:[],state:safe};
+   window.studio.invoke=async(method,data)=>{
+    fixture.calls.push({method,data});
+    if(method==='compute.sshConnection.list')return {connections:[connection]};
+    if(method==='compute.sshService.registration')return {...ref,status:'configured',registration:{checkedAt:1}};
+    if(method==='compute.sshService.status'){
+     if(fixture.holdNext){
+      fixture.holdNext=false;
+      return new Promise(resolve=>fixture.release=()=>resolve({...safe,status:'failed',workflowReady:false,revision:2}));
+     }
+     fixture.reads++;return fixture.state;
+    }
+    if(method==='worker.request'&&data.method==='GET'&&data.target==='/api/clusters')return [];
+    throw Error('Unexpected SSH service request '+method);
+   };
+   window.renderWithProviders(window.React.createElement(Settings,{profile,onClose(){},onLogin(){throw Error('Unexpected login');}}));
+  });
+  const view=page.getByTestId('ssh-service-settings');
+  await view.getByText('作业服务：已连接',{exact:false}).waitFor();
+  await page.evaluate(()=>{
+   const fixture=window.__test.serviceObservations;fixture.holdNext=true;fixture.state={...fixture.state,status:'unknown',workflowReady:false,revision:3};
+   document.querySelector('[aria-label="刷新作业服务设置"]').click();
+  });
+  await page.waitForFunction(()=>typeof window.__test.serviceObservations.release==='function');
+  await view.getByText('作业服务：状态未知',{exact:false}).waitFor();
+  await page.evaluate(()=>window.__test.serviceObservations.release());
+  await page.waitForFunction(()=>!document.querySelector('[aria-label="刷新作业服务设置"]')?.disabled);
+  assert.match(await view.innerText(),/作业服务：状态未知/);
+  const read=await page.evaluate(()=>{
+   const fixture=window.__test.serviceObservations;fixture.state={...fixture.state,schemaVersion:1,status:'failed',revision:4};return fixture.reads;
+  });
+  await page.waitForFunction(read=>window.__test.serviceObservations.reads>read,read);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.match(await view.innerText(),/作业服务：状态未知/);
+  assert.equal(await page.evaluate(()=>window.__test.serviceObservations.calls.some(call=>['compute.sshService.connect','compute.sshService.disconnect'].includes(call.method))),false);
+ });
  await check('ssh-service-original-check-reopens-scheduler-settings',async page=>{
   await page.evaluate(async()=>{
    const {default:Settings}=await import('/frontend/features/compute/IndependentSshServiceSettings.tsx');
@@ -26,7 +124,8 @@ export async function frontendSshReloginCases({check,out}){
   const before=page.getByTestId('ssh-service-check');await before.waitFor();
   await page.waitForFunction(()=>!document.querySelector('[data-testid="ssh-service-check"]').disabled);
   assert.equal(await page.getByTestId('ssh-service-update').isDisabled(),true);
-  await before.click();await page.getByTestId('ssh-scheduler-open').click();
+  await before.click();
+  await captureTransition(page,{from:'ops.chooser.service',to:'ops.chooser.scheduler',button:'配置队列与环境',action:async()=>{await page.getByTestId('ssh-scheduler-open').click();await page.getByTestId('ssh-scheduler-setup').waitFor();}});
   assert(await page.getByTestId('ssh-scheduler-setup').getByRole('heading',{name:'当前作业服务的调度器与科学环境'}).isVisible());
   const calls=await page.evaluate(()=>window.__test.originalService.calls);
   assert.deepEqual(calls.filter(c=>c.method==='compute.sshService.check').map(c=>c.data),[{connectionId:'fixture-connection',attemptId:'original-attempt'}]);
@@ -56,13 +155,14 @@ export async function frontendSshReloginCases({check,out}){
    const render=props=>window.testRoot.render(React.createElement(ToastProvider,null,React.createElement(ConfirmProvider,null,React.createElement(Panel,props))));
    const props={visible:true,resourceScope:'chat',request:{nonce:'view',profileId:ref.profileId,version:1,connectionId:ref.connectionId,exact:true},
     onError:e=>{f.bindingError={code:e.code,action:e.action};},onUseForWorkflow:async()=>{
-     if(++f.bindingAttempts===1)throw Error('worker_health_invalid');
+     if(++f.bindingAttempts===1){await new Promise(resolve=>f.failWorkflowBind=resolve);throw Error('worker_health_invalid');}
      render({...props,activeResource:{...ref,capabilities:{service}}});
      return service;
     }};
    render(props);
   });
   await page.getByTestId('ssh-worker-ready').waitFor();
+  await captureState(page,'term.ssh.serviceReady','主连接已认证，当前资源已托管，作业服务可用');
   const more=page.getByTestId('ssh-more');
   await more.focus();
   await page.getByRole('tooltip',{name:'更多'}).waitFor();
@@ -71,18 +171,26 @@ export async function frontendSshReloginCases({check,out}){
   assert(hit.width>=28&&hit.height>=28);
   await more.press('Enter');
   await page.getByTestId('ssh-connection-close').waitFor();
+  await captureState(page,'term.ssh.more','已托管的主连接显示终端操作、工作区更换和断开主连接');
   await more.press('Escape');
   await page.getByTestId('ssh-connection-close').waitFor({state:'hidden'});
+  await more.press('Enter');
+  await captureTransition(page,{from:'term.ssh.more',to:'term.ssh.closingConfirm',button:'断开主连接',action:async()=>{
+   await page.getByTestId('ssh-connection-close').press('Enter');await page.getByTestId('ssh-connection-close-confirm').waitFor();
+  }});
+  await page.keyboard.press('Escape');await page.getByTestId('ssh-connection-close-confirm').waitFor({state:'detached'});
   await page.evaluate(()=>{
    const f=window.__test;f.serviceReadRejected=true;
    f.events.forEach(listener=>listener({method:'studio/sshServiceChanged'}));
   });
   const readRetry=page.getByTestId('ssh-service-status-retry');
   await readRetry.waitFor();
+  await captureState(page,'term.ssh.issue','主连接仍认证，服务状态读取失败，可以单独重读状态');
   assert.equal(await page.getByTestId('ssh-worker-ready').count(),0);
   assert.equal(await page.getByTestId('ssh-connection-status').getAttribute('data-state'),'authenticated');
   await page.getByTestId('ssh-diagnostic-toggle').click();
   assert.equal(await page.getByTestId('ssh-service-status-error-code').innerText(),'worker_health_invalid');
+  await captureState(page,'term.ssh.issueDetail','展开当前资源服务读取失败的详细诊断');
   await page.keyboard.press('Escape');
   await page.evaluate(()=>document.querySelector('[data-testid="ssh-service-status-retry"]').addEventListener('click',()=>{window.__test.serviceReadRejected=false;},{once:true}));
   await readRetry.click();
@@ -90,8 +198,12 @@ export async function frontendSshReloginCases({check,out}){
   await page.getByTestId('ssh-worker-ready').waitFor();
   assert.equal(await page.evaluate(()=>window.__test.bindingAttempts),0);
   const button=page.getByTestId('ssh-use-for-workflow');
-  await button.click();
-  await page.getByText('当前流程的作业服务待接入',{exact:true}).first().waitFor();
+  await captureTransition(page,{from:'term.ssh.serviceReady',to:'term.ssh.workflowPending',button:'用于当前流程',action:async()=>{
+   await button.click();await page.waitForFunction(()=>!!window.__test.failWorkflowBind);
+  }});
+  await captureTransition(page,{from:'term.ssh.workflowPending',to:'term.ssh.issue',button:'原流程绑定待核对',action:async()=>{
+   await page.evaluate(()=>window.__test.failWorkflowBind());await page.getByText('当前流程的作业服务待接入',{exact:true}).first().waitFor();
+  }});
   assert.equal(await page.getByTestId('ssh-connection-status').getAttribute('data-state'),'authenticated');
   assert.equal(await page.getByTestId('ssh-worker-ready').innerText(),'作业服务可用');
   assert.equal(await page.getByTestId('ssh-login-error').count(),0);
@@ -113,6 +225,7 @@ export async function frontendSshReloginCases({check,out}){
    const preview={...ref,schemaVersion:2,resourceName:'Fixture gateway',root,account:'fixture',hostname:'node-two',
     directories:[root+'/workfile',root+'/software'],status:'confirmation_required',confirmationId:'fixture-review'};
    f.handoffCalls=[];f.gatewaySelection='';f.manualVerified=false;f.pathConfirmed=false;
+   let confirmAttempts=0,publishAttempts=0;
    window.studio.invoke=async(method,data)=>{
     const state=f.manualVerified?verified:pending;
     if(method==='compute.sshConnection.list')return {connections:[state]};
@@ -134,11 +247,19 @@ export async function frontendSshReloginCases({check,out}){
     if(method==='compute.resourceWorkspace.preview'){
      if(!data.directory)throw Error('ssh_workspace_unconfirmed');
      if(data.directory!==root)throw Error('Wrong fixture directory');
+      await new Promise(resolve=>{f.finishWorkspacePreview=resolve;});
      return preview;
     }
-    if(method==='compute.resourceWorkspace.confirm'){f.pathConfirmed=true;return {...preview,status:'confirmed',confirmationId:undefined};}
+    if(method==='compute.resourceWorkspace.confirm'){
+     if(data.confirmationId!==preview.confirmationId)throw Error('Workspace confirmation changed');
+      if(++confirmAttempts===1){await new Promise(resolve=>{f.finishWorkspaceConfirmation=resolve;});throw Error('ssh_workspace_timeout');}
+     await new Promise(resolve=>{f.finishRetryConfirmation=resolve;});
+     f.pathConfirmed=true;return {...preview,status:'confirmed',confirmationId:undefined};
+    }
     if(method==='compute.managed.publish'){
      if(!f.pathConfirmed)throw Error('Unconfirmed fixture work area');
+      if(++publishAttempts===1){await new Promise(resolve=>{f.finishWorkspaceHandoff=resolve;});throw Error('ssh_control_timeout');}
+     await new Promise(resolve=>{f.finishRetryHandoff=resolve;});
      return {...ref,resourceId:'ssh:'+ref.profileId,kind:'ssh',name:'Fixture gateway'};
     }
     return original(method,data);
@@ -154,21 +275,62 @@ export async function frontendSshReloginCases({check,out}){
   await auth.locator('.xterm-helper-textarea').focus();
   await page.keyboard.press('Digit2');await page.keyboard.press('Enter');
   await auth.locator('.xterm-rows').getByText('node-two$',{exact:false}).waitFor();
+  await captureState(page,'term.ssh.auth','原登录终端已显示所选节点的命令提示符，仍待人工交接');
   assert.deepEqual(await page.evaluate(()=>window.__test.handoffCalls),[]);
   await page.getByRole('button',{name:'登录完成，交由 AIMatterLab 管理',exact:true}).click();
   const review=page.getByTestId('resource-workspace-review');
   await review.getByRole('alert').getByText('远端工作区需要核对',{exact:true}).waitFor();
   assert.equal(await page.getByTestId('ssh-login-error').count(),0);
-  assert.equal(await review.getByTestId('resource-workspace-confirm').isDisabled(),true);
-  await review.getByTestId('resource-workspace-path').fill('/fixture/node-two/workspace');
-  await review.getByTestId('resource-workspace-preview').click();
-  await review.getByText('fixture@node-two',{exact:true}).waitFor();
-  await review.getByTestId('resource-workspace-confirm').click();
-  await page.getByTestId('ssh-managed-status').waitFor();
+  const preview=review.getByTestId('resource-workspace-preview'),confirm=review.getByTestId('resource-workspace-confirm');
+  assert.equal(await confirm.count(),0);
+  assert.equal(await preview.innerText(),'重试核对目录');
+  async function waitStage(button,label,gate){
+   await review.getByRole('button',{name:label,exact:true}).waitFor();
+   assert.equal(await button.getAttribute('aria-busy'),'true');
+   await page.waitForFunction(gate=>typeof window.__test[gate]==='function',gate);
+  }
+  const finish=gate=>page.evaluate(gate=>window.__test[gate](),gate);
+  const edge=(from,to,button,action)=>captureTransition(page,{from:'term.workspace.'+from,to:to.startsWith('term.')?to:'term.workspace.'+to,button,action});
+  const diagnostic=(text,operation)=>review.getByText(`${text} [${formatOperationReference(pkg.version,operation)}]`,{exact:true});
+  await edge('error','edit','修改路径',async()=>{
+   await review.getByTestId('resource-workspace-path').fill('/fixture/node-two/workspace');
+   await review.getByRole('button',{name:'核对目录',exact:true}).waitFor();
+  });
+  await edge('edit','previewing','核对目录',async()=>{
+   await preview.click();await waitStage(preview,'正在核对目录…','finishWorkspacePreview');
+  });
+  await edge('previewing','review','目录可确认',async()=>{
+   await finish('finishWorkspacePreview');await review.getByText('fixture@node-two',{exact:true}).waitFor();
+  });
+  assert.equal(await preview.innerText(),'重新核对');
+  await edge('review','confirming','确认并交接',async()=>{
+   await confirm.click();await waitStage(confirm,'正在确认目录…','finishWorkspaceConfirmation');
+  });
+  await edge('confirming','confirmError','确认失败，原目录仍可复查',async()=>{
+   await finish('finishWorkspaceConfirmation');await diagnostic('目录确认结果待核对。再次确认会先检查原目录。','compute.workspace-confirm').waitFor();
+  });
+  assert.equal(await preview.count(),0);
+  await edge('confirmError','confirming','重试确认',async()=>{
+   await review.getByRole('button',{name:'重试确认',exact:true}).click();await waitStage(confirm,'正在确认目录…','finishRetryConfirmation');
+  });
+  await edge('confirming','publishing','目录确认后交接',async()=>{
+   await finish('finishRetryConfirmation');await waitStage(confirm,'正在交接…','finishWorkspaceHandoff');
+  });
+  await edge('publishing','resume','发布失败，目录已确认',async()=>{
+   await finish('finishWorkspaceHandoff');await diagnostic('目录已确认。可在原 SSH 连接上点击「继续交接」。','terminal.ssh-publish').waitFor();
+  });
+  assert.equal(await preview.count(),0);
+  assert.equal(await review.getByText('目录已确认',{exact:true}).count(),1);
+  await edge('resume','publishing','继续交接',async()=>{
+   await review.getByRole('button',{name:'继续交接',exact:true}).click();await waitStage(confirm,'正在交接…','finishRetryHandoff');
+  });
+  await edge('publishing','term.ssh.hosted','托管发布已确认',async()=>{
+   await finish('finishRetryHandoff');await page.getByTestId('ssh-managed-status').waitFor();
+  });
   await page.getByTestId('ssh-open-shell').waitFor();
   const calls=await page.evaluate(()=>window.__test.handoffCalls);
   assert.deepEqual(calls.map(call=>call.method),['compute.sshConnection.completeLogin','compute.resourceWorkspace.preview',
-   'compute.resourceWorkspace.preview','compute.resourceWorkspace.confirm','compute.managed.publish']);
+   'compute.resourceWorkspace.preview','compute.resourceWorkspace.confirm','compute.resourceWorkspace.confirm','compute.managed.publish','compute.managed.publish']);
   assert(calls.every(call=>call.data.connectionId==='fixture-connection'));
   assert.equal(await page.evaluate(()=>window.__test.loginError),undefined);
  });
@@ -243,7 +405,7 @@ export async function frontendSshReloginCases({check,out}){
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='compute.managed.publish'||call.method==='compute.resourceWorkspace.confirm').length),0);
   await page.getByTestId('ssh-publish-resource').click();
   await page.getByTestId('resource-workspace-path').fill('/project/fixture/AIMatterLab');
-  assert.equal(await page.getByTestId('resource-workspace-confirm').isDisabled(),true);
+  assert.equal(await page.getByTestId('resource-workspace-confirm').count(),0);
   await page.getByTestId('resource-workspace-preview').click();
   await page.getByTestId('resource-workspace-resolved').getByText('/project/fixture/AIMatterLab').waitFor();
   await page.getByTestId('resource-workspace-confirm').click();

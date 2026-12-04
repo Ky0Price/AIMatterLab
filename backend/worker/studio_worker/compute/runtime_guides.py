@@ -1,6 +1,7 @@
 """Selected-runtime receipts: observed facts, never installation instructions or job state."""
 import hashlib,json,re,time,os,uuid
 from pathlib import Path
+from studio_worker.tools.pygas_sources import packaged_source
 
 def fingerprint(environment):
     # Full configuration affects identity, but values such as loader variables are never emitted.
@@ -58,7 +59,9 @@ def source_listing(repositories):
     for name,item in sorted(repositories.items()):
         folder={"pygas":"base","pydyn":"pydyn","hotpp":"hotpp","hotham":"hotham"}.get(name)
         if not folder or not isinstance(item,dict) or not isinstance(item.get("path"),str):continue
-        root=Path(item["path"])/folder;files=[];real_root=root.resolve()
+        repository=Path(item["path"])
+        if name=="pygas" and packaged_source(repository):folder="pygas"
+        root=repository/folder;files=[];real_root=root.resolve()
         if root.is_dir():
             for current,directories,names in os.walk(root,followlinks=False):
                 directories[:]=sorted(name for name in directories if name!="__pycache__")

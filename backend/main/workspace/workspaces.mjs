@@ -2,16 +2,39 @@ import {isDeepStrictEqual} from 'node:util';
 import {assertDeploymentWorker,deploymentWorker} from './deployment-state.mjs';
 import {ensureTaskAuthoring} from './task-authoring.mjs';
 import {linuxPath} from "../../../contracts/transport-policy.mjs";
+import {workflowInputPathKey} from '../../../contracts/workflows/task-input-fields.mjs';
 export function workspaceController({records,worker,chooseFile,refreshContext,assertIdle,selection,authorization,onBound=()=>{}}){
  let ticket=selection?.();const connection=worker.connection,epoch=worker.connectionEpoch,identity=deploymentWorker(worker),guard=()=>{const now=selection?.();if(selection&&(!ticket||!now||['serial','provider','threadId','taskId'].some(key=>ticket[key]!==now[key]))||worker.connection!==connection||epoch!==worker.connectionEpoch||!isDeepStrictEqual(identity,deploymentWorker(worker)))throw Error('工作区连接已变化，请恢复原连接并核对结果');};
  const request=async(...args)=>{guard();const result=await worker.request(...args);guard();return result;};
  const refresh=async task=>{guard();await refreshContext(task);if(selection){const now=selection();if(now?.taskId!==task.id||now.provider!==task.provider||now.threadId!==task.threadId)throw Error('流程选择已变化，请重新读取原流程');ticket=now;}guard();};
  const owner=(value,mutating=false)=>{guard();if(!value||typeof value.taskId!=='string')throw Error('Invalid workspace request');const task=records.read(value.taskId);if(selection&&(ticket.taskId!==task.id||ticket.provider!==task.provider||ticket.threadId!==task.threadId))throw Error('请先选择此流程的原会话');if(task.workflowVersion!==2)throw Error('This workflow uses the legacy workspace page');if(task.workspace?.workerBinding&&!isDeepStrictEqual(task.workspace.workerBinding,deploymentWorker(worker)))throw Error('请恢复此工作区原来的作业服务连接');assertDeploymentWorker(task,worker);return task;};
  const check=(value,keys)=>{if(!value||Object.keys(value).sort().join(',')!==keys.sort().join(','))throw Error('Invalid typed workspace request');};
+ async function retainDraftInputs(task,workspace){
+  const previous=task.authoring?.projectId,files=task.parameters.files||[];
+  if(!previous||!files.length)return {workspace,hasExternal:false};
+  const retain=sources=>request('POST','/api/studio-workspace/retain',{project_id:workspace.id,previous_project_id:previous,sources});
+  try{return {workspace:await retain(files),hasExternal:false};}
+  catch(error){
+   // Draft paths can refer to external files. Only the previous project's worker
+   // may authorize retaining an input; other failures must still stop the bind.
+   if(error.message!=='Path is outside the authorized roots')throw error;
+   const projects=await request('GET','/api/projects');
+   const project=projects.find(row=>row.id===previous);
+   if(!Array.isArray(project?.policy?.input_roots))throw error;
+   const roots=[...project.policy.input_roots,task.authoring.inputRoot].filter(root=>typeof root==='string'&&root.startsWith('/'));
+   const candidates=files.filter(file=>typeof file==='string'&&roots.some(root=>file===root||file.startsWith(root.replace(/\/+$/,'')+'/')));
+   if(candidates.length===files.length)throw error;
+   // The worker checks resolved targets again, including links, before retaining.
+   if(candidates.length)workspace=await retain(candidates);
+   return {workspace,hasExternal:true};
+  }
+ }
  async function bind(task,workspace){
   const authorizationTicket=authorization?.begin?.(task);
   try{
-   if(task.authoring?.projectId&&(task.parameters.files||[]).length)workspace=await request('POST','/api/studio-workspace/retain',{project_id:workspace.id,previous_project_id:task.authoring.projectId,sources:task.parameters.files});guard();const fresh=records.read(task.id);if(fresh.parameterRevision!==task.parameterRevision)throw Error('当前流程已更新，工作区保留，请重新选择');fresh.workspaceChoice='workspace';fresh.projectId=workspace.id;fresh.workspace={...workspace,assets:(workspace.assets||[]).filter(a=>(task.parameters.files||[]).includes(a.path)),workerBinding:deploymentWorker(worker)};fresh.authoring={...fresh.authoring,projectId:workspace.id,inputRoot:workspace.root};fresh.parameterRevision++;fresh.review={status:'not_run',summary:'已选择工作区，请复核当前输入。'};if(fresh.deployment?.prepared)delete fresh.deployment.prepared;guard();records.save(fresh);guard();records.bindProject(fresh.provider,fresh.threadId,workspace.id);await ensureTaskAuthoring(records,worker,{provider:fresh.provider,threadId:fresh.threadId,taskId:fresh.id,assertCurrent:guard});guard();authorization?.commit?.(authorizationTicket,records.read(fresh.id));onBound(fresh.workspace);await refresh(fresh);return records.read(fresh.id);
+   const retained=await retainDraftInputs(task,workspace);
+   workspace=retained.workspace;
+   guard();const fresh=records.read(task.id);if(fresh.parameterRevision!==task.parameterRevision)throw Error('当前流程已更新，工作区保留，请重新选择');fresh.workspaceChoice='workspace';fresh.projectId=workspace.id;fresh.workspace={...workspace,assets:(workspace.assets||[]).filter(a=>(task.parameters.files||[]).includes(a.path)),workerBinding:deploymentWorker(worker)};fresh.authoring={...fresh.authoring,projectId:workspace.id,inputRoot:workspace.root};fresh.parameterRevision++;fresh.review={status:'not_run',summary:retained.hasExternal?'工作区已关联。草稿含原项目授权目录外的文件，请在准备作业前核对并按需导入。':'已选择工作区，请复核当前输入。'};if(fresh.deployment?.prepared)delete fresh.deployment.prepared;guard();records.save(fresh);guard();records.bindProject(fresh.provider,fresh.threadId,workspace.id);await ensureTaskAuthoring(records,worker,{provider:fresh.provider,threadId:fresh.threadId,taskId:fresh.id,assertCurrent:guard});guard();authorization?.commit?.(authorizationTicket,records.read(fresh.id));onBound(fresh.workspace);await refresh(fresh);return records.read(fresh.id);
   }catch(error){authorization?.abort?.(authorizationTicket);throw error;}
  }
  return {
@@ -36,6 +59,22 @@ export function workspaceController({records,worker,chooseFile,refreshContext,as
   const fresh=records.read(task.id);guard();if(fresh.workspace?.id!==task.workspace.id)throw Error('工作区已切换，导入结果保留，请重新读取');
   fresh.workspace={...fresh.workspace,assets:[...(fresh.workspace.assets||[]).filter(a=>a.id!==asset.id),asset]};guard();records.save(fresh);return fresh;
  },
- async attach(value){check(value,['taskId','assetId']);assertIdle();const task=owner(value,true),workspace=await request('POST','/api/studio-workspace/read',{project_id:task.workspace?.id}),asset=workspace.assets.find(a=>a.id===value.assetId);if(!asset)throw Error('请选择此工作区已登记的文件');guard();records.edit({id:task.id,changes:{files:[...new Set([...(task.parameters.files||[]),asset.path])]}});return records.read(task.id);}
+ async attach(value){
+  check(value,['taskId','assetId']);assertIdle();
+  const task=owner(value,true),workspaceId=task.workspace?.id;
+  if(!workspaceId)throw Error('请先选择工作区');
+  const workspace=await request('POST','/api/studio-workspace/read',{project_id:workspaceId});
+  const fresh=owner(value,true);
+  if(workspace?.id!==workspaceId||fresh.workspace?.id!==workspaceId||fresh.workspaceChoice!==task.workspaceChoice)
+   throw Error('工作区已切换，请重新读取当前流程');
+  const asset=workspace.assets?.find(item=>item.id===value.assetId);
+  if(!asset||typeof asset.path!=='string'||!asset.path)throw Error('请选择此工作区已登记的文件');
+  const files=fresh.parameters.files||[],key=workflowInputPathKey(asset.path);
+  const contains=paths=>paths.some(file=>workflowInputPathKey(file)===key);
+  // A file present when the user asked to attach it may have been removed while we waited.
+  if(contains(files)||contains(task.parameters.files||[]))return fresh;
+  records.edit({id:task.id,changes:{files:[...files,asset.path]}});
+  return records.read(task.id);
+ }
  };
 }

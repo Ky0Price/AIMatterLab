@@ -1,4 +1,5 @@
 import {EventEmitter} from 'node:events';
+import {observeAdapterInput,observeAdapterPromise,trackNormalizedTurnInputs} from '../sessions/turn-input-manifest.mjs';
 import {ATTACHMENT_FRAME_BYTES,createJsonlFramer} from './jsonl-frames.mjs';
 import {randomUUID} from 'node:crypto';
 import {CLI_VERSIONS} from './contracts.mjs';
@@ -7,6 +8,8 @@ import {providerRuntime} from '../../desktop/platform/provider-runtime.mjs';
 import {sanitizeTranscript,sanitizeProtocolTranscript,createTranscriptStream} from '../../contracts/agent/transcript-sanitizer.mjs';
 import {SCIENTIFIC_TOOL_ACCESS} from '../tools/private-cv-access.mjs';
 import {sharedTerminalToolAllowed} from '../tools/definition-scope.mjs';
+import {userInterfaceGuideDefinition} from '../context/user-interface-guide.mjs';
+import {frontendFsmToolNames} from '../tools/frontend-fsm.mjs';
 import {selectedImageInput} from '../sessions/chat-attachments.mjs';
 const safeTool=/^(?:mcp__)?gpusampling(?:__|[.:/])([a-z_]+)$/;
 export function toolName(value){const match=String(value||'').match(safeTool);return match?match[1]:String(value||'');}
@@ -27,6 +30,24 @@ export function toolResult(update){
  return {content:[{type:'text',text:texts.join('\n')||JSON.stringify(update.rawOutput??update.content??update.status)}]};
 }
 function optionsOf(option){return (option?.options||[]).flatMap(value=>Array.isArray(value.options)?value.options:[value]);}
+// Kimi 2.1.x sends AskUserQuestion through ACP form elicitation when available.
+// Other tools' elicitation schemas keep the generic approval/form flow.
+function kimiChoiceQuestions(params){
+ const schema=params.requestedSchema;
+ if(!params.toolCallId||schema?.type!=='object'||!schema.properties)return null;
+ const fields=Object.entries(schema.properties),titles=String(params.message||'').split('\n');
+ if(!fields.length||!Array.isArray(schema.required)||fields.length!==schema.required.length)return null;
+ const questions=[];
+ for(const [index,[id,field]] of fields.entries()){
+  if(id!=='q'+index||!schema.required.includes(id))return null;
+  const multiSelect=field?.type==='array'&&field.minItems===1;
+  const options=multiSelect?field.items?.anyOf:field?.type==='string'&&field.oneOf;
+  if(!Array.isArray(options)||!options.length||!options.every(option=>typeof option?.const==='string'&&option.const===option.title))return null;
+  questions.push({id,question:titles.length===fields.length&&titles[index]||field.title||id,multiSelect,
+   options:options.map(option=>({label:option.const,description:option.description}))});
+ }
+ return questions;
+}
 function currentTurn(session){if(!session.current){session.current={id:'history',items:[]};session.turns.push(session.current);}return session.current;}
 export class AcpBridge extends EventEmitter{
  constructor(provider,{host=providerRuntime,probeTimeoutMs=15000,promptTimeoutMs=30*60*1000,strictVersion=false}={}){super();this.host=host;this.provider=provider;this.probeTimeoutMs=probeTimeoutMs;this.promptTimeoutMs=promptTimeoutMs;this.strictVersion=strictVersion;this.compatibility=null;this.pending=new Map();this.interactions=new Map();this.sessions=new Map();this.isolatedSessions=new Map();this.pendingStarts=new Map();this.next=1;this.activeTurns=new Map();this.lifecycle=0;this.cancelProbe=null;}
@@ -114,7 +135,7 @@ export class AcpBridge extends EventEmitter{
   }
   const pending=this.pending.get(message.id);if(!pending)return;clearTimeout(pending.timer);this.pending.delete(message.id);
   if(pending.timedOut){pending.onLateResponse?.(message);return;}
-  if(message.error){const error=Error(this.clean(message.error.message||'ACP request failed'));error.code=message.error.code;error.data=this.clean(message.error.data);pending.reject(error);}else pending.resolve(message.result??{});
+  if(message.error){const error=Error(this.clean(message.error.message||'ACP request failed'));error.code=message.error.code;error.providerReplyRejected=true;error.data=this.clean(message.error.data);pending.reject(error);}else pending.resolve(message.result??{});
  }
  serverRequest(message){
   const {method,params:p={},id}=message;
@@ -122,22 +143,28 @@ export class AcpBridge extends EventEmitter{
   const turnId=this.activeTurns.get(p.sessionId);
   if(method==='session/request_permission'){
    const call=p.toolCall||{},name=call._meta?.toolName||call._meta?.claudeCode?.toolName||call.title;
-   const science=safeTool.test(String(name||''))||call._meta?.serverId==='gpusampling'&&(Object.hasOwn(SCIENTIFIC_TOOL_ACCESS,String(name||''))||sharedTerminalToolAllowed(name));
+   const studioTool=safeTool.test(String(name||''))||call._meta?.serverId==='gpusampling'&&
+    (Object.hasOwn(SCIENTIFIC_TOOL_ACCESS,String(name||''))||sharedTerminalToolAllowed(name)||name===userInterfaceGuideDefinition.name||Object.values(frontendFsmToolNames).includes(name));
    const option=(p.options||[]).find(o=>o.kind==='allow_once');
    const publicWeb=['WebSearch','SearchWeb','FetchURL','web_search','web_fetch'].includes(name)&&!call._meta?.serverId&&call.kind!=='execute';
-   if((science||publicWeb)&&option){
+   if((studioTool||publicWeb)&&option){
     this.send({id,result:{outcome:{outcome:'selected',optionId:option.optionId}}});return;
    }
    // A question is the only non-MCP permission that can be shown to the user.
    if(/ask.?user.?question/i.test(String(name||''))&&call.kind!=='execute'){
     this.interactions.set(String(id),message);
-    this.event('studio/question',{threadId:p.sessionId,turnId,message:call.title,questionOptions:p.options||[],rawInput:call.rawInput},id);return;
+    const prompt=call.content?.find(item=>item.type==='content'&&item.content?.type==='text')?.content.text;
+    this.event('studio/question',{threadId:p.sessionId,turnId,message:prompt||call.title,questionOptions:p.options||[],rawInput:call.rawInput},id);return;
    }
    this.send({id,result:{outcome:{outcome:'cancelled'}}});
    this.event('studio/policyDenied',{threadId:p.sessionId,message:'Use the current authorized AIMatterLab tools; native file and shell tools are disabled.'});return;
   }
   if(method==='elicitation/create'&&(!p.mode||p.mode==='form')){
-   this.interactions.set(String(id),message);
+   const questions=this.provider==='kimi'&&kimiChoiceQuestions(p);
+   this.interactions.set(String(id),{...message,questions});
+   if(questions){
+    this.event('item/tool/requestUserInput',{threadId:p.sessionId,turnId,questions,canDismiss:true},id);return;
+   }
    this.event('mcpServer/elicitation/request',{threadId:p.sessionId,turnId,message:p.message,requestedSchema:p.requestedSchema},id);return;
   }
   this.send({id,error:{code:-32601,message:'AIMatterLab does not expose filesystem, terminal, or arbitrary client actions'}});
@@ -147,6 +174,15 @@ export class AcpBridge extends EventEmitter{
   if(request.method==='session/request_permission'){
    const option=request.params.options?.find(o=>o.optionId===result.optionId);
    this.send({id:request.id,result:{outcome:option?{outcome:'selected',optionId:option.optionId}:{outcome:'cancelled'}}});
+  }else if(request.questions&&result?.action!=='cancel'){
+   const content={};
+   for(const question of request.questions){
+    const values=result?.answers?.[question.id]?.answers;
+    if(!Array.isArray(values)||!values.length||!question.multiSelect&&values.length!==1||
+     !values.every(value=>question.options.some(option=>option.label===value)))throw Error('Select the offered Kimi question options');
+    content[question.id]=question.multiSelect?question.options.map(option=>option.label).filter(label=>values.includes(label)):values[0];
+   }
+   this.send({id:request.id,result:{action:'accept',content}});
   }else{
    if(!['accept','decline','cancel'].includes(result.action))throw Error('Invalid elicitation response');
    this.send({id:request.id,result:{action:result.action,...result.action==='accept'?{content:result.content}:{}}});
@@ -279,6 +315,7 @@ export class AcpBridge extends EventEmitter{
     if(!this.supportsImages())throw Error('当前 Kimi 连接只接受文字。请移除图片后重试。');
     return {type:'image',mimeType:selected.mimeType,data:selected.data};
    });
+   trackNormalizedTurnInputs(params.input,prompt);
    const startToken={},dispatchGeneration=this.lifecycle;this.pendingStarts.set(s.id,startToken);
    try{
    await this.setChoice(s,'model',params.model);await this.setChoice(s,'thought_level',params.effort);
@@ -297,11 +334,13 @@ export class AcpBridge extends EventEmitter{
     if(this.activeTurns.get(s.id)===id)this.activeTurns.delete(s.id);
     if(s.current===turn)s.current=null;
    };
+   const observation=observeAdapterInput({threadId:s.id,turnId:id,adapter:'acp',input:prompt});
    const operation=this.raw('session/prompt',{sessionId:s.id,prompt},this.promptTimeoutMs,{onTimeout:()=>{
     if(!current())return;this.flushStreams(s.id);this.isolatedSessions.set(s.id,{turnId:id,reason:'prompt_timeout'});this.cancelInteractions(s.id);
     try{this.notify('session/cancel',{sessionId:s.id});}catch{}
-   },onLateResponse:message=>{if(current()&&this.isolatedSessions.get(s.id)?.turnId===id){this.isolatedSessions.delete(s.id);turn.cancellationPending=false;turn.lateReceipt=this.clean(message.error?{status:'failed',error:message.error}:{stopReason:message.result?.stopReason});this.event('studio/sessionReady',{threadId:s.id,turnId:id,message:'The previous turn receipt arrived. No message or job was replayed.'});}}});
+   },onLateResponse:message=>{observation?.(message.error?'rejected':'acknowledged',id);if(current()&&this.isolatedSessions.get(s.id)?.turnId===id){this.isolatedSessions.delete(s.id);turn.cancellationPending=false;turn.lateReceipt=this.clean(message.error?{status:'failed',error:message.error}:{stopReason:message.result?.stopReason});this.event('studio/sessionReady',{threadId:s.id,turnId:id,message:'The previous turn receipt arrived. No message or job was replayed.'});}}});
    this.event('turn/started',{threadId:s.id,turn:{id}});
+   observeAdapterPromise(operation,observation,id);
    operation.then(result=>{
     if(!current())return;releaseTurn();
     Object.assign(turn,{status:result.stopReason==='cancelled'?'cancelled':'completed',stopReason:result.stopReason});this.event('turn/completed',{threadId:s.id,turn:{id,status:turn.status,stopReason:result.stopReason,modelOutputReceived:turn.items.some(item=>item.type==='agentMessage'&&item.text.trim())}});

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {loadFrontendI18n} from '../helpers/frontend-component-loader.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 // Ratchet: translations may only increase. Lower this baseline when adding entries;
 // never raise it to accept new untranslated UI text. The dictionary mixes single and
@@ -42,3 +44,28 @@ test('untranslated renderer text does not grow beyond the recorded baseline',()=
  const missing=[...literals()].filter(value=>!known.has(value.trim()));
  assert.ok(missing.length<=MAX_MISSING,`Untranslated UI text grew to ${missing.length} (baseline ${MAX_MISSING}): ${missing.slice(0,8).join(' | ')}`);
 });
+
+const localized=loadFrontendI18n({getItem:()=>null,setItem(){}});
+function languageRoundTrip(context,cases){
+ const {integer,pick}=context;
+ for(let i=0,count=integer(2,13);i<count;i++){
+  const [key,translation]=pick(cases),active=pick(['en','zh-CN']);
+  localized.setLanguage(active);
+  assert.equal(localized.t(key),active==='en'?translation:key);
+  localized.setLanguage(active==='en'?'zh-CN':'en');
+  assert.equal(localized.t(key),active==='en'?key:translation);
+ }
+}
+
+test('17d97d74: switching locale keeps the same worker-directory label in both contexts',()=>checkGenerated(sample=>{
+ assert.equal(entries.filter(({key})=>key==='作业服务目录').length,1);
+ languageRoundTrip(sample,[['作业服务目录','Worker Directory']]);
+}));
+
+test('c009431d: reconstructed English labels survive locale changes for setup and step controls',()=>checkGenerated(sample=>{
+ languageRoundTrip(sample,[['安装位置','Installation location'],['编译结果','Build result'],['步骤配置','Step configuration'],['冻结组','Frozen group']]);
+}));
+
+test('11dd0be0: the workflow snapshot and package registration controls translate in a switched locale',()=>checkGenerated(sample=>{
+ languageRoundTrip(sample,[['执行快照','Execution snapshot'],['配置此版本','Configure this version'],['登记此工具包','Register this tool package'],['流程名称','Workflow name']]);
+}));

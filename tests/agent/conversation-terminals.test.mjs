@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createConversationTerminals} from '../../agent/sessions/conversation-terminals.mjs';
+import {createAgentWorkflowContext} from '../../agent/sessions/workflow-context.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function fixture(){
  const ref={kind:'ssh-connection',schemaVersion:2,selectionId:'selection',connectionId:'connection',profileId:'profile',profileVersion:1};
- const sessions=new Map(),owners=new Map(),closed=[],calls=[];let time=0,context={provider:'codex',threadId:null},sequence=0,granted=null,serviceState={status:'disconnected'},waiting=Promise.resolve(),active=null,ownerGate;
+ const sessions=new Map(),owners=new Map(),closed=[],calls=[],finishes=[];let time=0,context={provider:'codex',threadId:null},sequence=0,granted=null,serviceState={status:'disconnected'},waiting=Promise.resolve(),active=null,ownerGate;
  function shell(){
   const s={connectionId:ref.connectionId,sessionId:'shell-'+ ++sequence,kind:'ssh',owner:'human',ownerEpoch:1,alive:true};
   sessions.set(s.sessionId,s);return s;
@@ -12,6 +14,7 @@ function fixture(){
  const terminal={connections:{openShell:async()=>shell()},resourceState:async({sessionId})=>{const s=sessions.get(sessionId);return {resource:ref,operator:s.owner,ownerEpoch:s.ownerEpoch,alive:true,processStatus:'running'};},
   owner:async(data,options)=>{if(ownerGate)await ownerGate();options.assertCurrent();const s=sessions.get(data.sessionId);assert.equal(s.ownerEpoch,data.ownerEpoch);owners.set(s.sessionId,context.threadId);s.owner=data.owner;s.ownerEpoch++;return {...s};},
   hasCurrentGrant:(p,id)=>p===context.provider&&owners.get(id)===context.threadId,
+  prepareConversationGrant(sessionId){const owner=owners.get(sessionId);return owner?{finish(allow){finishes.push({sessionId,allow});return !!allow&&owner===context.threadId;}}:null;},
   closeConversationShell:async({sessionId,ownerEpoch})=>{assert.equal(sessions.get(sessionId).ownerEpoch,ownerEpoch);sessions.delete(sessionId);closed.push(sessionId);},
   discardConversationShell:async({sessionId})=>sessions.delete(sessionId)};
  const service={peek:()=>serviceState,hasCurrentGrant:()=>granted===context.threadId,
@@ -19,9 +22,56 @@ function fixture(){
   owner:({scope})=>{granted=scope.threadId;},markTerminalHandoff(){},reclaimTerminalHandoff(){}};
  const pool=createConversationTerminals({terminal,service,resource:{peek:()=>ref,capture:()=>ref,assertCurrent:ticket=>assert.equal(ticket,ref)},registration:{read:()=>({status:'configured'})},
   current:()=>context,idleMinutes:()=>1,busy:scope=>active===scope.threadId,serviceBusy:()=>active!==null,now:()=>time});
- return {pool,sessions,closed,calls,shell,scope:()=>context,change:id=>{context={provider:'codex',threadId:id};},
+ return {pool,sessions,closed,calls,finishes,shell,scope:()=>context,change:(id,fields={})=>{context={provider:'codex',threadId:id,...fields};},
   advance:ms=>{time+=ms;},active:id=>{active=id;},gate:promise=>{waiting=promise;},grant:()=>granted,replaceAttempt:value=>{serviceState={...serviceState,attemptId:value};},beforeOwner:fn=>{ownerGate=fn;}};
 }
+
+test('f730d230: a first chat receives the trusted selected project until a saved conversation owns its scope', () => checkGenerated(async ({pick,string,index})=>{
+ const provider=pick(['codex','kimi','compatible']),selected=`selected-${string('abcdefghijklmnopqrstuvwxyz')}`,id=`new-${index}`;
+ const saved=new Map(),activeTasks=new Map(),records={deleted:()=>false,bound:()=>null,conversation:(_provider,thread)=>saved.get(thread)};
+ const context=createAgentWorkflowContext({records,activeTasks,selectedProvider:()=>provider});
+ const ticket=context.begin(provider,null,selected);
+ assert.equal(context.current().projectId,null);
+ assert.equal(context.started(ticket,id).projectId,selected);
+ const bound=await context.synchronize(ticket,async (owner,value)=>assert.deepEqual([owner,value.threadId,value.projectId],[provider,id,selected]));
+ assert.equal(bound.taskId,null);
+ saved.set(id,{projectId:`saved-${index}`});
+ assert.equal(context.current().projectId,`saved-${index}`);
+ assert.throws(()=>context.begin(provider,id,selected),/initial project belongs to a new/);
+}));
+
+test('3ab5adc1: a service becoming available during a reply stays fenced to its original handoff', () => checkGenerated(async ({pick,string,index})=>{
+ const f=fixture(),threadId=`owned-${index}`,replacement=`other-${string('abcdefghijklmnopqrstuvwxyz')}`;
+ const scenario=pick(['same-owner','reclaim','selection','new-attempt']);
+ const ready=Promise.withResolvers();f.gate(ready.promise);
+ try{
+  f.change(threadId);
+  const shell=f.shell();await f.pool.arm(shell,'codex');f.active(threadId);ready.resolve();await new Promise(setImmediate);
+  assert.equal(f.grant(),null);assert.equal(f.pool.describe(shell).serviceGrantPending,true);
+  if(scenario==='reclaim')f.pool.releaseShell(shell.sessionId);
+  if(scenario==='selection')f.change(replacement);
+  if(scenario==='new-attempt')f.replaceAttempt(`attempt-${index}`);
+  f.active(null);f.pool.finishDeferredService('codex',threadId);
+  assert.equal(f.grant(),scenario==='same-owner'?threadId:null);
+  assert.equal(f.calls.length,1);
+ }finally{ready.resolve();f.pool.stop();}
+}));
+
+test('d648e49c: adding authoring scope keeps its original terminal available without opening a second shell', () => checkGenerated(async ({pick,string,index})=>{
+ const f=fixture(),threadId=`owned-${index}`,shell=f.shell();
+ const taskId=`workflow-${string('abcdefghijklmnopqrstuvwxyz')}`,projectId=`project-${index}`;
+ const stillSelected=pick([true,false]);
+ try{
+  f.change(threadId);await f.pool.arm(shell,'codex');
+  const reconcile=f.pool.prepareAuthoringGrant();assert.equal(typeof reconcile,'function');
+  f.change(stillSelected?threadId:`other-${index}`,{taskId,projectId,environmentId:'registered',inputRoot:'/owned'});
+  if(!stillSelected)f.pool.releaseShell(shell.sessionId);
+  reconcile(true);
+  assert.equal(f.pool.describe(shell).currentConversation,stillSelected?true:undefined);
+  assert.deepEqual(f.finishes,[{sessionId:shell.sessionId,allow:stillSelected}]);
+  assert.equal(f.sessions.size,1);
+ }finally{f.pool.stop();}
+}));
 test('reserve without creating a conversation, capture, park, return, expire and wake separate PTYs',async()=>{
  const f=fixture(),a=f.shell(),provider='codex',choose=async id=>{const pending=f.pool.pendingForNewConversation(provider);f.change(id);await f.pool.acquire(provider,f.scope(),pending);};
  assert.equal((await f.pool.arm(a,provider)).awaitingConversation,true);assert.equal(f.calls.length,0);

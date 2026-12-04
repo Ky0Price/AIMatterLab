@@ -1,4 +1,5 @@
 import path from 'node:path';
+import {associateAdapterThread,trackNormalizedTurnInputs} from '../sessions/turn-input-manifest.mjs';
 import {EventEmitter} from 'node:events';
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
@@ -104,11 +105,13 @@ export class CodexApiBridge extends EventEmitter{
    if(!this.loadedThreads.has(binding.id))await this.resume(binding,params,options);
    const {studioToolContext,effort,...nativeParams}=params;
    if(!Array.isArray(params.input)||!params.input.length||params.input.some(item=>item.type!=='text'||typeof item.text!=='string'))throw Error('Invalid custom API text input');
-   let input=this.clean(params.input);const pendingHistory=binding.legacyContextPending;
+   let input=this.clean(params.input);trackNormalizedTurnInputs(params.input,input);
+   const pendingHistory=binding.legacyContextPending;
    if(pendingHistory){const transcript=legacyTranscript(this.clean(this.catalog.get('compatible-history',binding.id)));if(transcript)input=[{type:'text',text:transcript},...input];binding.legacyContextPending=false;}
    if(!binding.name)binding.name=params.input[0].text.slice(0,100);
    const empty=this.emptyThreads.has(binding.id);binding.state='pending';this.save(binding);
    try{
+    associateAdapterThread(binding.id,binding.nativeId);
     const result=await this.native.request(method,{...nativeParams,threadId:binding.nativeId,input,...method==='turn/start'?{model:this.model}:{}},timeout,options);
     this.emptyThreads.delete(binding.id);binding.state='has_turns';this.save(binding);return result;
    }catch(error){

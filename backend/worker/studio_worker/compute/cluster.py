@@ -17,33 +17,25 @@ import threading
 import time
 from pathlib import Path
 from studio_worker.tools.adapters import Adapter, LEGACY_ENGINES as ENGINES, SUPPORTED_ENGINES
-from studio_worker.infrastructure.util import atomic_json, contained, digest, leaf
-from studio_worker.workspace.private_lineage import current_rows
+from studio_worker.infrastructure.run_state import (RunIdempotencyConflict, RunRevisionConflict, has_observed_run_revision,
+                                                    require_run_revision, run_revision_view, updated_run_state, wire_run_revision)
+from studio_worker.infrastructure.util import atomic_json, contained, digest, leaf, read_bounded_unlinked, stable_file_snapshot
+from studio_worker.workspace.private_lineage import current_rows, private_copy_rows
 from studio_worker.compute.bound_cluster import COMPUTE_CHECK, bound_batch_body, confinement_source, invocation, job_root, private_engine
 from studio_worker.compute.run_rejection import run_preflight
 
-
-def private_copy_rows(rows, local_paths, runs, root):
-    """Rows whose owned project/run directories or exact paths this run selects."""
-    selected = []
-    for row in rows:
-        own = Path(root) / 'projects' / str(row['project_id']) / 'inputs'
-        directories = [own, *[Path(run['directory']) for run in runs if run['project_id'] == row['project_id']]]
-        exact = {Path(value).resolve() for value in row.get('paths', [])}
-        if any(source in exact or any(source == base or base in source.parents for base in directories)
-               for source in local_paths):
-            selected.append(row)
-    return selected
 
 TOKEN = re.compile(r"^[A-Za-z0-9_.@:/+-]+$")
 LSF_QUEUE_TOKEN = re.compile(r"^[A-Za-z0-9_.@:/+!-]+$")
 MARKER = "__STUDIO_JSON__"
 TERMINAL = ("succeeded", "failed", "cancelled")
 _SUBMISSION_REPLY_UNAVAILABLE = "Submission reply unavailable; reconcile only, never resubmit"
+_SCHEDULER_IDENTITY_CONFLICT = "Scheduler job identity differs from the original receipt"
 
 TRANSFER_CHUNK = 2 * 1024 * 1024
 TRANSFER_TOTAL = 128 * 1024 * 1024
 TRANSFER_FILES = 128
+TEXT_PREVIEW_LIMIT = 2 * 1024 * 1024
 # Names verified against the GPUMD/GPU-Sampling output contracts; other outputs
 # remain explicitly selectable relative to this run, rather than globbed.
 DEFAULT_COLLECT = (
@@ -282,6 +274,36 @@ def policy_digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
+def queue_dispatch_identity(target, policy):
+    if target is None:
+        return None
+    identity = {'id': target['id'], 'usage_class': target['usage_class']}
+    if target['usage_class'] == 'paid':
+        identity['conditions'] = policy['paid']['conditions']
+    return identity
+
+
+def roadmap_bound(run):
+    owner = (run.get('bound_invocation') or {}).get('owner') or {}
+    return owner.get('schema_version') == 2 and 'execution_id' in owner and 'snapshot_sha256' in owner
+
+
+def _preview_asset(path, asset, changed_error):
+    if not path.is_file() or path.is_symlink():
+        raise ValueError(changed_error)
+    content = None
+    if asset["size"] <= TEXT_PREVIEW_LIMIT:
+        content = read_bounded_unlinked(path, asset["size"],
+                                        scope_error=changed_error, changed_error=changed_error)
+        size, sha256 = len(content), hashlib.sha256(content).hexdigest()
+    else:
+        observed = stable_file_snapshot(path, max_bytes=asset["size"])
+        size, sha256 = observed["size"], observed["sha256"]
+    if (size, sha256) != (asset["size"], asset["sha256"]):
+        raise ValueError(changed_error)
+    return content
+
+
 def profile(value):
     p = dict(value)
     if isinstance(p.get("import_review"), dict) and p["import_review"].get("requires_review") is True:
@@ -353,6 +375,12 @@ def public(p):
     if health.get('observed_at') and (health.get('version')!=p.get('version') or time.time()-health['observed_at']>900):health['status']='stale'
     value['connection_check']=health
     return value
+
+
+def cluster_run_view(record):
+    run = dict(record)
+    run["cluster"] = public(run.pop("cluster_snapshot"))
+    return run_revision_view(run)
 
 
 class SSH:
@@ -479,7 +507,13 @@ def batch_script(run):
     python = shlex.quote(p["environment"]["executables"]["python"])
 
     remote_path='"$HOME"/'+shlex.quote(remote[2:]) if remote.startswith("~/") else shlex.quote(remote)
-    receipt="import json,os,sys;json.dump({'nonce':"+repr(run["nonce"])+",'exit_code':int(sys.argv[1])},open('exit.tmp','w'));os.replace('exit.tmp','exit.json')"
+    scheduler_variable = 'LSB_JOBID' if p['scheduler'] == 'lsf' else 'SLURM_JOB_ID'
+    header += ['readonly _STUDIO_RECEIPT_JOB_ID="${%s:-}"' % scheduler_variable, 'export _STUDIO_RECEIPT_JOB_ID']
+    receipt = ("import json,os,re,sys; job=os.environ.get('_STUDIO_RECEIPT_JOB_ID',''); "
+               "record={'nonce':" + repr(run["nonce"]) + ",'exit_code':int(sys.argv[1])}; "
+               "record.update({'job_id':job} if re.fullmatch('[0-9]+',job) else {}); "
+               "stream=open('exit.tmp','w'); json.dump(record,stream); stream.flush(); "
+               "os.fsync(stream.fileno()); stream.close(); os.replace('exit.tmp','exit.json')")
     exports=["export "+key+"="+shlex.quote(str(value)) for key,value in p["environment"].get("variables",{}).items()]
     paths=list(p["environment"].get("repositories",{}).values())
     if paths:exports.append("export PYTHONPATH="+shlex.quote(":".join(paths))+':'+chr(36)+'{PYTHONPATH:-}')
@@ -692,8 +726,15 @@ class Clusters:
             return
         spec = {**run, "resources":{**run["resources"], "queue_target_id":run["queue_target_snapshot"]["id"]}}
         resolved, actual, target, policy = self.select_queue_target(project, current, spec)
-        if (target != run["queue_target_snapshot"] or policy_digest(policy) != run.get("queue_policy_digest") or
-                policy != run.get("queue_policy_snapshot") or actual != run["resources"] or
+        previous_policy = run.get('queue_policy_snapshot')
+        if roadmap_bound(run) and previous_policy is not None:
+            # The roadmap pins this target. Other grants and selection order
+            # are irrelevant; select_queue_target enforces today's limits.
+            compatible = (policy_digest(previous_policy) == run.get('queue_policy_digest') and
+                          queue_dispatch_identity(target, policy) == queue_dispatch_identity(run['queue_target_snapshot'], previous_policy))
+        else:
+            compatible = policy_digest(policy) == run.get('queue_policy_digest') and policy == previous_policy
+        if (target != run["queue_target_snapshot"] or not compatible or actual != run["resources"] or
                 any(resolved[key] != run["cluster_snapshot"][key] for key in ("environment", "activation", "limits", "queue"))):
             raise ValueError("Queue target or project queue policy changed; create a new reviewed draft")
 
@@ -926,7 +967,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
             raise ValueError("Local input changed while creating snapshot")
         return before, size
 
-    def _prepare(self, spec, *, bound=None, parent=None):
+    def _prepare(self, spec, *, bound=None, parent=None, expected_revision=None):
         spec = dict(spec)
         if 'bound_invocation' in spec:
             raise ValueError('Invocation bindings are worker-owned')
@@ -934,6 +975,8 @@ print('__STUDIO_JSON__'+json.dumps(out))
             spec['bound_invocation'] = bound
         if "revision_of" in spec:
             raise ValueError("Revision identity is worker-owned; use the desktop revision route")
+        if set(spec) & {"action_revision", "superseded_by", "submit_attempted", "cancel_requested", "cancellation"}:
+            raise ValueError("Run action state is worker-owned")
         if parent is not None:
             spec["revision_of"] = parent["id"]
         if any(key in spec for key in ("queue_target_snapshot", "queue_policy_snapshot", "queue_policy_digest", "queue_profile_version")):
@@ -969,10 +1012,10 @@ print('__STUDIO_JSON__'+json.dumps(out))
         if not isinstance(key, str) or not 1 <= len(key) <= 128:
             raise ValueError("Bounded idempotency key required")
         fingerprint = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
-        previous = next((r for r in self.store.list("cluster-run") if r["project_id"] == spec["project_id"] and r["idempotency_key"] == key), None)
+        previous = self.store.cluster_run_by_key(spec["project_id"], key)
         if previous:
             if previous["request_hash"] != fingerprint:
-                raise ValueError("Idempotency conflict")
+                raise RunIdempotencyConflict("Idempotency conflict: key already used for a different request")
             if "queue_target_snapshot" in previous and previous["status"] in ("draft", "ready"):
                 if p["version"] != previous["cluster_snapshot"]["version"]:
                     raise ValueError("Cluster profile changed; create a new reviewed draft")
@@ -986,10 +1029,11 @@ print('__STUDIO_JSON__'+json.dumps(out))
             roots = [value['path'] for value in bound['inputs'].values()]
         inherited = {}
         if parent is not None:
+            require_run_revision(parent, expected_revision)
             if parent["project_id"] != project["id"] or parent["status"] not in ("draft", "ready") or parent.get('managed_child'):
                 raise PermissionError("Only an unsubmitted run in the same project may be revised")
             if parent.get("superseded_by"):
-                raise PermissionError("The revision parent changed or was submitted; reload its current run")
+                raise RunRevisionConflict("The revision parent changed; open its current revision")
             roots.append(parent["directory"])
             parent_local, parent_remote = self._revision_input_maps(parent)
             simulation = Path(parent["directory"]) / "simulation"
@@ -1016,7 +1060,9 @@ print('__STUDIO_JSON__'+json.dumps(out))
         for name in local_inputs.keys() & inherited.keys():
             source, asset = inherited[name]
             local_paths.extend((source, Path(asset["source"])))
-        if private_copy_rows(current_rows(self.service),local_paths,self.store.runs(),self.service.root):raise ValueError('Private custom CV source cannot be copied to a remote task before a remote access contract is implemented')
+        lineage = current_rows(self.service)
+        if lineage and private_copy_rows(lineage, local_paths, self.store.runs(), self.service.root):
+            raise ValueError('Private custom CV source cannot be copied to a remote task before a remote access contract is implemented')
         identifier = secrets.token_hex(12)
         directory = self.service.root / "cluster-runs" / identifier
         (directory/"simulation").mkdir(parents=True)
@@ -1046,7 +1092,8 @@ print('__STUDIO_JSON__'+json.dumps(out))
                    "local_inputs":local_inputs, "resources":r, "cluster_snapshot":p, "status":"draft", "validation":{"status":"not_run"},
                    "scientific_validation":{"status":"not_run"}, "nonce":secrets.token_hex(16),
                    "remote_directory":(bound['root'] if bound else p["remote_root"]).rstrip("/")+"/"+(prefix+"-" if prefix else "")+identifier,
-                   "job_name":"gss-"+identifier, "job_id":None, "created_at":time.time(), "updated_at":time.time()}
+                   "job_name":"gss-"+identifier, "job_id":None, "created_at":time.time(), "updated_at":time.time(),
+                   "action_revision":0}
             if selected_target is not None:
                 run.update(queue_target_snapshot=selected_target, queue_policy_snapshot=selected_policy,
                            queue_policy_digest=policy_digest(selected_policy), queue_profile_version=p["version"])
@@ -1058,6 +1105,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
                 # pre-transfer parent snapshot or publish a stale revision link.
                 if parent:
                     current_parent = self.raw(parent["id"])
+                    require_run_revision(current_parent, expected_revision)
                     if (current_parent["status"] not in ("draft", "ready") or current_parent.get("superseded_by") or
                             current_parent.get("nonce") != parent.get("nonce") or current_parent["snapshots"] != parent["snapshots"]):
                         raise PermissionError("The revision parent changed or was submitted; reload its current run")
@@ -1066,7 +1114,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
                     (directory / "simulation" / snapshot["name"]).chmod(0o444)
                 atomic_json(directory/"run.json", run)
                 if parent:
-                    parent = {**parent, "superseded_by": identifier, "updated_at": time.time()}
+                    parent = updated_run_state(parent, {"superseded_by": identifier})
                     self.store.put_many([("cluster-run", run), ("cluster-run", parent)])
                     persisted = True
                     self.store.event(parent["id"], {"kind": "cluster-run", "state": parent["status"]})
@@ -1087,15 +1135,12 @@ print('__STUDIO_JSON__'+json.dumps(out))
             raise ValueError("Select an input recorded in this run snapshot")
         root = Path(run["directory"])/"simulation"
         file = contained(root/name, [root])
-        if (root/name).is_symlink() or not file.is_file() or digest(file) != asset["sha256"] or file.stat().st_size != asset["size"]:
+        if (root/name).is_symlink():
             raise ValueError("Immutable input snapshot changed")
+        data = _preview_asset(file, asset, "Immutable input snapshot changed")
         result = {"name":name, "editable":False, "sha256":asset["sha256"], "size":asset["size"], "source_kind":asset.get("source_kind", "local")}
-        if asset["size"] > 2*1024*1024:
+        if data is None:
             return {**result, "preview_available":False, "reason":"Input exceeds the 2 MiB text preview bound"}
-        with open(file, "rb") as stream:
-            data = stream.read(2*1024*1024+1)
-        if len(data) != asset["size"] or hashlib.sha256(data).hexdigest() != asset["sha256"]:
-            raise ValueError("Immutable input snapshot changed during preview")
         try:
             if file.suffix.lower() in (".pt", ".pt2", ".pth", ".npy", ".npz", ".so", ".bin"):
                 raise UnicodeError("binary artifact")
@@ -1113,7 +1158,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
         # Keep the SQLite row and its diagnostic snapshot ordered across HTTP
         # requests and the background monitor (including the shared .tmp file).
         with self.store.lock:
-            r.update(changes,updated_at=time.time())
+            r.update(updated_run_state(r, changes))
             if related:
                 self.store.put_many([("cluster-run", r), *related])
             else:
@@ -1128,9 +1173,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
             return self.save(self.raw(identifier), **changes)
 
     def run(self, identifier):
-        r = dict(self.raw(identifier))
-        r["cluster"] = public(r.pop("cluster_snapshot"))
-        return r
+        return cluster_run_view(self.raw(identifier))
 
     def validate(self, identifier):
         r = self.raw(identifier)
@@ -1171,19 +1214,19 @@ print('__STUDIO_JSON__'+json.dumps(out))
             self.save(current,status="ready",validation={"status":"passed","scope":"local immutable inputs and scheduler resource contract only; scientific checks run on execution node"})
         return self.run(identifier)
 
-    def revise(self, identifier, changes):
+    def revise(self, identifier, changes, *, expected_revision=None):
         with self.prepare_lock:
             parent = self.raw(identifier)
             if parent.get("managed_child") or parent.get("bound_invocation"):
                 raise PermissionError("Use the owning schedule to edit this operation")
             allowed = ("name", "engine", "max_seconds", "resources", "inputs", "remote_inputs", "directory_name", "parameters")
-            if any(key not in allowed for key in changes):
+            if any(key not in allowed and key != "idempotency_key" for key in changes):
                 raise ValueError("Unsupported revision field")
             spec = {key:parent[key] for key in ("project_id", "cluster_id", *allowed) if key in parent}
             spec["inputs"], spec["remote_inputs"] = self._revision_input_maps(parent)
             spec.update(changes)
-            spec["idempotency_key"] = secrets.token_hex(16)
-            return self._prepare(spec, parent=parent)
+            spec.setdefault("idempotency_key", secrets.token_hex(16))
+            return self._prepare(spec, parent=parent, expected_revision=expected_revision)
 
     def archive(self, r):
         if r.get("managed_child"):
@@ -1194,7 +1237,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
         validate = """import sys,json,os
 from pathlib import Path
 sys.path.insert(0,str(Path('.studio').resolve()))
-from studio_worker.tools.adapters import Adapter, HOTHAM_PREDICTION_MODES
+from studio_worker.tools.adapters import Adapter
 from studio_worker.util import atomic_json,digest,contained
 r=json.load(open('.studio/run.json'))
 environment=r['environment_snapshot']
@@ -1216,29 +1259,14 @@ try:
  atomic_json('validation.json',report)
 except Exception as e:
  atomic_json('validation.json',{'status':'failed','message':str(e)})
-if r['engine'].endswith('sampling') or r['engine']=='bias.validate':
- try:
-  required=report if (report or {}).get('artifact_status')=='passed' else Adapter(r['engine']).validate(r,environment,Path('simulation').resolve(),probe_report=observed,execution_only=True)
-  if required.get('artifact_status')!='passed':raise ValueError('Serialized artifact/target compatibility was not confirmed')
-  atomic_json('execution-check.json',{'status':'passed','required':True,'report':required})
- except Exception as e:
-  atomic_json('execution-check.json',{'status':'failed','required':True,'message':str(e)})
-  raise
-elif r['engine']=='pydyn.md':
- try:
-  adapter=Adapter(r['engine'])
-  required=adapter.pydyn_import_contract(environment,observed or adapter.probe(environment))
-  atomic_json('execution-check.json',{'status':'passed','required':True,'report':required})
- except Exception as e:
-  atomic_json('execution-check.json',{'status':'failed','required':True,'message':str(e)})
-  raise
-elif r['engine'] in HOTHAM_PREDICTION_MODES:
- try:
-  mode=report or Adapter(r['engine']).hotham_mode_contract(environment,Path('simulation').resolve())
-  atomic_json('execution-check.json',{'status':'passed','required':True,'report':mode})
- except Exception as e:
-  atomic_json('execution-check.json',{'status':'failed','required':True,'message':str(e)})
-  raise
+try:
+ adapter=Adapter(r['engine'])
+ adapter.prepare(r,environment)
+ required=adapter.execution_check(r,environment,Path('simulation').resolve(),observed=observed,validation=report)
+ atomic_json('execution-check.json',{'status':'passed','required':True,'report':required})
+except Exception as e:
+ atomic_json('execution-check.json',{'status':'failed','required':True,'message':str(e)})
+ raise
 """
         if r.get('bound_invocation'):
             validate = COMPUTE_CHECK + ('\n' + validate if r['engine'] in ENGINES else '')
@@ -1261,7 +1289,7 @@ elif r['engine'] in HOTHAM_PREDICTION_MODES:
                 add(".studio/studio_worker/"+name,data)
         return buffer.getvalue()
 
-    def submit(self, identifier, *, managed=None, timeout=90, monitor=None, magus_owner=None):
+    def submit(self, identifier, *, managed=None, timeout=90, monitor=None, magus_owner=None, expected_revision=None, _roadmap_context=None):
         scheduler = getattr(self.service, 'managed_schedules', None)
 
         def reviewed():
@@ -1276,11 +1304,19 @@ elif r['engine'] in HOTHAM_PREDICTION_MODES:
                 if scheduler is None:
                     raise PermissionError("Managed submission monitoring is unavailable")
                 scheduler.submit_monitor_owner(r, monitor)
-            if r.get("superseded_by"):raise ValueError("Review and submit the revised snapshot")
+            if r.get("superseded_by"):
+                raise RunRevisionConflict("Review and submit the revised snapshot")
             if r["status"] in ("queued","running","unknown",*TERMINAL):
                 return None,None
+            if r.get('submit_attempted') or r.get('job_id'):
+                self.save(r, status='unknown')
+                return None,None
+            require_run_revision(r, expected_revision)
             if r["status"] not in ("draft","ready"):
                 raise ValueError("Only an unsubmitted input snapshot can be submitted")
+            if roadmap_bound(r):
+                from studio_worker.workspace.roadmap_cluster import assert_bound_submission
+                assert_bound_submission(self.service, r, _roadmap_context)
             if r.get("managed_child"):
                 if scheduler is None or not scheduler.can_submit_child(r, managed):
                     raise PermissionError("Only the owning due schedule may submit this child")
@@ -1288,6 +1324,7 @@ elif r['engine'] in HOTHAM_PREDICTION_MODES:
                 validate_child(self.service, r)
             else:
                 self.validate(identifier)
+                r = self.raw(identifier)
             busy=[x for x in self.store.list("cluster-run") if x["project_id"]==r["project_id"] and x["status"] in ("queued","running","unknown")]
             if len(busy)+sum(x["project_id"]==r["project_id"] and x["status"] in ("running","unknown") for x in self.store.runs())>=project["policy"]["max_concurrent"]:
                 raise PermissionError("Project concurrency limit reached")
@@ -1321,7 +1358,27 @@ with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()),mode='r:gz') as t:
   q=(d/member.name).resolve()
   if d not in q.parents or member.issym() or member.islnk() or not member.isfile():raise ValueError('Unsafe input archive')
  t.extractall(d,filter='data') if sys.version_info>=(3,12) else t.extractall(d)
-(d/'.submit-attempt').write_text(p['nonce'])
+def publish(name, content):
+    import errno, tempfile
+    fd, tmp = tempfile.mkstemp(dir=d)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, d/name)
+        directory_fd = os.open(d, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        except OSError as exc:
+            if exc.errno not in (errno.EINVAL, errno.ENOTSUP):
+                raise
+        finally:
+            os.close(directory_fd)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+publish('.submit-attempt',p['nonce'])
 cmd=['bsub','-env','none'] if p['scheduler']=='lsf' else ['sbatch','--parsable','job.sh']
 with open(d/'job.sh','rb') as script:
  result=subprocess.run(cmd,cwd=d,stdin=script if p['scheduler']=='lsf' else subprocess.DEVNULL,capture_output=True)
@@ -1330,7 +1387,10 @@ import re
 match=re.search(r'Job <([0-9]+)>',out) if p['scheduler']=='lsf' else re.match(r'^([0-9]+)(?:;[A-Za-z0-9_.-]+)?\\s*$',out.strip())
 if result.returncode or not match:raise RuntimeError('Submission uncertain; reconcile without retry')
 record={'id':p['id'],'nonce':p['nonce'],'job_id':match.group(1)}
-(d/'.submission-receipt.json').write_text(json.dumps(record))
+try:
+    publish('.submission-receipt.json',json.dumps(record))
+except OSError:
+    record['submission_receipt_saved'] = False
 print('__STUDIO_JSON__'+json.dumps(record))
 """
         # Local archive construction makes no scheduler call. A failure here leaves
@@ -1360,12 +1420,21 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 self.save(r,status="unknown",submit_attempted=True)
         try:
             result=parse_output(self.transport(p).run(python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"nonce":r["nonce"],"scheduler":p["scheduler"]}),data=data,timeout=timeout))
-            if result.get("nonce")!=r["nonce"] or not re.fullmatch(r"[0-9]+",result.get("job_id","")):
+            if result.get("id",r["id"])!=r["id"] or result.get("nonce")!=r["nonce"] or not re.fullmatch(r"[0-9]+",result.get("job_id","")):
                 raise ValueError("Invalid scheduler receipt")
             with self.store.lock:
                 current=self.raw(identifier)
-                if current["status"] not in TERMINAL:
+                evidence = dict(current.get('reconciliation_evidence') or {})
+                if current.get('job_id') and current['job_id'] != result['job_id']:
+                    evidence.update(conflict='job_id_mismatch',job_ids=sorted({current['job_id'],result['job_id']}))
+                    changes = {} if current['status'] in TERMINAL else {'status':'unknown','identity_verified':False}
+                    self.save(current,reconciliation_evidence=evidence,**changes)
+                elif not evidence.get('conflict'):
                     changes={"job_id":result["job_id"]}
+                    if not current.get('job_id'):
+                        changes['job_id_source'] = 'submission_reply'
+                    if result.get('submission_receipt_saved') is False:
+                        changes['reconciliation_evidence'] = {**evidence, 'submission':'unavailable', 'reply':'verified'}
                     if current["status"]=="unknown" and not current.get("exit"):
                         changes["status"]="queued"
                     self.save(current,**changes)
@@ -1378,7 +1447,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
                     self.save(current,error=_SUBMISSION_REPLY_UNAVAILABLE)
         return self.run(identifier)
 
-    def poll(self, identifier, *, managed=None, timeout=None):
+    def poll(self, identifier, *, managed=None, timeout=None, observation_token=None):
         with self.store.lock:
             r=self.raw(identifier);self.allowed(r["project_id"],r["cluster_id"])
             scheduler = getattr(self.service, 'managed_schedules', None)
@@ -1389,75 +1458,59 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 return self.run(identifier)
             # Additive per-request ownership; legacy records need no migration.
             # Only the latest started poll may commit a success or failure reply.
-            token=secrets.token_hex(16)
+            token=secrets.token_hex(16) if observation_token is None else observation_token
             self.save(r,observation_token=token,identity_verified=False)
         p=r["cluster_snapshot"]
-        source="""
-import pathlib,re,subprocess
-d=pathlib.Path(p['root']).expanduser().resolve()/p.get('directory',p['id']);out={'job_id':p.get('job_id'),'state':'unknown'}
-receipt=d/'.submission-receipt.json'
-if receipt.exists():
- v=json.load(open(receipt))
- if v.get('nonce')==p['nonce'] and re.fullmatch(r'[0-9]+',str(v.get('job_id',''))):out['job_id']=str(v['job_id'])
-if not out['job_id'] and (d/'.submit-attempt').exists() and (d/'.submit-attempt').read_text()==p['nonce']:
- if p['scheduler']=='lsf':
-  found=subprocess.run(['bjobs','-a','-J',p['name'],'-l'],capture_output=True,text=True,timeout=15)
-  import re
-  matches=re.findall(r'Job\\s*<([0-9]+)>',found.stdout)
- else:
-  found=subprocess.run(['squeue','-h','--name',p['name'],'-o','%i|%j'],capture_output=True,text=True,timeout=15)
-  matches=[row.split('|')[0] for row in found.stdout.splitlines() if row.split('|')[-1].strip()==p['name']]
- if len(matches)==1 and re.fullmatch(r'[0-9]+',matches[0]):out['job_id']=matches[0]
-if (d/'exit.json').exists():
- v=json.load(open(d/'exit.json'))
- if v.get('nonce')==p['nonce'] and type(v.get('exit_code')) is int:out['exit']=v
-if (d/'validation.json').exists():out['validation']=json.load(open(d/'validation.json'))
-if (d/'execution-check.json').exists():out['execution_check']=json.load(open(d/'execution-check.json'))
-if out['job_id']:
- if p['scheduler']=='lsf':cmd=['bjobs','-a','-l',out['job_id']]
- else:cmd=['squeue','-h','-j',out['job_id'],'-o','%i|%T|%j']
- result=subprocess.run(cmd,capture_output=True,text=True,timeout=15)
- rows=[x.strip().split('|') for x in result.stdout.splitlines() if x.strip()]
- if p['scheduler']=='lsf':
-  import re
-  text=re.sub(r'\\n\\s+','',result.stdout)
-  jid=re.search(r'Job\\s*<([0-9]+)>',text);name=re.search(r'Job Name\\s*<([^>]+)>',text);state=re.search(r'Status\\s*<([^>]+)>',text)
-  rows=[[jid.group(1),state.group(1),''.join(name.group(1).split())]] if jid and name and state else []
- if p['scheduler']=='slurm' and not rows:
-  result=subprocess.run(['sacct','-X','-n','-P','-j',out['job_id'],'--format=JobIDRaw,State,JobName%80'],capture_output=True,text=True,timeout=15)
-  rows=[x.strip().split('|') for x in result.stdout.splitlines() if x.strip()]
- for row in rows:
-  if len(row)>=3 and row[0].strip()==out['job_id'] and row[2].strip()==p['name']:
-   out['scheduler_state']=row[1].strip().split()[0];out['identity_verified']=True
-   if p['scheduler']=='lsf' and out['scheduler_state']=='EXIT' and re.search(r'(?:^|;)\\s*TERM_OWNER\\s*:',result.stdout,re.MULTILINE):
-    out['cancelled_by_owner']=True
-print('__STUDIO_JSON__'+json.dumps(out))
-"""
+        source = Path(__file__).with_name("scheduler_observation.py").read_text(encoding="utf-8")
+        source += "\nprint('__STUDIO_JSON__'+json.dumps(observe(p)))"
         try:
-            script=python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"nonce":r["nonce"],"job_id":r["job_id"],"scheduler":p["scheduler"],"name":r["job_name"]})
+            script=python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"nonce":r["nonce"],"job_id":r["job_id"],"scheduler":p["scheduler"],"name":r["job_name"],
+                                           "query_timeout":min(12, max(.1, ((timeout or 40) - 3) / 2))})
             transport=self.transport(p)
             result=parse_output(transport.run(script) if timeout is None else transport.run(script,timeout=timeout))
             with self.store.lock:
                 current=self.raw(identifier)
                 if current.get("observation_token")!=token or current["status"] in TERMINAL:
                     return self.run(identifier)
-                state=result.get("scheduler_state","unknown").upper()
+                verified = result.get("identity_verified") is True
+                state=result.get("scheduler_state","unknown").upper() if verified else "UNKNOWN"
+                evidence = dict(result.get('reconciliation_evidence') or {})
+                if current.get('job_id') and result.get('job_id') and current['job_id'] != result['job_id']:
+                    evidence.update(conflict='job_id_mismatch',job_ids=sorted({current['job_id'],result['job_id']}))
+                previous = current.get('reconciliation_evidence') or {}
+                if previous.get('conflict') == 'job_id_mismatch':
+                    evidence.update(conflict='job_id_mismatch',job_ids=previous['job_ids'])
                 mapped={"PEND":"queued","PENDING":"queued","RUN":"running","RUNNING":"running","PSUSP":"queued","USUSP":"queued","SSUSP":"queued","CONFIGURING":"queued","COMPLETING":"running","EXIT":"failed","FAILED":"failed","TIMEOUT":"failed","OUT_OF_MEMORY":"failed","CANCELLED":"cancelled"}
                 status=mapped.get(state,"unknown")
                 receipt=result.get("exit") or current.get("exit")
                 validation=result.get("validation",current.get("scientific_validation"))
+                if receipt and ((mapped.get(state) in ('failed','cancelled') and receipt['exit_code'] == 0)
+                                or (state in ('DONE','COMPLETED') and receipt['exit_code'] != 0)):
+                    evidence.setdefault('conflict','terminal_outcome_mismatch')
+                    evidence['scheduler_state'] = state
+                    evidence['exit_code'] = receipt['exit_code']
+                if previous.get('conflict') == 'terminal_outcome_mismatch' and not evidence.get('conflict'):
+                    # Expired queue history or a missing exit file cannot resolve a disagreement.
+                    if not result.get('exit') or state not in ('FAILED','TIMEOUT','OUT_OF_MEMORY','CANCELLED','EXIT','DONE','COMPLETED'):
+                        for key in ('conflict', 'scheduler_state', 'exit_code'):
+                            evidence[key] = previous[key]
+                if evidence.get('conflict'):
+                    self.save(current,status='unknown',identity_verified=False,reconciliation_evidence=evidence)
+                    return self.run(identifier)
                 if receipt:
                     status="succeeded" if receipt["exit_code"]==0 else "failed"
                 if (state=="CANCELLED" or result.get("cancelled_by_owner") is True) and (receipt or {}).get("exit_code")!=0:
                     status="cancelled"
-                verified = result.get("identity_verified") is True
-                job_id = result.get("job_id") or current["job_id"]
+                job_id = current["job_id"] or result.get("job_id")
                 # Recovering the original ID confirms submission even if its queue state is unknown.
                 if job_id and current.get("error") == _SUBMISSION_REPLY_UNAVAILABLE:
                     current.pop("error")
-                self.save(current,status=status,job_id=job_id,scheduler_state=state,connection_action=None,
+                if not current['job_id'] and job_id and result.get('job_id_source'):
+                    current['job_id_source'] = result['job_id_source']
+                self.save(current,status=status,job_id=job_id,scheduler_state=state,connection_action=None,reconciliation_evidence=evidence,
                           scientific_validation=validation,execution_check=result.get('execution_check',current.get('execution_check')),exit=receipt,identity_verified=verified,
                           observed_at=time.time() if verified or receipt else current.get('observed_at'))
+                return self.run(identifier)
         except Exception as error:
             with self.store.lock:
                 current=self.raw(identifier)
@@ -1472,37 +1525,47 @@ print('__STUDIO_JSON__'+json.dumps(out))
                 if current.get("error") != _SUBMISSION_REPLY_UNAVAILABLE:
                     changes["error"] = "SSH or scheduler state unavailable; no resubmission"
                 self.save(current,status="unknown",**changes)
-        return self.run(identifier)
+                return self.run(identifier)
 
-    def cancel(self, identifier, *, managed=None, timeout=None, require_known=False):
+    def cancel(self, identifier, *, managed=None, timeout=None, require_known=False, expected_revision=None):
         # Record the user's intent before even the status query can lose its
         # acknowledgement. Polling never proves the cancellation was delivered.
         with self.store.lock:
             with run_preflight():
                 before=self.raw(identifier)
                 self.allowed(before['project_id'],before['cluster_id'])
-                if require_known and (before['status'] not in ('queued', 'running') or before.get('cancel_requested')):
-                    raise ValueError('Original run status does not confirm a cancellable scheduler job')
                 scheduler = getattr(self.service, 'managed_schedules', None)
                 if before.get("managed_child") and (scheduler is None or not scheduler.can_cancel_child(before, managed)):
                     raise PermissionError("Stop the owning schedule to cancel its verified child")
                 if before.get("managed_schedule_parent") and not before.get("managed_child") and scheduler is not None:
                     # The explicit run-cancel action is independent of stopping a schedule.
                     managed = scheduler.explicit_parent_cancel
-                if before['status'] in TERMINAL or identifier in self._cancelling:return self.run(identifier)
-                requested={"status":"requested", "requested_at":(before.get('cancellation') or {}).get('requested_at') or time.time(), "signal_sent":False}
+                previous = before.get("cancellation") or {}
+                if identifier in self._cancelling or (before.get("cancel_requested") and
+                        (not has_observed_run_revision(expected_revision) or previous.get("signal_sent") is not False or
+                         wire_run_revision(previous.get("requested_revision")) == expected_revision or before["status"] in TERMINAL)):
+                    return self.run(identifier)
+                require_run_revision(before, expected_revision)
+                if require_known and before['status'] not in ('queued', 'running'):
+                    raise ValueError('Original run status does not confirm a cancellable scheduler job')
+                if before['status'] in TERMINAL:
+                    return self.run(identifier)
+                if before['status'] not in ('queued', 'running', 'unknown'):
+                    raise RunRevisionConflict('Only a submitted scheduler job can be cancelled')
+                requested={"status":"requested", "requested_at":previous.get('requested_at') or time.time(), "signal_sent":False,
+                           "requested_revision":before.get("action_revision", 0)}
             self.save(before,cancel_requested=True,cancellation=requested)
             self._cancelling.add(identifier)
         try:
-            if managed is None and timeout is None and not require_known:
-                return self._cancel_verified_job(identifier,requested)
-            return self._cancel_verified_job(identifier,requested,managed=managed,timeout=timeout,require_known=require_known)
+            return self._cancel_verified_job(identifier, requested, original_job_id=before.get('job_id'),
+                                             managed=managed, timeout=timeout, require_known=require_known)
         finally:
             with self.store.lock:
                 self._cancelling.discard(identifier)
 
-    def _cancel_verified_job(self, identifier, requested, *, managed=None, timeout=None, require_known=False):
-        observed=self.poll(identifier) if managed is None else self.poll(identifier,managed=managed,timeout=timeout)
+    def _cancel_verified_job(self, identifier, requested, *, original_job_id, managed=None, timeout=None, require_known=False):
+        observed = (self.poll(identifier) if managed is None and timeout is None
+                    else self.poll(identifier, managed=managed, timeout=timeout))
         with self.store.lock:
             r=self.raw(identifier)
             self.allowed(r['project_id'],r['cluster_id'])
@@ -1511,6 +1574,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
                 self.save(r,cancellation={**requested,'status':'unconfirmed','message':'Original scheduler status could not be confirmed; no signal was sent'})
                 raise ValueError('Original scheduler status could not be confirmed')
             if (not r.get("job_id") or not r.get("identity_verified") or not observed.get("identity_verified")
+                    or (original_job_id is not None and r["job_id"] != original_job_id)
                     or r["job_id"]!=observed.get("job_id") or r.get("observation_token")!=observed.get("observation_token")):
                 self.save(r,cancellation={**requested,"status":"unconfirmed","message":"Original scheduler identity is not verified; no cancellation command was sent"})
                 raise ValueError("Cannot cancel an unverified scheduler identity")
@@ -1531,17 +1595,10 @@ print('__STUDIO_JSON__'+json.dumps(out))
         if name not in ("console.log","queue.out","queue.err","validation.stdout","validation.stderr"):
             raise ValueError("Select a bounded known log")
         p=r["cluster_snapshot"]
-        source="""
-import pathlib
-d=pathlib.Path(p['root']).expanduser().resolve()/p.get('directory',p['id']);f=(d/p['name']).resolve()
-if d.resolve() not in f.parents:raise ValueError('Invalid log path')
-text='';offset=0;present=f.is_file()
-if present:
- with open(f,'rb') as stream:
-  stream.seek(max(0,int(p['offset'])));text=stream.read(p['limit']).decode('utf8','replace');offset=stream.tell()
-print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':present}))
-"""
-        script=python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"name":name,"offset":offset,"limit":limit})
+        source = Path(__file__).with_name("run_log.py").read_text(encoding="utf-8")
+        source += "\nprint('__STUDIO_JSON__'+json.dumps(read_cluster_log(p)))"
+        script=python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"name":name,
+                                      "offset":offset,"limit":limit,"finished":r["status"] in TERMINAL})
         transport=self.transport(p)
         return parse_output(transport.run(script) if timeout is None else transport.run(script,timeout=timeout))
 
@@ -1552,6 +1609,10 @@ print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':presen
         if path.is_symlink() or path.resolve() != path or root not in path.parents:
             raise ValueError("Local collection path is outside this run")
         return path
+
+    @staticmethod
+    def _result_asset_id(run_id, name):
+        return hashlib.sha256(("cluster-result:" + run_id + ":" + name).encode()).hexdigest()[:24]
 
     def collect(self, identifier, names=None):
         """Recover bounded terminal-run files; this never submits or runs a job."""
@@ -1619,12 +1680,11 @@ print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':presen
                 results.mkdir(exist_ok=True)
                 destination = results/collection_id
                 self._local_directory(destination, results)
-                existing = {a["id"]:a for a in self.store.list("artifact")}
                 artifacts, files = [], []
                 for name, meta in sorted(observed.items()):
-                    asset_id = hashlib.sha256(("cluster-result:"+run["id"]+":"+name).encode()).hexdigest()[:24]
-                    old = existing.get(asset_id)
-                    if old:
+                    asset_id = self._result_asset_id(run["id"], name)
+                    if self.store.db_exists("artifact", asset_id):
+                        old = self.store.get("artifact", asset_id)
                         if old.get("run_id") != run["id"] or old.get("sha256") != meta["sha256"] or old.get("size") != meta["size"]:
                             raise ValueError("Collected artifact content conflicts with its recorded identity")
                         file = self._local_directory(old["path"], results)
@@ -1639,24 +1699,35 @@ print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':presen
                                                 "scientific_validation":run.get("scientific_validation", {"status":"not_run"})}}
                     artifacts.append(artifact)
                     files.append({"name":name, "size":meta["size"], "sha256":meta["sha256"], "artifact_id":asset_id})
-                previous = next((m for m in self.store.list("cluster-collection") if m["id"] == collection_id), None)
-                record = previous or {"id":collection_id, "run_id":run["id"], "project_id":run["project_id"], "cluster_id":run["cluster_id"],
-                                      "files":files, "missing":missing, "created_at":time.time(), "transfer_status":"passed", "scope":"hash-verified file retrieval only"}
-                atomic_json(staging/"collection.json", record)
+                previous = self.store.get("cluster-collection", collection_id) if self.store.db_exists("cluster-collection", collection_id) else None
+                manifest_fields = {
+                    "id": collection_id, "run_id": run["id"], "project_id": run["project_id"], "cluster_id": run["cluster_id"],
+                    "files": files, "missing": missing, "transfer_status": "passed", "scope": "hash-verified file retrieval only",
+                }
                 if destination.exists():
                     for name, meta in observed.items():
                         file = self._local_directory(destination/name, destination)
                         if not file.is_file() or file.stat().st_size != meta["size"] or digest(file) != meta["sha256"]:
                             raise ValueError("Existing collection differs; refusing to overwrite")
-                    if not (destination/"collection.json").is_file() or json.loads((destination/"collection.json").read_text("utf8")) != record:
+                    path = self._local_directory(destination / "collection.json", destination)
+                    if not path.is_file():
                         raise ValueError("Existing collection manifest differs")
-                    shutil.rmtree(staging)
+                    record = json.loads(path.read_text("utf8"))
+                    if previous is None:
+                        # A worker may have published the files before the database commit.
+                        created_at = record.get("created_at") if isinstance(record, dict) else None
+                        if (type(created_at) not in (int, float) or not -math.inf < created_at < math.inf
+                                or record != {**manifest_fields, "created_at": created_at}):
+                            raise ValueError("Existing collection manifest differs")
+                    elif record != previous:
+                        raise ValueError("Existing collection manifest differs")
                 else:
+                    record = previous or {**manifest_fields, "created_at": time.time()}
+                    atomic_json(staging / "collection.json", record)
                     os.rename(staging, destination)
-                for artifact in artifacts:
-                    self.store.put("artifact", artifact)
-                self.store.put("cluster-collection", record)
-                self.save(latest, collection_ids=sorted(set(latest.get("collection_ids", [])) | {collection_id}))
+                related = [("artifact", artifact) for artifact in artifacts]
+                related.append(("cluster-collection", record))
+                self.save(latest, related=related, collection_ids=sorted(set(latest.get("collection_ids", [])) | {collection_id}))
                 collected = {"run":identifier, "manifest":record, "files":artifacts, "artifacts":artifacts}
             if optional and (run.get('bound_invocation') or {}).get('version',{}).get('magus_trainer'):
                 from studio_worker.tools.magus_frames import collected_training
@@ -1670,11 +1741,10 @@ print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':presen
             if staging.exists():
                 shutil.rmtree(staging)
 
-    def result_frame(self, identifier, name, frame):
+    def result_frame(self, identifier, name, frame, *, project_id=None, cluster_id=None):
         from studio_worker.tools import magus_frames as frames
         from studio_worker.infrastructure.util import stable_file_snapshot
-        run = self.raw(identifier)
-        self.allowed(run['project_id'], run['cluster_id'])
+        run = self._result_run(identifier, project_id, cluster_id)
         from studio_worker.tools.magus_external import collection as external_outputs
         from studio_worker.tools.magus_stage_plan import collection as stage_outputs
         from studio_worker.tools.magus_mtp_shared import collection as shared_outputs
@@ -1718,16 +1788,47 @@ print('__STUDIO_JSON__'+json.dumps({'text':text,'offset':offset,'present':presen
             models.append({k:model[k] for k in ('calculator','model','sha256')})
         return {'run':identifier,'name':name,'sha256':traj['sha256'],'models':models,'structure':structure}
 
-    def result_file(self, identifier, name):
-        run=self.raw(identifier);self.allowed(run["project_id"],run["cluster_id"])
-        assets=[a for a in self.store.list("artifact") if a.get("run_id")==identifier and a.get("kind")=="cluster-result" and a["name"]==name]
-        if not assets:raise ValueError("Collect the selected recorded result first")
-        asset=assets[0];root=Path(run["directory"])/"results";target=contained(asset["path"],[root])
-        if not target.is_file() or target.is_symlink() or digest(target)!=asset["sha256"]:raise ValueError("Collected result changed")
+    def _result_run(self, identifier, project_id, cluster_id):
+        run = self.raw(identifier)
+        self.allowed(run["project_id"], run["cluster_id"])
+        if (run["id"] != identifier or project_id is not None and project_id != run["project_id"]
+                or cluster_id is not None and cluster_id != run["cluster_id"]):
+            raise PermissionError("Collected results belong to a different run, project or cluster")
+        return run
+
+    def list_results(self, identifier, project_id, cluster_id):
+        with self.store.lock:
+            run = self._result_run(identifier, project_id, cluster_id)
+            scope = {"run_id": identifier, "project_id": run["project_id"], "cluster_id": run["cluster_id"]}
+            files = {}
+            for collection_id in run.get("collection_ids", []):
+                record = self.store.get("cluster-collection", collection_id)
+                if record["id"] != collection_id or any(record.get(key) != value for key, value in scope.items()):
+                    raise ValueError("Collection receipt differs from the selected run, project or cluster")
+                for entry in record["files"]:
+                    name = entry["name"]
+                    item = {"id": entry["artifact_id"], "name": name, "size": entry["size"], "sha256": entry["sha256"]}
+                    if item["id"] != self._result_asset_id(identifier, name) or name in files and files[name] != item:
+                        raise ValueError("Collection receipts disagree about the selected run's artifact")
+                    files[name] = item
+            return {**scope, "files": [files[name] for name in sorted(files)]}
+
+    def result_file(self, identifier, name, *, project_id=None, cluster_id=None):
+        run = self._result_run(identifier, project_id, cluster_id)
+        self.service.input_name(name)
+        asset_id = self._result_asset_id(identifier, name)
+        try:
+            asset = self.store.get("artifact", asset_id)
+        except ValueError as error:
+            raise ValueError("Collect the selected recorded result first") from error
+        if (asset["id"] != asset_id or asset.get("kind") != "cluster-result" or asset.get("name") != name
+                or asset.get("run_id") != identifier or asset.get("project_id") != run["project_id"]):
+            raise ValueError("Collected artifact differs from the selected run")
+        root=Path(run["directory"])/"results";target=contained(asset["path"],[root])
+        data = _preview_asset(target, asset, "Collected result changed")
         result={"name":name,"size":asset["size"],"sha256":asset["sha256"],"artifact_id":asset["id"]}
-        if asset["size"]>2*1024*1024:return {**result,"preview_available":False,"reason":"Result exceeds text preview bound"}
-        data=target.read_bytes()
-        if hashlib.sha256(data).hexdigest()!=asset["sha256"]:raise ValueError("Collected result changed while reading")
+        if data is None:
+            return {**result,"preview_available":False,"reason":"Result exceeds text preview bound"}
         try:
             if b"\0" in data:raise UnicodeError()
             text=data.decode("utf8")
@@ -1765,23 +1866,18 @@ print('__STUDIO_JSON__'+json.dumps(out))
         if now - self.last_poll < 15:
             return
         self.last_poll = now
-        runs = self.store.list("cluster-run")
-        active = {r["id"] for r in runs if r["status"] in ("queued", "running", "unknown") and
-                  not (r.get("managed_child") or r.get("managed_schedule_parent"))}
+        runs = self.store.objects_by_status("cluster-run", "queued", "running", "unknown")
+        active = [r["id"] for r in runs if not (r.get("managed_child") or r.get("managed_schedule_parent"))]
+        active_ids = set(active)
         for identifier in list(self._next_poll):
-            if identifier not in active:
+            if identifier not in active_ids:
                 self._next_poll.pop(identifier, None)
                 self._unknown_backoff.pop(identifier, None)
-        for r in runs:
-            status = r["status"]
-            if r.get("managed_child") or r.get("managed_schedule_parent"):
-                continue
-            if status not in ("queued", "running", "unknown"):
-                continue
-            if now < self._next_poll.get(r["id"], 0):
+        for identifier in active:
+            if now < self._next_poll.get(identifier, 0):
                 continue
             try:
-                observed = self.poll(r["id"])
+                observed = self.poll(identifier)
                 state = observed.get("status") if isinstance(observed, dict) else None
             except Exception:
                 state = "unknown"
@@ -1789,8 +1885,8 @@ print('__STUDIO_JSON__'+json.dumps(out))
             # reset as soon as a poll produces a real state again.
             delay = 15
             if state == "unknown":
-                delay = min(300, self._unknown_backoff.get(r["id"], 15) * 2)
-                self._unknown_backoff[r["id"]] = delay
+                delay = min(300, self._unknown_backoff.get(identifier, 15) * 2)
+                self._unknown_backoff[identifier] = delay
             else:
-                self._unknown_backoff.pop(r["id"], None)
-            self._next_poll[r["id"]] = time.time() + delay
+                self._unknown_backoff.pop(identifier, None)
+            self._next_poll[identifier] = time.time() + delay

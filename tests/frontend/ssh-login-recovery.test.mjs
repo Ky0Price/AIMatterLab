@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import ts from 'typescript';
 import {sshUiHarness} from '../helpers/ssh-ui-hooks.mjs';
 import {createManagedComputeResources} from '../../backend/main/compute/managed-compute-resources.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const file=new URL('../../frontend/features/terminal/SshConnectionPanel.tsx',import.meta.url);
 const pending={schemaVersion:2,connectionId:'connection',profileId:'profile',profileVersion:1,loginRequestId:'request',status:'authenticating',authentication:'pending',capabilities:{multiplex:true},terminalSessionIds:[],serviceIds:[],revision:1};
 const shell={sessionId:'shell',connectionId:'connection',resource:{kind:'ssh-connection',connectionId:'connection',profileId:'profile',profileVersion:1},name:'Original shell',owner:'human',ownerEpoch:1,alive:true};
@@ -42,12 +43,86 @@ test('a delayed open receipt is recovered by request and saved profile, includin
   assert.deepEqual(authorizationCalls(h),[]);
  }finally{h.unmount();}
 });
+
+test('99b5ba94: recovering an existing SSH login rejects mismatched request and profile receipts before reopening any shell', () => checkGenerated(async ({integer,pick,index})=>{
+ const f=fixture({open:()=>{throw Error('terminal_open_unknown');}}),{h}=f;
+ try{
+  await h.flush();const before=f.postCount(),foreignCount=integer(1,5);
+  for(let i=0;i<foreignCount;i++){
+   const patch=pick([{loginRequestId:`foreign-${index}-${i}`},{profileVersion:2+i},{profileId:`profile-${index}-${i}`}]);
+   f.setStatus({connection:{...pending,...patch}});await h.tick(2000);
+   assert(h.id('ssh-login-retry'));
+   assert.equal(f.postCount(),before);
+  }
+  f.setStatus({connection:pending});await h.tick(2000);
+  assert(h.find(n=>n.type?.name==='ChannelTerminal'&&n.props.connection.connectionId===pending.connectionId));
+  assert.equal(h.calls.filter(call=>call.method==='compute.sshConnection.open').length,1);
+  assert(f.postCount()<=before+1);
+  assert(h.calls.filter(call=>call.method==='compute.sshConnection.completeLogin').every(call=>call.data.connectionId===pending.connectionId&&call.data.requestId===pending.loginRequestId));
+  assert.deepEqual(authorizationCalls(h),[]);
+ }finally{h.unmount();}
+}));
 test('failure before a connection ID exposes an explicit retry with the original request ID',async()=>{
  let calls=0;const f=fixture({open:data=>{assert.equal(data.requestId,'request');if(++calls===1)throw Error('terminal_start_failed');return pending;}}),{h}=f;
  try{
   await h.flush();assert.equal(h.id('ssh-connection-status').props.children,'失败');assert.equal(h.id('ssh-error-code').props.children,'terminal_start_failed');
   await h.tick(2000);assert.equal(calls,1);h.click('ssh-login-retry');await h.flush();assert.equal(calls,2);
   assert.equal(h.id('ssh-connection-status').props.children,'正在认证');assert(!h.find(n=>n.props?.['data-testid']==='ssh-error-code'));assert.deepEqual(authorizationCalls(h),[]);
+ }finally{h.unmount();}
+});
+test('56254b1c: managed login diagnostics distinguish the initiating action from its exact explicit retry',()=>checkGenerated(async ({integer,index})=>{
+ let opens=0;
+ const requestId=`login-${index}-${integer(10,9999)}`,code='terminal_start_failed';
+ const f=fixture({props:{request:{nonce:requestId,profileId:'profile',version:1,operationId:'compute.profile-connect'}},
+  open:()=>{if(++opens===1)throw Error(`${code} fixture-private-${index}`);
+   return {...pending,loginRequestId:requestId,status:'unavailable',error:{code:'ssh_master_unavailable'}};}}),{h}=f;
+ try{
+  await h.flush();for(let i=0,count=integer(1,3);i<count;i++)await h.tick(2000);
+  const diagnostics=()=>h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data);
+  assert.deepEqual(diagnostics(),[{edgeId:'compute.profile-connect',message:code}]);
+  h.click('ssh-login-retry');await h.flush();
+  assert.deepEqual(diagnostics(),[{edgeId:'compute.profile-connect',message:code},{edgeId:'terminal.ssh-retry',message:'ssh_master_unavailable'}]);
+  assert.match(h.id('ssh-error-operation').props.children,/@terminal\.ssh-retry$/);
+  const writes=h.calls.filter(call=>call.method==='compute.sshConnection.open');
+  assert.deepEqual(writes.map(call=>call.data.requestId),[requestId,requestId]);
+  assert(writes.every(call=>!Object.hasOwn(call.data,'operationId')));
+  assert.deepEqual(authorizationCalls(h),[]);
+ }finally{h.unmount();}
+}));
+
+test('the initiating managed SSH action and explicit retry have different edge IDs',async()=>{
+ let opens=0;
+ const f=fixture({props:{request:{nonce:'request',profileId:'profile',version:1,operationId:'compute.profile-connect'}},
+  open:()=>{if(++opens===1)throw Error('terminal_start_failed PRIVATE_START_DETAIL');
+   return {...pending,status:'unavailable',error:{code:'ssh_master_unavailable'}};}}),{h}=f;
+ try{
+  await h.flush();await h.tick(2000);
+  assert.match(h.id('ssh-error-operation').props.children,/@compute\.profile-connect$/);
+  assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),[
+   {edgeId:'compute.profile-connect',message:'terminal_start_failed'}
+  ]);
+  h.click('ssh-login-retry');await h.flush();
+  assert.match(h.id('ssh-error-operation').props.children,/@terminal\.ssh-retry$/);
+  assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),[
+   {edgeId:'compute.profile-connect',message:'terminal_start_failed'},
+   {edgeId:'terminal.ssh-retry',message:'ssh_master_unavailable'}
+  ]);
+  assert(h.calls.filter(call=>call.method==='compute.sshConnection.open').every(call=>!Object.hasOwn(call.data,'operationId')));
+ }finally{h.unmount();}
+});
+test('explicit SSH authentication confirmation records its safe code and leaves polling unscoped',async()=>{
+ const manual={...pending,capabilities:{...pending.capabilities,manualHandoff:true}};
+ const f=fixture({open:()=>manual,complete:()=>{throw Error('ssh_authentication_unconfirmed PRIVATE_AUTHENTICATION_TEXT');},
+  status:()=>({connection:manual,login:{status:'waiting_authentication'}})}),{h}=f;
+ try{
+  await h.flush();await h.tick(700);
+  assert(!h.calls.some(call=>call.method==='diagnostics.frontendError'));
+  h.click('ssh-publish-resource');await h.flush();
+  assert.match(h.id('ssh-error-operation').props.children,/@terminal\.ssh-confirm-login$/);
+  await h.tick(700);
+  assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),[
+   {edgeId:'terminal.ssh-confirm-login',message:'ssh_authentication_unconfirmed'}
+  ]);
  }finally{h.unmount();}
 });
 test('an unknown completion is observed read-only and its late exact shell is adopted without another SSH request',async()=>{
@@ -142,6 +217,21 @@ test('a control timeout offers continuation on the original login while a proved
   assert(!rejected.h.find(node=>node.props?.['data-testid']==='ssh-login-continue'));
  }finally{rejected.h.unmount();}
 });
+
+test('819c94d2: an observed terminal exit keeps the original auth transcript but never treats it as a live login',()=>checkGenerated(async ({integer,index})=>{
+ const failed={...pending,revision:integer(2,250),status:'unavailable',authentication:'lost',retainedAuthOutput:true,error:{code:'ssh_master_unavailable'}};
+ const {h,postCount}=fixture({open:()=>failed});
+ try{
+  await h.flush();await h.tick(integer(1,3)*700);
+  const transcript=h.find(node=>node.type?.name==='ChannelTerminal');
+  assert.equal(transcript.props.connection.loginRequestId,pending.loginRequestId);
+  assert.equal(transcript.props.connection.revision,failed.revision);
+  assert.equal(transcript.props.connection.status,'unavailable');assert.equal(transcript.props.shell,undefined);
+  assert.equal(h.id('ssh-error-code').props.children,failed.error.code);
+  assert(h.id('ssh-login-retry'));assert(!h.find(node=>node.props?.['data-testid']==='ssh-login-continue'));
+  assert.equal(postCount(),0);assert.deepEqual(authorizationCalls(h),[]);
+ }finally{h.unmount();}
+}));
 test('a publish failure retains the exact human shell and can be retried without repeating login',async()=>{
  let attempts=0;const f=fixture({complete:()=>complete,publish:()=>{if(++attempts===1)throw Error('compute_resource_context_changed');return published;}}),{h}=f;
  try{

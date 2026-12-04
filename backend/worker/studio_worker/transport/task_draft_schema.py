@@ -36,6 +36,7 @@ TASK_DRAFT_SCHEMA = json.loads(r'''{
                   "type": {"type": "string", "enum": ["text", "number", "integer", "boolean", "file", "files", "list", "object", "select", "multiline"]},
                   "required": {"type": "boolean"},
                   "advanced": {"type": "boolean"},
+                  "reference_only": {"type": "boolean", "description": "For file or files fields. True is allowed only for dot-path keys under provenance.* or references.* and keeps the field available without automatically adding the file to the execution input list. False keeps ordinary input behavior."},
                   "default": {"type": ["string", "number", "boolean", "null"]},
                   "default_source": {"type": "string", "maxLength": 2000},
                   "unit": {"type": "string", "maxLength": 40},

@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {spawnCli as nativeSpawnCli,prepareProfile,providerRuntime} from '../../../desktop/platform/provider-runtime.mjs';
 
 const PROVIDERS=['kimi','qwen'];
+const QWEN_PTY_VERSIONS=['1.2.0-beta.10','1.2.0-beta.14'];
 const DEFAULT_LOCK=fileURLToPath(new URL('../../../contracts/agent/cli-runtime-lock.json',import.meta.url));
 const validProvider=value=>{if(!PROVIDERS.includes(value))throw Error('cli_runtime_invalid_provider');return value;};
 const inside=(root,file)=>{const rel=path.relative(root,file);return rel!==''&&rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel);};
@@ -228,11 +229,17 @@ export function createCliRuntimeManager({root,settings=()=>({}),fetchApi=globalT
     for(let index=0;index<packages.length;index+=3){const settled=await Promise.allSettled(packages.slice(index,index+3).map((name,offset)=>download(name,index+offset)));const failed=settled.find(value=>value.status==='rejected');if(failed)throw failed.reason;}
     signal.throwIfAborted();
     if(provider==='qwen'&&dependencyRoot){
+     const ptyVersions=new Set();
      for(const name of ['@lydell/node-pty','@lydell/node-pty-'+platform+'-'+arch]){
       const source=path.join(dependencyRoot,'node_modules',name);unlinkedParents(source);
-      const pkg=JSON.parse(await fs.promises.readFile(path.join(source,'package.json'),'utf8'));if(pkg.name!==name||pkg.version!=='1.2.0-beta.10')throw Error('cli_runtime_pty_incompatible');
-      await fs.promises.cp(source,path.join(runtime,'node_modules',name),{recursive:true,filter:source=>!source.endsWith('.pdb')&&!source.endsWith('.map')});
+      const destination=path.join(runtime,'node_modules',name);
+      await fs.promises.cp(source,destination,{recursive:true,filter:source=>!source.endsWith('.pdb')&&!source.endsWith('.map')});
+      const manifest=path.join(destination,'package.json');unlinkedParents(manifest);
+      const pkg=JSON.parse(await fs.promises.readFile(manifest,'utf8'));
+      if(pkg.name!==name||!QWEN_PTY_VERSIONS.includes(pkg.version))throw Error('cli_runtime_pty_incompatible');
+      ptyVersions.add(pkg.version);
      }
+     if(ptyVersions.size!==1)throw Error('cli_runtime_pty_incompatible');
     }
     progress('checking',{receivedBytes:received,packageIndex:completed,packageCount:packages.length});
     const executable=path.join(runtime,'node_modules',record.package,record.entry),readiness=await candidate(provider,executable,'managed',signal);signal.throwIfAborted();if(readiness.status!=='ready')throw Object.assign(Error(readiness.message),{readiness});

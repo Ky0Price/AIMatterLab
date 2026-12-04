@@ -1,3 +1,4 @@
+import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 export async function frontendUiFollowupCases({check,out}){
@@ -98,18 +99,49 @@ export async function frontendUiFollowupCases({check,out}){
   });
   const guide=page.getByTestId('setup-assistant'),spot=page.getByTestId('guide-spotlight');
   await page.waitForFunction(()=>window.__test.calls.some(c=>c.method==='worker.request'&&c.data.target==='/api/runs'));
-  await guide.getByRole('button',{name:'配置我的第一个科学工具'}).click();
   await guide.getByRole('button',{name:'登记已有环境'}).click();
   await page.waitForFunction(()=>document.querySelector('.guide-spotlight[data-ready="true"]')?.dataset.target==='discover');
   await spot.getByRole('button').press('Space');await spot.waitFor({state:'detached'});
   assert.equal(await page.getByTestId('discover-compute').evaluate(el=>el===document.activeElement),true);
   await page.getByTestId('setup-lesson').click();
-  await guide.getByRole('button',{name:/跟着示例走一遍/}).click();
-  await guide.getByRole('button',{name:'查看结果',exact:true}).click();
+  const tour=guide.locator('.setup-tour-start');
+  await tour.focus();
+  const headerTop=await tour.evaluate(el=>el.getBoundingClientRect().top);
+  const edge=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
+  await edge('setup.ready','setup.tour.assets','跟着示例走一遍',async()=>{
+   await tour.press('Enter');await guide.getByRole('tablist').waitFor();
+  });
+  assert.equal(await tour.getAttribute('aria-expanded'),'true');
+  assert.equal(await tour.evaluate(el=>el===document.activeElement),true);
+  assert(Math.abs(await tour.evaluate(el=>el.getBoundingClientRect().top)-headerTop)<=1);
+  await edge('setup.tour.assets','setup.ready','收起示例',async()=>{
+   await tour.press('Space');await guide.getByRole('tablist').waitFor({state:'detached'});
+  });
+  assert.equal(await tour.getAttribute('aria-expanded'),'false');
+  await tour.press('Enter');
+  await tour.press('Tab');
+  const first=guide.getByRole('tab',{name:'导入结构'}),last=guide.getByRole('tab',{name:'查看结果'});
+  assert.equal(await first.evaluate(el=>el===document.activeElement),true);
+  await edge('setup.tour.assets','setup.tour.assets','方向键 / Home / End',()=>first.press('End'));
+  assert.equal(await first.getAttribute('aria-selected'),'true');
+  assert.equal(await last.evaluate(el=>el===document.activeElement),true);
+  await edge('setup.tour.assets','setup.tour.runs','查看结果',async()=>{
+   await last.press('Enter');await guide.getByRole('tabpanel',{name:'查看结果'}).waitFor();
+  });
+  const tourSteps=[['assets','导入结构'],['tour-goal','描述目标'],['review-workflow','核对流程'],['preview-deployment','预览部署'],['runs','查看结果']];
+  let previous='setup.tour.runs';
+  for(const [id,label] of tourSteps){
+   const to='setup.tour.'+id;
+   await edge(previous,to,label,async()=>{
+    await guide.getByRole('tab',{name:label,exact:true}).click();await guide.getByRole('tabpanel',{name:label,exact:true}).waitFor();
+   });
+   previous=to;
+  }
   await guide.getByRole('button',{name:'打开运行记录'}).click();
   await page.waitForFunction(()=>document.querySelector('.guide-spotlight[data-ready="true"]')?.dataset.target==='run-record');
   await spot.getByRole('button').click();
   assert.equal(await page.locator('.job-record-open').first().evaluate(el=>el===document.activeElement),true);
+  await captureState(page,'setup.lesson.runs','示例已跳到运行记录，当前焦点位于具体作业行');
   const calls=await page.evaluate(()=>window.__test.calls);
   assert.deepEqual(calls.filter(c=>c.method==='compute.setup'||c.method==='task.execute'),[]);
   // Loading the registered environment reads its existing check with POST /api/runtime-guide.
@@ -122,7 +154,7 @@ export async function frontendUiFollowupCases({check,out}){
    await page.emulateMedia({reducedMotion:preference});
    await app(page);
    const group=page.locator('.conversation-project').filter({hasText:'metad'}),summary=group.locator('summary');
-   const duration=await group.evaluate(el=>getComputedStyle(el,'::details-content').transitionDuration);
+   const duration=await summary.locator('.aml-disclosure-arrow').evaluate(el=>getComputedStyle(el).transitionDuration);
    assert.equal(parseFloat(duration)>0,!reduced);
    await summary.press('Enter');await page.waitForFunction(()=>!document.querySelector('.conversation-project').open);
    await summary.press('Space');await group.getByText('Keep this chat',{exact:true}).waitFor();

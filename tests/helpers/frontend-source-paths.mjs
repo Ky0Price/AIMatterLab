@@ -1,94 +1,20 @@
-// Test-only source lookup. Every entry points to the actual production owner.
-const sources={
-  "agent.ts": "frontend/api/agent.ts",
-  "consumer-artifact-client.ts": "frontend/api/consumer-artifact-client.ts",
-  "consumer-stage-client.ts": "frontend/api/consumer-stage-client.ts",
-  "deployment-client.ts": "frontend/api/deployment-client.ts",
-  "diagnostics.ts": "frontend/api/diagnostics.ts",
-  "local-review-client.ts": "frontend/api/local-review-client.ts",
-  "studio.ts": "frontend/api/studio.ts",
-  "task-stage-client.ts": "frontend/api/task-stage-client.ts",
-  "tool-workflows.ts": "frontend/api/tool-workflows.ts",
-  "tools.ts": "frontend/api/tools.ts",
-  "worker.ts": "frontend/api/worker.ts",
-  "App.tsx": "frontend/app/App.tsx",
-  "main.tsx": "frontend/app/main.tsx",
-  "vite-env.d.ts": "frontend/app/vite-env.d.ts",
-  "workspace-navigation.mjs": "frontend/app/workspace-navigation.mjs",
-  "workspace-shell.mjs": "frontend/app/workspace-shell.mjs",
-  "MaterialsProject.tsx": "frontend/features/assets/MaterialsProject.tsx",
-  "StructureBuilder.tsx": "frontend/features/assets/StructureBuilder.tsx",
-  "ClusterPage.tsx": "frontend/features/cluster/ClusterPage.tsx",
-  "ClusterQueueSettings.tsx": "frontend/features/cluster/ClusterQueueSettings.tsx",
-  "MagusMatterSim.tsx": "frontend/features/tools/MagusMatterSim.tsx",
-  "ClusterResults.tsx": "frontend/features/cluster/ClusterResults.tsx",
-  "SshConnectionGuide.tsx": "frontend/features/cluster/SshConnectionGuide.tsx",
-  "ComputeConnectionChooser.tsx": "frontend/features/compute/ComputeConnectionChooser.tsx",
-  "ComputeConnectionGuide.tsx": "frontend/features/compute/ComputeConnectionGuide.tsx",
-  "ComputeEnvironments.tsx": "frontend/features/compute/ComputeEnvironments.tsx",
-  "project-setup-defaults.mjs": "frontend/features/compute/project-setup-defaults.mjs",
-  "ProjectAuthorizationForm.tsx": "frontend/features/compute/ProjectAuthorizationForm.tsx",
-  "QueueChoices.tsx": "frontend/features/compute/QueueChoices.tsx",
-  "agent-types.ts": "frontend/features/conversations/agent-types.ts",
-  "Agent.tsx": "frontend/features/conversations/Agent.tsx",
-  "ConversationCommands.tsx": "frontend/features/conversations/ConversationCommands.tsx",
-  "MessageText.tsx": "frontend/features/conversations/MessageText.tsx",
-  "selection-preference.ts": "frontend/features/conversations/selection-preference.ts",
-  "ToolActivity.tsx": "frontend/features/conversations/ToolActivity.tsx",
-  "useConversationSelection.ts": "frontend/features/conversations/useConversationSelection.ts",
-  "custom-cv-contract.ts": "frontend/features/custom-cv/custom-cv-contract.ts",
-  "custom-cv-state.ts": "frontend/features/custom-cv/custom-cv-state.ts",
-  "custom-cv-types.ts": "frontend/features/custom-cv/custom-cv-types.ts",
-  "CustomCvLibrary.tsx": "frontend/features/custom-cv/CustomCvLibrary.tsx",
-  "CustomCvNumericScope.tsx": "frontend/features/custom-cv/CustomCvNumericScope.tsx",
-  "CustomCvTaskController.tsx": "frontend/features/custom-cv/CustomCvTaskController.tsx",
-  "CustomCvWorkbench.tsx": "frontend/features/custom-cv/CustomCvWorkbench.tsx",
-  "DiagnosticNotice.tsx": "frontend/features/diagnostics/DiagnosticNotice.tsx",
-  "WorkbenchImageCommand.tsx": "frontend/features/diagnostics/WorkbenchImageCommand.tsx",
-  "CompositionAssetImport.ts": "frontend/features/pygas/CompositionAssetImport.ts",
-  "pygas-composer-state.ts": "frontend/features/pygas/pygas-composer-state.ts",
-  "pygas-composer-types.ts": "frontend/features/pygas/pygas-composer-types.ts",
-  "pygas-local-draft.ts": "frontend/features/pygas/pygas-local-draft.ts",
-  "pygas-reorder.ts": "frontend/features/pygas/pygas-reorder.ts",
-  "PygasComposer.tsx": "frontend/features/pygas/PygasComposer.tsx",
-  "PygasFrameworkControls.tsx": "frontend/features/pygas/PygasFrameworkControls.tsx",
-  "PygasSettings.tsx": "frontend/features/pygas/PygasSettings.tsx",
-  "PygasStructuredValue.tsx": "frontend/features/pygas/PygasStructuredValue.tsx",
-  "PygasTaskComposer.tsx": "frontend/features/pygas/PygasTaskComposer.tsx",
-  "JobsPage.tsx": "frontend/features/runs/JobsPage.tsx",
-  "RunDetail.tsx": "frontend/features/runs/RunDetail.tsx",
-  "RunReview.tsx": "frontend/features/runs/RunReview.tsx",
-  "AccountCenter.tsx": "frontend/features/settings/AccountCenter.tsx",
-  "ProviderLogin.tsx": "frontend/features/settings/ProviderLogin.tsx",
-  "SettingsPage.tsx": "frontend/features/settings/SettingsPage.tsx",
-  "SharedTerminalPanel.tsx": "frontend/features/terminal/SharedTerminalPanel.tsx",
-  "SkillsWorkbench.tsx": "frontend/features/tools/SkillsWorkbench.tsx",
-  "ToolPackagesPanel.tsx": "frontend/features/tools/ToolPackagesPanel.tsx",
-  "useToolPackages.ts": "frontend/features/tools/useToolPackages.ts",
-  "AgentTaskPage.tsx": "frontend/features/workflows/AgentTaskPage.tsx",
-  "ConsumerArtifactPicker.tsx": "frontend/features/workflows/ConsumerArtifactPicker.tsx",
-  "ConsumerStageEditor.tsx": "frontend/features/workflows/ConsumerStageEditor.tsx",
-  "ConsumerTargetReview.tsx": "frontend/features/workflows/ConsumerTargetReview.tsx",
-  "DeploymentPanel.tsx": "frontend/features/workflows/DeploymentPanel.tsx",
-  "LocalInputReview.tsx": "frontend/features/workflows/LocalInputReview.tsx",
-  "TaskStageEditor.tsx": "frontend/features/workflows/TaskStageEditor.tsx",
-  "ToolWorkflowsPanel.tsx": "frontend/features/workflows/ToolWorkflowsPanel.tsx",
-  "useConsumerTargetStatus.ts": "frontend/features/workflows/useConsumerTargetStatus.ts",
-  "useDeploymentContext.ts": "frontend/features/workflows/useDeploymentContext.ts",
-  "useLocalReviewStatus.ts": "frontend/features/workflows/useLocalReviewStatus.ts",
-  "useToolWorkflowNavigation.ts": "frontend/features/workflows/useToolWorkflowNavigation.ts",
-  "useToolWorkflows.ts": "frontend/features/workflows/useToolWorkflows.ts",
-  "Workflows.tsx": "frontend/features/workflows/Workflows.tsx",
-  "WorkspacePanel.tsx": "frontend/features/workflows/WorkspacePanel.tsx",
-  "Dialogs.tsx": "frontend/ui/Dialogs.tsx",
-  "i18n.ts": "frontend/ui/i18n.ts",
-  "ModuleIcon.tsx": "frontend/ui/ModuleIcon.tsx",
-  "PaneDivider.tsx": "frontend/ui/PaneDivider.tsx",
-  "ParameterFields.tsx": "frontend/ui/ParameterFields.tsx",
-  "engines.ts": "frontend/ui/presentation/engines.ts",
-  "paths.ts": "frontend/ui/presentation/paths.ts",
-  "Tooltip.tsx": "frontend/ui/Tooltip.tsx",
-  "ViewBoundary.tsx": "frontend/ui/ViewBoundary.tsx",
-  "widgets.tsx": "frontend/ui/widgets.tsx"
-};
-export function frontendSource(name){const file=sources[name];if(!file)throw Error('Unknown frontend source '+name);return new URL('../../'+file,import.meta.url);}
+import {readdirSync} from 'node:fs';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+const root = new URL('../../frontend/', import.meta.url);
+const sources = new Map();
+
+for (const file of readdirSync(root, {recursive:true, withFileTypes:true})) {
+ if (!file.isFile() || !/\.(?:mjs|ts|tsx)$/.test(file.name)) continue;
+ const files = sources.get(file.name) ?? [];
+ files.push(path.join(file.parentPath, file.name));
+ sources.set(file.name, files);
+}
+
+export function frontendSource(name) {
+ const files = sources.get(name);
+ if (!files) throw Error('Unknown frontend source '+name);
+ if (files.length !== 1) throw Error('Ambiguous frontend source '+name);
+ return pathToFileURL(files[0]);
+}

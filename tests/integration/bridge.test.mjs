@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -76,3 +77,27 @@ test('Account-first connections rebind tools and coalesce concurrent starts with
  await assert.rejects(bridge.start('fixture',{...worker,url:'http://127.0.0.1:2'}),/Stop/);assert.equal(kills,1);
  bridge.receive({method:'turn/completed',params:{threadId:'t',turn:{id:'turn-1'}}});const changed=bridge.start('fixture',{...worker,url:'http://127.0.0.1:2'});release();await changed;assert.equal(launches,3);bridge.close();
 });
+
+test('6ae1ac0d: the same observed scientific tool endpoint coalesces reconnects and an active turn fences endpoint changes',()=>checkGenerated(async ({integer,index})=>{
+ const bridge=new CodexBridge(),launches=[],killed=[];
+ bridge.launch=async(executable,worker)=>{
+  const session=launches.push({executable,url:worker?.url});
+  await new Promise(setImmediate);
+  bridge.process={stdin:{},kill:()=>killed.push(session)};
+  return bridge.info={session};
+ };
+ const endpoint=port=>({url:`http://127.0.0.1:${port}`,tokens:{mcp:`isolated-${index}`}});
+ const port=integer(10_000,60_000),first=endpoint(port),second=endpoint(port+1),threadId=`chat-${index}`;
+ try{
+  assert.equal((await bridge.start('fake',null)).session,1);
+  const added=await Promise.all(Array.from({length:integer(2,10)},()=>bridge.start('fake',first)));
+  assert.deepEqual(added.map(value=>value.session),Array(added.length).fill(2));
+  assert.deepEqual(launches.map(row=>row.url),[undefined,first.url]);
+  bridge.receive({method:'turn/started',params:{threadId,turn:{id:`turn-${index}`}}});
+  await assert.rejects(bridge.start('fake',second),/Stop the current reply/);
+  assert.deepEqual(killed,[1]);
+  bridge.receive({method:'turn/completed',params:{threadId,turn:{id:`turn-${index}`}}});
+  assert.equal((await bridge.start('fake',second)).session,3);
+  assert.deepEqual(killed,[1,2]);
+ }finally{bridge.close();}
+}));

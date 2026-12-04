@@ -1,25 +1,16 @@
 """SchedulerMixin: implementation extracted from the legacy Service API."""
 from studio_worker.infrastructure.paths import WORKER_ROOT
-import base64
 from copy import deepcopy
-import io
-import zipfile
-import hashlib
 import json
 import os
-import re
 import secrets
-import shutil
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
-from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES, SCIENTIFIC, process_env, allocated_gpu, run_process_env
-from studio_worker.infrastructure.store import Store
-from studio_worker.compute.runtime_service import RuntimeServiceMixin
+from studio_worker.tools.adapters import allocated_gpu, run_process_env
 from studio_worker.compute.launch_protocol import LAUNCH_SCHEMA, has_launch_evidence, launch_digest, host_identity
-from studio_worker.infrastructure.util import alive, atomic_json, contained, digest, identity, leaf, run_json
+from studio_worker.infrastructure.util import alive, atomic_json, identity
 
 from studio_worker.tools import magus_adapter as magus
 
@@ -94,10 +85,11 @@ class SchedulerMixin:
                 self.verify_snapshot(run)
                 link = run.get("studio_workflow_binding") or {}
                 if link.get("schema_version")==2:
-                    from studio_worker.workspace.roadmap_execution import RoadmapContext, records, check_version, check_run, check_fresh_outputs
+                    from studio_worker.workspace.roadmap_execution import RoadmapContext, records, check_version, check_run, check_fresh_outputs, check_dispatch_inputs
                     state,snapshot,node,active = records(self,RoadmapContext(link["execution_id"],link["step_id"],self._tool_workflow_token))
                     check_version(self,snapshot,node)
                     check_run(self,state,node,active,run)
+                    check_dispatch_inputs(self,state,snapshot,node,active)
                     check_fresh_outputs(run,node)
                 directory = Path(run["directory"])
                 token = secrets.token_hex(24)
@@ -145,7 +137,19 @@ class SchedulerMixin:
                     current_project = self.store.get("project", current["project_id"])
                     if current_project.get("revision", 0) != project.get("revision", 0):
                         continue
+                    if current.get("local_purpose") == "compute":
+                        limits = current_project["policy"]["local_compute"]
+                        launch["local_compute"] = True
+                    if link.get('schema_version') == 2 and self.store.get('environment', current['environment_id']) != node['environment']:
+                        raise ValueError('Confirmed registered environment changed')
                     current_busy = self.store.runs_by_status("running", "unknown")
+                    if current.get("local_purpose") == "compute":
+                        occupied = [row for row in current_busy if row["project_id"] == current["project_id"]]
+                        # Unknown or pre-quota runs may still own the whole target.
+                        if any("local_resources" not in row for row in occupied) or any(
+                                sum(row["local_resources"][key] for row in occupied) + value > limits[key]
+                                for key, value in current["local_resources"].items()):
+                            continue
                     if ((allocated_gpu(current) is not None and any(allocated_gpu(value) == allocated_gpu(current) for value in current_busy)) or
                             sum(value["project_id"] == current["project_id"] for value in current_busy) + sum(
                                 value.get("project_id") == current["project_id"]
@@ -211,11 +215,14 @@ class SchedulerMixin:
             fingerprint = _receipt_fingerprint(receipt)
             try:
                 result = json.loads(receipt.read_text())
-                if not isinstance(result, dict) or "exit_code" not in result:
+                if (not isinstance(result, dict) or type(result.get("exit_code")) is not int or
+                        type(result.get("cancelled", False)) is not bool):
                     raise ValueError("Malformed run receipt")
                 expected_claim = run.get("launch_claim", {}).get("token")
                 if expected_claim and result.get("launch_claim") != expected_claim:
                     raise ValueError("Run receipt does not match its launch claim")
+                if result.get("local_allocation_cleanup") == "unknown":
+                    raise ValueError(result.get("reason") or "Local allocation cleanup is unconfirmed")
             except Exception as exc:
                 # Preserve the unreadable receipt as evidence and stop retrying the
                 # same corrupt bytes on every tick. A rewritten valid receipt is
@@ -236,7 +243,8 @@ class SchedulerMixin:
                     completion = {"status":"failed", "message":str(error)[:1000]}
                     state = "failed"
             with self.store.lock:
-                run = self.store.compare_update(run, status=state, exit=result, **({"output_validation":completion} if completion else {}))
+                run = self.store.compare_update(run, status=state, exit=result,
+                                                **({"output_validation":completion} if completion else {}), receipt_error=None, receipt_fingerprint=None, launch_error=None)
                 if run is None:
                     return  # A concurrent state/evidence change is observed next tick.
             process = self.processes.pop(run["id"], None)
@@ -296,12 +304,16 @@ class SchedulerMixin:
 
     def close(self):
         self.stop_event.set()
-        if hasattr(self,"roadmap_scheduler"):
-            self.roadmap_scheduler.join()
-        if hasattr(self,'cluster_monitor'):
-            self.cluster_monitor.join()  # Finish any reserved child operation before releasing this store's authority lock.
+        # Keep ownership until in-flight scheduling and observations have finished.
+        # Detached supervisors and submitted scheduler jobs retain their own lifetimes.
+        for name in ("scheduler", "cluster_monitor", "roadmap_scheduler"):
+            thread = getattr(self, name, None)
+            if thread is not None:
+                thread.join()
+        with self.store.lock:
+            setup_threads = list(getattr(self, "_resource_tool_workers", {}).values())
+        for thread in setup_threads:
+            thread.join()
         self.clusters.close()
-        if hasattr(self, "scheduler"):
-            self.scheduler.join(3)
         if hasattr(self, "authority_lock"):
             self.authority_lock.close()

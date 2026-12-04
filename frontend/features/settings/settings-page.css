@@ -215,7 +215,7 @@
   }
 
   .settings-layout .settings-footer {
-    bottom: 0;
+    position: static;
     padding: var(--space-4) var(--space-1) var(--space-1);
     margin-top: var(--space-5);
     justify-content: flex-end;

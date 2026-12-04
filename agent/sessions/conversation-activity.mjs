@@ -42,7 +42,19 @@ function toolOf(item,completed){
 /** Keeps durable read receipts and projects only live, scoped provider activity. */
 export function createConversationActivity({catalog,exists,publish=()=>{},terminalApproval=()=>null,now=Date.now,uuid=randomUUID}){
  const live=new Map();
- const receipts=new Map(catalog.list(conversationReceiptKind).filter(knownReceipt).map(row=>[key(row.provider,row.threadId),row]));
+ const receipts=new Map(),unread=new Map();
+ let nextReceiptOrder=0,orderedUnread;
+ function saveReceipt(id,value){
+  // Renewing a receipt retains its place even if the previous reply was read.
+  const entry={value,order:receipts.get(id)?.order??nextReceiptOrder++};
+  receipts.set(id,entry);
+  if(value.read)unread.delete(id);
+  else unread.set(id,entry);
+  orderedUnread=undefined;
+ }
+ for(const row of catalog.list(conversationReceiptKind)){
+  if(knownReceipt(row))saveReceipt(key(row.provider,row.threadId),row);
+ }
 
  function entry(provider,threadId){
   const id=key(provider,threadId);
@@ -52,6 +64,7 @@ export function createConversationActivity({catalog,exists,publish=()=>{},termin
  function forget(provider,threadId){
   const id=key(provider,threadId),removed=live.delete(id);
   if(receipts.delete(id)){
+   if(unread.delete(id))orderedUnread=undefined;
    try{catalog.remove(conversationReceiptKind,id);}catch{/* A removed chat cannot surface a saved receipt. */}
    publish();
   }
@@ -67,10 +80,20 @@ export function createConversationActivity({catalog,exists,publish=()=>{},termin
    if(!knownReceipt(row)||row.receiptId!==receiptId||row.read)return row;
    return catalog.put(conversationReceiptKind,id,{...row,read:true});
   });
-  if(knownReceipt(saved)&&(receipts.get(id)?.receiptId!==saved.receiptId||receipts.get(id)?.read!==saved.read)){
-   receipts.set(id,saved);publish();
+  const previous=receipts.get(id)?.value;
+  if(knownReceipt(saved)&&(previous?.receiptId!==saved.receiptId||previous?.read!==saved.read)){
+   saveReceipt(id,saved);publish();
   }
   return {acknowledged:knownReceipt(saved)&&saved.receiptId===receiptId&&saved.read};
+ }
+ function activeApproval(owner){
+  const approval=terminalApproval();
+  if(approval&&(!owner||approval.provider===owner.provider&&approval.threadId===owner.threadId)&&
+     knownOwner(approval.provider,approval.threadId)&&exists(approval.provider,approval.threadId)&&
+     identity(approval.approvalId)&&approval.expiresAt>now())return approval;
+ }
+ function terminalRequest(approval,turnId){
+  return {kind:'terminalApproval',requestId:approval.approvalId,at:approval.at,...turnId?{turnId}:{}};
  }
  function snapshot(){
   const rows=new Map();
@@ -85,22 +108,31 @@ export function createConversationActivity({catalog,exists,publish=()=>{},termin
    value.phase=row.phase;value.pending=[...row.pending.values()];
    if(row.turn)value.live={id:row.turn.id,...row.turn.plan?{plan:row.turn.plan}:{},...row.turn.tool?{tool:row.turn.tool}:{}};
   }
-  for(const row of receipts.values()){
-   if(!row.read&&exists(row.provider,row.threadId)){
+  orderedUnread??=[...unread.values()].sort((a,b)=>a.order-b.order);
+  for(const {value:row} of orderedUnread){
+   if(rows.has(key(row.provider,row.threadId))||exists(row.provider,row.threadId)){
     const {receiptId,turnId,itemId,at}=row;
     project(row.provider,row.threadId).unread={receiptId,turnId,...itemId?{itemId}:{},at};
    }
   }
-  const approval=terminalApproval();
-  if(approval&&knownOwner(approval.provider,approval.threadId)&&exists(approval.provider,approval.threadId)&&
-     identity(approval.approvalId)&&approval.expiresAt>now()){
+  const approval=activeApproval();
+  if(approval){
    const row=project(approval.provider,approval.threadId);
-   row.pending.push({kind:'terminalApproval',requestId:approval.approvalId,at:approval.at,...row.live?{turnId:row.live.id}:{}});
+   row.pending.push(terminalRequest(approval,row.live?.id));
   }
   return [...rows.values()];
  }
  function resolved(provider,threadId,id){
   if(live.get(key(provider,threadId))?.pending.delete(String(id)))publish();
+ }
+ function pendingFor(provider,threadId){
+  if(!knownOwner(provider,threadId))return [];
+  const owner=live.get(key(provider,threadId));
+  const current=owner&&exists(provider,threadId)?owner:undefined;
+  const pending=current?[...current.pending.values()]:[];
+  const approval=activeApproval({provider,threadId});
+  if(approval)pending.push(terminalRequest(approval,current?.turn?.id));
+  return pending;
  }
  function event({provider,method,id,params={}}){
   const {threadId,turnId}=params;
@@ -116,21 +148,21 @@ export function createConversationActivity({catalog,exists,publish=()=>{},termin
   }
   const started=method==='turn/started'?params.turn?.id:method==='studio/agentTurnState'&&params.busy&&params.phase==='working'?turnId:undefined;
   if(identity(started)&&exists(provider,threadId)){
-   if(row?.turn||receipts.get(owner)?.turnId===started)return;
+   if(row?.turn||receipts.get(owner)?.value.turnId===started)return;
    const state=entry(provider,threadId);
    state.turn={id:started};state.phase='replying';publish();return;
   }
   if(!row?.turn)return;
   const turn=row.turn;
   if(method==='turn/completed'&&params.turn?.id===turn.id){
-   if(params.turn.status==='completed'&&!params.turn.error&&exists(provider,threadId)&&receipts.get(owner)?.turnId!==turn.id){
+   if(params.turn.status==='completed'&&!params.turn.error&&exists(provider,threadId)&&receipts.get(owner)?.value.turnId!==turn.id){
     const items=Array.isArray(params.turn.items)?params.turn.items:[];
     const final=items.findLast(item=>['agentMessage','plan'].includes(item?.type)&&identity(item.id)&&typeof item.text==='string'&&item.text.trim());
     const tool=items.findLast(item=>item&&identity(item.id)&&toolOf(item,true));
     const itemId=final?.id||turn.assistantItem||turn.resultItem||tool?.id;
     if(itemId){
      const result={provider,threadId,turnId:turn.id,receiptId:uuid(),at:now(),read:false,itemId};
-     receipts.set(owner,result);
+     saveReceipt(owner,result);
      try{catalog.put(conversationReceiptKind,owner,result);}catch{/* The live result remains visible while its local store is unavailable. */}
     }
    }
@@ -167,5 +199,5 @@ export function createConversationActivity({catalog,exists,publish=()=>{},termin
    turn.tool=tool;publish();
   }
  }
- return {snapshot,markRead,event,resolved,forget};
+ return {snapshot,markRead,event,resolved,forget,pendingFor};
 }

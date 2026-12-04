@@ -1,3 +1,4 @@
+import * as runReceipts from '../../contracts/compute/run-operation-receipt.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,6 +14,9 @@ import {memoryStorage} from "../helpers/agent-hooks.mjs";
 import {ObservedRead} from '../../frontend/api/observed-read.mjs';
 import * as environmentDraft from '../../frontend/features/cluster/cluster-environment-draft.ts';
 import * as readiness from '../../frontend/features/cluster/cluster-readiness.ts';
+import {executionNotStarted} from '../../frontend/features/diagnostics/ui-diagnostics.mjs';
+import {fixtureControlModule,fixtureDisclosure,fixtureNotice,fixtureStateNode,fixtureStates,loadOperationDiagnostics} from '../helpers/frontend-component-loader.mjs';
+const operationDiagnostics=loadOperationDiagnostics();
 
 const deferred=()=>{let resolve,reject;return {promise:new Promise((done,fail)=>{resolve=done;reject=fail;}),resolve:value=>resolve(value),reject:error=>reject(error)};};
 const profile={id:'saved',version:1,name:'Fixture',host:'fixture.invalid',username:'fixture',port:2201,ssh_client:'/usr/bin/ssh',identity_file:'/fixture/reference',proxy_jump:[],via:[],auth_mode:'interactive'};
@@ -97,15 +101,37 @@ test('project permissions from resource tool setup stay on the reviewed SSH brid
  assert.deepEqual(calls,[{method:'POST',target:'/api/projects',data:{name:'Reviewed project'}}]);
 });
 
-function clusterHarness({serviceVersion='current',override,runPage=false,selectedClusterId,sourceId}={}){
- const hooks=[],effects=[],calls=[],auth=[],errors=[],terminal=[],updates=[],agents=[],props={id:'prepared-run',worker:true,serviceVersion,selectedClusterId,sourceId,settings:{},project:{id:'project',name:'Fixture project',policy:{clusters:['other'],input_roots:['/fixture'],max_seconds:60}},onAuthenticate:r=>auth.push(r),onOpenConnections:source=>updates.push(source),onConnectCompute:async()=>updates.push('guide'),onTerminal:id=>terminal.push(id),onError:e=>errors.push(e),onRefresh:()=>{},onAgent:text=>agents.push(text),onRun:()=>{}};
+function clusterHarness({serviceVersion='current',override,runPage=false,selectedClusterId,focusSection,sourceId}={}){
+ const hooks=[],effects=[],calls=[],auth=[],errors=[],terminal=[],updates=[],agents=[],confirmations=[],props={id:'prepared-run',worker:true,serviceVersion,selectedClusterId,focusSection,sourceId,settings:{},project:{id:'project',name:'Fixture project',policy:{clusters:['other'],input_roots:['/fixture'],max_seconds:60}},onAuthenticate:r=>auth.push(r),onOpenConnections:source=>updates.push(source),onConnectCompute:async()=>updates.push('guide'),onTerminal:id=>terminal.push(id),onError:e=>errors.push(e),onRefresh:()=>{},onAgent:text=>agents.push(text),onRun:()=>{}};
+ const confirm=options=>new Promise(resolve=>confirmations.push({options,resolve}));
  let stored={...profile,environment:{executables:{python:'/usr/bin/python3'}},scheduler:'slurm',remote_root:'~/fixture-runs',read_roots:[],queue:'fixture',activation:'',limits:{cpus:1,gpus:0,memory_mb:1024}},cursor=0,dirty=false,tree,disposed=false;
  const useState=initial=>{const i=cursor++;if(!hooks[i])hooks[i]={value:typeof initial==='function'?initial():initial};return [hooks[i].value,value=>{hooks[i].value=typeof value==='function'?value(hooks[i].value):value;dirty=true;}];},useRef=value=>{const i=cursor++;return hooks[i]??(hooks[i]={current:value});},useEffect=(fn,deps)=>{const i=cursor++,previous=hooks[i];if(!previous||deps.some((v,k)=>v!==previous.deps[k])){hooks[i]={deps,cleanup:previous?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
  const readyRun={kind:'cluster-run',id:'prepared-run',name:'Fixture run',engine:'pydyn.md',project_id:'project',cluster_id:'saved',status:'ready',snapshots:[],inputs:{},parameters:{},directory:'/fixture-run',resources:{},max_seconds:60,validation:{status:'passed'},scientific_validation:{status:'not_run'},cluster:{scheduler:'slurm'},job_id:null,script:'# fixture'};
  const timers=new Map();let nextTimer=0;
  class ManualObservedRead extends ObservedRead{constructor(read,publish,options){super(read,publish,{...options,schedule:callback=>{const number=++nextTimer;timers.set(number,callback);return number;},unschedule:number=>timers.delete(number)});}}
- const api=async(method,target,data)=>{calls.push({method,target,data});if(override){const result=override(method,target,data);if(result!==undefined)return await result;}if(['/api/cluster/observation','/api/cluster/status','/api/cluster/validate'].includes(target))return structuredClone(readyRun);if(target==='/api/clusters'&&method==='GET')return [{id:stored.id,name:stored.name,version:stored.version,auth_mode:stored.auth_mode}];if(target==='/api/cluster-runs')return [];if(target==='/api/cluster/profile')return structuredClone(stored);if(target==='/api/clusters'&&method==='POST'){stored={...structuredClone(data),version:stored.version+1};return {id:stored.id,version:stored.version};}if(target==='/api/projects')return method==='GET'?[props.project]:data;if(target==='/api/cluster/probe')return {status:'passed',ssh_status:'passed',scheduler_status:'passed',observed_at:123};if(target==='/api/cluster/test')return {status:'passed'};throw Error('Unexpected cluster fixture route '+target);};
- const jsx=(type,props)=>({type,props}),require=name=>name==='react'?{useState,useRef,useEffect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx,Fragment:'fragment'}:["../../api/worker","../../api/studio"].includes(name)?{api,invoke:async(method,data)=>{calls.push({method,data});const result=override?.('IPC',method,data);if(result!==undefined)return await result;if(method==='ssh.existing')return [];throw Error('No privileged shortcut');}}:name==='./ClusterEnvironmentEditor'?{__esModule:true,default:'ClusterEnvironmentEditor'}:name==='./cluster-environment-draft'?environmentDraft:name==='./cluster-readiness'?readiness:name==='./cluster-observation'?observation:name==='../../api/observed-read.mjs'?{ObservedRead:ManualObservedRead}:name==="../../ui/i18n"?{t:value=>value}:new Proxy({},{get:(_t,key)=>String(key)});
+ const api=async(method,target,data,_scope,expectedSourceId)=>{calls.push({method,target,data,...expectedSourceId?{expectedSourceId}:{}});if(override){const result=override(method,target,data);if(result!==undefined)return await result;}if(['/api/cluster/observation','/api/cluster/status','/api/cluster/validate'].includes(target))return structuredClone(readyRun);if(target==='/api/clusters'&&method==='GET')return [{id:stored.id,name:stored.name,version:stored.version,auth_mode:stored.auth_mode}];if(target==='/api/cluster-runs')return [];if(target==='/api/cluster/profile')return structuredClone(stored);if(target==='/api/clusters'&&method==='POST'){stored={...structuredClone(data),version:stored.version+1};return {id:stored.id,version:stored.version};}if(target==='/api/projects')return method==='GET'?[props.project]:data;if(target==='/api/cluster/probe')return {status:'passed',ssh_status:'passed',scheduler_status:'passed',observed_at:123};if(target==='/api/cluster/test')return {status:'passed'};throw Error('Unexpected cluster fixture route '+target);};
+ const jsx=(type,props)=>[fixtureNotice,fixtureDisclosure].includes(type)?type(props):fixtureStateNode(type,props);
+ function require(name){
+  if(name==='react')return {useState,useRef,useEffect};
+  if(name==='react/jsx-runtime')return {jsx,jsxs:jsx,Fragment:'fragment'};
+  if(name==='../../api/worker')return {api};
+  if(name==='../../api/studio')return {invoke:async(method,data)=>{calls.push({method,target:method,data});const result=override?.('IPC',method,data);if(result!==undefined)return await result;if(method==='ssh.existing')return [];throw Error('No privileged shortcut');}};
+  if(name==='../../api/operation-diagnostics')return operationDiagnostics;
+  if(name==='../../api/observed-read.mjs')return {ObservedRead:ManualObservedRead};
+  if(name==='../../ui/i18n')return {t:value=>value};
+  if(name==='../../ui/ConfirmDialog')return {useConfirm:()=>confirm};
+  if(name==='../../ui/Toast')return {useToast:()=>({show(){}})};
+  if(name==='../../ui/Notice')return {default:fixtureNotice};
+  if(name==='../../ui/Disclosure')return {default:fixtureDisclosure};
+  if(name==='../../ui/States')return fixtureStates;
+  if(name==='./ClusterEnvironmentEditor')return {__esModule:true,default:'ClusterEnvironmentEditor'};
+  if(name==='./cluster-environment-draft')return environmentDraft;
+  if(name==='./cluster-readiness')return readiness;
+  if(name==='./cluster-observation')return observation;
+  if(name.endsWith('/run-operation-receipt.mjs'))return runReceipts;
+  if(name.endsWith('/ui-diagnostics.mjs'))return {executionNotStarted};
+  return fixtureControlModule(name)??new Proxy({},{get:(_t,key)=>String(key)});
+ }
  function loadComponent(file){
   const source=fs.readFileSync(new URL('../../frontend/features/cluster/'+file,import.meta.url),'utf8');
   const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
@@ -118,25 +144,122 @@ function clusterHarness({serviceVersion='current',override,runPage=false,selecte
  function render(){cursor=0;dirty=false;tree=renderComponent(props);}
  const all=node=>Array.isArray(node)?node.flatMap(all):node&&typeof node==='object'?[node,...all(node.props?.children)]:[],text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null||typeof node==='boolean'?'':String(node);
  const byId=id=>find(node=>node.props?.['data-testid']===id);
- const button=label=>find(node=>node.type==='button'&&text(node)===label);
+ const button=label=>find(node=>node.type==='button'&&(node.props['aria-label']||text(node))===label);
+ const notice=message=>find(node=>node.props?.role&&text(node).includes(message));
  function find(predicate){const value=all(tree).find(predicate);assert(value,'Cluster source node missing');return value;}
  async function flush(){for(let i=0;i<22;i++){while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
  async function reveal(){find(node=>node.type==='button'&&node.props?.['data-guide-target']==='cluster-host').props.onClick();await flush();}
- function unmount(){disposed=true;for(const hook of hooks)hook?.cleanup?.();}
+ function unmount(){disposed=true;for(const hook of hooks)hook?.cleanup?.();for(const {resolve} of confirmations)resolve(false);}
  render();
- return {readyRun,timers,async poll(){const entries=[...timers];for(const [number,callback] of entries){timers.delete(number);callback();}await flush();},calls,auth,errors,terminal,updates,agents,props,find,text,button,byId,reveal,flush,unmount,render};
+ return {readyRun,timers,async poll(){const entries=[...timers];for(const [number,callback] of entries){timers.delete(number);callback();}await flush();},calls,auth,errors,terminal,updates,agents,confirmations,props,find,text,button,notice,byId,reveal,flush,unmount,render};
 }
-test('actual ClusterPage refuses dirty authentication, restores saved identity, and does not save or grant to authenticate',async()=>{const h=clusterHarness();await h.flush();h.button('打开私有认证').props.onClick();assert.equal(h.auth.length,1);assert.deepEqual(h.auth[0].expected,sshConnectionReview(profile));await h.reveal();h.byId('ssh-host').props.onChange({target:{value:'edited.invalid'}});await h.flush();h.button('打开私有认证').props.onClick();await h.flush();assert.equal(h.auth.length,1);assert(h.text(h.find(node=>node.props?.className==='cluster-footer')).includes('未保存'));h.button('恢复已保存配置').props.onClick();await h.flush();h.button('打开私有认证').props.onClick();assert.equal(h.auth.length,2);assert.equal(h.auth[1].expected.host,profile.host);assert(!h.calls.some(c=>c.target==='/api/clusters'&&c.method==='POST'||c.target==='/api/projects'));assert.equal(h.terminal.length,0);h.unmount();});
+test('actual ClusterPage refuses dirty authentication, restores saved identity, and does not save or grant to authenticate',async()=>{const h=clusterHarness();await h.flush();h.button('打开私有认证').props.onClick();assert.equal(h.auth.length,1);assert.deepEqual(h.auth[0].expected,sshConnectionReview(profile));await h.reveal();h.byId('ssh-host').props.onChange({target:{value:'edited.invalid'}});await h.flush();h.button('打开私有认证').props.onClick();await h.flush();assert.equal(h.auth.length,1);assert(h.notice('未保存'));h.button('恢复已保存配置').props.onClick();await h.flush();h.button('打开私有认证').props.onClick();assert.equal(h.auth.length,2);assert.equal(h.auth[1].expected.host,profile.host);assert(!h.calls.some(c=>c.target==='/api/clusters'&&c.method==='POST'||c.target==='/api/projects'));assert.equal(h.terminal.length,0);h.unmount();});
 test('actual ClusterPage Save and Grant are separate explicit actions and preserve the full existing policy',async()=>{const h=clusterHarness();await h.flush();h.button('保存连接').props.onClick();await h.flush();assert.equal(h.calls.filter(c=>c.target==='/api/clusters'&&c.method==='POST').length,1);assert(!h.calls.some(c=>c.target==='/api/projects'));h.button('允许当前项目使用此连接').props.onClick();await h.flush();const granted=h.calls.find(c=>c.target==='/api/projects'&&c.method==='POST');assert(granted);assert.equal(granted.data.policy.max_seconds,60);assert.deepEqual(granted.data.policy.input_roots,['/fixture']);assert.deepEqual(granted.data.policy.clusters,['other','saved']);assert.equal(h.errors.length,0);h.unmount();});
-test('actual ClusterPage keeps MFA expiry as inline guidance and normal probe health cannot dirty its saved form',async()=>{const h=clusterHarness({override:(_m,target)=>{if(target==='/api/cluster/probe')throw Error('needs_human_auth');}});await h.flush();h.button('检查连接与调度器').props.onClick();await h.flush();assert.equal(h.errors.length,0);assert(h.text(h.find(node=>node.props?.className==='cluster-footer')).includes('需要人工认证'));assert(!h.calls.some(c=>c.method==='terminal.start'));h.button('打开私有认证').props.onClick();assert.equal(h.auth.length,1);h.unmount();const okay=clusterHarness();await okay.flush();okay.button('检查连接与调度器').props.onClick();await okay.flush();okay.button('打开私有认证').props.onClick();assert.equal(okay.auth.length,1);assert.equal(okay.errors.length,0);okay.unmount();});
+test('actual ClusterPage keeps MFA expiry as inline guidance and normal probe health cannot dirty its saved form',async()=>{const h=clusterHarness({override:(_m,target)=>{if(target==='/api/cluster/probe')throw Error('needs_human_auth');}});await h.flush();h.button('检查连接与调度器').props.onClick();await h.flush();assert.equal(h.errors.length,0);assert(h.notice('需要人工认证'));assert(!h.calls.some(c=>c.method==='terminal.start'));h.button('打开私有认证').props.onClick();assert.equal(h.auth.length,1);h.unmount();const okay=clusterHarness();await okay.flush();okay.button('检查连接与调度器').props.onClick();await okay.flush();okay.button('打开私有认证').props.onClick();assert.equal(okay.auth.length,1);assert.equal(okay.errors.length,0);okay.unmount();});
 test('actual ClusterPage new-mode use on an old worker offers the exact shared update guide without saving or direct connecting',async()=>{const h=clusterHarness({serviceVersion:'different'});await h.flush();h.button('打开私有认证').props.onClick();h.button('保存连接').props.onClick();h.button('检查连接与调度器').props.onClick();await h.flush();assert.equal(h.auth.length,0);assert(!h.calls.some(c=>c.target==='/api/clusters'&&c.method==='POST'||c.target==='/api/cluster/probe'||c.method==='worker.connect'));h.button('按原来源更新作业服务').props.onClick();await h.flush();assert.deepEqual(h.updates,['guide']);assert.equal(h.errors.length,0);h.unmount();});
 for(const code of ['needs_human_auth','needs_worker_update'])test('Agent '+code+' tool result offers navigation only and retains unsent input without resending',async()=>{
  const actions=[],h=agentHarness({props:{onOpenCluster:()=>actions.push('cluster'),onConnectCompute:async()=>actions.push('compute')}});await h.flush();h.type('Unsent scientific choices');h.emit({method:'item/completed',params:{item:{id:'auth-handoff',type:'mcpToolCall',tool:'probe_cluster',status:'completed',result:{isError:true,content:[{type:'text',text:JSON.stringify({status:code,code,automatic_retry:false,message:'Human action required'})}]}}}});await h.flush();h.click(code==='needs_human_auth'?'agent-open-cluster':'agent-open-compute');await h.flush();assert.deepEqual(actions,[code==='needs_human_auth'?'cluster':'compute']);assert.equal(h.textarea().props.value,'Unsent scientific choices');assert(!h.calls.some(call=>call.method.startsWith('ssh.auth.')||call.method==='worker.connect'||call.method==='agent.rpc'&&call.data.method==='turn/start'));h.unmount();
 });
+test('Agent routes tool-result update review separately from ordinary original service recovery',async t=>{
+ const actions=[];
+ const h=agentHarness({props:{computeConnected:false,onConnectCompute:()=>actions.push('generic'),
+  onReviewWorker:()=>actions.push('restore'),onReviewWorkerUpdate:()=>actions.push('update')},
+  override:(method,data,standard)=>method==='agent.connect'?{tools:{status:'blocked',count:0,managedCompute:true,workflowBound:true,managedTools:{status:'ready',count:1}}}:standard(method,data)});
+ t.after(h.unmount);await h.flush();
+ h.click('agent-connect');await h.flush();
+ h.type('Keep the original unsent instructions');
+ h.emit({method:'item/completed',params:{item:{id:'original-upgrade-receipt',type:'mcpToolCall',tool:'probe_cluster',status:'completed',
+  result:{isError:true,content:[{type:'text',text:JSON.stringify({status:'needs_worker_update',automatic_retry:false})}]}}}});
+ await h.flush();
+ h.click('agent-open-compute');await h.flush();
+ assert.deepEqual(actions,['update']);
+ h.click('agent-options');await h.flush();
+ h.find(node=>node.type==='button'&&node.props?.children==='恢复原作业服务').props.onClick();
+ await h.flush();
+ assert.deepEqual(actions,['update','restore']);
+ assert.equal(h.textarea().props.value,'Keep the original unsent instructions');
+ assert(!h.calls.some(call=>call.method==='worker.connect'||call.method==='agent.rpc'&&call.data.method==='turn/start'));
+});
 test('free text mentioning authentication never creates an automatic Agent handoff action',async()=>{const h=agentHarness({props:{onOpenCluster:()=>{throw Error('No navigation');}}});await h.flush();h.emit({method:'item/completed',params:{item:{id:'ordinary',type:'mcpToolCall',tool:'read_log',result:{isError:false,content:[{type:'text',text:'A user note mentions needs_human_auth, without a structured request.'}]}}}});await h.flush();assert.throws(()=>h.find(node=>node.props?.['data-testid']==='agent-open-cluster'));h.unmount();});
 test('private authentication compares original click ownership and rejects a wrong workflow worker before reading its cluster profile',async()=>{const f=fixture(),owner=f.owner();f.switch();await assert.rejects(f.api.plan({clusterId:'saved',version:1,expected:sshConnectionReview(profile),owner},f.event),/workflow changed/);assert.equal(f.calls.length,0);assert(!f.api.privacy().active);const g=fixture();g.worker.identity={distribution:'Other',root:'/wrong-global'};const p=await g.plan();assert.equal(p.reason,'needs_original_worker');assert.equal(g.calls.length,0);});
 test('a changed saved task source invalidates late private output even when worker and conversation are unchanged',async()=>{const f=fixture(),p=await f.plan(),wait=deferred();f.setOverride((_m,path)=>path.endsWith('/auth/read')?wait.promise:undefined);const pending=f.api.read({...f.request(p),cursor:0},f.event);f.setSource({binding:{distribution:'Fixture',root:'/other-source',port:9999}});wait.resolve({status:'verified',authenticated:true,privateOutput:'c2VjcmV0',cursor:6});const value=await pending;assert.equal(value.reason,'source_changed');assert(!value.privateOutput);assert.equal(f.calls.findLast(c=>c.path?.endsWith('/finish')).data.retain,false);});
-test('ClusterRunPage missing lease is an inline navigation action, retains the ready artifact and never retries submit',async()=>{const h=clusterHarness({runPage:true,override:(_m,target)=>{if(target==='/api/cluster/submit')throw Error('needs_human_auth');}});await h.flush();h.button('审阅完成，提交到集群').props.onClick();await h.flush();assert.equal(h.errors.length,0);assert(h.text(h.find(node=>node.props?.className==='notice')).includes('需要人工认证'));h.button('核对原作业连接').props.onClick();await h.flush();assert.deepEqual(h.updates,[{runId:'prepared-run'}]);assert.equal(h.calls.filter(call=>call.target==='/api/cluster/submit').length,1);assert.equal(h.props.id,'prepared-run');assert(!h.calls.some(call=>call.method?.startsWith('ssh.auth.')||call.target==='/api/projects'||call.target==='/api/clusters'));h.unmount();});
+test('ClusterRunPage missing lease is an inline navigation action, retains the ready artifact and never retries submit',async()=>{const h=clusterHarness({runPage:true,override:(_m,target)=>{if(target==='/api/cluster/submit')throw Error('needs_human_auth');}});await h.flush();h.button('审阅完成，提交到集群').props.onClick();await h.flush();assert(!h.calls.some(call=>call.target==='/api/cluster/submit'));assert.equal(h.confirmations[0].options.testId,'confirm-cluster-run-submit');h.confirmations[0].resolve(true);await h.flush();assert.equal(h.errors.length,0);assert(h.notice('需要人工认证'));h.button('核对原作业连接').props.onClick();await h.flush();assert.deepEqual(h.updates,[{runId:'prepared-run'}]);assert.equal(h.calls.filter(call=>call.target==='/api/cluster/submit').length,1);assert.equal(h.props.id,'prepared-run');assert(!h.calls.some(call=>call.method?.startsWith('ssh.auth.')||call.target==='/api/projects'||call.target==='/api/clusters'));h.unmount();});
+
+test('ClusterRunPage reconciles an uncertain submission on the original source before another confirmation',async()=>{
+ const sourceId='a'.repeat(64),submission=deferred();
+ let statusResponse='failed';
+ const h=clusterHarness({runPage:true,sourceId,override:(_method,path)=>{
+  if(path==='/api/cluster/observation')return {...h.readyRun,action_revision:7};
+  if(path==='/api/cluster/submit')return submission.promise;
+  if(path==='/api/cluster/status'){
+   if(statusResponse==='failed')throw Error('Original service unavailable');
+   if(statusResponse==='wrong-run')return {...h.readyRun,id:'different-job',action_revision:7};
+   return {...h.readyRun,action_revision:7};
+  }
+ }});
+ const submit=()=>h.button('审阅完成，提交到集群').props;
+ const posts=()=>h.calls.filter(call=>call.target==='/api/cluster/submit');
+ const check=async()=>{h.button('核对作业与日志').props.onClick();await h.flush();};
+ try{
+  await h.flush();const originalClick=submit().onClick;originalClick();await h.flush();h.confirmations[0].resolve(true);await h.flush();
+  submission.reject(Error('ssh_service_response_unknown'));await h.flush();
+  assert.equal(submit().disabled,true);
+  assert.match(h.text(h.byId('cluster-submission-unconfirmed')),/核对原作业/);
+  assert.match(h.text(h.byId('cluster-review')),/作业编号尚未确认/);
+  await h.poll();originalClick();await check();
+  assert.equal(h.confirmations.length,1);assert.equal(posts().length,1);assert.equal(submit().disabled,true);
+  statusResponse='wrong-run';await check();assert.equal(submit().disabled,true);
+  statusResponse='ready';await check();assert.equal(submit().disabled,false);
+  assert.throws(()=>h.byId('cluster-submission-unconfirmed'));
+  assert.equal(posts().length,1);
+  assert(h.calls.filter(call=>call.target==='/api/cluster/status').every(call=>call.expectedSourceId===sourceId&&call.data.run_id==='prepared-run'));
+  submit().onClick();await h.flush();assert.equal(h.confirmations.length,2);assert.equal(posts().length,1);
+ }finally{h.unmount();}
+});
+
+test('ClusterRunPage lets the user confirm again following a proven pre-dispatch rejection',async()=>{
+ let submissions=0,receipt;
+ const h=clusterHarness({runPage:true,sourceId:'b'.repeat(64),override:(_method,path)=>{
+  if(path==='/api/cluster/observation')return receipt;
+  if(path!=='/api/cluster/submit')return;
+  if(!submissions++)throw Error("Error invoking remote method 'studio:worker.request': Error: "+runReceipts.executionNotStartedPrefix+'needs_human_auth');
+  return receipt={...h.readyRun,status:'queued',job_id:'42',submit_attempted:true};
+ }});
+ const submit=()=>h.button('审阅完成，提交到集群').props;
+ const send=async index=>{submit().onClick();await h.flush();h.confirmations[index].resolve(true);await h.flush();};
+ try{
+  await h.flush();await send(0);
+  assert(h.notice('需要人工认证'));assert.equal(submissions,1);assert.equal(submit().disabled,false);
+  assert.throws(()=>h.byId('cluster-submission-unconfirmed'));
+  await send(1);assert.equal(submissions,2);
+  assert.match(h.text(h.byId('cluster-review')),/Job ID · 42/);
+  assert(!h.calls.some(call=>call.target==='/api/cluster/status'));
+ }finally{h.unmount();}
+});
+
+test('cluster submit worker IPC preserves only an explicit before-dispatch failure marker',async()=>{
+ const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');
+ const ast=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+ let callback,error;
+ function visit(node){
+  if(ts.isCallExpression(node)&&node.expression.getText(ast)==='handle'&&node.arguments[0]?.text==='worker.request')
+   vm.runInNewContext(node.getText(ast),{handle:(_name,fn)=>{callback=fn;},URL,assertRendererWorkerRoute,isLocalRunRequest:()=>false,
+    isClusterRunAction:()=>true,executionNotStartedPrefix:runReceipts.executionNotStartedPrefix,requestClusterActionFromSource:()=>{throw error;},worker:{}});
+  ts.forEachChild(node,visit);
+ }
+ visit(ast);
+ const send=(target='/api/cluster/submit')=>callback({method:'POST',target,data:{run_id:'prepared-run'},expectedSourceId:'c'.repeat(64)});
+ error=Object.assign(Error('needs_human_auth'),{operationNotStarted:true});
+ await assert.rejects(send(),failure=>executionNotStarted(Error(failure.message))&&failure.cause===error);
+ await assert.rejects(send('/api/cluster/cancel'),failure=>failure===error);
+ error=Error('ssh_service_response_unknown');
+ await assert.rejects(send(),failure=>failure===error&&!executionNotStarted(failure));
+ for(const leading of ['',' \n ']){
+  error=Error(leading+runReceipts.executionNotStartedPrefix+'unverified remote text');
+  await assert.rejects(send(),failure=>failure.cause===error&&failure.message.endsWith(error.message)&&!executionNotStarted(Error(failure.message)));
+ }
+});
+
 test('ClusterRunPage revises mixed snapshots without treating remote sources as local inputs',async()=>{
  const original={id:'prepared-run',kind:'cluster-run',status:'ready',name:'Mixed inputs',engine:'pydyn.md',project_id:'project',cluster_id:'saved',max_seconds:60,
   directory:'/fixture-run',validation:{status:'passed'},scientific_validation:{status:'not_run'},cluster:{scheduler:'slurm'},resources:{cpus:1,gpus:0,memory_mb:256},job_id:null,script:'# original',parameters:{},
@@ -170,7 +293,7 @@ test('ClusterRunPage revises mixed snapshots without treating remote sources as 
   assert.deepEqual(h.errors,[]);
  }finally{h.unmount();}
 });
-test('controlled jump form rejects an incomplete hop inline without saving or authenticating',async()=>{const h=clusterHarness();await h.flush();const jump=h.find(node=>node.type==='textarea'&&node.props.value==='');jump.props.onChange({target:{value:'bare-jump.invalid'}});await h.flush();h.button('保存连接').props.onClick();h.button('打开私有认证').props.onClick();await h.flush();assert.equal(h.auth.length,0);assert(!h.calls.some(call=>call.target==='/api/clusters'&&call.method==='POST'));assert(h.text(h.find(node=>node.props?.className==='cluster-footer')).includes('用户@主机:端口'));h.unmount();});
+test('controlled jump form rejects an incomplete hop inline without saving or authenticating',async()=>{const h=clusterHarness();await h.flush();const jump=h.find(node=>node.type==='textarea'&&node.props.value==='');jump.props.onChange({target:{value:'bare-jump.invalid'}});await h.flush();h.button('保存连接').props.onClick();h.button('打开私有认证').props.onClick();await h.flush();assert.equal(h.auth.length,0);assert(!h.calls.some(call=>call.target==='/api/clusters'&&call.method==='POST'));assert(h.notice('用户@主机:端口'));h.unmount();});
 
 const runReceipt={runId:'prepared-run',nonce:'PRIVATE_NONCE_SENTINEL',projectId:'project',clusterId:'saved',version:1,snapshotDigest:'b'.repeat(64)};
 const runReply=(changes={})=>({sessionId:'session',clusterId:'saved',version:1,status:'review',authenticated:false,sourceReceipt:structuredClone(runReceipt),authMode:'interactive',origin:{kind:'original-run',runId:'prepared-run',version:1},review:{host:profile.host},...changes});
@@ -183,7 +306,16 @@ test('original-run late owner/source changes never publish verified output',asyn
 test('main task resolver scopes only explicit original task artifacts and standalone ignores unrelated chat binding',()=>{let task={id:'flow',provider:'codex',threadId:'thread',artifacts:[{id:'prepared-run',kind:'cluster-run'}],deployment:{workerBinding:{distribution:'Fixture',root:'/original',port:8767},prepared:{artifactId:'prepared-run'},config:{projectId:'project'}}};const records={read:id=>{assert.equal(id,'flow');return task;}},selected=()=>({taskId:'flow',provider:'codex',threadId:'thread'});assert.equal(sshTaskSource({read(){throw Error('Unrelated task must not be read');}},selected,{kind:'original-run',runId:'standalone'}),null);const proof=sshTaskSource(records,selected,{kind:'original-run',runId:'prepared-run',taskId:'flow'});assert.equal(proof.preparedProject,'project');assert.deepEqual(proof.artifact,{id:'prepared-run',kind:'cluster-run'});assert.doesNotThrow(()=>assertSshSource(proof,{connection:{},identity:{distribution:'Fixture',root:'/original'},connectionTarget:{port:8767}}));assert.throws(()=>assertSshSource(proof,{connection:{},identity:{distribution:'Other',root:'/other'}}),/needs_original_worker/);task={...task,artifacts:[]};assert.throws(()=>sshTaskSource(records,selected,{kind:'original-run',runId:'prepared-run',taskId:'flow'}),/original_run_unavailable/);});
 test('ClusterRunPage unknown record without job ID retains original-run authentication action without replay',async()=>{const h=clusterHarness({runPage:true,override:(_m,target)=>target==='/api/cluster/observation'?{id:'prepared-run',status:'unknown',job_id:null,submit_attempted:true,snapshots:[],cluster:{scheduler:'slurm'},validation:{status:'passed'},scientific_validation:{status:'not_run'},connection_action:{kind:'authenticate_original_run',code:'needs_human_auth',runId:'prepared-run'}}:undefined});await h.flush();h.button('核对原作业连接').props.onClick();assert.deepEqual(h.updates,[{runId:'prepared-run'}]);assert(!h.calls.some(c=>c.target==='/api/cluster/submit'||c.target==='/api/cluster/profile'));assert.equal(h.errors.length,0);h.unmount();});
 test('ClusterRunPage first status auth rejection still gives direct original-run review instead of endless loading',async()=>{const h=clusterHarness({runPage:true,override:(_m,target)=>{if(target==='/api/cluster/observation')throw Error('needs_human_auth');}});await h.flush();h.button('核对原作业连接').props.onClick();assert.deepEqual(h.updates,[{runId:'prepared-run'}]);assert.equal(h.errors.length,0);assert(!h.calls.some(c=>c.target==='/api/cluster/submit'));h.unmount();});
-test('ClusterPage requested source selects exact second profile and never substitutes first when missing',async()=>{for(const wanted of ['saved','missing']){const h=clusterHarness({selectedClusterId:wanted,override:(_m,target)=>target==='/api/clusters'?[{id:'other',name:'Other'},{id:'saved',name:'Saved'}]:undefined});await h.flush();const loads=h.calls.filter(c=>c.target==='/api/cluster/profile');if(wanted==='saved'){assert(loads.length>0);assert(loads.every(c=>c.data.cluster_id==='saved'));h.button('打开私有认证').props.onClick();assert.equal(h.auth[0].clusterId,'saved');}else{assert.equal(loads.length,0);assert.equal(h.auth.length,0);}h.unmount();}});
+test('a selected read-only cluster record does not offer to send its ID to the current Agent',async t=>{
+ const h=clusterHarness({runPage:true});
+ t.after(h.unmount);await h.flush();
+ h.button('让 Agent 分析').props.onClick();
+ assert.equal(h.agents.length,1);
+ h.props.readOnly=true;h.render();await h.flush();
+ assert.throws(()=>h.button('让 Agent 分析'),/Cluster source node missing/);
+ assert.equal(h.agents.length,1);
+});
+test('ClusterPage requested source selects exact second profile and never substitutes first when missing',async()=>{for(const wanted of ['saved','missing']){const h=clusterHarness({selectedClusterId:wanted,focusSection:{section:'queues',nonce:'requested-queue'},override:(_m,target)=>target==='/api/clusters'?[{id:'other',name:'Other',version:1},{...profile}]:undefined});await h.flush();assert.equal(h.byId('cluster-ready-queues').props['aria-current'],'step');const queues=h.find(node=>node.props?.visible&&typeof node.props?.onTargets==='function');const loads=h.calls.filter(c=>c.target==='/api/cluster/profile');if(wanted==='saved'){assert(loads.length>0);assert(loads.every(c=>c.data.cluster_id==='saved'));assert.equal(queues.props.profile.id,'saved');h.button('SSH 连接').props.onClick();await h.flush();h.button('打开私有认证').props.onClick();assert.equal(h.auth[0].clusterId,'saved');}else{assert.equal(loads.length,0);assert.equal(h.auth.length,0);}h.unmount();}});
 test('late discovery of a saved connection does not replace an unsaved environment draft',async()=>{
  const pending=deferred(),h=clusterHarness({override:(_method,target)=>target==='/api/clusters'?pending.promise:undefined});
  try{
@@ -252,7 +384,7 @@ test('saved and draft SSH evidence share one status and edited endpoints need a 
  h.button('检查连接与调度器').props.onClick();await h.flush();
  assert.equal(status('ssh'),'verified');
  assert.equal(status('scheduler'),'verified');
- assert.equal(status('science'),'configured');
+ h.button('环境探测').props.onClick();await h.flush();assert.equal(status('science'),'configured');h.button('SSH 连接').props.onClick();await h.flush();
  h.byId('ssh-test').props.onClick();await h.flush();
  assert.equal(status('ssh'),'verified');
  await h.reveal();h.byId('ssh-host').props.onChange({target:{value:'edited.invalid'}});await h.flush();
@@ -288,6 +420,7 @@ test('a rejected cluster probe shows the recorded failure and retires older pass
  h.button('检查连接与调度器').props.onClick();await h.flush();
  assert.equal(readinessState(h,'ssh'),'stale');
  assert.equal(readinessState(h,'scheduler'),'stale');
+  h.button('环境探测').props.onClick();await h.flush();
  assert.equal(readinessState(h,'science'),'configured');
  assert(h.find(node=>node.type==='time'&&node.props.dateTime===new Date(observed*1000).toISOString()));
  assert(h.text(h.byId('cluster-saved-check-failed')).includes('最近保存的集群连接检查失败。'));
@@ -406,7 +539,7 @@ test('read-only ClusterRunPage preserves status and rejects stale submit or edit
 });
 
 for(const status of ['succeeded','failed','cancelled'])test('an observed '+status+' cluster run stops periodic reads but allows a manual check with logs',async()=>{
- const h=clusterHarness({runPage:true,override:(_method,path)=>{
+ const h=clusterHarness({runPage:true,sourceId:'a'.repeat(64),override:(_method,path)=>{
   if(['/api/cluster/observation','/api/cluster/status'].includes(path))return {...h.readyRun,status,job_id:'1'};
   if(path==='/api/cluster/log')return {text:'Synthetic log'};
  }});
@@ -417,6 +550,7 @@ for(const status of ['succeeded','failed','cancelled'])test('an observed '+statu
   h.button('核对作业与日志').props.onClick();await h.flush();
   assert.equal(h.calls.filter(call=>call.target==='/api/cluster/status').length,1);
   assert.equal(h.calls.filter(call=>call.target==='/api/cluster/log').length,1);
+  assert(h.calls.filter(call=>call.target?.startsWith('/api/cluster/')).every(call=>call.expectedSourceId==='a'.repeat(64)));
   assert.equal(h.timers.size,0);
  }finally{h.unmount();}
 });
@@ -496,7 +630,7 @@ test('same-source disconnect retains the last run and fences read failures, and 
 
 test('an older worker uses its local job list, while a late unsupported-route error cannot target the replacement worker',async()=>{
  const rejectedOld=deferred();let queries=0;
- const h=clusterHarness({runPage:true,sourceId:'service-a',override:(_method,path)=>{
+ const h=clusterHarness({runPage:true,sourceId:'a'.repeat(64),override:(_method,path)=>{
   if(path==='/api/cluster/observation'){
    if(++queries===1)return Promise.reject(Error('unknown route'));
    if(queries===2)return rejectedOld.promise;
@@ -507,10 +641,10 @@ test('an older worker uses its local job list, while a late unsupported-route er
  try{
   await h.flush();assert.equal(h.text(h.find(node=>node.type==='h1')),'Older worker record');
   await h.poll();assert.equal(queries,2);
-  h.props.sourceId='service-b';h.render();await h.flush();
+  h.props.sourceId='b'.repeat(64);h.render();await h.flush();
   rejectedOld.reject(Error('unknown route'));await h.flush();
   assert.equal(h.text(h.find(node=>node.type==='h1')),'Replacement source');
-  assert.equal(h.calls.filter(call=>call.target==='/api/cluster-runs').length,1);
+  assert.deepEqual(h.calls.filter(call=>call.target==='/api/cluster-runs').map(call=>call.expectedSourceId),['a'.repeat(64)]);
   assert(!h.calls.some(call=>call.target==='/api/cluster/status'));
  }finally{h.unmount();}
 });

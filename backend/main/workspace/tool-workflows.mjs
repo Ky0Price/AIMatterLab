@@ -45,12 +45,13 @@ export function createToolWorkflowController({catalog,groups,configurations,work
   if(ticket.workspace.id!==expected.workspace_id)throw Error('Restore this workflow’s original workspace before operating its steps');
   const result=await worker.request('POST',route,{execution_id:value.execution_id,...extra});ticket.assert();return note(expected,result);
  }
- const listFor=taskId=>catalog.list(INDEX).filter(value=>value.task_id===taskId).map(value=>structuredClone(value));
+ const recordsFor=(kind,taskId)=>catalog.recordsForTask?.(kind,taskId)??catalog.list(kind).filter(value=>value.task_id===taskId);
+ const listFor=taskId=>recordsFor(INDEX,taskId).map(value=>structuredClone(value));
  const intentKey=(binding,taskId,requestId)=>digest([binding,taskId,requestId]);
  const api={
   async context(value){
    exact(value,['task_id']);const ticket=await verified(value.task_id),owner_key=digest([ownerFacts(current()),currentTarget(),ticket.binding,worker.connectionEpoch,workspaceFacts(taskFor(value.task_id))]);
-   return {task_id:value.task_id,owner_key,workspace_id:ticket.workspace.id,worker_binding:ticket.binding,groups:groups.list({}),configurations:configurations.list({}).filter(item=>equal(item.worker_binding,ticket.binding)),workflows:listFor(value.task_id).filter(item=>item.workspace_id===ticket.workspace.id),creations:catalog.list(INTENT).filter(item=>item.task_id===value.task_id&&item.source_request?.workspace_id===ticket.workspace.id&&equal(item.worker_binding,ticket.binding)).map(({request_id,status,name,group_id,group_version,execution_id,reason})=>({request_id,status,name,group_id,group_version,...execution_id?{execution_id}:{},...reason?{reason}:{}}))};
+   return {task_id:value.task_id,owner_key,workspace_id:ticket.workspace.id,worker_binding:ticket.binding,groups:groups.list({}),configurations:configurations.list({}).filter(item=>equal(item.worker_binding,ticket.binding)),workflows:listFor(value.task_id).filter(item=>item.workspace_id===ticket.workspace.id),creations:recordsFor(INTENT,value.task_id).filter(item=>item.source_request?.workspace_id===ticket.workspace.id&&equal(item.worker_binding,ticket.binding)).map(({request_id,status,name,group_id,group_version,execution_id,reason})=>({request_id,status,name,group_id,group_version,...execution_id?{execution_id}:{},...reason?{reason}:{}}))};
   },
   list(value){exact(value,['task_id']);const task=taskFor(value.task_id);return listFor(value.task_id).filter(item=>item.workspace_id===task.workspace.id);},
   async locateRun(value){

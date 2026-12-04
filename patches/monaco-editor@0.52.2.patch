@@ -1,0 +1,38 @@
+diff --git a/esm/vs/base/browser/performance.js b/esm/vs/base/browser/performance.js
+index 7a1ceee..39995cb 100644
+--- a/esm/vs/base/browser/performance.js
++++ b/esm/vs/base/browser/performance.js
+@@ -135,14 +135,15 @@ export var inputLatency;
+     function recordIfFinished() {
+         if (state.keydown === 2 /* EventPhase.Finished */ && state.input === 2 /* EventPhase.Finished */ && state.render === 2 /* EventPhase.Finished */) {
+             performance.mark('inputlatency/end');
+-            performance.measure('keydown', 'keydown/start', 'keydown/end');
+-            performance.measure('input', 'input/start', 'input/end');
+-            performance.measure('render', 'render/start', 'render/end');
+-            performance.measure('inputlatency', 'inputlatency/start', 'inputlatency/end');
+-            addMeasure('keydown', totalKeydownTime);
+-            addMeasure('input', totalInputTime);
+-            addMeasure('render', totalRenderTime);
+-            addMeasure('inputlatency', totalInputLatencyTime);
++            // Use the returned measures even when the browser cannot retain them in the timeline.
++            const keydown = performance.measure('keydown', 'keydown/start', 'keydown/end');
++            const input = performance.measure('input', 'input/start', 'input/end');
++            const render = performance.measure('render', 'render/start', 'render/end');
++            const latency = performance.measure('inputlatency', 'inputlatency/start', 'inputlatency/end');
++            addMeasure(keydown.duration, totalKeydownTime);
++            addMeasure(input.duration, totalInputTime);
++            addMeasure(render.duration, totalRenderTime);
++            addMeasure(latency.duration, totalInputLatencyTime);
+             // console.info(
+             // 	`input latency=${performance.getEntriesByName('inputlatency')[0].duration.toFixed(1)} [` +
+             // 	`keydown=${performance.getEntriesByName('keydown')[0].duration.toFixed(1)}, ` +
+@@ -154,8 +155,7 @@ export var inputLatency;
+             reset();
+         }
+     }
+-    function addMeasure(entryName, cumulativeMeasurement) {
+-        const duration = performance.getEntriesByName(entryName)[0].duration;
++    function addMeasure(duration, cumulativeMeasurement) {
+         cumulativeMeasurement.total += duration;
+         cumulativeMeasurement.min = Math.min(cumulativeMeasurement.min, duration);
+         cumulativeMeasurement.max = Math.max(cumulativeMeasurement.max, duration);

@@ -6,10 +6,45 @@ import sys
 import threading
 import time
 from contextlib import closing, contextmanager, nullcontext
+from itertools import islice
 from pathlib import Path
 from time import monotonic, sleep
+from studio_worker.infrastructure.run_state import RunRevisionConflict, updated_run_state
 
 SCHEMA_VERSION = 2
+_MISSING = object()
+_LIST_OBJECTS = "SELECT data FROM objects WHERE kind=?"
+_OBJECTS_KIND_ORDER = {"idx_objects_kind_status": "status", "idx_objects_kind_source": "sourceId",
+                       "idx_objects_kind_schedule": "scheduleId"}
+
+# JSON1 can miss the final value of a repeated or escaped request field.
+# Index possible exceptions so ordinary replays need not scan the history.
+_LEGACY_CLUSTER_REQUEST = r"""kind='cluster-run' AND (
+    typeof(data)!='text' OR data GLOB '*"project_id"*"project_id"*'
+    OR data GLOB '*"idempotency_key"*"idempotency_key"*' OR data GLOB '*\u00[0-7][0-9a-fA-F]*')"""
+
+# SQLite reads the first duplicate JSON key, while json.loads reads the last.
+# Count the literal keys conservatively and treat escaped ASCII as ambiguous.
+# Writes through encoded() use printable ASCII. Raw text outside that form
+# uses the old Python decoder, including invalid UTF-8 that JSON1 accepts.
+# Bound the fast path to small, shallow records that Python can also decode.
+_WORKSPACE_ASSET_JSON_BYTES = 2048
+_LEGACY_WORKSPACE_ASSET = rf"""kind='workspace-asset' AND CASE
+    WHEN typeof(data)!='text' OR NOT json_valid(data)
+      OR length(data)>{_WORKSPACE_ASSET_JSON_BYTES}
+      OR length(CAST(data AS BLOB))!=length(data) OR data GLOB '*[^ -~]*' THEN 1
+    WHEN length(data)-length(replace(replace(data,'[',''),'{{',''))>64 THEN 1
+    ELSE json_type(data,'$.id') IS NOT 'text'
+      OR json_type(data,'$.project_id') IS NOT 'text'
+      OR json_type(data,'$.path') IS NOT 'text'
+      OR json_extract(data,'$.id') IS NOT id
+      OR data GLOB '*\u00[0-7][0-9a-fA-F]*'
+      OR length(data)-length(replace(data,'"id"',''))!=length('"id"')
+      OR length(data)-length(replace(data,'"project_id"',''))!=length('"project_id"')
+      OR length(data)-length(replace(data,'"path"',''))!=length('"path"')
+    END"""
+_WORKSPACE_ASSET_LEGACY_EXISTS = f"""EXISTS (
+    SELECT 1 FROM objects INDEXED BY idx_workspace_asset_legacy WHERE {_LEGACY_WORKSPACE_ASSET})"""
 
 
 def finite_json(value):
@@ -117,7 +152,8 @@ class Store:
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, time REAL, data TEXT);
                 """)
                 self._json_extract_supported = self._probe_json_extract()
-                self._ensure_json_indexes()
+                self._roadmap_history_index = self._ensure_json_indexes()
+                self._workspace_asset_indexes = self._ensure_workspace_asset_indexes()
                 self.db.commit()
                 self._migrate()
             except BaseException:
@@ -135,19 +171,45 @@ class Store:
 
     def _ensure_json_indexes(self):
         if not self._json_extract_supported:
-            return
+            return False
         statements = (
             "CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(json_extract(data, '$.status'))",
             "CREATE INDEX IF NOT EXISTS idx_objects_kind_status ON objects(kind, json_extract(data, '$.status'))",
             "CREATE INDEX IF NOT EXISTS idx_objects_kind_source ON objects(kind, json_extract(data, '$.sourceId'))",
             "CREATE INDEX IF NOT EXISTS idx_objects_kind_schedule ON objects(kind, json_extract(data, '$.scheduleId'))",
+            """CREATE INDEX IF NOT EXISTS idx_cluster_run_request ON objects(
+                json_extract(data,'$.project_id'), json_extract(data,'$.idempotency_key'))
+                WHERE kind='cluster-run' AND json_type(data,'$.project_id')='text'
+                  AND json_type(data,'$.idempotency_key')='text'""",
+            f"CREATE INDEX IF NOT EXISTS idx_cluster_run_legacy_request ON objects(kind) WHERE {_LEGACY_CLUSTER_REQUEST}",
+            """CREATE INDEX IF NOT EXISTS idx_roadmap_task_history ON objects(
+                json_extract(data,'$.task_id'), json_extract(data,'$.confirmed_at') DESC, id)
+                WHERE kind='roadmap-state' AND json_type(data,'$.task_id')='text'""",
         )
         for statement in statements:
             try:
                 self.db.execute(statement)
             except sqlite3.OperationalError:
                 # Older SQLite builds may disallow expression indexes or lack deterministic JSON1 flags.
-                break
+                return False
+        return True
+
+    def _ensure_workspace_asset_indexes(self):
+        if not self._json_extract_supported:
+            return False
+        self.db.execute("SAVEPOINT workspace_asset_indexes")
+        try:
+            self.db.execute("""CREATE INDEX IF NOT EXISTS idx_workspace_asset_path
+                ON objects(json_extract(data,'$.project_id'), json_extract(data,'$.path'))
+                WHERE kind='workspace-asset' AND typeof(data)='text' AND json_valid(data)""")
+            self.db.execute(f"""CREATE INDEX IF NOT EXISTS idx_workspace_asset_legacy
+                ON objects(kind) WHERE {_LEGACY_WORKSPACE_ASSET}""")
+        except sqlite3.OperationalError:
+            self.db.execute("ROLLBACK TO workspace_asset_indexes")
+            return False
+        finally:
+            self.db.execute("RELEASE workspace_asset_indexes")
+        return True
 
     @contextmanager
     def database_access(self):
@@ -255,11 +317,13 @@ class Store:
                   ELSE excluded.data END""", (value["id"], encoded(value)))
         return value
 
-    def get(self, kind, identifier):
+    def get(self, kind, identifier, *, default=_MISSING):
         with self.database_access():
             row = self.db.execute("SELECT data FROM objects WHERE kind=? AND id=?",
                                   (kind, identifier)).fetchone()
         if not row:
+            if default is not _MISSING:
+                return default
             raise ValueError(f"Unknown {kind}: {identifier}")
         value = json.loads(row[0])
         if kind == "project": value.setdefault("revision", 0)
@@ -280,11 +344,96 @@ class Store:
 
     def list(self, kind):
         with self.database_access():
-            rows = self.db.execute("SELECT data FROM objects WHERE kind=?", (kind,)).fetchall()
+            rows = self.db.execute(_LIST_OBJECTS, (kind,)).fetchall()
         values = [json.loads(row[0]) for row in rows]
         if kind == "project":
             for value in values: value.setdefault("revision", 0)
         return values
+
+    def _can_index_workspace_assets(self, keys):
+        max_int_digits = getattr(sys, "get_int_max_str_digits", lambda: 0)()
+        compatible_decoder = sys.getrecursionlimit() > 128 and (
+            max_int_digits == 0 or max_int_digits >= _WORKSPACE_ASSET_JSON_BYTES)
+        return self._workspace_asset_indexes and compatible_decoder and all(
+            isinstance(key, str) and "\0" not in key and not any(0xd800 <= ord(ch) <= 0xdfff for ch in key)
+            for key in keys
+        )
+
+    def _workspace_asset_rows(self, statement, keys):
+        try:
+            with self.database_access():
+                return self.db.execute(statement, keys).fetchall()
+        except sqlite3.OperationalError as error:
+            if not str(error).startswith("no such index: idx_workspace_asset_"):
+                raise
+            return None
+
+    def _workspace_asset(self, query, keys, matches):
+        if self._can_index_workspace_assets(keys):
+            # Check legacy rows in the same snapshot as the indexed lookup.
+            # A sentinel or two matches require the original scan and ordering.
+            rows = self._workspace_asset_rows(
+                f"SELECT NULL WHERE {_WORKSPACE_ASSET_LEGACY_EXISTS} UNION ALL {query} LIMIT 2", keys)
+            if rows == []:
+                return None
+            if rows and len(rows) == 1 and rows[0][0] is not None:
+                value = json.loads(rows[0][0])
+                if matches(value):
+                    return value
+        return next((value for value in self.list("workspace-asset") if matches(value)), None)
+
+    def workspace_asset_by_path(self, project, path):
+        return self._workspace_asset("""SELECT data FROM objects INDEXED BY idx_workspace_asset_path
+            WHERE kind='workspace-asset' AND typeof(data)='text' AND json_valid(data)
+             AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.path')=?""",
+            (project, path), lambda value: value["project_id"] == project and value["path"] == path)
+
+    def workspace_asset_by_id(self, identifier):
+        return self._workspace_asset("SELECT data FROM objects WHERE kind='workspace-asset' AND id=?",
+                                     (identifier,), lambda value: value["id"] == identifier)
+
+    def _workspace_asset_list_order(self):
+        if self.db.execute("PRAGMA reverse_unordered_selects").fetchone() != (0,):
+            return None
+        plan = self.db.execute("EXPLAIN QUERY PLAN " + _LIST_OBJECTS, ("workspace-asset",)).fetchall()
+        if len(plan) != 1:
+            return None
+        for index, field in _OBJECTS_KIND_ORDER.items():
+            if plan[0][3] == f"SEARCH objects USING INDEX {index} (kind=?)":
+                expression = f"json_extract(data, '$.{field}')"
+                definition = self.db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+                                             (index,)).fetchone()
+                if definition != (f"CREATE INDEX {index} ON objects(kind, {expression})",):
+                    return None
+                columns = self.db.execute(f"PRAGMA index_xinfo({index})").fetchall()
+                if any(column[1] == -1 and column[3] == 0 for column in columns):
+                    return expression
+        return None
+
+    def indexed_workspace_assets(self, project):
+        if not self._can_index_workspace_assets((project,)):
+            return None
+        with self.database_access():
+            schema = self.db.execute("PRAGMA schema_version").fetchone()
+            order = self._workspace_asset_list_order()
+            if order is None:
+                return None
+            # The old kind scan orders by the alternate key and then rowid.
+            # Keep sorting inside SQLite so text, booleans and numbers agree.
+            rows = self._workspace_asset_rows(f"""WITH legacy(found) AS (SELECT {_WORKSPACE_ASSET_LEGACY_EXISTS})
+                SELECT data FROM (
+                    SELECT data, {order} AS sort_key, rowid AS sort_id
+                    FROM objects INDEXED BY idx_workspace_asset_path
+                    WHERE kind='workspace-asset' AND typeof(data)='text' AND json_valid(data)
+                      AND json_extract(data,'$.project_id')=? AND NOT (SELECT found FROM legacy)
+                    UNION ALL SELECT NULL, NULL, NULL FROM legacy WHERE found
+                ) ORDER BY sort_key, sort_id""", (project,))
+            if rows is None or self.db.execute("PRAGMA schema_version").fetchone() != schema:
+                return None
+        if rows and rows[0][0] is None:
+            return None
+        values = [json.loads(raw) for (raw,) in rows]
+        return values if all(value["project_id"] == project for value in values) else None
 
     def db_exists(self, kind, identifier):
         with self.database_access():
@@ -306,6 +455,13 @@ class Store:
         else:
             query += " AND json_extract(data,'$.task_id')=? ORDER BY json_extract(data,'$.confirmed_at') DESC"
         with self.database_access():
+            if not active and self._roadmap_history_index and isinstance(task_id, str):
+                rows = self.db.execute("""SELECT id, json_extract(data,'$.confirmed_at') AS confirmed_at
+                    FROM objects WHERE kind='roadmap-state' AND json_type(data,'$.task_id')='text'
+                      AND json_extract(data,'$.task_id')=? ORDER BY confirmed_at DESC""", (task_id,)).fetchall()
+                # The original scan order breaks equal timestamps for existing callers.
+                if not any(left[1] == right[1] for left, right in zip(rows, islice(rows, 1, None))):
+                    return [row[0] for row in rows]
             return [row[0] for row in self.db.execute(query,() if active else (task_id,))]
 
     def run(self, identifier):
@@ -320,6 +476,30 @@ class Store:
             row = self.db.execute("SELECT data FROM runs WHERE project=? AND key=?",
                                   (project, key)).fetchone()
         return json.loads(row[0]) if row else None
+
+    def cluster_run_by_key(self, project, key):
+        def matches(value):
+            return value["project_id"] == project and value.get("idempotency_key") == key
+
+        # Older SQLite JSON readers can truncate a string at NUL, and binding
+        # text cannot encode lone surrogates. Keep exact Python equality there.
+        if self._json_extract_supported and all(
+            isinstance(value, str) and "\0" not in value and not any(0xd800 <= ord(ch) <= 0xdfff for ch in value)
+            for value in (project, key)
+        ):
+            with self.database_access():
+                rows = self.db.execute(f"""SELECT data FROM objects WHERE rowid IN (
+                    SELECT rowid FROM objects
+                    WHERE kind='cluster-run' AND json_type(data,'$.project_id')='text'
+                      AND json_type(data,'$.idempotency_key')='text'
+                      AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.idempotency_key')=?
+                    UNION ALL SELECT rowid FROM objects WHERE {_LEGACY_CLUSTER_REQUEST})""",
+                    (project, key)).fetchall()
+            candidates = [value for (raw,) in rows if matches(value := json.loads(raw))]
+            if len(candidates) < 2:
+                return candidates[0] if candidates else None
+        # Keep the old first-match selection for pre-existing duplicate rows.
+        return next((value for value in self.list("cluster-run") if matches(value)), None)
 
     def runs(self):
         with self.database_access():
@@ -383,7 +563,7 @@ class Store:
             ).fetchall()
         return [json.loads(row[0]) for row in rows]
 
-    def add_run(self, run):
+    def add_run(self, run, *, supersede=None):
         with self.database_access():
             try:
                 self.db.execute("INSERT INTO runs VALUES(?,?,?,?,?)",
@@ -391,6 +571,18 @@ class Store:
                                  run["request_hash"], encoded(run)))
                 self.db.execute("INSERT INTO events(run,time,data) VALUES(?,?,?)",
                                 (run["id"], time.time(), encoded({"state": run["status"]})))
+                if supersede is not None:
+                    if (supersede["status"] not in ("draft", "ready") or supersede.get("launch_claim")
+                            or supersede["project_id"] != run["project_id"] or supersede["id"] != run["revision_of"]):
+                        raise ValueError("Only the reviewed, unsubmitted draft can be superseded")
+                    parent = updated_run_state(supersede, {"status": "cancelled", "superseded_by": run["id"],
+                                                             "cancel_reason": "review_revision"})
+                    replaced = self.db.execute("UPDATE runs SET data=? WHERE id=? AND data=?",
+                                               (encoded(parent), parent["id"], encoded(supersede))).rowcount
+                    if not replaced:
+                        raise RunRevisionConflict("The original draft changed during review; reload its current state")
+                    self.db.execute("INSERT INTO events(run,time,data) VALUES(?,?,?)",
+                                    (parent["id"], parent["updated_at"], encoded({"state": parent["status"]})))
                 self.db.commit()
             except Exception:
                 self.db.rollback()
@@ -420,7 +612,7 @@ class Store:
                 if (current.get("child_start_intent") is not None and
                         changes.get("child_start_intent", current["child_start_intent"]) != current["child_start_intent"]):
                     raise ValueError("Committed child start evidence cannot be replaced")
-                updated = {**current, **changes, "updated_at": time.time()}
+                updated = updated_run_state(current, changes)
                 self.db.execute("UPDATE runs SET data=? WHERE id=?", (encoded(updated), run["id"]))
                 if "status" in changes:
                     self.db.execute("INSERT INTO events(run,time,data) VALUES(?,?,?)",
@@ -439,30 +631,20 @@ class Store:
         Compare against the exact previously read row so cancellation or another
         scheduler's claim cannot be overwritten by a stale queued snapshot.
         """
-        if run.get("status") != "queued" or run.get("launch_claim"):
-            return None
-        with self.database_access():
-            updated = {**run, "status": "unknown", "launch_claim": claim,
-                       "launch_error": "Supervisor launch has not yet been confirmed", "updated_at": time.time()}
-            try:
-                changed = self.db.execute("UPDATE runs SET data=? WHERE id=? AND data=?",
-                                          (encoded(updated), run["id"], encoded(run))).rowcount
-                if not changed:
-                    self.db.rollback()
-                    return None
-                self.db.execute("INSERT INTO events(run,time,data) VALUES(?,?,?)",
-                                (run["id"], time.time(), encoded({"state": "unknown"})))
-                self.db.commit()
-            except Exception:
-                self.db.rollback()
-                raise
+        with self.lock:
+            if run.get("status") != "queued" or run.get("launch_claim"):
+                return None
+            updated = self.compare_update(run, status="unknown", launch_claim=claim,
+                                          launch_error="Supervisor launch has not yet been confirmed")
+            if updated is None:
+                return None
             run.update(updated)
             return run
 
     def compare_update(self, run, **changes):
         """Update only the exact observed run, without stealing another claim."""
         with self.database_access():
-            updated = {**run, **changes, "updated_at": time.time()}
+            updated = updated_run_state(run, changes)
             try:
                 changed = self.db.execute("UPDATE runs SET data=? WHERE id=? AND data=?",
                                           (encoded(updated), run["id"], encoded(run))).rowcount

@@ -2,7 +2,7 @@ import {registerWorkspaceTaskRoutes} from "../../backend/main/workspace/routes.m
 function captureDeploymentEntry(context){
  const source=fs.readFileSync(new URL("../../desktop/main.mjs",import.meta.url),'utf8'),ast=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),registrations=[];
  function visit(node){if(ts.isCallExpression(node)&&node.expression.getText(ast)==='registerWorkspaceTaskRoutes')registrations.push(node.getText(ast));ts.forEachChild(node,visit);}visit(ast);assert.equal(registrations.length,1);
- const handle=context.handle;context.registerWorkspaceTaskRoutes=registerWorkspaceTaskRoutes;context.authoringAuthorization=null;context.handle=(name,handler)=>{if(name==='task.deployment.open')handle(name,handler);};
+ const handle=context.handle;context.registerWorkspaceTaskRoutes=registerWorkspaceTaskRoutes;context.authoringAuthorization=null;context.toolGroups=null;context.handle=(name,handler)=>{if(name==='task.deployment.open')handle(name,handler);};
  vm.runInNewContext(registrations[0],context);
 }
 import {WorkerClient} from "../../agent/tools/worker-client.mjs";

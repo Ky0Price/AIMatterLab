@@ -4,8 +4,10 @@ import {inspect} from 'node:util';
 import {createComputeConnection,installedWslDistributions,parseWslDistributions} from "../../backend/main/compute/compute-connection.mjs";
 import {computeConnectionCommandMatches} from "../../frontend/features/compute/compute-connection-command.mjs";
 import {WSL_ACCESS_DENIED_MESSAGE} from '../../desktop/platform/wsl-access.mjs';
+import {WorkerClient} from '../../backend/main/compute/worker.mjs';
 
 import {assertWorkerRoute} from "../../contracts/transport-policy.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const defer=()=>{let resolve;return {promise:new Promise(done=>{resolve=done;}),resolve:value=>resolve(value)};};
 function fixture({bound=true,connected=false,existing=false,legacy=false,names=['Saved Distro','Default'],inventoryError,discoveryFailure=false,serviceVersion='current',afterStartVersion='current',dataRootStatus='available',dataRootSchemaStatus=dataRootStatus,dataRootWait}={}){
  let version=serviceVersion;
@@ -88,7 +90,14 @@ test('inactive original service starts only saved distro/root/port and main-owne
  const f=fixture(),result=await run(f,await f.api.plan());assert.equal(result.mode,'started');const start=f.calls.find(call=>call[0]==='start');assert.deepEqual([start[1].distribution,start[1].workerRoot,start[1].workerPort,start[2]],['Saved Distro','/original/service',8888,'/bundled/worker']);assert(!f.calls.some(call=>['saveSettings','remember','bindSources'].includes(call[0])));
 });
 test('a wrong current worker is detached, not killed, then the existing original source is restored',async()=>{
- const f=fixture({existing:true});f.attach({distribution:'Default',workerRoot:'/wrong/service',workerPort:9000});const p=await f.api.plan(),result=await run(f,p);assert.equal(result.connection,'connected');assert.equal(f.worker.identity.root,'/original/service');assert.equal(f.calls.filter(call=>call[0]==='detach').length,1);assert(!f.calls.some(call=>call[0]==='start'));
+ // Match the production close lifecycle, including its invalidation of earlier connection intents.
+ const f=fixture({existing:true});
+ f.worker.resetTransport=f.worker.close;
+ f.worker.close=WorkerClient.prototype.close;
+ f.attach({distribution:'Default',workerRoot:'/wrong/service',workerPort:9000});
+ const p=await f.api.plan(),result=await run(f,p);
+ assert.equal(result.connection,'connected');assert.equal(f.worker.identity.root,'/original/service');
+ assert.equal(f.calls.filter(call=>call[0]==='detach').length,1);assert(!f.calls.some(call=>call[0]==='start'));
 });
 test('missing legacy port can reuse verified original service but cannot bootstrap from global fallback',async()=>{
  const f=fixture({legacy:true}),result=await run(f,await f.api.plan());assert.equal(result.error.code,'legacy_port_unknown');assert(!f.calls.some(call=>call[0]==='start'));
@@ -148,6 +157,33 @@ for(const version of ['different','unconfirmed'])test('explicit '+version+' upda
 test('an explicit update that cannot confirm current version stays connected but failed, with no automatic retry/discovery',async()=>{
  const f=fixture({connected:true,serviceVersion:'different',afterStartVersion:'unconfirmed'}),p=await f.api.plan(),result=await f.api.connect({planId:p.planId,requestId:'update',update:true});assert.equal(result.status,'failed');assert.equal(result.connection,'connected');assert.equal(result.serviceVersion,'unconfirmed');assert.equal(result.error.code,'update_unconfirmed');assert.equal(result.scientificValidation,'not_run');assert.equal(f.calls.filter(call=>call[0]==='start').length,1);assert(!f.calls.some(call=>call[1]==='/api/environments/discover'||call[1]==='/api/environments/adopt'));
 });
+test('an incompatible active-job update reports the guard and must reverify the original service before retry',async()=>{
+ const f=fixture({connected:true,existing:true,serviceVersion:'different'}),connect=f.worker.connect;
+ let blocked=true;
+ f.worker.connect=(target,source)=>{
+  if(!blocked)return connect(target,source);
+  f.calls.push(['start',structuredClone(target),source]);f.worker.bindingIntent++;f.worker.close();
+  return Promise.reject(Object.assign(Error('Private fixture command'),{stderr:'Traceback: private runtime path\nRuntimeError: job_format_requires_finished_tasks\n'}));
+ };
+ const plan=await f.api.plan({taskId:'flow'});
+ const update={planId:plan.planId,requestId:'blocked-update',update:true};
+ const rejected=await f.api.connect(update);
+ assert.equal(rejected.status,'failed');assert.equal(rejected.error.code,'job_format_requires_finished_tasks');
+ assert.doesNotMatch(JSON.stringify(rejected),/private fixture command|private runtime path/i);
+ assert.equal(rejected.canUpdate,false);assert.equal(f.calls.filter(call=>call[0]==='start').length,1);
+ assert.deepEqual(await f.api.connect(update),rejected);
+ await assert.rejects(f.api.connect({...update,requestId:'premature-update'}),/must be verified/);
+ assert.equal(f.calls.filter(call=>call[0]==='start').length,1);
+ const original=await run(f,plan,'restore-original');
+ assert.equal(original.mode,'reused');assert.equal(original.serviceVersion,'different');assert.equal(original.canUpdate,true);
+ blocked=false;
+ const result=await f.api.connect({...update,requestId:'confirmed-after-jobs-finished'});
+ assert.equal(result.serviceVersion,'current');
+ assert.deepEqual(f.calls.filter(call=>['restore','start'].includes(call[0])).map(([method,target])=>[method,target.distribution,target.workerRoot,target.workerPort]),[
+  ['start','Saved Distro','/original/service',8888],['restore','Saved Distro','/original/service',8888],['start','Saved Distro','/original/service',8888],
+ ]);
+ assert(!f.calls.some(call=>['remember','saveSettings','bindSources'].includes(call[0])||/\/(?:submit|cancel|prepare|discover|adopt)$/.test(String(call[1]))));
+});
 test('explicit update requires a freshly verified same target and does not start a foreign or disconnected service',async()=>{
  const f=fixture({connected:true,serviceVersion:'different'}),p=await f.api.plan();f.worker.identity={distribution:'Other',root:'/foreign'};const result=await f.api.connect({planId:p.planId,requestId:'update',update:true});assert.equal(result.error.code,'update_target_unverified');assert(!f.calls.some(call=>['start','switch','detach'].includes(call[0])));const missing=fixture(),q=await missing.api.plan();await assert.rejects(missing.api.connect({planId:q.planId,requestId:'update',update:true}),/must be verified/);assert.equal(missing.calls.length,0);
 });
@@ -185,6 +221,23 @@ for(const existing of [true,false])test('preserved existing data '+(existing?'at
 test('missing or wrong existing data fails before switch, registration, install or settings persistence',async()=>{
  const f=fixture({bound:false,dataRootStatus:'unavailable'}),p=await f.api.plan({intent:'existing',distribution:'Default'});const r=await run(f,p);assert.equal(r.error.code,'existing_root_unavailable');assert.deepEqual(f.calls,[['dataRoot']]);
 });
+
+test('69271f66: existing service choices preserve data registrations and a missing or unproved database prevents a new process',()=>checkGenerated(async ({integer,pick,index})=>{
+ const state=pick(['attach','host','missing','unverified-schema']),root=`/data-existing-${index}/worker`,port=integer(10_000,60_000);
+ const f=fixture({bound:false,existing:state==='attach',dataRootStatus:state==='missing'?'unavailable':'available',
+  dataRootSchemaStatus:['missing','unverified-schema'].includes(state)?'unavailable':'available'});
+ const before=structuredClone(f.task),plan=await f.api.plan({distribution:'Default',intent:'existing',advanced:{root,port}});
+ const result=await run(f,plan);
+ assert.equal(result.target.root,root);assert.equal(result.target.port,port);
+ assert(!f.calls.some(call=>['bindSources','POST'].includes(call[0])));
+ assert.equal(f.calls.filter(call=>call[0]==='start').length,state==='host'?1:0);
+ assert.deepEqual(f.task,before);
+ if(['missing','unverified-schema'].includes(state)){
+  assert.equal(result.error.code,'existing_root_unavailable');assert(!f.calls.some(call=>call[0]==='saveSettings'));
+ }else{
+  assert.equal(result.connection,'connected');assert.equal(result.discovery,'not_run');assert.equal(result.canUpdate,false);
+ }
+}));
 test('existing data proof cannot continue after owner changes; omitted taskId cannot replace selected task',async()=>{
  const wait=defer(),f=fixture({bound:false,dataRootWait:wait.promise}),p=await f.api.plan({intent:'existing',distribution:'Default'}),pending=run(f,p);await new Promise(r=>setImmediate(r));f.setSelection({taskId:'flow',provider:'codex',threadId:'thread'});wait.resolve();await pending;assert.deepEqual(f.calls,[['dataRoot']]);await assert.rejects(f.api.plan({newSource:true,intent:'existing'}));await assert.rejects(f.api.plan({intent:'existing',distribution:'Default'}));await assert.rejects(f.api.plan({intent:'arbitrary'}));
 });

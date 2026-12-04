@@ -11,21 +11,23 @@ export async function readPdfText(bytes:Uint8Array){
  try{port=new Worker(workerUrl,{type:'module'});}catch{
   throw new ChatFileReadError('无法启动本地 PDF 读取程序。请导出为纯文本后添加。');
  }
- const worker=PDFWorker.create({port,verbosity:VerbosityLevel.ERRORS});
- const options={
-  data:bytes,worker,verbosity:VerbosityLevel.ERRORS,
-  disableRange:true,disableStream:true,disableAutoFetch:true,
-  useWorkerFetch:false,useWasm:false,useSystemFonts:false,disableFontFace:true,
-  isEvalSupported:false,stopAtErrors:true,isOffscreenCanvasSupported:false,isImageDecoderSupported:false,
- };
- const task=getDocument(options);
+ let worker:PDFWorker|undefined;
+ let task:ReturnType<typeof getDocument>|undefined;
  let deadline:ReturnType<typeof setTimeout>|undefined;
- const timeout=new Promise<never>((_,reject)=>{
-  deadline=setTimeout(()=>reject(new ChatFileReadError('PDF 读取超时。请拆分文档，或导出相关页面为文本。')),maxReadMs);
-  port.addEventListener('error',event=>{event.preventDefault();reject(new ChatFileReadError('无法加载本地 PDF 读取程序。请导出为纯文本后添加。'));},{once:true});
- });
  try{
-  const text=await Promise.race([extract(),timeout]);
+  worker=PDFWorker.create({port,verbosity:VerbosityLevel.ERRORS});
+  const options={
+   data:bytes,worker,verbosity:VerbosityLevel.ERRORS,
+   disableRange:true,disableStream:true,disableAutoFetch:true,
+   useWorkerFetch:false,useWasm:false,useSystemFonts:false,disableFontFace:true,
+   isEvalSupported:false,stopAtErrors:true,isOffscreenCanvasSupported:false,isImageDecoderSupported:false,
+  };
+  task=getDocument(options);
+  const timeout=new Promise<never>((_,reject)=>{
+   deadline=setTimeout(()=>reject(new ChatFileReadError('PDF 读取超时。请拆分文档，或导出相关页面为文本。')),maxReadMs);
+   port.addEventListener('error',event=>{event.preventDefault();reject(new ChatFileReadError('无法加载本地 PDF 读取程序。请导出为纯文本后添加。'));},{once:true});
+  });
+  const text=await Promise.race([extract(task),timeout]);
   return checkedText(text,'PDF 没有可读取的文本层。扫描件可先做文字识别或导出为文本。');
  }catch(error){
   if(error instanceof ChatFileReadError)throw error;
@@ -35,12 +37,12 @@ export async function readPdfText(bytes:Uint8Array){
   clearTimeout(deadline);
   // A malformed PDF can leave a worker request outstanding. Stop that worker
   // even when its library cleanup cannot obtain a response.
-  void task.destroy().catch(()=>{});
-  worker.destroy();
+  try{void task?.destroy().catch(()=>{});}catch{}
+  try{worker?.destroy();}catch{}
   port.terminate();
  }
 
- async function extract(){
+ async function extract(task:ReturnType<typeof getDocument>){
   const pdf=await task.promise;
   if(pdf.numPages>limitPages)throw new ChatFileReadError('PDF 超过 256 页。请选择相关页面另存后添加。');
   const output=collectText();

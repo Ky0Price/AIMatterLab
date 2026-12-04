@@ -1,30 +1,32 @@
 import * as humanInput from '../../frontend/features/terminal/human-input.mjs';
+import {fixtureStateHooks,loadOperationDiagnostics} from '../helpers/frontend-component-loader.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import ts from 'typescript';import {randomUUID}from'node:crypto';
 const compiled=ts.transpileModule(fs.readFileSync(new URL("../../frontend/features/terminal/SharedTerminalPanel.tsx",import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const presentation={exports:{}};new Function('module','exports',ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/terminal/ssh-service-presentation.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(presentation,presentation.exports);
 const appearanceSource=ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/terminal/terminal-appearance.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+const version=JSON.parse(fs.readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version;
 const deferred=()=>{let resolve,reject;const promise=new Promise((done,fail)=>{resolve=done;reject=fail;});return{promise,resolve,reject};};
 const session=(id='owned')=>({sessionId:id,name:id,kind:'local',mode:'interactive',owner:'human',ownerEpoch:1,alive:true,status:'running',sequence:0});
 function harness({request={nonce:'first',kind:'local',mode:'interactive'},override}={}){
  const hooks=[],effects=[],calls=[],errors=[],views=[],timers=new Map(),timeouts=[],observers=[],events=new Map(),sessions=new Map();let cursor=0,tree,dirty=false,disposed=false,font=13,fits=0,nextTimer=0;
  const props={visible:true,canShare:true,request,onError:e=>errors.push(e)};
- const useState=initial=>{const i=cursor++;if(!hooks[i])hooks[i]={value:typeof initial==='function'?initial():initial};return[hooks[i].value,next=>{const value=typeof next==='function'?next(hooks[i].value):next;if(!Object.is(value,hooks[i].value)){hooks[i].value=value;dirty=true;}}];};
- const useRef=initial=>{const i=cursor++;return hooks[i]??(hooks[i]={current:initial});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;});
  const useEffect=(fn,deps)=>{const i=cursor++,prior=hooks[i];if(!prior||deps.some((v,j)=>!Object.is(v,prior.deps[j]))){const slot={deps,cleanup:prior?.cleanup};hooks[i]=slot;effects.push(()=>{slot.cleanup?.();slot.cleanup=fn();});}};
  class Terminal{element={remove:()=>{this.detached=true;}};constructor(value){this.options=value;this.writes=[];this.cols=100;this.rows=30;views.push(this);}loadAddon(addon){this.addon=addon;}open(){timeouts.push(()=>assert(!this.disposed,'Queued xterm viewport initialization requires a live renderer'));}focus(){}write(v){this.writes.push(v);}onData(fn){this.input=fn;return{dispose(){}};}dispose(){this.disposed=true;this.addon.disposed=true;}}
  class FitAddon{fit(){assert(!this.disposed,'Fit cannot run after disposal');fits++;}}
  class ResizeObserver{constructor(fn){this.fn=fn;observers.push(fn);}observe(){this.fn();}disconnect(){}}
  let resource={schemaVersion:1,selectionId:null,kind:null,profileId:null,profileVersion:null,sessionId:null,status:'none',operator:'unknown',processStatus:'unknown',alive:null,agentReady:false,reason:null,authentication:'not_observed',managedRuns:false};
  const standard=async(method,data)=>{if(method==='compute.sshService.status')return {status:'disconnected'};if(method==='compute.resource.activate'){const value=sessions.get(data.sessionId);resource={...resource,...data,selectionId:'selection-'+data.sessionId,status:'selected',operator:value.owner,processStatus:value.alive?'running':'exited',alive:value.alive,agentReady:value.owner==='agent'};return structuredClone(resource);}if(method==='compute.resource.status'){const selected=sessions.get(resource.sessionId);return {...resource,...selected?{operator:selected.owner,agentReady:selected.owner==='agent',alive:selected.alive}:{}};}if(method==='sharedTerminal.open'){const value=session('session-'+(sessions.size+1));sessions.set(value.sessionId,value);return structuredClone(value);}if(method==='sharedTerminal.list')return{sessions:[...sessions.values()].map(value=>structuredClone(value))};const current=sessions.get(data.sessionId);if(!current)throw Error('fixture missing session');if(method==='sharedTerminal.read')return{...structuredClone(current),output:'',cursor:data.cursor??0,dropped:false};if(method==='sharedTerminal.owner'){const next={...current,owner:data.owner,ownerEpoch:current.ownerEpoch+1};sessions.set(next.sessionId,next);return structuredClone(next);}if(method==='sharedTerminal.input'||method==='sharedTerminal.resize')return{accepted:true};if(method==='sharedTerminal.close'){sessions.delete(data.sessionId);return{closed:true};}throw Error('Unexpected test IPC '+method);};
- const invoke=async(method,data)=>{calls.push({method,data});return override?override(method,data,standard,{sessions}):standard(method,data);};const jsx=(type,props)=>type==='Notice'?{type,props:{...props,role:props.severity==='error'?'alert':'status',children:[props.children,props.action]}}:{type,props},module={exports:{}};
+ const invoke=async(method,data)=>{calls.push({method,data});if(method==='diagnostics.frontendError')return {reference:version+'@'+data.edgeId,recorded:true};return override?override(method,data,standard,{sessions}):standard(method,data);};const jsx=(type,props)=>type==='Notice'?{type,props:{...props,role:props.severity==='error'?'alert':'status',children:[props.children,props.action]}}:{type,props},module={exports:{}};
  const window={studio:{onEvent:fn=>{events.set('studio:event',fn);return()=>events.delete('studio:event');}},addEventListener:(n,f)=>events.set(n,f),removeEventListener:n=>events.delete(n)},document={documentElement:{dataset:{theme:'dark'}}};
  const appearance={exports:{}};new Function('module','exports','document','getComputedStyle',appearanceSource)(appearance,appearance.exports,document,()=>({getPropertyValue:key=>key==='--terminal-font-size'?String(font):key==='--ui-min-font'?'11px':key==='--surface-terminal'?(document.documentElement.dataset.theme==='light'?'#f8f7fa':'#121218'):''}));
- new Function('require','module','exports','window','document','ResizeObserver','crypto','setInterval','clearInterval','setTimeout',compiled)(name=>name==='./human-input.mjs'?humanInput:name==='./terminal-appearance'?appearance.exports:name==='react'?{useState,useRef,useEffect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='@xterm/xterm'?{Terminal}:name==='@xterm/addon-fit'?{FitAddon}:name==="../../api/studio"?{invoke}:name==='../../api/compute-resources'?(()=>{const m={exports:{}};new Function('require','module','exports',ts.transpileModule(fs.readFileSync(new URL('../../frontend/api/compute-resources.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(n=>{assert.equal(n,'./studio');return {invoke};},m,m.exports);return m.exports;})():name==='./ssh-service-presentation'?presentation.exports:name==="../../ui/i18n"?{t:x=>x}:name==="../../ui/Notice"?{default:"Notice"}:name==="../../ui/Button"?{default:"button"}:name==="../../ui/Toast"?{useToast:()=>({show(){}})}:{},module,module.exports,window,document,ResizeObserver,{randomUUID},fn=>{const id=++nextTimer;timers.set(id,fn);return id;},id=>timers.delete(id),fn=>timeouts.push(fn));
+ const operations=loadOperationDiagnostics(invoke);
+ new Function('require','module','exports','window','document','ResizeObserver','crypto','setInterval','clearInterval','setTimeout',compiled)(name=>name==='./human-input.mjs'?humanInput:name==='./terminal-appearance'?appearance.exports:name==='react'?{useState,useRef,useEffect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='@xterm/xterm'?{Terminal}:name==='@xterm/addon-fit'?{FitAddon}:name==="../../api/studio"?{invoke}:name==='../../api/operation-diagnostics'?operations:name==='../../api/compute-resources'?(()=>{const m={exports:{}};new Function('require','module','exports',ts.transpileModule(fs.readFileSync(new URL('../../frontend/api/compute-resources.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(n=>{assert.equal(n,'./studio');return {invoke};},m,m.exports);return m.exports;})():name==='./ssh-service-presentation'?presentation.exports:name==="../../ui/i18n"?{t:x=>x}:name==="../../ui/Notice"?{default:"Notice"}:name==="../../ui/Button"?{default:"button"}:name==="../../ui/Toast"?{useToast:()=>({show(){}})}:{},module,module.exports,window,document,ResizeObserver,{randomUUID},fn=>{const id=++nextTimer;timers.set(id,fn);return id;},id=>timers.delete(id),fn=>timeouts.push(fn));
  const all=n=>Array.isArray(n)?n.flatMap(all):n&&typeof n==='object'?[n,...all(n.props?.children)]:[],text=n=>typeof n==='string'||typeof n==='number'?String(n):Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.props?.children):'';
  function render(){cursor=0;dirty=false;tree=module.exports.LegacySharedTerminalPanel(props);for(const node of all(tree))if(node.props?.ref)node.props.ref.current={clientWidth:800,clientHeight:300};}
  async function flush(){for(let i=0;i<25;i++){while(effects.length)effects.shift()();await new Promise(r=>setImmediate(r));if(dirty&&!disposed)render();}}
  const find=p=>{const value=all(tree).find(p);assert(value,'actual panel node missing');return value;};const click=label=>{const n=find(n=>n.type==='button'&&text(n)===label);assert(!n.props.disabled,'button disabled');n.props.onClick();render();};
- render();return{calls,errors,views,sessions,events,flush,find,click,text,observers,drainTimeouts:()=>{while(timeouts.length)timeouts.shift()();},update:v=>{Object.assign(props,v);render();},appearance:(v,theme='dark')=>{font=v;document.documentElement.dataset.theme=theme;events.get('studio:appearance')?.();},fits:()=>fits,tick:()=>{for(const f of timers.values())f();},unmount:()=>{disposed=true;for(const h of hooks)h?.cleanup?.();while(timeouts.length)timeouts.shift()();}};
+ render();return{calls,errors,views,sessions,events,flush,find,click,text,observers,operationErrorReference:operations.operationErrorReference,drainTimeouts:()=>{while(timeouts.length)timeouts.shift()();},update:v=>{Object.assign(props,v);render();},appearance:(v,theme='dark')=>{font=v;document.documentElement.dataset.theme=theme;events.get('studio:appearance')?.();},fits:()=>fits,tick:()=>{for(const f of timers.values())f();},unmount:()=>{disposed=true;for(const h of hooks)h?.cleanup?.();while(timeouts.length)timeouts.shift()();}};
 }
 
 test('active service A blocks dropdown, detached view and external open B without changing the visible session',async()=>{
@@ -32,7 +34,18 @@ test('active service A blocks dropdown, detached view and external open B withou
 });
 
 test('resource activation refusal never commits B to the visible terminal even if the local service hint was stale',async()=>{
- const h=harness({override:(method,data,standard,{sessions})=>{if(method==='sharedTerminal.open'){const a={...session('A'),kind:'ssh',resource:{kind:'ssh-terminal',profileId:'profile-A',profileVersion:1}};sessions.set('A',a);sessions.set('B',{...session('B'),kind:'ssh',resource:{kind:'ssh-terminal',profileId:'profile-B',profileVersion:1}});return a;}if(method==='compute.resource.activate'&&data.sessionId==='B')throw Error('请先在原 SSH 连接返回交互终端，再切换计算资源。');return standard(method,data);}});await h.flush();h.find(node=>node.type==='select').props.onChange({target:{value:'B'}});await h.flush();assert.equal(h.find(node=>node.type==='select').props.value,'A');assert.equal(h.calls.some(call=>call.method==='compute.sshService.disconnect'),false);h.unmount();
+ const refusal=Error('请先在原 SSH 连接返回交互终端，再切换计算资源。');
+ const h=harness({override:(method,data,standard,{sessions})=>{if(method==='sharedTerminal.open'){const a={...session('A'),kind:'ssh',resource:{kind:'ssh-terminal',profileId:'profile-A',profileVersion:1}};sessions.set('A',a);sessions.set('B',{...session('B'),kind:'ssh',resource:{kind:'ssh-terminal',profileId:'profile-B',profileVersion:1}});return a;}if(method==='compute.resource.activate'&&data.sessionId==='B')throw refusal;return standard(method,data);}});
+ try{
+  await h.flush();h.find(node=>node.type==='select').props.onChange({target:{value:'B'}});await h.flush();
+  assert.equal(h.find(node=>node.type==='select').props.value,'A');
+  assert.equal(h.calls.some(call=>call.method==='compute.sshService.disconnect'),false);
+  assert.equal(h.errors.length,1);
+  assert.equal(h.errors[0].cause,refusal);
+  assert.equal(h.operationErrorReference(h.errors[0]),version+'@terminal.attach');
+  assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),
+   [{edgeId:'terminal.attach',message:refusal.message}]);
+ }finally{h.unmount();}
 });
 
 test('busy open retains the second external request and opens it once after the first finishes',async()=>{const pending=deferred();let opens=0;const h=harness({override:(method,data,standard,{sessions})=>{if(method==='sharedTerminal.open'&&opens++===0)return pending.promise.then(()=>{const s=session('first');sessions.set(s.sessionId,s);return s;});return standard(method,data);}});await h.flush();assert.equal(h.calls.filter(c=>c.method==='sharedTerminal.open').length,1);h.update({request:{nonce:'second',kind:'ssh',mode:'interactive',clusterId:'saved',version:1}});await h.flush();assert.equal(h.calls.filter(c=>c.method==='sharedTerminal.open').length,1);pending.resolve();await h.flush();const calls=h.calls.filter(c=>c.method==='sharedTerminal.open');assert.equal(calls.length,2);assert.equal(calls[1].data.kind,'ssh');assert.deepEqual(h.errors,[]);assert(!h.calls.some(c=>c.method==='sharedTerminal.close'));h.unmount();});
@@ -60,13 +73,34 @@ test('legacy local terminal applies the light theme on the same view and ignores
 
 test('settled human terminal input forwards whole data with current session and epoch',async()=>{const h=harness();await h.flush();const view=h.views.at(-1);assert.equal(view.options.disableStdin,false);view.input('public fixture\r');await h.flush();const writes=h.calls.filter(c=>c.method==='sharedTerminal.input');assert.equal(writes.length,1);assert.equal(writes[0].data.sessionId,[...h.sessions.keys()][0]);assert.equal(writes[0].data.ownerEpoch,1);assert.equal(writes[0].data.data,'public fixture\r');assert(writes[0].data.requestId);assert.deepEqual(h.errors,[]);h.unmount();});
 
+test('a rejected terminal input reports the scoped safe code and excludes background reads and typed data',async()=>{
+ const input='PRIVATE_TERMINAL_INPUT';
+ const h=harness({override:(method,data,standard)=>{
+  if(method==='sharedTerminal.input')throw Error('terminal_owner_changed '+data.data);
+  if(method==='sharedTerminal.read')throw Error('terminal_unavailable PRIVATE_TERMINAL_OUTPUT');
+  return standard(method,data);
+ }});
+ try{
+  await h.flush();
+  assert(!h.calls.some(call=>call.method==='diagnostics.frontendError'));
+  h.views.at(-1).input(input);
+  await h.flush();
+  assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),
+   [{edgeId:'terminal.write-input',message:'terminal_owner_changed'}]);
+  const diagnostic=h.errors.at(-1);
+  assert.match(diagnostic.message,/终端操作权已变化/);
+  assert.equal(diagnostic.cause.message,'terminal_owner_changed');
+  assert.equal(h.operationErrorReference(diagnostic),version+'@terminal.write-input');
+ }finally{h.unmount();}
+});
+
 test('terminal visibly accepting input must not silently drop keys while post-open list is pending',async()=>{const gate=deferred();let hold=true;const h=harness({override:(method,data,standard,{sessions})=>method==='sharedTerminal.list'&&hold&&sessions.size?gate.promise:standard(method,data)});try{await h.flush();const view=h.views.at(-1);assert(view,'opened session should mount actual terminal');assert.equal(view.options.disableStdin,false,'current UI presents an editable terminal');view.input('x');await h.flush();assert.equal(h.calls.filter(c=>c.method==='sharedTerminal.input').length,1,'editable human terminal input must be delivered, not silently dropped');}finally{hold=false;gate.resolve({sessions:[...h.sessions.values()]});await h.flush();h.unmount();}});
 
 test('fast exited open response still paints buffered error tail and disables terminal input',async()=>{const h=harness({override:(method,data,standard,{sessions})=>{if(method==='sharedTerminal.open'){const s={...session('fast-exit'),alive:false,status:'exited',exitCode:255};sessions.set(s.sessionId,s);return s;}if(method==='sharedTerminal.read')return {...sessions.get(data.sessionId),output:'PUBLIC FIXTURE: stderr before exit',cursor:1,dropped:false};return standard(method,data);}});await h.flush();assert(h.views.at(-1).writes.some(v=>v.includes('PUBLIC FIXTURE: stderr before exit')));assert.equal(h.views.at(-1).options.disableStdin,true);assert(h.text(h.find(n=>n.props?.className==='shared-terminal-caption')).includes('255'));assert.deepEqual(h.errors,[]);h.unmount();});
 
 test('visible one-click close affects only the selected terminal, without confirmation',async()=>{const h=harness();await h.flush();const first=[...h.sessions.keys()][0];h.update({request:{nonce:'second',kind:'local',mode:'interactive'}});await h.flush();const second=[...h.sessions.keys()].find(id=>id!==first);assert(second);const button=h.find(n=>n.props?.['data-testid']==='shared-terminal-disconnect');assert.equal(h.text(button),'关闭终端');button.props.onClick();await h.flush();assert.deepEqual(h.calls.filter(c=>c.method==='sharedTerminal.close').map(c=>c.data.sessionId),[second]);assert(h.sessions.has(first));assert(!h.sessions.has(second));assert.deepEqual(h.errors,[]);h.unmount();});
 
-test('SSH close is prominently labelled disconnect',async()=>{const h=harness({override:(method,data,standard,{sessions})=>{if(method==='sharedTerminal.open'){const s={...session('ssh-ui'),kind:'ssh'};sessions.set(s.sessionId,s);return s;}return standard(method,data);}});await h.flush();assert.equal(h.text(h.find(n=>n.props?.['data-testid']==='shared-terminal-disconnect')),'断开连接');h.click('断开连接');await h.flush();assert.equal(h.calls.filter(c=>c.method==='sharedTerminal.close').length,1);assert.deepEqual(h.errors,[]);h.unmount();});
+test('closing the current SSH terminal names and closes only that terminal',async()=>{const h=harness({override:(method,data,standard,{sessions})=>{if(method==='sharedTerminal.open'){const s={...session('ssh-ui'),kind:'ssh'};sessions.set(s.sessionId,s);return s;}return standard(method,data);}});await h.flush();assert.equal(h.text(h.find(n=>n.props?.['data-testid']==='shared-terminal-disconnect')),'关闭当前 SSH 终端');h.click('关闭当前 SSH 终端');await h.flush();assert.deepEqual(h.calls.filter(c=>c.method==='sharedTerminal.close').map(c=>c.data),[{sessionId:'ssh-ui'}]);assert(!h.calls.some(c=>c.method==='compute.sshConnection.close'));assert.deepEqual(h.errors,[]);h.unmount();});
 
 test('explicit saved SSH open binds only its returned resource ref and never reactivates from readonly polling',async()=>{
  const received=[],h=harness({request:{nonce:'saved',kind:'ssh',mode:'interactive',profileId:'requested-profile',version:99},override:(method,data,standard,{sessions})=>{if(method==='sharedTerminal.open'){const value={...session('actual-ssh'),kind:'ssh',resource:{kind:'ssh-terminal',profileId:'actual-profile',profileVersion:3}};sessions.set(value.sessionId,value);return value;}return standard(method,data);}});h.update({onResourceChange:(state,label)=>received.push({state,label}),resourceScope:'owner-A'});await h.flush();assert.deepEqual(h.calls.filter(c=>c.method==='compute.resource.activate').map(c=>c.data),[{kind:'ssh-terminal',profileId:'actual-profile',profileVersion:3,sessionId:'actual-ssh'}]);assert.equal(received.at(-1)?.state.sessionId,'actual-ssh');assert.equal(h.sessions.get('actual-ssh').owner,'human');h.tick();await h.flush();h.tick();await h.flush();assert.equal(h.calls.filter(c=>c.method==='compute.resource.activate').length,1);assert(!h.calls.some(c=>c.method==='sharedTerminal.owner'));assert.deepEqual(h.errors,[]);h.unmount();
@@ -105,7 +139,8 @@ test('unmount suppresses a pending activation result and duplicate attach clicks
 
 test('saved SSH recovery keeps the original target and one request identity across explicit retries',async()=>{
  let attempts=0;const target={kind:'ssh',mode:'interactive',profileId:'saved-exact',version:7};
- const h=harness({request:{nonce:'saved-exact-request',...target},override:(method,data,standard)=>{if(method==='sharedTerminal.open'&&attempts++<2)throw Error('terminal_recovery_required');return standard(method,data);}});
+ const failures=[Error('terminal_recovery_required'),Error('terminal_recovery_required')];
+ const h=harness({request:{nonce:'saved-exact-request',operationId:'compute.profile-connect',...target},override:(method,data,standard)=>{if(method==='sharedTerminal.open'&&attempts<failures.length)throw failures[attempts++];return standard(method,data);}});
  await h.flush();const panel=()=>h.text(h.find(n=>n.props?.['data-testid']==='shared-terminal-panel'));
  assert(panel().includes('原会话已保留'));assert.equal(h.calls.filter(c=>c.method==='sharedTerminal.open').length,1);
  h.find(n=>n.props?.['data-testid']==='shared-terminal-recovery-refresh').props.onClick();await h.flush();
@@ -115,6 +150,14 @@ test('saved SSH recovery keeps the original target and one request identity acro
  const opens=h.calls.filter(c=>c.method==='sharedTerminal.open');assert.deepEqual(opens[0].data,target);
  assert.deepEqual(opens[1].data,{...target,newConnection:true,requestId:opens[1].data.requestId});
  assert.match(opens[1].data.requestId,/^[a-f0-9-]{36}$/);assert.deepEqual(opens[2].data,opens[1].data);
+ assert.equal(h.errors.length,2);
+ assert.equal(h.errors[0].cause,failures[0]);
+ assert.equal(h.errors[1].cause,failures[1]);
+ assert.deepEqual(h.errors.map(h.operationErrorReference),[version+'@compute.profile-connect',version+'@terminal.open-replacement']);
+ assert.deepEqual(h.calls.filter(call=>call.method==='diagnostics.frontendError').map(call=>call.data),[
+  {edgeId:'compute.profile-connect',message:failures[0].message},
+  {edgeId:'terminal.open-replacement',message:failures[1].message},
+ ]);
  assert(!panel().includes('另开新连接'));assert(!h.calls.some(c=>c.method==='sharedTerminal.close'));h.unmount();
 });
 
@@ -316,7 +359,38 @@ test('opening another terminal keeps the active view and shows pending feedback'
 
 test('the compatibility selector does not route independent connection shells through the old lane',async()=>{const h=harness({override:(method,data,standard,{sessions})=>{if(method==='sharedTerminal.list')sessions.set('independent',{...session('independent'),connectionId:'connection',kind:'ssh',resource:{kind:'ssh-connection',connectionId:'connection',profileId:'profile',profileVersion:1}});return standard(method,data);}});try{await h.flush();assert.throws(()=>h.find(node=>node.type==='option'&&node.props.value==='independent'));assert(!h.calls.some(call=>call.method==='sharedTerminal.owner'&&call.data.sessionId==='independent'));}finally{h.unmount();}});
 
-test('explicit ordinary SSH never invokes the independent service API or forwards UI-only request fields',async()=>{const request={nonce:'plain',kind:'ssh',mode:'interactive',profileId:'profile',version:1,profileName:'Saved SSH',connectionMode:'plain',connectionId:'must-not-forward'};const h=harness({request,override:(method,data,standard,{sessions})=>{if(method==='sharedTerminal.open'){const value={...session('plain'),kind:'ssh',resource:{kind:'ssh-terminal',profileId:'profile',profileVersion:1}};sessions.set(value.sessionId,value);return value;}return standard(method,data);}});try{await h.flush();assert.deepEqual(h.calls.find(c=>c.method==='sharedTerminal.open').data,{kind:'ssh',mode:'interactive',profileId:'profile',version:1});assert(!h.calls.some(c=>c.method.startsWith('compute.sshService.')));h.click('登录完成，交给 Agent');await h.flush();assert(h.calls.some(c=>c.method==='sharedTerminal.owner'));assert(!h.calls.some(c=>c.method.startsWith('compute.sshService.')));assert.match(h.text(h.find(n=>n.props?.['data-testid']==='ssh-resource-scope')),/普通 SSH 模式仅提供终端操作/);}finally{h.unmount();}});
+test('ordinary SSH shares and reclaims the exact terminal only after explicit clicks',async()=>{
+ const request={nonce:'plain',kind:'ssh',mode:'interactive',profileId:'profile',version:1,profileName:'Saved SSH',connectionMode:'plain',connectionId:'must-not-forward'};
+ const h=harness({request,override:(method,data,standard,{sessions})=>{
+  if(method==='sharedTerminal.open'){
+   const value={...session('plain'),kind:'ssh',resource:{kind:'ssh-terminal',profileId:'profile',profileVersion:1}};
+   sessions.set(value.sessionId,value);return value;
+  }
+  return standard(method,data);
+ }});
+ try{
+  await h.flush();
+  assert.deepEqual(h.calls.find(c=>c.method==='sharedTerminal.open').data,{kind:'ssh',mode:'interactive',profileId:'profile',version:1});
+  h.update({canShare:false,provider:'codex'});
+  const button=()=>h.find(n=>n.props?.['data-testid']==='shared-terminal-handoff');
+  assert.equal(button().props.disabled,true);
+  h.views.at(-1).input('plain echo\r');await h.flush();
+  assert(h.calls.some(c=>c.method==='sharedTerminal.input'&&c.data.data==='plain echo\r'));
+  assert(!h.calls.some(c=>c.method==='sharedTerminal.owner'));
+  h.update({canShare:true});
+  h.click('登录完成，交给 Agent');await h.flush();
+  assert.equal(h.views.at(-1).options.disableStdin,true);
+  h.click('我来操作');await h.flush();
+  assert.equal(h.views.at(-1).options.disableStdin,false);
+  assert.deepEqual(h.calls.filter(c=>c.method==='sharedTerminal.owner').map(c=>c.data),[
+   {sessionId:'plain',ownerEpoch:1,owner:'agent',provider:'codex'},
+   {sessionId:'plain',ownerEpoch:2,owner:'human'}
+  ]);
+  assert(!h.calls.some(c=>c.method.startsWith('compute.sshService.')));
+  assert.match(h.text(h.find(n=>n.props?.['data-testid']==='ssh-resource-scope')),/普通 SSH 模式仅提供终端操作/);
+  assert.deepEqual(h.errors,[]);
+ }finally{h.unmount();}
+});
 
 
 test('cleanup stops queued input and observer callbacks before xterm renderer disposal',async()=>{

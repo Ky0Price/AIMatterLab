@@ -1,45 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {aimlabToolPackageShape, validateAimlabTools} from '../../contracts/tools/aimlab-tools.mjs';
+import {aimlabManifest as manifest} from '../helpers/aimlab-tools-fixture.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
-function manifest() {
-  return {
-    schema_version: 1,
-    id: 'demo-tool',
-    name: 'Demo tool',
-    environment: {hardware: 'cpu', requirements: ['Python 3'], parallelism: {supported: ['serial']}},
-    functions: [{
-      id: 'demo.run',
-      name: 'Demo run',
-      description: 'Run the demo program',
-      entrypoint: 'tool.py',
-      inputs: [],
-      outputs: [{
-        id: 'result',
-        type: 'file',
-        format: 'json',
-        description: 'JSON receipt',
-        required: true,
-        display: {priority: 100, advanced: false, reason: 'Main result'}
-      }],
-      parameters: [],
-      operation: {command: ['{python}', '{entrypoint}'], failure_handling: 'Inspect the receipt and logs before retrying.'},
-      tests: ['basic']
-    }],
-    tests: {
-      cases: [{
-        id: 'basic',
-        function_id: 'demo.run',
-        directory: 'aimlab-tools/tests/basic',
-        instructions: 'aimlab-tools/tests/basic/README.md',
-        entrypoint: 'aimlab-tools/tests/basic/run-test.py',
-        resources: [],
-        expected_outputs: [{path: 'receipt.json', format: 'json', description: 'JSON receipt written by the wrapper.'}],
-        pass_criteria: ['Exit code 0', 'receipt.json parses']
-      }]
-    }
-  };
-}
+test('004fb7a5: every production placeholder resolves against that function declaration before registration',()=>checkGenerated(({pick,string,index})=>{
+ const name='structure-'+string('abcdefghijklmnopqrstuvwxyz',4,10);
+ const declared={id:name,type:'file',format:'text',description:'Approved structure input',required:true,
+  display:{priority:90,advanced:false,reason:'Selected execution input'}};
+ const value=manifest(),operation=value.functions[0].operation;
+ value.functions[0].inputs=[declared];
+ const command=[pick(['{python}','{executable:gpumd}','{executable:pydyn}']),'{entrypoint}','--input={'+name+'}'];
+ operation.command=command;
+ const unchanged=structuredClone(value);
+ assert.doesNotThrow(()=>validateAimlabTools(value));
+ assert.deepEqual(value,unchanged);
+ operation.command=[...command,`--check={undefined-input-${index}}`];
+ assert.throws(()=>validateAimlabTools(value),/unknown operation token/);
+ operation.command=[...command,'--check={'+name];
+ assert.throws(()=>validateAimlabTools(value),/invalid operation token syntax/);
+ operation.command=command;
+ value.functions[0].inputs=[{...declared,id:'different-'+name}];
+ assert.throws(()=>validateAimlabTools(value),/unknown operation token/);
+}));
 
 test('a valid internal declaration maps to the shared package contract', () => {
   const shape = aimlabToolPackageShape(manifest(), {commit: 'a'.repeat(40)});

@@ -1,3 +1,4 @@
+import {captureState,captureTransition} from './fsm/capture.mjs';
 // Real renderer interaction with explicitly synthetic IPC. Never connects an engine.
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -35,11 +36,19 @@ export async function frontendReviewCases({check,out}){
 
  await check('review-fixes-run-draft-navigation-offline-reload',async page=>{
   await app(page);
-  await page.getByLabel('计算名称',{exact:true}).fill('Unsubmitted local review');
-  await page.locator('[data-field="temperature"] input').fill('325');
+  const name=page.getByLabel('计算名称',{exact:true}),temperature=page.locator('[data-field="temperature"] input');
+  await name.scrollIntoViewIfNeeded();
+  await captureTransition(page,{from:'work.review',to:'work.review',button:'名称 / 计算环境 / GPU / 时长 / 科学参数',action:async()=>{
+   await name.fill('Unsubmitted local review');await temperature.fill('325');
+   assert.equal(await name.inputValue(),'Unsubmitted local review');assert.equal(await temperature.inputValue(),'325');
+   await page.getByTestId('run-review-draft').getByText(/尚未提交/).waitFor();
+  }});
   await page.getByTestId('navigate-runs').click();
-  await page.locator('.job-record-open').filter({hasText:'Fixture run'}).click();
-  await page.getByTestId('task-review').waitFor();
+  const row=page.locator('.job-record-open').filter({hasText:'Fixture run'});await row.scrollIntoViewIfNeeded();
+  await captureTransition(page,{from:'app.runs',to:'work.review',button:'本地运行条目',action:async()=>{
+   assert.equal(await row.count(),1);await row.click();await page.getByTestId('task-review').waitFor();
+   assert.equal(await name.inputValue(),'Unsubmitted local review');
+  }});
   assert.equal(await page.getByLabel('计算名称',{exact:true}).inputValue(),'Unsubmitted local review');
   assert.equal(await page.locator('[data-field="temperature"] input').inputValue(),'325');
   await page.evaluate(()=>{window.__test.offline=true;});
@@ -52,7 +61,9 @@ export async function frontendReviewCases({check,out}){
   assert.equal(await page.getByLabel('计算名称',{exact:true}).inputValue(),'Unsubmitted local review');
   assert.equal(await page.locator('[data-field="temperature"] input').inputValue(),'325');
   assert.match(await page.getByTestId('task-review').innerText(),/尚未提交/);
-  await noExecution(page);await snapshot(page,'review-fixes-retained-draft');
+  await noExecution(page);await name.scrollIntoViewIfNeeded();
+  await captureState(page,'work.review','打开同一份本地待审阅草稿；保留手工参数，未发出验证或提交。');
+  await snapshot(page,'review-fixes-retained-draft');
  });
 
  await check('review-fixes-run-draft-worker-scope-and-discard',async page=>{
@@ -122,7 +133,7 @@ export async function frontendReviewCases({check,out}){
   await cancel.click();await dialog.getByText(/Original local job · /).waitFor();
   await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});assert.deepEqual(await cancellations(),[]);
   await cancel.click();await page.getByTestId('confirm-local-run-cancel').click();
-  await page.getByText('Original process identity is unconfirmed.',{exact:true}).waitFor();
+  await page.getByText(/^Original process identity is unconfirmed\.\s*\[[^\]\s]+@run\.cancel\]$/).waitFor();
   assert.deepEqual(await cancellations(),[{run_id:'local-cancel-fixture'}]);
   await page.getByRole('button',{name:'核对停止状态',exact:true}).waitFor();
  });
@@ -163,7 +174,7 @@ export async function frontendReviewCases({check,out}){
     return original(method,data);
    };
    test.structure=count=>({n_atoms:count,positions:Array.from({length:count},(_,i)=>[i,0,0]),symbols:Array(count).fill('Cu'),cell:[[10,0,0],[0,10,0],[0,0,10]]});
-   window.renderInspector=(workerScope='synthetic-worker-a',projectId='project')=>window.testRoot.render(React.createElement(Inspector,{worker:true,workerScope,projectId,environments:[test.environment],onSaved:()=>test.assetSaves++,onError:error=>{throw error;}}));
+   window.renderInspector=(workerScope='synthetic-worker-a',projectId='project')=>window.renderWithProviders(React.createElement(Inspector,{worker:true,workerScope,projectId,environments:[test.environment],onSaved:()=>test.assetSaves++,onError:error=>{throw error;}}));
    window.renderInspector();
   });
   assert.equal(await page.getByTestId('asset-preview').isDisabled(),true);
@@ -194,7 +205,7 @@ export async function frontendReviewCases({check,out}){
    const Inspector=(await import('/frontend/features/assets/AssetInspector.tsx')).default,test=window.__test,original=window.studio.invoke;
    test.assetSaves=0;
    window.studio.invoke=async(method,data)=>method==='worker.request'&&data.target==='/api/assets'&&data.method==='POST'?new Promise(resolve=>{test.finishRegistration=resolve;}):original(method,data);
-   window.testRoot.render(React.createElement(Inspector,{worker:true,workerScope:'synthetic-worker',projectId:'project',environments:[test.environment],onSaved:()=>test.assetSaves++,onError:error=>{throw error;}}));
+   window.renderWithProviders(React.createElement(Inspector,{worker:true,workerScope:'synthetic-worker',projectId:'project',environments:[test.environment],onSaved:()=>test.assetSaves++,onError:error=>{throw error;}}));
   });
   await page.getByTestId('asset-environment').selectOption('env');await page.getByTestId('asset-path').fill('/fixture/registered.xyz');
   await page.getByTestId('asset-register').click();await page.waitForFunction(()=>typeof window.__test.finishRegistration==='function');
@@ -212,7 +223,7 @@ export async function frontendReviewCases({check,out}){
   await page.evaluate(()=>{
    const test=window.__test,original=window.studio.invoke;
    window.studio.invoke=async(method,data)=>{
-    if(method==='agent.respond'){test.calls.push({method,data});return {};}
+    if(method==='agent.respond'){test.calls.push({method,data});return new Promise(resolve=>{test.finishToolApproval=()=>resolve({});});}
     return original(method,data);
    };
    test.events.forEach(fn=>fn({provider:'codex',id:'review-tool-call',method:'mcpServer/elicitation/request',
@@ -226,8 +237,13 @@ export async function frontendReviewCases({check,out}){
   assert.deepEqual(JSON.parse(await args.innerText()),{resource_id:'ssh:fixture-east',access:'service'});
   assert.equal(await card.locator('textarea').count(),0);
   await snapshot(page,'review-fixes-tool-approval-arguments');
-  await card.getByRole('button',{name:'拒绝',exact:true}).click();
-  await card.waitFor({state:'hidden'});
+  await captureTransition(page,{from:'chat.decision.input',to:'chat.decision.pending',button:'接受／拒绝',action:async()=>{
+    await card.getByRole('button',{name:'拒绝',exact:true}).click();
+    await page.waitForFunction(()=>Boolean(window.__test.finishToolApproval));
+  }});
+  await captureTransition(page,{from:'chat.decision.pending',to:'chat.turn.running',button:'决定提交回执成功或请求已解除',action:async()=>{
+    await page.evaluate(()=>window.__test.finishToolApproval());await card.waitFor({state:'hidden'});
+  }});
   const responses=await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='agent.respond'));
   assert.deepEqual(responses.map(call=>call.data.result),[{action:'decline',content:null}]);
  });
@@ -266,13 +282,17 @@ export async function frontendReviewCases({check,out}){
   assert.match(await choice.innerText(),/推荐/);
   assert.equal(await page.locator('.agent-composer-questions').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
   assert.match(await first.innerText(),/使用隔离数据检查页面交互/);
-  await choice.click();
-  await first.locator('input[type="password"]').waitFor();
+  await captureTransition(page,{from:'chat.question.input',to:'chat.question.input',button:'选择选项、数字键、跳过或提交',action:async()=>{
+    await choice.click();
+    await first.locator('input[type="password"]').waitFor();
+  }});
   assert.equal(await first.getByTestId('agent-question-count').innerText(),'2 / 2');
   assert.equal(await first.getByRole('radio').count(),0);
   await first.locator('input[type="password"]').fill('synthetic-private-value');
-  await first.getByTestId('agent-question-submit').click();
-  await page.waitForFunction(()=>window.__test.answerWaiters.length===1);
+  await captureTransition(page,{from:'chat.question.input',to:'chat.question.pending',button:'选择选项／提交／跳过',action:async()=>{
+    await first.getByTestId('agent-question-submit').click();
+    await page.waitForFunction(()=>window.__test.answerWaiters.length===1);
+  }});
   assert.equal(await first.getByTestId('agent-question-submit').isDisabled(),true);
   await page.evaluate(()=>window.__test.events.forEach(fn=>fn(window.__test.question('second-question'))));
   const second=page.locator('[data-testid="agent-question-request"][data-request-id="second-question"]');
@@ -298,7 +318,7 @@ export async function frontendReviewCases({check,out}){
    const tool=window.__test,original=window.studio.invoke;
    const Component=(await import('/frontend/features/tools/ResourceToolSetup.tsx')).default;
    const resource_id='ssh:site-account-a',target={project_id:'fixture-project',cluster_id:'fixture-cluster',environment_id:'fixture-env',queue_target_id:'fixture-queue',queue:'short',scheduler:'slurm'};
-   const manifest={id:'demo-analysis',name:'Analysis demo',version:'1.2.3',source:{kind:'installed',executable:'/project/existing/analyze.sh'},interpreter:'bash',argv:['{output:result}'],inputs:{},outputs:{result:{filename:'summary.txt',format:'text'}},test:{inputs:{},max_seconds:120}};
+   const manifest={id:'demo-analysis',name:'Analysis demo',version:'1.2.3',description:'Temporary workflow post-processing · fixture-task · report · fixture-project',source:{kind:'installed',executable:'/project/existing/analyze.sh'},interpreter:'bash',argv:['{output:result}'],inputs:{},outputs:{result:{filename:'summary.txt',format:'text'}},test:{inputs:{},max_seconds:120}};
    const planned={id:'agent-plan',resource_id,workspace_id:'fixture-workspace',route:'custom',status:'planned',stage:'review',revision:2,plan_sha256:'a'.repeat(64),manifest,target,install_root:'/project/fixture/AIMatterLab/software/demo-analysis',activity:[]};
    tool.toolSetups=[];tool.toolDiscussions=[];
    window.studio.invoke=async(method,data)=>{
@@ -308,13 +328,13 @@ export async function frontendReviewCases({check,out}){
     if(method==='tools.resource.list')return {setups:tool.toolSetups,targets:[target]};
     if(method==='tools.resource.discover')return {directory:data.directory,truncated:false,candidates:[{id:'script',tool:'Analysis',path:'/project/existing/analyze.sh',sha256:'b'.repeat(64),environment:['module load fixture'],evidence:['source directive'],examples:['/project/existing/analyze.sh'],scheduler:'slurm',count:1}]};
     if(method==='tools.resource.chooseSource')return data.kind==='manual'?{kind:'manual',name:'fixture-guide.txt',size:12,sha256:'d'.repeat(64),text:'Fixture usage'}:{kind:'program',name:'fixture-program.sh',size:15,sha256:'e'.repeat(64),text:'#!/bin/sh\nexit 0',local_source:'fixture-local-source-token'};
-    if(method==='tools.resource.start')return {...planned,status:'active',stage:'active',revision:3,test:{run_id:'fixture-run',job_id:'42',status:'succeeded',outputs:{}},skill:{name:'analysis-demo',status:'saved',sha256:'c'.repeat(64),body:'# Verified fixture skill'}};
+    if(method==='tools.resource.start')return {...planned,status:'active',stage:'active',revision:3,activation_id:'fixture-activation',test:{run_id:'fixture-run',job_id:'42',status:'passed',outputs:{}},skill:{name:'analysis-demo',status:'saved',sha256:'c'.repeat(64),body:'# Verified fixture skill'}};
     throw Error('Unexpected tool setup call '+method);
    };
    tool.openToolSetup=(resume=false)=>{
     if(resume)tool.toolSetups=[planned];
     document.documentElement.dataset.theme='light';
-    window.testRoot.render(React.createElement(Component,{key:String(resume),resourceId:resource_id,profileVersion:7,resourceName:'Same-name fixture',onDiscuss:value=>tool.toolDiscussions.push(value),onClose:()=>{},...(resume?{initialRoute:'custom',newPlanAfter:[]}:{})}));
+    window.testRoot.render(React.createElement(Component,{key:String(resume),resourceId:resource_id,profileVersion:7,resourceName:'Same-name fixture',onDiscuss:value=>tool.toolDiscussions.push(value),onClose:()=>{},...(resume?{initialRoute:'custom',newPlanAfter:[],temporary:{description:manifest.description,projectId:target.project_id,clusterId:target.cluster_id},onBindTemporary:async engine=>{tool.boundEngine=engine;}}:{})}));
    };
    tool.openToolSetup();
   });
@@ -323,13 +343,20 @@ export async function frontendReviewCases({check,out}){
   await page.getByTestId('resource-tool-description').fill('I need Demo version 1.2.3');
   await page.getByTestId('resource-tool-discuss').click();
   assert.equal(await page.evaluate(()=>window.__test.toolDiscussions[0].target.queue_target_id),'fixture-queue');
-  await page.getByTestId('resource-tool-existing').click();
+  await captureTransition(page,{from:'app.rt.fresh',to:'app.rt.existing',button:'我已有提交脚本',action:async()=>{await page.getByTestId('resource-tool-existing').click();await page.getByTestId('resource-tool-scan-path').waitFor();}});
   await page.getByTestId('resource-tool-scan-path').fill('/project/existing');
   await page.getByTestId('resource-tool-scan').click();
   await page.getByTestId('resource-tool-candidate').check();
   await page.getByTestId('resource-tool-discuss').click();
   assert.equal(await page.evaluate(()=>window.__test.toolDiscussions.at(-1).candidate.path),'/project/existing/analyze.sh');
-  await page.getByTestId('resource-tool-custom').click();
+  await captureTransition(page,{from:'app.rt.existing',to:'app.rt.custom',button:'接入其他软件',action:async()=>{await page.getByTestId('resource-tool-custom').click();await page.getByTestId('resource-tool-choose-program').waitFor();}});
+  const manual=page.getByTestId('resource-tool-manual'),openManual=manual.locator('summary');
+  await captureTransition(page,{from:'app.rt.custom',to:'app.rt.manual',button:'手动填写工具配置',action:async()=>{
+   assert.equal(await openManual.count(),1);await openManual.click();
+   await manual.getByText('运行接口与最小测试',{exact:true}).waitFor();
+   assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>/^tools\.resource\.(plan|start)$/.test(call.method)).length),0);
+  }});
+  await openManual.click();
   await page.getByTestId('resource-tool-choose-program').click();
   await page.getByTestId('resource-tool-choose-manual').click();
   await page.getByTestId('resource-tool-discuss').click();
@@ -339,10 +366,14 @@ export async function frontendReviewCases({check,out}){
   const receipt=page.getByTestId('resource-tool-receipt');
   await receipt.waitFor();
   assert.match(await receipt.innerText(),/fixture-env · slurm short/);
+  await captureState(page,'app.rt.receipt','隔离回执显示当前资源、原配置计划及待核对的最小测试');
   assert.match(await receipt.innerText(),/summary.txt/);
+  assert.equal(await page.getByTestId('resource-tool-bind-step').count(),0);
   assert.deepEqual(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='tools.resource.start')),[]);
   await page.getByTestId('resource-tool-start').click();
   await page.getByTestId('resource-tool-skill').waitFor();
+  await page.getByTestId('resource-tool-bind-step').click();
+  assert.equal(await page.evaluate(()=>window.__test.boundEngine),'private.demo-analysis');
   assert.deepEqual(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='tools.resource.start').map(call=>call.data)),[{resource_id:'ssh:site-account-a',profile_version:7,setup_id:'agent-plan',revision:2,plan_sha256:'a'.repeat(64)}]);
   await page.getByTestId('resource-tool-skill-content').locator('summary').click();
   assert.match(await receipt.innerText(),/Verified fixture skill/);
@@ -353,10 +384,12 @@ export async function frontendReviewCases({check,out}){
   await agent(page);
   await page.evaluate(()=>{
    const test=window.__test,original=window.studio.invoke;
-   test.approval={approvalId:'fixture-authorization',provider:'codex',threadId:'fixture-thread',resourceName:'Selected fixture resource',connectionId:'exact-id',workspaceRoot:'/authorized',cwd:'/outside',commands:['printf fixture > /outside/new'],paths:['/outside/new'],reason:'outside_workspace',expiresAt:Date.now()+12000};
+   test.approval={approvalId:'fixture-authorization',provider:'codex',threadId:'fixture-thread',resourceName:'Selected fixture resource',connectionId:'exact-id',workspaceRoot:'/authorized',cwd:'/outside',commands:['printf fixture > /outside/new'],paths:['/outside/new'],reason:'outside_workspace',expiresAt:Date.now()+60000};
    window.studio.invoke=async(method,data)=>{
     if(method==='compute.terminalApproval.pending')return test.approval;
-    if(method==='compute.terminalApproval.decide'){test.calls.push({method,data});test.approval=null;return {status:data.decision==='approve'?'approved':'denied'};}
+    if(method==='compute.terminalApproval.decide'){test.calls.push({method,data});return new Promise((resolve,reject)=>{
+     test.finishWorkspaceDecision=ok=>{if(ok){test.approval=null;resolve({status:'denied'});}else reject(Error('Synthetic approval receipt unavailable'));};
+    });}
     return original(method,data);
    };
    test.events.forEach(notify=>notify({method:'studio/terminalApprovalChanged'}));
@@ -367,9 +400,20 @@ export async function frontendReviewCases({check,out}){
   assert.match(await card.innerText(),/\/authorized/);
   assert.match(await card.innerText(),/printf fixture > \/outside\/new/);
   assert.deepEqual(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='compute.terminalApproval.decide')),[]);
-  await card.getByTestId('terminal-workspace-deny').click();
-  await card.waitFor({state:'hidden'});
-  assert.deepEqual(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='compute.terminalApproval.decide').map(call=>call.data)),[{approvalId:'fixture-authorization',decision:'deny'}]);
+  const deny=card.getByTestId('terminal-workspace-deny');
+  await captureTransition(page,{from:'chat.workspaceApproval.input',to:'chat.workspaceApproval.pending',button:'确认执行所列操作／拒绝',action:async()=>{
+   await deny.click();await card.and(page.locator('[aria-busy=true]')).waitFor();
+  }});
+  await captureTransition(page,{from:'chat.workspaceApproval.pending',to:'chat.workspaceApproval.error',button:'终端审批异常',action:async()=>{
+   await page.evaluate(()=>window.__test.finishWorkspaceDecision(false));await card.getByText('Synthetic approval receipt unavailable').waitFor();
+  }});
+  await captureTransition(page,{from:'chat.workspaceApproval.error',to:'chat.workspaceApproval.pending',button:'确认执行所列操作／拒绝',action:async()=>{
+   await deny.click();await card.and(page.locator('[aria-busy=true]')).waitFor();
+  }});
+  await captureTransition(page,{from:'chat.workspaceApproval.pending',to:'chat.turn.running',button:'批准／拒绝回执有效',action:async()=>{
+   await page.evaluate(()=>window.__test.finishWorkspaceDecision(true));await card.waitFor({state:'hidden'});
+  }});
+  assert.deepEqual(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='compute.terminalApproval.decide').map(call=>call.data)),Array(2).fill({approvalId:'fixture-authorization',decision:'deny'}));
   await noExecution(page);
  });
 }

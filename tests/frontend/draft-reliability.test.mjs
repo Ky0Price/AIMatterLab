@@ -1,9 +1,68 @@
-import {deploymentOutbox,deleteDeploymentOutbox,deploymentConfig} from '../../frontend/features/workflows/deployment-draft.mjs';
+import * as deploymentDraft from '../../frontend/features/workflows/deployment-draft.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';
-import {DraftOutbox,workflowOutbox,deleteWorkflowOutbox} from "../../frontend/features/workflows/draft-outbox.mjs";
+import fs from 'node:fs';
+import ts from 'typescript';
+import * as workflowDraft from "../../frontend/features/workflows/draft-outbox.mjs";
 import {reviewState} from "../../frontend/features/workflows/review-state.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
+
+const {deploymentOutbox,deleteDeploymentOutbox,deploymentConfig}=deploymentDraft;
+const {DraftOutbox,workflowOutbox,deleteWorkflowOutbox}=workflowDraft;
 
 function storage(){const values=new Map();return {getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};}
+
+test('8fbfb133: deleting a conversation fences acknowledged and newer edits for every removed deployment draft',()=>{
+ const source=fs.readFileSync(new URL('../../frontend/app/App.tsx',import.meta.url),'utf8');
+ const ast=ts.createSourceFile('App.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+ let removal;
+ function walk(node){
+  if(ts.isFunctionDeclaration(node)&&node.name?.text==='applyConversationDeletion'){
+   removal=node.body.statements.find(statement=>ts.isForOfStatement(statement)&&statement.getText(ast).includes('clearTaskDrafts'));
+  }
+  ts.forEachChild(node,walk);
+ }
+ walk(ast);assert(removal);
+ const deleteDrafts=new Function('deleted','localStorage','clearTaskDrafts',removal.getText(ast));
+ const cleanupSource=fs.readFileSync(new URL('../../frontend/features/workflows/task-drafts.ts',import.meta.url),'utf8');
+ const compiled=ts.transpileModule(cleanupSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+ const loadCleanup=new Function('require','exports','localStorage',compiled);
+ return checkGenerated(async ({integer,index})=>{
+  const local=storage(),unrelated='kept-'+index,kept=deploymentOutbox(unrelated,local);
+  kept.stage(deploymentConfig({id:unrelated}),{id:unrelated});
+  const before=local.getItem('studio.deployment.pending.'+unrelated);
+  const ids=Array.from({length:integer(1,4)},(_,i)=>'removed-'+index+'-'+i);
+  const pending=ids.map(id=>{
+   const task={id},box=deploymentOutbox(id,local),config=deploymentConfig(task);
+   let acknowledge;
+   const calls=[];
+   box.stage(config,task);
+   const flight=box.flush(async request=>{
+    calls.push(request);
+    if(calls.length===1)await new Promise(resolve=>{acknowledge=resolve;});
+    return {id,deploymentDraft:{lastMutationId:request.mutationId,revision:calls.length,config:request.value}};
+   });
+   box.stage({...config,maxSeconds:integer(45,290)},task);
+   return {id,task,box,calls,acknowledge,flight};
+  });
+  const imports={
+   './task-draft-storage':{taskDraftStorage:local},
+   '../../ui/session-drafts':{clearTaskSessionDrafts(){}},
+   '../pygas/pygas-local-draft':{deleteTaskPygasDrafts(){}},
+   './deployment-draft.mjs':deploymentDraft,'./draft-outbox.mjs':workflowDraft
+  };
+  const out={};
+  loadCleanup(name=>{assert(imports[name],name);return imports[name];},out,local);
+  deleteDrafts(new Set(ids),local,out.clearTaskDrafts);
+  for(const draft of pending)draft.acknowledge();
+  await Promise.all(pending.map(({flight})=>flight));
+  assert.deepEqual(pending.map(({calls})=>calls.length),ids.map(()=>1),'only the request already dispatched may finish');
+  for(const {id,task,box} of pending){
+   assert.equal(local.getItem('studio.deployment.pending.'+id),null);
+   assert.throws(()=>box.stage(deploymentConfig(task),task),/deleted/);
+  }
+  assert.equal(local.getItem('studio.deployment.pending.'+unrelated),before);
+ });
+});
 test('A remounted workflow shares its in-flight acknowledgement without losing a newer edit',async()=>{
  const local=storage(),oldView=workflowOutbox('same-task',local);let firstDone,secondDone;const saved=[];
  oldView.stage('md.temperature',300);

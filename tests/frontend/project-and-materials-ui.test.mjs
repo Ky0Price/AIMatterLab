@@ -1,4 +1,4 @@
-import {frontendComponentLoader,loadFrontendI18n} from '../helpers/frontend-component-loader.mjs';
+import {fixtureStateHooks,frontendComponentLoader,loadFrontendI18n,fixtureTreeNodes as all,fixtureTreeText as text} from '../helpers/frontend-component-loader.mjs';
 import __node_test, {describe as __describe} from 'node:test';
 import {frontendSource} from "../helpers/frontend-source-paths.mjs";
 import assert from "node:assert/strict";
@@ -42,12 +42,18 @@ function find(node,predicate){if(predicate(node))return node;let result;node.for
 function byClass(file,name){return find(file,node=>ts.isJsxElement(node)&&node.openingElement.attributes.properties.some(a=>ts.isJsxAttribute(a)&&a.name.getText(file)==='className'&&a.initializer?.text===name));}
 function jsxRender(node,file,bindings){const code=ts.transpileModule('return ('+node.getText(file)+');',{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;return render(new Function('React','t','Button','Notice','Disclosure',...Object.keys(bindings),code)(React,i18n.exports.t,frontendModule('frontend/ui/Button.tsx').default,frontendModule('frontend/ui/Notice.tsx').default,frontendModule('frontend/ui/Disclosure.tsx').default,...Object.values(bindings)));}
 const opesSource=fs.readFileSync(new URL("../../frontend/features/workflows/AgentTaskPage.tsx",import.meta.url),'utf8'),op=ts.createSourceFile('AgentTaskPage.tsx',opesSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),entry=byClass(op,'local-review-entry');
-function localEntry(mode,ownerMatches=true){return jsxRender(entry,op,{localBuildReview:localBuildReviewEligibility('pygas.build',ownerMatches?mode:undefined),compositionBlocked:false,stageUnsaved:false,busy:false,state:{locked:false},saving:false,saveError:false,missing:[],setLocalReviewOpen:()=>{},localReady:false});}
-test('actual OPES entry JSX disables unsupported and stale owner; metad/cvonly enable',()=>{assert.match(localEntry('opes'),/disabled=""/);for(const mode of ['metad','cvonly'])assert.doesNotMatch(localEntry(mode),/disabled=/);assert.match(localEntry('metad',false),/disabled=""/);assert.match(localEntry('opes'),/AI 复核/);});
+function localEntry(mode,ownerMatches=true){return jsxRender(entry,op,{task:{id:'same',threadId:'t',workflowVersion:2},Sparkles:icons.Sparkles,operation:null,canExecute:false,compositionUnsaved:false,supportsLocalReview:true,localReviewOpen:false,review:()=>{},localBuildReview:localBuildReviewEligibility('pygas.build',ownerMatches?mode:undefined),compositionBlocked:false,stageUnsaved:false,busy:false,state:{locked:false},saving:false,saveError:false,missing:[],setLocalReviewOpen:()=>{},localReady:false});}
+test('manual review appears for eligible metad/cvonly, while Agent review remains available for OPES',()=>{
+ for(const mode of ['metad','cvonly'])assert.match(localEntry(mode),/data-testid="open-local-review"/);
+ for(const html of [localEntry('opes'),localEntry('metad',false)]){
+  assert.doesNotMatch(html,/data-testid="open-local-review"/);
+  assert.match(html,/让 Agent 复核/);
+ }
+});
 const page=ts.createSourceFile('AgentTaskPage.tsx',read('AgentTaskPage.tsx'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),requirements=byClass(page,'workflow-requirements');
 test('actual requirement JSX keeps original compound question and neutral provenance',()=>{const question='请选择工作区；构建源码仍未保存';const html=jsxRender(requirements,page,{requirements:[question]});assert.match(html,/Agent 记录的待确认事项/);assert.ok(html.includes(question));assert.doesNotMatch(html,/上轮|尚未按本次/);});
 const dialogNode=find(op,node=>ts.isJsxSelfClosingElement(node)&&node.tagName.getText(op)==='LocalInputReview');const dialogExpression=dialogNode.parent;
-function inspect(mode,ownerMatches=true){return jsxRender(dialogExpression,op,{localReviewOpen:true,localBuildReview:localBuildReviewEligibility('pygas.build',ownerMatches?mode:undefined),LocalInputReview:()=>React.createElement('button',null,'Inspect'),task:{id:'same'},worker:true,compositionUnsaved:false,stageUnsaved:false,saving:false,saveError:false,localReviewApi:{},setLocalReviewOpen:()=>{},pageRef:{current:null},onRefresh:async()=>{},setLocalReviewNonce:()=>{}});}
+function inspect(mode,ownerMatches=true){return jsxRender(dialogExpression,op,{localReviewOpen:true,supportsLocalReview:true,localBuildReview:localBuildReviewEligibility('pygas.build',ownerMatches?mode:undefined),LocalInputReview:()=>React.createElement('button',null,'Inspect'),task:{id:'same'},worker:true,compositionUnsaved:false,stageUnsaved:false,saving:false,saveError:false,localReviewApi:{},setLocalReviewOpen:()=>{},pageRef:{current:null},onRefresh:async()=>{},setLocalReviewNonce:()=>{}});}
 test('actual open-dialog JSX loses Inspect after mode/owner eligibility changes',()=>{assert.match(inspect('metad'),/Inspect/);assert.match(inspect('cvonly'),/Inspect/);assert.equal(inspect('opes'),'');assert.equal(inspect('metad',false),'');});
 });
 
@@ -112,17 +118,14 @@ const report=(available=true,engine='pydyn.md')=>({scope:{engine},cuda_available
 function deferred(){let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};}
 function harness({probe=()=>report(),runtimeGuide=({environment_id,engine})=>({status:'not_run',environment_id,engine,reason:'No observed runtime guide'}),readiness={environments:[],clusters:[]}}={}){
  const hooks=[],pending=[],calls=[],errors=[];let cursor=0,dirty=false,tree,props={worker:true,workerGeneration:0,environments:[structuredClone(environment)],onRefresh(){},onConnect(){},onManual(){},onAgent(){},onCluster(){},onError:error=>errors.push(String(error))};
- const useState=initial=>{const i=cursor++;if(!hooks[i])hooks[i]={value:typeof initial==='function'?initial():initial};return [hooks[i].value,next=>{const value=typeof next==='function'?next(hooks[i].value):next;if(!Object.is(value,hooks[i].value)){hooks[i].value=value;dirty=true;}}];};
- const useRef=initial=>{const i=cursor++;return hooks[i]??(hooks[i]={current:initial});};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;});
  const useEffect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j]))){const value={deps,cleanup:old?.cleanup};hooks[i]=value;pending.push(()=>{value.cleanup?.();value.cleanup=fn();});}};
  const api=async(method,target,data)=>{calls.push({method,target,data});if(target==='/api/compute/readiness')return readiness;if(target==='/api/environments/drafts')return [];if(target==='/api/probe')return probe(data);if(target==='/api/runtime-guide')return runtimeGuide(data);throw Error('Unexpected fixture request');};
  const require=name=>{if(name==='react')return {useState,useRef,useEffect};if(name==='react/jsx-runtime')return {jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};if(["../../api/worker","../../api/studio","../../ui/presentation/engines"].includes(name))return {api,invoke:()=>{throw Error('No compute setup authorized');},engines:[['pydyn.md','PyDyn MD'],['gpumd.md','GPUMD MD']]};if(name==="../../ui/i18n")return {t:value=>value};return new Proxy({},{get:(_target,key)=>String(key)});};
  const module={exports:{}};new Function('require','module','exports','window','setInterval','clearInterval',compiled)(require,module,module.exports,{studio:{onEvent:()=>()=>{}}},()=>1,()=>{});
  function render(changes={}){props={...props,...changes};cursor=0;dirty=false;tree=module.exports.default(props);}
  async function flush(){for(let i=0;i<12;i++){while(pending.length)pending.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty)render();}}
- function all(node){if(Array.isArray(node))return node.flatMap(all);return !node||typeof node!=='object'?[]:[node,...all(node.props?.children)];}
  function find(predicate,root=tree){const found=all(root).find(predicate);if(!found)throw Error('Component fixture node not found');return found;}
- function text(node){if(Array.isArray(node))return node.map(text).join('');return node===null||node===undefined||typeof node==='boolean'?'':typeof node==='object'?text(node.props?.children):String(node);}
  const badge=()=>text(find(node=>node.props?.className==='tag',find(node=>node.props?.className==='compute-env-list')));
  const summary=()=>text(find(node=>node.props?.className==='compute-summary'));
  function check(count=1){const click=find(node=>node.type==='button'&&text(node)==='检查依赖与 GPU').props.onClick;for(let i=0;i<count;i++)click();render();}
@@ -148,12 +151,12 @@ const test = __node_test;
 const deferred = _imp_1_deferred;
 const documents=id=>({documents:[{material_id:id,formula:'Cu',symmetry:{symbol:'Fm-3m'},n_atoms:1}]});
 function setup(){const pending=[];const h=assetHarness({component:'MaterialsProjectSearch',override:call=>{const gate=deferred();pending.push({...gate,call});return gate.promise;}});h.find(node=>node.type==='input').props.onChange({target:{value:'Cu'}});h.find(node=>node.type==='select').props.onChange({target:{value:'env-a'}});h.render();return {h,pending};}
-const search=h=>h.find(node=>node.type==='button'&&h.text(node)==='搜索结构');
+const search=h=>h.find(node=>node.type==='form'&&node.props.role==='search').props.onSubmit({preventDefault(){}});
 const load=h=>h.find(node=>node.type==='button'&&h.text(node)==='导入并校验');
 
 test('searching before choosing an environment retains candidates through target changes',async()=>{
  const {h,pending}=setup();try{
-  h.find(node=>node.type==='select').props.onChange({target:{value:''}});h.render();search(h).props.onClick();pending[0].resolve(documents('mp-cu'));await h.flush();
+  h.find(node=>node.type==='select').props.onChange({target:{value:''}});h.render();search(h);pending[0].resolve(documents('mp-cu'));await h.flush();
   assert.equal(load(h).props.disabled,true);
   for(const environment of ['env-a','env-b']){h.find(node=>node.type==='select').props.onChange({target:{value:environment}});h.render();assert.match(h.text(h.find(node=>node.props?.className==='asset-list')),/mp-cu/);assert.equal(load(h).props.disabled,false);}
   load(h).props.onClick();assert.equal(pending[1].call.data.environment_id,'env-b');
@@ -163,13 +166,13 @@ test('searching before choosing an environment retains candidates through target
 });
 
 test('Materials Project query edits hide old candidates and ignore late search responses',async()=>{
- const {h,pending}=setup();try{await h.flush();search(h).props.onClick();h.find(node=>node.type==='input').props.onChange({target:{value:'Ag'}});h.render();search(h).props.onClick();pending[1].resolve(documents('mp-ag'));await h.flush();assert.match(h.text(h.find(node=>node.props?.className==='asset-list')),/mp-ag/);
+ const {h,pending}=setup();try{await h.flush();search(h);h.find(node=>node.type==='input').props.onChange({target:{value:'Ag'}});h.render();search(h);pending[1].resolve(documents('mp-ag'));await h.flush();assert.match(h.text(h.find(node=>node.props?.className==='asset-list')),/mp-ag/);
   pending[0].resolve(documents('mp-cu'));await h.flush();assert.match(h.text(h.find(node=>node.props?.className==='asset-list')),/mp-ag/);assert.deepEqual(h.errors,[]);
  }finally{h.unmount();}
 });
 
 test('Materials Project import reply is scoped to the project, environment and worker that initiated it',async()=>{
- const {h,pending}=setup();try{await h.flush();search(h).props.onClick();pending[0].resolve(documents('mp-cu'));await h.flush();const click=load(h).props.onClick;click();click();assert.equal(pending.length,2);h.render({projectId:'project-b'});
+ const {h,pending}=setup();try{await h.flush();search(h);pending[0].resolve(documents('mp-cu'));await h.flush();const click=load(h).props.onClick;click();click();assert.equal(pending.length,2);h.render({projectId:'project-b'});
   pending[1].resolve({path:'/project-a/cu.xyz',sha256:'a'.repeat(64),provenance:{external:{material_id:'mp-cu'}}});await h.flush();assert(!h.all().some(node=>node.type==='Structure'));assert.equal(h.saved.length,0);assert.deepEqual(h.errors,[]);
  }finally{h.unmount();}
 });

@@ -1,3 +1,4 @@
+import {PROVIDERS} from '../providers/contracts.mjs';
 import path from 'node:path';
 import {resolveReadPolicy} from './read-policy.mjs';
 import {PublicRuleEvidence} from './public-rule-evidence.mjs';
@@ -16,7 +17,7 @@ export function normalizeScientificSharing(settings){
 export function validateScientificConsent(value){
  if(value===undefined)return;
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(source=>!SOURCES.has(source)))throw Error('Invalid public scientific skill source scope');
- for(const providers of Object.values(value))if(!Array.isArray(providers)||providers.some(p=>!['codex','kimi','qwen','deepseek','compatible'].includes(p))||new Set(providers).size!==providers.length)throw Error('Invalid scientific skill provider scope');
+ for(const providers of Object.values(value))if(!Array.isArray(providers)||providers.some(p=>!PROVIDERS.includes(p))||new Set(providers).size!==providers.length)throw Error('Invalid scientific skill provider scope');
 }
 export class ScientificSkills{
  constructor({map,bundledRoot,sources,settings,setupAllowed,studioRoot,workerSource,resolveGuidance,assertScope,registeredSources,releaseToolSources,providerConsent=()=>true}){

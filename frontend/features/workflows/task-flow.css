@@ -967,6 +967,53 @@
     padding-top: var(--space-3);
   }
 
+  .parameter-field-files {
+    grid-column: 1 / -1;
+  }
+
+  .parameter-file-caption {
+    margin: var(--space-3) 0;
+  }
+
+  .parameter-input-file {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .parameter-file-name,.parameter-file-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .parameter-file-name svg {
+    flex: none;
+  }
+
+  .parameter-file-name strong {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .parameter-file-actions {
+    flex-wrap: wrap;
+  }
+
+  .parameter-file-membership {
+    flex-basis: 100%;
+  }
+
+  .parameter-file-roles {
+    margin: 0;
+    padding-inline-start: var(--space-6);
+    overflow-wrap: anywhere;
+  }
+
+  .parameter-input-file details code {
+    overflow-wrap: anywhere;
+  }
+
   .pbc-axes {
     display: flex;
     align-items: center;

@@ -55,7 +55,7 @@ class ToolConfigurations:
         # This operation never upserts a differing project, even after a stale desktop read.
         with self.store.lock:
             self.store.get('environment', environment_id)
-            previous = next((item for item in self.store.list('project') if item['id'] == project_id), None)
+            previous = self.store.get('project', project_id, default=None)
             if previous is not None:
                 if encoded({key: item for key, item in previous.items() if key != 'revision'}) != encoded(value): raise ValueError('Configuration project already exists with different metadata or authorization; existing project is preserved')
                 return previous
@@ -72,10 +72,9 @@ class ToolConfigurations:
         if package['package_id'] != data['package_id']: raise ValueError('Package identity differs')
         record = {'schema_version': 1, 'id': key, 'record_id': key, **package, 'source_commit': package['manifest']['repository']['commit'], 'scope': 'definition_checked', 'installation': {'status': 'not_run'}, 'tests': {'status': 'not_run'}}
         with self.store.lock:
-            prior = next((item for item in self.store.list('tool-package-version') if item['id'] == key), None)
-            if prior is not None:
-                if prior != record: raise ValueError('Immutable package registration differs')
-            alias = next((item for item in self.store.list('tool-package-alias') if item['id'] == key), {'schema_version': 1, 'id': key, 'roots': [], 'revision': 0})
+            prior = self.store.get('tool-package-version', key, default=None)
+            if prior is not None and prior != record: raise ValueError('Immutable package registration differs')
+            alias = self.store.get('tool-package-alias', key, default={'schema_version': 1, 'id': key, 'roots': [], 'revision': 0})
             roots = sorted(set([*alias['roots'], package['snapshot_root'], *([origin] if origin else [])]))
             if roots != alias['roots']: alias = {**alias, 'roots': roots, 'revision': alias.get('revision', 0) + 1}
             self.store.put_many([('tool-package-version', prior or record), ('tool-package-alias', alias)])
@@ -135,7 +134,7 @@ class ToolConfigurations:
         entries = self._reference(package)
         configuration_id = sha(data['request_id'].encode())[:24]
         with self.store.lock:
-            previous = next((item for item in self.store.list('tool-configuration') if item['id'] == configuration_id), None)
+            previous = self.store.get('tool-configuration', configuration_id, default=None)
             if previous:
                 if previous['request_sha256'] != sha(encoded(data)): raise ValueError('Configuration request ID was already used differently')
                 return self.status({'configuration_id': configuration_id})

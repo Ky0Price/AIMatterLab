@@ -6,7 +6,7 @@ import {newProjectDefaults,scopedSuggestedInputRoot,suggestedProjectEnvironment}
 import {engines} from '../../ui/presentation/engines';
 import {wslPath} from '../../ui/presentation/paths';
 import {type Environment} from '../../../contracts/dto/compute';
-import {validLocalGpuIds} from '../../../contracts/compute/project-policy.mjs';
+import {validLocalCompute,validLocalGpuIds,FIELDS} from '../../../contracts/compute/project-policy.mjs';
 import {t} from "../../ui/i18n";
 import {projectPolicyChanges} from "./project-policy-edit.mjs";
 import {invoke} from '../../api/studio';
@@ -73,8 +73,9 @@ export default function ProjectAuthorizationForm({environments,busy=false,sugges
   if(typeof value?.name!=='string'||!value.name.trim())errors.name=t('请填写项目名称');
   const policy=value?.policy;if(!policy||typeof policy!=='object')errors.json=t('请提供完整授权策略');
   else{
-   if(Object.keys(policy).some(key=>!['engines','gpus','max_seconds','max_concurrent','input_roots','environments','clusters'].includes(key)))errors.json=t('存在不支持的授权字段');
+   if(Object.keys(policy).some(key=>!FIELDS.includes(key)))errors.json=t('存在不支持的授权字段');
    if(!Array.isArray(policy.engines)||!policy.engines.length||policy.engines.some((engine:any)=>!engineOptions.some(([id])=>id===engine)))errors.engines=t('请选择至少一个计算引擎');
+   if(!validLocalCompute(policy.local_compute))errors.limits=t('正式本地计算的 CPU 和内存上限必须为正整数');
    if(!validLocalGpuIds(policy.gpus))errors.gpus=gpuError;
    if(!Number.isSafeInteger(policy.max_seconds)||policy.max_seconds<1||!Number.isSafeInteger(policy.max_concurrent)||policy.max_concurrent<1)errors.limits=t('时长和并发数必须为正整数');
    if(!Array.isArray(policy.input_roots)||!policy.input_roots.length||policy.input_roots.some((root:any)=>typeof root!=='string'||!root.startsWith('/')||/[\r\n\0]/.test(root)||root.split('/').includes('..')))errors.roots=t('请填写至少一个明确的 Linux 绝对输入目录');
@@ -91,16 +92,21 @@ export default function ProjectAuthorizationForm({environments,busy=false,sugges
  function applyJson(){try{const next=JSON.parse(json),errors=validate(next);showIssues(errors);if(Object.keys(errors).length)return;environmentTouched.current=true;schedulerTouched.current=true;setDraft(next);setGpuText(next.policy.gpus.join(','));setRootText(next.policy.input_roots.join('\n'));setClusterText((next.policy.clusters||[]).join('\n'));setJsonDirty(false);}catch{setIssues({json:t('JSON 格式无效，请检查后再应用')});}}
  async function submit(){if(busy)return;if(jsonDirty){if(jsonDisclosure.current)jsonDisclosure.current.open=true;setIssues({json:t('请先应用或放弃高级 JSON 修改')});return;}if(gpuIds===null){showIssues({gpus:gpuError});return;}const value=fromForm(gpuIds),errors=validate(value);showIssues(errors);if(Object.keys(errors).length)return;try{await onSubmit(value);}catch(error){setIssues({form:error instanceof Error?error.message:String(error)});}}
  const changes=initialSpec&&gpuIds!==null?projectPolicyChanges(initialSpec,fromForm(gpuIds)):[];
- const display=(value:any)=>value===undefined||value===null?t('未设置'):Array.isArray(value)?value.join(', '):String(value);
+ const display=(value:any)=>value===undefined||value===null?t('未设置'):Array.isArray(value)?value.join(', '):value?.purpose==='compute'?t('正式计算')+' · '+value.cpus+' CPU · '+value.memory_mb+' MiB':value?.purpose==='test'?t('轻量测试'):String(value);
  const error=(key:string)=>issues[key]&&<Notice severity="error" compact>{issues[key]}</Notice>;
  const fieldIssue=(value?:string)=>value&&<span role="alert">{value}</span>;
  const selectedEnvironment=draft.policy.environments.length===1?draft.policy.environments[0]:'',multipleEnvironments=draft.policy.environments.length>1;
- const changeLabels:Record<string,string>={name:t('项目名称'),'policy.engines':t('工具与引擎'),'policy.gpus':'GPU','policy.max_seconds':t('时长上限 · s'),'policy.max_concurrent':t('最大并发数'),'policy.input_roots':t('输入目录'),'policy.environments':t('计算环境'),'policy.clusters':t('远程集群（可选）')};
+ const changeLabels:Record<string,string>={name:t('项目名称'),'policy.engines':t('工具与引擎'),'policy.gpus':'GPU','policy.max_seconds':t('时长上限 · s'),'policy.local_compute':t('本地算力用途'),'policy.max_concurrent':t('最大并发数'),'policy.input_roots':t('输入目录'),'policy.environments':t('计算环境'),'policy.clusters':t('远程集群（可选）')};
  return <div className="project-authorization" data-testid="project-authorization">
   <fieldset disabled={busy}>
    {!initialSpec&&<p className="project-setup-note">{t('工具默认可用；计算仍需复核并点击执行。')}</p>}
    <Field label={t('项目名称')} error={fieldIssue(issues.name)}>{control=><input {...control} aria-label={t('项目名称')} value={draft.name} onChange={e=>{setDraft({...draft,name:e.target.value});setIssues({});}}/>}</Field>
    <div className="project-basic-resources"><Field label={t('计算环境')} error={fieldIssue(issues.environments)}>{control=><select {...control} aria-label={t('计算环境')} value={selectedEnvironment} onChange={e=>{environmentTouched.current=true;patchPolicy('environments',e.target.value?[e.target.value]:[]);}}><option value="" disabled={multipleEnvironments}>{multipleEnvironments?t('多个计算环境')+' · '+draft.policy.environments.length:t(environments.length?'选择环境':'尚无已登记环境')}</option>{selectedEnvironment&&!environments.some(environment=>environment.id===selectedEnvironment)&&<option value={selectedEnvironment}>{t('已保存的计算环境')} · {selectedEnvironment}</option>}{environments.map(environment=><option key={environment.id} value={environment.id}>{environment.name}</option>)}</select>}</Field><Field label={t('GPU 编号')} description={t('留空表示不授权本地 GPU。多个编号用逗号分隔。')} error={fieldIssue(issues.gpus||(gpuIds===null?gpuError:undefined))}>{control=><input {...control} aria-label={t('GPU 编号')} placeholder="0,1" value={gpuText} onChange={e=>{setGpuText(e.target.value);setIssues({});}}/>}</Field></div>
+   {!resource&&<div className="form-row">
+    <label>{t('本地算力用途')}<select aria-label={t('本地算力用途')} value={draft.policy.local_compute?.purpose??'test'} onChange={e=>patchPolicy('local_compute',e.target.value==='compute'?{purpose:'compute',cpus:1,memory_mb:1024}:{purpose:'test'})}>
+     <option value="test">{t('轻量测试 · 按用户授权执行')}</option><option value="compute">{t('正式计算 · 项目硬配额')}</option></select></label>
+    {draft.policy.local_compute?.purpose==='compute'&&(['cpus','memory_mb'] as const).map(key=><label key={key}>{t(key==='cpus'?'本地 CPU 上限':'本地内存上限 · MiB')}<input type="number" min={1} value={draft.policy.local_compute?.purpose==='compute'?draft.policy.local_compute[key]:''} onChange={e=>patchPolicy('local_compute',{...draft.policy.local_compute,[key]:Number(e.target.value)})}/></label>)}
+   </div>}
    <div className="project-input-root"><Field label={t('输入目录')} error={fieldIssue(issues.roots)}>{control=><textarea {...control} aria-label={t('输入目录')} rows={2} value={rootText} onChange={e=>{setRootText(e.target.value);setIssues({});}}/>}</Field>
     {workfileRoot&&<div className="authorization-suggestion"><code>{workfileRoot}</code><button type="button" className="button" data-testid="project-resource-workfile" onClick={()=>addInputRoot(workfileRoot)}>{t('使用此资源的 workfile 目录')}</button></div>}
     {scopedSuggestedInputRoot(suggestedInputRoot)&&suggestedInputRoot!==workfileRoot&&<div className="authorization-suggestion"><button className="button" onClick={()=>addInputRoot(suggestedInputRoot!)}>{t('使用当前流程输入目录')}</button></div>}

@@ -15,6 +15,7 @@ import {AgentHub} from '../../agent/providers/agent-hub.mjs';
 import {McpProviderScopes} from '../../agent/tools/provider-scope.mjs';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {createChatAttachments} from '../../agent/sessions/chat-attachments.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 // Actual handoff, request and workflow ownership controllers; synthetic provider and
 // terminal ports. No CLI, SSH, model request, authentication or scientific execution.
@@ -26,7 +27,7 @@ function fixture(options={}){
  const agents={active:'codex',async connect(provider){calls.push({method:'connect',provider});if(connectionGate)await connectionGate;this.active=provider;},async selectContext(provider,context){calls.push({method:'selectContext',provider,context});},async rpc(provider,method,params){calls.push({method,provider,params});assert(['thread/start','thread/resume'].includes(method),'handoff must never send a model turn');if(method==='thread/start'&&startGate)await startGate;return {thread:{id:method==='thread/resume'?params.threadId:'actual-provider-thread',turns:[]}};}};
  const workflowContext=createAgentWorkflowContext({records,activeTasks:new Map(),selectedProvider:()=>agents.active});
  const resourceRouting={capture(){const value=structuredClone(selection);return {selection:value,assertCurrent(){if(!equal(value,selection))throw Error('compute_resource_selection_changed');}};}};
- const terminal={async list(){return {sessions:session.alive?[structuredClone(session)]:[]};},async resourceState(){if(session.resource.profileVersion!==1)throw Error('terminal_saved_connection_changed');return {resource:structuredClone(session.resource),sessionId:session.sessionId,operator:session.owner,ownerEpoch:session.ownerEpoch,alive:session.alive,processStatus:'running'};},async owner(data){calls.push({method:'owner',data});assert.equal(data.ownerEpoch,session.ownerEpoch);assert.equal(Object.hasOwn(data,'provider'),false);assert.equal(Object.hasOwn(data,'attachmentDraftId'),false);if(data.owner==='agent')assert(workflowContext.current()?.threadId);if(ownerGate)await ownerGate;session.owner=data.owner;session.ownerEpoch++;return structuredClone(session);},async close(data){calls.push({method:'close',data});session.alive=false;return {closed:true};}};
+ const terminal={ownsSession:id=>id===session.sessionId&&session.alive,async list(){return {sessions:session.alive?[structuredClone(session)]:[]};},async resourceState(){if(session.resource.profileVersion!==1)throw Error('terminal_saved_connection_changed');return {resource:structuredClone(session.resource),sessionId:session.sessionId,operator:session.owner,ownerEpoch:session.ownerEpoch,alive:session.alive,processStatus:'running'};},async owner(data){calls.push({method:'owner',data});assert.equal(data.ownerEpoch,session.ownerEpoch);assert.equal(Object.hasOwn(data,'provider'),false);assert.equal(Object.hasOwn(data,'attachmentDraftId'),false);if(data.owner==='agent')assert(workflowContext.current()?.threadId);if(ownerGate)await ownerGate;session.owner=data.owner;session.ownerEpoch++;return structuredClone(session);},async close(data){calls.push({method:'close',data});session.alive=false;return {closed:true};}};
  const assertIdle=()=>{if(busy)throw Error('Stop the current reply');};
  const agentRpc=createAgentRequests({runtime:()=>({agents,catalog,taskRecords:records,workflowContext,resourceRouting,assertIdleAgent:assertIdle,emit(){}})});
  const controller=createTerminalHandoff({terminal,workflowContext,agents,records,resourceRouting,agentRpc,assertIdle,...options});
@@ -34,6 +35,39 @@ function fixture(options={}){
 }
 const handoff={sessionId:'terminal-a',ownerEpoch:1,owner:'agent',provider:'codex'};
 const until=async predicate=>{for(let i=0;i<30&&!predicate();i++)await new Promise(resolve=>setImmediate(resolve));assert(predicate());};
+
+test('34e81527: an existing plain terminal joins only its exact saved conversation without reopening a provider',()=>checkGenerated(async ({pick,index})=>{
+ const scenario=pick(['valid','session','version','selected-connection']);
+ const f=fixture(),threadId=`saved-${index}`;
+ delete f.session.connectionId;
+ f.session.resource={kind:'ssh-terminal',profileId:'profile-a',profileVersion:1};
+ const selection={schemaVersion:1,kind:'ssh-terminal',sessionId:'terminal-a',selectionId:`selected-${index}`,profileId:'profile-a',profileVersion:1};
+ if(scenario==='session')selection.sessionId=`outdated-${index}`;
+ if(scenario==='version')selection.profileVersion=2;
+ if(scenario==='selected-connection')Object.assign(selection,{schemaVersion:2,kind:'ssh-connection',connectionId:'connection-a'});
+ f.selection(selection);
+ f.records.remember({provider:'codex',threadId,name:`Saved ${index}`,projectId:null});f.workflowContext.begin('codex',threadId);
+ if(scenario==='valid'){
+  assert.equal((await f.controller.owner(handoff)).owner,'agent');assert.deepEqual(f.calls.map(call=>call.method),['owner']);
+ }else{
+  await assert.rejects(f.controller.owner(handoff),/terminal_context_changed/);assert.deepEqual(f.calls,[]);
+ }
+ assert.equal(f.workflowContext.current().threadId,threadId);
+}));
+
+test('explicit plain SSH handoff verifies the actual shell and shares it only with the selected saved chat',async()=>{
+ const f=fixture();
+ delete f.session.connectionId;
+ f.session.resource={kind:'ssh-terminal',profileId:'profile-a',profileVersion:1};
+ f.selection({...f.session.resource,schemaVersion:1,selectionId:'plain-selection',sessionId:f.session.sessionId});
+ const conversation=f.records.remember({provider:'codex',threadId:'saved',name:'Saved',projectId:null});
+ f.workflowContext.begin('codex',conversation.threadId);
+ const result=await f.controller.owner(handoff);
+ assert.equal(f.workflowContext.current().threadId,conversation.threadId);
+ assert.equal(result.conversation,undefined);
+ assert.equal(result.owner,'agent');
+ assert.deepEqual(f.calls.map(call=>call.method),['owner']);
+});
 
 test('first handoff creates/selects one real empty provider thread and returns it without sending a turn',async()=>{
  const f=fixture(),result=await f.controller.owner(handoff);

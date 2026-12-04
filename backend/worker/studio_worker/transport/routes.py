@@ -1,22 +1,15 @@
 """Authenticated admin/public route policy and domain dispatch; no independent state."""
 from studio_worker.infrastructure.paths import WORKER_ROOT
+from studio_worker.infrastructure.job_compatibility import JOB_RECORD_SCHEMA, has_unfinished_jobs
 import re
-import argparse
-import hmac
-import json
-import os
 import secrets
-import sys
 import subprocess
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
-from studio_worker.tools.adapters import Adapter, ENGINES
-from studio_worker.compute.service import Service
-from studio_worker.transport.runtime_projection import result_for_agent
-from studio_worker.tools.templates import build_bias
-from studio_worker.transport.task_schema import STEP_SCHEMA, validate_task
-from studio_worker.infrastructure.util import leaf, atomic_json, digest, contained
+from studio_worker.tools.adapters import ENGINES
+from studio_worker.compute.run_rejection import run_preflight
+from studio_worker.transport.task_schema import validate_task
+from studio_worker.infrastructure.util import leaf, digest, contained
+from studio_worker.infrastructure.run_state import UNOBSERVED_RUN_REVISION, run_revision_view, valid_run_revision
 
 
 def parse_gpu_rows(text):
@@ -62,27 +55,44 @@ def gpu_inventory(run=subprocess.run):
     return parse_gpu_rows(result.stdout)
 
 
-def cancel_options(data):
-    if 'require_known' not in data:
-        return {}
-    if data['require_known'] is not True:
-        raise ValueError('Known status guard requires an explicit true value')
-    return {'require_known': True}
+def run_action_options(data, *, cancel=False):
+    options = {'expected_revision': UNOBSERVED_RUN_REVISION}
+    with run_preflight():
+        if 'expected_revision' in data:
+            if not valid_run_revision(data['expected_revision']):
+                raise ValueError('Expected run revision must be a nonnegative safe integer or an exact extended token')
+            options['expected_revision'] = data['expected_revision']
+        if cancel and 'require_known' in data:
+            if data['require_known'] is not True:
+                raise ValueError('Known status guard requires an explicit true value')
+            options['require_known'] = True
+    return options
+
+
+def run_view(run):
+    return run_revision_view({"action_revision": 0, **run})
+
+
+def _conversation_project(project_id):
+    return isinstance(project_id, str) and project_id.startswith('workflow-scope-')
+
+
+def _visible_records(records, admin):
+    return records if admin else [row for row in records if not _conversation_project(row.get('project_id'))]
 
 
 def dispatch(service, method, path, data, admin=False):
     if not admin and isinstance(data, dict):
         spec = data.get('spec') if isinstance(data.get('spec'), dict) else {}
         project_ids = (data.get('project_id'), spec.get('project_id'))
-        if any(isinstance(value, str) and value.startswith('workflow-scope-') for value in project_ids):
+        if any(_conversation_project(value) for value in project_ids):
             raise PermissionError('Use the originating desktop workflow for this deployment')
         if isinstance(data.get('run_id'), str) and path.startswith(('/api/run/', '/api/cluster/')):
-            try:
-                run = service.store.get('cluster-run' if path.startswith('/api/cluster/') else 'run', data['run_id'])
-            except ValueError:
-                run = {}
-            if str(run.get('project_id', '')).startswith('workflow-scope-'):
-                raise PermissionError('Use the originating desktop workflow for this run')
+            with run_preflight():
+                run = (service.store.run(data['run_id']) if path.startswith('/api/run/')
+                       else service.store.get('cluster-run', data['run_id']))
+                if _conversation_project(run.get('project_id')):
+                    raise PermissionError('Use the originating desktop workflow for this run')
     if path.startswith('/api/resource-tools/'):
         if method != 'POST' or not admin or not getattr(service, 'ssh_service_mode', False):
             raise PermissionError('Desktop resource tool channel required')
@@ -155,7 +165,13 @@ def dispatch(service, method, path, data, admin=False):
     if method == "GET":
         if path == "/api/health":
             value = {"name": "gpu-sampling-studio", "product_name": "AIMatterLab", "version": "0.18.8", "root": str(service.root), "runtime":str(WORKER_ROOT), "execution_policy":"desktop-review-v1", "tool_configuration_schema":1, "tool_workflow_schema":1, "managed_schedule_schema":1, "managed_run_action_schema":1, "managed_submit_monitor_schema":1}
+            value["local_compute_schema"] = 1
+            value["managed_schedule_takeover_schema"] = 1
+            value["run_action_revision_schema"] = 1
             value["roadmap_execution_schema"]=1
+            value["job_record_schema"]=JOB_RECORD_SCHEMA
+            value["job_activity_schema"]=1
+            value["roadmap_definition_schema"]=2
             if getattr(service, 'ssh_service_mode', False):
                 value["resource_tool_schema"] = 1
                 value["resource_tool_definition_schema"] = 1
@@ -166,6 +182,10 @@ def dispatch(service, method, path, data, admin=False):
                              home=str(Path.home().resolve()), runtime_id=WORKER_ROOT.name,
                              port=getattr(service, 'listen_port', None), worker_role='ssh-login-service', ssh_service=True, local_execution=False)
             return value
+        if path == "/api/maintenance/job-activity":
+            if not admin:
+                raise PermissionError("Desktop maintenance access required")
+            return {"job_record_schema": JOB_RECORD_SCHEMA, "unfinished": has_unfinished_jobs(service.root)}
         if path == "/api/tools/status":
             return service.diagnose_tools()
         if path == "/api/compute/readiness":
@@ -179,9 +199,9 @@ def dispatch(service, method, path, data, admin=False):
         if path == "/api/environments":
             return store.list("environment")
         if path == "/api/workflows":
-            return store.list("workflow")
+            return _visible_records(store.list("workflow"), admin)
         if path == "/api/assets":
-            return store.list("artifact")
+            return _visible_records(store.list("artifact"), admin)
         if path == "/api/gpu":
             return gpu_inventory()
         if path == "/api/task-parameters":
@@ -190,11 +210,12 @@ def dispatch(service, method, path, data, admin=False):
             from studio_worker.compute.cluster import public
             return [public(p) for p in store.list("cluster")]
         if path == "/api/cluster-runs":
-            return [service.clusters.run(r["id"]) for r in store.list("cluster-run")]
+            from studio_worker.compute.cluster import cluster_run_view
+            return [cluster_run_view(row) for row in _visible_records(store.list("cluster-run"), admin)]
         if path == "/api/cluster-drafts":
-            return store.list("cluster-draft")
+            return _visible_records(store.list("cluster-draft"), admin)
         if path == "/api/runs":
-            return store.runs()
+            return [run_view(run) for run in _visible_records(store.runs(), admin)]
         if path == "/api/events":
             return store.events(data.get("after", 0))
         if path == "/api/engines":
@@ -274,11 +295,11 @@ def dispatch(service, method, path, data, admin=False):
     if path in ('/api/studio-workspace/create','/api/studio-workspace/read','/api/studio-workspace/import','/api/studio-workspace/retain'):
         if method!='POST':raise ValueError('Use typed workspace POST actions')
         if not admin:raise PermissionError('Only the desktop can choose workspaces or import assets')
-        from studio_worker.workspace.workspace_layout import create,describe,import_asset,retain_inputs
+        from studio_worker.workspace.workspace_layout import create,describe,import_asset,list_workspaces,retain_inputs
         if path.endswith('/create'):return create(service,data)
         if path.endswith('/import'):return import_asset(service,data)
         if path.endswith('/retain'):return retain_inputs(service,data)
-        return describe(service,service.store.get('project',data['project_id'])) if data.get('project_id') else [describe(service,p) for p in service.store.list('project') if p.get('studio_workspace')]
+        return describe(service,store.get('project',data['project_id'])) if data.get('project_id') else list_workspaces(service)
     if path=="/api/source-projects":
         if not admin:raise PermissionError("Only desktop can register authoring sources")
         from studio_worker.tools.source_projects import inspect_source
@@ -361,9 +382,16 @@ def dispatch(service, method, path, data, admin=False):
     if path=="/api/cluster/collect":
         return service.clusters.collect(data["run_id"],data.get("names"))
     if path=="/api/cluster/result":
+        if "list" in data:
+            if (data["list"] is not True or set(data) != {"run_id", "project_id", "cluster_id", "list"}
+                    or not all(isinstance(data[key], str) and data[key] for key in ("run_id", "project_id", "cluster_id"))):
+                raise ValueError("Listing collected results requires the run, project and cluster identities")
+            return service.clusters.list_results(data["run_id"], data["project_id"], data["cluster_id"])
         if 'frame' in data:
-            return service.clusters.result_frame(data['run_id'], data['name'], data['frame'])
-        return service.clusters.result_file(data["run_id"],data["name"])
+            return service.clusters.result_frame(data['run_id'], data['name'], data['frame'],
+                                                project_id=data.get('project_id'), cluster_id=data.get('cluster_id'))
+        return service.clusters.result_file(data["run_id"], data["name"],
+                                            project_id=data.get("project_id"), cluster_id=data.get("cluster_id"))
     if path=="/api/cluster/prepare":
         return service.clusters.prepare(data["spec"])
     if path=="/api/cluster/skill":
@@ -372,17 +400,23 @@ def dispatch(service, method, path, data, admin=False):
         return service.clusters.browse(data["project_id"],data["cluster_id"],data.get("relative",""),data.get("root_index",0),data.get("offset",0))
     if path=="/api/cluster/revise":
         if not admin:raise PermissionError("Desktop revision required")
-        return service.clusters.revise(data["run_id"],data["changes"])
+        return service.clusters.revise(data["run_id"], data["changes"], **run_action_options(data))
     if path == '/api/cluster/submit' and 'managed_monitor' in data:
         if not admin:
             raise PermissionError('Managed submission requires the desktop resource channel')
-        if set(data) != {'run_id', 'managed_monitor'} or not isinstance(data['managed_monitor'], dict):
+        if set(data) - {'run_id', 'managed_monitor', 'expected_revision'} or not isinstance(data['managed_monitor'], dict):
             raise ValueError('Use the managed submission schema')
-        return service.clusters.submit(data['run_id'], monitor=data['managed_monitor'])
+        return service.clusters.submit(data['run_id'], monitor=data['managed_monitor'], **run_action_options(data))
     if path in ("/api/cluster/validate","/api/cluster/submit","/api/cluster/cancel"):
         action=path.rsplit("/",1)[-1]
-        return getattr(service.clusters,action)(data["run_id"], **(cancel_options(data) if action == 'cancel' else {}))
+        options = run_action_options(data, cancel=action == 'cancel') if action != 'validate' else {}
+        return getattr(service.clusters, action)(data["run_id"], **options)
     if path=="/api/cluster/status":
+        schedules = getattr(service, 'managed_schedules', None)
+        if admin and schedules is not None:
+            # The desktop's explicit job check observes the original parent
+            # before its monitor is due without claiming a scheduled round.
+            return service.clusters.poll(data["run_id"], managed=schedules.explicit_parent_inspect)
         return service.clusters.poll(data["run_id"])
     if path=='/api/cluster/observation':
         run = service.clusters.raw(leaf(data['run_id']))
@@ -409,11 +443,11 @@ def dispatch(service, method, path, data, admin=False):
     if path == "/api/runs/prepare":
         spec = dict(data["spec"])
         spec["origin"] = "desktop" if admin else "agent"
-        return service.prepare(spec)
+        return run_view(service.prepare(spec))
     if path == "/api/run/revise":
         if not admin:
             raise PermissionError("Only the desktop user can revise reviewed inputs")
-        return service.revise(data["run_id"], data["spec"], data.get("edits", {}))
+        return run_view(service.revise(data["run_id"], data["spec"], data.get("edits", {}), **run_action_options(data)))
     if path == "/api/run/environment-identity":
         if not admin:raise PermissionError("Only the desktop human review can read immutable run environment identity")
         from studio_worker.compute.run_environment_identity import run_environment_identity
@@ -421,11 +455,11 @@ def dispatch(service, method, path, data, admin=False):
     if path == "/api/run/input":
         return service.input_file(data["run_id"], data["name"])
     if path == "/api/run/reconcile":
-        return service.resolve_unknown(data["run_id"])
+        return run_view(service.resolve_unknown(data["run_id"]))
     if path.startswith("/api/run/"):
         action, identifier = path.rsplit("/", 1)[1], data["run_id"]
         if action == "status":
-            return store.run(identifier)
+            return run_view(store.run(identifier))
         if action == "log":
             return service.log(identifier, data.get("offset", 0))
         if action == "file":
@@ -433,11 +467,12 @@ def dispatch(service, method, path, data, admin=False):
         if action == "export":
             return service.export(identifier)
         if action == "resume":
-            return service.resume(identifier, data["parameters"])
+            return run_view(service.resume(identifier, data["parameters"], **run_action_options(data)))
         if action == "collect":
             return service.collect(identifier, data.get("names"))
         if action in ("validate", "submit", "cancel"):
-            return getattr(service, action)(identifier, **(cancel_options(data) if action == 'cancel' else {}))
+            options = run_action_options(data, cancel=action == 'cancel') if action != 'validate' else {}
+            return run_view(getattr(service, action)(identifier, **options))
     if path == "/api/structures/suggest":
         return service.inspect(data["project_id"],data["environment_id"],data["path"],"suggest",intent=data.get("intent",{}))
     if path == "/api/inspect":

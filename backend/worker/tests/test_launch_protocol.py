@@ -1,4 +1,6 @@
 """Crash/recovery and cancellation tests; no scientific engine is launched."""
+from concurrent.futures import ThreadPoolExecutor
+from itertools import product
 import json
 import os
 import subprocess
@@ -16,6 +18,8 @@ from studio_worker.compute import runner, scheduler as scheduler_module, launch_
 from studio_worker.compute.launch_protocol import LAUNCH_SCHEMA, launch_digest, CancellationPoll, CancellationUnavailable
 from studio_worker.transport.routes import dispatch
 from studio_worker.compute.runs import RunsMixin
+from studio_worker.compute.service import Service
+from studio_worker.infrastructure.store import Store
 from studio_worker.infrastructure.util import atomic_json
 from test_scheduler_isolation import _Scheduler, _queued_run, _FakeProcess
 
@@ -33,6 +37,112 @@ class _Child:
 
     def poll(self):
         return self.returncode
+
+
+class RecoveryAuthorization(unittest.TestCase):
+    def test_recovery_commit_uses_the_current_project_grant(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        inputs = root / 'inputs'
+        inputs.mkdir()
+        source = inputs / 'run.py'
+        source.write_text('# recovery fixture; never executed\n', encoding='utf-8')
+        service = Service(root / 'worker', schedule=False)
+        self.addCleanup(service.store.db.close)
+        self.addCleanup(service.close)
+        observer = Store(service.root)
+        self.addCleanup(observer.db.close)
+        environment = dispatch(service, 'POST', '/api/environments', {
+            'id': 'python', 'name': 'Recovery fixture', 'executables': {'python': sys.executable},
+        }, True)
+        policy = {'input_roots': [str(inputs)], 'environments': [environment['id']], 'engines': ['pydyn.md']}
+        other = dispatch(service, 'POST', '/api/projects', {'id': 'unrelated', 'name': 'Other project', 'policy': dict(policy)}, True)
+        original_reconcile = service.reconcile_run
+        host = {'machine': 'fixture-machine', 'boot': 'current-boot'}
+        changes = ('revoke_before_commit', 'edit_other_project', 'revoke_after_commit')
+
+        for index, (admin, proof, change, writer) in enumerate(product(
+            (False, True), ('child_never_started', 'worker_rebooted'), changes, ('desktop', 'independent_connection')
+        )):
+            with self.subTest(admin=admin, proof=proof, change=change, writer=writer):
+                project = dispatch(service, 'POST', '/api/projects',
+                                   {'id': f'project-{index}', 'name': 'Recovery owner', 'policy': dict(policy)}, True)
+                draft = dispatch(service, 'POST', '/api/runs/prepare', {'spec': {
+                    'project_id': project['id'], 'environment_id': environment['id'], 'engine': 'pydyn.md',
+                    'inputs': {'run.py': str(source)}, 'gpu': 0, 'max_seconds': 10, 'idempotency_key': f'recovery-{index}',
+                }}, True)
+                queued = service.store.update(draft, status='queued')
+                claim = f'claim-{index}'
+                launch = {'schema': LAUNCH_SCHEMA, 'protocol_version': 2, 'run_id': draft['id'],
+                          'claim': claim, 'store_root': str(service.root)}
+                service.store.claim_launch(queued, {'token': claim, 'schema': 1, 'protocol_version': 2,
+                                                    'host': host, 'payload_sha256': launch_digest(launch)})
+                directory = Path(draft['directory'])
+                atomic_json(directory / 'launch.json', launch)
+                if proof == 'worker_rebooted':
+                    atomic_json(directory / 'child.start.json', {'claim': claim, 'host': {**host, 'boot': 'old-boot'}})
+                before = observer.run(draft['id'])
+                entered, release = threading.Event(), threading.Event()
+
+                def pending_observation(run):
+                    original_reconcile(run)
+                    entered.set()
+                    if not release.wait(5):
+                        raise TimeoutError('fixture did not release recovery')
+
+                grant = 'environments' if admin else 'engines'
+                rejection = 'Environment is not authorized' if admin else 'Engine is not authorized'
+
+                def change_project(project_id):
+                    current = observer.get('project', project_id)
+                    updated = {**current, 'policy': {**current['policy'],
+                                                    'max_concurrent': current['policy']['max_concurrent'] + 1}}
+                    if project_id != other['id']:
+                        updated['policy'][grant] = []
+                    if writer == 'desktop':
+                        dispatch(service, 'POST', '/api/projects', updated, True)
+                    else:
+                        observer.put('project', updated)
+                    self.assertEqual(observer.get('project', project_id)['revision'], current['revision'] + 1)
+
+                def recover():
+                    return dispatch(service, 'POST', '/api/run/reconcile', {'run_id': draft['id']}, admin)
+
+                with patch.object(service, 'reconcile_run', side_effect=pending_observation), patch.object(
+                    launch_protocol, 'host_identity', return_value=host
+                ), ThreadPoolExecutor(max_workers=1) as pool:
+                    first = pool.submit(recover)
+                    try:
+                        self.assertTrue(entered.wait(5))
+                        if change == 'revoke_before_commit':
+                            change_project(project['id'])
+                        elif change == 'edit_other_project':
+                            change_project(other['id'])
+                    finally:
+                        release.set()
+                    error = None
+                    try:
+                        result = first.result(timeout=5)
+                    except PermissionError as denied:
+                        error = denied
+
+                stored = observer.run(draft['id'])
+                self.assertEqual(stored['launch_claim'], before['launch_claim'])
+                if change == 'revoke_before_commit':
+                    self.assertEqual(stored['status'], 'unknown', 'revoked recovery changed the durable run')
+                    self.assertEqual(stored, before)
+                    self.assertIsInstance(error, PermissionError)
+                    self.assertRegex(str(error), rejection)
+                else:
+                    self.assertIsNone(error)
+                    self.assertEqual(result['status'], 'cancelled')
+                    self.assertEqual(stored['reconciliation']['reason'], proof)
+                    if change == 'revoke_after_commit':
+                        change_project(project['id'])
+                        with self.assertRaisesRegex(PermissionError, rejection):
+                            recover()
+                        self.assertEqual(observer.run(draft['id']), stored)
 
 
 class LaunchProtocol(unittest.TestCase):
@@ -299,6 +409,72 @@ class LaunchProtocol(unittest.TestCase):
         self.assertTrue(child_stopped.is_set(), "Detached supervisor must observe the persisted cancellation")
         self.assertTrue(json.loads((self.directory / "exit.json").read_text())["cancelled"])
 
+    def test_late_supervisor_cancel_preserves_the_child_exit_without_a_signal(self):
+        histories = ("no_cancel", "already_exited", "group_exited_before_signal", "signal_delivered")
+        observer = Store(self.owner.store.root)
+        self.addCleanup(observer.db.close)
+        for index, (protocol, code, history) in enumerate(product((1, 2), (0, 37, -15), histories)):
+            with self.subTest(protocol=protocol, code=code, history=history):
+                identifier = f"late-cancel-{index}"
+                directory = self.root / identifier
+                (directory / "results").mkdir(parents=True)
+                launch = {"schema": LAUNCH_SCHEMA, "protocol_version": protocol,
+                          "run_id": identifier, "claim": identifier, "store_root": str(self.owner.store.root),
+                          "command": [sys.executable, "unused.py"], "environment": {}, "max_seconds": 10}
+                run = {**_queued_run(identifier, directory), "engine": "pydyn.md"}
+                self.owner.store.add_run(run)
+                self.owner.store.claim_launch(run, {"schema": 1, "token": identifier, "payload_sha256": launch_digest(launch)})
+                atomic_json(directory / "launch.json", launch)
+                handlers, attempts = {}, []
+                requested = history != "no_cancel"
+
+                class Child(_Child):
+                    visited = False
+                    returncode = None
+
+                    def poll(child):
+                        if not child.visited:
+                            child.visited = True
+                            if history in ("no_cancel", "already_exited"):
+                                child.returncode = code
+                            if requested:
+                                dispatch(self.owner, "POST", "/api/run/cancel", {"run_id": identifier}, admin=True)
+                        return child.returncode
+
+                child = Child()
+
+                def interrupt_supervisor(_run):
+                    self.assertTrue(observer.run(identifier)["cancel_requested"])
+                    handlers[runner.signal.SIGTERM](runner.signal.SIGTERM, None)
+                    return True
+
+                def signal_child(pid, sig):
+                    attempts.append((pid, sig))
+                    child.returncode = code
+                    if history == "group_exited_before_signal":
+                        raise ProcessLookupError
+
+                with patch.object(runner.signal, "signal", side_effect=handlers.__setitem__), patch.object(
+                    runner, "identity", return_value=OBSERVED
+                ), patch.object(runner.subprocess, "Popen", return_value=child) as spawn, patch.object(
+                    runner.os, "killpg", side_effect=signal_child, create=True
+                ), patch("studio_worker.compute.runs.Adapter.cancel", side_effect=interrupt_supervisor):
+                    runner.supervise(directory, {key: launch[key] for key in ("store_root", "run_id", "claim")})
+
+                self.assertEqual(spawn.call_count, 1)
+                expected_attempts = [(child.pid, runner.signal.SIGTERM)] if history in histories[2:] else []
+                self.assertEqual(attempts, expected_attempts)
+                receipt = json.loads((directory / "exit.json").read_text(encoding="utf-8"))
+                self.owner.reconcile_run(observer.run(identifier))
+                observed = dispatch(self.owner, "POST", "/api/run/status", {"run_id": identifier}, admin=False)
+                expected_cancelled = history == "signal_delivered"
+                final = "cancelled" if expected_cancelled else "succeeded" if code == 0 else "failed"
+                self.assertEqual(observed["status"], final)
+                self.assertEqual((receipt["exit_code"], receipt["cancelled"]), (code, expected_cancelled))
+                self.assertEqual(observed["exit"], receipt)
+                self.assertEqual(observer.run(identifier), self.owner.store.run(identifier))
+                self.assertEqual(observed.get("cancel_requested", False), requested)
+
     def test_legacy_launch_format_still_runs(self):
         atomic_json(self.directory / "launch.json", {"command": ["legacy"], "environment": {}, "max_seconds": 1})
         self.assertEqual(self.supervise(), 1)
@@ -507,21 +683,53 @@ class LaunchProtocol(unittest.TestCase):
             self.assertFalse(poll.read(self.directory, {}, 0))
             with self.assertRaises(CancellationUnavailable): poll.read(self.directory, {}, 2)
 
+    def supervise_until_timeout(self, child, clock, send_signal):
+        def tick(seconds):
+            clock[0] += seconds
+        with patch.object(runner.signal, "signal"), patch.object(runner, "identity", return_value=OBSERVED), patch.object(
+                runner.subprocess, "Popen", return_value=child), patch.object(runner.time, "monotonic", side_effect=lambda: clock[0]), patch.object(
+                runner.time, "sleep", side_effect=tick), patch.object(runner.os, "killpg", create=True, side_effect=send_signal), patch.object(
+                launch_protocol, "cancellation_requested", side_effect=sqlite3.OperationalError("database is locked")):
+            runner.supervise(self.directory)
+        return json.loads((self.directory / "exit.json").read_text())
+
     def test_transient_read_errors_do_not_disable_time_limit_or_immediately_kill(self):
         self.claimed()
         clock, signals = [0.0], []
         class WaitingChild(_Child):
             returncode = -15
             def poll(self): return -15 if signals else None
-        def tick(seconds): clock[0] += seconds
-        with patch.object(runner.signal, "signal"), patch.object(runner, "identity", return_value=OBSERVED), patch.object(
-                runner.subprocess, "Popen", return_value=WaitingChild()), patch.object(runner.time, "monotonic", side_effect=lambda: clock[0]), patch.object(
-                runner.time, "sleep", side_effect=tick), patch.object(runner.os, "killpg", create=True, side_effect=lambda pid, sig: signals.append(sig)), patch.object(
-                launch_protocol, "cancellation_requested", side_effect=sqlite3.OperationalError("database is locked")):
-            runner.supervise(self.directory)
+        receipt = self.supervise_until_timeout(WaitingChild(), clock, lambda pid, sig: signals.append(sig))
         self.assertEqual(signals, [runner.signal.SIGTERM])
         self.assertGreaterEqual(clock[0], 10)
-        self.assertEqual(json.loads((self.directory / "exit.json").read_text())["reason"], "time_limit")
+        self.assertEqual(receipt["reason"], "time_limit")
+
+    def test_slow_child_receives_one_escalation_and_its_exit_is_reaped(self):
+        self.claimed()
+        clock, signals = [0.0], []
+        class SlowExit(_Child):
+            returncode = None
+            def poll(self):
+                if clock[0] >= 18:
+                    self.returncode = -9
+                return self.returncode
+            def wait(self):
+                clock[0] = 18
+                return self.poll()
+        receipt = self.supervise_until_timeout(SlowExit(), clock, lambda pid, sig: signals.append((sig, clock[0])))
+        self.assertEqual([sig for sig, _ in signals], [runner.signal.SIGTERM, runner.signal.SIGKILL])
+        self.assertGreaterEqual(signals[1][1] - signals[0][1], 5)
+        self.assertEqual((receipt["exit_code"], receipt["reason"]), (-9, "time_limit"))
+
+    def test_group_disappearing_before_signal_preserves_exit_code_and_timeout(self):
+        self.claimed()
+        child = _Child()
+        child.returncode = None
+        def already_exited(pid, sig):
+            child.returncode = 0
+            raise ProcessLookupError("child already exited")
+        receipt = self.supervise_until_timeout(child, [0.0], already_exited)
+        self.assertEqual((receipt["exit_code"], receipt["reason"]), (0, "time_limit"))
 
     def test_poll_retry_still_observes_cancel_and_integrity_errors_fail_closed(self):
         for failure, expected_signal, expected_reason in (

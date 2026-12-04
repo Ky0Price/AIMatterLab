@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readTurnInputManifest} from '../../agent/sessions/turn-input-manifest.mjs';
 import {TaskRecords} from '../../agent/sessions/task-records.mjs';
 import {createAgentRequests} from '../../agent/sessions/requests.mjs';
 import {createAgentWorkflowContext} from '../../agent/sessions/workflow-context.mjs';
@@ -11,7 +12,9 @@ import {constrainedRequest} from '../../desktop/platform/codex-isolation.mjs';
 import {MCP_CONTEXT_KEYS} from '../../agent/tools/provider-scope.mjs';
 import {TerminalMcp,workerToolBridge} from '../../agent/tools/terminal-mcp.mjs';
 import {createConversationDraftTool} from '../../backend/main/workspace/workflow-draft-tool.mjs';
+import {createWorkflowDraft} from '../../backend/main/workspace/routes.mjs';
 import {dshToolAllowed} from '../../agent/providers/dsh-policy.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const clone=value=>structuredClone(value);
 const deferred=()=>{let resolve;const promise=new Promise(yes=>{resolve=yes;});return {promise,resolve};};
@@ -34,6 +37,53 @@ function fixture({terminal=false,offlineTerminal=false,definition=false,managed=
  return {runtime,rows,sent,workerCalls,effects,request,send,create,restore,get records(){return runtime.taskRecords;},delayContext:()=>{const entered=deferred(),release=deferred();gate={entered,release};return {entered:entered.promise,release:release.resolve};}};
 }
 const lastTurn=f=>f.sent.filter(call=>call.method==='turn/start'||call.method==='turn/steer').at(-1).params;
+function workflowRuntimeGuidance(f,{engine,target,targetId,managed=false}){
+ const task=f.create(),lookups=[];
+ task.parameters={...task.parameters,engine};
+ if(target)task.deployment={revision:1,config:{target,targetId,projectId:'deployment-project'}};
+ f.records.save(task);
+ const workerRequest=f.runtime.worker.request;
+ f.runtime.worker.request=async(method,target,value)=>{
+  if(target!=='/api/runtime-guide')return workerRequest(method,target,value);
+  lookups.push({method,...value});
+  return {status:'passed',value:'Runtime guide from '+value.environment_id};
+ };
+ const context=f.runtime.scientificSkills.context;
+ context.mergeRuntime=(_key,_provider,base)=>base;
+ if(managed){
+  context.prepare=async()=>({guidanceKind:'execution',status:'passed',routes:[],attach:true,text:'Configured execution guidance for '+engine});
+  context.accept=()=>{};
+ }
+ return {task,lookups};
+}
+
+test('a29aae59: runtime guidance follows the saved deployment environment and never borrows a local environment for clusters',()=>checkGenerated(async ({index,pick,string})=>{
+ const engine=pick(['gpumd.md','pydyn.md']), selected=`environment-${index}-${string('abcd')}`;
+ const observed={};
+ for(const target of ['local','cluster',null]){
+  const f=fixture();
+  const {task,lookups}=workflowRuntimeGuidance(f,{engine,target,targetId:selected});
+  await f.send(false,{studioTaskId:task.id});
+  observed[target||'authoring']=lookups;
+  assert.equal(f.sent.length,1);
+ }
+ assert.deepEqual(observed,{
+  local:[{method:'POST',environment_id:selected,engine}],
+  cluster:[],
+  authoring:[{method:'POST',environment_id:'authoring',engine}],
+ });
+}));
+
+test('configured execution guidance prevents a redundant generic runtime guide read',()=>checkGenerated(async ({index,pick,string})=>{
+ const engine=pick(['gpumd.md','pydyn.md']),selected=`activated-${index}-${string('abcd')}`;
+ const f=fixture();
+ const {task,lookups}=workflowRuntimeGuidance(f,{engine,target:'local',targetId:selected,managed:true});
+ await f.send(false,{studioTaskId:task.id});
+ assert.deepEqual(lookups,[]);
+ assert.equal(f.sent.length,1);
+ assert(lastTurn(f).input.some(item=>item.type==='text'&&item.text==='Configured execution guidance for '+engine));
+}));
+
 function assertMode(turn,value){
  const text=turn.input.filter(block=>block.type==='text').map(block=>block.text).join('\n');
  assert(text.includes('planningMode='+value));assert(text.includes('supersedes earlier messages'));
@@ -43,6 +93,16 @@ function assertMode(turn,value){
  return text;
 }
 
+test('ordinary agent turn start never persists free text or objects as input history request IDs',async()=>{
+ const f=fixture(),uuid='590a9154-b92e-4f63-b38b-cf457f6cf55b',privateText='private message\nfrom user';
+ for(const clientUserMessageId of [{raw:privateText},'a'.repeat(300),'sk-example-private-content',uuid]){
+  const {turn}=await f.send(false,{clientUserMessageId});
+  const row=readTurnInputManifest(f.runtime.catalog,{provider:'codex',threadId:'thread',turnId:turn.id});
+  assert.match(row.requestId,/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i);
+  if(clientUserMessageId===uuid)assert.equal(row.requestId,uuid);
+  else{assert.notDeepEqual(row.requestId,clientUserMessageId);assert.doesNotMatch(JSON.stringify(row),/private message|from user|sk-example|a{300}/);}
+ }
+});
 test('actual request path changes chat to planning to existing workflow without a second task or execution',async()=>{
  const f=fixture();await f.send(false);assert.doesNotMatch(assertMode(lastTurn(f),false),/missing non-file scientific parameters/);assert.equal(f.records.tasks().length,0);assert.equal(f.workerCalls.length,0);
  const task=f.create();await f.send(true,{studioTaskId:task.id});const planning=assertMode(lastTurn(f),true);
@@ -55,6 +115,22 @@ test('actual request path changes chat to planning to existing workflow without 
  assert.deepEqual(f.records.tasks().map(value=>value.id),[task.id]);assert(f.workerCalls.every(call=>call.method==='POST'&&call.path==='/api/authoring/context'));
  assert.equal(f.records.read(task.id).execution,undefined);assert.equal(f.records.read(task.id).artifacts.length,0);
 });
+
+test('54cbc415: planning toggles in a persisted workflow keep the same conversation project and original authorized resource instruction',()=>checkGenerated(async ({integer,pick})=>{
+ const f=fixture({managed:true});
+ f.records.remember({provider:'codex',threadId:'thread',projectId:'owned-authoring'});
+ const task=f.create();
+ for(let turn=0,count=integer(2,5);turn<count;turn++){
+  const planning=pick([true,false]);await f.send(planning,{studioTaskId:task.id});
+  const message=assertMode(lastTurn(f),planning);
+  assert.match(message,/Reuse the original authorized resource and its confirmed session workspace/);
+  assert.deepEqual(f.records.tasks().map(value=>value.id),[task.id]);
+  assert.equal(f.records.read(task.id).projectId,'owned-authoring');
+  assert.equal(f.runtime.workflowContext.current().threadId,'thread');
+ }
+ assert(f.workerCalls.every(call=>call.path==='/api/authoring/context'));
+ assert.equal(f.records.read(task.id).execution,undefined);
+}));
 
 test('only an explicitly starting planning conversation indexes its draft schema before the native ID exists',async t=>{
  const f=fixture({managed:true}),id='planning-session',other='ordinary-session';
@@ -131,6 +207,64 @@ test('the managed desktop MCP saves a real workflow in the original project conv
  assert.equal(f.records.bound('codex','thread').id,task.id);
 });
 
+test('managed conversation can save and edit a HotPP draft inheriting its own indexed workspace',async()=>{
+ const f=fixture({managed:true}),provider='codex',threadId='thread',projectId='draft-project';
+ f.records.remember({provider,threadId,projectId});
+ await f.send(false);
+ const {catalog,worker,workflowContext}=f.runtime;
+ const workspace={id:projectId,root:'/fixture/workspace',workerBinding:worker.identity};
+ catalog.put('workspace-index',projectId,workspace);
+ const task=createWorkflowDraft({records:f.records,catalog,worker,workflowContext},
+  {provider,threadId,projectId,planningMode:true,workflowVersion:2,request:human});
+ assert.deepEqual(task.workspace,workspace);
+ assert.equal(task.authoring,undefined);
+ await f.send(true,{studioTaskId:task.id});
+ const scope={...workflowContext.current(),sessionId:'hosted-session',checkCurrent:()=>true};
+ const conversationDraft=createConversationDraftTool({records:f.records,assertScope:workflowContext.assertScope});
+ const bridge=workerToolBridge({connection:()=>null,conversationDraft});
+ const original={key:'provenance.original',label:'Original dataset',type:'file',required:false,reference_only:true};
+ const heldOut={key:'references.held_out',label:'Independent evaluation data',type:'files',required:false,reference_only:true};
+ const args={task_id:task.id,name:'HotPP training',parameters:{engine:'hotpp.train',files:['/fixture/fit.xyz'],training:{Train:{maxEpoch:20}},
+   provenance:{original:'/fixture/original.xyz'},references:{held_out:['/fixture/eval.xyz']}},
+  steps:[{id:'train',title:'Training',fields:[{key:'training.Train.maxEpoch',label:'Epochs',type:'integer',required:true}]},
+   {id:'sources',title:'Data sources',fields:[original,heldOut]}],missing_fields:[]};
+ const tools=(await bridge.list(scope))?.tools;
+ assert.deepEqual(tools?.map(tool=>tool.name),['present_task']);
+ const markerSchema=tools[0].inputSchema.properties.steps.items.anyOf[1].properties.fields.items.properties.reference_only;
+ assert.equal(markerSchema.type,'boolean');
+ assert.match(markerSchema.description,/provenance\.\* or references\.\*/);
+ await assert.rejects(bridge.call('present_task',{...args,task_id:'another-task'},scope),/belong to this conversation/);
+ for(const adjustment of [{type:'text'},{key:'md.input_file'},{key:'optimizer.checkpoint'},{key:'datatype'}]){
+  const invalid={...original,...adjustment};
+  await assert.rejects(bridge.call('present_task',{...args,steps:[{...args.steps[1],fields:[invalid]}]},scope),/Reference-only flag/);
+ }
+ assert.match((await bridge.call('present_task',args,scope)).content[0].text,/"parameter_revision":1/);
+ const saved=f.records.read(task.id);
+ assert.equal(saved.steps[0].fields[0].key,'training.Train.maxEpoch');
+ assert.deepEqual(saved.steps[1].fields,[original,heldOut]);
+ assert.deepEqual(saved.parameters.files,['/fixture/fit.xyz']);
+ assert.deepEqual(saved.workspace,workspace);
+ assert.equal(saved.execution,undefined);
+ assert.equal(f.records.edit({id:task.id,changes:{'training.Train.maxEpoch':7}}).parameters.training.Train.maxEpoch,7);
+ f.restore();
+ assert.equal(f.records.read(task.id).parameters.training.Train.maxEpoch,7);
+ assert.deepEqual(f.records.read(task.id).steps[1].fields,[original,heldOut]);
+ assert.equal(f.records.read(task.id).parameters.provenance.original,'/fixture/original.xyz');
+ assert.deepEqual(f.records.read(task.id).parameters.references.held_out,['/fixture/eval.xyz']);
+ assert.deepEqual(f.workerCalls,[]);
+});
+
+test('a workspace reference cannot make worker-owned or unrelated drafts desktop editable',()=>{
+ const task={id:'task',workflowVersion:2,projectId:'project',workspace:{id:'project'}};
+ const scope={sessionId:'session',provider:'codex',threadId:'thread',taskId:task.id};
+ for(const other of [{workspace:{id:'another-project'}},{authoring:{projectId:'project'}},{inputBinding:{}},{customCv:{}},{composition:{}}]){
+  const fresh={...task,...other};
+  const draft=createConversationDraftTool({records:{bound:()=>fresh},assertScope:()=>fresh});
+  assert.equal(draft.list(scope),null);
+  assert.throws(()=>draft.call({task_id:task.id},scope),/belong to this conversation/);
+ }
+});
+
 test('restored native history receives the current checkbox state on every subsequent send',async()=>{
  const f=fixture(),task=f.create();await f.send(false);f.restore();await f.send(true,{studioTaskId:task.id});
  const resume=f.sent.findLastIndex(call=>call.method==='thread/resume');assert(resume>=0);assert.equal(f.sent[resume+1].method,'turn/start');assertMode(lastTurn(f),true);
@@ -198,6 +332,8 @@ test('steering the exact private definition uses text and its existing isolation
 test('Kimi steering stays unavailable and ordinary resource intent updates after an exact steer receipt',async()=>{
  const f=fixture(),records=[];
  f.runtime.recordUserTurn=value=>records.push(value);
+ let current='active-turn';
+ f.runtime.agents.activeTurn=()=>current;
  f.runtime.agents.rpc=async(_provider,_method,params)=>({turnId:params.input[0].text==='accepted'?params.expectedTurnId:'a-different-turn'});
  const params={threadId:'thread',expectedTurnId:'active-turn',input:[{type:'text',text:'rejected'}]};
  await assert.rejects(f.request({provider:'kimi',method:'turn/steer',params}),/queued follow-ups/);
@@ -206,6 +342,17 @@ test('Kimi steering stays unavailable and ordinary resource intent updates after
  await f.request({provider:'codex',method:'turn/steer',params:{...params,input:[{type:'text',text:'accepted'}]}});
  assert.equal(records.length,1);
  assert.equal(records[0].params.input[0].text,'accepted');
+ let release;
+ const acceptedLater=new Promise(done=>{release=done;});
+ let reached;
+ const sent=new Promise(done=>{reached=done;});
+ f.runtime.agents.rpc=async()=>{reached();return acceptedLater;};
+ const delayed=f.request({provider:'codex',method:'turn/steer',params:{...params,input:[{type:'text',text:'old edit delegation'}]}});
+ await sent;
+ current='a-newer-turn';
+ release({turnId:params.expectedTurnId});
+ assert.equal((await delayed).turnId,'active-turn');
+ assert.equal(records.length,1,'An accepted steer from a former turn must not replace the current human delegation');
 });
 
 test('invalid mode values fail before context, terminal readiness, provider or worker effects',async()=>{

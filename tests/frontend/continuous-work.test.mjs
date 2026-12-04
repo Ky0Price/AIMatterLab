@@ -1,11 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {messageForItem,replayMessages,upsertItemMessage} from '../../frontend/features/conversations/message-mapping.mjs';
+import {appendMessageDeltas,messageForItem,replayMessages,upsertItemMessage} from '../../frontend/features/conversations/message-mapping.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {createReadingPositions,readingKey} from '../../frontend/features/conversations/reading-position.mjs';
 import {agentHarness,conversation,memoryStorage} from '../helpers/agent-hooks.mjs';
 import {deploymentFixture,deploymentHarness} from '../helpers/deployment-diagnostic-hooks.mjs';
 import {snapshotIdentity} from '../../contracts/compute/deployment.mjs';
 import {runDetailHarness} from '../helpers/run-detail-hooks.mjs';
+
+test('indexed streaming batches preserve sequential message ownership, text and unaffected row identity',()=>checkGenerated(({integer,pick,string})=>{
+ const ids=['first','same','other','new'],turns=[undefined,'turn-a','turn-b','turn-c'];
+ const pool=Array.from({length:integer(0,20)},()=>Object.freeze({id:pick(ids.slice(0,3)),role:'agent',turnId:pick(turns),text:string('ab中😀')}));
+ const messages=Object.freeze([...pool,...(pool.length?[pick(pool)]:[]),Object.freeze({id:'unaffected',role:'user',text:'unchanged'})]);
+ const batch=Array.from({length:integer(2,22)},()=>({id:pick(ids),turnId:pick(turns),delta:string('xy中😃',0,10)}));
+ const sequential=batch.reduce((result,entry)=>appendMessageDeltas(result,[entry]),messages);
+ const combined=appendMessageDeltas(messages,batch);
+ assert.deepEqual(combined,sequential);
+ for(const [index,message] of sequential.entries())if(messages.includes(message))assert.equal(combined[index],message);
+}));
 
 test('native provider web searches share live and replay activity identity',()=>{
  const event={id:'lookup',type:'webSearch',action:{type:'search',queries:['tool documentation']}};

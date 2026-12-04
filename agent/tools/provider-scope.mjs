@@ -1,5 +1,5 @@
+import {PROVIDERS} from '../providers/contracts.mjs';
 import {randomBytes,createHash,timingSafeEqual} from 'node:crypto';
-const PROVIDERS=new Set(['codex','kimi','qwen','deepseek','compatible']);
 export const MCP_CONTEXT_KEYS=Object.freeze(['threadId','taskId','projectId','environmentId','inputRoot']);
 export function providerContext(value={}){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!MCP_CONTEXT_KEYS.includes(k)))throw Error('Invalid trusted provider context');
@@ -28,7 +28,7 @@ export class McpProviderScopes {
   return scope;
  }
  bindContext(provider,value,options={}){
-  if(!PROVIDERS.has(provider))throw Error('Unsupported provider');
+  if(!PROVIDERS.includes(provider))throw Error('Unsupported provider');
   if(!options||Object.keys(options).some(k=>!['allowInitialFill','sessionId'].includes(k))||options.allowInitialFill!==undefined&&typeof options.allowInitialFill!=='boolean')throw Error('Invalid internal context binding options');
   const {sessionId}=options;
   if(sessionId!==undefined&&!validSessionId(sessionId))throw Error('Invalid internal provider session identity');
@@ -40,7 +40,7 @@ export class McpProviderScopes {
   return Object.freeze({context:scope.context,epoch:scope.epoch,changed,rotated:changed&&!fill});
  }
  connection(provider,base,sessionId){
-  if(!PROVIDERS.has(provider))throw Error('Unsupported provider');
+  if(!PROVIDERS.includes(provider))throw Error('Unsupported provider');
   if(sessionId!==undefined&&!validSessionId(sessionId))throw Error('Invalid internal provider session identity');
   this.bind(base);const scope=this.get(provider,sessionId)||this.lease(provider,providerContext(),sessionId);
   // A first fill can update the context without replacing this transport's lease.
@@ -50,15 +50,15 @@ export class McpProviderScopes {
   if(!this.base||origin!==undefined||host!==this.base.host||typeof pathname!=='string')return null;
   const generation=this.identity,baseLease=this.baseLease;
   if(pathname==='/mcp')return sameToken(authorization,'Bearer '+this.base.connection.tokens.mcp)?Object.freeze({provider:null,localReaders:false,generation,epoch:null,...providerContext(),checkCurrent:()=>this.identity===generation&&this.baseLease===baseLease&&!!this.base}):null;
-  const match=/^\/providers\/(codex|kimi|qwen|deepseek|compatible)\/mcp$/.exec(pathname);
-  if(!match)return null;
+  const match=/^\/providers\/([^/]+)\/mcp$/.exec(pathname);
+  if(!match||!PROVIDERS.includes(match[1]))return null;
   const scope=this.sessionTokens.get(authorization)||this.scopes.get(match[1]);
   if(!scope||scope.provider!==match[1]||scope.generation!==this.identity||!sameToken(authorization,'Bearer '+scope.token))return null;
   const revision=scope.revision;
   return Object.freeze({provider:scope.provider,...scope.sessionId===undefined?{}:{sessionId:scope.sessionId},localReaders:true,generation,epoch:scope.epoch,...scope.context,checkCurrent:()=>this.identity===generation&&this.get(scope.provider,scope.sessionId)===scope&&scope.revision===revision});
  }
  revoke(provider,sessionId){
-  if(!PROVIDERS.has(provider))throw Error('Unsupported provider');
+  if(!PROVIDERS.includes(provider))throw Error('Unsupported provider');
   if(sessionId===undefined){this.scopes.delete(provider);return;}
   const lease=this.get(provider,sessionId);
   if(lease){this.sessionTokens.delete('Bearer '+lease.token);this.sessions.delete(sessionId);}

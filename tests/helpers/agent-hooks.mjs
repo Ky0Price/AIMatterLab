@@ -1,8 +1,7 @@
 // Deterministic source-level Agent hook harness. No browser, desktop or model service.
 import fs from 'node:fs';
-import {fixtureControlModule,fixtureDisclosure} from './frontend-component-loader.mjs';
+import {compileFixtureComponent,fixtureControlModule,fixtureDisclosure,loadOperationDiagnostics,fixtureTreeNodes as all} from './frontend-component-loader.mjs';
 import path from 'node:path';
-import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
 import * as codexVersion from '../../contracts/agent/codex-version.mjs';
 import * as transcript from '../../contracts/agent/transcript-sanitizer.mjs';
@@ -32,14 +31,13 @@ const fields={...fieldsOwner0,...fieldsOwner1,...fieldsOwner2};
 import {conversationSelectionHarness} from './conversation-selection-hooks.mjs';
 
 const source=fs.readFileSync(process.env.STUDIO_AGENT_SOURCE?path.resolve(process.env.STUDIO_AGENT_SOURCE):new URL('../../frontend/features/conversations/Agent.tsx',import.meta.url),'utf8');
-const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-const compileView=name=>ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/conversations/'+name+'.tsx',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const compiled=compileFixtureComponent(source);
+const compileView=name=>compileFixtureComponent(fs.readFileSync(new URL('../../frontend/features/conversations/'+name+'.tsx',import.meta.url),'utf8'));
 const chatCompiled=compileView('ChatMessage'),messagesCompiled=compileView('ConversationMessages'),composerCompiled=compileView('Composer'),questionsCompiled=compileView('ComposerQuestion');
-const fileModules=Object.fromEntries(['read-chat-file.ts','chat-file-text.ts','ChatFiles.tsx'].map(file=>[
- './'+file.replace(/\.tsx?$/,''),ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/conversations/'+file,import.meta.url),'utf8'),
-  {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,
+const fileModules=Object.fromEntries(['read-chat-file.ts','chat-file-text.ts','ChatFiles.tsx','ScientificTurnInputs.tsx','ExecutionEvidence.tsx'].map(file=>[
+ './'+file.replace(/\.tsx?$/,''),compileFixtureComponent(fs.readFileSync(new URL('../../frontend/features/conversations/'+file,import.meta.url),'utf8')),
 ]));
-export function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
+export {deferred} from './frontend-component-loader.mjs';
 export function memoryStorage(){const values=new Map();return {values,getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,String(value)),removeItem:key=>values.delete(key)};}
 export function conversation(provider,threadId){return {id:provider+':'+threadId,provider,threadId,name:threadId,projectId:null,taskId:null};}
 export function appConversationRecorder(storage){
@@ -47,18 +45,28 @@ export function appConversationRecorder(storage){
  const onConversation=value=>{h.current().conversationChanged(value);h.render();selections.push(h.current().selectedConversationId);rows.splice(0,rows.length,...h.current().conversations);};
  return {onConversation,selectedConversationRef,selections,rows};
 }
-export function agentHarness({storage=memoryStorage(),props={},override}={}){
+export function agentHarness({storage=memoryStorage(),props={},override,historyEnabled=false}={}){
  const hooks=[],pending=[],events=[],calls=[],errors=[],conversations=[],toasts=[],intervals=new Map();let cursor=0,dirty=false,tree,currentProps,disposed=false,nextInterval=0;
- const useState=initial=>{const index=cursor++;if(!hooks[index])hooks[index]={value:typeof initial==='function'?initial():initial};return [hooks[index].value,next=>{const value=typeof next==='function'?next(hooks[index].value):next;if(!Object.is(value,hooks[index].value)){hooks[index].value=value;dirty=true;}}];};
- const useRef=initial=>{const index=cursor++;return hooks[index]??(hooks[index]={current:initial});};
+ const noticeHooks=new Map();
+ let activeHooks=hooks;
+ const useState=initial=>{const index=cursor++,owner=activeHooks;const state=owner[index]??(owner[index]={value:typeof initial==='function'?initial():initial});return [state.value,next=>{const value=typeof next==='function'?next(state.value):next;if(!Object.is(value,state.value)){state.value=value;dirty=true;}}];};
+ const useRef=initial=>{const index=cursor++;return activeHooks[index]??(activeHooks[index]={current:initial});};
  const useId=()=>`agent-fixture-${cursor++}`;
- const useEffect=(fn,deps)=>{const index=cursor++,previous=hooks[index];if(!previous||!deps||deps.some((value,i)=>!Object.is(value,previous.deps?.[i]))){const record={deps,cleanup:previous?.cleanup};hooks[index]=record;pending.push(()=>{record.cleanup?.();record.cleanup=fn();});}};
+ const useEffect=(fn,deps)=>{const index=cursor++,previous=activeHooks[index];if(!previous||!deps||deps.some((value,i)=>!Object.is(value,previous.deps?.[i]))){const record={deps,cleanup:previous?.cleanup};activeHooks[index]=record;pending.push(()=>{record.cleanup?.();record.cleanup=fn();});}};
  const useSyncExternalStore=(subscribe,snapshot)=>{
   const value=snapshot(),rendered=useRef(value);rendered.current=value;
   useEffect(()=>subscribe(()=>{if(!Object.is(rendered.current,snapshot()))dirty=true;}),[subscribe,snapshot]);
   return value;
  };
  const useImperativeHandle=(ref,create,deps)=>useEffect(()=>{ref.current=create();return()=>{ref.current=null;};},deps);
+ function renderComposerNotice(component,props){
+  // The imperative handle belongs to this mounted child, even as transcript rows change.
+  if(!noticeHooks.has(props.handle))noticeHooks.set(props.handle,[]);
+  const before=activeHooks,index=cursor;
+  activeHooks=noticeHooks.get(props.handle);cursor=0;
+  try{return component(props);}
+  finally{activeHooks=before;cursor=index;}
+ }
  const standard=async(method,data)=>{
   if(method==='state')return {settings:{agentProvider:'codex'}};
   if(['settings','agent.disconnect'].includes(method))return {};
@@ -77,18 +85,19 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
   throw Error('Unexpected source fixture call '+method+' '+JSON.stringify(data));
  };
  const invoke=async(method,data)=>{calls.push({method,data});return override?override(method,data,standard):standard(method,data);};
+ const operationDiagnostics=loadOperationDiagnostics(invoke);
  const require=name=>{
   if(name==='react')return {useState,useRef,useEffect,useId,useLayoutEffect:useEffect,useSyncExternalStore,useImperativeHandle,Fragment:'fragment',memo:component=>component};
   if(name==='react/jsx-runtime'){const jsx=(type,props)=>typeof type==='function'?type(props):({type,props});return {jsx,jsxs:jsx,Fragment:'fragment'};}
   if(name==='./ConversationMessages'){const view={exports:{}};new Function('require','module','exports',messagesCompiled)(require,view,view.exports);return view.exports;}
-  if(name==='./Composer'){const view={exports:{}};new Function('require','module','exports',composerCompiled)(require,view,view.exports);return view.exports;}
+  if(name==='./Composer'){const view={exports:{}};new Function('require','module','exports',composerCompiled)(require,view,view.exports);return {...view.exports,ComposerNotice:props=>renderComposerNotice(view.exports.ComposerNotice,props)};}
   if(name==='./ComposerQuestion'){const view={exports:{}};new Function('require','module','exports',questionsCompiled)(require,view,view.exports);return view.exports;}
   if(name==='./ChatMessage'){const child={exports:{}};new Function('require','module','exports',chatCompiled)(require,child,child.exports);return {...child.exports,default:props=>({type:'./ChatMessage',props:{...props,children:child.exports.default(props)}})};}
   if(Object.hasOwn(fileModules,name)){const child={exports:{}};new Function('require','module','exports',fileModules[name])(require,child,child.exports);return child.exports;}
   if(name==='lucide-react')return new Proxy({},{get:(_target,key)=>String(key)});
   if(name==='../../ui/Notice'){
    const notice={exports:{}},source=fs.readFileSync(new URL('../../frontend/ui/Notice.tsx',import.meta.url),'utf8');
-   const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+   const compiled=compileFixtureComponent(source);
    new Function('require','module','exports',compiled)(require,notice,notice.exports);return notice.exports;
   }
   if(name==='../../ui/Disclosure')return {default:fixtureDisclosure};
@@ -114,7 +123,11 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
   if(["./tool-activity.mjs","../../../contracts/agent/user-message.mjs"].includes(name))return activity;
   if(["./workflow-intent.mjs","../../../contracts/workflows/task-fields.mjs","../../ui/task-fields.mjs"].includes(name))return fields;
   if(["../../api/studio","../../api/agent"].includes(name))return {invoke,recoverConversation:data=>invoke('agent.recover',data)};
-  if(name==='../../api/conversation-history')return {hasConversationHistory:()=>false};
+  if(name==='../../api/operation-diagnostics')return operationDiagnostics;
+  if(name==='../../api/conversation-history')return {hasConversationHistory:()=>historyEnabled,conversationHistory:{
+   page:args=>invoke('conversation.history.page',args),locate:args=>invoke('conversation.history.locate',args)
+  }};
+  if(name==='./ConversationHistory')return {ConversationHistoryToolbar:'ConversationHistoryToolbar',OlderConversationPage:'OlderConversationPage'};
   if(name==="../../ui/i18n"||name==='./i18n')return {t:value=>value,tr:value=>value};
   return {default:name};
  };
@@ -123,7 +136,6 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
  currentProps={planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:error=>errors.push(String(error)),onConversation:value=>{conversations.push(value);if(value)storage.setItem('studio.conversation',value.id);else storage.removeItem('studio.conversation');},...props};
  function render(changes={}){currentProps={...currentProps,...changes};cursor=0;dirty=false;tree=module.exports.default(currentProps);return tree;}
  async function flush(){for(let i=0;i<18;i++){while(pending.length)pending.shift()();await new Promise(resolve=>setImmediate(resolve));if(dirty&&!disposed)render();}}
- function all(node){if(Array.isArray(node))return node.flatMap(value=>all(value));if(!node||typeof node!=='object')return [];return [node,...all(node.props?.children)];}
  const find=predicate=>{const found=all(tree).find(predicate);if(!found)throw Error('Source fixture node not found');return found;};
  const textarea=()=>find(node=>node.type==='textarea');
  function type(text){textarea().props.onChange({target:{value:text}});render();}
@@ -131,6 +143,6 @@ export function agentHarness({storage=memoryStorage(),props={},override}={}){
  function send(){find(node=>node.type==='button'&&node.props?.['aria-label']==='发送').props.onClick();}
  function emit(event){for(const listener of [...events])listener(event);}
  function tick(){for(const callback of [...intervals.values()])callback();}
- function unmount(){disposed=true;for(const hook of hooks)hook?.cleanup?.();}
+ function unmount(){disposed=true;for(const hook of [...hooks,...Array.from(noticeHooks.values()).flat()])hook?.cleanup?.();}
  render();return {render,flush,type,click,send,emit,tick,unmount,find,textarea,storage,calls,errors,conversations,toasts};
 }

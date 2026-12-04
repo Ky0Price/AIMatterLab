@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
+import childProcess,{spawnSync} from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {workspaceManifest} from '../../scripts/workspace-installer-files.mjs';
-import {installedWorkspace,studioProfileRoot,workspaceSessionDirectory} from '../../desktop/platform/studio-profile.mjs';
+import * as studioProfile from '../../desktop/platform/studio-profile.mjs';
 import {discoverSources} from '../../backend/main/tools/source-projects.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
+
+const {installedWorkspace,studioProfileRoot,workspaceSessionDirectory}=studioProfile;
 
 const repo=fileURLToPath(new URL('../../',import.meta.url));
 const script=path.join(repo,'build','workspace-files.ps1');
@@ -21,6 +25,63 @@ function fixture(t){
  const run=mode=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,'-Mode',mode,'-Workspace',workspace,'-Manifest',manifest],{encoding:'utf8',windowsHide:true,timeout:45000});
  return {payload,workspace,run,manifest};
 }
+
+test('c78b79a5: an installer workspace owns its profile and does not migrate an existing browser session',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-historical-installed-profile-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ create(root,'package.json',JSON.stringify({name:'aimatterlab'}));create(root,'desktop/main.mjs');
+ return checkGenerated(({pick,index})=>{
+  const directory=path.join(root,pick(['正式工作区',' installed app','managed workspace'])+' '+index);
+  const options={isPackaged:true,execPath:path.join(directory,'AIMatterLab.exe')};
+  create(directory,'.aimatterlab-workspace','AIMatterLab workspace v1');
+  const profile=studioProfileRoot(options);
+  assert.equal(profile,path.join(directory,'.config'));
+  const workspace=installedWorkspace(options),existing=pick([true,false]);
+  const target=path.join(workspace.cache,'chromium');
+  const marker=pick(['Local Storage/draft','Network/session','IndexedDB/chat','Preferences']);
+  const contents='retained installation data '+index;
+  if(existing)create(profile,marker,contents);
+  assert.equal(workspaceSessionDirectory(workspace,profile),existing?profile:target);
+  if(!existing)create(profile,marker,contents);
+  assert.equal(workspaceSessionDirectory(workspace,profile),existing?profile:target);
+  assert.equal(fs.readFileSync(path.join(profile,marker),'utf8'),contents);
+  assert.equal(fs.existsSync(path.join(target,marker)),false);
+ });
+});
+
+test('c78b79a5: installed workspace discovery retains its selected engine source without rewriting registered files',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-historical-installed-sources-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const probes=[];
+ const git=t.mock.method(childProcess,'execFileSync',(binary,[lock,flag,directory,...args])=>{
+  assert.deepEqual([binary,lock,flag],['git','--no-optional-locks','-C']);
+  probes.push([directory,args]);
+  return args[0]==='rev-parse'?'a'.repeat(40)+'\n':'';
+ });
+ syncBuiltinESMExports();
+ t.after(()=>{git.mock.restore();syncBuiltinESMExports();});
+ return checkGenerated(({pick,index})=>{
+  const workspace=path.join(root,'managed workspace '+index),workspaceSources=path.join(workspace,'sources');
+  const id=pick(['pydyn','pygas','gpumd','hotpp','torchnep']);
+  const paths={pydyn:['pyproject.toml','pydyn/__init__.py'],pygas:['pyproject.toml','base/colvar.py','tools/graph_workflow.py'],
+   gpumd:['src/main_gpumd/run.cu'],hotpp:['setup.py','hotpp/__init__.py'],torchnep:['pyproject.toml']}[id];
+  const relative=id==='gpumd'?'GPUMD':id;
+  const actual=path.join(workspaceSources,relative),sibling=path.join(workspace,relative);
+  for(const file of paths){create(actual,file,'installed-'+index);create(sibling,file,'sibling-'+index);}
+  probes.length=0;
+  const request={workspaceSources,cwd:path.join(workspace,'unpacked'),ids:[id]};
+  const rows=discoverSources(request);
+  assert.deepEqual(rows.map(row=>row.root),[actual,sibling]);
+  assert.deepEqual(rows.map(row=>row.id),[id,id]);
+  assert.deepEqual(discoverSources({...request,ids:[]}),[]);
+  assert.deepEqual(probes,[
+   [actual,['rev-parse','HEAD']],[actual,['status','--porcelain']],
+   [sibling,['rev-parse','HEAD']],[sibling,['status','--porcelain']]
+  ]);
+  assert.equal(fs.readFileSync(path.join(actual,paths[0]),'utf8'),'installed-'+index);
+  assert.equal(fs.readFileSync(path.join(sibling,paths[0]),'utf8'),'sibling-'+index);
+ });
+});
 test('Windows release uses an assisted setup and a direct workspace directory selection',()=>{
  assert.deepEqual(pkg.build.win.target,['nsis','zip']);assert.equal(pkg.build.nsis.oneClick,false);
  assert.equal(pkg.build.nsis.createDesktopShortcut,'always');assert.equal(pkg.build.nsis.deleteAppDataOnUninstall,false);

@@ -5,6 +5,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from studio_worker.service import Service
 from studio_worker.cluster import Clusters
+from studio_worker.infrastructure.remote_resources import validation_resources
 SCHEDULER = r'''#!/usr/bin/python3
 import json,os,re,subprocess,sys
 from pathlib import Path
@@ -13,7 +14,8 @@ if cmd in ("bsub","sbatch"):
  d=Path.cwd();script=(d/"job.sh").read_text()
  name=re.search(r"(?:-J |--job-name=)(gss-[a-z0-9]+)",script).group(1)
  if not (root/"owner-cancel").exists():
-  subprocess.Popen(["bash","job.sh"],cwd=d,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+  allocation_env={**os.environ,("LSB_JOBID" if cmd=="bsub" else "SLURM_JOB_ID"):"123"}
+  subprocess.Popen(["bash","job.sh"],cwd=d,env=allocation_env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
  state.write_text(json.dumps({"id":"123","name":name,"directory":str(d)}))
  print("Job <123> is submitted to queue <fixture>." if cmd=="bsub" else "123")
 else:
@@ -53,7 +55,9 @@ class WireIntegration(unittest.TestCase):
                 engine="pydyn.md";parameters={}
             service=Service(root/"worker",schedule=False);cluster=Clusters(service,transport=LocalWire)
             try:
-                p=cluster.register({"name":"local scheduler fixture","scheduler":scheduler,"target":"fixture@example.test","port":22,"ssh_client":"/usr/bin/ssh","remote_root":str(root/"remote"),"queue":"fixture","activation":"export PATH="+shlex.quote(str(root/"bin"))+":$PATH\nexport FIXTURE_QUEUE_ROOT="+shlex.quote(str(root)),"environment":environment})
+                activation = ("export PATH=" + shlex.quote(str(root/"bin")) + ":$PATH\nexport FIXTURE_QUEUE_ROOT="
+                              + shlex.quote(str(root)) + "\nexport SLURM_JOB_ID=999 LSB_JOBID=999")
+                p=cluster.register({"name":"local scheduler fixture","scheduler":scheduler,"target":"fixture@example.test","port":22,"ssh_client":"/usr/bin/ssh","remote_root":str(root/"remote"),"queue":"fixture","activation":activation,"environment":environment})
                 project=service.register_project({"name":"local fixture","policy":{"engines":[engine],"clusters":[p["id"]],"input_roots":[str(root/"inputs")]}})
                 run=cluster.prepare({"project_id":project["id"],"cluster_id":p["id"],"engine":engine,"inputs":{"run.py":str(root/"inputs/run.py")},"parameters":parameters,"gpu":0,"max_seconds":20,"resources":{"queue":"fixture","cpus":1,"gpus":0,"memory_mb":1024},"idempotency_key":"key"})
                 cluster.validate(run["id"]);submitted=cluster.submit(run["id"]);self.assertEqual(submitted["status"],"queued",submitted.get("error"))
@@ -66,6 +70,7 @@ class WireIntegration(unittest.TestCase):
                     self.assertTrue(result["identity_verified"])
                     self.assertFalse(result.get("exit"))
                     return
+                self.assertEqual(result['exit']['job_id'], result['job_id'])
                 if missing_pydyn:
                     self.assertEqual(result["status"],"failed")
                     self.assertEqual(result["scientific_validation"]["status"],"failed")
@@ -83,3 +88,27 @@ class WireIntegration(unittest.TestCase):
     def test_lsf_owner_termination_proves_cancellation(self):self.execute("lsf",owner_cancel=True)
     def test_slurm_archive_gate_and_exit_receipt(self):self.execute("slurm")
     def test_remote_missing_pydyn_stops_before_user_script(self):self.execute("slurm",missing_pydyn=True)
+
+    def test_every_shipping_validation_alias_imports_from_the_isolated_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            modules = []
+            for filename, content in validation_resources():
+                destination = root / 'studio_worker' / filename
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(content)
+                if destination.suffix == '.py' and '/' not in filename and not filename.startswith('_'):
+                    modules.append('studio_worker.' + destination.stem)
+            self.assertIn('studio_worker.scientific', modules)
+            program = (
+                'import importlib, sys\n'
+                'from pathlib import Path\n'
+                'root = Path.cwd()\n'
+                'for name in sys.argv[1:]:\n'
+                ' module = importlib.import_module(name)\n'
+                ' assert Path(module.__file__).is_relative_to(root), name\n'
+            )
+            result = subprocess.run([sys.executable, '-B', '-c', program, *modules], cwd=root,
+                                    env={**os.environ, 'PYTHONPATH': str(root)},
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)

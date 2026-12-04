@@ -6,6 +6,7 @@ import {createReadPolicy} from "../../agent/skills/read-policy.mjs";
 import {selectedSkillContext} from "../../agent/skills/skill-context.mjs";
 import {deferred} from "../helpers/agent-hooks.mjs";
 import {toolPackagesHarness,packageRecord,configurationRecord} from "../helpers/tool-packages-components.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const calls=(h,method)=>h.calls.filter(call=>call.method===method);
 const node=(h,id)=>h.find(node=>node.props?.['data-testid']===id);
@@ -84,6 +85,28 @@ test('cancelled native execution stays planned and unknown attempts never poll o
  const cancelled=toolPackagesHarness({override:(method,data,standard,state)=>method==='tools.configurations.execute'?{...state.configuration,cancelled:true}:standard(method,data)});await planned(cancelled);cancelled.click('tool-configuration-execute');await cancelled.flush();assert.match(cancelled.text(node(cancelled,'tool-package-notice')),/已取消/);assert.equal(cancelled.timers.size,0);assert.equal(calls(cancelled,'tools.configurations.activate').length,0);cancelled.unmount();
  const record=packageRecord(),configuration={...configurationRecord(record,'unknown'),reason:'Original supervisor receipt unavailable',tests:[{...configurationRecord(record).tests[0],status:'unknown',run_id:'keep-original-run'}]};const h=toolPackagesHarness({configuration});await selected(h);h.change('已登记配置','configuration-01');await h.flush();assert.match(h.text(node(h,'tool-configuration-result')),/keep-original-run/);assert.match(h.text(node(h,'tool-configuration-result')),/状态未知/);assert.equal(node(h,'tool-configuration-execute').props.disabled,true);assert.equal(h.timers.size,0);h.tick();await h.flush();assert.equal(calls(h,'tools.configurations.execute').length,0);h.unmount();
 });
+
+test('8c288f63: the tool package error recovery reads the same selection without changing any registrations',()=>checkGenerated(async ({integer,index})=>{
+ const record=packageRecord(`history-package-${index}`),reply=deferred();
+ let reads=0;
+ const h=toolPackagesHarness({records:[record],override(method,data,standard){
+  if(method==='tools.packages.read'&&++reads===1)return Promise.reject(Error(`Fixture read unavailable ${integer(1,1000)}`));
+  if(method==='tools.packages.read')return reply.promise;
+  return standard(method,data);
+ }});
+ try{
+  await selected(h,record.package_id);
+  const error=node(h,'tool-package-error');assert.match(h.text(error),/Fixture read unavailable/);
+  const retry=h.nodes(error).find(control=>control.type==='button'&&typeof control.props.onClick==='function');
+  assert(retry,'read failure offers a retry');assert.equal(retry.props.disabled,false);
+  retry.props.onClick();await h.flush();
+  assert.deepEqual(calls(h,'tools.packages.read').map(call=>call.data),Array.from({length:2},()=>({package_id:record.package_id})));
+  reply.resolve(record);await h.flush();
+  assert.match(h.text(node(h,'tool-package-record')),new RegExp(record.package_id+' reference'));
+  assert.equal(h.attachments.length,0);
+  assert(!h.calls.some(call=>/\.(?:register|update|relocate|plan|execute|activate|grant|bind)$/.test(call.method)));
+ }finally{h.unmount();}
+}));
 
 test('poll errors pause only observation, preserving original run and requiring a manual status retry',async()=>{
  let fail=false;const h=toolPackagesHarness({override:(method,data,standard)=>method==='tools.configurations.status'&&fail?Promise.reject(Error('service observation unavailable')):standard(method,data)});await planned(h);h.click('tool-configuration-execute');await h.flush();fail=true;h.tick();await h.flush();assert.match(h.text(node(h,'tool-package-error')),/service observation unavailable/);assert.equal(h.timers.size,0);assert.match(h.text(node(h,'tool-configuration-result')),/original-run-01/);fail=false;h.click('重读真实状态');await h.flush();assert.equal(h.timers.size,1);assert.equal(calls(h,'tools.configurations.execute').length,1);h.unmount();assert.equal(h.timers.size,0);

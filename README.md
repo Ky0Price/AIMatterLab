@@ -2,7 +2,7 @@
 
 AIMatterLab 是基于 GPU Sampling Studio 的科学计算桌面工作台。用户与 Agent 共同编写可检查的输入，在明确选择的计算环境中执行，并从作业记录回看结果。除了已有的 PyDyn、GPUMD、pyGAS、NEP 和 HotPP 工作流，第三方开发者也可以通过版本化工具包扩展工作台。
 
-[更新日志](CHANGELOG.md) · [0.2.13 变更与验证记录](docs/releases/aimatterlab-0.2.13.md) · [软件规范](docs/software-specification.md) · [代码架构](docs/architecture.md) · [第三方开发者接入](developer/README.md)
+[更新日志](CHANGELOG.md) · [0.3.1 变更与验证记录](docs/releases/aimatterlab-0.3.1.md) · [软件规范](docs/software-specification.md) · [代码架构](docs/architecture.md) · [项目开发规范](docs/development/README.md) · [第三方开发者接入](developer/README.md)
 
 要安装 GPU-Sampling、pyGAS、PyDyn、TorchNEP、HotPP 或 HotHam，可以在「工具与资源 → 第三方工具包 → 随版本收录的源码仓库」复制克隆命令，再按工具仓库提供的说明安装。源码和桌面版都随附这份[工具仓库清单](installation/tool-sources.json)。
 
@@ -14,9 +14,7 @@ HotHam 的交付入口为 `aimlab-tools/SKILL.md`。安装与文档测试已有�
 
 ## 启动
 
-机器学习哈密顿量卡片新增 HotHam 数据集生成、训练、独立评估、矩阵导出和对角化五个作业入口。 [验证记录](docs/releases/aimatterlab-0.2.13.md)
-
-0.2.13 为源码候选版。已发布的 Windows x64 签名安装器见 [0.2.12 发行页](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.2.12)
+0.3.1 可在开发者选项中重置界面并重走新手引导。SSH 工作区误指向另一套作业服务时，可核对原登记服务并确认恢复。[0.3.1 源码安装](INSTALL_AGENT.md) · [0.3.1 Windows 安装器](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.1)
 
 首次安装时选择一个可写目录，升级时选择原工作区。完成后可从桌面快捷方式或工作区根目录的 `AIMatterLab.exe` 启动。源码放在 `sources/`，用户缓存和技能默认放在 `user-cache/`。[项目提示词和用户技能](docs/project-skill-workspace.md)
 
@@ -31,7 +29,7 @@ Windows 工作区版可以在设置右侧点“检查更新”。发现正式新
 5. 确认 Agent 显示「科学工具通道已连接」。这表示工具连接可用；具体环境、输入和执行配置仍须另行核对。连接异常时点击「修复工具连接」。
 6. 多步骤计算、需要审阅输入或准备复用配方时，可开启「任务规划模式」。同一会话流程可直接改参数和定位缺项，接着复核实际文件、配置部署、选择项目和环境并执行。worker 记录验证和提交回执。日志、结果文件、曲线和轨迹在任务记录中打开。[托管 SSH 使用方式](docs/ssh-cluster-management.md#托管-ssh-的日常用法)
 
-Kimi/Qwen CLI 单独发现和安装。在需要相应 CLI 的入口，应用先检查本机环境，用户可在缺失时选择下载并查看安装进度。
+Qwen 的日常会话通过随包 DSH 接入阿里云百炼 API。Kimi 使用 ACP。需要 CLI 的入口单独检查本机安装，用户可在缺失时选择下载。
 
 在「工具与资源 → 第三方工具包」登记声明、配置环境并生成执行技能。「技能库 → 工具包与执行环境」也可打开同一面板。当前内置配置器支持固定 CPU `installation.check` 参考；登记其他工具的定义不代表其安装、测试或执行适配已经通过。
 
@@ -71,6 +69,10 @@ pnpm run pack
 
 在「数据资产」使用 ASE 结构工坊生成 bulk/molecule；Agent 工具还可导入文件、创建表面和显式坐标。结果为保存后重新加载检查的 extxyz 资产，附 ASE 版本、配方、参考默认值及轻量预览。让 Agent 读取本地 pyGAS CV 目录，使用真实图编译器生成可执行代码，并在原会话流程中持续修改；代码构建与计算仍需审阅执行。
 
+要在 AIMatterLab 中使用 pyGAS 0.2，请在「设置 → 科学资源与技能」登记 pyGAS 仓库根目录，再打开 CV/Bias 组合编辑器。工作台按登记的源码显示类库、端口和设置，也支持已登记的旧版仓库目录。若更新 pyGAS 后已有组合提示源码变化，打开原组合并重新生成构建源码，核对保存的参数和选用的输入文件，再执行构建和模型验证。
+
+在 pyGAS 0.2 组合图中，`EnvSim` 使用工作流设置选定的结构。旧组合若为 `EnvSim.atoms_path` 单独选择了结构，请先核对两处设置，再清除节点中的旧覆盖值。`EnvSim.ref_path` 继续用于选择参考环境。
+
 「设置 → 数据源」可配置 Materials Project API key，使用系统加密保存。之后在数据资产按化学式/MP-ID 检索、选择目标晶相、经 ASE 校验导入，保留 MP ID/来源/哈希。未配置 key 时真实查询为 blocked，仍可用 ASE。参数建议保留用户条件，标记事实、参考默认值和试算建议；不能从结构确定的科学意图才需要讨论。
 
 两轮改进与验证范围见 [v0.14](docs/releases/v0.14.md)、[v0.15](docs/releases/v0.15.md)。
@@ -95,7 +97,7 @@ pnpm run pack
 
 ## 科学约定
 
-`succeeded` 表示真实计算进程退出码为 0；科学验证结果另行记录，不能据此宣称收敛或模型准确。具体输入和续算方法见 [任务契约](docs/contracts.md)，实际证据见 [验收记录](docs/acceptance.md)。
+`succeeded` 表示运行成功完成，具体进程或调度器证据见运行回执。收敛、模型准确性等科学结论有各自的验收判据。输入与续算见[任务契约](docs/contracts.md)，各版本的验证范围见[版本记录](docs/releases/README.md)。
 
 普通 PyDyn 与 sampling PyDyn 使用独立环境，应用不会切换、同步或修改上游源码分支。PyDyn 使用匹配原子编号语义的 HotPP `ase-*` 导出。
 
@@ -107,6 +109,8 @@ pnpm run pack
 
 ## 验证与源码
 
+人工核对按钮、输入框与页签时，使用[前端状态机画布](developer/frontend-state-machine.html)，按节点或具体连线记录结果。更新前端后，按[前端状态机核验标准](developer/README.md#前端状态机与核验)维护模型并重新生成画布。
+
 ```powershell
 pnpm test
 pnpm test:worker
@@ -117,11 +121,20 @@ node scripts/studio-acceptance.mjs
 pnpm protocol
 ```
 
+worker 的结构构建、NEB 几何和 HotHam 测试使用 ASE 与 PyYAML。在仓库根目录，用所选 WSL 发行版或原生 Linux 的 Python 准备一次测试环境。
+
+```sh
+python3 -m venv .studio/worker-test-venv
+.studio/worker-test-venv/bin/python -m pip install -r backend/worker/requirements-test.txt
+```
+
+`pnpm test:worker` 会使用该环境。在原生 Linux 中，已激活的 Python 环境优先。也可用 `STUDIO_WORKER_TEST_PYTHON` 显式指定解释器。从 Windows 启动时填写所选 WSL 发行版内的 Linux 路径。离线安装可在上面的 pip 命令中加入 `--no-index --find-links /path/to/wheels`，使用与测试 Python 及平台匹配的 wheels。
+
 Windows 可先运行 `node scripts/test-worker.mjs --preflight-only`，只读核对当前执行上下文能否访问所选 WSL 发行版；`STUDIO_WSL_DISTRO` 仍显式选择发行版，默认 Ubuntu。权限拒绝会报告 `wsl_access_denied` 并停止在 worker 启动之前，不替换为 Windows 测试。WSL 发行版按 Windows 账户登记；正常桌面可以访问而代理宿主被拒绝时，应核对实际进程身份及宿主权限，不能从继承的 `USERNAME`、目录写权限或桌面令牌检查推断 WSL 已可用。预检通过只证明当前账户的枚举能力，不代表 Python、引擎或科学验证通过。
 
 真实科学验收脚本：`scripts/science-smoke.py`。仅在明确授权科学检查时运行，使用 `--config <IGNORED_PRIVATE_CONFIG.json>` 显式选择自己的环境和新运行目录；它没有开发者机器的默认路径。`--help` 不加载科学库或创建运行目录。合成 EMT Cu 短训练和 FES 不代表物理结果。配置字段见 [历史首版验收记录](docs/acceptance.md)。日常回归按改动层选择，不因界面改动或 dev 版本递增重跑科学短例。
 
-Codex 协议生成基线记录在 `agent/providers/codex.mjs`，类型位于 `desktop/generated`。实际连接核对协议响应和严格隔离能力；CLI 版本字符串变化不会单独导致拒绝，也不会跳过能力检查。协议变化时更新桥接与对应类型，并做受影响的协议验收。参考 [官方 app server 文档](https://learn.chatgpt.com/docs/app-server)。
+Codex 协议版本基线记录在 `agent/providers/codex.mjs`，对应的请求方法由 `contracts/agent/codex-protocol-reference.json` 保存。使用基线版本的 CLI 运行 `pnpm protocol`，会更新这份记录并在 `desktop/generated` 生成完整类型。实际连接仍核对协议响应和严格隔离能力。协议变化时更新桥接、重新生成基线并验证受影响的操作。参考 [官方 app server 文档](https://learn.chatgpt.com/docs/app-server)。
 
 ## GPU Sampling Studio 历史 v0.2 · 对话设置与审阅工作流
 

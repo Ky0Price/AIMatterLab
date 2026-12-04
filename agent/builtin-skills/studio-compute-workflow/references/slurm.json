@@ -52,38 +52,122 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "4b15a7d7be31a025cd50d7a8153907e804e3ef47578880b7f042e2b1904547f4",
-        "bytes": 112009,
-        "observed_source": "Merged development worktree, identified by whole-file SHA-256; ranges transferred from reviewed source.",
+        "sha256": "6133f8fcc453e035b1cf24a495b877508aabe997b72f71c917dad230f075aca4",
+        "bytes": 118059,
+        "observed_source": "Merged AIMatterLab v0.3.1 with retained MAGUS integration; source-byte identity only, not new scientific validation.",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
           [
-            421,
-            472
+            449,
+            500
           ],
           [
-            762,
-            785
+            803,
+            826
           ],
           [
-            1264,
-            1378
+            1292,
+            1447
           ],
           [
-            1382,
-            1426
+            1451,
+            1465
           ],
           [
-            1440,
-            1463
+            1471,
+            1516
           ],
           [
-            1477,
-            1523
+            1530,
+            1587
           ]
         ],
-        "read_scope": "Whole-file byte identity verified. Ranges locate supporting source; rule assertions remain limited to reviewed symbols, not a full source audit or runtime execution.",
-        "observed_on": "2026-11-28"
+        "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes exact project/key draft replay, the private-source copy gate, the request-owned poll token, the locked observation result, byte-paged log retrieval, and hash-verified collection recovery before atomic publication. Saved input and collected result previews verify the recorded size and digest in a single file observation.",
+        "observed_on": "2026-12-04"
+      },
+      {
+        "source_id": "studio-worker",
+        "path": "studio_worker/compute/run_log.py",
+        "sha256": "b93db6cc288ab46c69f10ddd6da0c4f2ae75199668c569fe1a4365702bee0095",
+        "bytes": 1150,
+        "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
+        "role": "shared_local_and_cluster_log_decoding",
+        "line_ranges": [
+          [
+            6,
+            24
+          ]
+        ],
+        "read_scope": "Byte offset and incomplete UTF-8 handling for active and terminal jobs, and bounded reads of the known file inside the original job directory.",
+        "observed_on": "2026-12-03"
+      },
+      {
+        "source_id": "studio-worker",
+        "path": "studio_worker/compute/scheduler_observation.py",
+        "sha256": "3295a927ed1427952b9210e6f7ad4394fd76f8529b02cfc558abf54b952c1fa5",
+        "bytes": 6792,
+        "observed_source": "AIMatterLab development source, identified by whole-file SHA-256",
+        "observed_on": "2026-12-01",
+        "role": "scheduler_queue_and_original_receipt_reconciliation",
+        "line_ranges": [
+          [
+            1,
+            148
+          ]
+        ],
+        "read_scope": "Original attempt, atomic receipts, scheduler identity, exit and conflicting observations."
+      },
+      {
+        "source_id": "studio-worker",
+        "path": "studio_worker/workspace/roadmap_cluster.py",
+        "sha256": "7df06906eb8b4a2daef2263eae9d60a3c8e58551d3bc90dd799b6222cb4fda51",
+        "bytes": 12333,
+        "observed_source": "development working tree, identified by whole-file SHA-256",
+        "role": "confirmed_roadmap_scheduler_target",
+        "line_ranges": [
+          [
+            11,
+            15
+          ],
+          [
+            18,
+            38
+          ],
+          [
+            41,
+            64
+          ],
+          [
+            73,
+            99
+          ],
+          [
+            116,
+            146
+          ],
+          [
+            149,
+            205
+          ]
+        ],
+        "read_scope": "Reviewed the missing-tools result carrying verified steps, original scheduler allocation, submission authorization and reconciliation of the original run.",
+        "observed_on": "2026-12-01"
+      },
+      {
+        "source_id": "studio-worker",
+        "path": "studio_worker/compute/managed_schedules.py",
+        "sha256": "2b3d865ecfa79f62fc912a68bf7b8edb04c83e8cb5e28e5154dbf92f3936a157",
+        "bytes": 43673,
+        "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
+        "role": "manual_scheduler_observation_receipt",
+        "line_ranges": [
+          [
+            265,
+            352
+          ]
+        ],
+        "read_scope": "Manual single-observation allowance, per-request ownership, applicable saved terminal facts and durable receipts.",
+        "observed_on": "2026-12-03"
       }
     ],
     "primary_references": [
@@ -118,7 +202,8 @@
       "installation": "No grant, install, branch change or submission is authorized by this reference. Do not attach install bodies on normal calculation turns.",
       "science": "No convergence, physical validity, safe production defaults or artifact compatibility is established by this source receipt."
     },
-    "language_policy": "Rule summaries are AIMatterLab-authored CN/EN. Do not claim unavailable official Chinese manuals."
+    "language_policy": "Rule summaries are AIMatterLab-authored CN/EN. Do not claim unavailable official Chinese manuals.",
+    "rule_input_encoding": "UTF-8 JSON.stringify(rules), in document key order"
   },
   "parameter_emission_policy": {
     "keys": "Planning labels are not automatically valid config keywords. Serialize only the actual matched parser/API schema.",

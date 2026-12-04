@@ -50,3 +50,39 @@
   }
   .aml-field [aria-invalid=true] { border-color: var(--danger); }
 }
+
+/* Text editing, numeric entry and option selection share a recessed surface.
+   The chat composer, Monaco and xterm draw their own complete input surface. */
+@layer controls {
+  :where(input:not([type]), input:is([type=text],[type=search],[type=password],[type=number],[type=url],[type=email],[type=tel]), select, textarea):not(:where(.monaco-editor *, .xterm *, textarea[data-composer-paste])) {
+    min-block-size: max(30px, 1.8em);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-xs);
+    background-color: var(--surface-sunken);
+    box-shadow: var(--shadow-field);
+    color: var(--text);
+    &:enabled:not([readonly]):hover { border-color: var(--text-subtle); }
+    &[readonly] {
+      border-style: dashed;
+      background-color: var(--panel);
+    }
+    &:disabled {
+      background-color: var(--fill-subtle);
+      color: var(--muted);
+      opacity: .65;
+      cursor: not-allowed;
+    }
+    &:focus-visible {
+      outline: var(--focus-outline);
+      outline-offset: 1px;
+      border-color: var(--focus);
+    }
+    &[aria-invalid=true] { border-color: var(--danger); }
+  }
+  .composer:has(textarea[data-composer-paste]:focus-visible) {
+    border-color: var(--focus);
+    outline: var(--focus-outline);
+    outline-offset: 1px;
+  }
+}

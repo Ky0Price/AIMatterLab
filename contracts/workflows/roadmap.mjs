@@ -6,7 +6,7 @@ function unique(values,where){
  if(new Set(values).size!==values.length)throw Error('Duplicate roadmap '+where);
 }
 
-// Build dependencies from resource identity. Array order and form steps carry no data lineage.
+// Data dependencies come from resource identity; explicit prerequisites require step success.
 function indexRoadmap(plan){
  const resources=new Set(plan.resources.map(resource=>resource.id)),initial=new Set(plan.inputs);
  unique(plan.resources.map(resource=>resource.id),'resource');
@@ -27,6 +27,10 @@ function indexRoadmap(plan){
  for(const step of plan.steps){
   if(step.parameter_field!==undefined)fieldPath(step.parameter_field);
   if(Object.keys(step.runtime_labels||{}).some(side=>!step.runtime?.[side]))throw Error('A runtime label needs a component on the same port');
+  if(step.components&&(step.runtime||step.runtime_labels))throw Error('Use one roadmap component representation on '+step.id);
+  unique((step.components||[]).map(component=>component.id),'component on '+step.id);
+  unique(step.depends_on||[],'prerequisite on '+step.id);
+  for(const id of step.depends_on||[])if(!byStep.has(id))throw Error('Unknown roadmap prerequisite '+id);
   for(const side of [step.inputs,step.outputs]){
    unique(side.map(binding=>binding.port),'port on '+step.id);
    for(const binding of side)known(binding.resource);
@@ -36,7 +40,7 @@ function indexRoadmap(plan){
    producer.set(resource,step.id);
   }
  }
- const depths=new Map(),visiting=new Set(),order=[];
+ const depths=new Map(),visiting=new Set();
  function visit(id){
   if(depths.has(id))return depths.get(id);
   if(visiting.has(id))throw Error('Cyclic roadmap at '+id);
@@ -45,13 +49,13 @@ function indexRoadmap(plan){
   for(const {resource} of byStep.get(id).inputs){
    if(producer.has(resource))depth=Math.max(depth,visit(producer.get(resource))+1);
   }
+  for(const dependency of byStep.get(id).depends_on||[])depth=Math.max(depth,visit(dependency)+1);
   visiting.delete(id);
   depths.set(id,depth);
-  order.push(id);
   return depth;
  }
  for(const step of plan.steps)visit(step.id);
- return {initial,producer,byStep,depths,order};
+ return {initial,producer,byStep,depths};
 }
 
 export function validateRoadmap(value){
@@ -59,6 +63,15 @@ export function validateRoadmap(value){
  const plan=normalizeInlineSchema(value,schema,'roadmap');
  indexRoadmap(plan);
  return plan;
+}
+
+export function roadmapComponents(step){
+ return step.components||Object.entries(step.runtime||{}).map(([side,role])=>({id:'legacy-'+side,role,...step.runtime_labels?.[side]}));
+}
+
+export function withRoadmapPrerequisites(plan,groupSteps){
+ const prerequisites=new Map(groupSteps.map(step=>[step.id,step.depends_on||[]]));
+ return {...plan,steps:plan.steps.map(step=>({...step,depends_on:[...new Set([...(step.depends_on||[]),...(prerequisites.get(step.id)||[])])]}))};
 }
 
 export function resolveRoadmapInput(parameters,{field,file_name:fileName}){
@@ -82,7 +95,7 @@ function supplied(value){
 
 /** Project an already validated plan onto the current (possibly manually edited) draft. */
 export function analyzeRoadmap(plan,parameters={}){
- const {initial,producer,byStep,depths,order}=indexRoadmap(plan);
+ const {initial,producer,byStep,depths}=indexRoadmap(plan);
  const reachedSteps=new Set(),reachedResources=new Set(),findings=[];
  const goals=plan.outputs.map(output=>{
   const inputs=new Set(),steps=new Set(),unresolved=new Set();
@@ -91,12 +104,16 @@ export function analyzeRoadmap(plan,parameters={}){
    if(initial.has(resource)){inputs.add(resource);return;}
    const stepId=producer.get(resource);
    if(!stepId){unresolved.add(resource);return;}
+   traceStep(stepId);
+  }
+  function traceStep(stepId){
    if(steps.has(stepId))return;
-   steps.add(stepId);reachedSteps.add(stepId);
    for(const binding of byStep.get(stepId).inputs)trace(binding.resource);
+   for(const dependency of byStep.get(stepId).depends_on||[])traceStep(dependency);
+   steps.add(stepId);reachedSteps.add(stepId);
   }
   trace(output);
-  return {output,inputs:[...inputs],steps:order.filter(id=>steps.has(id)),unresolved:[...unresolved]};
+  return {output,inputs:[...inputs],steps:[...steps],unresolved:[...unresolved]};
  });
  const final=new Set(plan.outputs);
  const consumed=new Set(plan.steps.flatMap(step=>step.inputs.map(port=>port.resource)));
@@ -113,5 +130,5 @@ export function analyzeRoadmap(plan,parameters={}){
   if(initial.has(id)&&!reachedResources.has(id))findings.push({code:'unused_input',resource:id});
  }
  for(const step of plan.steps)if(!reachedSteps.has(step.id))findings.push({code:'unused_step',step:step.id});
- return {order:order.filter(id=>reachedSteps.has(id)),depths:Object.fromEntries(depths),goals,findings};
+ return {order:[...reachedSteps],depths:Object.fromEntries(depths),goals,findings};
 }

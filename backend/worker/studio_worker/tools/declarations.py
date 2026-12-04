@@ -92,25 +92,32 @@ def _executable(environment, name):
     return value
 
 
-def _unique_match(values, declared_id, where):
-    """Resolve a declared id by normalized name, allowing only an unambiguous prefix match."""
+def _match_key(values, declared_id, where, *, allow_prefix=False):
     target = _normalize(declared_id)
     if not target or not isinstance(values, dict):
         return _MISSING
     if declared_id in values:
         return declared_id
-    exact = [key for key in values if _normalize(key) == target]
+    normalized = [(key, _normalize(key)) for key in values]
+    exact = [key for key, name in normalized if name == target]
     if len(exact) == 1:
         return exact[0]
     if len(exact) > 1:
         raise DeclarationError("Ambiguous " + where + ": " + str(declared_id))
-    prefix = [key for key in values if _normalize(key) and (
-        _normalize(key).startswith(target) or target.startswith(_normalize(key)))]
+    if not allow_prefix:
+        return _MISSING
+    prefix = [key for key, name in normalized if name and (
+        name.startswith(target) or target.startswith(name))]
     if len(prefix) == 1:
         return prefix[0]
     if len(prefix) > 1:
         raise DeclarationError("Ambiguous " + where + ": " + str(declared_id) + " matches " + ", ".join(sorted(prefix)))
     return _MISSING
+
+
+def _unique_match(values, declared_id, where):
+    """Resolve a normalized name, allowing an unambiguous prefix for input files."""
+    return _match_key(values, declared_id, where, allow_prefix=True)
 
 
 def _exact_match(values, declared_id, where):
@@ -120,17 +127,7 @@ def _exact_match(values, declared_id, where):
     such as ``validation`` (reserved numerical controls object) must never be bound to a
     declaration token ``validation-history`` merely because one string is a prefix.
     """
-    target = _normalize(declared_id)
-    if not target or not isinstance(values, dict):
-        return _MISSING
-    if declared_id in values:
-        return declared_id
-    exact = [key for key in values if _normalize(key) == target]
-    if len(exact) == 1:
-        return exact[0]
-    if len(exact) > 1:
-        raise DeclarationError("Ambiguous " + where + ": " + str(declared_id))
-    return _MISSING
+    return _match_key(values, declared_id, where)
 
 
 def _lookup(values, declared_id):

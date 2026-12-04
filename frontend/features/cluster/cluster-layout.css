@@ -11,10 +11,6 @@
     min-width: 170px;
   }
 
-  .cluster-page .subtabs {
-    margin: var(--space-6) 0;
-  }
-
   .cluster-page label {
     margin-top: var(--space-5);
   }

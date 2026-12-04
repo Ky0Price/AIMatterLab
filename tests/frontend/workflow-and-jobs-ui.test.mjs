@@ -15,7 +15,7 @@ import {frontendSource} from "../helpers/frontend-source-paths.mjs";
 import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import * as fieldsOwner2 from "../../frontend/features/conversations/workflow-intent.mjs";
-import {parameterDisplayLabel} from "../../frontend/ui/parameter-label.mjs";
+import {parameterDisplayLabel,parameterEditNotes} from "../../frontend/ui/parameter-label.mjs";
 import {stepMatchesQuery} from "../../frontend/features/workflows/task-step-search.mjs";
 import {keyWorkflowFields, workflowMissingTargets, workflowOutputLabels} from "../../frontend/features/workflows/workflow-entry-summary.mjs";
 import {tools, tasks, createPlan, planPrompt} from "../../frontend/features/workflows/workflow-catalog.mjs";
@@ -53,7 +53,15 @@ const test = __node_test;
 const code=ts.transpileModule(fs.readFileSync(new URL('../../frontend/features/runs/JobsPage.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
 function harness(initial={}){
  const now=Date.now()/1000,states=[],actions=[];let cursor=0,tree;let props={local:[{id:'local-running',name:'Older local run',project_id:'other',status:'running',engine:'pydyn.md',created_at:now-60*86400},{id:'local-done',name:'Finished local run',project_id:'current',status:'succeeded',engine:'pydyn.md',created_at:now}],cluster:[{id:'cluster-queued',name:'Cluster waiting',project_id:'current',status:'queued',engine:'gpumd.md',created_at:now},{id:'cluster-unknown',name:'Unconfirmed cluster run',project_id:'current',status:'unknown',engine:'gpumd.md',created_at:now}],observations:{local:{at:now,loaded:true,stale:false},cluster:{at:now,loaded:true,stale:true}},projects:[{id:'current',name:'Current project'},{id:'other',name:'Other project'}],projectId:'current',tasks:[],conversations:[],worker:true,busy:false,onRefresh:()=>actions.push('refresh'),onOpen:job=>actions.push(['open',job.key]),onConversation:conversation=>actions.push(['conversation',conversation.id]),...initial};
- const jsx=fixtureStateNode,module={exports:{}},require=name=>name==='../../ui/States'?fixtureStates:fixtureControlModule(name)??(name==='react'?{useState:initial=>{const i=cursor++;states[i]??={value:typeof initial==='function'?initial():initial};return [states[i].value,value=>{states[i].value=typeof value==='function'?value(states[i].value):value;}];}}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='../../app/workspace-shell.mjs'?shell:name==='../../ui/i18n'?{t:value=>value}:name==='../../ui/Dialogs'?{Badge:'Badge',statusNames:{running:'运行中',queued:'排队中',unknown:'待核对',succeeded:'已完成'}}:new Proxy({default:name},{get:(object,key)=>object[key]??key}));
+ const hooks={
+  useState(initial){const i=cursor++;states[i]??={value:typeof initial==='function'?initial():initial};return [states[i].value,value=>{states[i].value=typeof value==='function'?value(states[i].value):value;}];},
+  useMemo(compute,deps){
+   const i=cursor++,previous=states[i];
+   if(!previous||deps.some((value,index)=>!Object.is(value,previous.deps[index])))states[i]={value:compute(),deps};
+   return states[i].value;
+  },
+ };
+ const jsx=fixtureStateNode,module={exports:{}},require=name=>name==='../../ui/States'?fixtureStates:fixtureControlModule(name)??(name==='react'?hooks:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='../../app/workspace-shell.mjs'?shell:name==='../../ui/i18n'?{t:value=>value}:name==='../../ui/Dialogs'?{Badge:'Badge',statusNames:{running:'运行中',queued:'排队中',unknown:'待核对',succeeded:'已完成'}}:new Proxy({default:name},{get:(object,key)=>object[key]??key}));
  new Function('require','module','exports',code)(require,module,module.exports);
  const all=node=>Array.isArray(node)?node.flatMap(all):node&&typeof node==='object'?[node,...all(node.props?.children)]:[];
  const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node==null||typeof node==='boolean'?'':String(node);
@@ -66,7 +74,7 @@ function harness(initial={}){
  render();return {render,find,select,change,byId,click,actions,text:()=>text(tree),nodeText:text,rows:()=>all(tree).filter(node=>node.props?.className==='job-record'),props};
 }
 test('status cards preserve location, time, text and project filters, including an empty intersection',()=>{
- const h=harness();h.change('计算位置筛选','cluster');h.change('任务时间筛选','1');h.change('搜索任务','Cluster');h.change('任务项目筛选','current');h.click('jobs-overview-running');assert.equal(h.select('计算位置筛选').props.value,'cluster');assert.equal(h.select('任务时间筛选').props.value,'1');assert.equal(h.select('搜索任务').props.value,'Cluster');assert.equal(h.select('任务项目筛选').props.value,'current');assert.equal(h.select('任务状态筛选').props.value,'running');assert.equal(h.rows().length,0);assert.equal(h.byId('jobs-overview-running').props['aria-pressed'],true);h.click('jobs-overview-queued');assert.deepEqual(h.rows().map(node=>node.props['data-job-key']),['cluster:cluster-queued']);assert.deepEqual(h.actions,[]);
+ const h=harness();h.change('计算位置筛选','cluster');h.change('任务时间筛选','1');h.change('搜索任务','Cluster');h.change('任务项目筛选','current');h.click('jobs-overview-running');assert.equal(h.select('计算位置筛选').props.value,'cluster');assert.equal(h.select('任务时间筛选').props.value,'1');assert.equal(h.select('搜索任务').props.value,'Cluster');assert.equal(h.select('任务项目筛选').props.value,'current');assert.equal(h.select('任务状态筛选').props.value,'running');assert.equal(h.rows().length,0);assert.equal(h.byId('jobs-overview-running').props['aria-pressed'],true);h.click('jobs-overview-running');assert.equal(h.select('任务状态筛选').props.value,'all');assert.equal(h.byId('jobs-overview-running').props['aria-pressed'],false);h.click('jobs-overview-queued');assert.deepEqual(h.rows().map(node=>node.props['data-job-key']),['cluster:cluster-queued']);assert.deepEqual(h.actions,[]);
 });
 test('empty-result reset restores all read records and unknown remains an observed status',()=>{
  const h=harness();h.change('搜索任务','no match');assert.match(h.nodeText(h.byId('jobs-empty')),/没有匹配/);assert.match(h.nodeText(h.byId('jobs-filter-summary')),/no match/);h.find(node=>node.type==='button'&&h.nodeText(node)==='清除筛选，查看全部记录').props.onClick();h.render();assert.equal(h.rows().length,4);assert.match(h.nodeText(h.byId('jobs-filter-summary')),/未设置筛选/);h.click('jobs-overview-unknown');assert.deepEqual(h.rows().map(node=>node.props['data-job-key']),['cluster:cluster-unknown']);assert.match(h.text(),/上次记录 · 请核对原作业/);assert.equal(h.props.cluster[1].status,'unknown');assert.deepEqual(h.actions,[]);
@@ -83,13 +91,58 @@ test('planning navigation remains disabled while busy or when no conversation is
 test('disconnected saved records remain visible but cannot issue an open request',()=>{
  const h=harness({worker:false});assert.equal(h.rows().length,4);assert.match(h.text(),/请先恢复原服务/);const button=h.find(node=>node.props?.className==='job-record-open');assert(button.props.disabled);button.props.onClick();assert.deepEqual(h.actions,[]);h.render({worker:true});const restored=h.find(node=>node.props?.className==='job-record-open');assert.equal(restored.props.disabled,false);restored.props.onClick();assert.equal(h.actions[0][0],'open');
 });
+test('ordinary chat job returns to its verified origin and hides foreign or unconfirmed matches',()=>{
+ const chat={id:'chat-a',provider:'codex',threadId:'chat-a',taskId:null,projectId:'current',name:'Original chat'};
+ const other={...chat,id:'chat-b',threadId:'chat-b',name:'Other chat'};
+ const link={provider:'codex',threadId:'chat-a',projectId:'current',sourceId:'source-a',kind:'cluster-run',runId:'cluster-queued'};
+ const observed={local:{loaded:true,sourceId:'source-a'},cluster:{loaded:true,sourceId:'source-a'}};
+ const managed={resources:[],conversations:[],sources:[],runConversations:[link]};
+ const h=harness({conversations:[chat,other],observations:observed,managed});
+ const back=h.find(node=>node.type==='button'&&h.nodeText(node)==='返回会话 · Original chat');
+ back.props.onClick();
+ assert.deepEqual(h.actions,[['conversation','chat-a']]);
+ for(const patch of [
+  {observations:{...observed,cluster:{...observed.cluster,sourceId:'source-b'}}},
+  {observations:{...observed,cluster:{...observed.cluster,sourceChanged:true}}},
+  {managed:{...managed,runConversations:[{...link,projectId:'other'}]}},
+  {managed:{...managed,runConversations:[{...link,kind:'run'}]}},
+  {managed:{...managed,runConversations:[link,{...link,threadId:'chat-b'}]}},
+  {managed:{...managed,runConversations:[]}},
+  {managedPending:true},
+ ]){
+  h.render({observations:observed,managed,managedPending:false,...patch});
+  assert.doesNotMatch(h.text(),/返回会话/);
+ }
+ assert.equal(shell.boundJobConversation({location:'cluster',run:{id:link.runId,project_id:link.projectId}},[],[chat],link.sourceId,[link]),chat);
+ assert.equal(shell.boundJobConversation({location:'cluster',run:{id:link.runId,project_id:link.projectId,studio_workflow_binding:{}}},[],[chat],link.sourceId,[link]),null);
+});
+test('changing filters reuses run links, while switching the observed source rebuilds the exact links',()=>{
+ const calls=[];
+ const artifacts=source=>{
+  const rows=[{id:'cluster-queued',kind:'cluster-run'}];
+  rows[Symbol.iterator]=function*(){calls.push(source);yield* Array.prototype[Symbol.iterator].call(this);};
+  return rows;
+ };
+ const tasks=['source-a','source-b'].map(source=>({id:'task-'+source,provider:'codex',threadId:source,workerSourceId:source,artifacts:artifacts(source)}));
+ const conversations=tasks.map(task=>({id:task.threadId,taskId:task.id,provider:task.provider,threadId:task.threadId,name:'Chat for '+task.threadId}));
+ const h=harness({tasks,conversations,observations:{local:{loaded:true},cluster:{loaded:true,sourceId:'source-a'}}});
+ assert.deepEqual(calls,['source-a']);
+ assert.match(h.text(),/返回会话 · Chat for source-a/);
+ h.click('jobs-overview-queued');
+ h.change('搜索任务','Cluster');
+ assert.deepEqual(calls,['source-a']);
+ h.render({observations:{local:{loaded:true},cluster:{loaded:true,sourceId:'source-b'}}});
+ assert.deepEqual(calls,['source-a','source-b']);
+ assert.match(h.text(),/返回会话 · Chat for source-b/);
+ assert.doesNotMatch(h.text(),/返回会话 · Chat for source-a/);
+});
 });
 
 await __describe("jobs-tooltip", async () => {
 const test = __node_test;
 test('Jobs sync tooltip uses the actual button while offline/paused observations and timestamps remain visible',()=>{
  const jsx=(type,props)=>({type,props});const module={exports:{}};
- const require=name=>fixtureControlModule(name)??(name==='react'?{useState:value=>[value,()=>{}]}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==="../../app/workspace-shell.mjs"?shell:name==="../../ui/i18n"?{t:x=>x}:name==="../../ui/Tooltip"?{default:'Tooltip'}:new Proxy({},{get:(_t,k)=>String(k)}));
+ const require=name=>fixtureControlModule(name)??(name==='react'?{useState:value=>[value,()=>{}],useMemo:compute=>compute()}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==="../../app/workspace-shell.mjs"?shell:name==="../../ui/i18n"?{t:x=>x}:name==="../../ui/Tooltip"?{default:'Tooltip'}:new Proxy({},{get:(_t,k)=>String(k)}));
  const code=ts.transpileModule(fs.readFileSync(new URL("../../frontend/features/runs/JobsPage.tsx",import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
  new Function('require','module','exports',code)(require,module,module.exports);
  const all=n=>Array.isArray(n)?n.flatMap(all):n&&typeof n==='object'?[n,...all(n.props?.children)]:[];
@@ -130,7 +183,7 @@ function panel(parameters,manualEdits,field={key:'validation.fd_step',label:'有
  const calls=[],ipc=[],module={exports:{}},jsx=(type,props)=>({type,props});
  let nextId=0;const hooks={useState:v=>[v,()=>{}],useRef:v=>({current:v}),useId:()=>String(++nextId),useLayoutEffect(){},useCallback:fn=>fn};
  const load=frontendComponentLoader({'react':hooks,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'fragment'},'./Tooltip':{default:({children})=>children}});
- const require=n=>['./Button','./Field','./Disclosure'].includes(n)?load('frontend/ui/'+n.slice(2)+'.tsx'):n==='react'?hooks:n==='react/jsx-runtime'?{jsx,jsxs:jsx,Fragment:'fragment'}:["./task-fields.mjs","../../contracts/workflows/task-fields.mjs","./workflow-intent.mjs","../../../contracts/workflows/task-fields.mjs","../../ui/task-fields.mjs"].includes(n)?fields:["./parameter-label.mjs","../../ui/parameter-label.mjs"].includes(n)?{parameterDisplayLabel}:["./i18n","../../ui/i18n"].includes(n)?{t:x=>x}:["../api/studio","./presentation/paths","../../api/studio","../../api/worker"].includes(n)?{invoke:()=>ipc.push('unexpected'),wslPath:x=>x}:new Proxy({},{get:(_t,k)=>String(k)});
+ const require=n=>['./Button','./Field','./Disclosure'].includes(n)?load('frontend/ui/'+n.slice(2)+'.tsx'):n==='react'?hooks:n==='react/jsx-runtime'?{jsx,jsxs:jsx,Fragment:'fragment'}:["./task-fields.mjs","../../contracts/workflows/task-fields.mjs","./workflow-intent.mjs","../../../contracts/workflows/task-fields.mjs","../../ui/task-fields.mjs"].includes(n)?fields:["./parameter-label.mjs","../../ui/parameter-label.mjs"].includes(n)?{parameterDisplayLabel,parameterEditNotes}:["./i18n","../../ui/i18n"].includes(n)?{t:x=>x}:["../api/studio","./presentation/paths","../../api/studio","../../api/worker"].includes(n)?{invoke:()=>ipc.push('unexpected'),wslPath:x=>x}:new Proxy({},{get:(_t,k)=>String(k)});
  new Function('require','module','exports',ts.transpileModule(read('ParameterFields.tsx'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText)(require,module,module.exports);
  const expand=n=>Array.isArray(n)?n.map(expand):n&&typeof n==='object'?typeof n.type==='function'?expand(n.type(n.props)):{...n,props:{...n.props,children:expand(n.props?.children)}}:n;
  const tree=expand(module.exports.ParameterFields({fields:[field],parameters,manualEdits,onChange:(...args)=>calls.push(args),onError:assert.fail}));
@@ -138,15 +191,15 @@ function panel(parameters,manualEdits,field={key:'validation.fd_step',label:'有
  return{field,tree,nodes,calls,ipc,text};
 }
 test('legacy unset notes remain exact but secondary while current edited value/default state is computed',()=>{
- const parameters={validation:{fd_step:1e-5}},before=structuredClone(parameters),p=panel(parameters,{'validation.fd_step':2});const label=p.nodes.find(n=>n.type==='label');assert.match(p.text(label),/validation.fd_step/);assert.doesNotMatch(p.text(label),/留空/);assert.equal(p.nodes.find(n=>n.type==='input').props.value,1e-5);assert(!p.nodes.some(n=>n.type==='button'&&p.text(n)==='使用默认值'));
- const notes=p.nodes.find(n=>n.type==='details'&&n.props.className.includes('parameter-notes'));assert(notes);assert.notEqual(notes.props.open,true);assert.equal(p.text(notes).includes(p.field.label),true);assert.equal(p.text(p.nodes.find(n=>n.props?.className==='aml-field-description')).includes(p.field.description),true);assert.equal(p.text(p.nodes.find(n=>n.props?.className==='aml-field-default')).includes(p.field.default_source),true);assert.deepEqual(parameters,before);assert.deepEqual(p.ipc,[]);
+ const parameters={validation:{fd_step:1e-5}},before=structuredClone(parameters),p=panel(parameters,{'validation.fd_step':2});const label=p.nodes.find(n=>n.type==='label');assert.match(p.text(label),/有限差分/);assert.equal(p.nodes.find(n=>n.type==='input').props.value,1e-5);assert(!p.nodes.some(n=>n.type==='button'&&p.text(n)==='使用默认值'));
+ const notes=p.nodes.find(n=>n.type==='details'&&n.props.className.includes('parameter-notes'));assert(notes);assert.notEqual(notes.props.open,true);assert(p.text(notes).includes('已手动修改'));assert(p.text(notes).includes('validation.fd_step'));assert(p.text(notes).includes(p.field.description));assert(!p.nodes.some(n=>n.props.className==='aml-field-description'));assert.equal(p.text(p.nodes.find(n=>n.props?.className==='aml-field-default')).includes(p.field.default_source),true);assert.deepEqual(parameters,before);assert.deepEqual(p.ipc,[]);
 });
 test('missing default action retains exact onChange contract and no-metadata consumers keep readable labels',()=>{
  const parameters={validation:{fd_step:null}},p=panel(parameters,undefined),label=p.nodes.find(n=>n.type==='label');assert(p.text(label).includes(p.field.label));p.nodes.find(n=>n.type==='button'&&p.text(n)==='使用默认值').props.onClick();assert.deepEqual(p.calls,[['validation.fd_step',1e-5]]);assert.equal(parameters.validation.fd_step,null);assert.deepEqual(p.ipc,[]);
  const optional=panel({},undefined,{...p.field,required:false});assert.equal(optional.nodes.find(n=>n.type==='input').props.value,1e-5);assert(!optional.nodes.some(n=>n.type==='button'&&optional.text(n)==='使用默认值'));
 });
 test('file controls, required marker and arbitrary multilingual original labels remain intact',()=>{
- const field={key:'model_file',label:'模型 (原始) Δ / file',type:'file',required:true,description:'物理说明 αβ — do not rewrite'};const p=panel({model_file:'/owned/model.xyz'},{model_file:3},field);assert(p.nodes.some(n=>n.type==='button'&&p.text(n)==='更换文件'));assert(p.nodes.some(n=>n.props?.className==='aml-field-required'));assert(p.text(p.nodes.find(n=>n.props?.className==='aml-field-description')).includes(field.description));assert.equal(parameterDisplayLabel(field,{unrelated:3}),field.label);assert.equal(parameterDisplayLabel(field,{model_file:3}),'model_file');
+ const field={key:'model_file',label:'模型 (原始) Δ / file',type:'file',required:true,description:'物理说明 αβ — do not rewrite'};const p=panel({model_file:'/owned/model.xyz'},{model_file:3},field);assert(p.nodes.some(n=>n.type==='button'&&p.text(n)==='更换文件'));assert(p.nodes.some(n=>n.props?.className==='aml-field-required'));assert(p.text(p.nodes.find(n=>n.type==='details'&&n.props.className.includes('parameter-notes'))).includes(field.description));assert.equal(parameterDisplayLabel(field),field.label);assert.equal(parameterEditNotes(field,{unrelated:3}),null);assert.deepEqual(parameterEditNotes(field,{model_file:3}),{key:'model_file',originalDescription:field.description});
 });
 test('actual task step explanation is closed recorded prose, not an inferred version or current state',()=>{
  const source=read('AgentTaskPage.tsx'),ast=ts.createSourceFile('view.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let node;function walk(n){if(ts.isJsxElement(n)&&n.openingElement.attributes.properties.some(a=>a.name?.getText(ast)==='className'&&a.initializer?.text==='workflow-planning-notes'))node=n;ts.forEachChild(n,walk);}walk(ast);assert(node,'recorded planning details required');const step={description:'当前未赋值 / unset；保持科学文义 E = hν (原文)'};const code=ts.transpileModule('return ('+node.getText(ast)+');',{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;const element=new Function('React','step','t','Disclosure',code)(React,step,x=>x,frontendComponentLoader()('frontend/ui/Disclosure.tsx').default);const html=renderToStaticMarkup(element);assert.match(html,/<details/);assert.doesNotMatch(html,/<details[^>]*open/);assert.match(html,/规划说明/);assert.equal(element.props.children.props.children,step.description);assert.doesNotMatch(html,/v1|v2|过期/);

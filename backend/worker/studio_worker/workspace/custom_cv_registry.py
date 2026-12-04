@@ -1,8 +1,9 @@
 """Private custom CV private immutable CV library with local Git history.
 Privileged approval methods are never MCP tools. Formula compilation is data-only.
 """
-import copy,datetime,hashlib,json,os,re,secrets,stat,subprocess,threading
+import copy,datetime,hashlib,json,os,re,secrets,subprocess,threading
 from pathlib import Path
+from studio_worker.infrastructure.util import read_bounded_unlinked
 from studio_worker.tools.custom_formula import schema,sha,stable,module_source,parameter_values
 
 SCHEMA_VERSION=1
@@ -75,15 +76,8 @@ class Registry:
   if actual!=self.root or gitdir!=control or common!=control:raise ValueError('Private CV Git root differs')
  def _bytes(self,path,limit=262144):
   if path.parent.resolve()!=path.parent or path.resolve()!=path or path.is_symlink():raise ValueError('Linked private object refused')
-  fd=os.open(path,os.O_RDONLY|getattr(os,'O_NOFOLLOW',0))
-  try:
-   before=os.fstat(fd)
-   if not stat.S_ISREG(before.st_mode) or before.st_size>limit:raise ValueError('Private object exceeds bounded regular file contract')
-   with os.fdopen(fd,'rb',closefd=False)as stream:data=stream.read(limit+1)
-   after=os.fstat(fd);current=path.stat()
-   if len(data)>limit or path.is_symlink() or path.resolve()!=path or (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns) or (after.st_dev,after.st_ino)!=(current.st_dev,current.st_ino):raise ValueError('Private object changed during read')
-  finally:os.close(fd)
-  return data
+  return read_bounded_unlinked(path,limit,scope_error='Private object exceeds bounded regular file contract',
+                               changed_error='Private object changed during read')
  def _hash(self,value):
   if not isinstance(value,str)or not re.fullmatch('[0-9a-f]{64}',value):raise ValueError('Invalid immutable object identity')
   return value

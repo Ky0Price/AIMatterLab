@@ -72,8 +72,8 @@ def main():
     service.listen_port = args.port
     # Generated inputs are intrinsically owned by each project, not user-grantable cross-project paths.
     original_authorize = service.authorize
-    def authorize(spec):
-        project, environment = original_authorize(spec)
+    def authorize(spec, *, execution=True):
+        project, environment = original_authorize(spec, execution=execution)
         policy = dict(project["policy"])
         policy["input_roots"] = policy["input_roots"] + [str(root / "projects" / project["id"] / "inputs")]
         return {**project, "policy": policy}, environment

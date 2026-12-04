@@ -6,7 +6,12 @@ import {spawn} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {desktopRoot,requireLaunchContext,launchDesktop,childExitCode,reportLaunchFailure} from './desktop-launch.mjs';
 
-const inputs=['frontend','desktop','backend','agent','contracts','scripts','installation','index.html','package.json','pnpm-lock.yaml','vite.config.ts','tsconfig.json','pnpm-workspace.yaml','.npmrc'];
+const toolReferences='developer/skills/studio-tool-integration/references';
+const inputs=[
+ 'frontend','desktop','backend','agent','contracts','scripts','installation',
+ `${toolReferences}/tool-package.mjs`,`${toolReferences}/tool-package.schema.json`,`${toolReferences}/aimlab-tools.mjs`,
+ 'index.html','package.json','pnpm-lock.yaml','vite.config.ts','tsconfig.json','pnpm-workspace.yaml','.npmrc',
+];
 export function sourceFingerprint(root){
  const hash=createHash('sha256');
  function add(relative){const file=path.join(root,relative);if(!fs.existsSync(file))return;const stat=fs.lstatSync(file);if(stat.isSymbolicLink())throw Error('Linked source input: '+relative);if(stat.isDirectory()){for(const entry of fs.readdirSync(file).sort())if(!['__pycache__','node_modules','.pytest_cache'].includes(entry))add(path.join(relative,entry));}else if(stat.isFile()){hash.update(relative.replaceAll('\\','/')+'\0');hash.update(fs.readFileSync(file));}}
@@ -138,9 +143,10 @@ export async function startSource({
    fs.rmSync(stateFile,{force:true});
    writeLog('构建当前源码… Building current source…');
    await run(['run','build'],{root,env:options.env});
+   // Generators can update tracked inputs. Only a successful build can publish
+   // a new fingerprint, including the final bytes those generators produced.
+   write(stateFile,{version:1,dependencies:dependencyFingerprint(root),source:sourceFingerprint(root)});
   }
-  // Build generators can update tracked contracts. Record successful final inputs.
-  write(stateFile,{version:1,dependencies:dependencyFingerprint(root),source:sourceFingerprint(root)});
   writeLog(build?'准备完成，启动桌面。Starting desktop.':'源码未变，直接启动。Source unchanged; starting desktop.');
   const child=await launch({preflight:()=>{},cwd:root,env:options.env,args:[]});
   write(lock,{pid:process.pid,phase:'ready',profile:options.profile});

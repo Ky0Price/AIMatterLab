@@ -1,5 +1,8 @@
 import __node_test, {describe as __describe} from 'node:test';
 import assert from "node:assert/strict";
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {createConsumerArtifactAccess} from "../../backend/main/workspace/consumer-artifact-access.mjs";
 import {stageFixture as _imp_0_stageFixture} from "../helpers/task-stage-fixture.mjs";
 import {clone as _imp_1_clone, directory, h} from "../helpers/local-review-fixture.mjs";
@@ -7,12 +10,44 @@ import {stageFixture as _imp_2_stageFixture} from "../helpers/consumer-stage-fix
 import {registerCalculationReview} from "../../backend/main/workspace/task-consumer-ipc.mjs";
 import {saveDeployment, prepareDeployment} from "../../backend/main/workspace/task-deployment.mjs";
 import {executeTask} from "../../backend/main/workspace/task-execution.mjs";
-import {digest, reviewAuthority} from "../../backend/main/workspace/review-authority.mjs";
+import {digest, reviewAuthority, reviewFingerprint} from "../../backend/main/workspace/review-authority.mjs";
+import {Catalog} from '../../backend/main/workspace/catalog.mjs';
+import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {consumerPrefill} from "../../backend/main/workspace/consumer-prefill.mjs";
-import {createTaskConsumerStage} from "../../backend/main/workspace/task-consumer-stage.mjs";
-import {closureFixture} from "../helpers/consumer-closure-fixture.mjs";
 import {normalizeSteps, workflowMissing} from "../../contracts/workflows/task-fields.mjs";
 import {createTaskConsumerReview} from "../../backend/main/workspace/task-consumer-review.mjs";
+
+__node_test('typed review status preserves build and consumer task identity for saved SQLite aliases', async t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-review-alias-')), catalog=new Catalog(directory);
+ t.after(()=>{catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+ const records=new TaskRecords(catalog,()=>{});
+ await checkGenerated(({index,pick,integer,string})=>{
+  const engine=pick(['pygas.build','bias.validate','gpumd.sampling']),consumer=engine!=='pygas.build';
+  const suffix=`${index}-${string('abcd0123',1,12)}`,threadId=`thread-${suffix}`,id=`canonical-${suffix}`;
+  const requested=pick([id,`legacy-${suffix}`,`older-${suffix}`]),confirmed=pick([true,false]);
+  const authoring={projectId:`project-${suffix}`,environmentId:`env-${suffix}`,inputRoot:`/inputs/${suffix}`};
+  const task={id,provider:'codex',threadId,workflowVersion:2,parameterRevision:integer(1,50),parameters:{engine},authoring};
+  const receipt={id:`receipt-${suffix}`,kind:'local-human-input-review-v1',taskId:id,engine,fingerprint:reviewFingerprint(task)};
+  if(confirmed)task.localInputReview={receiptId:receipt.id,status:'confirmed'};
+  catalog.put('agent-task',id,task);
+  if(requested!==id)catalog.put('agent-task',requested,task);
+  catalog.put('conversation','codex:'+threadId,{id:'codex:'+threadId,provider:'codex',threadId,taskId:requested});
+  if(confirmed)catalog.put(consumer?'case-consumer':'case-build',receipt.id,receipt);
+  const store=kind=>({get:key=>catalog.get(kind,key),put:()=>assert.fail('Status must not write a receipt')});
+  const handlers=new Map(),current=()=>({provider:'codex',threadId,taskId:id,...authoring,serial:1});
+  registerCalculationReview({handle:(name,handler)=>handlers.set(name,handler),records,current,assertHuman:()=>true,
+   worker:{connection:{url:'fixture'},request:()=>assert.fail('Status must not call the Worker')},
+   receiptStore:store('case-build'),consumerReceiptStore:store('case-consumer'),targetReceiptStore:store('case-target')});
+  const changes=()=>catalog.db.prepare('SELECT total_changes() AS count').get().count, before=changes();
+  const status=handlers.get('task.localReview.status')({taskId:requested},{});
+  assert.equal(status.taskId,consumer?requested:id);
+  assert.equal(status.status,confirmed?'current':'not_run');
+  assert.equal(status.authority?.sha256,confirmed?digest(receipt):undefined);
+  assert.equal(status.targetConfirmationRequired,consumer?true:undefined);
+  assert.equal(changes(),before);
+ });
+});
 
 await __describe("consumer-artifact-access", async () => {
 const test = __node_test;
@@ -94,14 +129,7 @@ test('Main prefill inspection retains lateowner and staleparameter protection',a
 await __describe("consumer-stage", async () => {
 const test = __node_test;
 const clone=v=>structuredClone(v),root='/worker/projects/authoring/inputs';
-function fixture(){const f=closureFixture(),a=f.args;let serial=1,human=true,deleted=false,writes=0;let task={...clone(a.task),provider:'codex',threadId:'thread',projectId:'authoring',parameterRevision:7,parameters:{engine:'pygas.build',files:['/current/workflow.json'],cv:{atom_selection:[0,1],ell:.2}},steps:[{id:'cv',title:'Existing CV',fields:[{key:'cv.ell',label:'ell',type:'number',required:true}]},{id:'parameters',title:'Legacy parameter group',fields:[{key:'cv.atom_selection',label:'indices',type:'list',required:true}]}],review:{status:'ready',parameterRevision:7},localInputReview:{status:'confirmed'},deployment:{revision:3,prepared:{artifactId:'previous'},request:{id:'previous'}},authoring:{projectId:'authoring',environmentId:'authoring-CPU-env',inputRoot:root,imports:[]},customCv:{id:'synthetic',specSha:a.privateBindings[0].spec_sha256,codeSha:a.privateBindings[0].code_sha256,parametersSha:a.privateBindings[0].parameters_sha256,revision:'existing',sharing:{codex:false}}};
- const calls=[],hooks={},texts=new Map(),materialized=new Map();for(const [name,v]of Object.entries(f.files)){if(v.binary)continue;const p=root+'/imported/'+name;texts.set(p,clone(v));task.authoring.imports.push({authority:'human_native_dialog',status:'passed',path:p,size:v.size,sha256:v.sha256,asset_id:'asset-'+name});}const asset={name:'bias.pt',path:root+'/imported/bias.pt',sha256:f.files['bias.pt'].sha256,size:f.files['bias.pt'].size};
- const current=()=>({provider:'codex',threadId:'thread',taskId:task.id,projectId:'authoring',environmentId:'authoring-CPU-env',inputRoot:root,serial});const records={read:()=>clone(task),bound:()=>clone(task),deleted:()=>deleted,save:v=>{writes++;task=clone(v);return clone(v);}};
- const producer={run:clone(a.producer.run),artifact:clone(a.producer.artifact)};producer.run.snapshots.find(s=>s.name==='model.xyz').size=f.files['model.xyz'].size;const pair={composition:clone(a.currentPair.composition),graph:clone(a.currentPair.graph)};
- const artifactAccess={async currentProducer(v){assert.deepEqual(v,{taskId:task.id});await hooks.producer?.();return {task:clone(task),selection:current(),pair:clone(pair),producer:clone(producer),asset:clone(asset),privateBindings:clone(a.privateBindings)};}};
- const worker={connection:{url:'http://127.0.0.1:1234'},async request(m,url,data){calls.push({m,url,data:clone(data)});await hooks[url]?.(data);if(url==='/api/run/input'){assert.equal(data.run_id,producer.run.id);assert.equal(data.name,pair.graph.settings.atoms_path);const v=f.files['model.xyz'];return {name:data.name,size:v.size,sha256:v.sha256,editable:true,text:v.text};}if(url==='/api/workspace/read'){const v=texts.get(data.name)||materialized.get(data.name);if(!v)throw Error('Missing owned text');return {...clone(v),path:data.name,offset:v.size,truncated:false};}if(url==='/api/workspace/materialize'){assert.equal(data.project_id,'authoring');const p=root+'/'+data.name,text=data.content,old=materialized.get(p),sha=digest(text),size=Buffer.byteLength(text);if(old&&old.sha256!==sha)throw Error('Never overwrite existing input');materialized.set(p,{text,size,sha256:sha,binary:false});return {name:data.name,path:p,size,sha256:sha,status:old?'identical':'created'};}throw Error('Forbidden stage test route '+url);}};
- const api=createTaskConsumerStage({records,worker,current,assertHuman:()=>human,artifactAccess});const values={temperature_K:300,dt_fs:.1,steps:12,cv_log_interval:1,cv_storage_interval:2,cv_change_interval:1,dump_thermo:1,dump_restart:5,dump_exyz:5};
- return {f,api,records,artifactAccess,producer,pair,asset,calls,hooks,texts,materialized,values,task:()=>task,mutate:fn=>fn(task),current,worker,writes:()=>writes,setHuman:v=>human=v,switch:()=>serial++,remove:()=>deleted=true};}
+const fixture = _imp_2_stageFixture;
 async function proposal(f,engine='gpumd.sampling',history=true){const i=await f.api.inspect({taskId:'same-task',engine},{}),selected=n=>i.assets.find(a=>a.name===n)?.id??null,v=await f.api.propose({taskId:'same-task',inspectionId:i.inspectionId,values:engine==='gpumd.sampling'?f.values:{},selections:{potentialId:engine==='gpumd.sampling'?selected('nep.txt'):null,historyId:history?selected('validation-history.txt'):null}},{});return {i,v};}
 test('Actual-source contract fields are visible; no routine science defaults or future artifact selection',async()=>{const f=fixture(),i=await f.api.inspect({taskId:'same-task',engine:'gpumd.sampling'},{});assert.deepEqual(i.fields.slice(0,5).map(v=>v.key),['bias_file','structure_file','cv_size','cutoff','mode']);assert.equal(i.values.temperature_K,null);assert.equal(i.values.steps,null);assert.equal(i.values.cv_size,1);assert.equal(i.values.mode,'wtmetad');assert.equal(i.values.structure_file,'model.xyz');assert.equal(i.producer.sha256,f.asset.sha256);assert.equal(i.assets.some(a=>'path'in a),false);assert.equal(f.calls.length,0);assert.equal(f.writes(),0);});
 for(const engine of ['bias.validate','gpumd.sampling'])test('Human '+engine+' preview then Save same task creates exact native files and invalidates authority only',async()=>{const f=fixture(),before=clone(f.task()),{v}=await proposal(f,engine);assert.equal(f.materialized.size,0);assert.equal(f.writes(),0);assert.equal(v.files.find(x=>x.binary).text,null);assert.equal(v.derivedControls.cv_size,1);assert.equal(v.files.find(x=>x.name==='model.xyz').sha256,f.f.files['model.xyz'].sha256);const saved=await f.api.save({taskId:'same-task',proposalId:v.proposalId},{}),t=f.task();assert.equal(saved.status,'draft');assert.equal(t.id,before.id);assert.equal(t.parameters.engine,engine);assert.equal(t.authoring.environmentId,before.authoring.environmentId);assert.deepEqual(t.customCv,before.customCv);assert.deepEqual(t.artifacts,before.artifacts);assert.equal(t.parameters.cv.ell,.2);assert.equal(t.parameterRevision,before.parameterRevision+1);assert.equal(t.review.status,'not_run');assert.equal(t.localInputReview.status,'stale');assert.equal(t.localTargetReview.status,'stale');assert.equal(t.deployment.prepared,undefined);assert.equal(t.deployment.request,undefined);const n=normalizeSteps(t.steps,t.parameters,t.missingFields);assert.deepEqual(normalizeSteps(n,t.parameters,t.missingFields),n);assert.deepEqual(workflowMissing(n,t.parameters,t.missingFields),[]);assert.equal(f.calls.some(c=>/prepare|submit|validate|sharing/.test(c.url)),false);if(engine==='gpumd.sampling'){const native=v.files.find(x=>x.name==='run.in').text;assert.match(native,/velocity 300/);assert.match(native,/ensemble nve/);assert.equal(t.parameters.dynamics.temperature_K,300);assert.equal(f.materialized.size,5);}else assert.equal(f.materialized.size,2);});

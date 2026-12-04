@@ -65,21 +65,48 @@ export function nativeWorkerStatusEvidence(result){
  return {status:result.status,checkedAt:result.checkedAt};
 }
 
-function nativeHarness(config){
- const receipt={schema_version:1,scope:'Real Electron window, production React/preload/main IPC; DOM-triggered input/click, no physical pointer/keyboard audit',status:'running',version:config.version,profile:config.profile,checks:[],ipc:[],network:[],errors:[],not_run:['provider authentication','model calls','compute or scientific execution','physical keyboard/pointer interaction','packaged executable acceptance']};
- let finished=false,started=false,windowCount=0,mainWindow;
+export function nativeCheckLifecycle({app,process,fs},config,receipt,options){
+ let finished=false;
  const save=()=>fs.writeFileSync(config.receipt,JSON.stringify(receipt,null,2)+'\n');
  function finish(error){
-  if(finished)return;finished=true;clearTimeout(deadline);receipt.status=error?'failed':'passed';if(error)receipt.errors.push(String(error.stack||error));receipt.finishedAt=new Date().toISOString();save();
-  const code=error?1:0;process.exitCode=code;app.once('will-quit',()=>app.exit(code));app.quit();setTimeout(()=>app.exit(code),1500).unref();
+  if(finished)return;
+  finished=true;
+  clearTimeout(deadline);
+  receipt.status=error?'failed':'passed';
+  if(options.finishedAt)receipt.finishedAt=new Date().toISOString();
+  if(error)receipt.errors.push(String(error.stack||error));
+  save();
+  const code=error?1:0;
+  process.exitCode=code;
+  app.once('will-quit',()=>app.exit(code));
+  app.quit();
+  setTimeout(()=>app.exit(code),1500).unref();
  }
- const deadline=setTimeout(()=>finish(Error('Native conversation acceptance timed out')),config.timeoutMs);
- process.on('uncaughtException',finish);process.on('unhandledRejection',finish);
+ const deadline=setTimeout(()=>finish(Error(options.timeout)),config.timeoutMs);
+ process.on('uncaughtException',finish);
+ process.on('unhandledRejection',finish);
+ return {save,finish,isFinished:()=>finished};
+}
+
+export function readNativeRendererEvidence({app,assert,fs,createHash},config,owner,mainChanged){
+ const digest=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+ assert.equal(digest(new URL(config.mainUrl)),config.mainSha256,mainChanged);
+ const result=nativeRendererEvidence({preferences:owner.webContents.getLastWebPreferences(),configuredPreload:config.preload,
+  expectedHash:config.preloadSha256,actualHash:digest(config.preload),sessionPreloads:owner.webContents.session.getPreloadScripts()});
+ assert.equal(app.getPath('userData'),config.profile);
+ return result;
+}
+
+function nativeHarness(config){
+ const receipt={schema_version:1,scope:'Real Electron window, production React/preload/main IPC; DOM-triggered input/click, no physical pointer/keyboard audit',status:'running',version:config.version,profile:config.profile,checks:[],ipc:[],network:[],errors:[],not_run:['provider authentication','model calls','compute or scientific execution','physical keyboard/pointer interaction','packaged executable acceptance']};
+ let started=false,windowCount=0,mainWindow;
+ const {save,finish,isFinished}=nativeCheckLifecycle({app,process,fs},config,receipt,
+  {timeout:'Native conversation acceptance timed out',finishedAt:true});
  assert.equal(process.env.STUDIO_PROFILE_DIR,config.profile);assert(!fs.existsSync(config.profile),'Fresh profile required');
  fs.mkdirSync(config.profile);fs.mkdirSync(config.sessionData);fs.mkdirSync(config.appData);
  app.setPath('appData',config.appData);app.setPath('userData',config.profile);app.setPath('sessionData',config.sessionData);
  // Observe real registrations and replies. Forbidden routes fail before external work.
- const allowed=new Set(['studio:diagnostics.performance','studio:compute.managed.snapshot','studio:updates.status','studio:state','studio:conversation.list','studio:conversation.groups','studio:conversation.select','studio:task.list','studio:workflow.list','studio:worker.restore','studio:worker.status','studio:compute.resource.status','studio:scientific.skills','studio:skills.catalog','studio:tools.packages.list','studio:tools.configurations.list','studio:tools.configurations.context']);
+ const allowed=new Set([...config.startupObservations.map(name=>'studio:'+name),'studio:state','studio:conversation.list','studio:conversation.groups','studio:conversation.select','studio:task.list','studio:workflow.list','studio:worker.restore','studio:worker.status','studio:compute.resource.status','studio:scientific.skills','studio:skills.catalog','studio:tools.packages.list','studio:tools.configurations.list','studio:tools.configurations.context']);
  const register=ipcMain.handle.bind(ipcMain);
  ipcMain.handle=(channel,handler)=>register(channel,async(event,...args)=>{
   const row={id:receipt.ipc.length+1,channel,startedAt:Date.now(),argumentKeys:args[0]&&typeof args[0]==='object'?Object.keys(args[0]):[]};receipt.ipc.push(row);
@@ -92,7 +119,7 @@ function nativeHarness(config){
    if(channel==='studio:conversation.select'){assert.deepEqual(result,{fresh:true});row.reply={fresh:true};}
    if(channel==='studio:worker.restore'){assert.equal(result.status,'disconnected');assert.equal(result.reason,'explicit_binding_missing');row.reply={status:result.status,reason:result.reason};}
    if(channel==='studio:worker.status')row.reply=nativeWorkerStatusEvidence(result);
-   if(channel==='studio:compute.managed.snapshot')assert.deepEqual(result,{resources:[],conversations:[],sources:[],notices:[]});
+   if(channel==='studio:compute.managed.snapshot')assert.deepEqual(result,{resources:[],conversations:[],sources:[],runConversations:[],notices:[]});
    return result;
   }catch(error){row.error=String(error.message||error);finish(error);throw error;}
  });
@@ -106,23 +133,23 @@ function nativeHarness(config){
   windowCount++;if(windowCount!==1){finish(Error('Unexpected additional native window'));return;}mainWindow=owner;
   const contents=owner.webContents;
   contents.on('preload-error',(_event,preload,error)=>finish(Error('Preload failed: '+error.message)));
-  contents.on('render-process-gone',(_event,details)=>{if(!finished)finish(Error('Renderer exited: '+details.reason));});
-  contents.on('did-fail-load',(_event,code,message,_url,isMainFrame)=>{if(isMainFrame&&!finished)finish(Error('Main frame load failed '+code+': '+message));});
+  contents.on('render-process-gone',(_event,details)=>{if(!isFinished())finish(Error('Renderer exited: '+details.reason));});
+  contents.on('did-fail-load',(_event,code,message,_url,isMainFrame)=>{if(isMainFrame&&!isFinished())finish(Error('Main frame load failed '+code+': '+message));});
   contents.on('console-message',(details,legacyLevel,legacyMessage)=>{if(details?.level==='error'||legacyLevel===3)receipt.errors.push('Renderer console: '+(details?.message||legacyMessage));});
   contents.once('did-finish-load',()=>{if(started)return;started=true;void check(owner).then(()=>finish(),finish);});
  });
- const evaluate=code=>{if(finished)throw Error('Native acceptance already stopped');return mainWindow.webContents.executeJavaScript(code,true);};
+ const evaluate=code=>{if(isFinished())throw Error('Native acceptance already stopped');return mainWindow.webContents.executeJavaScript(code,true);};
  async function until(label,predicate){
-  const end=Date.now()+20000;while(Date.now()<end){if(finished)throw Error('Native acceptance stopped during '+label);const value=await predicate();if(value)return value;await new Promise(resolve=>setTimeout(resolve,50));}throw Error('Timed out: '+label);
+  const end=Date.now()+20000;while(Date.now()<end){if(isFinished())throw Error('Native acceptance stopped during '+label);const value=await predicate();if(value)return value;await new Promise(resolve=>setTimeout(resolve,50));}throw Error('Timed out: '+label);
  }
  const snapshot=()=>evaluate(`(()=>{
   const text=document.querySelector('.agent-panel .composer textarea'),plan=document.querySelector('[data-testid="agent-planning-mode"]'),send=document.querySelector('.agent-panel .composer .send');
   const drafts=Object.fromEntries(Object.keys(localStorage).filter(key=>key.startsWith('studio.composer.v1.')).sort().map(key=>[key,localStorage.getItem(key)]));
-  return {ready:!!(text&&plan&&send&&document.querySelector('.shell')),prompt:text?.value,planning:plan?.checked,planningDisabled:plan?.disabled,inputBusy:text?.getAttribute('aria-busy'),sendDisabled:send?.disabled,section:localStorage.getItem('studio.section'),selectedConversation:localStorage.getItem('studio.conversation'),drafts,skills:!!document.querySelector('[data-testid="skills-workbench"]'),bridge:typeof window.studio?.invoke,node:typeof window.require,process:typeof window.process,connectPresent:!!document.querySelector('[data-testid="agent-connect"]'),toast:document.querySelector('.toast[role="alert"]')?.textContent||''};
+  return {ready:!!(text&&plan&&send&&document.querySelector('.shell')),prompt:text?.value,planning:plan?.checked,planningDisabled:plan?.disabled,inputBusy:text?.getAttribute('aria-busy'),sendDisabled:send?.matches(':disabled,[aria-disabled=true]'),section:localStorage.getItem('studio.section'),selectedConversation:localStorage.getItem('studio.conversation'),drafts,skills:!!document.querySelector('[data-testid="skills-workbench"]'),bridge:typeof window.studio?.invoke,node:typeof window.require,process:typeof window.process,connectPresent:!!document.querySelector('[data-testid="agent-connect"]'),toast:document.querySelector('.toast[role="alert"]')?.textContent||''};
  })()`);
  const record=(name,details)=>{receipt.checks.push({name,status:'passed',...details});save();};
  async function click(selector){
-  return evaluate(`(()=>{const node=document.querySelector(${JSON.stringify(selector)});if(!node||node.disabled||!node.getClientRects().length||getComputedStyle(node).visibility==='hidden')throw Error('Native control unavailable: '+${JSON.stringify(selector)});node.click();return true;})()`);
+  return evaluate(`(()=>{const node=[...document.querySelectorAll(${JSON.stringify(selector)})].find(element=>element.getClientRects().length);if(!node||node.disabled||!node.getClientRects().length||getComputedStyle(node).visibility==='hidden')throw Error('Native control unavailable: '+${JSON.stringify(selector)});node.click();return true;})()`);
  }
  async function type(text){
   await evaluate(`(()=>{const node=document.querySelector('.agent-panel .composer textarea');if(!node)throw Error('Composer absent');node.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(node,${JSON.stringify(text)});node.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:${JSON.stringify(text)}}));})()`);
@@ -139,19 +166,16 @@ function nativeHarness(config){
   record(planning?'new computation after real main ACK':'ordinary new chat after real main ACK',{ackId:freshAcknowledgements().at(-1).id,planning:after.planning,prompt:after.prompt,sendDisabled:after.sendDisabled,priorDraftRetained:true,blankIdentityChanged:true});
  }
  async function check(owner){
-  const digest=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');assert.equal(digest(new URL(config.mainUrl)),config.mainSha256,'Production main artifact changed after preparation');
-  const renderer=nativeRendererEvidence({preferences:owner.webContents.getLastWebPreferences(),configuredPreload:config.preload,expectedHash:config.preloadSha256,actualHash:digest(config.preload),sessionPreloads:owner.webContents.session.getPreloadScripts()});
-  assert.equal(app.getPath('userData'),config.profile);assert.equal(app.getVersion(),config.version);
+  const renderer=readNativeRendererEvidence({app,assert,fs,createHash},config,owner,'Production main artifact changed after preparation');
+  assert.equal(app.getVersion(),config.version);
   await until('production React and real preload',async()=>{const value=await snapshot();return value.ready&&value.bridge==='function'&&value.node==='undefined'&&value.process==='undefined'&&value.connectPresent&&!value.planningDisabled&&value;});
   const initial=await snapshot();assert.equal(initial.prompt,'');assert.equal(initial.planning,false);assert.equal(initial.sendDisabled,true);assert.equal(initial.selectedConversation,null);
   const empty=await evaluate(`Promise.all(['conversation.list','task.list','workflow.list'].map(method=>window.studio.invoke(method))).then(values=>values.map(value=>value.length))`);assert.deepEqual(empty,[0,0,0]);
   record('fresh isolated native main/preload with secure renderer',{version:app.getVersion(),renderer,preloadBinding:config.preloadBinding,mainSha256:config.mainSha256,realBridgeAndTypedIpcRoundtrip:true,emptyConversationTaskWorkflowCounts:empty});
   const draft='Native acceptance: preserve this unsent blank draft.';const edited=await type(draft);assert.equal(edited.sendDisabled,true);record('real React input updates a durable unsent blank draft',{sendDisabled:true});
-  await click('.quick-search');
-  await until('skill library command',()=>evaluate(`!!document.querySelector('.command-list')`));
-  await evaluate(`(()=>{const node=[...document.querySelectorAll('.command-list button')].find(button=>['技能库','Skill library','Skills library','Skills','Skill Library'].includes(button.textContent.trim()));if(!node||node.disabled)throw Error('Skill library command absent');node.click();})()`);
+  await openNativeSkillLibrary(click,until,evaluate);
   await until('actual skills route',async()=>{const value=await snapshot();return value.skills&&value.section==='skills'&&value;});
-  await click('[data-testid="navigate-home"]');await click('.quick-search');
+  await click('[data-testid="navigate-home"]');await click('button[aria-keyshortcuts="Control+K"]');
   await until('real command palette',()=>evaluate(`!!document.querySelector('.command-list')`));
   await evaluate(`(()=>{const node=[...document.querySelectorAll('.command-list button')].find(button=>['工作区','Workspace'].includes(button.textContent.trim()));if(!node||node.disabled)throw Error('Workspace return command absent');node.click();})()`);
   const returned=await until('real workspace route return',async()=>{const value=await snapshot();return value.section==='home'&&!value.skills&&value.prompt===draft&&value;});assert.equal(returned.planning,false);assert.equal(returned.sendDisabled,true);assert(!returned.toast);record('skills navigation and command-palette workspace return preserve unsent draft',{section:returned.section,draftRetained:true,sendDisabled:true});
@@ -163,8 +187,92 @@ function nativeHarness(config){
  save();return import(config.mainUrl).catch(finish);
 }
 
+export async function openNativeSkillLibrary(click,until,evaluate){
+  await click('button[aria-keyshortcuts="Control+K"]');
+  await until('skill library command',()=>evaluate(`!!document.querySelector('.command-list')`));
+  await evaluate(`(()=>{const node=[...document.querySelectorAll('.command-list button')].find(button=>['技能库','Skill library','Skills library','Skills','Skill Library'].includes(button.textContent.trim()));if(!node||node.disabled)throw Error('Skill library command absent');node.click();})()`);
+}
+
+export async function clickNativeToolControl(evaluate,selector){
+ await evaluate(`(()=>{
+  const elements=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(element=>
+   !element.disabled&&element.getClientRects().length&&getComputedStyle(element).visibility==='visible');
+  if(elements.length!==1)throw Error('Expected one visible native control: '+${JSON.stringify(selector)});
+  elements[0].click();
+ })()`);
+}
+
+// Shared by the two offline tool checks. Its source is embedded in each owned harness.
+export function nativeOfflineLifecycle({app,session,process,fs,assert,createHash},config,receipt,options){
+ let started=false,owner;
+ const {save,finish,isFinished}=nativeCheckLifecycle({app,process,fs},config,receipt,options);
+
+ function watch(check){
+  app.whenReady().then(()=>session.defaultSession.webRequest.onBeforeRequest({urls:['<all_urls>']},(details,done)=>{
+   const url=new URL(details.url);
+   const permitted=['file:','data:','about:','devtools:','chrome:'].includes(url.protocol);
+   if(permitted){done({cancel:false});return;}
+   receipt.network.push({protocol:url.protocol,hostname:url.hostname,blocked:true});
+   done({cancel:true});
+   finish(Error(options.network));
+  }));
+  app.on('browser-window-created',(_event,window)=>{
+   if(owner){finish(Error(options.window));return;}
+   owner=window;
+   const contents=owner.webContents;
+   contents.on('preload-error',(_event,_path,error)=>finish(error));
+   contents.on('render-process-gone',(_event,details)=>{if(!isFinished())finish(Error(details.reason));});
+   contents.on('console-message',(details,level,message)=>{
+    if(details?.level==='error'||level===3)receipt.errors.push('Renderer: '+(details?.message||message));
+   });
+   contents.once('did-finish-load',()=>{
+    if(started)return;
+    started=true;
+    void check(owner).then(()=>finish(),finish);
+   });
+  });
+ }
+ async function until(label,read){
+  const end=Date.now()+20000;
+  while(Date.now()<end){
+   if(isFinished())throw Error('Stopped '+label);
+   const value=await read();
+   if(value)return value;
+   await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  throw Error('Timed out '+label);
+ }
+ function record(name,details={}){receipt.checks.push({name,status:'passed',...details});save();}
+ const renderer=window=>readNativeRendererEvidence({app,assert,fs,createHash},config,window);
+ const evaluate=source=>owner.webContents.executeJavaScript(source,true);
+ return {save,finish,watch,evaluate,until,record,renderer};
+}
+
+function harnessSource(config,harness,helpers,electronImports='app,ipcMain,session'){
+ return [
+  "import {"+electronImports+"} from 'electron';",
+  "import fs from 'node:fs';",
+  "import path from 'node:path';",
+  "import {createHash} from 'node:crypto';",
+  "import assert from 'node:assert/strict';",
+  ...[nativeRendererEvidence,nativeCheckLifecycle,readNativeRendererEvidence,...helpers].map(helper=>helper.toString()),
+  'await ('+harness.toString()+')('+JSON.stringify(config)+');',
+  '',
+ ].join('\n');
+}
+
 export function nativeHarnessSource(config){
- return "import {app,ipcMain,session} from 'electron';\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport {createHash} from 'node:crypto';\nimport assert from 'node:assert/strict';\n"+nativeRendererEvidence.toString()+"\n"+nativeWorkerStatusEvidence.toString()+"\nawait ("+nativeHarness.toString()+')('+JSON.stringify(config)+');\n';
+ return harnessSource(config,nativeHarness,[openNativeSkillLibrary,nativeWorkerStatusEvidence]);
+}
+
+export function finishNativeToolCheck(prepared,harness,describe,{config=prepared.config,dialog=false}={}){
+ const source=harnessSource(config,harness,[openNativeSkillLibrary,nativeOfflineLifecycle,clickNativeToolControl],
+  dialog?'app,ipcMain,session,dialog':undefined);
+ fs.writeFileSync(path.join(prepared.harness,'harness.mjs'),source);
+ prepared.config=config;
+ Object.assign(prepared.manifest,describe(createHash('sha256').update(source).digest('hex')));
+ fs.writeFileSync(path.join(prepared.target,'launch.json'),JSON.stringify(prepared.manifest,null,2)+'\n');
+ return prepared;
 }
 
 export function prepareNativeConversationCheck({repoRoot=desktopRoot,out,timeoutMs=90000}){
@@ -180,7 +288,8 @@ export function prepareNativeConversationCheck({repoRoot=desktopRoot,out,timeout
  if(newest>indexTime+2000)throw Error('Renderer build predates its source inputs; build the current checkout before native acceptance');
  fs.mkdirSync(path.dirname(target),{recursive:true});fs.mkdirSync(target);
  const harness=path.join(target,'harness');fs.mkdirSync(harness);
- const config={version:pkg.version,profile:path.join(target,'profile'),sessionData:path.join(target,'session'),appData:path.join(target,'app-data'),receipt:path.join(target,'receipt.json'),mainUrl:pathToFileURL(main).href,mainSha256,preload,preloadSha256,preloadBinding,timeoutMs};
+ const startupObservations=['frontendFsm.read','diagnostics.performance','codex.envImport.pending','conversation.activity.list','compute.managed.snapshot','updates.status'];
+ const config={version:pkg.version,startupObservations,profile:path.join(target,'profile'),sessionData:path.join(target,'session'),appData:path.join(target,'app-data'),receipt:path.join(target,'receipt.json'),mainUrl:pathToFileURL(main).href,mainSha256,preload,preloadSha256,preloadBinding,timeoutMs};
  fs.writeFileSync(path.join(harness,'package.json'),JSON.stringify({name:'studio-native-conversation-check',version:pkg.version,type:'module',private:true,main:'harness.mjs'},null,2)+'\n',{flag:'wx'});
  fs.writeFileSync(path.join(harness,'harness.mjs'),nativeHarnessSource(config),{flag:'wx'});
  const hashed=[main,preload,path.join(root,'package.json'),index];collect(path.join(root,'dist'));hashed.push(...files.filter(file=>file.startsWith(path.join(root,'dist')+path.sep)&&file!==index));
@@ -195,7 +304,12 @@ export async function runNativeConversationCheck({args=process.argv.slice(2),rep
  return launchPreparedNativeCheck({prepared,binary,context,repoRoot,env,spawnTarget});
 }
 
-/** Launch only the prepared owned harness; shared by the two explicit native checks. */
+export async function runNativeToolCheck(prepare,{args=process.argv.slice(2),repoRoot=desktopRoot}={}){
+ const options=parseNativeCheckArgs(args),context=requireLaunchContext(),binary=createRequire(import.meta.url)('electron');
+ return launchPreparedNativeCheck({prepared:prepare({repoRoot,...options}),binary,context,repoRoot});
+}
+
+/** Launch only the prepared owned harness. */
 export async function launchPreparedNativeCheck({prepared,binary,context,repoRoot=desktopRoot,env=process.env,spawnTarget=spawn}){
  const launchFile=path.join(prepared.target,'launch.json'),options={timeoutMs:prepared.config.timeoutMs};
  const stdout=fs.openSync(path.join(prepared.target,'stdout.log'),'wx'),stderr=fs.openSync(path.join(prepared.target,'stderr.log'),'wx');let child,exit;
@@ -214,7 +328,10 @@ export async function launchPreparedNativeCheck({prepared,binary,context,repoRoo
  return {status:passed?'passed':'failed',version:prepared.config.version,out:prepared.target,checks:receipt?.checks?.length||0,exit:exit||null};
 }
 
-if(process.argv[1]&&fileURLToPath(import.meta.url)===path.resolve(process.argv[1])){
- try{const result=await runNativeConversationCheck();console.log(JSON.stringify(result));process.exitCode=result.status==='passed'?0:1;}
+export async function nativeCheckMain(url,run){
+ if(!process.argv[1]||fileURLToPath(url)!==path.resolve(process.argv[1]))return;
+ try{const result=await run();console.log(JSON.stringify(result));process.exitCode=result.status==='passed'?0:1;}
  catch(error){console.error(JSON.stringify({status:error.preflight?'blocked':'failed',reason:error.preflight?.reason,message:error.message}));process.exitCode=error.preflight?2:1;}
 }
+
+await nativeCheckMain(import.meta.url,runNativeConversationCheck);

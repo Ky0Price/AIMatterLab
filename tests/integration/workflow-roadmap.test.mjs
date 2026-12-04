@@ -61,6 +61,41 @@ test('aliases survive validation without changing scientific dependencies',()=>{
  assert.equal(named.steps[2].runtime.top,'potential');
 });
 
+test('mixed precedence cycles and unknown step references are rejected across the draft contract',()=>{
+ const original=structuredClone(fixture),md=original.steps.find(step=>step.id==='md');
+ original.steps.push({id:'check',tool:'example.check',label:'Readiness check',inputs:[],outputs:[]});
+ md.depends_on=['check'];delete md.runtime;delete md.runtime_labels;
+ md.components=[{id:'nep',role:'potential',label:'Potential'}];
+ const normalized=validateRoadmap(original),analysis=analyzeRoadmap(normalized);
+ assert.deepEqual(normalized,original);assert.deepEqual(analysis.order,['check','md','msd','rdf','report']);
+ assert(analysis.goals.every(goal=>goal.steps.includes('check')));
+ assert.throws(()=>validateRoadmap({...original,steps:original.steps.map(step=>step.id==='check'?{...step,depends_on:['rdf']}:step)}),/Cyclic roadmap/);
+ md.depends_on=['missing'];assert.throws(()=>validateRoadmap(original),/Unknown roadmap prerequisite/);
+ md.depends_on=['check','check'];assert.throws(()=>validateRoadmap(original),/Duplicate roadmap prerequisite/);
+ md.depends_on=['check'];md.runtime={bottom:'potential'};assert.throws(()=>validateRoadmap(original),/one roadmap component representation/);
+});
+
+test('a human roadmap edit validates the owning conversation, base draft and combined graph',()=>{
+ const values=new Map(),catalog={get:(kind,id)=>values.get(kind+id),put:(kind,id,value)=>values.set(kind+id,structuredClone(value)),list:()=>[]};
+ const records=new TaskRecords(catalog,()=>{});
+ const task=records.create({provider:'codex',planningMode:true,workflowVersion:2,request:'Plan MD'});records.attach(task.id,'codex','thread');
+ const owner={provider:'codex',threadId:'thread',taskId:task.id};
+ records.save({...records.read(task.id),roadmap:fixture});
+ const request={taskId:task.id,stepId:'md',base:fixture,components:[{id:'nep',role:'potential'}]};
+ assert.throws(()=>records.editRoadmap(request,{...owner,threadId:'other'}),/owns this roadmap/);
+ assert.throws(()=>records.editRoadmap({...request,depends_on:['msd']},owner),/Cyclic roadmap/);
+ assert.deepEqual(records.read(task.id).roadmap,fixture);
+ const saved=records.editRoadmap(request,owner);
+ assert.equal(saved.parameterRevision,1);assert.deepEqual(saved.roadmap.steps[2].components,request.components);
+ assert.equal(saved.roadmap.steps[2].runtime,undefined);
+ assert.throws(()=>records.editRoadmap(request,owner),/roadmap changed/);
+ const bind={taskId:task.id,stepId:'msd',base:saved.roadmap,tool:'private.workflow-postprocessing'};
+ const bound=records.editRoadmap(bind,owner);
+ assert.equal(bound.roadmap.steps.find(step=>step.id==='msd').tool,bind.tool);
+ assert.equal(bound.parameterRevision,2);assert.equal(bound.review.status,'not_run');
+ assert.throws(()=>records.editRoadmap(bind,owner),/roadmap changed/);
+});
+
 test('task tool results, parameter edits and full subsequent turns retain the same planning context',()=>{
  const values=new Map(),catalog={get:(kind,id)=>values.get(kind+id),put:(kind,id,value)=>values.set(kind+id,structuredClone(value)),
   list:kind=>[...values].filter(([key])=>key.startsWith(kind)).map(([,value])=>value)};

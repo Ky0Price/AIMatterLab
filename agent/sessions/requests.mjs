@@ -1,7 +1,8 @@
 /** Agent input assembly and acknowledgment; all task/state effects use injected backend ports. */
 import path from 'node:path';
+import {manifestRequestId,prepareManifestWorkflow,skillDigests,summarizeResources,withTurnInputManifest} from './turn-input-manifest.mjs';
+import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
-import {randomUUID} from 'node:crypto';
 import {assertRpc} from '../../contracts/transport-policy.mjs';
 import {providerId} from '../providers/contracts.mjs';
 import {API_PROVIDER_GROUPS} from '../../contracts/agent/model-profiles.mjs';
@@ -9,7 +10,7 @@ import {isWorkspaceContext,visibleUserText} from "../../contracts/agent/user-mes
 
 import {ensureTaskAuthoring} from '../../backend/main/workspace/task-authoring.mjs';
 import {isConversationDraft} from '../../backend/main/workspace/workflow-draft-tool.mjs';
-import {formatPreparedTaskTurn} from '../context/task-turn-context.mjs';
+import {formatPreparedTaskTurn,formatConversationState} from '../context/task-turn-context.mjs';
 import {toolGuidanceTarget} from '../../backend/main/compute/tool-guidance-target.mjs';
 import {terminalOnlyTurn} from './terminal-turn.mjs';
 import {definitionContextMatches,ensureDefinitionContext} from './private-conversation-context.mjs';
@@ -43,14 +44,30 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
  const files=studioAttachments?.length?getAttachments().refsFor(attachmentOwner,studioAttachments):[];
  if(studioInitialProjectId!==undefined&&method!=='thread/start')throw Error('An initial project belongs to a new conversation');
  if(studioTurnRequestId!==undefined&&(typeof studioTurnRequestId!=='string'||!/^[A-Za-z0-9_-]{8,128}$/.test(studioTurnRequestId)))throw Error('Invalid turn request identity');
+ const turnRequestId=method==='turn/start'?manifestRequestId(studioTurnRequestId??params.clientUserMessageId):null;
  if(studioSkillId!==undefined&&(typeof studioSkillId!=='string'||!scientificSkills.router.routes.has(studioSkillId)))throw Error('Choose a listed scientific function');
  const reservedShell=method==='thread/start'?conversationTerminals?.pendingForNewConversation(provider):null;
- let ticket,skillContext,skillKey,modelCurrent,terminalOnly=false,definitionOnlyTurn=false;
+ let ticket,skillContext,skillKey,modelCurrent,manifestWorkflow,terminalOnly=false,definitionOnlyTurn=false;
+ const selectedSkills=[];let manifestResources=summarizeResources(resource);
+ const captureWorkflow=(workflow,block,receipt)=>{manifestWorkflow=prepareManifestWorkflow(workflow,{block,receipt});};
  const check=()=>{queued?.assertCurrent();resource?.assertCurrent();if(ticket)workflowContext.assert(ticket);modelCurrent?.();};
  const recordUser=()=>{if(turnFlags&&!notification)recordUserTurn?.({provider,method,params:{...userParams,threadId:params.threadId}});};
  const selectedTerminalReady=async()=>{const status=await resourceRouting.readiness(provider,params.threadId);check();if(status?.status!=='ready'||status.resource?.selectionId!==selectedSsh.selectionId)throw Error('请先将所选 SSH 终端交接给当前对话；不会改用其他计算资源。');};
  const synchronize=async()=>{check();await workflowContext.synchronize(ticket,(p,context)=>agents.selectContext(p,context));check();};
  const resumeCodex=()=>resumeConversationContext({records:taskRecords,workflowContext,agents,attachments:getAttachments?.(),ticket,threadId:params.threadId,model:params.model,excludeTurns:params.excludeTurns===true,publish:event=>emit('studio:event',event)});
+ const needsTurnResume=()=>provider==='codex'&&!agents.threadReady(params.threadId)&&!notification;
+ const requestTurnResume=()=>queued
+  ?agents.rpc(provider,'thread/resume',{threadId:params.threadId,...params.model?{model:params.model}:{}},{assertCurrent:check})
+  :resumeCodex();
+ function acceptTurnResume(resumed){
+  if(queued){
+   check();if(resumed?.thread?.id!==params.threadId)throw Error('Queued turn requires the original conversation');
+   return;
+  }
+  ticket=resumed.ticket;check();
+  if(resumed.result.studioRecovery?.status==='required')return resumed.result;
+  params={...params,threadId:resumed.result.thread.id};
+ }
  if(['thread/start','thread/resume','turn/start'].includes(method)){
   if(agents?.runInConversation)agents.assertContextIdle();else assertIdleAgent();
   if(method==='turn/start'){scientificSkills.clearManagedSelection?.(provider,params.threadId);setupInstructions?.clear?.(provider,params.threadId);}ticket=workflowContext.begin(provider,method==='thread/start'?null:params.threadId,studioInitialProjectId);
@@ -91,15 +108,9 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
  skillKey=provider+':'+params.threadId;
  if(method==='turn/start'&&terminalOnly){
   params=terminalOnlyTurn(params,{provider,resource:selectedSsh});check();
-  if(provider==='codex'&&!agents.threadReady(params.threadId)&&!notification){
-   if(queued){
-    const resumed=await agents.rpc(provider,'thread/resume',{threadId:params.threadId,...params.model?{model:params.model}:{}},{assertCurrent:check});
-    check();if(resumed?.thread?.id!==params.threadId)throw Error('Queued turn requires the original conversation');
-   }else{
-   const resumed=await resumeCodex();ticket=resumed.ticket;check();
-   if(resumed.result.studioRecovery?.status==='required')return resumed.result;
-   params={...params,threadId:resumed.result.thread.id};
-   }
+  if(needsTurnResume()){
+   const recovery=acceptTurnResume(await requestTurnResume());
+   if(recovery)return recovery;
   }
   if(selectedSsh)await selectedTerminalReady();else if(!sharedTerminal.hasCurrentGrant(provider))throw Error('终端交接所属会话已变化，请在当前对话重新交接。');
  }
@@ -115,30 +126,27 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
   definitionOnlyTurn=definitionOnly;
   const privateReview=params.reviewMode===true;
   await synchronize();
-  if(provider==='codex'&&!agents.threadReady(params.threadId)&&!notification){
-   if(queued){
-    const resumed=await agents.rpc(provider,'thread/resume',{threadId:params.threadId,...params.model?{model:params.model}:{}},{assertCurrent:check});
-    check();if(resumed?.thread?.id!==params.threadId)throw Error('Queued turn requires the original conversation');
-   }else{
-   const resumed=await resumeCodex();ticket=resumed.ticket;check();
-   if(resumed.result.studioRecovery?.status==='required')return resumed.result;
-   params={...params,threadId:resumed.result.thread.id};skillKey=provider+':'+params.threadId;bound=taskRecords.bound(provider,params.threadId);
-   }
+  if(needsTurnResume()){
+   const recovery=acceptTurnResume(await requestTurnResume());
+   if(recovery)return recovery;
+   if(!queued){skillKey=provider+':'+params.threadId;bound=taskRecords.bound(provider,params.threadId);}
   }
   if(managedOnly){
    const prepared=taskRecords.prepareTurnState(provider,params),first=prepared.params.input?.[0];
    if(first?.type!=='text'||typeof first.text!=='string'||!first.text.trim())throw Error('A message is required');
    bound=taskRecords.bound(provider,params.threadId);
    const ownedDraft=isConversationDraft(bound);
+   manifestWorkflow=prepareManifestWorkflow(prepared.interaction.workflow,{revision:ownedDraft});
+   if(!ownedDraft&&manifestWorkflow)manifestWorkflow.receipt=null;
    const mode=interactionModeContext({...turnFlags,scope:bound?'workflow':'chat'}),taskContext=bound?'\nstudioTaskId: '+bound.id:'';
    const input=[first,{type:'text',text:'[AIMatterLab hosted compute resources]\nUse the authorized managed resource tools for this request. Automatic workspace data is unavailable until its original tool scope is verified.'},...(prepared.params.input||[]).filter(item=>item.type==='skill')];
    if(ownedDraft){
     const workflow={...prepared.interaction.workflow,artifacts:[]};
-    params=formatPreparedTaskTurn({params:{...prepared.params,input},interaction:{...prepared.interaction,workflow}});
-   }else params={...prepared.params,input:[...input,{type:'text',text:mode+taskContext}]};
-  }else params=taskRecords.prepareTurn(provider,params);
+    params=formatPreparedTaskTurn({params:{...prepared.params,input},interaction:{...prepared.interaction,workflow}},captureWorkflow);
+   }else params={...prepared.params,input:[...input,{type:'text',text:mode+taskContext+formatConversationState(prepared.interaction.conversationState)}]};
+  }else params=taskRecords.prepareTurn(provider,params,captureWorkflow);
   check();await synchronize();
-  if(definitionOnly)params=currentPrivateTurn(params,bound,{review:privateReview,planningMode:turnFlags.planningMode});
+  if(definitionOnly){params=currentPrivateTurn(params,bound,{review:privateReview,planningMode:turnFlags.planningMode});manifestWorkflow=null;manifestResources=[];}
   // Public software guidance is selected only for the actual current intent.
   const guidanceScope=skillGuidanceScope(provider),readPolicy=await scientificSkills.resolvePolicy(guidanceScope);check();
   // An ordinary unbound chat starts from AGENTS.md and reads its chosen skill via MCP.
@@ -161,12 +169,14 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
     const managed=!definitionOnly&&managedSkillRecords().find(record=>item.path===path.join(record.snapshot_root,record.delivery_skill.path));
     let context=managed?await managedToolSkillContext({selection:item,record:managed,policy:readPolicy,scope:guidanceScope}):await selectedSkillContext({selection:item,registered,registeredRoots,bundledRoot:bundledSkillRoot,policy:readPolicy,scope:guidanceScope,validatePrivateProfile:async value=>{const validator=app.isPackaged?path.join(process.resourcesPath,'studio-tools','localize-skill.mjs'):path.join(root,'scripts','localize-skill.mjs');return (await import(pathToFileURL(validator).href)).validateProfile(value);}});check();
     if(managed){const identity={id:managed.package_id,version:managed.package_version,root:managed.snapshot_root};context=scientificSkills.bindManagedSelection?.({selection:item,record:managed,context,policy:readPolicy,scope:guidanceScope,assertCurrent:check,currentRecord:()=>managedSkillRecords().find(record=>record.package_id===identity.id&&record.package_version===identity.version&&record.snapshot_root===identity.root)||null})??context;check();}
+    selectedSkills.push({id:managed?.package_id||item.name,sha256:createHash('sha256').update(context.text).digest('hex')});
     input.push({type:'text',text:context.text});
    }else if(provider==='codex')input.push(item);else throw Error('Unsupported input content');
   }
   params={...params,input};
  }
  if(!terminalOnly&&!definitionOnlyTurn&&['turn/start','turn/steer'].includes(method)){
+  if(resourceRouting?.capture)manifestResources=summarizeResources(resourceRouting.capture(provider,params.threadId));
   const text=resourceRouting?.turnContext?.(provider,params.threadId);if(text&&!params.input?.some(item=>item.type==='text'&&item.text===text))params={...params,input:[...(params.input||[]),{type:'text',text}]};
  }
  let result;
@@ -190,9 +200,11 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
    }
    if(params.threadId!==userParams.threadId)recordUser();
    const providerRpc=async next=>{
-    if(!queued)return agents.rpc(provider,method,next);
+    const invoke=()=>agents.rpc(provider,method,next,...queued?[{assertCurrent:queued.assertCurrent}]:[]);
+    const send=()=>method==='turn/start'?withTurnInputManifest({catalog,provider,threadId:next.threadId,requestId:turnRequestId,workflow:manifestWorkflow,sourceInput:next.input,skills:skillDigests(skillContext,selectedSkills),resources:manifestResources,files,publish:event=>emit?.('studio:event',event)},invoke):invoke();
+    if(!queued)return send();
     queued.beforeDispatch();
-    const receipt=await agents.rpc(provider,method,next,{assertCurrent:queued.assertCurrent});
+    const receipt=await send();
     if(method==='turn/start'||receipt?.turnId===params.expectedTurnId)queued.accepted(method==='turn/start'?receipt?.turn?.id:receipt.turnId);
     return receipt;
    };
@@ -200,8 +212,9 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
     return titleReviews.dispatch(provider,params,providerRpc,{includeCurrentName:!definitionOnlyTurn&&!terminalOnly});
    }
    const receipt=await providerRpc(params);
-   if(method==='turn/steer'&&!definitionOnlyTurn&&receipt?.turnId===params.expectedTurnId){
-    capability();recordUser();
+   if(method==='turn/steer'&&!definitionOnlyTurn&&receipt?.turnId&&receipt.turnId===params.expectedTurnId){
+    capability();
+    if(agents.activeTurn?.(provider,params.threadId)===receipt.turnId)recordUser();
    }
    return receipt;
   };
@@ -209,7 +222,7 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
    const restored=await resumeCodex();ticket=restored.ticket;result=restored.result;
   }else if(provider==='codex'&&method==='thread/start'&&studioPlanningThread&&conversationDraft){
    result=await conversationDraft.withPlanningThreadStart(agents.sessionIdentity(provider),dispatch);
-  }else result=method==='turn/start'?await deliverScientificTurn({provider,key:skillKey,threadId:params.threadId,requestId:studioTurnRequestId||randomUUID(),context:skillContext,manager:scientificSkills.context,dispatch,emit:event=>emit('studio:event',event)}):await dispatch();
+  }else result=method==='turn/start'?await deliverScientificTurn({provider,key:skillKey,threadId:params.threadId,requestId:studioTurnRequestId||turnRequestId,context:skillContext,manager:scientificSkills.context,dispatch,emit:event=>emit('studio:event',event)}):await dispatch();
   check();
   if(method==='turn/start'&&!definitionOnlyTurn&&!terminalOnly)taskRecords.confirmTurnContext?.(provider,params.threadId);
  }

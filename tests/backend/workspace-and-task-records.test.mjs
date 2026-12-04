@@ -7,8 +7,7 @@ import {clusterDownloadRequest} from "../../contracts/compute/cluster-download.m
 import os from "node:os";
 import {Catalog} from "../../backend/main/workspace/catalog.mjs";
 import {TaskRecords} from "../../backend/main/workspace/task-records.mjs";
-import {execFile} from "node:child_process";
-import {promisify} from "node:util";
+import {spawnSync} from "node:child_process";
 import {EXISTING_DATA_ROOT_READ, inspectExistingDataRoot} from "../../backend/main/compute/existing-worker.mjs";
 import {MaterialsProject, mpQuery, mpRecipe, MP_ENDPOINT} from "../../backend/main/tools/materials-project.mjs";
 import {createMonitorAttention} from "../../backend/main/compute/monitor-attention.mjs";
@@ -29,6 +28,7 @@ import {readTaskInput} from "../../backend/main/workspace/task-input-preview.mjs
 import {stageFixture, configured, nativeKeys} from "../helpers/task-stage-fixture.mjs";
 import {engineContracts} from "../../contracts/tools/engine-contracts.mjs";
 import {terminalExecutionCache} from "../../desktop/platform/terminal-execution-cache.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 await __describe("bounded-map", async () => {
 const test = __node_test;
@@ -99,42 +99,134 @@ test('delete-group input validation and unknown IDs never mutate the catalog',t=
  for(const value of [null,{},[],{id:1},{id:''},{id:'x',deleteConversations:true},{id:'x'.repeat(201)},{id:'unknown'}])assert.throws(()=>records.deleteGroup(value));
  assert.deepEqual(catalog.db.prepare('SELECT * FROM records').all(),before);
 });
+test('listing existing and legacy conversations preserves provider ownership and the newest saved workflow',async t=>{
+ const {catalog,records,events}=fixture(t);
+ const providers=['codex','kimi','qwen','deepseek','compatible'];
+ await checkGenerated(({pick,index})=>{
+  const provider=pick(providers),other=pick(providers.filter(value=>value!==provider));
+  const threadId='shared-'+index,archivedId='archived-'+index;
+  const old={provider,threadId,name:'Original workflow',projectId:'original-project',id:'old-'+index,updatedAt:1};
+  const latest={...old,id:'new-'+index,name:'Latest workflow',updatedAt:2};
+  for(const task of (pick([false,true])?[latest,old]:[old,latest]))catalog.put('agent-task',task.id,task);
+  const sibling=records.remember({provider:other,threadId,name:'A separate conversation',projectId:'separate-project'});
+  const marker=pick(['deleted-conversation','retired-conversation-context']);
+  catalog.put(marker,provider+':'+archivedId,{threadId:archivedId,provider});
+  catalog.put('agent-task','archived-'+index,{...latest,id:'archived-'+index,threadId:archivedId});
+  events.length=0;
+  const listed=records.conversations();
+  assert.deepEqual(listed.find(row=>row.id===sibling.id),sibling);
+  assert.equal(listed.find(row=>row.id===provider+':'+threadId).taskId,latest.id);
+  assert.equal(listed.find(row=>row.id===provider+':'+threadId).projectId,latest.projectId);
+  assert(!listed.some(row=>row.threadId===archivedId));
+  assert.deepEqual(events.map(event=>event.params.conversation.id),[provider+':'+threadId]);
+  assert.equal(records.read(old.id).id,old.id);
+  events.length=0;
+  const byIdentity=values=>new Map(values.map(row=>[row.id,row]));
+  assert.deepEqual(byIdentity(records.conversations()),byIdentity(listed));
+  assert.deepEqual(events,[]);
+ });
+});
+test('a workflow retired by a second catalog connection during listing contributes no null row or update',async t=>{
+ const {root,catalog,records,events}=fixture(t),externalCatalog=new Catalog(root);
+ const external=new TaskRecords(externalCatalog,()=>{}),remember=records.remember.bind(records);
+ try{
+  await checkGenerated(({pick,index})=>{
+   const provider=pick(['codex','kimi','qwen','deepseek','compatible']),threadId='race-'+index;
+   const taskId='race-task-'+index,conversationId=provider+':'+threadId;
+   catalog.put('agent-task',taskId,{id:taskId,provider,threadId,updatedAt:index,name:'Pending backfill'});
+   records.remember=value=>{
+    if(value.provider===provider&&value.threadId===threadId){
+     external.remember(value);
+     external.remove(conversationId);
+    }
+    return remember(value);
+   };
+   try{
+    assert(records.conversations().every(row=>row&&row.id!==conversationId));
+    assert.equal(records.deleted(provider,threadId),true);
+    assert.equal(catalog.get('conversation',conversationId),null);
+    assert.deepEqual(events,[]);
+   }finally{records.remember=remember;}
+  });
+ }finally{externalCatalog.db.close();}
+});
 });
 
 await __describe("existing-data-root", async () => {
 const test = __node_test;
-const exec=promisify(execFile),python=process.env.STUDIO_TEST_PYTHON||'python';
 const setup=String.raw`import tempfile,sqlite3,sys,os,json
 from pathlib import Path
-from unittest.mock import patch
-with tempfile.TemporaryDirectory() as temporary:
+assert os.name=='posix'
+with tempfile.TemporaryDirectory(prefix='aimatterlab-existing-root-',dir='/tmp') as temporary:
  root=Path(temporary).resolve();db=root/'worker.sqlite';mode=sys.argv[1];schemaMode=sys.argv[2]
+ assert root.stat().st_uid==os.getuid()
+ fixtureDb=None
  if mode!='missing':
-  fixtureDb=sqlite3.connect(db)
-  if mode in ('valid-wal','wal-only'):fixtureDb.execute('PRAGMA journal_mode=WAL')
+  target=root/'target.sqlite' if mode=='symlink' else db
+  fixtureDb=sqlite3.connect(target)
+  if mode in ('valid-wal','wal-only'):
+   assert fixtureDb.execute('PRAGMA journal_mode=WAL').fetchone()==('wal',)
+   fixtureDb.execute('PRAGMA wal_autocheckpoint=0')
   if mode!='wrong':fixtureDb.executescript('CREATE TABLE objects(kind TEXT,id TEXT,data TEXT); CREATE TABLE runs(id TEXT,project TEXT,key TEXT,request_hash TEXT,data TEXT);')
   else:fixtureDb.execute('CREATE TABLE unrelated(value TEXT)')
   fixtureDb.commit()
-  if mode!='wal-only':fixtureDb.close()
- before={p.name:p.read_bytes() for p in root.iterdir()}
- sys.argv=['proof',str(root),schemaMode]
- if not hasattr(os,'getuid'):os.getuid=lambda:root.stat().st_uid
- original=Path.is_symlink
- with patch.object(Path,'is_symlink',lambda p:True if mode=='symlink' and p==db else original(p)):
+  if mode=='valid-wal':
+   assert fixtureDb.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]==0
+   fixtureDb.execute("INSERT INTO objects VALUES ('fixture','committed-to-wal','{}')")
+   fixtureDb.commit()
+  if mode not in ('valid-wal','wal-only'):
+   fixtureDb.close();fixtureDb=None
+  if mode=='symlink':db.symlink_to(target.name)
+  assert db.stat().st_uid==os.getuid()
+ live_wal=root/'worker.sqlite-wal'
+ if mode in ('valid-wal','wal-only'):
+  assert live_wal.stat().st_size>32 and (root/'worker.sqlite-shm').is_file()
+ assert db.is_symlink()==(mode=='symlink')
+ def snapshot():
+  return {p.name:(p.lstat().st_mode,p.lstat().st_uid,os.readlink(p) if p.is_symlink() else p.read_bytes()) for p in root.iterdir()}
+ before=snapshot()
+ try:
+  sys.argv=['proof',str(root),schemaMode]
   exec(PAYLOAD)
- after={p.name:p.read_bytes() for p in root.iterdir()}
- assert before==after,'Existing-root inspection wrote data'
- if mode=='wal-only':fixtureDb.close()
+  assert before==snapshot(),'Existing-root inspection wrote data'
+  print(json.dumps({'platform':sys.platform,'sqlite':sqlite3.sqlite_version,'ownerVerified':True,'isSymlink':db.is_symlink(),
+   'liveWal':live_wal.is_file(),'filesUnchanged':True}))
+ finally:
+  if fixtureDb is not None:fixtureDb.close()
 `;
-for(const mode of ['valid','valid-wal','wal-only','missing','wrong','symlink'])test('exact existing database preflight is read-only: '+mode,async()=>{
- const {stdout}=await exec(python,['-B','-c','PAYLOAD='+JSON.stringify(EXISTING_DATA_ROOT_READ)+'\n'+setup,mode,'schema'],{windowsHide:true,timeout:6000,maxBuffer:8192});assert.equal(JSON.parse(stdout.trim()).status,mode.startsWith('valid')?'available':'unavailable');
+
+function checkExistingDatabase(t,mode,schemaMode,expectedStatus){
+ const windows=process.platform==='win32';
+ const distribution=process.env.STUDIO_TEST_WSL_DISTRIBUTION;
+ if(windows)assert.match(distribution??'',/^[\w .-]{1,80}$/,'Set STUDIO_TEST_WSL_DISTRIBUTION to the explicitly selected test distribution');
+ const command=windows?'wsl.exe':process.env.STUDIO_TEST_PYTHON||'python3';
+ const prefix=windows?['-d',distribution,'--exec','python3']:[];
+ const result=spawnSync(command,[...prefix,'-B','-',mode,schemaMode],{
+  input:'PAYLOAD='+JSON.stringify(EXISTING_DATA_ROOT_READ)+'\n'+setup,encoding:'utf8',windowsHide:true,timeout:15000,maxBuffer:8192,
+ });
+ assert.ifError(result.error);
+ assert.equal(result.status,0,result.stderr);
+ const lines=result.stdout.trim().split(/\r?\n/);
+ assert.equal(lines.length,2);
+ const [receipt,evidence]=lines.map(line=>JSON.parse(line));
+ assert.deepEqual(receipt,{status:expectedStatus});
+ assert.equal(evidence.platform,windows?'linux':process.platform);
+ assert.equal(evidence.ownerVerified,true);
+ assert.equal(evidence.isSymlink,mode==='symlink');
+ assert.equal(evidence.liveWal,['valid-wal','wal-only'].includes(mode));
+ assert.equal(evidence.filesUnchanged,true);
+ t.diagnostic(JSON.stringify({mode,schemaMode,distribution:windows?distribution:null,receipt,evidence}));
+}
+
+for(const mode of ['valid','valid-wal','wal-only','missing','wrong','symlink'])test('exact existing database preflight is read-only: '+mode,t=>{
+ checkExistingDatabase(t,mode,'schema',mode.startsWith('valid')?'available':'unavailable');
 });
 test('existing database check uses exact argv and sanitizes errors',async()=>{
  let call;const settings={distribution:'Ubuntu',workerRoot:'/owned/existing'};assert.deepEqual(await inspectExistingDataRoot(settings,{execute:async(...args)=>{call=args;return {stdout:'{"status":"available"}'};}}),{status:'available'});assert.equal(call[0],'wsl.exe');assert.deepEqual(call[1].slice(0,6),['-d','Ubuntu','--','python3','-B','-c']);assert.equal(call[1].at(-2),settings.workerRoot);assert.equal(call[2].timeout,6000);assert.deepEqual(await inspectExistingDataRoot(settings,{execute:async()=>{throw Error('private-path-token');}}),{status:'unavailable'});
 });
 
-test('WAL-only schema still permits basic path proof for verified live attachment without writing sidecars',async()=>{
- const {stdout}=await exec(python,['-B','-c','PAYLOAD='+JSON.stringify(EXISTING_DATA_ROOT_READ)+'\n'+setup,'wal-only','path'],{windowsHide:true,timeout:6000,maxBuffer:8192});assert.equal(JSON.parse(stdout.trim()).status,'available');
+test('WAL-only schema still permits basic path proof for verified live attachment without writing sidecars',t=>{
+ checkExistingDatabase(t,'wal-only','path','available');
 });
 });
 
@@ -265,12 +357,19 @@ test('terminal receipt is delivered once to the original conversation and surviv
  const task={id:'task',provider:'codex',threadId:'chat',name:'Density'};catalog.put('agent-task',task.id,task);
  const row={id:'run',task_id:'task',status:'failed',snapshot_sha256:'digest',nodes:{density:{status:'failed'}},goals:[]};
  const updated={...binding,runtime:'/service/updated',runtimeId:'updated'};
- const source={kind:'ssh',profileId:'original',id:sshSourceId(updated),binding:updated,health:{root:'/service',hostIdentity:binding.hostIdentity,roadmap_execution_schema:1},
-  request:async(...args)=>{calls.push(args);return row;}};
+ const health={root:'/service',hostIdentity:binding.hostIdentity,runtime:updated.runtime,runtime_id:updated.runtimeId,roadmap_execution_schema:1};
+ let observed=health;
+ const source={kind:'ssh',profileId:'original',id:sshSourceId(updated),binding:updated,health,
+  request:async(...args)=>{args[3].beforeDispatch(observed);calls.push(args);return row;}};
  let available=[{...source,binding:{...updated,profileId:'another'}},{...source,binding:{...updated,profileVersion:2}}];
  const create=()=>createRoadmapNotifications({catalog,sources:()=>available,emit:e=>events.push(e)});
  await create().sweep();assert.equal(calls.length,0);
- available=[source];await create().sweep();await create().sweep();
+ available=[{...source,health:{...health,job_record_schema:2}}];await create().sweep();
+ assert.equal(calls.length,0);assert.equal(events.length,0);
+ // The cached source matches, but its live heartbeat now reports another format.
+ available=[source];observed={...health,job_record_schema:2};await create().sweep();
+ assert.equal(calls.length,0);assert.equal(events.length,0);
+ observed={...health,job_record_schema:1};await create().sweep();await create().sweep();
  assert.equal(calls.length,1);assert.equal(events.length,1);assert.equal(events[0].params.threadId,'chat');
  assert.match(serviceHistory(catalog,'codex','chat')[0].items[0].text,/density/);
  assert.deepEqual(serviceHistory(catalog,'codex','different'),[]);

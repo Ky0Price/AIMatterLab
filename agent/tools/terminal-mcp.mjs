@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {validDshToolCallId} from '../../contracts/compute/run-operation-receipt.mjs';
 import {randomBytes} from 'node:crypto';
 import {McpProviderScopes} from "./provider-scope.mjs";
 import {toolFailure,toolValueResult,validRpcRequest,validToolCall,validToolResponse} from './tool-failure.mjs';
@@ -7,8 +8,8 @@ import {sharedTerminalToolAllowed} from "./definition-scope.mjs";
 // Desktop-owned terminals do not depend on a registered WSL scientific worker.
 // Project skills and public scientific guidance use the same authenticated conversation.
 export class TerminalMcp {
- constructor({terminal,guard=()=>null,projectSkills,scientificSkills,publicDocs,desktopTools,workerTools,runScope=(_scope,run)=>run(),captureScope=scope=>scope}){
-  Object.assign(this,{terminal,guard,projectSkills,scientificSkills,publicDocs,desktopTools,workerTools,runScope,captureScope});
+ constructor({terminal,guard=()=>null,projectSkills,scientificSkills,publicDocs,userInterfaceGuide,desktopTools,workerTools,runScope=(_scope,run)=>run(),captureScope=scope=>scope}){
+  Object.assign(this,{terminal,guard,projectSkills,scientificSkills,publicDocs,userInterfaceGuide,desktopTools,workerTools,runScope,captureScope});
   this.guides=(scientificSkills?.tools()||[]).filter(tool=>tool.annotations?.readOnlyHint===true);
   this.scopes=new McpProviderScopes();
   this.legacyVisibility=new Map();
@@ -31,7 +32,7 @@ export class TerminalMcp {
   return tools.map(tool=>tool.name);
  }
  legacyVisible(scope){
-  return !this.desktopTools||!!scope.sessionId&&!!scope.threadId&&this.terminal.hasCurrentGrant?.(scope.provider,undefined,{reconcile:false})===true;
+  return !this.desktopTools||!!scope.sessionId&&!!scope.threadId&&this.terminal.hasCurrentGrant?.(scope.provider,undefined,{reconcile:false,threadId:scope.threadId})===true;
  }
  bindProviderContext(provider,context,options){
   const sessionId=options?.sessionId;
@@ -74,19 +75,24 @@ export class TerminalMcp {
    else if(body.method==='tools/list'){
     // Managed tools can be discovered before a new thread is created.
     const worker=await this.workerTools?.list(scope),local=[...this.terminal.tools().filter(tool=>sharedTerminalToolAllowed(tool.name)),...(this.projectSkills?.tools()||[]),...this.guides,...(this.publicDocs?.definitions||[]),...(this.desktopTools?.tools()||[])];
+    if(this.userInterfaceGuide)local.push(this.userInterfaceGuide.definition);
     const showLegacy=this.legacyVisible(scope);
     const tools=[...new Map([...(worker?.tools||[]),...local].filter(tool=>showLegacy||!sharedTerminalToolAllowed(tool.name)).map(tool=>[tool.name,tool])).values()];
     result={tools,...worker?._meta?{_meta:worker._meta}:{}};
    }else if(body.method==='tools/call'){
     if(!validToolCall(body))throw Error('Invalid tool call');
     const {name,arguments:args={}}=body.params;
-    if(this.desktopTools?.owns(name)){
+    if(name===this.userInterfaceGuide?.definition.name){
+     if(!scope.threadId)throw Error('Select a conversation before reading the frontend guide');
+     result=toolValueResult(this.userInterfaceGuide.lookup(args));
+    }else if(this.desktopTools?.owns(name)){
      if(!scope.sessionId||!scope.threadId)throw Error('Select an agent conversation before using managed compute');
      const controller=new AbortController(),close=()=>controller.abort();
      res.once('close',close);
      try{
       if(res.destroyed)close();
-      result=toolValueResult(await this.desktopTools.call(name,args,scope,{signal:controller.signal}));
+      const toolCallId=body.params._meta?.studioToolCallId;
+      result=toolValueResult(await this.desktopTools.call(name,args,scope,{signal:controller.signal,...validDshToolCallId(toolCallId)?{toolCallId}:{}}));
      }finally{res.off('close',close);}
     }else if(this.projectSkills?.owns(name)){
      result=toolValueResult(await this.projectSkills.call(name,args,scope));

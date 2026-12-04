@@ -8,7 +8,10 @@ import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {freshNativeCheckPath,nativeCheckEnvironment,parseNativeCheckArgs,prepareNativeConversationCheck,runNativeConversationCheck,mainPreloadBinding,nativeRendererEvidence,nativeWorkerStatusEvidence} from "../../scripts/native-conversation-check.mjs";
+import {runInNewContext} from 'node:vm';
+import {freshNativeCheckPath,nativeCheckEnvironment,parseNativeCheckArgs,prepareNativeConversationCheck,runNativeConversationCheck,mainPreloadBinding,nativeRendererEvidence,nativeWorkerStatusEvidence,nativeOfflineLifecycle,clickNativeToolControl} from "../../scripts/native-conversation-check.mjs";
+import {createHash} from 'node:crypto';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function fixture(run){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-native-check-fixture-'));
@@ -18,6 +21,77 @@ function fixture(run){
  fs.writeFileSync(path.join(root,'desktop/preload.cjs'),'// inert fixture');fs.writeFileSync(path.join(root,'frontend/app/App.tsx'),'// inert source fixture');fs.writeFileSync(path.join(root,'dist/index.html'),'<div>Fixture, not native evidence</div>');
  return Promise.resolve().then(()=>run(root)).finally(()=>fs.rmSync(root,{recursive:true,force:true}));
 }
+
+test('offline tool lifecycle preserves the receipt and the private window and network guards',()=>fixture(async root=>{
+ const cases=['passed','network','extraWindow','preload','renderer','rejection'];
+ for(const [index,reason] of cases.entries()){
+  const runtime=new EventEmitter(),app=new EventEmitter(),contents=new EventEmitter();
+  const target=path.join(root,`receipt-${index}.json`);
+  const exits=[],receipt={status:'running',network:[],errors:[],checks:[]};
+  const listenerReady=Promise.resolve();let receiveRequest;
+  app.whenReady=()=>listenerReady;
+  app.quit=()=>app.emit('will-quit');
+  app.exit=code=>exits.push(code);
+  contents.executeJavaScript=(code,userGesture)=>{assert.equal(userGesture,true);return Promise.resolve(code);};
+  const session={defaultSession:{webRequest:{onBeforeRequest(filter,listener){
+   assert.deepEqual(filter,{urls:['<all_urls>']}); receiveRequest=listener;
+  }}}};
+  const lifecycle=nativeOfflineLifecycle({app,session,process:runtime,fs,assert,createHash},{receipt:target,timeoutMs:5000},receipt,
+   {timeout:'test timeout',network:'blocked external',window:'extra window',finishedAt:index%2===0});
+  lifecycle.save();
+  lifecycle.watch(async owner=>{
+   assert.equal(owner.webContents,contents);
+   const result=await lifecycle.until('ready',()=>lifecycle.evaluate('verified'));
+   lifecycle.record('loaded',{result});
+  });
+  await listenerReady;
+  const events=[];
+  receiveRequest({url:'data:text/html,local'},reply=>events.push(reply));
+  assert.deepEqual(events,[{cancel:false}]);
+  app.emit('browser-window-created',{}, {webContents:contents});
+  switch(reason){
+   case 'passed': contents.emit('did-finish-load'); break;
+   case 'network': receiveRequest({url:'https://offline-fixture.invalid/'},reply=>events.push(reply)); break;
+   case 'extraWindow': app.emit('browser-window-created',{},{}); break;
+   case 'preload': contents.emit('preload-error',{},'',Error('preload failure')); break;
+   case 'renderer': contents.emit('render-process-gone',{},{reason:'renderer failure'}); break;
+   case 'rejection': runtime.emit('unhandledRejection',Error('rejected startup')); break;
+  }
+  await new Promise(resolve=>setImmediate(resolve));
+  const final=JSON.parse(fs.readFileSync(target,'utf8'));
+  const success=reason==='passed';
+  assert.equal(final.status,success?'passed':'failed');
+  assert.equal(typeof final.finishedAt,index%2===0?'string':'undefined');
+  assert.deepEqual(exits,[success?0:1]);
+  assert.equal(runtime.exitCode,success?0:1);
+  if(success)assert.deepEqual(final.checks,[{name:'loaded',status:'passed',result:'verified'}]);
+  else assert.equal(final.errors.length,1);
+  if(reason==='network'){
+   assert.deepEqual(events[1],{cancel:true});
+   assert.deepEqual(final.network,[{protocol:'https:',hostname:'offline-fixture.invalid',blocked:true}]);
+  }
+  lifecycle.finish(new Error('late unrelated event'));
+  assert.deepEqual(JSON.parse(fs.readFileSync(target,'utf8')),final);
+ }
+}));
+
+test('native tool actions select only the one visible enabled match, even after hidden sidebar controls',t=>checkGenerated(async ({index,integer,pick})=>{
+ const selector='button[aria-keyshortcuts="Control+K"]';
+ const clicks=[];
+ const control=(id,{rects=true,disabled=false,visibility='visible'}={})=>({
+  disabled,visibility,getClientRects:()=>rects?[{}]:[],click:()=>clicks.push(id),
+ });
+ const clutter=Array.from({length:integer(1,8)},(_,i)=>control(i,pick([{rects:false},{disabled:true},{visibility:'hidden'}])));
+ const position=integer(0,clutter.length);
+ if(index%3!==1)clutter.splice(position,0,control('expected'));
+ if(index%3===2)clutter.push(control('ambiguous'));
+ const evaluate=source=>runInNewContext(source,{
+  document:{querySelectorAll(received){assert.equal(received,selector);return clutter;}},
+  getComputedStyle:element=>({visibility:element.visibility}),
+ });
+ if(index%3===0){await clickNativeToolControl(evaluate,selector);assert.deepEqual(clicks,['expected']);}
+ else {await assert.rejects(()=>clickNativeToolControl(evaluate,selector),/Expected one visible native control/);assert.deepEqual(clicks,[]);}
+}));
 
 test('native CLI requires an explicit fresh destination and bounded optional timeout',()=>{
  assert.deepEqual(parseNativeCheckArgs(['--out','.studio/explicit-run']),{out:'.studio/explicit-run',timeoutMs:90000});

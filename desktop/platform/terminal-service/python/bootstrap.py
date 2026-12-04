@@ -6,7 +6,7 @@ _n=sys.argv[1]
 if not re.fullmatch('[a-f0-9]{64}',_n):raise SystemExit(2)
 _p='__STUDIO_SERVICE_V1__:'+_n+':'
 _old=None;_phase='waiting_python'
-_codes=set('maintenance_required python_unsupported sqlite_unavailable tty_unavailable invalid_hello protocol_failed transport_hash_mismatch transport_cache_invalid worker_hash_mismatch worker_cache_invalid namespace_unsafe permission_denied storage_unavailable worker_start_timeout worker_start_failed worker_identity_unavailable worker_health_invalid service_request_unconfirmed internal_error'.split())
+_codes=set('maintenance_required python_unsupported sqlite_unavailable tty_unavailable invalid_hello protocol_failed transport_hash_mismatch transport_cache_invalid worker_hash_mismatch worker_cache_invalid namespace_unsafe permission_denied storage_unavailable worker_start_timeout worker_start_failed job_format_requires_finished_tasks worker_identity_unavailable worker_health_invalid worker_protocol_incompatible service_request_unconfirmed internal_error'.split())
 _phases=set('waiting_python checking_cache transferring_transport transferring_worker preparing_runtime starting_worker checking_health request'.split())
 class Failure(Exception):
  def __init__(self,code,phase=None):self.code=code;self.phase=phase or _phase

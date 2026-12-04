@@ -283,6 +283,35 @@ class WorkspaceIO(unittest.TestCase):
         self.assertTrue(r['binary'])
         self.assertIsNone(r['text'])
 
+    def test_authorized_input_roots_do_not_enumerate_unrelated_jobs(self):
+        from unittest.mock import patch
+        approved = self.root / 'approved' / 'approved.txt'
+        approved.write_text('from a registered root', encoding='utf-8')
+        self.call('write', name='owned.txt', content='from project inputs')
+        with patch.object(self.s.store, 'runs', side_effect=AssertionError('Unrelated job rows were decoded')):
+            for name, text in ((str(approved), 'from a registered root'), ('owned.txt', 'from project inputs')):
+                with self.subTest(name=name):
+                    self.assertEqual(self.call('read', name=name)['text'], text)
+
+    def test_historical_run_roots_are_readable_only_for_the_saved_project(self):
+        from random import Random
+        rng = Random(72531)
+        for index in range(24):
+            owner = rng.choice(('p', 'foreign'))
+            run_id = f'fixture-{index}'
+            directory = self.root / 'historical-runs' / run_id
+            directory.mkdir(parents=True)
+            path = directory / 'result.txt'
+            path.write_text(run_id, encoding='utf-8')
+            self.s.store.add_run({'id':run_id, 'project_id':owner, 'idempotency_key':run_id,
+                                  'request_hash':run_id, 'status':'succeeded', 'directory':str(directory)})
+            with self.subTest(owner=owner, run_id=run_id):
+                if owner == 'p':
+                    self.assertEqual(self.call('read', name=str(path))['text'], run_id)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'outside the authorized roots'):
+                        self.call('read', name=str(path))
+
     def test_bounded_reads_and_no_arbitrary_path_or_nested_write_escape(self):
         self.call('write', name='large.txt', content='a' * 300000)
         r = self.call('read', name='large.txt')
@@ -376,6 +405,55 @@ class WorkspaceLayout(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 self.call(action, {}, admin=False)
         self.assertEqual(self.s.store.list('project'), [])
+
+    def test_workspace_list_reads_one_asset_snapshot_in_exact_owner_and_store_order(self):
+        from random import Random
+        from unittest.mock import patch
+
+        store = self.s.store
+        with patch.object(store, 'list', wraps=store.list) as read:
+            self.assertEqual(self.call('read', {}), [])
+            self.assertNotIn(('workspace-asset',), [call.args for call in read.call_args_list])
+
+        identities = ['workspace-prefix-more', 'workspace-empty', 'workspace-prefix', 'workspace-sole']
+        for identity in identities:
+            self.call('create', {'id': identity, 'name': f'工作区 {identity}', 'asset_mode': 'copy'})
+        ordinary = 'ordinary-project'
+        self.s.register_project({'id': ordinary, 'name': 'Unlisted project',
+                                 'policy': {'engines': [], 'input_roots': [str(self.s.root)]}})
+        source = _s4_Path(self.tmp.name) / 'same-source.xyz'
+        source.write_text('1\nfixture\nH 0 0 0\n')
+        for owner in ('workspace-prefix', 'workspace-prefix-more'):
+            self.call('import', {'project_id': owner, 'source': str(source), 'role': 'structure', 'mode': 'copy'})
+
+        random = Random(468)
+        owners = [identities[0], identities[2], identities[3], ordinary, 'missing-project']
+        for index in random.sample(range(48), 48):
+            asset = {'id': f'asset-{index:03d}', 'project_id': random.choice(owners), 'position': index}
+            store.put('workspace-asset', asset)
+        rows = store.list('workspace-asset')
+        projects = [row['id'] for row in store.list('project') if row.get('studio_workspace')]
+        before = store.db.total_changes
+        with patch.object(store, 'list', wraps=store.list) as read:
+            workspaces = self.call('read', {})
+            self.assertEqual([call.args for call in read.call_args_list].count(('workspace-asset',)), 1)
+        self.assertEqual([workspace['id'] for workspace in workspaces], projects)
+        for workspace in workspaces:
+            identity = workspace['id']
+            self.assertEqual(workspace['assets'], [asset for asset in rows if asset['project_id'] == identity])
+            with patch.object(store, 'list', wraps=store.list) as read:
+                self.assertEqual(self.call('read', {'project_id': identity}), workspace)
+                self.assertEqual([call.args for call in read.call_args_list].count(('workspace-asset',)), 1)
+        self.assertEqual(store.db.total_changes, before)
+
+    def test_workspace_reads_reject_a_replaced_root_in_single_and_list_views(self):
+        workspace = self.create()
+        root = _s4_Path(workspace['root'])
+        kept = root.rename(root.with_name('original-inputs'))
+        root.symlink_to(kept, target_is_directory=True)
+        for request in ({'project_id': workspace['id']}, {}):
+            with self.assertRaisesRegex(ValueError, 'Workspace must not use a symlink root'):
+                self.call('read', request)
 
     def test_copy_deduplicates_and_links_remain_links_with_exact_file_grants(self):
         w = self.create()

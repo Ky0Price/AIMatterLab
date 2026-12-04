@@ -1,3 +1,4 @@
+import {captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 
 const compiler='tools/graph_workflow.py',cvSource='fixture/cv.py',biasSource='fixture/bias.py';
@@ -22,6 +23,7 @@ const graph={version:2,mode:'metad',parameter_format:'structured-v1',settings:{}
  connection('first','value','collect','value'),connection('collect','cv','bias','cv'),connection('second','value','collect','value'),
  connection('collect','cv','output','cv'),connection('third','value','collect','value'),connection('bias','bias','output','bias')
 ]};
+export {catalog as pygasAuditCatalog,graph as pygasAuditGraph};
 
 async function mount(page,{blockedBias=false}={}){
  await page.evaluate(({catalog,graph,blockedBias})=>{
@@ -41,10 +43,19 @@ async function mount(page,{blockedBias=false}={}){
   return window.renderTest('PygasTaskComposer',{task:{id:taskId,composition},worker:true,onSaved(){},onDiscussion(){},onError(error){f.pygasPorts.errors.push(String(error));},onStateChange(value){f.pygasPorts.state.push(value);}});
  },{catalog,graph,blockedBias});
  const composer=page.getByTestId('pygas-composer');await composer.waitFor();
+ const library=composer.getByRole('group',{name:'类库类型'}),bias=library.getByRole('button',{name:/^Bias/});
+ await captureTransition(page,{from:'work.pygas',to:'work.pygas',button:'搜索类名 / 类库类型',action:async()=>{
+  await bias.press('Enter');assert.equal(await bias.getAttribute('aria-pressed'),'true');
+  await composer.locator('.pg-library-list').getByText('FixtureBias',{exact:true}).waitFor();
+ }});
  const node=composer.locator('.pg-node').filter({has:page.locator('.pg-node-toggle code').filter({hasText:/^collect$/})});
  const toggle=node.locator('.pg-node-toggle');
- if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
- await node.locator('.pg-connections>summary').click();
+ if(await toggle.getAttribute('aria-expanded')==='false')await captureTransition(page,{from:'work.pygas',to:'work.pygas_node',button:'点击节点 / 定位缺项',action:async()=>{
+    await toggle.click();await node.locator('.pg-node-body').waitFor();
+  }});
+ await captureTransition(page,{from:'work.pygas_node',to:'work.pygas_ports',button:'节点端口',action:async()=>{
+    await node.locator('.pg-connections>summary').click();await node.locator('[data-param="collect.value"]').waitFor();
+  }});
  return node.locator('[data-param="collect.value"]');
 }
 const operations=page=>page.evaluate(()=>window.__test.pygasPorts.calls);
@@ -71,14 +82,18 @@ export async function frontendPygasConnectionCases({check}){
   assert.match(await scalar.innerText(),/0D.*0D 输出需先连接 Reduce/s);
   assert.match(await unknown.innerText(),/阶数待确认.*1 分量/);
   assert.equal(await port.getByRole('button',{name:/input\.pos/}).count(),0);
-  await scalar.click();
+  await captureTransition(page,{from:'work.pygas_ports',to:'work.pygas_ports',button:'连接来源 / 可视化选接',action:async()=>{
+    await scalar.click();await rows.filter({hasText:'scalar.value'}).waitFor();
+  }});
   const edge=rows.filter({hasText:'scalar.value'});
   assert.equal(await edge.locator('[data-conflict=true]').count(),1);
   await page.getByTestId('pygas-ordering-review').waitFor();
   assert.equal(await page.evaluate(()=>window.__test.pygasPorts.state.at(-1).renderBlocked),true);
   assert.deepEqual((await operations(page)).map(call=>call.method),['task.pygas.read']);
-  await edge.getByRole('button',{name:'Remove connection collect value 3',exact:true}).press('Enter');
-  await edge.waitFor({state:'detached'});
+  await captureTransition(page,{from:'work.pygas_ports',to:'work.pygas_ports',button:'移除连线',action:async()=>{
+    await edge.getByRole('button',{name:'Remove connection collect value 3',exact:true}).press('Enter');
+    await edge.waitFor({state:'detached'});
+  }});
   await page.getByTestId('save-pygas-composition').click();
   await page.waitForFunction(()=>window.__test.pygasPorts.calls.some(call=>call.method==='task.pygas.save'),undefined,{polling:25});
   const save=(await operations(page)).at(-1);

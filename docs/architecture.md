@@ -96,6 +96,22 @@ Agent 从后端取得结构化事实，再生成模型上下文。MCP 和模型�
 
 ## 工具、配置与流程
 
+0.2.15 的流程草稿保留具名文件端口，步骤可以另行声明成功前置条件和同次运行所用的组件。界面和 worker 都沿数据边及成功前置条件追溯目标。worker 在冻结时选择原生适配器或该资源已验证的私有工具入口，固定命令、环境、端口及实际输入。已保存的工具组还会核对函数的登记来源。每个输出单独记录观察结果，下游按自己使用的端口核对生产者。消费回执不匹配会阻断相关交接。[图契约](../contracts/workflows/roadmap.schema.json) · [调用绑定](../backend/worker/studio_worker/workspace/roadmap_invocation.py) · [端口采集](../backend/worker/studio_worker/workspace/roadmap_outputs.py)
+
+在原服务派发普通聊天的独立作业之前，桌面记录本次提交身份。应答丢失后，恢复会话可以显示待核对事项，按原作业来源查询 worker。服务商通过共享的能力描述取得其协议支持的工具，主进程和 worker 在实际操作时复核当前授权。[托管能力描述](../contracts/agent/managed-compute-capabilities.mjs) · [提交尝试](../backend/main/compute/managed-compute-attempts.mjs)
+
+一次任务涉及三个具有不同寿命的状态。用户中途修改草稿、退出桌面、单个作业完成时，各层分别处理自己的事件。
+
+| 状态 | 所有者 | 恢复依据 |
+| --- | --- | --- |
+| 会话正在等待什么，用户刚修改了什么 | 桌面 Catalog 与当前服务商会话 | 由原会话的草稿修订、用户回答和有来源的观察重建上下文。需要人工确认的操作按当前权限处理。 |
+| 已确认计划中的调用、端口和目标 | worker 的流程快照与执行记录 | 用冻结的输入、工具身份和产物回执决定下一步。一个端口失败时，其他可独立验证的产物仍可交付。 |
+| 已递交的作业是否执行，实际生成了什么 | 原 worker、调度器及其作业目录 | 按原运行及调度作业身份查询，读回退出码、文件摘要和消费证据。桌面保存带来源的观察。 |
+
+LangGraph 的线程检查点和人工中断可作为会话层的设计参照。0.2.15 使用既有 Catalog 实现恢复，通过重开 SQLite 和还原 0.2.14 数据核对行为。未来若需要在同一会话并行维护可独立恢复的模型分支，可在服务商适配层评估引入 LangGraph；worker 仍拥有计算副作用和去重依据。[LangGraph 持久化](https://docs.langchain.com/oss/python/langgraph/persistence) · [中断与恢复](https://docs.langchain.com/oss/python/langgraph/interrupts)
+
+Snakemake 作为选装的科学工具运行于所选 Python 环境。开发者示例提供预览和执行两个函数，使用父作业分配的一颗 CPU 运行其内部规则。平台按父作业收集退出码和产物，Snakemake 在该作业目录内管理自己的依赖。普通对话、草稿保存、作业观察以及其他工具均可独立使用。[便携工具接入示例](../developer/README.md#托管-snakemake-工作流) · [Snakemake 命令行](https://snakemake.readthedocs.io/en/stable/executing/cli.html)
+
 工具包保留作者 Git 仓库布局，交付说明和重定向位于外层 `工具名-package`。包登记、安装验证和实际执行分别记录；新版本采用独立快照，旧任务保留原版本。开发者入口见 [developer](../developer/README.md)。
 
 用户配置依据已登记环境及工具声明执行安装、探测和测试，分别记录实际结果，并绑定具体版本与环境的执行 skill。未验证的候选可在授权内尝试，不通过虚构检查回执获得资格。日常选择、手动读取、MCP 和引用展开共用封存规则；精确故障修复或重新安装读取所需前置材料。
@@ -107,6 +123,12 @@ Agent 从后端取得结构化事实，再生成模型上下文。MCP 和模型�
 逐步配置与手工执行工具组仍以固定 CPU `installation.check` 为工程参考。会话参数页另可把完整的产物图提交给本地 worker。主进程核对所属会话、原作业服务与部署版本，用户确认后 worker 保存图和真实输入快照。每次调用沿用原作业调度器、独立目录、提交意图和退出回执。消费者绑定生产 run 与端口，验收器从文件提取实测值并对照原始交付条件。当前科学链路覆盖 GPUMD MD 和逐帧数密度分析。[执行器及扩展契约](development/workflow-io-roadmap.md)
 
 科学联用配置的责任位于 AIMatterLab：从开发者交付的 `aimlab-tools` 接口声明和使用指导解析所选组，区分产物阶段与同进程运行组件，为每个必须共同运行的完整依赖闭包配置兼容的版本化环境，并验证实际产物及完整组合。预置接口类型覆盖已声明支持的力场—MD 和增强采样—MD 联用；三者组合须有对应的完整组证据。这是待实现的通用配置能力，不改变上述固定 CPU reference 的当前边界；开发者声明、skill 文本和单工具测试都不能直接激活科学组。详细要求见[依赖组审查](development/tool-dependency-groups.md)。
+
+### pyGAS 组合图与源码
+
+源码登记支持封装布局的 `pygas/base/`、`pygas/tools/` 和旧版平铺的 `base/`、`tools/`。类库、端口和全局设置的回执引用实际相对路径及文件 SHA-256。匹配已审阅源码时可识别 LF 与 CRLF 的差异，回执仍记录原始字节的哈希。[源码布局](../backend/worker/studio_worker/tools/pygas_sources.py) · [类库核对](../backend/worker/studio_worker/tools/pygas_catalog.py)
+
+worker 配对保存组合图和生成的构建脚本，并记录实际输入的哈希。重新打开已渲染组合或准备构建时，核对图、脚本、当前登记源码和已绑定输入。绑定失配时，按当前登记源码重新生成并复核。源码发现、图渲染和构建产物重载分别记录证据。[组合持久化](../backend/worker/studio_worker/workspace/pygas_composition.py) · [构建准备](../backend/main/workspace/task-stage.mjs) · [0.2.17 适配与验收](releases/aimatterlab-0.2.17.md#合入-pygas-02-源码适配)
 
 ## 分发与证据
 

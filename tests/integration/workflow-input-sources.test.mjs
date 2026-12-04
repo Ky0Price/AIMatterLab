@@ -12,12 +12,17 @@ import {copyProjectInputs} from '../../backend/main/workspace/copy-project-input
 import {createWorkflowInputSources} from '../../backend/main/workspace/workflow-input-sources.mjs';
 import {importTaskAsset} from '../../backend/main/workspace/task-asset-import.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
+import {Catalog} from '../../backend/main/workspace/catalog.mjs';
+import {registerWorkspaceTaskRoutes} from '../../backend/main/workspace/routes.mjs';
+import {workspaceController} from '../../backend/main/workspace/workspaces.mjs';
+import {explicitScientificInputs} from '../../backend/main/workspace/task-authoring.mjs';
 import {readTaskInput} from '../../backend/main/workspace/task-input-preview.mjs';
 import {prepareDeployment, saveDeployment} from '../../backend/main/workspace/task-deployment.mjs';
 import {createPrivateCvAccess} from '../../agent/tools/private-cv-access.mjs';
 import {assertRendererWorkerRoute, linuxPath} from '../../contracts/transport-policy.mjs';
 import {scientificSpec} from '../../contracts/compute/deployment.mjs';
 import {probeWslAccess} from '../../desktop/platform/wsl-access.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const windows=process.platform==='win32';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -25,9 +30,23 @@ const uploadRoute='/api/studio-workspace/upload-input';
 const runInput='potential nep.txt\ntime_step 1\nensemble nvt_mttk temp 310 310 tperiod 100\nrun 200\n';
 const modelBytes=Buffer.from('1\nFixture structure\nH 0 0 0\n');
 
+test('ff7353ff: extracting explicit scientific inputs can preserve desktop paths before worker routing',()=>checkGenerated(({integer,index,pick})=>{
+ const drive=pick(['C','D','Q']);
+ const names=Array.from({length:integer(2,7)},(_,i)=>{
+  const root=i%3===0?`${drive}:\\Input files\\project-${index}\\`:`/data/project-${index}/`;
+  return `${root}material ${i}.${pick(['cif','pt','yaml','in'])}`;
+ });
+ const included=names.filter((_,i)=>i%2===0),excluded=names.filter((_,i)=>i%2===1);
+ const rules=[...included.map(name=>`Use "${name}".`),...excluded.map(name=>`Do not read "${name}".`)];
+ const text=[...rules,`Use "${included[0]}" again.`,`General work directory: /tmp/fixture-${index}`].join('\n');
+ assert.deepEqual(explicitScientificInputs(text,value=>value),included);
+ assert.deepEqual(explicitScientificInputs(text),included.map(linuxPath));
+}));
+
 async function startWorker(t){
  const script=fileURLToPath(new URL('../fixtures/workflow-input-worker.py',import.meta.url));
- const child=spawn(windows?'wsl.exe':'python3',windows?['-d',process.env.STUDIO_WSL_DISTRO||'Ubuntu','--','python3','-B',linuxPath(script)]:['-B',script],{windowsHide:true,stdio:['pipe','pipe','inherit']});
+ const distribution=process.env.STUDIO_WSL_DISTRO?['-d',process.env.STUDIO_WSL_DISTRO]:[];
+ const child=spawn(windows?'wsl.exe':'python3',windows?[...distribution,'--','python3','-B',linuxPath(script)]:['-B',script],{windowsHide:true,stdio:['pipe','pipe','inherit']});
  t.after(()=>{child.stdin.end();});
  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
  const read=async()=>{const row=await lines.next();if(row.done)throw Error('Fixture worker stopped');return JSON.parse(row.value);};
@@ -55,6 +74,121 @@ function workflow(service, request, ssh=false){
  };
  return {records,task,worker,scope,projectId,current,call};
 }
+
+test('ce841deb: selecting a workspace retains only previously authorized inputs without removing external draft paths',()=>checkGenerated(async ({integer,index})=>{
+ const oldProject=`old-${index}`,workspaceId=`workspace-new-${index}`,inputRoot=`/owned-${index}/inputs`;
+ const workspace={id:workspaceId,root:`/workspaces/${workspaceId}`,assets:[]};
+ const authorized=Array.from({length:integer(1,5)},(_,i)=>`${inputRoot}/owned-${i}.xyz`);
+ const external=Array.from({length:integer(1,4)},(_,i)=>`${inputRoot}-other/outside-${i}.xyz`);
+ const inputs=[...external,...authorized],retains=[];
+ const service={root:'/fixture-worker',project:{id:oldProject},environment:'registered',inputRoot,
+  async request(_method,route,payload){
+   if(route==='/api/studio-workspace/read')return workspace;
+   if(route==='/api/projects')return [{id:oldProject,policy:{input_roots:[inputRoot]}}];
+   if(route==='/api/studio-workspace/retain'){
+    retains.push(payload);if(payload.sources.some(file=>external.includes(file)))throw Error('Path is outside the authorized roots');return workspace;
+   }
+   if(route==='/api/authoring/context')return {project:{id:workspaceId},input_root:workspace.root,environment_id:'registered',imports:[]};
+   assert.fail(`Unexpected ${route}`);
+  },
+ };
+ const f=workflow(service,'An owned workflow draft');f.records.save({...f.task,parameters:{engine:'gpumd.md',files:inputs}});
+ const controller=workspaceController({records:f.records,worker:f.worker,assertIdle(){},refreshContext:async()=>{}});
+ const saved=await controller.select({taskId:f.task.id,workspaceId});
+ assert.deepEqual(retains.map(row=>row.sources),[inputs,authorized]);
+ assert(retains.every(row=>row.previous_project_id===oldProject&&row.project_id===workspaceId));
+ assert.deepEqual(saved.parameters.files,inputs);assert.equal(saved.projectId,workspaceId);
+ assert.match(saved.review.summary,/原项目授权目录外/);
+}));
+
+test('creating or selecting a workspace retains authorized inputs and leaves external draft paths ungranted',async t=>{
+ if(windows&&probeWslAccess().status!=='allowed'){t.skip('Run from a Windows account with WSL access');return;}
+ const service=await startWorker(t),owned=service.inputRoot+'/train.yaml';
+ await service.request('POST','/api/workspace/write',{project_id:service.project.id,name:'train.yaml',content:'cutoff: 8'});
+ const otherProject=await service.request('POST','/api/studio-workspace/create',{id:'workspace-other',name:'Other',asset_mode:'copy'});
+ const controller=f=>workspaceController({records:f.records,worker:f.worker,assertIdle(){},refreshContext:async()=>{}});
+ for(const [operation,files] of [['create',[service.remote]],['select',[owned,service.remote]]]){
+  const f=workflow(service,'HotPP workspace',true);
+  f.records.save({...f.task,parameters:{engine:'hotpp.train',files}});
+  const saved=operation==='create'
+   ?await controller(f).create({taskId:f.task.id,name:'Named',directory:'named',mode:'copy'})
+   :await controller(f).select({taskId:f.task.id,workspaceId:otherProject.id});
+  assert.equal(saved.workspace.id,operation==='create'?'workspace-named':otherProject.id);
+  assert.deepEqual(saved.parameters.files,files);
+  assert.match(saved.review.summary,/原项目授权目录外/);
+  const project=(await service.request('GET','/api/projects')).find(row=>row.id===saved.projectId);
+  assert.deepEqual(project.policy.input_roots,files.includes(owned)?[saved.workspace.root,owned]:[saved.workspace.root]);
+  assert.deepEqual(saved.workspace.assets,[]);
+ }
+ const missing=workflow(service,'Unavailable owned input',true);
+ missing.records.save({...missing.task,parameters:{files:[service.remote,service.inputRoot+'/missing.yaml']}});
+ await assert.rejects(controller(missing).select({taskId:missing.task.id,workspaceId:otherProject.id}),/Current workflow input is unavailable/);
+ assert.equal(missing.current().projectId,service.project.id);
+});
+
+test('a real worker attachment retains a manually replaced workflow input while its reply is in flight',async t=>{
+ if(windows&&probeWslAccess().status!=='allowed'){t.skip('Run from a Windows account with WSL access');return;}
+ const service=await startWorker(t);
+ const workspace=await service.request('POST','/api/studio-workspace/create',{id:'workspace-attach-live',name:'Attachment fixture',asset_mode:'copy'});
+ const asset=await service.request('POST','/api/studio-workspace/import',{project_id:workspace.id,source:service.remote,mode:'copy',role:'input'});
+ const old=await service.request('POST','/api/workspace/write',{project_id:workspace.id,name:'old.in',content:'old input'});
+ const current=await service.request('POST','/api/workspace/write',{project_id:workspace.id,name:'current.in',content:'reviewed replacement'});
+ const f=workflow(service,'Attach the registered asset without losing the current manual input');
+ const task=f.current(),binding={...f.worker.identity,port:f.worker.connectionTarget.port};
+ f.records.save({...task,projectId:workspace.id,workspaceChoice:'workspace',workspace:{...workspace,workerBinding:binding},
+  authoring:{...task.authoring,projectId:workspace.id,inputRoot:workspace.root}});
+ f.records.edit({id:task.id,changes:{files:[old.path]}});
+ const reached=Promise.withResolvers(),release=Promise.withResolvers();
+ const request=f.worker.request;
+ f.worker.request=async(...args)=>{
+  const answer=await request(...args);
+  if(args[1]==='/api/studio-workspace/read'){
+   assert.equal(answer.assets[0].sha256,asset.sha256);
+   reached.resolve();await release.promise;
+  }
+  return answer;
+ };
+ const controller=workspaceController({records:f.records,worker:f.worker,assertIdle(){},refreshContext:async()=>{}});
+ const pending=controller.attach({taskId:task.id,assetId:asset.id});
+ await reached.promise;
+ try{
+  f.records.edit({id:task.id,changes:{files:[current.path]}});
+ }finally{
+  release.resolve();
+ }
+ assert.deepEqual((await pending).parameters.files,[current.path,asset.path]);
+ assert.equal((await readTaskInput(f.records,f.worker,{taskId:task.id,path:asset.path})).sha256,asset.sha256);
+ assert.equal((await readTaskInput(f.records,f.worker,{taskId:task.id,path:current.path})).text,'reviewed replacement');
+});
+
+test('a named workspace from the real WSL service is inherited by the next draft after desktop restart',async t=>{
+ if(windows&&probeWslAccess().status!=='allowed'){t.skip('Run from a Windows account with WSL access');return;}
+ const service=await startWorker(t),directory=await fs.mkdtemp(path.join(os.tmpdir(),'studio-workspace-reopen-'));
+ const worker={connection:{health:{root:service.root}},connectionEpoch:1,
+  identity:{distribution:'Fixture WSL',root:service.root},connectionTarget:{port:8767},request:service.request};
+ let catalog=new Catalog(directory),owner;
+ t.after(async()=>{catalog.db.close();await fs.rm(directory,{recursive:true,force:true});});
+ function main(){
+  const routes=new Map(),records=new TaskRecords(catalog,()=>{});
+  const workflowContext={current:()=>owner,begin:()=>owner,synchronize:async(_,select)=>select('codex',{})};
+  registerWorkspaceTaskRoutes({handle:(name,action)=>routes.set(name,action),catalog,records,worker,workflowContext,
+   agents:{selectContext:async()=>{}},assertIdle(){}});
+  return routes;
+ }
+ let mainRoutes=main();
+ const draft={provider:'codex',threadId:'reopen-workspace',planningMode:true,workflowVersion:2,request:'Preserve the original WSL workspace'};
+ const first=await mainRoutes.get('task.create')(draft);
+ owner={serial:1,taskId:first.id,provider:first.provider,threadId:first.threadId};
+ const original=await mainRoutes.get('workspace.create')({taskId:first.id,name:'Original WSL workspace',directory:'real-workspace-reopen',mode:'copy'});
+ catalog.db.close();catalog=new Catalog(directory);mainRoutes=main();
+ const next=await mainRoutes.get('task.create')({...draft,newWorkflow:true});
+ assert.equal(next.workspaceChoice,'workspace');
+ assert.deepEqual(next.workspace,original.workspace);
+ assert.notEqual(next.id,first.id);
+ const registered=await service.request('POST','/api/studio-workspace/read',{project_id:next.workspace.id});
+ assert.equal(registered.root,next.workspace.root);
+ assert.equal(registered.name,next.workspace.name);
+});
 
 test('a desktop listing approval does not grant reading the listed file or survive a worker change',async t=>{
  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'workflow-approval-'));

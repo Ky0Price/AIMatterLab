@@ -1,6 +1,27 @@
 const failureStatuses=new Set(['blocked','failed','needs_human_auth','needs_worker_update','unknown']);
 const operationStates=new Set(['not_started','read_started','unconfirmed']);
 export const executionNotStartedPrefix='execution_not_started: ';
+export const observedClusterJobId=value=>typeof value==='string'&&/^[0-9]{1,40}$/.test(value);
+export const validDshToolCallId=value=>typeof value==='string'&&/^dsh-call-[a-f0-9]{64}$/.test(value);
+export const toolAttemptNamespace='managed-compute-tool-attempt';
+export function clusterReceiptConflict(run,previousJobId){
+ const evidence=run?.reconciliation_evidence;
+ const different=observedClusterJobId(previousJobId)&&observedClusterJobId(run?.job_id)&&previousJobId!==run.job_id;
+ if(!evidence?.conflict&&!different)return null;
+ const code=evidence?.conflict||'job_id_mismatch';
+ const conflict=['job_id_mismatch','scheduler_state_mismatch','terminal_outcome_mismatch'].includes(code)?code:'conflicting_evidence';
+ const ids=Array.isArray(evidence?.job_ids)?evidence.job_ids.slice(0,8):[];
+ const job_ids=[...new Set([previousJobId,run?.job_id,...ids].filter(observedClusterJobId))].slice(0,8);
+ return {conflict,...job_ids.length?{job_ids}:{}};
+}
+
+/** Older workers omit action_revision; send only a revision the worker actually observed. */
+export function observedRunRevision(revision){
+ if(typeof revision==='number'&&revision>Number.MAX_SAFE_INTEGER)throw Error('The worker returned a run revision that this client cannot verify. Reload from a compatible worker before acting.');
+ const numeric=Number.isSafeInteger(revision)&&revision>=0;
+ const extended=typeof revision==='string'&&/^r:(?:0|[1-9][0-9]*)(?![\s\S])/.test(revision);
+ return numeric||extended?{expected_revision:revision}:{};
+}
 
 export function runOperationFailure(value){
  if(!failureStatuses.has(value?.status)||!operationStates.has(value.operation_state)||

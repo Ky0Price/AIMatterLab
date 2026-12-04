@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {createTaskConsumerTarget} from "../../backend/main/workspace/task-consumer-target.mjs";
 import {fixture as _imp_0_fixture} from "../helpers/consumer-target-fixture.mjs";
 import {digest as _imp_1_digest, reviewAuthority} from "../../backend/main/workspace/review-authority.mjs";
-import {createHash} from "node:crypto";
 import {consumerTargetScope, assertPreparedConsumerTarget, assertConsumerSnapshotReadback} from "../../backend/main/workspace/consumer-target-identity.mjs";
 import {withComputeProject} from "../helpers/deployment-worker-fixture.mjs";
 import {fixture as _imp_2_fixture, viewed, clone as _imp_3_clone, directory} from "../helpers/local-review-fixture.mjs";
@@ -11,6 +10,7 @@ import {saveDeployment, prepareDeployment as prepareActualDeployment} from "../.
 import {executeTask} from "../../backend/main/workspace/task-execution.mjs";
 import path from "node:path";
 import {pathToFileURL} from "node:url";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 await __describe("consumer-target", async () => {
 const test = __node_test;
@@ -21,12 +21,29 @@ function service(engine='gpumd.sampling'){
  const f=fixture(engine),a=f.args;let serial=1,human=true,accepted=true,deleted=false;Object.assign(a.task,{projectId:'authoring',authoring:{projectId:'authoring',environmentId:'authoring-CPU-env',inputRoot:'/owned/inputs'},deployment:{config:clone(a.config),revision:2},review:{status:'not_run'},localInputReview:{status:'confirmed',receiptId:'main-science-receipt'},artifacts:[]});
  const receipts=new Map(),calls=[],hooks={};const current=()=>({provider:a.task.provider,threadId:a.task.threadId,taskId:a.task.id,projectId:'authoring',environmentId:'authoring-CPU-env',inputRoot:'/owned/inputs',serial});let written=0;
  const records={read:()=>clone(a.task),bound:()=>clone(a.task),deleted:()=>deleted,save:t=>{written++;a.task=clone(t);return clone(t);}};
- const scienceService={verify:async id=>{assert.equal(id,'task');calls.push('science');await hooks.science?.();return {authority:clone(a.science.authority),receipt:{closureSha:a.science.closureSha},data:clone(a.science)};}};
+ const scienceService={verify:async id=>{assert.equal(id,a.task.id);calls.push('science');await hooks.science?.();return {authority:clone(a.science.authority),receipt:{closureSha:a.science.closureSha},data:clone(a.science)};}};
  const worker={connection:{url:'http://127.0.0.1:1'},async request(method,url,data){calls.push({method,url,data:clone(data)});await hooks[url]?.(data);if(url==='/api/projects')return [clone(a.project)];if(url==='/api/runtime-guide')return clone(a.runtime);if(url==='/api/run/environment-identity')return clone(a.workerIdentity);if(url==='/api/run/input'){const e=a.science.entries.find(v=>v.name===data.name);return {name:e.name,sha256:e.sha256,size:e.size,editable:!e.binary,...e.binary?{reason:'Binary input; compare metadata/source'}:{text:f.text}};}if(url==='/api/workspace/read'){const e=a.science.entries.find(v=>data.name.endsWith('/'+v.name));return {path:data.name,sha256:e.sha256,size:e.size,binary:e.binary,truncated:false,offset:e.size,text:e.binary?null:f.text};}throw Error('Unexpected test route '+url);}};
  const api=createTaskConsumerTarget({records,worker,current,assertHuman:()=>human,scienceService,receiptStore:{get:id=>clone(receipts.get(id)),put:(id,r)=>receipts.set(id,clone(r))},confirm:async v=>{calls.push({native:v});await hooks.confirm?.(v);return accepted;}});
  return {...f,api,worker,records,current,receipts,calls,hooks,get a(){return a;},writes:()=>written,setText:v=>f.text=v,setHuman:v=>human=v,setAccepted:v=>accepted=v,switch:()=>serial++,remove:()=>deleted=true};
 }
 async function confirmed(f){const i=await f.api.inspect({taskId:'task'},{});return f.api.confirm({taskId:'task',challengeId:i.challengeId},{});}
+
+test('fc8f31e7: consumer target retains the newest 64 independent challenges with the same per-task ownership rules',()=>checkGenerated(async ({integer,pick,index})=>{
+ const f=service(pick(['gpumd.sampling','bias.validate'])),original=clone(f.a.task),rows=[];
+ for(let i=0,count=integer(65,78);i<count;i++){
+  const task={...original,id:`target-${index}-${i}`,threadId:`thread-${index}-${i}`};
+  f.a.task=task;
+  const challenge=await f.api.inspect({taskId:task.id},{});
+  rows.push({task,challengeId:challenge.challengeId});
+ }
+ const [retired,retained]=[pick(rows.slice(0,-64)),pick(rows.slice(-64))];
+ const confirm=row=>{f.a.task=row.task;return f.api.confirm({taskId:row.task.id,challengeId:row.challengeId},{});};
+ f.setAccepted(false);
+ await assert.rejects(confirm(retired),/stale, forged or consumed/);
+ assert.deepEqual(await confirm(retained),{taskId:retained.task.id,status:'cancelled'});
+ await assert.rejects(confirm(retained),/stale, forged or consumed/);
+ assert.equal(f.receipts.size,0);assert.equal(f.writes(),0);
+}));
 test('Independent science receipt permits target inspection but does not mint target authority or change authoring env',async()=>{const f=service(),i=await f.api.inspect({taskId:'task'},{});assert.notEqual(i.scope.environmentId,f.a.task.authoring.environmentId);assert.equal(f.receipts.size,0);assert.equal(f.writes(),0);assert.equal(f.a.task.review.status,'not_run');await assert.rejects(f.api.verify('task'),/Confirm.*separately/);});
 test('Native cancellation defaults to no receipt, no prepared run, no science or sharing edits',async()=>{const f=service(),before=clone(f.a.task);f.setAccepted(false);const v=await confirmed(f);assert.equal(v.status,'cancelled');assert.equal(f.receipts.size,0);assert.equal(f.writes(),0);assert.deepEqual(f.a.task,before);assert.equal(f.calls.some(c=>c.url?.includes('prepare')),false);});
 test('Only native true confirms exact configured/observed/full runtime identity in separate main store',async()=>{const f=service(),v=await confirmed(f),native=f.calls.find(c=>c.native).native;assert.equal(v.status,'confirmed');assert.equal(native.scope.configuredPython,'/target/python');assert.equal(native.scope.observedPython,'/target/python3');assert.equal(native.files.length,2);assert.equal(native.scope.scientificValidation,'not_run');assert.equal(f.receipts.size,1);assert.equal(f.a.task.review.status,'not_run');assert.equal(f.a.task.authoring.environmentId,'authoring-CPU-env');assert.equal(f.a.task.localInputReview.receiptId,'main-science-receipt');assert.equal(f.a.task.localTargetReview.status,'confirmed');assert.equal((await f.api.verify('task')).receipt.id,v.receipt.id);});
@@ -44,12 +61,8 @@ for(const change of ['none','identity','stalled'])test('Full adopted UTF-8 pagin
 
 await __describe("consumer-target-identity", async () => {
 const test = __node_test;
-const h='a'.repeat(64),j='b'.repeat(64),digest=v=>createHash('sha256').update(v).digest('hex');
-function fixture(engine='gpumd.sampling'){
- const text='synthetic input\n',entries=[{name:'bias.pt',path:'/source/bias.pt',size:42,sha256:h,binary:true},{name:'model.xyz',path:'/source/model.xyz',size:Buffer.byteLength(text),sha256:digest(text),binary:false}],task={id:'task',provider:'codex',threadId:'thread',workflowVersion:2,parameterRevision:4,parameters:{engine},authoring:{environmentId:'authoring-CPU-env'}},config={target:'local',projectId:'project',targetId:'different-GPU-consumer-env',inputSource:'local',maxSeconds:60,directoryName:'short',resources:{cpus:1,gpus:1,memory_mb:1024,queue:'',account:''},gpu:0},science={engine,spec:{engine,parameters:{mode:'wtmetad',bias_file:'bias.pt',structure_file:'model.xyz',cv_size:1,cutoff:3}},entries,closureSha:j,authority:{kind:'local-human',id:'main-science-receipt',sha256:h},privateBindings:[{id:'private',spec_sha256:h,code_sha256:j,parameters_sha256:h}],consumerConstraints:{target:'local',projectId:'project',artifactBackend:'torchscript'}},project={id:'project',policy:{engines:['bias.validate','gpumd.sampling'],environments:[config.targetId],input_roots:['/source'],gpus:[0],max_seconds:120,max_concurrent:1}},runtime={status:'observed',receipt:h,facts:{state:'observed',environment_id:config.targetId,engine,configuration_sha256:j,executables:{python:'/target/python','gpu-sampling':'/target/gpu-sampling'},python:{executable:'/target/python3',registration_match:true},cuda:{available:true},file_observations_status:{status:'passed'},native_runtime:{status:'passed'},source_build_relation:{status:'not_run'}}};
- const sourcePaths=Object.fromEntries(entries.map(e=>[e.name,e.path])),run={id:'run',project_id:config.projectId,environment_id:config.targetId,engine,gpu:0,max_seconds:60,directory_name:'short',status:'draft',validation:{status:'not_run'},identity:null,environment_snapshot:{id:config.targetId,executables:{python:'/target/python'}},parameters:structuredClone(science.spec.parameters),inputs:sourcePaths,snapshots:entries.map(e=>({name:e.name,source:e.path,size:e.size,sha256:e.sha256})),private_cv_versions:[{entry_id:'private',spec_sha256:h,code_sha256:j,parameters_sha256:h}]},workerIdentity={kind:'immutable-run-environment-identity-v1',run_id:'run',project_id:config.projectId,environment_id:config.targetId,engine,configuration_sha256:j,interpreter:'/target/python'};
- const args={task,science,config,project,runtime,run,workerIdentity,sourcePaths};return {args,text};
-}
+const h='a'.repeat(64),j='b'.repeat(64);
+const fixture = _imp_0_fixture;
 const checked=f=>({...f.args,scope:consumerTargetScope(f.args)});
 test('target differs from authoring and configured/observed Python aliases remain separate',()=>{const f=fixture(),r=consumerTargetScope(f.args);assert.notEqual(r.environmentId,f.args.task.authoring.environmentId);assert.equal(r.configuredPython,'/target/python');assert.equal(r.observedPython,'/target/python3');assert.equal(r.scientificValidation,'not_run');assert.equal(r.configurationSha,j);assert.equal(assertPreparedConsumerTarget(checked(f)).requiresGuardedImmutableFileReadback,true);});
 test('bias.validate requires target CUDA without a native executable',()=>{const f=fixture('bias.validate');delete f.args.runtime.facts.executables['gpu-sampling'];delete f.args.runtime.facts.native_runtime;assert.equal(assertPreparedConsumerTarget(checked(f)).scientificValidation,'not_run');});
@@ -77,6 +90,21 @@ async function prepared(){const f=fixture(),seen=[];let run=null;const original=
  if(target==='/api/run/submit'){seen.push(target);run.status='queued';return clone(run);}
  return original(method,target,args);
  };const view=await viewed(f);await f.service.confirm({taskId:'task',snapshotId:view.snapshotId},{});saveDeployment(f.records,{taskId:'task',value:config},f.service);return {f,seen,prepare:()=>prepareDeployment(f.records,f.worker,{taskId:'task'},f.service),run:()=>run};}
+
+
+test('1fcba1fb: a changed local review selection stops a pending execution before submit',()=>checkGenerated(async ({pick})=>{
+ const {f,seen,prepare}=await prepared(),run=await prepare(),start=seen.length;
+ const change=pick(['/api/run/status','/api/run/validate']),request=f.worker.request.bind(f.worker);
+ f.worker.request=async(method,target,args)=>{
+  const value=await request(method,target,args);
+  if(target===change)f.switch();
+  return value;
+ };
+ const value={taskId:'task',artifactId:run.id,inputReceipt:f.task().deployment.prepared.inputIdentity,runChecks:true};
+ const [outcome]=await Promise.allSettled([executeTask(f.records,f.worker,value,f.service)]);
+ assert.equal(seen.slice(start).includes('/api/run/submit'),false);
+ assert.equal(outcome.status,'rejected');
+}));
 
 test('Candidate same-task independent human receipt prepares exact real-reader snapshots but does not auto-validate/submit',async()=>{const {f,seen,prepare}=await prepared(),before=clone(f.task().review),run=await prepare();assert.equal(run.status,'draft');assert.deepEqual(seen,['/api/runs/prepare']);assert.equal(f.task().deployment.prepared.reviewAuthority.kind,'local-human');assert.equal(f.task().deployment.prepared.localInputLineage.length,3);assert.deepEqual(f.task().review,before);});
 test('Candidate execution retains full input receipt, actual target validation then submit, AI status remains independent',async()=>{const {f,seen,prepare}=await prepared(),run=await prepare();await assert.rejects(executeTask(f.records,f.worker,{runChecks:true,taskId:'task',artifactId:run.id,inputReceipt:'wrong'},f.service),/actual input snapshots/);assert.deepEqual(seen,['/api/runs/prepare']);const receipt=f.task().deployment.prepared.inputIdentity;const result=await executeTask(f.records,f.worker,{runChecks:true,taskId:'task',artifactId:run.id,inputReceipt:receipt},f.service);assert.equal(result.status,'queued');assert.deepEqual(seen,['/api/runs/prepare','/api/run/status','/api/run/validate','/api/run/status','/api/run/submit']);assert.equal(f.task().review.status,'not_run');});

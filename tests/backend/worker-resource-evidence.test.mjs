@@ -10,6 +10,7 @@ import {createTaskStage} from '../../backend/main/workspace/task-stage.mjs';
 import {createTaskConsumerStage} from '../../backend/main/workspace/task-consumer-stage.mjs';
 import {createTaskConsumerReview} from '../../backend/main/workspace/task-consumer-review.mjs';
 import {WorkerClient} from '../../agent/tools/worker-client.mjs';
+import {lookupUserInterfaceGuide,userInterfaceGuideDefinition} from '../../agent/context/user-interface-guide.mjs';
 import {stageFixture as buildFixture} from '../helpers/task-stage-fixture.mjs';
 import {stageFixture as consumerFixture} from '../helpers/consumer-stage-fixture.mjs';
 
@@ -42,7 +43,30 @@ test('an explicit missing or malformed source never silently falls back to check
 });
 
 test('main binds the real runtime source immutably on the composed client before any connection',()=>{
- const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8'),ast=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true);let initializer;function visit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='worker')initializer=node.initializer?.getText(ast);ts.forEachChild(node,visit);}visit(ast);assert(initializer);
- const workerSource=path.resolve('isolated-packaged-layout','resources','app.asar.unpacked','worker'),host={spawnProcess:()=>{throw Error('No process permitted');}};
- const worker=vm.runInNewContext(initializer,{WorkerClient,computeRuntime:host,workerSource});assert.equal(worker.resourceSource,workerSource);assert.equal(Object.getOwnPropertyDescriptor(worker,'resourceSource').writable,false);assert.equal(worker.connection,undefined);worker.close();
+ const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');
+ const ast=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true);
+ const declarations=ast.statements.filter(ts.isVariableStatement).flatMap(statement=>[...statement.declarationList.declarations]);
+ const initializer=name=>{
+  const value=declarations.find(node=>node.name.getText(ast)===name)?.initializer;
+  assert(value,`main declares ${name}`);
+  return value.getText(ast);
+ };
+ const compose=`const userInterfaceGuide=${initializer('userInterfaceGuide')};
+  const workerSource=${initializer('workerSource')};
+  ${initializer('worker')};`;
+ const root=path.resolve('isolated-checkout'),resourcesPath=path.resolve('isolated-packaged-layout','resources');
+ const host={spawnProcess:()=>{throw Error('No process permitted');}};
+ for(const isPackaged of [true,false]){
+  const worker=vm.runInNewContext(compose,{WorkerClient,computeRuntime:host,path,root,app:{isPackaged},
+   process:{resourcesPath},lookupUserInterfaceGuide,userInterfaceGuideDefinition});
+  try{
+   const expectedSource=isPackaged?path.join(resourcesPath,'app.asar.unpacked','worker'):path.join(root,'backend','worker');
+   assert.equal(worker.resourceSource,expectedSource);
+   assert.equal(Object.getOwnPropertyDescriptor(worker,'resourceSource').writable,false);
+   assert.equal(worker.host,host);
+   assert.equal(worker.userInterfaceGuide.definition,userInterfaceGuideDefinition);
+   assert.equal(worker.userInterfaceGuide.lookup,lookupUserInterfaceGuide);
+   assert.equal(worker.connection,undefined);
+  }finally{worker.close();}
+ }
 });

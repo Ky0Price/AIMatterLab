@@ -121,6 +121,20 @@
     --role: var(--danger);
   }
 
+  .roadmap-tool-status {
+    fill: var(--muted);
+    font-size: var(--font-meta);
+    pointer-events: none;
+  }
+
+  .roadmap-tool-status.ready {
+    fill: var(--green);
+  }
+
+  .roadmap-tool-status.needs_setup,.roadmap-tool-status.unsupported {
+    fill: var(--warn);
+  }
+
   .roadmap-bar button,.roadmap-mini,.roadmap-icon {
     border: 0;
     background: transparent;
@@ -218,6 +232,10 @@
 
   .roadmap-edge.unresolved {
     stroke-dasharray: 4 3;
+  }
+
+  .roadmap-edge.ordering {
+    stroke-dasharray: 5 4;
   }
 
   .roadmap-node,.roadmap-runtime,.roadmap-handoff {
@@ -454,6 +472,33 @@
     padding: var(--space-2) var(--space-3);
   }
 
+  .roadmap-step-editor {
+    display: grid;
+    gap: var(--space-2);
+    margin: var(--space-2);
+    max-height: min(38vh, 320px);
+    overflow: auto;
+  }
+
+  .roadmap-step-editor fieldset {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+    border: 1px solid var(--line);
+  }
+
+  .roadmap-step-editor label {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .roadmap-component-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
   .roadmap-empty {
     color: var(--muted);
     margin: 0;
@@ -630,6 +675,10 @@
   .roadmap-receipt-heading>.text-button {
     text-align: start;
     max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .roadmap-receipt code,.roadmap-port-receipt summary,.roadmap-step-receipt p {
     overflow-wrap: anywhere;
   }
 }

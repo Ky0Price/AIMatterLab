@@ -378,31 +378,31 @@
   }
 
   .bottom-tabs {
-    height: 34px;
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
     align-items: center;
-    border-bottom: 1px solid var(--line);
     gap: var(--space-2);
     flex-shrink: 0;
-    padding: 0 var(--space-4);
+    padding: var(--space-1) var(--space-4);
+    order: 1;
   }
 
-  .bottom-tabs>div {
-    flex: 1;
+  .dock-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
 
-  .bottom-tabs>button {
+  .dock-actions>button {
     display: flex;
     align-items: center;
     gap: var(--space-3);
     font-size: var(--font-caption);
-    color: var(--muted);
-    padding: var(--space-4) var(--space-3);
   }
 
-  .bottom-tabs>button.active {
-    color: var(--text);
-    border-bottom: 1px solid var(--accent);
+  .dock-new-terminal {
+    margin-inline-start: auto;
   }
 
   .bottom-tabs span {
@@ -1126,10 +1126,18 @@
 
   .workspace-shell .bottom-tabs {
     min-height: 38px;
-    height: auto;
-    flex-wrap: wrap;
-    gap: var(--space-1);
-    flex-shrink: 0;
+    anchor-name: --aml-dock-controls;
+  }
+
+  /* In a single workspace pane the notification and the dock share the same corner. */
+  @supports (inset-block-end: anchor(top)) {
+    body:has(.workspace-shell.single-panel[data-primary-panel=workspace]) .app-toast-region:not([data-dialog-toast]) {
+      inset-block-end: max(
+        calc(var(--statusbar-height) + 42px),
+        min(65dvh, calc(anchor(--aml-dock-controls top, 0px) + var(--space-3))),
+        min(65dvh, calc(anchor(--aml-action-bar top, 0px) + var(--space-3)))
+      );
+    }
   }
 
   .workspace-shell .bottom-tabs button {
@@ -1140,7 +1148,10 @@
   }
 
   .workspace-shell .bottom-collapse {
-    margin-left: auto;
+    align-self: end;
+    width: 34px;
+    height: 34px;
+    padding: 0;
   }
 
   .workspace-shell .queue-strip {
@@ -1400,6 +1411,15 @@
     gap: var(--space-3);
   }
 
+  .application .navigation-toggle {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    margin-inline-end: var(--space-4);
+    -webkit-app-region: no-drag;
+  }
+
   .application .brand-mark {
     color: var(--accent);
     flex: none;
@@ -1526,7 +1546,7 @@
 
   .workspace-shell .sidebar-title {
     display: grid;
-    grid-template-columns: minmax(0,1fr) auto auto;
+    grid-template-columns: minmax(0,1fr) auto;
     align-items: start;
     gap: var(--space-2);
     padding: 0 0 var(--space-3);
@@ -1647,7 +1667,7 @@
     background: transparent;
   }
 
-  .workspace-shell .sidebar-bottom .resource-mini:hover {
+  .workspace-shell .sidebar-bottom button.resource-mini:hover {
     background: var(--raised);
   }
 
@@ -1845,10 +1865,6 @@
     font-weight: 560;
   }
 
-  .workspace-shell .toolbar-actions .agent-panel-toggle[aria-pressed=true] {
-    color: var(--text);
-  }
-
   @container workspace-stage (max-width:430px) {
     .workspace-shell .workspace-current-title {
       flex-basis: 100%;
@@ -1919,18 +1935,6 @@
   .workspace-shell .bottom-tabs {
     background: var(--surface-chrome);
     border-top: 1px solid var(--hairline);
-  }
-
-  .workspace-shell .bottom-tabs>button {
-    border-bottom: 2px solid transparent;
-  }
-
-  .workspace-shell .bottom-tabs>button.active {
-    border-bottom: 2px solid var(--accent);
-  }
-
-  .workspace-shell .bottom-tabs .bottom-collapse>span {
-    background: transparent;
   }
 
   .workspace-shell .statusbar {

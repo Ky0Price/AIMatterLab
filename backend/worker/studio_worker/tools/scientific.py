@@ -48,7 +48,12 @@ def probe(payload):
     for name in modules:
         print("AIMatterLab environment probe: importing " + name, file=sys.stderr, flush=True)
         try:
-            module = importlib.import_module("base" if name == "pygas" else name)
+            module_name=name
+            if name=="pygas":
+                from studio_worker.tools.pygas_sources import packaged_source
+                selected=payload.get("repositories",{}).get("pygas")
+                module_name="pygas.base" if selected and packaged_source(Path(selected)) else "base"
+            module = importlib.import_module(module_name)
             report["modules"][name] = {"version": str(getattr(module, "__version__", "unknown")),
                                       "file": getattr(module, "__file__", None), "status": "passed"}
             if name == "pygas":

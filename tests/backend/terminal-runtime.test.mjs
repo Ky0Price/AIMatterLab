@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {prepareTerminalRuntime,probeWindowsTerminalRuntimeExecution} from '../../backend/main/compute/terminal-runtime.mjs';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {prepareTerminalRuntime,probeWindowsTerminalRuntimeExecution,terminalRuntimeLayout} from '../../backend/main/compute/terminal-runtime.mjs';
 
 function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-terminal-runtime-'));
@@ -32,6 +33,38 @@ function fixture(t){
 function files(root){
  const names=[];function visit(folder,prefix=''){for(const entry of fs.readdirSync(folder,{withFileTypes:true})){const name=prefix?prefix+'/'+entry.name:entry.name;if(entry.isDirectory())visit(path.join(folder,entry.name),name);else names.push(name);}}visit(root);return names.sort();
 }
+
+test('Windows only shortens the generation layout if the published ConPTY path is near its limit',()=>{
+ const short='C:\\Profile\\Local\\GPU Sampling Studio\\terminal-runtime';
+ const longer=short+'\\'+'a'.repeat(35);
+ const windows={platform:'win32',arch:'x64'};
+ assert.deepEqual(terminalRuntimeLayout(short,windows),{runtimeRoot:path.join(short,'generations'),dependencyDirectory:'dependencies'});
+ assert.deepEqual(terminalRuntimeLayout(longer,windows),{runtimeRoot:path.join(longer,'g'),dependencyDirectory:'d'});
+ assert.deepEqual(terminalRuntimeLayout(longer,{platform:'linux',arch:'x64'}),{runtimeRoot:path.join(longer,'generations'),dependencyDirectory:'dependencies'});
+});
+
+test('compact closure retains full content verification and leaves the standard generation intact',async t=>{
+ const f=fixture(t),standard=await f.prepare();
+ const compactOptions={...f.options,runtimeRoot:path.join(path.dirname(f.options.runtimeRoot),'g'),dependencyDirectory:'d'};
+ const compact=await prepareTerminalRuntime(compactOptions);
+ assert.match(compact.receipt.id,/^[a-f0-9]{64}$/);
+ assert.notEqual(compact.receipt.id,standard.receipt.id);
+ assert.equal(path.basename(compact.dependencyRoot),'d');
+ assert(fs.existsSync(standard.nodeExecutable));
+ const entry=path.join(compact.dependencyRoot,'node_modules',f.native,'prebuilds','win32-x64','conpty','conpty.dll');
+ assert(fs.existsSync(entry));
+ assert.deepEqual(await prepareTerminalRuntime(compactOptions),compact);
+ fs.writeFileSync(entry,'tampered native support');
+ await assert.rejects(prepareTerminalRuntime(compactOptions),/terminal_runtime_integrity_failed/);
+ assert.deepEqual(await f.prepare(),standard);
+});
+
+test('a published native console path beyond the Win32 buffer gets a specific failure before copying',async t=>{
+ const f=fixture(t),runtimeRoot=path.join(f.root,'x'.repeat(130),'g');
+ await assert.rejects(prepareTerminalRuntime({...f.options,runtimeRoot,dependencyDirectory:'d'}),/terminal_runtime_path_too_long/);
+ assert.equal(fs.existsSync(runtimeRoot),false);
+ assert.deepEqual(f.probes,[]);
+});
 
 test('stable runtime includes exact executable, support, broker and lazy PTY closure without credentials',async t=>{
  const f=fixture(t),result=await f.prepare();
@@ -143,16 +176,28 @@ test('execution probe exposes only a fixed integrity receipt and strips injected
  for(const integrityRid of [0,4096])await assert.rejects(probeWindowsTerminalRuntimeExecution(path.resolve('fixture.exe'),{run:async()=>({stdout:JSON.stringify({schemaVersion:1,integrityRid})})}),/terminal_runtime_low_integrity/);
  await assert.rejects(probeWindowsTerminalRuntimeExecution(path.resolve('fixture.exe'),{run:async()=>({stdout:'unrecognized output'})}),/terminal_runtime_execution_unavailable/);
 });
-import {pathToFileURL} from 'node:url';
-test('published real session can load delta and location helpers after the owned source copy is removed',async t=>{
+test('published broker and its session dependencies load after the owned source copy is removed',async t=>{
  const f=fixture(t),directory=new URL('../../desktop/platform/terminal-service/',import.meta.url);
- for(const name of ['session.mjs','response-codec.mjs','service-launch.mjs','worker-delta.mjs','ssh-service-locations.mjs','ssh-connection.mjs','shared-shell-service.mjs','native-ssh.mjs','native-ssh-relay.py','managed-ssh-shells.mjs','workspace-probe.mjs','workspace-command.mjs'])f.write('resources/terminal-service/'+name,fs.readFileSync(new URL(name,directory),'utf8'));
+ const locationsName='ssh-service-locations.mjs',locationsPath='contracts/compute/'+locationsName;
+ const locations=fs.readFileSync(new URL('../../'+locationsPath,import.meta.url));
+ for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
+  if(entry.isFile()&&entry.name!==locationsName&&/\.(mjs|py)$/.test(entry.name))
+   f.write('resources/terminal-service/'+entry.name,fs.readFileSync(new URL(entry.name,directory),'utf8'));
+ }
+ f.write('resources/terminal-service/'+locationsName,locations.toString('utf8'));
  const canonical=fs.readFileSync(new URL('../../backend/worker/studio_worker/compute/workspace_confinement.py',import.meta.url));
  f.options.workspaceConfinementPath=f.write('resources/app.asar.unpacked/worker/workspace_confinement.py',canonical.toString('utf8'));
- const runtime=await f.prepare();for(const name of ['worker-delta.mjs','ssh-service-locations.mjs','native-ssh-relay.py','managed-ssh-shells.mjs'])assert(fs.existsSync(path.join(path.dirname(runtime.servicePath),name)));
+ const runtime=await f.prepare();
+ assert.deepEqual(await prepareTerminalRuntime({...f.options,servicePath:fileURLToPath(new URL('broker.mjs',directory))}),runtime);
  fs.rmSync(f.source,{recursive:true,force:true});
+ assert.deepEqual(fs.readFileSync(path.join(path.dirname(runtime.servicePath),locationsName)),locations);
  assert.deepEqual(fs.readFileSync(path.join(path.dirname(runtime.servicePath),'workspace-confinement.py')),canonical);
+ const broker=await import(pathToFileURL(runtime.servicePath).href);assert.equal(typeof broker.startBroker,'function');
  const loaded=await import(pathToFileURL(path.join(path.dirname(runtime.servicePath),'session.mjs')).href);assert.equal(typeof loaded.createTerminalSession,'function');
  const delta=await import(pathToFileURL(path.join(path.dirname(runtime.servicePath),'worker-delta.mjs')).href);assert.equal(delta.deltaBundle({files:[]},[]).sourceBytes,0);
  const connection=await import(pathToFileURL(path.join(path.dirname(runtime.servicePath),'ssh-connection.mjs')).href);assert.equal(typeof connection.createSshConnections,'function');
+ const remoteLocations=await import(pathToFileURL(path.join(path.dirname(runtime.servicePath),locationsName)).href);
+ const observed={schemaVersion:1,scope:'remote-observed',loginDirectory:'/home/test',observedAt:1,workspaces:[],skills:[]};
+ assert.deepEqual(remoteLocations.checkedSshLocations(observed),observed);
+ assert.throws(()=>remoteLocations.checkedSshLocations({...observed,loginDirectory:'/home/../other'}),/ssh_service_locations_invalid/);
 });

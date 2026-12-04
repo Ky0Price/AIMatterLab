@@ -489,5 +489,103 @@ class BootstrapHealth(unittest.TestCase):
                     self.root = old_root
 
 
+class JobFormatUpgrade(unittest.TestCase):
+    def test_maintenance_activity_is_an_admin_only_read(self):
+        from studio_worker.infrastructure.job_compatibility import JOB_RECORD_SCHEMA
+        from studio_worker.transport.routes import dispatch
+        with tempfile.TemporaryDirectory() as directory:
+            service = SimpleNamespace(root=Path(directory), store=None)
+            route = '/api/maintenance/job-activity'
+            with self.assertRaises(PermissionError):
+                dispatch(service, 'GET', route, {}, False)
+            self.assertEqual(dispatch(service, 'GET', route, {}, True),
+                             {'job_record_schema': JOB_RECORD_SCHEMA, 'unfinished': False})
+
+    def test_compatible_update_preserves_even_an_unknown_job_and_record_bytes(self):
+        import sqlite3
+        from contextlib import closing
+        from studio_worker.infrastructure.job_compatibility import reserve_update, persisted_format
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with closing(sqlite3.connect(root / 'worker.sqlite')) as db, db:
+                db.execute('CREATE TABLE runs(data TEXT)')
+                db.execute('INSERT INTO runs VALUES(?)', ('{"status":"unknown"}',))
+            before = (root / 'worker.sqlite').read_bytes()
+            with patch.object(sqlite3, 'connect', side_effect=AssertionError('Compatible updates do not inspect SQLite')):
+                with reserve_update(root, persisted_format(root), live_controller=True):
+                    pass
+            self.assertEqual((root / 'worker.sqlite').read_bytes(), before)
+
+    def test_breaking_update_waits_for_the_whole_queue_and_never_removes_finished_jobs(self):
+        import sqlite3
+        from contextlib import closing
+        from studio_worker.infrastructure.job_compatibility import WAIT_FOR_JOBS, reserve_update
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with closing(sqlite3.connect(root / 'worker.sqlite')) as db, db:
+                db.execute('CREATE TABLE runs(data TEXT)')
+                db.execute('CREATE TABLE objects(kind TEXT, data TEXT)')
+                db.execute('INSERT INTO runs VALUES(?)', ('{"status":"succeeded"}',))
+                for kind, state in [('cluster-run','unknown'),('roadmap-state','running'),('managed-schedule','scheduled'),('workflow-execution','running')]:
+                    with self.subTest(kind=kind):
+                        db.execute('INSERT INTO objects VALUES(?,?)', (kind,json.dumps({'status':state})))
+                        db.commit()
+                        with self.assertRaisesRegex(RuntimeError, WAIT_FOR_JOBS), reserve_update(root, 2):
+                            self.fail('A controller with active work cannot be stopped')
+                        db.execute('DELETE FROM objects WHERE kind=?', (kind,))
+                        db.commit()
+                with reserve_update(root, 2):
+                    pass
+                self.assertEqual(db.execute('SELECT data FROM runs').fetchone()[0],'{"status":"succeeded"}')
+
+    def test_incompatible_update_waits_for_a_concurrent_commit_before_stopping_the_controller(self):
+        import sqlite3
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import closing
+        from studio_worker.infrastructure.job_compatibility import reserve_update, WAIT_FOR_JOBS
+        with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=1) as pool:
+            root = Path(directory)
+            with closing(sqlite3.connect(root / 'worker.sqlite')) as writer:
+                writer.execute('CREATE TABLE runs(data TEXT)')
+                writer.execute('CREATE TABLE objects(kind TEXT,data TEXT)')
+                writer.execute('INSERT INTO runs VALUES(?)', ('{"status":"queued"}',))
+                checking = threading.Event()
+                connect = sqlite3.connect
+
+                def traced(*args, **kwargs):
+                    connection = connect(*args, **kwargs)
+                    connection.set_trace_callback(lambda sql: checking.set() if sql == 'BEGIN IMMEDIATE' else None)
+                    return connection
+
+                def update():
+                    with reserve_update(root, 2, live_controller=True):
+                        self.fail('Concurrent committed work must preserve the original controller')
+
+                with patch.object(sqlite3, 'connect', traced):
+                    result = pool.submit(update)
+                    self.assertTrue(checking.wait(2))
+                    writer.commit()
+                    with self.assertRaisesRegex(RuntimeError, WAIT_FOR_JOBS):
+                        result.result(timeout=4)
+                self.assertEqual(writer.execute('SELECT data FROM runs').fetchone()[0], '{"status":"queued"}')
+
+    def test_incompatible_update_reserves_writes_until_the_stop_finishes_and_releases_on_error(self):
+        import sqlite3
+        from contextlib import closing
+        from studio_worker.infrastructure.job_compatibility import reserve_update
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with closing(sqlite3.connect(root / 'worker.sqlite', timeout=0)) as writer:
+                writer.execute('CREATE TABLE runs(data TEXT)')
+                writer.execute('CREATE TABLE objects(kind TEXT,data TEXT)')
+                with self.assertRaisesRegex(RuntimeError, 'controller still alive'):
+                    with reserve_update(root, 2, live_controller=True):
+                        with self.assertRaisesRegex(sqlite3.OperationalError, 'locked'):
+                            writer.execute('INSERT INTO runs VALUES(?)', ('{"status":"queued"}',))
+                        raise RuntimeError('controller still alive')
+                writer.execute('INSERT INTO runs VALUES(?)', ('{"status":"queued"}',))
+                writer.commit()
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -4,7 +4,7 @@ import subprocess
 import shutil
 import sys
 from pathlib import Path
-from studio_worker.infrastructure.util import run_json, digest
+from studio_worker.infrastructure.util import contained, digest, run_json
 from studio_worker.tools import magus_adapter as magus
 LEGACY_ENGINES = ("gpumd.neb", "gpumd.md", "pydyn.md", "pygas.build", "bias.validate", "gpumd.sampling",
            "pydyn.sampling", "nep.train", "nep.eval", "nep.analyze", "hotpp.train", "hotpp.eval",
@@ -238,8 +238,11 @@ class Adapter:
             if set(assets) != {"run.py"} or set(p) != {"installation_case"} or p["installation_case"] not in INSTALLATION_CHECKS:
                 raise ValueError("Only shipped worker/reference installation cases are accepted")
             return [self.executable(environment, "python"), "run.py"]
-        from studio_worker.tools.derivative_selection import validate_controls
-        validate_controls(p,engine)
+        # An explicit OPES derivative request is an unsupported requested operation.
+        # Other numerical-check controls are interpreted by validate(), outside execution.
+        if p.get("mode") == "opes":
+            from studio_worker.tools.derivative_selection import validate_controls
+            validate_controls(p, engine)
         if engine.endswith(".sampling"):
             walkers = p.get("sampling", {}).get("walkers", p.get("walkers", 1))
             if type(walkers) is not int or walkers != 1:
@@ -394,8 +397,7 @@ class Adapter:
         p, directory = spec.get("parameters", {}), Path(directory)
         if self.engine in HOTHAM_PREDICTION_MODES:
             return {**self.hotham_mode_contract(environment, directory), "native_runtime": runtime}
-        if not execution_only:
-            self.input_contract(spec,directory)
+        self.input_contract(spec,directory)
         if self.engine == "installation.check":
             self.prepare(spec, environment)
             return {"status": "passed", "scientific_status": "not_run", "scope": "Fixed installation input contract; actual worker/reference run pending; not a PyDyn check"}
@@ -423,11 +425,12 @@ class Adapter:
                     if p.get('output_file') not in io.get('outputs',[]):raise ValueError('Declared build output differs from the actual generated source')
                     if any(name.endswith('.pt2') for name in io.get('outputs',[])):raise ValueError('AOTI needs explicit dual export and target-toolchain preflight')
                 if not registered or Path(registered).resolve()!=Path(source["root"]).resolve():raise ValueError("Generated CV source differs from registered pyGAS environment; register the intended source explicitly")
-                if digest(Path(registered)/"base/colvar.py")!=source["colvar_sha256"]:raise ValueError("pyGAS source changed after graph rendering; regenerate and review")
+                from studio_worker.tools.pygas_sources import execution_manifest_path,source_path
+                root=Path(registered).resolve()
+                if digest(contained(root/source_path(root,"base/colvar.py"),[root]))!=source["colvar_sha256"]:raise ValueError("pyGAS source changed after graph rendering; regenerate and review")
                 for relative,expected in source.get("files",{}).items():
-                    import re
-                    if not re.fullmatch(r"(?:base/[A-Za-z0-9_]+|tools/(?:graph_workflow|cv_bias_gui_server))\.py",relative):raise ValueError("Invalid generated source manifest")
-                    if digest(Path(registered)/relative)!=expected:raise ValueError("pyGAS source changed after graph rendering; regenerate and review")
+                    if not execution_manifest_path(relative):raise ValueError("Invalid generated source manifest")
+                    if digest(contained(root/relative,[root]))!=expected:raise ValueError("pyGAS source changed after graph rendering; regenerate and review")
         if self.engine == "gpumd.neb":
             report = run_json(self.executable(environment,"python"),SCIENTIFIC,"neb",
                 {"directory":str(directory),"inputs":list(spec["inputs"]),"declared":p.get("neb")},
@@ -505,6 +508,33 @@ class Adapter:
             return {"status": "passed", "native_runtime": runtime, "runtime_imports": imports,
                     "scientific_status": "not_run", "scope": "input/executable and required PyDyn import contracts; scientific run pending"}
         return {"status": "passed", "native_runtime":runtime, "scientific_status":"not_run", "scope": "input/executable contract; scientific run pending"}
+
+    def execution_check(self, spec, environment, directory, *, observed=None, validation=None):
+        # Compile an actual copied Python driver with the registered target interpreter.
+        # This checks syntax and never imports or executes user code.
+        command = spec.get("command", [])
+        args = command[1:]
+        if args[:1] == ["-I"]:
+            args = args[1:]
+        if (args and command[0] == environment.get("executables", {}).get("python") and
+                args[0].endswith(".py") and args[0] in spec["inputs"]):
+            source = str(Path(directory) / args[0])
+            compile_only = "import sys; from pathlib import Path; p=Path(sys.argv[1]); compile(p.read_bytes(), str(p), 'exec', dont_inherit=True)"
+            result = subprocess.run([command[0], "-I", "-S", "-c", compile_only, source],
+                                    env=process_env(environment), capture_output=True, text=True, timeout=30)
+            if result.returncode:
+                raise ValueError("Python driver cannot compile on this target: " + args[0] + "\n" + result.stderr[-3000:])
+        # Only this allocation's fresh complete validation can prove a serialized artifact.
+        if self.engine == "pydyn.md":
+            observed = self.probe(environment) if observed is None else observed
+            return {**self.pydyn_import_contract(environment, observed), "provenance": observed}
+        artifact = self.engine.endswith("sampling") or self.engine == "bias.validate"
+        if artifact and (validation or {}).get("artifact_status") == "passed":
+            return validation
+        report = self.validate(spec, environment, directory, probe_report=observed, execution_only=True)
+        if report.get("status") != "passed" or artifact and report.get("artifact_status") != "passed":
+            raise ValueError(report.get("message") or "Target execution prerequisites were not confirmed")
+        return report
 
     def launch(self, command, **kwargs):
         return subprocess.Popen(command, **kwargs)

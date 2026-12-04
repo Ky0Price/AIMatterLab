@@ -2,7 +2,7 @@
 import hashlib
 import shutil
 from pathlib import Path
-from studio_worker.infrastructure.util import leaf, contained, digest
+from studio_worker.infrastructure.util import leaf, contained, digest, publish_new_file, stable_file_snapshot
 from studio_worker.tools.engine_contracts import CONTRACTS
 
 def ensure(service, data):
@@ -48,7 +48,15 @@ def ensure(service, data):
   if not target.exists():shutil.copyfile(path,target)
   if digest(target)!=sha:raise ValueError('Imported structure hash mismatch')
   imported.append({'source':str(path),'path':str(target),'sha256':sha,'status':'passed','scope':'Copied explicit user input; scientific validation not yet performed'})
-  service.store.put('artifact',{'id':'import-'+project['id']+'-'+sha[:16],'project_id':project['id'],'name':target.name,'path':str(target),'kind':'structure' if structure else 'input','sha256':sha,'size':target.stat().st_size,'metadata':{'source':str(path),'validation':{'status':'not_run','scope':'Explicit user file copied; scientific/format validation not yet run'}}})
+  prefix='import-'+project['id']+'-'
+  legacy_id=prefix+sha[:16]
+  identifier=prefix+hashlib.sha256((target.name+'\0'+sha).encode('utf-8')).hexdigest()
+  with service.store.lock:
+   # Existing selections retain their ID. A different name with the same bytes is another asset.
+   previous=service.store.get('artifact',legacy_id,default=None)
+   if previous and previous.get('project_id')==project['id'] and previous.get('path')==str(target) and previous.get('sha256')==sha:
+    identifier=legacy_id
+   service.store.put('artifact',{'id':identifier,'project_id':project['id'],'name':target.name,'path':str(target),'kind':'structure' if structure else 'input','sha256':sha,'size':target.stat().st_size,'metadata':{'source':str(path),'validation':{'status':'not_run','scope':'Explicit user file copied; scientific/format validation not yet run'}}})
  environments=[e for e in service.store.list('environment') if e['id'] in project['policy']['environments'] and e.get('executables',{}).get('python')]
  environments.sort(key=lambda e:(not any(w in (e['id']+' '+e['name']).lower() for w in ('authoring','编写')),not bool(e.get('repositories',{}).get('pygas')),e['id']))
  assets=[a for a in service.store.list('artifact') if a.get('project_id')==project['id']]
@@ -57,6 +65,25 @@ def ensure(service, data):
   if len(inputs)>=64:break
   if p.is_file() and not p.is_symlink() and len(p.relative_to(root).parts)<=4 and p.resolve().is_relative_to(root.resolve()):inputs.append({'path':str(p),'name':str(p.relative_to(root)),'size':p.stat().st_size})
  return {'engine_contracts':CONTRACTS,'inputs':inputs,'project':project,'input_root':str(root),'environment_id':environments[0]['id'] if environments else None,'environments':[{'id':e['id'],'name':e['name'],'repositories':e.get('repositories',{}),'runtime_validation':'not_run'} for e in environments],'imports':imported,'assets':[{'id':a['id'],'path':a['path'],'kind':a['kind'],'name':a['name']} for a in assets],'execution_authorized':False if project.get('authoring_only') else None}
+
+def _copy_adopted_file(source, destination, checksum):
+    if not destination.exists() and not destination.is_symlink():
+        def write_copy(output):
+            with source.open('rb') as input_file:
+                shutil.copyfileobj(input_file, output)
+
+        def verify_copy(staged):
+            if digest(staged) != checksum:
+                raise ValueError('Draft input changed during adoption')
+            if destination.parent.resolve() != destination.parent:
+                raise ValueError('The target project input directory changed during adoption')
+
+        if publish_new_file(destination, write_copy, validate=verify_copy):
+            return
+    if (destination.is_symlink() or not destination.is_file() or
+            stable_file_snapshot(destination)['sha256'] != checksum):
+        raise ValueError('Existing adopted input differs; its contents were preserved')
+
 
 def adopt(service,data):
  source=service.store.get('project',data['source_project_id']);target=service.store.get('project',data['target_project_id'])
@@ -69,11 +96,12 @@ def adopt(service,data):
   try:file=contained(file,[root])
   except (ValueError,PermissionError):mapping[value]=value;continue # Target authorization still applies during prepare.
   if not file.is_file() or file.is_symlink():raise ValueError('Regular draft input required')
-  sha=digest(file);folder=contained(service.root/'projects'/target['id']/'inputs'/('adopt-'+sha[:24]),[service.root]);folder.mkdir(parents=True,exist_ok=True)
-  dest=contained(folder/leaf(file.name),[folder])
+  sha=stable_file_snapshot(file)['sha256'];folder=service.root/'projects'/target['id']/'inputs'/('adopt-'+sha[:24])
+  if contained(folder,[service.root])!=folder:raise ValueError('The target project input directory must not be a symbolic link')
+  folder.mkdir(parents=True,exist_ok=True)
+  dest=folder/leaf(file.name)
   from studio_worker.workspace.private_lineage import propagate
   propagate(service,[str(file)],target['id'])
-  shutil.copyfile(file,dest)
-  if digest(dest)!=sha:raise ValueError('Adopted input changed')
+  _copy_adopted_file(file,dest,sha)
   mapping[value]=str(dest)
  return {'paths':mapping,'scope':'Desktop input copy only; target authorization and submission gates unchanged'}

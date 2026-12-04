@@ -7,6 +7,17 @@ import {groupRecord,toolWorkflowsHarness} from '../helpers/tool-workflows-compon
 import fixture from '../fixtures/workflow-roadmap.json' with {type:'json'};
 
 const {layoutRoadmap,layoutFrozenGroup,legacyRoadmap}=workflowExperienceEnvironment().load('frontend/features/workflows/roadmap-layout.ts');
+test('tool evidence distinguishes registered activation, native readiness and an observed failure of the same snapshot',()=>{
+ const {stepEvidence,evidenceLabel}=workflowExperienceEnvironment().load('frontend/features/workflows/roadmap-tool-evidence.ts');
+ const digest='a'.repeat(64),preview={snapshot_sha256:digest,snapshot:{task_id:'task',steps:[
+  {id:'native',entry:{kind:'native_adapter'}},{id:'tested',entry:{kind:'resource_tool',activation_id:'activation'}}]}};
+ const failed={id:'run',task_id:'task',snapshot_sha256:digest,nodes:{native:{status:'failed',reason:'loader unavailable'}}};
+ const independent=stepEvidence(preview,[{...failed,snapshot_sha256:'b'.repeat(64)}]);
+ assert.equal(evidenceLabel(independent.native),'可派发 · 待检查');assert.equal(evidenceLabel(independent.tested),'已实测 · 可派发');
+ const actual=stepEvidence(preview,[failed]);assert.equal(actual.native.status,'unchecked');assert.equal(actual.native.reason,'loader unavailable');
+ assert.equal(actual.tested.activation,'activation');
+ assert.deepEqual(stepEvidence({task_id:'task',missing_tools:[],verified_steps:[{step_id:'invalid',verification_sha256:'unverified'}]}),{});
+});
 test('frozen group bindings use compiled ports and final product aliases',()=>{
  const group=compileToolGroup(groupDefinition(),()=>({version:packageVersion,manifest:toolDefinition()}));
  const drawing=layoutFrozenGroup(group),second=drawing.nodes.find(node=>node.key==='step:second');
@@ -14,11 +25,24 @@ test('frozen group bindings use compiled ports and final product aliases',()=>{
  assert(second.notes.includes(packageVersion));assert.equal(drawing.nodes.find(node=>node.kind==='output').label,'final');
  assert.deepEqual(drawing.findings,[]);
 });
-test('ordering-only frozen CPU reference edges remain ordering notes',()=>{
+test('ordering-only frozen CPU reference edges have a distinct connection and prerequisite note',()=>{
  const graph=layoutFrozenGroup(groupRecord().compiled);
  assert.equal(graph.nodes.filter(node=>node.kind==='step').length,2);
- assert.equal(graph.edges.length,1);assert.equal(graph.edges[0].from,'step:step-2');
+ assert.deepEqual(graph.edges.map(({from,to,kind})=>[from,to,kind]),[
+  ['step:step-2','output:r1','data'],['step:step-1','step:step-2','order']]);
  assert(graph.nodes.find(node=>node.key==='step:step-2').notes.some(note=>note.includes('step-1')));
+});
+
+test('component roles do not affect precedence or create resource handoffs',()=>{
+ const plan=structuredClone(fixture),md=plan.steps.find(step=>step.id==='md');
+ delete md.runtime;delete md.runtime_labels;
+ md.components=[{id:'nep',role:'potential',label:'NEP model'}];
+ plan.steps.push({id:'precheck',tool:'example.check',label:'Precheck',inputs:[],outputs:[]});
+ md.depends_on=['precheck'];
+ const graph=layoutRoadmap(plan,{}),node=graph.nodes.find(item=>item.key==='step:md');
+ assert.equal(node.column,2);assert.equal(node.components[0].role,'potential');
+ assert(graph.edges.some(edge=>edge.kind==='order'&&edge.from==='step:precheck'&&edge.to===node.key));
+ assert(!graph.handoffs.some(handoff=>handoff.from==='step:precheck'));
 });
 test('explicit selection offers exactly the inspected frozen group and disconnect clears the preview',async()=>{
  const views=[],h=toolWorkflowsHarness({properties:{onFrozenGroup:value=>views.push(value)}});

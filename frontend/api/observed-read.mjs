@@ -15,18 +15,20 @@ export class ObservedRead {
   if(this.disposed||!this.state.connected)return Promise.resolve();
   if(this.flight)return this.flight.promise;
   this.clearTimer();const epoch=this.epoch,flight={promise:null};this.flight=flight;
-  this.emit({pending:true,...manual?{failures:0,paused:false}:{}});
-  flight.promise=Promise.resolve().then(()=>this.read()).then(value=>{
-   if(this.disposed||epoch!==this.epoch)return;
+  const current=()=>!this.disposed&&epoch===this.epoch&&this.flight===flight;
+  flight.promise=Promise.resolve().then(()=>current()?this.read():undefined).then(value=>{
+   if(!current())return;
    this.emit({value,observedAt:this.now(),error:null,failures:0,paused:false});
   },error=>{
-   if(this.disposed||epoch!==this.epoch)return;
+   if(!current())return;
    const failures=this.state.failures+1;this.emit({error:String(error?.message||error),failures,paused:failures>=this.maxFailures});
   }).finally(()=>{
-   if(this.disposed||epoch!==this.epoch||this.flight!==flight)return;
+   if(!current())return;
    this.flight=null;this.emit({pending:false});
-   if(this.state.connected&&!this.state.paused)this.timer=this.schedule(()=>{this.timer=null;void this.refresh(false);},this.delay*Math.min(4,2**this.state.failures));
+   if(!this.disposed&&epoch===this.epoch&&!this.flight&&this.state.connected&&!this.state.paused)
+    this.timer=this.schedule(()=>{this.timer=null;void this.refresh(false);},this.delay*Math.min(4,2**this.state.failures));
   });
+  this.emit({pending:true,...manual?{failures:0,paused:false}:{}});
   return flight.promise;
  }
  dispose(){this.disposed=true;this.epoch++;this.clearTimer();this.flight=null;}

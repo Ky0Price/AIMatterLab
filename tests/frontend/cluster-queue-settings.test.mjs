@@ -1,4 +1,4 @@
-import {fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
+import {fixtureStateHooks,fixtureControlModule} from '../helpers/frontend-component-loader.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,7 +13,8 @@ function fixture({override,approved=false,legacy=false,missingPaid=false,paidOve
  if(missingPaid)delete policy.paid;if(paidOverride!==undefined)policy.paid=paidOverride;
  const project={id:'project',name:'Project',policy:{engines:['pydyn.md'],gpus:[0],input_roots:['/owned'],environments:['env'],max_seconds:40,max_concurrent:1,clusters:['other'],cluster_queue_policies:{other:{preserved:true},cluster:policy}}};
  let latest=structuredClone(project);latest.policy.newer_field='preserve newest';
- const useState=initial=>{const i=index++;if(!(i in hooks))hooks[i]={value:typeof initial==='function'?initial():initial};return [hooks[i].value,v=>{hooks[i].value=typeof v==='function'?v(hooks[i].value):v;dirty=true;}];},useRef=initial=>{const i=index++;return hooks[i]??(hooks[i]={current:initial});},useEffect=(fn,deps)=>{const i=index++,old=hooks[i];if(!old||deps.some((v,j)=>v!==old.deps[j])){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
+ const {useState,useRef}=fixtureStateHooks(hooks,()=>index++,()=>{dirty=true;}, {notifyUnchanged:true});
+ const useEffect=(fn,deps)=>{const i=index++,old=hooks[i];if(!old||deps.some((v,j)=>v!==old.deps[j])){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
  const api=async(method,path,data)=>{calls.push({method,path,data:structuredClone(data)});const intercepted=override?.(method,path,data);if(intercepted!==undefined)return intercepted;if(path==='/api/environments')return [{id:'env',name:'Registered environment',...target('a').environment}];if(path==='/api/engines')return ['pydyn.md','gpumd.md'];if(path==='/api/projects'&&method==='GET')return structuredClone([latest]);if(path==='/api/cluster/profile')return structuredClone(profile);if(path==='/api/projects'&&method==='POST'){latest=structuredClone(data);return latest;}throw Error('Unexpected route '+path);};
  const field=({children,error})=>({type:'div',props:{children:[children({'aria-describedby':error?'field-error':undefined}),error]}});
  const jsx=(type,props)=>type===field?field(props):({type,props}),module={exports:{}};
@@ -27,6 +28,21 @@ function fixture({override,approved=false,legacy=false,missingPaid=false,paidOve
  function unmount(){disposed=true;for(const h of hooks)h?.cleanup?.();}
  render();return {render,find,id,flush,unmount,calls,agents,errors,validity,toasts,writes,profile,project,readPolicy:()=>module.exports.queuePolicy(profile,project),get props(){return props;}};
 }
+test('an open queue editor cannot restore access another desktop has revoked',async()=>{
+ let authoritative;
+ const h=fixture({approved:true,override:(method,path)=>method==='GET'&&path==='/api/projects'?[authoritative]:undefined});
+ try{
+  authoritative=structuredClone(h.project);
+  const remotePolicy=authoritative.policy.cluster_queue_policies.cluster;
+  remotePolicy.allowed_target_ids=[];remotePolicy.new_submission_order=[];
+  await h.flush();
+  h.id('queue-policy-approve').props.onClick();
+  await h.flush();
+  assert.equal(h.writes().length,0);
+  assert.match(h.errors.join(' '),/最新授权/);
+ }finally{h.unmount();}
+});
+
 test('detected queue fills an unknown, unapproved draft with registered environment, never saves',async()=>{
  const h=fixture();await h.flush();h.find(n=>n.type==="../compute/QueueChoices").props.onChange('detected-only');await h.flush();const added=h.props.profile.queue_targets.at(-1);assert.equal(added.queue,'detected-only');assert.equal(added.usage_class,'unknown');assert.deepEqual(added.environment,h.profile.environment);assert.equal(added.activation,h.profile.activation);assert.equal(added.engines.length,0);assert.equal(h.writes().length,0);assert.equal(h.validity.at(-1),false);assert.equal(h.id('queue-policy-approve').props.disabled,true);h.unmount();
 });

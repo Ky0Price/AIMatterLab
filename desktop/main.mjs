@@ -17,6 +17,8 @@ import {electronUpdateFetch} from './platform/update-http.mjs';
 import {createCliRuntimeManager,migrateBundledCliPaths} from './platform/cli-runtimes.mjs';
 import {cliRuntimeRequest} from '../contracts/agent/cli-runtime.mjs';
 import {createPerformanceTimeline} from './platform/performance.mjs';
+import {createFrontendErrorRecorder} from './platform/frontend-error-log.mjs';
+import {createFrontendFsmProfile} from './platform/frontend-fsm-profile.mjs';
 import {clusterDownloadRequest} from '../contracts/compute/cluster-download.mjs';
 import {installedWorkspace,studioProfileRoot,workspaceSessionDirectory} from './platform/studio-profile.mjs';
 import {createSetupGuide} from './platform/setup-guide.mjs';
@@ -61,6 +63,8 @@ import {createToolWorkflowController,registerToolWorkflowRoutes} from '../backen
 import {createRoadmapController} from '../backend/main/workspace/roadmap-execution.mjs';
 import {createRoadmapNotifications} from '../backend/main/workspace/roadmap-notifications.mjs';
 import {softwareDocDefinitions,softwareDocs as lookupSoftwareDocs} from '../backend/main/tools/public-software-docs.mjs';
+import {bundledFrontendFsm,lookupUserInterfaceGuide,userInterfaceGuideDefinition} from '../agent/context/user-interface-guide.mjs';
+import {createFrontendFsmTools} from '../agent/tools/frontend-fsm.mjs';
 import {readReleaseToolSources} from '../agent/skills/release-tool-catalog.mjs';
 import {toolGuidanceTarget} from '../backend/main/compute/tool-guidance-target.mjs';
 import {explicitSetupStage} from '../agent/skills/explicit-setup-stage.mjs';
@@ -69,6 +73,7 @@ import {createComputeConnection,installedWslDistributions} from '../backend/main
 import {customCvNumericDialog,referenceImportDialog} from "./platform/dialogs/custom-cv-dialog.mjs";
 import {registerTaskStage} from "../backend/main/workspace/task-stage-ipc.mjs";
 import {localReviewDialog} from "./platform/dialogs/local-review-dialog.mjs";
+import {toolInstallDialog} from "./platform/dialogs/tool-install-dialog.mjs";
 import {registerCalculationReview} from "../backend/main/workspace/task-consumer-ipc.mjs";
 import {consumerReviewDialog} from "./platform/dialogs/consumer-review-dialog.mjs";
 
@@ -84,7 +89,7 @@ import {createServiceHandoff} from '../agent/sessions/service-handoff.mjs';
 import {createTaskCustomCv} from "../backend/main/workspace/task-custom-cv.mjs";
 import {currentPairTool,readCurrentPair} from "../agent/tools/current-pair-tool.mjs";
 import {importTaskAsset} from "../backend/main/workspace/task-asset-import.mjs";
-import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, safeStorage, net, screen, nativeImage, session } from 'electron';
+import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, safeStorage, net, screen, nativeImage, session, clipboard } from 'electron';
 
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -126,7 +131,8 @@ import {registerConversationHistory} from './platform/conversation-history-route
 import {providerId} from '../agent/providers/contracts.mjs';
 import { WorkerClient } from "../agent/tools/worker-client.mjs";
 import {readWorkerStatus} from '../backend/main/compute/worker-status.mjs';
-import {bindBundledWorkerRuntimeId,taskForRecordIndex} from "../backend/main/compute/worker-service-version.mjs";
+import {executionNotStartedPrefix} from '../contracts/compute/run-operation-receipt.mjs';
+import {bindBundledWorkerRuntimeId,taskForRecordIndex,requestClusterDetailFromSource,isClusterRunAction,requestClusterActionFromSource,isLocalRunRequest,requestLocalRunFromSource} from "../backend/main/compute/worker-service-version.mjs";
 import {restoreTaskWorker} from '../backend/main/compute/worker-restore.mjs';
 import {updateDraftWorker} from '../backend/main/workspace/update-draft-worker.mjs';
 import {createBaseWorkspace,baseWorkspaceTool} from '../backend/main/workspace/base-workspace.mjs';
@@ -142,6 +148,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here,'..');
 const toolSourceCatalog=app.isPackaged?path.join(process.resourcesPath,'tool-sources.json'):path.join(root,'installation','tool-sources.json');
 const softwareDocs=(name,args)=>lookupSoftwareDocs(name,args,undefined,toolSourceCatalog);
+const userInterfaceGuide={definition:userInterfaceGuideDefinition,lookup:lookupUserInterfaceGuide};
 let releaseToolSources=[];
 try{releaseToolSources=readReleaseToolSources(toolSourceCatalog);}catch{ /* The public catalog reports an unavailable release file. */ }
 if(process.platform==='win32'&&app.isPackaged)app.setAppUserModelId('science.gpusampling.studio');
@@ -199,7 +206,7 @@ const subscriptionRuntime=createCodexSubscriptionRuntime({root:codexRoot,runtime
  onEnvPrompt:prompt=>emit('studio:event',{method:'studio/codexEnvImport',params:{prompt}})});
 const createCodex=(host=createCodexSubscriptionRuntime({root:codexRoot,runtime:codexRuntime,sharedEnvImport:subscriptionRuntime.envImport}))=>
   new CodexBridge({strictIsolation:true,isolationRoot:codexRoot,host,approvalMode:()=>agentApprovalMode(settings)});
-const codex=createCodex(subscriptionRuntime), worker = new WorkerClient({host:computeRuntime,resourceSource:workerSource});
+const codex=createCodex(subscriptionRuntime), worker = new WorkerClient({host:computeRuntime,resourceSource:workerSource,userInterfaceGuide});
 bindBundledWorkerRuntimeId(worker,workerSource);
 const resourceRouting=createAgentResourceRouting({worker,terminal:()=>terminalMcp,resource:()=>computeResource,sharedTerminal:()=>sharedTerminal,agents:()=>agents,service:()=>sshService,managed:()=>managedResources,taskSource:scope=>taskWorkerSource(taskRecords?.bound(scope.provider,scope.threadId))});
 const previousSkillRoot=path.join(app.getPath('userData'),'project-skills');
@@ -224,7 +231,26 @@ function trusted(event) {
   if(!window || event.sender.id!==window.webContents.id || event.senderFrame?.parent ||
       event.senderFrame?.url!==window.webContents.getURL()) throw new Error('Untrusted IPC sender');
 }
+// Private preload channel. The renderer has no callable clipboard-reading API.
+/** @param {Electron.IpcMainInvokeEvent} event @returns {Promise<string|null>} */
+async function readTerminalPasteText(event) {
+  trusted(event);
+  if (shuttingDown || !window.isFocused()) return null;
+  return clipboard.readText();
+}
+ipcMain.handle('terminal:pasteText',readTerminalPasteText);
+/** @param {Electron.IpcMainInvokeEvent} event @returns {boolean} */
+function pasteIntoComposer(event) {
+  trusted(event);
+  const {sender,senderFrame}=event;
+  if (shuttingDown || window.isDestroyed() || sender.isDestroyed() || !window.isFocused() || !sender.isFocused() || !senderFrame ||
+      sender.focusedFrame?.frameToken!==senderFrame.frameToken) return false;
+  sender.paste();
+  return true;
+}
+ipcMain.handle('composer:paste',pasteIntoComposer);
 function handle(name, fn) { ipcMain.handle('studio:'+name,async(event,data) => { if(shuttingDown||!window||window.isDestroyed()||window.webContents.isDestroyed()||event.sender.isDestroyed())return null;trusted(event); try{return await fn(data||{},event);}catch(error){if(shuttingDown)return null;throw error;} }); }
+handle('diagnostics.frontendError',createFrontendErrorRecorder({profileDirectory:app.getPath('userData'),appVersion:app.getVersion()}));
 function updateAction(action) {
   return request=>{
     if(!request||typeof request!=='object'||Array.isArray(request)||Object.keys(request).length)throw Error('Update actions take no arguments');
@@ -250,6 +276,14 @@ performanceTimeline.mark('desktop-initialize');
 const profileDirectory=app.getPath('userData'),catalogRoot=path.join(profileDirectory,'studio');
 const existingProfile=fs.existsSync(path.join(catalogRoot,'catalog.sqlite'));
 catalog = new Catalog(catalogRoot);
+let frontendFsmProfile;
+const frontendFsm=()=>frontendFsmProfile??=createFrontendFsmProfile({catalog,base:bundledFrontendFsm(),
+ notify:params=>emit('studio:event',{method:'studio/frontendFsmChanged',params})});
+handle('frontendFsm.read',value=>frontendFsm().read(value));
+handle('frontendFsm.edit',value=>frontendFsm().edit(value));
+handle('frontendFsm.activate',value=>frontendFsm().activate(value));
+const frontendFsmTools=createFrontendFsmTools({profile:frontendFsm,humanTurn:scope=>agents.turnOrigin(scope.provider,scope.threadId)==='human'&&
+ !!agents.activeTurn(scope.provider,scope.threadId)});
 const userPermissions=createUserPermissions({catalog,desktopRoot:app.isPackaged?path.dirname(process.execPath):root,
  changed:params=>emit('studio:event',{method:'studio/conversationApprovalChanged',params})});
 const chatAttachments=createChatAttachments({catalog,deleted:(provider,threadId)=>taskRecords.deleted(provider,threadId)});
@@ -259,7 +293,8 @@ resourceActivity=createConversationActivity({catalog});projectTerminalAccess=man
 const explicitProfile=Boolean(process.env.STUDIO_PROFILE_DIR)||verifying;
 setupGuide=createSetupGuide({catalog,existingProfile,directory:explicitProfile?profileDirectory:path.dirname(profileDirectory),directoryKind:explicitProfile?'profile':'workspace',openDirectory:directory=>shell.openPath(directory)});
 const savedSettings=catalog.get('settings','main');
-const firstLanguage=!existingProfile&&!verifying ? {language:/^zh\b/i.test(app.getPreferredSystemLanguages()[0]||app.getLocale())?'zh-CN':'en'} : {};
+const firstUseLanguage=()=>/^zh\b/i.test(app.getPreferredSystemLanguages()[0]||app.getLocale())?'zh-CN':'en';
+const firstLanguage=!existingProfile&&!verifying ? {language:firstUseLanguage()} : {};
 settings = { ...defaults, ...firstLanguage, codexPath:findCodex(),kimiPath:'',qwenPath:'', ...savedSettings };
 if(!savedSettings&&firstLanguage.language)catalog.put('settings','main',firstLanguage);
 if(workspace){
@@ -348,7 +383,10 @@ handle('materials.status',()=>materials.status());
 handle('materials.key',({apiKey,remove=false})=>remove?materials.clear():materials.save(apiKey));
 handle('materials.search',({query})=>materials.search(query));
 handle('materials.import',value=>materials.import(value));
-taskRecords=new TaskRecords(catalog,event=>emit('studio:event',event));
+taskRecords=new TaskRecords(catalog,event=>emit('studio:event',event),{
+ computeState:owner=>managedWorkbench?.conversationComputeState(owner)??{},
+ pendingItems:(provider,threadId)=>chatActivity.pendingFor(provider,threadId),
+});
 const titleReviews=new ConversationTitleReviews(taskRecords,(text,{provider,threadId})=>{
  const bridge=agents.bridge(provider,threadId);
  return bridge?.cleanValue?.(text)??bridge?.clean?.(text)??redactTranscriptText(text,bridge?.transcriptSecrets);
@@ -366,7 +404,7 @@ toolGroups=createToolGroupRecords({catalog,packages:toolPackages});
 toolConfigurations=createToolConfigurationController({catalog,packages:toolPackages,worker,getSettings:()=>settings,current:()=>workflowContext.current(),
  getResourceIdentity:provider=>({kind:agents.bridgeWorkers.get(provider)?.transport==='desktop-terminal'?'terminal':'worker'}),
  currentTarget:()=>{const owner=workflowContext.current();return owner?.taskId?toolGuidanceTarget(taskRecords.read(owner.taskId)):null;},getProvider:()=>agents.active,getLease:skillGuidanceLease,assertIdle:assertIdleAgent,toWorkerPath:linuxPath,
- confirm:async(plan,event)=>{trusted(event);const result=await dialog.showMessageBox(window,{type:'question',buttons:settings.language==='en'?['Cancel','Install and test']:['取消','安装并测试'],defaultId:0,cancelId:0,message:settings.language==='en'?'Install and test this tool?':'安装并测试这个工具？',detail:[plan.package_id,'CPU worker engineering reference',plan.target.project_id,plan.target.environment_id,plan.installed_prefix,String(plan.tests.length)+' tests'].join('\n')});trusted(event);return result.response===1;}
+ confirm:async(plan,event)=>{trusted(event);const result=await dialog.showMessageBox(window,toolInstallDialog(plan,settings.language));trusted(event);return result.response===1;}
 });
 resolveSkillGuidance=scope=>toolConfigurations.resolveGuidance(scope);
 registerToolDefinitionRoutes({handle,packages:toolPackages,groups:toolGroups,choosePackageDirectory:async()=>{const value=await dialog.showOpenDialog(window,{properties:['openDirectory']});return value.canceled?null:value.filePaths[0];}});
@@ -385,14 +423,16 @@ const roadmapExecutions=createRoadmapController({worker,catalog,groups:toolGroup
   const result=await dialog.showMessageBox(window,{type:'question',buttons:en?['Cancel','Freeze and run']:['取消','冻结并执行'],defaultId:0,cancelId:0,
    message:en?'Run the reviewed workflow?':'按照已核对的流程执行？',detail:[snapshot.name,snapshot.original_request,snapshot.target.project_id+' / '+(snapshot.target.cluster_id||snapshot.target.environment_id),
     ...snapshot.workspace?.choice==='session'?[snapshot.workspace.root]:[],
-    snapshot.steps.map(node=>node.label+' ('+node.tool+')').join(' → '),...snapshot.goals.map(goal=>goal.label+' · '+(goal.requirements||[]).join(' / ')),review.snapshot_sha256].join('\n')});
+    ...snapshot.steps.map(node=>node.id+' · '+node.label+' ('+node.tool+')'+(node.depends_on?.length?' · '+(en?'Prerequisite steps':'先决步骤')+' '+node.depends_on.join(', '):'')),
+    ...snapshot.goals.map(goal=>goal.label+' · '+(goal.requirements||[]).join(' / ')),review.snapshot_sha256].join('\n')});
   trusted(event);return result.response===1;
  }});
-for(const action of ['preview','confirm','list','snapshot'])handle('task.roadmap.'+action,(data,event)=>roadmapExecutions[action](data,event));
+for(const action of ['preview','confirm','list','snapshot','evidence'])handle('task.roadmap.'+action,(data,event)=>roadmapExecutions[action](data,event));
 const lastCompute=catalog.get('worker-binding','last-explicit');
 const computeProfiles=createComputeProfiles({catalog,guideRoot:path.join(app.getPath('userData'),'ssh-service-environments'),initialWsl:lastCompute?.kind!=='ssh'&&validExplicitBinding(lastCompute,settings)?{distribution:lastCompute.distribution,root:lastCompute.root,port:lastCompute.port,intent:lastCompute.intent||'standard'}:undefined});
 for(const profile of computeProfiles.list())resourceActivity.style(profile);
-const serviceRegistration=createSshServiceRegistration({catalog,profiles:computeProfiles,legacyBinding:()=>catalog.get('worker-binding','last-explicit')});
+const serviceRegistration=createSshServiceRegistration({catalog,profiles:computeProfiles,legacyBinding:()=>catalog.get('worker-binding','last-explicit'),
+ resolveHistoricalWorkspace:proof=>resourceWorkspace.resolveHistoricalWorkspace(proof)});
 handle('compute.profiles.list',value=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length)throw Error('Invalid connection listing');return {profiles:computeProfiles.list(),serviceRegistrations:serviceRegistration.list().map(({profileId,profileVersion,status})=>({profileId,profileVersion,status})),inUseProfileIds:[...new Set([...(sharedTerminal?.inUseProfileIds()||[]),...(managedResources?.snapshot().filter(row=>row.kind==='ssh').map(row=>row.profileId)||[])])],...worker.connection&&!worker.connecting&&!worker.restoring&&worker.identity&&worker.identity.kind!=='ssh'&&worker.connectionTarget?{activeLocal:{distribution:worker.identity.distribution,root:worker.identity.root,requestedRoot:worker.connectionTarget.requestedRoot,port:worker.connectionTarget.port}}:{},defaults:{distribution:settings.distribution,root:settings.workerRoot,port:settings.workerPort,ssh_client:process.platform==='win32'?path.join(process.env.SystemRoot||'C:\\Windows','System32','OpenSSH','ssh.exe'):'/usr/bin/ssh'}};});
 handle('compute.profiles.read',value=>computeProfiles.read(value));
 function selectedSshBinding(profile){const owner=workflowContext.current(),task=owner?.taskId?taskRecords.read(owner.taskId):null;return task?taskWorkerSource(task)?.binding:owner?.taskId?null:globalSshBindingForProfile(profile,catalog.get('worker-binding','last-explicit'));}
@@ -417,7 +457,7 @@ sharedTerminal=createSharedTerminal({worker,profiles:computeProfiles,encryption:
 // Schema 1 remains readable; selecting a real new connection archives it in a
 // versioned transition rather than discarding saved state on desktop startup.
 computeResource=createComputeResourceBinding({catalog,profiles:computeProfiles,terminal:sharedTerminal,connections:sharedTerminal.connections,current:()=>workflowContext.selectedOwner(),serviceState:connectionId=>sshService?.peek(connectionId?{connectionId}:{})});
-sshService=createSshService({worker,connections:sharedTerminal.connections,profiles:computeProfiles,resource:computeResource,registration:serviceRegistration,source:workerSource,transportSource:sshTransportSource,preferredRuntimeId:profile=>preferredSshRuntime(profile,selectedSshBinding(profile),catalog.get('ssh-runtime-preference',profile.id)),current:()=>workflowContext.current(),assertIdle:()=>{assertIdleAgent();agents.assertContextIdle();},publish:()=>{emit('studio:event',{method:'studio/sshServiceChanged',params:sshService?.peek()||{status:'disconnected'}});},onRuntimeUpdated:update=>updateDraftWorker(taskRecords,worker,update),remember:(identity,health)=>{catalog.put('worker-binding','last-explicit',{...identity,port:health.port,health,checkedAt:Date.now(),sourceIdentity:{runtimeId:health.runtimeId}});}});
+sshService=createSshService({worker,connections:sharedTerminal.connections,profiles:computeProfiles,resource:computeResource,registration:serviceRegistration,workspaceFor:(ref,guard,registered)=>resourceWorkspace.forService(ref,guard,registered),source:workerSource,transportSource:sshTransportSource,preferredRuntimeId:profile=>preferredSshRuntime(profile,selectedSshBinding(profile),catalog.get('ssh-runtime-preference',profile.id)),current:()=>workflowContext.current(),assertIdle:()=>{assertIdleAgent();agents.assertContextIdle();},publish:()=>{emit('studio:event',{method:'studio/sshServiceChanged',params:sshService?.peek()||{status:'disconnected'}});},onRuntimeUpdated:update=>updateDraftWorker(taskRecords,worker,update),remember:(identity,health)=>{catalog.put('worker-binding','last-explicit',{...identity,port:health.port,health,checkedAt:Date.now(),sourceIdentity:{runtimeId:health.runtimeId}});}});
 conversationTerminals=createConversationTerminals({terminal:sharedTerminal,service:sshService,registration:serviceRegistration,
  resource:computeResource,current:()=>workflowContext.current(),conversationName:(provider,threadId)=>taskRecords.conversation(provider,threadId)?.name,idleMinutes:()=>settings.terminalIdleMinutes,
  busy:scope=>agents.isBusy(scope.provider,scope.threadId),
@@ -486,9 +526,11 @@ handle('compute.sshService.disconnect',async value=>{conversationTerminals.servi
 handle('compute.resource.status',async value=>{const result=await computeResource.status(value);return result.kind==='ssh-connection'&&result.authentication==='verified'?{...result,canAcquireConversationTerminal:conversationTerminals.canAcquire(agents.active)}:result;});
 async function publishComputeResourceChange(before,result,preservedConnectionId){
  const after=computeResource.capture();
+ if((result.selectionId??null)!==(after.selection?.selectionId??null))throw Error('compute_resource_selection_changed');
  if(before.revision!==after.revision||JSON.stringify(before.selection)!==JSON.stringify(after.selection)){
   if(before.selection?.connectionId)conversationTerminals.detachConnection(before.selection.connectionId);
   await sshService.resourceChanged(preservedConnectionId);
+  computeResource.assertCurrent(after);
   for(const provider of ['codex','kimi','qwen','deepseek','compatible']){worker.revokeProvider(provider);terminalMcp?.revokeProvider(provider);}
  }
  emit('studio:event',{method:'studio/computeResourceChanged',params:result});
@@ -657,15 +699,16 @@ const resourceToolSetups=createResourceToolController({
 projectSkills.resolveResource=resourceToolSetups.resolveSkills;
 registerResourceToolRoutes(handle,resourceToolSetups.controller);
 const desktopAgentTools={
- tools:()=>[...managedWorkbench.desktopTools.tools(),...resourceToolSetups.tools(),conversationTitleTool],
- owns:name=>name===conversationTitleTool.name||managedWorkbench.desktopTools.owns(name)||resourceToolSetups.owns(name),
+ tools:()=>[...managedWorkbench.desktopTools.tools(),...resourceToolSetups.tools(),...frontendFsmTools.tools(),conversationTitleTool],
+ owns:name=>name===conversationTitleTool.name||managedWorkbench.desktopTools.owns(name)||resourceToolSetups.owns(name)||frontendFsmTools.owns(name),
  call:(name,args,scope,options)=>{
   if(name===conversationTitleTool.name)return titleReviews.propose(args,scope);
+  if(frontendFsmTools.owns(name))return frontendFsmTools.call(name,args,scope,options);
   return resourceToolSetups.owns(name)?resourceToolSetups.call(name,args,scope,options):managedWorkbench.desktopTools.call(name,args,scope,options);
  },
 };
 const conversationDraft=createConversationDraftTool({records:taskRecords,assertScope:scope=>workflowContext.assertScope(scope)});
-terminalMcp=new TerminalMcp({terminal:sharedTerminal,projectSkills,scientificSkills,publicDocs:{definitions:softwareDocDefinitions,call:softwareDocs},guard:()=>worker.authoringGuard,desktopTools:desktopAgentTools,
+terminalMcp=new TerminalMcp({terminal:sharedTerminal,projectSkills,scientificSkills,publicDocs:{definitions:softwareDocDefinitions,call:softwareDocs},userInterfaceGuide,guard:()=>worker.authoringGuard,desktopTools:desktopAgentTools,
  workerTools:workerToolBridge({connection:scope=>resourceRouting.scopedWorkerConnection(scope),
   conversationDraft}),runScope:runToolScope,captureScope:scope=>agents.captureToolScope(scope)});
 await terminalMcp.start();
@@ -694,7 +737,7 @@ agents.on('event',event=>{
  if(threadId&&event.method==='turn/completed')setImmediate(()=>conversationTerminals.finishDeferredService(event.provider,threadId));
 });
 registerWorkspaceTaskRoutes({
- records:taskRecords,catalog,worker,workflowContext,agents,handle,assertIdle:assertIdleAgent,authoringAuthorization,
+ records:taskRecords,catalog,worker,workflowContext,agents,handle,assertIdle:assertIdleAgent,authoringAuthorization,groups:toolGroups,
  getSettings:()=>settings,getLocalReview:()=>localReview,emit,
  chooseFile:async()=>{const value=await dialog.showOpenDialog(window,{properties:['openFile']});return value.canceled?null:value.filePaths[0];},
 });
@@ -755,6 +798,14 @@ handle('agent.bindProject',({projectId,provider})=>{providerId(provider);if(type
 handle('state',() => ({ settings, threads:catalog.list('thread'), ssh:catalog.list('ssh'), setupGuide:verifying?null:setupGuide.info() }));
 handle('onboarding.progress',request=>setupGuide.progress(request));
 handle('onboarding.openDirectory',request=>setupGuide.open(request));
+ipcMain.handle('studio:onboarding.resetPreferences',(event,request={})=>{
+ trusted(event);
+ if(shuttingDown)throw Error('Workspace is closing');
+ const result=setupGuide.resetPreferences(request,settings,{...defaults,language:firstUseLanguage()});
+ settings=result.settings;
+ workbenchTray?.menu();
+ return result;
+});
 handle('diagnostics.performance',value=>{
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid performance observation');
  if(Object.keys(value).length===0)return performanceTimeline.snapshot();
@@ -797,7 +848,27 @@ handle('compute.setup',async data=>configureCompute(data||{}));
 const computeConnection=createComputeConnection({worker,profiles:computeProfiles,records:taskRecords,catalog,settings:()=>settings,selection:()=>workflowContext.current(),selectionEpoch:()=>workflowContext.revision(),source:()=>({path:workerSource,id:worker.bundledRuntimeId}),beforeSwitch:assertLegacyWorkerIdle,bindFreshSources:bindSources,saveSettings:target=>{settings=catalog.put('settings','main',{...settings,distribution:target.distribution,workerRoot:target.workerRoot,workerPort:target.workerPort});},remember:(target,evidence)=>{const value={version:1,distribution:worker.identity?.distribution,root:worker.identity?.root,port:target.workerPort,intent:evidence.intent||'standard',settingsSignature:workerSettingsSignature(settings),checkedAt:evidence.checkedAt,...evidence.serviceVersion==='current'?{sourceIdentity:{runtimeId:worker.bundledRuntimeId}}:{}};if(!validExplicitBinding(value,settings)||worker.connection?.health?.root!==value.root||worker.connectionTarget?.port!==value.port)throw Error('Verified connection receipt changed');catalog.put('worker-binding','last-explicit',value);},onConnected:view=>{emit('studio:event',{method:'studio/workerConnected',params:{}});void managedWorkbench.publishLocal(worker,view?.profileId).catch(()=>emit('studio:event',{method:'studio/managedActivity'}));}});
 handle('compute.connection.plan',value=>computeConnection.plan(value));
 handle('compute.connection.status',value=>computeConnection.status(value));
-handle('compute.connection.connect',async value=>{assertLegacyWorkerIdle();if(computeResource.peek()){const state=typeof computeResource.status==='function'?await computeResource.status({}):null;if(!state||state.status!=='unavailable'&&state.alive!==false)throw Error('请先在连接设置明确选择本地计算资源；后台 SSH 通道会保留。');if(state.selectionId&&computeResource.peek()?.selectionId===state.selectionId){computeResource.clear({selectionId:state.selectionId});emit('studio:event',{method:'studio/computeResourceChanged'});}}await sshService.resourceChanged();return computeConnection.connect(value);});
+async function connectToLocalResource(connect) {
+ assertLegacyWorkerIdle();
+ const before=computeResource.capture();
+ if(before.selection){
+  const state=await computeResource.status({});
+  computeResource.assertCurrent(before);
+  if(state.selectionId!==before.selection.selectionId||state.status!=='unavailable'&&state.alive!==false)
+   throw Error('请先在连接设置明确选择本地计算资源；后台 SSH 通道会保留。');
+  assertLegacyWorkerIdle();
+  const cleared=computeResource.clear({selectionId:state.selectionId});
+  const local=computeResource.capture();
+  await publishComputeResourceChange(before,cleared);
+  computeResource.assertCurrent(local);
+ }else{
+  await sshService.resourceChanged();
+  computeResource.assertCurrent(before);
+ }
+ assertLegacyWorkerIdle();
+ return connect();
+}
+handle('compute.connection.connect',value=>connectToLocalResource(()=>computeConnection.connect(value)));
 handle('compute.connection.cancel',value=>computeConnection.cancel(value));
 const sshConnection=createSshConnection({worker,selection:()=>workflowContext.current(),revision:()=>workflowContext.revision(),sourceScope:request=>sshTaskSource(taskRecords,()=>workflowContext.current(),request),assertSource:request=>assertSshSource(sshTaskSource(taskRecords,()=>workflowContext.current(),request),worker),validateRunReceipt:(request,receipt)=>{const proof=sshTaskSource(taskRecords,()=>workflowContext.current(),request);assertSshSource(proof,worker);if(proof?.preparedProject&&proof.preparedProject!==receipt.projectId)throw Error('original_run_changed');},beforeStart:assertIdleAgent,observeWorker:()=>readWorkerStatus(worker,()=>settings)});
 handle('ssh.auth.plan',(value,event)=>sshConnection.plan(value,event));
@@ -811,13 +882,21 @@ handle('ssh.tunnel.plan',(value,event)=>sshConnection.tunnelPlan(value,event));
 handle('ssh.tunnel.start',(value,event)=>sshConnection.tunnelStart(value,event));
 handle('ssh.tunnel.status',(value,event)=>sshConnection.tunnelStatus(value,event));
 handle('ssh.tunnel.close',(value,event)=>sshConnection.tunnelClose(value,event));
-handle('worker.connect',async()=>{assertLegacyWorkerIdle();if(computeResource.peek()){const state=typeof computeResource.status==='function'?await computeResource.status({}):null;if(!state||state.status!=='unavailable'&&state.alive!==false)throw Error('请先在连接设置明确选择本地计算资源；后台 SSH 通道会保留。');if(state.selectionId&&computeResource.peek()?.selectionId===state.selectionId){computeResource.clear({selectionId:state.selectionId});emit('studio:event',{method:'studio/computeResourceChanged'});}}await sshService.resourceChanged();const target={...settings},result=await worker.connect(target,workerSource),receipt=explicitWorkerReceipt(worker,target);await bindSources();await rememberExplicitWorker({catalog,worker,settings:()=>settings},receipt);discoverCompute();await managedWorkbench.publishLocal(worker);emit('studio:event',{method:'studio/workerConnected',params:{}});return result;});
+handle('worker.connect',()=>connectToLocalResource(async()=>{const target={...settings},result=await worker.connect(target,workerSource),receipt=explicitWorkerReceipt(worker,target);await bindSources();await rememberExplicitWorker({catalog,worker,settings:()=>settings},receipt);discoverCompute();await managedWorkbench.publishLocal(worker);emit('studio:event',{method:'studio/workerConnected',params:{}});return result;}));
 handle('worker.status',()=>readWorkerStatus(worker,()=>settings));
 handle('worker.restore',value=>restoreTaskWorker({records:taskRecords,catalog,worker,settings:()=>settings,selection:()=>workflowContext.current(),selectionEpoch:()=>workflowContext.revision(),selectedResource:()=>computeResource.peek()},value));
 handle('task.authoring.bindWorker',value=>{assertIdleAgent();return bindLegacyAuthoringWorker({records:taskRecords,worker,selection:()=>workflowContext.current(),settings:()=>settings},value).then(taskForRecordIndex);});
-handle('worker.request',async({method,target,data,projectScope}) => {
+handle('worker.request',async({method,target,data,projectScope,expectedSourceId}) => {
   assertRendererWorkerRoute(method,target);
+  const scopedLocalRun=expectedSourceId!==undefined&&isLocalRunRequest(method,target);
+  if(expectedSourceId!==undefined){
+    if(projectScope!==undefined)throw Error('Invalid scoped worker request');
+    if(!scopedLocalRun&&!isClusterRunAction(method,target))return requestClusterDetailFromSource(worker,method,target,data,expectedSourceId);
+  }
   const route=new URL(target,'http://127.0.0.1').pathname;
+  if(method==='POST'&&worker.identity?.kind==='ssh'&&['/api/cluster/cancel','/api/cluster/revise'].includes(route)&&worker.connection?.health?.run_action_revision_schema!==1){
+   throw Error('当前远端作业服务无法核对并发取消或修订。请核对桌面与作业服务版本后重试。');
+  }
   if(projectScope!==undefined){
     const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(value);
     if(target!=='/api/projects'||!['GET','POST'].includes(method)||!projectScope||typeof projectScope!=='object'||Object.keys(projectScope).sort().join(',')!=='connectionId,profileId,profileVersion'||
@@ -833,7 +912,20 @@ handle('worker.request',async({method,target,data,projectScope}) => {
   if(method==='POST'&&route==='/api/structures/create')return createStructureWithAuthoringContext({records:taskRecords,worker,selection:()=>workflowContext.current()},data);
   if(method==='POST'&&['/api/clusters','/api/cluster/test'].includes(route)&&requiresCurrentSshWorker(route==='/api/cluster/test'?data?.connection:data))await requireCurrentSshWorker(worker,()=>readWorkerStatus(worker,()=>settings));
   if(method==='POST'&&['/api/cluster/probe','/api/cluster/browse'].includes(route)&&data?.cluster_id){const connection=worker.connection,epoch=worker.connectionEpoch,observed=await readWorkerStatus(worker,()=>settings);if(observed.status!=='connected'||observed.serviceVersion!=='current'){const profile=await worker.request('POST','/api/cluster/profile',{cluster_id:data.cluster_id});if(worker.connection!==connection||worker.connectionEpoch!==epoch||requiresCurrentSshWorker(profile))throw Error('needs_worker_update');}}
-  const result=await worker.request(method,target,data);
+  let result;
+  try{
+    result=expectedSourceId===undefined?await worker.request(method,target,data):
+      scopedLocalRun?await requestLocalRunFromSource(worker,method,target,data,expectedSourceId):
+      await requestClusterActionFromSource(worker,method,target,data,expectedSourceId);
+  }catch(error){
+    // Electron IPC preserves Error.message, but not the worker's rejection field.
+    if(method==='POST'&&route==='/api/cluster/submit'){
+      const message=typeof error?.message==='string'?error.message:String(error);
+      if(error?.operationNotStarted===true)throw Error(executionNotStartedPrefix+message,{cause:error});
+      if(message.trimStart().startsWith(executionNotStartedPrefix))throw Error('cluster_submission_unconfirmed: '+message,{cause:error});
+    }
+    throw error;
+  }
   if(method==='POST'&&['/api/cluster/submit','/api/runs/submit','/api/run/submit','/api/cluster/cancel','/api/run/cancel'].includes(target))
     void readWorkerStatus(worker,()=>settings).then(status=>status.sourceId&&managedSchedules?.refresh(status.sourceId)).catch(()=>{});
   if(method==='GET' && ['/api/projects','/api/environments'].includes(target))
@@ -936,6 +1028,7 @@ handle('agent.cli.choose',async value=>{
 });
 const agentRequests=createAgentRequests({getAttachments:()=>chatAttachments,verifyEvidence:(owner,files)=>chatEvidence.verify(owner,files),runtime:()=>({agents,catalog,taskRecords,titleReviews,workflowContext,privateAccess,worker,sharedTerminal,resourceRouting,conversationTerminals,conversationDraft,recordUserTurn:value=>{
  managedWorkbench.userMessage(value);
+ frontendFsmTools.recordUserTurn(value);
  const {projectId}=workflowContext.currentFor(value.provider,value.params.threadId);
  resourceToolSetups.recordUserTurn({...value,projectId});
 },authoringAuthorization,baseWorkspace,scientificSkills,setupInstructions,projectSkills,bundledSkillRoot,studioSkillRoots,managedSkillRoots,managedSkillEntries,managedSkillRecords,skillGuidanceScope,assertIdleAgent,emit,openUrl,root,app})});

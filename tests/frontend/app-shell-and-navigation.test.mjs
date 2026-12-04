@@ -50,11 +50,11 @@ const compiled=ts.transpileModule('export '+node.getText(ast),{compilerOptions:{
 function fixture({clearError,connected=true}={}){
  const calls=[],errors=[],module={exports:{}},computeResourceRef={current:{selectionId:'ssh-selection'}};
  const computeResources={status:async()=>({selectionId:'ssh-selection',kind:'ssh-connection'}),clear:async id=>{calls.push(['clear',id]);if(clearError)throw Error('inert conflict');return {selectionId:null,kind:null,status:'none'};}};
- new Function('module','exports','agentBusy','explicitConnection','conversationSelectionSeq','setComputeChooser','computeResources','computeResourceRef','mounted','acceptComputeResource','openComputeGuide','invoke','setSettings','settingsKnown','observeWorker','onError','t',compiled)(module,module.exports,false,{current:null},{current:1},value=>calls.push(['chooser',value]),computeResources,computeResourceRef,{current:true},value=>{computeResourceRef.current=value;calls.push(['resource',value.selectionId]);},async(...args)=>{calls.push(['guide',...args]);return connected;},async method=>{calls.push(['invoke',method]);return {settings:{}};},()=>{}, {current:false},async()=>calls.push(['observe']),error=>errors.push(String(error)),value=>value);
+ new Function('module','exports','agentBusy','explicitConnection','conversationSelectionSeq','setComputeChooser','computeResources','computeResourceRef','mounted','acceptComputeResource','openComputeGuide','invoke','setSettings','settingsKnown','observeWorker','operationFailed','t',compiled)(module,module.exports,false,{current:null},{current:1},value=>calls.push(['chooser',value]),computeResources,computeResourceRef,{current:true},value=>{computeResourceRef.current=value;calls.push(['resource',value.selectionId]);},async(...args)=>{calls.push(['guide',...args]);return connected;},async method=>{calls.push(['invoke',method]);return {settings:{}};},()=>{}, {current:false},async()=>calls.push(['observe']),(operation,error)=>errors.push([operation,String(error)]),value=>value);
  return {run:()=>module.exports.connectSavedLocal({id:'wsl-profile',version:3}),calls,errors};
 }
 test('explicit local selection clears SSH routing before opening its connection guide',async()=>{const h=fixture();await h.run();assert.deepEqual(h.calls.filter(value=>['clear','guide'].includes(value[0])),[['clear','ssh-selection'],['guide',undefined,{id:'wsl-profile',version:3}]]);assert.equal(h.errors.length,0);});
-test('a refused resource clear cannot start the local connection guide',async()=>{const h=fixture({clearError:true});await h.run();assert.equal(h.calls.some(value=>value[0]==='guide'),false);assert.equal(h.errors.length,1);});
+test('a refused resource clear cannot start the local connection guide',async()=>{const h=fixture({clearError:true});await h.run();assert.equal(h.calls.some(value=>value[0]==='guide'),false);assert.deepEqual(h.errors,[['compute.profile-connect-wsl','Error: inert conflict']]);});
 test('cancelling the local guide does not restore or close an existing SSH channel',async()=>{const h=fixture({connected:false});await h.run();assert.equal(h.calls.some(value=>value[0]==='observe'||value[0]==='invoke'),false);assert.deepEqual(h.calls.filter(value=>value[0]==='resource'),[['resource','ssh-selection'],['resource',null]]);});
 });
 
@@ -179,7 +179,7 @@ test('toolbar project selector opens existing project management while global na
  assert.equal(trigger.props['aria-haspopup'],'dialog');
  trigger.props.onClick();await h.flush();
  h.find(n=>n.props?.['data-testid']==='project-management');
- h.find(n=>n.props?.['data-testid']==='navigate-home');h.find(n=>n.props?.['aria-label']==='切换 Agent 面板');h.unmount();
+ h.find(n=>n.props?.['data-testid']==='navigate-home');h.find(n=>n.type==='./Agent'&&typeof n.props.onCollapse==='function');h.unmount();
 });
 
 test('maximize-or-restore accessible control keeps the existing native maximize action',async()=>{

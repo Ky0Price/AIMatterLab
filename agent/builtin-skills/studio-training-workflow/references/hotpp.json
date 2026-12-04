@@ -79,7 +79,7 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-10-22T13:15:12.471160+00:00",
+    "observed_at": "2026-12-01T12:30:43.471Z",
     "rule_input_sha256": "d148aa2d93992d1d9fd4b67899b9bfa180817228ee83f62a496aeb582b4abbb1",
     "local_files": [
       {
@@ -183,9 +183,9 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/tools/adapters.py",
-        "sha256": "d3f04d374bcf8dc006da575b1aa4ac44e2744934ac6b48816725ceae940d8450",
-        "bytes": 37289,
-        "observed_source": "Merged development worktree, identified by whole-file SHA-256; ranges transferred from reviewed source.",
+        "sha256": "5ddf5e166fafb58571eb3ca071e8448cfa582eb53ce52a329a9bbc686e68dae3",
+        "bytes": 39509,
+        "observed_source": "Merged AIMatterLab v0.3.1 with retained MAGUS integration; source-byte identity only, not new scientific validation.",
         "role": "registered_training_and_export_invocations",
         "line_ranges": [
           [
@@ -193,12 +193,16 @@
             25
           ],
           [
-            299,
-            319
+            302,
+            322
+          ],
+          [
+            512,
+            537
           ]
         ],
-        "read_scope": "Whole-file byte identity verified. Ranges locate supporting source; rule assertions remain limited to reviewed symbols, not a full source audit or runtime execution.",
-        "observed_on": "2026-11-28"
+        "read_scope": "Reviewed registered HotPP engines, train/eval/freeze commands, and the target execution check, including syntax-only compilation of an uploaded Python driver where applicable. Training and export success require run evidence.",
+        "observed_on": "2026-12-04"
       },
       {
         "source_id": "studio",

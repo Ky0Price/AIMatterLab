@@ -1,45 +1,30 @@
 """RunInputsMixin: implementation extracted from the legacy Service API."""
-from studio_worker.infrastructure.paths import WORKER_ROOT
-import base64
-from copy import deepcopy
-import io
-import zipfile
-import hashlib
-import json
-import os
-import re
-import secrets
-import shutil
-import subprocess
-import sys
-import threading
-import time
 from pathlib import Path
-from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES, SCIENTIFIC, process_env
-from studio_worker.infrastructure.store import Store
-from studio_worker.compute.runtime_service import RuntimeServiceMixin
-from studio_worker.infrastructure.util import alive, atomic_json, contained, digest, identity, leaf, run_json
-
-TERMINAL = ("succeeded", "failed", "cancelled")
+from studio_worker.infrastructure.util import contained, leaf, stable_file_snapshot
 
 
 class RunInputsMixin:
     def input_file(self, identifier, name):
         run = self.store.run(identifier)
-        if name not in {asset["name"] for asset in run["snapshots"]}:
+        asset = next((item for item in run["snapshots"] if item["name"] == name), None)
+        if asset is None:
             raise ValueError("Select a recorded immutable input")
         root = Path(run["directory"]) / "simulation"
         from studio_worker.tools.archive_guard import guard_path_before_resolve
         guard_path_before_resolve(self, root / name)
         path = contained(root / name, [root])
-        asset = next(x for x in run["snapshots"] if x["name"] == name)
-        if digest(path) != asset["sha256"]:
+        limit = 2 * 1024 * 1024
+        if path.stat().st_size <= limit:
+            metadata, content = stable_file_snapshot(path, include_bytes=True, max_bytes=limit)
+        else:
+            metadata, content = stable_file_snapshot(path), None
+        if metadata["sha256"] != asset["sha256"]:
             raise ValueError("Immutable snapshot changed")
-        result = {"name":name, "size":path.stat().st_size, "sha256":asset["sha256"]}
-        if result["size"] > 2 * 1024 * 1024:
+        result = {"name":name, "size":metadata["size"], "sha256":metadata["sha256"]}
+        if content is None:
             return {**result, "editable":False, "reason":"Input exceeds text review limit"}
         try:
-            text = path.read_text(encoding="utf-8")
+            text = content.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
             if "\x00" in text:
                 raise UnicodeError()
             return {**result, "editable":True, "text":text}

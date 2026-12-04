@@ -1,6 +1,8 @@
+import {hasRequestFields} from '../../../contracts/request-fields.mjs';
 /** Explicit definition registration. It never installs, executes tests, fetches or changes source repositories. */
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import {execFileSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {validateToolPackage,toolPackageResources,toolGuidanceResources,packageIdentityText} from '../../../contracts/tools/tool-package.mjs';
@@ -12,12 +14,44 @@ const clone=value=>structuredClone(value);
 const fail=message=>{throw Error('tool_package_'+message);};
 const inside=(root,value)=>{const relative=path.relative(root,value);return !relative||relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);};
 const compare=(a,b)=>Buffer.compare(Buffer.from(a.path,'utf8'),Buffer.from(b.path,'utf8'));
-function exact(value,allowed,required=[]){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!allowed.includes(key))||required.some(key=>!Object.hasOwn(value,key)))fail('invalid_request');}
+function exact(value,allowed,required=[]){if(!hasRequestFields(value,allowed,required))fail('invalid_request');}
 function portable(value){
  if(typeof value!=='string'||!value||value.length>512||/[\\<>:"|?*\x00-\x1f\x7f]/.test(value)||value.startsWith('/')||value.split('/').some(part=>!part||part==='.'||part==='..'||/[. ]$/.test(part)||/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)))fail('nonportable_path');
  return value;
 }
+function readLinkTarget(file){
+ const target=fs.readlinkSync(file).split(path.sep).join('/');
+ if(!target||/[\\\r\n\0]/.test(target)||path.posix.isAbsolute(target)||/^[A-Za-z]:/.test(target))fail('nonportable_link');
+ return target;
+}
 function noLinkedParents(target){for(let current=path.resolve(target);;current=path.dirname(current)){try{if(fs.lstatSync(current).isSymbolicLink())fail('linked_store');}catch(error){if(error.code!=='ENOENT')throw error;}if(path.dirname(current)===current)break;}}
+function removeTemporaryTree(parent,directory){
+ const root=path.resolve(directory);noLinkedParents(root);
+ if(path.dirname(root)!==path.resolve(parent)||fs.lstatSync(root).isSymbolicLink())fail('unsafe_staging_cleanup');
+ function writable(current){
+  fs.chmodSync(current,0o700);
+  for(const entry of fs.readdirSync(current,{withFileTypes:true})){
+   if(entry.isSymbolicLink())continue;
+   const file=path.join(current,entry.name);
+   if(entry.isDirectory())writable(file);else fs.chmodSync(file,0o600);
+  }
+ }
+ writable(root);fs.rmSync(root,{recursive:true,force:true,maxRetries:3});
+}
+
+function withSnapshotGitPath(packageRoot,repositoryPath,operation){
+ const gitObjects=path.join(packageRoot,...repositoryPath.split('/'),'.git','objects','info');
+ if(process.platform!=='win32'||gitObjects.length<260)return operation(packageRoot);
+ // Git for Windows can discover the parent repository at a deep .git path.
+ const parent=fs.realpathSync(os.tmpdir()),scratch=fs.mkdtempSync(path.join(parent,'aimlab-git-'));
+ try{return operation(path.join(scratch,path.basename(packageRoot)));}
+ finally{removeTemporaryTree(parent,scratch);}
+}
+
+function copySnapshot(source,destination){
+ fs.cpSync(source,destination,{recursive:true,verbatimSymlinks:true,dereference:false,force:false,errorOnExist:true,preserveTimestamps:true});
+}
+
 function fileHash(file){
  const fd=fs.openSync(file,'r'),digest=createHash('sha256'),buffer=Buffer.allocUnsafe(1024*1024);let size=0;
  try{const before=fs.fstatSync(fd);if(!before.isFile())fail('resource_not_regular');for(;;){const count=fs.readSync(fd,buffer,0,buffer.length,null);if(!count)break;digest.update(buffer.subarray(0,count));size+=count;}const after=fs.fstatSync(fd),current=fs.statSync(file);if(before.size!==size||before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ino!==current.ino||before.size!==current.size||before.mtimeMs!==current.mtimeMs)fail('source_changed');return {size,sha256:digest.digest('hex')};}finally{fs.closeSync(fd);}
@@ -83,7 +117,7 @@ function inspectPackage(packageRoot){
   for(let index=0;index<pieces.length;index++){
    const prefix=pieces.slice(0,index+1).join('/'),file=path.join(root,...pieces.slice(0,index+1));let stat;try{stat=fs.lstatSync(file);}catch{fail('resource_missing');}
    if(!stat.isSymbolicLink())continue;
-   const target=fs.readlinkSync(file);if(!target||/[\\\r\n\0]/.test(target)||path.posix.isAbsolute(target)||/^[A-Za-z]:/.test(target))fail('nonportable_link');
+   const target=readLinkTarget(file);
    const destination=path.posix.normalize(path.posix.join(path.posix.dirname(prefix),target));if(destination==='..'||destination.startsWith('../')||destination==='.'||path.posix.isAbsolute(destination))fail('link_escape');portable(destination);
    if(links.has(prefix))fail('link_cycle');const next=new Set(links);next.add(prefix);
    add({path:prefix,kind:'symlink',target,size:Buffer.byteLength(target,'utf8'),sha256:hash(Buffer.from(target,'utf8'))});
@@ -94,7 +128,7 @@ function inspectPackage(packageRoot){
  }
  function visit(relative,stack=new Set()){
   portable(relative);const file=resolve(relative),stat=fs.statSync(file),realRelative=path.relative(root,file).replaceAll('\\','/');
-  const parts=relative.split('/');for(let i=1;i<=parts.length;i++){const logical=parts.slice(0,i).join('/'),location=path.join(root,...parts.slice(0,i));if(fs.lstatSync(location).isSymbolicLink()){const target=fs.readlinkSync(location);add({path:logical,kind:'symlink',target,size:Buffer.byteLength(target,'utf8'),sha256:hash(Buffer.from(target,'utf8'))});}}
+  const parts=relative.split('/');for(let i=1;i<=parts.length;i++){const logical=parts.slice(0,i).join('/'),location=path.join(root,...parts.slice(0,i));if(fs.lstatSync(location).isSymbolicLink()){const target=readLinkTarget(location);add({path:logical,kind:'symlink',target,size:Buffer.byteLength(target,'utf8'),sha256:hash(Buffer.from(target,'utf8'))});}}
   if(repositoryPath&&[relative,realRelative].some(name=>name===repositoryPath+'/.git'||name.startsWith(repositoryPath+'/.git/')))fail('git_admin_resource');
   if(stat.isDirectory()){
    if(stack.has(file))fail('link_cycle');directories.add(relative);
@@ -155,27 +189,38 @@ export function createToolPackageRegistry({catalog,storeRoot,now=Date.now}={}){
   if(inside(value.root,store)||inside(store,value.root))fail('overlapping_store');ownedStore();
   const versions=path.join(store,'versions',value.manifest.id),destination=path.join(versions,value.packageVersion,value.manifest.id+'-package');noLinkedParents(destination);
   if(fs.existsSync(destination)){
-   const existing=inspectPackage(destination);if(existing.packageVersion!==value.packageVersion)fail('snapshot_changed');return destination;
+   return withSnapshotGitPath(destination,value.manifest.repository.path,verificationRoot=>{
+    if(verificationRoot!==destination)copySnapshot(destination,verificationRoot);
+    if(inspectPackage(verificationRoot).packageVersion!==value.packageVersion)fail('snapshot_changed');
+    return destination;
+   });
   }
-  const stagingRoot=path.join(store,'staging');noLinkedParents(stagingRoot);fs.mkdirSync(stagingRoot,{recursive:true});const stage=path.join(stagingRoot,randomUUID()),temporary=path.join(stage,value.manifest.id+'-package'),template=path.join(stage,'empty-template');fs.mkdirSync(template,{recursive:true});fs.mkdirSync(temporary);
+  const stagingRoot=path.join(store,'staging');noLinkedParents(stagingRoot);fs.mkdirSync(stagingRoot,{recursive:true});
+  const stage=path.join(stagingRoot,randomUUID()),pending=path.join(stage,path.basename(destination));
+  fs.mkdirSync(stage);
   try{
-   const repo=path.join(temporary,...value.manifest.repository.path.split('/'));fs.mkdirSync(path.dirname(repo),{recursive:true});
-   git(value.source.repo,['clone','--local','--no-hardlinks','--no-checkout','--template='+template,'--',value.source.repo,repo],['-c','protocol.file.allow=always']);
-   if(git(repo,['rev-parse','HEAD']).toString('utf8').trim()!==value.source.head)fail('source_changed');
-   const administration=path.join(repo,'.git'),format=value.source.head.length===64?'1':'0';
-   let nativeOptions='';for(const key of ['autocrlf','eol','filemode','symlinks']){try{const setting=execFileSync('git',[...gitPlatformOptions,'--no-optional-locks','-C',value.source.repo,'config','--get','core.'+key],{env:gitEnvironment(),stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:5000}).toString('utf8').trim();if(['true','false','input','lf','crlf','native'].includes(setting))nativeOptions+=key+' = '+setting+'\n';}catch(error){if(error.status!==1)fail('git_configuration_unavailable');}}
-   fs.writeFileSync(path.join(administration,'config'),'[core]\nrepositoryformatversion = '+format+'\nbare = false\nlogallrefupdates = true\n'+nativeOptions+(format==='1'?'[extensions]\nobjectFormat = sha256\n':''));
-   fs.writeFileSync(path.join(administration,'HEAD'),value.source.head+'\n');
-   const linkPaths=value.files.filter(item=>item.kind==='symlink').map(item=>item.path),throughLink=name=>linkPaths.some(link=>name.startsWith(link+'/'));
-   for(const directory of value.directories)if(!throughLink(directory)&&!linkPaths.includes(directory))fs.mkdirSync(path.join(temporary,...directory.split('/')),{recursive:true});
-   for(const item of value.files.filter(item=>item.kind==='file'&&!throughLink(item.path))){const target=path.join(temporary,...item.path.split('/'));fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(path.join(value.root,...item.path.split('/')),target);const source=fs.statSync(path.join(value.root,...item.path.split('/')));fs.chmodSync(target,source.mode&0o777);}
-   for(const item of value.files.filter(item=>item.kind==='symlink'&&!throughLink(item.path))){const target=path.join(temporary,...item.path.split('/'));fs.mkdirSync(path.dirname(target),{recursive:true});fs.symlinkSync(item.target,target,fs.statSync(path.join(value.root,...item.path.split('/'))).isDirectory()?'dir':'file');}
-   // clone --no-checkout has no populated index; read-tree only records blobs and never runs filters.
-   git(repo,['read-tree',value.source.head]);
-   const verified=inspectPackage(temporary),original=inspectPackage(value.root);if(verified.packageVersion!==value.packageVersion||original.packageVersion!==value.packageVersion)fail('source_changed');
-   function freeze(directory){for(const entry of fs.readdirSync(directory,{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.isSymbolicLink())continue;if(entry.isDirectory())freeze(file);else fs.chmodSync(file,(fs.statSync(file).mode&0o111)|0o444);}fs.chmodSync(directory,0o555);}
-   freeze(temporary);fs.chmodSync(temporary,0o755);fs.mkdirSync(path.dirname(destination),{recursive:true});fs.renameSync(temporary,destination);fs.chmodSync(destination,0o555);return destination;
-  }finally{const resolved=path.resolve(stage);noLinkedParents(resolved);if(!inside(stagingRoot,resolved)||resolved===stagingRoot||fs.lstatSync(resolved).isSymbolicLink())fail('unsafe_staging_cleanup');function writable(directory){fs.chmodSync(directory,0o700);for(const item of fs.readdirSync(directory,{withFileTypes:true})){const file=path.join(directory,item.name);if(item.isSymbolicLink())continue;if(item.isDirectory())writable(file);else fs.chmodSync(file,0o600);}}writable(resolved);fs.rmSync(resolved,{recursive:true,force:true,maxRetries:3});}
+   return withSnapshotGitPath(pending,value.manifest.repository.path,temporary=>{
+    const template=path.join(path.dirname(temporary),'empty-template');fs.mkdirSync(template);fs.mkdirSync(temporary);
+    const repo=path.join(temporary,...value.manifest.repository.path.split('/'));fs.mkdirSync(path.dirname(repo),{recursive:true});
+    git(value.source.repo,['clone','--local','--no-hardlinks','--no-checkout','--template='+template,'--',value.source.repo,repo],['-c','protocol.file.allow=always']);
+    if(git(repo,['rev-parse','HEAD']).toString('utf8').trim()!==value.source.head)fail('source_changed');
+    const administration=path.join(repo,'.git'),format=value.source.head.length===64?'1':'0';
+    let nativeOptions='';for(const key of ['autocrlf','eol','filemode','symlinks']){try{const setting=execFileSync('git',[...gitPlatformOptions,'--no-optional-locks','-C',value.source.repo,'config','--get','core.'+key],{env:gitEnvironment(),stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:5000}).toString('utf8').trim();if(['true','false','input','lf','crlf','native'].includes(setting))nativeOptions+=key+' = '+setting+'\n';}catch(error){if(error.status!==1)fail('git_configuration_unavailable');}}
+    fs.writeFileSync(path.join(administration,'config'),'[core]\nrepositoryformatversion = '+format+'\nbare = false\nlogallrefupdates = true\n'+nativeOptions+(format==='1'?'[extensions]\nobjectFormat = sha256\n':''));
+    fs.writeFileSync(path.join(administration,'HEAD'),value.source.head+'\n');
+    const linkPaths=value.files.filter(item=>item.kind==='symlink').map(item=>item.path),throughLink=name=>linkPaths.some(link=>name.startsWith(link+'/'));
+    for(const directory of value.directories)if(!throughLink(directory)&&!linkPaths.includes(directory))fs.mkdirSync(path.join(temporary,...directory.split('/')),{recursive:true});
+    for(const item of value.files.filter(item=>item.kind==='file'&&!throughLink(item.path))){const target=path.join(temporary,...item.path.split('/'));fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(path.join(value.root,...item.path.split('/')),target);const source=fs.statSync(path.join(value.root,...item.path.split('/')));fs.chmodSync(target,source.mode&0o777);}
+    for(const item of value.files.filter(item=>item.kind==='symlink'&&!throughLink(item.path))){const target=path.join(temporary,...item.path.split('/'));fs.mkdirSync(path.dirname(target),{recursive:true});fs.symlinkSync(item.target,target,fs.statSync(path.join(value.root,...item.path.split('/'))).isDirectory()?'dir':'file');}
+    // clone --no-checkout has no populated index; read-tree only records blobs and never runs filters.
+    git(repo,['read-tree',value.source.head]);
+    const verified=inspectPackage(temporary),original=inspectPackage(value.root);if(verified.packageVersion!==value.packageVersion||original.packageVersion!==value.packageVersion)fail('source_changed');
+    function freeze(directory){for(const entry of fs.readdirSync(directory,{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.isSymbolicLink())continue;if(entry.isDirectory())freeze(file);else fs.chmodSync(file,(fs.statSync(file).mode&0o111)|0o444);}fs.chmodSync(directory,0o555);}
+    // Publish with one rename on the store's own volume, even if Git used another volume.
+    if(temporary!==pending)copySnapshot(temporary,pending);
+    freeze(pending);fs.chmodSync(pending,0o755);fs.mkdirSync(path.dirname(destination),{recursive:true});fs.renameSync(pending,destination);fs.chmodSync(destination,0o555);return destination;
+   });
+  }finally{removeTemporaryTree(stagingRoot,stage);}
  }
  function change(request,mode){
   exact(request,mode==='register'?['package_root']:['package_id','package_root','expected_revision'],mode==='register'?['package_root']:['package_id','package_root','expected_revision']);

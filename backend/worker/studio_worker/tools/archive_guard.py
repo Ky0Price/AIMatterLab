@@ -11,14 +11,30 @@ def archived_resources(service):
     listing = getattr(service.store, 'list', None)
     if listing is None: return []  # Legacy read-only test harnesses have no activation store.
     activations = {item['configuration_id'] for item in listing('tool-activation')}
+    if not activations:
+        return []
     packages = {item['id']: item for item in listing('tool-package-version')}
+    package_index = {}
+    for item in packages.values():
+        identity = item.get('package_id'), item.get('package_version')
+        if not all(isinstance(value, str) for value in identity):
+            package_index = None
+            break
+        package_index.setdefault(identity, item)
     aliases = {item['id']: item.get('roots', []) for item in listing('tool-package-alias')}
-    result = []; seen = set()
+    result = []; seen = set(); processed_packages = set()
     for configuration in sorted(listing('tool-configuration'), key=lambda item: item['id']):
         # Activation is the durable seal. Later failure/staleness cannot reopen it.
         if configuration['id'] not in activations: continue
-        package = next((item for item in packages.values() if item['package_id'] == configuration['package_id'] and item['package_version'] == configuration['package_version']), None)
-        if package is None: continue
+        identity = configuration.get('package_id'), configuration.get('package_version')
+        if package_index is not None and all(isinstance(value, str) for value in identity):
+            package = package_index.get(identity)
+        else:
+            package = next((item for item in packages.values() if item['package_id'] == configuration['package_id'] and item['package_version'] == configuration['package_version']), None)
+        if package is None or package['id'] in processed_packages: continue
+        # Package paths and aliases are shared by all its configurations. The
+        # first active configuration in the existing order owns the receipt.
+        processed_packages.add(package['id'])
         manifest = package['manifest']; links = {item['path']: item['target'] for item in package['files'] if item['kind'] == 'symlink'}
         roots = list(dict.fromkeys([package['snapshot_root'], *aliases.get(package['id'], [])]))
         for role in ('delivery', 'installation', 'configuration'):
@@ -38,6 +54,8 @@ def archived_resources(service):
                         if path in seen: continue
                         seen.add(path); result.append({'path': path, 'role': role, 'package_id': package['package_id'], 'package_version': package['package_version'], 'configuration_id': configuration['id']})
     # Snapshot text readers must not bypass policy through copies of archived inputs.
+    if not result:
+        return result
     original = {item['path']: item for item in result}
     for run in service.store.runs() if hasattr(service.store, 'runs') else []:
         for item in run.get('snapshots', []):

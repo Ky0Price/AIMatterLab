@@ -41,11 +41,14 @@ async function prepareOnce(records,worker,{taskId},localReview){
  if(deploymentCurrent(task,authority)){const current=await worker.request('POST',task.deployment.config.target==='cluster'?'/api/cluster/status':'/api/run/status',{run_id:task.deployment.prepared.artifactId});assertLocal();if(!['succeeded','failed','cancelled'].includes(current.status))return current;newAttempt=true;}
  const request=newAttempt?null:task.deployment.request;
  const pending=request?.parameterRevision===task.parameterRevision&&request?.deploymentRevision===revision?request:null;
- let projectId=config.projectId||pending?.projectId;
+ let projectId=config.projectId||pending?.projectId,formalLocal=false;
  if(config.projectId){
   const projects=await worker.request('GET','/api/projects');assertLocal();
   if(!Array.isArray(projects))throw Error('无法读取计算项目，请检查作业服务连接后重试。');
-  const issue=deploymentProjectIssue(projects.find(project=>project.id===projectId),config,science.engine);
+  const project=projects.find(project=>project.id===projectId);
+  const issue=deploymentProjectIssue(project,config,science.engine);
+  formalLocal=config.target==='local'&&project?.policy?.local_compute?.purpose==='compute';
+  if(formalLocal&&worker.connection?.health?.local_compute_schema!==1)throw Error('此作业服务尚不支持正式本地计算配额，请更新作业服务。');
   if(issue)throw Error(issue.message);
  }
  if(!projectId){
@@ -57,7 +60,7 @@ async function prepareOnce(records,worker,{taskId},localReview){
  const spec={...science,name:task.name,project_id:projectId,max_seconds:config.maxSeconds,idempotency_key:identity,directory_name:config.directoryName};
  if(task.authoring?.projectId&&task.authoring.projectId!==projectId&&config.inputSource!=='remote'){const adopted=await worker.request('POST','/api/authoring/adopt',{source_project_id:task.authoring.projectId,target_project_id:projectId,paths:Object.values(spec.inputs)});assertLocal();spec.inputs=Object.fromEntries(Object.entries(spec.inputs).map(([name,file])=>[name,adopted.paths[file]||file]));}
  if(config.target==='cluster'){spec.cluster_id=config.targetId;spec.resources=config.resources;if(config.inputSource==='remote'){spec.remote_inputs=spec.inputs;spec.inputs={};}}
- else{spec.environment_id=config.targetId;spec.gpu=config.gpu;}
+ else{spec.environment_id=config.targetId;spec.gpu=config.gpu;if(formalLocal)spec.local_resources={cpus:config.resources.cpus,memory_mb:config.resources.memory_mb};}
  const run=await worker.request('POST',config.target==='cluster'?'/api/cluster/prepare':'/api/runs/prepare',{spec});assertLocal();
  if(!config.projectId&&run?.project_id!==projectId)throw Error('准备回执不属于此会话的部署。');
  let localPrepared=null;

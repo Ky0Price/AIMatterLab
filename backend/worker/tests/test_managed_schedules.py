@@ -13,6 +13,8 @@ import tarfile
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -20,9 +22,10 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from studio_worker.compute.managed_child import child_batch
-from studio_worker.compute.managed_schedule_policy import fingerprint
+from studio_worker.compute.managed_schedule_policy import fingerprint, project_run
 from studio_worker.compute.managed_schedules import DELEGATION, MANUAL_OBSERVATION, ROUND, ManagedSchedules
 from studio_worker.compute.service import Service
+from studio_worker.infrastructure.store import Store
 from studio_worker.transport.routes import dispatch
 
 
@@ -103,7 +106,7 @@ class ManagedScheduleTest(unittest.TestCase):
         })
 
     def managed_submit_request(self, run):
-        return {'run_id': run['id'], 'managed_monitor': {
+        return {'run_id': run['id'], 'expected_revision': run['action_revision'], 'managed_monitor': {
             'schemaVersion': 1, 'sourceId': 'source-a', 'scope': {**self.scope, 'runId': run['id']},
         }}
 
@@ -215,6 +218,30 @@ class ManagedScheduleTest(unittest.TestCase):
         self.assertEqual(self.clusters.raw(draft['id'])['status'], 'ready')
         self.assertEqual(self.schedules.list({'sourceId': 'source-a'}), [])
 
+    def test_desktop_job_check_reconciles_original_run_before_monitor_is_due(self):
+        draft = self.draft(self.profile['id'], 'managed-desktop-check')
+        queued = self.submit_managed(self.managed_submit_request(draft))
+        plan = self.schedules.list({'sourceId': 'source-a'})[0]
+        request = {'run_id': queued['id']}
+        self.terminal.add(queued['id'])
+        # The job's exit receipt is authoritative when queue history is unavailable.
+        self.wrong_identity = True
+        self.calls.clear()
+        self.assertEqual(dispatch(self.service, 'POST', '/api/cluster/observation', request, True)['status'], 'queued')
+        self.assertEqual(dispatch(self.service, 'POST', '/api/cluster/status', request, False)['status'], 'queued')
+        self.assertFalse(self.calls)
+
+        observed = dispatch(self.service, 'POST', '/api/cluster/status', request, True)
+        self.assertEqual((observed['id'], observed['job_id'], observed['status']),
+                         (queued['id'], queued['job_id'], 'succeeded'))
+        self.assertEqual(observed['exit']['exit_code'], 0)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.clusters.raw(queued['id'])['status'], 'succeeded')
+        self.assertEqual(dispatch(self.service, 'POST', '/api/cluster/log', request, True)['text'], 'hello\n')
+        unchanged = self.status(plan)
+        self.assertEqual((unchanged['count'], unchanged['nextAt'], unchanged['history']), (0, plan['nextAt'], []))
+        self.assertEqual(len(self.submissions), 2)
+
     @unittest.skipUnless(os.name == 'posix', 'Exercise the worker MCP endpoint in its supported POSIX environment')
     def test_direct_mcp_rejects_managed_submit_metadata_before_dispatch(self):
         from studio_worker.transport.server import mcp_tool_call
@@ -277,6 +304,8 @@ class ManagedScheduleTest(unittest.TestCase):
         self.assertEqual(polled, [self.parent['id']])
         self.time = 2000
         self.assertEqual(dispatch(self.service, method, route, request, True)['run'], observed['run'])
+        saved = dispatch(self.service, method, route, {**request, 'requestId': 'already-finished'}, True)
+        self.assertEqual((saved['status'], saved['run']), ('observed', observed['run']))
         self.assertEqual(polled, [self.parent['id']])
         self.assertFalse(self.pump()['deliveries'])
         self.assertEqual(self.status(plan)['status'], 'exhausted')
@@ -373,6 +402,83 @@ class ManagedScheduleTest(unittest.TestCase):
             result = self.observe(plan, 'unchanged')
         self.assertEqual(result['status'], 'unknown')
 
+    def test_manual_observation_receipt_cannot_borrow_a_concurrent_direct_check(self):
+        cases = product(('manual', 'direct'), ('manual', 'direct'), ('running', 'terminal', 'unverified'))
+        for index, (starts_first, finishes_first, direct_outcome) in enumerate(cases):
+            with self.subTest(starts_first=starts_first, finishes_first=finishes_first, direct_outcome=direct_outcome):
+                parent = self.draft(self.profile['id'], f'observation-owner-{index}')
+                plan = self.upsert(scope={**self.scope, 'runId': parent['id']}, intervalSeconds=2, maxRuns=1)
+                enrolled = self.submit_managed(self.managed_submit_request(parent))
+                self.assertEqual(enrolled['managed_submit_monitor']['scheduleId'], plan['id'])
+                self.time = plan['nextAt']
+                self.pump()
+                self.assertEqual(self.status(plan)['status'], 'exhausted')
+                previous = project_run(self.clusters.raw(parent['id']))
+                self.calls.clear()
+                receipt_key = 'manual-overlap'
+                roles = ('manual', 'direct')
+                entered = {role: threading.Event() for role in roles}
+                release = {role: threading.Event() for role in roles}
+
+                def wire(script, data=None, timeout=40):
+                    role = 'manual' if timeout == 30 else 'direct'
+                    entered[role].set()
+                    if not release[role].wait(5):
+                        raise TimeoutError('fixture did not release the scheduler receipt')
+                    response = self.wire(script, data, timeout)
+                    if role == 'manual' or direct_outcome == 'running':
+                        return response
+                    payload = json.loads(response.removeprefix('__STUDIO_JSON__'))
+                    if direct_outcome == 'terminal':
+                        payload.update(scheduler_state='COMPLETED', exit={'nonce': parent['nonce'], 'exit_code': 0})
+                    else:
+                        payload['identity_verified'] = False
+                    return '__STUDIO_JSON__' + json.dumps(payload)
+
+                actions = {
+                    'manual': lambda: self.observe(plan, receipt_key),
+                    'direct': lambda: dispatch(self.service, 'POST', '/api/cluster/status', {'run_id': parent['id']}, True),
+                }
+                starts_last = next(role for role in roles if role != starts_first)
+                finishes_last = next(role for role in roles if role != finishes_first)
+                with patch.object(self.clusters, 'transport', lambda _profile: SimpleNamespace(run=wire)):
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        try:
+                            first = pool.submit(actions[starts_first])
+                            self.assertTrue(entered[starts_first].wait(5))
+                            second = pool.submit(actions[starts_last])
+                            self.assertTrue(entered[starts_last].wait(5))
+                            futures = {starts_first: first, starts_last: second}
+                            release[finishes_first].set()
+                            observed = {finishes_first: futures[finishes_first].result(5)}
+                            release[finishes_last].set()
+                            observed[finishes_last] = futures[finishes_last].result(5)
+                        finally:
+                            for signal in release.values():
+                                signal.set()
+
+                result = observed['manual']
+                expected = 'observed' if starts_last == 'manual' else 'unknown'
+                final = self.clusters.raw(parent['id'])
+                final_status = 'running' if starts_last == 'manual' else {
+                    'running': 'running', 'terminal': 'succeeded', 'unverified': 'unknown',
+                }[direct_outcome]
+                self.assertEqual((final['status'], final['job_id']), (final_status, enrolled['job_id']))
+                self.close()
+                self.open()
+                replay = self.observe(plan, receipt_key)
+                try:
+                    self.assertEqual(result['status'], expected)
+                    self.assertEqual(result['run'], project_run(final) if expected == 'observed' else previous)
+                    self.assertEqual((replay['status'], replay['run']), (expected, result['run']))
+                    current = next(run for run in replay['snapshot']['runs'] if run['id'] == parent['id'])
+                    self.assertEqual(current['status'], final_status)
+                    self.assertEqual(self.status(plan)['count'], 1)
+                    self.assertCountEqual([timeout for _, _, timeout in self.calls], [30, 40])
+                finally:
+                    self.clusters.merge(parent['id'], status='cancelled')
+        self.assertEqual(index + 1, 12)
+
     def test_finite_status_round_with_stale_time_and_unverified_active_state_is_unconfirmed(self):
         plan = self.upsert('action', action={'type': 'status'}, intervalSeconds=2, maxRuns=2)
         with patch('studio_worker.compute.cluster.time', SimpleNamespace(time=lambda: self.time)):
@@ -386,7 +492,9 @@ class ManagedScheduleTest(unittest.TestCase):
         self.assertEqual((detail['count'], detail['delegationCount']), (2, 2))
         last = detail['lastResult']
         self.assertEqual((last['status'], last['observedAt']), ('unknown', None))
-        self.assertEqual((last['run']['status'], last['run']['observedAt']), ('running', 1002))
+        # The unverified scheduler reply cannot establish that the original job
+        # is still running. Keep the timestamp of the last verified observation.
+        self.assertEqual((last['run']['status'], last['run']['observedAt']), ('unknown', 1002))
 
     def test_last_counted_poll_uses_verified_terminal_state_before_exhausted(self):
         self.terminal.add(self.parent['id'])
@@ -478,7 +586,10 @@ class ManagedScheduleTest(unittest.TestCase):
             self.assertIn(self.parent['id'].encode(), batch)
             self.assertEqual(json.load(tar.extractfile('.studio/schedule.json'))['scope'], self.scope)
         self.assertLessEqual(timeout, 45)
+        calls_before_check = len(self.calls)
         self.assertEqual(self.clusters.poll(child_id)['status'], 'queued')
+        self.assertEqual(dispatch(self.service, 'POST', '/api/cluster/status', {'run_id': child_id}, True)['status'], 'queued')
+        self.assertEqual(len(self.calls), calls_before_check)
         with self.assertRaises(PermissionError):
             self.clusters.cancel(child_id)
         stopped = self.schedules.stop(self.request(plan))
@@ -593,6 +704,149 @@ class ManagedScheduleTest(unittest.TestCase):
         self.assertEqual((final['status'], final['count']), ('stopped', 1))
         self.assertIsNone(final['active'])
 
+    def controlled(self, action, data, admin=True):
+        return dispatch(self.service, 'POST', '/api/managed-schedules/' + action, data, admin)
+
+    def test_takeover_replays_only_the_original_committed_mutation_after_restart(self):
+        self.assertEqual(dispatch(self.service, 'GET', '/api/health', {}, True)['managed_schedule_takeover_schema'], 1)
+        create = {'sourceId': 'old', 'kind': 'poll', 'scope': self.scope, 'key': 'check',
+                  'delegationId': 'explicit', 'mutationId': 'original', 'intervalSeconds': 5}
+        original = self.controlled('upsert', create)
+        self.close()
+        self.open()
+        retry = {**create, 'sourceId': 'new', 'previousSourceIds': ['old']}
+        for request in [retry, {**retry, 'replayOnly': True}]:
+            self.assertEqual(self.controlled('upsert', request), original)
+        with self.assertRaisesRegex(ValueError, 'another request'):
+            self.controlled('upsert', {**retry, 'intervalSeconds': 7})
+        with self.assertRaisesRegex(ValueError, 'original schedule'):
+            self.controlled('upsert', {**retry, 'mutationId': 'fresh'})
+        with self.assertRaisesRegex(ValueError, 'original schedule'):
+            self.controlled('upsert', {**retry, 'replayOnly': True, 'key': 'different', 'mutationId': 'fresh'})
+        edit = {**create, 'scheduleId': original['id'], 'expectedRevision': 1, 'existingOnly': True,
+                'mutationId': 'edit', 'intervalSeconds': 7}
+        for bad in [{'scheduleId': 'other'}, {'key': 'other'}, {'sourceId': 'new'}, {'expectedRevision': 0},
+                    {'expectedRevision': True}, {'existingOnly': False}, {'replayOnly': True}]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.controlled('upsert', {**edit, **bad})
+        missing = {**edit, 'sourceId': 'new', 'scheduleId': fingerprint(['new', self.scope, 'poll', 'check', 'explicit'])}
+        with self.assertRaisesRegex(ValueError, 'does not exist'):
+            self.controlled('upsert', missing)
+        revised = self.controlled('upsert', edit)
+        self.assertEqual((revised['id'], revised['sourceId'], revised['revision']), (original['id'], 'old', 2))
+        self.assertEqual(self.controlled('upsert', edit), revised)
+        edited_retry = {k: v for k, v in edit.items() if k not in ('existingOnly', 'scheduleId')}
+        edited_retry.update(sourceId='new', previousSourceIds=['old'])
+        self.assertEqual(self.controlled('upsert', edited_retry), revised)
+        self.assertEqual(self.controlled('list', {'sourceId': 'new'}), [])
+        self.assertEqual(len(self.service.store.list('managed-schedule-mutation')), 2)
+        for action, payload in [('upsert', retry), ('upsert', edit), ('pump', {'sourceId': 'new', 'previousSourceIds': ['old']})]:
+            with self.subTest(action=action), self.assertRaises(PermissionError):
+                self.controlled(action, payload, admin=False)
+        for aliases in ['old', ['old', 'new'], ['old', 'old'], [None]]:
+            with self.subTest(aliases=aliases), self.assertRaises(ValueError):
+                self.controlled('upsert', {**retry, 'previousSourceIds': aliases})
+        stored = self.service.store.get('managed-schedule', original['id'])
+        self.service.store.put('managed-schedule', {**stored, 'scope': {**stored['scope'], 'threadId': 'other'}})
+        for payload in [retry, edit]:
+            with self.assertRaisesRegex(ValueError, 'no longer matches'):
+                self.controlled('upsert', payload)
+
+    def test_new_plans_share_the_original_delegation_cap_and_script_identity_across_versions(self):
+        original = self.script()
+        old = self.service.store.get('managed-schedule', original['id'])
+        program = old['script']['text']
+        new = {'sourceId': 'new', 'previousSourceIds': ['source-a'], 'scope': self.scope,
+               'kind': 'script', 'key': 'other', 'mutationId': 'second', 'intervalSeconds': 2}
+        with self.assertRaisesRegex(ValueError, 'already belongs'):
+            self.controlled('upsert', {**new, 'script': {'language': 'bash', 'text': program}})
+        action = {**new, 'kind': 'action', 'action': {'type': 'status'}}
+        second = self.controlled('upsert', action)
+        # Another desktop can omit its predecessor list. The current namespace
+        # already contains a plan that shares the original delegation budget.
+        no_aliases = {key: value for key, value in action.items() if key != 'previousSourceIds'}
+        with self.assertRaisesRegex(ValueError, 'already belongs'):
+            self.controlled('upsert', {**no_aliases, 'key': 'another-copy'})
+        third = self.controlled('upsert', {**new, 'kind': 'wake_agent', 'sourceId': 'newer',
+            'previousSourceIds': ['new', 'source-a'], 'scope': {**self.scope, 'runId': None}, 'wakeText': 'wake'})
+        for plan in [second, third]:
+            stored = self.service.store.get('managed-schedule', plan['id'])
+            self.assertEqual(stored['budgetSourceId'], 'source-a')
+            self.assertEqual(self.schedules._budget(stored)['id'], self.schedules._budget(old)['id'])
+        with self.assertRaisesRegex(ValueError, 'already belongs'):
+            self.controlled('upsert', {**action, 'sourceId': 'newer', 'previousSourceIds': ['new', 'source-a'], 'key': 'copy'})
+        budget = self.schedules._budget(old)
+        self.service.store.put(DELEGATION, {**budget, 'count': 335})
+        self.time = 1002
+        self.controlled('pump', {'sourceId': 'new', 'previousSourceIds': ['source-a']})
+        self.controlled('pump', {'sourceId': 'source-a', 'previousSourceIds': ['new']})
+        self.assertEqual(self.status(original)['delegationCount'], 336)
+        self.assertEqual((self.status(original)['status'], self.status(original)['count']), ('exhausted', 0))
+        with self.assertRaisesRegex(ValueError, '336'):
+            self.controlled('upsert', {**new, 'kind': 'wake_agent', 'wakeText': 'another plan'})
+
+    def test_ambiguous_historical_owners_do_not_choose_a_receipt_or_budget(self):
+        data = {'sourceId': 'old', 'kind': 'poll', 'key': 'watch', 'scope': self.scope, 'mutationId': 'shared'}
+        for origin in ['old', 'parallel']:
+            self.controlled('upsert', {**data, 'sourceId': origin})
+        merged = {**data, 'sourceId': 'current', 'previousSourceIds': ['old', 'parallel']}
+        with self.assertRaisesRegex(ValueError, 'Multiple original mutation receipts'):
+            self.controlled('upsert', merged)
+        with self.assertRaisesRegex(ValueError, 'Multiple original delegation budgets'):
+            self.controlled('upsert', {**merged, 'kind': 'action', 'action': {'type': 'status'}})
+        self.assertEqual(self.controlled('list', {'sourceId': 'current'}), [])
+
+    def test_concurrent_takeover_mutations_share_one_plan_one_receipt_and_one_due_round(self):
+        from concurrent.futures import ThreadPoolExecutor
+        start = threading.Barrier(2)
+        def submit(source, previous):
+            start.wait(timeout=5)
+            return self.controlled('upsert', {'sourceId': source, 'previousSourceIds': [previous], 'kind': 'poll',
+                'scope': self.scope, 'key': 'observe', 'mutationId': 'lost-reply', 'intervalSeconds': 2})
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            requests = [workers.submit(submit, 'second', 'first'), workers.submit(submit, 'first', 'second')]
+            rows = [result.result(timeout=5) for result in requests]
+        self.assertEqual(rows[0], rows[1])
+        self.assertEqual(len(self.service.store.list('managed-schedule-mutation')), 1)
+        self.assertEqual(len(self.service.store.list('managed-schedule')), 1)
+        source = rows[0]['sourceId']
+        other = 'second' if source == 'first' else 'first'
+        self.time = 1002
+        self.calls.clear()
+        entered, release = threading.Event(), threading.Event()
+        def hold_poll(_payload):
+            entered.set()
+            self.assertTrue(release.wait(5))
+        self.before_poll = hold_poll
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            actual = workers.submit(self.controlled, 'pump', {'sourceId': source, 'previousSourceIds': [other]})
+            try:
+                self.assertTrue(entered.wait(5))
+                restored = workers.submit(self.controlled, 'pump', {'sourceId': other, 'previousSourceIds': [source]})
+                self.assertEqual(restored.result(timeout=5)['schedules'], [])
+            finally:
+                release.set()
+            actual.result(timeout=5)
+        self.assertEqual(len(self.service.store.list(ROUND)), 1)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_pump_observes_an_active_historical_round_but_only_its_owner_can_maintain_it(self):
+        old = self.script()
+        new = self.controlled('upsert', {'sourceId': 'new', 'previousSourceIds': ['source-a'], 'scope': self.scope,
+            'kind': 'poll', 'intervalSeconds': 2, 'mutationId': 'new-poll'})
+        self.time = 1002
+        self.pump(previousSourceIds=['new'])
+        active = self.status(old)['active']
+        self.assertTrue(active['childId'])
+        self.time = active['deadlineAt']
+        self.calls.clear()
+        self.controlled('pump', {'sourceId': 'new', 'previousSourceIds': ['source-a']})
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.controlled('status', {'sourceId': 'new', 'scheduleId': new['id']})['count'], 0)
+        self.assertEqual(self.status(old)['active']['id'], active['id'])
+        self.pump(previousSourceIds=['new'])
+        self.assertEqual(self.cancelled, {active['jobId']})
+
     def test_task_slot_and_lifetime_hard_cap_apply_to_sibling_plans(self):
         poll = self.upsert(intervalSeconds=3, maxRuns=336)
         different = self.upsert('action', action={'type': 'status'}, intervalSeconds=2, maxRuns=336)
@@ -628,6 +882,294 @@ class ManagedScheduleTest(unittest.TestCase):
         self.assertEqual(self.status(running)['lastResult']['status'], 'timed_out')
         self.assertEqual(self.clusters.raw(self.parent['id'])['status'], 'queued')
         self.assertEqual(sum(script.startswith('scancel ') for script, _, _ in self.calls), 1)
+
+    def check_restart_during_cancellation_observation(self, index, *, timed_out, outcome, interruptions):
+        self.calls.clear()
+        self.cancelled.clear()
+        self.wrong_identity = False
+        plan = self.script(scope={**self.scope, 'taskId': f'recovery-{index}'}, maxRuns=1)
+        self.time = plan['nextAt']
+        self.pump()
+        running = self.status(plan)
+        self.assertIsNotNone(running['active'], running['lastResult'])
+        child_id = running['active']['childId']
+        child_job = running['active']['jobId']
+        if timed_out:
+            self.time = running['active']['deadlineAt']
+            self.pump()
+        else:
+            self.schedules.stop(self.request(plan))
+        pending = self.status(plan)
+        self.assertEqual(pending['active']['phase'], 'verify_cancel')
+        self.assertEqual(pending['cancellation']['signalSent'], True)
+        self.assertEqual(self.cancelled, {child_job})
+        self.assertEqual(sum(script.startswith('scancel ') for script, _, _ in self.calls), 1)
+
+        class ControllerInterrupted(BaseException):
+            pass
+
+        def interrupt(_payload):
+            raise ControllerInterrupted
+
+        self.time = pending['active']['nextCheckAt']
+        if interruptions == 0:
+            self.close()
+            self.open()
+        for _ in range(interruptions):
+            self.before_poll = interrupt
+            count_before = len(self.calls)
+            with self.assertRaises(ControllerInterrupted):
+                self.pump(resume=True)
+            self.assertEqual(self.status(plan)['active']['phase'], 'verify_cancel_claimed')
+            self.assertEqual(len(self.calls), count_before + 1)
+            self.close()
+            self.open()
+        self.before_poll = None
+        if outcome == 'succeeded':
+            self.cancelled.remove(child_job)
+            self.terminal.add(child_id)
+        verified = outcome != 'unknown'
+        self.wrong_identity = not verified
+        count_before = len(self.calls)
+        self.pump(resume=True)
+        observed = self.status(plan)
+        self.assertEqual(observed['count'], 1)
+        self.assertIsNotNone(observed['lastResult'], 'The restarted controller did not reconcile the recorded check')
+        self.assertEqual(observed['lastResult']['childId'], child_id)
+        self.assertEqual(observed['lastResult']['status'], 'timed_out' if timed_out and verified else outcome)
+        self.assertEqual(observed['cancellation']['status'],
+                         {'cancelled': 'confirmed', 'succeeded': 'finished', 'unknown': 'unconfirmed'}[outcome])
+        self.assertEqual(observed['active'] is None, verified)
+        self.assertEqual(len(self.calls), count_before + 1, 'Only the original status observation can be repeated')
+        self.assertIsNone(self.calls[-1][1], 'Recovery did not send any job input')
+        self.assertEqual(sum(script.startswith('scancel ') for script, _, _ in self.calls), 1)
+        self.pump(resume=True)
+        self.assertEqual(len(self.calls), count_before + 1, 'A finished or unconfirmed read is not polled again automatically')
+        if not verified:
+            # Release the isolated fixture's queue slot after all assertions,
+            # so the next generated case starts with an independent child.
+            self.clusters.merge(child_id, status='cancelled')
+
+    def test_restart_recovers_only_read_observations_of_existing_cancellations(self):
+        cases = list(product((False, True), ('cancelled', 'succeeded', 'unknown'), (0, 1, 2)))
+        for index, (timed_out, outcome, interruptions) in enumerate(cases):
+            with self.subTest(timed_out=timed_out, outcome=outcome, interruptions=interruptions):
+                self.check_restart_during_cancellation_observation(
+                    index, timed_out=timed_out, outcome=outcome, interruptions=interruptions)
+        self.assertEqual(len(cases), 18)
+
+    def test_restart_reconciles_the_original_child_across_cancellation_send_boundaries(self):
+        class ControllerInterrupted(BaseException):
+            pass
+
+        def interrupt(_payload):
+            raise ControllerInterrupted
+
+        cases = product((False, True), ('claim', 'preflight', 'wire', 'receipt'),
+                        ('terminal', 'running', 'no_identity', 'revoked'))
+        for index, (timed_out, boundary, outcome) in enumerate(cases):
+            with self.subTest(timed_out=timed_out, boundary=boundary, outcome=outcome):
+                self.calls.clear()
+                self.cancelled.clear()
+                self.wrong_identity = False
+                self.before_poll = None
+                plan = self.script(scope={**self.scope, 'taskId': f'cancel-send-{index}'}, maxRuns=1)
+                self.time = plan['nextAt']
+                self.pump()
+                active = self.status(plan)['active']
+                self.assertIsNotNone(active, self.status(plan)['lastResult'])
+                child_id, child_job = active['childId'], active['jobId']
+                original_cancel = self.clusters.cancel
+
+                def cancel(*args, **kwargs):
+                    if boundary != 'claim':
+                        original_cancel(*args, **kwargs)
+                    raise ControllerInterrupted
+
+                def wire(script, data=None, timeout=40):
+                    result = self.wire(script, data, timeout)
+                    if boundary == 'wire' and script.startswith('scancel '):
+                        raise ControllerInterrupted
+                    return result
+
+                self.clusters.transport = lambda _profile: SimpleNamespace(run=wire)
+                self.before_poll = interrupt if boundary == 'preflight' else None
+                with patch.object(self.clusters, 'cancel', cancel), self.assertRaises(ControllerInterrupted):
+                    if timed_out:
+                        self.time = active['deadlineAt']
+                        self.controlled('pump', {'sourceId': 'source-a'})
+                    else:
+                        self.controlled('stop', self.request(plan))
+                signal_count = int(boundary in ('wire', 'receipt'))
+                self.assertEqual(sum(script.startswith('scancel ') for script, _, _ in self.calls), signal_count)
+                self.assertEqual(self.status(plan)['active']['phase'], 'cancel_claimed')
+                signal_receipt = {'claim': None, 'preflight': False, 'wire': None, 'receipt': True}[boundary]
+                self.assertIs((self.clusters.raw(child_id).get('cancellation') or {}).get('signal_sent'), signal_receipt)
+
+                terminal = outcome == 'terminal'
+                final_child_status = 'cancelled' if signal_count else 'succeeded'
+                if terminal and not signal_count:
+                    self.terminal.add(child_id)
+                if outcome == 'running':
+                    self.cancelled.discard(child_job)
+                seen = []
+                self.before_poll = lambda request: seen.append((request['id'], request['job_id']))
+                self.wrong_identity = outcome == 'no_identity'
+                self.close()
+                self.open()
+                revoked = outcome == 'revoked'
+                authority = None
+                if revoked:
+                    authority = Store(self.service.root)
+                    project = authority.get('project', self.project['id'])
+                    authority.put_project({**project, 'policy': {**project['policy'], 'clusters': []}})
+                count_before = len(self.calls)
+                try:
+                    self.controlled('pump', {'sourceId': 'source-a', 'resume': True})
+                    final = self.status(plan)
+                    self.assertIsNotNone(final['lastResult'], 'The durable cancellation claim was left unresolved')
+                    self.assertEqual(seen, [] if revoked else [(child_id, child_job)])
+                    expected = ('timed_out' if timed_out else final_child_status) if terminal else 'unknown'
+                    self.assertEqual((final['count'], final['lastResult']['childId'], final['lastResult']['status']),
+                                     (1, child_id, expected))
+                    self.assertIs(final['cancellation']['signalSent'], signal_receipt)
+                    self.assertEqual(final['active'] is None, terminal)
+                    self.assertEqual(self.service.store.get(ROUND, active['id'])['status'], expected)
+                    self.assertEqual(self.clusters.raw(self.parent['id'])['status'], 'queued')
+                    self.controlled('pump', {'sourceId': 'source-a', 'resume': True})
+                    self.assertEqual(len(self.calls), count_before + (not revoked),
+                                     'Recovery only observes the original child once, with current authorization')
+                finally:
+                    if authority:
+                        current = authority.get('project', self.project['id'])
+                        authority.put_project({**current, 'policy': self.project['policy']})
+                        authority.db.close()
+                    # Each generated case releases only its own fixture queue slot.
+                    self.clusters.merge(child_id, status='cancelled')
+        self.assertEqual(index + 1, 32)
+
+    def test_recovery_pump_defers_to_a_cancellation_send_still_owned_by_this_worker(self):
+        entered, unblock = threading.Event(), threading.Event()
+        errors = []
+        plan = self.script(maxRuns=1)
+        self.time = plan['nextAt']
+        self.pump()
+        before = self.status(plan)['active']
+        self.calls.clear()
+
+        def wire(script, data=None, timeout=40):
+            if script.startswith('scancel '):
+                entered.set()
+                if not unblock.wait(5):
+                    raise TimeoutError('fixture did not release the cancellation signal')
+            return self.wire(script, data, timeout)
+
+        def stop():
+            try:
+                self.controlled('stop', self.request(plan))
+            except Exception as error:
+                errors.append(error)
+
+        self.clusters.transport = lambda _profile: SimpleNamespace(run=wire)
+        thread = threading.Thread(target=stop)
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(5))
+            self.assertEqual(self.status(plan)['active']['phase'], 'cancel_claimed')
+            for resume in (False, True, True):
+                self.controlled('pump', {'sourceId': 'source-a', 'resume': resume})
+                self.assertEqual(len(self.calls), 1, 'A live signal attempt owns its child until it yields')
+                self.assertIsNone(self.status(plan)['lastResult'])
+        finally:
+            unblock.set()
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertFalse(errors)
+        pending = self.status(plan)
+        self.assertEqual(pending['active']['phase'], 'verify_cancel')
+        self.time = pending['active']['nextCheckAt']
+        self.pump()
+        final = self.status(plan)
+        self.assertEqual((final['lastResult']['childId'], final['lastResult']['status']),
+                         (before['childId'], 'cancelled'))
+        self.assertEqual(sum(script.startswith('scancel ') for script, _, _ in self.calls), 1)
+
+    def test_late_child_observation_never_overwrites_a_newer_stop_receipt(self):
+        for index, (stop, revoke) in enumerate(product((False, True), repeat=2)):
+            with self.subTest(stop=stop, revoke=revoke):
+                plan = self.script(scope={**self.scope, 'taskId': f'late-child-check-{index}'}, maxRuns=1)
+                self.time = plan['nextAt']
+                self.pump()
+                active = self.status(plan)['active']
+                self.assertIsNotNone(active, self.status(plan)['lastResult'])
+                self.time = active['nextCheckAt']
+                self.calls.clear()
+                entered, release = threading.Event(), threading.Event()
+                errors = []
+                original = self.clusters.poll
+
+                def delayed(identifier, *, managed=None, timeout=None):
+                    if managed is self.schedules._poll_token:
+                        entered.set()
+                        if not release.wait(5):
+                            raise TimeoutError('fixture did not release the original check')
+                    return original(identifier, managed=managed, timeout=timeout)
+
+                def regular_pump():
+                    try:
+                        self.pump()
+                    except Exception as error:
+                        errors.append(error)
+
+                authority = Store(self.service.root)
+                try:
+                    with patch.object(self.clusters, 'poll', delayed):
+                        thread = threading.Thread(target=regular_pump)
+                        thread.start()
+                        try:
+                            self.assertTrue(entered.wait(5))
+                            if stop:
+                                self.controlled('stop', self.request(plan))
+                                pending = self.status(plan)
+                                self.assertEqual(pending['active']['phase'], 'verify_cancel')
+                                self.assertIs(pending['cancellation']['signalSent'], True)
+                            if revoke:
+                                project = authority.get('project', self.project['id'])
+                                authority.put_project({**project, 'policy': {**project['policy'], 'clusters': []}})
+                        finally:
+                            release.set()
+                            thread.join(5)
+                    self.assertFalse(thread.is_alive())
+                    self.assertFalse(errors)
+                    after = self.status(plan)
+                    if revoke:
+                        self.assertEqual(len(self.calls), 2 if stop else 0, 'The revoked older read cannot query remotely')
+                finally:
+                    if revoke:
+                        project = authority.get('project', self.project['id'])
+                        authority.put_project({**project, 'policy': self.project['policy']})
+                    authority.db.close()
+
+                try:
+                    if stop:
+                        self.assertEqual(after, pending, 'A routine check cannot replace a newer cancellation receipt')
+                        self.time = pending['active']['nextCheckAt']
+                        self.controlled('pump', {'sourceId': 'source-a', 'resume': True})
+                        final = self.status(plan)
+                        self.assertEqual((final['lastResult']['childId'], final['lastResult']['status']),
+                                         (active['childId'], 'cancelled'))
+                        self.assertEqual(final['cancellation']['status'], 'confirmed')
+                    elif revoke:
+                        self.assertEqual(after['lastResult']['reason'], 'child_observation_unavailable')
+                    else:
+                        self.assertEqual(after['active']['phase'], 'watching')
+                        self.assertIsNone(after['lastResult'])
+                    self.assertEqual(sum(script.startswith('scancel ') for script, _, _ in self.calls), int(stop))
+                    self.assertEqual(self.clusters.raw(self.parent['id'])['status'], 'queued')
+                finally:
+                    self.clusters.merge(active['childId'], status='cancelled')
+                    if not stop:
+                        self.controlled('stop', self.request(plan))
 
     def test_script_details_keep_revision_and_history_out_of_passive_summary(self):
         original = self.script()

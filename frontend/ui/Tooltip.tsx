@@ -4,7 +4,7 @@ import {t} from './i18n';
 import {cloneElement,isValidElement,useEffect,useLayoutEffect,useId,useRef,useState,type ReactNode,type ReactElement} from 'react';
 
 /** A delayed explanation for short labels; actionable warnings stay in the page. */
-export default function Tooltip({content,children,className='',asChild=false,activate=false,placement='vertical'}:{content:string;children:ReactNode;className?:string;asChild?:boolean;activate?:boolean;placement?:'vertical'|'right'}){
+export default function Tooltip({content,children,className='',asChild=false,activate=false,placement='vertical',pointerTransparent=false}:{content:string;children:ReactNode;className?:string;asChild?:boolean;activate?:boolean;placement?:'vertical'|'right';pointerTransparent?:boolean}){
  const anchor=useRef<HTMLSpanElement>(null),popup=useRef<HTMLSpanElement>(null),focused=useRef(false);
  const [position,setPosition]=useState<{left:number;top:number}|null>(null);
  const id=useId(),[open,setOpen]=useState(false),timer=useRef<ReturnType<typeof setTimeout>|null>(null);
@@ -38,7 +38,7 @@ export default function Tooltip({content,children,className='',asChild=false,act
   window.addEventListener('scroll',scroll,true);window.addEventListener('resize',hide);window.addEventListener('keydown',escape,true);
   return()=>{window.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',hide);window.removeEventListener('keydown',escape,true);};
  },[open,activate]);
- const explanation=open&&createPortal(<span ref={popup} id={id} role="tooltip" className="explanation-tooltip-content" style={{left:position?.left||0,top:position?.top||0,visibility:position?'visible':'hidden',maxWidth:'min(320px, calc(100vw - 16px))',maxHeight:'calc(100vh - 16px)',overflowY:'auto'}} onMouseEnter={cancel} onMouseLeave={leave}>{content}</span>,document.body);
+ const explanation=open&&createPortal(<span ref={popup} id={id} role="tooltip" className="explanation-tooltip-content" style={{left:position?.left||0,top:position?.top||0,visibility:position?'visible':'hidden',maxWidth:'min(320px, calc(100vw - 16px))',maxHeight:'calc(100vh - 16px)',overflowY:'auto',pointerEvents:pointerTransparent?'none':undefined}} onMouseEnter={cancel} onMouseLeave={leave}>{content}</span>,document.body);
  const trigger={ref:anchor,'aria-describedby':open?id:undefined,onMouseEnter:show,onMouseLeave:leave,onFocus:()=>{focused.current=true;show();},onBlur:()=>{focused.current=false;hide();}};
  if(asChild&&isValidElement(children)){
   const child=children as ReactElement<any>;

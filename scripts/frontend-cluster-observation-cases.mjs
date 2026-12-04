@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {captureState,captureTransition} from './fsm/capture.mjs';
 
 const readCount=(page,target)=>page.evaluate(target=>window.__test.calls.filter(call=>call.method==='worker.request'&&call.data.target===target).length,target);
 
@@ -21,6 +22,66 @@ async function configureFixture(page){
 }
 
 export async function frontendClusterObservationCases({check,out}){
+ if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-cluster-edit-confirm-and-submit',async page=>{
+  await page.evaluate(()=>{
+   const f=window.__test,gate=name=>new Promise(resolve=>f[name]=resolve);
+   let initial=true;
+   f.job={...f.run,id:'fixture-review',kind:'cluster-run',name:'示例集群草稿',cluster_id:'fixture-cluster',cluster:{scheduler:'slurm'},resources:{cpus:1},script:'# fixture snapshot',job_id:null,snapshots:[],scientific_validation:{status:'not_run'}};
+   f.responses={
+    '/api/cluster/observation':async()=>{if(initial){initial=false;await gate('initialRead');}return f.job;},
+    '/api/cluster/submit':async()=>{await gate('submit');return f.job={...f.job,status:'queued',job_id:'42'};},
+    '/api/cluster/status':async()=>{await gate('status');return f.job;},
+    '/api/cluster/log':()=>{throw Error('fixture log unavailable');}
+   };
+   return window.renderTest('ClusterRunPage',{id:f.job.id,onAgent(){},onError(){}});
+  });
+  const edge=(from,to,button,action)=>captureTransition(page,{from,to,button,action}),wait=name=>page.waitForFunction(name=>!!window.__test[name],name),finish=name=>page.evaluate(name=>window.__test[name](),name);
+  const edit=page.getByRole('checkbox',{name:'修改参数并创建新快照'}),submit=page.getByRole('button',{name:'审阅完成，提交到集群'});
+  await wait('initialRead');
+  await edge('ops.clusterRun.loading','ops.clusterRun','原记录读取成功',async()=>{await finish('initialRead');await edit.waitFor();});
+  await edge('ops.clusterRun','ops.clusterRun.editor','修改参数并创建新快照',async()=>{await edit.check();await page.getByRole('button',{name:'保存修订并预览脚本'}).waitFor();});
+  await edge('ops.clusterRun.editor','ops.clusterRun','取消勾选修改参数并创建新快照',async()=>{await edit.uncheck();await page.getByRole('button',{name:'保存修订并预览脚本'}).waitFor({state:'detached'});});
+  await edge('ops.clusterRun','ops.clusterRun.submitConfirm','审阅完成，提交到集群',async()=>{await submit.click();await page.getByTestId('confirm-cluster-run-submit').waitFor();});
+  await edge('ops.clusterRun.submitConfirm','ops.clusterRun.pending','提交作业',async()=>{await page.getByTestId('confirm-cluster-run-submit').click();await wait('submit');});
+  await edge('ops.clusterRun.pending','ops.clusterRun','提交回执',async()=>{await finish('submit');await page.getByText('Job ID · 42',{exact:true}).waitFor();});
+  await edge('ops.clusterRun','ops.clusterRun.inspect','核对作业与日志',async()=>{await page.getByRole('button',{name:'核对作业与日志'}).click();await wait('status');});
+  await edge('ops.clusterRun.inspect','ops.clusterRun.logError','日志异常',async()=>{await finish('status');await page.getByRole('heading',{name:'日志连接暂不可用'}).waitFor();});
+  assert.equal(await readCount(page,'/api/cluster/submit'),1);
+ });
+ await check('cluster-submit-definite-rejection-allows-new-confirmation',async page=>{
+  const sourceId='e'.repeat(64),jobId='fixture-submit-receipt';
+  await page.evaluate(({sourceId,jobId})=>{
+   const f=window.__test;
+   f.job={...f.run,id:jobId,kind:'cluster-run',name:'集群草稿',status:'ready',action_revision:7,cluster_id:'fixture-cluster',cluster:{scheduler:'slurm'},resources:{cpus:1},script:'# fixture snapshot',job_id:null,snapshots:[],scientific_validation:{status:'not_run'}};
+   f.responses={
+    '/api/cluster/observation':()=>f.job,
+    '/api/cluster/submit':()=>new Promise((resolve,reject)=>{f.finishSubmit=message=>{
+     delete f.finishSubmit;
+     if(message)reject(Error(message));
+     else resolve(f.job={...f.job,status:'queued',job_id:'42',submit_attempted:true});
+    };}),
+   };
+   return window.renderTest('ClusterRunPage',{id:jobId,sourceId,onAgent(){},onError(){},onOpenConnections:source=>{f.openedRunConnection=source;}});
+  },{sourceId,jobId});
+  const panel=page.getByTestId('cluster-review'),submit=panel.getByRole('button',{name:'审阅完成，提交到集群',exact:true});
+  const confirm=page.getByTestId('confirm-cluster-run-submit');
+  const finish=message=>page.evaluate(message=>window.__test.finishSubmit(message),message);
+  const begin=async()=>{await submit.click();await confirm.click();await page.waitForFunction(()=>!!window.__test.finishSubmit);};
+  await begin();
+  await captureTransition(page,{from:'ops.clusterRun.pending',to:'ops.clusterRun',button:'确认本次提交未发出',action:async()=>{
+   await finish("Error invoking remote method 'studio:worker.request': Error: execution_not_started: needs_human_auth");
+   await panel.getByText('需要人工认证；请打开私有认证界面，现有作业不会重提。',{exact:true}).waitFor();
+   assert.equal(await submit.isEnabled(),true);assert.equal(await panel.getByTestId('cluster-submission-unconfirmed').count(),0);
+  }});
+  assert.equal(await readCount(page,'/api/cluster/submit'),1);
+  await panel.getByRole('button',{name:'核对原作业连接',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.__test.openedRunConnection),{runId:jobId});
+  await begin();await finish();await panel.getByText('Job ID · 42',{exact:true}).waitFor();
+  const calls=await page.evaluate(()=>window.__test.calls.filter(call=>['/api/cluster/submit','/api/cluster/status'].includes(call.data?.target)).map(call=>call.data));
+  assert.deepEqual(calls.map(call=>[call.target,call.data.run_id,call.data.expected_revision,call.expectedSourceId]),[
+   ['/api/cluster/submit',jobId,7,sourceId],['/api/cluster/submit',jobId,7,sourceId],
+  ]);
+ });
  await check('cluster-cancel-confirmation-preserves-original-job',async page=>{
   await configureFixture(page);
   await page.evaluate(()=>{
@@ -30,14 +91,16 @@ export async function frontendClusterObservationCases({check,out}){
   });
   const review=page.getByTestId('cluster-review'),cancel=review.getByRole('button',{name:'取消已核实作业',exact:true});
   const dialog=page.getByRole('dialog',{name:'取消集群作业',exact:true}),confirm=page.getByTestId('confirm-cluster-run-cancel');
-  await cancel.click();await dialog.getByText('Observed cluster job · fixture-cluster · 31',{exact:true}).waitFor();
-  await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});assert.equal(await readCount(page,'/api/cluster/cancel'),0);
+  await captureTransition(page,{from:'ops.clusterRun',to:'ops.clusterRun.cancelConfirm',button:'取消已核实作业',action:async()=>{await cancel.click();await dialog.getByText('Observed cluster job · fixture-cluster · 31',{exact:true}).waitFor();}});
+  await captureTransition(page,{from:'ops.clusterRun.cancelConfirm',to:'ops.clusterRun',button:'取消',action:async()=>{await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});}});
+  assert.equal(await readCount(page,'/api/cluster/cancel'),0);
   await cancel.click();await dialog.waitFor();
   await page.evaluate(()=>{window.__test.job={...window.__test.job,job_id:'45'};});await page.clock.runFor(11000);
   await review.getByText('Job ID · 45',{exact:true}).waitFor();
   await confirm.click();await dialog.waitFor({state:'detached'});assert.equal(await readCount(page,'/api/cluster/cancel'),0);
   await cancel.click();await dialog.getByText('Observed cluster job · fixture-cluster · 45',{exact:true}).waitFor();await confirm.click();
   await review.getByTestId('cluster-cancellation-receipt').getByText('原作业身份尚未核实，本次撤销命令未发出。',{exact:true}).waitFor();
+  await captureState(page,'ops.clusterRun.cancelReceipt','核对后回执明示未发出撤销命令');
   assert.deepEqual(await page.evaluate(()=>window.__test.calls.filter(call=>call.data?.target==='/api/cluster/cancel').map(call=>call.data.data)),[{run_id:'observed-run'}]);
   assert.equal(await readCount(page,'/api/cluster/submit'),0);
  });
@@ -73,6 +136,7 @@ export async function frontendClusterObservationCases({check,out}){
   await page.getByRole('button',{name:'作业监视',exact:true}).click();
   const monitor=page.getByTestId('cluster-monitor'),observation=monitor.getByTestId('cluster-observation-status');
   await monitor.getByRole('button',{name:/^Observed cluster job/}).waitFor();
+  await captureState(page,'ops.cluster.monitor','监视器显示具有原作业身份的已读取记录');
   await page.evaluate(()=>{const f=window.__test;f.clusterList=[...f.clusterList,{...f.job,id:'newly-submitted-run',name:'Newly observed job',status:'queued'}];});
   await page.clock.runFor(10100);
   const added=monitor.getByRole('button',{name:/^Newly observed job/});
@@ -82,6 +146,7 @@ export async function frontendClusterObservationCases({check,out}){
   await page.evaluate(()=>{window.__test.clusterListFailure=true;});
   await page.clock.runFor(10100);
   assert.equal(await observation.getAttribute('data-stale'),'true');
+  await captureState(page,'ops.cluster.monitorStale','最新读取失败，保留之前的记录和观测时间');
   assert.equal(await observation.locator('time').getAttribute('datetime'),observedAt);
   assert.equal(await added.count(),1);
   await page.screenshot({path:path.join(out,'cluster-monitor-retained-list.png')});
@@ -107,6 +172,7 @@ export async function frontendClusterObservationCases({check,out}){
   await page.getByRole('button',{name:'作业监视',exact:true}).press('Enter');
   const monitor=page.getByTestId('cluster-monitor');
   await monitor.locator('.aml-loading-state').getByRole('status').waitFor();
+  await captureState(page,'ops.cluster.monitorReading','此监视器正在首次同步，尚无作业清单');
   await page.evaluate(()=>window.__test.finishFirstRead());
   const failure=monitor.locator('.aml-error-state');
   await failure.getByRole('alert').getByText('读取作业记录失败。',{exact:true}).waitFor();
@@ -140,7 +206,7 @@ export async function frontendClusterObservationCases({check,out}){
    };
    return window.renderTest('App');
   });
-  await page.getByText('Synthetic original history',{exact:true}).waitFor();
+  await page.getByText('Synthetic original history',{exact:true}).waitFor({state:'attached'});
   await page.locator('nav [data-testid="navigate-runs"]:visible').click();
   await page.locator('[data-job-key="cluster:observed-run"] .job-record-open').click();
   const review=page.getByTestId('cluster-review');
@@ -155,10 +221,12 @@ export async function frontendClusterObservationCases({check,out}){
   await page.evaluate(()=>{window.__test.pendingClusterRead.reject(Error('needs_human_auth'));});
   const restore=page.getByRole('button',{name:'恢复原作业服务',exact:true});
   await restore.waitFor();
+  await captureState(page,'ops.clusterRun.stale','失去原作业服务后保留最近状态，提供按原范围恢复入口');
   assert.equal(await review.getByRole('button',{name:'核对原作业连接',exact:true}).count(),0);
   await page.screenshot({path:path.join(out,'cluster-run-disconnected-retained.png')});
   await restore.click();
   await page.getByTestId('compute-connection-guide').waitFor();
+  await captureState(page,'ops.wsl','正在复核原计算来源的 WSL 连接计划');
   await page.waitForFunction(()=>window.__test.originalRestoreRequest);
   assert.deepEqual(await page.evaluate(()=>window.__test.originalRestoreRequest),{taskId:'original-flow'});
   assert.equal(await readCount(page,'/api/cluster/submit'),0);

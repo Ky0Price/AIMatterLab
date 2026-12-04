@@ -1,0 +1,4638 @@
+{
+  "studio_graph_input": {
+    "schema_version": 1,
+    "partial": true,
+    "validation": "not_run",
+    "source": {
+      "name": "studio_worker/tools/pygas_values.py",
+      "sha256": "a9815ab9a1e23b1b2d67b1777ec3a497963877b11c27c2ee248d03f08a0321e0"
+    },
+    "validator": [
+      "compiler_graph",
+      "normalize_graph"
+    ],
+    "scope": "AIMatterLab graph input serialization rules only; not a complete native/scientific/runtime schema. No values or intent are automatically repaired.",
+    "allowed_properties": {
+      "graph": [
+        "edges",
+        "metadata",
+        "mode",
+        "nodes",
+        "parameter_format",
+        "settings",
+        "version"
+      ],
+      "settings": [
+        "artifact_formats",
+        "atoms_path",
+        "cast_history_internal_dtype",
+        "class_name",
+        "cutoff",
+        "cv_internal_dtype_expr",
+        "deployment_backend",
+        "device_expr",
+        "dtype_expr",
+        "history_size",
+        "max_cv_nums",
+        "max_neighbors",
+        "mode",
+        "opes",
+        "opes_kernel_capacity",
+        "pt_path",
+        "scientific_metadata",
+        "workflow_path"
+      ],
+      "node": [
+        "alias",
+        "class_name",
+        "id",
+        "kind",
+        "metadata",
+        "output_size",
+        "parameter_dtypes",
+        "params",
+        "position",
+        "title",
+        "x",
+        "y"
+      ],
+      "edge": [
+        "id",
+        "source",
+        "target"
+      ],
+      "endpoint": [
+        "node",
+        "port"
+      ]
+    },
+    "reduce": {
+      "kind": "reduce",
+      "parameter_path": "params.operation",
+      "allowed_params": [
+        "operation"
+      ],
+      "operations": [
+        "first",
+        "identity",
+        "mean",
+        "sum"
+      ],
+      "required_when": "complete rendering",
+      "example": {
+        "id": "reduce0",
+        "kind": "reduce",
+        "params": {
+          "operation": "mean"
+        }
+      }
+    },
+    "structure_derived": {
+      "parameter_names": [
+        "atomic_types",
+        "n_atoms",
+        "numbers"
+      ],
+      "serialize": "omit",
+      "value_source": "authorized atoms input",
+      "constructor_required_is_separate": true
+    },
+    "module_parameters": {
+      "when": "catalog parameter is_module_param is true",
+      "serialize": "graph connection; omit direct constructor value"
+    },
+    "endpoints": {
+      "shape": {
+        "node": "node id",
+        "port": "registered port name"
+      },
+      "exact_properties": [
+        "node",
+        "port"
+      ]
+    }
+  },
+  "settings_schema": {
+    "source_files": {
+      "tools/cv_bias_gui/graph.html": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+      "tools/graph_workflow.py": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+      "base/opes.py": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+      "tools/cv_bias_gui/index.html": "30e3e129ef6e273707ed990bdbf39d2c075cb46d1518eaa3fb5fe1e70ee02d94"
+    },
+    "fields": [
+      {
+        "key": "mode",
+        "group": "basic",
+        "type": "enum",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            48,
+            51
+          ]
+        },
+        "location": "graph.mode",
+        "options": [
+          "metad",
+          "cvonly",
+          "opes"
+        ],
+        "proposal": "Derive from actual requested method; never convert stateful OPES to MetaD silently.",
+        "read_only": true,
+        "editor_hint": {
+          "editor": "enum",
+          "options": [
+            "metad",
+            "cvonly",
+            "opes"
+          ]
+        }
+      },
+      {
+        "key": "atoms_path",
+        "group": "basic",
+        "type": "authorized_project_asset",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            432,
+            435
+          ]
+        },
+        "required": true,
+        "proposal": "Preselect actual workflow structure with saved ASE/hash/PBC/order provenance. Snapshot allowed selected file; no parent-root grants or free arbitrary paths.",
+        "location": "settings",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "project_file"
+        }
+      },
+      {
+        "key": "cutoff",
+        "group": "basic",
+        "type": "positive_finite_number",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            444,
+            444
+          ]
+        },
+        "units": "angstrom",
+        "renderer_fallback": 6.0,
+        "gui_initial": 6.0,
+        "proposal": "Justified CV/neighbor requirement and actual structure; 6A is a source fallback, not a universal scientific recommendation.",
+        "location": "settings",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "number",
+          "exclusive_minimum": 0
+        }
+      },
+      {
+        "key": "max_neighbors",
+        "group": "details.capacity",
+        "type": "positive_integer",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            161,
+            162
+          ]
+        },
+        "renderer_fallback": 512,
+        "gui_initial": 512,
+        "proposal": "Observed real-neighbor maximum plus explicit margin; preserve capacity/target preflight status.",
+        "location": "settings",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "integer",
+          "minimum": 1
+        }
+      },
+      {
+        "key": "dtype_expr",
+        "group": "details.precision",
+        "type": "enum_symbol",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            436,
+            436
+          ]
+        },
+        "options": [
+          "torch.float32",
+          "torch.float64"
+        ],
+        "renderer_fallback": "torch.double",
+        "gui_initial": "torch.double",
+        "serializer": "Fixed alias mapping; never evaluate a Python string.",
+        "location": "settings",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "enum",
+          "options": [
+            "torch.double",
+            "torch.float64",
+            "torch.float32",
+            "torch.float"
+          ]
+        }
+      },
+      {
+        "key": "device_expr",
+        "group": "details.runtime",
+        "type": "selected_registered_device",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            437,
+            437
+          ]
+        },
+        "renderer_fallback": "torch.device('cpu')",
+        "gui_initial": "torch.device('cuda')",
+        "proposal": "Source UI and renderer differ. Derive from selected actual runtime, not source GUI default. AOTI requires CUDA.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "cv_internal_dtype_expr",
+        "group": "details.precision",
+        "type": "enum_symbol_or_null",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            438,
+            438
+          ]
+        },
+        "options": [
+          "None",
+          "torch.float32",
+          "torch.float64"
+        ],
+        "renderer_fallback": "None",
+        "gui_initial": "None",
+        "proposal": "Show explicit None/off versus unset. This controls inner arithmetic, separate from ABI dtype.",
+        "location": "settings",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "enum",
+          "options": [
+            "None",
+            "torch.double",
+            "torch.float64",
+            "torch.float32",
+            "torch.float"
+          ]
+        }
+      },
+      {
+        "key": "cast_history_internal_dtype",
+        "group": "details.precision",
+        "type": "optional_boolean",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            578,
+            584
+          ]
+        },
+        "unset": "Preserve source procedure default when absent; do not fill false or coerce strings.",
+        "location": "settings",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "boolean"
+        }
+      },
+      {
+        "key": "max_cv_nums",
+        "group": "details.capacity",
+        "type": "integer",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            446,
+            446
+          ]
+        },
+        "renderer_fallback": "max(2, max_cv_nums or legacy history_size or 2)",
+        "gui_initial": 10000,
+        "proposal": "AOTI bias/CVOnly shape capacity requires >=2. Do not confuse with sampling hill pace/output interval, saved history length, or adaptive OPES kernel count.",
+        "location": "settings",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "integer",
+          "minimum": 2
+        }
+      },
+      {
+        "key": "history_size",
+        "group": "legacy.readonly",
+        "type": "integer",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            446,
+            446
+          ]
+        },
+        "proposal": "Legacy fallback only. Display explicit precedence if both exist; new edits emit max_cv_nums, never silently erase a conflicting legacy value.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {
+          "editor": "integer",
+          "minimum": 1
+        }
+      },
+      {
+        "key": "opes_kernel_capacity",
+        "group": "details.capacity",
+        "type": "positive_integer",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            169,
+            170
+          ]
+        },
+        "renderer_fallback": 4096,
+        "gui_initial": null,
+        "applicable": "mode=opes",
+        "proposal": "Only OPES state capacity; must match actual initialize_state/export/restart contract.",
+        "location": "settings",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "integer",
+          "minimum": 1
+        }
+      },
+      {
+        "key": "artifact_formats",
+        "group": "details.artifacts",
+        "type": "unique_enum_list",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            150,
+            160
+          ]
+        },
+        "options": [
+          "torchscript",
+          "aoti"
+        ],
+        "renderer_fallback": [
+          "torchscript",
+          "aoti"
+        ],
+        "gui_initial": [
+          "torchscript",
+          "aoti"
+        ],
+        "studio_policy": "Default TorchScript .pt per product/user policy. Preserve explicit AOTI/dual selection; unavailable preflight blocks it, never fallback silently.",
+        "location": "settings",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "enum_list",
+          "options": [
+            "torchscript",
+            "aoti"
+          ]
+        }
+      },
+      {
+        "key": "deployment_backend",
+        "group": "details.artifacts",
+        "type": "enum",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            156,
+            160
+          ]
+        },
+        "options": [
+          "torchscript",
+          "aoti"
+        ],
+        "renderer_fallback": "aoti",
+        "gui_initial": "aoti",
+        "constraints": "Must belong to artifact_formats; v1 single .pt is a separate explicit version contract.",
+        "location": "settings",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "enum",
+          "options": [
+            "torchscript",
+            "aoti"
+          ]
+        }
+      },
+      {
+        "key": "class_name",
+        "group": "details.identity",
+        "type": "safe_identifier",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            431,
+            431
+          ]
+        },
+        "renderer_fallback": "GraphWorkflow",
+        "gui_initial": "mode-derived GraphMetaD/GraphCVOnly/GraphOPES",
+        "proposal": "Safe generated class identifier, not a Python code editor.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "pt_path",
+        "group": "managed.outputs",
+        "type": "owned_output_basename",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            433,
+            435
+          ]
+        },
+        "required": true,
+        "proposal": "Main/worker allocates within owned composition. Source v2 strips suffix before .pt/.pt2/manifest names; verify actual artifact naming, do not guess an existing file.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "workflow_path",
+        "group": "managed.outputs",
+        "type": "owned_graph_reference",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            621,
+            621
+          ]
+        },
+        "proposal": "Journaled workflow.json is canonical AIMatterLab data; source GUI YAML path and AIMatterLab JSON pair are different layouts. Bind actual saved graph hash/path; never borrow sibling YAML.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "scientific_metadata",
+        "group": "details.provenance",
+        "type": "bounded_data_object",
+        "origin": {
+          "path": "tools/graph_workflow.py",
+          "sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+          "lines": [
+            619,
+            619
+          ]
+        },
+        "proposal": "Informational provenance, not an active engine control; typed subfields where known, advanced data only, no code or raw expression evaluation.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "task_name",
+        "group": "managed.readonly",
+        "type": "source_GUI_layout_metadata",
+        "origin": {
+          "path": "tools/cv_bias_gui/graph.html",
+          "sha256": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+          "lines": [
+            136,
+            136,
+            351,
+            351
+          ]
+        },
+        "proposal": "Show derived identity/output where useful. Do not make novice enter repository/runtime paths or forward these source-GUI layout keys as constructor parameters. AIMatterLab composition allowlist currently excludes these; explicit adapter needed before any becomes an active setting.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "repo_dir",
+        "group": "managed.readonly",
+        "type": "source_GUI_layout_metadata",
+        "origin": {
+          "path": "tools/cv_bias_gui/graph.html",
+          "sha256": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+          "lines": [
+            136,
+            136,
+            351,
+            351
+          ]
+        },
+        "proposal": "Show derived identity/output where useful. Do not make novice enter repository/runtime paths or forward these source-GUI layout keys as constructor parameters. AIMatterLab composition allowlist currently excludes these; explicit adapter needed before any becomes an active setting.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "work_root",
+        "group": "managed.readonly",
+        "type": "source_GUI_layout_metadata",
+        "origin": {
+          "path": "tools/cv_bias_gui/graph.html",
+          "sha256": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+          "lines": [
+            136,
+            136,
+            351,
+            351
+          ]
+        },
+        "proposal": "Show derived identity/output where useful. Do not make novice enter repository/runtime paths or forward these source-GUI layout keys as constructor parameters. AIMatterLab composition allowlist currently excludes these; explicit adapter needed before any becomes an active setting.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "workspace",
+        "group": "managed.readonly",
+        "type": "source_GUI_layout_metadata",
+        "origin": {
+          "path": "tools/cv_bias_gui/graph.html",
+          "sha256": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+          "lines": [
+            136,
+            136,
+            351,
+            351
+          ]
+        },
+        "proposal": "Show derived identity/output where useful. Do not make novice enter repository/runtime paths or forward these source-GUI layout keys as constructor parameters. AIMatterLab composition allowlist currently excludes these; explicit adapter needed before any becomes an active setting.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "script_path",
+        "group": "managed.readonly",
+        "type": "source_GUI_layout_metadata",
+        "origin": {
+          "path": "tools/cv_bias_gui/graph.html",
+          "sha256": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+          "lines": [
+            136,
+            136,
+            351,
+            351
+          ]
+        },
+        "proposal": "Show derived identity/output where useful. Do not make novice enter repository/runtime paths or forward these source-GUI layout keys as constructor parameters. AIMatterLab composition allowlist currently excludes these; explicit adapter needed before any becomes an active setting.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "pt2_path",
+        "group": "managed.readonly",
+        "type": "source_GUI_layout_metadata",
+        "origin": {
+          "path": "tools/cv_bias_gui/graph.html",
+          "sha256": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+          "lines": [
+            136,
+            136,
+            351,
+            351
+          ]
+        },
+        "proposal": "Show derived identity/output where useful. Do not make novice enter repository/runtime paths or forward these source-GUI layout keys as constructor parameters. AIMatterLab composition allowlist currently excludes these; explicit adapter needed before any becomes an active setting.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "manifest_path",
+        "group": "managed.readonly",
+        "type": "source_GUI_layout_metadata",
+        "origin": {
+          "path": "tools/cv_bias_gui/graph.html",
+          "sha256": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+          "lines": [
+            136,
+            136,
+            351,
+            351
+          ]
+        },
+        "proposal": "Show derived identity/output where useful. Do not make novice enter repository/runtime paths or forward these source-GUI layout keys as constructor parameters. AIMatterLab composition allowlist currently excludes these; explicit adapter needed before any becomes an active setting.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "gascfg_path",
+        "group": "managed.readonly",
+        "type": "source_GUI_layout_metadata",
+        "origin": {
+          "path": "tools/cv_bias_gui/graph.html",
+          "sha256": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+          "lines": [
+            136,
+            136,
+            351,
+            351
+          ]
+        },
+        "proposal": "Show derived identity/output where useful. Do not make novice enter repository/runtime paths or forward these source-GUI layout keys as constructor parameters. AIMatterLab composition allowlist currently excludes these; explicit adapter needed before any becomes an active setting.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "run_in_path",
+        "group": "managed.readonly",
+        "type": "source_GUI_layout_metadata",
+        "origin": {
+          "path": "tools/cv_bias_gui/graph.html",
+          "sha256": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+          "lines": [
+            136,
+            136,
+            351,
+            351
+          ]
+        },
+        "proposal": "Show derived identity/output where useful. Do not make novice enter repository/runtime paths or forward these source-GUI layout keys as constructor parameters. AIMatterLab composition allowlist currently excludes these; explicit adapter needed before any becomes an active setting.",
+        "location": "settings",
+        "read_only": true,
+        "editor_hint": {}
+      },
+      {
+        "key": "opes.mode",
+        "type": "enum",
+        "unit": null,
+        "source_default": "METAD",
+        "gui_initial": "METAD",
+        "condition": "METAD or EXPLORE, not graph.mode",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "basic",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "basic",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "enum",
+          "options": [
+            "METAD",
+            "EXPLORE"
+          ]
+        },
+        "required": true
+      },
+      {
+        "key": "opes.temperature",
+        "type": "positive_finite_number",
+        "unit": "K",
+        "source_default": 300.0,
+        "gui_initial": 300.0,
+        "condition": "explicit for graph",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "basic",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "basic",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "number",
+          "exclusive_minimum": 0
+        },
+        "required": true
+      },
+      {
+        "key": "opes.barrier",
+        "type": "positive_finite_number",
+        "unit": "eV",
+        "source_default": 0.5,
+        "gui_initial": 0.5,
+        "condition": "scientific proposal with basis",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "basic",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "basic",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "number",
+          "exclusive_minimum": 0
+        },
+        "required": true
+      },
+      {
+        "key": "opes.bias_factor",
+        "type": "finite_number_or_inf",
+        "unit": null,
+        "source_default": "barrier/(kb*temperature)",
+        "gui_initial": 20.0,
+        "condition": ">1; inf only METAD and incompatible with adaptive sigma",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "basic",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "basic",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "number_or_enum",
+          "options": [
+            "inf"
+          ],
+          "exclusive_minimum": 1
+        },
+        "required": true
+      },
+      {
+        "key": "opes.pace",
+        "type": "positive_integer",
+        "unit": "engine_steps",
+        "source_default": 500,
+        "gui_initial": 500,
+        "condition": "actual procedure schedule; not GUI refresh interval",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "basic",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "basic",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "integer",
+          "minimum": 1
+        },
+        "required": true
+      },
+      {
+        "key": "opes.sigma",
+        "type": "positive_vector_or_ADAPTIVE",
+        "unit": "ordered CV native units",
+        "source_default": "ADAPTIVE",
+        "gui_initial": [
+          0.15
+        ],
+        "condition": "full actual ordered CV dimension; no vector-to-scalar shortcut",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "basic",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "basic",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "vector_or_enum",
+          "options": [
+            "ADAPTIVE"
+          ],
+          "exclusive_minimum": 0
+        },
+        "required": true
+      },
+      {
+        "key": "opes.sigma_min",
+        "type": "nonnegative_vector",
+        "unit": "ordered CV native units",
+        "source_default": null,
+        "gui_initial": [
+          0.01
+        ],
+        "condition": "actual dimension; source checks fixed sigma lower bound",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "details",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "details.opes",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "number_vector",
+          "shape": [
+            null
+          ],
+          "minimum": 0
+        }
+      },
+      {
+        "key": "opes.periodic_min",
+        "type": "finite_vector",
+        "unit": "ordered CV native units",
+        "source_default": null,
+        "gui_initial": [
+          0.0
+        ],
+        "condition": "paired with periodic_max; equal bounds nonperiodic",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "basic",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "basic",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "number_vector",
+          "shape": [
+            null
+          ]
+        },
+        "required": true
+      },
+      {
+        "key": "opes.periodic_max",
+        "type": "finite_vector",
+        "unit": "ordered CV native units",
+        "source_default": null,
+        "gui_initial": [
+          0.0
+        ],
+        "condition": ">= corresponding minimum; no FFWTPD pdl aliases",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "basic",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "basic",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "number_vector",
+          "shape": [
+            null
+          ]
+        },
+        "required": true
+      },
+      {
+        "key": "opes.fixed_sigma",
+        "type": "boolean",
+        "unit": null,
+        "source_default": false,
+        "gui_initial": false,
+        "condition": "literal bool only",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "details",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "details.opes",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "boolean"
+        }
+      },
+      {
+        "key": "opes.compression_threshold",
+        "type": "nonnegative_finite_number",
+        "unit": null,
+        "source_default": 1.0,
+        "gui_initial": 1.0,
+        "condition": "strictly below actual kernel_cutoff",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "details",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "details.opes",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "number",
+          "minimum": 0
+        }
+      },
+      {
+        "key": "opes.recursive_merge",
+        "type": "boolean",
+        "unit": null,
+        "source_default": true,
+        "gui_initial": true,
+        "condition": "literal bool only",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "details",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "details.opes",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "boolean"
+        }
+      },
+      {
+        "key": "opes.calc_work",
+        "type": "boolean",
+        "unit": null,
+        "source_default": false,
+        "gui_initial": false,
+        "condition": "opt-in diagnostic, not convergence proof",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "details",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "details.opes",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "boolean"
+        }
+      },
+      {
+        "key": "opes.adaptive_sigma_stride",
+        "type": "positive_integer",
+        "unit": "engine_steps",
+        "source_default": "10*pace",
+        "gui_initial": null,
+        "condition": "only ADAPTIVE, >=pace",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "details",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "details.opes",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "integer",
+          "minimum": 1
+        }
+      },
+      {
+        "key": "opes.epsilon",
+        "type": "positive_finite_number",
+        "unit": null,
+        "source_default": "exp(-barrier/(bias_prefactor*kBT))",
+        "gui_initial": null,
+        "condition": "derived unless expert justified override",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "details",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "details.opes",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "number",
+          "exclusive_minimum": 0
+        }
+      },
+      {
+        "key": "opes.kernel_cutoff",
+        "type": "positive_finite_number",
+        "unit": null,
+        "source_default": "source formula depends on mode and biasfactor",
+        "gui_initial": null,
+        "condition": "linked compression bound",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "details",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "details.opes",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "number",
+          "exclusive_minimum": 0
+        }
+      },
+      {
+        "key": "opes.no_zed",
+        "type": "boolean",
+        "unit": null,
+        "source_default": false,
+        "gui_initial": null,
+        "condition": "expert-only exact source option",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "details",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "details.opes",
+        "read_only": false,
+        "editor_hint": {
+          "editor": "boolean"
+        }
+      },
+      {
+        "key": "opes.kb",
+        "type": "positive_finite_number",
+        "unit": "eV/K",
+        "source_default": 8.617333262145e-05,
+        "gui_initial": null,
+        "condition": "source physical constant; readonly unless deliberate units discussion",
+        "origin": {
+          "path": "base/opes.py",
+          "sha256": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+          "lines": [
+            49,
+            157
+          ]
+        },
+        "classification": "details",
+        "applicable": "graph.mode=opes",
+        "location": "settings",
+        "group": "details.opes",
+        "read_only": true,
+        "editor_hint": {
+          "editor": "number",
+          "exclusive_minimum": 0
+        }
+      }
+    ],
+    "scope": "Source-bound graph/global settings; constructor parameters are separate. Defaults, GUI examples, renderer fallbacks and current values are distinct; no automatic filling or scientific recommendation.",
+    "status": "passed"
+  },
+  "ports": {
+    "status": "passed",
+    "source_path": "tools/graph_workflow.py",
+    "source_sha256": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+    "runtime_ports": {
+      "pcvector": "pcvector",
+      "side_vector": "pcvector",
+      "side_array": "side_array",
+      "edge_index": "side_array",
+      "pos": "pos",
+      "positions": "pos",
+      "coords": "pos",
+      "cell": "cell",
+      "lattice": "cell"
+    },
+    "classes": {
+      "cv.CellParam6d": {
+        "inputs": {
+          "cell": "cell"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.CoordNum": {
+        "inputs": {
+          "pcvector": "pcvector",
+          "side_array": "side_array",
+          "switch_func": "switch"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.EnvSim": {
+        "inputs": {
+          "pcvector": "pcvector",
+          "side_array": "side_array"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.GeoCenter": {
+        "inputs": {
+          "pcvector": "pcvector",
+          "side_array": "side_array",
+          "pos": "pos",
+          "cell": "cell"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.GroupVector": {
+        "inputs": {
+          "pcvector": "pcvector",
+          "side_array": "side_array"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.NEPDescriptor3b": {
+        "inputs": {
+          "pos": "pos",
+          "cell": "cell",
+          "side_array": "side_array"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.NEPDescriptor3bOptimized": {
+        "inputs": {
+          "pos": "pos",
+          "cell": "cell",
+          "side_array": "side_array"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.PairEntropy": {
+        "inputs": {
+          "pcvector": "pcvector",
+          "cell": "cell"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.PairwiseDistanceMean": {
+        "inputs": {
+          "pos": "pos",
+          "cell": "cell"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.PeriodicTorsion": {
+        "inputs": {
+          "pos": "pos",
+          "cell": "cell"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.Q4": {
+        "inputs": {
+          "pcvector": "pcvector",
+          "side_array": "side_array",
+          "switch_func": "switch"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.Q6": {
+        "inputs": {
+          "pcvector": "pcvector",
+          "side_array": "side_array",
+          "switch_func": "switch"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.Tetrahedral": {
+        "inputs": {
+          "pcvector": "pcvector",
+          "side_array": "side_array"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.Torsion": {
+        "inputs": {
+          "pos": "pos",
+          "cell": "cell"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.Volume": {
+        "inputs": {
+          "cell": "cell"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "cv.ZoneSelect": {
+        "inputs": {
+          "pos": "pos"
+        },
+        "outputs": {
+          "value": "value"
+        }
+      },
+      "bias.FFWTPDMetaDGaussianBias": {
+        "inputs": {
+          "cv": "cv",
+          "cv_traj": "cv_traj",
+          "bias_traj": "bias_traj"
+        },
+        "outputs": {
+          "bias": "bias"
+        }
+      },
+      "bias.FlexibleWallBias": {
+        "inputs": {
+          "cv": "cv",
+          "cv_traj": "cv_traj"
+        },
+        "outputs": {
+          "bias": "bias"
+        }
+      },
+      "bias.MetaDGaussianBias": {
+        "inputs": {
+          "cv": "cv",
+          "cv_traj": "cv_traj",
+          "bias_traj": "bias_traj"
+        },
+        "outputs": {
+          "bias": "bias"
+        }
+      },
+      "bias.MetaDGaussianCutoffBias": {
+        "inputs": {
+          "cv": "cv",
+          "cv_traj": "cv_traj",
+          "bias_traj": "bias_traj"
+        },
+        "outputs": {
+          "bias": "bias"
+        }
+      },
+      "bias.MetaDGaussianGridBias": {
+        "inputs": {
+          "cv": "cv",
+          "cv_traj": "cv_traj",
+          "bias_traj": "bias_traj"
+        },
+        "outputs": {
+          "bias": "bias"
+        }
+      },
+      "bias.MetaDPDGaussianBias": {
+        "inputs": {
+          "cv": "cv",
+          "cv_traj": "cv_traj",
+          "bias_traj": "bias_traj"
+        },
+        "outputs": {
+          "bias": "bias"
+        }
+      },
+      "bias.OPESGaussianBias": {
+        "inputs": {
+          "cv": "cv",
+          "cv_traj": "cv_traj",
+          "bias_traj": "bias_traj"
+        },
+        "outputs": {
+          "bias": "bias"
+        }
+      },
+      "bias.WTMetaDGaussianBias": {
+        "inputs": {
+          "cv": "cv",
+          "cv_traj": "cv_traj",
+          "bias_traj": "bias_traj"
+        },
+        "outputs": {
+          "bias": "bias"
+        }
+      },
+      "bias.WTMetaDGaussianCachedHistoryBias": {
+        "inputs": {
+          "cv": "cv",
+          "cv_traj": "cv_traj",
+          "bias_traj": "bias_traj"
+        },
+        "outputs": {
+          "bias": "bias"
+        }
+      },
+      "bias.WTMetaDGaussianCachedWeightsBias": {
+        "inputs": {
+          "cv": "cv",
+          "cv_traj": "cv_traj",
+          "bias_traj": "bias_traj"
+        },
+        "outputs": {
+          "bias": "bias"
+        }
+      },
+      "bias.WTMetaDGaussianCutoffBias": {
+        "inputs": {
+          "cv": "cv",
+          "cv_traj": "cv_traj",
+          "bias_traj": "bias_traj"
+        },
+        "outputs": {
+          "bias": "bias"
+        }
+      },
+      "bias.WTMetaDGaussianNeighborListBias": {
+        "inputs": {
+          "cv": "cv",
+          "cv_traj": "cv_traj",
+          "bias_traj": "bias_traj"
+        },
+        "outputs": {
+          "bias": "bias"
+        }
+      },
+      "switch.LessThanCubic": {
+        "inputs": {},
+        "outputs": {
+          "switch": "switch"
+        }
+      },
+      "switch.LessThanRational": {
+        "inputs": {},
+        "outputs": {
+          "switch": "switch"
+        }
+      },
+      "switch.LessThanRationalProtect": {
+        "inputs": {},
+        "outputs": {
+          "switch": "switch"
+        }
+      },
+      "switch.Mean": {
+        "inputs": {},
+        "outputs": {
+          "switch": "switch"
+        }
+      },
+      "switch.Mininum1D": {
+        "inputs": {},
+        "outputs": {
+          "switch": "switch"
+        }
+      },
+      "switch.MoreThanCubic": {
+        "inputs": {},
+        "outputs": {
+          "switch": "switch"
+        }
+      },
+      "switch.SoftMin": {
+        "inputs": {},
+        "outputs": {
+          "switch": "switch"
+        }
+      },
+      "neighbor.PCVectorLB": {
+        "inputs": {
+          "pos": "pos",
+          "cell": "cell",
+          "side_array": "side_array"
+        },
+        "outputs": {
+          "pcvector": "pcvector",
+          "side_array": "side_array"
+        }
+      },
+      "neighbor.PCVectorTypesFilter": {
+        "inputs": {
+          "pos": "pos",
+          "cell": "cell",
+          "side_array": "side_array"
+        },
+        "outputs": {
+          "pcvector": "pcvector",
+          "side_array": "side_array"
+        }
+      }
+    },
+    "templates": {
+      "metad": {
+        "input": {
+          "inputs": {},
+          "outputs": {
+            "pos": "pos",
+            "cell": "cell",
+            "side_array": "side_array",
+            "cv_traj": "cv_traj",
+            "bias_traj": "bias_traj"
+          }
+        },
+        "output": {
+          "inputs": {
+            "cv": "cv",
+            "bias": "bias"
+          },
+          "outputs": {}
+        },
+        "collect": {
+          "inputs": {
+            "value": "value"
+          },
+          "outputs": {
+            "cv": "cv"
+          }
+        },
+        "reduce": {
+          "inputs": {
+            "value": "value"
+          },
+          "outputs": {
+            "value": "value"
+          }
+        }
+      },
+      "cvonly": {
+        "input": {
+          "inputs": {},
+          "outputs": {
+            "pos": "pos",
+            "cell": "cell",
+            "side_array": "side_array"
+          }
+        },
+        "output": {
+          "inputs": {
+            "cv": "cv"
+          },
+          "outputs": {}
+        },
+        "collect": {
+          "inputs": {
+            "value": "value"
+          },
+          "outputs": {
+            "cv": "cv"
+          }
+        },
+        "reduce": {
+          "inputs": {
+            "value": "value"
+          },
+          "outputs": {
+            "value": "value"
+          }
+        }
+      },
+      "opes": {
+        "input": {
+          "inputs": {},
+          "outputs": {
+            "pos": "pos",
+            "cell": "cell",
+            "side_array": "side_array"
+          }
+        },
+        "output": {
+          "inputs": {
+            "cv": "cv"
+          },
+          "outputs": {}
+        },
+        "collect": {
+          "inputs": {
+            "value": "value"
+          },
+          "outputs": {
+            "cv": "cv"
+          }
+        },
+        "reduce": {
+          "inputs": {
+            "value": "value"
+          },
+          "outputs": {
+            "value": "value"
+          }
+        }
+      }
+    },
+    "multiple_inputs": [
+      [
+        "collect",
+        "value"
+      ],
+      [
+        "output",
+        "cv"
+      ],
+      [
+        "output",
+        "bias"
+      ]
+    ],
+    "compatible_pairs": [
+      [
+        "value",
+        "cv"
+      ],
+      [
+        "cv",
+        "value"
+      ]
+    ],
+    "reductions": [
+      "identity",
+      "mean",
+      "sum",
+      "first"
+    ],
+    "scope": "Source-matched port adapter only; actual validate_graph still owns concrete graph legality"
+  },
+  "schema_version": 1,
+  "status": "passed",
+  "scope": "Read-only AST contract matching the registered pyGAS GUI; catalog presence is not numerical/target validation. Raw expression defaults are source descriptions, not executable user input.",
+  "source": {
+    "id": "pygas",
+    "commit": "2a5bf4e42a0dc7fc5d1c0a1c7afd76c2f1f3edf8",
+    "dirty": false,
+    "files": {
+      "tools/cv_bias_gui_server.py": "03880187a9a68bc288d6185bb53028db5bb9ce21b7154e7c7826e1ddae0ff2e2",
+      "tools/graph_workflow.py": "3a268ddf00f48ae3198b4b86180119c5c6529c9f8c9e773fcbe7c469fd4a8e31",
+      "base/colvar.py": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+      "base/linalg.py": "103126cc960a84c860aaf3fb07367c4bb66cd3ee1b789d983e87f7a0ba2ba428",
+      "base/bias.py": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e",
+      "base/switch.py": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+      "base/neighbor.py": "32768b1cd3a672eb70d6e7dc0ec9042459bf81bb13fa2cf0b16778a4210d41e0",
+      "tools/cv_bias_gui/graph.html": "1badf52473a97068c8c274a37c94d5c0602834240db396cf11e32866af34cc5c",
+      "base/opes.py": "b0e9332ebdff20fcf2fda52ddca409d4da3c544bbd1190151859870219702ff1",
+      "tools/cv_bias_gui/index.html": "30e3e129ef6e273707ed990bdbf39d2c075cb46d1518eaa3fb5fe1e70ee02d94"
+    }
+  },
+  "catalog": {
+    "cv": [
+      {
+        "kind": "cv",
+        "name": "CellParam6d",
+        "params": [
+          {
+            "name": "scale",
+            "default": "1",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 1
+          }
+        ],
+        "forward_args": [
+          "cell"
+        ],
+        "from_dict_sections": [
+          "CellParam6d"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 287,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "output_size": 6
+      },
+      {
+        "kind": "cv",
+        "name": "CoordNum",
+        "params": [
+          {
+            "name": "n_atoms",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": false,
+            "default_value": null,
+            "studio_graph_input": {
+              "policy": "structure_derived",
+              "serialize": "omit",
+              "required_in_graph": false,
+              "value_source": "authorized atoms input; do not supply this constructor field in graph params"
+            }
+          },
+          {
+            "name": "switch_func",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": true,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "internal_dtype",
+            "default": "None",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": true,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "enum",
+              "options": [
+                null,
+                "float64",
+                "float32"
+              ],
+              "serializer": "literal",
+              "basic": false,
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "side_vector",
+          "side_array"
+        ],
+        "from_dict_sections": [
+          "CN"
+        ],
+        "requires_switch": true,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 47,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "output_size": null
+      },
+      {
+        "kind": "cv",
+        "name": "EnvSim",
+        "params": [
+          {
+            "name": "sigma",
+            "default": "0.2",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 0.2
+          },
+          {
+            "name": "lambda_",
+            "default": "100",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 100
+          },
+          {
+            "name": "ref_path",
+            "default": "\"EnvSimReferences.xyz\"",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": true,
+            "default_value": "EnvSimReferences.xyz",
+            "editor_hint": {
+              "editor": "project_file",
+              "basic": true,
+              "serializer": "file_reference",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          },
+          {
+            "name": "atoms_path",
+            "default": "\"model.xyz\"",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": true,
+            "default_value": "model.xyz",
+            "editor_hint": {
+              "editor": "project_file",
+              "basic": true,
+              "serializer": "file_reference",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          },
+          {
+            "name": "type_weight",
+            "default": "0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 0
+          }
+        ],
+        "forward_args": [
+          "pcvector",
+          "side_array"
+        ],
+        "from_dict_sections": [
+          "EnvSim"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 413,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "output_size": null
+      },
+      {
+        "kind": "cv",
+        "name": "GeoCenter",
+        "params": [
+          {
+            "name": "idx",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "integer_vector",
+              "basic": true,
+              "serializer": "tensor",
+              "tensor_dtype": "torch.long",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "pcvector",
+          "side_array",
+          "pos",
+          "cell"
+        ],
+        "from_dict_sections": [],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 473,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "output_size": 3
+      },
+      {
+        "kind": "cv",
+        "name": "GroupVector",
+        "params": [
+          {
+            "name": "idxA",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "integer_vector",
+              "basic": true,
+              "serializer": "tensor",
+              "tensor_dtype": "torch.long",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          },
+          {
+            "name": "idxB",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "integer_vector",
+              "basic": true,
+              "serializer": "tensor",
+              "tensor_dtype": "torch.long",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "pcvector",
+          "side_array"
+        ],
+        "from_dict_sections": [
+          "GroupVector"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 522,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "semantics": {
+          "source": "base/colvar.py",
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+          "graph_support": "blocked",
+          "reason": "forward returns (selected_pair_vectors, selected_edge_indices), a dynamic tuple, not a center-of-mass distance or scalar norm. The current graph value/collector/reducer contract expects a fixed-size Tensor; no automatic tuple selection or norm is implemented."
+        },
+        "output_size": null
+      },
+      {
+        "kind": "cv",
+        "name": "NEPDescriptor3b",
+        "params": [
+          {
+            "name": "cutoff",
+            "default": "5",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 5
+          },
+          {
+            "name": "n_radial",
+            "default": "8",
+            "required": false,
+            "annotation": "int",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 8
+          },
+          {
+            "name": "n_ang_radial",
+            "default": "6",
+            "required": false,
+            "annotation": "int",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 6
+          },
+          {
+            "name": "n_ang_l",
+            "default": "4",
+            "required": false,
+            "annotation": "int",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 4
+          },
+          {
+            "name": "atomic_types",
+            "default": "None",
+            "required": false,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": true,
+            "default_value": null,
+            "studio_graph_input": {
+              "policy": "structure_derived",
+              "serialize": "omit",
+              "required_in_graph": false,
+              "value_source": "authorized atoms input; do not supply this constructor field in graph params"
+            }
+          },
+          {
+            "name": "dtype",
+            "default": "torch.float",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "enum",
+              "options": [
+                "float64",
+                "float32"
+              ],
+              "serializer": "dtype_symbol",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          },
+          {
+            "name": "internal_dtype",
+            "default": "None",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": true,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "enum",
+              "options": [
+                null,
+                "float64",
+                "float32"
+              ],
+              "serializer": "literal",
+              "basic": false,
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "pos",
+          "cell",
+          "edge_index"
+        ],
+        "from_dict_sections": [],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "平衡版 NEP descriptor\n- 多元素\n- GPU 友好\n- 内存受控\n- 可反向传播",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 1015,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "output_size": null
+      },
+      {
+        "kind": "cv",
+        "name": "NEPDescriptor3bOptimized",
+        "params": [
+          {
+            "name": "cutoff",
+            "default": "5.0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 5.0
+          },
+          {
+            "name": "n_radial",
+            "default": "8",
+            "required": false,
+            "annotation": "int",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 8
+          },
+          {
+            "name": "n_ang_radial",
+            "default": "6",
+            "required": false,
+            "annotation": "int",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 6
+          },
+          {
+            "name": "n_ang_l",
+            "default": "4",
+            "required": false,
+            "annotation": "int",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 4
+          },
+          {
+            "name": "atomic_types",
+            "default": "None",
+            "required": false,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": true,
+            "default_value": null,
+            "studio_graph_input": {
+              "policy": "structure_derived",
+              "serialize": "omit",
+              "required_in_graph": false,
+              "value_source": "authorized atoms input; do not supply this constructor field in graph params"
+            }
+          },
+          {
+            "name": "dtype",
+            "default": "torch.float",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "enum",
+              "options": [
+                "float64",
+                "float32"
+              ],
+              "serializer": "dtype_symbol",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          },
+          {
+            "name": "internal_dtype",
+            "default": "None",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": true,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "enum",
+              "options": [
+                null,
+                "float64",
+                "float32"
+              ],
+              "serializer": "literal",
+              "basic": false,
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "pos",
+          "cell",
+          "edge_index"
+        ],
+        "from_dict_sections": [],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "优化版 NEP descriptor (TorchScript 兼容)\n- G2 使用按中心-类型的 index_add，避免 one-hot 展开\n- G3 使用 moment 点积重写，避免显式构造三体 triplet 张量\n- GPU 友好，支持反向传播和 torch.jit.script",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 1314,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "output_size": null
+      },
+      {
+        "kind": "cv",
+        "name": "PairEntropy",
+        "params": [
+          {
+            "name": "n_atoms",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": false,
+            "default_value": null,
+            "studio_graph_input": {
+              "policy": "structure_derived",
+              "serialize": "omit",
+              "required_in_graph": false,
+              "value_source": "authorized atoms input; do not supply this constructor field in graph params"
+            }
+          },
+          {
+            "name": "sigma",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "serializer": "literal",
+              "basic": true,
+              "units": "Angstrom",
+              "description": "Actual PairEntropy constructor scalar; use the source radial-distribution convention.",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          },
+          {
+            "name": "r_ic",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "serializer": "literal",
+              "basic": true,
+              "units": "Angstrom",
+              "description": "Actual PairEntropy constructor scalar; use the source radial-distribution convention.",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          },
+          {
+            "name": "r_oc",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "serializer": "literal",
+              "basic": true,
+              "units": "Angstrom",
+              "description": "Actual PairEntropy constructor scalar; use the source radial-distribution convention.",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          },
+          {
+            "name": "dx",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "serializer": "literal",
+              "basic": true,
+              "units": "Angstrom",
+              "description": "Actual PairEntropy constructor scalar; use the source radial-distribution convention.",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          },
+          {
+            "name": "kb",
+            "default": "8.617343E-5",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 8.617343e-05
+          },
+          {
+            "name": "internal_dtype",
+            "default": "None",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": true,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "enum",
+              "options": [
+                null,
+                "float64",
+                "float32"
+              ],
+              "serializer": "literal",
+              "basic": false,
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "pcvector",
+          "cell"
+        ],
+        "from_dict_sections": [
+          "PairEntropy"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 873,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "semantics": {
+          "source": "base/colvar.py",
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+          "output_rank": 0,
+          "collector_adapter": "reduce.identity",
+          "formula": "s2=-2*pi*rho*kb*integral[r^2*(g(r)*(log(g(r))-1)+1),r_ic..r_oc]; g(r)=Gaussian-smeared directed-neighbor radial distribution; rho=n_atoms/det(cell)",
+          "units": "eV/K with the source default kb and Angstrom inputs",
+          "rank_scope": "Source _s2 uses torch.trapezoid over one radial dimension and returns a zero-dimensional scalar. Add an explicit identity reshape before Collect; output_size=1 does not establish tensor rank.",
+          "notes": "The source uses int((r_oc-r_ic)/dx) linspace points, not an exact dx spacing. Require positive sigma, 0<r_ic<r_oc, at least two radial points, a positive-volume cell and numerically checked neighbor multiplicity before using this definition. This is the registered implementation, not an assumed PLUMED equivalent."
+        },
+        "output_size": 1
+      },
+      {
+        "kind": "cv",
+        "name": "PairwiseDistanceMean",
+        "params": [],
+        "forward_args": [
+          "pos",
+          "cell"
+        ],
+        "from_dict_sections": [],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 706,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "semantics": {
+          "source": "base/colvar.py",
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+          "formula": "s=(1/N) sum_i min_{j!=i} ||MIC(r_i-r_j; H)||",
+          "units": "Angstrom when positions/cell are in Angstrom",
+          "output_rank": 0,
+          "notes": "forward calls mean_nearest_neighbor_distance over all atoms; the separate static all-pair helper is not its forward. Not general PLUMED DISTANCE ATOMS=i,j.",
+          "collector_adapter": "reduce.identity",
+          "rank_scope": "Source returns a zero-dimensional scalar. The registered renderer concatenates raw tensors; use an explicit identity reshape to preserve this scalar before Collect. output_size=1 alone does not prove rank one."
+        },
+        "output_size": 1
+      },
+      {
+        "kind": "cv",
+        "name": "PeriodicTorsion",
+        "params": [
+          {
+            "name": "atom_idx",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "integer_vector",
+              "shape": [
+                4
+              ],
+              "basic": true,
+              "units": "zero-based atom indices",
+              "serializer": "literal",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "coords",
+          "lattice"
+        ],
+        "from_dict_sections": [],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "Torsion angle A-B-C-D with periodic boundary conditions.\n• Single frame, no batching\n• Always uses lattice (3 × 3)\n• No conditional branches",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 836,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "semantics": {
+          "source": "base/colvar.py",
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+          "formula": "b1=MIC(rB-rA), b2=MIC(rC-rB), b3=MIC(rD-rC); n1=unit(b1 cross b2), n2=unit(b2 cross b3); phi=-atan2((n1 cross unit(b2)) dot n2, n1 dot n2)",
+          "units": "radian",
+          "output_rank": 0,
+          "notes": "Four ordered zero-based atom indices; row-vector cell; normalizations include1e-12. Verify sign/domain against actual reference geometry before claiming PLUMED/ASE equivalence.",
+          "collector_adapter": "reduce.identity",
+          "rank_scope": "Source returns a zero-dimensional scalar. The registered renderer concatenates raw tensors; use an explicit identity reshape to preserve this scalar before Collect. output_size=1 alone does not prove rank one."
+        },
+        "output_size": 1
+      },
+      {
+        "kind": "cv",
+        "name": "Q4",
+        "params": [
+          {
+            "name": "n_atoms",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": false,
+            "default_value": null,
+            "studio_graph_input": {
+              "policy": "structure_derived",
+              "serialize": "omit",
+              "required_in_graph": false,
+              "value_source": "authorized atoms input; do not supply this constructor field in graph params"
+            }
+          },
+          {
+            "name": "switch_func",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": true,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "internal_dtype",
+            "default": "None",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": true,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "enum",
+              "options": [
+                null,
+                "float64",
+                "float32"
+              ],
+              "serializer": "literal",
+              "basic": false,
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "pcvector",
+          "side_array"
+        ],
+        "from_dict_sections": [
+          "Q4"
+        ],
+        "requires_switch": true,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 82,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "output_size": null
+      },
+      {
+        "kind": "cv",
+        "name": "Q6",
+        "params": [
+          {
+            "name": "n_atoms",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": false,
+            "default_value": null,
+            "studio_graph_input": {
+              "policy": "structure_derived",
+              "serialize": "omit",
+              "required_in_graph": false,
+              "value_source": "authorized atoms input; do not supply this constructor field in graph params"
+            }
+          },
+          {
+            "name": "switch_func",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": true,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "internal_dtype",
+            "default": "None",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": true,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "enum",
+              "options": [
+                null,
+                "float64",
+                "float32"
+              ],
+              "serializer": "literal",
+              "basic": false,
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "pcvector",
+          "side_array"
+        ],
+        "from_dict_sections": [
+          "Q6"
+        ],
+        "requires_switch": true,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "Q6 Steinhardt order parameter matching PLUMED convention.\n\nQ6(i) = sqrt(4π/13 * Σ_{m=-6}^{6} |q6m(i)|²)\nq6m(i) = (1/cn(i)) * Σ_j w_ij * Y_{6m}(r̂_ij)\n\nComplex SH: each m stores [Re, Im]. Since Y_{6,-m} = (-1)^m·conj(Y_{6,m}),\n|q6m|² + |q6,-m|² = 2(Re²+Im²), giving weight-2 for m>0.",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 143,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "output_size": null
+      },
+      {
+        "kind": "cv",
+        "name": "Tetrahedral",
+        "params": [
+          {
+            "name": "n_atoms",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": false,
+            "default_value": null,
+            "studio_graph_input": {
+              "policy": "structure_derived",
+              "serialize": "omit",
+              "required_in_graph": false,
+              "value_source": "authorized atoms input; do not supply this constructor field in graph params"
+            }
+          },
+          {
+            "name": "cutoff",
+            "default": "",
+            "required": true,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "internal_dtype",
+            "default": "None",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": true,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "enum",
+              "options": [
+                null,
+                "float64",
+                "float32"
+              ],
+              "serializer": "literal",
+              "basic": false,
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "side_vector",
+          "side_array"
+        ],
+        "from_dict_sections": [
+          "Tetrahedral"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 305,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "output_size": null
+      },
+      {
+        "kind": "cv",
+        "name": "Torsion",
+        "params": [
+          {
+            "name": "idx",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "integer_vector",
+              "shape": [
+                4
+              ],
+              "serializer": "tensor",
+              "tensor_dtype": "torch.long",
+              "basic": true,
+              "description": "Four ordered zero-based atom indexes. Constructor builds three adjacent pairs internally; callers supply four atom indexes, not a pair matrix.",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+                "source": "base/colvar.py"
+              }
+            }
+          },
+          {
+            "name": "device",
+            "default": "torch.device(\"cuda\")",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "dtype",
+            "default": "torch.double",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null
+          }
+        ],
+        "forward_args": [
+          "pos",
+          "cell"
+        ],
+        "from_dict_sections": [],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 619,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "semantics": {
+          "source": "base/colvar.py",
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+          "formula": "atan2((n1 x n2) dot unit(BC), n1 dot n2), n1=unit(AB x BC), n2=unit(BC x CD)",
+          "units": "rad",
+          "index_rule": "idx contains four ordered zero-based atom indexes; never truncate floating-point indexes to integers.",
+          "pbc_rule": "forward wraps individual selected positions into the primary cell using inv(cell).T before calculating bond vectors; this differs from PeriodicTorsion bond-wise row-cell MIC. simple_forward uses supplied coordinates without wrapping.",
+          "singularities": "Unclamped normalizations at collinear/zero bond geometries can be nonfinite. Require numerical reference tests before assuming sign, wrapping or PLUMED equivalence.",
+          "output_rank": 0,
+          "collector_adapter": "reduce.identity",
+          "rank_scope": "Source returns a zero-dimensional scalar. The registered renderer concatenates raw tensors; use an explicit identity reshape to preserve this scalar before Collect. output_size=1 alone does not prove rank one."
+        },
+        "output_size": 1
+      },
+      {
+        "kind": "cv",
+        "name": "Volume",
+        "params": [
+          {
+            "name": "scale",
+            "default": "1",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 1
+          }
+        ],
+        "forward_args": [
+          "cell"
+        ],
+        "from_dict_sections": [
+          "Volume"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 275,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "semantics": {
+          "source": "base/colvar.py",
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+          "formula": "s(H)=det(H)/scale",
+          "units": "Angstrom^3 / scale when input cell is in Angstrom",
+          "output_rank": 0,
+          "notes": "Signed determinant, not absolute volume. scale must be nonzero. Constant-cell MD cannot explore this volume CV.",
+          "collector_adapter": "reduce.identity",
+          "rank_scope": "Source returns a zero-dimensional scalar. The registered renderer concatenates raw tensors; use an explicit identity reshape to preserve this scalar before Collect. output_size=1 alone does not prove rank one."
+        },
+        "output_size": 1
+      },
+      {
+        "kind": "cv",
+        "name": "ZoneSelect",
+        "params": [
+          {
+            "name": "lb",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "ub",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          }
+        ],
+        "forward_args": [
+          "pos"
+        ],
+        "from_dict_sections": [
+          "ZoneSelect"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/colvar.py",
+          "line": 597,
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7"
+        },
+        "validation": "not_run",
+        "semantics": {
+          "source": "base/colvar.py",
+          "sha256": "ed8422969d47d7f633044a3b7fa83b66d10e6a7153358ec9c0c9c9a19862c5b7",
+          "graph_support": "blocked",
+          "reason": "forward returns (match_pos, matching_indices), a dynamic tuple. The current graph value/collector/reducer contract expects a fixed-size Tensor; no automatic component selection or scalar reduction is valid. Library presence is not graph executability."
+        },
+        "output_size": null
+      }
+    ],
+    "bias": [
+      {
+        "kind": "bias",
+        "name": "FFWTPDMetaDGaussianBias",
+        "params": [
+          {
+            "name": "sigma",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "weight",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "scale",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "temp",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "basic": true,
+              "units": "K",
+              "serializer": "literal",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e",
+                "source": "base/bias.py"
+              }
+            }
+          },
+          {
+            "name": "pdl",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number_matrix",
+              "shape": [
+                null,
+                2
+              ],
+              "basic": true,
+              "serializer": "tensor",
+              "units": "per-CV lower/upper bounds in the CV unit",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e",
+                "source": "base/bias.py"
+              }
+            }
+          },
+          {
+            "name": "bias_factor",
+            "default": "1000",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 1000
+          },
+          {
+            "name": "clamp_factor",
+            "default": "5",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 5
+          }
+        ],
+        "forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "from_dict_sections": [
+          "WTMetaDGaussianBias"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "documentation": "",
+        "source": {
+          "name": "base/bias.py",
+          "line": 697,
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e"
+        },
+        "validation": "not_run",
+        "semantics": {
+          "source": "base/bias.py",
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e",
+          "formula": "V(s)=sum_k w_k exp(-sum_{i:scale_i!=0} delta_i^2/(2 sigma_i^2))",
+          "scale_rule": "In this registered implementation scale.nonzero selects active dimensions; it does not multiply or normalize CV values. Do not apply PLUMED width conversions based on a guessed scaling role.",
+          "sigma_rule": "sigma and scale retain the FULL ordered CV-dimension vector; the implementation selects active indices internally. Widths have actual CV units and need explicit physical/pilot provenance. Canonical MetaD graph validation does not currently enforce this size; AIMatterLab must check it against plan.cv_size.",
+          "well_tempering": "w_k=weight*exp(-bias_traj[k]/(8.617343e-5*temp*(bias_factor-1))); the encoded Boltzmann constant uses eV/K.",
+          "periodic_rule": "pdl reshapes to (cv_count,2); L=upper-lower, s0=mean(bounds), delta_wrap=delta-L*round((delta-s0)/L). Symmetric torsion bounds [-pi,pi] match the usual difference wrapping; an asymmetric interval must not be assumed equivalent without a numerical reference test.",
+          "delta_definition": "delta=cv_traj[k]-cv",
+          "reorder_policy": "permutation",
+          "ordered_cv_parameters": {
+            "sigma": {
+              "axis": 0
+            },
+            "scale": {
+              "axis": 0
+            },
+            "pdl": {
+              "axis": 0
+            }
+          }
+        }
+      },
+      {
+        "kind": "bias",
+        "name": "FlexibleWallBias",
+        "params": [
+          {
+            "name": "lowerbound",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "upbound",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "lowerk",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "upk",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "lstep",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "rstep",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "interval",
+            "default": "",
+            "required": true,
+            "annotation": "int",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "lgrow",
+            "default": "0",
+            "required": false,
+            "annotation": "int",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 0
+          },
+          {
+            "name": "ugrow",
+            "default": "0",
+            "required": false,
+            "annotation": "int",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 0
+          }
+        ],
+        "forward_args": [
+          "cv",
+          "cv_traj"
+        ],
+        "from_dict_sections": [
+          "FlexibleWallBias"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv",
+          "cv_traj"
+        ],
+        "documentation": "",
+        "source": {
+          "name": "base/bias.py",
+          "line": 902,
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "bias",
+        "name": "MetaDGaussianBias",
+        "params": [
+          {
+            "name": "sigma",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "weight",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "scale",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "clamp_factor",
+            "default": "5",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 5
+          }
+        ],
+        "forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "from_dict_sections": [
+          "MetaDGaussianBias"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "documentation": "",
+        "source": {
+          "name": "base/bias.py",
+          "line": 16,
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e"
+        },
+        "validation": "not_run",
+        "semantics": {
+          "source": "base/bias.py",
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e",
+          "formula": "V(s)=sum_k w_k exp(-sum_{i:scale_i!=0} delta_i^2/(2 sigma_i^2))",
+          "scale_rule": "In this registered implementation scale.nonzero selects active dimensions; it does not multiply or normalize CV values. Do not apply PLUMED width conversions based on a guessed scaling role.",
+          "sigma_rule": "sigma and scale retain the FULL ordered CV-dimension vector; the implementation selects active indices internally. Widths have actual CV units and need explicit physical/pilot provenance. Canonical MetaD graph validation does not currently enforce this size; AIMatterLab must check it against plan.cv_size.",
+          "delta_definition": "delta=cv_traj[k]-cv",
+          "reorder_policy": "permutation",
+          "ordered_cv_parameters": {
+            "sigma": {
+              "axis": 0
+            },
+            "scale": {
+              "axis": 0
+            }
+          }
+        }
+      },
+      {
+        "kind": "bias",
+        "name": "MetaDGaussianCutoffBias",
+        "params": [
+          {
+            "name": "sigma",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "weight",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "scale",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "cutoff_factor",
+            "default": "5.0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 5.0
+          }
+        ],
+        "forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "from_dict_sections": [
+          "MetaDGaussianCutoffBias"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "documentation": "Fixed-height MetaD with a radial cutoff in sigma-normalized CV space.\n\n``cutoff_factor`` is the Mahalanobis radius\n``sqrt(sum_i((delta_cv_i / sigma_i)**2))``.  The exact legacy classes stay\nunchanged; users must opt in to this approximate compact-support kernel.",
+        "source": {
+          "name": "base/bias.py",
+          "line": 274,
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "bias",
+        "name": "MetaDGaussianGridBias",
+        "params": [
+          {
+            "name": "sigma",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "weight",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "scale",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "grid_min",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "grid_spacing",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "initial_grid",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "update_offsets",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "update_kernel",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "initial_history_size",
+            "default": "",
+            "required": true,
+            "annotation": "int",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": false,
+            "default_value": null
+          }
+        ],
+        "forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "from_dict_sections": [],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "documentation": "Two-dimensional MetaD evaluated from a precomputed regular grid.\n\nThe grid contains the complete bias accumulated by an initial append-only\nhistory.  New hills are deposited by bilinearly distributing a sampled\nGaussian kernel to the four grid nodes surrounding the hill centre.  The\ngrid stores the bias and both analytic CV derivatives.  Bias and gradient\nare bilinearly interpolated from four nodes, with the interpolated analytic\ngradient supplied to autograd, so cost is independent of hill count.\n\nThis is an explicitly approximate, non-periodic two-CV implementation.  A\nmodel must be built with the same history prefix that GPU-Sampling will\nload, and the sampled CV must remain inside the supplied grid bounds.",
+        "source": {
+          "name": "base/bias.py",
+          "line": 490,
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "bias",
+        "name": "MetaDPDGaussianBias",
+        "params": [
+          {
+            "name": "sigma",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "weight",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "scale",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "pdl",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "clamp_factor",
+            "default": "5",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 5
+          }
+        ],
+        "forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "from_dict_sections": [
+          "MetaDGaussianBias"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "documentation": "",
+        "source": {
+          "name": "base/bias.py",
+          "line": 70,
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "bias",
+        "name": "OPESGaussianBias",
+        "params": [
+          {
+            "name": "sigma",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "scale",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "temp",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "basic": true,
+              "units": "K",
+              "serializer": "literal",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e",
+                "source": "base/bias.py"
+              }
+            }
+          },
+          {
+            "name": "bias_factor",
+            "default": "20.0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 20.0
+          },
+          {
+            "name": "epsilon",
+            "default": "1e-12",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 1e-12
+          },
+          {
+            "name": "clamp_factor",
+            "default": "5.0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 5.0
+          },
+          {
+            "name": "use_reweight",
+            "default": "True",
+            "required": false,
+            "annotation": "bool",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": true,
+            "default_value": true
+          }
+        ],
+        "forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "from_dict_sections": [
+          "OPESGaussianBias"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "documentation": "",
+        "source": {
+          "name": "base/bias.py",
+          "line": 743,
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "bias",
+        "name": "WTMetaDGaussianBias",
+        "params": [
+          {
+            "name": "sigma",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "weight",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "scale",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "temp",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "basic": true,
+              "units": "K",
+              "serializer": "literal",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e",
+                "source": "base/bias.py"
+              }
+            }
+          },
+          {
+            "name": "bias_factor",
+            "default": "1000",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 1000
+          },
+          {
+            "name": "clamp_factor",
+            "default": "5",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 5
+          }
+        ],
+        "forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "from_dict_sections": [
+          "WTMetaDGaussianBias"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "documentation": "",
+        "source": {
+          "name": "base/bias.py",
+          "line": 114,
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e"
+        },
+        "validation": "not_run",
+        "semantics": {
+          "source": "base/bias.py",
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e",
+          "formula": "V(s)=sum_k w_k exp(-sum_{i:scale_i!=0} delta_i^2/(2 sigma_i^2))",
+          "scale_rule": "In this registered implementation scale.nonzero selects active dimensions; it does not multiply or normalize CV values. Do not apply PLUMED width conversions based on a guessed scaling role.",
+          "sigma_rule": "sigma and scale retain the FULL ordered CV-dimension vector; the implementation selects active indices internally. Widths have actual CV units and need explicit physical/pilot provenance. Canonical MetaD graph validation does not currently enforce this size; AIMatterLab must check it against plan.cv_size.",
+          "well_tempering": "w_k=weight*exp(-bias_traj[k]/(8.617343e-5*temp*(bias_factor-1))); the encoded Boltzmann constant uses eV/K.",
+          "delta_definition": "delta=cv_traj[k]-cv",
+          "reorder_policy": "permutation",
+          "ordered_cv_parameters": {
+            "sigma": {
+              "axis": 0
+            },
+            "scale": {
+              "axis": 0
+            }
+          }
+        }
+      },
+      {
+        "kind": "bias",
+        "name": "WTMetaDGaussianCachedHistoryBias",
+        "params": [
+          {
+            "name": "sigma",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "weight",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "scale",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "temp",
+            "default": "",
+            "required": true,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "bias_factor",
+            "default": "1000.0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 1000.0
+          }
+        ],
+        "forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "from_dict_sections": [
+          "WTMetaDGaussianCachedHistoryBias"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "documentation": "Exact WTMetaD with cached internal-dtype CV history and tempering weights.\n\nPair this module with ``WTMetaDProcedure`` configured with\n``cast_history_internal_dtype=False``.  GPU-Sampling keeps its float64 ABI,\nwhile append-only histories are converted only after a hill is deposited.",
+        "source": {
+          "name": "base/bias.py",
+          "line": 208,
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "bias",
+        "name": "WTMetaDGaussianCachedWeightsBias",
+        "params": [
+          {
+            "name": "sigma",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "weight",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "scale",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "temp",
+            "default": "",
+            "required": true,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "bias_factor",
+            "default": "1000.0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 1000.0
+          }
+        ],
+        "forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "from_dict_sections": [
+          "WTMetaDGaussianCachedWeightsBias"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "documentation": "Exact WTMetaD that refreshes tempering weights only when history grows.\n\nGPU-Sampling histories are append-only.  Caching removes one exponential\nover the complete history from every MD step without changing the Gaussian\nkernel or the deposited-hill feedback rule.",
+        "source": {
+          "name": "base/bias.py",
+          "line": 147,
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "bias",
+        "name": "WTMetaDGaussianCutoffBias",
+        "params": [
+          {
+            "name": "sigma",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "weight",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "scale",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "temp",
+            "default": "",
+            "required": true,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "bias_factor",
+            "default": "1000.0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 1000.0
+          },
+          {
+            "name": "cutoff_factor",
+            "default": "5.0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 5.0
+          }
+        ],
+        "forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "from_dict_sections": [
+          "WTMetaDGaussianCutoffBias"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "documentation": "Well-tempered MetaD using the same active indices for CV and bias history.",
+        "source": {
+          "name": "base/bias.py",
+          "line": 336,
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "bias",
+        "name": "WTMetaDGaussianNeighborListBias",
+        "params": [
+          {
+            "name": "sigma",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "weight",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "scale",
+            "default": "",
+            "required": true,
+            "annotation": "torch.Tensor",
+            "is_module_param": false,
+            "type_hint": "tensor",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "temp",
+            "default": "",
+            "required": true,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": false,
+            "default_value": null
+          },
+          {
+            "name": "bias_factor",
+            "default": "1000.0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 1000.0
+          },
+          {
+            "name": "cutoff_factor",
+            "default": "5.0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 5.0
+          },
+          {
+            "name": "skin_factor",
+            "default": "1.0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 1.0
+          }
+        ],
+        "forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "from_dict_sections": [
+          "WTMetaDGaussianNeighborListBias"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv",
+          "cv_traj",
+          "bias_traj"
+        ],
+        "documentation": "Well-tempered MetaD with a cached Gaussian neighbor list and Verlet skin.",
+        "source": {
+          "name": "base/bias.py",
+          "line": 445,
+          "sha256": "cafe72ddeab8d8048fd1645e0acf5d27dd4f788a8c642a5673cca3b80aff8a0e"
+        },
+        "validation": "not_run"
+      }
+    ],
+    "switch": [
+      {
+        "kind": "switch",
+        "name": "LessThanCubic",
+        "params": [
+          {
+            "name": "d0",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "basic": true,
+              "serializer": "literal",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+                "source": "base/switch.py"
+              }
+            }
+          },
+          {
+            "name": "dmax",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "basic": true,
+              "serializer": "literal",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+                "source": "base/switch.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "cv"
+        ],
+        "from_dict_sections": [
+          "LessThanCubic"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv"
+        ],
+        "documentation": "",
+        "source": {
+          "name": "base/switch.py",
+          "line": 45,
+          "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "switch",
+        "name": "LessThanRational",
+        "params": [
+          {
+            "name": "d0",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "basic": true,
+              "serializer": "literal",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+                "source": "base/switch.py"
+              }
+            }
+          },
+          {
+            "name": "r0",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "basic": true,
+              "serializer": "literal",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+                "source": "base/switch.py"
+              }
+            }
+          },
+          {
+            "name": "nn",
+            "default": "6",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 6
+          },
+          {
+            "name": "mm",
+            "default": "12",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 12
+          },
+          {
+            "name": "cutoff",
+            "default": "5",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 5
+          }
+        ],
+        "forward_args": [
+          "cv"
+        ],
+        "from_dict_sections": [
+          "LessThanRational"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv"
+        ],
+        "documentation": "",
+        "source": {
+          "name": "base/switch.py",
+          "line": 63,
+          "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "switch",
+        "name": "LessThanRationalProtect",
+        "params": [
+          {
+            "name": "d0",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "basic": true,
+              "serializer": "literal",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+                "source": "base/switch.py"
+              }
+            }
+          },
+          {
+            "name": "r0",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "basic": true,
+              "serializer": "literal",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+                "source": "base/switch.py"
+              }
+            }
+          },
+          {
+            "name": "nn",
+            "default": "6",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 6
+          },
+          {
+            "name": "cutoff",
+            "default": "5",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": 5
+          }
+        ],
+        "forward_args": [
+          "cv"
+        ],
+        "from_dict_sections": [
+          "LessThanRationalProtect"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv"
+        ],
+        "documentation": "",
+        "source": {
+          "name": "base/switch.py",
+          "line": 91,
+          "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "switch",
+        "name": "Mean",
+        "params": [],
+        "forward_args": [
+          "cv"
+        ],
+        "from_dict_sections": [],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv"
+        ],
+        "documentation": "",
+        "source": {
+          "name": "base/switch.py",
+          "line": 15,
+          "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "switch",
+        "name": "Mininum1D",
+        "params": [
+          {
+            "name": "beta",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "serializer": "literal",
+              "basic": true,
+              "description": "Actual Mininum1D beta; formula beta/log(sum(exp(beta/cv))). This is not the SoftMin lam parameter.",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+                "source": "base/switch.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "cv"
+        ],
+        "from_dict_sections": [],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv"
+        ],
+        "documentation": "",
+        "source": {
+          "name": "base/switch.py",
+          "line": 118,
+          "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "switch",
+        "name": "MoreThanCubic",
+        "params": [
+          {
+            "name": "d0",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "basic": true,
+              "serializer": "literal",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+                "source": "base/switch.py"
+              }
+            }
+          },
+          {
+            "name": "dmax",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "number",
+              "basic": true,
+              "serializer": "literal",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d",
+                "source": "base/switch.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "cv"
+        ],
+        "from_dict_sections": [
+          "MoreThanCubic"
+        ],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "cv"
+        ],
+        "documentation": "",
+        "source": {
+          "name": "base/switch.py",
+          "line": 27,
+          "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "switch",
+        "name": "SoftMin",
+        "params": [
+          {
+            "name": "lam",
+            "default": "10.0",
+            "required": false,
+            "annotation": "float",
+            "is_module_param": false,
+            "type_hint": "float",
+            "default_is_literal": true,
+            "default_value": 10.0
+          },
+          {
+            "name": "dim",
+            "default": "-1",
+            "required": false,
+            "annotation": "int",
+            "is_module_param": false,
+            "type_hint": "int",
+            "default_is_literal": true,
+            "default_value": -1
+          }
+        ],
+        "forward_args": [
+          "x"
+        ],
+        "from_dict_sections": [],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [
+          "x"
+        ],
+        "documentation": "Smooth approximation of min(x) using -1/λ * log Σ exp(-λ x).",
+        "source": {
+          "name": "base/switch.py",
+          "line": 129,
+          "sha256": "b72c7c07b3ffdad72150d1f528687d82187a22c64c877c57e70bc15c789aba1d"
+        },
+        "validation": "not_run"
+      }
+    ],
+    "neighbor": [
+      {
+        "kind": "neighbor",
+        "name": "PCVectorLB",
+        "params": [
+          {
+            "name": "internal_dtype",
+            "default": "None",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": true,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "enum",
+              "options": [
+                null,
+                "float64",
+                "float32"
+              ],
+              "serializer": "literal",
+              "basic": false,
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "32768b1cd3a672eb70d6e7dc0ec9042459bf81bb13fa2cf0b16778a4210d41e0",
+                "source": "base/neighbor.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "pos",
+          "cell",
+          "side_array"
+        ],
+        "from_dict_sections": [],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/neighbor.py",
+          "line": 21,
+          "sha256": "32768b1cd3a672eb70d6e7dc0ec9042459bf81bb13fa2cf0b16778a4210d41e0"
+        },
+        "validation": "not_run"
+      },
+      {
+        "kind": "neighbor",
+        "name": "PCVectorTypesFilter",
+        "params": [
+          {
+            "name": "numbers",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "studio_graph_input": {
+              "policy": "structure_derived",
+              "serialize": "omit",
+              "required_in_graph": false,
+              "value_source": "authorized atoms input; do not supply this constructor field in graph params"
+            }
+          },
+          {
+            "name": "bonds",
+            "default": "",
+            "required": true,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": false,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "integer_matrix",
+              "shape": [
+                null,
+                2
+              ],
+              "basic": true,
+              "units": "atomic-number pairs",
+              "serializer": "tensor",
+              "tensor_dtype": "torch.long",
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "32768b1cd3a672eb70d6e7dc0ec9042459bf81bb13fa2cf0b16778a4210d41e0",
+                "source": "base/neighbor.py"
+              }
+            }
+          },
+          {
+            "name": "internal_dtype",
+            "default": "None",
+            "required": false,
+            "annotation": "",
+            "is_module_param": false,
+            "type_hint": "expr",
+            "default_is_literal": true,
+            "default_value": null,
+            "editor_hint": {
+              "editor": "enum",
+              "options": [
+                null,
+                "float64",
+                "float32"
+              ],
+              "serializer": "literal",
+              "basic": false,
+              "provenance": {
+                "kind": "AIMatterLab source-bound adapter",
+                "sha256": "32768b1cd3a672eb70d6e7dc0ec9042459bf81bb13fa2cf0b16778a4210d41e0",
+                "source": "base/neighbor.py"
+              }
+            }
+          }
+        ],
+        "forward_args": [
+          "pos",
+          "cell",
+          "side_array"
+        ],
+        "from_dict_sections": [],
+        "requires_switch": false,
+        "supports_pipeline": true,
+        "unknown_forward_args": [],
+        "documentation": "",
+        "source": {
+          "name": "base/neighbor.py",
+          "line": 49,
+          "sha256": "32768b1cd3a672eb70d6e7dc0ec9042459bf81bb13fa2cf0b16778a4210d41e0"
+        },
+        "validation": "not_run"
+      }
+    ]
+  },
+  "validation": "not_run"
+}

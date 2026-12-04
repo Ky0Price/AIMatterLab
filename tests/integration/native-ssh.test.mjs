@@ -9,6 +9,19 @@ test('a missing Windows OpenSSH executable fails before launching a PTY',async()
   await assert.rejects(openNativeSsh({pty:{spawn:()=>assert.fail('unexpected spawn')},plan:{file}}),/ssh_windows_client_unavailable/);
 });
 
+test('a Windows ConPTY path failure is distinct from other failures to start an existing SSH client',async()=>{
+ const plan={file:process.execPath,args:[],cwd:process.cwd(),env:{}};
+ for(const [message,code]of [
+  ['Failed to load conpty.dll, error code: 206','terminal_runtime_path_too_long'],
+  ['Failed to load conpty.dll, error code: 126','terminal_start_failed'],
+ ]){
+  const pty={spawn(){throw Error(message);}};
+  const lost=[];
+  await assert.rejects(openNativeSsh({pty,plan,onLost:value=>lost.push(value)}),error=>error.code===code);
+  assert.deepEqual(lost,[code]);
+ }
+});
+
 test(
   'native login attaches OpenSSH to the console and keeps MFA and node selection private until handoff',
   { skip: process.platform !== 'win32', timeout: 12000 },

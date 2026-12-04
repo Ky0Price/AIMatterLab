@@ -127,21 +127,37 @@ def _verify_files(version):
             raise ValueError('The tested executable or supporting file changed: ' + str(install_root))
 
 
-def resolve_invocation(service, tool_id, parameters, *, environment_id=None, cluster_id=None, activation_id=None):
-    """Resolve an active template from the original worker, account, and environment."""
+def resolve_invocation(service, tool_id, parameters, *, project_id, environment_id=None, cluster_id=None, activation_id=None,
+                       queue=None, queue_target_id=None, registered_function=None):
+    """Resolve an active template for the project and its authenticated resource."""
+    if not isinstance(project_id, str) or not project_id:
+        raise ValueError('The reviewed project is required to resolve a resource tool')
     if not isinstance(tool_id, str) or not tool_id.startswith('private.') or not SLUG.fullmatch(tool_id[8:]):
         return None
     rows = sorted(service.store.list(ACTIVE), key=lambda row: row['activated_at'], reverse=True)
     matched = []
     for row in rows:
         target = row['target']
-        if (row['engine'] != tool_id or environment_id is not None and target['environment_id'] != environment_id or
+        if (row['engine'] != tool_id or target.get('project_id') != project_id or
+                environment_id is not None and target['environment_id'] != environment_id or
                 cluster_id is not None and target['cluster_id'] != cluster_id or
+                queue is not None and target['queue'] != queue or
+                (queue is not None or queue_target_id is not None) and target.get('queue_target_id') != queue_target_id or
                 activation_id is not None and row['id'] != activation_id):
             continue
-        verified_workspace(service, row['resource_id'], row['workspace_id'])
-        profile = service.store.get('cluster', target['cluster_id'])
-        assert_binding(service, profile)
+        if registered_function and any((row['version'].get('onboarding') or {}).get(key) != value
+                                       for key, value in registered_function.items()):
+            continue
+        try:
+            verified_workspace(service, row['resource_id'], row['workspace_id'])
+            profile = service.store.get('cluster', target['cluster_id'])
+            assert_binding(service, profile)
+        except (OSError, ValueError, RuntimeError):
+            if activation_id is not None:
+                raise
+            continue
+        if target.get('scheduler') and target['scheduler'] != profile['scheduler']:
+            continue
         effective = profile
         if target.get('queue_target_id'):
             effective = next((queue for queue in profile.get('queue_targets', [])
@@ -165,7 +181,10 @@ def resolve_invocation(service, tool_id, parameters, *, environment_id=None, clu
     return {'activationId':row['id'], 'catalogueSha256':row['catalogue_sha256'],
             'inputs':{key:(item['filename'],item['format']) for key,item in definition['inputs'].items()},
             'outputs':{key:(item['filename'],item['format']) for key,item in definition['outputs'].items()},
-            'argv':argv, 'version':row['version']}
+            'argv':argv, 'version':row['version'], 'target':dict(row['target']),
+            'resource_id':row['resource_id'], 'workspace_id':row['workspace_id'],
+            'definition_sha256':fingerprint(definition), 'template':definition['argv'],
+            'interpreter':definition.get('interpreter')}
 
 
 def registered_engines(service):
@@ -613,8 +632,9 @@ class ResourceTools:
                 run = self.service.clusters.raw(past['test']['run_id'])
                 if (run.get('bound_invocation') or {}).get('owner') != {'kind':'configuration','id':past['id']}:
                     continue
-                if self._used_outputs(row, run) == past['test']['outputs']:
-                    return run
+                outputs = self._used_outputs(row, run)
+                if outputs == past['test']['outputs']:
+                    return run, outputs
             except (OSError, KeyError, ValueError):
                 continue
         return None
@@ -640,12 +660,23 @@ class ResourceTools:
                     run['project_id'] == target['project_id'] and run['cluster_id'] == target['cluster_id'] and
                     run.get('queue_target_snapshot', {}).get('id') == target.get('queue_target_id') and
                     environment_hash(profile) == row['environment_sha256'] and observed == wanted):
-                self._used_outputs(row, run)
-                return run
+                outputs = self._used_outputs(row, run)
+                owner = binding.get('owner') or {}
+                if owner.get('kind') == 'configuration':
+                    test = self.store.get(SETUP, owner['id']).get('test', {})
+                    if test.get('run_id') != run['id'] or not self._matches_test_files(test.get('outputs'), outputs):
+                        raise ValueError('The original configuration does not record these output files')
+                return run, outputs
         except (OSError, KeyError, ValueError, PermissionError):
             pass
         self._activity(row, 'test', 'pending', 'The previous run does not establish this source, template, environment and outputs. Preparing a minimal test')
         return None
+
+    @staticmethod
+    def _matches_test_files(saved, observed):
+        return isinstance(saved, dict) and saved.keys() == observed.keys() and all(
+            isinstance(saved[port], dict) and all(saved[port].get(field) == receipt[field] for field in ('sha256', 'size'))
+            for port, receipt in observed.items())
 
     def _job(self, row, workspace, phase, argv, version, inputs, parameters, *, writable_roots=()):
         base = checked_folder(Path(workspace['root'])/'workfile', '.aimatterlab-tool-tests', create=True)
@@ -793,8 +824,9 @@ class ResourceTools:
             prior=None  # Its optional Python libraries are observed in this test, not at setup-plan time.
         else:prior = self._explicit_prior(row, argv, version, inputs) or self._reuse(row, key)
         if prior:
+            run, outputs = prior
             row = self._save(row, git=receipt, version=version, command_prefix=prefix, test_key=key)
-            self._activate(row, prior, reused=True)
+            self._activate(row, run, verified_outputs=outputs)
             return
         draft = self._job(row,workspace,'test',argv,version,inputs,parameters)
         row = self._activity(row, 'test', 'pending', 'Prepared the reviewed minimal scheduler job',
@@ -841,14 +873,17 @@ class ResourceTools:
         else:
             self._save(row, status='unknown' if run['status'] == 'unknown' else 'testing', **{phase:self._test_summary(run)})
 
-    def _activate(self, row, run, reused=False):
+    def _activate(self, row, run, *, verified_outputs=None):
         self._check_plan(row)
-        try:
-            outputs = self._used_outputs(row, run)
-        except TestOutputsError as error:
-            self._activity(row,'test','failed',str(error),status='failed',message=str(error),
-                           test=self._test_summary(run,status='failed',outputs=error.outputs))
-            return
+        reused = verified_outputs is not None
+        outputs = verified_outputs
+        if not reused:
+            try:
+                outputs = self._used_outputs(row, run)
+            except TestOutputsError as error:
+                self._activity(row,'test','failed',str(error),status='failed',message=str(error),
+                               test=self._test_summary(run,status='failed',outputs=error.outputs))
+                return
         _verify_files(row['version'])
         definition = row['manifest']
         from . import magus_dftb_plan as dftb
@@ -960,7 +995,7 @@ class ResourceTools:
         if row['status'] not in ('acquiring', 'testing', 'unknown'):
             return
         with self.store.lock:
-            if row['id'] in self.workers:
+            if self.service.stop_event.is_set() or row['id'] in self.workers:
                 return
 
             def work():

@@ -35,13 +35,13 @@ export function MaterialsProjectSettings({onError}:{onError:(e:unknown)=>void}){
    placeholder={state?.configured?t('密钥已配置，留空保留'):t('输入 Materials Project API key')}/></label>
   <div className="button-row">
    <Button variant="primary" disabled={!key||busy} disabledReason={t(busy?'处理中…':'请填写 API Key。')} onClick={()=>void save()}>{t('保存密钥')}</Button>
-   <Button disabled={!state?.configured||busy} disabledReason={t(busy?'处理中…':'尚未配置密钥')} onClick={()=>void save(true)}>{t('移除密钥')}</Button>
+   <Button variant="danger" disabled={!state?.configured||busy} disabledReason={t(busy?'处理中…':'尚未配置密钥')} onClick={()=>void save(true)}>{t('移除密钥')}</Button>
   </div>
   <Notice compact>{t(state===null?'密钥配置状态待核对':state.configured?'密钥已配置':'尚未配置密钥')}</Notice>
   <p className="muted">https://api.materialsproject.org · {t('配置密钥后，在数据资产中检索结构。未配置时仍可使用 ASE。')}</p>
  </>;
 }
-export function MaterialsProjectSearch({projectId,environments,onSaved,worker=true,workerScope='default'}:{projectId:string;environments:Environment[];onSaved:()=>void;worker?:boolean;workerScope?:string}){
+export function MaterialsProjectSearch({projectId,environments,onSaved,onReviewAssets,worker=true,workerScope='default'}:{projectId:string;environments:Environment[];onSaved:()=>void;onReviewAssets?:()=>void;worker?:boolean;workerScope?:string}){
  const [query,setQuery]=useState(''),[env,setEnv]=useState('');
  const {show}=useToast();
  const searchRequest=useAssetRequest<any>(JSON.stringify([query])),importRequest=useAssetRequest<any>(JSON.stringify([workerScope,worker,projectId,env,query]));
@@ -56,16 +56,20 @@ export function MaterialsProjectSearch({projectId,environments,onSaved,worker=tr
  }
  return <section className="asset-section materials-project">
   <header><h2>Materials Project</h2></header>
+  <form role="search" onSubmit={event=>{event.preventDefault();void search();}}>
   <div className="asset-fields">
    <label>{t('化学式或 MP-ID')}<input value={query} placeholder="Li3PS4 / mp-149" onChange={e=>setQuery(e.target.value)}/></label>
    <label>{t('检查环境')}<select aria-label={t('检查环境')} value={env} onChange={e=>setEnv(e.target.value)}><option value="">{t('选择环境')}</option>{environments.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
   </div>
-  <div className="asset-actions"><Button disabled={!query.trim()||busy} disabledReason={t(busy?'处理中…':'请填写化学式或 MP-ID。')} onClick={()=>void search()}>{t(searchRequest.pending?'搜索中…':'搜索结构')}</Button></div>
-  <LoadingState busy={busy} label={t(importRequest.pending?'正在导入并校验结构…':'搜索中…')}/>
+  <div className="asset-actions"><Button type="submit" variant="primary" loading={searchRequest.pending}
+   disabled={!query.trim()||busy} disabledReason={t(busy?'处理中…':'请填写化学式或 MP-ID。')}>
+   {t(searchRequest.pending?'搜索中…':searchRequest.error?'重新搜索':'搜索结构')}</Button></div>
+  </form>
+  <LoadingState busy={importRequest.pending} label={t('正在导入并校验结构…')}/>
   {(searchRequest.stale||importRequest.stale)&&<Notice compact >{t('输入已变化，旧结果已隐藏。已发送的导入请求不会因此撤销。')}</Notice>}
-  {searchRequest.error&&<ErrorState title="结构搜索失败" retained={t('搜索条件已保留。')} details={<pre>{searchRequest.error}</pre>}
-   action={<Button onClick={()=>void search()}>{t('重新搜索')}</Button>}/>}
-  {importRequest.error&&<ErrorState title="未能确认结构导入" retained={t('搜索结果已保留，请核对资产列表。')} details={<pre>{importRequest.error}</pre>}/>}
+  {searchRequest.error&&<ErrorState title="结构搜索失败" retained={t('搜索条件已保留。')} details={<pre>{searchRequest.error}</pre>}/>}
+  {importRequest.error&&<ErrorState title="未能确认结构导入" retained={t('搜索结果已保留，请核对资产列表。')} details={<pre>{importRequest.error}</pre>}
+   action={onReviewAssets&&worker?<Button onClick={onReviewAssets}>{t('查看项目资产清单')}</Button>:undefined}/>}
   {results&&<>
    {!!results.documents.length&&<p className="asset-check-scope">{t('数据库候选不代表势模型兼容或目标相已确认。')}</p>}
    <div className="asset-list">{results.documents.map((d:any)=><div className="asset-row" key={d.material_id}><div><strong>{d.formula} · {d.material_id}</strong><small>{d.symmetry?.symbol} · {d.n_atoms} atoms · Ehull {d.energy_above_hull??'?'} eV/atom</small></div>

@@ -3,10 +3,47 @@ import assert from 'node:assert/strict';
 import {settingsPageHarness} from '../helpers/settings-page-hooks.mjs';
 import {memoryStorage} from "../helpers/agent-hooks.mjs";
 import {appWorkerHarness,completeComputeGuide} from "../helpers/app-worker-hooks.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const savedLocal={id:'fixture-wsl',version:2,kind:'wsl',name:'Fixture local',distribution:'Fixture Linux',root:'/fixture/service',port:9080,intent:'existing'};
 const findId=(h,id)=>h.find(n=>n.props?.['data-testid']===id);
 const absent=(h,p)=>assert.throws(()=>h.find(p),/not found/);
 const forbidden=c=>['worker.connect','compute.connection.connect','ssh.auth.plan','terminal.start','ssh.import'].includes(c.method)||c.method==='settings'||c.method==='worker.request'&&c.data.method==='POST';
+test('startup at narrow width exposes primary home actions and one click starts ordinary chat',async()=>{
+ const h=appWorkerHarness({width:640});
+ try{
+  await h.flush();
+  const home=h.find(n=>n.props?.className==='home-page');
+  assert.equal(h.find(n=>n.type==='./Agent').props.hidden,true);
+  const start=home.props.children[0].props.children[1].props.children[0];
+  assert.equal(start.props['data-testid'],'new-conversation');
+  const before=h.calls.length;
+  await start.props.onClick();await h.flush();
+  const agent=h.find(n=>n.type==='./Agent');
+  assert.equal(agent.props.hidden,false);
+  assert.equal(agent.props.sessionSelection.new,true);
+  assert.equal(agent.props.planningMode,false);
+  assert.equal(h.calls.slice(before).filter(c=>c.method==='conversation.select'&&c.data.new).length,1);
+  assert(!h.calls.slice(before).some(c=>forbidden(c)||c.method==='agent.rpc'||c.method==='task.execute'));
+ }finally{h.unmount();}
+});
+test('home opens the SSH-only list, the new SSH editor, accounts and an applicable project in one click',async()=>{
+ const h=appWorkerHarness();
+ try{
+  await h.flush();const from=h.calls.length;
+  for(const [id,initialCreate] of [['home-connect-ssh',undefined],['home-configure-ssh','ssh']]){
+   findId(h,id).props.onClick();await h.flush();
+   const chooser=h.find(n=>n.type==='./ComputeConnectionChooser');
+   assert.equal(chooser.props.preferredKind,'ssh');assert.equal(chooser.props.initialCreate,initialCreate);
+   chooser.props.onClose();await h.flush();
+  }
+  findId(h,'open-accounts').props.onClick();await h.flush();
+  h.find(n=>n.type==='./AccountCenter');
+  h.find(n=>n.type==='Modal'&&n.props.title==='账号与 API').props.onClose();await h.flush();
+  findId(h,'home-new-project').props.onClick();await h.flush();
+  h.find(n=>n.type==='./ProjectAuthorizationForm');
+  assert(!h.calls.slice(from).some(c=>forbidden(c)||c.method==='task.execute'||c.method==='compute.profiles.save'));
+ }finally{h.unmount();}
+});
 for(const route of ['footer','settings'])test(route+' SSH entry opens the same canonical editor without connection, auth, probe, grant or save',async()=>{
  const h=appWorkerHarness();await h.flush();const before=h.calls.length;
  if(route==='footer'){findId(h,'unified-compute-entry').props.onClick();await h.flush();h.find(n=>n.type==='./ComputeConnectionChooser').props.onManageSsh();}
@@ -38,6 +75,25 @@ test('Settings retains explicit local/manual SSH and independent permissions rou
  absent(h,n=>['settings-connect-local','settings-connect-ssh','ssh-host'].includes(n.props?.['data-testid']));assert.deepEqual([local,ssh,projects],[1,1,1]);
  }finally{h.unmount();}
 });
+
+test('fa605d75: visiting compute permission and connection settings exposes only the actions belonging to that view',()=>checkGenerated(async ({integer,pick})=>{
+ const calls=[],h=settingsPageHarness({onOpenLocalCompute:()=>calls.push('local'),onOpenSshCompute:()=>calls.push('ssh'),onOpenProjects:()=>calls.push('projects')});
+ try{
+  await h.flush();
+  const expected=[];
+  for(let i=0,count=integer(2,6);i<count;i++){
+   const permission=pick([true,false]);
+   h.find(n=>n.type==='button'&&h.text(n)===(permission?'计算权限':'计算连接')).props.onClick();await h.flush();
+   if(permission){
+    absent(h,n=>n.props?.['data-testid']==='settings-connect-ssh');findId(h,'settings-project-management').props.onClick();expected.push('projects');
+   }else{
+    absent(h,n=>n.props?.['data-testid']==='settings-project-management');const kind=pick(['local','ssh']);
+    findId(h,`settings-connect-${kind}`).props.onClick();expected.push(kind);
+   }
+  }
+  assert.deepEqual(calls,expected);
+ }finally{h.unmount();}
+}));
 
 test('explicit saved Local entry uses its profile without changing selected task ownership',async()=>{
  const storage=memoryStorage(),conversation={id:'codex:owned',provider:'codex',threadId:'owned',name:'Owned workflow',taskId:'owned-task'},task={id:'owned-task',name:'Owned task',provider:'codex',threadId:'owned',parameters:{},steps:[],artifacts:[]};storage.setItem('studio.conversation',conversation.id);

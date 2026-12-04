@@ -203,14 +203,27 @@ export function createManagedSchedules({catalog, listSources, wake = async () =>
     const source = await find(data?.sourceId);
     operation?.assertCurrent();
     if (!source) throw originalSourceOffline();
+    if (source.existingSchedulesOnly && (!operation || !token(data.scheduleId) || !Number.isSafeInteger(data.expectedRevision))) {
+      throw Error('managed_schedule_not_in_original_source');
+    }
     const result = await (operation?.request ?? source.request)('POST', route('upsert'), data);
     operation?.assertCurrent();
-    const row = checkedRow(result, source.id);
+    // The scoped transport can return the original worker's durable mutation
+    // receipt after a lost reply and a compatible update.
+    if (!token(result?.sourceId)) throw Error('managed_schedule_unverified_reply');
+    const owner = result.sourceId === source.id ? source : await find(result.sourceId);
+    if (owner !== source && (!operation || source.existingSchedulesOnly || !owner?.existingSchedulesOnly ||
+        owner.profileId !== source.profileId || owner.generation !== source.generation)) throw Error('managed_schedule_unverified_reply');
+    const row = checkedRow(result, owner.id, data.scheduleId);
     if (row.kind !== data.kind || !isDeepStrictEqual(row.scope, data.scope) ||
         row.key !== (data.key ?? data.kind) || row.delegationId !== (data.delegationId ?? data.scope.taskId)) {
       throw Error('managed_schedule_unverified_reply');
     }
-    publish(source, {schedules: [row]});
+    if (source.existingSchedulesOnly && !sameSchedule(known({sourceId:source.id,scheduleId:data.scheduleId}), row)) {
+      throw Error('managed_schedule_unverified_reply');
+    }
+    operation?.assertCurrent();
+    publish(owner, {schedules: [row]});
     operation?.assertCurrent();
     return operation ? row : overlay(row);
   }
@@ -349,7 +362,18 @@ export function createManagedSchedules({catalog, listSources, wake = async () =>
     const schedules = result.schedules.map(row => checkedRow(row, source.id));
     const previous = cached(source.id);
     const oldRead = previous?.observedAt != null && previous.observedAt > result.observedAt;
-    return publish(source, {schedules, ...oldRead ? {} : {observedAt: result.observedAt, runs: result.runs}});
+    let runs = result.runs;
+    if (source.existingSchedulesOnly) {
+      // The worker snapshot lists the whole store. Attribute only previously
+      // indexed runs and the saved schedules' own parents and children here.
+      const parents = new Set(schedules.map(row => JSON.stringify([row.scope.projectId,row.scope.runId])));
+      const children = new Set(schedules.map(row => JSON.stringify([row.scope.projectId,row.id])));
+      for (const run of previous?.runs ?? []) parents.add(JSON.stringify([run.projectId,run.id]));
+      runs = runs.filter(run => parents.has(JSON.stringify([run.projectId,run.id])) ||
+        run.scheduleId && children.has(JSON.stringify([run.projectId,run.scheduleId])));
+      if (!previous && !schedules.length && !runs.length) return;
+    }
+    return publish(source, {schedules, ...oldRead ? {} : {observedAt: result.observedAt, runs}});
   }
 
   async function refresh(sourceId) {

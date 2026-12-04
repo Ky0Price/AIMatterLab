@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {selectedSkillContext} from "../../agent/skills/skill-context.mjs";
 import {localSkills} from "../../agent/skills/skills.mjs";
 import {localizeSkill,validateProfile} from "../../scripts/localize-skill.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const cwd=path.resolve('.');
 function fixture(){
@@ -46,6 +47,33 @@ test('Generated source overlay attaches exact public parent and validated privat
   assert(result.text.includes('<studio-local-data>'));assert(result.text.includes('"connection_ref": "selected-connection"'));assert(result.text.includes('"gpu-sampling"'));
   assert(!result.text.includes('Scientific gates for a short sampling test'));assert(result.text.includes('"validation_status": "not_run"'));
   assert(!JSON.stringify(result.attachments).includes(f.root));
+ }finally{f.cleanup();}
+});
+
+test('37697805: the Windows guideline migration keeps the original private overlay provenance',async()=>{
+ const f=fixture();
+ try{
+  const historical=fs.readFileSync(path.join(cwd,'tests/fixtures/compute-workflow-provenance-legacy.txt'),'utf8');
+  const parent=path.join(f.bundle,'studio-compute-workflow','SKILL.md');
+  const oldHash=createHash('sha256').update(historical.replaceAll('\n','\r\n')).digest('hex');
+  fs.writeFileSync(parent,historical);
+  const privateRoot=overlay(f),entry=path.join(privateRoot,'SKILL.md'),provenance=path.join(privateRoot,'provenance.json');
+  const selection=localSkills([privateRoot])[0];
+  const original=fs.readFileSync(entry,'utf8').replaceAll('../../../agent/builtin-skills/','../../../agents/skills/');
+  fs.writeFileSync(entry,original);
+  const read=()=>selectedSkillContext(args(f,selection,{privateRoot}));
+  await checkGenerated(async ({index,integer,pick})=>{
+   mutateJson(provenance,value=>{value.portable_skill_sha256=oldHash;value.created_at=new Date(Date.UTC(2025,1,1,index,integer(0,59))).toISOString();});
+   const recorded=fs.readFileSync(provenance);
+   try{
+    const result=await read();
+    assert.equal(result.attachments.filter(row=>row.kind==='private-data').length,2);
+    assert.deepEqual(fs.readFileSync(provenance),recorded);
+    if(pick([true,false]))fs.appendFileSync(parent,'\nDifferent guide '+index+'.\n');
+    else mutateJson(provenance,value=>{value.portable_skill_sha256='f'.repeat(64);});
+    await assert.rejects(read(),error=>error.code==='invalid_or_stale_provenance');
+   }finally{fs.writeFileSync(parent,historical);}
+  });
  }finally{f.cleanup();}
 });
 
@@ -109,6 +137,40 @@ test('The reviewed resource-picker guide preserves prior overlays without accept
   assert.equal((await selectedSkillContext(args(f,selection,{privateRoot}))).attachments.length,4);
   fs.appendFileSync(parent,'\nA different future revision.\n');
   await assert.rejects(selectedSkillContext(args(f,selection,{privateRoot})),error=>error.code==='invalid_or_stale_provenance');
+ }finally{f.cleanup();}
+});
+
+test('1cbeb10e: private compute guidance retains only reviewed prior parent identities and preserves provenance bytes', async()=>{
+ const f=fixture();
+ try{
+  const privateRoot=overlay(f),selection=localSkills([privateRoot])[0],entry=path.join(privateRoot,'SKILL.md');
+  const provenance=path.join(privateRoot,'provenance.json'),parent=path.join(f.bundle,'studio-compute-workflow','SKILL.md');
+  const entryText=fs.readFileSync(entry,'utf8'),parentBytes=fs.readFileSync(parent);
+  const hashes=[
+   '871c06a6fabcb7f424fff7b9eff01672bb3e3b3e000aaeb441099cf5c35fb122',
+   '7803cde8eab91146c9c4f9970a2bc97cc52c27200e0ecc6e2934d63cb39b8bf1',
+   '92feaf0c35fcbddd2599bbe449a999b07ff11eabb26ddb01fa94475bb9c4e1a5',
+   '83373c3322ef4dcd35456e4112e6a5ac42a0beb92d4950f98be7574c160b498c'
+  ];
+  const read=()=>selectedSkillContext(args(f,selection,{privateRoot}));
+  await checkGenerated(async ({pick,integer,index})=>{
+   const expected=pick(hashes),legacy=pick([true,false]),offset=integer(0,63);
+   fs.writeFileSync(entry,legacy?entryText.replaceAll('../../../agent/builtin-skills/','../../../agents/skills/'):entryText);
+   mutateJson(provenance,value=>{value.portable_skill_sha256=expected;});
+   const before=fs.readFileSync(provenance);
+   const served=await read();
+   assert.equal(served.attachments.filter(row=>row.kind==='private-data').length,2);
+   assert(served.document_ids.some(id=>id.endsWith('connection-recovery.md')));
+   assert.deepEqual(fs.readFileSync(provenance),before);
+   const changed=expected.slice(0,offset)+(expected[offset]==='0'?'1':'0')+expected.slice(offset+1);
+   mutateJson(provenance,value=>{value.portable_skill_sha256=changed;});
+   await assert.rejects(read(),error=>error.code==='invalid_or_stale_provenance',`Unexpected digest for case ${index}`);
+   fs.writeFileSync(provenance,before);
+   try{
+    fs.appendFileSync(parent,`\nReviewed guide marker changed ${index}.\n`);
+    await assert.rejects(read(),error=>error.code==='invalid_or_stale_provenance');
+   }finally{fs.writeFileSync(parent,parentBytes);}
+  });
  }finally{f.cleanup();}
 });
 

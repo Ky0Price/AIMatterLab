@@ -1,4 +1,4 @@
-export const PROVIDERS=['codex','kimi','qwen','deepseek','compatible'];
+export const PROVIDERS=Object.freeze(['codex','kimi','qwen','deepseek','compatible']);
 export const DEEPSEEK_URL='https://api.deepseek.com';
 export const CLI_VERSIONS={kimi:'2.1.1',qwen:'0.24.7'};
 export function providerId(id){if(!PROVIDERS.includes(id))throw Error('Unsupported Agent provider');return id;}

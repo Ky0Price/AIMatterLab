@@ -1,13 +1,23 @@
 import {AUTHORIZED_ITERATION_INSTRUCTIONS} from './agent-settings.mjs';
 import {interactionModeContext} from './interaction-mode.mjs';
 
+export function formatConversationState(state){
+ if(!state)return '';
+ return '\n[AIMatterLab conversation state] '+JSON.stringify(state)+'\nThis state is rebuilt from the current conversation and earlier tool receipts. A pending question or confirmation belongs to its live turn. For a submission needing observation, use read_compute_run_status with the original resource_id and run_id after verifying current access. A draft status alone leaves the submission unresolved. Use this context as evidence, with the latest user message and current tool access governing actions.';
+}
+
 /** Pure model-facing assembly from an already prepared workflow snapshot. */
-export function formatPreparedTaskTurn({params,interaction}){
- const {planningMode,reviewMode,workflow:task,contextBaseline}=interaction;
+export function formatPreparedTaskTurn({params,interaction},onPrepared){
+ const {planningMode,reviewMode,workflow:task,contextBaseline,conversationState}=interaction;
+ const activity=formatConversationState(conversationState);
+ function append(text,receipt=null){
+  const block={type:'text',text};onPrepared?.(task,block,receipt);
+  return {...params,input:[...(params.input||[]),block]};
+ }
  const compact=!!task&&!reviewMode&&contextBaseline?.unchanged===true;
  if(compact){
   const mode=interactionModeContext({planningMode,reviewMode,scope:'workflow'})+'\nstudioTaskId: '+task.id+'\nThis conversation owns this existing workflow. Workflow state is unchanged since the previous confirmed turn in this session (parameterRevision: '+String(task.parameterRevision??0)+', baseline: '+contextBaseline.digest+'). Keep the previously delivered parameters, steps, roadmap, input controls and saved graph authority as current. Update it in place with present_task only when the user changes the calculation or requests review; normal questions need no present_task. Never create another workflow implicitly. Prepare real module inputs when requested; continue checks, execution and repair within the current delegation.';
-  return {...params,input:[...(params.input||[]),{type:'text',text:mode+'\n'+AUTHORIZED_ITERATION_INSTRUCTIONS}]};
+  return append(mode+'\n'+AUTHORIZED_ITERATION_INSTRUCTIONS+activity);
  }
   const mode=task?interactionModeContext({planningMode,reviewMode,scope:'workflow'})+'\nstudioTaskId: '+task.id+'\nThis conversation owns this existing workflow. Update it in place only when the user changes the calculation or requests review; normal questions need no present_task. Never create another workflow implicitly. Call present_task with task_id, name, steps, parameters, missing_fields. steps may be strings for legacy data; prefer objects {id,title,description,tool,fields:[{key,label,type,required,unit,options}]}. Each key is a dot path into parameters; file fields contain actual paths. Do not use dotted object keys. Types: text,number,integer,boolean,file,files,list,select,multiline. Keep stable step IDs. Declare all required scientific fields and missing fields honestly. Manual current parameters and revision: '+JSON.stringify({parameterRevision:task.parameterRevision,parameters:task.parameters,steps:task.steps,artifacts:task.artifacts,composition:task.composition})+'\n'+(reviewMode&&task.workflowVersion===2?'Review science only. If scientific values changed, use write_project_input to update actual run.in, GAScfg.yaml or driver/config inputs first, then call present_task with final file paths and actual missing fields. Parameter metadata alone never rewrites an input. Use the current deployment configuration and execution tools when running is part of the delegation.':reviewMode?'Review these exact parameters. Call present_task first; prepare a fresh real module draft with the current inputs if needed, then present_task again with remaining missing fields. Completeness review is not scientific validation; continue execution only when included in the current delegation.':'Prepare real module inputs when requested; continue checks, execution and repair within the current delegation.'):
   interactionModeContext({planningMode,reviewMode,scope:'chat'})+'\nFor a hosted resource use the lease tools. A visible shared terminal requires an explicit current handoff. For requested compute configuration, reuse existing environments and the advertised draft_local_environment or draft_cluster_setup proposals. Keep independent jobs in the current chat; open a visual workflow only when requested.';
@@ -16,7 +26,11 @@ export function formatPreparedTaskTurn({params,interaction}){
   const roadmapContext=task?'\n[Workflow roadmap] When planning or changing a calculation, read workflow.roadmap, work backwards from the requested outputs, and save the port bindings in the optional top-level present_task.roadmap if the service advertises it. Keep inferred inputs and deliverables pending user confirmation. For form-only edits omit the roadmap.':'';
   const savedRoadmap=task?.roadmap?'\nCurrent roadmap, goal-relevant precedence and open planning items: '+JSON.stringify({roadmap:task.roadmap,order:task.roadmapOrder,findings:task.roadmapFindings})+
    (task.executionObservation?'\nLast worker receipt observed for this exact frozen snapshot (timestamp in ms). Report each delivered, failed or unverified goal separately; a later draft is a different plan. '+JSON.stringify(task.executionObservation):''):'';
-  return {...params,input:[...(params.input||[]),{type:'text',text:mode+(task?'\n'+AUTHORIZED_ITERATION_INSTRUCTIONS:'')+scienceMode+bindingContext+roadmapContext+savedRoadmap+(task?formatGraphAuthorityContext(task.graphAuthority):'')}]};
+  const draftState=task?'\n[AIMatterLab draft state] '+JSON.stringify({
+   originalRequest:task.originalRequest,parameterRevision:task.parameterRevision,manualEdits:task.manualEdits,
+   missingFields:task.missingFields,reviewStatus:task.reviewStatus,
+  })+'\nThe original request supplies background. Use current values, preserve desktop edits, and follow the latest human delegation.':'';
+  return append(mode+(task?'\n'+AUTHORIZED_ITERATION_INSTRUCTIONS:'')+draftState+scienceMode+bindingContext+roadmapContext+savedRoadmap+(task?formatGraphAuthorityContext(task.graphAuthority):'')+activity,task?.roadmap?task.executionObservation:null);
 }
 
 export function formatGraphAuthorityContext(facts){

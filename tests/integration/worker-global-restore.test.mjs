@@ -7,6 +7,7 @@ import {restoreTaskWorker} from "../../backend/main/compute/worker-restore.mjs";
 import {createAgentWorkflowContext} from "../../agent/sessions/workflow-context.mjs";
 import {TaskRecords} from "../../agent/sessions/task-records.mjs";
 import {ensureTaskAuthoring} from "../../backend/main/workspace/task-authoring.mjs";
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return{promise,resolve,reject};}
 const settings={distribution:'Fixture Ubuntu',workerRoot:'~/selected',workerPort:8767};
@@ -28,6 +29,63 @@ function fixture(){
 test('no-owner desktop restores only its verified last-explicit existing service, including a healthy prior runtime',async()=>{
  const f=fixture();try{const result=await f.restore();assert.equal(result.status,'connected');assert.deepEqual(Object.keys(result).sort(),['checkedAt','reason','scope','sourceId','status']);assert.match(result.sourceId,/^[a-f0-9]{64}$/);assert.equal(result.scope,'global');assert.deepEqual(f.calls.map(v=>v.attach||v.read?.workerRoot),['/fixture/worker','/fixture/worker']);assert.equal(f.calls[0].read.workerPort,8767);assert(!/synthetic|tokens|url|runtime|root|distribution/.test(JSON.stringify(result)));assert.equal(f.worker.connection.health.runtime,'/fixture/prior-runtime');}finally{f.close();}
 });
+
+test('190b1f47: a cold global workspace can read its previously verified service without starting a worker',()=>checkGenerated(async ({index,integer,pick,string})=>{
+ const f=fixture(),root=`/fixture/prior-${index}-${string('abcdefghijklmnopqrstuvwxyz')}`;
+ const binding={version:1,distribution:settings.distribution,root,port:settings.workerPort,
+  settingsSignature:[settings.distribution,settings.workerRoot,settings.workerPort],checkedAt:integer(1,90000)};
+ const healthState=pick(['connected','disconnected','unknown']);
+ f.binding(binding);
+ f.read(async observed=>{
+  assert.equal(observed.workerRoot,root);
+  return healthState==='connected'?descriptor(root):{status:healthState};
+ });
+ try{
+  let restored;
+  await assert.doesNotReject(async()=>{restored=await f.restore();},'The global workspace accepts a read-only recovery request');
+  assert.equal(restored.scope,'global');
+  assert.equal(restored.status,healthState);
+  assert.deepEqual(f.calls.filter(call=>call.read).map(call=>call.read.workerRoot),[root]);
+  assert.deepEqual(f.calls.filter(call=>call.attach).map(call=>call.attach),healthState==='connected'?[root]:[]);
+  assert(!f.calls.some(call=>call.method&&call.method!=='GET'));
+ }finally{f.close();}
+}));
+
+test('e0998988: a delayed original worker restoration cannot attach to a superseding project or source', () => checkGenerated(async ({pick,string,index})=>{
+ const f=fixture(),read=deferred();
+ try{
+  f.read(()=>read.promise);
+  const pending=f.restore();
+  const change=pick(['owner','source','owner-roundtrip']);
+  const next={provider:'codex',threadId:`other-${index}`,taskId:`workflow-${index}`};
+  if(change==='owner')f.owner(next);
+  else if(change==='owner-roundtrip'){f.owner(next);f.owner(null);}
+  else f.settings({...settings,workerRoot:`/other/${string('abcdefghijklmnopqrstuvwxyz')}`});
+  read.resolve(descriptor('/fixture/worker'));
+  assert.equal((await pending).status,'unknown');
+  assert.equal(f.calls.some(call=>call.attach||call.method),false);
+  assert(!f.worker.connection);
+ }finally{f.close();}
+}));
+
+test('82c2112a: a saved ordinary conversation requires its own project on the verified worker', () => checkGenerated(async ({pick,string,index})=>{
+ const f=fixture(),available=pick([true,false]);
+ const owner={provider:pick(['codex','kimi','qwen','deepseek','compatible']),threadId:`saved-${index}`,taskId:null};
+ const conversationId=`${owner.provider}:${owner.threadId}`, projectId=`project-${string('abcdefghijklmnopqrstuvwxyz')}`;
+ f.conversations.set(conversationId,{id:conversationId,...owner,projectId});
+ f.owner(owner);
+ const get=f.context.catalog.get;
+ f.context.catalog.get=(kind,id)=>kind==='projects'&&id===projectId?{id}:get(kind,id);
+ const read=f.worker.request;
+ f.worker.request=async (method,target)=>target==='/api/projects'?[{id:available?projectId:'another-project'}]:read(method,target);
+ try{
+  const result=await restoreTaskWorker(f.context,{conversationId});
+  assert.equal(result.status,available?'connected':'unknown');
+  assert.equal(result.reason,available?'restored':'project_unavailable');
+  assert.equal(f.calls[0].read.workerRoot,'/fixture/worker');
+  assert.equal(f.calls.filter(call=>call.read).length,1);
+ }finally{f.close();}
+}));
 
 for(const mode of ['missing','different-root-setting','different-port-setting','different-distribution','malformed-binding'])test('no-owner global recovery refuses an unverified target: '+mode,async()=>{
  const f=fixture();if(mode==='missing')f.binding(null);if(mode==='different-root-setting')f.settings({...settings,workerRoot:'/new'});if(mode==='different-port-setting')f.settings({...settings,workerPort:8768});if(mode==='different-distribution')f.settings({...settings,distribution:'Another'});if(mode==='malformed-binding')f.binding({version:1,root:'/fixture/worker',port:8767});assert.equal((await f.restore()).status,'disconnected');assert.deepEqual(f.calls,[]);assert(!f.worker.connection);f.close();

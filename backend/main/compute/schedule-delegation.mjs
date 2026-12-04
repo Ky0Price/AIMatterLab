@@ -248,6 +248,10 @@ export function createRunActionIntents() {
       if(turns.get(key)===row&&!row.prepared&&scope.checkCurrent?.()===true&&sourceId&&resourceId&&runId)row.prepared={sourceId,resourceId,runId};
     }};
   }
+ function turnIdentity(scope){
+  const row=turns.get(keyOf(scope.provider,scope.threadId));
+  if(row&&sameScope(row,scope))return row.turnId;
+ }
   function permits(scope,operation,runId,candidates,targetName,{sourceId,resourceId}={}) {
     const row=turns.get(keyOf(scope.provider,scope.threadId));
     if(!row||!Object.hasOwn(runCommands,operation)||typeof runId!=='string'||!runId
@@ -273,5 +277,5 @@ export function createRunActionIntents() {
     if(selections.length&&!selections.includes(runId))return;
     return row.turnId;
   }
-  return {record,capturePreparation,permits,confirmationTurn,forget:(provider,threadId)=>turns.delete(keyOf(provider,threadId))};
+ return {record,capturePreparation,permits,confirmationTurn,turnIdentity,forget:(provider,threadId)=>turns.delete(keyOf(provider,threadId))};
 }

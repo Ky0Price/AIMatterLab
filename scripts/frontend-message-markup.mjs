@@ -11,7 +11,7 @@ import '/frontend/app/style.css';import React from 'react';import {createRoot} f
 window.root=createRoot(document.getElementById('root'));window.mount=text=>root.render(React.createElement(ChatMessage,{message:{id:'fixture',role:'agent',text},actions:{},language:'zh',disabled:false,canOriginalRun:false,canCluster:false,canCompute:false}));
 </script></body></html>`);
 await fs.writeFile(path.join(out,'native.cjs'),`const {app,BrowserWindow}=require('electron');app.setPath('userData',process.env.MARKUP_PROFILE);app.whenReady().then(()=>{const w=new BrowserWindow({show:false,width:600,height:700,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});w.loadURL('about:blank');});app.on('window-all-closed',()=>app.quit());`);
-const server=await createServer({configFile:false,root:process.cwd(),server:{host:'127.0.0.1',port:0,watch:{ignored:['**/.studio/**']}},optimizeDeps:{entries:['.studio/chat-markup-validation/index.html']},esbuild:{jsx:'automatic'}});await server.listen();
+const server=await createServer({configFile:false,root:process.cwd(),server:{host:'127.0.0.1',port:0,watch:null,hmr:false},optimizeDeps:{entries:['.studio/chat-markup-validation/index.html']},esbuild:{jsx:'automatic'}});await server.listen();
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/.studio/chat-markup-validation/index.html';
 const results=[];
 async function check(page,kind){

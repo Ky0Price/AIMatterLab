@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {checkAimlabAdapterConformance, summarizeConformance} from '../../backend/main/tools/aimlab-conformance.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 const contracts = {
   engines: {
@@ -85,6 +86,14 @@ test('an implicit engine is adopted only by exact tool and function identity', (
   assert.equal(changed.status,'failed');
   assert.match(changed.checks.at(-1).detail,/production CLI contract/);
 });
+test('1e2cd746: generated pending-adapter diagnostics identify AIMatterLab correctly without changing adapter state',()=>checkGenerated(({integer,index})=>{
+  const engine=`example${index}.stage${integer(1,80)}`;
+  const value=declaration({tool_id:`fixture-${index}`,engine});
+  assert.deepEqual(checkAimlabAdapterConformance({declaration:value,engineContracts:contracts}),{
+    tool_id:value.tool_id,engine,status:'pending_adapter',
+    checks:[{id:'adapter_contract',status:'not_run',detail:'No built-in engine contract; an AIMatterLab adapter must be implemented separately'}],
+  });
+}));
 
 test('prefix-similar ports cannot satisfy a different required contract name', () => {
   const value = declaration({
@@ -100,3 +109,34 @@ test('prefix-similar ports cannot satisfy a different required contract name', (
   assert.equal(tokenCheck.status, 'failed');
   assert.match(tokenCheck.detail, /Undeclared contract token ports: mode/);
 });
+
+test('451bc4f6: adapter conformance requires the contract tool and all declared science tokens in the actual command',()=>checkGenerated(({index,pick})=>{
+ const token='history-'+index;
+ const tool='tool-'+index;
+ const engineContracts={engines:{'demo.run':{...contracts.engines['demo.run'],aimlab_tool_id:tool,
+  declaration_tokens:['run.in','model.xyz','mode',token]}}};
+ const value=declaration({parameters:[{id:'mode'},{id:token,required:false}]});
+ value.tool_id=tool;
+ value.function.operation.command=['{python}','{entrypoint}','{run-in}','{model-xyz}','{mode}','{'+token+'}'];
+ const check=declaration=>checkAimlabAdapterConformance({declaration,engineContracts});
+ assert.equal(check(value).status,'passed');
+ const altered=structuredClone(value),identity=pick([true,false]);
+ if(identity)altered.tool_id='another-'+tool;
+ else altered.function.operation.command.pop();
+ const result=check(altered);
+ assert.equal(result.status,'failed');
+ assert.equal(result.checks.find(row=>row.id===(identity?'tool_identity':'declaration_tokens'))?.status,'failed');
+}));
+
+test('c92f7e4d: conformance accepts file-extension aliases but never treats a common prefix as a required port',()=>checkGenerated(({index,pick})=>{
+ const stem='model-'+index,extension=pick(['yaml','json','dat']);
+ const engineContracts={engines:{'demo.run':{required_inputs:[stem+'.'+extension],
+  required_parameters:['mode'],declaration_tokens:[stem+'.'+extension,'mode'],aimlab_tool_id:'demo-tool'}}};
+ const build=(input,parameter)=>declaration({inputs:[{id:input}],parameters:[{id:parameter}],
+  operation:{command:['{python}','{entrypoint}','{'+input+'}','{'+parameter+'}']}});
+ const check=value=>checkAimlabAdapterConformance({declaration:value,engineContracts});
+ assert.equal(check(build(stem,'mode')).status,'passed');
+ const rejected=check(build(stem,'mode-choice-'+index));
+ assert.equal(rejected.status,'failed');
+ assert.match(rejected.checks.find(row=>row.id==='declared_required_parameters').detail,/Undeclared parameter: mode/);
+}));

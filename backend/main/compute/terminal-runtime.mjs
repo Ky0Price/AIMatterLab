@@ -12,6 +12,15 @@ export function prepareTerminalRuntimeAsync(options){return prepareResourcesOffT
 export const TERMINAL_RUNTIME_SCHEMA='studio-terminal-runtime-v1';
 const schema=TERMINAL_RUNTIME_SCHEMA;
 const MAX_FILES=2048,MAX_BYTES=1024*1024*1024,MAX_FILE_BYTES=512*1024*1024;
+const WIN32_MAX_PATH=260;
+const standardDependencyDirectory='dependencies',compactDependencyDirectory='d';
+const nativePackage=(platform,arch)=>'@lydell/node-pty-'+platform+'-'+arch;
+const sourceServiceDirectory=fileURLToPath(new URL('../../../desktop/platform/terminal-service',import.meta.url));
+const locationsContract=fileURLToPath(new URL('../../../contracts/compute/ssh-service-locations.mjs',import.meta.url));
+const nativeFilesRoot=(dependencyDirectory,platform,arch)=>
+ `${dependencyDirectory}/node_modules/${nativePackage(platform,arch)}`;
+const conptyConsole=(dependencyDirectory,platform,arch)=>
+ `${nativeFilesRoot(dependencyDirectory,platform,arch)}/prebuilds/${platform}-${arch}/conpty/OpenConsole.exe`;
 const supportFiles=['chrome_100_percent.pak','chrome_200_percent.pak','d3dcompiler_47.dll','dxcompiler.dll','dxil.dll','ffmpeg.dll','icudtl.dat','resources.pak','snapshot_blob.bin','v8_context_snapshot.bin','vk_swiftshader_icd.json','vk_swiftshader.dll','vulkan-1.dll','LICENSE.electron.txt','LICENSES.chromium.html','version'];
 const active=new Map(),planning=new Map();
 const execute=promisify(execFile);
@@ -23,6 +32,17 @@ const samePath=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase
 const absolute=value=>typeof value==='string'&&path.isAbsolute(value)&&!/[\0\r\n]/.test(value);
 const inside=(root,file)=>{const relative=path.relative(root,file);return relative!==''&&relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);};
 const signature=stat=>[stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs].join(':');
+
+export function terminalRuntimeLayout(root,{platform=process.platform,arch=process.arch}={}){
+ const standard=path.join(root,'generations');
+ if(platform==='win32'){
+  const consolePath=path.win32.join(standard,'0'.repeat(64),conptyConsole(standardDependencyDirectory,platform,arch));
+  // The bundled Win32 loader uses MAX_PATH buffers. Keep some space for the
+  // native loader's path spelling, including prefixes, before that boundary.
+  if(consolePath.length>=WIN32_MAX_PATH-10)return {runtimeRoot:path.join(root,'g'),dependencyDirectory:compactDependencyDirectory};
+ }
+ return {runtimeRoot:standard,dependencyDirectory:standardDependencyDirectory};
+}
 
 /** Observe the actual executable token; content hashes do not include Windows MIC labels. */
 export async function probeWindowsTerminalRuntimeExecution(executable,{run=execute,env=process.env}={}){
@@ -72,7 +92,7 @@ function packageRoot(entry,name,dependencyRoot){
  fail('terminal_runtime_invalid_source');
 }
 
-async function sourcePlan({nodeExecutable,servicePath,dependencyRoot,workspaceConfinementPath,platform,arch}){
+async function sourcePlan({nodeExecutable,servicePath,dependencyRoot,dependencyDirectory,workspaceConfinementPath,platform,arch}){
  if(platform!=='win32'||!['x64','arm64'].includes(arch))fail('terminal_runtime_platform_unsupported');
  for(const file of [nodeExecutable,servicePath])unlinked(file);
  unlinked(dependencyRoot,true);
@@ -99,21 +119,25 @@ async function sourcePlan({nodeExecutable,servicePath,dependencyRoot,workspaceCo
  for(const name of ['broker.mjs','session.mjs'])await add(path.join(path.dirname(servicePath),name),'service/'+name);
  const codec=path.join(path.dirname(servicePath),'response-codec.mjs');if(fs.existsSync(codec))await add(codec,'service/response-codec.mjs');
  const launcher=path.join(path.dirname(servicePath),'service-launch.mjs');if(fs.existsSync(launcher))await add(launcher,'service/service-launch.mjs');
- for(const name of ['ssh-connection.mjs','ssh-multiplex-helper.py','native-ssh.mjs','native-ssh-relay.py','managed-ssh-shells.mjs','shared-shell-service.mjs','worker-delta.mjs','ssh-service-locations.mjs','workspace-probe.mjs','workspace-command.mjs']){const file=path.join(path.dirname(servicePath),name);if(fs.existsSync(file))await add(file,'service/'+name);}
+ const serviceDirectory=path.dirname(servicePath);
+ const locationsName='ssh-service-locations.mjs';
+ if(samePath(serviceDirectory,sourceServiceDirectory))await add(locationsContract,'service/'+locationsName);
+ else if(fs.existsSync(path.join(serviceDirectory,locationsName)))await add(path.join(serviceDirectory,locationsName),'service/'+locationsName);
+ for(const name of ['ssh-connection.mjs','ssh-multiplex-helper.py','native-ssh.mjs','native-ssh-relay.py','managed-ssh-shells.mjs','shared-shell-service.mjs','run-observation-request.mjs','worker-delta.mjs','workspace-probe.mjs','workspace-service.py','workspace-command.mjs']){const file=path.join(serviceDirectory,name);if(fs.existsSync(file))await add(file,'service/'+name);}
  if(entries.some(entry=>entry.path==='service/workspace-command.mjs'))
   await add(workspaceConfinementPath||fileURLToPath(new URL('../../worker/studio_worker/compute/workspace_confinement.py',import.meta.url)),'service/workspace-confinement.py');
  const resolver=createRequire(path.join(dependencyRoot,'runtime.cjs'));
  const wrapperEntry=resolver.resolve('@lydell/node-pty'),wrapper=packageRoot(wrapperEntry,'@lydell/node-pty',dependencyRoot);
- const nativeName='@lydell/node-pty-'+platform+'-'+arch;
+ const nativeName=nativePackage(platform,arch),nativeTarget=nativeFilesRoot(dependencyDirectory,platform,arch);
  const native=packageRoot(createRequire(wrapperEntry).resolve(nativeName),nativeName,dependencyRoot);
  if(typeof wrapper.manifest.version!=='string'||native.manifest.version!==wrapper.manifest.optionalDependencies?.[nativeName])fail('terminal_runtime_invalid_source');
- await tree(wrapper.root,'dependencies/node_modules/@lydell/node-pty');
- await tree(native.root,'dependencies/node_modules/'+nativeName);
+ await tree(wrapper.root,dependencyDirectory+'/node_modules/@lydell/node-pty');
+ await tree(native.root,nativeTarget);
  const required=['lib/index.js','lib/windowsTerminal.js','lib/windowsPtyAgent.js','lib/windowsConoutConnection.js','lib/worker/conoutSocketWorker.js','lib/conpty_console_list_agent.js',`prebuilds/${platform}-${arch}/conpty.node`,`prebuilds/${platform}-${arch}/conpty_console_list.node`,`prebuilds/${platform}-${arch}/conpty/conpty.dll`,`prebuilds/${platform}-${arch}/conpty/OpenConsole.exe`];
  const names=new Set(entries.map(row=>row.path));
- if(required.some(name=>!names.has('dependencies/node_modules/'+nativeName+'/'+name)))fail('terminal_runtime_invalid_source');
+ if(required.some(name=>!names.has(nativeTarget+'/'+name)))fail('terminal_runtime_invalid_source');
  entries.sort((a,b)=>Buffer.compare(Buffer.from(a.path),Buffer.from(b.path)));
- const receipt={schema,platform,arch,executable:'node/'+executableName,service:'service/broker.mjs',dependencyRoot:'dependencies',ptyVersion:wrapper.manifest.version,files:entries.map(({source,...row})=>row)};
+ const receipt={schema,platform,arch,executable:'node/'+executableName,service:'service/broker.mjs',dependencyRoot:dependencyDirectory,ptyVersion:wrapper.manifest.version,files:entries.map(({source,...row})=>row)};
  return {entries,receipt,id:createHash('sha256').update(JSON.stringify(receipt)).digest('hex')};
 }
 
@@ -145,16 +169,22 @@ function result(directory,plan){
 /** Publish only a complete checked closure. Existing generations are never removed or overwritten. */
 export function prepareTerminalRuntime(options){
  const key=JSON.stringify(options);if(planning.has(key))return planning.get(key);
- const promise=prepareTerminalRuntimeOnce(options);planning.set(key,promise);promise.finally(()=>{if(planning.get(key)===promise)planning.delete(key);}).catch(()=>{});return promise;
+ const promise=prepareTerminalRuntimeOnce(options).catch(error=>{
+  if((options.platform??process.platform)==='win32'&&error?.code==='ENAMETOOLONG')fail('terminal_runtime_path_too_long');
+  throw error;
+ });planning.set(key,promise);promise.finally(()=>{if(planning.get(key)===promise)planning.delete(key);}).catch(()=>{});return promise;
 }
-async function prepareTerminalRuntimeOnce({runtimeRoot,nodeExecutable,servicePath,dependencyRoot,workspaceConfinementPath,platform=process.platform,arch=process.arch,probeExecution=probeWindowsTerminalRuntimeExecution}){
+async function prepareTerminalRuntimeOnce({runtimeRoot,nodeExecutable,servicePath,dependencyRoot,dependencyDirectory=standardDependencyDirectory,workspaceConfinementPath,platform=process.platform,arch=process.arch,probeExecution=probeWindowsTerminalRuntimeExecution}){
  if(![runtimeRoot,nodeExecutable,servicePath,dependencyRoot].every(absolute)||workspaceConfinementPath!==undefined&&!absolute(workspaceConfinementPath))fail('terminal_runtime_invalid_source');
- const options={runtimeRoot:path.resolve(runtimeRoot),nodeExecutable:path.resolve(nodeExecutable),servicePath:path.resolve(servicePath),dependencyRoot:path.resolve(dependencyRoot),workspaceConfinementPath,platform,arch};
+ if(![standardDependencyDirectory,compactDependencyDirectory].includes(dependencyDirectory))fail('terminal_runtime_invalid_source');
+ const options={runtimeRoot:path.resolve(runtimeRoot),nodeExecutable:path.resolve(nodeExecutable),servicePath:path.resolve(servicePath),dependencyRoot:path.resolve(dependencyRoot),dependencyDirectory,workspaceConfinementPath,platform,arch};
  for(let current=options.runtimeRoot;;current=path.dirname(current)){
   if(fs.existsSync(current)){unlinked(current,true);break;}
   if(path.dirname(current)===current)fail('terminal_runtime_invalid_source');
  }
  const plan=await sourcePlan(options),key=options.runtimeRoot+'|'+plan.id;
+ if(path.win32.join(options.runtimeRoot,plan.id,conptyConsole(dependencyDirectory,platform,arch)).length>=WIN32_MAX_PATH)
+  fail('terminal_runtime_path_too_long');
  if(typeof probeExecution!=='function')fail('terminal_runtime_invalid_source');
  await probeExecution(options.nodeExecutable);
  if(active.has(key))return active.get(key);

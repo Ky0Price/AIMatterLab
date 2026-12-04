@@ -1,3 +1,4 @@
+import {PROVIDERS} from '../providers/contracts.mjs';
 import {definitionOnlyScope,definitionToolAllowed,definitionToolResult,sharedTerminalToolAllowed} from "./definition-scope.mjs";
 import path from 'node:path';
 import {linuxPath} from '../../contracts/transport-policy.mjs';
@@ -12,12 +13,11 @@ export const SCIENTIFIC_TOOL_ACCESS=Object.freeze({
  list_clusters:'ssh',probe_cluster:'ssh',read_cluster_skill:'ssh',cluster_browse:'ssh',draft_cluster_setup:'ssh',prepare_cluster_run:'ssh',cluster_run_status:'ssh',cluster_read_log:'ssh',read_cluster_input:'ssh',read_cluster_result:'ssh',collect_cluster_artifacts:'ssh',
  read_pygas_workflow:'current',propose_custom_cv:'current',read_custom_cv:'current',
 });
-const providers=new Set(['codex','kimi','qwen','deepseek','compatible']);
 const executionTools=new Set(['validate_run','submit_run','cancel_run','reconcile_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run']);
 const sources=new Set(['pygas','pydyn','gpumd','hotpp','torchnep']);
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
-function terminalLease(provider,scope){let current=false;try{current=scope?.checkCurrent?.()===true;}catch{}if(!providers.has(provider)||scope?.provider!==provider||!current||typeof scope.threadId!=='string'||!scope.threadId||scope.threadId.length>512)throw Error('Shared terminal requires a current provider conversation lease');}
+function terminalLease(provider,scope){let current=false;try{current=scope?.checkCurrent?.()===true;}catch{}if(!PROVIDERS.includes(provider)||scope?.provider!==provider||!current||typeof scope.threadId!=='string'||!scope.threadId||scope.threadId.length>512)throw Error('Shared terminal requires a current provider conversation lease');}
 const absolute=v=>typeof v==='string'&&(v.startsWith('/')||/^[A-Za-z]:[\\/]/.test(v));
 function canonical(value){if(typeof value!=='string'||!value||value.includes('\0')||value.includes('\\')||value.split('/').some(p=>p==='..'||p==='.')||!value.startsWith('/'))return null;return path.posix.normalize(value);}
 const within=(file,root)=>file===root||file.startsWith(root+'/');
@@ -61,7 +61,7 @@ export function createPrivateCvAccess({records,worker,activeTasks}){
   for(const file of files){if(outputs.has(file))continue;if(name==='render_pygas_workflow'&&['workflow.json','build_bias.py'].includes(path.posix.basename(file))&&within(file,root))continue;if(!selected.has(file))throw Error('This input is not selected or generated in the current conversation; SSH, credentials and other project files are outside the sharing scope. For external input data use copy_project_inputs and read the returned copy');}
  }
  async function check(name,args,provider){
-  const kind=SCIENTIFIC_TOOL_ACCESS[name];if(!kind||!providers.has(provider)||!object(args))throw Error('Unclassified scientific tool or invalid provider/input');
+  const kind=SCIENTIFIC_TOOL_ACCESS[name];if(!kind||!PROVIDERS.includes(provider)||!object(args))throw Error('Unclassified scientific tool or invalid provider/input');
   if(kind==='public'){const task=taskFor(provider),owner=identity(task),value=task?await policy(provider):null;if(identity(taskFor(provider))!==owner)throw Error('Conversation changed during public catalog check');const definitionOnly=definitionOnlyScope(task,value);if(definitionOnly&&!definitionToolAllowed(name))throw Error('This private sharing permits only the current definition, not other files, environment observations or results');if(name==='inspect_source_project'&&!sources.has(args.source_id)||name==='inspect_pygas_catalog'&&args.source_id!=='pygas')throw Error('Inspect only a registered public software catalog');return {task,kind,definitionOnly};}
   const taskRequired=kind==='current'||provider==='deepseek'&&!['discovery','ssh','setup'].includes(kind);
   const task=taskFor(provider,taskRequired),owner=identity(task),value=await policy(provider);if(identity(taskFor(provider))!==owner)throw Error('Conversation changed during private access check');
@@ -90,9 +90,9 @@ export function createPrivateCvAccess({records,worker,activeTasks}){
   return {task,kind,policy:value,definitionOnly};
  }
  return {
-  async assertTask(task,provider){if(!providers.has(provider))throw Error('Invalid scientific provider');const value=await policy(provider);checkTask(task,provider,value);return {definitionOnly:definitionOnlyScope(task,value)};},
+  async assertTask(task,provider){if(!PROVIDERS.includes(provider))throw Error('Invalid scientific provider');const value=await policy(provider);checkTask(task,provider,value);return {definitionOnly:definitionOnlyScope(task,value)};},
   async assertEvidence(provider,{task,projectId,file,runId}){
-   if(!providers.has(provider))throw Error('Invalid scientific provider');
+   if(!PROVIDERS.includes(provider))throw Error('Invalid scientific provider');
    const value=await policy(provider);
    if(task)checkTask(task,provider,value);
    if(definitionOnlyScope(task,value)||value.blocked_project_ids.includes(projectId)||value.blocked_run_ids.includes(runId)||
@@ -102,7 +102,7 @@ export function createPrivateCvAccess({records,worker,activeTasks}){
    // Native MCP initializes before a fresh conversation receives its ID.
    // Publish classified interface schemas in that current bootstrap lease;
    // remote privacy reads and all tool calls still require their own context.
-   if(providers.has(provider)&&!activeTasks.get(provider)&&scope?.provider===provider&&scope.threadId===null&&scope.checkCurrent?.()===true)return tools.filter(tool=>Object.hasOwn(SCIENTIFIC_TOOL_ACCESS,tool.name)||sharedTerminalToolAllowed(tool.name));
+   if(PROVIDERS.includes(provider)&&!activeTasks.get(provider)&&scope?.provider===provider&&scope.threadId===null&&scope.checkCurrent?.()===true)return tools.filter(tool=>Object.hasOwn(SCIENTIFIC_TOOL_ACCESS,tool.name)||sharedTerminalToolAllowed(tool.name));
    const terminalTools=()=>{try{terminalLease(provider,scope);return tools.filter(tool=>sharedTerminalToolAllowed(tool.name));}catch{return [];}};
    const scientific=tools.filter(tool=>!sharedTerminalToolAllowed(tool.name));if(!scientific.length)return terminalTools();
    try{let task=taskFor(provider);if(scope?.taskId){const owned=records.read(scope.taskId);if(owned.provider!==provider||owned.id!==scope.taskId)throw Error('Untrusted tool inventory context');task=owned;}const value=await policy(provider),permitted=new Set([...(definitionOnlyScope(task,value)?scientific.filter(tool=>definitionToolAllowed(tool.name)):scientific),...terminalTools()]);return tools.filter(tool=>permitted.has(tool));}

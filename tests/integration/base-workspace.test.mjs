@@ -7,6 +7,7 @@ import {restoreTaskWorker} from '../../backend/main/compute/worker-restore.mjs';
 import {createPrivateCvAccess} from '../../agent/tools/private-cv-access.mjs';
 import {dshToolAllowed} from '../../agent/providers/dsh-policy.mjs';
 import {selectScientificFunctions} from '../../agent/skills/scientific-context.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function fixture(){
  const rows=new Map(),calls=[],workspaces=new Map(),projects=new Map();
@@ -49,6 +50,25 @@ test('ordinary conversation initializes and reuses one verified base workspace a
  const privacy=createPrivateCvAccess({records:f.records,worker:f.worker,activeTasks:new Map()});
  for(const provider of ['codex','deepseek','compatible'])await privacy.before(baseWorkspaceTool.name,{action:'ensure'},provider,{...f.scope,provider});
 });
+
+test('12a26dd9: verified SSH workspace setup is idempotent across newly created controls and never grants execution',()=>checkGenerated(async ({integer,pick,index})=>{
+ const f=fixture(),count=integer(2,5),accepted=pick([true,false]);
+ const scoped={...f.scope,checkCurrent:()=>accepted};
+ if(!accepted){
+  await assert.rejects(f.base.call({action:'ensure'},scoped));assert.deepEqual(f.calls,[]);assert.equal(f.projects.size,0);
+  return;
+ }
+ const initial=await f.base.call({action:'ensure'},scoped);
+ for(let i=1;i<count;i++){
+  const reopened=createBaseWorkspace(f.dependencies);
+  const state=await reopened.call({action:'ensure'},scoped);
+  assert.deepEqual(state,initial,`same workspace in case ${index}`);
+ }
+ const creates=f.calls.filter(item=>item.target==='/api/studio-workspace/create');
+ assert(creates.length>=1&&creates.every(item=>item.data.id===initial.workspace.id));
+ assert.deepEqual([...f.projects.values()].map(value=>value.policy.engines),[[]]);
+ assert.equal(f.records.read(f.task.id).authoring,undefined);
+}));
 
 test('base workspace setup rejects stale handoffs, profile substitutions and in-flight connection switches',async()=>{
  const f=fixture();await assert.rejects(f.base.call({action:'ensure'},{...f.scope,checkCurrent:()=>false}));

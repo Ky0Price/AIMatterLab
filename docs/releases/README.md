@@ -1,6 +1,12 @@
-# 历史版本记录（v0.2–v0.18.9）
+# 发布与验证记录
 
-本目录归档 1.0 重组前的逐版本验证记录。当前 1.0 发布记录（`1.0.1`）见 [../v1.0.md](../v1.0.md)，每代变更摘要见 [../../CHANGELOG.md](../../CHANGELOG.md)。
+## AIMatterLab
+
+以 [package.json](../../package.json) 确认当前源码版本。从[更新日志](../../CHANGELOG.md)按版本查找功能变更及对应验证文档。每份版本记录分别说明源码、安装包、升级和实际目标环境的验证范围。发布过程见 [Windows 发布与升级核验](../development/windows-update-release.md)。
+
+## GPU Sampling Studio 历史记录
+
+下表为原 GPU Sampling Studio 的逐版本记录。该阶段的 1.0 重组和 1.0.1 发布见 [历史开发记录](../v1.0.md)。
 
 | 版本 | 记录 |
 | --- | --- |

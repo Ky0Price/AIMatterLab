@@ -4,28 +4,34 @@ import hashlib
 import os
 import tempfile
 from pathlib import Path
-from studio_worker.infrastructure.util import contained,digest
+from studio_worker.infrastructure.util import contained, digest, publish_new_file, stable_file_snapshot
 
 TEXT={'.py','.json','.yaml','.yml','.in','.txt','.cfg','.xyz','.extxyz','.cif','.pdb','.vasp','.md','.svg','.log','.out'}
+
+def project_input_roots(service, project):
+ yield from project['policy']['input_roots']
+ yield service.root/'projects'/project['id']/'inputs'
+ for run in service.store.runs():
+  if run['project_id']==project['id']:yield run['directory']
+
 def read_input(service,data):
  project=service.store.get('project',data['project_id']);name=data['name']
  if not isinstance(name,str) or not name or len(name)>4096:raise ValueError('Input name or authorized absolute path required')
  root=service.root/'projects'/project['id']/'inputs'
- roots=project['policy']['input_roots']+[str(root)]+[r['directory'] for r in service.store.runs() if r['project_id']==project['id']]
  raw=name if Path(name).is_absolute() else root/service.input_name(name)
  from studio_worker.tools.archive_guard import assert_guidance_read,guard_path_before_resolve
  guard_path_before_resolve(service,raw)
- path=contained(raw,roots)
+ path=contained(raw,project_input_roots(service,project))
  assert_guidance_read(service,path)
  if not path.is_file():raise ValueError('Input file does not exist')
  offset=data.get('offset',0)
  if type(offset)is not int or offset<0:raise ValueError('Nonnegative byte offset required')
- size=path.stat().st_size;sha=digest(path)
- result={'path':str(path),'name':name,'sha256':sha,'size':size,'scope':'Read from existing project authorization; no execution or model deserialization'}
- if path.suffix.lower() not in TEXT and path.name not in ('POSCAR','INCAR','KPOINTS'):return {**result,'binary':True,'text':None}
- with path.open('rb') as stream:stream.seek(offset);chunk=stream.read(256*1024)
- if b'\x00' in chunk:return {**result,'binary':True,'text':None}
- if digest(path)!=sha:raise ValueError('Input changed during read; retry the current file')
+ text_file=path.suffix.lower() in TEXT or path.name in ('POSCAR','INCAR','KPOINTS')
+ observed=stable_file_snapshot(path,byte_range=(offset,offset+256*1024) if text_file else None)
+ metadata,chunk=observed if text_file else (observed,None)
+ size=metadata['size']
+ result={'path':str(path),'name':name,'sha256':metadata['sha256'],'size':size,'scope':'Read from existing project authorization; no execution or model deserialization'}
+ if chunk is None or b'\x00' in chunk:return {**result,'binary':True,'text':None}
  decoder=codecs.getincrementaldecoder('utf-8')('strict')
  try:text=decoder.decode(chunk,final=offset+len(chunk)>=size)
  except UnicodeDecodeError:return {**result,'binary':True,'text':None,'reason':'Input is not valid UTF-8 text'}
@@ -44,7 +50,17 @@ def write_input(service,data,admin=False):
   exists=target.exists();old=digest(target) if exists else None;expected=data.get('expected_sha256')
   if expected is not None and (not isinstance(expected,str) or len(expected)!=64 or expected!=old):raise ValueError('Input hash conflict; read the current input and review changes before retrying')
   if exists and old!=sha and not admin and expected is None:raise ValueError('Existing input needs expected_sha256 from read_project_input before replacement')
-  if old!=sha:
+  if old is None:
+   def write_new(stream):
+    os.chmod(stream.name, 0o600)
+    stream.write(encoded)
+
+   if not publish_new_file(target, write_new):
+    # A separate editor may have saved this name after the initial lookup.
+    if target.is_symlink() or not target.is_file() or stable_file_snapshot(target)['sha256']!=sha:
+     raise ValueError('Input hash conflict; read the current input and review changes before retrying')
+    old=sha
+  elif old!=sha:
    fd,temp=tempfile.mkstemp(prefix='.studio-write-',dir=target.parent)
    try:
     with os.fdopen(fd,'wb') as stream:stream.write(encoded)

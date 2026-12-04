@@ -18,9 +18,26 @@ import {deferred} from "../helpers/settings-experience-hooks.mjs";
 import {createHash} from "node:crypto";
 import _imp_1_fs from "node:fs/promises";
 import {McpProviderScopes} from "../../agent/tools/provider-scope.mjs";
+import {checkGenerated} from "../helpers/historical-properties.mjs";
 
 await __describe("api-turn-selection", async () => {
 const test = __node_test;
+test('ee7b8cb8: a selected API model profile is confirmed before assembling its turn context',()=>checkGenerated(async ({index,pick})=>{
+ const provider=pick(['qwen','compatible']),model='api:fixture-'+index+':selected';
+ const order=[],runtime={
+  agents:{selectContext:async()=>{order.push('context');},bridge:actual=>{
+   assert.equal(actual,provider);
+   return {prepareTurnModel:params=>{assert.equal(params.model,model);order.push('profile');return ()=>order.push('verify');}};
+  }},
+  scientificSkills:{clearManagedSelection(){}},assertIdleAgent(){},
+  workflowContext:{begin:()=>({}),current:()=>({}),assert(){},synchronize:async(_ticket,bind)=>bind(provider,{})},
+  worker:{providerConnection:()=>{order.push('guidance');throw Error('fixture guidance boundary');}}
+ };
+ const rpc=createAgentRequests({runtime:()=>runtime});
+ await assert.rejects(rpc({provider,method:'turn/start',params:{threadId:'fixture-thread-'+index,model,input:[{type:'text',text:'Fixture request'}]}}),/fixture guidance boundary/);
+ assert.deepEqual(order.slice(0,3),['context','profile','guidance']);
+}));
+
 for(const provider of ['qwen','compatible'])test(provider+' resolves its exact model profile before public guidance assembly',async()=>{
  const calls=[],runtime={agents:{selectContext:async()=>{calls.push('synchronize');},bridge:value=>{assert.equal(value,provider);return {prepareTurnModel:params=>{assert.equal(params.model,'api:fixture:model-a');calls.push('profile');return ()=>calls.push('current');}};}},scientificSkills:{clearManagedSelection:()=>calls.push('clear')},assertIdleAgent(){},workflowContext:{begin:()=>({}),current:()=>({}),assert(){},synchronize:async(_ticket,bind)=>bind(provider,{})},worker:{providerConnection:()=>{calls.push('guidance-boundary');throw Error('fixture stopped before reading any guidance');}}};
  const rpc=createAgentRequests({runtime:()=>runtime});await assert.rejects(rpc({provider,method:'turn/start',params:{threadId:'fixture-thread',model:'api:fixture:model-a',input:[{type:'text',text:'Fixture'}]}}),/stopped before reading/);
@@ -42,7 +59,7 @@ test('DeepSeek account discovery uses its native auth header without treating it
 test('official DeepSeek Messages adapter sends account header and reasoning while profile files remain secret-free',{timeout:60000},async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-account-')),calls=[],server=createServer(async(req,res)=>{let raw='';for await(const chunk of req)raw+=chunk;calls.push({url:req.url,headers:req.headers,body:JSON.parse(raw)});const message={id:'account-fixture',type:'message',role:'assistant',model:'deepseek-flash',content:[],stop_reason:null,usage:{input_tokens:10,output_tokens:0}},events=[{type:'message_start',message},{type:'content_block_start',index:0,content_block:{type:'text',text:''}},{type:'content_block_delta',index:0,delta:{type:'text_delta',text:'OK'}},{type:'content_block_stop',index:0},{type:'message_delta',delta:{stop_reason:'end_turn',stop_sequence:null},usage:{output_tokens:2}},{type:'message_stop'}];res.writeHead(200,{'content-type':'text/event-stream'});res.end(events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''));});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const children=[],records=new Map(),config={...profile,revision:1,apiKey:'synthetic-account-token'},profiles={list:()=>[config],read:()=>config,identity:()=>JSON.stringify(config),resolve:(_provider,key)=>({profile:config,credential:config,model:config.models[0],key:key||'api:account:deepseek-flash'})},bridge=new ApiModelBridge({provider:'compatible',root,profiles,catalog:{get:(k,id)=>records.get(k+id),put:(k,id,v)=>records.set(k+id,v)},credential:()=>config,worker:()=>null,host:{...dshRuntime,spawn:(file,args,options)=>{const patch=path.join(options.env.DSH_HOME,'profiles/studio/cordis.patch.yml'),doc=JSON.parse(fs.readFileSync(patch,'utf8')),adapter=doc[0].insert.find(e=>e.id==='models');assert(!JSON.stringify(doc).includes(config.apiKey));adapter.config.baseUrl='http://127.0.0.1:'+server.address().port+'/anthropic';fs.writeFileSync(patch,JSON.stringify(doc));const child=dshRuntime.spawn(file,args,options);children.push(child);return child;}}});
  t.after(async()=>{bridge.close();await Promise.all(children.filter(c=>c.exitCode===null&&c.signalCode===null).map(c=>new Promise(resolve=>c.once('close',resolve))));server.closeAllConnections();await new Promise(resolve=>server.close(resolve));fs.rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
- await bridge.start();const {thread}=await bridge.request('thread/start'),done=new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Account fixture timed out')),30000);bridge.on('event',event=>{if(event.method==='turn/completed'){clearTimeout(timeout);resolve(event.params.turn);}});});done.catch(()=>{});await bridge.request('turn/start',{threadId:thread.id,effort:'high',input:[{type:'text',text:'Account fixture'}]});assert.equal((await done).status,'completed');assert.equal(calls.length,1);assert.equal(calls[0].url,'/anthropic/v1/messages');assert.equal(calls[0].headers['x-dsh-auth-token'],config.apiKey);assert.equal(calls[0].headers.authorization,undefined);assert.equal(calls[0].headers['x-api-key'],undefined);assert.equal(calls[0].body.output_config.effort,'high');assert.deepEqual(bridge.info.studioIsolation.tools,[]);
+ await bridge.start();const {thread}=await bridge.request('thread/start'),done=new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Account fixture timed out')),30000);bridge.on('event',event=>{if(event.method==='turn/completed'){clearTimeout(timeout);resolve(event.params.turn);}});});done.catch(()=>{});await bridge.request('turn/start',{threadId:thread.id,effort:'high',input:[{type:'text',text:'Account fixture'}]});assert.equal((await done).status,'completed');assert.equal(calls.length,1);assert.equal(calls[0].url,'/anthropic/v1/messages');assert.equal(calls[0].headers['x-dsh-auth-token'],config.apiKey);assert.equal(calls[0].headers.authorization,undefined);assert.equal(calls[0].headers['x-api-key'],undefined);assert.equal(calls[0].body.output_config.effort,'high');assert.deepEqual(bridge.info.studioIsolation.tools,['mcp__gpusampling__ask_user_question']);
 });
 });
 

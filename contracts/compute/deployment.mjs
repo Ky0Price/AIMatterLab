@@ -1,7 +1,8 @@
 import {fieldPath} from "../workflows/task-fields.mjs";
+import {executionWorkflowParameters,uniqueWorkflowInputPaths,workflowInputPathKey} from '../workflows/task-input-fields.mjs';
 import {adapterParameters} from "../tools/engine-contracts.mjs";
 import {isLocalGpuId} from './project-policy.mjs';
-const deploymentKeys=new Set(['project_id','environment_id','cluster_id','workdir','working_directory','remote_directory','remote_root','queue','queue_target_id','queueSelection','partition','account','qos','cpus','gpus','gpu','memory_mb','max_seconds','deployment','resources','environment']);
+const deploymentKeys=new Set(['project_id','environment_id','cluster_id','workdir','working_directory','remote_directory','remote_root','queue','queue_target_id','queueSelection','partition','account','qos','cpus','gpus','gpu','memory_mb','max_seconds','deployment','resources','local_resources','localPurpose','local_compute','environment']);
 
 export function deploymentField(key){return fieldPath(key).some(part=>deploymentKeys.has(part));}
 
@@ -16,8 +17,15 @@ export function scientificSpec(task){
  if(task.composition&&(task.composition.status!=='rendered'||task.composition.render_blocked))throw Error('CV/bias组合图尚不能生成；先在原会话补齐、保存并复核当前输入');
  const p=task.parameters||{};if(!engines.has(p.engine))throw Error('请在计算流程中选择已接入的计算引擎');
  if(!Array.isArray(p.files)||!p.files.length||p.files.length>100||p.files.some(f=>typeof f!=='string'||!f||/[\n\r\0]/.test(f)))throw Error('请在计算流程中提供实际输入文件列表');
- const inputs={};for(const file of p.files){const name=file.replaceAll('\\','/').split('/').at(-1);if(!name||name==='.'||name==='..'||Object.hasOwn(inputs,name))throw Error('输入文件名重复或无效');inputs[name]=file;}
- const {engine,files,...parameters}=p;if(engine.endsWith('.sampling')){const walkers=parameters.sampling?.walkers??parameters.walkers??1;if(walkers!==1)throw Error('当前增强采样采用单任务、单 walker；多 walker 尚未接入');parameters.sampling={...parameters.sampling,walkers:1};}
+ const inputs={},listed=new Set(p.files);
+ for(const file of uniqueWorkflowInputPaths(p.files)){
+  const name=file.replaceAll('\\','/').split('/').at(-1);
+  if(!name||name==='.'||name==='..'||Object.hasOwn(inputs,name))throw Error('输入文件名重复或无效');
+  const mount=workflowInputPathKey(file);
+  inputs[name]=listed.has(mount)?mount:file;
+ }
+ const {engine,files,...saved}=p,parameters=executionWorkflowParameters(task.steps,engine,saved);
+ if(engine.endsWith('.sampling')){const walkers=parameters.sampling?.walkers??parameters.walkers??1;if(walkers!==1)throw Error('当前增强采样采用单任务、单 walker；多 walker 尚未接入');parameters.sampling={...parameters.sampling,walkers:1};}
  return {engine,inputs,parameters:adapterParameters(engine,parameters,inputs)};
 }
 
@@ -62,13 +70,14 @@ export function validDeployment(value){
  if(value.target==='local'&&!isLocalGpuId(gpu))throw Error('无效的部署资源：gpu');
  const resources=value.resources||{};for(const [k,min] of [['cpus',1],['gpus',0],['memory_mb',1]])if(!Number.isSafeInteger(resources[k])||resources[k]<min)throw Error('无效的部署资源：'+k);
  if(value.queueSelection!==undefined&&value.queueSelection!=='policy')throw Error('无效的队列选择方式');
+ if(value.localPurpose!==undefined&&(value.localPurpose!=='compute'||value.target!=='local'||!value.projectId))throw Error('正式本地计算需要选择已授权的计算项目');
  const queuePolicy=value.target==='cluster'&&value.queueSelection==='policy';
  if(value.queueSelection==='policy'&&value.target!=='cluster')throw Error('队列策略仅用于集群');
  if(value.target==='cluster'&&(!queuePolicy||resources.queue!==undefined&&resources.queue!=='')&&(typeof resources.queue!=='string'||!/^[A-Za-z0-9_.@:/+-]{1,128}$/.test(resources.queue)))throw Error('请选择队列或分区');
  if(resources.queue_target_id!==undefined&&resources.queue_target_id!==''&&(!queuePolicy||typeof resources.queue_target_id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(resources.queue_target_id)))throw Error('无效的队列环境目标');
  validateDeploymentQos(value.target,resources.qos);
  if(resources.account&& !/^[A-Za-z0-9_.@:/+-]{1,128}$/.test(resources.account))throw Error('无效的调度账户');
- return {target:value.target,projectId:value.projectId??'',targetId:value.targetId,inputSource:value.inputSource||'local',maxSeconds:value.maxSeconds,directoryName:value.directoryName,...queuePolicy?{queueSelection:'policy'}:{},resources:{cpus:resources.cpus,gpus:resources.gpus,memory_mb:resources.memory_mb,...resources.qos?{qos:resources.qos}:{},...queuePolicy?{...resources.queue?{queue:resources.queue}:{},...resources.account?{account:resources.account}:{},...resources.queue_target_id?{queue_target_id:resources.queue_target_id}:{}}:{queue:resources.queue||'',account:resources.account||''}},gpu:isLocalGpuId(gpu)?gpu:0};
+ return {target:value.target,...value.localPurpose?{localPurpose:value.localPurpose}:{},projectId:value.projectId??'',targetId:value.targetId,inputSource:value.inputSource||'local',maxSeconds:value.maxSeconds,directoryName:value.directoryName,...queuePolicy?{queueSelection:'policy'}:{},resources:{cpus:resources.cpus,gpus:resources.gpus,memory_mb:resources.memory_mb,...resources.qos?{qos:resources.qos}:{},...queuePolicy?{...resources.queue?{queue:resources.queue}:{},...resources.account?{account:resources.account}:{},...resources.queue_target_id?{queue_target_id:resources.queue_target_id}:{}}:{queue:resources.queue||'',account:resources.account||''}},gpu:isLocalGpuId(gpu)?gpu:0};
 }
 
 // Called only after an explicit target/selection change. Saved drafts are never migrated on read.

@@ -4,6 +4,8 @@ import {TaskRecords as WorkspaceTaskRecords} from "../../backend/main/workspace/
 import {graphAuthorityFacts} from "../../backend/main/workspace/composition-authority.mjs";
 import {formatPreparedTaskTurn,formatGraphAuthorityContext} from "../../agent/context/task-turn-context.mjs";
 import {TaskRecords} from "../../agent/sessions/task-records.mjs";
+import {createConversationActivity} from '../../agent/sessions/conversation-activity.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 function fixture(Records=WorkspaceTaskRecords){
  const rows=new Map(),events=[];
@@ -12,7 +14,7 @@ function fixture(Records=WorkspaceTaskRecords){
   put:(kind,id,value)=>{rows.set(kind+':'+id,structuredClone(value));return value;},
   list:kind=>[...rows].filter(([key])=>key.startsWith(kind+':')).map(([,value])=>structuredClone(value))
  };
- return {rows,events,records:new Records(catalog,event=>events.push(structuredClone(event)))};
+ return {catalog,rows,events,records:new Records(catalog,event=>events.push(structuredClone(event)))};
 }
 
 function workflow(records){
@@ -28,6 +30,27 @@ function workflow(records){
  return records.save(task);
 }
 
+test('46a896be: prepared turns retain original workflow intent, manual edits and current missing inputs',()=>checkGenerated(({integer,pick,index})=>{
+ const {records}=fixture(),task=workflow(records),temperature=integer(320,900);
+ const missing=pick(['md.reference','md.structure','md.potential']),request=pick(['原始目标','Original target'])+' '+index;
+ task.request=request;
+ task.steps[0].fields.push({key:missing,label:'Selected file',type:'text',required:true});
+ records.save(task);
+ const edited=records.edit({id:task.id,changes:{'bias.temp':temperature}});
+ const prepare=threadId=>records.prepareTurnState('codex',{threadId,studioTaskId:task.id,planningMode:true,reviewMode:false});
+ const snapshot=prepare(task.threadId).interaction.workflow;
+ assert.equal(snapshot.originalRequest,request);
+ assert.deepEqual(snapshot.manualEdits,{'bias.temp':edited.parameterRevision});
+ assert.equal(snapshot.parameters.bias.temp,temperature);
+ assert.deepEqual(snapshot.missingFields,[missing]);
+ assert.equal(snapshot.reviewStatus,'not_run');
+
+ records.edit({id:task.id,changes:{[missing]:`input-${index}.xyz`}});
+ assert.deepEqual(snapshot.missingFields,[missing]);
+ assert.deepEqual(prepare(task.threadId).interaction.workflow.missingFields,[]);
+ assert.throws(()=>prepare('other-thread-'+index),/bound|会话/i);
+}));
+
 test('Workspace preparation owns binding and review state, returning only isolated facts',()=>{
  const {records,rows,events}=fixture(),task=workflow(records);
  const prepared=records.prepareTurnState('codex',{threadId:'owned-thread',studioTaskId:task.id,planningMode:true,reviewMode:true,model:'fixture-model',input:[{type:'text',text:'Review these inputs'}]});
@@ -35,9 +58,10 @@ test('Workspace preparation owns binding and review state, returning only isolat
  assert.equal(prepared.params.model,'fixture-model');
  for(const key of ['planningMode','reviewMode','studioTaskId'])assert(!Object.hasOwn(prepared.params,key));
  assert.equal(records.active.get('codex:owned-thread'),task.id);
- assert.deepEqual(records.turns.get('codex:owned-thread'),{taskId:task.id,revision:0,reviewMode:true,presented:false});
+ assert.deepEqual(records.turns.get('codex:owned-thread'),{taskId:task.id,revision:0,reviewMode:true,presented:false,userRequest:'Review these inputs'});
  assert.equal(records.read(task.id).review.status,'reviewing');
  assert.equal(prepared.interaction.workflow.id,task.id);
+ assert.equal(prepared.interaction.workflow.originalRequest,'Synthetic graph review');
  assert(!Object.hasOwn(prepared.interaction.workflow,'authoring'));
  assert(!JSON.stringify(prepared.interaction).includes('must-not-enter-the-model-snapshot'));
  assert.deepEqual(prepared.interaction.workflow.inputBinding.parameters,{temperature:300,atom_selection:[[0,1,2,3]]});
@@ -86,6 +110,33 @@ test('Legacy TaskRecords facade uses workspace state and keeps ordinary chat sid
  assert.match(planned.input.at(-1).text,/mode: planning/);
  assert.equal(records.active.get('codex:owned-thread'),task.id);
  assert.equal(records.turns.get('codex:owned-thread').taskId,task.id);
+});
+
+test('worked draft facts survive compaction and only the original live turn owns its question',()=>{
+ const {catalog,records}=fixture(TaskRecords),task=workflow(records),owner={provider:'codex',threadId:task.threadId};
+ const turn={threadId:task.threadId,studioTaskId:task.id,input:[{type:'text',text:'What remains to decide?'}]};
+ records.prepareTurn('codex',turn);
+ records.confirmTurnContext('codex',task.threadId);
+ const edited=records.edit({id:task.id,changes:{'bias.temp':318}});
+ assert.equal(edited.parameterRevision,1);
+ const activity=createConversationActivity({catalog,exists:(provider,threadId)=>!!records.conversation(provider,threadId)});
+ const liveId='fixture-live-turn';
+ activity.event({provider:'codex',method:'turn/started',params:{threadId:owner.threadId,turn:{id:liveId}}});
+ activity.event({provider:'codex',method:'item/tool/requestUserInput',id:'old',params:{threadId:owner.threadId,turnId:'stale-turn'}});
+ activity.event({provider:'codex',method:'item/tool/requestUserInput',id:'question',params:{threadId:owner.threadId,turnId:liveId,private:'excluded'}});
+ assert.deepEqual(activity.pendingFor(owner.provider,'other-thread'),[]);
+ assert.deepEqual(activity.pendingFor(owner.provider,owner.threadId).map(({requestId,kind,turnId})=>({requestId,kind,turnId})),[
+  {requestId:'question',kind:'question',turnId:liveId},
+ ]);
+ activity.event({provider:'codex',method:'turn/completed',params:{threadId:owner.threadId,turn:{id:liveId,status:'interrupted'}}});
+ records.event({provider:'codex',method:'thread/compacted',params:{threadId:owner.threadId}});
+ const reopened=new TaskRecords(catalog,()=>{},{pendingItems:activity.pendingFor});
+ const text=reopened.prepareTurn('codex',turn).input.at(-1).text;
+ assert.match(text,/"originalRequest":"Synthetic graph review"/);
+ assert.match(text,/"parameterRevision":1/);
+ assert.match(text,/"bias.temp":1/);
+ assert.match(text,/"temp":318/);
+ assert.doesNotMatch(text,/fixture-live-turn|excluded|stale-turn/);
 });
 
 test('Graph fact projection and formatting preserve saved versus partial authority without mutation',()=>{

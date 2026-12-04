@@ -9,7 +9,7 @@ export function diagnosticRepairRequest(record,task,run=null){
  if(original.provider&&original.provider!==task.provider||original.threadId&&original.threadId!==task.threadId)return null;
  const matchingRun=run?.id===original.runId?run:null;
  const evidence={
-  diagnostic:{id:record.id,observedAt:record.observedAt,error:clip(record.raw,12000),context:original,resolution:record.resolution||null},
+  diagnostic:{id:record.id,...record.operationReference?{operationReference:record.operationReference}:{},observedAt:record.observedAt,error:clip(record.raw,12000),context:original,resolution:record.resolution||null},
   currentDraft:{taskId:task.id,parameterRevision:task.parameterRevision??0,deploymentRevision:task.deployment?.revision??0,updatedAt:task.updatedAt??null,parameters:task.parameters||{},inputBinding:task.inputBinding||null,execution:task.execution||null},
   run:matchingRun?{id:matchingRun.id,status:matchingRun.status,project_id:matchingRun.project_id,environment_id:matchingRun.environment_id,cluster_id:matchingRun.cluster_id,directory:matchingRun.directory,command:matchingRun.command,inputs:matchingRun.inputs,snapshots:matchingRun.snapshots,validation:matchingRun.validation,execution_check:matchingRun.execution_check,exit:matchingRun.exit,error:matchingRun.error}:null,
   runDetailsLoaded:!!matchingRun,

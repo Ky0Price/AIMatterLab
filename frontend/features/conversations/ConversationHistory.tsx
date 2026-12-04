@@ -1,11 +1,9 @@
-import Disclosure from '../../ui/Disclosure';
 import Button from '../../ui/Button';
-import {useEffect,useState} from 'react';
-import {Bookmark,ChevronUp,Search} from 'lucide-react';
+import {useEffect,useMemo,useRef,useState} from 'react';
+import {ChevronUp,Search} from 'lucide-react';
 import type {Conversation} from '../../../contracts/dto/agent';
-import type {ConversationAnchor,ConversationBookmark,ConversationBranchPreview,ConversationHistorySearchRequest,ConversationHistorySearchResult} from '../../../contracts/dto/conversation-history';
+import type {ConversationAnchor,ConversationHistorySearchRequest,ConversationHistorySearchResult} from '../../../contracts/dto/conversation-history';
 import {conversationHistory} from '../../api/conversation-history';
-import {Modal} from '../../ui/Dialogs';
 import {EmptyState,ErrorState,LoadingState} from '../../ui/States';
 import Notice from '../../ui/Notice';
 import {t} from '../../ui/i18n';
@@ -13,26 +11,28 @@ import './conversation-history.css';
 
 type SearchProps={scope:Omit<ConversationHistorySearchRequest,'query'>;conversations?:Conversation[];onOpen:(anchor:ConversationAnchor)=>void};
 export function ConversationHistorySearch({scope,conversations,onOpen}:SearchProps){
- const [query,setQuery]=useState(''),[result,setResult]=useState<ConversationHistorySearchResult|null>(null),[failed,setFailed]=useState(false);
- const [attempt,setAttempt]=useState(0);
+ const [query,setQuery]=useState(''),[attempt,setAttempt]=useState(0);
  const {conversationId,projectId}=scope;
+ const request=useMemo(()=>({query,...conversationId?{conversationId}:{projectId:projectId??null}}),[conversationId,projectId,query,attempt]);
+ const [observation,setObservation]=useState<{request:ConversationHistorySearchRequest;value:ConversationHistorySearchResult|null}|null>(null);
+ const current=observation?.request===request?observation:null;
+ const result=current?.value,failed=current?.value===null;
  const label=t(conversationId?'在会话中查找':'搜索聊天正文');
  useEffect(()=>{
+  if(!request.query.trim())return;
   let active=true;
-  setResult(null);setFailed(false);
-  if(!query.trim())return;
   const timer=setTimeout(()=>{
-   void conversationHistory.search({query,...conversationId?{conversationId}:{projectId:projectId??null}})
-    .then(value=>{if(active)setResult(value);}).catch(()=>{if(active)setFailed(true);});
+   void conversationHistory.search(request)
+    .then(value=>{if(active)setObservation({request,value});}).catch(()=>{if(active)setObservation({request,value:null});});
   },180);
   return()=>{active=false;clearTimeout(timer);};
- },[conversationId,projectId,query,attempt]);
+ },[request]);
  const shown=result?.matches.filter(value=>!conversations||conversations.some(chat=>chat.id===value.conversationId&&(chat.projectId??null)===(projectId??null)))||[];
  return <div className="chat-history-search" role="search" aria-label={label}>
-  <label><Search size={16} aria-hidden="true"/><input type="search" autoFocus aria-label={label} placeholder={label} maxLength={250} value={query} onChange={event=>{setFailed(false);setResult(null);setQuery(event.target.value);}}/></label>
+  <label><Search size={16} aria-hidden="true"/><input type="search" autoFocus aria-label={label} placeholder={label} maxLength={250} value={query} onChange={event=>setQuery(event.target.value)}/></label>
   {query.trim()&&<div className="history-search-results">
    {failed?<ErrorState title={t('聊天搜索暂时不可用。')} action={<Button size="sm" onClick={()=>setAttempt(n=>n+1)}>{t('重试')}</Button>}/>:!result?<LoadingState label={t('正在搜索聊天正文…')}/>:<>
-    {shown.map(({name,snippet,archived,...anchor})=><button type="button" key={JSON.stringify([anchor.conversationId,anchor.turnId,anchor.itemId])} onClick={()=>onOpen(anchor)}><strong>{name}{archived&&' · '+t('已归档')}</strong><span>{snippet}</span></button>)}
+    {shown.map(({name,snippet,archived,...anchor})=><button type="button" data-control="row" key={JSON.stringify([anchor.conversationId,anchor.turnId,anchor.itemId])} onClick={()=>onOpen(anchor)}><strong>{name}{archived&&' · '+t('已归档')}</strong><span>{snippet}</span></button>)}
     {!shown.length&&<EmptyState role="status" title={t('没有匹配的消息')} body={t('换个关键词再搜索。')}/>}
     {result.unavailable>0&&<Notice compact severity="warning">{t('部分聊天历史暂时无法读取。')}</Notice>}
    </>}
@@ -40,27 +40,23 @@ export function ConversationHistorySearch({scope,conversations,onOpen}:SearchPro
  </div>;
 }
 
-export function ConversationHistoryToolbar({conversationId,source,bookmarks,atLatest,loading,onOpen,onLatest}:{conversationId:string;source:Conversation['source'];bookmarks:ConversationBookmark[];atLatest:boolean;loading:boolean;onOpen:(anchor:ConversationAnchor)=>void;onLatest:()=>void}){
+export function ConversationHistoryToolbar({conversationId,source,onOpen}:{conversationId:string;source:Conversation['source'];onOpen:(anchor:ConversationAnchor)=>void}){
  const [find,setFind]=useState(false);
- return <div className="chat-history-toolbar">
+ const trigger=useRef<HTMLButtonElement>(null);
+ function closeFind(){setFind(false);trigger.current?.focus({preventScroll:true});}
+ return <div className="chat-history-toolbar" onKeyDown={event=>{
+  if(find&&event.key==='Escape'&&!event.nativeEvent.isComposing){
+   event.preventDefault();event.stopPropagation();closeFind();
+  }
+ }}>
   <div className="chat-history-actions">
-   <button className="text-button" type="button" aria-expanded={find} onClick={()=>setFind(value=>!value)}><Search size={14}/>{t('在会话中查找')}</button>
-   {!!bookmarks.length&&<Disclosure summary={<><Bookmark size={14}/>{t('书签')}</>}><div className="chat-bookmarks">{bookmarks.map(({snippet,...anchor})=><button key={JSON.stringify([anchor.turnId,anchor.itemId])} type="button" className="text-button" onClick={()=>onOpen(anchor)}>{snippet||t('回合书签')}</button>)}</div></Disclosure>}
+   <button ref={trigger} data-control="disclosure" className="text-button" type="button" aria-expanded={find} onClick={()=>setFind(value=>!value)}><Search size={14}/>{t('在会话中查找')}</button>
    {source&&<Button variant="ghost" tooltip={source.name} className="text-button chat-original-source" type="button" onClick={()=>onOpen({conversationId:source.conversationId,turnId:source.turnId,...source.itemId?{itemId:source.itemId}:{}})} >{t('返回来源')} · {source.name}</Button>}
-   {!atLatest&&<button className="text-button" type="button" disabled={loading} onClick={onLatest}>{t('回到最新记录')}</button>}
   </div>
-  {find&&<ConversationHistorySearch scope={{conversationId}} onOpen={anchor=>{onOpen(anchor);setFind(false);}}/>}
+  {find&&<ConversationHistorySearch scope={{conversationId}} onOpen={anchor=>{closeFind();onOpen(anchor);}}/>}
  </div>;
 }
 
-export function OlderConversationPage({loading,onLoad}:{loading:boolean;onLoad:()=>void}){
- return <div className="older-conversation-page"><Button  type="button" disabled={loading} onClick={onLoad}><ChevronUp size={14}/>{t(loading?'正在读取更早消息…':'加载更早消息')}</Button></div>;
-}
-
-export function ConversationExcerptDialog({value,busy,onClose,onConfirm}:{value:ConversationBranchPreview;busy:boolean;onClose:()=>void;onConfirm:()=>void}){
- return <Modal title={t('从此轮另开讨论')} closeDisabled={busy} onClose={onClose}>
-  <p>{t('下面的摘录将放入新讨论的草稿。发送前可以修改。')}</p>
-  <blockquote className="chat-branch-excerpt">{value.excerpt}</blockquote>
-  <div className="button-row"><Button type="button"  disabled={busy} onClick={onClose}>{t('取消')}</Button><Button variant="primary" type="button"  disabled={busy} onClick={onConfirm}>{t(busy?'正在创建讨论…':'创建讨论草稿')}</Button></div>
- </Modal>;
+export function OlderConversationPage({loading,disabled,onLoad}:{loading:boolean;disabled:boolean;onLoad:()=>void}){
+ return <div className="older-conversation-page"><Button type="button" loading={loading} disabled={disabled&&!loading} onClick={onLoad}><ChevronUp size={14} aria-hidden="true"/>{t(loading?'正在读取更早消息…':'加载更早消息')}</Button></div>;
 }

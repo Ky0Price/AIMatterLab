@@ -3,6 +3,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {TerminalMcp} from "../../agent/tools/terminal-mcp.mjs";import {sharedTerminalTools} from "../../backend/main/compute/shared-terminal.mjs";import {createPrivateCvAccess} from "../../agent/tools/private-cv-access.mjs";
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 const deferred=()=>{let resolve;return{promise:new Promise(r=>resolve=r),resolve};};
 async function fixture(t,{threadId='fixture-thread',override,scientificSkills}={}){const calls=[],records={bound:()=>null},guard=createPrivateCvAccess({records,activeTasks:new Map(),worker:{request(){throw Error('No worker allowed');}}}),terminal={tools:()=>[...sharedTerminalTools,{name:'present_task'}],callTool:async(name,args,scope)=>{calls.push({name,args,provider:scope.provider,threadId:scope.threadId});return override?override(name,args,scope):{sessions:[]};}},endpoint=new TerminalMcp({terminal,scientificSkills,guard:()=>guard});await endpoint.start();endpoint.bindProviderContext('codex',{threadId});const connection=endpoint.providerConnection('codex');t.after(()=>endpoint.close());
  const request=(body,{token=connection.tokens.mcp,origin,host,method='POST',pathname=new URL(connection.url).pathname+'/mcp',contentType='application/json'}={})=>new Promise((resolve,reject)=>{const url=new URL(connection.url),req=http.request({hostname:url.hostname,port:url.port,path:pathname,method,headers:{Authorization:'Bearer '+token,'Content-Type':contentType,...origin?{Origin:origin}:{},...host?{Host:host}:{}}},res=>{const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>{const text=Buffer.concat(chunks).toString();resolve({status:res.statusCode,body:text?JSON.parse(text):null});});});req.on('error',reject);req.end(typeof body==='string'?body:JSON.stringify(body));});return{endpoint,connection,calls,request};}
@@ -24,9 +25,11 @@ test('desktop scientific guides require a current thread and discard a revoked r
 
 test('actual MCP distinguishes local preflight, worker rejection and a lost dispatched run reply',async t=>{
  let mode='preflight',dispatches=0;
+ const toolCallId='dsh-call-'+'b'.repeat(64);
  const runId='original-run',resourceId='ssh:original';
  const resources={owns:()=>false,tools:()=>[],resolveService:async()=>({sourceId:'original-worker'}),
   async serviceRequest(_scope,request){
+   assert.equal(request.toolCallId,request.data.params.name==='submit_cluster_run'?toolCallId:undefined);
    if(mode==='preflight')throw Error('managed_compute_project_grant_required');
    request.checkCurrent();request.onDispatch();dispatches++;
    if(mode==='lost')throw Error('Worker request timed out');
@@ -42,7 +45,7 @@ test('actual MCP distinguishes local preflight, worker rejection and a lost disp
  const connection=endpoint.providerConnection('codex',sessionId);
  const call=async name=>{
   const response=await fetch(connection.url+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+connection.tokens.mcp,'Content-Type':'application/json'},
-   body:JSON.stringify(rpc('tools/call',{name,arguments:{resource_id:resourceId,run_id:runId}}))});
+   body:JSON.stringify(rpc('tools/call',{name,arguments:{resource_id:resourceId,run_id:runId},_meta:{studioToolCallId:toolCallId}}))});
   const result=(await response.json()).result;assert.equal(result.isError,true);return JSON.parse(result.content[0].text);
  };
  const rejected=await call('submit_compute_run');
@@ -54,11 +57,63 @@ test('actual MCP distinguishes local preflight, worker rejection and a lost disp
  const read=await call('read_compute_run_status');assert.equal(read.status,'blocked');assert.equal(read.operation_state,'read_started');assert.equal(dispatches,4);
 });
 
+test('fab486ad: typed worker observation failures identify the original read instead of an uncertain mutation',async t=>{
+ let active;
+ const transmitted=[];
+ const resourceId='ssh:original';
+ const resources={owns:()=>false,tools:()=>[],resolveService:async()=>({sourceId:'original-worker'}),
+  async serviceRequest(scope,request){
+   request.checkCurrent();request.onDispatch();
+   assert.equal(scope.threadId,'receipt-history-thread');
+   const {id,params}=request.data;
+   assert.equal(params.arguments.run_id,active.runId);
+   transmitted.push(params.name);
+   const receipt={status:active.status,code:active.status==='unknown'?'reply_lost':active.status,
+    message:active.message,operation_state:'unconfirmed',automatic_retry:false,next_step:'Verify the original resource first.'};
+   return active.transport==='http'?{status:409,data:receipt}:
+    {status:200,data:{jsonrpc:'2.0',id,result:{isError:true,content:[{type:'text',text:JSON.stringify(receipt)}]}}};
+  }};
+ const desktopTools=createManagedComputeTools({resources,schedules:{},assertRunIntent:()=>true,assertRunSource:()=>active.kind});
+ const endpoint=new TerminalMcp({terminal:{tools:()=>[]},desktopTools});
+ t.after(()=>endpoint.close());await endpoint.start();
+ const provider='codex',sessionId='receipt-history-session';
+ endpoint.bindProviderContext(provider,{threadId:'receipt-history-thread',projectId:'fixture-project'},{sessionId});
+ const connection=endpoint.providerConnection(provider,sessionId);
+ await checkGenerated(async ({index,string})=>{
+  const runId=`original-${index}-${string('abc123')}`,kind=index&1?'cluster-run':'run';
+  const name=index&2?'read_compute_run_log':'read_compute_run_status';
+  const before=transmitted.length;
+  active={runId,kind,transport:index&4?'mcp':'http',status:index&8?'needs_human_auth':'unknown',message:`Worker observation ${string('xyz456')}`};
+  const call=async(tool,extra={})=>{
+   const response=await fetch(connection.url+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+connection.tokens.mcp,'Content-Type':'application/json'},
+    body:JSON.stringify(rpc('tools/call',{name:tool,arguments:{resource_id:resourceId,run_id:runId,...extra}}))});
+   assert.equal(response.status,200);
+   const result=(await response.json()).result;
+   assert.equal(result.isError,true);
+   return JSON.parse(result.content[0].text);
+  };
+  const read=await call(name,name.endsWith('_log')?{name:'console.log',offset:index}:{});
+  assert.equal(read.operation_state,'read_started','typed observation must retain read-only state');
+  assert.equal(read.status,active.status==='unknown'?'blocked':'needs_human_auth');
+  assert.equal(read.run_id,runId);
+  assert.equal(read.message,active.message);
+  assert.equal(read.automatic_retry,false);
+  if(active.status==='needs_human_auth'&&kind==='cluster-run')assert.deepEqual(read.connection_action,{kind:'authenticate_original_run',code:'needs_human_auth',runId});
+  else assert.equal(read.connection_action,undefined);
+  const write=await call('cancel_compute_run');
+  assert.equal(write.operation_state,'unconfirmed');
+  assert.equal(write.status,active.status);
+  assert.equal(write.run_id,runId);
+  assert.equal(write.automatic_retry,false);
+  assert.equal(transmitted.length-before,2);
+ });
+});
+
 test('managed MCP advertises legacy tools only for a current manual share and refreshes just that conversation',async t=>{
  const current=new AsyncLocalStorage(),grants=new Set(),legacyCalls=[];
  const terminal={
   tools:()=>sharedTerminalTools,
-  hasCurrentGrant:provider=>current.getStore()?.provider===provider&&grants.has(current.getStore().threadId),
+  hasCurrentGrant:(provider,_session,{threadId})=>current.getStore()?.provider===provider&&current.getStore()?.threadId===threadId&&grants.has(threadId),
   callTool:async(name,_args,scope)=>{legacyCalls.push([name,scope.threadId]);return {sessions:[]};},
  };
  const managedTool={name:'list_compute_resources'},desktopTools={tools:()=>[managedTool],owns:name=>name===managedTool.name,call:()=>({resources:[]})};

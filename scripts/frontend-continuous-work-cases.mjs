@@ -1,9 +1,165 @@
+import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {packageRecord,configurationRecord} from '../tests/helpers/tool-packages-components.mjs';
 import {workflowRead} from '../tests/helpers/tool-workflows-components.mjs';
 
 export async function frontendContinuousWorkCases({check,out}){
+ await check('continuous-work-late-update-check-rejection-keeps-ready-observation',async page=>{
+  await page.evaluate(async()=>{
+   const {SoftwareUpdate,useWorkspaceUpdate}=await import('/frontend/features/settings/SoftwareUpdate.tsx');
+   const fixture=window.__test, original=window.studio.invoke;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='updates.status')return {phase:'idle',sequence:1,currentVersion:'0.2.20'};
+    if(method==='updates.check')return new Promise((_resolve,reject)=>{fixture.rejectUpdate=reject;});
+    return original(method,data);
+   };
+   function Screen(){return window.React.createElement(SoftwareUpdate,useWorkspaceUpdate());}
+   window.renderWithProviders(window.React.createElement(Screen));
+  });
+  await page.getByRole('button',{name:'检查更新',exact:true}).click();
+  await page.waitForFunction(()=>!!window.__test.rejectUpdate);
+  await page.evaluate(()=>{
+   const event={method:'studio/update',params:{phase:'ready',sequence:2,currentVersion:'0.2.20',version:'0.2.21'}};
+   for(const receive of window.__test.events)receive(event);
+  });
+  const ready=page.getByText('更新已就绪，可在方便时重启。',{exact:true});
+  await ready.waitFor();
+  await page.evaluate(async()=>{
+   window.__test.rejectUpdate(Error('Delayed check transport rejected'));
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  assert.equal(await ready.isVisible(),true);
+  assert.equal(await page.getByText('检查或安装更新失败。',{exact:true}).count(),0);
+ });
+ await check('continuous-work-roadmap-preview-needs-new-check-after-reconnecting',async page=>{
+  await page.evaluate(async()=>{
+   const {default:Panel}=await import('/frontend/features/workflows/RoadmapExecutionPanel.tsx');
+   const fixture=window.__test;fixture.previews=[];
+   window.studio.invoke=async(method,data)=>{
+    fixture.calls.push({method,data});
+    if(method==='task.roadmap.list')return [];
+    if(method==='task.roadmap.preview')return new Promise(resolve=>fixture.previews.push(resolve));
+    throw Error('Unexpected isolated roadmap request');
+   };
+   fixture.renderConnection=connected=>window.renderWithProviders(window.React.createElement(Panel,{
+    taskId:'same-roadmap',revision:'same-revision',connected,configured:true,disabled:false,
+    nodes:[],environments:[],onRun(){},focusKey:'open',
+   }));
+   fixture.finishPreview=(index,label)=>fixture.previews[index]({snapshot_sha256:'a'.repeat(64),
+    snapshot:{original_request:label,initial:{},target:{environment_id:'fixture'},steps:[],goals:[]}});
+   fixture.renderConnection(true);
+  });
+  const preview=page.getByTestId('roadmap-preview'), confirm=page.getByTestId('roadmap-confirm');
+  await preview.click();
+  await page.waitForFunction(()=>window.__test.previews.length===1);
+  await page.evaluate(async()=>{
+   window.__test.renderConnection(false);
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   window.__test.renderConnection(true);
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   window.__test.finishPreview(0,'Expired roadmap');
+  });
+  await page.getByRole('button',{name:'核对执行快照',exact:true}).waitFor();
+  assert.equal(await confirm.count(),0);
+  assert.equal(await page.getByText('Expired roadmap',{exact:true}).count(),0);
+  await preview.click();
+  await page.waitForFunction(()=>window.__test.previews.length===2);
+  await page.evaluate(()=>window.__test.finishPreview(1,'Current roadmap'));
+  await page.getByText('Current roadmap',{exact:true}).waitFor();
+  assert.equal(await confirm.isVisible(),true);
+  assert.equal(await page.evaluate(()=>window.__test.calls.filter(row=>row.method==='task.roadmap.confirm').length),0);
+ });
+ await check('continuous-work-roadmap-queue-read-error-survives-edit-and-reopen-retries',async page=>{
+  await page.evaluate(async()=>{
+   const {default:Panel}=await import('/frontend/features/workflows/RoadmapExecutionPanel.tsx');
+   const fixture=window.__test;
+   fixture.queueReads=[];
+   window.studio.invoke=async(method,data)=>{
+    fixture.calls.push({method,data});
+    if(method==='task.roadmap.list')return [];
+    if(method==='task.deployment.context')return new Promise((resolve,reject)=>fixture.queueReads.push({resolve,reject}));
+    throw Error('Unexpected roadmap operation');
+   };
+   fixture.renderRevision=revision=>window.renderWithProviders(window.React.createElement(Panel,{
+    taskId:'queue-roadmap',revision,cluster:true,connected:true,configured:true,disabled:false,
+    defaultEnvironment:'cluster',projectId:'project',nodes:[{id:'step',label:'Step'}],environments:[],onRun(){},
+   }));
+   fixture.renderRevision('r1');
+  });
+  const panel=page.getByTestId('roadmap-execution'),summary=panel.locator(':scope > summary');
+  await summary.click();
+  await page.waitForFunction(()=>window.__test.queueReads.length===1);
+  await page.evaluate(async()=>{
+   window.__test.renderRevision('r2');
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   window.__test.queueReads[0].reject(Error('Queue directory unavailable'));
+  });
+  await panel.getByText('Queue directory unavailable',{exact:true}).waitFor();
+  await summary.click();
+  await page.waitForFunction(()=>!document.querySelector('[data-testid="roadmap-execution"]').open);
+  await summary.click();
+  await page.waitForFunction(()=>window.__test.queueReads.length===2);
+  await page.evaluate(()=>window.__test.queueReads[1].resolve({taskId:'queue-roadmap',
+   clusters:[{id:'cluster',version:1,queue_targets:[{id:'q',queue:'Recovered queue',enabled:true}]}],
+   projects:[{id:'project',policy:{cluster_queue_policies:{cluster:{profile_version:1,new_submission_order:['q']}}}}],
+  }));
+  await panel.locator('summary').filter({hasText:'各步骤的队列与环境'}).click();
+  await panel.locator('option[value="q"]').waitFor({state:'attached'});
+  assert.equal(await panel.locator('option[value="q"]').textContent(),'Recovered queue · q');
+  assert.equal(await panel.getByText('Queue directory unavailable',{exact:true}).count(),0);
+  assert.deepEqual(await page.evaluate(()=>window.__test.calls.map(call=>call.method)
+   .filter(method=>method!=='task.roadmap.list')),['task.deployment.context','task.deployment.context']);
+ });
+ await check('continuous-work-consumer-target-confirmation-follows-rendered-revision',async page=>{
+  await page.evaluate(async()=>{
+   const {default:DeploymentPanel}=await import('/frontend/features/workflows/DeploymentPanel.tsx');
+   const f=window.__test,original=window.studio.invoke;
+   const task={id:'consumer-revision',name:'Consumer review',provider:'codex',threadId:'consumer',workflowVersion:2,
+    parameters:{engine:'bias.validate'},parameterRevision:1,updatedAt:1,steps:[],artifacts:[],workspaceChoice:'draft',
+    deployment:{revision:1,config:{target:'local',projectId:'project',targetId:'env',inputSource:'local',directoryName:'consumer-review',
+     maxSeconds:60,gpu:0,resources:{cpus:1,gpus:1,memory_mb:1024,queue:'',account:''}}}};
+   f.targetStatusReads=[];f.targetAdvisoryCommits=[];
+   window.studio.invoke=async(method,data)=>{
+    if(method==='task.consumerTarget.status'){
+     f.calls.push({method,data});
+     return new Promise(resolve=>f.targetStatusReads.push(resolve));
+    }
+    if(method==='task.localReview.status')return {taskId:task.id,provider:task.provider,threadId:task.threadId,
+     parameterRevision:f.consumerRevision,scope:'local',status:'not_run'};
+    return original(method,data);
+   };
+   function Probe({task}){
+    window.React.useLayoutEffect(()=>{
+     f.targetAdvisoryCommits.push({revision:task.parameterRevision,
+      advisory:!!document.querySelector('[data-testid="deployment-target-advisory"]')});
+    },[task]);
+    return window.React.createElement(DeploymentPanel,{task,worker:true,projects:[],environments:[],
+     onTask(){},onRun(){},onError(){},onRefresh(){}});
+   }
+   f.renderConsumerRevision=revision=>{
+    f.consumerRevision=revision;
+    window.renderWithProviders(window.React.createElement(Probe,{task:{...task,parameterRevision:revision}}));
+   };
+   f.confirmConsumerRevision=(index,parameterRevision)=>f.targetStatusReads[index]({
+    taskId:task.id,parameterRevision,deploymentRevision:1,status:'current',
+   });
+   f.renderConsumerRevision(1);
+  });
+  const advisory=page.getByTestId('deployment-target-advisory');
+  await advisory.waitFor();
+  await page.waitForFunction(()=>window.__test.targetStatusReads.length===1);
+  await page.evaluate(()=>window.__test.confirmConsumerRevision(0,1));
+  await advisory.waitFor({state:'hidden'});
+  await page.evaluate(()=>window.__test.renderConsumerRevision(2));
+  await advisory.waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.__test.targetAdvisoryCommits),
+   [{revision:1,advisory:true},{revision:2,advisory:true}]);
+  await page.waitForFunction(()=>window.__test.targetStatusReads.length===2);
+  await page.evaluate(()=>window.__test.confirmConsumerRevision(1,2));
+  await advisory.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.execute').length),0);
+ });
  await check('continuous-work-current-wording-app-advanced-inputs-are-advisory',async page=>{
   await page.evaluate(()=>{const f=window.__test,original=window.studio.invoke;f.conversation={id:'codex:wording',provider:'codex',threadId:'wording',name:'Wording review',projectId:'project',taskId:null};localStorage.setItem('studio.conversation',f.conversation.id);window.studio.invoke=async(method,data)=>method==='conversation.list'?[f.conversation]:method==='worker.status'?{status:'connected',checkedAt:1}:method==='worker.request'&&['/api/runs','/api/cluster-runs'].includes(data.target)?[]:original(method,data);return window.renderTest('App');});
   await page.getByTestId('navigate-home').filter({visible:true}).click();await page.locator('.recent-runs').waitFor();assert.match(await page.locator('.recent-runs').innerText(),/尚无运行记录|尚未读取运行记录/);
@@ -60,7 +216,7 @@ export async function frontendContinuousWorkCases({check,out}){
   assert.match(draft,/"parameterRevision": 3/);
   assert.match(draft,/"taskId": "repair-task"/);
   assert.equal(await page.evaluate(()=>localStorage.getItem('studio.conversation')),'codex:repair-owner');
-  await page.screenshot({path:path.join(out,'continuous-app-repair-draft.png')});
+  await page.screenshot({path:path.join(out,'continuous-app-repair-draft.png'),timeout:20000});
   await page.evaluate(()=>{window.__test.deferRepairSelection=true;});
   await repair.click();
   await page.waitForFunction(()=>typeof window.__test.releaseRepairSelection==='function');
@@ -146,7 +302,7 @@ export async function frontendContinuousWorkCases({check,out}){
   },theme);
   const english=theme==='light',clearLabel=english?'Checked; clear damaged record':'已核对，清除损坏记录',open=page.getByRole('button',{name:clearLabel,exact:true});
   const dialog=page.getByRole('dialog',{name:english?'Clear damaged local continuation record':'清除损坏的本地续算记录'});
-  await open.click();await dialog.waitFor();
+  await captureTransition(page,{from:'work.run',to:'work.run_resume_repair',button:'已核对，清除损坏记录',action:async()=>{await open.click();await dialog.waitFor();}});
   assert.match(await dialog.innerText(),/Fixture run · run/);assert.equal(await dialog.evaluate(node=>node.closest('html').dataset.theme),theme);
   await page.waitForFunction(expected=>document.activeElement?.textContent===expected,english?'Cancel':'取消');
   await page.screenshot({path:path.join(out,'continuation-repair-'+theme+'.png')});
@@ -163,7 +319,11 @@ export async function frontendContinuousWorkCases({check,out}){
    await page.evaluate(()=>{
     window.__test.run={...window.__test.run,status:'failed'};
     localStorage.setItem('studio.section','runs');
-    localStorage.setItem('studio.resume.run','{malformed');
+    const {settings,run}=window.__test;
+    const scope=JSON.stringify(['global-source',settings.distribution,settings.workerRoot,settings.workerPort]);
+    const identity=JSON.stringify([scope,run.id,run.project_id,run.environment_id,run.directory]);
+    window.__test.invalidResumeKey='studio.resume.v2.'+identity;
+    localStorage.setItem(window.__test.invalidResumeKey,'{malformed');
     return window.renderTest('App');
    });
    await page.locator('[data-job-key="local:run"] .job-record-open').click();
@@ -188,7 +348,7 @@ export async function frontendContinuousWorkCases({check,out}){
    await page.setViewportSize({width:1100,height:800});
    await open.waitFor();
    assert.equal(await dialog.count(),0);
-   assert.equal(await page.evaluate(()=>localStorage.getItem('studio.resume.run')),'{malformed');
+   assert.equal(await page.evaluate(()=>localStorage.getItem(window.__test.invalidResumeKey)),'{malformed');
    assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.data?.target==='/api/run/resume').length),0);
   });
  await check('continuous-work-embedded-run-without-workflow-navigator',async page=>{
@@ -210,32 +370,113 @@ export async function frontendContinuousWorkCases({check,out}){
    window.chatProps={width:480,planningMode:false,onPlanningModeChange(){},context:'{}',onError:error=>{throw error;},sessionSelection:{nonce:'a',conversation:f.chat('a')}};window.renderChat=value=>window.renderTest('Agent',window.chatProps={...window.chatProps,...value});return window.renderChat({});
   },theme);
   const tools=page.getByTestId('tool-group').filter({has:page.locator('[data-message-id="change"]')});
-  await tools.locator(':scope > summary').press('Enter');
-  await page.locator('[data-message-id="change"]').waitFor();assert.match(await page.locator('[data-message-id="command"]').innerText(),/命令执行失败/);assert.match(await page.locator('[data-message-id="change"]').innerText(),/文件修改完成/);
+  const summary=tools.locator(':scope > summary'),change=page.locator('[data-message-id="change"]');
+  await change.waitFor();assert.equal(await tools.getAttribute('data-severity'),'error');
+  await summary.press('Space');await change.waitFor({state:'hidden'});
+  await summary.press('Enter');await change.waitFor();
+  assert.match(await page.locator('[data-message-id="command"]').innerText(),/命令执行失败/);assert.match(await change.innerText(),/文件修改完成/);
   await page.locator('.composer textarea').fill('Keep draft for A');await page.evaluate(()=>{const scroll=document.querySelector('.chat-scroll');scroll.scrollTop=540;scroll.dispatchEvent(new Event('scroll'));window.__test.readingTop=scroll.scrollTop;});
   await page.evaluate(()=>window.renderChat({sessionSelection:{nonce:'b',conversation:window.__test.chat('b')}}));await page.locator('[data-message-id="b-49"]').waitFor();await page.locator('.composer textarea').fill('Keep draft for B');await page.evaluate(()=>window.renderChat({sessionSelection:{nonce:'a-return',conversation:window.__test.chat('a')}}));await page.locator('[data-message-id="a-49"]').waitFor();
   assert.equal(await page.locator('.composer textarea').inputValue(),'Keep draft for A');const position=await page.evaluate(()=>({top:document.querySelector('.chat-scroll').scrollTop,want:window.__test.readingTop}));assert(Math.abs(position.top-position.want)<=2,JSON.stringify(position));
   await page.evaluate(()=>window.renderChat({hidden:true}));await page.locator('.agent-panel').waitFor({state:'hidden'});await page.evaluate(()=>window.renderChat({hidden:false}));await page.locator('.agent-panel').waitFor({state:'visible'});assert.equal(await page.locator('.composer textarea').inputValue(),'Keep draft for A');await page.screenshot({path:path.join(out,'continuous-history-'+theme+'.png')});assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='agent.rpc'&&call.data.method==='turn/start').length),0);
  });
 
- for(const status of ['not_run','stale','unknown','consumer'])await check('continuous-work-deployment-'+status,async page=>{
+ for(const status of ['not_run','stale','unknown','consumer','preview','target'])await check('continuous-work-deployment-'+status,async page=>{
   await page.evaluate(async status=>{
    const f=window.__test,original=window.studio.invoke;f.task={id:'continuous',name:'Continuous exploration',workflowVersion:2,parameters:{engine:'pydyn.md'},parameterRevision:3,review:{status:status==='stale'?'ready':'not_run',parameterRevision:1},deployment:{revision:2,config:{target:'local',projectId:'project',targetId:'env',inputSource:'local',directoryName:'attempt',gpu:0,maxSeconds:60,resources:{cpus:1,gpus:1,memory_mb:1024,queue:'',account:''}}},...(status==='unknown'?{execution:{phase:'unknown',artifactId:'old-run'}}:{})};
-   if(status==='consumer'){f.task.provider='codex';f.task.threadId='consumer';f.task.parameters.engine='bias.validate';f.project.policy.engines=['bias.validate'];}
+   const consumer=status==='consumer'||status==='target';
+   if(consumer){f.task.provider='codex';f.task.threadId='consumer';f.task.parameters.engine='bias.validate';f.project.policy.engines=['bias.validate'];}
+   const {snapshotIdentity}=await import('/contracts/compute/deployment.mjs');
+   const hashed={name:'run.py',source:'/fixture/prepared/run.py',sha256:'a'.repeat(64),size:42};
+   const prepareRecord=(id,phase)=>{
+    f.prepared={...f.run,id,status:phase,snapshots:[hashed]};
+    f.task={...f.task,deployment:{...f.task.deployment,prepared:{artifactId:id,parameterRevision:3,deploymentRevision:2}}};
+    f.task.deployment.prepared.inputIdentity=snapshotIdentity(f.task,f.prepared);
+    return f.prepared;
+   };
+   if(status==='unknown')prepareRecord('old-run','unknown');
    window.studio.invoke=async(method,data)=>{
-    if(status==='consumer'&&method==='task.localReview.status')return {taskId:f.task.id,parameterRevision:3,provider:'codex',threadId:'consumer',status:'current',scope:'local',authority:{kind:'local-human',id:'local-review',sha256:'b'.repeat(64)}};
-    if(status==='consumer'&&method==='task.consumerTarget.status')return {taskId:f.task.id,parameterRevision:3,deploymentRevision:2,status:'not_run'};
+    if(consumer&&method==='task.localReview.status')return {taskId:f.task.id,parameterRevision:3,provider:'codex',threadId:'consumer',status:'current',scope:'local',authority:{kind:'local-human',id:'local-review',sha256:'b'.repeat(64)}};
+    if(consumer&&method==='task.consumerTarget.status')return {taskId:f.task.id,parameterRevision:3,deploymentRevision:2,status:'not_run'};
+    if(method==='task.consumerTarget.inspect'){
+     f.calls.push({method,data});
+     if(data.taskId!==f.task.id)throw Error('Unexpected consumer target owner');
+     return {taskId:f.task.id,challengeId:'fixture-target-challenge',scope:{taskId:f.task.id,parameterRevision:3,deploymentRevision:2,config:f.task.deployment.config,
+      configuredPython:'python',observedPython:'/fixture/env/bin/python',scienceClosureSha:'b'.repeat(64),configurationSha:'c'.repeat(64),
+      runtimeReceiptSha:'d'.repeat(64),scopeSha:'e'.repeat(64)},entries:[{...hashed,role:'driver'}]};
+    }
     if(method==='task.deployment.save'){f.calls.push({method,data});f.task={...f.task,deployment:{...f.task.deployment,config:data.value}};return f.task;}
-    if(method==='task.deployment.prepare'){f.calls.push({method,data});f.prepared={...f.run,id:'new-attempt',status:'draft',snapshots:[{name:'run.py',sha256:'a'.repeat(64),size:42}]};f.task={...f.task,deployment:{...f.task.deployment,prepared:{artifactId:f.prepared.id,parameterRevision:3,deploymentRevision:2}}};const {snapshotIdentity}=await import('/contracts/compute/deployment.mjs');f.task.deployment.prepared.inputIdentity=snapshotIdentity(f.task,f.prepared);return f.prepared;}
+    if(method==='task.deployment.prepare'){f.calls.push({method,data});return prepareRecord('new-attempt','draft');}
     if(method==='task.execute'){f.calls.push({method,data});f.execution=data;return {...f.prepared,status:'queued'};}
-    if(method==='task.linkRun')return f.task;
-    if(method==='worker.request'&&data.target==='/api/run/status'&&f.prepared)return f.prepared;
+    if(method==='task.linkRun'){f.calls.push({method,data});return f.task;}
+    if(method==='worker.request'&&data.target==='/api/run/status'&&f.prepared){f.calls.push({method,data});if(data.data.run_id!==f.prepared.id)throw Error('Unexpected source run');return f.prepared;}
+    if(method==='worker.request'&&data.target==='/api/run/input'&&status==='preview'){
+     f.calls.push({method,data});
+     if(data.data.run_id!==f.prepared.id||data.data.name!==hashed.name)throw Error('Unexpected input preview owner');
+     return {name:hashed.name,sha256:hashed.sha256,text:'# Prepared source bytes in this fixture'};
+    }
     return original(method,data);
    };
    window.deployProps={task:f.task,worker:true,projects:[f.project],environments:[f.environment],onTask(){},onRun(id){f.openedRun=id;},onError(error){f.error=String(error);},onRefresh:()=>window.renderTest('DeploymentPanel',{...window.deployProps,task:f.task})};return window.renderTest('DeploymentPanel',window.deployProps);
   },status);
   await page.getByTestId('deployment-review-advisory').waitFor();const execute=page.getByTestId('execute-deployment');await page.waitForFunction(()=>!document.querySelector('.deployment-settings').disabled);
-  if(status==='unknown'){assert.equal(await execute.isDisabled(),true);await page.getByLabel('工作目录名',{exact:true}).fill('next-attempt');await page.waitForFunction(()=>window.__test.task.deploymentDraft?.config.directoryName==='next-attempt');assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.execute').length),0);}
+  const reads=()=>page.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/run/status').map(c=>c.data.data.run_id));
+  const move=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
+  if(status==='unknown'){
+   const active=page.getByTestId('deployment-active-attempt'),reconcile=page.getByTestId('reconcile-deployment-run');
+   await active.scrollIntoViewIfNeeded();assert.equal(await execute.isDisabled(),true);
+   await captureState(page,'work.deploy_receipt','原作业回执仍未确认，禁止再次提交；只保留对原记录的核对入口。');
+   await page.waitForFunction(()=>window.__test.calls.some(call=>call.method==='task.linkRun'));
+   const before=await reads();assert.deepEqual(before,['old-run']);
+   await reconcile.scrollIntoViewIfNeeded();
+   await move('work.deploy_receipt','work.deploy_receipt','核对运行状态',async()=>{
+    await reconcile.click();await page.waitForFunction(()=>window.__test.calls.filter(call=>call.method==='task.linkRun').length===2);
+    assert.deepEqual(await reads(),['old-run','old-run']);assert(await execute.isDisabled());
+    const requests=await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.linkRun').map(call=>call.data));
+    assert(requests.every(data=>data.taskId==='continuous'&&data.runId==='old-run'&&data.expectedPrepared.artifactId==='old-run'));
+    await active.scrollIntoViewIfNeeded();
+   });
+   await page.getByLabel('工作目录名',{exact:true}).fill('next-attempt');await page.waitForFunction(()=>window.__test.task.deploymentDraft?.config.directoryName==='next-attempt');
+   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.execute').length),0);
+  }
+  else if(status==='preview'){
+   const control=page.getByTestId('prepare-deployment'),row=page.getByRole('button',{name:/^run\.py/});
+   const identity=page.locator('.snapshot-input-identity'),review=page.getByTestId('review-input-snapshots');
+   await control.scrollIntoViewIfNeeded();
+   await move('work.deploy','work.deploy_preview','准备输入快照',async()=>{
+    await control.click();await row.waitFor();await page.waitForFunction(()=>document.querySelector('[data-testid="review-input-snapshots"]')?.matches(':enabled'));
+    assert.equal(await row.count(),1);await row.scrollIntoViewIfNeeded();
+    const receipt=await page.evaluate(()=>window.__test.task.deployment.prepared);assert.equal(receipt.artifactId,'new-attempt');assert.equal(receipt.parameterRevision,3);assert.equal(receipt.deploymentRevision,2);assert(receipt.inputIdentity);
+   });
+   await move('work.deploy_preview','work.deploy_preview','技术详情 / 实际文件身份 / 完整路径',async()=>{
+    await identity.locator('summary').click();assert.match(await identity.innerText(),/\/fixture\/prepared\/run\.py[\s\S]*42 bytes[\s\S]*SHA256/);
+   });
+   await move('work.deploy_preview','work.deploy_preview','点击实际输入文件',async()=>{
+    await row.click();const preview=page.getByText('# Prepared source bytes in this fixture',{exact:true});await preview.waitFor();await preview.scrollIntoViewIfNeeded();
+    assert.match(await row.innerText(),/当前查看/);
+   });
+   await move('work.deploy_preview','work.deploy_preview','已人工核对实际输入（可选）',async()=>{
+    await review.check();assert.equal(await review.isChecked(),true);
+   });
+   await captureState(page,'work.deploy_preview','保存版本匹配准备回执；实际输入路径、大小、散列和可核对原文已读回。');
+   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.execute').length),0);
+  }
+  else if(status==='target'){
+   const target=page.getByTestId('consumer-target-review'),inspect=target.getByTestId('consumer-target-inspect');
+   await inspect.scrollIntoViewIfNeeded();
+   await captureState(page,'work.target_review','保存的消费端目标可核对；此阶段先读精确身份，尚无执行请求。');
+   await move('work.target_review','work.target_review','读取实际目标身份 / 重新读取',async()=>{
+    await inspect.click();await target.getByText('/fixture/env/bin/python',{exact:true}).waitFor();
+    assert.equal(await target.getByTestId('consumer-target-confirm').isEnabled(),true);
+   });
+   await move('work.target_review','work.target_review','精确收据与输入范围',async()=>{
+    await target.getByText('精确收据与输入范围',{exact:true}).click();
+    const hash=target.getByText('Scope SHA256 '+ 'e'.repeat(64),{exact:true});await hash.waitFor();await hash.scrollIntoViewIfNeeded();
+    assert.match(await target.innerText(),/run\.py · 42 bytes · driver/);
+   });
+   assert.deepEqual(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.consumerTarget.inspect').map(c=>c.data)),[{taskId:'continuous'}]);
+   assert.equal(await page.evaluate(()=>window.__test.calls.some(c=>c.method==='task.consumerTarget.confirm'||c.method==='task.execute')),false);
+  }
   else{if(status==='consumer'){await page.getByTestId('deployment-target-advisory').waitFor();await page.getByTestId('consumer-target-review').waitFor();}assert.equal(await execute.isEnabled(),true);await execute.click();await page.waitForFunction(()=>window.__test.openedRun==='new-attempt');assert.match(await page.evaluate(()=>window.__test.execution.inputReceipt),/new-attempt/);assert.equal(await page.evaluate(()=>window.__test.task.review.parameterRevision),1);assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.execute').length),1);}
   await page.screenshot({path:path.join(out,'continuous-deployment-'+status+'.png')});
  });

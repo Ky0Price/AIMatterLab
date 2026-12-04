@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {execFile} from 'node:child_process';
 import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
-import {createTerminalSession,drainOwnedConpty,terminalOutputChunks,TerminalFault,exact} from './session.mjs';
+import {openTerminalSession,drainOwnedConpty,terminateOwnedPty,terminalOutputChunks,TerminalFault,exact} from './session.mjs';
 import {MANAGED_SSH_SHELL_CAPACITY,managedSshShells} from './managed-ssh-shells.mjs';
 import {workspaceProbeCommand} from './workspace-probe.mjs';
 import {workspaceCommand} from './workspace-command.mjs';
@@ -17,6 +17,8 @@ const text=(value,max=4096)=>typeof value==='string'&&value.length<=max&&!/[\0\r
 export const sshLoginName=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})?$/;
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const workspaceCommandTimeout=10000;
+const workspaceProbeTimeout=30000;
 const helperPath=fileURLToPath(new URL('./ssh-multiplex-helper.py',import.meta.url));
 const DEFAULT_ENV=()=>Object.fromEntries(['SystemRoot','WINDIR','ComSpec','ProgramData','PATH','PATHEXT','TEMP','TMP','USERPROFILE','HOME','USER','LOGNAME','LANG','LC_ALL','SSH_AUTH_SOCK'].filter(k=>typeof process.env[k]==='string').map(k=>[k,process.env[k]]));
 function windowsToLinux(value){if(!/^[A-Za-z]:[\\/]/.test(value))fail('ssh_linux_client_namespace_required');return '/mnt/'+value[0].toLowerCase()+'/'+value.slice(3).replaceAll('\\','/');}
@@ -89,9 +91,10 @@ export function createMultiplexHost({platform=process.platform,cwd=process.cwd()
   close:(profile,proof,master)=>helper('close',profile,{proof,master}),
   observeClosed:(profile,proof,master)=>helper('closed',profile,{proof,master}),
   cleanup:(profile,proof)=>helper('cleanup',profile,{proof}),
-  async workspace(profile,proof,command){
+  async workspace(profile,proof,command,{timeout=workspaceCommandTimeout}={}){
    const argv=multiplexArgs(multiplexProfile(profile),proof.socket,{command}),t=transport(profile);
-   const result=await (t.prefix.length?run(t.file,[...t.prefix,...argv],{timeout:10000,limit:32768}):run(argv[0],argv.slice(1),{timeout:10000,limit:32768}));
+   const options={timeout,limit:32768};
+   const result=await (t.prefix.length?run(t.file,[...t.prefix,...argv],options):run(argv[0],argv.slice(1),options));
    if(result.code!==0&&/exec request (?:failed|refused)|exec request[^\r\n]*(?:denied|not allowed)/i.test(result.stderr))fail('ssh_exec_unavailable');
    if(result.code!==0&&/session (?:open|request) (?:failed|refused)|administratively prohibited/i.test(result.stderr))fail('ssh_channel_refused');
    if(result.code!==0)fail('ssh_workspace_unconfirmed');
@@ -102,10 +105,10 @@ export function createMultiplexHost({platform=process.platform,cwd=process.cwd()
  };
 }
 
-export function createSshConnections({pty,sessions,now=Date.now,host=createMultiplexHost(),serviceTimeouts,sessionFactory=createTerminalSession,profileUpdateLeaseMs=30000,closeWaitMs=2000}={}){
+export function createSshConnections({pty,sessions,shellOpenings={count:0},now=Date.now,host=createMultiplexHost(),serviceTimeouts,sessionFactory=openTerminalSession,profileUpdateLeaseMs=30000,closeWaitMs=2000}={}){
  if(!Number.isInteger(closeWaitMs)||closeWaitMs<0||closeWaitMs>2000)fail('invalid_request',400);
  if(!Number.isInteger(profileUpdateLeaseMs)||profileUpdateLeaseMs<1||profileUpdateLeaseMs>60000)fail('invalid_request',400);
- const records=new Map(),opens=new Map(),profileUpdates=new Map();let closing=false,openingShells=0;
+ const records=new Map(),opens=new Map(),profileUpdates=new Map();let closing=false;
  function ref(value,extra=[]){exact(value,['connectionId','profileId','profileVersion',...extra],['connectionId',...extra.filter(k=>!['cursor','maxBytes'].includes(k))]);const r=records.get(value.connectionId);if(!r)fail('ssh_connection_not_found',404);if(value.profileId!==undefined&&(value.profileId!==r.profile.id||value.profileVersion!==r.profile.version)||value.profileVersion!==undefined&&value.profileId===undefined)fail('ssh_connection_changed');return r;}
  function view(r){const terminals=[...r.shells].filter(id=>sessions.get(id)?.state().alive&&!sessions.get(id)?.state().closed),service=r.service?.shared?.view()||r.service?.session?.serviceState();return {schemaVersion:2,connectionId:r.id,loginRequestId:r.loginRequestId,profileId:r.profile.id,profileVersion:r.profile.version,status:r.status,authentication:r.authentication,capabilities:{multiplex:r.status==='authenticated',...r.native&&r.status==='authenticating'?{manualHandoff:true}:{}},terminalSessionIds:terminals,serviceIds:service?.serviceActive&&service.serviceId?[service.serviceId]:[],revision:r.revision,...r.status==='unavailable'&&r.bytes>0?{retainedAuthOutput:true}:{},...r.closeRequested?{closed:r.closeProof===true}:{},...r.error?{error:{code:r.error}}:{}};}
  function lost(r,code='ssh_master_unavailable'){
@@ -172,6 +175,7 @@ export function createSshConnections({pty,sessions,now=Date.now,host=createMulti
  async function confirm(value){const r=ref(value);if(r.status==='authenticated')return state(value);if(r.status!=='authenticating'||!r.alive||!r.native&&!r.master)fail('ssh_authentication_unconfirmed');if(r.confirming)return r.confirming;const revision=r.revision;r.confirming=(async()=>{const proof=await checkTransport(r);if(closing||r.closeRequested||r.status!=='authenticating'||r.revision!==revision||!r.alive)fail('ssh_connection_changed');if(!r.native)r.proof={...r.proof,...proof};r.status='authenticated';r.authentication='verified';r.revision++;r.ring=[];r.bytes=0;r.inputRequests.clear();return view(r);})();try{return await r.confirming;}finally{r.confirming=null;}}
  const loginCodes=new Set(['ssh_connection_changed','ssh_authentication_unconfirmed','ssh_master_identity_changed','ssh_master_unavailable','ssh_control_identity_changed','ssh_control_unavailable','ssh_control_timeout','ssh_control_output_limit','ssh_channel_unavailable','ssh_client_unavailable','ssh_invalid_profile','ssh_route_requires_review','ssh_multiplex_unsupported','ssh_linux_client_namespace_required','ssh_native_key_path_required','ssh_remote_terminal_unavailable','terminal_unavailable','terminal_start_failed','terminal_session_limit','terminal_service_active']);
  loginCodes.add('ssh_windows_client_unavailable');
+ loginCodes.add('terminal_runtime_path_too_long');
  const loginCode=error=>loginCodes.has(error?.code)?error.code:({session_limit:'terminal_session_limit',spawn_failed:'terminal_start_failed',service_active:'terminal_service_active'})[error?.code]||'terminal_unavailable';
  function loginView(r){const active=['authenticating','authenticated'].includes(r.status)&&!r.closeRequested,login=active?r.loginState||{status:'waiting_authentication'}:{status:'failed',code:r.closeRequested||r.status==='closed'?'ssh_connection_changed':loginCode({code:r.error})};return {connection:view(r),login:{...login}};}
  // Pure observation of the original transaction, including a late ACK outcome.
@@ -214,11 +218,12 @@ export function createSshConnections({pty,sessions,now=Date.now,host=createMulti
  function authResize(value){const r=ref(value,['cols','rows']);if(r.status!=='authenticating'||!r.alive)fail('ssh_authentication_not_pending');if(!Number.isInteger(value.cols)||value.cols<10||value.cols>500||!Number.isInteger(value.rows)||value.rows<2||value.rows>300)fail('invalid_size',400);r.terminal.resize(value.cols,value.rows);return {connectionId:r.id,resized:true};}
  async function channelSession(r,options,command){
   const plan={kind:'ssh',mode:r.profile.mode||'interactive',name:options.privateServiceChannel?'Private SSH service':'SSH terminal'};
-  if(!r.native)return sessionFactory({pty,...options,useConptyDll:process.platform==='win32',plan:{...plan,launch:host.slaveLaunch(r.profile,r.proof,command)},now,serviceTimeouts});
+  const assertCurrent=()=>{if(closing||r.status!=='authenticated')fail('ssh_connection_changed');};
+  if(!r.native)return sessionFactory({pty,...options,useConptyDll:process.platform==='win32',plan:{...plan,launch:host.slaveLaunch(r.profile,r.proof,command)},now,serviceTimeouts},assertCurrent);
   const channel=await r.native.openChannel(command);
   try{
    if(closing||r.status!=='authenticated')fail('ssh_connection_changed');
-   return sessionFactory({pty:{spawn:()=>channel},...options,plan:{...plan,launch:{file:r.proof.file,cwd:r.proof.cwd,args:[]}},now,serviceTimeouts});
+   return await sessionFactory({pty:{spawn:()=>channel},...options,plan:{...plan,launch:{file:r.proof.file,cwd:r.proof.cwd,args:[]}},now,serviceTimeouts},assertCurrent);
   }catch(error){channel.kill();throw error;}
  }
  async function openShell(value,{assertCurrent=()=>{}}={}){const r=ref(value,['requestId']),requestId=value.requestId;assertCurrent();if(!id(requestId))fail('invalid_request',400);if(r.shellRequests.has(requestId))return r.shellRequests.get(requestId);const promise=(async()=>{
@@ -227,47 +232,59 @@ export function createSshConnections({pty,sessions,now=Date.now,host=createMulti
     throw error;
    }
    assertCurrent();
-    if(openingShells+[...sessions.values()].filter(s=>s.state().alive&&!s.state().closed).length>=4){
+    if(shellOpenings.count+[...sessions.values()].filter(s=>s.state().alive&&!s.state().closed).length>=4){
      // No channel creation was dispatched. The same login can continue after
      // the user frees a slot. Keep the original receipt once dispatch begins.
      r.shellRequests.delete(requestId);fail('session_limit');
     }
-   openingShells++;let session;
+   shellOpenings.count++;let session;
    try{
     session=await channelSession(r,{connectionId:r.id});assertCurrent();
     if(r.status!=='authenticated'||closing)fail('ssh_connection_changed');
     const shell=session.state();sessions.set(shell.id,session);r.shells.add(shell.id);r.revision++;return shell;
-   }catch(error){session?.dispose();throw error;}finally{openingShells--;}
+   }catch(error){session?.dispose();throw error;}finally{shellOpenings.count--;}
    })();r.shellRequests.set(requestId,promise);return promise;}
  function managedShell(value,operation){
   const {connectionId,profileId,profileVersion,...request}=value,r=ref({connectionId,...operation!=='close'?{profileId,profileVersion}:{}});
   r.managedShells??=managedSshShells({now,verified:()=>verified(r),createSession:()=>channelSession(r,{connectionId:r.id})});
   return r.managedShells[operation](request);
  }
- async function runWorkspace(r,{command,decode}){
+ async function runWorkspace(r,{command,decode},{directoryProbe=false}={}){
   const generation=r.generation;
   const check=()=>{if(closing||generation!==r.generation||r.closeRequested||r.status!=='authenticated'||r.profileUpdate)fail('ssh_connection_changed');};
-  await verified(r);
-  check();
+  async function verifyWorkspace(){
+   try{await verified(r);}catch(error){
+    if(!directoryProbe||!controlTimedOut(error))throw error;
+    // A timeout is inconclusive. Renew only the proof on the same connection.
+    check();
+    await verified(r);
+   }
+   check();
+  }
+  const timeout=directoryProbe?workspaceProbeTimeout:workspaceCommandTimeout;
+  await verifyWorkspace();
   let output;
   if(r.native){
    const channel=await r.native.openChannel(command,{pty:false,check});
    output=await new Promise((resolve,reject)=>{
     let collected='';
-    const timer=setTimeout(()=>abort(),10000);
-    function abort(){clearTimeout(timer);try{channel.kill();}catch{}reject(new TerminalFault('ssh_workspace_unconfirmed',409));}
+    const timer=setTimeout(()=>abort(directoryProbe?'ssh_workspace_timeout':'ssh_workspace_unconfirmed'),timeout);
+    function abort(code='ssh_workspace_unconfirmed'){clearTimeout(timer);reject(new TerminalFault(code,409));try{channel.kill();}catch{}}
     channel.onData(data=>{collected+=data;if(Buffer.byteLength(collected)>32768)abort();});
     channel.onExit(event=>{clearTimeout(timer);if(event.exitCode===0)resolve(collected);else abort();});
    });
-  }else output=await host.workspace(r.profile,r.proof,command);
-  await verified(r);
-  check();
+  }else{
+   try{output=await host.workspace(r.profile,r.proof,command,{timeout});}
+   catch(error){if(directoryProbe&&controlTimedOut(error))fail('ssh_workspace_timeout',409);throw error;}
+  }
+  await verifyWorkspace();
   return decode(output);
  }
  function workspace(value){
-  exact(value,['connectionId','profileId','profileVersion','mode','directory','expected'],['connectionId','profileId','profileVersion','mode']);
+  exact(value,['connectionId','profileId','profileVersion','mode','directory','expected','expectedService'],['connectionId','profileId','profileVersion','mode']);
   const {connectionId,profileId,profileVersion,...options}=value;
-  return runWorkspace(ref({connectionId,profileId,profileVersion}),workspaceProbeCommand(options));
+  const record=ref({connectionId,profileId,profileVersion});
+  return runWorkspace(record,workspaceProbeCommand(options,profileId,record.profile.serviceEnvironment?.python),{directoryProbe:true});
  }
  function runWorkspaceCommand(value){
   exact(value,['connectionId','profileId','profileVersion','root','cwd','identity','mode','args']);
@@ -327,7 +344,7 @@ export function createSshConnections({pty,sessions,now=Date.now,host=createMulti
   for(const id of r.shells){sessions.get(id)?.dispose();sessions.delete(id);}r.managedShells?.closeAll();r.service?.session?.dispose();
   const operation=(async()=>{
    try{if(r.master&&r.proof)r.closeExitProven=(await host.close(r.profile,r.proof,r.master))?.closed!==false;else if(!r.terminal)r.closeExitProven=true;}catch{r.closeExitProven=false;}
-   try{if(r.alive)r.terminal?.kill();}catch{}if(r.exit)await Promise.race([r.exit,wait(closeWaitMs)]);
+   try{if(r.alive&&r.terminal)terminateOwnedPty(r.terminal,process.platform==='win32');}catch{}if(r.exit)await Promise.race([r.exit,wait(closeWaitMs)]);
    await observeClose(r);if(r.closeProof&&r.proof&&!r.native){try{await host.cleanup(r.profile,r.proof);r.cleanupPending=false;delete r.error;}catch{r.cleanupPending=true;r.closeProof=false;r.status='unavailable';r.error='ssh_close_cleanup_unconfirmed';r.revision++;}}
    return {...view(r),closed:r.closeProof===true,closedSessionIds,closedServiceIds};
   })();r.closing=operation;try{return await operation;}finally{if(r.closing===operation)r.closing=null;}

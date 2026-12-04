@@ -69,11 +69,11 @@
     margin: var(--space-2) 0 0;
   }
 
-  .resource-workspace-review :is(dt,.button) {
+  .resource-workspace-review dt {
     overflow-wrap: anywhere;
   }
 
-  .resource-workspace-review .button {
+  .resource-workspace-review .aml-button {
     white-space: normal;
     text-align: start;
   }

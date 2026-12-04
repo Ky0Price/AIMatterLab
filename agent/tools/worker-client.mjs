@@ -1,11 +1,13 @@
+import {PROVIDERS} from '../providers/contracts.mjs';
 /** Provider-scoped MCP composition over the compute transport; no implicit project grants. */
 import http from 'node:http';
+import {validDshToolCallId} from '../../contracts/compute/run-operation-receipt.mjs';
 import {WorkerClient as ComputeWorkerClient} from '../../backend/main/compute/worker.mjs';
 import {environmentApiFailure} from '../../backend/main/compute/environment-api-read.mjs';
 import {McpProviderScopes,providerContext} from './provider-scope.mjs';
 import {toolFailure,toolValueResult,validToolCall,validRpcRequest,validToolResponse} from './tool-failure.mjs';
 export class WorkerClient extends ComputeWorkerClient{
- constructor(options={}){super({...options,providerScopes:new McpProviderScopes()});this.providerContexts=new Map();this.runToolScope=(_scope,run)=>run();}
+ constructor({userInterfaceGuide,...options}={}){super({...options,providerScopes:new McpProviderScopes()});this.userInterfaceGuide=userInterfaceGuide;this.providerContexts=new Map();this.runToolScope=(_scope,run)=>run();}
 setToolScope(run){this.runToolScope=run;}
 setAuthoringGuard(guard){this.authoringGuard=guard;}
 setResourceUseGuard(guard){this.resourceUseGuard=guard;}
@@ -13,7 +15,7 @@ setLocalTools(definitions,handler){this.localDefinitions=definitions;this.localH
 setProjectSkills(skills){this.projectSkills=skills;}
 setScopedTools(definitions,handler){this.scopedDefinitions=definitions;this.scopedHandler=handler;}
 bindProviderContext(provider,context,options={}){
-  if(!['codex','kimi','qwen','deepseek','compatible'].includes(provider))throw Error('Unsupported provider');
+  if(!PROVIDERS.includes(provider))throw Error('Unsupported provider');
   const normalized=providerContext(context);this.providerContexts.set(options.sessionId??provider,{provider,context:normalized});
   if(!this.connection)return {context:normalized,epoch:null,changed:true,rotated:false};
   this.providerScopes.bind(this.connection);return this.providerScopes.bindContext(provider,normalized,options);
@@ -58,11 +60,13 @@ async prepareToolProxy(connection){
     if(body?.method==='tools/call'&&!validRpcRequest(body)){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({jsonrpc:'2.0',id:typeof body.id==='string'||Number.isSafeInteger(body.id)?body.id:null,error:{code:-32600,message:'Tool calls require a JSON-RPC 2.0 request with a string or integer id'}}));return;}
     if(body?.method==='tools/call'&&!validToolCall(body))throw Error('Invalid tool request: provide a tool name and an arguments object');
     const projectSkill=scope.localReaders&&this.projectSkills?.owns(body?.params?.name);
-    if(body?.method==='tools/call'&&!projectSkill&&scope.provider&&this.resourceUseGuard){
+    const interfaceLookup=body?.method==='tools/call'&&body.params.name===this.userInterfaceGuide?.definition.name;
+    if(interfaceLookup&&(!scope.localReaders||!scope.threadId)){reject(403);return;}
+    if(body?.method==='tools/call'&&!projectSkill&&!interfaceLookup&&scope.provider&&this.resourceUseGuard){
      let allowed=false;try{allowed=await this.resourceUseGuard(scope.provider,scope,body.params.name)===true;}catch{}
      if(!allowed){reject(403);return;}fresh();
     }
-    authoringToken=body?.method==='tools/call'&&!projectSkill?await this.authoringGuard?.before(body.params?.name,body.params?.arguments||{},scope.provider,scope):null;
+    authoringToken=body?.method==='tools/call'&&!projectSkill&&!interfaceLookup?await this.authoringGuard?.before(body.params?.name,body.params?.arguments||{},scope.provider,scope):null;
     fresh();
     let response;
     const independent=this.identity?.version===3&&typeof this.identity.connectionId==='string';
@@ -77,13 +81,17 @@ async prepareToolProxy(connection){
      res.once('close',close);
      try{
       if(res.destroyed)close();
-      const value=await handler(body.params.name,body.params.arguments||{},scope,{signal:controller.signal});
+      const toolCallId=body.params._meta?.studioToolCallId;
+      const value=await handler(body.params.name,body.params.arguments||{},scope,{signal:controller.signal,...validDshToolCallId(toolCallId)?{toolCallId}:{}});
       dispatched=true;
       return toolValueResult(value);
      }finally{res.off('close',close);}
     };
     const failure=e=>body.params.name==='inspect_environment_api'?toolValueResult(environmentApiFailure(e,{dispatched})):toolFailure(e,{dispatched,toolName:body.params.name});
-    if(body?.method==='tools/call'&&projectSkill){response={status:200,data:{jsonrpc:'2.0',id:body.id,result:await localCall(this.projectSkills.call.bind(this.projectSkills))}};}else if(independent&&['initialize','ping','resources/list','resources/templates/list'].includes(body?.method)){
+    if(interfaceLookup){
+     const result=toolValueResult(this.userInterfaceGuide.lookup(body.params.arguments||{}));
+     response={status:200,data:{jsonrpc:'2.0',id:body.id,result}};
+    }else if(body?.method==='tools/call'&&projectSkill){response={status:200,data:{jsonrpc:'2.0',id:body.id,result:await localCall(this.projectSkills.call.bind(this.projectSkills))}};}else if(independent&&['initialize','ping','resources/list','resources/templates/list'].includes(body?.method)){
      const result=body.method==='initialize'?{protocolVersion:'2024-11-05',capabilities:{tools:{listChanged:false}},serverInfo:{name:'aimatterlab',version:'1.0.0'}}:body.method==='resources/list'?{resources:[]}:body.method==='resources/templates/list'?{resourceTemplates:[]}:{};
      response={status:200,data:{jsonrpc:'2.0',id:body.id,result}};
     }else if(independent&&body?.method==='tools/list'){
@@ -99,9 +107,14 @@ async prepareToolProxy(connection){
     else{fresh();const payload=body?JSON.stringify(body):undefined;dispatched=true;const upstream=await fetch(this.upstream+'/mcp',{method:req.method,headers:{Authorization:'Bearer '+this.connection.tokens.mcp,'Content-Type':'application/json'},body:payload,signal:AbortSignal.timeout(245000)});const text=await upstream.text();response={status:upstream.status,data:text?JSON.parse(text):null};}
     fresh();
     if(body?.method==='tools/call'&&(response.status!==200||!validToolResponse(response.data,body.id)))throw Error('Tool service returned an unconfirmed response; inspect the existing workflow before continuing');
-    if(body?.method==='tools/call'&&!projectSkill)await this.authoringGuard?.after(authoringToken,response.data?.result);
+    if(body?.method==='tools/call'&&!projectSkill&&!interfaceLookup)await this.authoringGuard?.after(authoringToken,response.data?.result);
     if(body?.method==='tools/list'&&response.data?.result?.tools){const independent=this.identity?.version===3&&typeof this.identity.connectionId==='string',local=(this.localDefinitions||[]).filter(tool=>independent||this.identity?.kind!=='ssh'||!['list_shared_terminals','read_shared_terminal','write_shared_terminal'].includes(tool.name));response.data.result.tools.push(...local,...(scope.localReaders?this.scopedDefinitions||[]:[]));if(this.authoringGuard?.filterTools)response.data.result.tools=await this.authoringGuard.filterTools(response.data.result.tools,scope.provider,scope);}
     if(body?.method==='tools/list'&&scope.localReaders&&response.data?.result?.tools)response.data.result.tools.push(...(this.projectSkills?.tools()||[]));
+    if(body?.method==='tools/list'&&this.userInterfaceGuide&&response.data?.result?.tools){
+     const definition=this.userInterfaceGuide.definition;
+     const tools=response.data.result.tools.filter(tool=>tool.name!==definition.name);
+     response.data.result.tools=scope.localReaders?[...tools,definition]:tools;
+    }
     fresh();
     res.writeHead(response.status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(response.data===null?'':JSON.stringify(response.data));
    });}catch(e){this.authoringGuard?.cancel?.(authoringToken);if(e.staleProviderScope||scope.checkCurrent()!==true){reject(403);}else if(body?.method==='tools/call'&&body.id!==undefined){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({jsonrpc:'2.0',id:body.id,result:body.params?.name==='inspect_environment_api'?toolValueResult(environmentApiFailure(e,{dispatched})):toolFailure(e,{dispatched,toolName:body.params?.name})}));}else{reject(502,{error:e.message});}}
