@@ -8,7 +8,9 @@ Select the installed distribution and saved service root. Prefer an existing ded
 
 ## Worker 0.14.0 compatibility
 
-多台桌面共用工作区时，请先升级所有需要访问它的 0.3.1 桌面，再从其中一台连接集群，核对原登记并优先升级作业服务。新版桌面可以接入原 0.13.0 服务，但旧服务无法保证只有一个服务更新工作区任务。作业服务升级到 0.14.0 后，仍使用 0.3.1 的桌面将无法通过该服务查询或管理作业。若发现多个旧服务仍有写权，工作区将显示待迁移，并保留原记录。
+多台桌面共用工作区时，请先把需要访问它的 0.3.1 桌面升级到 0.3.2 或以上，再连接集群、核对原工作区并升级作业服务。0.3.2 可以接入原作业服务 0.13.0。远端升级到 0.14.0 后，0.3.1 桌面将无法通过该服务查询或管理作业。如果多个旧服务的写权尚未核实，工作区会保留在待迁移状态。
+
+If several desktops share a workspace, update each 0.3.1 desktop that needs access to 0.3.2 or later before connecting to the cluster and upgrading the job service. AIMatterLab 0.3.2 can still connect to the original 0.13.0 service. Once the service is upgraded to 0.14.0, a 0.3.1 desktop cannot query or manage its jobs. A workspace remains pending migration when write access by several old services cannot be verified.
 
 ## Authenticated and hosted SSH resources
 

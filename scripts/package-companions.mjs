@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {appPayloadName,appPayloadSigningPayload,fileDigest,readSignedRelease,setupName,signingPayload,workerNoticeSigningPayload} from '../desktop/platform/update-release.mjs';
 import {appOwnershipPath,createAppPayload,parseAppInventory,readAppPayload,runtimeMarkerPath} from '../desktop/platform/app-payload.mjs';
 import {releaseSignature} from './sign-windows-setup.mjs';
+import {readWorkerCompatibility} from './worker-compatibility-notice.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const metadata=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
@@ -32,10 +33,7 @@ fs.writeFileSync(payload,signingPayload(info));
 info.signature=releaseSignature('Manifest',payload);
 const appDir=path.join(release,unpacked), abiMarker=path.join(appDir,runtimeMarkerPath);
 // The update panel and the Agent's bundled connection guide use the same release note.
-const workerMetadata=fs.readFileSync(path.join(appDir,'resources/app.asar.unpacked/worker/pyproject.toml'),'utf8');
-const workerVersion=workerMetadata.match(/^version\s*=\s*"([\d.]+)"/m)?.[1];
-const serviceGuide=fs.readFileSync(path.join(appDir,'resources/studio-skills/studio-compute-workflow/references/job-service-connection.md'),'utf8').replaceAll('\r\n','\n');
-const notice=serviceGuide.split('## Worker '+workerVersion+' compatibility\n\n')[1]?.split('\n')[0];
+const notice=readWorkerCompatibility(path.join(appDir,'resources'))?.zh;
 if(notice){
   info.workerCompatibility=notice;
   const noticePath=path.join(root,'.studio','installer',metadata.version+'-worker-compatibility.payload');

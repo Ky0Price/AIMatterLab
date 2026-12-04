@@ -29,6 +29,16 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
 
 !ifndef BUILD_UNINSTALLER
   Var workspaceRestartDir
+  !include "${PROJECT_DIR}\.studio\installer\${VERSION}-worker-compatibility.nsh"
+
+  !macro confirmWorkerCompatibility
+    !ifdef STUDIO_WORKER_COMPATIBILITY_NOTICE
+      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$(WorkerCompatibility)" IDOK +3
+      SetErrorLevel 2
+      Abort
+      SetErrorLevel 0
+    !endif
+  !macroend
 !endif
 
 !macro customHeader
@@ -85,6 +95,9 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
         Abort
       ${EndIf}
       StrCpy $INSTDIR "$R3"
+      ; The 0.3.1 updater does not display the signed compatibility field.
+      ; The old desktop stays open while the user reads this notice.
+      !insertmacro confirmWorkerCompatibility
       ; Detect another registered workspace before asking the desktop to close.
       ReadRegStr $R2 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
       ${If} $R2 != ""
@@ -127,6 +140,9 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
       SetSilent normal
       SetAutoClose true
     ${Else}
+      ${If} ${FileExists} "$INSTDIR\.aimatterlab-workspace"
+        !insertmacro confirmWorkerCompatibility
+      ${EndIf}
       !insertmacro workspaceFiles Install
     ${EndIf}
   ${EndIf}
@@ -146,6 +162,9 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
     ${EndIf}
   FunctionEnd
   Function WorkspaceSelected
+    ${If} ${FileExists} "$INSTDIR\.aimatterlab-workspace"
+      !insertmacro confirmWorkerCompatibility
+    ${EndIf}
     !insertmacro workspaceFiles Install
   FunctionEnd
 !macroend

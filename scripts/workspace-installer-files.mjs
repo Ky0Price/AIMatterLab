@@ -4,6 +4,7 @@ import path from 'node:path';
 import {appOwnershipPath,appPathKind,formatAppInventory,parseAppInventory,runtimeMarkerPath} from '../desktop/platform/app-payload.mjs';
 import {fileDigest} from '../desktop/platform/update-release.mjs';
 import {verifyBundledGuidance} from './check-bundled-guidance.mjs';
+import {installerNoticeSource,readWorkerCompatibility} from './worker-compatibility-notice.mjs';
 
 // The uninstaller embeds this list. Workspace files are never removal inputs.
 export function workspaceManifest(appDir) {
@@ -54,7 +55,7 @@ export async function runtimeAbiVersion({appDir,electronExe,profile,configuratio
   return hash.digest('hex');
 }
 
-async function stageLayeredFiles({appOutDir,packager,arch}) {
+async function stageLayeredFiles({appOutDir,packager,arch}, noticeFile) {
   const {config,projectDir} = packager;
   const dist = path.resolve(projectDir,config.electronDist || 'node_modules/electron/dist');
   const electronExe = path.join(dist,'electron.exe');
@@ -74,6 +75,8 @@ async function stageLayeredFiles({appOutDir,packager,arch}) {
     nsis:config.nsis??{}};
   const configurationFiles = [config.nsis?.include, 'build/workspace-files.ps1',config.win?.icon,
     'desktop/entry.mjs','desktop/platform/layered-update.mjs'].filter(Boolean).map(name=>[name,path.resolve(projectDir,name)]);
+  // An older installed runtime must use the installer if it has never shown this notice.
+  if (noticeFile) configurationFiles.push(['worker-compatibility-notice',noticeFile]);
   const version = await runtimeAbiVersion({appDir:appOutDir,electronExe,profile,configurationFiles});
   const inventory = mutableInventory(workspaceManifest(appOutDir));
   fs.writeFileSync(path.join(appOutDir,appOwnershipPath),formatAppInventory(inventory));
@@ -88,8 +91,11 @@ export default async function afterPack({electronPlatformName,appOutDir,packager
   fs.rmSync(path.join(appOutDir, 'debug.log'), {force:true});
   const guidance = await verifyBundledGuidance({appOutDir,projectDir:packager.projectDir});
   console.log('Verified packaged AIMatterLab guidance: '+JSON.stringify(guidance));
-  await stageLayeredFiles({appOutDir,packager,arch});
   const directory = path.join(packager.projectDir, '.studio', 'installer');
   fs.mkdirSync(directory,{recursive:true});
+  const notice = readWorkerCompatibility(path.join(appOutDir,'resources'));
+  const noticeFile = path.join(directory,packager.appInfo.version+'-worker-compatibility.nsh');
+  fs.writeFileSync(noticeFile,installerNoticeSource(notice));
+  await stageLayeredFiles({appOutDir,packager,arch}, notice ? noticeFile : undefined);
   fs.writeFileSync(path.join(directory,packager.appInfo.version+'-win.files'),workspaceManifest(appOutDir));
 }
