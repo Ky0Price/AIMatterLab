@@ -17,6 +17,8 @@ Use `lookup_user_interface_guide` for step-by-step interface directions, button 
 
 For Materials Project credentials use **设置 → 数据源**. For provider settings, appearance, language, workspace layout and desktop update status use the corresponding **设置** category. **搜索与命令** locates pages, tools, chats and jobs.
 
+To replay setup in the current workspace, open **设置 → 开发者选项 → 重置界面偏好和新手引导**. **取消** preserves the settings draft. **确认重置** discards unsaved settings edits, restores the default theme, language, fonts and panel layout, clears the SSH walkthrough and opens the welcome page in the same window. Saved accounts, SSH connections, project authorizations, conversations and job records are retained.
+
 ## Find the status of a tool
 
 1. **Source listed.** For a release-only question, use the local inventory on `software.catalog` and the advertised bundled references. The inventory records a reviewed revision and integration status. Read the linked upstream guide when external sources are in scope. The matching native engine, when advertised, has its own contract.

@@ -2,7 +2,7 @@
 
 AIMatterLab 是基于 GPU Sampling Studio 的科学计算桌面工作台。用户与 Agent 共同编写可检查的输入，在明确选择的计算环境中执行，并从作业记录回看结果。除了已有的 PyDyn、GPUMD、pyGAS、NEP 和 HotPP 工作流，第三方开发者也可以通过版本化工具包扩展工作台。
 
-[更新日志](CHANGELOG.md) · [0.3.0 变更与验证记录](docs/releases/aimatterlab-0.3.0.md) · [软件规范](docs/software-specification.md) · [代码架构](docs/architecture.md) · [项目开发规范](docs/development/README.md) · [第三方开发者接入](developer/README.md)
+[更新日志](CHANGELOG.md) · [0.3.1 变更与验证记录](docs/releases/aimatterlab-0.3.1.md) · [软件规范](docs/software-specification.md) · [代码架构](docs/architecture.md) · [项目开发规范](docs/development/README.md) · [第三方开发者接入](developer/README.md)
 
 要安装 GPU-Sampling、pyGAS、PyDyn、TorchNEP、HotPP 或 HotHam，可以在「工具与资源 → 第三方工具包 → 随版本收录的源码仓库」复制克隆命令，再按工具仓库提供的说明安装。源码和桌面版都随附这份[工具仓库清单](installation/tool-sources.json)。
 
@@ -12,7 +12,7 @@ HotHam 的交付入口为 `aimlab-tools/SKILL.md`。安装与文档测试已有�
 
 ## 启动
 
-0.3.0 改进长会话与作业目录的读取，保留旧工作区的记录归属，并补齐集群草稿重放、输入快照和队列读取的恢复路径。[0.3.0 源码安装](INSTALL_AGENT.md) · [0.3.0 Windows 安装器](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.0)
+0.3.1 可在开发者选项中重置界面并重走新手引导。SSH 工作区误指向另一套作业服务时，可核对原登记服务并确认恢复。[0.3.1 源码安装](INSTALL_AGENT.md) · [0.3.1 Windows 安装器](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.1)
 
 首次安装时选择一个可写目录，升级时选择原工作区。完成后可从桌面快捷方式或工作区根目录的 `AIMatterLab.exe` 启动。源码放在 `sources/`，用户缓存和技能默认放在 `user-cache/`。[项目提示词和用户技能](docs/project-skill-workspace.md)
 

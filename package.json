@@ -1,7 +1,7 @@
 {
   "name": "aimatterlab",
   "productName": "AIMatterLab",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "main": "desktop/entry.mjs",
@@ -80,7 +80,7 @@
       }
     },
     "directories": {
-      "output": "release/v0.3.0"
+      "output": "release/v0.3.1"
     },
     "files": [
       "dist/**",
