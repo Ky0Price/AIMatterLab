@@ -1,8 +1,8 @@
 # 版本更新与验证
 
-## 未发布
+## 0.3.0
 
-[本次合入修复的复验记录](docs/releases/aimatterlab-verified-performance-integration.md)
+[版本发布与验证](docs/releases/aimatterlab-0.3.0.md) · [合入修复的复验记录](docs/releases/aimatterlab-verified-performance-integration.md)
 
 - 首次升级打开旧桌面数据库时，若另一连接正写入，可先读取既有记录，下次打开时再补建索引。
 - 会话通知、待核对提交、作业观察和工作目录按旧版解码结果识别历史记录中的重复归属字段。
