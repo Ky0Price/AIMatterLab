@@ -152,7 +152,7 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
           manifest = saved;
           verifiedInstaller = {sha512:saved.sha512, stat:verified};
           releaseSource = downloadSource = updateSources[0];
-          set({phase:'ready',version:saved.version,fullBytes:saved.files[0].size,detail:undefined});
+          set({phase:'ready',version:saved.version,workerCompatibility:saved.workerCompatibility,fullBytes:saved.files[0].size,detail:undefined});
           return true;
         }
       }
@@ -217,7 +217,7 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
   async function check() {
     if (state.phase === 'ready' || state.phase === 'installing') return snapshot();
     return run(async () => {
-      set({phase:'checking',step:'cache',automatic:false,detail:undefined,issues:undefined,source:undefined,
+      set({phase:'checking',step:'cache',automatic:false,detail:undefined,issues:undefined,source:undefined,workerCompatibility:undefined,
         reason:undefined,received:0,assembled:0,bytes:undefined,fullBytes:undefined,mode:undefined,version:undefined});
       feeds.clear();
       const paths = await cachePaths(workspace);
@@ -233,7 +233,7 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
           manifest = cached;
           appPayload = cached.appPayload;
           releaseSource = downloadSource = updateSources[0];
-          set({phase:'ready',mode:'app',version:cached.version,fullBytes:appPayload.size});
+          set({phase:'ready',mode:'app',version:cached.version,workerCompatibility:cached.workerCompatibility,fullBytes:appPayload.size});
           return;
         }
       }
@@ -241,6 +241,7 @@ export function createWorkspaceUpdater({workspace, currentVersion, announcement,
       if (!await latest()) return;
       const info = manifest;
       if (!newerRelease(info.version,currentVersion)) { set({phase:'current',version:info.version}); return; }
+      if(info.workerCompatibility)set({workerCompatibility:info.workerCompatibility});
       if (layered) appPayload = await layered.candidate(info).catch(() => null);
       if (appPayload) {
         set({phase:'available',version:info.version,mode:'app',bytes:appPayload.size,fullBytes:appPayload.size});

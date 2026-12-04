@@ -111,6 +111,41 @@ test('idle and finished sources receive no recurring commands and refresh is pas
   assert.deepEqual(f.state.calls.map(c => c.action), ['snapshot']);
 });
 
+test('an interrupted plan advances the matching receipt and cannot dispatch or revert via an old observation', async t => {
+  const f = fixture(t), controller = f.create();
+  const old = plan({status:'running', stateRevision:3, active:{nextCheckAt:1001, jobId:'original-job'}});
+  const tracking = {status:'interrupted', lastStatus:old.status, sourceRuntimeId:'a'.repeat(20), sourceSchema:1,
+    reason:'unsupported_tracking_contract'};
+  const lost = {...old, stateRevision:4, status:'tracking_interrupted', tracking, nextAt:null,
+    lastResult:{run:{id:scope.runId, observedAt:990}}};
+  f.state.sources = [f.source()];
+  f.state.schedules = [old];
+  await f.start(controller);
+  const current = () => controller.snapshot().sources[0].schedules[0];
+  for (const unverified of [{...lost,stateRevision:3}, {...lost,scope:{...scope,projectId:'different'}}, {...lost,tracking:null}]) {
+    f.state.schedules = [unverified];
+    await controller.refresh('origin');
+    assert.deepEqual(current(),old);
+  }
+  f.state.schedules = [lost];
+  await controller.refresh('origin');
+  assert.deepEqual(current(),lost);
+  f.state.calls.length = 0;
+  f.state.clock = 1010;
+  await controller.pump();
+  await assert.rejects(controller.stop(request), /managed_schedule_tracking_interrupted/);
+  await assert.rejects(controller.stop(request,scoped(async()=>assert.fail('No stop may be sent'))), /managed_schedule_tracking_interrupted/);
+  await assert.rejects(controller.upsert({...request,scope,kind:'poll'}), /managed_schedule_tracking_interrupted/);
+  assert.deepEqual(f.state.calls,[]);
+  const detail = await controller.status(request);
+  assert.deepEqual({...detail,history:undefined,connected:undefined},{...lost,history:undefined,connected:undefined});
+  for (const delayed of [old,{...old,stateRevision:5}]) {
+    f.state.schedules = [delayed];
+    await controller.refresh('origin');
+    assert.deepEqual(current(),lost);
+  }
+});
+
 test('upsert receipts must match the requested key and delegation as well as the owner', async t => {
   const f = fixture(t);
   f.state.sources = [f.source()];

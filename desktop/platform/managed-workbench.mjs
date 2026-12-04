@@ -19,7 +19,7 @@ function fields(value,expected) {
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==expected.length||
      expected.some(key=>!Object.hasOwn(value,key)))throw Error('invalid_managed_resource_request');
 }
-export function createManagedWorkbench({catalog,profiles,registration,terminal,projectSkills,resourceActivity,projectAccess,
+export function createManagedWorkbench({managedServices,catalog,profiles,registration,terminal,projectSkills,resourceActivity,projectAccess,
  records,workflow,agents,privateAccess,workerSource,sshTransportSource,handle,notify,dispatch,announce=()=>{},
  worker,conversationTerminals,closeSsh,assertConnectionIdle,resourceWorkspace,terminalAuthorization,developerCompute,hostedServiceReplaced,
  onConnectionLost,onConnectionReplaced,english=()=>false,resourceChoiceTitle=()=>'选择本次操作的计算资源'}) {
@@ -60,7 +60,7 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
       action==='validate'&&runIntents.permits(scope,'submit',runId,candidates,target,{sourceId,resourceId});
   }
   const resources=createManagedComputeResources({terminal,profiles,selectionCatalog:catalog,aliases:createManagedComputeAliases({projectSkills}),
-    services:createManagedComputeServices({connections:terminal.connections,registration,source:workerSource,transportSource:sshTransportSource}),
+    services:managedServices??createManagedComputeServices({connections:terminal.connections,registration,source:workerSource,transportSource:sshTransportSource}),
     resourceWorkspace,serviceRegistration:registration,terminalAuthorization,developerCompute,onConnectionLost,onConnectionReplaced,
     submitAttempts,runTurnIdentity:runIntents.turnIdentity,runChatTurnIdentity:scope=>agents.historySession?.(scope.provider,scope.threadId)?.turn?.id,
     restoreOwner:({provider,threadId})=>{
@@ -201,6 +201,7 @@ export function createManagedWorkbench({catalog,profiles,registration,terminal,p
   handle('compute.managed.publish',value=>resources.publish(value));
   handle('compute.managed.configureService',value=>resources.configureService(value));
   handle('compute.managed.serviceStatus',value=>resources.serviceStatus(value));
+  handle('compute.managed.reviewServiceUpdate',value=>resources.reviewServiceUpdate(value));
   handle('compute.managed.updateService',async value=>{
     assertConnectionIdle?.(value);
     const updated=await resources.updateService(value);

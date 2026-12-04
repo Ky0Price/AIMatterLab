@@ -3,7 +3,7 @@ import {schedulerInspectionCapability} from '../../../contracts/compute/schedule
 import {isDeepStrictEqual as equal} from 'node:util';
 import {validTaskWorkerSource, stableSshWorkerBinding} from '../../../contracts/compute/task-worker-binding.mjs';
 import {normalizeSshServiceHealth,verifiedLiveSshServiceHealth} from './ssh-connection-service.mjs';
-import {matchesOfflineSshService,sameRegistrationIdentity} from './ssh-service-registration.mjs';
+import {hasRegisteredOfflineEndpoint,matchesOfflineSshService,sameRegistrationIdentity} from './ssh-service-registration.mjs';
 import {compareWorkerPackageVersions,prepareSshServiceResourcesAsync} from './ssh-service-resources.mjs';
 import {sshSourceId,wslSourceId} from './worker-service-version.mjs';
 import {WorkerClient} from './worker.mjs';
@@ -37,7 +37,7 @@ export function createManagedComputeServices({connections,registration,source,tr
   return {status,remoteRuntimeId,remoteManifestSha256,bundledRuntimeId:expected.expected_runtime_id,bundledManifestSha256:expected.runtime_manifest_sha256,
    jobRecordsCompatible:canReadBundledJobFormat(health),...release?{release}:{}};
  }
- async function ssh(resource,profile,assertCurrent,{configure=false,repairMaintenance=false,upgrade,existingOnly=false}={}){
+ async function ssh(resource,profile,assertCurrent,{configure=false,repairMaintenance=false,upgrade,existingOnly=false,resumeOriginal}={}){
   const ref={connectionId:resource.connectionId},profileRef={profileId:profile.id,profileVersion:profile.version},requestBase={...ref,...profileRef};
   const identityOptions={includeIdentityGeneration:true};
   const initial=configure?registration.read(profileRef,identityOptions):null;
@@ -55,8 +55,13 @@ export function createManagedComputeServices({connections,registration,source,tr
   if(discovery?.status!=='new'&&discovery?.namespace&&discovery.namespace!==namespace)fail('ssh_service_registration_identity_changed');
   const recorded=repair||saved;
   const offlineOriginal=matchesOfflineSshService(discovery,namespace,workspace?.hostIdentity,recorded);
-  if(discovery?.status==='offline'&&!offlineOriginal)fail(recorded?'ssh_service_registration_identity_changed':'ssh_service_existing_offline');
-  const observed=discovery?.status==='existing'?discovery:null;
+  if(recorded&&hasRegisteredOfflineEndpoint(discovery,namespace)&&
+     (discovery.port!==recorded.port||discovery.runtimeId!==recorded.runtimeId))fail('ssh_service_registration_identity_changed');
+  const restoreOriginal=first&&!recorded&&hasRegisteredOfflineEndpoint(discovery,namespace);
+  if(discovery?.status==='offline'&&!offlineOriginal&&!restoreOriginal)fail(recorded?'ssh_service_registration_identity_changed':'ssh_service_existing_offline');
+  const observed=discovery?.status==='existing'||restoreOriginal?discovery:null;
+  if(resumeOriginal&&(!saved||saved.runtimeId!==resumeOriginal.runtimeId||!sameRepairTarget(saved,resumeOriginal)||
+     observed&&observed.runtimeId!==resumeOriginal.runtimeId))fail('managed_compute_service_changed');
   if(saved&&observed&&(saved.root!==observed.root||saved.port!==observed.port||!equal(saved.hostIdentity,workspace.hostIdentity)))fail('ssh_service_registration_identity_changed');
   const adopt=!!observed&&!upgrade&&(first||saved?.runtimeId!==observed.runtimeId);
   const repairCached=!upgrade&&saved&&repairMaintenance&&(!discovery||offlineOriginal)&&equal(saved.hostIdentity,workspace?.hostIdentity);
@@ -109,7 +114,7 @@ export function createManagedComputeServices({connections,registration,source,tr
    let openError=null;
    try{
     await connections.openService({...requestBase,requestId:uuid()},
-     {...bootstrap,...adopt?{reuseOnly:true}:saved&&!upgrade?{reuseOnly:true,startCached:true}:{},...profile.serviceEnvironment?{serviceEnvironment:profile.serviceEnvironment}:{}},{conversationChannel:true});
+     {...bootstrap,...upgrade?{updateReview:upgrade.updateReview}:{},...adopt?{reuseOnly:true,...restoreOriginal?{startCached:true}:{}}:saved&&!upgrade?{reuseOnly:true,startCached:!resumeOriginal}:{},...profile.serviceEnvironment?{serviceEnvironment:profile.serviceEnvironment}:{}},{conversationChannel:true});
    }catch(error){
     if(!repairCached||!repairableFailureCodes.has(error?.message))throw error;
     openError=error;
@@ -126,7 +131,7 @@ export function createManagedComputeServices({connections,registration,source,tr
     repairedConfigured=true;
    }
   }
-  if(view.status==='failed'&&view.serviceActive===false&&['job_format_requires_finished_tasks','worker_protocol_incompatible'].includes(view.error?.code))fail(view.error.code);
+  if(view.status==='failed'&&view.serviceActive===false&&['worker_start_failed','service_update_review_changed','service_update_inventory_unavailable','job_format_requires_finished_tasks','worker_protocol_incompatible'].includes(view.error?.code))fail(view.error.code);
   if(view.status!=='connected'||view.serviceActive!==true||view.channelKind!=='private'||!serviceId(view.serviceId))fail('managed_compute_private_service_unavailable');
   const channelId=view.serviceId;
   const forward=(method,target,data,mcp=false,timeoutMs)=>connections.privateServiceRequest({...ref,serviceId:channelId,
@@ -137,6 +142,7 @@ export function createManagedComputeServices({connections,registration,source,tr
   const ready=normalizeSshServiceHealth(view),live=unwrap(await forward('GET',healthPath,undefined,false,10000));
   fresh();
   const health=verifiedLiveSshServiceHealth(ready,live,{mismatch:'managed_compute_service_changed',requireBridgeManifest:true});
+  if(resumeOriginal&&(health.runtimeId!==resumeOriginal.runtimeId||!sameRepairTarget(health,resumeOriginal)))fail('managed_compute_service_changed');
   if(workspace?.hostIdentity&&!equal(workspace.hostIdentity,health.hostIdentity))fail('ssh_service_registration_identity_changed');
   if(discovery?.root&&(health.root!==discovery.root||health.runtime!==health.root+'/runtimes/'+health.runtimeId)||
      observed&&(health.port!==observed.port||!upgrade&&health.runtimeId!==observed.runtimeId))fail('ssh_service_registration_identity_changed');
@@ -201,7 +207,26 @@ export function createManagedComputeServices({connections,registration,source,tr
    }};
   }catch(error){client.close();throw error;}
  }
- return {ssh,wsl,comparison};
+ async function activateMigration({ref,profile,workspace,targetRoot,targetRuntimeId,retiredRoots,guard}) {
+  guard();
+  const live=await connections.serviceState({connectionId:ref.connectionId});guard();
+  if(!exactConnection(ref,live))fail('managed_compute_service_changed');
+  if(live.serviceActive){
+   const health=normalizeSshServiceHealth(live);
+   if(!equal(health.hostIdentity,workspace.hostIdentity))fail('managed_compute_service_changed');
+   if(retiredRoots.includes(health.root)){
+    if(!serviceId(live.serviceId))fail('managed_compute_service_changed');
+    const closed=await connections.closeService({connectionId:ref.connectionId,serviceId:live.serviceId});guard();
+    if(closed.serviceActive!==false)fail('terminal_service_unknown');
+   }else if(health.root!==targetRoot||health.runtimeId!==targetRuntimeId)fail('managed_compute_service_changed');
+  }
+  const client=await ssh({...ref,workspaceRegistration:workspace},profile,guard,{configure:true});
+  const health=await client.verify();guard();
+  if(health.root!==targetRoot||health.runtimeId!==targetRuntimeId||!equal(health.hostIdentity,workspace.hostIdentity))
+   fail('managed_compute_service_changed');
+  return client;
+ }
+ return {ssh,wsl,comparison,activateMigration};
 }
 
 export function originalBindingMatches(original,active){

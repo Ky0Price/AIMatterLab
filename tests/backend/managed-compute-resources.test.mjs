@@ -10,7 +10,7 @@ import {requestsComputeName} from '../../backend/main/compute/managed-compute-in
 import {createManagedComputeServices,managedWorkerProject} from '../../backend/main/compute/managed-compute-services.mjs';
 import {managedProjectAccess} from '../../backend/main/compute/managed-project-access.mjs';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
-import {taskForRecordIndex} from '../../backend/main/compute/worker-service-version.mjs';
+import {taskForRecordIndex,SSH_WORKER_HISTORY} from '../../backend/main/compute/worker-service-version.mjs';
 import {assertRendererWorkerRoute} from '../../contracts/transport-policy.mjs';
 import {developerComputeAccess} from '../../backend/main/compute/developer-compute-access.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
@@ -156,6 +156,77 @@ test('desktop record reads work from a hosted service and fence replaced workspa
  activeWorkspace={...workspace,workspaceId:'second-workspace',root:'/other'};
  gate.resolve();
  await assert.rejects(inFlight,/ssh_workspace_changed/);
+});
+
+test('a hosted desktop opens and refreshes both imported jobs using their scoped original index',async t=>{
+ const id='f'.repeat(64),currentRoot='/target',oldId='same-original-id',runtimeId='9'.repeat(20),calls=[];
+ const hostIdentity={hostname:'fixture',uid:1000,machineId:'fixture-machine'};
+ const workspace={workspaceId:'workspace-A',resourceId:'workspace-resource',root:'/work',hostIdentity};
+ const rows=new Map(),catalog={get:(kind,key)=>rows.get(kind+'/'+key),put:(kind,key,value)=>rows.set(kind+'/'+key,value)};
+ const make=(letter,root,job_id)=>({id:'migrated-'+letter.repeat(64),project_id:'project',cluster_id:'cluster',job_id,status:'running',
+  migration_origin:{source_id:letter.repeat(64),kind:'cluster-run',run_id:oldId,root,...hostIdentity}});
+ const first=make('a','/legacy/A','9001'),second=make('b','/legacy/B','9002');
+ const local={id:'migrated-'+'c'.repeat(64),project_id:'project',environment_id:'environment',status:'tracking_interrupted',
+  migration_origin:{...first.migration_origin,kind:'run'}};
+ const firstSource='1'.repeat(64),secondSource='2'.repeat(64);
+ for(const [sourceId,run] of [[firstSource,first],[secondSource,second]])catalog.put(SSH_WORKER_HISTORY,sourceId,{sourceId,
+  root:run.migration_origin.root,hostIdentity});
+ const cluster={id:'cluster',version:1,transport_kind:'ssh-service-local'};
+ const submitAttempts=createComputeSubmitAttempts({catalog});
+ let activeWorkspace=workspace,authorizedRun=true;
+ const service={id,generation:'active-channel',health:{runtimeId},binding:{kind:'ssh',root:currentRoot,hostIdentity},async verify(){return this.health;},
+  async forward(method,target,data,mcp,_timeout,check){
+   check?.(this.health);calls.push({method,target,data,mcp});
+   if(target==='/api/cluster-runs')return {status:200,data:[first,second]};
+   if(target==='/api/runs')return {status:200,data:[local]};
+   if(target==='/api/projects')return {status:200,data:[{id:'project',policy:{clusters:[cluster.id]}}]};
+   if(target==='/api/clusters')return {status:200,data:[cluster]};
+   if(target==='/api/cluster/profile')return {status:200,data:{...cluster,service_binding:{root:currentRoot,...hostIdentity}}};
+   if(target==='/api/maintenance/migrated-run'){
+    const picked=[first,second,local].find(row=>row.migration_origin.root===data.root&&row.migration_origin.kind===data.kind);
+    return {status:picked?200:400,data:picked};
+   }
+   if(target==='/api/cluster/status')return {status:200,data:data.run_id===first.id?{...first,status:'succeeded'}:second};
+   if(target==='/api/run/log'&&data.run_id===local.id)return {status:200,data:{text:'Original local log',offset:12}};
+   throw Error('unexpected route');
+  }};
+ const f=fixture(t,{selectionCatalog:catalog,services:{ssh:async()=>service},submitAttempts,
+  authorizeRun:(scope,run)=>authorizedRun&&scope.projectId==='project'&&run.resourceId==='ssh:A'&&run.sourceId===firstSource&&
+   run.kind==='cluster-run'&&run.runId===oldId&&run.readStatus,resourceWorkspace:{
+  assertHandoff:async()=>workspace,publicWorkspace:value=>value,resolveHostedResourceWorkspace:()=>activeWorkspace}});
+ await f.publish('A');await f.manager.refreshService({connectionId:'conn-A'});
+ const routes=new Map();registerManagedRunRecords({handle:(name,fn)=>routes.set(name,fn),desktopRunSource:f.manager.desktopRunSource,bundledRuntimeId:()=>runtimeId});
+ const ref={connectionId:'conn-A',profileId:'A',profileVersion:1};
+ const read=routes.get('compute.managed.runRecords'),observe=routes.get('compute.managed.readRun');
+ const request={...ref,sourceId:id,generation:'active-channel',kind:'cluster',runId:oldId,operation:'observation'};
+ const list=await read(ref);
+ assert.deepEqual(list.cluster,[first,second]);
+ assert.deepEqual(list.local,[local]);
+ assert.deepEqual(await observe({...request,originalSourceId:firstSource}),first);
+ const originalLocal={...request,kind:'local',originalSourceId:firstSource};
+ assert.deepEqual(await observe({...originalLocal,operation:'status'}),local);
+ assert.deepEqual(await observe({...originalLocal,operation:'log',offset:0}),{text:'Original local log',offset:12});
+ assert.deepEqual(await observe({...request,originalSourceId:secondSource,operation:'inspect'}),second);
+ assert.equal((await observe({...request,originalSourceId:firstSource,operation:'inspect'})).job_id,'9001');
+ assert.equal(calls.at(-1).data.run_id,first.id);
+ const count=calls.length;
+ await assert.rejects(observe({...request,originalSourceId:'3'.repeat(64)}),/managed_compute_run_source_changed/);
+ assert.equal(calls.length,count);
+ const owner=f.owner,toolCallId='dsh-call-'+'e'.repeat(64);
+ f.turn(owner,'使用材料中心');
+ assert.equal((await f.manager.acquire(owner,{resourceId:'ssh:A',access:'service'})).status,'acquired');
+ const attempt=submitAttempts.begin(owner,{sourceId:firstSource,kind:'cluster-run',resourceId:'ssh:A',runId:oldId},'old-turn',toolCallId,'old-chat-turn');
+ submitAttempts.finish(attempt);
+ const reconcile=()=>submitAttempts.observeToolRun(toolCallId,()=>({context:owner,revision:1}),f.manager.serviceRequest);
+ assert.deepEqual(await reconcile(),{state:'observed',observedSourceId:id,observedRunId:first.id,jobId:'9001'});
+ assert.equal(calls.at(-1).data.run_id,first.id);
+ assert.equal(calls.at(-1).mcp,false);
+ authorizedRun=false;
+ const denied=calls.filter(call=>call.target==='/api/maintenance/migrated-run').length;
+ await assert.rejects(reconcile(),/managed_compute_run_source_changed/);
+ assert.equal(calls.filter(call=>call.target==='/api/maintenance/migrated-run').length,denied);
+ activeWorkspace={...workspace,workspaceId:'different-workspace'};
+ await assert.rejects(observe({...request,originalSourceId:firstSource}),/ssh_workspace_changed/);
 });
 
 test('a missing SSH capability grant is confirmed in the conversation before opening a scoped shell',async t=>{
@@ -1040,11 +1111,13 @@ test('human first-use setup opens one private service on its published host with
  await assert.rejects(manager.configureService({...ref,connectionId:'conn-B'}),/resource_unavailable/);
 });
 
-for(const mode of ['legacy','missing-manifest','breaking','late-format','newer'])test('hosted reuse checks '+mode+' worker evidence before an explicit in-place update',async t=>{
+for(const mode of ['legacy','missing-manifest','breaking','late-format','late-inventory','newer','warning','partial-loss','total-loss'])test('hosted reuse checks '+mode+' worker evidence before an explicit in-place update',async t=>{
  const breaking=mode==='breaking',lateFormat=mode==='late-format',missingManifest=mode==='missing-manifest',newer=mode==='newer';
  const f=fixture(t), ref={connectionId:'conn-A',profileId:'A',profileVersion:1}, calls=[];
  const a='a'.repeat(64),b='b'.repeat(64),hostIdentity={hostname:'fixture',uid:1000,machineId:'fixture-id'};
- let unfinished=true;
+ let unfinished=true, fingerprint='1'.repeat(64);
+ const reviewLevel=mode==='warning'?'warning':['partial-loss','total-loss'].includes(mode)?'danger':undefined;
+ const lostCount=mode==='partial-loss'?1:mode==='total-loss'?2:0;
  const health=hash=>({name:'gpu-sampling-studio',execution_policy:'desktop-review-v1',root:'/fixture/data',port:34567,...hash===a&&(breaking||lateFormat)?{job_record_schema:2,...breaking&&{job_activity_schema:1}}:{},
   runtime:'/fixture/data/runtimes/'+hash.slice(0,20),runtimeId:hash.slice(0,20),...!missingManifest||hash!==a?{runtimeManifestSha256:hash}:{},hostIdentity});
  const channel=(hash,id)=>({...ref,serviceId:id,status:'connected',serviceActive:true,channelKind:'private',
@@ -1054,10 +1127,18 @@ for(const mode of ['legacy','missing-manifest','breaking','late-format','newer']
  Object.assign(f.connections,{
   serviceState:async()=>observed,
   async closeService(data){assert.equal(data.serviceId,'service-old');calls.push('close');return observed={...ref,status:'disconnected',serviceActive:false};},
-  async openService(data,bootstrap){assert.equal(data.connectionId,ref.connectionId);assert.equal(bootstrap.payload.expected_runtime_id,b.slice(0,20));
-   calls.push('update');observed=lateFormat?{...ref,status:'failed',serviceActive:false,error:{code:'job_format_requires_finished_tasks',phase:'starting_worker'}}:channel(b,'service-new');},
+  async openService(data,bootstrap){assert.equal(data.connectionId,ref.connectionId);
+   if(mode==='late-inventory'&&bootstrap.reuseOnly){
+    assert.equal(bootstrap.startCached,false);assert.equal(bootstrap.updateReview,undefined);
+    assert.equal(bootstrap.payload.expected_runtime_id,a.slice(0,20));
+    calls.push('reconnect-original');observed=channel(a,'original-refreshed');return;
+   }
+   assert.equal(bootstrap.payload.expected_runtime_id,b.slice(0,20));
+   if(reviewLevel)assert.deepEqual(bootstrap.updateReview,{source_runtime_id:a.slice(0,20),source_root:'/fixture/data',source_port:34567,target_runtime_id:b.slice(0,20),fingerprint});
+   calls.push('update');observed=lateFormat||mode==='late-inventory'?{...ref,status:'failed',serviceActive:false,error:{code:lateFormat?'job_format_requires_finished_tasks':'service_update_review_changed',phase:'starting_worker'}}:channel(b,'service-new');},
   async privateServiceRequest(value){
-   if(value.target==='/api/maintenance/job-activity')return {status:200,data:{job_record_schema:2,unfinished}};
+   if(mode==='late-inventory'&&(!observed.serviceActive||observed.serviceId!==value.serviceId))throw Error('terminal_service_unknown');
+   if(value.target==='/api/maintenance/upgrade-inventory')return {status:200,data:{schema:1,job_record_schema:breaking?2:1,trackedCount:reviewLevel?2:1,unfinishedCount:reviewLevel?2:Number(breaking&&unfinished),lostCount,fingerprint}};
    if(value.target==='/api/runs')return {status:200,data:[{id:'owned-job',status:'running'}]};
    if(value.target==='/api/health')return {status:200,data:{...observed.service,worker_package_version:'99.0.0'}};
    return {status:200,data:{jsonrpc:'2.0',id:value.data.id,result:{tools:[{name:'fixture'}]}}};
@@ -1081,7 +1162,7 @@ for(const mode of ['legacy','missing-manifest','breaking','late-format','newer']
   return;
  }
  if(breaking){
-  await assert.rejects(manager.updateService({...ref,expectedRuntimeId:a.slice(0,20),bundledRuntimeId:b.slice(0,20)}),/job_format_requires_finished_tasks/);
+  await assert.rejects(manager.updateService({...ref,expectedRuntimeId:a.slice(0,20),bundledRuntimeId:b.slice(0,20)}),/service_update_review_required/);
   assert.equal((await manager.serviceStatus(ref)).workflowReady,true);assert.deepEqual(calls,[]);
   unfinished=false;
  }
@@ -1095,7 +1176,27 @@ for(const mode of ['legacy','missing-manifest','breaking','late-format','newer']
   assert.equal((await manager.serviceStatus(ref)).error.code,'job_format_requires_finished_tasks');
   return;
  }
- await manager.updateService(request);
+ if(mode==='late-inventory'){
+  await assert.rejects(manager.updateService(request),/service_update_review_changed/);
+  assert.deepEqual(calls,['close','update','reconnect-original']);
+  const restored=await manager.serviceStatus(ref);
+  assert.equal(restored.workflowReady,true);
+  assert.equal(restored.health.runtimeId,a.slice(0,20));
+  assert.equal(registered.runtimeId,a.slice(0,20));
+  return;
+ }
+ if(reviewLevel){
+  const preview=await manager.reviewServiceUpdate(request);
+  assert.equal(preview.level,reviewLevel);
+  assert.equal(preview.lossCount,lostCount);
+  assert.equal(preview.unfinishedCount,2);
+  await assert.rejects(manager.updateService(request),/service_update_review_required/);
+  fingerprint='2'.repeat(64);
+  await assert.rejects(manager.updateService({...request,approvalId:preview.approvalId}),/service_update_review_changed/);
+  assert.deepEqual(calls,[]);
+  const latest=await manager.reviewServiceUpdate(request);
+  await manager.updateService({...request,approvalId:latest.approvalId});
+ }else await manager.updateService(request);
  assert.deepEqual(calls,['close','update']);
  const updated=await manager.serviceStatus(ref);
  assert.equal(updated.health.root,check.health.root);
@@ -1650,4 +1751,66 @@ for(const observedOffline of [false,true])test('configureService repairs mainten
  manager.forgetProfile('A');
  assert.equal(catalog.get('managed-ssh-hosting','A'),undefined);
  assert.equal(manager.consoleEntries().entries.some(item=>item.profileId==='A'),false);
+});
+test('activating a completed migration closes only the retired transport and starts the reviewed successor',async()=>{
+ const ref={connectionId:'conn-A',profileId:'A',profileVersion:1},profile={id:'A',version:1,kind:'ssh'};
+ const parent='/home/user/.local/state/gpu-sampling-studio/ssh-services/';
+ const hostIdentity={hostname:'fixture',uid:1000,machineId:'fixture-machine'},targetRuntimeId='b'.repeat(20);
+ const health=(root,id)=>({name:'gpu-sampling-studio',execution_policy:'desktop-review-v1',root,hostIdentity,port:27980,
+  runtime:root+'/runtimes/'+id.repeat(20),runtimeId:id.repeat(20),runtimeManifestSha256:id.repeat(64)});
+ const old=health(parent+'original','a'),next=health(parent+'successor','b');
+ const channel=(source,id)=>({...ref,status:'connected',serviceActive:true,channelKind:'private',serviceId:id,service:source});
+ let view=channel(old,'retired-channel'),saved;
+ const calls=[],connections={
+  serviceState:async()=>view,closeService:async request=>{
+   calls.push(['close',request.serviceId]);return view={...ref,serviceActive:false,status:'disconnected'};
+  },
+  openService:async(request,bootstrap)=>{
+   calls.push(['open',bootstrap.payload.expected_runtime_id]);assert.equal(request.connectionId,ref.connectionId);
+   view=channel(next,'successor-channel');
+  },
+  privateServiceRequest:async request=>request.target==='/api/health'?{status:200,data:next}:
+   {status:200,data:{id:request.data.id,result:{tools:[{name:'inspect'}]}}}
+ };
+ const registration={read:()=>saved?{status:'configured',registration:saved}:{status:'unconfigured'},
+  remember:(_profile,result)=>{saved=result;},validateReuse:()=>saved};
+ const service=createManagedComputeServices({connections,registration,
+  prepareResources:async(_source,options)=>{
+   assert.equal(options.profileId,'successor');
+   return {payload:{port:next.port,expected_runtime_id:targetRuntimeId,runtime_manifest_sha256:'b'.repeat(64)}};
+  }});
+ const context={ref,profile,targetRuntimeId,targetRoot:next.root,retiredRoots:[old.root],
+  workspace:{hostIdentity,serviceNamespace:'successor',serviceObservation:{status:'new',namespace:'successor',authorityReserved:true}},guard(){}};
+ await assert.rejects(service.activateMigration({...context,retiredRoots:[parent+'other']}),/managed_compute_service_changed/);
+ assert.deepEqual(calls,[]);
+ const client=await service.activateMigration(context);
+ assert.equal(client.health.root,next.root);assert.equal(saved.runtimeId,targetRuntimeId);
+ assert.deepEqual(calls,[['close','retired-channel'],['open',targetRuntimeId]]);
+});
+test('an already hosted connection reads the verified successor immediately after the workspace handoff',async t=>{
+ const f=fixture(t), ref={connectionId:'conn-A',profileId:'A',profileVersion:1};
+ const hostIdentity={hostname:'fixture',uid:1000,machineId:'fixture-id'},root='/fixture/workspace';
+ const old={profileId:'A',root,account:'fixture',hostIdentity,resourceId:'1'.repeat(64),workspaceId:'2'.repeat(64)};
+ const next={...old,resourceId:'3'.repeat(64),workspaceId:'4'.repeat(64),serviceNamespace:'elected'};
+ let liveWorkspace=old;
+ const sources=new Map();
+ for(const [workspace,name,c] of [[old,'old','a'],[next,'elected','b']]){
+  const serviceRoot='/fixture/'+name;
+  const binding={kind:'ssh',hostIdentity,root:serviceRoot};
+  const health={root:serviceRoot,hostIdentity,runtimeId:c.repeat(20)};
+  sources.set(workspace.workspaceId,{id:c.repeat(64),generation:name,binding,health,async verify(){return health;},
+   async forward(_method,target){return {status:200,data:target==='/api/runs'?[{id:name+'-run'}]:[]};}});
+ }
+ const manager=f.make({resourceWorkspace:{assertHandoff:async()=>liveWorkspace,publicWorkspace:value=>value,
+   resolveHostedResourceWorkspace:()=>liveWorkspace},services:{async ssh(resource){return sources.get(resource.workspaceRegistration.workspaceId);}}});
+ t.after(()=>manager.stop());
+ await manager.publish(ref);await manager.refreshService({connectionId:ref.connectionId});
+ const previous=manager.desktopRunSource(ref);
+ assert.deepEqual(await previous.request('GET','/api/runs'),[{id:'old-run'}]);
+ liveWorkspace=next;
+ await manager.adoptMigratedWorkspace({ref,workspace:next,targetRoot:'/fixture/elected',targetRuntimeId:'b'.repeat(20),retiredRoots:['/fixture/old'],guard(){}});
+ const successor=manager.desktopRunSource(ref);
+ assert.deepEqual(await successor.request('GET','/api/runs'),[{id:'elected-run'}]);
+ assert.throws(previous.check,/service_changed/);
+ assert.equal(manager.snapshot()[0].serviceStatus,'ready');
 });

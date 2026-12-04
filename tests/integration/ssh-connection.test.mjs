@@ -566,8 +566,22 @@ test('a cancellation request and unknown job remain observable until the worker 
   assert.equal(h.timers.size,1);
   await h.poll();
   assert.equal(h.timers.size,0);
-  assert.equal(h.text(h.find(node=>node.props?.className==='tag')),'cancelled');
+  assert.equal(h.find(node=>node.props?.status==='cancelled').props.status,'cancelled');
   assert(!h.calls.some(call=>call.target==='/api/cluster/submit'||call.target==='/api/cluster/cancel'));
+ }finally{h.unmount();}
+});
+
+test('an interrupted cluster record reads saved status and logs without waking the live tracker',async()=>{
+ const h=clusterHarness({runPage:true,override:(_method,target)=>{
+  if(target==='/api/cluster/observation')return {...h.readyRun,status:'tracking_interrupted',job_id:'40901'};
+  if(target==='/api/cluster/log')return {text:'Retained fixture log'};
+  if(target==='/api/cluster/status')assert.fail('Interrupted records cannot poll the scheduler');
+ }});
+ try{
+  await h.flush();assert.equal(h.timers.size,0);
+  h.button('读取原作业与日志').props.onClick();await h.flush();
+  assert.deepEqual(h.calls.map(call=>call.target),['/api/cluster/observation','/api/cluster/observation','/api/cluster/log']);
+  assert.equal(h.timers.size,0);
  }finally{h.unmount();}
 });
 

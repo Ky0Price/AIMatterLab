@@ -6,6 +6,7 @@ import threading
 import time
 
 from studio_worker.compute.managed_child import checked_target, prepare_child
+from studio_worker.infrastructure.upgrade_inventory import INTERRUPTED
 from studio_worker.compute.managed_schedule_policy import (
     MAX_BUDGET, SCHEDULE_KINDS, TAKEOVER_KEYS, UPSERT_KEYS, fields, fingerprint, identifier,
     normalize_scope, plan_snapshot, previous_sources, project_parent, project_run, schedule_plan,
@@ -219,6 +220,8 @@ class ManagedSchedules:
             return self._public(record)
 
     def _schedule_state(self, row, now):
+        if row.get('status') == INTERRUPTED:
+            return
         if row['stopRequestedAt'] is not None:
             row['status'] = 'stopped'
         elif row.get('status') in ('completed', 'exhausted', 'expired', 'unknown'):
@@ -264,6 +267,8 @@ class ManagedSchedules:
 
     def _observe_cluster_run(self, parent, *, managed, timeout, use_saved_terminal=False):
         current, observation = parent, project_run(parent)
+        if parent['status'] == INTERRUPTED:
+            return observation, False
         if not use_saved_terminal or not self._terminal(observation):
             token = secrets.token_hex(16) if use_saved_terminal else None
             current = self.service.clusters.poll(parent['id'], managed=managed, timeout=timeout,
@@ -437,6 +442,8 @@ class ManagedSchedules:
         now = self.clock()
         if parent is None:
             return {'status': 'succeeded', 'observedAt': now, 'evidence': 'timer_due'}
+        if parent['status'] == INTERRUPTED:
+            return {'status': 'unknown', 'observedAt': None, 'reason': INTERRUPTED, 'run': project_run(parent)}
         clusters = self.service.clusters
         if row['kind'] == 'action' and row['action']['type'] == 'read_log':
             action = row['action']
@@ -601,6 +608,8 @@ class ManagedSchedules:
         source = identifier(data['sourceId'])
         with self.store.lock:
             row = self._read(source, data['scheduleId'])
+            if row['status'] == INTERRUPTED:
+                return self._public(row)
             active = row['active']
             if row['stopRequestedAt'] is None:
                 state = 'requested' if active else 'not_needed'
@@ -652,7 +661,9 @@ class ManagedSchedules:
                 self._put(current, (ROUND, {**self.store.get(ROUND, active['id']), **current['active'], 'status': child['status']}))
 
     def _pending(self, source):
-        return sorted((event for event in self.store.list(DELIVERY) if event['sourceId'] == source and event['state'] == 'pending'),
+        interrupted = {row['id'] for row in self._rows(source) if row['status'] == INTERRUPTED}
+        return sorted((event for event in self.store.list(DELIVERY) if event['sourceId'] == source and event['state'] == 'pending'
+                       and event['scheduleId'] not in interrupted),
                       key=lambda item: (item['dueAt'], item['id']))
 
     def ack(self, data):
@@ -689,7 +700,7 @@ class ManagedSchedules:
                 busy.update(self._task_scope(row) for row in self._rows(origin) if row['active'])
             for row in schedules:
                 active = row['active']
-                if row['id'] in skip:
+                if row['id'] in skip or row['status'] == INTERRUPTED:
                     continue
                 if active:
                     # Recover interrupted sends by observing only after the live sender is gone.

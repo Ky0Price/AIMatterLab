@@ -220,13 +220,13 @@ const request=(extra={})=>({connectionId:'A',profileId:'profile-A',profileVersio
 test('incompatible foreground maintenance leaves the verified service open while jobs remain',async t=>{
  const f=fixture(t),forward=f.connections.serviceRequest;
  f.connections.serviceRequest=async packet=>{
-  if(packet.target==='/api/maintenance/job-activity')return {status:200,data:{job_record_schema:2,unfinished:true}};
+  if(packet.target==='/api/maintenance/upgrade-inventory')return {status:200,data:{schema:1,job_record_schema:2,unfinishedCount:1,trackedCount:1,lostCount:1,fingerprint:'f'.repeat(64)}};
   const reply=await forward(packet);
   if(packet.target==='/api/health')return {...reply,data:{...reply.data,job_record_schema:2,job_activity_schema:1}};
   return reply;
  };
  await f.connect();origin(f);
- await assert.rejects(f.service.connect(request()),/job_format_requires_finished_tasks/);
+ await assert.rejects(f.service.connect(request()),/service_update_review_required/);
  assert.equal(f.calls.filter(entry=>entry.close).length,0);
  assert.equal(f.service.peek().workflowReady,true);
 });
@@ -269,7 +269,7 @@ test('explicit service update carries the same unsubmitted draft to its verified
  const newHealth={...f.health('A'),runtimeId:newId,runtime:'/owned/A/runtimes/'+newId};
  f.connections.openService=async(...args)=>{const value=await transport(...args);f.channels.get('A').service=newHealth;return {...value,service:newHealth};};
  f.connections.serviceRequest=async packet=>{
-  if(packet.target==='/api/health')return {status:200,data:newHealth};
+  if(packet.target==='/api/health')return {status:200,data:f.channels.get('A').service};
   if(packet.target==='/api/projects')return {status:200,data:[{id:owner.projectId,authoring_only:true,authoring_task_id:'flow',policy:{input_roots:[owner.inputRoot]}}]};
   return requestService(packet);
  };
@@ -321,6 +321,66 @@ for(const changed of ['data root','worker port','host identity'])test('independe
 test('unknown service cannot use disconnected maintenance update to bypass active-attempt protection',async t=>{const f=fixture(t);await f.connect();f.channels.get('A').status='unknown';await f.service.status();const before=f.calls.filter(v=>v.open).length;await assert.rejects(f.connect('A','update','unknown-maintenance'),/channel_in_use/);await assert.rejects(f.service.connect(request()),/context_changed/);assert.equal(f.calls.filter(v=>v.open).length,before);});
 function origin(f,{staleAfterClose=false}={}){let live=true;const close=f.connections.closeService;f.connections.prepareServiceUpdate=async value=>{assert.equal(value.connectionId,'A');assert.equal(value.serviceId,'service-A');return {sessionId:'original-shell',assertCurrent(){if(!live)throw Error('terminal_scope_denied');}};};f.connections.closeService=async value=>{const result=await close(value);if(staleAfterClose)live=false;return result;};return {revoke(){live=false;}};}
 test('explicit update captures the original granted shell before close, uploads current source there and preserves only existing service scope',async t=>{const f=fixture(t),old=await f.connect();f.grant();origin(f);const open=f.connections.openService;f.connections.openService=async(data,bootstrap,context)=>{assert.equal(context.sessionId,'original-shell');return open(data,bootstrap);};const result=await f.service.connect(request());assert.equal(result.workflowReady,true);assert.equal(result.operator,'agent');assert.equal(f.calls.filter(v=>v.close).length,1);assert.equal(f.calls.filter(v=>v.open).length,2);assert.equal(f.preparations.at(-1).expectedRuntimeId,undefined);assert.equal(f.preparations.at(-1).port,old.health.port);assert.equal(f.preparations.at(-1).reuseOnly,undefined);assert.equal(f.service.hasCurrentGrant('codex',f.current()),true);});
+
+function refuseUpgrade(f,code,restore){
+ const open=f.connections.openService;
+ f.connections.openService=async(data,bootstrap,context)=>{
+  assert.equal(context.sessionId,'original-shell');
+  const loaded=await open(data,bootstrap);
+  if(bootstrap.updateReview){
+   const failed={...loaded,status:'failed',serviceActive:false,error:{code,phase:'starting_worker'}};
+   f.channels.set(data.connectionId,failed);
+   return failed;
+  }
+  assert.equal(bootstrap.reuseOnly,true);
+  assert.equal(bootstrap.startCached,false);
+  assert.equal(bootstrap.payload.expected_runtime_id,f.health('A').runtimeId);
+  return restore?restore(loaded):loaded;
+ };
+}
+for(const code of ['service_update_review_changed','service_update_inventory_unavailable','worker_start_failed'])test('a remote '+code+' refusal restores only the exact live original and existing grant',async t=>{
+ const f=fixture(t),old=await f.connect();f.grant();origin(f);
+ const registrationRef={profileId:'profile-A',profileVersion:1},before=f.registration.read(registrationRef);
+ refuseUpgrade(f,code);
+ const result=await f.service.connect(request());
+ assert.equal(result.workflowReady,true);
+ assert.equal(result.operator,'agent');
+ assert.equal(result.error.code,code);
+ assert.deepEqual(result.health,old.health);
+ assert.notEqual(result.attemptId,old.attemptId);
+ assert.equal(f.service.hasCurrentGrant('codex',f.current()),true);
+ assert.deepEqual(f.registration.read(registrationRef),before);
+ assert.deepEqual(await f.worker.request('GET','/api/clusters'),[]);
+ const replay=await f.service.connect(request());
+ assert.equal(replay.error.code,code);
+ assert.equal(replay.attemptId,result.attemptId);
+ assert.equal(f.calls.filter(v=>v.close).length,1);
+ assert.equal(f.calls.filter(v=>v.open).length,3);
+});
+
+test('a refused candidate cannot recover an offline original by starting any cached worker',async t=>{
+ const f=fixture(t);await f.connect();f.grant();origin(f);
+ refuseUpgrade(f,'service_update_review_changed',loaded=>{
+  const wrong={...loaded,status:'failed',serviceActive:false,error:{code:'worker_health_invalid',phase:'checking_health'}};
+  f.channels.set('A',wrong);return wrong;
+ });
+ const result=await f.service.connect(request());
+ assert.equal(result.workflowReady,false);
+ assert.equal(result.error.code,'service_update_review_changed');
+ assert.equal(f.service.hasCurrentGrant('codex'),false);
+ assert.equal(f.calls.filter(v=>v.open).length,3);
+});
+
+test('late revocation of the previous grant survives original channel restoration',async t=>{
+ const f=fixture(t);await f.connect();f.grant();origin(f);
+ const grant=f.service.prepareAuthoringGrant(null);assert(grant);
+ refuseUpgrade(f,'service_update_review_changed',loaded=>{f.service.abortAuthoringGrant(grant);return loaded;});
+ const result=await f.service.connect(request());
+ assert.equal(result.workflowReady,true);
+ assert.equal(result.error.code,'service_update_review_changed');
+ assert.equal(result.operator,'human');
+ assert.equal(f.service.hasCurrentGrant('codex'),false);
+});
 test('fcf946be: a failed preflight leaves the already working SSH service and grant usable',t=>checkGenerated(async ({integer,pick,index})=>{
  let workspace;
  const observations=[];
@@ -362,7 +422,7 @@ for(const discovery of ['unknown','ambiguous','different-root'])test('active upd
  assert.match(error?.message||'',discovery==='different-root'?/ssh_service_registration_identity_changed/:/ssh_service_discovery_unconfirmed/);
  assert.deepEqual(observations,[{target:ref,registered:false,active:true}]);
  assert.equal(f.calls.filter(value=>value.open).length,1);
- assert.equal(f.preparations.length,1);
+ assert.equal(f.preparations.filter(options=>!options.verifiedCacheOnly).length,1);
  assert.equal(f.worker.connection,originalConnection);
  assert.equal(f.service.peek().attemptId,old.attemptId);
  assert.equal(f.service.peek().workflowReady,true);
@@ -395,7 +455,7 @@ for(const lateDiscovery of ['offline','unknown'])test('active update rechecks th
   assert.equal(result.workflowReady,false);
   assert.equal(result.error.code,'ssh_service_discovery_unconfirmed');
   assert.equal(f.calls.filter(value=>value.open).length,1);
-  assert.equal(f.preparations.length,1);
+  assert.equal(f.preparations.filter(options=>!options.verifiedCacheOnly).length,1);
  }
 });
 test('stale update attempt, human/foreign origin and active Agent refuse before any service close',async t=>{for(const scenario of ['stale','origin','busy']){const f=fixture(t);await f.connect();origin(f);if(scenario==='origin')f.connections.prepareServiceUpdate=async()=>{throw Error('terminal_scope_denied');};if(scenario==='busy')f.busy(true);await assert.rejects(f.service.connect(request(scenario==='stale'?{expectedAttemptId:'stale'}:{})));assert.equal(f.calls.filter(v=>v.close).length,0);assert.equal(f.calls.filter(v=>v.open).length,1);}});

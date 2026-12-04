@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
-async function mount(page,{theme='dark',language='zh-CN',workspaceRecovery=false}={}) {
-  await page.evaluate(({theme,language,workspaceRecovery})=>{
+async function mount(page,{theme='dark',language='zh-CN',workspaceRecovery=false,migration=null}={}) {
+  await page.evaluate(({theme,language,workspaceRecovery,migration})=>{
     localStorage.setItem('studio.agent','false');
     localStorage.setItem('studio.sidebarVisible','true');
     const f=window.__test,now=Date.now();
@@ -35,6 +35,11 @@ async function mount(page,{theme='dark',language='zh-CN',workspaceRecovery=false
       directories:[root+'/workfile',root+'/software'],account:'fixture',hostname:'graphics.invalid',checkedAt:now};
     let confirmedWorkspace={...workspace,status:'confirmed',source:'confirmed',resourceId:'ssh:profile-b',workspaceId:'fixture-workspace'};
     let workspaceConfirmed=false;
+    const migrationMethods=['compute.resourceWorkspace.preview','compute.resourceWorkspace.reviewMigration','compute.resourceWorkspace.migrate','compute.resourceWorkspace.migrationHistory'];
+    const fixtureSources=[{hostname:workspace.hostname,root:'/srv/old-job-service-1'},{hostname:workspace.hostname,root:'/srv/old-job-service-2'}];
+    const targetRoot='/srv/consolidated-job-service';
+    let migrationRisk=migration==='stale'?'warning':['history','activation'].includes(migration)?'ready':migration,reviewSerial=0,approvalId,retryHistory=true;
+    f.migrationRequests=[];f.migrationChanges=0;
     const local={...base,key:'wsl:profile-local:3',name:'本地 WSL',kind:'wsl',profileId:'profile-local',profileVersion:3,connectionId:null,target:'Fixture WSL · :8790',
       master:null,service:{kind:'wsl',...status('online')},managedId:'wsl:profile-local',localGeneration:'wsl-generation',foregroundEpoch:null,
       channels:[session('qwen','局部构型复核','lease-local','assigned',true)]};
@@ -46,6 +51,44 @@ async function mount(page,{theme='dark',language='zh-CN',workspaceRecovery=false
     const standard=window.studio.invoke;
     window.studio.invoke=async(method,data)=>{
       f.consoleCalls.push({method,data});
+      if(migration&&migrationMethods.includes(method)){
+        if(window.__nativeUpgradeFixture)await window.__nativeUpgradeFixture.invoke(method,data);
+        f.migrationRequests.push({method,data});
+        if(data.connectionId!==b.connectionId||data.profileId!==b.profileId||data.profileVersion!==b.profileVersion)throw Error('Different migration target');
+        if(method==='compute.resourceWorkspace.preview')return workspaceConfirmed?{...confirmedWorkspace,connectionId:b.connectionId}:{...workspace,connectionId:b.connectionId,
+         status:'confirmation_required',source:'confirmed',serviceDiscovery:'ambiguous',serviceDiscoveryReason:'competing_service_bindings',
+         serviceMigration:{sourceCount:fixtureSources.length,sources:fixtureSources}};
+        if(method==='compute.resourceWorkspace.reviewMigration'){
+          if(data.directory!==root)throw Error('Wrong physical workspace');
+          if(migrationRisk==='unavailable')throw Error('workspace_migration_unavailable');
+          if(['blocked','configuration'].includes(migrationRisk))return {root,targetRoot:'',sources:fixtureSources,level:'blocked',totalCount:0,unfinishedCount:0,lossCount:0,
+           ...(migrationRisk==='configuration'?{reason:'workspace_migration_project_conflict'}:{})};
+          approvalId='migration-ticket-'+(++reviewSerial);
+          const danger=['danger','all'].includes(migrationRisk);
+          return {root,targetRoot,sources:fixtureSources,approvalId,level:danger?'danger':migrationRisk,totalCount:3,
+           unfinishedCount:migrationRisk==='warning'?2:0,lossCount:danger?(migrationRisk==='all'?3:1):0,
+           ...(migrationRisk!=='ready'?{tasks:[{id:'shared-run-id',name:'Visible task in second source',sourceRoot:fixtureSources[1].root,trackingLost:danger}],tasksTruncated:true}:{})};
+        }
+        if(method==='compute.resourceWorkspace.migrationHistory'){
+          if(!workspaceConfirmed||data.directory!==root||![0,1].includes(data.offset))throw Error('Unexpected history scope');
+          if(data.offset===1&&retryHistory){retryHistory=false;throw Error('workspace_migration_history_unavailable');}
+          const item=data.offset===0?{id:'original-plan',kind:'managed-schedule',lastStatus:'running',trackingLost:true}:
+           {id:'original-workflow',kind:'workflow-execution',lastStatus:'succeeded',trackingLost:false};
+          return {root,offset:data.offset,total:2,truncated:data.offset===0,items:[{...item,sourceRoot:fixtureSources[data.offset].root}]};
+        }
+        if(Object.keys(data).length!==4||!approvalId||data.approvalId!==approvalId)throw Error('Unreviewed or duplicate migration');
+        approvalId=null;
+        if(migration==='stale'&&reviewSerial===1){migrationRisk='danger';throw Error('workspace_migration_review_changed');}
+        f.migrationChanges++;
+        workspaceConfirmed=true;
+        const migrationActivation=migration==='activation'?'needs_attention':'ready';
+        b.service={kind:'private',...status(migrationActivation==='ready'?'online':'offline')};
+        confirmedWorkspace={...confirmedWorkspace,serviceDiscovery:migrationActivation==='ready'?'existing':'offline',existingServiceRoot:targetRoot,
+         retiredSourceCount:fixtureSources.length,migrationActivation};
+        f.events.forEach(listener=>listener({method:'studio/sshServiceChanged'}));
+        await new Promise(resolve=>setTimeout(resolve,60));
+        return {...confirmedWorkspace,connectionId:b.connectionId};
+      }
       if (method==='compute.console.snapshot'||method==='compute.console.refresh') return structuredClone(f.consoleSnapshot);
       if (method==='compute.managed.snapshot') return {resources:[],conversations:[],sources:[]};
       if (method==='conversation.list') return structuredClone(conversations);
@@ -88,10 +131,15 @@ async function mount(page,{theme='dark',language='zh-CN',workspaceRecovery=false
         profileVersion:row.profileVersion,authentication:'verified',status:'authenticated',capabilities:{multiplex:true},terminalSessionIds:row.terminals.map(shell=>shell.sessionId),serviceIds:[],revision:1}))};
       if (workspaceRecovery&&method==='compute.sshService.registration') {
         if(data.profileId!==b.profileId||data.profileVersion!==b.profileVersion)throw Error('Native fixture refused a different service profile');
-        return {...data,status:'unconfigured'};
+        return !workspaceConfirmed||!migration?{...data,status:'unconfigured'}:{...data,status:'configured',registration:{
+         schemaVersion:1,profileId:b.profileId,configuredAtProfileVersion:b.profileVersion,revision:1,checkedAt:now,
+         root:targetRoot,runtime:targetRoot+'/runtime',runtimeId:'fixture-runtime',port:8790,
+         hostIdentity:{hostname:workspace.hostname,uid:1000,machineId:'fixture-machine'},tools:{status:'legacy_not_recorded'}}};
       }
       if (workspaceRecovery&&method==='compute.sshService.status') {
         if(data.connectionId!==b.connectionId)throw Error('Native fixture refused a different service connection');
+        if(migration&&workspaceConfirmed)return {schemaVersion:2,...data,profileId:b.profileId,profileVersion:b.profileVersion,status:'idle',
+         workflowReady:false,serviceActive:false,operator:'human',revision:2};
         return {schemaVersion:2,...data,profileId:b.profileId,profileVersion:b.profileVersion,status:'failed',workflowReady:false,serviceActive:false,
           revision:1,attemptId:'original-attempt',phase:'preparing_local',error:{code:'ssh_service_discovery_unconfirmed',phase:'preparing_local'}};
       }
@@ -141,7 +189,142 @@ async function mount(page,{theme='dark',language='zh-CN',workspaceRecovery=false
       return standard(method,data);
     };
     window.renderTest('App');
-  },{theme,language,workspaceRecovery});
+  },{theme,language,workspaceRecovery,migration});
+}
+
+export async function workspaceMigrationCases({check,out}){
+  const previewMethod='compute.resourceWorkspace.preview',reviewMethod='compute.resourceWorkspace.reviewMigration',migrateMethod='compute.resourceWorkspace.migrate';
+  const historyMethod='compute.resourceWorkspace.migrationHistory';
+  const target={connectionId:'connection-b',profileId:'profile-b',profileVersion:1};
+  const baseline=[previewMethod,reviewMethod];
+  for(const entry of ['console','independent'])for(const risk of ['ready','warning',entry==='console'?'all':'danger','blocked','stale','activation',
+   ...(entry==='console'?['unavailable','configuration']:['history'])]){
+    const name=`workspace-migration-experience-${entry}-${risk}`;
+    await check(name,async(page,context)=>{
+      await mount(page,{workspaceRecovery:true,migration:risk});
+      await page.locator('nav [data-testid="navigate-compute-resources"]:visible').click();
+      const detail=page.getByTestId('compute-console-detail');
+      await page.getByTestId('compute-resource-console').locator('[data-resource-key="connection-b"]').click();
+      if(entry==='independent')await detail.getByRole('button',{name:'服务配置',exact:true}).click();
+      const opener=entry==='independent'?page.getByTestId('ssh-service-settings'):detail;
+      await opener.getByTestId('ssh-service-review-workspace').click();
+      const modal=page.getByRole('dialog',{name:'核对原工作区与作业服务',exact:true});
+      const offer=modal.getByTestId('workspace-migration-preview');
+      const start=modal.getByTestId('workspace-migration-start');
+      const sources=modal.getByTestId('ssh-service-workspace-discovery');
+      const riskDialog=page.getByTestId('workspace-migration-confirmation');
+      async function confirm(expected){
+        await start.dblclick();
+        const notice=riskDialog.getByTestId('workspace-migration-risk');
+        const label=expected==='warning'?'2 项任务未完成，接管可能导致任务追踪失效':expected==='all'?'此次接管会导致所有任务追踪失效':'此次接管会导致 1 项任务追踪失效';
+        await notice.getByText(label,{exact:true}).waitFor();
+        assert.equal(await notice.getAttribute('data-severity'),expected==='warning'?'warning':'error');
+        await notice.getByText('/srv/old-job-service-2',{exact:true}).waitFor();
+        await notice.getByText('这里仅列出部分可查看任务，警示数量按全部任务统计。',{exact:true}).waitFor();
+        assert.equal(await notice.locator('li').count(),1);
+        await page.screenshot({path:path.join(out,name+'-'+expected+'.png'),animations:'disabled'});
+      }
+      const requests=()=>page.evaluate(()=>window.__test.migrationRequests);
+      const performed=()=>page.evaluate(()=>window.__test.migrationChanges);
+      const methods=async()=> (await requests()).map(row=>row.method);
+      if(['blocked','configuration','unavailable'].includes(risk)){
+        if(risk==='configuration')await modal.getByTestId('workspace-migration-blocked').getByText('旧服务对同一项目的授权登记不一致，暂时无法接管。',{exact:true}).waitFor();
+        else if(risk==='blocked')await modal.getByTestId('workspace-migration-blocked').waitFor();
+        else await modal.getByTestId('workspace-migration-diagnostic').getByText(/@compute\.workspace-review-migration/).waitFor();
+        assert.equal(await start.count(),0);
+        assert.equal(await modal.getByTestId('resource-workspace-confirm').count(),0);
+        await modal.getByRole('button',{name:'重新核对',exact:true}).click();
+        await page.waitForFunction(()=>window.__test.migrationRequests.length===4);
+        await page.screenshot({path:path.join(out,name+'-readonly.png'),animations:'disabled'});
+        assert.deepEqual(await methods(),[...baseline,...baseline]);
+        assert.equal(await performed(),0);
+      }else{
+        await offer.getByText('/srv/consolidated-job-service',{exact:true}).waitFor();
+        await sources.getByText(/\/srv\/old-job-service-1/).waitFor();
+        await sources.getByText(/\/srv\/old-job-service-2/).waitFor();
+        assert.deepEqual(await methods(),baseline);
+        assert.equal(await performed(),0);
+        assert.equal(await modal.getByTestId('resource-workspace-confirm').count(),0);
+        await page.screenshot({path:path.join(out,name+'-source-preview.png'),animations:'disabled'});
+        if(['ready','history','activation'].includes(risk))await start.dblclick();
+        else {
+          await confirm(risk==='stale'?'warning':risk);
+          await riskDialog.getByRole('button',{name:'取消',exact:true}).click();
+          assert.deepEqual(await methods(),baseline);
+          assert.equal(await performed(),0);
+          await confirm(risk==='stale'?'warning':risk);
+          await page.getByTestId('workspace-migration-force').click();
+          if(risk==='stale'){
+            await offer.and(page.locator('[data-risk="danger"]')).waitFor();
+            await modal.getByTestId('workspace-migration-diagnostic').getByText(/@compute\.workspace-migrate/).waitFor();
+            assert.equal(await riskDialog.count(),0);
+            assert.deepEqual(await methods(),[...baseline,migrateMethod,...baseline]);
+            assert.equal(await performed(),0);
+            await confirm('danger');
+            await page.getByTestId('workspace-migration-force').click();
+          }
+        }
+        const completed=modal.getByTestId('workspace-migration-complete');
+        const activation=risk==='activation'?'needs_attention':'ready';
+        const message=activation==='ready'?'旧作业服务已退役，目标作业服务已启动并核对。':
+         '旧作业服务已退役，原记录已保留。请在原 SSH 连接上重试接入目标作业服务。';
+        await completed.getByText(message,{exact:true}).waitFor();
+        assert.equal(await completed.getAttribute('data-severity'),activation==='ready'?'success':'warning');
+        assert.equal(await start.count(),0);
+        assert.equal(await performed(),1);
+        assert.deepEqual(await methods(),risk==='stale'?[...baseline,migrateMethod,...baseline,migrateMethod]:[...baseline,migrateMethod]);
+        const payloads=(await requests()).filter(row=>row.method===migrateMethod).map(row=>row.data);
+        const approvals=risk==='stale'?['migration-ticket-1','migration-ticket-2']:['migration-ticket-1'];
+        assert.deepEqual(payloads,approvals.map(approvalId=>({...target,approvalId})));
+        await page.screenshot({path:path.join(out,name+'-confirmed.png'),animations:'disabled'});
+        await modal.getByTestId('resource-workspace-return').click();
+        await modal.waitFor({state:'hidden'});
+        if(risk==='activation'){
+          const retry=entry==='console'?opener.getByRole('button',{name:'准备作业服务',exact:true}):opener.getByRole('button',{name:'连接已登记服务',exact:true});
+          await retry.waitFor();
+          assert.equal(await retry.isEnabled(),true);
+          await opener.getByTestId('ssh-service-review-workspace').click();
+          await modal.getByTestId('workspace-migration-history').waitFor();
+          assert.equal(await start.count(),0);
+          assert.deepEqual(await methods(),[...baseline,migrateMethod,previewMethod]);
+          assert.equal(await performed(),1);
+        }
+        if(risk==='history'){
+          await opener.getByTestId('ssh-service-review-workspace').click();
+          const history=modal.getByTestId('workspace-migration-history');
+          await history.waitFor();
+          assert.equal((await methods()).filter(method=>method===historyMethod).length,0);
+          await history.getByText('旧服务接管记录',{exact:true}).click();
+          const oldPlan=history.locator('li').filter({hasText:'original-plan'});
+          await oldPlan.getByText(/运行中.*追踪已中断/).waitFor();
+          await oldPlan.getByText('/srv/old-job-service-1',{exact:true}).waitFor();
+          await history.getByRole('button',{name:'继续读取接管记录',exact:true}).click();
+          await history.getByText(/@compute\.workspace-migration-history/).waitFor();
+          assert.equal(await oldPlan.count(),1,'Retain the first page after a failed read');
+          await history.getByRole('button',{name:'重试读取接管记录',exact:true}).click();
+          const oldWorkflow=history.locator('li').filter({hasText:'original-workflow'});
+          await oldWorkflow.getByText(/已完成.*追踪记录已接管/).waitFor();
+          await oldWorkflow.getByText('/srv/old-job-service-2',{exact:true}).waitFor();
+          assert.equal(await history.getByRole('button').count(),0);
+          assert.deepEqual((await requests()).filter(row=>row.method===historyMethod).map(row=>row.data),
+           [0,1,1].map(offset=>({...target,directory:'/home/fixture/AIMatterLab',offset})));
+          await page.screenshot({path:path.join(out,name+'-reopened-history.png'),animations:'disabled'});
+        }
+      }
+      const reviewed=(await requests()).filter(row=>row.method===reviewMethod).map(row=>row.data);
+      assert.deepEqual(reviewed,Array.from({length:reviewed.length},()=>({...target,directory:'/home/fixture/AIMatterLab'})));
+      const writes=await page.evaluate(()=>window.__test.consoleCalls.filter(row=>[
+       'compute.managed.configureService','compute.managed.publish','compute.sshService.connect','compute.resourceWorkspace.confirm'
+      ].includes(row.method)));
+      assert.deepEqual(writes,[]);
+      const receipt={rendererRequests:await requests(),confirmedMigrations:await performed()};
+      if(context.application&&process.env.STUDIO_FRONTEND_NATIVE_UPGRADE_IPC==='1'){
+        receipt.mainRequests=await context.application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].upgradeIpcRequests);
+        assert.deepEqual(receipt.mainRequests,receipt.rendererRequests);
+      }
+      await writeFile(path.join(out,name+'.json'),JSON.stringify(receipt,null,2)+'\n');
+    });
+  }
 }
 
 export async function frontendResourceConsoleCases({check,out}) {

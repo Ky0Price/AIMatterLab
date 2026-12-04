@@ -109,7 +109,10 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
   if(run?.id!==row.runId||run.project_id!==row.projectId||(row.kind==='cluster-run'?run.kind!==undefined&&run.kind!=='cluster-run':run.kind==='cluster-run'))throw Error('未能核对原作业，请检查原计算服务。');
   // The service records only the newest read. A late response must return that durable result.
   const updated=read(row);
+  const observedRunId=run.migration_origin?.run_id===row.runId&&/^migrated-[a-f0-9]{64}$/.test(response.observedRunId||'')
+   ?response.observedRunId:undefined;
   return {state:updated.state,...response.observedSourceId?{observedSourceId:response.observedSourceId}:{},...updated.reconciliationEvidence?{reconciliationEvidence:updated.reconciliationEvidence}:{},
+   ...observedRunId?{observedRunId}:{},
    ...updated.state==='observed'&&observedClusterJobId(updated.jobId)?{jobId:updated.jobId}:{}};
  }
  function history(scope){

@@ -31,7 +31,8 @@ def stop_fixture_workers(home):
                 continue
             command = (process / "cmdline").read_bytes()
             argv = command.decode().rstrip("\0").split("\0")
-            if len(argv) != 7 or argv[1:4] != ["-m", "studio_worker.server", "--root"] or argv[5] != "--port":
+            if (argv[1:4] != ["-m", "studio_worker.server", "--root"] or len(argv) not in (7, 8) or argv[5] != "--port"
+                    or argv[7:] not in ([], ['--ssh-authority-v2'])):
                 continue
             root = pathlib.Path(argv[4])
             if root.parent != namespace or not (root / "ssh-service.json").is_file():

@@ -17,6 +17,12 @@ from studio_worker.transport.runtime_projection import result_for_agent
 from studio_worker.tools.templates import build_bias
 from studio_worker.transport.task_schema import STEP_SCHEMA, validate_task
 from studio_worker.infrastructure.util import leaf, atomic_json, digest, contained
+from studio_worker.infrastructure.job_compatibility import (
+    CONTROLLER_LOCK, CONTROLLER_LOCK_FD, CONTROLLER_RECEIPT, finish_reviewed_update, service_lock,
+)
+from studio_worker.workspace.service_authority import (
+    PROTECTED_CONTROLLER_FLAG, read_ssh_service_authority, service_endpoint,
+)
 
 from .routes import dispatch
 from .mcp import TOOL_ROUTES, DESCRIPTIONS, tools
@@ -54,22 +60,13 @@ def load_tokens(root):
         atomic_json(path, {"schema_version": 1, **tokens})
     return tokens
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--root", default="~/.local/state/gpu-sampling-studio")
-    parser.add_argument("--port", type=int, default=8767)
-    args = parser.parse_args()
-    root = Path(args.root).expanduser().resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    root.chmod(0o700)
-    if os.name != "posix":
-        raise RuntimeError("The job service requires Linux/WSL process identities")
-    import fcntl
-    lock = open(root / "service.lock", "a")
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+def serve(root, port, http, *, protected_ssh=False):
+    # Bind before starting the dispatcher; an occupied port cannot leave a
+    # partially started controller writing to the original service database.
+    http.server_bind()
     tokens = load_tokens(root)
-    service = Service(root)
-    service.listen_port = args.port
+    service = Service(root, schedule=False, protected_ssh=protected_ssh, recover_validations=False)
+    service.listen_port = port
     # Generated inputs are intrinsically owned by each project, not user-grantable cross-project paths.
     original_authorize = service.authorize
     def authorize(spec, *, execution=True):
@@ -79,12 +76,46 @@ def main():
         return {**project, "policy": policy}, environment
     service.authorize = authorize
 
-    Handler = handler_factory(service, tokens, dispatch=dispatch, mcp_tool_call=mcp_tool_call, tools=tools)
-
     try:
-        ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+        http.RequestHandlerClass = handler_factory(service, tokens, dispatch=dispatch, mcp_tool_call=mcp_tool_call, tools=tools)
+        http.server_activate()
+        if protected_ssh:
+            # Validation recovery, dispatch and HTTP requests follow the durable handoff.
+            finish_reviewed_update(service.store, WORKER_ROOT.name, port)
+        if (service.ssh_service_mode and WORKER_ROOT.parent == root / 'runtimes' and
+                re.fullmatch('[0-9a-f]{20}', WORKER_ROOT.name)):
+            from studio_worker.workspace.migrated_jobs import MigratedJobs
+            service.migrated_jobs = MigratedJobs.for_service(service)
+            atomic_json(root / CONTROLLER_RECEIPT, {'schema': 1, 'runtime_id': WORKER_ROOT.name, 'port': port})
+            from studio_worker.workspace.resource_workspace import publish_registered_endpoints
+            publish_registered_endpoints(service)
+        service.recover_validations()
+        service.start_scheduling()
+        http.serve_forever()
     finally:
         service.close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", default="~/.local/state/gpu-sampling-studio")
+    parser.add_argument("--port", type=int, default=8767)
+    parser.add_argument(PROTECTED_CONTROLLER_FLAG, action='store_true')
+    args = parser.parse_args()
+    root = Path(args.root).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    root.chmod(0o700)
+    if os.name != "posix":
+        raise RuntimeError("The job service requires Linux/WSL process identities")
+    staged_ssh = os.environ.get('STUDIO_SSH_SERVICE_ROOT') == str(root) and WORKER_ROOT.parent == root / 'runtimes'
+    if staged_ssh or args.ssh_authority_v2:
+        authority = read_ssh_service_authority(root) if staged_ssh else None
+        if bool(authority) != args.ssh_authority_v2 or authority and authority != service_endpoint(WORKER_ROOT.name, args.port):
+            raise RuntimeError('SSH service namespace authority unavailable')
+    inherited = os.environ.pop(CONTROLLER_LOCK_FD, None)
+    with service_lock(root / CONTROLLER_LOCK, inherited=int(inherited) if inherited is not None else None):
+        with ThreadingHTTPServer(('127.0.0.1', args.port), BaseHTTPRequestHandler, bind_and_activate=False) as http:
+            serve(root, args.port, http, protected_ssh=args.ssh_authority_v2)
 
 
 if __name__ == "__main__":

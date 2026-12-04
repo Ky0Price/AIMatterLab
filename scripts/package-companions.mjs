@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {appPayloadName,appPayloadSigningPayload,fileDigest,readSignedRelease,setupName,signingPayload} from '../desktop/platform/update-release.mjs';
+import {appPayloadName,appPayloadSigningPayload,fileDigest,readSignedRelease,setupName,signingPayload,workerNoticeSigningPayload} from '../desktop/platform/update-release.mjs';
 import {appOwnershipPath,createAppPayload,parseAppInventory,readAppPayload,runtimeMarkerPath} from '../desktop/platform/app-payload.mjs';
 import {releaseSignature} from './sign-windows-setup.mjs';
 
@@ -31,6 +31,17 @@ const payload=path.join(root,'.studio','installer',metadata.version+'-release.pa
 fs.writeFileSync(payload,signingPayload(info));
 info.signature=releaseSignature('Manifest',payload);
 const appDir=path.join(release,unpacked), abiMarker=path.join(appDir,runtimeMarkerPath);
+// The update panel and the Agent's bundled connection guide use the same release note.
+const workerMetadata=fs.readFileSync(path.join(appDir,'resources/app.asar.unpacked/worker/pyproject.toml'),'utf8');
+const workerVersion=workerMetadata.match(/^version\s*=\s*"([\d.]+)"/m)?.[1];
+const serviceGuide=fs.readFileSync(path.join(appDir,'resources/studio-skills/studio-compute-workflow/references/job-service-connection.md'),'utf8').replaceAll('\r\n','\n');
+const notice=serviceGuide.split('## Worker '+workerVersion+' compatibility\n\n')[1]?.split('\n')[0];
+if(notice){
+  info.workerCompatibility=notice;
+  const noticePath=path.join(root,'.studio','installer',metadata.version+'-worker-compatibility.payload');
+  fs.writeFileSync(noticePath,workerNoticeSigningPayload(info));
+  info.workerCompatibilitySignature=releaseSignature('Manifest',noticePath);
+}
 if (fs.existsSync(abiMarker)) {
   const runtime=JSON.parse(fs.readFileSync(abiMarker,'utf8'));
   if (runtime.schemaVersion!==1 || runtime.installerVersion!==info.version) throw Error('Mismatched packaged application runtime ABI');

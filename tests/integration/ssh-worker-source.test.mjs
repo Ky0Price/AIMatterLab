@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {actualAuthoringWorker,isSshWorkerBinding,sameWorkerBinding,taskWorkerSettings,validTaskWorkerSource} from '../../contracts/compute/task-worker-binding.mjs';
 import {readWorkerStatus} from '../../backend/main/compute/worker-status.mjs';
-import {workerObservationEvidence,requestClusterDetailFromSource,requestClusterActionFromSource,requestLocalRunFromSource} from '../../backend/main/compute/worker-service-version.mjs';
+import {workerObservationEvidence,requestClusterDetailFromSource,requestClusterActionFromSource,requestLocalRunFromSource,sshSourceId,SSH_WORKER_HISTORY} from '../../backend/main/compute/worker-service-version.mjs';
 import {restoreTaskWorker} from '../../backend/main/compute/worker-restore.mjs';
 import {rememberExplicitWorker,explicitWorkerReceipt,taskWorkerTarget,validExplicitBinding} from '../../backend/main/compute/explicit-worker-binding.mjs';
 import {deploymentWorker} from '../../backend/main/workspace/deployment-state.mjs';
@@ -86,6 +86,39 @@ test('result listing, preview and collection keep the observed source before dis
   reply.resolve({run_id:'same-number'});
   await assert.rejects(reading,/cluster_source_changed/);
  }
+});
+
+test('an indexed original SSH run resolves by its former root and host even when two sources had the same run id',async()=>{
+ const f=fixture();independentConnection(f);
+ const first='a'.repeat(64),other='c'.repeat(64),oldId='same-number';
+ const host=structuredClone(f.binding.hostIdentity),calls=[];
+ const oldBinding={...f.binding,root:'/old/second',runtime:'/old/second/runtimes/'+f.binding.runtimeId,profileId:'other-desktop-profile'};
+ const second=sshSourceId(oldBinding);
+ f.catalog.list=kind=>kind==='ssh-service-retired-registration'?[{targetRoot:f.binding.root,
+  previous:{...oldBinding,configuredAtProfileVersion:oldBinding.profileVersion}}]:[];
+ for(const [sourceId,root,hostIdentity] of [[first,'/old/first',host],[other,'/old/first',{...host,uid:host.uid+1}]])
+  f.catalog.put(SSH_WORKER_HISTORY,sourceId,{sourceId,root,hostIdentity});
+ const row=(root,letter,number)=>({id:'migrated-'+letter.repeat(64),project_id:'project',job_id:number,status:'running',
+  migration_origin:{source_id:letter.repeat(64),kind:'cluster-run',run_id:oldId,root,...host}});
+ const a=row('/old/first','d','8901'),b=row('/old/second','e','8902');
+ let forged=false;
+ f.worker.request=async(method,target,data)=>{
+  calls.push([method,target,data]);
+  if(target==='/api/maintenance/migrated-run')return forged?b:data.root===a.migration_origin.root?a:b;
+  if(target==='/api/cluster/status')return data.run_id===a.id?a:b;
+  throw Error('unexpected route');
+ };
+ const lookup=(sourceId,target='/api/cluster/observation')=>requestClusterDetailFromSource(f.worker,'POST',target,{run_id:oldId},sourceId,{catalog:f.catalog});
+ assert.deepEqual(await lookup(first),a);
+ assert.deepEqual(await lookup(second,'/api/cluster/status'),b);
+ assert.notEqual(a.id,b.id);
+ assert.deepEqual(calls.at(-1),['POST','/api/cluster/status',{run_id:b.id}]);
+ const count=calls.length;
+ await assert.rejects(lookup(other),/cluster_source_changed/);
+ await assert.rejects(requestClusterActionFromSource(f.worker,'POST','/api/cluster/cancel',{run_id:oldId},first),/cluster_source_changed/);
+ assert.equal(calls.length,count);
+ forged=true;
+ await assert.rejects(lookup(first),/cluster_source_changed/);
 });
 
 test('verified version3 SSH status exposes the exact connection separately from the stable worker source across relogin',async()=>{

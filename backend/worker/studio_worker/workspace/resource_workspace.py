@@ -13,6 +13,11 @@ from uuid import uuid4
 
 from studio_worker.compute.ssh_service import active, identity
 from studio_worker.infrastructure.store import encoded
+from studio_worker.infrastructure.paths import WORKER_ROOT
+from studio_worker.workspace.service_authority import (
+    OWNER_FILE, claim_workspace_owner, owner_identity, read_workspace_migration, read_workspace_owner, service_endpoint, workspace_owner,
+)
+from studio_worker.workspace.service_discovery import candidates, competing_bindings
 
 
 WORKSPACE = 'resource-workspace'
@@ -87,10 +92,82 @@ def register(service, data):
     workspace_id = _digest(resource_id, str(root))
     if data['workspace_id'] != workspace_id:
         raise PermissionError('Resource workspace identity changed')
-    return service.store.put(WORKSPACE, {'id': workspace_id, **data})
+    owner = _assert_writer(service, root, profile_id, account, host)
+    result = service.store.put(WORKSPACE, {'id': workspace_id, **data})
+    claim_workspace_owner(root, owner, registered=True, endpoint=_endpoint(service))
+    return result
 
 
-def verified_workspace(service, resource_id, workspace_id):
+def _endpoint(service):
+    if WORKER_ROOT.parent == service.root / 'runtimes' and hasattr(service, 'listen_port'):
+        return service_endpoint(WORKER_ROOT.name, service.listen_port)
+    return None
+
+
+def _assert_writer(service, root, profile, account, host):
+    scope = {**host, 'account': account}
+    owner = workspace_owner(profile, str(service.root), scope)
+    migration = read_workspace_migration(root)
+    if migration and (migration['state'] != 'transferred' or migration['owner'] != owner):
+        raise PermissionError('Workspace service migration is pending; original job service writes are blocked')
+    existing = read_workspace_owner(root)
+    if existing and owner_identity(existing) != owner:
+        raise PermissionError('Another job service owns this physical workspace')
+    parent = service.root.parent
+    if parent.parts[-4:] == ('.local', 'state', 'gpu-sampling-studio', 'ssh-services'):
+        rows, unverified = candidates(parent, str(root), scope, exclude=profile)
+        if competing_bindings(rows, owner) or unverified and unverified['reason'] == 'scan_limit':
+            raise PermissionError('Workspace service migration is pending; multiple job service bindings must be verified')
+    claim_workspace_owner(root, owner)
+    return owner
+
+
+def publish_registered_endpoints(service):
+    """Refresh verified endpoints when a worker starts on its original login host."""
+    endpoint = _endpoint(service)
+    if not active(service) or endpoint is None:
+        return
+    resource, profile, account, host = _actual_resource(service)
+    for value in service.store.list(WORKSPACE):
+        if (value.get('resource_id'), value.get('profile_id'), value.get('account'), value.get('host_identity')) != (
+                resource, profile, account, host):
+            continue
+        try:
+            root = _layout(service, value['root'])
+            if value['workspace_id'] != _digest(resource, str(root)):
+                continue
+            owner = _assert_writer(service, root, profile, account, host)
+            claim_workspace_owner(root, owner, registered=True, endpoint=endpoint)
+        except (OSError, ValueError, TypeError, KeyError):
+            # A historical directory can be offline or in conflict. Keep this
+            # service available for other workspaces and history reads.
+            continue
+
+
+def guard_workspace_write(service, path):
+    """Check the authority before modifying a managed run in this workspace."""
+    if not active(service) or not isinstance(path, str) or not Path(path).is_absolute():
+        return
+    migrated_writer = getattr(service, 'verify_migrated_write', None)
+    if migrated_writer:
+        migrated_writer(path)
+        return
+    directory = Path(path).resolve()
+    for root in (directory, *directory.parents):
+        if os.path.lexists(root / OWNER_FILE):
+            _, profile, account, host = _actual_resource(service)
+            _assert_writer(service, root, profile, account, host)
+            return
+    # Records produced before the ownership receipt can still resume from their
+    # original service, after checking that no other registered service exists.
+    for row in service.store.list(WORKSPACE):
+        root = Path(row['root'])
+        if directory.is_relative_to(root):
+            verified_workspace(service, row['resource_id'], row['workspace_id'])
+            return
+
+
+def verified_workspace(service, resource_id, workspace_id, *, write=True):
     """Return only a registration owned by the current service and login account."""
     if not _hash(resource_id) or not _hash(workspace_id):
         raise ValueError('Invalid resource workspace identity')
@@ -100,7 +177,10 @@ def verified_workspace(service, resource_id, workspace_id):
     value = service.store.get(WORKSPACE, workspace_id)
     if (value['resource_id'], value['profile_id'], value['account'], value['host_identity']) != (resource_id, profile, account, host) or value['workspace_id'] != workspace_id:
         raise PermissionError('Resource workspace registration changed')
-    _layout(service, value['root'])
+    root = _layout(service, value['root'])
+    if write:
+        owner = _assert_writer(service, root, profile, account, host)
+        claim_workspace_owner(root, owner, registered=True, endpoint=_endpoint(service))
     return value
 
 
@@ -206,7 +286,7 @@ def _receipt(workspace, claim, path):
             'root': workspace['root'], 'path': str(path), 'checked_at': int(time.time() * 1000)}
 
 
-def session(service, data, *, allocate=False):
+def session(service, data, *, allocate=False, write=False):
     fields = 'resource_id provider thread_id'
     _data(data, fields + (' workspace_id date' if allocate else ''))
     session_id = _session_id(data['resource_id'], data['provider'], data['thread_id'])
@@ -215,7 +295,7 @@ def session(service, data, *, allocate=False):
             claim = _stored(service.store, session_id)
         if not claim or not claim.get('task_number'):
             return None
-        workspace = verified_workspace(service, claim['resource_id'], claim['workspace_id'])
+        workspace = verified_workspace(service, claim['resource_id'], claim['workspace_id'], write=write)
         return _receipt(workspace, claim, _verified_path(workspace, claim))
 
     store = service.store
@@ -244,7 +324,7 @@ def verified_session_directory(service, receipt, *, provider, thread_id):
     _data(receipt, 'resource_id workspace_id provider thread_id root path date task_number checked_at')
     if (receipt['provider'], receipt['thread_id']) != (provider, thread_id):
         raise PermissionError('The work directory belongs to another conversation')
-    expected = session(service, {'resource_id': receipt['resource_id'], 'provider': provider, 'thread_id': thread_id})
+    expected = session(service, {'resource_id': receipt['resource_id'], 'provider': provider, 'thread_id': thread_id}, write=True)
     if not expected or any(receipt[key] != expected[key] for key in expected if key != 'checked_at'):
         raise PermissionError('The confirmed conversation workspace changed')
     return Path(expected['path'])

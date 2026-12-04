@@ -1720,29 +1720,46 @@ export function App(){
  const assetWorkerScope=JSON.stringify([settings.distribution,settings.workerRoot,settings.workerPort,workerHydrationEpoch.current]);
  async function openChatOriginalRun(id:string,ref?:import('../features/conversations/tool-activity.mjs').OriginalToolRun,verifiedSourceId?:string){
   if(!ref){openWorkflowRun(id,'cluster',activeFlow);return;}
+  await openIndexedRun(id,ref.kind==='cluster-run'?'cluster':'local',ref.toolCallId?verifiedSourceId:ref.sourceId,ref.projectId);
+ }
+ async function openIndexedRun(id:string,location:Job['location'],sourceId:string|undefined,projectId:string){
   const epoch=workerHydrationEpoch.current,selection=conversationSelectionSeq.current;
-  const location=ref.kind==='cluster-run'?'cluster':'local';
-  const scope=recordScopeRef.current,service=recordServiceRef.current;
+  const scope=recordScopeRef.current,service=recordServiceRef.current,activeSourceId=recordObservations[location].sourceId;
   const current=()=>mounted.current&&epoch===workerHydrationEpoch.current&&selection===conversationSelectionSeq.current&&
    scope?.key===recordScopeRef.current?.key&&(!scope||service.generation===recordServiceRef.current.generation&&
     service.sourceId===recordServiceRef.current.sourceId&&service.phase===recordServiceRef.current.phase);
   try{
-   const sourceId=ref.toolCallId?verifiedSourceId:ref.sourceId;
-   const record=allJobs.find(job=>job.location===location&&job.run.id===id&&job.run.project_id===ref.projectId);
    const unavailable=()=>Error(t('请先连接此作业的原计算服务并刷新作业记录。'));
-   if(!sourceId||recordObservations[location].sourceId!==sourceId||!record||!canOpenRecord(location))throw unavailable();
+   if(!sourceId||!activeSourceId||!projectId||!canOpenRecord(location))throw unavailable();
    if(scope&&service.generation){
-    if(service.phase!=='ready'||service.scopeKey!==scope.key||service.sourceId!==sourceId)throw unavailable();
+    if(service.phase!=='ready'||service.scopeKey!==scope.key||service.sourceId!==activeSourceId)throw unavailable();
    }else{
     const status=await readWorkerStatus();
     if(!current())return;
-    if(status.status!=='connected'||status.sourceId!==sourceId)throw unavailable();
+    if(status.status!=='connected'||status.sourceId!==activeSourceId)throw unavailable();
    }
+   let recordId=id;
+   if(sourceId!==activeSourceId){
+    const request:ManagedRunReadOperation=location==='cluster'?{kind:'cluster',operation:'observation',runId:id,originalSourceId:sourceId}:
+     {kind:'local',operation:'status',runId:id,originalSourceId:sourceId};
+    const migrated=scope&&service.generation?await readManagedRunFor<Run|ClusterJob>(scope,activeSourceId,service.generation,request):
+     await api<Run|ClusterJob>('POST',location==='cluster'?'/api/cluster/observation':'/api/run/status',{run_id:id},undefined,sourceId);
+    if(!current())return;
+    if(migrated?.migration_origin?.run_id!==id||migrated.project_id!==projectId)throw unavailable();
+    recordId=migrated.id;
+   }
+   const record=allJobs.find(job=>job.location===location&&job.run.id===recordId&&job.run.project_id===projectId);
    if(!current())return;
+   if(!record)throw unavailable();
    await openJob(record,'chat');
   }catch(error){if(current())onRecordError(error,'chat.open-original-run');}
  }
  function openWorkflowRun(id:string,location:Job['location'],task:any){
+  if(task?.workerSourceId&&task.workerSourceId!==recordObservations[location].sourceId&&canOpenRecord(location)){
+   const projectId=task.deployment?.config?.projectId||task.deploymentDraft?.config?.projectId||task.projectId;
+   void openIndexedRun(id,location,task.workerSourceId,projectId);
+   return;
+  }
   if(selectedRecords){
    if(!selectedRecordsReady||!task||task.workerSourceId!==recordService.sourceId){go('runs');return;}
    if(!recordsExecutionAllowed){
@@ -1980,7 +1997,7 @@ export function App(){
       }}>{t('检查本地桌面更新')}</button>:selectedRecords&&displayedServiceVersion==='different'&&<button className="button service-version-upgrade" data-testid="worker-service-upgrade" onClick={event=>{
        event.preventDefault();event.stopPropagation();openCurrentServiceUpdate(selectedRecords);
       }}>{t('更新作业服务…')}</button>}</>}>
-      <p>{tr(remoteServiceNewer?'当前服务可以继续读取记录。需要新版功能时，请更新本地桌面。':selectedRecords?displayedServiceVersion==='different'?'当前服务可继续使用已有工具和提交获准的任务。选择“更新作业服务”可核对原连接。兼容更新会接管已有作业，格式不兼容时请等任务完成后再更新。':'当前服务已响应，实现版本尚未核对；可查看记录，工具与任务操作以实际可用接口及项目授权为准。请在当前连接设置中核对作业服务。':'历史记录可继续读取。需要更新时，请从“连接计算资源 → 本地 WSL”核对原服务及更新计划。兼容更新会接管已有作业，格式不兼容时请等任务完成后再更新。')}</p>
+      <p>{tr(remoteServiceNewer?'当前服务可以继续读取记录。需要新版功能时，请更新本地桌面。':selectedRecords?displayedServiceVersion==='different'?'当前服务可继续使用已有工具和提交获准的任务。选择「更新作业服务」可核对原连接和升级对任务追踪的影响。':'当前服务已响应，实现版本尚未核对；可查看记录，工具与任务操作以实际可用接口及项目授权为准。请在当前连接设置中核对作业服务。':'历史记录可继续读取。需要更新时，请从“连接计算资源 → 本地 WSL”核对原服务及更新计划。兼容更新会接管已有作业，格式不兼容时请等任务完成后再更新。')}</p>
      </Disclosure>}
      <div hidden={section!=='runs'}><ViewBoundary onHome={()=>go('home')}><JobsPage managed={managed} managedPending={managedPending} managedScheduleRefreshFailed={managed.scheduleRefreshFailed} focusSchedule={focusSchedule} local={visibleRuns} cluster={visibleClusterRuns} observations={recordObservations} projects={projects} projectId={runProjectId} tasks={agentTasks} conversations={conversations} worker={recordsConnected} servicePhase={selectedRecords?(scopedRecords?recordService.phase:'checking'):undefined} serviceSourceChanged={scopedRecords&&recordService.sourceChanged} recordDiagnostic={recordDiagnostic} serviceSelection={{services:recordPickerChoices,connectionId:hostedRecordService?.connectionId||hostedRecords?.connectionId||'',onSelect:chooseRecordService,onUse:hostedRecordsReady&&selectedRecords&&(!flowWorker||flowWorker.kind==='ssh'&&flowWorker.profileId===selectedRecords.reference.profileId&&flowWorker.profileVersion===selectedRecords.reference.profileVersion)?()=>void usePublishedWorkflow(selectedRecords.reference).catch(onError):undefined}} readOnly={!!selectedRecords&&!recordsExecutionAllowed} canRefresh={selectedRecords?recordService.phase!=='checking':worker} canOpen={canOpenRecord} busy={false} onRefresh={()=>void refreshSelectedRecords(true)} onOpen={job=>void openJob(job,'records')} onConversation={conversation=>void chooseConversation(conversation)}/></ViewBoundary></div>
     <div hidden={!retainedTask||section!=='agent-task:'+retainedTask.id}>{retainedTask&&<ViewBoundary key={retainedTask.id} onHome={()=>go('home')}><AgentTaskPage runSourceScope={runDraftScope} viewActive={workspacePanelVisible&&section==='agent-task:'+retainedTask.id} onOpenWorkflow={id=>void openToolWorkflow(id)} toolWorkflowFocus={toolWorkflowFocus} onBindDraft={connectAndBindDraft} onDeploy={openDeployment} roadmapReturnFocus={roadmapSetup?.section===section?roadmapSetup.focus:undefined} navigationBusy={false} key={retainedTask.id} worker={worker&&!disconnected} onReconnect={connectWorker} task={retainedTask} environments={environments} theme={settings.theme} onError={onError} onRun={id=>openWorkflowRun(id,'local',retainedTask)} onCluster={id=>openWorkflowRun(id,'cluster',retainedTask)} onSetup={id=>void openClusterDraft(id)} onAgent={text=>askAgent(text,retainedTask.id)} onReview={task=>void reviewWorkflow(task)} onReplace={replaceTask} onRefresh={()=>refresh()} customCvInvoke={customCvInvoke} customProvider={agentProvider} onCustomDiscussion={request=>void discussCustomCv(request)} importAsset={importCompositionAsset} onMissingTool={openMissingResourceTool} onMissingToolQuestion={askAboutMissingWorkflowTool} toolSetupRevision={toolSetupRevision}/></ViewBoundary>}</div><ViewBoundary key={section} onHome={()=>go('home')}>

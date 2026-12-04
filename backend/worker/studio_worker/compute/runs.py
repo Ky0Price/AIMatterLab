@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from studio_worker.tools.adapters import Adapter
 from studio_worker.infrastructure.run_state import (RunIdempotencyConflict, RunRevisionConflict, has_observed_run_revision,
                                                     require_run_revision, wire_run_revision)
+from studio_worker.infrastructure.upgrade_inventory import INTERRUPTED
 from studio_worker.compute.run_rejection import run_preflight
 from studio_worker.compute.local_resources import allocation, formal_check
 from studio_worker.infrastructure.util import atomic_json, contained, digest
@@ -336,7 +337,7 @@ class RunsMixin:
             self.authorize(run)
             if run.get("superseded_by") and has_observed_run_revision(expected_revision):
                 raise RunRevisionConflict("This run was superseded; review the current draft")
-            if run["status"] in ("queued", "running", "unknown", *TERMINAL):
+            if run["status"] in ("queued", "running", "unknown", INTERRUPTED, *TERMINAL):
                 return run
             require_run_revision(run, expected_revision)
             if run.get('studio_workflow_binding'):
@@ -387,6 +388,8 @@ class RunsMixin:
             with run_preflight():
                 run = self.store.run(identifier)
                 self.authorize(run, execution=False)
+                if run['status'] == INTERRUPTED:
+                    return run
                 if run.get("cancel_requested"):
                     previous = run.get("cancellation") or {}
                     if (not has_observed_run_revision(expected_revision) or previous.get("signal_sent") is not False or
@@ -440,7 +443,7 @@ class RunsMixin:
                 run = self.store.run(identifier)
                 # Project authorization may have changed during the initial observation.
                 self.authorize(run, execution=False)
-                if run["status"] in TERMINAL:
+                if run["status"] in (*TERMINAL, INTERRUPTED):
                     self.store.db.commit()
                     return run
                 if run["status"] != "unknown":

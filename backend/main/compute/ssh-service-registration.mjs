@@ -7,6 +7,9 @@ import {stableSshWorkerBinding} from '../../../contracts/compute/task-worker-bin
 import {rememberSshWorkerData,sshSourceId} from './worker-service-version.mjs';
 import {isWorkerPackageVersion} from './ssh-service-resources.mjs';
 const KIND='ssh-service-registration',SCHEMA=1;
+const retiredKind='ssh-service-retired-registration';
+const retiredKey=(profileId,health)=>createHash('sha256').update(JSON.stringify([profileId,health.root,
+ health.hostIdentity.hostname,health.hostIdentity.uid,health.hostIdentity.machineId])).digest('hex');
 const maintenanceCodes=new Set(['environment_activation_failed','python_start_failed','python_unsupported','sqlite_unavailable','transport_hash_mismatch','transport_cache_invalid','worker_hash_mismatch','worker_cache_invalid','namespace_unsafe','permission_denied','storage_unavailable','worker_start_failed','worker_identity_unavailable','worker_health_invalid','identity_unconfirmed','tools_unavailable','local_resources_unavailable','maintenance_required']);
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(value);
@@ -46,12 +49,18 @@ export function matchesOfflineSshService(observed,namespace,hostIdentity,recorde
  return observed?.status==='offline'&&observed.namespace===namespace&&!!observed.root&&
   observed.root===recorded?.root&&equal(hostIdentity,recorded.hostIdentity);
 }
+export function hasRegisteredOfflineEndpoint(observed,namespace){
+ return observed?.status==='offline'&&observed.namespace===namespace&&observed.registeredEndpoint===true&&
+  absolute(observed.root)&&/^[a-f0-9]{20}$/.test(observed.runtimeId||'')&&Number.isInteger(observed.port)&&
+  observed.port>=1024&&observed.port<=65535;
+}
 export function createSshServiceRegistration({catalog,profiles,legacyBinding=()=>null,resolveHistoricalWorkspace,now=Date.now}){
  if(!catalog?.get||!catalog?.put||!profiles?.read||!profiles?.list)fail('ssh_service_registration_invalid');
  function selected(request){if(!object(request)||Object.keys(request).some(key=>!['profileId','profileVersion'].includes(key))||!id(request.profileId)||!Number.isSafeInteger(request.profileVersion)||request.profileVersion<1)fail('ssh_service_registration_invalid');const profile=profiles.read({id:request.profileId,version:request.profileVersion});profileValid(profile);return profile;}
  function legacyRegistration(profile,persist){
   const legacy=legacyBinding();if(legacy?.kind!=='ssh'||legacy.version!==2||legacy.profileId!==profile.id||legacy.profileVersion!==profile.version||!Number.isFinite(legacy.checkedAt)||legacy.checkedAt<=0)return null;
   let health;try{health=checkedHealth(legacy.health||legacy);}catch{return null;}
+  if(catalog.get(retiredKind,retiredKey(profile.id,health)))return null;
   // A legacy descriptor without its actual port/health is not setup evidence.
   const value={schemaVersion:SCHEMA,profileId:profile.id,configuredAtProfileVersion:profile.version,configurationSignature:signature(profile),revision:1,checkedAt:legacy.checkedAt,...health,tools:{status:'legacy_not_recorded'}};
   if(persist){value.identityGeneration=randomUUID();catalog.put(KIND,profile.id,value);}
@@ -141,5 +150,11 @@ export function createSshServiceRegistration({catalog,profiles,legacyBinding=()=
   return read({profileId:profile.id,profileVersion:profile.version});
  }
  function list(){return profiles.list({kind:'ssh'}).map(profile=>read({profileId:profile.id,profileVersion:profile.version}));}
- return {read,remember,list,validateReuse,validateReconciliation,reconcileCurrent,rememberVerifiedReuse,markMaintenance};
+ function archiveRetiredSource(profile,host,sources,targetRoot){
+  const previous=read({profileId:profile.id,profileVersion:profile.version},{includeIdentityGeneration:true,persistLegacy:false}).registration;
+  if(!previous||previous.root===targetRoot||!sources.includes(previous.root)||!equal(previous.hostIdentity,host))return;
+  catalog.put(retiredKind,retiredKey(profile.id,previous),{previous,targetRoot,archivedAt:now()});
+  catalog.remove(KIND,profile.id);
+ }
+ return {read,remember,list,validateReuse,validateReconciliation,reconcileCurrent,rememberVerifiedReuse,markMaintenance,archiveRetiredSource};
 }

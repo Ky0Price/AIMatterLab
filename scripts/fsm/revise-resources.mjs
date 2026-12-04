@@ -177,6 +177,8 @@ export function reviseResources(graph) {
     add(review.id,'term.workspace.confirming',button,'action',when,'向原连接确认这份目录预览。',confirm);
   const pending = owner.get('term.workspace.confirming').edges.find(e => e.button === '确认失败或结果待核对');
   for (const c of pending.cases) Object.assign(c,{when:'目标、目录或原确认已不匹配。',gain:'重新核对当前路径。',src:workspace("includes(sshConnectionCode(error))")});
+  for(const edge of owner.get('term.workspace.confirming').edges.filter(e=>e.button==='目录确认后交接'))
+    for(const entry of edge.cases)entry.src=workspace("operation.stage='handoff';setPending(operation.stage)");
   add('term.workspace.confirming','term.workspace.confirmError','确认失败，原目录仍可复查','auto','超时等错误且原预览和确认令牌仍有效。','保留原目录，不显示重新核对按钮，主操作变为重试确认。',confirm);
   add('term.workspace.confirmError','term.workspace.confirming','重试确认','action','使用原目录、范围和确认令牌。','再次请求原确认并核对回执。',confirm);
   add('term.workspace.confirmError','term.workspace.edit','修改路径','input','不再使用原预览。','切回核对路径，清除原确认错误的显示。',path);
@@ -197,17 +199,17 @@ export function reviseResources(graph) {
   const recoveryEntry=source('features/compute/SshServiceWorkspaceRecovery.tsx','data-testid="ssh-service-review-workspace"');
   const discoveryView=source('features/compute/ResourceWorkspaceReview.tsx','data-testid="ssh-service-workspace-discovery"');
   const discoveryRead=source('features/compute/ResourceWorkspaceReview.tsx','await previewResourceWorkspace(');
-  const inspectDiscovery=anchor('desktop/platform/terminal-service/workspace-service.py','def discover(');
+  const inspectDiscovery=anchor('backend/worker/studio_worker/workspace/service_discovery.py','def discover(');
   const recoveryReview='term.workspace.serviceReview',recoveryUnknown='term.workspace.serviceUnknown',recoveryAmbiguous='term.workspace.serviceAmbiguous';
   addVariant('term.workspace.review',recoveryReview,'原工作区与作业服务核对','当前账号、远端工作区与本次发现的服务状态。','修改或重读原目录。若需确认工作区，需明确点击。',discoveryView);
   addVariant('term.workspace.review',recoveryUnknown,'原服务身份待核对','目录或服务身份暂时无法核对，显示远端回传的可用原因。','核对账号、路径和访问权限后，重读同一来源。',discoveryView);
   addVariant('term.workspace.review',recoveryAmbiguous,'有多个可能的原服务','已发现多个候选，无法唯一确认原服务。','核对原工作区路径后再读，保留现有登录和作业。',discoveryView);
   for(const from of ['ops.resources.detail','ops.chooser.service']){
     add(from,'term.workspace.previewing','核对原工作区与作业服务','nav','当前入口已有已核验的原 SSH 登录，可审阅原工作区及服务。',
-      '就地打开只读核对窗口，仅向该连接、档案和版本读取工作区。',recoveryEntry,[discoveryRead]);
+      '打开置顶的只读核对窗口，仅向该连接、档案和版本读取工作区。已有接管回执时可按需查看旧记录。',recoveryEntry,[discoveryRead]);
   }
-  add('term.ssh.issue','term.workspace.previewing','核对原工作区与作业服务','nav','SSH 登录有效，托管服务的登记与本次核对不一致。',
-    '在原连接打开只读核对窗口，查看原登记服务。确认前保留现有工作区选择。',sshPanel("serviceIssue==='ssh_service_registration_identity_changed'&&connection&&<SshServiceWorkspaceRecovery"),[recoveryEntry,discoveryRead]);
+  add('term.ssh.issue','term.workspace.previewing','核对原工作区与作业服务','nav','SSH 登录有效，托管服务发现、工作区确认或登记身份仍待核对。',
+    '在原连接打开只读核对窗口，查看原登记服务。确认前保留现有工作区选择。',sshPanel('workspaceRecoveryCode(serviceIssue)&&connection&&<button'),[discoveryRead]);
   for(const [to,when,gain] of [
     [recoveryReview,'探测明确报告原服务在线、已离线或目录中没有原服务。','显示实际发现结果、原账号与工作区。'],
     [recoveryUnknown,'原工作区探测未能核对服务目录、访问条件或身份。','显示核对原因并允许重读；保留现有服务登记与作业。'],
@@ -219,6 +221,96 @@ export function reviseResources(graph) {
     for(const [destination,origin] of [['ops.resources.detail','计算资源控制台'],['ops.chooser.service','独立作业服务设置'],['term.ssh.issue','托管 SSH 的作业服务错误卡']])
       add(to,destination,'返回作业服务','close','用户从'+origin+'进入核对并明确返回。','关闭核对窗口并保留原连接。',recoveryEntry);
   }
+  const migrationWait='term.workspace.migrationPending',otherNode='term.workspace.serviceOwnerNode';
+  const inventory='term.workspace.migrationInventory',offer='term.workspace.migrationOffer',takeover='term.workspace.migrating';
+  const yellow='term.workspace.migrationWarning',red='term.workspace.migrationDanger',migrationComplete='term.workspace.migrationComplete';
+  const activationPending='term.workspace.migrationActivationPending';
+  const migrationRead=workspace('await resourceWorkspaces.reviewMigration('),migrationStart=workspace('data-testid="workspace-migration-start"');
+  const migrationExecute=workspace('await resourceWorkspaces.migrate('),migrationError=workspace('function migrationFailureMessage(');
+  const confirmation=workspace('title={t(\'再次确认接管并退役旧服务\')}');
+  const competing=workspace('competing_service_bindings:'),ownerNode=workspace('owner_host_unavailable:');
+  addVariant('term.workspace.review',migrationWait,'旧作业服务迁移待核对',
+    '同一物理工作区有多份旧服务登记，来源写权、目标或任务清单仍待核对。',
+    '保留原连接和工作区记录，重新核对各旧服务及其任务。',competing);
+  addVariant('term.workspace.review',inventory,'正在核对旧服务的写权与任务清单',
+    '已经核对原工作区，正在以同一连接只读核实各旧服务、接管目标和全部托管任务。',
+    '等待接管的只读预览。',migrationRead);
+  addVariant('term.workspace.review',offer,'已核对原服务与接管目标',
+    '显示准确的旧服务来源、接管目标目录、未完成任务与预计失去追踪的数量，明细按当前查看权限显示。',
+    '重新核对、返回原连接，或明确选择「接管并退役旧服务」。',migrationStart);
+  addVariant('term.workspace.review',yellow,'旧服务接管黄色确认',
+    '有未完成任务，未发现确定的追踪损失。列出可查看的受影响任务。',
+    '取消返回预览，或再次确认强制接管并退役。',confirmation);
+  addVariant('term.workspace.review',red,'旧服务接管红色确认',
+    '已核实全部或部分任务会失去追踪。显示确定损失的范围与可查看的受影响任务。',
+    '取消返回预览，或接受本次列出的损失后再次确认。',confirmation);
+  addVariant('term.workspace.confirming',takeover,'正在接管并退役旧服务',
+    '等待原工作区的单次接管回执。每份旧服务交接写权前，新服务不可派发。',
+    '等待接管回执。',migrationExecute);
+  addVariant('term.workspace.review',migrationComplete,'旧服务已退役，目标服务已启动并核对',
+    '当前工作区收到匹配的接管回执，目标作业服务已启动并核对。',
+    '返回原连接；若还在首次托管交接，可明确继续交接。',workspace('data-testid="workspace-migration-complete"'));
+  addVariant('term.workspace.review',activationPending,'旧服务已退役，目标服务等待接入',
+    '当前工作区收到退役完成回执，原记录已保留，目标服务仍需在原连接重试。',
+    '沿原连接已有入口重试目标作业服务；首次托管仍可单独确认继续交接。',workspace('function migrationActivationMessage('));
+  addVariant('term.workspace.review',otherNode,'原作业服务位于另一登录节点',
+    '共享工作区登记的原服务位于另一登录节点，显示该节点。',
+    '可返回 SSH 连接并在原节点重新核对。',ownerNode);
+  for(const [id,when,outcome,src] of [
+    [inventory,'同一工作区有多份已定位的旧服务登记，可在此 SSH 登录读取迁移清单。','先读取原服务写权、接管目标和全量任务清单，预览保留旧服务。',migrationRead],
+    [otherNode,'工作区已有服务归属，当前登录节点不能核实原服务进程或监听端口。','保留原服务登记，并给出需核对的登录节点。',ownerNode],
+  ]){
+    add('term.workspace.previewing',id,'读取原工作区与服务返回','auto',when,outcome,src,[discoveryRead,inspectDiscovery]);
+  }
+  for(const id of [migrationWait,offer,otherNode]){
+    add(id,'term.workspace.previewing','重新核对','action','原连接有效且没有请求在途。','重新只读核对同一工作区及旧服务来源。',discoveryRead);
+    for(const [destination,origin] of [['ops.resources.detail','计算资源控制台'],['ops.chooser.service','独立作业服务设置'],['term.ssh.issue','托管 SSH 的作业服务错误卡']])
+      add(id,destination,'返回作业服务','close','用户从'+origin+'进入核对并明确返回。','带回原 SSH 登录及上次已保存的状态。',recoveryEntry);
+  }
+  add('term.workspace.confirming',migrationWait,'旧服务迁移仍待核对','auto',
+    '确认回执报告仍有旧服务归属或写权未核实。','保留待迁移状态及发现的旧服务，暂缓启用新写权。',workspace("if(next.status!=='confirmed')"));
+  add(inventory,offer,'核对旧服务清单完成','auto','工作区、旧服务与目标均可核对，返回一次性批准。',
+    '显示接管入口和准确任务范围。',migrationRead,[migrationStart]);
+  add(inventory,migrationWait,'旧服务清单或写权待核对','auto','任一旧服务写权、目标身份或任务清单读回不足以确认。',
+    '继续只读展示已有登记、历史记录和重新核对入口。',migrationError,[migrationRead]);
+  add(inventory,migrationWait,'旧服务清单或写权待核对','auto','原项目授权、正式计算环境或队列配置互相冲突，或有配置无法核实。',
+    '显示对应需核对的配置类型，保持只读和重新核对入口。',workspace('const migrationBlockedMessages='),[migrationRead]);
+  for(const [destination,when,outcome] of [
+    [takeover,'确知所有任务已结束，且无确定的追踪损失。','一次点击请求接管，使用当前预览的一次性批准。'],
+    [yellow,'有未完成任务且没有确定的追踪损失。','保持原服务，展示黄色二次确认。'],
+    [red,'本次接管会确定失去部分或全部任务追踪。','保持原服务，展示红色二次确认。'],
+  ]) add(offer,destination,'接管并退役旧服务','action',when+' 原连接和当前预览仍匹配。',outcome,migrationStart,[confirmation,migrationExecute]);
+  for(const from of [yellow,red]){
+    add(from,takeover,'强制接管并退役','action','用户再次批准当前预览，显示的工作区与接管目标仍一致。',
+      '请求核验一次性批准后接管，旧写权失效前禁止新服务派发。',confirmation,[migrationExecute]);
+    add(from,offer,'取消','close','用户取消当前黄红二次确认。','保留预览及原服务，撤去确认窗口。',confirmation);
+  }
+  add(takeover,'term.workspace.previewing','迁移批准已失效','auto','服务端发现原工作区、旧服务或任务清单已变化。',
+    '自动重读原工作区与接管风险，等待用户重新选择。',workspace('if(refresh&&isCurrent())'));
+  add(takeover,migrationWait,'接管结果待核对','auto','无法确认接管结果，或任一旧服务写权仍待核实。',
+    '保留原记录并允许只读重查。再次修改须取得新预览。',migrationError,[migrationExecute]);
+  add(takeover,migrationComplete,'完成旧服务接管并核对目标服务','auto','收到与原工作区、账号和接管目标匹配的确认回执，报告目标服务已启动。',
+    '显示旧服务退役和目标服务已核对。',workspace('setPreview(next);setMigrated(next)'));
+  add(takeover,activationPending,'旧服务已退役，目标服务仍需核对','auto','收到匹配的退役确认，目标服务启动仍待核对。',
+    '保留接管结果和原记录，沿同一 SSH 连接的现有作业服务入口重试。',workspace('function migrationActivationMessage('));
+  for(const completed of [migrationComplete,activationPending]){
+    add(completed,'term.workspace.publishing','继续交接','action','当前来自首次 SSH 交接，用户明确继续。',
+      '沿原工作区确认回执继续会话的托管授权。',confirm);
+    for(const [destination,origin] of [['ops.resources.detail','计算资源控制台'],['ops.chooser.service','独立作业服务设置'],['term.ssh.issue','托管 SSH 的作业服务错误卡'],['term.ssh.hosted','托管 SSH 的更换工作区']])
+      add(completed,destination,'返回作业服务','close','本次来自'+origin+'，已收到匹配的工作区及接管结果。',
+        completed===activationPending?'返回原连接，从现有作业服务入口重试已登记的目标。':'返回原连接和已核对的目标作业服务。',workspace("onConfirmed(migrated,'migration')"));
+  }
+  const migrationHistory='term.workspace.migrationHistory';
+  const historySource=source('features/compute/WorkspaceMigrationHistory.tsx','await resourceWorkspaces.migrationHistory(');
+  addVariant('term.workspace.review',migrationHistory,'旧服务接管记录',
+    '显示当前工作区中有权查看的旧计划和流程的原服务、原记录标识、最后状态以及追踪情况。',
+    '按需展开读取，继续读取或重试，不派发、撤销或更改任何旧记录。',historySource);
+  for(const entry of ['term.workspace.review',recoveryReview,migrationComplete,activationPending])add(entry,migrationHistory,'旧服务接管记录','action',
+    '当前工作区回执确认曾接管旧服务，用户首次展开。','向同一原连接只读读取第一页已授权的旧流程和计划记录。',historySource,[workspace('matchedPreview.retiredSourceCount')]);
+  add(migrationHistory,migrationHistory,'继续读取接管记录','action','当前工作区和原连接仍匹配，当前页还有后续记录。',
+    '按下一可见行偏移读取并追加同一工作区记录。',historySource);
+  add(migrationHistory,migrationHistory,'重试读取接管记录','action','读取失败且当前工作区仍匹配。',
+    '保留已显示的记录，重新读取当前页。',historySource);
   const serviceSettings=variant('ops.chooser.service'),stopControl=sshSettings('data-testid="ssh-service-stop"');
   const stopGuard=sshSettings('function serviceStopAction(');
   serviceSettings.can+='。有活动通道、可取消的接入尝试或待核对的通道时，才显示对应的断开操作。';
@@ -283,9 +375,16 @@ export function reviseResources(graph) {
   add('ops.clusterRun',changed,'SSH 工作区变化','auto','打开的详情读取回执确认原工作区已经改变。','清掉旧详情与观测，返回运行记录。',detailFence,[invalidate]);
   add('work.run',changed,'SSH 工作区变化','auto','打开的详情读取回执确认原工作区已经改变。','清掉旧详情与观测，返回运行记录。',detailFence,[invalidate]);
   for(const edge of owner.get('chat.message.tools').edges.filter(item=>item.button==='打开原作业')) {
-    for(const entry of edge.cases)Object.assign(entry,{when:'当前会话的结构化回执指向原项目、作业及已经核对的服务来源；列表含该来源的原记录。',
-      gain:'打开该来源中的原作业。不会从当前连接的另一来源按同号查找。',src:app('async function openChatOriginalRun('),otherSources:[detailFence,sourceFence]});
+    for(const entry of edge.cases){
+      if(entry.toVariant==='chat.message.tools')Object.assign(entry,{when:'未能在原来源或同一项目接管记录中唯一核对该作业。',
+        gain:'保留当前会话和报错编号。可连接原服务或已接管的工作区并刷新记录。'});
+      entry.otherSources=[detailFence,sourceFence];
+    }
   }
+  const migratedOriginal=app('if(migrated?.migration_origin?.run_id!==id');
+  for(const [target,kind] of [['work.run','本地'],['ops.clusterRun','集群']])add('chat.message.tools',target,'打开原作业','nav',
+    '当前已核对的工作区接管了原作业服务，可按原服务、原作业标识及项目核对唯一的'+kind+'作业。',
+    '打开导入的原作业详情并显示原作业标识。按详情中当前状态和权限提供操作。',migratedOriginal,[detailFence,sourceFence]);
   add('ops.clusterRun','ops.clusterRun','打开修订后的作业','nav','替代作业 ID 已由已核验原服务返回，仍可读取该来源。','使用同一来源及代次读取替代作业。',source('features/cluster/ClusterRunPage.tsx','打开修订后的作业'),[detailFence]);
   for(const [parent,from,to,button,handler,available] of [
     ['term.ssh.hosted','term.ssh.runtimeDiff','term.ssh.desktopCheck','ssh-check-desktop-update',sshPanel,'较新远端或不同的服务构建已核对。'],
@@ -359,7 +458,7 @@ export function reviseResources(graph) {
   for(const edge of owner.get('ops.chooser.servicePending').edges.filter(edge=>edge.button==='服务操作待核对')){
     for(const c of edge.cases)c.otherSources=[...(c.otherSources||[]),settingsActionFailure,settingsActionException];
   }
-  const workspaceFailure=workspace('setFailure({stage,input:directory,message:workspaceFailureMessage');
+  const workspaceFailure=workspace('setFailure({stage,input,message:stage===');
   for(const id of ['term.workspace.previewing','term.workspace.confirming','term.workspace.publishing']){
     for(const edge of owner.get(id).edges.filter(edge=>['目录预览失败','确认失败或结果待核对','确认失败，原目录仍可复查','发布失败，目录已确认','发布前置状态待核对'].includes(edge.button))){
       for(const c of edge.cases)c.otherSources=[...(c.otherSources||[]),workspaceFailure];
@@ -501,7 +600,7 @@ export function reviseResources(graph) {
     ['frontend/features/onboarding/SetupAssistant.tsx:131',guide('id="setup-tour-panel" role="tabpanel"')],
     ['frontend/features/terminal/SharedTerminalPanel.tsx:177',source('features/terminal/SharedTerminalPanel.tsx','const selected=compatible.find')],
     ['frontend/features/compute/ResourceWorkspaceReview.tsx:66',workspace('data-testid="resource-workspace-resolved"')],
-    ['frontend/features/compute/ResourceWorkspaceReview.tsx:58',workspace("stage='handoff';setPending(stage)")],
+    ['frontend/features/compute/ResourceWorkspaceReview.tsx:58',workspace("operation.stage='handoff';setPending(operation.stage)")],
     ['frontend/features/compute/ComputeConnectionChooser.tsx:48',connections('async function load(explicit=false,afterSave=false)')],
     ['frontend/features/compute/ComputeConnectionChooser.tsx:114',connections("operationErrorMessage(loginAfter?'compute.profile-save-and-login'")],
     ['frontend/app/App.tsx:594',source('app/App.tsx',"operationFailed('environment.save-json',error)")],

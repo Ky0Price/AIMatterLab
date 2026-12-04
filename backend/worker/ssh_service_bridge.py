@@ -28,6 +28,16 @@ def fail():
     raise ValueError('ssh_service_unavailable')
 
 
+def namespace_matches(value, expected):
+    if value == expected:
+        return True
+    if not isinstance(value, dict) or not re.fullmatch('[a-f0-9]{20}', str(value.get('runtime_id', ''))):
+        return False
+    port = value.get('port')
+    return (type(port) is int and 1024 <= port <= 65535 and
+            value == {**expected, 'schema_version': 2, 'runtime_id': value['runtime_id'], 'port': port})
+
+
 def validate_payload(value):
     required = {'schema_version', 'profile_id', 'port', 'expected_runtime_id', 'files'}
     if (not isinstance(value, dict) or not required <= value.keys() or
@@ -103,7 +113,7 @@ def stage_runtime(value, files, home=None):
     marker = root / 'ssh-service.json'
     expected = {'schema_version': 1, 'profile_id': value['profile_id'], 'role': 'ssh-login-service'}
     if marker.exists():
-        if marker.is_symlink() or marker.stat().st_uid != os.getuid() or json.loads(marker.read_text()) != expected:
+        if marker.is_symlink() or marker.stat().st_uid != os.getuid() or not namespace_matches(json.loads(marker.read_text()), expected):
             fail()
     else:
         with marker.open('x') as stream:
@@ -170,7 +180,8 @@ def owns_stream(root, port, stream):
         if not process.name.isdigit():
             continue
         record = process_record(process)
-        if record and record[0] == [record[0][0], '-m', 'studio_worker.server', '--root', str(root), '--port', str(port)]:
+        argv = ['-m', 'studio_worker.server', '--root', str(root), '--port', str(port)]
+        if record and record[0][1:] in (argv, [*argv, '--ssh-authority-v2']):
             candidates.append((process, record))
     for _ in range(8):
         data = Path('/proc/net/tcp').read_bytes()

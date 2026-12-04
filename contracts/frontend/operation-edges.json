@@ -93,7 +93,10 @@
   "compute.console-view-ssh": {"from":"ops.resources.detail","kind":"nav","button":"查看 SSH 连接／打开认证终端","to":"term.main"},
   "compute.managed-update-service": [
     {"from":"term.ssh.hosted","kind":"action","button":"更新此连接的作业服务","to":"term.ssh.hosted"},
-    {"from":"term.ssh.hosted","kind":"action","button":"切换到本地随包的服务构建","to":"term.ssh.hosted"}
+    {"from":"term.ssh.hosted","kind":"action","button":"切换到本地随包的服务构建","to":"term.ssh.hosted"},
+    {"from":"term.ssh.hosted","kind":"action","button":"重新核对托管任务","to":"term.ssh.hosted"},
+    {"from":"term.ssh.hosted","kind":"action","button":"强制升级","to":"term.ssh.hosted"},
+    {"from":"term.ssh.hosted","kind":"auto","button":"未能核对托管任务","to":"term.ssh.hosted"}
   ],
   "compute.profile-connect": {"from":"ops.chooser","kind":"action","button":"连接／恢复 SSH 连接／查看连接","to":"ops.chooser"},
   "compute.profile-connect-wsl": {"from":"ops.chooser","kind":"action","button":"连接本地 WSL","to":"ops.wsl"},
@@ -118,14 +121,34 @@
   ],
   "compute.ssh-service-reuse": {"from":"ops.chooser.service","kind":"action","button":"连接已登记服务","to":"ops.chooser.service"},
   "compute.ssh-service-setup": {"from":"ops.chooser.service","kind":"action","button":"首次设置并登记服务","to":"ops.chooser.service"},
-  "compute.ssh-service-update": {"from":"ops.chooser.service","kind":"action","button":"更新作业服务","to":"ops.chooser.service"},
+  "compute.ssh-service-update": [
+    {"from":"ops.chooser.service","kind":"action","button":"更新作业服务","to":"ops.chooser.service"},
+    {"from":"ops.chooser.service","kind":"action","button":"重新核对托管任务","to":"ops.chooser.service"},
+    {"from":"ops.chooser.service","kind":"action","button":"强制升级","to":"ops.chooser.service"},
+    {"from":"ops.chooser.service","kind":"auto","button":"未能核对托管任务","to":"ops.chooser.service"}
+  ],
   "compute.update-wsl": {"from":"ops.wsl.connecting","kind":"action","button":"按原来源更新作业服务","to":"ops.wsl.connecting"},
   "compute.workspace-confirm": [
+    {"from":"term.workspace.confirming","kind":"auto","button":"旧服务迁移仍待核对","to":"term.workspace.review"},
     {"from":"term.workspace.review","kind":"action","button":"确认并交接","to":"term.workspace.confirming"},
     {"from":"term.workspace.review","kind":"action","button":"确认更换工作区","to":"term.workspace.confirming"},
     {"from":"term.workspace.review","kind":"action","button":"重试确认","to":"term.workspace.confirming"},
     {"from":"term.workspace.confirming","kind":"auto","button":"确认失败或结果待核对","to":"term.workspace.review"},
     {"from":"term.workspace.confirming","kind":"auto","button":"确认失败，原目录仍可复查","to":"term.workspace.review"}
+  ],
+  "compute.workspace-migrate": [
+    {"from":"term.workspace.review","kind":"action","button":"接管并退役旧服务","to":"term.workspace.review"},
+    {"from":"term.workspace.review","kind":"action","button":"接管并退役旧服务","to":"term.workspace.confirming"},
+    {"from":"term.workspace.review","kind":"action","button":"强制接管并退役","to":"term.workspace.confirming"},
+    {"from":"term.workspace.confirming","kind":"auto","button":"迁移批准已失效","to":"term.workspace.review"},
+    {"from":"term.workspace.confirming","kind":"auto","button":"完成旧服务接管并核对目标服务","to":"term.workspace.review"},
+    {"from":"term.workspace.confirming","kind":"auto","button":"旧服务已退役，目标服务仍需核对","to":"term.workspace.review"},
+    {"from":"term.workspace.confirming","kind":"auto","button":"接管结果待核对","to":"term.workspace.review"}
+  ],
+  "compute.workspace-migration-history": [
+    {"from":"term.workspace.review","kind":"action","button":"旧服务接管记录","to":"term.workspace.review"},
+    {"from":"term.workspace.review","kind":"action","button":"继续读取接管记录","to":"term.workspace.review"},
+    {"from":"term.workspace.review","kind":"action","button":"重试读取接管记录","to":"term.workspace.review"}
   ],
   "compute.workspace-preview": [
     {"from":"ops.resources.detail","kind":"nav","button":"交给工作台管理","to":"term.workspace.review"},
@@ -142,6 +165,10 @@
     {"from":"term.workspace.review","kind":"action","button":"核对目录","to":"term.workspace.review"},
     {"from":"term.workspace.review","kind":"action","button":"重试核对目录","to":"term.workspace.review"},
     {"from":"term.workspace.review","kind":"auto","button":"目录预览失败","to":"term.workspace.review"}
+  ],
+  "compute.workspace-review-migration": [
+    {"from":"term.workspace.review","kind":"auto","button":"核对旧服务清单完成","to":"term.workspace.review"},
+    {"from":"term.workspace.review","kind":"auto","button":"旧服务清单或写权待核对","to":"term.workspace.review"}
   ],
   "conversation.archive": {"from":"chat.menu.open","kind":"action","button":"归档会话","to":"chat.menu.archivePending"},
   "conversation.delete": {"from":"chat.delete.confirm","kind":"action","button":"确认删除","to":"chat.delete.confirm"},
@@ -253,6 +280,7 @@
   "terminal.ssh-publish": [
     {"from":"term.workspace.review","kind":"auto","button":"首次交接已有确认目录","to":"term.workspace.publishing"},
     {"from":"term.workspace.confirming","kind":"auto","button":"目录确认后交接","to":"term.workspace.publishing"},
+    {"from":"term.workspace.review","kind":"action","button":"继续交接","to":"term.workspace.publishing"},
     {"from":"term.workspace.publishing","kind":"action","button":"继续交接","to":"term.workspace.publishing"},
     {"from":"term.workspace.publishing","kind":"auto","button":"发布失败，目录已确认","to":"term.workspace.publishing"},
     {"from":"term.workspace.publishing","kind":"auto","button":"发布前置状态待核对","to":"term.workspace.review"}

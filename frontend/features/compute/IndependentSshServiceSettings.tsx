@@ -5,7 +5,7 @@ import Disclosure from '../../ui/Disclosure';
 import {useEffect,useRef,useState} from 'react';
 import {ChevronLeft,RefreshCw} from 'lucide-react';
 import {invoke} from '../../api/studio';
-import type {ComputeResourceState,SshComputeProfile,SshServiceRegistrationState} from '../../../contracts/dto/compute';
+import type {ComputeResourceState,ServiceUpdateReview,SshComputeProfile,SshServiceRegistrationState} from '../../../contracts/dto/compute';
 import type {UpdateState} from '../../../contracts/dto/update';
 import {operationErrorMessage,type OperationId} from '../../api/operation-diagnostics';
 import {verifiedSshConnection,verifiedSshService,sshConnectionMessage,sshStateLabel,type SshConnectionState,type IndependentSshService} from './ssh-connection-types';
@@ -15,6 +15,7 @@ import SshServiceWorkspaceRecovery from './SshServiceWorkspaceRecovery';
 import {serviceErrorMessage,serviceIdentityUnconfirmed,serviceRejectedCode} from '../terminal/ssh-service-presentation';
 import {t} from '../../ui/i18n';
 import Notice from '../../ui/Notice';
+import {retryableUpdateReview,useServiceUpdateReview} from './useServiceUpdateReview';
 import {canReadBundledJobFormat} from '../../../contracts/compute/worker-job-format.mjs';
 
 function serviceStopAction(state:IndependentSshService|null){
@@ -36,7 +37,6 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
  const toast=useToast();
  const [registration,setRegistration]=useState<SshServiceRegistrationState|null>(null),[connections,setConnections]=useState<SshConnectionState[]>([]),[selected,setSelected]=useState(''),[service,setService]=useState<IndependentSshService|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[notice,setNotice]=useState('');
  const [desktopUpdateIssue,setDesktopUpdateIssue]=useState<{connectionId:string;code:string}|null>(null),[desktopUpdatePhase,setDesktopUpdatePhase]=useState<UpdateState['phase']|null>(null),[desktopUpdateDiagnostic,setDesktopUpdateDiagnostic]=useState('');
- const [workspaceIssueConnection,setWorkspaceIssueConnection]=useState('');
  const alive=useRef(false),flight=useRef(false),serial=useRef(0),selectedRef=useRef(selected),profileRef=useRef(profile),blocked=useRef(connectionBusy);selectedRef.current=selected;profileRef.current=profile;blocked.current=connectionBusy;
  const initialPreference=initialConnectionId??(requireConnectionChoice?'':undefined);
  const preferredConnection=useRef(initialPreference);
@@ -44,6 +44,7 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
  const currentConnection=activeResource?.kind==='ssh-connection'&&activeResource.status==='selected'&&activeResource.authentication==='verified'&&activeResource.connectionId===selected&&activeResource.profileId===profile.id&&activeResource.profileVersion===profile.version;
  const uncertainOriginal=currentConnection&&ownService?.status==='unknown'&&ownService.phase==='ready'&&ownService.serviceActive===true&&!!ownService.attemptId&&!!ownService.serviceId;
  const stopAction=serviceStopAction(ownService);
+ const updateReview=useServiceUpdateReview(authenticated&&!connectionBusy?JSON.stringify([profile.id,profile.version,initialPreference,selected,registration?.registration?.runtimeId,ownService?.attemptId,ownService?.serviceId]):'',profile.name);
  const current=(ticket:number,own=profile)=>alive.current&&ticket===serial.current&&profileRef.current.id===own.id&&profileRef.current.version===own.version;
  function acceptServiceObservation(value:unknown,id:string,attemptId?:string){
   if(!verifiedSshService(value,id,attemptId))throw Error('ssh_connection_changed');
@@ -102,7 +103,23 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
     }
     result=await invoke(mode==='stop'?'compute.sshService.disconnect':'compute.sshService.check',{connectionId:id,attemptId:state.attemptId});
    }
-   else {await invoke('compute.resource.activate',{kind:'ssh-connection',connectionId:id,profileId:own.id,profileVersion:own.version});if(!current(ticket,own)||blocked.current)return;result=await invoke('compute.sshService.connect',{connectionId:id,profileId:own.id,profileVersion:own.version,requestId:crypto.randomUUID(),mode,...mode==='update'&&ready?{expectedAttemptId:ownService?.attemptId}:{}});}
+   else {
+    const base={connectionId:id,profileId:own.id,profileVersion:own.version};
+    await invoke('compute.resource.activate',{kind:'ssh-connection',...base});
+    const active=()=>current(ticket,own)&&selectedRef.current===id&&!blocked.current;
+    if(!active())return;
+    if(mode==='update'){
+     const target={...base,...ready?{expectedAttemptId:ownService?.attemptId}:{}};
+     const next=await updateReview.reviewAndUpdate(active,
+      ()=>invoke<ServiceUpdateReview>('compute.sshService.reviewUpdate',target),
+      async approvalId=>{
+       const updated=await invoke<IndependentSshService>('compute.sshService.connect',{...target,requestId:crypto.randomUUID(),mode,approvalId});
+       if(updated?.error?.code&&retryableUpdateReview(updated.error.code))throw Error(updated.error.code);
+       return updated;
+      });
+     if(!next){if(active())setNotice('');return;}result=next;
+    }else result=await invoke('compute.sshService.connect',{...base,requestId:crypto.randomUUID(),mode});
+   }
     if(!current(ticket,own))return;acceptServiceObservation(result,id,mode==='stop'?ownService?.attemptId:undefined);
    settled=true;
    if(mode==='stop'?result.status==='disconnected'&&result.serviceActive!==true:result.workflowReady){
@@ -117,7 +134,6 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
   }catch(error){if(current(ticket,own)){
    const serviceCode=serviceRejectedCode(error);
    if(!settled&&(serviceCode==='ssh_service_desktop_update_available'||serviceCode==='worker_protocol_incompatible'))setDesktopUpdateIssue({connectionId:id,code:serviceCode});
-   if(!settled&&workspaceRecoveryCode(serviceCode))setWorkspaceIssueConnection(id);
    if(!resultFailed){
     const message=t(serviceCode?serviceErrorMessage(serviceCode):sshConnectionMessage(error));
     setNotice(operationErrorMessage(settled?'compute.ssh-service-refresh':operation,error,message));
@@ -142,10 +158,10 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
  const canStart=!!authenticated&&!loading&&!busy&&!connectionBusy&&!['connecting','connected','disconnecting','unknown'].includes(ownService?.status||'');
  const canCheck=!!authenticated&&!busy&&!connectionBusy&&(ready||uncertainOriginal||canStart||canAttach);
  const canUpdate=!desktopUpdateRequired&&(canStart||!!authenticated&&!loading&&!busy&&!connectionBusy&&ready&&!!ownService?.attemptId);
- const reviewWorkspace=authenticated&&connection&&(registration?.status==='unconfigured'||workspaceRecoveryCode(ownService?.error?.code)||workspaceIssueConnection===selected);
  return <section className="ssh-service-settings" data-testid="ssh-service-settings"><div className="compute-resource-editor-title"><Button variant="icon" size="sm" className="icon-button" aria-label={t('返回连接列表')} disabled={busy} onClick={onClose}><ChevronLeft size={18} aria-hidden="true"/></Button><strong>{profile.name} · {t('作业服务设置')}</strong><Button variant="icon" size="sm" className="icon-button" aria-label={t('刷新作业服务设置')} disabled={busy||loading} onClick={()=>void refresh(true)}><RefreshCw size={15} aria-hidden="true"/></Button></div>
   <LoadingState busy={loading&&!registration} label={t('正在读取')}/>
-  {!desktopUpdateRequired&&registration?.registration&&!canReadBundledJobFormat(ownService?.health??registration.registration)&&<Notice severity="warning">{t('此次更新与旧作业格式不兼容。请在原服务上核对所有任务均已完成，再更新。')}</Notice>}
+  {updateReview.dialog}
+  {!desktopUpdateRequired&&registration?.registration&&!canReadBundledJobFormat(ownService?.health??registration.registration)&&<Notice severity="warning">{t('此次更新涉及作业记录格式变化，升级前将核对原任务的追踪情况。')}</Notice>}
   {registration&&<div className="ssh-service-registration">
    <span>{t('服务登记')}</span><strong data-testid="ssh-service-registration">{t(registration?.status==='configured'?'已登记':registration?.status==='maintenance_required'?'需要维护':'未登记')}</strong>
   </div>}
@@ -176,11 +192,10 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
   {desktopUpdateRequired&&<Notice compact action={<Button data-testid="ssh-service-check-desktop" disabled={desktopUpdatePhase==='checking'} onClick={()=>void checkDesktopUpdate()}>{t('检查本地桌面更新')}</Button>}>
    {desktopUpdateDiagnostic||t(!desktopUpdatePhase?desktopUpdateHint:desktopUpdatePhase==='checking'?'正在检查更新…':desktopUpdatePhase==='available'||desktopUpdatePhase==='ready'?'有新版本可用。':desktopUpdatePhase==='current'?'当前已是最新版本。':desktopUpdatePhase==='disabled'?'安装到 Windows 工作区后可检查更新。':'请在设置的更新页查看进度。')}
   </Notice>}
-  <div className="button-row ssh-service-actions">{registration?.status==='unconfigured'&&<button className={authenticated?'button primary':'button'} data-testid="ssh-service-setup" disabled={!canStart} onClick={()=>void operate('setup')}>{t('首次设置并登记服务')}</button>}{registration?.status==='configured'&&<button className={authenticated&&!ready?'button primary':'button'} data-testid="ssh-service-reuse" disabled={!canStart&&!canAttach} onClick={()=>void operate('reuse')}>{t('连接已登记服务')}</button>}{registration?.registration&&<><button className="button" data-testid="ssh-service-check" disabled={!canCheck} onClick={()=>void operate('check')}>{t('检查作业服务')}</button><button className="button" data-testid="ssh-service-update" disabled={!canUpdate} onClick={()=>void operate('update')}>{t('更新作业服务')}</button></>}{reviewWorkspace&&<SshServiceWorkspaceRecovery key={JSON.stringify([connection.connectionId,profile.id,profile.version])}
+  <div className="button-row ssh-service-actions">{registration?.status==='unconfigured'&&<button className={authenticated?'button primary':'button'} data-testid="ssh-service-setup" disabled={!canStart} onClick={()=>void operate('setup')}>{t('首次设置并登记服务')}</button>}{registration?.status==='configured'&&<button className={authenticated&&!ready?'button primary':'button'} data-testid="ssh-service-reuse" disabled={!canStart&&!canAttach} onClick={()=>void operate('reuse')}>{t('连接已登记服务')}</button>}{registration?.registration&&<><button className="button" data-testid="ssh-service-check" disabled={!canCheck} onClick={()=>void operate('check')}>{t('检查作业服务')}</button><button className="button" data-testid="ssh-service-update" disabled={!canUpdate} onClick={()=>void operate('update')}>{t(updateReview.retry?'重新核对托管任务':'更新作业服务')}</button></>}{authenticated&&connection&&<SshServiceWorkspaceRecovery key={JSON.stringify([connection.connectionId,profile.id,profile.version])}
     target={{connectionId:connection.connectionId,profileId:profile.id,profileVersion:profile.version}} resourceName={profile.name}
     entry={registration?.status==='unconfigured'?'setup':'settings'} disabled={loading||busy||connectionBusy}
-    onConfirmed={()=>{setWorkspaceIssueConnection('');setNotice('');void refresh();}}/>}{stopAction&&<button className="button" data-testid="ssh-service-stop" disabled={busy||connectionBusy} onClick={()=>void operate('stop')}>{t(serviceStopLabels[stopAction])}</button>}</div>
-  {ownService&&<Notice compact>{t('作业服务')}：{t(sshStateLabel(ownService.status))}{ownService.status==='connected'&&ownService.workflowReady&&<> · {t(ownService.operator==='agent'?'Agent 使用服务':'服务未交给 Agent')}</>}</Notice>}<SshServiceObservation state={ownService}/>{notice&&<Notice compact>{notice}</Notice>}{ready&&<div className="ssh-service-scheduler"><SshSchedulerSetup key={selected+':'+ownService!.attemptId} connectionId={selected} attemptId={ownService!.attemptId!} suggestedWorkfileRoot={suggestedWorkfileRoot} onSaved={onSchedulerSaved} currentResource={activeResource?.kind==='ssh-connection'&&activeResource.connectionId===selected&&activeResource.status==='selected'&&activeResource.capabilities?.service.workflowReady===true}/></div>}
+    onConfirmed={()=>{setNotice('');void refresh();}}/>}{stopAction&&<button className="button" data-testid="ssh-service-stop" disabled={busy||connectionBusy} onClick={()=>void operate('stop')}>{t(serviceStopLabels[stopAction])}</button>}</div>
+  {ownService&&<Notice compact>{t('作业服务')}：{t(sshStateLabel(ownService.status))}{ownService.status==='connected'&&ownService.workflowReady&&<> · {t(ownService.operator==='agent'?'Agent 使用服务':'服务未交给 Agent')}</>}</Notice>}<SshServiceObservation state={ownService}/>{notice&&<Notice compact severity={updateReview.retry?'warning':'info'} data-testid={updateReview.retry?'service-update-review-failed':undefined}>{notice}</Notice>}{ready&&<div className="ssh-service-scheduler"><SshSchedulerSetup key={selected+':'+ownService!.attemptId} connectionId={selected} attemptId={ownService!.attemptId!} suggestedWorkfileRoot={suggestedWorkfileRoot} onSaved={onSchedulerSaved} currentResource={activeResource?.kind==='ssh-connection'&&activeResource.connectionId===selected&&activeResource.status==='selected'&&activeResource.capabilities?.service.workflowReady===true}/></div>}
  </section>;
 }
-function workspaceRecoveryCode(code?:string){return code==='ssh_service_discovery_unconfirmed'||code==='ssh_workspace_confirmation_required'||code==='ssh_service_existing_offline'||code==='ssh_service_registration_identity_changed';}

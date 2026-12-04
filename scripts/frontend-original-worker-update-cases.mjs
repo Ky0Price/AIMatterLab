@@ -52,6 +52,7 @@ async function mount(page,{transport,bound=true,section='home',foreground=false,
    if(method==='compute.sshService.registration')return {profileId:data.profileId,profileVersion:data.profileVersion,status:'configured',registration:{checkedAt:1}};
    if(method==='compute.sshService.status')return [service(ssh),service(other)].find(row=>row.connectionId===data.connectionId);
    if(method==='compute.resource.activate')return resource(data.profileId===ssh.id?ssh:other);
+   if(method==='compute.sshService.reviewUpdate')return {level:'ready',totalCount:2,unfinishedCount:0,lossCount:0,approvalId:'original-ssh-review'};
    if(method==='compute.sshService.connect')return {...service(data.profileId===ssh.id?ssh:other),revision:2};
    if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method))return {model:'fixture-model',thread:{id:chat.threadId,turns:[{items:[{id:'prior-original-work',type:'agentMessage',text:'Prior original service conversation'}]}]}};
    return previous(method,data);
@@ -63,7 +64,7 @@ async function mount(page,{transport,bound=true,section='home',foreground=false,
  await page.locator('.conversation-item.selected-conversation').waitFor();
 }
 
-const methods=['ssh.auth.plan','ssh.auth.finish','ssh.auth.start','compute.connection.plan','compute.connection.connect','compute.sshService.connect'];
+const methods=['ssh.auth.plan','ssh.auth.finish','ssh.auth.start','compute.connection.plan','compute.connection.connect','compute.sshService.reviewUpdate','compute.sshService.connect'];
 const requests=async page=>(await calls(page)).filter(row=>methods.includes(row.method)||row.method==='worker.request'&&/\/(submit|cancel|prepare)$/.test(row.data.target));
 const assertNoWrites=rows=>assert(!rows.some(row=>['ssh.auth.start','compute.connection.connect','compute.sshService.connect','worker.request'].includes(row.method)));
 
@@ -109,8 +110,11 @@ export async function frontendOriginalWorkerUpdateCases({check,out}){
     await choice.selectOption('original-update-ssh-master');
    }
    await preview.getByTestId('ssh-service-update').click();
+   await page.waitForFunction(()=>window.__test.ops.calls.some(row=>row.method==='compute.sshService.connect'));
    const [{data}]=await calls(page,'compute.sshService.connect');
-   assert.deepEqual({...data,requestId:'present'},{connectionId:'original-update-ssh-master',profileId:'original-update-ssh',profileVersion:2,expectedAttemptId:'original-update-ssh-attempt',mode:'update',requestId:'present'});
+   const expectedReview={connectionId:'original-update-ssh-master',profileId:'original-update-ssh',profileVersion:2,expectedAttemptId:'original-update-ssh-attempt'};
+   assert.deepEqual((await calls(page,'compute.sshService.reviewUpdate')).map(row=>row.data),[expectedReview]);
+   assert.deepEqual({...data,requestId:'present'},{...expectedReview,mode:'update',approvalId:'original-ssh-review',requestId:'present'});
    assert(data.requestId);
   }
   const recorded=await requests(page);

@@ -11,7 +11,8 @@ from pathlib import Path
 from time import monotonic, sleep
 from studio_worker.infrastructure.run_state import RunRevisionConflict, updated_run_state
 
-SCHEMA_VERSION = 2
+PROTECTED_SSH_STORE_SCHEMA = 3
+SCHEMA_VERSION = PROTECTED_SSH_STORE_SCHEMA
 _MISSING = object()
 _LIST_OBJECTS = "SELECT data FROM objects WHERE kind=?"
 _OBJECTS_KIND_ORDER = {"idx_objects_kind_status": "status", "idx_objects_kind_source": "sourceId",
@@ -129,7 +130,7 @@ def supervisor_connection(root, *, timeout):
 
 
 class Store:
-    def __init__(self, root):
+    def __init__(self, root, *, protected_ssh=False, migrated_authority=None):
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
@@ -138,6 +139,9 @@ class Store:
         with self.database_access():
             self.db = _connect_worker_database(self.root, wsl1=self._wsl1, check_same_thread=False)
             try:
+                if migrated_authority is not None:
+                    from studio_worker.workspace.service_authority import MIGRATION_DB_AUTHORITY
+                    self.db.create_function(MIGRATION_DB_AUTHORITY, 0, lambda: migrated_authority, deterministic=True)
                 if not self._wsl1:
                     self.db.execute("PRAGMA journal_mode=WAL")
                 self.db.executescript("""
@@ -155,7 +159,7 @@ class Store:
                 self._roadmap_history_index = self._ensure_json_indexes()
                 self._workspace_asset_indexes = self._ensure_workspace_asset_indexes()
                 self.db.commit()
-                self._migrate()
+                self._migrate(protected_ssh=protected_ssh)
             except BaseException:
                 self.db.close()
                 raise
@@ -225,7 +229,7 @@ class Store:
                 finally:
                     self._file_lock_held = False
 
-    def _migrate(self):
+    def _migrate(self, *, protected_ssh=False):
         """Versioned schema upgrades. Existing pre-version stores become version 1."""
         with self.database_access():
             current = self.db.execute("PRAGMA user_version").fetchone()[0]
@@ -240,6 +244,11 @@ class Store:
                 # Project revisions are additive. Legacy rows remain byte-for-byte
                 # intact and read as revision zero until their first CAS update.
                 self.db.execute("PRAGMA user_version=2")
+                self.db.commit()
+            if protected_ssh and current < PROTECTED_SSH_STORE_SCHEMA:
+                # Released controllers supporting schema 2 cannot open this
+                # same-run database even through a direct stale program path.
+                self.db.execute(f'PRAGMA user_version={PROTECTED_SSH_STORE_SCHEMA}')
                 self.db.commit()
 
     @property

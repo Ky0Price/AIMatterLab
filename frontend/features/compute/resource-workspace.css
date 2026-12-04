@@ -73,6 +73,11 @@
     overflow-wrap: anywhere;
   }
 
+  .resource-workspace-migration {
+    display: grid;
+    gap: var(--space-3);
+  }
+
   .resource-workspace-review .aml-button {
     white-space: normal;
     text-align: start;

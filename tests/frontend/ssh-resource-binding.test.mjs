@@ -164,6 +164,34 @@ test('a newly hosted SSH service shows external jobs and their current state in 
  }finally{h.unmount();}
 });
 
+test('the original chat index opens the matching imported job, including after a same-number collision',async()=>{
+ const storage=memoryStorage();storage.setItem('studio.section','runs');
+ const hosted={kind:'ssh',name:'Transferred workspace',resourceId:'ssh:saved-ssh',connectionId:'connection-A',profileId:'saved-ssh',profileVersion:3,serviceReady:true};
+ const sourceId='a'.repeat(64),firstSource='b'.repeat(64),secondSource='c'.repeat(64),runId='shared-original-id';
+ const rows=[firstSource,secondSource].map((oldSource,index)=>({id:'migrated-'+oldSource,project_id:'project',name:'Imported '+index,
+  cluster_id:'scheduler',status:'running',job_id:String(800+index),migration_origin:{kind:'cluster-run',run_id:runId}}));
+ const h=appWorkerHarness({storage,managedResources:[hosted],override:(method,data,standard)=>{
+  if(['worker.status','worker.restore'].includes(method))return {status:'disconnected',checkedAt:1};
+  if(method==='compute.managed.runRecords')return {sourceId,generation:'transferred-channel',serviceVersion:'current',local:[],cluster:rows};
+  if(method==='compute.managed.readRun')return data.originalSourceId?rows[[firstSource,secondSource].indexOf(data.originalSourceId)]:
+   rows.find(row=>row.id===data.runId);
+  return standard(method,data);
+ }});
+ try{
+  await h.flush();
+  const open=()=>h.find(node=>node.type==='./Agent').props.onOpenOriginalRun;
+  await open()(runId,{kind:'cluster-run',sourceId:firstSource,projectId:'other-project'});await h.flush();
+  assert.throws(()=>h.find(node=>node.type==='./ClusterRunPage'));
+  await open()(runId,{kind:'cluster-run',sourceId:secondSource,projectId:'project'});await h.flush();
+  const view=h.find(node=>node.type==='./ClusterRunPage').props;
+  assert.equal(view.id,rows[1].id);
+  assert.equal(view.readOnly,true);
+  assert.equal((await view.readRun({kind:'cluster',operation:'inspect',runId:view.id})).job_id,'801');
+  assert.deepEqual(h.calls.filter(call=>call.method==='compute.managed.readRun').map(call=>[call.data.originalSourceId??null,call.data.runId]),
+   [[firstSource,runId],[secondSource,runId],[null,rows[1].id]]);
+ }finally{h.unmount();}
+});
+
 test('selecting an unready Jobs source explains its current observed state and resumes reading the same service',async()=>{
  const storage=memoryStorage();storage.setItem('studio.section','runs');
  const selected={kind:'ssh',name:'Selected',resourceId:'ssh:A',connectionId:'connection-A',profileId:'A',profileVersion:1,serviceReady:false};

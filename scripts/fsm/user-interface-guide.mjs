@@ -15,7 +15,7 @@ const aliases = {
   'app.customSettings': ['自定义前端','第三方连线','更改按钮位置','新增功能','customize buttons','custom frontend'],
   'app.customUpgrade': ['重新加载自定义设置','修复合并','merge custom frontend'],
   'app.account': ['大模型账号', '模型供应商', 'API 提供商', 'model provider', 'provider credentials', 'API key'],
-  'app.updates': ['检查更新', '更新软件', 'desktop update', 'check for updates'],
+  'app.updates': ['检查更新', '更新软件', '作业服务兼容性', '核对更新影响', 'desktop update', 'check for updates', 'worker compatibility'],
   'app.packages': ['安装第三方工具', 'third-party tools', 'install package'],
   'app.skills': ['内置技能', 'built-in skills', 'skill library'],
   'app.skillSharing': ['个人技能库', '技能可见范围', 'personal skills', 'skill scope'],
@@ -27,7 +27,7 @@ const aliases = {
   'ops.environments.editor': ['登记 Python 环境', '登记科学环境', 'register environment', 'executable path'],
   'ops.chooser': ['连集群', '连接服务器', '算力连接', 'SSH 连接', 'remote server', 'connect compute resources'],
   'ops.chooser.import': ['复用已有 SSH 配置', 'import SSH connection'],
-  'ops.chooser.service': ['配置远端作业服务', '核对原 SSH 主连接', '断开作业服务通道', '取消作业服务接入', 'SSH job service', 'remote worker'],
+  'ops.chooser.service': ['配置远端作业服务', '核对原 SSH 主连接', '断开作业服务通道', '取消作业服务接入', '升级作业服务', '任务追踪', 'SSH job service', 'remote worker'],
   'ops.chooser.serviceDiscoveryFailed': ['未登记', '未启动作业服务', '发现失败没有可停止的服务', 'unregistered job service'],
   'ops.chooser.base': ['远端总工作区', 'SSH 基础目录', 'remote workspace root', 'SSH base directory'],
   'ops.chooser.scheduler': ['队列配置', '调度器设置', 'Slurm', 'LSF', 'scheduler settings'],
@@ -71,7 +71,7 @@ const aliases = {
   'term.ssh.auth': ['密码认证', 'SSH 签入', 'sign in to SSH', 'password authentication'],
   'term.ssh.issue': ['连接异常', '终端打不开', '服务器掉线', '作业服务身份待核对', '原作业服务登记', 'SSH troubleshooting', 'ConPTY'],
   'term.ssh.hosted': ['托管 SSH', '旧远端作业服务', 'SSH 作业服务升级', '远端作业服务版本不明', 'managed SSH', 'job service', 'remote worker update'],
-  'term.workspace.review': ['确认远端工作目录', '远端总工作区', 'verify remote workspace'],
+  'term.workspace.review': ['确认远端工作目录', '远端总工作区', '旧作业服务迁移待核对', '接管并退役旧服务', '强制接管并退役', '旧服务接管记录', 'verify remote workspace', 'conflicting legacy job services', 'take over and retire old job services', 'legacy service takeover history'],
 };
 
 const actionAliases = {

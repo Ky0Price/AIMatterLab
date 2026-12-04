@@ -103,6 +103,39 @@ class ResourceWorkspaceTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             workspace.register(self.service, wrong)
 
+    def test_competing_legacy_binding_freezes_only_its_workspace_writes_and_preserves_history(self):
+        parent = self.root / 'home/.local/state/gpu-sampling-studio/ssh-services'
+
+        def controller(namespace):
+            store = Store(parent / namespace)
+            self.addCleanup(store.db.close)
+            receipt = store.root / 'ssh-service.json'
+            receipt.write_text(json.dumps({'schema_version':1,'profile_id':namespace,'role':'ssh-login-service'}))
+            receipt.chmod(0o600)
+            return SimpleNamespace(store=store, root=store.root, ssh_service_mode=True)
+
+        self.service = controller('current-owner')
+        peer = controller('legacy-peer')
+        current = self.register(self.root / 'shared-workspace')
+        other = self.register(self.root / 'unrelated-workspace')
+        receipt = self.allocate('original-thread', registration=current)
+        reference = self.request('original-thread', registration=current)
+        reference = {key:value for key,value in reference.items() if key not in ('workspace_id','date')}
+        resource, profile, account, host = workspace._actual_resource(peer)
+        legacy_id = workspace._digest(resource, current['root'])
+        # Released workers could previously register another writer for this
+        # physical directory. The candidate leaves both original records intact.
+        peer.store.put(workspace.WORKSPACE, {'id':legacy_id,'workspace_id':legacy_id,'resource_id':resource,
+            'profile_id':profile,'account':account,'host_identity':host,'root':current['root']})
+        with self.assertRaisesRegex(PermissionError,'migration is pending'):
+            workspace.guard_workspace_write(self.service, receipt['path'])
+        with self.assertRaisesRegex(PermissionError,'migration is pending'):
+            self.allocate('after-conflict', registration=current)
+        history = workspace.session(self.service, reference)
+        self.assertEqual(history['path'], receipt['path'])
+        self.assertEqual(peer.store.get(workspace.WORKSPACE, legacy_id)['root'], current['root'])
+        self.assertEqual(self.allocate('independent-thread', registration=other)['root'], other['root'])
+
     def test_bound_scheduler_validation_and_program_have_distinct_write_roots(self):
         limitation = workspace_isolation_limitation()
         if limitation:

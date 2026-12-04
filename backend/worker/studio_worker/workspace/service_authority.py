@@ -1,0 +1,286 @@
+"""Durable ownership of one physical workspace, shared by the worker and the SSH setup probe."""
+from contextlib import contextmanager
+import json
+import errno
+import hashlib
+import os
+import re
+import stat
+from pathlib import Path
+from uuid import uuid4
+
+
+OWNER_FILE = '.aimatterlab-job-service.json'
+PROTECTED_CONTROLLER_FLAG = '--ssh-authority-v2'
+MIGRATION_FILE = '.aimatterlab-workspace-migration.json'
+MIGRATION_SOURCE_FILE = '.retired-ssh-service.json'
+MIGRATION_TARGET_FILE = '.workspace-migration.json'
+MIGRATION_DB_AUTHORITY = 'studio_workspace_migration_owner'
+MAX_MIGRATION_SOURCES = 8
+MIGRATION_STORE_SCHEMA = 3
+
+
+def workspace_owner(namespace, service_root, identity):
+    if not isinstance(namespace, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', namespace):
+        raise ValueError('Invalid workspace service namespace')
+    if (not isinstance(service_root, str) or not Path(service_root).is_absolute() or
+            str(Path(service_root)) != service_root or '..' in Path(service_root).parts):
+        raise ValueError('Invalid workspace service directory')
+    if (not isinstance(identity, dict) or set(identity) != {'hostname', 'uid', 'machineId', 'account'} or
+            type(identity['uid']) is not int or identity['uid'] < 0 or
+            any(not isinstance(identity[key], str) or not identity[key] or len(identity[key]) > 256
+                or re.search(r'[\x00-\x1f\x7f]', identity[key])
+                for key in ('hostname', 'machineId', 'account'))):
+        raise ValueError('Invalid workspace service identity')
+    return {'schema': 1, 'namespace': namespace, 'service_root': service_root, 'identity': identity}
+
+
+def service_endpoint(runtime_id, port):
+    if not isinstance(runtime_id, str) or not re.fullmatch('[a-f0-9]{20}', runtime_id):
+        raise ValueError('Invalid workspace service runtime')
+    if type(port) is not int or not 1024 <= port <= 65535:
+        raise ValueError('Invalid workspace service port')
+    return {'runtimeId': runtime_id, 'port': port}
+
+
+def ssh_service_receipt(namespace, value):
+    legacy = {'schema_version': 1, 'profile_id': namespace, 'role': 'ssh-login-service'}
+    if not isinstance(namespace, str) or not re.fullmatch('[A-Za-z0-9_-]{1,100}', namespace):
+        raise ValueError('Invalid SSH service namespace')
+    if value == legacy:
+        return None
+    if isinstance(value, dict):
+        endpoint = service_endpoint(value.get('runtime_id'), value.get('port'))
+        if value == {**legacy, 'schema_version': 2, 'runtime_id': endpoint['runtimeId'], 'port': endpoint['port']}:
+            return endpoint
+    raise ValueError('Invalid SSH service namespace receipt')
+
+
+def read_ssh_service_authority(root):
+    marker = Path(root) / 'ssh-service.json'
+    descriptor = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
+                or info.st_size > 4096):
+            raise PermissionError('SSH service namespace receipt unavailable')
+        return ssh_service_receipt(marker.parent.name, json.loads(stream.read(4097)))
+
+
+def stage_ssh_service_authority(root, endpoint):
+    """Write and flush the receipt before changing the controller recorded at the root."""
+    marker = Path(root) / 'ssh-service.json'
+    read_ssh_service_authority(root)
+    value = {'schema_version': 1, 'profile_id': marker.parent.name, 'role': 'ssh-login-service'}
+    if endpoint is not None:
+        checked = service_endpoint(endpoint['runtimeId'], endpoint['port'])
+        value.update(schema_version=2, runtime_id=checked['runtimeId'], port=checked['port'])
+    return stage_private_authority(marker, value)
+
+
+@contextmanager
+def stage_private_authority(marker, value):
+    private = marker.with_name(marker.name + '.' + uuid4().hex)
+    descriptor = os.open(private, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
+            json.dump(value, stream, sort_keys=True, separators=(',', ':'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        directory = os.open(marker.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+
+            def publish():
+                os.replace(private, marker)
+                os.fsync(directory)
+
+            yield publish
+        finally:
+            os.close(directory)
+    finally:
+        private.unlink(missing_ok=True)
+
+
+def protect_ssh_service_authority(root, runtime_id, port):
+    """Pin a newly created or explicitly reviewed controller under the root controller lock."""
+    with stage_ssh_service_authority(root, service_endpoint(runtime_id, port)) as publish:
+        publish()
+
+
+def read_private_authority(path, *, optional=False, limit=1024 * 1024):
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        if optional:
+            return None
+        raise
+    with os.fdopen(descriptor, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
+                or info.st_size > limit):
+            raise PermissionError('Workspace migration receipt unavailable')
+        return json.loads(stream.read(limit + 1))
+
+
+def migration_hash(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def read_workspace_migration(workspace):
+    workspace = Path(workspace)
+    record = read_private_authority(workspace / MIGRATION_FILE, optional=True)
+    if record is None:
+        return None
+    if (not isinstance(record, dict) or record.keys() != {'schema', 'workspace', 'state', 'owner', 'token', 'fingerprint', 'sources', 'target'}
+            or record['schema'] != 1 or record['state'] not in ('pending', 'transferred') or record['workspace'] != str(workspace)
+            or record['owner'] != owner_identity(record['owner']) or not re.fullmatch('[a-f0-9]{64}', record['fingerprint'])
+            or record['target'] != service_endpoint(record['target']['runtimeId'], record['target']['port'])):
+        raise ValueError('Invalid workspace migration receipt')
+    target = Path(record['owner']['service_root'])
+    sources = record['sources']
+    if not isinstance(sources, list) or not 2 <= len(sources) <= MAX_MIGRATION_SOURCES:
+        raise ValueError('Invalid workspace migration sources')
+    for source in sources:
+        path = Path(source['root'])
+        if (path == target or path.parent != target.parent or not re.fullmatch('[A-Za-z0-9_-]{1,100}', path.name)
+                or source['sourceId'] != migration_hash(['source', str(path), record['owner']['identity']])
+                or not isinstance(source.get('losses'), list) or not re.fullmatch('[a-f0-9]{64}', source['inventory'])
+                or not isinstance(source.get('configuration'), str) or not re.fullmatch('[a-f0-9]{64}', source['configuration'])):
+            raise ValueError('Invalid workspace migration source scope')
+    roots = [source['root'] for source in sources]
+    if roots != sorted(set(roots)) or record['token'] != migration_hash([str(workspace), record['owner'], roots]):
+        raise ValueError('Invalid workspace migration scope')
+    return record
+
+
+def retired_service_marker(root, record):
+    return {'schema_version': 3, 'profile_id': root.name, 'role': 'retired-workspace-service',
+            'workspace': record['workspace'], 'target_root': record['owner']['service_root'], 'token': record['token']}
+
+
+def verified_retired_service(root, value):
+    if not isinstance(value, dict) or value.get('role') != 'retired-workspace-service':
+        return None
+    record = read_workspace_migration(value['workspace'])
+    if (not record or value != retired_service_marker(root, record)
+            or str(root) not in {row['root'] for row in record['sources']}):
+        raise PermissionError('Legacy service retirement unavailable')
+    original = read_private_authority(root / MIGRATION_SOURCE_FILE, limit=4096)
+    ssh_service_receipt(root.name, original)
+    return record
+
+
+def migrated_workspace_sources(root):
+    root = Path(root)
+    index = read_private_authority(root / MIGRATION_TARGET_FILE, optional=True)
+    if index is None:
+        return None
+    record = read_workspace_migration(index['workspace'])
+    owner = read_workspace_owner(index['workspace'])
+    if (not record or record['state'] != 'transferred' or record['owner']['service_root'] != str(root) or
+            not owner or owner_identity(owner) != record['owner'] or index != {'workspace':record['workspace'],'token':record['token']}):
+        raise PermissionError('Original workspace handoff is unconfirmed')
+    for source in record['sources']:
+        archive = Path(source['root'])
+        if verified_retired_service(archive, read_private_authority(archive / 'ssh-service.json')) != record:
+            raise PermissionError('Original job-service retirement cannot be verified')
+    return record
+
+
+def migration_database_fences(token):
+    if not re.fullmatch('[a-f0-9]{64}', token):
+        raise ValueError('Invalid workspace migration database authority')
+    return {
+        f'workspace_retired_{table}_{operation}':
+        f"""CREATE TRIGGER workspace_retired_{table}_{operation} BEFORE {operation} ON {table}
+         WHEN coalesce({MIGRATION_DB_AUTHORITY}(), '') <> '{token}'
+         BEGIN SELECT RAISE(ABORT, 'workspace_service_retired'); END"""
+        for table in ('objects','runs','events') for operation in ('INSERT','UPDATE','DELETE')
+    }
+
+
+def verify_migration_database_fence(db, token):
+    expected = migration_database_fences(token)
+    queries = db.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'workspace_retired_%'")
+    if {name:' '.join(sql.split()) for name, sql in queries} != {name:' '.join(sql.split()) for name, sql in expected.items()}:
+        raise PermissionError('Legacy job database write fence unavailable')
+    if db.execute('PRAGMA user_version').fetchone()[0] != MIGRATION_STORE_SCHEMA:
+        raise PermissionError('Legacy job database format fence unavailable')
+
+
+def controller_argv(root, port, *, protected=False):
+    return ['-m', 'studio_worker.server', '--root', str(root), '--port', str(port),
+            *([PROTECTED_CONTROLLER_FLAG] if protected else [])]
+
+
+def matches_controller(argv, root, port):
+    return argv[1:] in (controller_argv(root, port), controller_argv(root, port, protected=True))
+
+
+def owner_identity(value):
+    return workspace_owner(value['namespace'], value['service_root'], value['identity'])
+
+
+def read_workspace_owner(workspace):
+    try:
+        descriptor = os.open(Path(workspace) / OWNER_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(descriptor, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 8192:
+            raise PermissionError('Workspace service registration cannot be verified')
+        value = json.loads(stream.read(8193))
+    if not isinstance(value, dict) or value.get('state') not in ('reserved', 'registered'):
+        raise ValueError('Invalid workspace service registration')
+    expected = {**owner_identity(value), 'state': value['state']}
+    if value['state'] == 'registered' and 'endpoint' in value:
+        expected['endpoint'] = service_endpoint(value['endpoint']['runtimeId'], value['endpoint']['port'])
+    if value != expected:
+        raise ValueError('Invalid workspace service registration')
+    return value
+
+
+def claim_workspace_owner(workspace, owner, *, registered=False, endpoint=None):
+    """Publish a complete receipt with link(2); two login nodes cannot both win."""
+    directory = Path(workspace)
+    existing = read_workspace_owner(directory)
+    if existing is not None:
+        if owner_identity(existing) != owner:
+            raise PermissionError('Another job service owns this physical workspace')
+        if not registered or existing['state'] == 'registered' and (endpoint is None or endpoint == existing.get('endpoint')):
+            return existing
+    value = {**owner, 'state': 'registered' if registered else 'reserved'}
+    if endpoint is not None:
+        if not registered or endpoint != service_endpoint(endpoint['runtimeId'], endpoint['port']):
+            raise ValueError('Invalid workspace service endpoint')
+        value['endpoint'] = endpoint
+    private = directory / (OWNER_FILE + '.' + uuid4().hex)
+    target = directory / OWNER_FILE
+    descriptor = os.open(private, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
+            json.dump(value, stream, sort_keys=True, separators=(',', ':'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        if existing is not None:
+            # Only the already-elected owner can promote its reservation.
+            os.replace(private, target)
+        else:
+            try:
+                os.link(private, target)
+            except FileExistsError:
+                return claim_workspace_owner(directory, owner, registered=registered, endpoint=endpoint)
+        directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            try:
+                os.fsync(directory_fd)
+            except OSError as error:
+                if error.errno not in (errno.EINVAL, errno.ENOTSUP):
+                    raise
+        finally:
+            os.close(directory_fd)
+        return value
+    finally:
+        private.unlink(missing_ok=True)

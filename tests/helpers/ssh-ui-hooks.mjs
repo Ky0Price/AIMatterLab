@@ -16,9 +16,12 @@ export function sshUiHarness(file,{props={},invoke}={}){
  const call=async(method,data)=>{calls.push({method,data});if(method==='diagnostics.frontendError')return {reference:version+'@'+data.edgeId,recorded:true};return invoke(method,data);};
  const window={confirm:()=>true,studio:{onEvent:fn=>{events.push(fn);return()=>events.splice(events.indexOf(fn),1);}}};
  const operations=loadOperationDiagnostics(call);
+ const reviewHook={exports:{}};
  const require=name=>{
+  if(name.endsWith('useServiceUpdateReview'))return reviewHook.exports;
   if(name==='../../api/operation-diagnostics')return operations;
   if(name.endsWith('/worker-job-format.mjs'))return workerJobFormat;
+  if(name.endsWith('WorkspaceMigrationHistory'))return {default:'WorkspaceMigrationHistory'};
   if(name.endsWith('ResourceWorkspaceReview'))return {default:'ResourceWorkspaceReview',sameWorkspaceTarget:(a,b)=>['connectionId','profileId','profileVersion'].every(key=>a[key]===b[key]),workspaceFailureMessage:(error,stage)=>operations.operationErrorMessage({preview:'compute.workspace-preview',confirm:'compute.workspace-confirm',handoff:'terminal.ssh-publish'}[stage],error,helper.exports.sshWorkspaceMessage(error,stage)),previewResourceWorkspace:async({connectionId,profileId,profileVersion})=>{
     const ref={connectionId,profileId,profileVersion};calls.push({method:'compute.resourceWorkspace.preview',data:ref});
     if(currentProps.workspacePreviewError)throw currentProps.workspacePreviewError;
@@ -26,6 +29,7 @@ export function sshUiHarness(file,{props={},invoke}={}){
   }};
   if(name==='../../api/compute-resources')return {resourceWorkspaces:{
     preview:data=>call('compute.resourceWorkspace.preview',data),confirm:data=>call('compute.resourceWorkspace.confirm',data),cancel:data=>call('compute.resourceWorkspace.cancel',data),
+    reviewMigration:data=>call('compute.resourceWorkspace.reviewMigration',data),migrate:data=>call('compute.resourceWorkspace.migrate',data),migrationHistory:data=>call('compute.resourceWorkspace.migrationHistory',data),
   },managedSshServices:{update:data=>call('compute.managed.updateService',data),status:async data=>{
     calls.push({method:'compute.managed.serviceStatus',data});
     return currentProps.managedService||{...data,...await invoke('compute.sshService.status',{connectionId:data.connectionId})};
@@ -40,6 +44,7 @@ export function sshUiHarness(file,{props={},invoke}={}){
   if(name==='../../ui/Toast')return {useToast:()=>({show:options=>toasts.push(options),dismiss(){}})};
   return name.endsWith('useManagedResources')?{useManagedResources:()=>currentProps.managed||{resources:[],conversations:[],sources:[]}}:name==='react'?{useState,useRef,useEffect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='../../api/studio'?{invoke:call}:name.endsWith('ssh-connection-types')?helper.exports:name.endsWith('ssh-service-presentation')?presentation.exports:name==='../../ui/i18n'?{t:value=>value}:new Proxy({},{get:(_target,key)=>String(key)});
  };
+ new Function('require','module','exports',compile(new URL('../../frontend/features/compute/useServiceUpdateReview.tsx',import.meta.url)))(require,reviewHook,reviewHook.exports);
  new Function('require','module','exports','window','crypto','setInterval','clearInterval',compile(file))(require,module,module.exports,window,{randomUUID},(fn,ms)=>{const id=++nextTimer;timers.set(id,{fn,ms});return id;},id=>timers.delete(id));
  const find=predicate=>all(tree).find(predicate),id=value=>{const node=find(node=>node.props?.['data-testid']===value);if(!node)throw Error('Missing UI node '+value);return node;};
  function render(next={}){currentProps={onError:error=>errors.push(String(error)),...currentProps,...next};cursor=0;dirty=false;tree=module.exports.default(currentProps);}

@@ -54,6 +54,7 @@ export interface ConversationActivity {
 }
 export interface ManagedSchedule {
   id:string; name?:string; sourceId:string; kind:string; status:string;
+  tracking?:import('./runs').RunTrackingEvidence['tracking'];
   scope:{provider:AgentProvider;threadId:string;taskId?:string;projectId:string;runId?:string};
   intervalSeconds:number; maxRuns:number; count:number; delegationCount?:number; expiresAt:number; nextAt:number|null;
   connected?:boolean; history?:unknown[]; revision?:number; stopRequestedAt?:number|null; stopNeedsConfirmation?:boolean; lastResult?:unknown;

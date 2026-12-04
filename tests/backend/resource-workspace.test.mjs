@@ -136,12 +136,12 @@ test('remote workspace registration and allocation use the typed desktop channel
  }
 });
 
-function fixture({probe=(_value,run)=>run(),registration}={}){
+function fixture({probe=(_value,run)=>run(),registration,activateMigration}={}){
  const rows=new Map(), calls=[], profile={kind:'ssh',id:ref.profileId,version:ref.profileVersion,name:'Cluster',host:'cluster.example',username:'user1',port:22};
  let identity={...host,account:'user1'}, current={provider:scope.provider,threadId:scope.threadId}, epoch=0, date=realDate, online=true;
  const ready=new Set();
  const catalog={get:(kind,id)=>rows.get(kind+':'+id),put:(kind,id,value)=>rows.set(kind+':'+id,value),list:kind=>[...rows].filter(([key])=>key.startsWith(kind+':')).map(([key,value])=>({id:key.slice(kind.length+1),...value}))};
- const worker={identity:{kind:'ssh',profileId:ref.profileId,hostIdentity:host},connection:{}, async request(method,route,args){
+ const worker={bundledRuntimeId:'a'.repeat(20),identity:{kind:'ssh',profileId:ref.profileId,hostIdentity:host},connection:{}, async request(method,route,args){
   calls.push({method,route,args});
   if(!online)throw Error('offline');
   if(route.endsWith('/register'))return {id:args.workspace_id,...args};
@@ -162,7 +162,7 @@ function fixture({probe=(_value,run)=>run(),registration}={}){
    }
    return {root,identity:{...identity},home:'/home/user1',ready:ready.has(root)};
   });
- }},worker,resource:{capture:()=>epoch,assertCurrent:value=>{if(epoch!==value)throw Error('selection changed');},peek:()=>ref},current:()=>current,registration,now:()=>date});
+ }},worker,resource:{capture:()=>epoch,assertCurrent:value=>{if(epoch!==value)throw Error('selection changed');},peek:()=>ref},current:()=>current,registration,activateMigration,now:()=>date});
  return {workspace,catalog,calls,profile,changeOwner:()=>epoch++,changeAccount:()=>{identity={...identity,account:'user2'};},tomorrow:()=>date+=120000,offline:()=>{online=false;},online:()=>{online=true;}};
 }
 
@@ -360,7 +360,9 @@ for(const status of ['existing','offline'])test('reviewing a historical '+status
  const approved=await f.workspace.confirm({...ref,confirmationId:reviewed.confirmationId});
  assert.equal(approved.status,'confirmed');assert.equal(approved.workspaceId,f.initial.workspaceId);
  assert.equal(approved.serviceDiscovery,status);assert.equal(f.active(),f.initial.workspaceId);
- for(const call of f.calls){assert.equal(call.mode,'preview');assert.equal(call.directory,f.root);assert.deepEqual(call.expectedService,f.expectedService);}
+ assert.equal(f.calls.filter(call=>call.mode==='confirm').length,1);
+ assert.equal(f.calls.at(-1).claimNamespace,f.expectedService.namespace);
+ for(const call of f.calls){assert.equal(call.directory,f.root);assert.deepEqual(call.expectedService,f.expectedService);}
  assert.deepEqual(f.writes.map(([kind])=>kind),['resource-workspace-default']);
  assert.equal(f.catalog.get('resource-workspace-registration',f.initial.workspaceId),f.oldRecord);
  // After confirmation an ordinary scan can still observe a different existing or offline service.
@@ -735,4 +737,79 @@ test('forget clears staged terminal input and settles any pending workspace appr
  assert.equal(settled.accepted,false);
  assert.equal(settled.approval_status,'changed');
  assert.equal(controller.pending({}),null);
+});
+test('migration approval binds the source list, original workspace, and current desktop context',async()=>{
+ const directory='/home/user1/review',parent='/home/user1/.local/state/gpu-sampling-studio/ssh-services';
+ const sources=['legacy-one','legacy-two'].map(name=>({root:parent+'/'+name,hostname:host.hostname}));
+ let eligible=true, fingerprint='a'.repeat(64), transferred=0;
+ const namespace='ws-successor', targetRoot=parent+'/'+namespace;
+ const registration={read:()=>({status:'unconfigured'}),archiveRetiredSource(_profile,identity,roots,target){
+  assert.deepEqual(identity,host);assert.deepEqual(roots,sources.map(row=>row.root));assert.equal(target,targetRoot);
+ }};
+ let activations=0;
+ const f=fixture({registration,activateMigration:async context=>{
+  context.guard();activations++;
+  assert.deepEqual(context.retiredRoots,sources.map(row=>row.root));
+  assert.equal(context.targetRoot,targetRoot);assert.equal(context.targetRuntimeId,'a'.repeat(20));
+  return {async forward(method,path,data){
+   assert.equal(method,'POST');assert.equal(path,'/api/resource-workspace/register');
+   assert.equal(data.profile_id,namespace);return {status:200,data:{id:data.workspace_id,...data}};
+  }};
+ },probe(value,run){
+  const base={...run(),ready:true};
+  if(value.mode==='migrate'&&value.migrationFingerprint===fingerprint){
+   assert.equal(value.directory,directory);assert.deepEqual(value.expected,base.identity);transferred++;
+   return {...base,service:{status:'new',namespace,authorityReserved:true,migrationTransferred:true}};
+  }
+  return {...base,service:{status:'ambiguous',reason:'competing_service_bindings',sourceCount:2,migrationSources:sources,
+   ...(eligible&&value.mode==='migration-review'?{migrationReview:{fingerprint,level:'warning',unfinishedCount:1,totalCount:2,lossCount:0,
+    tasks:[{id:'same-run',name:'My run',sourceRoot:sources[0].root}],targetNamespace:namespace,targetRoot}}:{})}};
+ }});
+ const request={...ref,directory};
+ const initial=await f.workspace.preview(request);
+ assert.equal(initial.confirmationId,undefined);assert.equal(transferred,0);
+ eligible=false;
+ assert.equal((await f.workspace.reviewMigration(request)).level,'blocked');
+ await assert.rejects(f.workspace.migrate({...ref,approvalId:'invented'}),/review_changed/);
+ eligible=true;
+ const first=await f.workspace.reviewMigration(request);
+ assert.equal(first.level,'warning');assert.equal(first.tasks[0].sourceRoot,sources[0].root);
+ fingerprint='b'.repeat(64);
+ await assert.rejects(f.workspace.migrate({...ref,approvalId:first.approvalId}),/review_changed/);
+ assert.equal(transferred,0);
+ const old=await f.workspace.reviewMigration(request);f.changeOwner();
+ await assert.rejects(f.workspace.migrate({...ref,approvalId:old.approvalId}),/changed/);
+ assert.equal(transferred,0);
+ const last=await f.workspace.reviewMigration(request), approval={...ref,approvalId:last.approvalId};
+ const [one,two]=await Promise.all([f.workspace.migrate(approval),f.workspace.migrate(approval)]);
+ assert.deepEqual(one,two);assert.equal(one.status,'confirmed');assert.equal(one.root,directory);
+ assert.equal((await f.workspace.migrate(approval)).workspaceId,one.workspaceId);
+ assert.equal(f.workspace.read({profileId:ref.profileId,profileVersion:ref.profileVersion}).workspaceId,one.workspaceId);
+ assert.equal(transferred,1);assert.equal(activations,1);assert.equal(one.migrationActivation,'ready');
+});
+test('a second desktop keeps its former service until it confirms the completed workspace handoff',async()=>{
+ const directory='/home/user1/workspace', parent='/home/user1/.local/state/gpu-sampling-studio/ssh-services';
+ const root=parent+'/'+ref.profileId,runtimeId='a'.repeat(20), port=22210;
+ let observation={status:'existing',root,namespace:ref.profileId,runtimeId,port,authorityReserved:true};
+ let recorded,archived=0;
+ const registration={
+  read:()=>recorded?{status:'configured',registration:recorded}:{status:'unconfigured'},
+  archiveRetiredSource(profile,identity,sources,successor){
+   assert.equal(profile.id,ref.profileId);assert.deepEqual(identity,host);assert.deepEqual(sources,[root]);
+   assert.equal(successor,parent+'/elected');archived++;recorded=null;
+  }
+ };
+ const f=fixture({registration,probe:(_value,run)=>({...run(),ready:true,service:observation})});
+ const review=await f.workspace.preview({...ref,directory});
+ const original=await f.workspace.confirm({...ref,confirmationId:review.confirmationId});
+ recorded={profileId:ref.profileId,configuredAtProfileVersion:ref.profileVersion,hostIdentity:host,
+           root,runtimeId,port,runtime:root+'/runtimes/'+runtimeId};
+ observation={status:'existing',root:parent+'/elected',namespace:'elected',runtimeId:'b'.repeat(20),port:22211,
+              authorityReserved:true,retiredSourceRoots:[root]};
+ await assert.rejects(f.workspace.assertHandoff(ref),/confirmation_required/);
+ const next=await f.workspace.preview({...ref,directory});
+ assert.equal(next.status,'confirmation_required');assert.equal(archived,0);
+ const adopted=await f.workspace.confirm({...ref,confirmationId:next.confirmationId});
+ assert.notEqual(adopted.workspaceId,original.workspaceId);assert.equal(archived,1);
+ assert.equal((await f.workspace.assertHandoff(ref)).serviceNamespace,'elected');
 });

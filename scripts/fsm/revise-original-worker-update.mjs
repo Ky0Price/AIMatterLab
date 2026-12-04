@@ -72,4 +72,94 @@ export function reviseOriginalWorkerUpdate(graph) {
     '显示等待现有作业结束的原因。重新核验原服务前不提供再次更新，可先按原来源恢复查看。',
     anchor('backend/main/compute/compute-connection.mjs',"const compatibilityBlocked=failure.code==='job_format_requires_finished_tasks'"),
     [anchor(guide,'job_format_requires_finished_tasks:')]);
+
+  function variant(ownerId,id,label,see,can,src){
+    const owner=owners.get(ownerId);
+    owner.variants.push({id,label,see,can,src});
+    owners.set(id,owner);
+  }
+  const upgradeReview='frontend/features/compute/useServiceUpdateReview.tsx';
+  const verify=anchor(upgradeReview,'review=verifyReview(await read())');
+  const approve=anchor(upgradeReview,'request.resolve(approved&&latest.current===request.scope)');
+  const switchService=anchor(upgradeReview,'await update(review.approvalId)');
+  const warning=anchor(upgradeReview,'项任务未完成，升级可能导致任务追踪失效');
+  const danger=anchor(upgradeReview,'此次升级会导致所有任务追踪失效');
+  const truncated=anchor(upgradeReview,'这里仅列出部分可查看任务');
+  const retry=anchor(upgradeReview,'if(retryableUpdateReview(code))setRetryScope(scope)');
+  for(const entry of [
+    {base:'term.ssh.runtimeDiff',owner:'term.ssh.hosted',prefix:'term.ssh',pending:'term.ssh.servicePreparing',
+      source:anchor('frontend/features/terminal/SshConnectionPanel.tsx','data-testid="ssh-managed-service-update"'),
+      ipc:anchor('frontend/features/terminal/SshConnectionPanel.tsx',"'compute.managed.reviewServiceUpdate'"),
+      buttons:['更新此连接的作业服务','切换到本地随包的服务构建']},
+    {base:'ops.chooser.service',owner:'ops.chooser.service',prefix:'ops.chooser',pending:'ops.chooser.servicePending',
+      source:anchor('frontend/features/compute/IndependentSshServiceSettings.tsx','data-testid="ssh-service-update"'),
+      ipc:anchor('frontend/features/compute/IndependentSshServiceSettings.tsx',"'compute.sshService.reviewUpdate'"),
+      buttons:['更新作业服务']},
+  ]){
+    const checking=entry.prefix+'.updateChecking',yellow=entry.prefix+'.updateWarning',red=entry.prefix+'.updateDanger',failed=entry.prefix+'.updateCheckFailed';
+    variant(entry.owner,checking,'正在核对托管任务','核对原 SSH 服务的全部托管任务、未完成数量及追踪风险。','等待服务清单回执。',verify);
+    variant(entry.owner,yellow,'升级黄色确认','按完整清单显示未完成任务数量。可查看任务列表被截断时明确提示。','取消并继续使用原服务，或明确选择强制升级。',warning);
+    variant(entry.owner,red,'升级红色确认','显示确定失去追踪的全部任务或部分数量。可查看任务列表被截断时明确提示。','取消并继续使用原服务，或接受列出的追踪损失后强制升级。',danger);
+    variant(entry.owner,failed,'未能核对托管任务','读取失败或原清单已经失效，原服务仍负责托管。','在同一连接重新核对托管任务。',retry);
+    const owner=owners.get(entry.owner);
+    owner.edges=owner.edges.filter(edge=>!entry.buttons.includes(edge.button));
+    for(const button of entry.buttons)add(entry.base,checking,'action',button,
+      '已确认原 SSH 登录和作业服务维护目标，当前没有在途更新请求。','先向原服务读取完整任务清单，保留原服务。',entry.source,[entry.ipc]);
+    add(checking,entry.pending,'auto','所有任务已结束且无已知追踪损失',
+      '清单核对成功，未完成数及确定失效数均为零，原目标仍一致。','使用同一次核对的批准标识请求切换，无须再次点击。',switchService,[verify]);
+    add(checking,yellow,'auto','有未完成任务','完整清单报告未完成任务，且暂无确定的追踪损失。',
+      '显示黄色警示及实际数量，继续保留原服务。',warning,[verify,truncated]);
+    add(checking,red,'auto','已确认存在追踪损失','完整清单明确指出部分或全部任务无法继续追踪。',
+      '显示红色警示、确定的后果和可查看的受影响任务，继续保留原服务。',danger,[verify,truncated]);
+    add(checking,failed,'auto','未能核对托管任务','清单读取失败或收据不能覆盖本次核对。','提示重新核对，保留原服务。',retry);
+    add(failed,checking,'action','重新核对托管任务','仍在同一可维护的原服务，用户明确重新核对。','读取新的服务清单和本次升级风险。',entry.source,[verify]);
+    for(const risk of [yellow,red]){
+      add(risk,entry.pending,'action','强制升级','用户再次明确确认同一服务和本次显示的风险。','提交本次批准标识并由服务端重核影响。',approve,[switchService,entry.source]);
+      add(risk,entry.base,'close','取消','用户关闭确认弹窗，或选择取消。','返回原作业服务界面，原服务继续托管。',approve);
+    }
+    add(entry.pending,checking,'auto','任务清单或升级风险变化','服务端拒绝快照过期的批准，当前原连接仍有效。','读取当前全量清单，按新的风险等级继续。',anchor(upgradeReview,'if(staleReview(code)&&active()'));
+    for(const from of [checking,yellow,red])add(from,entry.base,'auto','原升级目标变化','原 SSH 连接、档案版本、服务身份或维护界面已经变化。',
+      '丢弃原核对与迟到回执；在当前入口查看对应服务。',approve,[verify,entry.ipc]);
+  }
+
+  const retained=anchor('frontend/features/runs/RunTrackingNotice.tsx',"testId='run-tracking-interrupted'");
+  const jobs=anchor('frontend/features/runs/JobsPage.tsx',"'tracking_interrupted'].map");
+  add('app.runs','app.runs.status','input','追踪已中断','从任务状态筛选选择追踪已中断。',
+    '显示工作区内当前可读的追踪中断作业记录。',jobs);
+  for(const [base,id,type,src] of [
+    ['work.run','work.run_tracking_interrupted','本地',anchor('frontend/features/runs/RunDetail.tsx','<RunTrackingNotice run=')],
+    ['ops.clusterRun','ops.clusterRun.trackingInterrupted','集群',anchor('frontend/features/cluster/ClusterRunPage.tsx','<RunTrackingNotice run=')],
+  ]){
+    variant(base,id,type+'作业追踪已中断','显示最后记录的状态及原服务、原作业或进程标识。','可查看保留的记录、日志和已登记产物，当前记录不提供取消、重新提交或续算。',retained);
+    add('app.runs',id,'nav',type+'运行条目','所选服务的作业记录显示追踪中断。',
+      '打开同一来源的历史详情并显示原作业标识。',anchor(app,'async function openJob('),[src,retained]);
+    add(base,id,'auto','收到追踪中断记录','当前原服务的回执明确记录追踪已中断。','保留可供核对的原始记录和最后观测。',src,[retained]);
+  }
+  add('ops.clusterRun.trackingInterrupted','ops.clusterRun.trackingInterrupted','action','读取原作业与日志',
+    '所选原作业数据可读取，且当前没有在途读取。','读取保存的作业状态及可访问的日志，保持自动追踪关闭。',
+    anchor('frontend/features/cluster/ClusterRunPage.tsx',"'读取原作业与日志'"),
+    [anchor('frontend/features/cluster/ClusterRunPage.tsx','const hasNoAutomaticObservation=')]);
+  for(const [base,id,label,file,testId,actions] of [
+    ['work.schedules','work.schedules.trackingInterrupted','定时计划追踪已中断','frontend/features/runs/ManagedScheduleRecords.tsx','schedule-tracking-interrupted','可展开历史回执，暂停手动巡检和终止。'],
+    ['work.roadmap_receipt','work.roadmap_receipt.trackingInterrupted','流程图追踪已中断','frontend/features/workflows/RoadmapExecutionPanel.tsx','roadmap-tracking-interrupted','可查看冻结快照及保留的步骤回执。'],
+    ['work.group_steps','work.group_steps.trackingInterrupted','工具组流程追踪已中断','frontend/features/workflows/ToolWorkflowsPanel.tsx','tool-workflow-tracking-interrupted','可核对原流程和作业回执，暂停步骤准备与执行。'],
+  ]){
+    const src=anchor(file,testId);
+    variant(base,id,label,'显示原记录标识、最后保存的状态与可取得的原回执。',actions,src);
+    add(base,id,'auto','收到追踪中断记录','作业服务已保存该记录的追踪中断状态。','保留原记录和可用的历史操作回执。',src,[retained]);
+  }
+
+  const softwareUpdate='frontend/features/settings/SoftwareUpdate.tsx';
+  const compatibility=anchor(softwareUpdate,'data-testid="update-worker-compatibility"');
+  const updateRun=anchor(softwareUpdate,"act('updates.run')}><Download");
+  add('app.shell','app.updates','nav','核对更新影响','可用版本或已校验安装包同时带有签名清单的作业服务兼容性说明。',
+    '先打开软件更新窗口，等用户读取影响并明确选择下载或重启安装。',anchor(softwareUpdate,'if(available&&!state.workerCompatibility)'),[compatibility]);
+  for(const base of ['app.updates','app.settings.updates']){
+    const id=base+'.workerCompatibility';
+    variant(base,id,'作业服务兼容性','显示候选版本签名清单中的条件性兼容说明，离线也可核对受影响版本和操作。','可用和已校验阶段可明确请求下载安装，下载与校验阶段继续显示说明。',compatibility);
+    add(base,id,'auto','收到作业服务兼容性说明','发布清单提供兼容说明，候选版本可用、下载中、校验中或准备安装。',
+      '保持兼容说明可见，用户可在安装前核对。',compatibility);
+    add(id,id,'action','下载并重启安装','候选版本可下载，兼容说明已在当前页面显示，用户明确点击。','开始下载安装流程。',updateRun,[compatibility]);
+    add(id,base,'action','重启更新','候选安装包已就绪，兼容说明已在当前页面显示，用户明确点击。','请求退出并安装该候选版本。',updateRun,[compatibility]);
+  }
 }

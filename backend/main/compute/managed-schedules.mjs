@@ -10,17 +10,27 @@ const nowSeconds = () => Date.now() / 1000;
 const taskFields = ['provider', 'threadId', 'taskId', 'projectId'];
 const taskKey = row => JSON.stringify(taskFields.map(field => row.scope[field]));
 const savedRunRefreshSeconds = 30;
+const interrupted = 'tracking_interrupted';
+
+function validTracking(value) {
+  return object(value) && value.status === 'interrupted' && typeof value.lastStatus === 'string' && !!value.lastStatus &&
+    token(value.reason) && typeof value.sourceRuntimeId === 'string' && /^[a-f0-9]{20}$/.test(value.sourceRuntimeId) &&
+    Number.isSafeInteger(value.sourceSchema) && value.sourceSchema >= 1;
+}
 
 function validRow(row, sourceId, scheduleId = row?.id) {
   if (!object(row) || !token(sourceId) || !token(scheduleId) || row.id !== scheduleId || row.sourceId !== sourceId ||
       !['poll', 'action', 'script', 'wake_agent'].includes(row.kind)) return false;
   const {scope, stateRevision, expiresAt, status, stopRequestedAt, history, script} = row;
+  const validStatus = status === interrupted ? validTracking(row.tracking) &&
+    (stopRequestedAt == null || Number.isFinite(stopRequestedAt)) :
+    ['scheduled', 'running', 'unknown', 'stopped', 'completed', 'exhausted', 'expired'].includes(status) &&
+    (status === 'stopped' ? Number.isFinite(stopRequestedAt) : stopRequestedAt == null);
   return object(scope) && Object.keys(scope).length === taskFields.length + 1 &&
     taskFields.every(field => Object.hasOwn(scope, field) && token(scope[field])) && Object.hasOwn(scope, 'runId') &&
     (token(scope.runId) || row.kind === 'wake_agent' && scope.runId === null) &&
     Number.isSafeInteger(stateRevision) && stateRevision >= 1 && Number.isFinite(expiresAt) &&
-    ['scheduled', 'running', 'unknown', 'stopped', 'completed', 'exhausted', 'expired'].includes(status) &&
-    (status === 'stopped' ? Number.isFinite(stopRequestedAt) : stopRequestedAt == null) &&
+    validStatus &&
     (history === undefined || Array.isArray(history)) && (script === undefined || object(script));
 }
 
@@ -45,6 +55,10 @@ function isCurrentRow(previous, row) {
   if (!previous) return true;
   if (!sameSchedule(previous, row)) throw Error('managed_schedule_unverified_reply');
   if (row.stateRevision < previous.stateRevision) return false;
+  if (previous.status === interrupted && (row.status !== interrupted ||
+      row.stateRevision !== previous.stateRevision || !isDeepStrictEqual(previous.tracking, row.tracking))) {
+    throw Error('managed_schedule_unverified_reply');
+  }
   if (previous.stopRequestedAt != null && previous.stopRequestedAt !== row.stopRequestedAt ||
       row.stateRevision === previous.stateRevision && row.status !== previous.status) {
     throw Error('managed_schedule_unverified_reply');
@@ -78,6 +92,10 @@ function originalSourceOffline() {
   return Object.assign(Error('managed_schedule_original_source_offline'), {operationNotStarted: true});
 }
 
+function trackingInterrupted() {
+  return Object.assign(Error('managed_schedule_tracking_interrupted'), {operationNotStarted: true});
+}
+
 function scopedStopFailure(error) {
   if (error?.operationNotStarted === true) return error;
   if (['managed_compute_project_grant_required', 'managed_compute_invalid_request', 'managed_compute_worker_update_required',
@@ -91,7 +109,7 @@ function nextDispatch(rows, skipped) {
   const occupied = new Set(rows.filter(row => row.active).map(taskKey));
   let next = Infinity;
   for (const row of rows) {
-    if (skipped.has(row.id)) continue;
+    if (skipped.has(row.id) || row.status === interrupted) continue;
     if (Number.isFinite(row.active?.nextCheckAt)) next = Math.min(next, row.active.nextCheckAt);
     if (row.status === 'scheduled') {
       next = Math.min(next, row.expiresAt);
@@ -137,7 +155,7 @@ export function createManagedSchedules({catalog, listSources, wake = async () =>
   }
 
   function pendingStop(row) {
-    if (row.stopRequestedAt != null) return null;
+    if (row.stopRequestedAt != null || row.status === interrupted) return null;
     const intent = catalog.get(stopKind, stopKey(row.sourceId, row.id));
     if (intent?.sourceId !== row.sourceId || intent.scheduleId !== row.id || !Number.isFinite(intent.requestedAt)) return null;
     if (!Object.hasOwn(intent, 'authority')) return intent;
@@ -200,6 +218,8 @@ export function createManagedSchedules({catalog, listSources, wake = async () =>
 
   async function upsert(data, operation) {
     assertOperation(operation);
+    if (token(data?.sourceId) && token(data.scheduleId) &&
+        cached(data.sourceId)?.schedules.some(row => row.id === data.scheduleId && row.status === interrupted)) throw trackingInterrupted();
     const source = await find(data?.sourceId);
     operation?.assertCurrent();
     if (!source) throw originalSourceOffline();
@@ -267,6 +287,7 @@ export function createManagedSchedules({catalog, listSources, wake = async () =>
   async function stopScoped(data, operation) {
     assertOperation(operation);
     const previous = known(data);
+    if (previous.status === interrupted) throw trackingInterrupted();
     const payload = {sourceId: previous.sourceId, scheduleId: previous.id};
     const source = await find(payload.sourceId);
     operation.assertCurrent();
@@ -289,7 +310,7 @@ export function createManagedSchedules({catalog, listSources, wake = async () =>
     const key = stopKey(intent.sourceId, intent.scheduleId);
     const payload = {sourceId: intent.sourceId, scheduleId: intent.scheduleId};
     const previous = known(payload);
-    if (previous.stopRequestedAt != null) return Promise.resolve(previous);
+    if (previous.stopRequestedAt != null || previous.status === interrupted) return Promise.resolve(previous);
     if (source.id !== intent.sourceId || intent.authority !== 'desktop' || !isDeepStrictEqual(pendingStop(previous), intent)) {
       throw Error('managed_schedule_unverified_stop_intent');
     }
@@ -308,6 +329,7 @@ export function createManagedSchedules({catalog, listSources, wake = async () =>
   async function stop(data, operation) {
     if (operation !== undefined) return stopScoped(data, operation);
     const row = known(data);
+    if (row.status === interrupted) throw trackingInterrupted();
     if (row.stopRequestedAt != null) return row;
     const key = stopKey(data.sourceId, data.scheduleId);
     let intent = pendingStop(row);
@@ -336,7 +358,7 @@ export function createManagedSchedules({catalog, listSources, wake = async () =>
       if (!token(event?.id) || !token(event.scheduleId) || event.sourceId !== source.id || !event.scope) continue;
       if (notifications.has(event.id)) continue;
       const schedule = cached(source.id)?.schedules.find(row => row.id === event.scheduleId);
-      if (schedule?.kind !== 'wake_agent' || schedule.stopRequestedAt != null || pendingStop(schedule) ||
+      if (schedule?.kind !== 'wake_agent' || schedule.status === interrupted || schedule.stopRequestedAt != null || pendingStop(schedule) ||
           !isDeepStrictEqual(event.scope, schedule.scope)) continue;
       const owner = JSON.stringify([event.scope.provider, event.scope.threadId]);
       if (seen.has(owner)) continue;

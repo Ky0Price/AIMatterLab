@@ -10,6 +10,7 @@ import {openTerminalSession,drainOwnedConpty,terminateOwnedPty,terminalOutputChu
 import {MANAGED_SSH_SHELL_CAPACITY,managedSshShells} from './managed-ssh-shells.mjs';
 import {workspaceProbeCommand} from './workspace-probe.mjs';
 import {workspaceCommand} from './workspace-command.mjs';
+import {upgradeInventoryCommand} from './upgrade-inventory-probe.mjs';
 
 const fail=(code,status=409)=>{throw new TerminalFault(code,status);};
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value);
@@ -249,7 +250,7 @@ export function createSshConnections({pty,sessions,shellOpenings={count:0},now=D
   r.managedShells??=managedSshShells({now,verified:()=>verified(r),createSession:()=>channelSession(r,{connectionId:r.id})});
   return r.managedShells[operation](request);
  }
- async function runWorkspace(r,{command,decode},{directoryProbe=false}={}){
+ async function runWorkspace(r,{command,decode},{directoryProbe=false,migration=false}={}){
   const generation=r.generation;
   const check=()=>{if(closing||generation!==r.generation||r.closeRequested||r.status!=='authenticated'||r.profileUpdate)fail('ssh_connection_changed');};
   async function verifyWorkspace(){
@@ -261,7 +262,7 @@ export function createSshConnections({pty,sessions,shellOpenings={count:0},now=D
    }
    check();
   }
-  const timeout=directoryProbe?workspaceProbeTimeout:workspaceCommandTimeout;
+  const timeout=migration?180000:directoryProbe?workspaceProbeTimeout:workspaceCommandTimeout;
   await verifyWorkspace();
   let output;
   if(r.native){
@@ -281,10 +282,16 @@ export function createSshConnections({pty,sessions,shellOpenings={count:0},now=D
   return decode(output);
  }
  function workspace(value){
-  exact(value,['connectionId','profileId','profileVersion','mode','directory','expected','expectedService'],['connectionId','profileId','profileVersion','mode']);
+  exact(value,['connectionId','profileId','profileVersion','mode','directory','expected','expectedService','claimNamespace','migrationFingerprint','migrationRuntimeId','historyOffset'],['connectionId','profileId','profileVersion','mode']);
   const {connectionId,profileId,profileVersion,...options}=value;
   const record=ref({connectionId,profileId,profileVersion});
-  return runWorkspace(record,workspaceProbeCommand(options,profileId,record.profile.serviceEnvironment?.python),{directoryProbe:true});
+  return runWorkspace(record,workspaceProbeCommand(options,profileId,record.profile.serviceEnvironment?.python),{directoryProbe:true,migration:options.mode==='migrate'});
+ }
+ function jobInventory(value){
+  exact(value,['connectionId','profileId','profileVersion','source'],['connectionId','profileId','profileVersion','source']);
+  const {connectionId,profileId,profileVersion,source}=value;
+  const record=ref({connectionId,profileId,profileVersion});
+  return runWorkspace(record,upgradeInventoryCommand(source,record.profile.serviceEnvironment?.python),{directoryProbe:true});
  }
  function runWorkspaceCommand(value){
   exact(value,['connectionId','profileId','profileVersion','root','cwd','identity','mode','args']);
@@ -370,5 +377,5 @@ export function createSshConnections({pty,sessions,shellOpenings={count:0},now=D
  // Profile transactions call these only after saving an environment-only edit.
  function profileFacts(profileId){return [...records.values()].filter(r=>r.profile.id===profileId&&r.status!=='closed').map(r=>({connectionId:r.id,profileVersion:r.profile.version,revision:r.revision,status:r.status,serviceActive:!!(r.service?.shared?r.service.shared.view().serviceActive:r.service?.session?.serviceState().serviceActive),servicePending:!!r.service&&!r.service.shared&&!r.service.session}));}
  function updateProfile(value){exact(value,['connectionIds','previousVersion','profile'],['connectionIds','previousVersion','profile']);if(!Array.isArray(value.connectionIds))fail('invalid_request');const body=p=>{const {version,serviceEnvironment,...rest}=p;return rest;};const rows=value.connectionIds.map(id=>{const r=records.get(id);if(!r||r.profile.id!==value.profile.id||r.profile.version!==value.previousVersion||r.status!=='authenticated'||r.service?.session?.serviceState().serviceActive||r.service&&!r.service.session||!equal(body(r.profile),body(value.profile)))fail('ssh_connection_changed');return r;});for(const r of rows){r.profile=structuredClone(value.profile);r.generation++;r.revision++;}return {connectionIds:rows.map(r=>r.id)};}
- return {withShell(sessionId,fn){for(const r of records.values())if(r.service?.shared?.sessionId===sessionId)return r.service.shared.shell(fn);return fn();},open,list:()=>({connections:[...records.values()].map(view)}),state,confirm,completeLogin,loginStatus,authRead,authInput,authResize,openShell,managedShell,workspace,runWorkspaceCommand,openService,serviceState,serviceRequest,privateServiceRequest,closeService,cancelServiceStart,close,profileFacts,updateProfile,prepareProfileUpdate,commitProfileUpdate,abortProfileUpdate,async closeAll(){closing=true;for(const token of profileUpdates.keys())finishProfileUpdate(token,'closed');await Promise.allSettled([...records.values()].map(r=>close({connectionId:r.id})));}};
+ return {withShell(sessionId,fn){for(const r of records.values())if(r.service?.shared?.sessionId===sessionId)return r.service.shared.shell(fn);return fn();},open,list:()=>({connections:[...records.values()].map(view)}),state,confirm,completeLogin,loginStatus,authRead,authInput,authResize,openShell,managedShell,workspace,jobInventory,runWorkspaceCommand,openService,serviceState,serviceRequest,privateServiceRequest,closeService,cancelServiceStart,close,profileFacts,updateProfile,prepareProfileUpdate,commitProfileUpdate,abortProfileUpdate,async closeAll(){closing=true;for(const token of profileUpdates.keys())finishProfileUpdate(token,'closed');await Promise.allSettled([...records.values()].map(r=>close({connectionId:r.id})));}};
 }

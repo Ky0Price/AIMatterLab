@@ -33,6 +33,7 @@ async function mountChooser(page,{initialEdit,service=false}={}){
    if(method==='compute.sshConnection.state')return connection;
    if(method==='compute.resource.activate')return config;
    if(method==='compute.sshService.status')return fixture.mode==='desktop-update'?{...serviceState,status:'failed',workflowReady:false,error:{code:'ssh_service_desktop_update_available'}}:serviceState;
+   if(method==='compute.sshService.reviewUpdate')return {level:'ready',unfinishedCount:0,totalCount:1,lossCount:0,approvalId:'fixture-review'};
    if(method==='compute.sshService.disconnect')return hold('serviceWork',()=>({...serviceState,status:'unknown',workflowReady:false,error:{code:'stop_timeout'}}));
    if(method==='compute.sshService.connect')return hold('serviceUpdate',()=>{throw Error('ssh_service_discovery_unconfirmed');});
    if(method==='diagnostics.frontendError')return {recorded:true};

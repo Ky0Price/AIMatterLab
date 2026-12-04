@@ -12,6 +12,7 @@ from studio_worker.workspace.layout import directory, mirror, new_run_directory
 from studio_worker.tools.configurations import ToolConfigurations, identifier, request
 from studio_worker.tools.package_contract import encoded, sha
 from studio_worker.tools.reference_worker import REFERENCE_CRITERIA, reference_evidence
+from studio_worker.infrastructure.upgrade_inventory import INTERRUPTED
 
 SCOPE = 'Manual-step fixed serial CPU worker engineering workflow only; no general shell, resource-edge or scientific executor'
 
@@ -167,8 +168,10 @@ class ToolWorkflows:
     def _response(self, execution):
         execution = copy.deepcopy(execution); next_step = next((item for item in execution['steps'] if item['status'] not in ('passed','completed')), None)
         for step in execution['steps']:
-            dependencies = self._snapshot_step(execution, step)['depends_on']
-            step['eligible'] = execution['status'] not in ('stale', 'unknown', 'failed', 'cancelled') and step is next_step and step['status'] == 'pending' and all(self._step(execution, dependency)['status'] in ('passed','completed') for dependency in dependencies)
+            step['eligible'] = (execution['status'] not in ('stale', 'unknown', 'failed', 'cancelled', INTERRUPTED)
+                                and step is next_step and step['status'] == 'pending'
+                                and all(self._step(execution, dependency)['status'] in ('passed', 'completed')
+                                        for dependency in self._snapshot_step(execution, step)['depends_on']))
             step.setdefault('run_status', None)
         return {'workflow': self.store.get('workflow', execution['workflow_id']), 'execution': execution}
 
@@ -253,7 +256,10 @@ class ToolWorkflows:
     def execute(self, data):
         request(data, ('execution_id', 'step_id', 'expected_revision', 'review_sha256'))
         with self.service.tool_workflow_lock, self.service.tool_configuration_lock:
-            execution = self._refresh(self._execution(data['execution_id'])); step = self._step(execution, data['step_id'])
+            execution = self._refresh(self._execution(data['execution_id']))
+            if execution['status'] == INTERRUPTED:
+                return self._response(execution)
+            step = self._step(execution, data['step_id'])
             if not step.get('review') or data['review_sha256'] != step['review']['review_sha256']: raise ValueError('Actual prepared workflow review identity required')
             if step['status'] in ('queued', 'running', 'passed', 'completed', 'failed', 'cancelled', 'unknown', 'stale'): return self._response(execution)
             self._revised(execution, data['expected_revision'])
@@ -282,6 +288,8 @@ class ToolWorkflows:
                 self._save(execution); raise
 
     def _refresh(self, execution):
+        if execution['status'] == INTERRUPTED:
+            return execution
         original = encoded(execution); cache = {}; blocked = None
         for step in execution['steps']:
             try: self._fresh_step(execution, step, cache)

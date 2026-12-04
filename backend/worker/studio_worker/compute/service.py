@@ -31,8 +31,8 @@ from studio_worker.workspace.run_artifacts import RunArtifactsMixin
 from studio_worker.tools.operations import ToolOperationsMixin
 
 class Service(RegistrationsMixin, RunInputsMixin, RunsMixin, SchedulerMixin, RunArtifactsMixin, ToolOperationsMixin, RuntimeServiceMixin):
-    def __init__(self, root, schedule=True):
-        self.store = Store(root)
+    def __init__(self, root, schedule=True, *, protected_ssh=False, recover_validations=True):
+        self.store = Store(root, protected_ssh=protected_ssh)
         self.root = self.store.root
         # Captured before any scheduler thread starts. The transport installer
         # sets this only for its dedicated, server-owned SSH service root.
@@ -59,12 +59,19 @@ class Service(RegistrationsMixin, RunInputsMixin, RunsMixin, SchedulerMixin, Run
         self.processes = {}
         self.submission_checks = set()
         self.provenance = {}
+        if recover_validations:
+            self.recover_validations()
+        if schedule:
+            self.start_scheduling()
+
+    def recover_validations(self):
         for run in self.store.runs_by_status("validating"):
             self.store.update(run, status="draft", validation={"status":"blocked","message":"Service restarted during validation; validate again"})
-        if schedule:
-            self.scheduler = threading.Thread(target=self.loop, daemon=True)
-            self.scheduler.start()
-            self.cluster_monitor=threading.Thread(target=self.cluster_loop,daemon=True)
-            self.cluster_monitor.start()
-            self.roadmap_scheduler = threading.Thread(target=self.roadmap_loop,daemon=True)
-            self.roadmap_scheduler.start()
+
+    def start_scheduling(self):
+        self.scheduler = threading.Thread(target=self.loop, daemon=True)
+        self.scheduler.start()
+        self.cluster_monitor = threading.Thread(target=self.cluster_loop, daemon=True)
+        self.cluster_monitor.start()
+        self.roadmap_scheduler = threading.Thread(target=self.roadmap_loop, daemon=True)
+        self.roadmap_scheduler.start()

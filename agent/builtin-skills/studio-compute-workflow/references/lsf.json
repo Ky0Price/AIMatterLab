@@ -58,82 +58,82 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "aba972fed1a3afbcf8d2711b595cb32af8ed2e1fcfdbf7c5cd3dd76f1cdcde7b",
-        "bytes": 109907,
+        "sha256": "32292b6f94558b87cd44843cf1e5a279d0c1de232756479f31a5109ca933863f",
+        "bytes": 111240,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
           [
-            273,
-            304
+            274,
+            305
           ],
           [
-            307,
-            349
+            308,
+            350
           ],
           [
-            449,
-            490
+            454,
+            495
           ],
           [
-            626,
-            730
+            639,
+            743
           ],
           [
-            795,
-            836
+            808,
+            849
           ],
           [
-            987,
-            1012
+            1000,
+            1025
           ],
           [
-            1046,
-            1054
+            1060,
+            1068
           ],
           [
-            1117,
-            1140
+            1131,
+            1154
           ],
           [
-            1166,
-            1200
+            1181,
+            1215
           ],
           [
-            1216,
-            1276
+            1231,
+            1291
           ],
           [
-            1277,
-            1428
+            1292,
+            1446
           ],
           [
-            1430,
-            1508
+            1448,
+            1526
           ],
           [
-            1510,
-            1571
+            1528,
+            1592
           ],
           [
-            1573,
-            1585
+            1594,
+            1606
           ],
           [
-            1587,
-            1700
+            1608,
+            1721
           ],
           [
-            1702,
-            1748
+            1723,
+            1769
           ],
           [
-            1775,
-            1799
+            1796,
+            1824
           ]
         ],
         "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes exact project/key draft replay, the private-source copy gate, the request-owned poll token, the locked observation result, byte-paged log retrieval, and hash-verified collection recovery before atomic publication. Saved input and collected result previews verify the recorded size and digest in a single file observation.",
-        "observed_on": "2026-12-03"
+        "observed_on": "2026-12-04"
       },
       {
         "source_id": "studio-worker",
@@ -201,18 +201,18 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/managed_schedules.py",
-        "sha256": "2b3d865ecfa79f62fc912a68bf7b8edb04c83e8cb5e28e5154dbf92f3936a157",
-        "bytes": 43673,
+        "sha256": "b2213df454dd43b8380e11b7f3783104d33e9c59d8a3de36a01056ef71fc5f21",
+        "bytes": 44326,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "manual_scheduler_observation_receipt",
         "line_ranges": [
           [
-            265,
-            352
+            268,
+            357
           ]
         ],
         "read_scope": "Manual single-observation allowance, per-request ownership, applicable saved terminal facts and durable receipts.",
-        "observed_on": "2026-12-03"
+        "observed_on": "2026-12-04"
       }
     ],
     "primary_references": [

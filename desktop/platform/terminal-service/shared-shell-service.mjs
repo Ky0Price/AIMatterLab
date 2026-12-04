@@ -12,7 +12,8 @@ export function sharedShellService({session,sessionId,bootstrap,requestId,author
  const enqueue=fn=>{const pending=tail.then(fn);tail=pending.catch(()=>{});return pending;};
  async function exchange(auth,action,initial=false){
   let s=verify(auth);await session.waitShellReady(()=>verify(auth));s=verify(auth);if(unknown||session.serviceState().serviceActive)fail('service_transport_unknown');
-  const start={ownerEpoch:s.ownerEpoch,requestId:randomUUID(),borrowed:true,scope:auth.scope,bootstrap:initial?bootstrap:{...bootstrap,reuseOnly:true,startCached:false}};
+  const {updateReview:review,...reuseBootstrap}=bootstrap;
+  const start={ownerEpoch:s.ownerEpoch,requestId:randomUUID(),borrowed:true,scope:auth.scope,bootstrap:initial?bootstrap:{...reuseBootstrap,reuseOnly:true,startCached:false}};
   try{
    const result=await session.serviceStart(start);verify(auth);const view=session.serviceState();physical=view.serviceId;
    if(view.serviceStatus!=='connected'||!view.serviceActive||!view.service){error=view.error;unknown=view.serviceActive===true;fail(unknown?'service_transport_unknown':'service_remote_failed');}

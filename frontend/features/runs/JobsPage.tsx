@@ -70,7 +70,7 @@ export default function JobsPage({managed,managedPending=false,managedScheduleRe
    </select></label>
    <label>{t('状态')}<select aria-label={t('任务状态筛选')} value={status} onChange={event=>setStatus(event.target.value)}>
     <option value="all">{t('全部状态')}</option><option value="active">{t('运行中、排队与待核对')}</option>
-    {['draft','validating','ready','queued','running','succeeded','failed','cancelled','unknown'].map(value=><option value={value} key={value}>{statusLabel(value)}</option>)}
+    {['draft','validating','ready','queued','running','succeeded','failed','cancelled','unknown','tracking_interrupted'].map(value=><option value={value} key={value}>{statusLabel(value)}</option>)}
    </select></label>
   </div>
   <Disclosure className="jobs-more-filters" summary={<>{t('时间与项目筛选')}</>}><div className="jobs-filters">

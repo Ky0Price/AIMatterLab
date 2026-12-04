@@ -7,6 +7,15 @@ import {deltaBundle} from './worker-delta.mjs';
 import {decodeGzipResponse} from './response-codec.mjs';
 import {isRunObservationRequest,runObservationRequestPrefix} from './run-observation-request.mjs';
 import {serviceLaunch,validateServiceEnvironment} from './service-launch.mjs';
+function validateUpdateReview({updateReview:proof,payload,transport,reuseOnly}){
+ const fields=['source_runtime_id','source_root','source_port','target_runtime_id','fingerprint'];
+ exact(proof,fields,fields);
+ if(!transport||reuseOnly||!payload||proof.source_port!==payload.port||proof.target_runtime_id!==payload.expected_runtime_id||
+    !/^[a-f0-9]{20}$/.test(proof.source_runtime_id)||!/^[a-f0-9]{20}$/.test(proof.target_runtime_id)||
+    !/^[a-f0-9]{64}$/.test(proof.fingerprint)||typeof proof.source_root!=='string'||proof.source_root.length>4096||
+    !proof.source_root.startsWith('/')||path.posix.normalize(proof.source_root)!==proof.source_root||
+    /[\x00-\x1f\x7f]/.test(proof.source_root)||path.posix.basename(proof.source_root)!==payload.profile_id)fail('invalid_request');
+}
 export class TerminalFault extends Error{constructor(code,status=400){super(code);this.code=code;this.status=status;}}
 // The bundled node-pty ConPTY DLL waits for a final console byte to drain its
 // worker. An owned SSH PTY can exit silently, leaving that worker's pipe alive.
@@ -41,7 +50,7 @@ const MAX_RING=512*1024,CHUNK=16384,MAX_READ_CHUNKS=512;
 export function terminalOutputChunks(text){const out=[];let current='',bytes=0;for(const c of text){const n=Buffer.byteLength(c);if(bytes+n>CHUNK){out.push(current);current='';bytes=0;}current+=c;bytes+=n;}if(current)out.push(current);return out;}
 const SERVICE_PREFIX='__STUDIO_SERVICE_V1__:',MAX_INSTALL=16*1024*1024,MAX_REPLY=8*1024*1024;
 const SERVICE_PHASES=new Set(['preparing_environment','waiting_python','checking_cache','transferring_transport','transferring_worker','preparing_runtime','starting_worker','checking_health','ready','stopping','returning_terminal']);
-const REMOTE_ERRORS=new Set(['environment_activation_failed','python_start_failed','python_unsupported','sqlite_unavailable','tty_unavailable','invalid_hello','protocol_failed','transport_hash_mismatch','transport_cache_invalid','worker_hash_mismatch','worker_cache_invalid','namespace_unsafe','permission_denied','storage_unavailable','worker_start_timeout','worker_start_failed','job_format_requires_finished_tasks','worker_identity_unavailable','worker_health_invalid','worker_protocol_incompatible','service_request_unconfirmed','internal_error']);
+const REMOTE_ERRORS=new Set(['environment_activation_failed','python_start_failed','python_unsupported','sqlite_unavailable','tty_unavailable','invalid_hello','protocol_failed','transport_hash_mismatch','transport_cache_invalid','worker_hash_mismatch','worker_cache_invalid','namespace_unsafe','permission_denied','storage_unavailable','worker_start_timeout','worker_start_failed','service_update_review_changed','service_update_inventory_unavailable','job_format_requires_finished_tasks','worker_identity_unavailable','worker_health_invalid','worker_protocol_incompatible','service_request_unconfirmed','internal_error']);
 REMOTE_ERRORS.add('maintenance_required');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const version=value=>Array.isArray(value)&&value.length===3&&value.every(n=>Number.isInteger(n)&&n>=0&&n<=65535);
@@ -320,9 +329,10 @@ function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,a
   }if(Buffer.byteLength(buffer)>32768){buffer='';fault('service_protocol_failed');}return true;
  }
  function start(request){
-  exact(request,['ownerEpoch','requestId','bootstrap','borrowed','scope'],['ownerEpoch','requestId','bootstrap']);if(request.borrowed!==undefined&&request.borrowed!==true||request.borrowed!==true&&request.scope!==undefined)fail('invalid_request');if(!serviceId(request.requestId)||!Number.isSafeInteger(request.ownerEpoch))fail('invalid_request');exact(request.bootstrap,['source','payload','transport','serviceEnvironment','reuseOnly','startCached'],['source','payload']);
+  exact(request,['ownerEpoch','requestId','bootstrap','borrowed','scope'],['ownerEpoch','requestId','bootstrap']);if(request.borrowed!==undefined&&request.borrowed!==true||request.borrowed!==true&&request.scope!==undefined)fail('invalid_request');if(!serviceId(request.requestId)||!Number.isSafeInteger(request.ownerEpoch))fail('invalid_request');exact(request.bootstrap,['source','payload','transport','serviceEnvironment','reuseOnly','startCached','updateReview'],['source','payload']);
+  if(request.bootstrap.updateReview!==undefined)validateUpdateReview(request.bootstrap);
   if(cancelledStarts.has(request.requestId))fail('service_start_cancelled',409);
-  const {source,payload,transport,serviceEnvironment,reuseOnly,startCached}=request.bootstrap,v2=transport!==undefined;if(!bounded(source,v2?32768:16384)||!source.trim()||!object(payload)||reuseOnly!==undefined&&typeof reuseOnly!=='boolean'||reuseOnly&&!v2||startCached!==undefined&&typeof startCached!=='boolean'||startCached&&!reuseOnly)fail('invalid_request');let environment;try{environment=validateServiceEnvironment(serviceEnvironment);}catch{fail('invalid_request');}if(environment&&!v2)fail('invalid_request');let install;try{install=Buffer.from(JSON.stringify(payload));}catch{fail('invalid_request');}if(install.length>MAX_INSTALL)fail('request_too_large',413);
+  const {source,payload,transport,serviceEnvironment,reuseOnly,startCached,updateReview}=request.bootstrap,v2=transport!==undefined;if(!bounded(source,v2?32768:16384)||!source.trim()||!object(payload)||reuseOnly!==undefined&&typeof reuseOnly!=='boolean'||reuseOnly&&!v2||startCached!==undefined&&typeof startCached!=='boolean'||startCached&&!reuseOnly)fail('invalid_request');let environment;try{environment=validateServiceEnvironment(serviceEnvironment);}catch{fail('invalid_request');}if(environment&&!v2)fail('invalid_request');let install;try{install=Buffer.from(JSON.stringify(payload));}catch{fail('invalid_request');}if(install.length>MAX_INSTALL)fail('request_too_large',413);
   let transportBytes,workerPacked,hello,launcher=source;
   if(v2){
    exact(transport,['source','sha256']);if(!bounded(transport.source,128*1024)||!transport.source||!/^[a-f0-9]{64}$/.test(transport.sha256)||hash(Buffer.from(transport.source))!==transport.sha256)fail('invalid_request');
@@ -335,11 +345,11 @@ function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,a
    }
    const workerManifest=cacheOnly?(payload.runtime_manifest_sha256??null):manifest.digest('hex');if(!cacheOnly&&workerManifest.slice(0,20)!==payload.expected_runtime_id)fail('invalid_request');
    transportBytes=Buffer.from(transport.source);workerPacked=gzipSync(install,{level:6});if(workerPacked.length>8*1024*1024)fail('request_too_large',413);
-   hello={schema_version:2,profile_id:payload.profile_id,port:payload.port,expected_runtime_id:payload.expected_runtime_id,worker_manifest_sha256:workerManifest,transport_sha256:transport.sha256,transport_size:transportBytes.length,worker_gzip_size:workerPacked.length,worker_gzip_sha256:hash(workerPacked),worker_size:install.length,worker_sha256:hash(install),...reuseOnly?{reuse_only:true,...cacheOnly?{cache_only:true}:{},...startCached?{start_cached:true}:{}}:{}};
+   hello={schema_version:2,profile_id:payload.profile_id,port:payload.port,expected_runtime_id:payload.expected_runtime_id,worker_manifest_sha256:workerManifest,transport_sha256:transport.sha256,transport_size:transportBytes.length,worker_gzip_size:workerPacked.length,worker_gzip_sha256:hash(workerPacked),worker_size:install.length,worker_sha256:hash(install),...updateReview?{update_review:updateReview}:{},...reuseOnly?{reuse_only:true,...cacheOnly?{cache_only:true}:{},...startCached?{start_cached:true}:{}}:{}};
    launcher='import base64,gzip;exec(compile(gzip.decompress(base64.b64decode("'+gzipSync(Buffer.from(source),{level:6}).toString('base64')+'")),"<studio-service-bootstrap>","exec"))';
    if(Buffer.byteLength('python3 -I -u -c '+shellQuote(launcher)+' '+shellQuote('0'.repeat(64))+'\r')>=4096||/[^\x20-\x7e]/.test(launcher))fail('invalid_request');
   }
-  const digest=createHash('sha256').update(source).update(install).update(transport?.sha256||'').update(JSON.stringify(environment??null)).update(String(reuseOnly===true)).update(String(startCached===true)).digest('hex'),previous=starts.get(request.requestId);if(previous){if(previous.digest!==digest)fail('request_changed',409);return previous.promise;}
+  const digest=createHash('sha256').update(source).update(install).update(transport?.sha256||'').update(JSON.stringify(environment??null)).update(String(reuseOnly===true)).update(String(startCached===true)).update(JSON.stringify(updateReview??null)).digest('hex'),previous=starts.get(request.requestId);if(previous){if(previous.digest!==digest)fail('request_changed',409);return previous.promise;}
   const nonce=randomBytes(32).toString('hex');let launch;try{launch=serviceLaunch((v2?'python3 -I -u -c ':'python3 -u -c ')+shellQuote(launcher)+' '+shellQuote(nonce),nonce,environment);}catch{fail('invalid_request');}
   available();if(kind!=='ssh')fail('service_requires_ssh',409);if(active())fail('service_active',423);if(request.ownerEpoch!==epoch())fail('owner_changed',409);if(starts.size>=16)fail('request_limit',429);
   flushPublic();reserve(request);buffer='';noise=0;fragments.clear();fragmentBytes=0;

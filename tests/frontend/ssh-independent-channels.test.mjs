@@ -18,9 +18,13 @@ test('registration mismatch offers the original workspace review directly on the
  t.after(h.unmount);
  assert(h.id('ssh-service-identity-notice'));
  assert.match(JSON.stringify(h.id('ssh-worker-error')),/与此 SSH 连接已保存的登记不一致/);
- const entry=h.find(n=>n.props?.entry==='terminal');
- assert.deepEqual(entry.props.target,{connectionId:'connection',profileId:'profile',profileVersion:1});
+ const entry=h.id('ssh-service-review-workspace');
  assert.equal(entry.props.disabled,false);
+ entry.props.onClick();await h.flush();
+ const review=h.find(n=>n.type==='ResourceWorkspaceReview');
+ assert.equal(review.props.serviceRecovery,'terminal');
+ assert.deepEqual([review.props.target.connectionId,review.props.target.profileId,review.props.target.profileVersion],['connection','profile',1]);
+ assert.equal(review.props.isCurrent(),true);
  assert.equal(channel(h).props.inputState.locked,false);
  assert.deepEqual(legacyCalls(h),[]);
  assert(!h.calls.some(c=>['compute.managed.configureService','compute.managed.updateService','compute.resourceWorkspace.confirm'].includes(c.method)));
@@ -139,7 +143,7 @@ for(const code of ['exec_unavailable','channel_refused','channel_timeout'])test(
   h.click('ssh-publish-resource');await h.flush();assert.deepEqual(legacyCalls(h),[]);
  }finally{h.unmount();}
 });
-function fixture(extra={}){let state=structuredClone(connection),currentService=structuredClone(service),sessions=[structuredClone(shell)];const h=sshUiHarness(file,{props:{visible:true,request:{nonce:'request',profileId:'profile',version:1},provider:'codex',canShare:true,onError(){},...extra.props},invoke:async(method,data)=>{if(extra.override){const value=extra.override(method,data);if(value!==undefined){if(method==='sharedTerminal.owner'&&value.service){currentService=structuredClone(value.service);sessions=[structuredClone(value)];}return value;}}if(method==='compute.sshConnection.list')return {connections:[state]};if(method==='compute.sshConnection.open'||method==='compute.sshConnection.confirm')return state;if(method==='compute.sshConnection.loginStatus')return {connection:state,login:{status:state.status==='authenticated'?'complete':'waiting_authentication'}};if(method==='compute.sshService.status')return currentService;if(method==='sharedTerminal.list')return {sessions};if(method==='compute.resource.status')return {kind:'ssh-connection',schemaVersion:2,connectionId:'connection',status:'selected'};if(method==='compute.managed.publish')return published;if(method==='compute.sshConnection.openShell')return shell;if(method==='sharedTerminal.owner'){sessions=[{...shell,owner:data.owner,ownerEpoch:3}];return sessions[0];}if(method==='sharedTerminal.close'){sessions=[];return {closed:true};}if(method==='compute.sshService.owner'){currentService={...currentService,operator:data.owner};return currentService;}if(method==='compute.sshService.disconnect'){currentService={...currentService,status:'disconnected',workflowReady:false,serviceActive:false};return currentService;}if(method==='compute.sshConnection.close'){state={...state,status:'closed',authentication:'lost',terminalSessionIds:[],serviceIds:[],revision:2,closed:true};return state;}throw Error('Unexpected channel call '+method);}});return h;}
+function fixture(extra={}){let state=structuredClone(connection),currentService=structuredClone(service),sessions=[structuredClone(shell)];const h=sshUiHarness(file,{props:{visible:true,request:{nonce:'request',profileId:'profile',version:1},provider:'codex',canShare:true,onError(){},...extra.props},invoke:async(method,data)=>{if(extra.override){const value=extra.override(method,data);if(value!==undefined){if(method==='sharedTerminal.owner'&&value.service){currentService=structuredClone(value.service);sessions=[structuredClone(value)];}return value;}}if(method==='compute.managed.reviewServiceUpdate')return {level:'ready',unfinishedCount:0,totalCount:2,lossCount:0,approvalId:'test-review'};if(method==='compute.sshConnection.list')return {connections:[state]};if(method==='compute.sshConnection.open'||method==='compute.sshConnection.confirm')return state;if(method==='compute.sshConnection.loginStatus')return {connection:state,login:{status:state.status==='authenticated'?'complete':'waiting_authentication'}};if(method==='compute.sshService.status')return currentService;if(method==='sharedTerminal.list')return {sessions};if(method==='compute.resource.status')return {kind:'ssh-connection',schemaVersion:2,connectionId:'connection',status:'selected'};if(method==='compute.managed.publish')return published;if(method==='compute.sshConnection.openShell')return shell;if(method==='sharedTerminal.owner'){sessions=[{...shell,owner:data.owner,ownerEpoch:3}];return sessions[0];}if(method==='sharedTerminal.close'){sessions=[];return {closed:true};}if(method==='compute.sshService.owner'){currentService={...currentService,operator:data.owner};return currentService;}if(method==='compute.sshService.disconnect'){currentService={...currentService,status:'disconnected',workflowReady:false,serviceActive:false};return currentService;}if(method==='compute.sshConnection.close'){state={...state,status:'closed',authentication:'lost',terminalSessionIds:[],serviceIds:[],revision:2,closed:true};return state;}throw Error('Unexpected channel call '+method);}});return h;}
 async function selected(extra){const h=fixture(extra);await h.flush();return h;}
 
 for(const code of ['service_request_unconfirmed','worker_protocol_incompatible','job_format_requires_finished_tasks']){
@@ -160,7 +164,9 @@ for(const code of ['service_request_unconfirmed','worker_protocol_incompatible',
   assert.deepEqual(updates(),[]);
   assert.equal(h.id('ssh-managed-service-update').props.disabled,false);
   h.click('ssh-managed-service-update');await h.flush();
-  assert.deepEqual(updates().map(call=>call.data),[{...original,expectedRuntimeId:runtimeComparison.remoteRuntimeId,bundledRuntimeId:runtimeComparison.bundledRuntimeId}]);
+  const reviewed={...original,expectedRuntimeId:runtimeComparison.remoteRuntimeId,bundledRuntimeId:runtimeComparison.bundledRuntimeId};
+  assert.deepEqual(h.calls.filter(call=>call.method==='compute.managed.reviewServiceUpdate').map(call=>call.data),[reviewed]);
+  assert.deepEqual(updates().map(call=>call.data),[{...reviewed,approvalId:'test-review'}]);
   assert.equal(h.id('ssh-error-code').props.children,code);
   assert.match(h.id('ssh-error-operation').props.children,/@compute\.managed-update-service$/);
   assert.equal(diagnosed[0].action,'compute.managed.updateService');

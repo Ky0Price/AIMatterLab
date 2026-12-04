@@ -20,9 +20,10 @@ import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 const root='/scratch/fixture-workspace';
 const profile=id=>({id,kind:'ssh',version:1,name:'材料中心',host:id+'.invalid',port:22,username:'fixture-user',mode:'interactive',ssh_client:'/usr/bin/ssh'});
 const identity=id=>({hostname:id+'.fixture.invalid',uid:1000,machineId:'fixture-machine-'+id});
-const runtimeId='1'.repeat(20),workerRoot='/scratch/fixture-service';
-const health=id=>({name:'gpu-sampling-studio',version:'fixture',execution_policy:'desktop-review-v1',port:22101,root:workerRoot,
- runtime:workerRoot+'/runtimes/'+runtimeId,runtimeId,hostIdentity:identity(id)});
+const runtimeId='1'.repeat(20),home='/home/fixture-user';
+const workerRoot=id=>home+'/.local/state/gpu-sampling-studio/ssh-services/'+id;
+const health=id=>({name:'gpu-sampling-studio',version:'fixture',execution_policy:'desktop-review-v1',port:22101,root:workerRoot(id),
+ runtime:workerRoot(id)+'/runtimes/'+runtimeId,runtimeId,hostIdentity:identity(id)});
 const ref=({connectionId,profileId,profileVersion})=>({connectionId,profileId,profileVersion});
 const ownerKey=({provider,threadId})=>JSON.stringify([provider,threadId]);
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
@@ -78,7 +79,9 @@ function fixture(t,{developerCompute,commandResult}={}){
    check();
    const entry=phases.get(value.connectionId);
    if(entry.mode!=='authenticated')throw Error('ssh_workspace_unconfirmed');
-   return {root:value.directory||root,identity:{...entry.hostIdentity,account:entry.account},ready:true};
+   const {root:serviceRoot,port}=health(entry.profileId);
+   return {root:value.directory||root,home,identity:{...entry.hostIdentity,account:entry.account},ready:true,
+    service:{status:'existing',namespace:entry.profileId,root:serviceRoot,port,runtimeId,association:'registered',authorityReserved:true}};
   },
   async runWorkspaceCommand(value,check){
    check();
@@ -115,7 +118,7 @@ function fixture(t,{developerCompute,commandResult}={}){
    const cluster={id:'fixture-cluster',version:1,transport_kind:'ssh-service-local'};
    if(value.method==='GET'&&value.target==='/api/clusters')return {status:200,data:[cluster]};
    if(value.method==='POST'&&value.target==='/api/cluster/profile')return {status:200,
-    data:{...cluster,service_binding:{root:workerRoot,...identity(entry.profileId)}}};
+    data:{...cluster,service_binding:{root:workerRoot(entry.profileId),...identity(entry.profileId)}}};
    throw Error('Unexpected service operation');
   },
  };

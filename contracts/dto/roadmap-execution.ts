@@ -41,6 +41,7 @@ export interface RoadmapNodeReceipt {
 }
 export interface RoadmapExecution {
  id:string;task_id:string;snapshot_sha256:string;status:string;confirmed_at:number;
+ tracking?:import('./runs').RunTrackingEvidence['tracking'];
  directory?:string;project_policy_sha256?:string;nodes:Record<string,RoadmapNodeReceipt>;
  goals:{resource:string;label:string;status:string;artifact:RoadmapAsset|null;checks:{requirement:string;status:string;observed?:unknown}[]}[];
 }

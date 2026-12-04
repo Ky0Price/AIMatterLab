@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {deflateSync} from 'node:zlib';
 import {posix} from 'node:path';
 import {TerminalFault} from './session.mjs';
+import {readWorkerProbeSource} from './worker-probe-source.mjs';
 
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 const clean = (value, limit) => typeof value === 'string' && value.length > 0 && value.length <= limit && !/[\x00-\x1f\x7f]/.test(value);
@@ -15,7 +16,8 @@ const namespaceId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,100}
 const runtimeId = value => typeof value === 'string' && /^[0-9a-f]{20}$/.test(value);
 const servicePort = value => Number.isInteger(value) && value >= 1024 && value <= 65535;
 const discoveryReasons = new Set(['layout_unverified','scan_limit','receipt_unverified','database_unreadable','unbound_offline',
-  'unbound_workspace_unconfirmed','process_unverified','probe_unavailable','identity_mismatch']);
+  'unbound_workspace_unconfirmed','process_unverified','probe_unavailable','identity_mismatch',
+  'owner_host_unavailable','competing_service_bindings']);
 
 // Resolve existing ancestors physically, preserving a missing suffix. Once
 // approved, anchor directory creation in the last observed ancestor and check
@@ -53,7 +55,7 @@ done
 ancestor=$(cd -P -- "$candidate_dir" && pwd -P) || finish conflict "$candidate" "$candidate_dir"
 root=\${ancestor%/}$missing
 [ -n "$root" ] && [ "$root" != / ] || exit 1
-if [ "$mode" = confirm ]; then
+if [ "$mode" = confirm ] || [ "$mode" = migrate ]; then
   if [ "$root" != "$candidate" ] || [ "$account" != "$4" ] || [ "$uid" != "$5" ] || [ "$host" != "$6" ] || [ "$machine" != "$7" ]; then
     finish changed "$root" -
   fi
@@ -77,12 +79,14 @@ if [ "$mode" = confirm ]; then
     tail=\${missing#/}
     part=\${tail%%/*}
     at=\${at%/}/$part
-    if [ -L "./$part" ] || { [ ! -d "./$part" ] && ! mkdir -- "./$part"; }; then finish conflict "$root" "$at"; fi
+    if [ ! -d "./$part" ]; then mkdir -- "./$part" 2>/dev/null || [ -d "./$part" ] || finish conflict "$root" "$at"; fi
+    [ ! -L "./$part" ] || finish conflict "$root" "$at"
     cd -P -- "./$part" && [ "$(pwd -P)" = "$at" ] || finish changed "$root" -
     if [ "$tail" = "$part" ]; then missing=; else missing=/\${tail#*/}; fi
   done
   for part in workfile software; do
-    if [ -L "./$part" ] || { [ ! -d "./$part" ] && ! mkdir -- "./$part"; }; then finish conflict "$root" "$root/$part"; fi
+    if [ ! -d "./$part" ]; then mkdir -- "./$part" 2>/dev/null || [ -d "./$part" ] || finish conflict "$root" "$root/$part"; fi
+    [ ! -L "./$part" ] || finish conflict "$root" "$root/$part"
     [ -w "./$part" ] && [ -x "./$part" ] || finish conflict "$root" "$root/$part"
   done
   ready=ok
@@ -90,22 +94,35 @@ fi
 finish "$ready" "$root" -
 `;
 
-export function workspaceProbeCommand({mode, directory, expected, expectedService}, profileId, python='python3') {
-  if (!['preview', 'confirm'].includes(mode) || directory !== undefined && !workspaceCandidate(directory) ||
-      mode === 'preview' && expected !== undefined || mode === 'confirm' && (!absoluteWorkspace(directory) || !observedIdentity(expected)))
+export function workspaceProbeCommand({mode, directory, expected, expectedService, claimNamespace, migrationFingerprint, migrationRuntimeId, historyOffset}, profileId, python='python3') {
+  const migration = mode === 'migration-review' || mode === 'migrate' || mode === 'migration-history';
+  const checkIdentity = mode === 'confirm' || mode === 'migrate';
+  if (!['preview','confirm','migration-review','migrate','migration-history'].includes(mode) || directory !== undefined && !workspaceCandidate(directory) ||
+      !checkIdentity && expected !== undefined || checkIdentity && (!absoluteWorkspace(directory) || !observedIdentity(expected)) ||
+      (mode === 'migration-history' ? !Number.isSafeInteger(historyOffset) || historyOffset<0 : historyOffset !== undefined) ||
+      migration && (!absoluteWorkspace(directory) || !namespaceId(profileId) || expectedService !== undefined) ||
+      (mode === 'migrate' ? !/^[0-9a-f]{64}$/.test(migrationFingerprint) || !runtimeId(migrationRuntimeId) : migrationFingerprint !== undefined || migrationRuntimeId !== undefined))
     reject('ssh_workspace_invalid');
   if (expectedService !== undefined && (!namespaceId(profileId) || !absoluteWorkspace(directory) ||
       !namespaceId(expectedService?.namespace) || !absoluteWorkspace(expectedService.root) || !runtimeId(expectedService.runtimeId) ||
       !servicePort(expectedService.port) || !observedIdentity(expectedService.identity))) reject('ssh_workspace_invalid');
+  if (claimNamespace !== undefined && (mode !== 'confirm' || !namespaceId(profileId) || !namespaceId(claimNamespace))) reject('ssh_workspace_invalid');
   const marker = '__AIM_WORKSPACE_' + randomBytes(20).toString('hex') + '__';
   const args = [mode, directory ?? '', marker];
-  if (mode === 'confirm') args.push(expected.account, String(expected.uid), expected.hostname, expected.machineId);
+  if (checkIdentity) args.push(expected.account, String(expected.uid), expected.hostname, expected.machineId);
   let remoteScript = script;
   if (profileId) {
     if (!namespaceId(profileId)) reject('ssh_workspace_invalid');
-    const encoded = deflateSync(readFileSync(new URL('./workspace-service.py', import.meta.url))).toString('base64');
+    const workerLibraries = ['service_authority.py', 'service_discovery.py']
+      .map(file => readWorkerProbeSource('studio_worker/workspace/' + file));
+    const sources = [readWorkerProbeSource('studio_worker/infrastructure/sqlite_snapshot.py'),
+      ...workerLibraries, readFileSync(new URL('./workspace-service.py', import.meta.url), 'utf8')];
+    if (migration) sources.splice(-1, 0, ...['migration_configuration.py','service_migration.py']
+      .map(file => readWorkerProbeSource('studio_worker/workspace/' + file)));
+    if (mode === 'migration-history') sources.splice(-1, 0, readWorkerProbeSource('studio_worker/workspace/migration_history.py'));
+    const encoded = deflateSync(sources.join('\n')).toString('base64');
     const inspect = `import base64,zlib;exec(zlib.decompress(base64.b64decode("${encoded}")))`;
-    const expectedArgument = expectedService ? ' '+quote(JSON.stringify(expectedService)) : '';
+    const expectedArgument = [JSON.stringify(expectedService??null),claimNamespace??'',mode,migrationFingerprint??'',migrationRuntimeId??'',String(historyOffset??'')].map(value=>' '+quote(value)).join('');
     remoteScript = script.replace('  exit 0', () => `  if [ "$1" = ok ] || [ "$1" = missing ]; then
     interpreter=${quote(python)}; command -v "$interpreter" >/dev/null 2>&1 || interpreter=python3
     "$interpreter" -I -c ${quote(inspect)} "$home" "$2" "$account" "$host" "$machine" ${quote(profileId)} "$1"${expectedArgument} 2>/dev/null || printf '%s\\n' '{"status":"unknown","reason":"probe_unavailable"}'
@@ -126,12 +143,45 @@ export function workspaceProbeCommand({mode, directory, expected, expectedServic
     const extra = lines[start + 10];
     if (profileId && state !== 'conflict') {
       try { service = JSON.parse(extra); } catch { reject('ssh_workspace_unconfirmed'); }
+      const review=service?.migrationReview;
+      const serviceParent=posix.join(home,'.local/state/gpu-sampling-studio/ssh-services');
+      const history=service?.migrationHistory;
+      if(history!==undefined&&(mode!=='migration-history'||!service.retiredSourceRoots?.length||history?.root!==root||
+          !Number.isSafeInteger(history.total)||history.total<0||history.offset!==historyOffset||
+          !Array.isArray(history.items)||history.items.length>16||history.truncated!==(historyOffset+history.items.length<history.total)||
+          history.items.some(row=>!service.retiredSourceRoots.includes(row?.sourceRoot)||!clean(row.id,200)||
+            !['managed-schedule','roadmap-state','workflow-execution'].includes(row.kind)||
+            !clean(row.lastStatus,120)||typeof row.trackingLost!=='boolean'))) reject('workspace_migration_unavailable');
+      if(service?.retiredSourceRoots!==undefined&&(!Array.isArray(service.retiredSourceRoots)||
+          !['new','existing','offline'].includes(service.status)||!namespaceId(service.namespace)||
+          service.retiredSourceRoots.length>8||service.retiredSourceRoots.some(root=>!absoluteWorkspace(root)||
+          posix.dirname(root)!==serviceParent||!namespaceId(posix.basename(root))||posix.basename(root)===service.namespace))) reject('ssh_workspace_unconfirmed');
+      if (review !== undefined && (mode !== 'migration-review' || service.reason !== 'competing_service_bindings' ||
+          !/^[0-9a-f]{64}$/.test(review?.fingerprint) || !namespaceId(review.targetNamespace) ||
+          review.targetRoot !== posix.join(home,'.local/state/gpu-sampling-studio/ssh-services',review.targetNamespace) ||
+          ![review.unfinishedCount,review.totalCount,review.lossCount].every(n=>Number.isSafeInteger(n)&&n>=0) ||
+          review.unfinishedCount>review.totalCount || review.lossCount>review.totalCount ||
+          review.level !== (review.lossCount ? 'danger' : review.unfinishedCount ? 'warning' : 'ready') ||
+          service.migrationSources?.length !== service.sourceCount || !Array.isArray(review.tasks) || review.tasks.length>100 ||
+          review.tasks.some(row=>!clean(row?.id,200)||!service.migrationSources.some(s=>s.root===row.sourceRoot)))) reject('workspace_migration_unavailable');
+      if (service?.migrationTransferred !== undefined && (mode !== 'migrate' || service.migrationTransferred !== true ||
+          !['new','existing','offline'].includes(service.status) || service.authorityReserved !== true || !namespaceId(service.namespace))) reject('workspace_migration_unavailable');
       if (!['new','existing','offline','unknown','ambiguous'].includes(service?.status) ||
-          service.reason !== undefined && (service.status !== 'unknown' || !discoveryReasons.has(service.reason)) ||
+          service.reason !== undefined && !(service.status === 'unknown' && discoveryReasons.has(service.reason) ||
+            service.status === 'ambiguous' && service.reason === 'competing_service_bindings') ||
           service.namespace !== undefined && !namespaceId(service.namespace) ||
           service.root !== undefined && (!service.namespace || service.root !== posix.join(home,'.local/state/gpu-sampling-studio/ssh-services',service.namespace)) ||
           service.status === 'offline' && !service.root ||
-          service.status === 'existing' && (!service.root || !runtimeId(service.runtimeId) || !servicePort(service.port))) reject('ssh_workspace_unconfirmed');
+          service.status === 'existing' && (!service.root || !runtimeId(service.runtimeId) || !servicePort(service.port)) ||
+          service.claimChanged !== undefined && service.claimChanged !== true ||
+          service.authorityReserved !== undefined && (service.authorityReserved !== true || !['new','existing','offline'].includes(service.status)) ||
+          service.registeredEndpoint !== undefined && (service.registeredEndpoint !== true || service.status !== 'offline' ||
+            !runtimeId(service.runtimeId) || !servicePort(service.port)) ||
+          service.reason === 'owner_host_unavailable' && (!clean(service.ownerHostname, 255) || !absoluteWorkspace(service.ownerRoot)) ||
+          service.reason === 'competing_service_bindings' && (!Number.isInteger(service.sourceCount) || service.sourceCount < 1 ||
+            service.sourceCount > 256 || !Array.isArray(service.migrationSources) || service.migrationSources.length !== Math.min(8, service.sourceCount) ||
+            service.migrationSources.some(source => !absoluteWorkspace(source?.root) || posix.dirname(source.root)!==serviceParent ||
+              !namespaceId(posix.basename(source.root))||!clean(source?.hostname, 255)))) reject('ssh_workspace_unconfirmed');
     }
     return {root, home, identity, ready: state === 'ok', ...(state === 'conflict' ? {conflict} : {}), ...service ? {service} : {}};
   }

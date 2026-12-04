@@ -205,13 +205,14 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
  const messageCallbacks=useRef({onOpenTask,onOpenRun,onOpenOriginalRun,onOpenCluster,onReviewWorker,onReviewWorkerUpdate,onConnectCompute,onError});messageCallbacks.current={onOpenTask,onOpenRun,onOpenOriginalRun,onOpenCluster,onReviewWorker,onReviewWorkerUpdate,onConnectCompute,onError};
  const originalRunReads=useRef(new Map<string,symbol>());
  const messageActions=useRef<ChatMessageActions|null>(null);if(!messageActions.current)messageActions.current={workflow:id=>messageCallbacks.current.onOpenTask?.(id),run:id=>messageCallbacks.current.onOpenRun?.(id),originalRun:async(id,ref)=>{
-  let verifiedSourceId:string|undefined;
+  let verifiedSourceId:string|undefined,verifiedRunId:string|undefined;
   if(ref?.toolCallId){
    const ticket=Symbol();originalRunReads.current.set(ref.toolCallId,ticket);
    try{
-    const receipt=await invoke<{state:string;jobId?:string;observedSourceId?:string;reconciliationEvidence?:ToolReconciliationEvidence}>('compute.managed.observeToolRun',{toolCallId:ref.toolCallId});
+    const receipt=await invoke<{state:string;jobId?:string;observedSourceId?:string;observedRunId?:string;reconciliationEvidence?:ToolReconciliationEvidence}>('compute.managed.observeToolRun',{toolCallId:ref.toolCallId});
     if(originalRunReads.current.get(ref.toolCallId)!==ticket||!mounted.current)return;
     verifiedSourceId=receipt.observedSourceId;
+    verifiedRunId=receipt.observedRunId;
     setMessages(previous=>previous.map(message=>{
      if(message.activity?.originalRun?.toolCallId!==ref.toolCallId)return message;
      const state=receipt.state==='observed'&&receipt.jobId?'submitted':receipt.state==='unconfirmed'?'unknown':receipt.state==='not_started'?'notStarted':message.activity.state;
@@ -220,7 +221,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
    }catch(error){if(originalRunReads.current.get(ref.toolCallId)===ticket&&mounted.current)messageCallbacks.current.onError(markOperationError('chat.open-original-run',error));return;}
    finally{if(originalRunReads.current.get(ref.toolCallId)===ticket)originalRunReads.current.delete(ref.toolCallId);}
   }
-  if(!ref?.toolCallId||verifiedSourceId)messageCallbacks.current.onOpenOriginalRun?.(id,ref,verifiedSourceId);
+  if(!ref?.toolCallId||verifiedSourceId)messageCallbacks.current.onOpenOriginalRun?.(verifiedRunId??id,ref,verifiedSourceId);
  },cluster:()=>messageCallbacks.current.onOpenCluster?.(),compute:()=>{void Promise.resolve().then(()=>{const cb=messageCallbacks.current;return (cb.onReviewWorkerUpdate||cb.onReviewWorker||cb.onConnectCompute)?.();}).catch(error=>messageCallbacks.current.onError(error));}};
  if(!messageActions.current.previewFile)messageActions.current.previewFile=showFile;
  if(historyEnabled&&!messageActions.current.detail)messageActions.current.detail=message=>void messageDetail.current(message);
