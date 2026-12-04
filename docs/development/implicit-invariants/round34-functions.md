@@ -15,7 +15,7 @@
 | A025 | 同轮及同项匹配后，历史有正文时，只有同类型、以前一历史全文为前缀的实时项可替代正文。已保存终态总是原终态。故同一轮的迟到流不能缩短已保存回复或降低其状态，对较旧的未知历史顺序无额外假设。 | [conversation-history](../../../agent/sessions/conversation-history.mjs) |
 | A082 | 启动的获取顺序是子进程、隔离等待、初始化。若首步同步失败，等待对象尚未创建。之后的失败释放仍属于原子进程和代次的资源。等待拒绝处理在初始化前安装，受控同步故障回放未留下悬挂 waiter。真实服务商可用性需要现场证据。 | [DSH](../../../agent/providers/dsh.mjs) |
 | M110 | 第一事务失败不能进入派生发布。第二事务以 `BEGIN IMMEDIATE` 读取当前已提交档案，读出的版本在发布阶段不能被其他写事务修改。旧保存调用稍晚进入发布阶段也只能写当前已提交版本。提交后写说明失败可令说明暂时保留旧的已提交版本。实际 SQLite 双连接验证并发 v2/v3 和失败后恢复。 | [compute-profiles](../../../backend/main/compute/compute-profiles.mjs) · [ssh-service-environment-guide](../../../backend/main/compute/ssh-service-environment-guide.mjs) |
-| W104 | 当前键固定分隔项目、名称和完整内容摘要，项目相同且名称不同的派生输入不同。假设 SHA-256 无碰撞，两者不会共用 SQLite 主键。旧键复用要求项目、实际路径和完整摘要均相等，然后在同一 Store 锁中保存。重放相同输入仍得到同一键。两个真实客户端同时导入，两项通过 Worker 重启保留。此前漏记的资产需用户重新选择原文件来补齐来源。 | [authoring_workspace](../../../backend/worker/studio_worker/workspace/authoring_workspace.py) |
+| W104 | 草稿编写入口（`/api/authoring/context`）的键固定分隔项目、名称和完整内容摘要，项目相同且名称不同的派生输入不同。假设 SHA-256 无碰撞，两者不会共用 SQLite 主键。旧键复用要求项目、实际路径和完整摘要均相等，然后在同一 Store 锁中保存。重放相同输入仍得到同一键。两个真实客户端同时导入，两项通过 Worker 重启保留。此前漏记的资产需用户重新选择原文件来补齐来源。 | [authoring_workspace](../../../backend/worker/studio_worker/workspace/authoring_workspace.py) |
 
 ## 前端异常出口与跨层接口
 

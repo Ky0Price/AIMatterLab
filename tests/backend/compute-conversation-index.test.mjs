@@ -104,3 +104,33 @@ test('lookup follows committed changes from another connection and survives opti
   assert.deepEqual(view.display(owner).observations.map(row=>row.runId),['committed','existing']);
  }finally{reader.db.close();writer.db.close();}
 });
+
+test('all conversation-owned indexes match the decoded last provider and thread of legacy records',t=>{
+ const {root,catalog}=fixture(t);
+ const definitions=[
+  ['agent-service-notification','serviceNotificationsForConversation'],
+  [attemptKind,'computeAttemptsForConversation'],
+  [runKind,'computeRunsForConversation'],
+  ['resource-workspace-session','sessionWorkspacesForConversation'],
+ ];
+ const rows=[
+  ['by-thread',String.raw`{"provider":"codex","threadId":"old","thread\u0049d":"current"}`],
+  ['by-provider',String.raw`{"provider":"kimi","\u0070rovider":"codex","threadId":"current"}`],
+  ['first-only','{"provider":"codex","threadId":"current","threadId":"different"}'],
+  ['same','{"provider":"codex","threadId":"current","threadId":"current"}'],
+  ['plain','{"provider":"codex","threadId":"current"}'],
+ ];
+ catalog.transaction(()=>{
+  for(const [kind] of definitions)for(const [id,raw] of rows)catalog.statements.put.run(kind,id,raw);
+ });
+ const reopened=new Catalog(root);
+ try{
+  for(const [kind,method] of definitions){
+   for(const [provider,threadId] of [['codex','current'],['codex','old'],['kimi','current'],['codex','different']]){
+    const expected=catalog.list(kind).filter(row=>row.provider===provider&&row.threadId===threadId);
+    assert.deepEqual(reopened[method](provider,threadId),expected,kind+' '+provider+':'+threadId);
+   }
+   for(const [id,raw] of rows)assert.equal(reopened.statements.get.get(kind,id).data,raw);
+  }
+ }finally{reopened.db.close();}
+});

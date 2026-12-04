@@ -9,6 +9,52 @@ const receipt = (id, description) => ({
   snapshot: {initial:{}, steps:[], goals:[], target:{environment_id:'fixture'}, original_request:description},
 });
 
+test('queue options and read errors follow the open project and cluster across roadmap edits', async () => {
+  const reads=[], calls=[];
+  const env=workflowExperienceEnvironment(async method=>{
+    calls.push(method);
+    if(method==='task.roadmap.list')return [];
+    assert.equal(method,'task.deployment.context');
+    const next=deferred();
+    reads.push(next);
+    return next.promise;
+  });
+  const h=env.mount(panel,{taskId:'roadmap',revision:'r1',connected:true,cluster:true,configured:true,
+    defaultEnvironment:'cluster-a',projectId:'project',disabled:false,
+    nodes:[{id:'step',label:'Step'}],environments:[],onRun(){}});
+  const toggle=open=>h.id('roadmap-execution').props.onToggle({currentTarget:{open}});
+  const message=text=>h.nodes().some(node=>h.text(node).includes(text));
+  const queues=clusterId=>({taskId:'roadmap',
+    clusters:[{id:clusterId,version:1,queue_targets:[{id:'q',queue:clusterId,enabled:true}]}],
+    projects:[{id:'project',policy:{cluster_queue_policies:{[clusterId]:{profile_version:1,new_submission_order:['q']}}}}]});
+  try{
+    toggle(true);await h.flush();
+    h.props({revision:'r2'});await h.flush();
+    assert.equal(reads.length,1);
+    reads[0].reject(Error('Queue inventory unavailable'));
+    await h.flush();
+    assert.ok(message('Queue inventory unavailable'));
+    toggle(false);await h.flush();
+    toggle(true);await h.flush();
+    assert.equal(message('Queue inventory unavailable'),false);
+    h.props({revision:'r3'});await h.flush();
+    assert.equal(reads.length,2);
+    reads[1].resolve(queues('cluster-a'));await h.flush();
+    const option=()=>h.nodes().find(node=>node.type==='option'&&node.props.value==='q');
+    assert.equal(h.text(option()),'cluster-a · q');
+    h.props({defaultEnvironment:'cluster-b'});
+    assert.equal(option(),undefined);
+    await h.flush();
+    h.props({defaultEnvironment:'cluster-a'});await h.flush();
+    assert.equal(reads.length,4);
+    reads[2].reject(Error('Obsolete cluster-b error'));
+    reads[3].resolve(queues('cluster-a'));await h.flush();
+    assert.equal(message('Obsolete cluster-b error'),false);
+    assert.equal(h.text(option()),'cluster-a · q');
+    assert.ok(calls.every(method=>['task.deployment.context','task.roadmap.list'].includes(method)));
+  }finally{h.unmount();}
+});
+
 test('a restored roadmap scope acquires its own preview and cannot reuse an earlier flight', async () => {
   await checkGenerated(async ({index, string, pick}) => {
     const previews = [], called = [];

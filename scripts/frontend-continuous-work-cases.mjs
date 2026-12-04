@@ -70,6 +70,47 @@ export async function frontendContinuousWorkCases({check,out}){
   assert.equal(await confirm.isVisible(),true);
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(row=>row.method==='task.roadmap.confirm').length),0);
  });
+ await check('continuous-work-roadmap-queue-read-error-survives-edit-and-reopen-retries',async page=>{
+  await page.evaluate(async()=>{
+   const {default:Panel}=await import('/frontend/features/workflows/RoadmapExecutionPanel.tsx');
+   const fixture=window.__test;
+   fixture.queueReads=[];
+   window.studio.invoke=async(method,data)=>{
+    fixture.calls.push({method,data});
+    if(method==='task.roadmap.list')return [];
+    if(method==='task.deployment.context')return new Promise((resolve,reject)=>fixture.queueReads.push({resolve,reject}));
+    throw Error('Unexpected roadmap operation');
+   };
+   fixture.renderRevision=revision=>window.renderWithProviders(window.React.createElement(Panel,{
+    taskId:'queue-roadmap',revision,cluster:true,connected:true,configured:true,disabled:false,
+    defaultEnvironment:'cluster',projectId:'project',nodes:[{id:'step',label:'Step'}],environments:[],onRun(){},
+   }));
+   fixture.renderRevision('r1');
+  });
+  const panel=page.getByTestId('roadmap-execution'),summary=panel.locator(':scope > summary');
+  await summary.click();
+  await page.waitForFunction(()=>window.__test.queueReads.length===1);
+  await page.evaluate(async()=>{
+   window.__test.renderRevision('r2');
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   window.__test.queueReads[0].reject(Error('Queue directory unavailable'));
+  });
+  await panel.getByText('Queue directory unavailable',{exact:true}).waitFor();
+  await summary.click();
+  await page.waitForFunction(()=>!document.querySelector('[data-testid="roadmap-execution"]').open);
+  await summary.click();
+  await page.waitForFunction(()=>window.__test.queueReads.length===2);
+  await page.evaluate(()=>window.__test.queueReads[1].resolve({taskId:'queue-roadmap',
+   clusters:[{id:'cluster',version:1,queue_targets:[{id:'q',queue:'Recovered queue',enabled:true}]}],
+   projects:[{id:'project',policy:{cluster_queue_policies:{cluster:{profile_version:1,new_submission_order:['q']}}}}],
+  }));
+  await panel.locator('summary').filter({hasText:'各步骤的队列与环境'}).click();
+  await panel.locator('option[value="q"]').waitFor({state:'attached'});
+  assert.equal(await panel.locator('option[value="q"]').textContent(),'Recovered queue · q');
+  assert.equal(await panel.getByText('Queue directory unavailable',{exact:true}).count(),0);
+  assert.deepEqual(await page.evaluate(()=>window.__test.calls.map(call=>call.method)
+   .filter(method=>method!=='task.roadmap.list')),['task.deployment.context','task.deployment.context']);
+ });
  await check('continuous-work-consumer-target-confirmation-follows-rendered-revision',async page=>{
   await page.evaluate(async()=>{
    const {default:DeploymentPanel}=await import('/frontend/features/workflows/DeploymentPanel.tsx');

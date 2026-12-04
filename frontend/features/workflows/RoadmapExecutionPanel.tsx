@@ -80,7 +80,10 @@ function StepReceipt({id,node,onRun}:{id:string;node:RoadmapNodeReceipt;onRun:Pr
 }
 export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connected,disabled,configured,onRun,focusKey,onConfigure,configureDisabled,nodes,environments,defaultEnvironment,projectId,cluster=false,toolSetupRevision,onMissingTool,onMissingToolQuestion}:Props){
  const [open,setOpen]=useState(false),[history,setHistory]=useState<RoadmapExecution[]|null>(null),[historyError,setHistoryError]=useState('');
- const [queueOptions,setQueueOptions]=useState<{id:string;name:string}[]>([]);
+ const queueScope=useMemo(()=>open&&cluster&&connected&&defaultEnvironment
+  ? {taskId,projectId,clusterId:defaultEnvironment} : null,[open,cluster,connected,taskId,projectId,defaultEnvironment]);
+ const [queueRead,setQueueRead]=useState<{scope:NonNullable<typeof queueScope>;options:{id:string;name:string}[];error?:string}|null>(null);
+ const queue=queueRead?.scope===queueScope?queueRead:null;
  const [preview,setPreview]=useState<{scope:symbol;value:RoadmapPreview|RoadmapMissingTools}|null>(null);
  const [busyAction,setBusyAction]=useState<'preview'|'confirm'|null>(null),busy=busyAction!==null;
  const [failure,setFailure]=useState<{scope:symbol;message:string}|null>(null);
@@ -106,19 +109,20 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
   if(remembered?.scope===scope&&historyScope.current===scope&&history)onEvidence?.(stepEvidence(remembered.result,history));
  },[history,scope]);
  useEffect(()=>{
-  if(!cluster||!open||!connected||!defaultEnvironment)return;
+  if(!queueScope)return;
+  const {taskId,projectId,clusterId}=queueScope;
   let disposed=false;
-  setQueueOptions([]);
   void deploymentApi.read(taskId).then(context=>{
    if(disposed||context.taskId!==taskId)return;
-   const profile=context.clusters.find(item=>item.id===defaultEnvironment),targets=profile?.queue_targets;
-   const policy=context.projects.find(item=>item.id===projectId)?.policy.cluster_queue_policies?.[defaultEnvironment];
+   const profile=context.clusters.find(item=>item.id===clusterId),targets=profile?.queue_targets;
+   const policy=context.projects.find(item=>item.id===projectId)?.policy.cluster_queue_policies?.[clusterId];
    if(!Array.isArray(targets))return;
    const choices=projectId?(policy?.profile_version===profile?.version?policy?.new_submission_order.map(id=>targets.find(item=>item?.id===id)):[]):targets.filter(item=>item?.usage_class==='owned');
-   setQueueOptions((choices||[]).filter(item=>item?.enabled&&typeof item.queue==='string').map(item=>({id:item.id,name:item.queue})));
-  },error=>{if(!disposed&&owner.current===scope)setFailure({scope,message:String(error?.message||error)});});
+   const options=(choices||[]).filter(item=>item?.enabled&&typeof item.queue==='string').map(item=>({id:item.id,name:item.queue}));
+   setQueueRead({scope:queueScope,options});
+  },error=>{if(!disposed)setQueueRead({scope:queueScope,options:[],error:String(error?.message||error)});});
   return()=>{disposed=true;};
- },[cluster,open,connected,taskId,defaultEnvironment,projectId]);
+ },[queueScope]);
  useEffect(()=>{
   if(!focusKey)return;
   setOpen(true);
@@ -173,7 +177,8 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
    {onConfigure&&<Button data-testid="roadmap-configure-resource" disabled={configureDisabled} onClick={onConfigure}>{t('设置计算资源')}</Button>}
   </div>}
   {configured&&<Disclosure summary={<>{t(cluster?'各步骤的队列与环境':'各步骤的计算环境')}</>}>{nodes.map(node=><label key={node.id}>{node.label} <select disabled={busy||disabled} value={selected[node.id]||''} onChange={event=>setSelected({...selected,[node.id]:event.target.value})}>
-   <option value="">{t(cluster?'部署队列':'部署环境')} · {defaultEnvironment}</option>{(cluster?queueOptions:environments).map(env=><option key={env.id} value={env.id}>{env.name} · {env.id}</option>)}</select></label>)}</Disclosure>}
+   <option value="">{t(cluster?'部署队列':'部署环境')} · {defaultEnvironment}</option>{(cluster?queue?.options||[]:environments).map(env=><option key={env.id} value={env.id}>{env.name} · {env.id}</option>)}</select></label>)}</Disclosure>}
+  {queue?.error&&<Notice compact severity="error">{queue.error}</Notice>}
   <div className="button-row"><Button variant={review?'secondary':'primary'} data-testid="roadmap-preview" data-guide-target="roadmap-preview" loading={busyAction==='preview'} disabled={busy||disabled||!connected||!configured} onClick={()=>void act(false)}>{t(busyAction==='preview'?'正在核对执行快照…':'核对执行快照')}</Button>
    {review&&<Button variant="primary" data-testid="roadmap-confirm" data-guide-target="roadmap-confirm" loading={busyAction==='confirm'} disabled={busy||disabled||!connected||!configured} onClick={()=>void act(true)}>{t(busyAction==='confirm'?'正在提交整张流程图…':review.retry_receipt?'重新检查并提交原草稿':'确认并执行整张图')}</Button>}</div>
   {error&&<Notice compact severity="error" >{error}</Notice>}

@@ -389,6 +389,40 @@ class ClusterLifecycle(unittest.TestCase):
         a=self.cluster.prepare(self.spec());b=self.cluster.prepare(self.spec());self.assertEqual(a["id"],b["id"])
         with self.assertRaises(ValueError):self.cluster.prepare(self.spec(name="different"))
 
+    def test_prepare_replay_uses_last_legacy_request_fields(self):
+        store = self.service.store
+        route = '/api/cluster/prepare'
+        request = self.spec()
+
+        def prepare(spec):
+            return dispatch(self.service, 'POST', route, {'spec': spec}, False)
+
+        original = prepare(request)
+        identifier = original['id']
+        saved = store.db.execute("SELECT data FROM objects WHERE kind='cluster-run' AND id=?",
+                                 (identifier,)).fetchone()[0]
+        for field in ('idempotency_key', 'project_id'):
+            for spelling in (field, r'\u%04x' % ord(field[0]) + field[1:]):
+                with self.subTest(field=field, spelling=spelling):
+                    # A leading stale key and a final (possibly escaped) current key.
+                    legacy = '{"' + field + '":null,' + saved[1:].replace(
+                        json.dumps(field) + ':', '"' + spelling + '":', 1)
+                    self.assertEqual(json.loads(legacy), json.loads(saved))
+                    with store.db:
+                        store.db.execute("UPDATE objects SET data=? WHERE kind='cluster-run' AND id=?",
+                                         (legacy, identifier))
+                    self.assertEqual(prepare(request)['id'], identifier)
+                    with self.assertRaisesRegex(ValueError, 'Idempotency conflict'):
+                        prepare({**request, 'name': 'changed'})
+                    self.assertEqual([run['id'] for run in store.list('cluster-run')], [identifier])
+        # Both the indexed row and the legacy row now match. Preserve whichever
+        # the old query returns first, including the reverse SQLite scan order.
+        store.put('cluster-run', {**json.loads(saved), 'id': 'second-matching-draft'})
+        for reverse in ('OFF', 'ON'):
+            store.db.execute('PRAGMA reverse_unordered_selects=' + reverse)
+            self.assertEqual(prepare(request)['id'], store.list('cluster-run')[0]['id'])
+        self.assertFalse(FakeSSH.calls)
+
     def test_prepare_replay_matches_original_selection_across_legacy_and_indexed_histories(self):
         store = self.service.store
         rng = random.Random(869640891)

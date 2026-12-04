@@ -16,7 +16,7 @@
 | A082 | **原会话的启动失败可以清理并显式重连。** 同步 spawn 抛错后隔离 waiter 仍存活。 | 先取得实际子进程，再创建 waiter 与定时器。失败仅清理仍由该次启动持有的对象，初始化之前已注册拒绝处理。1 项属性。[服务商、上下文与隐私](../../software-specification.md#服务商上下文与隐私) · [属性测试](../../../tests/agent/dsh-harness.test.mjs) |
 | M110 | **保存回执和可见的 SSH 登记来自已提交版本。** SQLite 回滚保留 v1，磁盘环境说明却已经展示 v2。 | 档案先提交，发布派生说明时在序列化事务内重读已保存档案。提交后说明写入失败可重试，实时说明继续按已保存数据生成。1 项属性。[连接、会话与工作目录](../../software-specification.md#连接会话与工作目录) · [属性测试](../../../tests/backend/compute-profile-guide-transaction.test.mjs) |
 | M113 | **失败的资源接入可释放当次输入并重新尝试。** 下载响应已经建立，随后打开暂存文件失败，旧版未关闭响应。 | 响应一取得即受失败清理保护。只关闭已持有的文件描述符，保留原打开错误并跳过接收。1 项属性。[可迁移工具与联用单元](../../software-specification.md#可迁移工具与联用单元) · [属性测试](../../../tests/backend/resource-release-transfer.test.mjs) |
-| W104 | **每个实际选定的具名输入有独立可追溯身份。** 两个不同名的等内容文件各收到成功回执，登记却只剩一个。 | 新身份由项目、名称和完整摘要派生。同项目、实际路径及完整摘要匹配时复用旧键，查找及写入在同一个 Store 锁内。1 项属性，另用两个实际进程导入后重启 Worker 验证持久性。[交付物与输入](../../software-specification.md#从交付物准备可执行的图) · [属性测试](../../../backend/worker/tests/test_historical_properties.py) |
+| W104 | **草稿编写入口（`/api/authoring/context`）为不同名称的输入保留独立身份。** 两个不同名的等内容文件各收到成功回执，登记却只剩一个。 | 新身份由项目、名称和完整摘要派生。同项目、实际路径及完整摘要匹配时复用旧键，查找及写入在同一个 Store 锁内。1 项属性，另用两个实际进程导入后重启 Worker 验证持久性。[交付物与输入](../../software-specification.md#从交付物准备可执行的图) · [属性测试](../../../backend/worker/tests/test_historical_properties.py) |
 
 同步重建开发者状态机画布和随包 Agent 界面指南，覆盖当前范围、迟到回执和历史导航的失败条件。诊断沿用现有操作 ID。源码规范沿用本轮基线。[状态机模型](../../../scripts/fsm/revise-task.mjs) · [开发者画布](../../../developer/frontend-state-machine.html) · [随包指南](../../../agent/context/user-interface-guide.json)
 

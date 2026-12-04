@@ -189,7 +189,7 @@ export function reviseTask(graph) {
   if(save) for(const c of save.cases)c.when='更多运行操作已展开，目标有效且没有待处理操作';
   const consumerStatus='frontend/features/workflows/useConsumerTargetStatus.ts';
   link('work.deploy','work.deploy','auto','消费目标复核状态变化',
-    '切换消费任务、归属、版本、引擎或连接，或用户在同一页面重新核对。',
+    '切换消费任务、归属、版本、引擎或连接，或人工确认成功后同一页面完成刷新。',
     '首帧按当前范围显示待核对提示。晚到的旧回执不改变提示。',anchor(consumerStatus,'return scope.enabled && confirmed === scope'));
   link('work.deploy','work.deploy','auto','消费目标复核状态变化',
     '当前范围仍有效，作业服务返回相同任务和修订的已确认状态。',
@@ -299,6 +299,10 @@ export function reviseTask(graph) {
     }
   }
   const roadmapPanel='frontend/features/workflows/RoadmapExecutionPanel.tsx';
+  link('work.roadmap_exec','work.roadmap_exec','auto','读取当前集群队列目录',
+    '展开集群整图执行面板，目标集群已连接。读取期间编辑同一任务的参数，队列目录仍属于原项目和集群。',
+    '读取成功后显示获准的可用队列。失败时显示原因，收起并重新展开执行面板可重新读取。切换项目或集群后只显示新范围的结果。',
+    anchor(roadmapPanel,'if(!queueScope)return'));
   link('work.roadmap_snapshot','work.roadmap_exec','auto','快照核对范围变化',
     '任务、草稿、目标或服务连接变化，即使随后回到相同目标。',
     '隐藏旧快照及确认入口，忽略迟到的预览回执。重新核对当前范围后才能确认。',anchor(roadmapPanel,'const value=preview?.scope===scope'));
@@ -329,11 +333,14 @@ export function reviseTask(graph) {
   const answerError = agent('if(current())onError(markOperationError(operation,e));}finally');
   const queueError = agent('catch(error){queueError(error,operation,existingMessage);');
   const cv = marker => anchor('frontend/features/custom-cv/CustomCvTaskController.tsx', marker);
+  const refreshRoadmapHistory=anchor(roadmapPanel,'onClick={refreshHistory}');
   const moved = new Map([
     [files.deploy+':93',anchor(files.deploy,'function reportError(')],
     [files.run+':193',anchor(files.run,'onClick={()=>void createResume()}')],
     ['frontend/features/workflows/RoadmapExecutionPanel.tsx:89',anchor(roadmapPanel,'const value=preview?.scope===scope')],
     ['frontend/features/workflows/RoadmapExecutionPanel.tsx:139',anchor('frontend/features/workflows/RoadmapExecutionPanel.tsx','data-testid="roadmap-confirm"')],
+    [roadmapPanel+':140',refreshRoadmapHistory],
+    [roadmapPanel+':145',refreshRoadmapHistory],
     ['frontend/features/runs/RunReview.tsx:122',runReview("if(current()&&connectedRef.current)try{const observed=")],
     ['frontend/features/runs/RunReview.tsx:125',runReview('let submitted:Run;')],
     ['frontend/features/runs/RunReview.tsx:128',runReview("if(!working&&!['draft','ready'].includes(run.status))")],
@@ -358,7 +365,6 @@ export function reviseTask(graph) {
   ]);
   const legacyFile = {
     'AgentTaskPage.tsx':{224:245,139:158,219:240},
-    'RoadmapExecutionPanel.tsx':{140:147,145:147},
     'DeploymentPanel.tsx':{152:163,161:190},
     'JobsPage.tsx':{40:40},
     'RunDetail.tsx':{240:269,232:237,255:292,256:297,262:303,260:300,259:299,151:159},

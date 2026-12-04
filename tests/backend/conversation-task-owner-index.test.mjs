@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
@@ -162,6 +163,32 @@ test('a pre-index catalog reopens with both lookups and damaged-record recovery 
   assert.deepEqual(reopened.list('agent-task'),[expected,deeplyNested]);
   assert.throws(()=>reopened.get('agent-task','broken'),{code:'catalog_record_corrupt'});
  }finally{reopened.db.close();}
+});
+
+test('first upgrade under a write lock can read the pre-index catalog and build indexes on reopen',t=>{
+ const root=mkdtempSync(path.join(os.tmpdir(),'aimlab-pre-index-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const legacy=new DatabaseSync(path.join(root,'catalog.sqlite'));
+ const task={id:'task',provider:'codex',threadId:'old',updatedAt:1};
+ try{
+  // The complete eb365da8 schema, before any of the optional owner indexes existed.
+  legacy.exec(`PRAGMA journal_mode=WAL;
+   CREATE TABLE records(kind TEXT,id TEXT,data TEXT,PRIMARY KEY(kind,id));
+   CREATE TABLE record_recovery(kind TEXT,id TEXT,data TEXT,error TEXT,detected_at INTEGER,PRIMARY KEY(kind,id,data));`);
+  legacy.prepare('INSERT INTO records VALUES(?,?,?)').run('agent-task',task.id,JSON.stringify(task));
+  legacy.exec('BEGIN IMMEDIATE');
+  const reader=new Catalog(root);
+  try{
+   assert.equal(reader.tasksForConversation('codex','old'),undefined);
+   assert.deepEqual(bind(reader).bound('codex','old'),task);
+  }finally{reader.db.close();}
+  legacy.exec('ROLLBACK');
+ }finally{legacy.close();}
+ const upgraded=new Catalog(root);
+ try{
+  assert.deepEqual(upgraded.tasksForConversation('codex','old'),[task]);
+  assert.deepEqual(bind(upgraded).bound('codex','old'),task);
+ }finally{upgraded.db.close();}
 });
 
 test('conversation list skips full task decoding only when recovery cannot change its result',async t=>{

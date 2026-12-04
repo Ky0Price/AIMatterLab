@@ -28,7 +28,10 @@ test('first source start prepares pinned deps/build then launches current versio
 test('second start reuses dependencies/build and same profile data',async t=>{const root=fixture(t),h=harness(root);await stop(await startSource(h.options));touch(root,'.config/settings.json','keep');h.calls.length=0;await stop(await startSource(h.options));assert.deepEqual(h.calls,['preflight','launch']);assert.equal(fs.readFileSync(path.join(root,'.config/settings.json'),'utf8'),'keep');});
 test('a warm source launch cannot mark an edit observed during its scan as built',async t=>{
  const paths=['frontend/main.tsx','desktop/entry.mjs','backend/main/new.mjs','agent/providers/main.mjs',
-  'contracts/schema.json','scripts/command.mjs','installation/readme.md','index.html'];
+  'contracts/schema.json','scripts/command.mjs','installation/readme.md','index.html',
+  'developer/skills/studio-tool-integration/references/tool-package.mjs',
+  'developer/skills/studio-tool-integration/references/tool-package.schema.json',
+  'developer/skills/studio-tool-integration/references/aimlab-tools.mjs'];
  for(const [index,file] of paths.entries()){
   const root=fixture(t),h=harness(root),input=path.join(root,file),state=path.join(root,'.studio','source-entry','state.json');
   touch(root,file,'built version '+index);await stop(await startSource(h.options));

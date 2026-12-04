@@ -17,6 +17,12 @@ _LIST_OBJECTS = "SELECT data FROM objects WHERE kind=?"
 _OBJECTS_KIND_ORDER = {"idx_objects_kind_status": "status", "idx_objects_kind_source": "sourceId",
                        "idx_objects_kind_schedule": "scheduleId"}
 
+# JSON1 can miss the final value of a repeated or escaped request field.
+# Index possible exceptions so ordinary replays need not scan the history.
+_LEGACY_CLUSTER_REQUEST = r"""kind='cluster-run' AND (
+    typeof(data)!='text' OR data GLOB '*"project_id"*"project_id"*'
+    OR data GLOB '*"idempotency_key"*"idempotency_key"*' OR data GLOB '*\u00[0-7][0-9a-fA-F]*')"""
+
 # SQLite reads the first duplicate JSON key, while json.loads reads the last.
 # Count the literal keys conservatively and treat escaped ASCII as ambiguous.
 # Writes through encoded() use printable ASCII. Raw text outside that form
@@ -175,6 +181,7 @@ class Store:
                 json_extract(data,'$.project_id'), json_extract(data,'$.idempotency_key'))
                 WHERE kind='cluster-run' AND json_type(data,'$.project_id')='text'
                   AND json_type(data,'$.idempotency_key')='text'""",
+            f"CREATE INDEX IF NOT EXISTS idx_cluster_run_legacy_request ON objects(kind) WHERE {_LEGACY_CLUSTER_REQUEST}",
             """CREATE INDEX IF NOT EXISTS idx_roadmap_task_history ON objects(
                 json_extract(data,'$.task_id'), json_extract(data,'$.confirmed_at') DESC, id)
                 WHERE kind='roadmap-state' AND json_type(data,'$.task_id')='text'""",
@@ -481,10 +488,12 @@ class Store:
             for value in (project, key)
         ):
             with self.database_access():
-                rows = self.db.execute("""SELECT data FROM objects
+                rows = self.db.execute(f"""SELECT data FROM objects WHERE rowid IN (
+                    SELECT rowid FROM objects
                     WHERE kind='cluster-run' AND json_type(data,'$.project_id')='text'
                       AND json_type(data,'$.idempotency_key')='text'
-                      AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.idempotency_key')=?""",
+                      AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.idempotency_key')=?
+                    UNION ALL SELECT rowid FROM objects WHERE {_LEGACY_CLUSTER_REQUEST})""",
                     (project, key)).fetchall()
             candidates = [value for (raw,) in rows if matches(value := json.loads(raw))]
             if len(candidates) < 2:

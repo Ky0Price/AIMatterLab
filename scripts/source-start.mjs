@@ -6,7 +6,12 @@ import {spawn} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {desktopRoot,requireLaunchContext,launchDesktop,childExitCode,reportLaunchFailure} from './desktop-launch.mjs';
 
-const inputs=['frontend','desktop','backend','agent','contracts','scripts','installation','index.html','package.json','pnpm-lock.yaml','vite.config.ts','tsconfig.json','pnpm-workspace.yaml','.npmrc'];
+const toolReferences='developer/skills/studio-tool-integration/references';
+const inputs=[
+ 'frontend','desktop','backend','agent','contracts','scripts','installation',
+ `${toolReferences}/tool-package.mjs`,`${toolReferences}/tool-package.schema.json`,`${toolReferences}/aimlab-tools.mjs`,
+ 'index.html','package.json','pnpm-lock.yaml','vite.config.ts','tsconfig.json','pnpm-workspace.yaml','.npmrc',
+];
 export function sourceFingerprint(root){
  const hash=createHash('sha256');
  function add(relative){const file=path.join(root,relative);if(!fs.existsSync(file))return;const stat=fs.lstatSync(file);if(stat.isSymbolicLink())throw Error('Linked source input: '+relative);if(stat.isDirectory()){for(const entry of fs.readdirSync(file).sort())if(!['__pycache__','node_modules','.pytest_cache'].includes(entry))add(path.join(relative,entry));}else if(stat.isFile()){hash.update(relative.replaceAll('\\','/')+'\0');hash.update(fs.readFileSync(file));}}

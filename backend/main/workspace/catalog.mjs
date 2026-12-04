@@ -53,20 +53,36 @@ function taskQueries(db){
  }
  return queries;
 }
-function duplicateTaskRows(db){
+function duplicateOwnerRows(db,scope,textIndex,binaryIndex,columns){
  // Reuse completed indexes on older catalogs. The binary intermediate avoids
  // serializing the whole task back to JSON text while building a fresh index.
  const existing=db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?");
- const binary=!existing.get(textDuplicateIndex)&&
+ const binary=!existing.get(textIndex)&&
   !!db.prepare("SELECT 1 FROM pragma_function_list WHERE name='jsonb_remove'").get();
- const index=binary?binaryDuplicateIndex:textDuplicateIndex;
+ const index=binary?binaryIndex:textIndex;
  const remove=binary?'jsonb_remove':'json_remove';
  // SQLite reads the first duplicate key, while JSON.parse retains the last.
- const predicate=`kind='agent-task' AND (CASE WHEN json_valid(data) THEN
+ const predicate=`${scope} AND (CASE WHEN json_valid(data) THEN
   json_type(${remove}(data,'$.provider'),'$.provider') IS NOT NULL OR
   json_type(${remove}(data,'$.threadId'),'$.threadId') IS NOT NULL ELSE 0 END)`;
- if(!existing.get(index)&&!ensureOptionalIndex(db,`CREATE INDEX IF NOT EXISTS ${index} ON records(id) WHERE ${predicate}`))return null;
+ if(!existing.get(index)&&!ensureOptionalIndex(db,`CREATE INDEX IF NOT EXISTS ${index} ON records(${columns}) WHERE ${predicate}`))return null;
  return `FROM records INDEXED BY ${index} WHERE ${predicate}`;
+}
+function conversationOwnerQueries(db){
+ const definitions=[['serviceNotificationsForConversation',noticeOwnerIndex],
+  ['computeAttemptsForConversation',attemptOwnerIndex],['computeRunsForConversation',runOwnerIndex],
+  ['sessionWorkspacesForConversation',sessionWorkspaceOwnerIndex]];
+ const scope=`kind IN (${definitions.map(([, [kind]])=>`'${kind}'`).join(',')})`;
+ const duplicates=duplicateOwnerRows(db,scope,'conversation_ambiguous_owner','conversation_binary_ambiguous_owner','kind,id');
+ const queries={};
+ if(!duplicates)return queries;
+ for(const [name,[kind,index]] of definitions){
+  if(ensureOptionalIndex(db,createOwnerIndex(kind,index))){
+   queries[name]=selectOwnerRows(kind,index,`UNION ALL SELECT id,data ${duplicates}
+    AND kind='${kind}' AND NOT ((${ownerProvider}) IS ? AND (${ownerThread}) IS ?)`);
+  }
+ }
+ return queries;
 }
 function transcriptRecord(kind,value,knownClean=false){
  if(!transcriptKind(kind))return value;
@@ -106,16 +122,11 @@ export class Catalog {
     this.db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(kind TEXT,id TEXT,data TEXT,PRIMARY KEY(kind,id))');
     this.#utf8=this.db.prepare('PRAGMA encoding').get().encoding==='UTF-8';
     this.db.exec('CREATE TABLE IF NOT EXISTS record_recovery(kind TEXT,id TEXT,data TEXT,error TEXT,detected_at INTEGER,PRIMARY KEY(kind,id,data))');
-    this.db.exec(createOwnerIndex(...taskOwnerIndex));
-    const ambiguousTaskRows=duplicateTaskRows(this.db);
+    const taskIndex=ensureOptionalIndex(this.db,createOwnerIndex(...taskOwnerIndex));
+    const ambiguousTaskRows=taskIndex&&duplicateOwnerRows(this.db,"kind='agent-task'",textDuplicateIndex,binaryDuplicateIndex,'id');
     // JSON1 also accepts some BLOBs that JavaScript cannot decode as records.
     const blobTaskIndex=ensureOptionalIndex(this.db,`CREATE INDEX IF NOT EXISTS agent_task_blob_recovery ON records(id) WHERE ${blobTaskRows}`);
     const blobTasks=`FROM records INDEXED BY agent_task_blob_recovery WHERE ${blobTaskRows}`;
-    const optionalOwnerQueries=[['serviceNotificationsForConversation',noticeOwnerIndex],
-      ['computeAttemptsForConversation',attemptOwnerIndex],['computeRunsForConversation',runOwnerIndex],
-      ['sessionWorkspacesForConversation',sessionWorkspaceOwnerIndex]];
-    const indexedOwnerQueries=Object.fromEntries(optionalOwnerQueries.filter(([,definition])=>ensureOptionalIndex(this.db,createOwnerIndex(...definition)))
-      .map(([statement,definition])=>[statement,selectOwnerRows(...definition)]));
     // Reuse bytecode for the fixed query set; values remain bound on every call.
     this.statements = Object.fromEntries(Object.entries({
       get:'SELECT data FROM records WHERE kind=? AND id=?',
@@ -136,7 +147,7 @@ export class Catalog {
           SELECT 1 FROM records INDEXED BY agent_task_owner WHERE kind='agent-task' AND ${exceptionalOwner})
         OR EXISTS (SELECT 1 ${ambiguousTaskRows}) OR EXISTS (SELECT 1 ${blobTasks})`,
       }:{},
-      ...indexedOwnerQueries,
+      ...conversationOwnerQueries(this.db),
       ...this.#utf8?taskQueries(this.db):{},
       preserve:'INSERT OR IGNORE INTO record_recovery VALUES(?,?,?,?,?)',
       recovery:'SELECT kind,id,error,detected_at FROM record_recovery ORDER BY detected_at',
@@ -298,9 +309,10 @@ export class Catalog {
   }
   #listByOwner(statement,kind,provider,threadId) {
     // JS preserves code units that SQLite cannot round-trip as JSON text.
-    if(typeof provider!=='string'||typeof threadId!=='string'||!provider.isWellFormed()||!threadId.isWellFormed())return undefined;
-    const rows=this.statements[statement]?.all(provider,threadId);
-    return rows&&this.#decodeList(kind,rows);
+    if(typeof provider!=='string'||typeof threadId!=='string'||!provider.isWellFormed()||!threadId.isWellFormed()||
+       provider.includes('\ufffd')||threadId.includes('\ufffd'))return undefined;
+    const rows=this.statements[statement]?.all(provider,threadId,provider,threadId);
+    return rows&&this.#decodeList(kind,rows).filter(row=>row.provider===provider&&row.threadId===threadId);
   }
   #decodeList(kind,rows,project=value=>value) {
     const values=[];
