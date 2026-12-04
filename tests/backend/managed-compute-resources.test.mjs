@@ -1590,6 +1590,9 @@ for(const observedOffline of [false,true])test('configureService repairs mainten
  assert.equal(manager.snapshot()[0].serviceStatus,'configuration_required');
  await assert.rejects(manager.configureService({connectionId:'conn-A',profileId:'A',profileVersion:1}),/ssh_service_registration_identity_changed/);
  assert.equal(manager.snapshot()[0].serviceStatus,'configuration_required');
+ state.error={code:'channel_timeout',phase:'waiting_python'};
+ assert.equal((await manager.serviceStatus({connectionId:'conn-A',profileId:'A',profileVersion:1})).error.code,'ssh_service_registration_identity_changed');
+ delete state.error;
  assert.deepEqual(catalog.list('managed-ssh-runtime-history'),[]);
 
  const ref={connectionId:'conn-A',profileId:'A',profileVersion:1};

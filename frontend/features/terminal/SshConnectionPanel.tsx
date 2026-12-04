@@ -24,6 +24,7 @@ import type {ComputeResourceState,ManagedSshServiceStatus,ResourceWorkspaceRefer
 import type {AgentProvider,Conversation} from '../../../contracts/dto/agent';
 import {verifiedSshConnection,verifiedSshService,sshConnectionCode,sshConnectionMessage,workspaceReceiptPending,sshActionLabel,sshStateLabel,type SshConnectionState,type IndependentSshService} from '../compute/ssh-connection-types';
 import ResourceWorkspaceReview,{previewResourceWorkspace,sameWorkspaceTarget,workspaceFailureMessage,type WorkspacePreview} from '../compute/ResourceWorkspaceReview';
+import SshServiceWorkspaceRecovery from '../compute/SshServiceWorkspaceRecovery';
 
 type Shell={sessionId:string;serviceGrantPending?:boolean;conversationName?:string;humanInputSequence?:number;outputWait?:boolean;awaitingConversation?:boolean;conversationTerminal?:boolean;currentConversation?:boolean;connectionId?:string;resource?:{kind:string;connectionId?:string;profileId?:string;profileVersion?:number};name:string;owner:'human'|'agent';ownerEpoch:number;alive:boolean|null;expired?:boolean;output?:string;cursor?:number;dropped?:boolean};
 type PendingAction='workspace'|'publish'|'terminal';
@@ -660,6 +661,10 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    content:<>
     {reviewService&&<p data-testid="ssh-service-identity-notice">{t(shell?.alive===true?'SSH 认证有效；作业服务身份尚未核对，当前终端保留。':'SSH 认证有效；作业服务身份尚未核对。')}</p>}
     {serviceIssue&&<p>{t(serviceErrorMessage(serviceIssue))}</p>}
+    {serviceIssue==='ssh_service_registration_identity_changed'&&connection&&<SshServiceWorkspaceRecovery
+     key={JSON.stringify([connection.connectionId,connection.profileId,connection.profileVersion])}
+     target={{connectionId:connection.connectionId,profileId:connection.profileId,profileVersion:connection.profileVersion}}
+     resourceName={request.profileName||connection.profileId} entry={hosted?'terminal':'settings'} disabled={busy} onConfirmed={()=>void refresh()}/>}
     {!showConnectionIssue&&serviceActionDiagnostic&&serviceIssue===visibleDiagnostic?.code&&visibleDiagnostic?.reference&&<code data-testid="ssh-error-operation">{visibleDiagnostic.reference}</code>}
     {['worker_protocol_incompatible','ssh_service_desktop_update_available'].includes(serviceIssue||'')&&desktopUpdateControl}
     {serviceWarning&&<p>{t('工具清单待核对，可继续由 Agent 协助配置环境。')}</p>}

@@ -19,7 +19,7 @@ const aliases = {
   'app.packages': ['安装第三方工具', 'third-party tools', 'install package'],
   'app.skills': ['内置技能', 'built-in skills', 'skill library'],
   'app.skillSharing': ['个人技能库', '技能可见范围', 'personal skills', 'skill scope'],
-  'app.runs': ['作业列表', '运行历史', '查看所有作业', 'run history', 'job list', 'return to chat'],
+  'app.runs': ['作业列表', '运行历史', '查看所有作业', '无法核对所选作业服务的记录', 'run history', 'job list', 'return to chat'],
   'ops.resources': ['资源管理', '计算资源面板', 'resource management', 'compute resources'],
   'ops.resources.detail': ['恢复原作业服务', '核对原连接', 'recover job service', 'resource details'],
   'ops.resources.project': ['终端权限', '项目授权', 'project SSH access'],
@@ -69,7 +69,7 @@ const aliases = {
   'setup.welcome': ['首次启动', '新手引导', 'first launch', 'onboarding', 'getting started'],
   'term.main': ['底部终端', '打开 Shell', 'terminal panel', 'open terminal'],
   'term.ssh.auth': ['密码认证', 'SSH 签入', 'sign in to SSH', 'password authentication'],
-  'term.ssh.issue': ['连接异常', '终端打不开', '服务器掉线', 'SSH troubleshooting', 'ConPTY'],
+  'term.ssh.issue': ['连接异常', '终端打不开', '服务器掉线', '作业服务身份待核对', '原作业服务登记', 'SSH troubleshooting', 'ConPTY'],
   'term.ssh.hosted': ['托管 SSH', '旧远端作业服务', 'SSH 作业服务升级', '远端作业服务版本不明', 'managed SSH', 'job service', 'remote worker update'],
   'term.workspace.review': ['确认远端工作目录', '远端总工作区', 'verify remote workspace'],
 };

@@ -12,6 +12,20 @@ const managedCalls=h=>h.calls.filter(c=>c.method==='compute.managed.publish');
 const legacyCalls=h=>h.calls.filter(c=>['compute.resource.activate','sharedTerminal.owner','compute.sshService.owner','compute.sshService.connect','agent.rpc'].includes(c.method));
 const snapshot=resource=>({resources:[resource],conversations:[],sources:[]});
 
+test('registration mismatch offers the original workspace review directly on the SSH service card',async t=>{
+ const state={...service,status:'failed',serviceActive:false,workflowReady:false,error:{code:'ssh_service_registration_identity_changed'}};
+ const h=await selected({props:{managed:snapshot({...published,serviceReady:false}),managedService:{...state,profileId:'profile',profileVersion:1}}});
+ t.after(h.unmount);
+ assert(h.id('ssh-service-identity-notice'));
+ assert.match(JSON.stringify(h.id('ssh-worker-error')),/与此 SSH 连接已保存的登记不一致/);
+ const entry=h.find(n=>n.props?.entry==='terminal');
+ assert.deepEqual(entry.props.target,{connectionId:'connection',profileId:'profile',profileVersion:1});
+ assert.equal(entry.props.disabled,false);
+ assert.equal(channel(h).props.inputState.locked,false);
+ assert.deepEqual(legacyCalls(h),[]);
+ assert(!h.calls.some(c=>['compute.managed.configureService','compute.managed.updateService','compute.resourceWorkspace.confirm'].includes(c.method)));
+});
+
 for(const code of ['worker_protocol_incompatible','ssh_service_existing_offline','connection_unconfirmed'])test('an authenticated SSH login opens the human shell while its service reports '+code,async()=>{
  const attempts=[];
  let opened=false;

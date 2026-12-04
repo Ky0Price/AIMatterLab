@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Catalog} from '../../backend/main/workspace/catalog.mjs';
 import {createResourceWorkspace} from '../../backend/main/workspace/resource-workspace.mjs';
+import {createSshServiceRegistration} from '../../backend/main/compute/ssh-service-registration.mjs';
 import {hostedWorkspace} from '../../backend/main/compute/managed-ssh-hosting.mjs';
 import {resourceFingerprint} from '../../backend/main/compute/managed-compute-aliases.mjs';
 import {assertWorkerRoute,assertRendererWorkerRoute} from '../../contracts/transport-policy.mjs';
@@ -278,6 +279,152 @@ test('only the confirmed workspace and a current exact service registration scop
  view={status:'maintenance_required',reason:'configuration_changed',registration:record};
  assert.equal((await f.workspace.preview(ref)).serviceDiscovery,'unknown');
  assert.equal(f.calls.at(-1).expectedService,undefined);
+});
+
+async function mismatchedServiceWorkspace() {
+ const digest=(...values)=>createHash('sha256').update(JSON.stringify(values)).digest('hex');
+ const root='/fixture/workspace',account='user1',runtimeId='a'.repeat(20),port=20412;
+ const identity={...host,account};
+ const serviceRoot='/home/user1/.local/state/gpu-sampling-studio/ssh-services/'+ref.profileId;
+ const originalService={status:'existing',association:'registered',namespace:ref.profileId,root:serviceRoot,runtimeId,port};
+ const scenario={registration:{status:'unconfigured'},general:undefined,scoped:originalService,probeChange:{}};
+ const f=fixture({registration:{read:()=>scenario.registration},probe:(value,run)=>{
+  const result=run();
+  if ([root+'/','~/work'].includes(value.directory)) {result.root=root;result.ready=true;}
+  return value.expectedService?{...result,service:scenario.scoped,...scenario.probeChange}:{...result,service:scenario.general};
+ }});
+ const preview=await f.workspace.preview({...ref,directory:root});
+ const initial=await f.workspace.confirm({...ref,confirmationId:preview.confirmationId});
+ const oldRecord=f.catalog.get('resource-workspace-registration',initial.workspaceId);
+ // A later setup assigned the same physical directory to a different service namespace.
+ const alias='ws-'+digest(host.hostname,host.uid,host.machineId,account,root);
+ const resourceId=digest(alias,host.hostname,host.uid,host.machineId,account),workspaceId=digest(resourceId,root);
+ f.catalog.put('resource-workspace-registration',digest('ssh-workspace-alias',ref.profileId,workspaceId),{
+  ...oldRecord,serviceNamespace:alias,workspaceId,resourceId,
+ });
+ f.catalog.put('resource-workspace-default',ref.profileId,{workspaceId});
+ const legacyRoot='/another/workflow-root';
+ f.catalog.put('cluster-base-workspace',digest(ref.profileId,legacyRoot,host),{profileId:ref.profileId,root:legacyRoot,workspaceId:'previous'});
+ scenario.registration={status:'configured',registration:{profileId:ref.profileId,configuredAtProfileVersion:ref.profileVersion,
+  root:serviceRoot,runtimeId,runtime:serviceRoot+'/runtimes/'+runtimeId,port,hostIdentity:host}};
+ scenario.general={status:'new',namespace:alias};
+ const expectedService={namespace:ref.profileId,root:serviceRoot,identity,runtimeId,port};
+ f.calls.length=0;
+ const writes=[],put=f.catalog.put;
+ f.catalog.put=(...args)=>{writes.push(args);return put(...args);};
+ const active=()=>f.workspace.read({profileId:ref.profileId,profileVersion:ref.profileVersion}).workspaceId;
+ return {...f,scenario,active,writes,root,expectedService,initial,alias,workspaceId,originalService,oldRecord};
+}
+
+test('workspace preview uses complete legacy service evidence without triggering its normal migration',async()=>{
+ const root='/home/user1/.local/state/gpu-sampling-studio/ssh-services/'+ref.profileId;
+ const runtimeId='a'.repeat(20),port=21531,request={profileId:ref.profileId,profileVersion:ref.profileVersion};
+ let registry,legacy={kind:'ssh',version:2,...request,checkedAt:1200,hostIdentity:host,root,runtime:root+'/runtimes/'+runtimeId,
+  runtimeId,port,name:'gpu-sampling-studio',execution_policy:'desktop-review-v1'};
+ const offline={namespace:ref.profileId,root,status:'offline'};
+ const f=fixture({registration:{read:(...args)=>registry.read(...args)},probe:(call,run)=>({
+  ...run(),service:call.expectedService?offline:{status:'unknown',reason:'probe_unavailable'},
+ })});
+ registry=createSshServiceRegistration({profiles:{read:()=>f.profile,list:()=>[f.profile]},catalog:f.catalog,legacyBinding:()=>legacy});
+ const writes=[],put=f.catalog.put;
+ f.catalog.put=(...args)=>{writes.push(args);return put(...args);};
+ const privateLocation=await f.workspace.preview({...ref,directory:root});
+ assert.equal(privateLocation.conflict,root);
+ const first=await f.workspace.preview(ref);assert.deepEqual(writes,[]);
+ await f.workspace.confirm({...ref,confirmationId:first.confirmationId});
+ writes.length=0;
+ const recovered=await f.workspace.preview(ref);
+ assert.equal(recovered.serviceDiscovery,'offline');
+ const exact=await f.workspace.assertHandoff(ref);assert.deepEqual(exact.serviceObservation,offline);
+ assert.deepEqual(writes,[]);assert.equal(f.catalog.get('ssh-service-registration',ref.profileId),undefined);
+ const persisted=registry.read(request,{includeIdentityGeneration:true});
+ assert.equal(persisted.registration.runtimeId,runtimeId);assert.equal(persisted.registration.port,port);
+ assert.match(persisted.registration.identityGeneration,/^[a-f0-9-]{36}$/);
+ assert.deepEqual(writes.map(([kind])=>kind),['ssh-service-registration']);
+ legacy=null;
+ assert.deepEqual(registry.read(request,{includeIdentityGeneration:true,persistLegacy:false}),persisted);
+});
+
+for(const status of ['existing','offline'])test('reviewing a historical '+status+' service is read-only until explicit confirmation',async()=>{
+ const f=await mismatchedServiceWorkspace();
+ if(status==='offline')f.scenario.scoped={status,root:f.originalService.root,namespace:ref.profileId};
+ const preview=await f.workspace.preview(ref);
+ assert.equal(preview.status,'confirmation_required');assert.equal(preview.serviceDiscovery,status);
+ assert.equal(preview.root,f.root);assert.equal(preview.existingServiceRoot,f.originalService.root);
+ assert.equal(f.active(),f.workspaceId);assert.deepEqual(f.writes,[]);
+ await assert.rejects(f.workspace.assertHandoff(ref),/ssh_workspace_confirmation_required/);
+ f.workspace.cancel({...ref,confirmationId:preview.confirmationId});
+ await assert.rejects(f.workspace.confirm({...ref,confirmationId:preview.confirmationId}),/ssh_workspace_changed/);
+ assert.equal(f.active(),f.workspaceId);assert.deepEqual(f.writes,[]);
+ const reviewed=await f.workspace.preview({...ref,directory:f.root});
+ const approved=await f.workspace.confirm({...ref,confirmationId:reviewed.confirmationId});
+ assert.equal(approved.status,'confirmed');assert.equal(approved.workspaceId,f.initial.workspaceId);
+ assert.equal(approved.serviceDiscovery,status);assert.equal(f.active(),f.initial.workspaceId);
+ for(const call of f.calls){assert.equal(call.mode,'preview');assert.equal(call.directory,f.root);assert.deepEqual(call.expectedService,f.expectedService);}
+ assert.deepEqual(f.writes.map(([kind])=>kind),['resource-workspace-default']);
+ assert.equal(f.catalog.get('resource-workspace-registration',f.initial.workspaceId),f.oldRecord);
+ // After confirmation an ordinary scan can still observe a different existing or offline service.
+ for(const other of ['existing','offline']){
+  f.scenario.general={...f.originalService,status:other,namespace:f.alias,root:'/other'};
+  assert.equal((await f.workspace.assertHandoff(ref)).serviceObservation.namespace,ref.profileId);
+  assert.equal(f.active(),f.initial.workspaceId);
+ }
+ f.scenario.general={...f.originalService,port:f.originalService.port+1};
+ assert.deepEqual((await f.workspace.assertHandoff(ref)).serviceObservation,f.scenario.scoped);
+ // Ordinary service attachment separately checks an observed newer runtime on the same endpoint.
+ f.scenario.general={...f.originalService,runtimeId:'b'.repeat(20)};
+ assert.deepEqual((await f.workspace.assertHandoff(ref)).serviceObservation,f.scenario.general);
+});
+
+test('original workspace recovery refuses incomplete or substituted local and remote evidence',async()=>{
+ const f=await mismatchedServiceWorkspace(),registration=f.scenario.registration;
+ for(const patch of [{configuredAtProfileVersion:ref.profileVersion+1},{profileId:'other'}, {hostIdentity:{...host,uid:0}},
+  {runtimeId:'invalid'},{root:'/wrong/location'},{port:0}]){
+  f.scenario.registration={...registration,registration:{...registration.registration,...patch}};
+  await assert.rejects(f.workspace.preview(ref),/ssh_service_registration_identity_changed/);
+ }
+ f.scenario.registration={...registration,status:'maintenance_required',reason:'configuration_changed'};
+ await assert.rejects(f.workspace.preview(ref),/ssh_service_registration_identity_changed/);
+ f.scenario.registration=registration;
+ assert.equal(f.calls.length,0);
+ for(const patch of [{namespace:f.alias},{root:'/other'}, {runtimeId:'b'.repeat(20)},{port:f.originalService.port+1},
+  {status:'unknown'},{status:'ambiguous'},{status:'new'}]){
+  f.scenario.scoped={...f.originalService,...patch};
+  await assert.rejects(f.workspace.preview(ref),/ssh_service_discovery_unconfirmed/);
+ }
+ f.scenario.scoped=f.originalService;
+ for(const patch of [{ready:false},{root:'/another/path'},{conflict:'/file'},{identity:{...host,account:'another-user'}},{identity:{...host,machineId:'other',account:'user1'}}]){
+  f.scenario.probeChange=patch;
+  await assert.rejects(f.workspace.preview(ref),/ssh_service_discovery_unconfirmed/);
+ }
+ f.scenario.probeChange={};
+ const preview=await f.workspace.preview(ref);
+ f.scenario.registration={status:'unconfigured'};
+ await assert.rejects(f.workspace.confirm({...ref,confirmationId:preview.confirmationId}),/ssh_workspace_changed/);
+ assert.equal(f.active(),f.workspaceId);assert.deepEqual(f.writes,[]);
+ // The SSH service registration alone cannot reconstruct the user's original workspace registration.
+ f.scenario.registration=registration;
+ f.catalog.put('resource-workspace-registration',f.initial.workspaceId,null);
+ f.writes.length=0;
+ await assert.rejects(f.workspace.preview(ref),/ssh_service_registration_identity_changed/);
+ assert.equal(f.active(),f.workspaceId);assert.deepEqual(f.writes,[]);
+});
+
+test('alternate spellings of the same physical SSH workspace still review the original service',async()=>{
+ const f=await mismatchedServiceWorkspace();
+ for(const directory of [f.root+'/','~/work']){
+  f.calls.length=0;
+  const preview=await f.workspace.preview({...ref,directory});
+  assert.equal(preview.status,'confirmation_required');assert.equal(preview.serviceDiscovery,'existing');
+  assert.equal(preview.existingServiceRoot,f.originalService.root);
+  assert.deepEqual(f.calls.map(call=>[call.mode,call.directory,Boolean(call.expectedService)]),
+   [['preview',directory,false],['preview',f.root,true]]);
+ }
+ f.calls.length=0;
+ const elsewhere=await f.workspace.preview({...ref,directory:'/fixture/different'});
+ assert.equal(elsewhere.serviceDiscovery,'new');
+ assert.deepEqual(f.calls.map(call=>call.expectedService),[undefined]);
+ assert.equal(f.active(),f.workspaceId);assert.deepEqual(f.writes,[]);
 });
 
 for(const completed of [true,false])test(`retrying an unconfirmed workspace reads the original root before creating directories (remote completion: ${completed})`,async()=>{

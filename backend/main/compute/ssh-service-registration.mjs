@@ -49,16 +49,17 @@ export function matchesOfflineSshService(observed,namespace,hostIdentity,recorde
 export function createSshServiceRegistration({catalog,profiles,legacyBinding=()=>null,resolveHistoricalWorkspace,now=Date.now}){
  if(!catalog?.get||!catalog?.put||!profiles?.read||!profiles?.list)fail('ssh_service_registration_invalid');
  function selected(request){if(!object(request)||Object.keys(request).some(key=>!['profileId','profileVersion'].includes(key))||!id(request.profileId)||!Number.isSafeInteger(request.profileVersion)||request.profileVersion<1)fail('ssh_service_registration_invalid');const profile=profiles.read({id:request.profileId,version:request.profileVersion});profileValid(profile);return profile;}
- function migrate(profile){
+ function legacyRegistration(profile,persist){
   const legacy=legacyBinding();if(legacy?.kind!=='ssh'||legacy.version!==2||legacy.profileId!==profile.id||legacy.profileVersion!==profile.version||!Number.isFinite(legacy.checkedAt)||legacy.checkedAt<=0)return null;
   let health;try{health=checkedHealth(legacy.health||legacy);}catch{return null;}
   // A legacy descriptor without its actual port/health is not setup evidence.
-  const value={schemaVersion:SCHEMA,profileId:profile.id,configuredAtProfileVersion:profile.version,configurationSignature:signature(profile),identityGeneration:randomUUID(),revision:1,checkedAt:legacy.checkedAt,...health,tools:{status:'legacy_not_recorded'}};
-  catalog.put(KIND,profile.id,value);return value;
+  const value={schemaVersion:SCHEMA,profileId:profile.id,configuredAtProfileVersion:profile.version,configurationSignature:signature(profile),revision:1,checkedAt:legacy.checkedAt,...health,tools:{status:'legacy_not_recorded'}};
+  if(persist){value.identityGeneration=randomUUID();catalog.put(KIND,profile.id,value);}
+  return value;
  }
- function read(request,{includeIdentityGeneration=false}={}){
+ function read(request,{includeIdentityGeneration=false,persistLegacy=true}={}){
   const profile=selected(request);let raw=catalog.get(KIND,profile.id),registration;
-  if(!raw)raw=migrate(profile);
+  if(!raw)raw=legacyRegistration(profile,persistLegacy);
   if(!raw)return {status:'unconfigured',profileId:profile.id,profileVersion:profile.version};
   try{registration=stored(raw);if(registration.profileId!==profile.id)throw Error();}catch{return {status:'maintenance_required',reason:'registration_invalid',profileId:profile.id,profileVersion:profile.version};}
   const changed=registration.configurationSignature!==signature(profile),maintenance=changed||!!registration.maintenance&&registration.maintenance.code!=='tools_unavailable';
@@ -128,6 +129,7 @@ export function createSshServiceRegistration({catalog,profiles,legacyBinding=()=
  }
  function markMaintenance(profile,code){
   profileValid(profile);profiles.read({id:profile.id,version:profile.version});
+  if(code==='ssh_service_registration_identity_changed')code='identity_unconfirmed';
   if(!maintenanceCodes.has(code))return read({profileId:profile.id,profileVersion:profile.version});
   const raw=catalog.get(KIND,profile.id);
   if(raw){

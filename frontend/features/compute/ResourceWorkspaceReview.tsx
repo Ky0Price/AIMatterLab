@@ -10,7 +10,7 @@ import {sshConnectionCode,sshWorkspaceMessage} from './ssh-connection-types';
 import './resource-workspace.css';
 
 type Target=ResourceWorkspaceReference;
-export type ServiceRecovery='prepare'|'setup'|'settings';
+export type ServiceRecovery='prepare'|'setup'|'settings'|'terminal';
 type Stage='preview'|'confirm'|'handoff';
 const workspaceOperation={
  preview:'compute.workspace-preview',
@@ -124,6 +124,7 @@ const followUpMessages={
  prepare:'返回后可在原连接上选择「准备作业服务」。',
  setup:'返回后可在原连接上选择「首次设置并登记服务」。',
  settings:'返回后可在同一登录的作业服务设置继续核对。',
+ terminal:'返回 SSH 连接后，可选择「重试作业服务」。',
 } as const;
 function ServiceDiscoveryResult({status,reason,confirmed,recovery}:{status:WorkspacePreview['serviceDiscovery'];reason:WorkspacePreview['serviceDiscoveryReason'];confirmed:boolean;recovery:ServiceRecovery}){
  return <Notice severity={status==='unknown'||status==='ambiguous'||status==='offline'?'warning':'info'} data-testid="ssh-service-workspace-discovery" data-status={status}>

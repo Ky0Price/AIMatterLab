@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {agentHarness,deferred,memoryStorage} from '../helpers/agent-hooks.mjs';
 import {appWorkerHarness,completeComputeGuide} from '../helpers/app-worker-hooks.mjs';
 import {requestsComputeName} from '../../backend/main/compute/managed-compute-intent.mjs';
+import {loadFrontendI18n} from '../helpers/frontend-component-loader.mjs';
+import {recordDiagnosticMessage} from '../../frontend/features/runs/selected-service-records.mjs';
 
 const resource=(values={})=>({schemaVersion:2,selectionId:'selection-A',kind:'ssh-connection',connectionId:'connection-A',profileId:'saved-ssh',profileVersion:3,sessionId:null,terminalSessionIds:[],status:'selected',connectionStatus:'authenticated',operator:'human',processStatus:'running',alive:true,agentReady:false,reason:null,authentication:'verified',managedRuns:false,workflowReady:false,capabilities:{terminal:{status:'closed',sessionIds:[],agentReady:false,operator:'human'},service:{status:'disconnected',agentReady:false,operator:'human',workflowReady:false},files:{status:'unavailable',via:null}},...values});
 const serviceGranted=()=>resource({workflowReady:true,managedRuns:true,serviceActive:true,serviceStatus:'connected',operator:'agent',agentReady:true,capabilities:{...resource().capabilities,service:{status:'connected',agentReady:true,operator:'agent',workflowReady:true}}});
@@ -160,6 +162,58 @@ test('a newly hosted SSH service shows external jobs and their current state in 
   jobs().serviceSelection.onUse();await h.flush();
   assert.equal(jobs().readOnly,false);
  }finally{h.unmount();}
+});
+
+test('selecting an unready Jobs source explains its current observed state and resumes reading the same service',async()=>{
+ const storage=memoryStorage();storage.setItem('studio.section','runs');
+ const selected={kind:'ssh',name:'Selected',resourceId:'ssh:A',connectionId:'connection-A',profileId:'A',profileVersion:1,serviceReady:false};
+ const other={...selected,name:'Other',resourceId:'ssh:B',connectionId:'connection-B',profileId:'B',serviceReady:true,serviceStatus:'ready'};
+ let observed={...selected,serviceStatus:'configuration_required'};
+ const h=appWorkerHarness({storage,managedResources:()=>[observed,other],override:async(method,data,standard)=>{
+  if(['worker.status','worker.restore'].includes(method))return {status:'disconnected',checkedAt:1};
+  if(method==='compute.managed.runRecords')return {sourceId:'a'.repeat(64),generation:'channel-A',serviceVersion:'current',local:[],cluster:[]};
+  return standard(method,data);
+ }});
+ const jobs=()=>h.find(node=>node.type==='./JobsPage').props;
+ const reads=()=>h.calls.filter(c=>c.method==='compute.managed.runRecords');
+ try{
+  await h.flush();jobs().serviceSelection.onSelect(selected.connectionId);await h.flush();
+  assert.match(jobs().recordDiagnostic,/核对配置/);
+  assert.match(jobs().recordDiagnostic,/@run\.select-record-source\]$/);
+  for(const [state,pattern] of [
+   [{serviceStatus:'preparing'},/正在准备/],
+   [{serviceStatus:'idle'},/尚未接入/],
+   [{serviceStatus:'unavailable'},/服务当前不可用/],
+   [{verificationPending:true,serviceStatus:'idle'},/连接的状态待核对/],
+   [{},/无法核对所选作业服务的记录/],
+  ]){
+   observed={...selected,...state};h.render();await h.flush();
+   assert.match(jobs().recordDiagnostic,pattern);
+  }
+  assert.equal(reads().length,0);
+  assert.equal(h.calls.filter(c=>c.method==='diagnostics.frontendError'&&c.data.edgeId==='run.select-record-source').length,1);
+  observed={...selected,serviceReady:true,serviceStatus:'ready'};h.render();await h.flush();
+  assert.equal(jobs().recordDiagnostic,undefined);
+  assert.deepEqual(reads().map(c=>c.data.connectionId),[selected.connectionId]);
+  assert(!h.calls.some(c=>['compute.managed.configureService','worker.connect','compute.managed.useForWorkflow'].includes(c.method)));
+ }finally{h.unmount();}
+});
+
+test('record diagnostics translate observed causes and use a generic message when no current cause is known',()=>{
+ const {t}=loadFrontendI18n(memoryStorage());
+ for(const [status,pattern] of [
+  ['configuration_required',/configuration needs review/],['idle',/no active job service/],['preparing',/being prepared/],
+  ['unavailable',/service is unavailable/],['verification_pending',/connection needs verification/],
+ ]){
+  const message=recordDiagnosticMessage('managed_compute_service_unavailable',{ready:false,status});
+  assert.match(t(message,{language:'en'}),pattern);
+ }
+ for(const code of ['ssh_workspace_changed','managed_compute_service_changed','managed_compute_worker_request_failed']){
+  const message=recordDiagnosticMessage(code,undefined,'ready');
+  assert.doesNotMatch(t(message,{language:'en'}),/[\u4e00-\u9fff]/);
+ }
+ assert.match(t(recordDiagnosticMessage('managed_compute_worker_request_failed',undefined,'unavailable'),{language:'en'}),/Could not verify/);
+ assert.match(t(recordDiagnosticMessage('unexpected_error',{ready:false,status:'unavailable'}),{language:'en'}),/Could not verify/);
 });
 
 test('the Jobs service picker ignores late rows from another SSH workspace even when it uses the same run ID',async()=>{

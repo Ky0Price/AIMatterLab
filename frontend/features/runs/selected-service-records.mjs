@@ -5,8 +5,24 @@ const reference=value=>typeof value?.connectionId==='string'&&typeof value.profi
 
 export function hostedRunServices(resources){
  return resources.filter(value=>value.kind==='ssh'&&reference(value)).map(value=>({
-  ...reference(value),name:value.name,ready:value.serviceReady===true&&!value.verificationPending
+  ...reference(value),name:value.name,ready:value.serviceReady===true&&!value.verificationPending,
+  status:value.verificationPending?'verification_pending':value.serviceStatus
  }));
+}
+
+export function recordDiagnosticMessage(code,service,phase){
+ if(code==='managed_compute_service_changed'||code==='ssh_workspace_changed')return '记录来源已变化。请核对原作业服务，再同步记录。';
+ if(code==='managed_compute_worker_request_failed'&&phase==='ready')return '已核对作业服务，未能完整读取记录列表。请重试同步记录。';
+ if(code==='managed_compute_service_unavailable'&&service&&!service.ready){
+  switch(service.status){
+   case 'verification_pending':return '所选 SSH 连接的状态待核对。请先在计算连接中核对原连接，再同步记录。';
+   case 'preparing':return '所选作业服务正在准备，服务就绪后会自动读取记录。';
+   case 'idle':return '所选 SSH 连接尚未接入作业服务。请在该连接中准备作业服务，再同步记录。';
+   case 'configuration_required':return '所选作业服务需要核对配置。请在原 SSH 连接中核对作业服务，再同步记录。';
+   case 'unavailable':return '所选作业服务当前不可用。请在原 SSH 连接中查看作业服务的状态，再同步记录。';
+  }
+ }
+ return '无法核对所选作业服务的记录。';
 }
 
 // Index observation never selects a workflow worker or starts a service.

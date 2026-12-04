@@ -56,6 +56,34 @@ async function selectedServiceApp(page,{unavailable=false,linked=false,deferMana
 const assertNoExecutionMutations=async page=>assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['worker.connect','compute.sshConnection.open','compute.resource.activate','compute.profiles.save','task.execute','task.authoring.bindWorker'].includes(c.method)||c.method==='agent.rpc'&&c.data?.method==='turn/start'||c.method==='worker.request'&&/\/(submit|cancel|resume|revise|validate|prepare)$/.test(c.data?.target||'')).length),0);
 
 export async function frontendSelectedServiceRecordCases({check,out}){
+ await check('ssh-registration-identity-experience-select-unready-record-source',async page=>{
+  await selectedServiceApp(page);
+  const target={connectionId:'identity-original',profileId:'identity-profile',profileVersion:4};
+  await page.evaluate(target=>{
+   const f=window.__test,original=window.studio.invoke;
+   f.identityRecordCalls=[];f.identityRecordReady=false;
+   window.studio.invoke=async(method,data)=>{
+    f.identityRecordCalls.push({method,data});
+    if(method==='compute.managed.snapshot')return {resources:[{...target,kind:'ssh',name:'Original SSH',
+     resourceId:'ssh:'+target.profileId,serviceReady:f.identityRecordReady,serviceStatus:f.identityRecordReady?'ready':'configuration_required'}],conversations:[],sources:[]};
+    if(method==='compute.managed.runRecords')return {sourceId:'d'.repeat(64),generation:'original',serviceVersion:'current',local:[],cluster:[]};
+    return original(method,data);
+   };
+   f.events.forEach(fn=>fn({method:'studio/managedActivity'}));
+  },target);
+  const jobs=page.getByTestId('jobs-page');
+  await jobs.getByRole('combobox',{name:'作业服务',exact:true}).selectOption(target.connectionId);
+  const notice=jobs.getByTestId('jobs-source-diagnostic');
+  await notice.waitFor();
+  assert.match(await notice.innerText(),/所选作业服务需要核对配置。请在原 SSH 连接中核对作业服务，再同步记录。.*@run\.select-record-source\]/);
+  assert.equal(await jobs.locator('[data-job-key="local:history-A"]').count(),0);
+  assert.equal(await page.evaluate(()=>window.__test.identityRecordCalls.filter(c=>c.method==='compute.managed.runRecords').length),0);
+  await page.screenshot({path:path.join(out,'ssh-registration-record-source.png')});
+  await page.evaluate(()=>{const f=window.__test;f.identityRecordReady=true;f.events.forEach(fn=>fn({method:'studio/managedActivity'}));});
+  await notice.waitFor({state:'detached'});
+  assert.deepEqual(await page.evaluate(()=>window.__test.identityRecordCalls.filter(c=>c.method==='compute.managed.runRecords').map(c=>c.data)),[target]);
+  await assertNoExecutionMutations(page);
+ });
  for(const [source,id] of [['ready','c-b8f37410c8ce82fb8d'],['offline','c-1a0d1140a306cfbcae'],['stale','c-b7783eff7180d93502'],['changed','c-b384db2f583d32062c'],['newer','c-5ae16a938650fbc5c2']])await check('fault-app-record-source-'+source,async page=>{
   await selectedServiceApp(page);const jobs=page.getByTestId('jobs-page'),row=jobs.locator('[data-job-key="local:history-A"]');
   await row.waitFor();const sync=jobs.getByRole('button',{name:'同步记录',exact:true});

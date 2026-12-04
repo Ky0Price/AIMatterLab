@@ -5,6 +5,58 @@ import pkg from '../package.json' with {type:'json'};
 import {formatOperationReference} from '../contracts/frontend/operation-diagnostics.mjs';
 
 export async function frontendSshReloginCases({check,out}){
+ await check('ssh-registration-identity-experience-review-original-workspace-and-return',async page=>{
+  const target={connectionId:'identity-original',profileId:'identity-profile',profileVersion:4};
+  await page.evaluate(async target=>{
+   const root='/fixture/original/workspace',name='Fixture SSH',calls=[];
+   const connection={...target,schemaVersion:2,status:'authenticated',authentication:'verified',revision:1,
+    capabilities:{multiplex:true},terminalSessionIds:[],serviceIds:[]};
+   const hosted={...target,kind:'ssh',resourceId:'ssh:'+target.profileId,name,serviceReady:false,serviceStatus:'configuration_required'};
+   const service={...target,schemaVersion:2,status:'failed',operator:'human',serviceActive:false,workflowReady:false,
+    error:{code:'ssh_service_registration_identity_changed'}};
+   window.__test.identityReviewCalls=calls;
+   window.studio.invoke=async(method,data)=>{
+    calls.push({method,data});
+    if(method==='compute.sshConnection.list')return {connections:[connection]};
+    if(method==='sharedTerminal.list')return {sessions:[]};
+    if(method==='compute.managed.snapshot')return {resources:[hosted],conversations:[],sources:[]};
+    if(method==='compute.sshService.status')return {...service,status:'idle',error:undefined};
+    if(method==='compute.managed.serviceStatus')return service;
+    if(method==='compute.resourceWorkspace.preview')return {...target,schemaVersion:2,resourceName:name,root,account:'fixture',hostname:'node.invalid',
+     directories:[root+'/workfile',root+'/software'],status:'confirmation_required',confirmationId:'fixture-review',
+     serviceDiscovery:'existing',existingServiceRoot:'/fixture/original/service'};
+    if(method==='compute.resourceWorkspace.cancel')return {};
+    throw Error('Unexpected registration review operation: '+method);
+   };
+   const Panel=(await import('/frontend/features/terminal/SshConnectionPanel.tsx')).default;
+   window.renderWithProviders(React.createElement(Panel,{visible:true,provider:'codex',resourceScope:'fixture-chat',
+    request:{nonce:'fixture-identity',profileId:target.profileId,version:target.profileVersion,connectionId:target.connectionId,exact:true,profileName:name},
+    onError:error=>{throw error;}}));
+  },target);
+  await page.getByTestId('ssh-diagnostic-toggle').click();
+  const card=page.getByTestId('ssh-worker-error');
+  await card.getByText(/与此 SSH 连接已保存的登记不一致/).waitFor();
+  assert.match(await card.getByTestId('ssh-service-identity-notice').innerText(),/SSH 认证有效/);
+  await page.screenshot({path:path.join(out,'ssh-registration-identity-card.png')});
+  await card.getByTestId('ssh-service-review-workspace').click();
+  const review=page.getByRole('dialog',{name:'核对原工作区与作业服务'});
+  await review.getByText('/fixture/original/service',{exact:true}).waitFor();
+  await review.getByText('fixture@node.invalid',{exact:true}).waitFor();
+  await page.screenshot({path:path.join(out,'ssh-registration-original-workspace.png')});
+  await review.getByRole('button',{name:'返回作业服务',exact:true}).click();
+  await review.waitFor({state:'detached'});
+  assert(await card.getByTestId('ssh-service-review-workspace').isVisible());
+  const calls=await page.evaluate(()=>window.__test.identityReviewCalls);
+  assert(calls.some(c=>c.method==='compute.managed.serviceStatus'));
+  for(const call of calls.filter(c=>c.method==='compute.managed.serviceStatus'))assert.deepEqual(call.data,target);
+  assert.deepEqual(calls.filter(c=>c.method.startsWith('compute.resourceWorkspace.')),[
+   {method:'compute.resourceWorkspace.preview',data:target},
+   {method:'compute.resourceWorkspace.cancel',data:{...target,confirmationId:'fixture-review'}},
+  ]);
+  const observed=new Set(['compute.sshConnection.list','sharedTerminal.list','compute.managed.snapshot','compute.sshService.status',
+   'compute.managed.serviceStatus','compute.resourceWorkspace.preview','compute.resourceWorkspace.cancel']);
+  assert.deepEqual(calls.filter(c=>!observed.has(c.method)),[]);
+ });
  await check('ssh-service-settings-preserves-newer-observation-across-unverified-replies',async page=>{
   await page.evaluate(async()=>{
    const {default:Settings}=await import('/frontend/features/compute/IndependentSshServiceSettings.tsx');

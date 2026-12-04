@@ -1,10 +1,12 @@
 import type {ComputeResourceState,ResourceWorkspaceReference,WorkerStatus} from '../../../contracts/dto/compute';
 import type {ManagedResource} from '../../../contracts/dto/managed-compute';
 import type {ManagedRunRecords} from '../../../contracts/dto/runs';
-export type HostedRunService=ResourceWorkspaceReference & {name:string;ready:boolean};
+export type HostedRunService=ResourceWorkspaceReference & {name:string;ready:boolean;status?:ManagedResource['serviceStatus']|'verification_pending'};
 export type SelectedRecordScope={key:string;reference:ResourceWorkspaceReference;workerFallback:boolean};
-export type RecordServiceObservation={phase:'checking'|'ready'|'unavailable';sourceId?:string;generation?:string;scopeKey?:string;serviceVersion?:'current'|'different'|'unconfirmed';release?:ManagedRunRecords['release'];diagnostic?:string;sourceChanged?:boolean};
+export type RecordServiceDiagnostic={code:string;reference:string};
+export type RecordServiceObservation={phase:'checking'|'ready'|'unavailable';sourceId?:string;generation?:string;scopeKey?:string;serviceVersion?:'current'|'different'|'unconfirmed';release?:ManagedRunRecords['release'];diagnostic?:RecordServiceDiagnostic;sourceChanged?:boolean};
 export function hostedRunServices(resources:ManagedResource[]):HostedRunService[];
+export function recordDiagnosticMessage(code:string,service:HostedRunService|undefined,phase:RecordServiceObservation['phase']):string;
 export function selectedRecordScope(resource:ComputeResourceState|null|undefined,selectionEpoch:number,hosted?:ResourceWorkspaceReference|null):SelectedRecordScope|null;
 export function matchesSelectedRecordService(status:WorkerStatus,scope:SelectedRecordScope):boolean;
 export function readSelectedServiceRecords(options:{scope:SelectedRecordScope;current:()=>boolean;readHosted?:(ref:ResourceWorkspaceReference)=>Promise<ManagedRunRecords|null>;readStatus:()=>Promise<WorkerStatus>;read:(target:string,sourceId:string)=>Promise<any[]>}):Promise<{phase:'unavailable';sourceChanged?:boolean}|{phase:'ready';sourceId:string;generation?:string;serviceVersion:'current'|'different'|'unconfirmed';release?:ManagedRunRecords['release'];records:({status:'fulfilled';value:any[]}|{status:'rejected'})[]}|null>;

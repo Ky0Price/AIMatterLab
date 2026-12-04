@@ -251,6 +251,19 @@ test('a hashless changed host, endpoint, runtime, profile identity or configurat
 });
 function fixture(){const values=new Map();let current=structuredClone(profile),legacy=null;const catalog={get:(kind,id)=>values.get(kind+':'+id),put:(kind,id,value)=>values.set(kind+':'+id,structuredClone(value))};const profiles={read:({id,version})=>{assert.equal(id,current.id);if(version!==undefined&&version!==current.version)throw Error('compute_profile_changed');return structuredClone(current);},list:()=>[structuredClone(current)]};return {values,registry:createSshServiceRegistration({catalog,profiles,legacyBinding:()=>legacy,now:()=>123456}),setProfile:value=>current=value,setLegacy:value=>legacy=value};}
 const request={profileId:profile.id,profileVersion:1};
+test('a registration identity mismatch invalidates previous grants and retains the established maintenance record format',()=>{
+ const f=fixture(),options={includeIdentityGeneration:true};
+ f.registry.remember(profile,health,{status:'ready',count:1});
+ const before=f.registry.read(request,options).registration;
+ f.registry.markMaintenance(profile,'ssh_service_registration_identity_changed');
+ const after=f.registry.read(request,options);
+ assert.equal(after.status,'maintenance_required');
+ assert.equal(after.reason,'identity_unconfirmed');
+ assert.deepEqual(after.registration.hostIdentity,before.hostIdentity);
+ assert.equal(after.registration.root,before.root);
+ assert.notEqual(after.registration.identityGeneration,before.identityGeneration);
+ assert.throws(()=>f.registry.validateReuse(profile),/ssh_service_maintenance_required/);
+});
 test('independent runtime replacement preserves the original hosted schedule source across desktop restart',t=>{
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'studio-schedule-upgrade-'));
  let catalog=new Catalog(directory);

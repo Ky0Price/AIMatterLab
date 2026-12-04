@@ -132,6 +132,7 @@
     {"from":"ops.resources.detail","kind":"nav","button":"更换远端总工作区","to":"term.workspace.review"},
     {"from":"ops.resources.detail","kind":"nav","button":"核对原工作区与作业服务","to":"term.workspace.review"},
     {"from":"ops.chooser.service","kind":"nav","button":"核对原工作区与作业服务","to":"term.workspace.review"},
+    {"from":"term.ssh.issue","kind":"nav","button":"核对原工作区与作业服务","to":"term.workspace.review"},
     {"from":"setup.lesson.workspace","kind":"nav","button":"核对远端总工作区","to":"term.workspace.review"},
     {"from":"term.ssh.shell","kind":"action","button":"交由 AIMatterLab 管理","to":"term.workspace.review"},
     {"from":"term.ssh.shell","kind":"auto","button":"继续用户刚确认的首次交接","to":"term.workspace.review"},

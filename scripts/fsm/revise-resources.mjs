@@ -206,6 +206,8 @@ export function reviseResources(graph) {
     add(from,'term.workspace.previewing','核对原工作区与作业服务','nav','当前入口已有已核验的原 SSH 登录，可审阅原工作区及服务。',
       '就地打开只读核对窗口，仅向该连接、档案和版本读取工作区。',recoveryEntry,[discoveryRead]);
   }
+  add('term.ssh.issue','term.workspace.previewing','核对原工作区与作业服务','nav','SSH 登录有效，托管服务的登记与本次核对不一致。',
+    '在原连接打开只读核对窗口，查看原登记服务。确认前保留现有工作区选择。',sshPanel("serviceIssue==='ssh_service_registration_identity_changed'&&connection&&<SshServiceWorkspaceRecovery"),[recoveryEntry,discoveryRead]);
   for(const [to,when,gain] of [
     [recoveryReview,'探测明确报告原服务在线、已离线或目录中没有原服务。','显示实际发现结果、原账号与工作区。'],
     [recoveryUnknown,'原工作区探测未能核对服务目录、访问条件或身份。','显示核对原因并允许重读；保留现有服务登记与作业。'],
@@ -214,7 +216,7 @@ export function reviseResources(graph) {
     add('term.workspace.previewing',to,'读取原工作区与服务返回','auto',when,gain,discoveryView,[discoveryRead,inspectDiscovery]);
     add(to,'term.workspace.previewing','重新核对','action','原连接仍有效且没有在途核对，用户明确请求重读。',
       '按当前输入的工作区在同一 SSH 登录执行只读核对。',discoveryRead);
-    for(const [destination,origin] of [['ops.resources.detail','计算资源控制台'],['ops.chooser.service','独立作业服务设置']])
+    for(const [destination,origin] of [['ops.resources.detail','计算资源控制台'],['ops.chooser.service','独立作业服务设置'],['term.ssh.issue','托管 SSH 的作业服务错误卡']])
       add(to,destination,'返回作业服务','close','用户从'+origin+'进入核对并明确返回。','关闭核对窗口并保留原连接。',recoveryEntry);
   }
   const serviceSettings=variant('ops.chooser.service'),stopControl=sshSettings('data-testid="ssh-service-stop"');
@@ -247,7 +249,7 @@ export function reviseResources(graph) {
   const index='app.runs',checking='app.runs.sourceChecking',offline='app.runs.sourceUnavailable',
     stale='app.runs.sourceStale',changed='app.runs.sourceChanged',newer='app.runs.workerNewer';
   addVariant(index,checking,'正在同步所选服务','作业服务选择仍指向所选连接。首次读显示加载状态。已有同一来源的列表可以保留。','等待原核验回执，或明确选择不同服务。',readIndex);
-  addVariant(index,offline,'所选作业服务暂不可用','仍显示原服务名及此前已读的记录和观测时间；状态待核对。','同步记录以重读原连接，或明确切换服务。此前的记录行暂不可打开。',jobs('const enabled=worker'));
+  addVariant(index,offline,'所选作业服务暂不可用','仍显示原服务名及同来源上次读到的记录和时间；操作提示使用已知的连接或服务状态。','若提示核对配置，在原 SSH 连接核对作业服务，再同步记录。',jobs('const enabled=worker'));
   addVariant(index,stale,'服务已核对，列表读取异常','保留同来源的上次列表并标出读取失败。','同步列表，或通过原来源核验打开一条记录。',jobs('const staleLabel='));
   addVariant(index,changed,'原作业来源已变化','返回运行列表，清除原来源的旧详情、列表和观测时间。','核对当前选中的服务，成功读取后才可继续打开记录。',invalidate);
   addVariant(index,newer,'远端服务版本较新','兼容的远端服务继续提供已核验的作业记录；版本提示提供检查本地桌面更新。','查看记录或检查本地桌面更新。更新远端服务的按钮在此状态不显示。',versionCheck);
@@ -260,7 +262,7 @@ export function reviseResources(graph) {
     add(from,checking,'作业服务','input','显式选择可用的另一来源或前台来源。','清除旧详情；发起对新选来源的核对，阻止上一次的读取回写。',jobs('serviceSelection.onSelect(event.target.value)'),[changeSource]);
   }
   add(checking,index,'原服务返回记录','auto','确认原连接、来源和服务代次，读取结果仍属于当前选择。','更新同一来源的列表及观测时间。',readIndex,[records('read(target,before.sourceId)'),sourceFence]);
-  add(checking,offline,'原服务不可用','auto','轮询或手动同步尚未核实同一服务。','保留匹配原来源的上次结果，标记待核对；手动动作失败可用编号回查。',app('function markRecordServiceUnavailable('),[jobs('data-testid="jobs-source-diagnostic"')]);
+  add(checking,offline,'原服务不可用','auto','当前读取尚未核实同一服务。','保留原来源上次的结果；按实际托管状态提示等待、核对原连接或配置。证据不足时给出通用提示，操作编号可回查。',app('function markRecordServiceUnavailable('),[jobs('data-testid="jobs-source-diagnostic"'),records('function recordDiagnosticMessage(')]);
   add(checking,stale,'部分记录读取失败','auto','同一服务可核对，单个列表读取异常。','保留该来源上次读取的列表并标记过期，其他成功列表正常更新。',app('sourceChanged:old[key].loaded'));
   add(checking,changed,'原工作区或来源变化','auto','收到明确不同或缺失的连接身份，或确认的 SSH 工作区已变。','清空旧记录和详情，等待重新核对。',invalidate,[records('function matchesSelectedRecordService'),detailFence]);
   add(checking,checking,'收到了旧请求的回执','auto','原请求之后，选中连接、档案版本或读序号已改变。','忽略旧响应；不以同号作业替换新选来源记录。',app('if(!current()||!result)return;'),[detailFence]);

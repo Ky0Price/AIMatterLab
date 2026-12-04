@@ -295,7 +295,7 @@ for(const discovery of ['original','other-root','unknown'])test('disconnected in
   assert.equal(state.health.root,root);assert.equal(f.calls.filter(v=>v.open).length,2);
  }else{
   assert.equal(state.workflowReady,false);assert.equal(f.calls.filter(v=>v.open).length,1);
-  assert.equal(state.error.code,discovery==='other-root'?'identity_unconfirmed':'ssh_service_discovery_unconfirmed');
+  assert.equal(state.error.code,discovery==='other-root'?'ssh_service_registration_identity_changed':'ssh_service_discovery_unconfirmed');
  }
 });
 for(const changed of ['data root','worker port','host identity'])test('independent update never registers a replacement from a different '+changed,async t=>{

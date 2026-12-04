@@ -170,6 +170,15 @@ test('failed workspace discovery supplies a recovery entry without a misleading 
  assert(!h.find(node=>node.props?.['data-testid']==='ssh-service-stop'));
  assert.deepEqual(mutates(h),[]);assert.deepEqual(h.toasts,[]);
 });
+test('a saved registration mismatch opens recovery for the authenticated original SSH connection',async t=>{
+ const h=harness({registration:configured,service:{...connected,status:'failed',workflowReady:false,serviceActive:false,
+  error:{code:'ssh_service_registration_identity_changed',phase:'preparing_local'}}});
+ t.after(h.unmount);await h.flush();
+ const entry=h.find(node=>node.props?.entry==='settings');
+ assert.deepEqual(entry.props.target,{connectionId:'connection',profileId:'profile',profileVersion:2});
+ assert(!h.find(node=>node.props?.['data-testid']==='ssh-service-stop'));
+ assert.deepEqual(mutates(h),[]);
+});
 for(const state of [
  {status:'connecting',serviceActive:false,label:'取消作业服务接入',message:'已取消这次作业服务接入，SSH 终端仍可使用。'},
  {status:'unknown',label:'核对并关闭服务通道',message:'此连接的作业服务通道已断开，SSH 终端仍可使用。'},

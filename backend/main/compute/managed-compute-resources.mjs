@@ -365,7 +365,8 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const status=ready?'connected':observed.status==='unknown'?'unknown':resource.preparing?'connecting':
    resource.serviceStatus==='unavailable'||resource.serviceStatus==='configuration_required'?'failed':
    ['idle','failed','unknown','disconnecting','disconnected'].includes(observed.status)?observed.status:'unknown';
-  const error=resource.serviceError==='ssh_service_desktop_update_available'?resource.serviceError:observed.error||resource.serviceError;
+  const registrationMismatch=resource.serviceStatus==='configuration_required'&&resource.serviceError==='ssh_service_registration_identity_changed';
+  const error=registrationMismatch||resource.serviceError==='ssh_service_desktop_update_available'?resource.serviceError:observed.error||resource.serviceError;
   return {...data,schemaVersion:2,status,operator:'human',workflowReady:ready,serviceActive:observed.serviceActive===true,
    ...phase?{phase}:{},...progress?{progress}:{},...observed.serviceId?{serviceId:observed.serviceId}:{},
    ...observed.attemptId?{attemptId:observed.attemptId}:{},...ready?{health:resource.service.health}:{},

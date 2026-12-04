@@ -28,6 +28,7 @@ const errorMessages:Record<string,string>={
  channel_timeout:'SSH 服务通道未就绪，尚未运行 Python。请核对网关路由和服务通道支持。现有终端仍可使用，不会自动重新登录。',
  terminal_busy:'终端尚未回到可确认的 shell 提示符，未发送服务命令。请等待当前命令结束，再明确交接。',
  identity_unconfirmed:'远端服务身份或版本未通过核对，已停止接入。',
+ ssh_service_registration_identity_changed:'本次核对的作业服务与此 SSH 连接已保存的登记不一致。请核对原工作区与作业服务。',
  tools_unavailable:'远端服务已响应，但工作流工具尚未通过检查，不能创建或执行流程。',
  local_resources_unavailable:'本地作业服务文件不可用或校验未通过，未继续接入。',
  context_changed:'接入所属会话或计算资源已变化，未向其他接入发送操作。',
@@ -70,7 +71,7 @@ const errorMessages:Record<string,string>={
 };
 export function servicePhaseMessage(phase:unknown){return typeof phase==='string'&&Object.hasOwn(servicePhaseMessages,phase)?servicePhaseMessages[phase as SshServicePhase]:'正在核对作业服务接入状态';}
 export function serviceErrorMessage(code:unknown){return typeof code==='string'&&Object.hasOwn(errorMessages,code)?errorMessages[code]:'未收到完整的接入结果。请重新核对状态，不会自动重连或重发请求。';}
-export function serviceIdentityUnconfirmed(code:unknown){return typeof code==='string'&&['worker_health_invalid','worker_identity_unavailable','identity_unconfirmed','ssh_service_identity_unavailable','ssh_service_runtime_changed'].includes(code);}
+export function serviceIdentityUnconfirmed(code:unknown){return typeof code==='string'&&['worker_health_invalid','worker_identity_unavailable','identity_unconfirmed','ssh_service_identity_unavailable','ssh_service_runtime_changed','ssh_service_registration_identity_changed'].includes(code);}
 /** Electron may wrap a rejected error. Only a known code selects a fixed message. */
 export function serviceRejectedCode(error:unknown){
  const value=error as {code?:unknown;message?:unknown}|null;

@@ -60,7 +60,7 @@ import '../ui/tooltip.css';
 import PaneDivider from "../ui/PaneDivider";
 import Tooltip,{HelpTip} from "../ui/Tooltip";
 import JobsPage,{type RecordObservation} from "../features/runs/JobsPage";
-import {hostedRunServices,selectedRecordScope,matchesSelectedRecordService,readSelectedServiceRecords,type HostedRunService,type RecordServiceObservation} from '../features/runs/selected-service-records.mjs';
+import {hostedRunServices,selectedRecordScope,matchesSelectedRecordService,readSelectedServiceRecords,recordDiagnosticMessage,type HostedRunService,type RecordServiceObservation,type RecordServiceDiagnostic} from '../features/runs/selected-service-records.mjs';
 import {boundJobConversation,unifiedJobs,conversationMatches,computeProjectForSelection,toolGroups,type ClusterJob,type Job} from './workspace-shell.mjs';
 import {followedProjectId} from './project-follow.mjs';
 import ModuleIcon from "../ui/ModuleIcon";
@@ -628,7 +628,10 @@ export function App(){
   const selectedNow=selectedRecordRequest.current===scope.key;
   if(selectedNow)selectedRecordRequest.current=null;
   const operation=manual?'run.refresh-records':selectedNow?'run.select-record-source':undefined;
-  const diagnostic=(error:unknown)=>operation?operationErrorMessage(operation,error,t('无法核对所选作业服务的记录。')):undefined;
+  const diagnostic=(error:unknown):RecordServiceDiagnostic|undefined=>{
+   const reference=operation&&operationErrorReference(markOperationError(operation,error));
+   return reference?{code:sshConnectionCode(error),reference}:undefined;
+  };
   const seq=++recordReadSequence.current,current=()=>mounted.current&&seq===recordReadSequence.current&&recordScopeRef.current?.key===scope.key;
   setRecordService(old=>old.scopeKey===scope.key?(old.phase==='ready'?old:{...old,phase:'checking'}):{phase:'checking',scopeKey:scope.key});
   const promise=(async()=>{try{
@@ -659,12 +662,12 @@ export function App(){
   }}finally{if(seq===recordReadSequence.current)recordReadPending.current=null;}})();
   recordReadPending.current={key:scope.key,promise};return promise;
  }
- function clearChangedRecordSource(scopeKey:string,diagnostic?:string){
+ function clearChangedRecordSource(scopeKey:string,diagnostic?:RecordServiceDiagnostic){
   recordReadSequence.current++;recordReadPending.current=null;
   verifiedRecordSource.current=null;leavePreviousRun();
   setRecordService({phase:'unavailable',scopeKey,diagnostic,sourceChanged:true});
  }
- function markRecordServiceUnavailable(scopeKey:string,diagnostic?:string){
+ function markRecordServiceUnavailable(scopeKey:string,diagnostic?:RecordServiceDiagnostic){
   setRecordService(old=>old.scopeKey===scopeKey?{...old,phase:'unavailable',diagnostic:diagnostic??old.diagnostic}:{phase:'unavailable',scopeKey,diagnostic});
   setRecordObservations(old=>({
    local:{...old.local,stale:true},
@@ -1437,6 +1440,8 @@ export function App(){
  }
  const retainedTask=agentTasks.find(task=>task.id===selectedConversationRef.current?.taskId);
  const selectedRecordsReady=!!selectedRecords&&recordService.phase==='ready'&&recordService.scopeKey===selectedRecords.key;
+ const failure=scopedRecords?recordService.diagnostic:undefined;
+ const recordDiagnostic=failure?`${t(recordDiagnosticMessage(failure.code,managedPending?undefined:hostedRecordService,recordService.phase))} [${failure.reference}]`:undefined;
  const recordsConnected=selectedRecords?selectedRecordsReady:worker&&!disconnected;
  const recordsExecutionAllowed=worker&&!disconnected&&(!selectedRecords||selectedRecords.workerFallback&&selectedRecordsReady&&recordService.sourceId===workerSourceId);
  const displayedServiceVersion=selectedRecords?recordService.serviceVersion||'unconfirmed':serviceVersion;
@@ -1977,7 +1982,7 @@ export function App(){
       }}>{t('更新作业服务…')}</button>}</>}>
       <p>{tr(remoteServiceNewer?'当前服务可以继续读取记录。需要新版功能时，请更新本地桌面。':selectedRecords?displayedServiceVersion==='different'?'当前服务可继续使用已有工具和提交获准的任务。选择“更新作业服务”可核对原连接。兼容更新会接管已有作业，格式不兼容时请等任务完成后再更新。':'当前服务已响应，实现版本尚未核对；可查看记录，工具与任务操作以实际可用接口及项目授权为准。请在当前连接设置中核对作业服务。':'历史记录可继续读取。需要更新时，请从“连接计算资源 → 本地 WSL”核对原服务及更新计划。兼容更新会接管已有作业，格式不兼容时请等任务完成后再更新。')}</p>
      </Disclosure>}
-     <div hidden={section!=='runs'}><ViewBoundary onHome={()=>go('home')}><JobsPage managed={managed} managedPending={managedPending} managedScheduleRefreshFailed={managed.scheduleRefreshFailed} focusSchedule={focusSchedule} local={visibleRuns} cluster={visibleClusterRuns} observations={recordObservations} projects={projects} projectId={runProjectId} tasks={agentTasks} conversations={conversations} worker={recordsConnected} servicePhase={selectedRecords?(scopedRecords?recordService.phase:'checking'):undefined} serviceSourceChanged={scopedRecords&&recordService.sourceChanged} recordDiagnostic={scopedRecords?recordService.diagnostic:undefined} serviceSelection={{services:recordPickerChoices,connectionId:hostedRecordService?.connectionId||hostedRecords?.connectionId||'',onSelect:chooseRecordService,onUse:hostedRecordsReady&&selectedRecords&&(!flowWorker||flowWorker.kind==='ssh'&&flowWorker.profileId===selectedRecords.reference.profileId&&flowWorker.profileVersion===selectedRecords.reference.profileVersion)?()=>void usePublishedWorkflow(selectedRecords.reference).catch(onError):undefined}} readOnly={!!selectedRecords&&!recordsExecutionAllowed} canRefresh={selectedRecords?recordService.phase!=='checking':worker} canOpen={canOpenRecord} busy={false} onRefresh={()=>void refreshSelectedRecords(true)} onOpen={job=>void openJob(job,'records')} onConversation={conversation=>void chooseConversation(conversation)}/></ViewBoundary></div>
+     <div hidden={section!=='runs'}><ViewBoundary onHome={()=>go('home')}><JobsPage managed={managed} managedPending={managedPending} managedScheduleRefreshFailed={managed.scheduleRefreshFailed} focusSchedule={focusSchedule} local={visibleRuns} cluster={visibleClusterRuns} observations={recordObservations} projects={projects} projectId={runProjectId} tasks={agentTasks} conversations={conversations} worker={recordsConnected} servicePhase={selectedRecords?(scopedRecords?recordService.phase:'checking'):undefined} serviceSourceChanged={scopedRecords&&recordService.sourceChanged} recordDiagnostic={recordDiagnostic} serviceSelection={{services:recordPickerChoices,connectionId:hostedRecordService?.connectionId||hostedRecords?.connectionId||'',onSelect:chooseRecordService,onUse:hostedRecordsReady&&selectedRecords&&(!flowWorker||flowWorker.kind==='ssh'&&flowWorker.profileId===selectedRecords.reference.profileId&&flowWorker.profileVersion===selectedRecords.reference.profileVersion)?()=>void usePublishedWorkflow(selectedRecords.reference).catch(onError):undefined}} readOnly={!!selectedRecords&&!recordsExecutionAllowed} canRefresh={selectedRecords?recordService.phase!=='checking':worker} canOpen={canOpenRecord} busy={false} onRefresh={()=>void refreshSelectedRecords(true)} onOpen={job=>void openJob(job,'records')} onConversation={conversation=>void chooseConversation(conversation)}/></ViewBoundary></div>
     <div hidden={!retainedTask||section!=='agent-task:'+retainedTask.id}>{retainedTask&&<ViewBoundary key={retainedTask.id} onHome={()=>go('home')}><AgentTaskPage runSourceScope={runDraftScope} viewActive={workspacePanelVisible&&section==='agent-task:'+retainedTask.id} onOpenWorkflow={id=>void openToolWorkflow(id)} toolWorkflowFocus={toolWorkflowFocus} onBindDraft={connectAndBindDraft} onDeploy={openDeployment} roadmapReturnFocus={roadmapSetup?.section===section?roadmapSetup.focus:undefined} navigationBusy={false} key={retainedTask.id} worker={worker&&!disconnected} onReconnect={connectWorker} task={retainedTask} environments={environments} theme={settings.theme} onError={onError} onRun={id=>openWorkflowRun(id,'local',retainedTask)} onCluster={id=>openWorkflowRun(id,'cluster',retainedTask)} onSetup={id=>void openClusterDraft(id)} onAgent={text=>askAgent(text,retainedTask.id)} onReview={task=>void reviewWorkflow(task)} onReplace={replaceTask} onRefresh={()=>refresh()} customCvInvoke={customCvInvoke} customProvider={agentProvider} onCustomDiscussion={request=>void discussCustomCv(request)} importAsset={importCompositionAsset} onMissingTool={openMissingResourceTool} onMissingToolQuestion={askAboutMissingWorkflowTool} toolSetupRevision={toolSetupRevision}/></ViewBoundary>}</div><ViewBoundary key={section} onHome={()=>go('home')}>
      {section==='deployment'&&<div className="page"><div className="page-heading"><div><h1>{tr('部署与执行')}</h1></div></div><div className="task-cards">{agentTasks.filter(t=>t.workflowVersion===2).map(task=><button data-control="row" key={task.id} className="card" onClick={()=>void openDeployment(task.id)}><strong>{task.name}</strong><p>{tr(task.review?.status==='ready'?'科学参数已复核':'等待科学参数复核')}</p></button>)}</div></div>}
      {section.startsWith('deployment:')&&agentTasks.find(t=>t.id===section.slice(11))&&<DeploymentPanel onSavedReturn={roadmapSetup?.section===section?returnToRoadmap:undefined} onProjectSettings={project=>void editProjectPolicy(project)} onRepair={request=>void openWorkflowDiscussion(request)} onOpenConnections={openOriginalConnection} onQueueSettings={openQueueSettings} key={section} task={agentTasks.find(t=>t.id===section.slice(11))} worker={worker&&!disconnected} restoring={workerRestoring} onAutomaticRestore={()=>observeWorker(section.slice(11))} projects={projects} environments={environments} onTask={id=>setSection('agent-task:'+id)} onRun={(id,kind)=>openWorkflowRun(id,kind==='cluster-run'?'cluster':'local',agentTasks.find(task=>task.id===section.slice(11)))} onError={onError} onRefresh={()=>refresh()} onReconnect={()=>connectWorker(section.slice(11))} onReviewWorkerUpdate={()=>reviewOriginalWorkerUpdate(section.slice(11))}/>}
