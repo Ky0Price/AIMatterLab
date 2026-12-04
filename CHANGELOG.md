@@ -1,5 +1,9 @@
 # 版本更新与验证
 
+## 未发布
+
+- 在「工作台设置 → 开发者选项」确认重置，可恢复当前工作区的语言、外观与面板布局，重新进入新手引导。账号、连接、项目授权、会话和作业记录继续保留。
+
 ## 0.3.0
 
 [版本发布与验证](docs/releases/aimatterlab-0.3.0.md) · [合入修复的复验记录](docs/releases/aimatterlab-verified-performance-integration.md)

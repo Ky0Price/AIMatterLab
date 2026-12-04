@@ -37,7 +37,7 @@ export function reviseCustomization(graph){
  state(surface,'个人节点','用户保存的节点名称、说明和当前可走的连线。','选择连线、返回上一步或关闭。',node);
  state(links,'当前页面的个人连线','此处显示起点与当前界面匹配、已启用且引用可解析的个人连线。','选择一条连线，执行当前用户保存的动作。',edgeButton);
  state(pending,'正在核对自定义控件','按钮暂时显示处理中，主进程按用户配置的修订、控件标识及连线来源核对目标。','等待已选动作或查看配置变化提示。',guard);
- for(const v of owners.get('app.settings').variants){
+ for(const v of owners.get('app.settings').variants.filter(v=>v.id!=='app.settings.resetting')){
   link(v.id,settings,'nav','自定义按钮','工作台设置可见。','查看当前用户的自定义界面配置。',open);
  }
  const settingsOwner=owners.get('app.settings');

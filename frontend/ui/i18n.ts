@@ -515,6 +515,8 @@ const english:Record<string,string> = {
 "导入已有连接":"Import an existing connection",
 "选择连接来源":"Choose a connection source","请选择已有连接":"Select a saved connection","未发现可导入的连接":"No importable connections found",
 "新手引导":"Setup guide","返回新手引导":"Return to setup","引导进度未保存，请重试。":"Setup progress could not be saved. Try again.","设置未保存，请重试。":"Settings could not be saved. Try again.",
+"开发者选项":"Developer options","重置界面偏好和新手引导":"Reset interface preferences and setup guide","确认重置界面偏好和新手引导":"Confirm reset of interface preferences and setup guide","确认重置界面偏好和新手引导？":"Reset interface preferences and the setup guide?","确认重置":"Confirm reset","未收到完整的重置结果，请重试。":"The reset did not return a complete result. Try again.",
+"恢复主题、语言、字体和工作台布局的默认值，并在当前窗口重新开始新手引导。已保存的账号、SSH 连接、项目权限和作业记录都会保留。":"Restore the default theme, language, fonts and workspace layout, then restart the setup guide in this window. Saved accounts, SSH connections, project permissions and jobs will be kept.","确认后将放弃本次在设置页中尚未保存的修改。":"Confirming will discard unsaved edits in this settings window.",
 "入口已提供；计算后端待接入，当前仅展示流程范围。":"This entry shows the workflow scope. The compute backend is pending.",
 "机器学习哈密顿量":"Machine Learning Hamiltonian",
 "HotHam · 从 DFT 数据生成训练集，训练和评估模型，导出哈密顿量并计算能带与 DOS。":"HotHam · Prepare datasets from DFT outputs, train and evaluate models, export Hamiltonians and compute bands and DOS.",

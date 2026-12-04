@@ -8,7 +8,7 @@ for(const name of [
  'codex.envImport.pending','codex.envImport.decide',
  'compute.managed.snapshot','compute.managed.observeToolRun','compute.managed.refresh','compute.managed.publish','compute.managed.configureService','compute.managed.projectAccess','compute.managed.scheduleDetails','compute.managed.stopSchedule','compute.managed.acknowledgeNotice','compute.managed.observeOnce',
  'compute.console.snapshot','compute.console.refresh','compute.console.release','compute.console.disconnectSsh','compute.console.attachLocal','compute.console.detachLocal','compute.console.projectAccess',
- 'onboarding.progress','onboarding.openDirectory',
+ 'onboarding.progress','onboarding.openDirectory','onboarding.resetPreferences',
  'compute.workspace.setup',
  'compute.resourceWorkspace.read','compute.resourceWorkspace.preview','compute.resourceWorkspace.confirm','compute.resourceWorkspace.cancel','compute.resourceWorkspace.session',
  'compute.managed.serviceStatus','compute.managed.updateService',

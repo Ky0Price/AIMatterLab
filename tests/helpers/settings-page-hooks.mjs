@@ -5,7 +5,7 @@ import {fixtureStateHooks,compileFixtureComponent,frontendComponentLoader,loadOp
 const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
 
 const compiled=compileFixtureComponent(fs.readFileSync(new URL('../../frontend/features/settings/SettingsPage.tsx',import.meta.url),'utf8'));
-export function settingsPageHarness(extraProps={}){
+export function settingsPageHarness(extraProps={},dispatch){
  const hooks=[],effects=[],calls=[],saved=[],errors=[],toasts=[],gate=deferred();let cursor=0,tree,dirty=false;
  let settings={distribution:'Fixture Ubuntu',workerRoot:'~/fixture',workerPort:8767,codexPath:'codex',cwd:'',skillRoots:[],theme:'dark'};
  const {useState,useRef}=fixtureStateHooks(hooks,()=>cursor++,()=>{dirty=true;}, {notifyUnchanged:true});
@@ -16,7 +16,7 @@ export function settingsPageHarness(extraProps={}){
   if(name==='react')return {useState,useRef,useEffect};
   if(name==='react/jsx-runtime')return {jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};
   if(name==='../../api/operation-diagnostics')return operationDiagnostics;
-  if(name==='../../api/studio')return {invoke:(method,data)=>{calls.push({method,data});return gate.promise;}};
+  if(name==='../../api/studio')return {invoke:(method,data)=>{calls.push({method,data});return dispatch?dispatch(method,data):gate.promise;}};
   if(name==='../../ui/i18n')return {t:value=>value,setLanguage(){}};
   if(name==='../../ui/Button')return {default:'button'};
   if(name==='../../ui/Toast')return {useToast:()=>({show:options=>toasts.push(options)})};

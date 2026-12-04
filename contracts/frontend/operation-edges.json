@@ -225,6 +225,11 @@
   "run.select-record-source": {"from":"app.runs","kind":"input","button":"作业服务","to":"app.runs"},
   "run.submit": {"from":"work.run","kind":"action","button":"提交计算 / 提交作业","to":"work.run"},
   "run.validate": {"from":"work.run","kind":"action","button":"验证","to":"work.run"},
+  "settings.reset-preferences": [
+    {"from":"app.settings","kind":"action","button":"确认重置","to":"app.settings"},
+    {"from":"app.settings","kind":"auto","button":"重置失败","to":"app.settings"},
+    {"from":"app.settings","kind":"auto","button":"重置成功","to":"setup.welcome"}
+  ],
   "settings.save": [
     {"from":"app.settings","kind":"action","button":"保存设置","to":"app.settings"},
     {"from":"app.customSettings","kind":"action","button":"保存设置","to":"app.customSettings"}

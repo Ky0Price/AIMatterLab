@@ -7,6 +7,7 @@ import {useManagedResources} from '../features/compute/useManagedResources';
 import CodexEnvImportDialog from '../features/conversations/CodexEnvImportDialog';
 import GuideSpotlight from '../features/onboarding/GuideSpotlight';
 import SetupLesson,{type SetupLessonLocation} from '../features/onboarding/SetupLesson';
+import type {StudioResponse} from '../../contracts/dto/ipc';
 import type {SetupGuideInfo,SetupPage,SetupProgress,SetupProgressRequest} from '../../contracts/dto/setup-guide';
 import type {ModelReply,SetupPreferences,SetupVisit} from '../features/onboarding/SetupAssistant';
 import {CircleHelp} from 'lucide-react';
@@ -20,7 +21,7 @@ import type {ComputeResourceState,ResourceWorkspaceReference,SshServiceState} fr
 import type {ResourceToolRoute} from '../../contracts/dto/resource-tools';
 import type {ResourceToolDiscussion} from '../features/tools/ResourceToolSetup';
 import {offersPostprocessor} from '../features/workflows/roadmap-tool-evidence';
-import {readClusterGuide,storeClusterGuide,type ClusterGuideProgress} from '../features/onboarding/cluster-guide-progress';
+import {replaceClusterGuide,readClusterGuide,storeClusterGuide,type ClusterGuideProgress} from '../features/onboarding/cluster-guide-progress';
 import {useToolWorkflowNavigation} from "../features/workflows/useToolWorkflowNavigation";
 import {useConversationSelection,storedConversation,storeConversation} from "../features/conversations/useConversationSelection";
 
@@ -178,6 +179,8 @@ export default function AppRoot(){
  return <ToastProvider><ConfirmProvider><App/></ConfirmProvider></ToastProvider>;
 }
 
+const appliedResetKey='studio.appliedPreferenceResetId';
+
 export function App(){
  const confirm=useConfirm(),{show:showToast,dismiss:dismissToast}=useToast();
  const frontendFsm=useFrontendFsm();
@@ -213,6 +216,8 @@ export function App(){
  const [toolSetupTargetDefaults,setToolSetupTargetDefaults]=useState<{profileId:string;profileVersion:number;root?:string;schedulerId?:string}|null>(null);
  const [guideProvider,setGuideProvider]=useState<{provider:AgentProvider;nonce:string}>(),[guideReply,setGuideReply]=useState<ModelReply|null>(null);
  const guideShowing=guidePage!==null&&!lesson;
+ const guideResetGeneration=useRef(0);
+ const pendingPreferenceReset=useRef<{id:string;layout:boolean;cluster:boolean}|null>(null);
  const lessonOpener=useRef<HTMLElement|null>(null);
  const [computeChooser,setComputeChooser]=useState<ComputeChooserEntry|null>(null);
  const [computeChooserEdit,setComputeChooserEdit]=useState<{profileId:string;profileVersion:number;nonce:string;section?:'service'|'environment';connectionId?:string;sessionId?:string;requireConnectionChoice?:boolean}|undefined>();
@@ -239,7 +244,7 @@ export function App(){
  if(!settingsReady.current)settingsReady.current=new Promise<void>(resolve=>{finishSettings.current=resolve;});
  const [workerRestoring,setWorkerRestoring]=useState(true),[runSourceEpoch,setRunSourceEpoch]=useState<number|null>(null),[serviceVersion,setServiceVersion]=useState<'current'|'different'|'unconfirmed'>('unconfirmed');
  const {sidebarVisible,setSidebarVisible,sidebarWidth,setSidebarWidth,agentVisible,setAgentVisible,agentWidth,setAgentWidth,
-  overviewAgentWidth,setOverviewAgentWidth,bottomHeight,setBottomHeight,bottomExpanded,setBottomExpanded,windowWidth}=useWorkspaceLayout();
+  overviewAgentWidth,setOverviewAgentWidth,bottomHeight,setBottomHeight,bottomExpanded,setBottomExpanded,windowWidth,persistLayout}=useWorkspaceLayout();
  const [chatGroups,setChatGroups]=useState<{id:string;name:string}[]>([]),[chatGroupId,setChatGroupId]=useState<string|null>(null),[groupName,setGroupName]=useState('');
  const [chatGroupFromHistory,setChatGroupFromHistory]=useState(false);
  const [collapsedChatGroups,setCollapsedChatGroups]=useState<string[]>([]);
@@ -520,11 +525,11 @@ export function App(){
  useEffect(()=>{
    mounted.current=true;
   const interactiveFrame=requestAnimationFrame(()=>void invoke('diagnostics.performance',{phase:'renderer-interactive'}).catch(()=>{}));
-  let disposed=false;const revision=settingsRevision.current;
+  let disposed=false;const revision=settingsRevision.current,guideGeneration=guideResetGeneration.current;
   const restoreSequence=conversationSelectionSeq.current,list=invoke<Conversation[]>('conversation.list').then(values=>{if(!disposed)setConversations(values);return values;}).catch(error=>{if(!disposed)onError(error);return [];});
   void invoke<any[]>('conversation.groups').then(setChatGroups).catch(onError);
   void invoke<Plan[]>('workflow.list').then(setPlans).catch(()=>{});
-  const state=invoke('state').then(state=>{if(disposed)return;if(state.setupGuide){setGuideInfo(state.setupGuide);if(state.setupGuide.page!=='complete')setGuidePage(state.setupGuide.page);}if(revision!==settingsRevision.current)return;setLanguage(state.settings.language||'zh-CN');settingsKnown.current=true;settingsRef.current=state.settings;applySettings(state.settings);}).catch(error=>{if(!disposed)onError(error);}).finally(()=>finishSettings.current());
+  const state=invoke('state').then(state=>{if(disposed)return;if(state.setupGuide&&guideGeneration===guideResetGeneration.current){applyLocalPreferenceReset(state.setupGuide);setGuideInfo(state.setupGuide);if(state.setupGuide.page!=='complete')setGuidePage(state.setupGuide.page);}if(revision!==settingsRevision.current)return;setLanguage(state.settings.language||'zh-CN');settingsKnown.current=true;settingsRef.current=state.settings;applySettings(state.settings);}).catch(error=>{if(!disposed)onError(error);}).finally(()=>finishSettings.current());
   void Promise.all([list,state]).then(async([values])=>{if(disposed)return;initialSelectionReady.current=true;if(restoreSequence!==conversationSelectionSeq.current)return;const previous=values.find(c=>c.id===storedConversation());if(previous)await chooseConversation(previous,true);else if(revision===settingsRevision.current&&explicitConnection.current===null)await observeWorker(undefined,false,true);});
   const noteInput=()=>{inputSequence.current++;};
   const handle=(event:KeyboardEvent)=>{noteInput();shortcutHandler.current(event);};
@@ -946,12 +951,16 @@ export function App(){
   }catch(error){onError(error);}
  }
  async function guideProgress(page:SetupProgress){
+  const generation=guideResetGeneration.current;
   const info=await invoke<SetupGuideInfo>('onboarding.progress',{page} satisfies SetupProgressRequest);
+  if(generation!==guideResetGeneration.current)return;
   if(!info||page==='complete'&&info.page!=='complete')throw Error(t('引导进度未保存，请重试。'));
   setGuideInfo(info);setGuidePage(page==='complete'?null:page);setLesson(null);
  }
  async function guidePreferences(patch:SetupPreferences){
+  const generation=guideResetGeneration.current;
   const saved=await invoke<Settings>('settings',patch);
+  if(generation!==guideResetGeneration.current)return;
   if(!saved)throw Error(t('设置未保存，请重试。'));
   setLanguage(saved.language||'zh-CN');setSettings(saved);
   if(patch.agentProvider){setGuideReply(null);setGuideProvider({provider:patch.agentProvider,nonce:crypto.randomUUID()});}
@@ -972,8 +981,14 @@ export function App(){
   setGuideKind(kind);setComputeChooserEdit(undefined);setComputeChooser('general');
  }
  function rememberCluster(target:Pick<ClusterGuideProgress,'profileId'|'profileVersion'|'name'>,step:ClusterGuideProgress['step'],route?:ResourceToolRoute){
-  const previous=readClusterGuide(target),value={profileId:target.profileId,profileVersion:target.profileVersion,name:target.name,step,route:route||previous?.route};
-  storeClusterGuide(value);setClusterGuide(value);return value;
+  const pending=pendingPreferenceReset.current;
+  const previous=pending?.cluster
+   ?(clusterGuide?.profileId===target.profileId&&clusterGuide.profileVersion===target.profileVersion?clusterGuide:null)
+   :readClusterGuide(target);
+  const value={profileId:target.profileId,profileVersion:target.profileVersion,name:target.name,step,route:route||previous?.route};
+  if(pending?.cluster)pending.cluster=!replaceClusterGuide(value);
+  else storeClusterGuide(value);
+  setClusterGuide(value);return value;
  }
  function guideTarget(){
   if(guidePage&&clusterGuide)return clusterGuide;
@@ -1792,6 +1807,34 @@ export function App(){
   setSettings(previous=>({...previous,[layoutKey]:layout}));
   void invoke('settings',{[layoutKey]:layout}).catch(error=>operationFailed(layout==='center'?'workbench.layout-chat':'workbench.layout-workflow',error));
  }
+ function flushPreferenceReset(mode:'defaults'|'current',progress:ClusterGuideProgress|null){
+  const pending=pendingPreferenceReset.current;
+  if(!pending)return;
+  if(pending.layout)pending.layout=!persistLayout(mode);
+  if(pending.cluster)pending.cluster=!replaceClusterGuide(progress);
+  if(!pending.layout&&!pending.cluster&&writePreference(appliedResetKey,pending.id))pendingPreferenceReset.current=null;
+ }
+ function applyLocalPreferenceReset({preferenceResetId}:SetupGuideInfo){
+  if(!preferenceResetId||readPreference(appliedResetKey)===preferenceResetId||pendingPreferenceReset.current?.id===preferenceResetId)return;
+  pendingPreferenceReset.current={id:preferenceResetId,layout:true,cluster:true};
+  flushPreferenceReset('defaults',null);
+  setCompactPane(false);setPrimaryPanel('workspace');setClusterGuide(null);
+ }
+ // Retry only unfinished writes. Once the user has edited the layout or progressed in the guide, those values own the retry.
+ useEffect(()=>{
+  if(pendingPreferenceReset.current&&guideInfo?.preferenceResetId===pendingPreferenceReset.current.id)flushPreferenceReset('current',clusterGuide);
+ },[guideInfo?.preferenceResetId,clusterGuide,sidebarVisible,sidebarWidth,agentVisible,agentWidth,overviewAgentWidth,bottomHeight,bottomExpanded]);
+ function acceptPreferenceReset({settings:saved,setupGuide}:StudioResponse<'onboarding.resetPreferences'>){
+  guideResetGeneration.current++;
+  const wasReady=settingsWorkerReady.current;
+  settingsBackup.current=null;settingsWorkerReady.current=false;settingsSavingRef.current=false;setSettingsSaving(false);
+  settingsKnown.current=true;setLanguage(saved.language||'zh-CN');setSettings(saved);
+  applyLocalPreferenceReset(setupGuide);setGuideInfo(setupGuide);setGuidePage('welcome');
+  setGuideKind(undefined);setGuideProvider(undefined);setGuideReply(null);setLesson(null);setDismissedLesson(null);lessonOpener.current=null;
+  if(lesson?.destination==='resource-tools')setToolSetup(null);
+  setModal('');
+  if(wasReady&&!workerReady.current)void observeWorker();
+ }
  function rememberSavedSettings(saved:Settings){
   if(settingsBackup.current&&(settingsBackup.current[layoutKey]||'right')!==(saved[layoutKey]||'right')&&saved[layoutKey]===settingsRef.current[layoutKey]){
    revealLayout(saved[layoutKey]||'right',true);
@@ -2102,7 +2145,7 @@ export function App(){
    </main>
    {<>{agentVisible&&<PaneDivider pane="agent" className="agent-divider" label={t('调整对话与内容比例')} value={displayAgentWidth} min={260} max={paneMax} reverse={!centerLayout} onChange={conversationWorkspace?setAgentWidth:setOverviewAgentWidth}/>} <ViewBoundary title={t('Agent 对话面板暂时无法显示')}><Agent {...localConversationProps} attentionTarget={!modal&&!command&&!guideShowing?attentionTarget:undefined} activity={selectedLocalConversation&&!modal&&!command&&!guideShowing?activityByConversation.get(selectedLocalConversation.id):undefined} setupProviderChoice={guideProvider} onSetupReply={setGuideReply} onCollapse={needsPanelSelection?undefined:collapseAgent} visibleWorkflowId={workspacePanelVisible&&section.startsWith('agent-task:')&&agentTasks.some(task=>task.id===section.slice(11))?section.slice(11):null} onOpenOriginalRun={openChatOriginalRun} onOpenCluster={()=>void go('ssh')} computeConnected={worker&&!disconnected} computeResource={computeResource} workspaceProfileId={flowWorker?.kind==="ssh"?flowWorker.profileId:undefined} onComputeResource={acceptComputeResource} onConnectCompute={openComputeResources} showComputeConnectionAction={false} onReviewWorker={connectWorker} onReviewWorkerUpdate={reviewOriginalWorkerUpdate} conversationGroupId={chatGroupId} onOpenAccounts={openAccounts} onProviderChange={setAgentProvider} onAttachmentClear={()=>setSkill(undefined)} onAttachmentConsumed={id=>setSkill(current=>current?.attachmentId===id?undefined:current)} onNewConversation={retryNewConversation} hidden={!agentPanelVisible} sessionSelection={sessionSelection} onConversation={acceptConversationWithToolPlan} onReviewResourceTool={canReviewToolSetup?()=>setToolSetup(toolSetupReview):undefined} missingWorkflowToolQuestion={pendingWorkflowTool?{...pendingWorkflowTool,onAnswer:action=>{setWorkflowToolQuestion(previous=>previous?.id===pendingWorkflowTool.id?null:previous);if(action==='setup')openMissingResourceTool(activeFlow,pendingWorkflowTool.tool);}}:undefined} onBusyChange={setAgentBusy} planningMode={planningMode} onPlanningModeChange={setPlanningMode} projectId={projectId} onOpenTask={id=>{setSection('agent-task:'+id);setAgentVisible(true);}} intent={agentIntent} context={context} onError={onError} skill={skill} width={displayAgentWidth} onOpenRun={id=>openWorkflowRun(id,'local',activeFlow)}/></ViewBoundary></>}
   </div></section></div>
-  {guidePage&&guideInfo&&<div className="setup-layer" hidden={!!lesson}><SetupAssistant info={guideInfo} page={guidePage} settings={settings} localConnected={!isSshResource(computeResource)&&worker&&!disconnected} resource={computeResource} clusterGuide={clusterGuide} agentBusy={agentBusy} reply={guideReply} onReply={setGuideReply} onPreferences={guidePreferences} onProgress={guideProgress} onConnect={connectFromGuide} onVisit={visitFromGuide}/></div>}
+  {guidePage&&guideInfo&&<div className="setup-layer" hidden={!!lesson}><SetupAssistant key={guideResetGeneration.current} info={guideInfo} page={guidePage} settings={settings} localConnected={!isSshResource(computeResource)&&worker&&!disconnected} resource={computeResource} clusterGuide={clusterGuide} agentBusy={agentBusy} reply={guideReply} onReply={setGuideReply} onPreferences={guidePreferences} onProgress={guideProgress} onConnect={connectFromGuide} onVisit={visitFromGuide}/></div>}
   {toolSetup&&(!toolSetup.conversationId||selectedConversationId===toolSetup.conversationId)&&<div hidden={!!toolSetupReturn}><Modal title={t('配置资源工具')} wide onClose={()=>closeResourceTools()}>
    <ResourceToolSetup key={`${toolSetup.profileId}:${toolSetup.profileVersion}:${toolSetup.taskId||''}`} resourceId={'ssh:'+toolSetup.profileId} profileVersion={toolSetup.profileVersion} resourceName={toolSetup.name} initialRoute={toolSetup.route} temporary={toolSetup.temporary} onBindTemporary={toolSetup.temporary?bindTemporaryTool:undefined} missingTool={toolSetup.missing} newPlanAfter={toolSetup.newPlanAfter} suspended={!!toolSetupReturn} onClose={()=>closeResourceTools(true)} onDiscuss={discussResourceTool} onConfigureTarget={configureResourceToolTarget} onRoute={route=>{setToolSetup(old=>old?.profileId===toolSetup.profileId&&old.profileVersion===toolSetup.profileVersion?{...old,route}:old);if(guidePage&&lesson?.destination==='resource-tools')rememberCluster(toolSetup,'resource-tools',route);}}/>
   </Modal></div>}
@@ -2190,7 +2233,7 @@ export function App(){
    </div>
   </Modal>}
   {modal==='updates'&&<Modal title={t('软件更新')} onClose={()=>setModal('')}><SoftwareUpdate {...updates}/>{fsmEdgesFor('software-updates')}</Modal>}
-  {modal==='settings'&&<Modal title={t('工作台设置')} wide closeDisabled={settingsSaving} onClose={closeSettings}><SettingsPage layoutKey={layoutKey} initialCategory={settingsCategory} frontendFsm={frontendFsm} onAskFsmRepair={requestCustomFsmRepair} updates={updates} onOpenComputeResources={openComputeConsole} onOpenLocalCompute={openLocalCompute} onOpenSshCompute={openSshConfiguration} onOpenProjects={openProjects} onOpenSkills={()=>{if(settingsSavingRef.current)return;closeSettings();setSection('skills');}} settings={settings} onChange={setSettings} onClose={closeSettings} onSavingChange={saving=>{settingsSavingRef.current=saving;setSettingsSaving(saving);}} onSaved={rememberSavedSettings} onError={onError}/>{!settingsSaving&&fsmEdgesFor('settings')}</Modal>}
+  {modal==='settings'&&<Modal title={t('工作台设置')} wide closeDisabled={settingsSaving} onClose={closeSettings}><SettingsPage layoutKey={layoutKey} initialCategory={settingsCategory} frontendFsm={frontendFsm} onAskFsmRepair={requestCustomFsmRepair} updates={updates} onOpenComputeResources={openComputeConsole} onOpenLocalCompute={openLocalCompute} onOpenSshCompute={openSshConfiguration} onOpenProjects={openProjects} onOpenSkills={()=>{if(settingsSavingRef.current)return;closeSettings();setSection('skills');}} settings={settings} onChange={setSettings} onClose={closeSettings} onSavingChange={saving=>{settingsSavingRef.current=saving;setSettingsSaving(saving);}} onSaved={rememberSavedSettings} onPreferencesReset={acceptPreferenceReset} onError={onError}/>{!settingsSaving&&fsmEdgesFor('settings')}</Modal>}
   {guideShowing&&computeChooser&&guideKind&&<GuideSpotlight key={'choose-'+guideKind} step={guideKind==='ssh'?'choose-ssh':'choose-wsl'} english={settings.language==='en'}/>}
   {guideShowing&&computeGuide&&<GuideSpotlight key={computeGuide.id} step="wsl" english={settings.language==='en'}/>}
   {computeChooser&&<ComputeConnectionChooser customNavigation={guideShowing?undefined:fsmEdgesFor('connect-compute')} preferredKind={guideShowing?guideKind:computeChooser==='general'?undefined:'ssh'} initialCreate={computeChooser==='add-ssh'?'ssh':undefined} initialEdit={computeChooserEdit} suggestedWorkfileRoot={toolSchedulerDefaults?.root} onSchedulerSaved={rememberToolScheduler} activeResource={computeResource} managedResources={managed.resources} managedPending={managedPending} connectionBusy={connecting} onLocal={connectSavedLocal} onSsh={connectSavedSsh} onManageSsh={openSshConfiguration} onOpenResourceConsole={guideShowing?undefined:openComputeConsole} onServiceChange={()=>void refreshComputeResource()} onProfileSaved={observeSavedSshProfile} onServiceEnvironmentHelp={helpWithSshServiceEnvironment} onClose={()=>{setComputeChooser(null);setComputeChooserEdit(undefined);setGuideKind(undefined);}} localConnected={worker&&!disconnected}/>}

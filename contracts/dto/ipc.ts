@@ -26,6 +26,7 @@ export interface CodexEnvImportPrompt {
 }
 /** Critical authoring/execution boundary. Authorization remains a main/worker responsibility. */
 export interface StudioIpcMap {
+ 'onboarding.resetPreferences':Route<Record<string,never>,import('./setup-guide').ResetPreferencesResult>;
  'diagnostics.frontendError':Route<FrontendErrorRequest,FrontendErrorResult>;
  'frontendFsm.read':Route<Record<string,never>,FrontendFsmSnapshot>;
  'frontendFsm.edit':Route<FrontendFsmEditRequest,FrontendFsmEditResult>;

@@ -145,6 +145,11 @@ test('each ordinary provider reaches the desktop-owned readonly lookup without a
   assert(diagnostic.results.some(({action}) => action.operation_reference === operation_reference &&
    action.canvas_anchor === source.canvas + '#edge/' + action.id &&
    action.cases.some(item => item.when && item.outcome)));
+  const resetGuide=await readReply(await request(connection,'tools/call',{name:definition.name,
+   arguments:{operation_id:'settings.reset-preferences'}}));
+  assert.equal(resetGuide.status,'passed');
+  assert(resetGuide.results.some(({action})=>action.to_state.id==='setup.welcome'&&action.cases.some(row=>row.outcome.includes('当前窗口'))));
+  assert(resetGuide.results.some(({action})=>action.cases.some(row=>row.outcome.includes('报错编号'))));
   endpoint.revokeProvider(provider, sessionId);
   assert.equal((await request(connection, 'tools/call', {name: definition.name, arguments: {query: '发送'}})).status, 403);
  }

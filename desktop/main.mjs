@@ -292,7 +292,8 @@ resourceActivity=createConversationActivity({catalog});projectTerminalAccess=man
 const explicitProfile=Boolean(process.env.STUDIO_PROFILE_DIR)||verifying;
 setupGuide=createSetupGuide({catalog,existingProfile,directory:explicitProfile?profileDirectory:path.dirname(profileDirectory),directoryKind:explicitProfile?'profile':'workspace',openDirectory:directory=>shell.openPath(directory)});
 const savedSettings=catalog.get('settings','main');
-const firstLanguage=!existingProfile&&!verifying ? {language:/^zh\b/i.test(app.getPreferredSystemLanguages()[0]||app.getLocale())?'zh-CN':'en'} : {};
+const firstUseLanguage=()=>/^zh\b/i.test(app.getPreferredSystemLanguages()[0]||app.getLocale())?'zh-CN':'en';
+const firstLanguage=!existingProfile&&!verifying ? {language:firstUseLanguage()} : {};
 settings = { ...defaults, ...firstLanguage, codexPath:findCodex(),kimiPath:'',qwenPath:'', ...savedSettings };
 if(!savedSettings&&firstLanguage.language)catalog.put('settings','main',firstLanguage);
 if(workspace){
@@ -791,6 +792,14 @@ handle('agent.bindProject',({projectId,provider})=>{providerId(provider);if(type
 handle('state',() => ({ settings, threads:catalog.list('thread'), ssh:catalog.list('ssh'), setupGuide:verifying?null:setupGuide.info() }));
 handle('onboarding.progress',request=>setupGuide.progress(request));
 handle('onboarding.openDirectory',request=>setupGuide.open(request));
+ipcMain.handle('studio:onboarding.resetPreferences',(event,request={})=>{
+ trusted(event);
+ if(shuttingDown)throw Error('Workspace is closing');
+ const result=setupGuide.resetPreferences(request,settings,{...defaults,language:firstUseLanguage()});
+ settings=result.settings;
+ workbenchTray?.menu();
+ return result;
+});
 handle('diagnostics.performance',value=>{
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid performance observation');
  if(Object.keys(value).length===0)return performanceTimeline.snapshot();

@@ -386,6 +386,34 @@ export function reviseResources(graph) {
     }
     add(id,'app.return','取消 / 关闭','close','允许关闭时。','撤销尚未保存的预览并恢复调用处。',settings('onClick={onClose}'));
   }
+  const developer='app.settings.developer',confirmReset='app.settings.resetConfirm',resetting='app.settings.resetting',resetFailed='app.settings.resetFailed';
+  const developerTab=settings("'settings-developer'"),resetButton=settings('data-testid="reset-interface-preferences"');
+  const confirmButton=settings('data-testid="confirm-reset-interface-preferences"'),cancelButton=settings('data-testid="cancel-reset-interface-preferences"');
+  const failure=settings('data-testid="reset-preferences-feedback"');
+  const originalSections=settingsState.variants.map(v=>v.id);
+  addVariant('app.settings',developer,'开发者选项','显示重置界面偏好和新手引导的操作。','在本工作区查看重置范围。',developerTab);
+  addVariant('app.settings',confirmReset,'确认重置当前工作区','设置页列出将恢复的界面偏好与将保留的账号、连接和作业。','确认重置或取消。',confirmButton);
+  addVariant('app.settings',resetting,'正在重置偏好和引导','当前工作区正在保存默认界面偏好和欢迎页进度。','等待本次保存结果。',confirmButton);
+  addVariant('app.settings',resetFailed,'未收到重置成功回执','设置页显示失败原因和操作编号。','核对错误后重试，或留在设置中。',failure);
+  for(const from of [...originalSections,confirmReset,resetFailed])add(from,developer,'开发者选项','nav','工作台设置已打开，当前没有在途重置请求。','查看重置界面偏好和新手引导的入口。',developerTab);
+  for(const from of [developer,confirmReset,resetFailed]){
+    for(const e of navigation){
+      const to=e.cases.find(c=>c.fromVariant==='app.settings').toVariant;
+      if(to.startsWith('app.settings.'))add(from,to,e.button,'nav','当前没有在途重置，用户选择其他设置分类。','显示所选分类，收起重置确认。',developerTab);
+    }
+  }
+  for(const c of saveEdge.cases.filter(c=>c.fromVariant==='app.settings.appearance')){
+    add(developer,c.toVariant==='app.settings.appearance'?developer:c.toVariant,'保存设置','action','工作台另有未保存的常规设置。'+c.when,c.gain,save);
+  }
+  add(developer,'app.return','取消 / 关闭','close','工作台设置可关闭。','关闭当前设置面板。',settings('onClick={onClose}'));
+  add(developer,confirmReset,'重置界面偏好和新手引导','action','用户在当前工作区的开发者选项中选择重置。',
+    '设置页先显示范围和确认按钮，仍可取消。',resetButton);
+  for(const from of [confirmReset,resetFailed]){
+    add(from,developer,'取消','close','当前没有在途请求。','收起确认，保留设置草稿。',cancelButton);
+    add(from,resetting,'确认重置','action','用户确认所列范围，当前没有在途重置请求。','提交当前工作区的偏好与引导重置。',confirmButton);
+  }
+  add(resetting,resetFailed,'重置失败','auto','保存失败或未收到成功回执。','原设置页显示可复制的报错编号，可再次确认重置。',failure);
+  add(resetting,'setup.welcome','重置成功','auto','已收到保存成功回执。','当前窗口关闭设置，放弃设置草稿，应用默认界面偏好并打开欢迎页。原有账号、连接、授权和作业保留。',source('app/App.tsx','function acceptPreferenceReset('),[guide("page==='welcome'&&"),anchor('desktop/platform/setup-guide.mjs','resetPreferences(request,')]);
   const providers = marker => source('features/settings/ModelProviders.tsx',marker);
   addVariant('app.modelEdit','app.modelEdit.dirty','服务商配置草稿已修改','输入包含未保存的变化，验证 API 连接暂不可用。','继续编辑、重新选择当前配置或保存。',providers('有未保存修改；保存后再验证连接。'));
   add('app.modelEdit','app.modelEdit.dirty','编辑服务商配置','input','当前编辑器可用。','新输入只保留在草稿。',providers('data-testid="provider-name"'));

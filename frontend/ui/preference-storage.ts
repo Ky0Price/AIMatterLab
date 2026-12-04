@@ -6,6 +6,6 @@ export function readPreference(key:string, session=false):string|null {
 }
 
 export function writePreference(key:string, value:string, session=false) {
- try { (session ? sessionStorage : localStorage).setItem(key,value); }
- catch { /* The current view still uses its in-memory preference. */ }
+ try { (session ? sessionStorage : localStorage).setItem(key,value);return true; }
+ catch { return false; }
 }

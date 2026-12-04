@@ -11,7 +11,7 @@ const aliases = {
   'app.commands': ['查找页面', 'command palette', 'search and commands'],
   'app.projects': ['切换计算项目', 'select project', 'switch project'],
   'app.projEdit': ['项目授权', '路径权限', 'project authorization', 'path access'],
-  'app.settings': ['软件设置', 'appearance', 'preferences', 'theme', 'interface language'],
+  'app.settings': ['软件设置', '开发者选项', '重置界面偏好', '重新设置', '从头设置', 'appearance', 'preferences', 'theme', 'interface language', 'developer options', 'reset preferences', 'restart onboarding'],
   'app.customSettings': ['自定义前端','第三方连线','更改按钮位置','新增功能','customize buttons','custom frontend'],
   'app.customUpgrade': ['重新加载自定义设置','修复合并','merge custom frontend'],
   'app.account': ['大模型账号', '模型供应商', 'API 提供商', 'model provider', 'provider credentials', 'API key'],

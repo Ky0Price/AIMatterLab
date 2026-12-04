@@ -13,6 +13,13 @@ const scope=(value:Pick<ClusterGuideProgress,'profileId'|'profileVersion'>)=>JSO
 export function readClusterGuide(value?:Pick<ClusterGuideProgress,'profileId'|'profileVersion'>):ClusterGuideProgress|null{
  const rows=progress();return value?rows[scope(value)]||null:Object.values(rows).at(-1)||null;
 }
+export function replaceClusterGuide(value:ClusterGuideProgress|null){
+ try{
+  if(value)localStorage.setItem(key,JSON.stringify({[scope(value)]:value}));
+  else localStorage.removeItem(key);
+  return true;
+ }catch{return false;}
+}
 export function storeClusterGuide(value:ClusterGuideProgress){
  const rows=progress(),identity=scope(value);delete rows[identity];
  try{localStorage.setItem(key,JSON.stringify({...rows,[identity]:value}));}catch{/* The active guide remains available for this window. */}
