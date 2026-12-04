@@ -8,13 +8,54 @@ const profile={id:'profile',version:2,kind:'ssh',name:'Fixture',host:'fixture.in
 const connection={schemaVersion:2,connectionId:'connection',profileId:'profile',profileVersion:2,status:'authenticated',authentication:'verified',capabilities:{multiplex:true},terminalSessionIds:['shell'],serviceIds:[],revision:1};
 const configured={status:'configured',profileId:'profile',profileVersion:2,registration:{checkedAt:1}};
 const connected={schemaVersion:2,connectionId:'connection',serviceId:'service',attemptId:'attempt',status:'connected',workflowReady:true,operator:'human'};
+const disconnected={schemaVersion:2,status:'disconnected',workflowReady:false,serviceActive:false,operator:'human',revision:0};
 test('a breaking job format warns before any update, including with only a saved registration',async t=>{
  const h=harness({registration:{...configured,registration:{checkedAt:1,job_record_schema:2}}});t.after(h.unmount);await h.flush();
  assert(h.all().some(node=>String(node.props?.children).includes('所有任务均已完成')));assert.deepEqual(mutates(h),[]);
 });
-function harness({registration=configured,connections=[connection],service={status:'disconnected'},override,props={}}={}){const logins=[],changes=[];const standard=async(method,data)=>{if(method==='compute.sshService.registration')return registration;if(method==='compute.sshConnection.list')return {connections};if(method==='compute.sshConnection.state')return connections.find(value=>value.connectionId===data.connectionId);if(method==='compute.sshService.status'||method==='compute.sshService.check')return service;if(method==='compute.resource.activate')return {...data,status:'selected'};if(method==='compute.sshService.connect'){service={...connected,connectionId:data.connectionId};registration={...registration,status:'configured'};return service;}if(method==='compute.sshService.disconnect'){service={...connected,status:'disconnected',workflowReady:false,serviceActive:false};return service;}throw Error('Unexpected service settings call '+method);};return {...sshUiHarness(file,{props:{profile,onLogin:value=>logins.push(value),onClose(){},onChanged:()=>changes.push('changed'),...props},invoke:(method,data)=>override?override(method,data,standard):standard(method,data)}),logins,changes};}
+function harness({registration=configured,connections=[connection],service=disconnected,override,props={}}={}){const logins=[],changes=[];const standard=async(method,data)=>{if(method==='compute.sshService.registration')return registration;if(method==='compute.sshConnection.list')return {connections};if(method==='compute.sshConnection.state')return connections.find(value=>value.connectionId===data.connectionId);if(method==='compute.sshService.status'||method==='compute.sshService.check')return service;if(method==='compute.resource.activate')return {...data,status:'selected'};if(method==='compute.sshService.connect'){service={...connected,connectionId:data.connectionId};registration={...registration,status:'configured'};return service;}if(method==='compute.sshService.disconnect'){service={...connected,status:'disconnected',workflowReady:false,serviceActive:false};return service;}throw Error('Unexpected service settings call '+method);};return {...sshUiHarness(file,{props:{profile,onLogin:value=>logins.push(value),onClose(){},onChanged:()=>changes.push('changed'),...props},invoke:(method,data)=>override?override(method,data,standard):standard(method,data)}),logins,changes};}
 const starts=h=>h.calls.filter(call=>call.method==='compute.sshService.connect');
 const mutates=h=>h.calls.filter(call=>['compute.sshService.connect','compute.sshService.disconnect','compute.resource.activate','sharedTerminal.input','sharedTerminal.owner','sharedTerminal.close','compute.sshConnection.close'].includes(call.method));
+
+test('a manual SSH service read cannot roll back a newer observation from the current poll',()=>checkGenerated(async ({integer,index})=>{
+ const revision=integer(2,4000),latest={...connected,attemptId:`latest-${index}`,revision:revision+2};
+ const outdated={...connected,attemptId:`older-${index}`,revision:revision+1,status:'failed',workflowReady:false,serviceActive:false};
+ const replies=[];
+ const h=harness({override(method,data,standard){
+  if(method==='compute.sshService.status'){
+   assert.equal(data.connectionId,connection.connectionId);
+   const reply=deferred();replies.push(reply);return reply.promise;
+  }
+  return standard(method,data);
+ }});
+ const refresh=()=>h.find(node=>node.props?.['aria-label']==='刷新作业服务设置').props.onClick();
+ const ready=()=>h.all().some(node=>node.props?.connectionId===connection.connectionId&&node.props?.attemptId===latest.attemptId);
+ try{
+  await h.flush();replies[0].resolve({...connected,revision});await h.flush();
+  refresh();await h.flush();assert.equal(replies.length,2);
+  await h.tick(1000);assert.equal(replies.length,3);
+  replies[2].resolve(latest);await h.flush();assert(ready());
+  replies[1].resolve(outdated);await h.flush();
+  assert(ready(),'explicit refresh must not replace the newer observation');
+  assert.deepEqual(mutates(h),[]);
+ }finally{h.unmount();}
+}));
+
+test('SSH service status reads retain the verified view when a poll returns another connection or schema',()=>checkGenerated(async ({integer,index})=>{
+ const before={...connected,revision:integer(2,1000),attemptId:`original-${index}`};
+ let observed=before;
+ const h=harness({override(method,data,standard){return method==='compute.sshService.status'?observed:standard(method,data);}});
+ const attempt=()=>h.find(node=>node.props?.connectionId===connection.connectionId&&node.props?.attemptId)?.props.attemptId;
+ try{
+  await h.flush();assert.equal(attempt(),before.attemptId);
+  observed={...before,revision:before.revision+1,attemptId:`invalid-${index}`,...index%2===0?{connectionId:`other-${index}`}:{schemaVersion:1}};
+  await h.tick(1000);
+  assert.equal(attempt(),before.attemptId,'an invalid background reply must not erase or replace the known service');
+  observed={...before,revision:before.revision+2,attemptId:`verified-${index}`};
+  await h.tick(1000);assert.equal(attempt(),observed.attemptId);
+  assert.deepEqual(mutates(h),[]);
+ }finally{h.unmount();}
+}));
 
 test('a requested original SSH master has priority and may not fall back when it disappears',async t=>{
  const other={...connection,connectionId:'other-master'};

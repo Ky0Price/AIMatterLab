@@ -110,6 +110,23 @@ def _limits(group, limits):
         raise ValueError("The kernel did not confirm the requested CPU and memory limits")
 
 
+def _release_group(group, exposed):
+    try:
+        # Failed preparation never handed over the group for process placement.
+        if exposed:
+            (group / "cgroup.kill").write_text("1")
+        for attempt in range(51):
+            try:
+                group.rmdir()
+                return
+            except OSError:
+                if attempt == 50:
+                    raise
+                time.sleep(0.02)
+    except OSError as error:
+        raise AllocationCleanupUnconfirmed(f"Local allocation cleanup is unconfirmed at {group}: {error}") from error
+
+
 @contextmanager
 def resource_scope(run, worker_root, connection=None):
     from studio_worker.infrastructure.store import supervisor_connection
@@ -118,48 +135,41 @@ def resource_scope(run, worker_root, connection=None):
     key = hashlib.sha256(json.dumps([str(worker_root), run["project_id"]]).encode()).hexdigest()[:32]
     aggregate = root / ("aimatterlab-" + key)
     group = aggregate / uuid.uuid4().hex
-    # Share the worker's transaction order with project edits and other allocators.
-    with (nullcontext(connection) if connection is not None else supervisor_connection(worker_root, timeout=5)) as db:
-        if connection is None:
-            db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT data FROM objects WHERE kind='project' AND id=?", (run["project_id"],)).fetchone()
-        env = db.execute("SELECT data FROM objects WHERE kind='environment' AND id=?", (run["environment_id"],)).fetchone()
-        policy = json.loads(row[0])["policy"] if row else {}
-        requested = allocation(policy, run)
-        gpu = allocated_gpu(run)
-        if (not requested or not env or json.loads(env[0]) != run["environment_snapshot"] or
-                run["environment_id"] not in policy["environments"] or run["engine"] not in policy["engines"] or
-                gpu is not None and gpu not in policy["gpus"] or run["max_seconds"] > policy["max_seconds"]):
-            raise PermissionError("Local compute target or project authorization changed before allocation")
-        limits = policy["local_compute"]
-        aggregate.mkdir(exist_ok=True)
-        expected_cpu = f"{limits['cpus'] * 100000} 100000"
-        expected_memory = str(limits['memory_mb'] * 1024**2)
-        if ((aggregate / "cpu.max").read_text().strip() != expected_cpu or
-                (aggregate / "memory.max").read_text().strip() != expected_memory):
-            if any(path.is_dir() for path in aggregate.iterdir()):
-                raise ValueError("The project cap changed while an earlier allocation is active; retry after it finishes")
-            _limits(aggregate, limits)
-        (aggregate / "cgroup.subtree_control").write_text("+cpu +memory")
-        group.mkdir()
+    created = exposed = False
     try:
+        # Share the worker's transaction order with project edits and other allocators.
+        with (nullcontext(connection) if connection is not None else supervisor_connection(worker_root, timeout=5)) as db:
+            if connection is None:
+                db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT data FROM objects WHERE kind='project' AND id=?", (run["project_id"],)).fetchone()
+            env = db.execute("SELECT data FROM objects WHERE kind='environment' AND id=?", (run["environment_id"],)).fetchone()
+            policy = json.loads(row[0])["policy"] if row else {}
+            requested = allocation(policy, run)
+            gpu = allocated_gpu(run)
+            if (not requested or not env or json.loads(env[0]) != run["environment_snapshot"] or
+                    run["environment_id"] not in policy["environments"] or run["engine"] not in policy["engines"] or
+                    gpu is not None and gpu not in policy["gpus"] or run["max_seconds"] > policy["max_seconds"]):
+                raise PermissionError("Local compute target or project authorization changed before allocation")
+            limits = policy["local_compute"]
+            aggregate.mkdir(exist_ok=True)
+            expected_cpu = f"{limits['cpus'] * 100000} 100000"
+            expected_memory = str(limits['memory_mb'] * 1024**2)
+            if ((aggregate / "cpu.max").read_text().strip() != expected_cpu or
+                    (aggregate / "memory.max").read_text().strip() != expected_memory):
+                if any(path.is_dir() for path in aggregate.iterdir()):
+                    raise ValueError("The project cap changed while an earlier allocation is active; retry after it finishes")
+                _limits(aggregate, limits)
+            (aggregate / "cgroup.subtree_control").write_text("+cpu +memory")
+            group.mkdir()
+            created = True
         _limits(group, requested)
         if not os.access(group / "cgroup.procs", os.W_OK) or not os.access(group / "cgroup.kill", os.W_OK):
             raise ValueError("Formal local compute needs delegated process placement and cgroup.kill")
+        exposed = True
         yield group
     finally:
-        try:
-            (group / "cgroup.kill").write_text("1")
-            for attempt in range(51):
-                try:
-                    group.rmdir()
-                    break
-                except OSError:
-                    if attempt == 50:
-                        raise
-                    time.sleep(0.02)
-        except OSError as error:
-            raise AllocationCleanupUnconfirmed(f"Local allocation cleanup is unconfirmed at {group}: {error}") from error
+        if created:
+            _release_group(group, exposed)
 
 
 @contextmanager

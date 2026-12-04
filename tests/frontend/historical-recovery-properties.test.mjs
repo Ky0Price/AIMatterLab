@@ -7,6 +7,46 @@ import {runInNewContext} from 'node:vm';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {deferred,workflowExperienceEnvironment} from '../helpers/workflow-experience-components.mjs';
 
+test('history search only shows observations for the current scope on its first render',()=>{
+ const timers=new Map();let nextTimer=0,requests=[];
+ const env=workflowExperienceEnvironment((method,data)=>{
+  assert.equal(method,'conversation.history.search');
+  const reply=deferred();requests.push({data,reply});return reply.promise;
+ },{setTimeout(run){const id=++nextTimer;timers.set(id,run);return id;},clearTimeout:id=>timers.delete(id)});
+ async function advance(h){
+  await h.flush();const pending=[...timers.values()];timers.clear();for(const run of pending)run();await h.flush();
+ }
+ return checkGenerated(async ({integer,pick,index})=>{
+  requests=[];
+  const key=pick(['projectId','conversationId']),original=`original-${index}`,next=`next-${index}`;
+  const query=`${pick(['thermostat','温区','sampling'])} ${integer(0,999)}`;
+  const oldMatch={conversationId:original,turnId:`original-turn-${index}`,name:'Earlier match',snippet:`Earlier snippet ${index}`};
+  const newMatch={conversationId:next,turnId:`next-turn-${index}`,name:'Current match',snippet:`Current snippet ${index}`};
+  const opened=[];
+  const conversations=value=>key==='projectId'?[{id:value,projectId:value}]:undefined;
+  const props=value=>({scope:{[key]:value},conversations:conversations(value)});
+  const h=env.mount('frontend/features/conversations/ConversationHistory.tsx',{...props(original),onOpen:value=>opened.push(value)},'ConversationHistorySearch');
+  const has=text=>h.nodes().some(node=>node.props?.title===text||node.props?.label===text||h.text(node)===text);
+  try{
+   h.find(node=>node.props?.type==='search').props.onChange({target:{value:query}});await advance(h);
+   const priorFailed=index%2===1;
+   if(priorFailed)requests[0].reply.reject(Error('Prior scope failed'));
+   else requests[0].reply.resolve({matches:[oldMatch],unavailable:1});
+   await h.flush();
+   assert(has(priorFailed?'聊天搜索暂时不可用。':oldMatch.snippet));
+   h.props(props(next));
+   assert(has('正在搜索聊天正文…'),'the first render after a scope change must be pending for the new scope');
+   for(const old of ['聊天搜索暂时不可用。','部分聊天历史暂时无法读取。',oldMatch.snippet,'没有匹配的消息'])assert.equal(has(old),false,old);
+   assert.equal(h.find(node=>node.props?.type==='search').props.value,query);
+   await advance(h);
+   assert.deepEqual(requests.map(request=>request.data),[{query,[key]:original},{query,[key]:next}]);
+   requests[1].reply.resolve({matches:[newMatch],unavailable:0});await h.flush();
+   h.find(node=>node.type==='button'&&h.text(node).includes(newMatch.snippet)).props.onClick();
+   assert.deepEqual(opened,[{conversationId:next,turnId:newMatch.turnId}]);
+  }finally{h.unmount();}
+ });
+});
+
 test('f8103b6a: a failed history search can retry the original query in the original scope',()=>{
  const timers=new Map();let timerId=0,requests=[];
  const env=workflowExperienceEnvironment((method,data)=>{

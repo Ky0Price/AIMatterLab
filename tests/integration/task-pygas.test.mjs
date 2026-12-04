@@ -1,6 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {TaskRecords} from "../../agent/sessions/task-records.mjs";
 import {readTaskPygas,saveTaskPygas,initializeTaskPygas,compositionToolGuard} from "../../backend/main/workspace/task-pygas.mjs";
+import {registerWorkspaceTaskRoutes} from '../../backend/main/workspace/routes.mjs';
+import {checkGenerated} from '../helpers/historical-properties.mjs';
 function fixture(){
  const data=new Map(),catalog={get:(kind,id)=>structuredClone(data.get(kind+id)),put:(kind,id,value)=>data.set(kind+id,structuredClone(value)),list:kind=>[...data.entries()].filter(([key])=>key.startsWith(kind)).map(([,value])=>structuredClone(value))};
  const records=new TaskRecords(catalog,()=>{}),task=records.create({provider:'codex',threadId:'thread',planningMode:true,workflowVersion:2,request:'WTMetaD'});task.authoring={projectId:'project',environmentId:'author',inputRoot:'/owned/inputs'};task.projectId='project';task.composition={graphPath:'/owned/inputs/cv/workflow.json',sourcePath:'/owned/inputs/cv/build_bias.py',status:'rendered',render_blocked:false,expected:{journal_sha256:'a',files:{}}};task.review={status:'ready'};task.deployment={prepared:{artifactId:'old'}};records.save(task);
@@ -61,3 +63,121 @@ test('Concurrent or unexpected rendered initialization never overwrites a curren
 test('Duplicate reads of the identical current pair share one worker request and preserve human origin',async()=>{const f=emptyFixture();await initializeTaskPygas(f.records,{request:async()=>f.result},f.request,()=>f.selection);const before=structuredClone(f.records.read(f.task.id));let release,calls=0;const worker={request:()=>{calls++;return new Promise(r=>release=r);}};const first=readTaskPygas(f.records,worker,{taskId:f.task.id}),second=readTaskPygas(f.records,worker,{taskId:f.task.id});await Promise.resolve();assert.equal(calls,1);release(f.result);const [a,b]=await Promise.all([first,second]);assert.deepEqual(a,b);assert.notEqual(a,b);assert.deepEqual(f.records.read(f.task.id),before);assert.equal(f.records.read(f.task.id).authoring.compositionIntent.origin,'human');});
 
 test('A real write still invalidates every coalesced old read and a failed read can be refreshed',async()=>{const f=emptyFixture();await initializeTaskPygas(f.records,{request:async()=>f.result},f.request,()=>f.selection);let release;const worker={request:()=>new Promise(r=>release=r)},first=readTaskPygas(f.records,worker,{taskId:f.task.id}),second=readTaskPygas(f.records,worker,{taskId:f.task.id});await Promise.resolve();const pending=Promise.allSettled([first,second]);const task=f.records.read(f.task.id);task.parameterRevision++;f.records.save(task);release(f.result);const replies=await pending;assert(replies.every(r=>r.status==='rejected'&&/changed during/.test(r.reason.message)));assert.equal((await readTaskPygas(f.records,{request:async()=>f.result},{taskId:f.task.id})).taskId,f.task.id);});
+
+function compositionRoutes(f, sample) {
+  const suffix = sample.string('abdefgkmnprstuvxyz123456789', 7, 12);
+  const initial = sample.index % 2 ? {
+    kind: 'ssh', version: 2, profileId: `profile-${suffix}`, profileVersion: 2,
+    hostIdentity: {hostname: `host-${suffix}`, uid: 1000, machineId: suffix},
+    root: '/service-store', runtime: '/service-runtime', runtimeId: suffix,
+  } : {distribution: `distribution-${suffix}`, root: '/service-store', port: sample.integer(1200, 45000)};
+  const other = initial.kind === 'ssh' ? {...initial, profileVersion: initial.profileVersion + 1} : {...initial, port: initial.port + 1};
+  const current = f.records.read(f.task.id);
+  current.authoring.workerBinding = initial;
+  f.records.save(current);
+  const calls = [], replies = [], routes = new Map();
+  const worker = {
+    connectionEpoch: 0,
+    request(method, target, payload) {
+      calls.push({method, target, payload, connection: this.connection});
+      return new Promise(resolve => replies.push(resolve));
+    },
+  };
+  function connect(source) {
+    worker.identity = source;
+    worker.connectionTarget = {port: source.port};
+    worker.connection = {health: {root: source.root,
+      ...source.kind === 'ssh' && {ssh_service: true, hostIdentity: source.hostIdentity, runtime: source.runtime}}};
+    worker.connectionEpoch++;
+  }
+  connect(initial);
+  registerWorkspaceTaskRoutes({handle: (name, fn) => routes.set(name, fn),
+    records: f.records, worker, workflowContext: {current: () => f.selection}});
+  return {
+    worker, initial, other, calls, connect,
+    call(name, value) {return routes.get(`task.pygas.${name}`)(value);},
+    respond(receipt = f.result) {for(const resolve of replies.splice(0)) resolve(receipt);},
+  };
+}
+
+test('CV composition read and mutators require the original authoring Worker before dispatch or local invalidation', () =>
+  checkGenerated(async sample => {
+    const operation = ['read', 'save', 'normalize', 'initialize'][sample.index % 4];
+    const f = operation === 'initialize' ? emptyFixture() : fixture(), ports = compositionRoutes(f, sample);
+    const value = operation === 'initialize' ? f.request : {
+      taskId: f.task.id, path: f.result.composition.graphPath,
+      ...operation === 'read' ? {} : {expected: f.task.composition.expected, catalog_files: {}, graph: f.result.graph},
+    };
+    const before = f.records.read(f.task.id);
+    ports.connect(ports.other);
+    const rejected = Promise.allSettled([ports.call(operation, value)]);
+    await Promise.resolve();
+    ports.respond();
+    const [attempt] = await rejected;
+    assert.equal(attempt.status, 'rejected');
+    assert.match(attempt.reason.message, /恢复原服务/);
+    assert.equal(ports.calls.length, 0);
+    assert.deepEqual(f.records.read(f.task.id), before);
+
+    ports.connect(ports.initial);
+    const original = ports.call(operation, value);
+    await Promise.resolve();
+    ports.respond();
+    assert.equal((await original).taskId, f.task.id);
+    assert.equal(ports.calls[0].target, `/api/pygas/composition/${operation}`);
+    assert.equal(ports.calls[0].payload.project_id, f.result.project_id);
+  }));
+
+test('CV composition reads never share stale connection promises or adopt replies after a service change', () =>
+  checkGenerated(async sample => {
+    const f = fixture(), ports = compositionRoutes(f, sample), value = {taskId: f.task.id};
+    const mode = sample.index % 3, initial = f.records.read(f.task.id);
+    const old = ports.call('read', value), observedOld = Promise.allSettled([old]);
+    if (mode !== 0) {
+      await Promise.resolve();
+      assert.equal(ports.calls.length, 1);
+    }
+    ports.connect(ports.other);
+    ports.connect(ports.initial);
+    if (mode === 1) {
+      const fresh = ports.call('read', value), duplicate = ports.call('read', value);
+      const observedFresh = Promise.allSettled([fresh, duplicate]);
+      await Promise.resolve();
+      ports.respond();
+      const [oldResult] = await observedOld, [freshResult, duplicateResult] = await observedFresh;
+      assert.equal(oldResult.status, 'rejected');
+      assert.equal(freshResult.status, 'fulfilled');
+      assert.equal(duplicateResult.status, 'fulfilled');
+      assert.deepEqual(freshResult.value, duplicateResult.value);
+      assert.equal(ports.calls.length, 2);
+      assert.notEqual(ports.calls[0].connection, ports.calls[1].connection);
+      return;
+    }
+    await Promise.resolve();
+    ports.respond();
+    const [oldResult] = await observedOld;
+    assert.equal(oldResult.status, 'rejected');
+    assert.match(oldResult.reason.message, /changed during/);
+    assert.equal(ports.calls.length, mode === 0 ? 0 : 1);
+    assert.deepEqual(f.records.read(f.task.id), initial);
+  }));
+
+test('CV composition mutations retain pending review state when a prior Worker finishes after reconnect', () =>
+  checkGenerated(async sample => {
+    const operation = ['save', 'normalize', 'initialize'][sample.index % 3];
+    const f = operation === 'initialize' ? emptyFixture() : fixture(), ports = compositionRoutes(f, sample);
+    const value = operation === 'initialize' ? f.request : {taskId: f.task.id, path: f.result.composition.graphPath,
+      expected: f.task.composition.expected, catalog_files: {}, graph: f.result.graph};
+    const mutation = ports.call(operation, value), observed = Promise.allSettled([mutation]);
+    assert.equal(ports.calls.length, 1);
+    const invalidated = f.records.read(f.task.id);
+    assert.equal(invalidated.review.status, 'not_run');
+    ports.connect(ports.other);
+    if (sample.index % 2) ports.connect(ports.initial);
+    ports.respond();
+    const [result] = await observed;
+    assert.equal(result.status, 'rejected');
+    assert.match(result.reason.message, /changed during/);
+    assert.deepEqual(f.records.read(f.task.id), invalidated);
+    assert.equal(ports.calls.length, 1);
+  }));

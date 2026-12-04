@@ -132,7 +132,9 @@ export function reviseTask(graph) {
   link(directory,'chat.history.locating','nav','定位未加载的回合','用户激活未加载的回合','读取目标页并定位。',src('outline',91));
   link('chat.history.navError','chat.history.paging','action','重试读取最新记录','之前返回最新记录失败、会话匹配','沿原会话再次读取最新页。',src('agent',1304));
   for (const from of ['chat.history.find','chat.history.searchResults','chat.history.searchError','chat.history.searching']) {
-    link(from,latest,'close','Escape','当前打开会话内查找，且不处于输入法组合','关闭查找并将焦点还给查找按钮。',src('history',44));
+    link(from,latest,'close','Escape','当前打开会话内查找，且不处于输入法组合','关闭查找并将焦点还给查找按钮。',anchor(files.history,"event.key==='Escape'"));
+    if(from!=='chat.history.find')link(from,'chat.history.searching','auto','查找范围变更','项目或会话归属变化且保留原关键词。',
+      '立即显示新范围的查询状态。只有本次查询的结果或失败可见。',anchor(files.history,'const current=observation?.request===request'));
   }
   for (const id of ['chat.provider.disconnected',draft]) {
     const chatState=state(id);

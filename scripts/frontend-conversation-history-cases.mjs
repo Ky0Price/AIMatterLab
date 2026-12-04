@@ -68,6 +68,42 @@ async function measureHistoryControls(page,directory,body,addSelection,theme,exc
 }
 
 export async function frontendConversationHistoryCases({check,out}){
+ await check('conversation-history-search-hides-prior-project-in-first-react-commit',async page=>{
+  await page.evaluate(async()=>{
+   const {ConversationHistorySearch}=await import('/frontend/features/conversations/ConversationHistory.tsx');
+   const fixture=window.__test.searchScope={requests:[],commits:[],opened:[]};
+   const original=window.studio.invoke;
+   window.studio.invoke=async(method,data)=>{
+    if(method!=='conversation.history.search')return original(method,data);
+    fixture.requests.push(data);
+    if(data.projectId==='project-b')await new Promise(resolve=>fixture.finish=resolve);
+    const older=data.projectId==='project-a';
+    return {matches:[{conversationId:older?'chat-a':'chat-b',turnId:older?'first':'second',name:older?'Earlier chat':'Current chat',snippet:older?'Earlier search result':'Current search result'}],unavailable:older?1:0};
+   };
+   function Probe(){
+    const [projectId,setProject]=window.React.useState('project-a');
+    fixture.select=setProject;
+    window.React.useLayoutEffect(()=>{
+     fixture.commits.push({projectId,text:document.querySelector('.history-search-results')?.textContent||''});
+    },[projectId]);
+    return window.React.createElement(ConversationHistorySearch,{scope:{projectId},
+     conversations:[{id:'chat-a',projectId:'project-a'},{id:'chat-b',projectId:'project-b'}],onOpen:item=>fixture.opened.push(item)});
+   }
+   window.renderWithProviders(window.React.createElement(Probe));
+  });
+  const search=page.getByRole('searchbox',{name:'搜索聊天正文'});
+  await search.fill('same query');
+  await page.getByText('Earlier search result',{exact:true}).waitFor();
+  await page.evaluate(()=>window.__test.searchScope.select('project-b'));
+  await page.waitForFunction(()=>typeof window.__test.searchScope.finish==='function');
+  const first=await page.evaluate(()=>window.__test.searchScope.commits.find(commit=>commit.projectId==='project-b'));
+  assert.match(first.text,/正在搜索聊天正文/);
+  assert.doesNotMatch(first.text,/Earlier search result|没有匹配的消息|部分聊天历史暂时无法读取/);
+  assert.equal(await search.inputValue(),'same query');
+  await page.evaluate(()=>window.__test.searchScope.finish());
+  await page.getByRole('button',{name:/Current chat.*Current search result/}).click();
+  assert.deepEqual(await page.evaluate(()=>window.__test.searchScope.opened),[{conversationId:'chat-b',turnId:'second'}]);
+ });
  await check('conversation-history-cursor-cycle-preserves-rows-and-retries-original-page',async page=>{
   await page.evaluate(()=>{
    window.studio.conversationHistory=true;

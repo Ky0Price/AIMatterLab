@@ -351,6 +351,9 @@ export function reviseResources(graph) {
   add('ops.chooser.serviceReading','ops.chooser.service','读取作业服务设置失败','auto',
     '明确刷新、选中已有登录，或服务操作完成后再次读取时，没有获得原连接的完整设置回执。',
     '显示原有检查提示和可查询的操作编号。可以刷新同一连接的作业服务设置。',settingsReadFailure,[settingsSelection,settingsActionException]);
+  add('ops.chooser.service','ops.chooser.service','作业服务状态回执','auto',
+    '后台读取或明确刷新返回错连接、不支持的状态格式或较旧的服务修订。',
+    '保留最近已核对的原服务状态。明确刷新失败时保留原操作编号。',sshSettings('function acceptServiceObservation('),[settingsReadFailure]);
   for(const edge of owner.get('ops.chooser.servicePending').edges.filter(edge=>edge.button==='服务操作待核对')){
     for(const c of edge.cases)c.otherSources=[...(c.otherSources||[]),settingsActionFailure,settingsActionException];
   }

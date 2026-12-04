@@ -45,6 +45,10 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
  const uncertainOriginal=currentConnection&&ownService?.status==='unknown'&&ownService.phase==='ready'&&ownService.serviceActive===true&&!!ownService.attemptId&&!!ownService.serviceId;
  const stopAction=serviceStopAction(ownService);
  const current=(ticket:number,own=profile)=>alive.current&&ticket===serial.current&&profileRef.current.id===own.id&&profileRef.current.version===own.version;
+ function acceptServiceObservation(value:unknown,id:string,attemptId?:string){
+  if(!verifiedSshService(value,id,attemptId))throw Error('ssh_connection_changed');
+  setService(previous=>verifiedSshService(previous,id)&&(previous.revision??-1)>(value.revision??-1)?previous:value);
+ }
  async function refresh(manual=false){
   if(flight.current)return;
   const ticket=++serial.current;setLoading(true);
@@ -59,8 +63,9 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
     available.find(value=>activeResource?.kind==='ssh-connection'&&value.connectionId===activeResource.connectionId)?.connectionId??(available.length===1?available[0].connectionId:'');
    const id=preferred===undefined?fallback:available.some(value=>value.connectionId===preferred)?preferred:'';
    setSelected(id);
-   const state=id?await invoke<IndependentSshService>('compute.sshService.status',{connectionId:id}):null;
-   if(current(ticket))setService(state);
+    if(!id){setService(null);return;}
+    const state=await invoke<IndependentSshService>('compute.sshService.status',{connectionId:id});
+    if(current(ticket))acceptServiceObservation(state,id);
   }catch(error){if(current(ticket)){
    const message=t(sshConnectionMessage(error));
    setNotice(manual?operationErrorMessage('compute.ssh-service-refresh',error,message):message);
@@ -74,11 +79,11 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
   setLoading(true);
   try{
    const state=await invoke<IndependentSshService>('compute.sshService.status',{connectionId:id});
-   if(current(ticket))setService(state);
+    if(current(ticket))acceptServiceObservation(state,id);
   }catch(error){if(current(ticket))setNotice(operationErrorMessage('compute.ssh-service-refresh',error,t(sshConnectionMessage(error))));}
   finally{if(current(ticket))setLoading(false);}
  }
- async function observeService(){const ticket=serial.current,id=selectedRef.current;if(!id)return;try{const next=await invoke<IndependentSshService>('compute.sshService.status',{connectionId:id});if(current(ticket)&&selectedRef.current===id)setService(old=>old?.connectionId===next.connectionId&&(old?.revision??-1)>(next.revision??-1)?old:next);}catch{/* Main state supplies safe errors on the next observation. */}}
+ async function observeService(){const ticket=serial.current,id=selectedRef.current;if(!id)return;try{const next=await invoke<IndependentSshService>('compute.sshService.status',{connectionId:id});if(current(ticket)&&selectedRef.current===id)acceptServiceObservation(next,id);}catch{/* Keep the last verified state until the next observation. */}}
  useEffect(()=>{if(!selected)return;const timer=setInterval(()=>void observeService(),1000);return()=>clearInterval(timer);},[selected]);
  useEffect(()=>{alive.current=true;preferredConnection.current=initialPreference;void refresh();const off=window.studio?.onEvent(event=>{if(['studio/sshConnectionChanged','studio/sshServiceChanged'].includes(event.method)){if(flight.current)void observeService();else void refresh();}});return()=>{alive.current=false;serial.current++;off?.();onBusyChange?.(false);};},[profile.id,profile.version,initialPreference]);
  async function operate(mode:ServiceOperation){
@@ -93,12 +98,12 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
     if(!verifiedSshService(state,id,ownService?.attemptId)||!state.attemptId||
       (mode==='stop'&&ownService?.serviceId||uncertainOriginal)&&state.serviceId!==ownService?.serviceId)throw Error('Service changed');
     if(mode==='stop'&&serviceStopAction(state)!==stopAction){
-     setService(state);setNotice(t('作业服务状态已变化，请核对后再操作。'));return;
+      acceptServiceObservation(state,id);setNotice(t('作业服务状态已变化，请核对后再操作。'));return;
     }
     result=await invoke(mode==='stop'?'compute.sshService.disconnect':'compute.sshService.check',{connectionId:id,attemptId:state.attemptId});
    }
    else {await invoke('compute.resource.activate',{kind:'ssh-connection',connectionId:id,profileId:own.id,profileVersion:own.version});if(!current(ticket,own)||blocked.current)return;result=await invoke('compute.sshService.connect',{connectionId:id,profileId:own.id,profileVersion:own.version,requestId:crypto.randomUUID(),mode,...mode==='update'&&ready?{expectedAttemptId:ownService?.attemptId}:{}});}
-   if(!current(ticket,own))return;if(!verifiedSshService(result,id,mode==='stop'?ownService?.attemptId:undefined))throw Error('Service changed');setService(result);
+    if(!current(ticket,own))return;acceptServiceObservation(result,id,mode==='stop'?ownService?.attemptId:undefined);
    settled=true;
    if(mode==='stop'?result.status==='disconnected'&&result.serviceActive!==true:result.workflowReady){
     toast.show({message:t(mode!=='stop'?'作业服务已连接，终端仍可使用。':stopAction==='cancel'?'已取消这次作业服务接入，SSH 终端仍可使用。':'此连接的作业服务通道已断开，SSH 终端仍可使用。')});
@@ -108,7 +113,7 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
     setNotice(resultFailed?operationErrorMessage(operation,Error(result.error?.code||message),message):message);
    }
    const [saved,next]=await Promise.all([invoke<SshServiceRegistrationState>('compute.sshService.registration',{profileId:own.id,profileVersion:own.version}),invoke<IndependentSshService>('compute.sshService.status',{connectionId:id})]);
-   if(!current(ticket,own)||selectedRef.current!==id)return;if(saved.profileId!==own.id||saved.profileVersion!==own.version||!verifiedSshService(next,id))throw Error('Connection changed');setRegistration(saved);setService(old=>old?.connectionId===next.connectionId&&(old?.revision??-1)>(next.revision??-1)?old:next);onChanged?.();
+    if(!current(ticket,own)||selectedRef.current!==id)return;if(saved.profileId!==own.id||saved.profileVersion!==own.version)throw Error('Connection changed');acceptServiceObservation(next,id);setRegistration(saved);onChanged?.();
   }catch(error){if(current(ticket,own)){
    const serviceCode=serviceRejectedCode(error);
    if(!settled&&(serviceCode==='ssh_service_desktop_update_available'||serviceCode==='worker_protocol_incompatible'))setDesktopUpdateIssue({connectionId:id,code:serviceCode});

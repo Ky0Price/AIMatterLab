@@ -3,7 +3,7 @@
 import ast
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from importlib.util import module_from_spec, spec_from_file_location
 import io
 import json
@@ -12,15 +12,18 @@ import os
 from pathlib import Path
 import random
 import shlex
+import shutil
 import sqlite3
 import string
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import uuid
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -56,7 +59,189 @@ def generated():
         yield seed, index, random.Random(seed + (index + 1) * 0x9E3779B1)
 
 
+def worker_install_fixture(directory, index, rng):
+    worker = Path(__file__).resolve().parents[1]
+    source = directory / 'source'
+    package = source / 'studio_worker'
+    package.mkdir(parents=True)
+    runtime = directory / 'worker'
+    runtime.mkdir()
+    database = runtime / 'worker.sqlite'
+    with closing(sqlite3.connect(database)) as store, store:
+        store.execute('CREATE TABLE run_fixture (id TEXT)')
+        store.execute('INSERT INTO run_fixture VALUES (?)', (f'original-job-{index}',))
+    origin = f'ORIGINAL = {rng.randrange(100_000, 999_999)}\n'.encode('ascii')
+    relative = f'studio_worker/module_{rng.randrange(100_000):05d}.py'
+    (source / relative).write_bytes(origin)
+    (source / 'bootstrap.py').write_bytes(b'# isolated worker fixture\n')
+    for name in ('engine_contracts.json', 'tool_package.schema.json'):
+        (package / name).write_bytes(b'{}')
+    for name in ('install.py', 'runtime_resources.py'):
+        shutil.copyfile(worker / name, source / name)
+    arguments = [str(source / 'install.py'), '--source', str(source), '--root', str(runtime)]
+    return arguments, runtime, relative, origin
+
+
 class HistoricalWorkerProperties(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'linux', 'Requires a locally delegated Linux cgroup v2 subtree')
+    def test_preflight_allocation_failure_removes_empty_cgroup_without_a_kill(self):
+        from studio_worker.compute import local_resources
+
+        try:
+            delegated = local_resources.delegated_root()
+        except ValueError as error:
+            self.skipTest(str(error))
+        owned = delegated / ('aimlab-test-' + uuid.uuid4().hex)
+        owned.mkdir()
+        write_text, check_access = Path.write_text, os.access
+        try:
+            (owned / 'cgroup.subtree_control').write_text('+cpu +memory')
+            for seed, index, rng in generated():
+                with self.subTest(seed=seed, case=index), tempfile.TemporaryDirectory() as directory:
+                    store = Store(Path(directory) / 'worker')
+                    environment = {'id': 'cpu'}
+                    caps = {'cpus': rng.randint(1, 3), 'memory_mb': rng.randint(32, 128)}
+                    store.put('project', {'id': 'project', 'policy': {'engines': ['trajectory.density'],
+                        'environments': ['cpu'], 'max_seconds': 10, 'local_compute': {'purpose': 'compute', **caps}}})
+                    store.put('environment', environment)
+                    store.db.close()
+                    run = {'id': f'run-{index}', 'project_id': 'project', 'engine': 'trajectory.density',
+                           'environment_id': 'cpu', 'environment_snapshot': environment,
+                           'local_purpose': 'compute', 'local_resources': caps, 'max_seconds': 1}
+                    denied_limits = index % 2 == 0
+                    calls = []
+
+                    def is_test_leaf(path):
+                        return Path(path).parent.parent.parent == owned
+
+                    def refuse_write(path, value, *args, **kwargs):
+                        if is_test_leaf(path):
+                            if path.name == 'memory.max' and denied_limits:
+                                raise PermissionError('configured memory limit is unavailable')
+                            if path.name == 'cgroup.kill':
+                                calls.append(path)
+                                raise PermissionError('kill interface is unavailable')
+                        return write_text(path, value, *args, **kwargs)
+
+                    def access(path, mode):
+                        if is_test_leaf(path) and Path(path).name == 'cgroup.kill':
+                            return False
+                        return check_access(path, mode)
+
+                    try:
+                        expected = 'configured memory limit' if denied_limits else 'needs delegated process placement'
+                        with patch.object(local_resources, 'delegated_root', return_value=owned), \
+                             patch.object(local_resources.os, 'access', access), patch.object(Path, 'write_text', refuse_write):
+                            with self.assertRaisesRegex((PermissionError, ValueError), expected):
+                                with local_resources.resource_scope(run, store.root):
+                                    self.fail('no workload may be started after the failed controls check')
+                        self.assertEqual(calls, [])
+                        self.assertFalse(any(leaf.is_dir() for group in owned.iterdir() if group.is_dir()
+                                             for leaf in group.iterdir()), 'the kernel can remove an empty owned leaf')
+                    finally:
+                        for group in owned.iterdir():
+                            if group.is_dir():
+                                for leaf in group.iterdir():
+                                    if leaf.is_dir():
+                                        self.assertFalse((leaf / 'cgroup.procs').read_text().strip())
+                                        leaf.rmdir()
+                                group.rmdir()
+        finally:
+            owned.rmdir()
+
+    def test_wsl_install_only_attests_to_the_unmodified_runtime(self):
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index), tempfile.TemporaryDirectory() as directory:
+                arguments, root, relative, origin = worker_install_fixture(Path(directory), index, rng)
+
+                def install(*, check=True):
+                    return subprocess.run([sys.executable, '-B', *arguments], check=check,
+                                          capture_output=True, text=True, timeout=10)
+
+                receipt = json.loads(install().stdout)
+                target = Path(receipt['path'])
+                module = target / relative
+                subprocess.run([sys.executable, '-c', f'import studio_worker.{module.stem}'], cwd=target,
+                               env={**os.environ, 'PYTHONDONTWRITEBYTECODE': ''},
+                               check=True, capture_output=True, timeout=10)
+                self.assertTrue(list((module.parent / '__pycache__').glob('*.pyc')))
+                self.assertEqual(json.loads(install().stdout), receipt, 'a regular Python cache allows reuse')
+                job_database = (root / 'worker.sqlite').read_bytes()
+
+                mode = index % 6
+                if mode == 0:
+                    module.write_bytes(origin.replace(b'ORIGINAL', b'MODIFIED'))
+                elif mode == 1:
+                    module.unlink()
+                elif mode == 2:
+                    (target / 'extra.py').write_bytes(b'# unsigned extension\n')
+                elif mode == 3:
+                    (target / 'runtime.json').write_text(json.dumps({**receipt, 'files': -1}), encoding='utf-8')
+                elif mode == 4:
+                    (target / 'runtime.json').unlink()
+                elif os.name == 'posix':
+                    module.unlink()
+                    module.symlink_to(Path(arguments[0]).parent / relative)
+                else:
+                    module.unlink()
+                    module.mkdir()
+
+                refused = install(check=False)
+                self.assertNotEqual(refused.returncode, 0, 'the preexisting runtime is no longer the claimed release')
+                self.assertIn('Worker runtime does not match the bundled release', refused.stderr)
+                self.assertFalse(refused.stdout, 'no launch location is emitted')
+                self.assertEqual((root / 'worker.sqlite').read_bytes(), job_database)
+                self.assertTrue(target.is_dir(), 'the existing runtime is preserved for the active or original worker')
+                self.assertEqual(list(target.parent.glob('staging-*')), [])
+                self.assertEqual((Path(arguments[0]).parent / relative).read_bytes(), origin)
+
+    @unittest.skipUnless(os.name == 'posix', 'Uses the Linux directory rename collision and two real installer processes')
+    def test_wsl_install_concurrent_publishers_reuse_one_valid_release(self):
+        wait_for_winner = '''
+from pathlib import Path
+import runpy, sys, time
+
+rename = Path.rename
+ready, proceed = map(Path, sys.argv[1:3])
+sys.argv = sys.argv[3:]
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+def after_winner(self, target):
+    ready.touch()
+    until = time.monotonic() + 10
+    while not proceed.exists():
+        if time.monotonic() >= until:
+            raise RuntimeError('publisher fixture did not advance')
+        time.sleep(.005)
+    return rename(self, target)
+
+Path.rename = after_winner
+runpy.run_path(sys.argv[0], run_name='__main__')
+'''
+        for seed, index, rng in generated():
+            with self.subTest(seed=seed, case=index), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                arguments, root, relative, origin = worker_install_fixture(work, index, rng)
+                ready, proceed = work / 'ready', work / 'proceed'
+                with subprocess.Popen([sys.executable, '-B', '-c', wait_for_winner, str(ready), str(proceed), *arguments],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as late:
+                    try:
+                        until = time.monotonic() + 10
+                        while not ready.exists() and late.poll() is None and time.monotonic() < until:
+                            time.sleep(.005)
+                        self.assertTrue(ready.exists(), 'the first installer must stage before a second process publishes')
+                        early = subprocess.run([sys.executable, '-B', *arguments], check=True,
+                                               capture_output=True, text=True, timeout=10)
+                    finally:
+                        proceed.touch()
+                    stdout, stderr = late.communicate(timeout=12)
+
+                self.assertEqual(late.returncode, 0, stderr)
+                winner = json.loads(early.stdout)
+                self.assertEqual(json.loads(stdout), winner)
+                target = Path(winner['path'])
+                self.assertEqual(list((root / 'runtimes').iterdir()), [target])
+                self.assertEqual((target / relative).read_bytes(), origin)
+
     def test_named_authoring_imports_keep_distinct_assets_for_identical_content(self):
         for seed, index, rng in generated():
             with self.subTest(seed=seed, case=index), tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:

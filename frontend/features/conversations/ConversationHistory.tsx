@@ -1,5 +1,5 @@
 import Button from '../../ui/Button';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {ChevronUp,Search} from 'lucide-react';
 import type {Conversation} from '../../../contracts/dto/agent';
 import type {ConversationAnchor,ConversationHistorySearchRequest,ConversationHistorySearchResult} from '../../../contracts/dto/conversation-history';
@@ -11,23 +11,25 @@ import './conversation-history.css';
 
 type SearchProps={scope:Omit<ConversationHistorySearchRequest,'query'>;conversations?:Conversation[];onOpen:(anchor:ConversationAnchor)=>void};
 export function ConversationHistorySearch({scope,conversations,onOpen}:SearchProps){
- const [query,setQuery]=useState(''),[result,setResult]=useState<ConversationHistorySearchResult|null>(null),[failed,setFailed]=useState(false);
- const [attempt,setAttempt]=useState(0);
+ const [query,setQuery]=useState(''),[attempt,setAttempt]=useState(0);
  const {conversationId,projectId}=scope;
+ const request=useMemo(()=>({query,...conversationId?{conversationId}:{projectId:projectId??null}}),[conversationId,projectId,query,attempt]);
+ const [observation,setObservation]=useState<{request:ConversationHistorySearchRequest;value:ConversationHistorySearchResult|null}|null>(null);
+ const current=observation?.request===request?observation:null;
+ const result=current?.value,failed=current?.value===null;
  const label=t(conversationId?'在会话中查找':'搜索聊天正文');
  useEffect(()=>{
+  if(!request.query.trim())return;
   let active=true;
-  setResult(null);setFailed(false);
-  if(!query.trim())return;
   const timer=setTimeout(()=>{
-   void conversationHistory.search({query,...conversationId?{conversationId}:{projectId:projectId??null}})
-    .then(value=>{if(active)setResult(value);}).catch(()=>{if(active)setFailed(true);});
+   void conversationHistory.search(request)
+    .then(value=>{if(active)setObservation({request,value});}).catch(()=>{if(active)setObservation({request,value:null});});
   },180);
   return()=>{active=false;clearTimeout(timer);};
- },[conversationId,projectId,query,attempt]);
+ },[request]);
  const shown=result?.matches.filter(value=>!conversations||conversations.some(chat=>chat.id===value.conversationId&&(chat.projectId??null)===(projectId??null)))||[];
  return <div className="chat-history-search" role="search" aria-label={label}>
-  <label><Search size={16} aria-hidden="true"/><input type="search" autoFocus aria-label={label} placeholder={label} maxLength={250} value={query} onChange={event=>{setFailed(false);setResult(null);setQuery(event.target.value);}}/></label>
+  <label><Search size={16} aria-hidden="true"/><input type="search" autoFocus aria-label={label} placeholder={label} maxLength={250} value={query} onChange={event=>setQuery(event.target.value)}/></label>
   {query.trim()&&<div className="history-search-results">
    {failed?<ErrorState title={t('聊天搜索暂时不可用。')} action={<Button size="sm" onClick={()=>setAttempt(n=>n+1)}>{t('重试')}</Button>}/>:!result?<LoadingState label={t('正在搜索聊天正文…')}/>:<>
     {shown.map(({name,snippet,archived,...anchor})=><button type="button" data-control="row" key={JSON.stringify([anchor.conversationId,anchor.turnId,anchor.itemId])} onClick={()=>onOpen(anchor)}><strong>{name}{archived&&' · '+t('已归档')}</strong><span>{snippet}</span></button>)}

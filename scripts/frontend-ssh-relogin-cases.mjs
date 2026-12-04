@@ -5,6 +5,49 @@ import pkg from '../package.json' with {type:'json'};
 import {formatOperationReference} from '../contracts/frontend/operation-diagnostics.mjs';
 
 export async function frontendSshReloginCases({check,out}){
+ await check('ssh-service-settings-preserves-newer-observation-across-unverified-replies',async page=>{
+  await page.evaluate(async()=>{
+   const {default:Settings}=await import('/frontend/features/compute/IndependentSshServiceSettings.tsx');
+   const profile={kind:'ssh',id:'status-profile',version:1,name:'Status fixture'};
+   const ref={connectionId:'status-connection',profileId:profile.id,profileVersion:profile.version};
+   const connection={...ref,schemaVersion:2,status:'authenticated',authentication:'verified',revision:1,capabilities:{multiplex:true},terminalSessionIds:[],serviceIds:[]};
+   const safe={...ref,schemaVersion:2,status:'connected',serviceActive:true,workflowReady:true,serviceId:'fixture-service',attemptId:'verified-attempt',operator:'human',revision:1};
+   const fixture=window.__test.serviceObservations={reads:0,calls:[],state:safe};
+   window.studio.invoke=async(method,data)=>{
+    fixture.calls.push({method,data});
+    if(method==='compute.sshConnection.list')return {connections:[connection]};
+    if(method==='compute.sshService.registration')return {...ref,status:'configured',registration:{checkedAt:1}};
+    if(method==='compute.sshService.status'){
+     if(fixture.holdNext){
+      fixture.holdNext=false;
+      return new Promise(resolve=>fixture.release=()=>resolve({...safe,status:'failed',workflowReady:false,revision:2}));
+     }
+     fixture.reads++;return fixture.state;
+    }
+    if(method==='worker.request'&&data.method==='GET'&&data.target==='/api/clusters')return [];
+    throw Error('Unexpected SSH service request '+method);
+   };
+   window.renderWithProviders(window.React.createElement(Settings,{profile,onClose(){},onLogin(){throw Error('Unexpected login');}}));
+  });
+  const view=page.getByTestId('ssh-service-settings');
+  await view.getByText('作业服务：已连接',{exact:false}).waitFor();
+  await page.evaluate(()=>{
+   const fixture=window.__test.serviceObservations;fixture.holdNext=true;fixture.state={...fixture.state,status:'unknown',workflowReady:false,revision:3};
+   document.querySelector('[aria-label="刷新作业服务设置"]').click();
+  });
+  await page.waitForFunction(()=>typeof window.__test.serviceObservations.release==='function');
+  await view.getByText('作业服务：状态未知',{exact:false}).waitFor();
+  await page.evaluate(()=>window.__test.serviceObservations.release());
+  await page.waitForFunction(()=>!document.querySelector('[aria-label="刷新作业服务设置"]')?.disabled);
+  assert.match(await view.innerText(),/作业服务：状态未知/);
+  const read=await page.evaluate(()=>{
+   const fixture=window.__test.serviceObservations;fixture.state={...fixture.state,schemaVersion:1,status:'failed',revision:4};return fixture.reads;
+  });
+  await page.waitForFunction(read=>window.__test.serviceObservations.reads>read,read);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.match(await view.innerText(),/作业服务：状态未知/);
+  assert.equal(await page.evaluate(()=>window.__test.serviceObservations.calls.some(call=>['compute.sshService.connect','compute.sshService.disconnect'].includes(call.method))),false);
+ });
  await check('ssh-service-original-check-reopens-scheduler-settings',async page=>{
   await page.evaluate(async()=>{
    const {default:Settings}=await import('/frontend/features/compute/IndependentSshServiceSettings.tsx');
