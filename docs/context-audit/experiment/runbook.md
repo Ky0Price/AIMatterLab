@@ -22,7 +22,11 @@ grade 在正常工作区沙箱应用模型的文本替换、运行独立探针�
 
 测试仓库、原始模型答复、评审理由和探针日志位于 Git 忽略的 .studio/context-audit/experiment/ 目录。固定题面、评分规则和运行脚本可独立审阅。机器可读汇总用摘要关联原文。
 
+两轮完成后，可用 node scripts/context-audit/experiment/export-evidence.mjs locked-7ce02899 locked-770f389b 重新生成净化分数表和共享读档清单。导出时校验匿名工件、逐次加分和未打开路径的完整回放。逐项复核规则见[结果记录](results.md#逐次复核)。
+
 执行第二轮时，将 AIMATTERLAB_CONTEXT_AUDIT_PROTOCOL 设为 v2，使用独立运行标识和[第二轮注册](preregistration-v2.md)提交。solve 额外接收第一轮运行标识，先按已结束试次与剩余名额检验激活条件，再创建新会话。progress.jsonl 按次记录设置生效、文件读取范围和计量事件。隔离失败、超时和拦截均保留。
+
+整包盲评若留下已到时限的失败回执，可在同一运行使用 report.mjs 的 judge-batches 子命令，参数与 judge 相同。它用同一匿名包的 ID 顺序划分三个小批，保留整包失败，合并前逐批核对身份和分数。该步骤用于第二轮实际发生的评审超时。 [结果记录](results.md)
 
 ## 本机核验
 
