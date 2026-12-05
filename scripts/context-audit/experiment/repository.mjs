@@ -7,7 +7,12 @@ import {fileURLToPath} from 'node:url';
 const directory = path.dirname(fileURLToPath(import.meta.url));
 export const root = path.resolve(directory, '../../..');
 export const docs = path.join(root, 'docs/context-audit/experiment');
-export const protocol = JSON.parse(fs.readFileSync(path.join(directory, 'protocol.json'), 'utf8'));
+export const protocolVersion = process.env.AIMATTERLAB_CONTEXT_AUDIT_PROTOCOL || 'v1';
+if (!['v1', 'v2'].includes(protocolVersion)) throw Error('Unsupported experiment protocol version');
+const suffix = protocolVersion === 'v1' ? '' : '-v2';
+export const protocolFile = 'scripts/context-audit/experiment/protocol' + suffix + '.json';
+export const preregistrationFile = 'docs/context-audit/experiment/preregistration' + suffix + '.md';
+export const protocol = JSON.parse(fs.readFileSync(path.join(root, protocolFile), 'utf8'));
 export const task = fs.readFileSync(path.join(docs, 'task.md'), 'utf8');
 export const domain = fs.readFileSync(path.join(docs, 'domain.md'), 'utf8');
 export const minimal = fs.readFileSync(path.join(docs, 'minimal.md'), 'utf8');
@@ -86,13 +91,18 @@ export const readerTool = {
   }
 };
 
-export function makeReader(snapshot, arm) {
+export function makeReader(snapshot, arm, onRead) {
   const scope = new Map(snapshot.source);
-  if (arm === 'A') for (const [file, entry] of snapshot.guidance) scope.set(file, entry);
+  if (arm === 'A') {
+    for (const [file, entry] of snapshot.guidance) scope.set(file, entry);
+  } else {
+    const local = armInstructions(snapshot, arm);
+    scope.set('AGENTS.md', {local, object: sha(local), category: 'guidance'});
+  }
   const reads = [];
   let remaining = protocol.maxReadBytes;
   const reply = (success, value) => ({success, contentItems: [{type: 'inputText', text: json(value)}]});
-  const read = args => {
+  const evaluateRead = args => {
     const {operation, path: file, start = 1, unit = 'lines'} = args || {};
     const receipt = {operation, file, start, unit, success: false};
     reads.push(receipt);
@@ -132,6 +142,11 @@ export function makeReader(snapshot, arm) {
       path: file, start, unit, through: receipt.through, content: window,
       next: receipt.through < sequence.length && chunk.length ? receipt.through + 1 : null
     });
+  };
+  const read = args => {
+    const result = evaluateRead(args);
+    onRead?.(reads.at(-1));
+    return result;
   };
   return {read, reads};
 }
