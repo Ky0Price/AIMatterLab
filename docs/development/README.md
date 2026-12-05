@@ -6,7 +6,7 @@
 
 | 要核对的内容 | 维护入口 |
 | --- | --- |
-| 仓库开发约定、授权、兼容与发布政策 | 根目录 [AGENTS.md](../../AGENTS.md) |
+| 开发委托、兼容与发布政策 | [根指令](../../AGENTS.md)、[兼容政策](../software-specification.md#用户在工作台看见什么)、[发布规程](windows-update-release.md) |
 | 用户目标、可观察行为和需求验收 | [软件规范](../software-specification.md) |
 | 模块职责、代码入口、运行状态和数据字段 | [代码架构](../architecture.md)、[任务与科学契约](../contracts.md)、[共享契约目录](../../contracts/) |
 | 原生交互、操作 ID、报错和随包界面指南 | [前端状态机与核验](../../developer/README.md#前端状态机与核验) |
