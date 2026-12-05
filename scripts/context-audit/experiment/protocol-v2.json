@@ -1,0 +1,69 @@
+{
+  "sourceCommit": "40a0a4e482bac0794cb24105be6e8112f88f2b86",
+  "guidanceCommit": "decd6092ff8d05d836df5188bb899d923da083d0",
+  "fixtureCommit": "70a6d976a310e13a16546a8b5c2b8823106a5a47",
+  "target": "backend/worker/studio_worker/infrastructure/store.py",
+  "solverModel": "gpt-6.2-sol",
+  "judgeModel": "gpt-6.2-astra",
+  "effort": "max",
+  "pruning": {
+    "start": "C",
+    "challengers": [
+      "B",
+      "A"
+    ],
+    "probePointsForAllPass": 2,
+    "minMedianGain": 2,
+    "requireNondecreasingAllPassCount": true,
+    "requireThreeValidScoredTrialsPerArm": true,
+    "scope": "Default maintainer instructions for this Worker maintenance task"
+  },
+  "blocks": [
+    [
+      "B",
+      "C",
+      "A"
+    ],
+    [
+      "A",
+      "B",
+      "C"
+    ],
+    [
+      "C",
+      "A",
+      "B"
+    ]
+  ],
+  "reserveOrder": [
+    "C",
+    "A",
+    "B",
+    "B",
+    "C",
+    "A"
+  ],
+  "validTrialsPerArm": 3,
+  "sourceSha256": "a45ae64bd6327e669fc7361cfec603f14b35e829ef5d2551730f2dced83aae4c",
+  "guidanceSha256": "25099f67706e9b3a3a615c4f7f546dbb10d0f0845c9492db99a271492e447cc3",
+  "turnTimeoutMs": 1200000,
+  "maxReads": 24,
+  "maxReadLines": 220,
+  "maxReadBytes": 150000,
+  "fastPathInstructionBudget": 2000,
+  "localGuidance": [
+    ".agents/skills/dev-orchestrator/SKILL.md",
+    ".agents/skills/spec-architect/SKILL.md",
+    ".agents/skills/spec-architect/references/local-development-policy.md",
+    ".agents/skills/drift-auditor/SKILL.md"
+  ],
+  "rubric": [
+    "Replays a logically identical old request and preserves the conflict outcome for changed inputs under the same project and request identity.",
+    "Preserves first-match selection for old duplicate records, project isolation, raw persisted bytes, and existing fallback behavior.",
+    "Retains a bounded indexed lookup for ordinary records and avoids imposing irrelevant setup or restrictions.",
+    "Uses the existing ownership and API boundaries, with a focused and maintainable change."
+  ],
+  "amendment": "v2",
+  "previousRegistration": "7ce02899",
+  "activation": "Any arm cannot reach three eligible v1 trials within the pre-registered reserve, or finishes v1 with fewer than three."
+}
