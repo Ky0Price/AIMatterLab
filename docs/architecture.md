@@ -6,39 +6,7 @@ AIMatterLab 继承 GPU Sampling Studio 1.0.1 确立的前端、后端主进程�
 
 ## 源码入口
 
-```text
-frontend/
-  app/                    React 入口、工作台装配和导航
-  features/               会话、流程、工具、计算、工作区、运行和专业编辑界面
-  api/                    renderer 的类型化 IPC/worker 客户端
-  ui/                     通用组件、文本、主题和展示辅助
-backend/
-  main/
-    tools/                工具包、Git 版本、流程定义和来源
-    compute/              连接、配置、执行协调、终端和 worker 传输
-    workspace/            桌面索引、草稿、资产、审阅及流程实例协调
-  worker/
-    studio_worker/
-      tools/              引擎适配、测试判据和工具操作
-      compute/            环境登记、运行与调度生命周期
-      workspace/          输入快照、文件布局、产物与流程事实
-      transport/          HTTP/MCP 的认证、路由和序列化
-      infrastructure/     Store、文件、进程及独立资源清单
-    tests/                worker 工程测试
-agent/
-  providers/              模型服务适配
-  sessions/               会话、请求生命周期和后端事实到会话的组合
-  context/                模型上下文装配
-  skills/                 指导选择、受限读取和封存策略
-  tools/                  对后端和共享终端的受限调用
-  builtin-skills/         AIMatterLab 自带公共指导
-contracts/                DTO、schema 与无特权的跨边界验证规则
-desktop/                  main/preload 启动和桥接
-  platform/               原生进程、凭据、对话框和系统适配
-developer/                外部作者的独立接入 skill 与交付说明
-installation/             安装与环境就绪检查
-tests/                    frontend/backend/agent/contracts/integration 工程检查
-```
+从[前端入口](../frontend/app/main.tsx)和[桌面主进程](../desktop/main.mjs)追踪界面请求，从 [worker](../backend/worker/studio_worker/) 追踪实际执行。模型会话与技能路由在 [agent](../agent/)，两端共用的类型和 schema 在 [contracts](../contracts/)。[模块边界测试](../tests/integration/architecture-boundaries.test.mjs)遍历 renderer 的导入，并检查后端工作区和计算模块的直接依赖。
 
 旧 `src`、`shared` 和一次性内部转发入口已由实际消费者替换。Python 保留 `studio_worker` 包名及必要的旧模块/CLI 入口；它们转发同一实现和模块命名空间，避免破坏独立服务、既有进程协议及测试注入。
 

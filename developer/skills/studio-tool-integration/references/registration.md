@@ -4,32 +4,9 @@
 
 ## 字段与默认值
 
-`tool.json` 放在 `<id>-package` 根。所有对象均拒绝 schema 未声明的字段，不能额外填入 `version`、安装成功状态或自造权限。必填字段如下：
+将 `tool.json` 放在 `<id>-package` 根目录，按[随包 schema](tool-package.schema.json)填写字段，用[声明检查器](../scripts/check-manifest.mjs)核对默认值、交叉引用及测试目录。需要完整可运行的清单时，用[CPU 示例生成器](../scripts/create-cpu-reference.mjs)生成一份独立工具包。
 
-| 字段 | 内容及默认 |
-| --- | --- |
-| `schema_version` | 固定 `1` |
-| `id`, `name` | `id` 为小写字母开头、字母数字及单连字符，最多 63 字符；包目录必须为 `<id>-package`。`name` 为人类名称 |
-| `repository` | `{path, commit}`；包内原 Git 仓库路径和真实 40/64 位小写十六进制 HEAD。不要伪造提交或改写原历史 |
-| `manual` | 包内人类操作说明文件，可以保留在原作者位置 |
-| `guidance` | 对象必填；`delivery` 默认且只能为根 `SKILL.md`；`installation`、`configuration` 默认 `[]`，列出具体指导文件 |
-| `environment` | `hardware: cpu/gpu/cpu_or_gpu`；`requirements` 字符串数组；`parallelism.supported` 为 serial/threads/processes/devices 的非空不重复数组。threads=1、processes=1、gpus=0 为默认；CPU 工具 gpus 必须为0 |
-| `functions` | 非空功能列表，逐项定义下表内容 |
-| `tests` | `{directory, introduction, cases}`；directory 必须为 `<id>-tests`，introduction 为其内 Markdown，总 cases 非空 |
-
-每个功能包含：
-
-| 字段 | 内容及默认 |
-| --- | --- |
-| `id`, `name`, `description` | 功能标识、名称和实际用途。功能/测试/端口/参数 ID 最多96字符，小写字母开头，允许字母数字及分隔的 `.`/`-` |
-| `engine` | 默认 `null`。有真实 AIMatterLab 适配时填其准确 engine 标识；仅填写字符串不创建适配器 |
-| `entrypoint` | 实际程序文件的包内相对路径 |
-| `inputs`, `outputs` | 输入可为空，输出至少一项；每项 `{id,type,format,description,required,display}`，type 为 file/files/directory/value。description 应给出定位、单位、格式约束及管理行为 |
-| `parameters` | 默认 `[]`；每项 `{id,type,description,required,display}`，type 为 string/number/integer/boolean/array/object，unit 默认 null |
-| 可选项的默认 | IO/参数 `required:false` 时必须显式有 `default`、非空 `default_behavior` 与 `default_source`，描述省略/不生成的可执行语义；required:true 不得有 default。参数非 null 默认须匹配类型；null 默认必须解释行为 |
-| `display` | 每个 IO/参数必填 `{priority:0..100,advanced:boolean,reason}`。按重要性与调整频率选择较大优先级先展示，advanced 表示二级菜单；这是声明，不代表自动生成了界面 |
-| `operation` | 非空 argv 字符串数组 `command`，必填 `failure_handling`，working_directory 默认且只能为 `{workdir}`。令牌不得包含 CR/LF/NUL；描述实际解释器、`{entrypoint}`、资源和参数如何绑定，不能当 shell 脚本或通用自动模板执行器 |
-| `tests` | 非空测试 ID 数组；所有引用必须能匹配 cases 中本功能的测试，不能重复 |
+填入包内原仓库的真实提交。已有 AIMatterLab 适配时才填写对应的 `engine`。按实际工具说明输入输出的位置、格式、单位和约束，为可选项说明省略后的行为和默认值来源。按参数重要性及调整频率安排展示优先级。用 argv 描述真实调用，说明从哪里取得参数、资源和入口，以及如何识别错误。
 
 每个 `tests.cases[]` 必填 `id,function_id,directory,instructions,entrypoint,resources,expected_outputs,pass_criteria`：
 

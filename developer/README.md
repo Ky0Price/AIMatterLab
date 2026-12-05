@@ -13,7 +13,7 @@ pnpm run build:frontend-fsm
 pnpm run check:frontend-fsm
 ```
 
-构建从同一模型生成开发者画布 `developer/frontend-state-machine.html` 和随包 Agent 指南 `agent/context/user-interface-guide.json`。`check:frontend-fsm` 重新生成并逐字节核对两份文件，源码 CI 核对画布输入与指南文件的摘要。`pnpm run review:frontend-fsm` 生成可带隔离实拍的本地走查副本，保存到 `validation/local/fsm-review/`。仓库中的画布提供源码、条件和连线，点击验证结果保存在走查记录中。
+构建从同一模型生成开发者画布 `developer/frontend-state-machine.html` 和随包 Agent 指南 `agent/context/user-interface-guide.json`。`check:frontend-fsm` 与源码 CI 都重新生成并逐字节核对两份文件。`pnpm run review:frontend-fsm` 生成可带隔离实拍的本地走查副本，保存到 `validation/local/fsm-review/`。仓库中的画布提供源码、条件和连线，点击验证结果保存在走查记录中。
 
 已接入报错定位的交互使用 `版本号@操作 ID`，例如 `0.2.18@conversation.rename`。把报错编号、末尾带编号的报错文本，或单独的 `conversation.rename` 粘贴到画布搜索框并按 Enter，即可打开匹配连线。多个入口共用 ID 时，从详情中的「同一报错编号的其他操作路径」查看其他入口，按起始页面和触发条件定位。分享具体入口可使用「操作链接」。报错版本与画布不同时，画布若找到同一操作会提示版本差异并展示当前版本的路径。需要原有行为，或当前画布无此操作时，查报错版本对应的 Git 源码及画布。
 

@@ -60,11 +60,6 @@ test('ACP profiles deliver the same bounded AIMatterLab core and progressive ski
   assert.match(document,/draft-only, no-build, no-run and stop/);assert.match(document,/Shell and job-service grants are separate/);
   assert.match(document,/Inspect an unknown operation without replaying it/);
   assert.match(document,/Ordinary chat can .*independent job/);
-  assert.match(document,/acquire_compute_resource with one selector/);
-  assert.match(document,/access="command" for short SSH work, access="service" for the worker, or access="terminal" for a shell/);
-  assert.match(document,/run_compute_command with a stable request_id/);
-  assert.match(document,/a short follow-up.*listed resource ID/);
-  assert.match(document,/If ambiguous, call it to open the picker/);
   assert.match(document,/Current receipts supersede old handoff advice/);
   assert.match(document,/Recover the original live SSH session first/);
   assert.match(document,/user-local third-party tool with `tool\.onboarding` in `scope="user"`/);
@@ -75,14 +70,21 @@ test('ACP profiles deliver the same bounded AIMatterLab core and progressive ski
   for (const anchor of ['installation/tool-sources.json', 'contracts/tools/engine-contracts.json', 'contracts/tools/tool-package.schema.json', 'docs/software-specification.md']) {
    assert.ok(document.includes('`'+anchor+'`'), 'Missing runtime source anchor '+anchor);
   }
-  const map=JSON.parse(fs.readFileSync(new URL('../../agent/skills/scientific-skill-map.json',import.meta.url),'utf8'));
-  const routes=[...document.matchAll(/`([a-z]+\.[a-z.-]+)`/g)].map(match=>match[1]);
-  assert(routes.length>=12);assert(routes.every(id=>map.functions.some(route=>route.id===id)));
-  for (const entry of ['product.workbench', 'software.catalog', 'cluster.resource-tools']) assert(routes.includes(entry));
   const kimi=prepareProfile(root,'kimi'),qwen=prepareProfile(root,'qwen');
   assert.equal(fs.readFileSync(path.join(kimi.home,'SYSTEM.md'),'utf8'),STUDIO_INSTRUCTIONS);
   assert.equal(qwen.args[qwen.args.indexOf('--append-system-prompt')+1],STUDIO_INSTRUCTIONS);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('a fresh chat can discover every scientific route and its read schema without a printed route list',async()=>{
+ const map=JSON.parse(fs.readFileSync(new URL('../../agent/skills/scientific-skill-map.json',import.meta.url),'utf8'));
+ const bundledRoot=fileURLToPath(new URL('../../agent/builtin-skills/',import.meta.url));
+ const service=new ScientificSkills({map,bundledRoot,sources:()=>[],settings:()=>({})});
+ const catalog=await service.call('scientific_skill_catalog',{},{provider:'codex'});
+ const reader=service.tools().find(tool=>tool.name==='read_scientific_skill');
+ const expected=map.functions.map(route=>route.id).sort();
+ assert.deepEqual(catalog.functions.map(route=>route.id).sort(),expected);
+ for(const route of expected) assert(reader.inputSchema.properties.function_id.enum.includes(route),route);
 });
 
 test('db0ee6ce: upgrading an installed workspace reads its owner notes once beneath the current guide',t=>{

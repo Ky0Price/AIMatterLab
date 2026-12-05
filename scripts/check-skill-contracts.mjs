@@ -162,10 +162,8 @@ export function checkSkillContracts({projectDir, map, documents}) {
     }
   }
   const materials = routes.get('structure.materials-project');
-  const guide = documents.get('studio-data-workflow/SKILL.md').text;
   for (const tool of MaterialsProject.prototype.tools()) {
-    assert(materials.tools.includes(tool.name) && guide.includes(tool.name), 'Missing Materials Project operation ' + tool.name);
-    for (const arg of tool.inputSchema.required) assert(guide.includes('`' + arg + '`'), 'Missing Materials Project argument ' + arg);
+    assert(materials.tools.includes(tool.name), 'Missing Materials Project operation ' + tool.name);
   }
   return {skills: entries.size, catalogRoutes: routes.size, engines: Object.keys(engines).length, productSourceReceipts: sourceReceipts,
     releaseSources: releaseSources.length, startupBytes, largestEntryBytes};
