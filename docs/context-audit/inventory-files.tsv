@@ -1,0 +1,398 @@
+path	bytes	identity	kind	consumer_or_navigation	purpose	reviewed	unverified_candidates	semantic_triage
+.agents/skills/dev-orchestrator/SKILL.md	2968	working-sha256:abede2c934a2fcd356656a2dbc1fa5f9ce8e45a003581bf702b36af9e9d90aaa	local-development-skill	仓库检出的 Codex skill	开发编排	6	0	0
+.agents/skills/drift-auditor/SKILL.md	2429	working-sha256:9237219a1620ed5ddd62d970c37a9cbdcc631942cbebdcd1337c3a52b217a852	local-development-skill	仓库检出的 Codex skill	漂移审计	4	0	0
+.agents/skills/spec-architect/SKILL.md	3222	working-sha256:5d2c0cf7f77a984691256cd66787193586d9870e1c2404913385dd62703c6ef7	local-development-skill	仓库检出的 Codex skill	规范架构师	4	0	0
+.agents/skills/spec-architect/references/local-development-policy.md	2695	working-sha256:d2e0b30624fdd17f5d229b9b40b7b510883affea5e938519914f2eeb1ae7ff1b	local-development-skill	仓库检出的 Codex skill	AIMatterLab 本地开发规程	5	0	0
+.git/info/exclude	389	working-sha256:036e8e518edf1b29c2e5ddd83992746c04afd62d7cca9a0504350e768b03df33	local-ignore-rule	Git info/exclude	exclude	1	0	0
+.gitattributes	19	git-blob:6313b56c57848efce05faa7aa7e901ccfc2886ea	machine-rule	.gitattributes	.gitattributes	0	0	0
+.github/workflows/check-source.yml	3923	git-blob:599715f4dd17d3c93e8b94f07080d4ba4c9fd2fb	machine-rule	.github/workflows/check-source.yml	check-source.yml	0	0	0
+.gitignore	431	git-blob:07c3847cd9ba9433d9c1e2804afab52abcc282eb	machine-rule	.gitignore	.gitignore	0	0	0
+.gitlab-ci.yml	1249	git-blob:dc6d5cf4dc05e37ee5701a972181e951233b3838	machine-rule	.gitlab-ci.yml	.gitlab-ci.yml	0	0	0
+AGENTS.md	5703	git-blob:8afd9eb51e2acb1f5a273f0853f3b1c0ca21906b	development-rule	开发会话入口	AIMatterLab	20	47	16
+CHANGELOG.md	184980	git-blob:9dccc69ec70be39f0cfd792ae72c83b3ffa0339e	history-or-evidence	该报告或版本的原始记录	版本更新与验证	0	0	0
+INSTALL_AGENT.md	16598	git-blob:f1262f95f9e0cb55a6a5695c4ba64857c3e8ba10	optional-install-prompt	README.md	AIMatterLab 0.3.2 · 交给本机 Agent 的安装提示	0	113	60
+README.md	20933	git-blob:acfed3fe7e3c90a07cb96e5fc87ec6784dcbe4a6	reference-doc	正文或链接	AIMatterLab	0	134	94
+agent/builtin-skills/studio-compute-workflow/SKILL.md	3780	git-blob:2b8e77059cb9aa4e45a6059f293cb104c6f52aea	skill-prose	agent/skills/scientific-skill-router.mjs	AIMatterLab compute resources and jobs	11	29	5
+agent/builtin-skills/studio-compute-workflow/references/base-workspace.md	4677	git-blob:f65a2d12464f14e1f605b0d4ae2845d718f2240d	skill-prose	agent/skills/scientific-skill-router.mjs	Set up the cluster base workspace	0	26	27
+agent/builtin-skills/studio-compute-workflow/references/compute-discovery.md	15782	git-blob:c4f67c480988331afd74d836adcfc1eaf206e0d2	skill-prose	agent/skills/scientific-skill-router.mjs	Compute discovery and deployment	0	101	67
+agent/builtin-skills/studio-compute-workflow/references/compute-profile.schema.json	8101	git-blob:988222424779d634618cc2b7ce094b4fc423edd6	skill-artifact	agent/skills/scientific-skill-router.mjs	compute-profile.schema.json	0	0	0
+agent/builtin-skills/studio-compute-workflow/references/connection-recovery.md	3436	git-blob:2f85fec59b5221881fe739ed14ab1324d023e8fc	skill-prose	agent/skills/scientific-skill-router.mjs	Recover an SSH connection or channel	0	23	12
+agent/builtin-skills/studio-compute-workflow/references/execution.md	2540	git-blob:13dbc9bfc488ea4092f613fd658b82d048b9647c	skill-prose	agent/skills/scientific-skill-router.mjs	Prepare and observe an authorized job	0	22	5
+agent/builtin-skills/studio-compute-workflow/references/job-service-connection.md	9473	git-blob:51c2ba2d6b8aa9f88e09ca1748a3c27314fe9813	skill-prose	agent/skills/scientific-skill-router.mjs	Local and cluster job-service setup	0	56	46
+agent/builtin-skills/studio-compute-workflow/references/lsf.json	11615	git-blob:6f9d96d050bdf3520cc3c232331e5d88e839ca32	skill-artifact	agent/skills/scientific-skill-router.mjs	lsf.json	0	0	0
+agent/builtin-skills/studio-compute-workflow/references/profile-format.md	2188	git-blob:142e1d272fa260ccddecc64f1a2111654fbb8c9e	skill-prose	agent/skills/scientific-skill-router.mjs	Private compute overlays	0	14	11
+agent/builtin-skills/studio-compute-workflow/references/reconcile.md	3908	git-blob:2f2de650fc374781ba8f15a3f0c87e1edbf288e4	skill-prose	agent/skills/scientific-skill-router.mjs	Observe recorded runs without resubmission	0	26	19
+agent/builtin-skills/studio-compute-workflow/references/resource-tools.md	7687	git-blob:fc85a793d551b52791da9b8c46944e44f5366179	skill-prose	agent/skills/scientific-skill-router.mjs	Configure and reuse a tool on one hosted resource	0	52	29
+agent/builtin-skills/studio-compute-workflow/references/scientific-gates.md	5631	git-blob:2ea6a0c488a8bf1e9a5f17c8d074411d316b0dbe	skill-prose	agent/skills/scientific-skill-router.mjs	Scientific gates for a short sampling test	0	40	28
+agent/builtin-skills/studio-compute-workflow/references/slurm.json	11202	git-blob:09ca6f062b21520c326602181af9d4d0902cb4f8	skill-artifact	agent/skills/scientific-skill-router.mjs	slurm.json	0	0	0
+agent/builtin-skills/studio-cv-bias-planning/SKILL.md	3384	git-blob:4919d2b5907c8fa67fabb4fab767bbd0b488b281	skill-prose	agent/skills/scientific-skill-router.mjs	Library-first CV and bias planning	7	27	4
+agent/builtin-skills/studio-cv-bias-planning/references/composition-details.md	4323	git-blob:d75ade2cdaae8b380c23ae67adeba24cbb081ca7	skill-prose	agent/skills/scientific-skill-router.mjs	CV composition and bias settings	0	30	19
+agent/builtin-skills/studio-cv-bias-planning/references/custom-review.md	8711	git-blob:b0154a9b8ded3f41fbf3cc029a9f15a6eeafcec2	skill-prose	agent/skills/scientific-skill-router.mjs	Private CV definition and review	0	56	32
+agent/builtin-skills/studio-cv-bias-planning/references/plumed.json	9645	git-blob:aa1186795577129372ebe8678474ce20262e6ba9	skill-artifact	agent/skills/scientific-skill-router.mjs	plumed.json	0	0	0
+agent/builtin-skills/studio-cv-bias-planning/references/pygas.json	12580	git-blob:862270f6c6c09acb0d3df09b91c9e28e8d652283	skill-artifact	agent/skills/scientific-skill-router.mjs	pygas.json	0	0	0
+agent/builtin-skills/studio-cv-bias-planning/references/umbrella.md	7872	git-blob:ef526ec894f624536aae5b77ac63a78ab7c7737f	skill-prose	agent/skills/scientific-skill-router.mjs	Fixed umbrella sampling and tagged coordination	0	31	33
+agent/builtin-skills/studio-cv-bias-planning/references/wtmetad.md	10839	git-blob:0dd80950181d4eed656e1a1172e58bca0e38a5e3	skill-prose	agent/skills/scientific-skill-router.mjs	Well-tempered metadynamics with pyGAS and GPU-Sampling	0	42	43
+agent/builtin-skills/studio-data-workflow/SKILL.md	2777	git-blob:f9d783904b839154b11b93b747961dd71a46bdcd	skill-prose	agent/skills/scientific-skill-router.mjs	Assets and structure inspection in AIMatterLab	10	19	12
+agent/builtin-skills/studio-data-workflow/references/ase.json	6368	git-blob:c2e5d4551fd5c5217c8b2c39b8a08a8f3e20bb61	skill-artifact	agent/skills/scientific-skill-router.mjs	ase.json	0	0	0
+agent/builtin-skills/studio-data-workflow/references/materials-project.json	6130	git-blob:3fcb2801512595096ac06f701fd716b0e61d7f59	skill-artifact	agent/skills/scientific-skill-router.mjs	materials-project.json	0	0	0
+agent/builtin-skills/studio-data-workflow/references/studio-viewer.json	8526	git-blob:25deaf00b03f17fd36692841d3124413c006c0dd	skill-artifact	agent/skills/scientific-skill-router.mjs	studio-viewer.json	0	0	0
+agent/builtin-skills/studio-install-readiness/SKILL.md	3554	git-blob:1416f17c6c4a343f131d04bd6291c44bf5972ff2	skill-prose	agent/skills/scientific-skill-router.mjs	AIMatterLab installation and existing-machine readiness	8	28	3
+agent/builtin-skills/studio-install-readiness/references/installation-audit.md	4625	git-blob:7f11c847c8e3ea91f4fe96c064bd266b4dc46ad6	skill-prose	agent/skills/scientific-skill-router.mjs	AIMatterLab source installation and existing-machine audits	0	31	13
+agent/builtin-skills/studio-install-readiness/references/provider-network.md	3031	git-blob:8db8f0846e94457c8e15bc2be2e4f65e43f76524	skill-prose	agent/skills/scientific-skill-router.mjs	Provider and network setup	0	17	15
+agent/builtin-skills/studio-main-agent/SKILL.md	3737	git-blob:0efd43aaab89876b3738b521b10621c52d7fcd31	skill-prose	agent/skills/scientific-skill-router.mjs	AIMatterLab workbench and workflow coordination	7	36	5
+agent/builtin-skills/studio-main-agent/references/authoring.md	2893	git-blob:de5445ca11757f539003e9cb76a4043f73e02f21	skill-prose	agent/skills/scientific-skill-router.mjs	Choose the workflow authoring guide	0	20	6
+agent/builtin-skills/studio-main-agent/references/scientific-methods.md	3312	git-blob:5b4f6f4078335bbaf6fef876a144b792372c6e4a	skill-prose	agent/skills/scientific-skill-router.mjs	Choose a method from the requested result	0	25	8
+agent/builtin-skills/studio-main-agent/references/source-navigation.md	4734	git-blob:1a039c4614d358bfe075fadbb01fd0f62c3baa06	skill-prose	agent/skills/scientific-skill-router.mjs	Verify product behavior against its source	0	18	10
+agent/builtin-skills/studio-main-agent/references/workbench.md	8789	git-blob:72e8a975c4f8e8472119a1075e59293dbcb1db28	skill-prose	agent/skills/scientific-skill-router.mjs	Find the right page or skill library	0	41	36
+agent/builtin-skills/studio-md-workflow/SKILL.md	5056	git-blob:3611428a69979f7e8646be064b9f9b5ede399079	skill-prose	agent/skills/scientific-skill-router.mjs	Molecular dynamics in AIMatterLab	9	51	5
+agent/builtin-skills/studio-md-workflow/references/gpumd-native-input.json	14756	git-blob:2c915b980b063f258506575ff0d7526f9c0d27de	skill-artifact	agent/skills/scientific-skill-router.mjs	gpumd-native-input.json	0	0	0
+agent/builtin-skills/studio-md-workflow/references/gpumd-native-output.json	11494	git-blob:4b4b386d9cd67a4db7e4e88f9f2a615ac2eab195	skill-artifact	agent/skills/scientific-skill-router.mjs	gpumd-native-output.json	0	0	0
+agent/builtin-skills/studio-md-workflow/references/gpumd-pygas-recipe.md	4031	git-blob:e3ffb53a13693dd4cac96adb78b0eff3bd8692df	skill-prose	agent/skills/scientific-skill-router.mjs	Fixed NEP + serialized pyGAS bias + GPU-Sampling	0	30	14
+agent/builtin-skills/studio-md-workflow/references/gpumd.json	19814	git-blob:17b021379064c24ec65f48ae24aa777945080b9a	skill-artifact	agent/skills/scientific-skill-router.mjs	gpumd.json	0	0	0
+agent/builtin-skills/studio-md-workflow/references/pydyn.json	7253	git-blob:041197091e5fb4d0eab8911a8311f63d450ba141	skill-artifact	agent/skills/scientific-skill-router.mjs	pydyn.json	0	0	0
+agent/builtin-skills/studio-neb-workflow/SKILL.md	2303	git-blob:9a4e8d98026df5642770fb438e98f5e2e3a2fd4d	skill-prose	agent/skills/scientific-skill-router.mjs	Native NEB in AIMatterLab	6	21	1
+agent/builtin-skills/studio-neb-workflow/references/native-input.md	2741	git-blob:b1877f0cdbc2c20d21f4663547793f66f11d9a97	skill-prose	agent/skills/scientific-skill-router.mjs	Native GPU-Sampling NEB input review	0	12	8
+agent/builtin-skills/studio-neb-workflow/references/neb.json	5681	git-blob:e75d04d5df6f9c6896953ac81d6283655ae84abe	skill-artifact	agent/skills/scientific-skill-router.mjs	neb.json	0	0	0
+agent/builtin-skills/studio-opes-analysis/SKILL.md	1836	git-blob:f31bc3ce3a3783d95ed42dacc6c18277dc528841	skill-prose	agent/skills/scientific-skill-router.mjs	OPES analysis in AIMatterLab	4	16	3
+agent/builtin-skills/studio-opes-analysis/references/cli-contract.json	11819	git-blob:8ff18cefd24950efaf2600735f30a1ee2b95fb64	skill-artifact	agent/skills/scientific-skill-router.mjs	cli-contract.json	0	0	0
+agent/builtin-skills/studio-tool-discovery/SKILL.md	4873	git-blob:634ea2ec1dc4c90abe5eb23f60e8c03de9555e93	skill-prose	agent/skills/scientific-skill-router.mjs	Find a scientific tool	8	38	7
+agent/builtin-skills/studio-tool-discovery/references/hotham.md	16802	git-blob:edc20ca0deeed81ee0b9ad2c590fef4ce60d0bc5	skill-prose	agent/skills/scientific-skill-router.mjs	HotHam (Hot-Ham) on an AIMatterLab target	0	66	56
+agent/builtin-skills/studio-tool-onboarding/SKILL.md	4621	git-blob:6932854c6e4a9ec60a67e5a772a4583a3c040990	skill-prose	agent/skills/scientific-skill-router.mjs	Register a scientific tool definition	7	33	8
+agent/builtin-skills/studio-tool-onboarding/references/local-onboarding-template.md	2785	git-blob:184ecb068feb3c9a571d966cac1a518200bbd44a	skill-prose	agent/skills/scientific-skill-router.mjs	Save an L2 user-local tool definition	0	12	2
+agent/builtin-skills/studio-training-workflow/SKILL.md	3984	git-blob:5016e4e5e4a38071256a08150ca89f13e4678e68	skill-prose	agent/skills/scientific-skill-router.mjs	Training and evaluation in AIMatterLab	6	37	7
+agent/builtin-skills/studio-training-workflow/references/active_learning.json	6281	git-blob:d0f4865f2cd40b040850cdb2a70d132bd51dd4fb	skill-artifact	agent/skills/scientific-skill-router.mjs	active_learning.json	0	0	0
+agent/builtin-skills/studio-training-workflow/references/hotpp.json	10936	git-blob:aa21426d9d2ea93a74544e01dcad4984a7e4df98	skill-artifact	agent/skills/scientific-skill-router.mjs	hotpp.json	0	0	0
+agent/builtin-skills/studio-training-workflow/references/native_nep.json	8597	git-blob:af4728001b13a323492195d70c5786b983fa0a72	skill-artifact	agent/skills/scientific-skill-router.mjs	native_nep.json	0	0	0
+agent/builtin-skills/studio-training-workflow/references/torchnep.json	14891	git-blob:145c2744057d0d0fdaed4dec844a22f5a0a44431	skill-artifact	agent/skills/scientific-skill-router.mjs	torchnep.json	0	0	0
+agent/builtin-skills/studio-workflow-authoring/SKILL.md	2505	git-blob:ee34dfc9e99f0ad4676a9fc70680e1f11f249d7c	skill-prose	agent/skills/scientific-skill-router.mjs	Author scientific inputs in the current workflow	5	22	4
+agent/builtin-skills/studio-workflow-authoring/references/input-files.md	7973	git-blob:1102ae59d378ecc533112da6322c05a85340192b	skill-prose	agent/skills/scientific-skill-router.mjs	Files, assets and target APIs	0	54	23
+agent/builtin-skills/studio-workflow-authoring/references/pygas-graphs.md	4391	git-blob:50d7526b4547ff65fef974761cfe4db3f431daed	skill-prose	agent/skills/scientific-skill-router.mjs	Author a pyGAS graph	0	30	18
+agent/builtin-skills/studio-workflow-authoring/references/review-form.md	7028	git-blob:6f97fc9d8981d0a9e20f7eb406f2ae969fce7988	skill-prose	agent/skills/scientific-skill-router.mjs	Parameters, evidence and review	0	48	21
+agent/builtin-skills/studio-workflow-roadmap/SKILL.md	2893	git-blob:0f935811f49256cedd01be7b9fd478204695450d	skill-prose	agent/skills/scientific-skill-router.mjs	Plan from deliverables	6	27	3
+agent/builtin-skills/studio-workflow-roadmap/references/execution-receipts.md	4003	git-blob:da436ded978df0377c1a7219dd39debefcb03c73	skill-prose	agent/skills/scientific-skill-router.mjs	Review a graph and verify its receipts	0	24	11
+agent/builtin-skills/studio-workflow-roadmap/references/roadmap-contract.md	3271	git-blob:491fc513ffc1ff724c2b36df255d7e24128ede93	skill-prose	agent/skills/scientific-skill-router.mjs	Roadmap shape and example	0	15	3
+agent/context/AGENTS.md	4680	git-blob:02300fc4c8744a4df494095f84e9630b98712dc5	runtime-rule	agent/context/agent-settings.mjs#L21	AIMatterLab runtime	35	55	11
+agent/context/agent-settings.mjs	7630	git-blob:b6d1190021c8e365257ae73eb8077a697c8dedd6	prompt-bearing-source	agent/context/agent-settings.mjs	agent-settings.mjs	5	16	11
+agent/context/interaction-mode.mjs	5344	git-blob:7e89e981ed1b5a68fc3bdf7d96b78104a5323981	prompt-bearing-source	agent/context/interaction-mode.mjs	interaction-mode.mjs	7	35	15
+agent/context/private-task-context.mjs	2736	git-blob:a476a498db9d3047031c9695441fbf92090d9c66	prompt-bearing-source	agent/context/private-task-context.mjs	private-task-context.mjs	2	10	2
+agent/context/source-context.mjs	1397	git-blob:6359c830cb0b307755bd7ee2d8af086830db884b	prompt-bearing-source	agent/context/source-context.mjs	source-context.mjs	2	7	8
+agent/context/task-turn-context.mjs	8260	git-blob:fecefcad44b16f6c791ab3f42d4fbf1df3e66041	prompt-bearing-source	agent/context/task-turn-context.mjs	task-turn-context.mjs	7	47	8
+agent/context/user-interface-guide.json	1155436	git-blob:d11f69989dff487254a5cecb41c1badc949acbe9	generated-reference	scripts/fsm/user-interface-guide.mjs	user-interface-guide.json	0	0	0
+agent/context/user-interface-guide.mjs	13226	git-blob:b71241c836b0eaeac598d5ce000da493a619ed60	prompt-bearing-source	agent/context/user-interface-guide.mjs	user-interface-guide.mjs	0	5	1
+agent/providers/dsh-policy.mjs	14001	git-blob:90d3dedae00b2bf102589d9f932a46ef1e760ca5	prompt-bearing-source	agent/providers/dsh-policy.mjs	dsh-policy.mjs	2	3	3
+agent/sessions/conversation-title-reviews.mjs	6669	git-blob:093a5f40946466712e160b8b78ccdc885824decf	prompt-bearing-source	agent/sessions/conversation-title-reviews.mjs	conversation-title-reviews.mjs	2	11	0
+agent/sessions/resource-routing.mjs	20492	git-blob:4bbdee2b3e915cd547c9449de6e95cc67470ce7f	prompt-bearing-source	agent/sessions/resource-routing.mjs	resource-routing.mjs	6	43	11
+agent/sessions/scientific-turn.mjs	1423	git-blob:98cb43d5f612cce0fd4683f4cdc272ee55580de7	prompt-bearing-source	agent/sessions/scientific-turn.mjs	scientific-turn.mjs	0	0	0
+agent/sessions/terminal-turn.mjs	1875	git-blob:f55838f3490907dbc3937ed3a8cb0ae4cfe701f1	prompt-bearing-source	agent/sessions/terminal-turn.mjs	terminal-turn.mjs	2	6	5
+agent/sessions/turn-input-manifest.mjs	10433	git-blob:366057867a3593dbc158d4d6bd8e3de31bb5e358	prompt-bearing-source	agent/sessions/turn-input-manifest.mjs	turn-input-manifest.mjs	0	0	0
+agent/sessions/workflow-context.mjs	9517	git-blob:a831107c961fe94901206cd84c6b5ca104f49861	prompt-bearing-source	agent/sessions/workflow-context.mjs	workflow-context.mjs	0	0	0
+agent/skills/project-skills.mjs	18950	git-blob:9086c731adbde454060f81f14e94eabb1fa9d30e	prompt-bearing-source	agent/skills/project-skills.mjs	project-skills.mjs	0	0	0
+agent/skills/scientific-skill-map.json	30898	git-blob:6a794cb1fd1434700a7b83a3168f974ca2f589f3	routing-with-prose	agent/skills/scientific-skill-router.mjs	scientific-skill-map.json	0	22	17
+agent/skills/scientific-skill-router.mjs	13206	git-blob:d50274d162915b990521e946d545e486bc3619f8	prompt-bearing-source	agent/skills/scientific-skill-router.mjs	scientific-skill-router.mjs	0	4	0
+agent/skills/scientific-skills.mjs	7285	git-blob:273077148caf430597d3d2a2b0155aed424a9084	prompt-bearing-source	agent/skills/scientific-skills.mjs	scientific-skills.mjs	0	9	5
+agent/skills/selected-managed-guidance.mjs	10867	git-blob:e607ef568784f5bb67247e4847670fc8bc544a04	prompt-bearing-source	agent/skills/selected-managed-guidance.mjs	selected-managed-guidance.mjs	0	2	0
+agent/tools/tool-failure.mjs	15816	git-blob:0d520f15a7574a79bbac019f3759c92cb564b91d	prompt-bearing-source	agent/tools/tool-failure.mjs	tool-failure.mjs	0	46	31
+backend/main/compute/ssh-service-environment-guide.mjs	5398	git-blob:4e7ae6724eed8056df3583348fce3e1e7dee1b1a	prompt-bearing-source	backend/main/compute/ssh-service-environment-guide.mjs	ssh-service-environment-guide.mjs	0	1	1
+backend/worker/pyproject.toml	509	git-blob:35cec72fdc412e5bf830351f6b3c79a81e05807f	machine-rule	backend/worker/pyproject.toml	pyproject.toml	0	0	0
+backend/worker/requirements-test.txt	85	git-blob:d8b17482cb5e73118e568ae0438ccc600dc6509e	reference-doc	正文或链接	Scientific fixtures used by the Linux worker test suite.	0	0	1
+backend/worker/studio_worker/engine_contracts.json	17826	git-blob:48f1f5a568a75c3d3d6f7a901c619e89d9c662ad	machine-rule	backend/worker/studio_worker/engine_contracts.json	engine_contracts.json	0	0	0
+backend/worker/studio_worker/tool_package.schema.json	13055	git-blob:8b7f478f0e5780fb238a1719cd144211ca60d1d8	machine-rule	backend/worker/studio_worker/tool_package.schema.json	tool_package.schema.json	0	0	0
+backend/worker/tests/fixtures/pydyn_sampling_public_minimal/README.md	924	git-blob:a26b07c62b31a37f3bc8ae4796feeae0ff85b1f3	test-fixture	引用该夹具的测试	README.md	0	0	0
+build/workspace-installer.nsh	10821	git-blob:26a569a5f8d8d7df9ed8dec58e958c6b950944ac	machine-rule	build/workspace-installer.nsh	workspace-installer.nsh	0	0	0
+contracts/agent/cli-runtime-lock.json	12081	git-blob:74fed2d61b751f492c7f32a2c9ef1868f8f3ffb1	machine-rule	contracts/agent/cli-runtime-lock.json	cli-runtime-lock.json	0	0	0
+contracts/agent/codex-protocol-reference.json	2913	git-blob:e54798ff62b460245af44181d617f03312685c85	machine-rule	contracts/agent/codex-protocol-reference.json	codex-protocol-reference.json	0	0	0
+contracts/frontend/operation-edges.json	29336	git-blob:4b5c058d174fd95596393c68ebc5246f5231f0ff	machine-rule	contracts/frontend/operation-edges.json	operation-edges.json	0	0	0
+contracts/product.json	99	git-blob:7187563b104dd6c25b438edaddfea867b00f85bf	machine-rule	contracts/product.json	product.json	0	0	0
+contracts/tools/engine-contracts.json	17826	git-blob:48f1f5a568a75c3d3d6f7a901c619e89d9c662ad	machine-rule	contracts/tools/engine-contracts.json	engine-contracts.json	0	0	0
+contracts/tools/tool-package.schema.json	13055	git-blob:8b7f478f0e5780fb238a1719cd144211ca60d1d8	machine-rule	contracts/tools/tool-package.schema.json	tool-package.schema.json	0	0	0
+contracts/workflows/roadmap.schema.json	6168	git-blob:0e5a951109a7dfbe6991ec65b21cba53ea50e0ce	machine-rule	contracts/workflows/roadmap.schema.json	roadmap.schema.json	0	0	0
+contracts/workflows/task-draft.schema.json	2342	git-blob:d370617a38fb097d16785f7a65b539253ffa540a	machine-rule	contracts/workflows/task-draft.schema.json	task-draft.schema.json	0	0	0
+desktop/platform/codex-isolation.mjs	22374	git-blob:3c3a501959b30633ba5f18924a20eee08ef49a52	prompt-bearing-source	desktop/platform/codex-isolation.mjs	codex-isolation.mjs	2	8	3
+desktop/platform/codex-model-ceiling.mjs	5919	git-blob:941ec52a5d5b8a77eeb364d348236809a5f20644	machine-rule	desktop/platform/codex-model-ceiling.mjs	codex-model-ceiling.mjs	0	0	0
+desktop/platform/provider-runtime.mjs	3791	git-blob:96a304e64d9bb31d125e0ac90491b52b5c5b99bc	prompt-bearing-source	desktop/platform/provider-runtime.mjs	provider-runtime.mjs	0	0	0
+developer/README.md	16760	git-blob:85185c1a68bc8f69f5fc3264fe75fe2e08ccd815	developer-guide	AGENTS.md	AIMatterLab 开发者接入指南	0	96	34
+developer/frontend-state-machine.html	2580888	git-blob:b7e5161715de97e862cd865a68b3e47ff8433a72	generated-reference	scripts/fsm/build-canvas.mjs	frontend-state-machine.html	0	0	0
+developer/skills/studio-tool-integration.zip	157892	git-blob:ef29f51eca410752897dd18195ca9636fa9a12b1	skill-artifact	scripts/package-developer-kit.py	studio-tool-integration.zip	0	0	0
+developer/skills/studio-tool-integration/SKILL.md	17963	git-blob:ea02383be56f1af5fd2d5862ca235c5601741de7	skill-prose	scripts/package-developer-kit.py	AIMatterLab 工具接入	0	139	36
+developer/skills/studio-tool-integration/assets/snakemake-series/Snakefile	1033	git-blob:90945d20cf6f42644f35ed7628f9aa504e486399	skill-artifact	scripts/package-developer-kit.py	Snakefile	0	0	0
+developer/skills/studio-tool-integration/assets/snakemake-series/manual.md	2622	git-blob:3de5d6fdd50d5389c62adba2f4d17ad8b7d26aae	skill-prose	scripts/package-developer-kit.py	Snakemake series workflow	0	18	16
+developer/skills/studio-tool-integration/assets/snakemake-series/series.py	2597	git-blob:4cc0515194282feb64539c27074b48ee591022e2	skill-artifact	scripts/package-developer-kit.py	series.py	0	0	0
+developer/skills/studio-tool-integration/assets/worker-smoke.py	329	git-blob:a523b2d97a43a7f1f446e5373da689ada2b64cec	skill-artifact	scripts/package-developer-kit.py	worker-smoke.py	0	0	0
+developer/skills/studio-tool-integration/references/aimlab-tools.md	20540	git-blob:2171cb9d45e1dc041eb98d96cdec3c15e3b7663f	skill-prose	scripts/package-developer-kit.py	AimLab 内部工具（工具仓库内 `aimlab-tools/` 约定）	0	106	76
+developer/skills/studio-tool-integration/references/aimlab-tools.mjs	11092	git-blob:969f8d0c8c727ae4c7cef3ae1ec2551207b32baa	skill-artifact	scripts/package-developer-kit.py	aimlab-tools.mjs	0	0	0
+developer/skills/studio-tool-integration/references/deliverables.md	17976	git-blob:4f175653e8b1cd68e1cccf5b4584cbc455da887d	skill-prose	scripts/package-developer-kit.py	工具接入交付指南	0	128	53
+developer/skills/studio-tool-integration/references/engine-contracts.json	17826	git-blob:48f1f5a568a75c3d3d6f7a901c619e89d9c662ad	skill-artifact	scripts/package-developer-kit.py	engine-contracts.json	0	0	0
+developer/skills/studio-tool-integration/references/registration.md	12931	git-blob:1245f39426b103b0ccdf182b13b85230bcf0f2e2	skill-prose	scripts/package-developer-kit.py	tool.json v1：声明、注册与版本	3	104	50
+developer/skills/studio-tool-integration/references/runtime-composition.md	8369	git-blob:697d7307af9a17acaf70b113f5370a23c548e42b	skill-prose	scripts/package-developer-kit.py	联用接口与运行环境交付	0	63	21
+developer/skills/studio-tool-integration/references/tool-package.mjs	9751	git-blob:aeae01d58765d25591c1eaca3e14302a9caea6c7	skill-artifact	scripts/package-developer-kit.py	tool-package.mjs	0	0	0
+developer/skills/studio-tool-integration/references/tool-package.schema.json	13055	git-blob:8b7f478f0e5780fb238a1719cd144211ca60d1d8	skill-artifact	scripts/package-developer-kit.py	tool-package.schema.json	0	0	0
+developer/skills/studio-tool-integration/scripts/check-manifest.mjs	1120	git-blob:0c8f3badfd4539a3a89e3f7a7751c5560160470d	skill-artifact	scripts/package-developer-kit.py	check-manifest.mjs	0	0	0
+developer/skills/studio-tool-integration/scripts/create-cpu-reference.mjs	11303	git-blob:65ab57ad6983f0c7aad11c96d5a0d49c609f2131	skill-artifact	scripts/package-developer-kit.py	create-cpu-reference.mjs	0	0	0
+developer/skills/studio-tool-integration/scripts/create-snakemake-reference.mjs	5261	git-blob:2ee70d3c0f51b1ef2877d813daa7632f2cfe8bb1	skill-artifact	scripts/package-developer-kit.py	create-snakemake-reference.mjs	0	0	0
+developer/skills/studio-tool-integration/scripts/example-source.mjs	1028	git-blob:68530532bb36b72e7e019c8a0aba0f1541c6e3d4	skill-artifact	scripts/package-developer-kit.py	example-source.mjs	0	0	0
+docs/acceptance.md	7710	git-blob:3516190741e616f5ffb203b96af6ef545f90c0ba	reference-doc	正文或链接	v0.1.0 验收记录	0	46	36
+docs/aimlab-tools-internal.md	23045	git-blob:92081804defeca4fcb9a9cfebd92e183288d81c7	reference-doc	正文或链接	AimLab 内部工具声明与接入检查标准	0	118	56
+docs/aimlab-tools-validation-log.md	14229	git-blob:91014aaa7ba610b05c99735835d089a435e246dc	history-or-evidence	该报告或版本的原始记录	AimLab 内部工具开发环境接入验证记录	0	0	0
+docs/architecture-workflows.md	7322	git-blob:a13c5cf5418f0273f7b6038b1b242e6cd2b559a9	reference-doc	正文或链接	工具生态与任务关系	0	24	28
+docs/architecture.md	24297	git-blob:72170bed092d8d62e84b1509d8b12eddea466a66	reference-doc	正文或链接	AIMatterLab 代码架构	1	145	81
+docs/audit-20261017.md	6082	git-blob:87125fcebc64fb7bac262f827f01f9384a16b0a9	history-or-evidence	该报告或版本的原始记录	Studio 实现审查与三轮迭代（2026-10-17）	0	0	0
+docs/contracts.md	11880	git-blob:fdbdb40840526015df1ca6c6a2dc5a0d260c529e	reference-doc	正文或链接	任务与科学契约	0	88	42
+docs/design/brand/horizon-am/AIMatterLab-dark.ico	120254	git-blob:3729df1014b1fe3e04ff72ffd66768cb2628185d	document-artifact	相邻文档或生成入口	AIMatterLab-dark.ico	0	0	0
+docs/design/brand/horizon-am/AIMatterLab-icon-1024.png	38244	git-blob:e7ee3e287fc642798a430c4988472ac54ccd230b	document-artifact	相邻文档或生成入口	AIMatterLab-icon-1024.png	0	0	0
+docs/design/brand/horizon-am/AIMatterLab-icon-dark-1024.png	59777	git-blob:f46c7a0a86fa2bfdfaf928d3945d17474ae96003	document-artifact	相邻文档或生成入口	AIMatterLab-icon-dark-1024.png	0	0	0
+docs/design/brand/horizon-am/AIMatterLab-icon-dark-256.png	9592	git-blob:08ae808a12ab8e040ff80508605e4676cffd6850	document-artifact	相邻文档或生成入口	AIMatterLab-icon-dark-256.png	0	0	0
+docs/design/brand/horizon-am/AIMatterLab-icon-dark.svg	1480	git-blob:9aabcde49c363fb435f2f6f22995a205a16fd463	document-artifact	相邻文档或生成入口	AIMatterLab-icon-dark.svg	0	0	0
+docs/design/brand/horizon-am/AIMatterLab-icon-preview.png	26399	git-blob:7e25e30a03e004b80558afc56dd9400eeb4b866a	document-artifact	相邻文档或生成入口	AIMatterLab-icon-preview.png	0	0	0
+docs/design/brand/horizon-am/AIMatterLab-icon.svg	1402	git-blob:603fe2eedf0ca1adcc08915b9e12c78152c8bc1b	document-artifact	相邻文档或生成入口	AIMatterLab-icon.svg	0	0	0
+docs/design/brand/horizon-am/AIMatterLab-preview.png	53451	git-blob:a34c28294724e40bef91309c60afca1878b493eb	document-artifact	相邻文档或生成入口	AIMatterLab-preview.png	0	0	0
+docs/design/brand/horizon-am/AIMatterLab-publication-3200.png	59795	git-blob:184466190f5211db654e594af59806ccfa6d37f0	document-artifact	相邻文档或生成入口	AIMatterLab-publication-3200.png	0	0	0
+docs/design/brand/horizon-am/AIMatterLab-publication.svg	4013	git-blob:deee75cd48b448822a29cd350b782da8ea3e911c	document-artifact	相邻文档或生成入口	AIMatterLab-publication.svg	0	0	0
+docs/design/brand/horizon-am/AIMatterLab-transparent.png	49245	git-blob:298943ec702ded3215f8e095f976d3a396a0b3e8	document-artifact	相邻文档或生成入口	AIMatterLab-transparent.png	0	0	0
+docs/design/brand/horizon-am/AIMatterLab.ico	118171	git-blob:379a510ab0b5e744f6374f7593b7365e559dfd06	document-artifact	相邻文档或生成入口	AIMatterLab.ico	0	0	0
+docs/design/compute-connection-hil.md	13483	git-blob:7ac484359e803dabfc214f93c9f9748b1a5c97c0	reference-doc	正文或链接	算力连接与人在回路	0	90	51
+docs/design/interaction-design.md	15223	git-blob:42b405df431dec7d612c63b91703e340a4f1e519	reference-doc	正文或链接	AIMatterLab：以任务为中心的交互设计	0	100	73
+docs/development/EXTERNAL_PROVIDER_ACCEPTANCE.md	4274	git-blob:60304d8ff9384233d83020910682b6d6ba6a844c	reference-doc	正文或链接	外部服务商验收	0	29	19
+docs/development/README.md	10123	git-blob:bb20ee41f452abf011b12c5fd00f76c8d3bdadb1	development-rule	AGENTS.md	AIMatterLab 开发规范	15	89	3
+docs/development/ROADMAP.md	13980	git-blob:ed965e1d10db415ef17d649ab7faf75c14198006	reference-doc	正文或链接	开发状态与后续计划	0	88	55
+docs/development/agent-conversation-ux-roadmap.md	16403	git-blob:b9a09eedfa3ae5bf41da6a6be234e59e01acc9ce	reference-doc	正文或链接	AIMatterLab Agent 会话优化计划	0	67	54
+docs/development/agent-harness-0.2.15-plan.md	5330	git-blob:109bdf2acb0e4ecfd30833e1e6d7e29d3f9b3f33	history-or-evidence	该报告或版本的原始记录	0.2.15 科研任务规划与作业托管开发计划	0	0	0
+docs/development/architecture-review-0.2.0.md	9646	git-blob:7edbac679209b1aa77503761f7aa4a34ac2499cc	history-or-evidence	该报告或版本的原始记录	Gemini 架构建议与 AIMatterLab 0.2.0 源码核对	0	0	0
+docs/development/cluster-resource-workflows.md	16410	git-blob:3db825e3b861c099d16510b7887c0c477a20a14c	reference-doc	正文或链接	集群交接、工具配置与计算流程开发计划	0	104	54
+docs/development/developer-compute-access.md	1647	git-blob:56519633a349bb37734fd1aa81e5b5c817ea8cce	reference-doc	正文或链接	Agent 操作审批与集群工具测试	0	14	3
+docs/development/diagnostics-0.1.13.html	2596001	git-blob:c75f91a07ddb4a720895cd3a67d815b71c1ebf34	history-or-evidence	该报告或版本的原始记录	diagnostics-0.1.13.html	0	0	0
+docs/development/diagnostics-0.1.13.md	17340	git-blob:7e579f6adacb43ea02f2402e3841eb7e53bee03b	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.13 内置报错审计与改进清单	0	0	0
+docs/development/frontend-button-review-20261201.md	27339	git-blob:2a392e6ce4954c842d29ec74e7d637513403bb1c	history-or-evidence	该报告或版本的原始记录	AIMatterLab 前端按钮精简分析	0	0	0
+docs/development/frontend-copy-simplification.md	5404	git-blob:5c91f9e27a031cbbedafdba5cddfa7894f1cd9cc	reference-doc	正文或链接	前端常驻文案精简计划	0	36	16
+docs/development/frontend-design-review.md	10901	git-blob:963c15b76f052ef40e0d9f3f3c47b2205bd21665	reference-doc	正文或链接	桌面工作台前端设计评审与实施计划	0	46	65
+docs/development/frontend-improvement-plan.md	32755	git-blob:28066b3f0038f4cfd563e9dc90792388bfa53044	reference-doc	正文或链接	前端外观与交互改进计划	0	126	204
+docs/development/frontend-state-machine-0.2.17.html	2247355	git-blob:cc9cc3a495d03b7843e8b5ecb5af6d2a1a6d99ff	history-or-evidence	该报告或版本的原始记录	frontend-state-machine-0.2.17.html	0	0	0
+docs/development/frontend-state-machine-20261201.html	1958705	git-blob:856557019269aeded79e4c92af286749f4d4da47	history-or-evidence	该报告或版本的原始记录	frontend-state-machine-20261201.html	0	0	0
+docs/development/historical-bug-property-coverage.md	133312	git-blob:f93efd4a50271c897f3ec3b770cce4a20d00fae7	history-or-evidence	该报告或版本的原始记录	历史缺陷属性测试	0	0	0
+docs/development/implicit-invariants/README.md	9340	git-blob:312f3e228c013053f608d33a69287a90d28211a6	history-or-evidence	该报告或版本的原始记录	AIMatterLab 隐式不变量清单	0	0	0
+docs/development/implicit-invariants/agent-verification.md	28765	git-blob:88cc548cc73dbeb992e945d65335a7c6821535e5	history-or-evidence	该报告或版本的原始记录	Agent 隐式不变量核验	0	0	0
+docs/development/implicit-invariants/agent.md	77699	git-blob:37f74bf4f08b8bc4ff2aa063a30f770fd2987a7b	history-or-evidence	该报告或版本的原始记录	Agent、服务商与机器工具的隐式不变量清单	0	0	0
+docs/development/implicit-invariants/frontend-verification.md	63330	git-blob:a2c6c90b3841d0d7c750d8005ffe2a465b853833	history-or-evidence	该报告或版本的原始记录	前端隐式不变量补查与证明	0	0	0
+docs/development/implicit-invariants/frontend.md	55486	git-blob:cb586c2a8885606fa73ee8ce439f1b4106d100b6	history-or-evidence	该报告或版本的原始记录	AIMatterLab 前端隐式不变量	0	0	0
+docs/development/implicit-invariants/main-verification.md	55062	git-blob:838c3059cebb5a87e6eb95564cfed7630085cf0f	history-or-evidence	该报告或版本的原始记录	桌面主进程、计算入口和更新的证明与反例	0	0	0
+docs/development/implicit-invariants/main.md	62499	git-blob:a66f85cabe9bf6e70605ec0c20dc7f8250721879	history-or-evidence	该报告或版本的原始记录	桌面主进程、计算传输、工作区与发行	0	0	0
+docs/development/implicit-invariants/round34-functions.md	25500	git-blob:c0a8d355f1a391e55c498dd975a73d5e4b8e4c6e	history-or-evidence	该报告或版本的原始记录	本轮函数补查、证明与反例	0	0	0
+docs/development/implicit-invariants/round34.md	9582	git-blob:4f7a2be23f516e25e867bb0df05cd720e981983c	history-or-evidence	该报告或版本的原始记录	规格缺陷修复与回归验收	0	0	0
+docs/development/implicit-invariants/round35.md	10704	git-blob:174998d95716ee8a95144c85a5855fc7ede85dfa	history-or-evidence	该报告或版本的原始记录	后续规格缺陷修复与证明	0	0	0
+docs/development/implicit-invariants/worker-verification.md	35147	git-blob:2da470fd46ab33269f72b53acd6d4e6f0412af28	history-or-evidence	该报告或版本的原始记录	Worker 不变量证明与补查	0	0	0
+docs/development/implicit-invariants/worker.md	75941	git-blob:8de321a04b9ef9d29a162ec229eee16cb59721b6	history-or-evidence	该报告或版本的原始记录	Worker 隐式不变量清单	0	0	0
+docs/development/interaction-integration-spec-audit.md	9386	git-blob:5eab21297ec3a6ff94f283f7083b20a395b4ecb3	reference-doc	正文或链接	AIMatterLab 交互集成规格与研发流程审计	0	36	22
+docs/development/pr7-0.2.17-integration.md	3455	git-blob:fedfb53fee525a3f6d10f0d66a92eac0139ea4cc	history-or-evidence	该报告或版本的原始记录	PR #7 与 0.2.17 的 SSH 作业交接	0	0	0
+docs/development/pr8-0.2.17-integration.md	10484	git-blob:66a3a8292e63de2c243a5c13a4300450bb72189b	history-or-evidence	该报告或版本的原始记录	PR #8 与 AIMatterLab 0.2.17 合并决策	0	0	0
+docs/development/product-naming.md	2819	git-blob:ff7ab6e5337d386cd6f51536dd3c21ff155d78f1	reference-doc	正文或链接	AIMatterLab naming and upgrade compatibility	0	9	18
+docs/development/repository-reorganization.md	20787	git-blob:26fc9bf11a5103e48ad664473ccf0424e6e348f7	reference-doc	正文或链接	AIMatterLab 仓库代码重组方案	0	89	62
+docs/development/review-implementation-plan.md	6037	git-blob:b6a7df8996da5a4cb0cddb484dd849723d74be73	reference-doc	正文或链接	全量代码复审实施与验收	0	44	19
+docs/development/shared-terminal.md	16312	git-blob:aea25369da4bba96445e49500289c04b57cf54b2	reference-doc	正文或链接	共享终端与 SSH 入口	0	112	75
+docs/development/skills/studio-development-loop/SKILL.md	4879	git-blob:3afd57dfbcf2cf53f5845e41afa6ff069db66841	skill-prose	AGENTS.md	AIMatterLab A/B/C development review	11	45	3
+docs/development/skills/studio-development-loop/references/runbook.md	25814	git-blob:a8100af03bb0398ad2ea6c1728694b1ee32d55ff	skill-prose	AGENTS.md	AIMatterLab development evidence loop	0	169	80
+docs/development/software-spec-invariants.md	124640	git-blob:42f4b687d4da4904c843144dd0d4bb8f93440b8b	history-or-evidence	该报告或版本的原始记录	软件规范中的不变量与反例	0	0	0
+docs/development/spec-review-0.2.15.md	13455	git-blob:c0578e5028dcf9a34c4a59b791516ae22c1b397f	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.15 规格漂移审核表	0	0	0
+docs/development/ssh-login-authentication.md	5642	git-blob:b1ad7454de76a09ae7d7ae7a1535b4dce3315338	reference-doc	正文或链接	Ordinary SSH login authentication	0	20	37
+docs/development/ssh-service-delta-validation.md	6434	git-blob:111813e3e4dedff46c41a0f107077084a3d200ea	reference-doc	正文或链接	SSH service source deltas and remembered locations	0	21	53
+docs/development/tool-dependency-groups.md	10896	git-blob:9d0e44073d7d1ea8c7e9a1c72ea89360c5febd81	reference-doc	正文或链接	工具依赖组与环境配置覆盖审查	0	62	23
+docs/development/windows-startup-diagnostics.md	7496	git-blob:9d958a647ff2bd7578e776d6b79c78b429863f41	reference-doc	正文或链接	Windows 原生启动异常与启动边界	0	53	17
+docs/development/windows-update-release.md	9153	git-blob:c80846ea63ef6eb7e3886edbacce5165ac303fe9	development-runbook	AGENTS.md	发布 Windows 工作区增量更新	9	81	0
+docs/development/workflow-io-roadmap.md	8526	git-blob:f17cc44d606d1464a77dcf8ba47bca0bf239d42f	reference-doc	正文或链接	从用户要取得的产物规划计算流程	0	53	23
+docs/iterations/v0.17-final.md	4514	git-blob:2032293842e9341203e986acaa5605e90a1df34e	history-or-evidence	该报告或版本的原始记录	最终追加验收	0	0	0
+docs/iterations/v0.17-joint.md	2898	git-blob:f8a57ae76c88a40b62841b0697314c2420278b3d	history-or-evidence	该报告或版本的原始记录	联合界面评审与最终追加验收	0	0	0
+docs/iterations/v0.17-round1.md	6218	git-blob:4cbc939b73a611c09e6f18a4540859c56dabf4bd	history-or-evidence	该报告或版本的原始记录	Round 1 · 项目与真实输入作者链路	0	0	0
+docs/iterations/v0.17-round2.md	4490	git-blob:0f21b2333aa80fb9f0ecec84bab8f3cd353347f5	history-or-evidence	该报告或版本的原始记录	Round 2 · 可移植输入、手工编辑与复核导航	0	0	0
+docs/iterations/v0.17-round3.md	3487	git-blob:26468216eae487e7d8585f5b15d0eb8df139059f	history-or-evidence	该报告或版本的原始记录	Round 3 · 复用环境安装审计与提交预览归属	0	0	0
+docs/network-and-electron-install.md	6342	git-blob:19e780dbb63573ef2ffc5360298ea9f3aed95c3a	reference-doc	正文或链接	安装与运行时代理、Electron 下载	0	31	31
+docs/one-prompt-install.md	14078	git-blob:c68b408591984fdd9b27e627ce4a06c81d8b2be7	reference-doc	正文或链接	AIMatterLab 0.3.1 单 prompt 安装	0	93	61
+docs/portable-skills.md	6423	git-blob:b4a37f3767b26012a31804240d52bb1e66bf7305	reference-doc	正文或链接	可迁移 skill 与本机配置	0	43	21
+docs/project-skill-workspace.md	8020	git-blob:6935746812276af3185f1465597e34ee934a38a9	reference-doc	正文或链接	Agent 本地技能工作区	0	53	26
+docs/releases/README.md	1589	git-blob:5ebbe178f723caeb795e11cb8266c4061de0e9a0	history-or-evidence	该报告或版本的原始记录	发布与验证记录	0	0	0
+docs/releases/aimatterlab-0.1.0.md	8641	git-blob:909451a36ba36446f68442d896bf645087d33218	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.0	0	0	0
+docs/releases/aimatterlab-0.1.1.md	8139	git-blob:c51c653ec95d622bec7813ab69b9c186b3c6bcfc	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.1 验收记录	0	0	0
+docs/releases/aimatterlab-0.1.10.md	8579	git-blob:ea9faa12303af9e22135f8eedbe57ca24e8833e2	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.10（未发布）	0	0	0
+docs/releases/aimatterlab-0.1.11.md	3335	git-blob:efd0a057f63e5aea9896a4e96bc6db67895f6536	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.11	0	0	0
+docs/releases/aimatterlab-0.1.12.md	3768	git-blob:547181e651bba5cba55928aa09368b7bb6fc22a4	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.12	0	0	0
+docs/releases/aimatterlab-0.1.13-diagnostics.md	3727	git-blob:9d95c97fe3cf5119a8d061b1e75d15363fa5a2e2	history-or-evidence	该报告或版本的原始记录	0.1.13 之后的内置诊断修订	0	0	0
+docs/releases/aimatterlab-0.1.13.md	5717	git-blob:a56d7b0dd7b195a9f54ef91bf725937bff14a187	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.13	0	0	0
+docs/releases/aimatterlab-0.1.14.md	3151	git-blob:618faabd273c551b92935fcc780b1079aed324c2	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.14	0	0	0
+docs/releases/aimatterlab-0.1.15.md	4295	git-blob:fb9f79bde07473f2c089f540f3bc39d8371adb12	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.15	0	0	0
+docs/releases/aimatterlab-0.1.16.md	5447	git-blob:bc76252bb9777a71e1fafdbc4915c28c4147abbb	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.16	0	0	0
+docs/releases/aimatterlab-0.1.17.md	2988	git-blob:2cccd2ce11df191101469f898d5a22cd5263f286	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.17	0	0	0
+docs/releases/aimatterlab-0.1.18.md	2273	git-blob:e828efe53c18f8a75cdef04af12f0eefe93606a4	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.18	0	0	0
+docs/releases/aimatterlab-0.1.19.md	2132	git-blob:d873cf8c65e736ad183195231504bb57c6ed52b6	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.19	0	0	0
+docs/releases/aimatterlab-0.1.2.md	2585	git-blob:12d0485f2802029d835486e3ce9d4f5b886f559d	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.2 开发版验收	0	0	0
+docs/releases/aimatterlab-0.1.20.md	4944	git-blob:31fa9ac524f7bb10dfb5cf82497f1601b565a223	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.20	0	0	0
+docs/releases/aimatterlab-0.1.21.md	3509	git-blob:762f21515a96aeeb79b2426172e2e23dd17411f6	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.21	0	0	0
+docs/releases/aimatterlab-0.1.22.md	2779	git-blob:4d93c4fffbcfe927942fa15eb6c10ff49db8dc33	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.22	0	0	0
+docs/releases/aimatterlab-0.1.23.md	3941	git-blob:369b73d011bc2c0ae477cce09f6c39d293d78aa0	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.23	0	0	0
+docs/releases/aimatterlab-0.1.24.md	4767	git-blob:8ac3b82f9f1e44697f49f3ede20f0a5b3d0a7851	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.24	0	0	0
+docs/releases/aimatterlab-0.1.25.md	9721	git-blob:ff699ecb981070fb1a02bc677a3632930f8a5f44	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.25	0	0	0
+docs/releases/aimatterlab-0.1.26.md	6966	git-blob:7ce808a67b706baf9acc90b48644679822b93a82	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.26	0	0	0
+docs/releases/aimatterlab-0.1.27.md	4857	git-blob:9a138a100bffdce15d4e2b6e2e6ebdabf1002686	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.27 本地测试版	0	0	0
+docs/releases/aimatterlab-0.1.28.md	4454	git-blob:69c04e484e0220891676f778088300f25025fba1	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.28 本地测试版	0	0	0
+docs/releases/aimatterlab-0.1.29.md	4619	git-blob:5354ebaa4f5115a8f8c01d88c21714f630e75d75	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.29 Windows 本地测试版	0	0	0
+docs/releases/aimatterlab-0.1.3.md	1681	git-blob:331e53f410c5fb287162829086df2c0bfff65d95	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.3 开发版验收	0	0	0
+docs/releases/aimatterlab-0.1.30.md	6092	git-blob:3d0d5192da6f79ac26d51257fd1167953a353e80	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.30	0	0	0
+docs/releases/aimatterlab-0.1.31.md	35510	git-blob:56bc3494d68c8cae5582f3e1c6e190aa89b53729	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.31 源码验收	0	0	0
+docs/releases/aimatterlab-0.1.4.md	8598	git-blob:608e5b0e1936ed6755b5b8fd6ed910054472d65b	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.4 验收记录	0	0	0
+docs/releases/aimatterlab-0.1.5.md	5034	git-blob:49b4f2459ae3fd66c6697d411c712c9c779af190	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.5 合并与验证记录	0	0	0
+docs/releases/aimatterlab-0.1.6.md	3237	git-blob:ab78bac8ac9505af65415750bf49c632c3e05d65	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.6	0	0	0
+docs/releases/aimatterlab-0.1.7.md	3850	git-blob:e9d92c9a215d58412b3b5642023ae9d5bf0e9617	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.7	0	0	0
+docs/releases/aimatterlab-0.1.8.md	4126	git-blob:cc05058ed1e9df7488678e4724a5f1cceec8aa3f	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.8	0	0	0
+docs/releases/aimatterlab-0.1.9.md	2982	git-blob:2c45285b5be780481f357abbe283995d5e1a393f	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.1.9	0	0	0
+docs/releases/aimatterlab-0.2.0.md	9020	git-blob:452826011aabef237dac73545fdbabd9e0571c64	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.0 开发与验收记录	0	0	0
+docs/releases/aimatterlab-0.2.1.md	3533	git-blob:98113a0b853e0c7fadd9b8df995c34eb54d46e43	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.1 源码合并与验收	0	0	0
+docs/releases/aimatterlab-0.2.10.md	9133	git-blob:4d1fc302d3eb5018c9b650007e149aa3170ee424	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.10	0	0	0
+docs/releases/aimatterlab-0.2.11.md	6215	git-blob:ff4eb81eb2a515b4ea3b51649bfe3334248c0c18	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.11	0	0	0
+docs/releases/aimatterlab-0.2.12.md	5689	git-blob:f1d5eed4d60e9395d32f6337275bf2d1473a40e8	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.12	0	0	0
+docs/releases/aimatterlab-0.2.13.md	3853	git-blob:8215f4fe83763c4fdab12f8ab112db4b1735613d	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.13 发布与验证	0	0	0
+docs/releases/aimatterlab-0.2.14.md	5301	git-blob:7bcde0287d30c3e99600b502969d53a0b61e8a11	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.14 发布与验证	0	0	0
+docs/releases/aimatterlab-0.2.15.md	34707	git-blob:e14fc7f060ec03d71ffbf22d142ff1d78132fdae	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.15	0	0	0
+docs/releases/aimatterlab-0.2.16.md	21140	git-blob:f48b3b3c3ea77d7e8aaab7f70a9f3b566a2cc62b	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.16	0	0	0
+docs/releases/aimatterlab-0.2.17.md	24653	git-blob:34d56cbb77a85acb95c0f85c59d88da28d873565	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.17	0	0	0
+docs/releases/aimatterlab-0.2.18.md	5518	git-blob:12002bb41fbf2ebd610980426ae48396b70ccde2	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.18 发布与验证	0	0	0
+docs/releases/aimatterlab-0.2.19.md	16697	git-blob:17f3f3be1b07eea107d9dc9f85f4cbae661ddf11	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.19 源码发布与验证	0	0	0
+docs/releases/aimatterlab-0.2.2.md	9952	git-blob:f1fcd7a07b034398b052f329d376de51e656b75d	history-or-evidence	该报告或版本的原始记录	0.2.2 源码标签与第三轮前端验收	0	0	0
+docs/releases/aimatterlab-0.2.20.md	5197	git-blob:74daa18811cf2b0955d746c0d593789e65aeb998	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.20 发布与验证	0	0	0
+docs/releases/aimatterlab-0.2.3.md	4638	git-blob:bacac3d7cb884db64a305729850f98e818906e9f	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.3 变更与验证记录	0	0	0
+docs/releases/aimatterlab-0.2.4.md	2457	git-blob:1fcb0802a9d743b2cd0b44093e34a8b622d65104	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.4	0	0	0
+docs/releases/aimatterlab-0.2.5.md	1940	git-blob:0138f24c330a76799514b3f9cd02762cedb22a79	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.5	0	0	0
+docs/releases/aimatterlab-0.2.6.md	5849	git-blob:a435d226a2a99a04e6bb9ba1b31a714408302a68	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.6	0	0	0
+docs/releases/aimatterlab-0.2.7.md	3327	git-blob:090420e851256076cb605c17f23463f88020b1a7	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.7	0	0	0
+docs/releases/aimatterlab-0.2.8.md	17653	git-blob:3c3fe55bc8dd1c44075a6ab1e39bfe0e40a78311	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.8	0	0	0
+docs/releases/aimatterlab-0.2.9.md	8237	git-blob:c7e27e1876174eaaaf931bff3aebca6d334cffce	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.2.9	0	0	0
+docs/releases/aimatterlab-0.3.0.md	5132	git-blob:8c702647095bf357a505234b93ec448051f0e0f5	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.3.0 发布与验证	0	0	0
+docs/releases/aimatterlab-0.3.1.md	5189	git-blob:7bfb2d6c7baf710a24f66796adef3d4519604b23	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.3.1 发布与验证	0	0	0
+docs/releases/aimatterlab-0.3.2.md	5810	git-blob:42a68c70d40627aa759a86b913f7529667f2448e	history-or-evidence	该报告或版本的原始记录	AIMatterLab 0.3.2 发布与验证	0	0	0
+docs/releases/aimatterlab-base-workspace.md	3033	git-blob:e825f8efe035299ececad83afed7acbd3e5cf993	history-or-evidence	该报告或版本的原始记录	集群基础工作区设置验证	0	0	0
+docs/releases/aimatterlab-builtin-skills-unreleased.md	12347	git-blob:ea0a7659a7c3e278dabf8b64d14703d2be2bc13b	history-or-evidence	该报告或版本的原始记录	AIMatterLab 内置技能同步核对（待发布）	0	0	0
+docs/releases/aimatterlab-chat-turn-followups-unreleased.md	2931	git-blob:48b693b4c2b3f791878f6ef0464923e5b0f5868b	history-or-evidence	该报告或版本的原始记录	会话排队、引导与中断续发	0	0	0
+docs/releases/aimatterlab-chat-workspace-unreleased.md	7657	git-blob:bbfd651448b6deec49083a1ceef5effbbe6f08c3	history-or-evidence	该报告或版本的原始记录	Agent 会话工作区与附件验收	0	0	0
+docs/releases/aimatterlab-cluster-workflows-unreleased.md	5632	git-blob:062d4def7d8cdeeb6873eea4b16c2e4fa8e0b4e2	history-or-evidence	该报告或版本的原始记录	集群工作区、工具与流程验收	0	0	0
+docs/releases/aimatterlab-conversation-titles-unreleased.md	1501	git-blob:3d5ffe7e83076496dbfa130d0a83bb6e13573797	history-or-evidence	该报告或版本的原始记录	会话标题随讨论更新	0	0	0
+docs/releases/aimatterlab-external-input-copies.md	2546	git-blob:4d60318b26633ad66aef94b6cdd5ccb853bc2bef	history-or-evidence	该报告或版本的原始记录	集群工作区外输入复制验证	0	0	0
+docs/releases/aimatterlab-setup-guide-unreleased.md	5214	git-blob:5e382c07181efd525a2de266b9a7fd264e0c229a	history-or-evidence	该报告或版本的原始记录	AIMatterLab 首次启动与新手引导	0	0	0
+docs/releases/aimatterlab-spec-audit-unreleased.md	9729	git-blob:f623d24d3f97cce1d521f86714e959f43ee37b66	history-or-evidence	该报告或版本的原始记录	AIMatterLab 五方面设计审查	0	0	0
+docs/releases/aimatterlab-ssh-handoff-unreleased.md	3033	git-blob:566d7af5eb4cc3ac769213d0ea55de52d759cce6	history-or-evidence	该报告或版本的原始记录	SSH 终端交接修复	0	0	0
+docs/releases/aimatterlab-ssh-multilogin-unreleased.md	2754	git-blob:17930595ca9ca28a6504f0fd7062a8b45c43e405	history-or-evidence	该报告或版本的原始记录	交互式 SSH 登录开发验收	0	0	0
+docs/releases/aimatterlab-verified-performance-integration.md	3139	git-blob:90d9862e4bcebb8e555f750534a76c1c12fe2503	history-or-evidence	该报告或版本的原始记录	verified-performance 合入复验	0	0	0
+docs/releases/aimatterlab-verified-performance-round10.md	6292	git-blob:09262ca8ef0c65ed04b73b617d187413208a3306	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第十轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round11.md	5813	git-blob:7ccc2bf6126bc3febbaaa7bf32c99667e568662f	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第十一轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round12.md	6293	git-blob:02fb346d3a04b020ed228e5f27ba51118ce364db	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第十二轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round13.md	6086	git-blob:5a6670c131277bf3ad18052f4a2032c1f394bc42	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第十三轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round14.md	5180	git-blob:c41c849df272ea768a49544b00650f9c928976e3	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第十四轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round15.md	4704	git-blob:a68d5a05763ad05993c28d841de2a283f3e263af	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第十五轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round16.md	5352	git-blob:bc32264f08c259e96f443dbf8f50c615b1f83358	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第十六轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round17.md	5859	git-blob:56b9003642e2b071d0eec00f3a1ef858e299bf1f	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第十七轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round18.md	5669	git-blob:c7f54fa3166cf355de0c04b3e871ac5ae88e1d96	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第十八轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round19.md	5929	git-blob:2bb21fe24fbd730d136dcfbd7f4f9450ea94a3e6	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第十九轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round2.md	5597	git-blob:a26f46439ed4b882da96e68e2669cfe5ef277e68	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第二轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round20.md	6035	git-blob:15d5e826ae8763bca665034e35271323545cf610	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第二十轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round21.md	7145	git-blob:797d5543b703c0c402856a09edf91020da535407	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第二十一轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round22.md	7235	git-blob:a7c741c94ff29bdb22452cdb3a7a1686d2814d99	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第二十二轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round23.md	7449	git-blob:3979184b32ba6f8dabed4debcfc2936f879904a2	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第二十三轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round24.md	7076	git-blob:2e245073a43b8b3dbf721523f6a96f295f79efb5	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第二十四轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round25.md	9010	git-blob:b842d9e6dfd948bbf7494d8801f920ad2a6be35a	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第二十五轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round26.md	8686	git-blob:bdda6d000a12593028b2ac209fdcc623b7132d8b	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第二十六轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round27.md	8986	git-blob:3394fb0035eb283cf3286ddf3ac5a140aa1d458f	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第二十七轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round28.md	8269	git-blob:29dd7e9b0674bff54530ea77ed81a5fe3f3e8a9b	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第二十八轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round29.md	7658	git-blob:2179d7f92866253453b7b1169185f8d2a7081f45	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第二十九轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round3.md	7867	git-blob:eea15e7be4f3dfc1191bf492dd5d31578babeaf0	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第三轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round30.md	6791	git-blob:5000bc074aff1685fa5b1df8f74956b7c7b16c37	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第三十轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round31.md	7673	git-blob:82eac743cd9ee1875bafd3c591a659c6bf76aa2d	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第三十一轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round32.md	8834	git-blob:1005a2edad4e7a2eae8c159974e6a126c612e323	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第三十二轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round33.md	9143	git-blob:ddb10243d97e3678c1fff6e5d23b012fb27ea8ed	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第三十三轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round4.md	6029	git-blob:dc0a8bcb58b67855a0b0a790200be7b4580014af	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第四轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round5.md	6631	git-blob:dd0710360f69499e00a1f72072610893bbd1b70c	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第五轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round6.md	5608	git-blob:74ec256a16241c8b333be7c94a088278b1bc8ccf	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第六轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round7.md	6372	git-blob:9c8f2b8ba26699ccf5fa3d8da55416b785ab57cd	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第七轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round8.md	6509	git-blob:12573787c13dbf0ca98c20bace1626f4b364594f	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第八轮	0	0	0
+docs/releases/aimatterlab-verified-performance-round9.md	6270	git-blob:6e2efe38076b62cb2bbc8d78b5149a2bd99c2bc7	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证第九轮	0	0	0
+docs/releases/aimatterlab-verified-performance-unreleased.md	8930	git-blob:21c2e1ad993a258cc5774102adfa97e60e6d46a4	history-or-evidence	该报告或版本的原始记录	独立性能与规格验证分支	0	0	0
+docs/releases/aimatterlab-workflow-repairs-unreleased.md	9242	git-blob:a3b53ef7e267a99b73b2ca25d2141590502eced1	history-or-evidence	该报告或版本的原始记录	集群草稿、会话历史、复现包与技能一致性	0	0	0
+docs/releases/v0.10.md	4670	git-blob:36096cf1179972422fa597d994a40b0d3766837c	history-or-evidence	该报告或版本的原始记录	v0.10.0 · DeepSeek API 接入	0	0	0
+docs/releases/v0.11.md	2310	git-blob:47ea57cd6ea150088e0ae85daee35812aae00a1b	history-or-evidence	该报告或版本的原始记录	v0.11.0 · 第一轮：科学流程与部署分离	0	0	0
+docs/releases/v0.12.md	2965	git-blob:da5be091f939fe9f3c149dc27ef886bdb89de798	history-or-evidence	该报告或版本的原始记录	v0.12.0 · 第二轮：真实提交、输入复核与结果回收	0	0	0
+docs/releases/v0.13.1.md	6079	git-blob:fbe4483529cdef15dda8a6248957a0f293815a34	history-or-evidence	该报告或版本的原始记录	v0.13.1 · 实际集群验收与预检修复	0	0	0
+docs/releases/v0.13.md	5165	git-blob:e0a3e1cb3f7753d709d4f4a29496505557c847d5	history-or-evidence	该报告或版本的原始记录	v0.13.0 · 第三轮：可迁移 skill 与服务商上下文	0	0	0
+docs/releases/v0.14.md	2696	git-blob:e862300f3233094ffd8f1d3ccd31bbb95fc01fb3	history-or-evidence	该报告或版本的原始记录	v0.14.0 · 第一轮：本地源码、ASE 与原生 NEB	0	0	0
+docs/releases/v0.15.md	3963	git-blob:5f328967e3c8e45aba22b80307482698b2eabeaf	history-or-evidence	该报告或版本的原始记录	v0.15.0 · 第二轮：结构数据库、参数建议和工具链接诊断	0	0	0
+docs/releases/v0.16.md	4280	git-blob:fe2a52839f02718a8666500c552eb9cf10039ee4	history-or-evidence	该报告或版本的原始记录	v0.16.0 · 会话删除、分层参数和自动 pyGAS 技能	0	0	0
+docs/releases/v0.17.md	5524	git-blob:58aba14bde13bd643e3aea11d876c047ed958b48	history-or-evidence	该报告或版本的原始记录	v0.17.0 · 可靠流程编写与全流程回归	0	0	0
+docs/releases/v0.18.1.md	7072	git-blob:8cbf91f09003e2e939ce8c70b64fc7626f52025a	history-or-evidence	该报告或版本的原始记录	v0.18.1 · 第一轮：入口、默认值与工具反馈	0	0	0
+docs/releases/v0.18.2.md	8807	git-blob:1f1e21a51815c322fb2e57cf913c2a49d544611a	history-or-evidence	该报告或版本的原始记录	v0.18.2 · 第二轮：围绕会话、流程与任务的工作区	0	0	0
+docs/releases/v0.18.3.md	5769	git-blob:96a604cd51aec003bd9516b1fe1d69a1fbc375e4	history-or-evidence	该报告或版本的原始记录	v0.18.3 · Codex 空会话恢复	0	0	0
+docs/releases/v0.18.4.md	6772	git-blob:c2825de7d0790e51e924bd8a0948ec4433da58dc	history-or-evidence	该报告或版本的原始记录	v0.18.4 · 已安装算力的发现、登记与配置交接	0	0	0
+docs/releases/v0.18.5.md	5909	git-blob:41388ba2048592b68e9e9752c33d71a271511c36	history-or-evidence	该报告或版本的原始记录	v0.18.5 · 草稿工作区与计算项目的部署衔接	0	0	0
+docs/releases/v0.18.6.md	7289	git-blob:ad97de2c21af04c59224939fa67a9e8f1c28b5ba	history-or-evidence	该报告或版本的原始记录	v0.18.6 · 流程自己的部署与恢复	0	0	0
+docs/releases/v0.18.7.md	9147	git-blob:d491d532847d04f269bf85560665b90fc54159cb	history-or-evidence	该报告或版本的原始记录	v0.18.7 · 应用账号、流程恢复与文件工作区	0	0	0
+docs/releases/v0.18.8.md	6974	git-blob:791886966a10ec015e685cf9aa3cabf0dd96ee56	history-or-evidence	该报告或版本的原始记录	v0.18.8 · 会话导航、可调工作区与紧凑流程	0	0	0
+docs/releases/v0.18.9.md	158215	git-blob:2304de38fc215ff9fc1afea86556efc1cda2a78e	history-or-evidence	该报告或版本的原始记录	v0.18.9 开发记录（未发布）	0	0	0
+docs/releases/v0.18.md	7932	git-blob:4b5e471042cc38705f4e73f46721fae6ea951115	history-or-evidence	该报告或版本的原始记录	v0.18.0 · 五轮交互与科学流程改进	0	0	0
+docs/releases/v0.2.md	4420	git-blob:9b87ad46b1cb394454bcc82283e0dea20c280fd3	history-or-evidence	该报告或版本的原始记录	v0.2：对话、审阅和设置改进	0	0	0
+docs/releases/v0.3.md	3944	git-blob:fd0635819487d851bd158de2b28d4df281826046	history-or-evidence	该报告或版本的原始记录	v0.3：服务商登录、任务工具双视角与布局	0	0	0
+docs/releases/v0.4.md	3642	git-blob:36e43ccf15d0417952148d49dcbdc67462b02d65	history-or-evidence	该报告或版本的原始记录	v0.4：字号、登录、中央任务与 SSH 集群	0	0	0
+docs/releases/v0.5.1.md	6624	git-blob:0520fbf72dd5b2c272604bcdc44bdbed1e8dac8c	history-or-evidence	该报告或版本的原始记录	v0.5.1：前端正确性与交互修复	0	0	0
+docs/releases/v0.5.md	3379	git-blob:ff84ae2c48cd5f854d6a54207da55dce240e05e9	history-or-evidence	该报告或版本的原始记录	v0.5：规划开关、SSH 用户名与 One-prompt 安装	0	0	0
+docs/releases/v0.6.1.md	3927	git-blob:f1d8c4c6716233a58315b6b8771a90fc27fb415c	history-or-evidence	该报告或版本的原始记录	v0.6.1：启动白屏修复与开发期数据约定	0	0	0
+docs/releases/v0.6.md	6133	git-blob:d5fa66db56bd5ca02a33148791d79a34141ab253	history-or-evidence	该报告或版本的原始记录	v0.6.0：会话拥有流程与可视化参数审阅	0	0	0
+docs/releases/v0.7.md	1472	git-blob:81b70c0b139aa7bf9030ee46583dfcea4db5d411	history-or-evidence	该报告或版本的原始记录	v0.7.0 · 第一轮：科学工具连接与草稿保存	0	0	0
+docs/releases/v0.8.md	1208	git-blob:86fc1b1d808399ce56f65f0c469b2d123cea1c22	history-or-evidence	该报告或版本的原始记录	v0.8.0 · 第二轮：可读流程与可靠编辑	0	0	0
+docs/releases/v0.9.md	5660	git-blob:ed62a985810782f6a19f97e88757b5345260b907	history-or-evidence	该报告或版本的原始记录	v0.9.0 · 第三轮：恢复、反馈与完整验收	0	0	0
+docs/releases/v1.0.2-dev.10.md	12464	git-blob:6efd8b609aa3373222f8e3c1260a7a3fbb68b5b0	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.10：便携包、连接响应与操作反馈	0	0	0
+docs/releases/v1.0.2-dev.11.md	8127	git-blob:3aa5b61fd0d21655123689f3e088e91c8cd8f4d0	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.11：Python 3.9、作业服务环境与接入恢复	0	0	0
+docs/releases/v1.0.2-dev.12-ssh-service.md	6640	git-blob:65af8dfd30edeedb970ba0715b48729e27e62178	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.12 补充：SSH 服务登记与会话交接	0	0	0
+docs/releases/v1.0.2-dev.12.md	7418	git-blob:462bfc95ad005c3a23603adcbc8075240c13c087	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.12：模型 Harness 路由与分层提示词	0	0	0
+docs/releases/v1.0.2-dev.13.md	9059	git-blob:5abf78c45c95062b66db4493d3cf8056b4de3df4	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.13：交互式集群作业服务流程与便携测试包	0	0	0
+docs/releases/v1.0.2-dev.14.md	7566	git-blob:1709db8e638974b83792ee439de8a43ce5542667	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.14：Agent 读取已登录作业服务	0	0	0
+docs/releases/v1.0.2-dev.15.md	8226	git-blob:1fe970fba1f929dd1f376c40310780e6c00d0373	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.15：同次认证的独立计算资源通道	0	0	0
+docs/releases/v1.0.2-dev.16-ui.md	3974	git-blob:68031ebea0d57c1a4d5db1f3d7c518c00ec5783e	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.16 前端补充：会话侧栏悬浮菜单	0	0	0
+docs/releases/v1.0.2-dev.16.md	7103	git-blob:fb2e9804af71389f1481cdc7fbb22faaeb8fa726	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.16：恢复交互式登录与服务复用	0	0	0
+docs/releases/v1.0.2-dev.17.md	7041	git-blob:9d52b63574541be56d58210d66f6d917edcf9194	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.17：认证完成后的终端接入与回执恢复	0	0	0
+docs/releases/v1.0.2-dev.18.md	7012	git-blob:a0ccf4952d82bbafec3ae8f3751ff6d42d2f5e6a	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.18：登录后一次交接终端和作业服务	0	0	0
+docs/releases/v1.0.2-dev.19.md	4279	git-blob:052792aa6e612cd85228d880ca7a8b83c4d8871b	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.19：登录后自动准备服务与终端尺寸修复	0	0	0
+docs/releases/v1.0.2-dev.2.md	65467	git-blob:98e4d1a5585efe82c0eef4239323137a2e198cbe	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.2：运行恢复、终端交接与三栏布局修复	0	0	0
+docs/releases/v1.0.2-dev.20.md	2364	git-blob:662323f4b6382064f5ee1ff32e4e5b1b566e9ca9	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.20：作业服务准备进度条	0	0	0
+docs/releases/v1.0.2-dev.21.md	3466	git-blob:41170df0706c2dbb8c9404a0e8ec798a01a512e3	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.21：交接后准备服务与接入结果可见	0	0	0
+docs/releases/v1.0.2-dev.22.md	2926	git-blob:6d0178c33f62d7106b366b682183abf17f36769d	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.22：交接期间终端读屏误报修复	0	0	0
+docs/releases/v1.0.2-dev.23-ui.md	4906	git-blob:3619e07b4e46e3f28d2683febf1fd865c5836a9f	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.23：前端整理与目录版测试包	0	0	0
+docs/releases/v1.0.2-dev.23.md	2659	git-blob:a15023d5a1376dc210b393e65999cbf91b4259de	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.23：网关登录与服务通道真实失败状态	0	0	0
+docs/releases/v1.0.2-dev.24-ui.md	3958	git-blob:83701561a691b4f5d105e2c63cbff13cee432a3f	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.24：助手文字布局、默认字号与会话分组删除	0	0	0
+docs/releases/v1.0.2-dev.24.md	3378	git-blob:83941d49c24d88b20a2b38bbda04a04f6ab0fcfd	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.24：原终端串行作业服务	0	0	0
+docs/releases/v1.0.2-dev.25.md	3877	git-blob:8a47c326ece9c1027aa52b9f8e03b06b124836e5	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.25：渐进配置与 Agent 工具发现	0	0	0
+docs/releases/v1.0.2-dev.26.md	3683	git-blob:60b3be8d478a621cd8fb20034706cd0b0408b1dc	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.26：连接 Agent 时的上下文状态竞态	0	0	0
+docs/releases/v1.0.2-dev.27.md	6313	git-blob:da2874043313cbec08a3b6d2b55162dd31922cc0	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.27：真实对话、原终端与作业服务链路	0	0	0
+docs/releases/v1.0.2-dev.28.md	7179	git-blob:1f6bb24d80da1912a93b5f578d458e4ce42d4031	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.28：持续委托、检查与执行分离	0	0	0
+docs/releases/v1.0.2-dev.29.md	1641	git-blob:326f9d7c3facbb167e7cbfbb77a3da2046d48f62	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.29：SSH 重新登录与并发状态恢复	0	0	0
+docs/releases/v1.0.2-dev.3.md	4951	git-blob:f9c8b017085e30708749ed5811d26b15d8fba66c	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.3：四项框架修复便携测试包	0	0	0
+docs/releases/v1.0.2-dev.30.md	3151	git-blob:88229f95cb137392250b4b9d1b1903820f2a974f	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.30：认证终端缩放导致的 SSH 身份误报	0	0	0
+docs/releases/v1.0.2-dev.31.md	8404	git-blob:15df276f41ca41f0425191afd622e3df1757bb2e	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.31：真实集群验收后的服务与历史修复	0	0	0
+docs/releases/v1.0.2-dev.32.md	2368	git-blob:5b95a105908e24724f556478148c02ecd438dc6b	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.32　共享终端历史分页与读取恢复	0	0	0
+docs/releases/v1.0.2-dev.33.md	4360	git-blob:a498a4d3b266bf8e2e8d1d87c6ea0127a3c825bc	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.33　SSH 作业服务版本提醒与主动更新	0	0	0
+docs/releases/v1.0.2-dev.4.md	5561	git-blob:172d2ad935087e32a3f755d9e2a6f82aff120511	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.4：便携启动目录隔离修复	0	0	0
+docs/releases/v1.0.2-dev.5.md	7104	git-blob:21c76c608211b02fcb2f4d123e908b49258ab60a	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.5：持久终端运行资源与 Codex 能力兼容	0	0	0
+docs/releases/v1.0.2-dev.6.md	6702	git-blob:7fd8932456e042c51f5725833eb8f8ef2aae170b	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.6：退出时断开终端与删除保存连接	0	0	0
+docs/releases/v1.0.2-dev.7.md	6015	git-blob:cb966662283e7a94079a14bc136ef0114e24dd8b	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.7：当前规划状态与授权确认界面	0	0	0
+docs/releases/v1.0.2-dev.8.md	8021	git-blob:2a747d6144f508bf6d79732e2b39a55887e0d759	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.8：交互 SSH 登录接入作业服务	0	0	0
+docs/releases/v1.0.2-dev.9-ui.md	2128	git-blob:4afc1af100e4c786b5855bdb1dc9fc1d12cca2d4	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.9 前端精简补充	0	0	0
+docs/releases/v1.0.2-dev.9.md	10568	git-blob:a1d434f9d84c240b499d47914b470d3f2ecdb507	history-or-evidence	该报告或版本的原始记录	1.0.2-dev.9：SSH 接入提速与恢复诊断	0	0	0
+docs/software-specification.md	47544	git-blob:b4ab5b119e917d9290013e2daf8d7163821f3534	product-specification	AGENTS.md	AIMatterLab 软件规范	21	419	36
+docs/source-desktop.md	4379	git-blob:5e2d8d81a3c63e3cd202207508a9a326e2f09023	reference-doc	正文或链接	从 Git 源码日常启动	0	26	30
+docs/ssh-cluster-management.md	11074	git-blob:ad78479cb6ad87cff585c2109b457338f402b78c	reference-doc	正文或链接	SSH 集群管理链路	0	79	45
+docs/v1.0.md	139144	git-blob:070b710c0b8159c58177b52a497167b0dbf85b88	history-or-evidence	该报告或版本的原始记录	v1.0 开发、闭包验收与 1.0.1 发布记录	0	0	0
+installation/config.example.json	577	git-blob:208b60fb7a7950620777a228cd986e583bb5eac9	machine-rule	installation/config.example.json	config.example.json	0	0	0
+installation/manifest.json	922	git-blob:af8bb9edf67fd0a387af5675d8bfd579efc93a6d	machine-rule	installation/manifest.json	manifest.json	0	0	0
+installation/tool-sources.json	2085	git-blob:972ef6216253b7020cbbf2c7952050dc387abc7d	machine-rule	installation/tool-sources.json	tool-sources.json	0	0	0
+installation/workspace-guide.md	2325	git-blob:8bce9f78c75d7d8e7ed8e6a3f24461e607c9ae55	workspace-template	build/workspace-installer.nsh#L212-L214	AIMatterLab 工作区	6	24	0
+package.json	7210	git-blob:61deaee0b9ff13ae23bf364a765ab6caa1a75c26	machine-rule	package.json	package.json	0	0	0
+pnpm-workspace.yaml	419	git-blob:756a6c6c185f20cb84cc039064a1fa9d20f0dbb9	machine-rule	pnpm-workspace.yaml	pnpm-workspace.yaml	0	0	0
+scripts/check-bundled-guidance.mjs	16664	git-blob:13935c9a5b07b6333d4e602786b90d93a8a506ac	machine-rule	scripts/check-bundled-guidance.mjs	check-bundled-guidance.mjs	0	0	0
+scripts/check-doc-links.mjs	1294	git-blob:206276efead630dab927887f417fc028d571e834	machine-rule	scripts/check-doc-links.mjs	check-doc-links.mjs	0	0	0
+scripts/check-skill-contracts.mjs	13270	git-blob:f7f5f1122cf4ea94d375339f4b31ac38b4cf09bd	machine-rule	scripts/check-skill-contracts.mjs	check-skill-contracts.mjs	0	0	0
+scripts/localize-skill.mjs	10852	git-blob:84f0045bf6c4354b22f3cd7f64f9a9d892131c15	prompt-bearing-source	scripts/localize-skill.mjs	localize-skill.mjs	0	8	5
+tests/README.md	7023	git-blob:539a4dea62c76dc258ad5400bdfeb52a79d6111b	development-runbook	docs/development/README.md	AIMatterLab 本地测试库	0	51	13
+tests/fixtures/compute-workflow-provenance-legacy.txt	9574	git-blob:f302eda4aa00f6efd4e828ef818b0ac47635b83e	test-fixture	引用该夹具的测试	Studio compute workflow	0	0	0
+tests/fixtures/workspace-guide-v0.1.12.md	2500	git-blob:f33d5592e8a05857132354d8b994d8faede54f00	test-fixture	引用该夹具的测试	AIMatterLab runtime	0	0	0
+tests/fixtures/workspace-guide-v0.2.14.md	4579	git-blob:716b44784c3235ddfcd35f14a85fe4bf4d13f865	test-fixture	引用该夹具的测试	AIMatterLab runtime	0	0	0
+tsconfig.json	339	git-blob:83f7e9a1cccc8d81945fe53f9f88fde9ca79fc9e	machine-rule	tsconfig.json	tsconfig.json	0	0	0
+vite.config.ts	1238	git-blob:61f551d1586a9085a661da74927a016389d5d356	machine-rule	vite.config.ts	vite.config.ts	0	0	0

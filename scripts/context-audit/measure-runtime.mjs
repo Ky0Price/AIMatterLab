@@ -1,10 +1,11 @@
 import fs from 'node:fs';
-import {fileURLToPath} from 'node:url';
-import {STUDIO_INSTRUCTIONS} from '../../agent/context/agent-settings.mjs';
-import {ScientificSkills} from '../../agent/skills/scientific-skills.mjs';
+import path from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
 // Measure the product's actual first-turn attachment builder independently of the coding experiment.
-const root = new URL('../../', import.meta.url);
+const root = process.argv[2] ? pathToFileURL(path.resolve(process.argv[2]) + path.sep) : new URL('../../', import.meta.url);
+const {STUDIO_INSTRUCTIONS} = await import(new URL('agent/context/agent-settings.mjs', root));
+const {ScientificSkills} = await import(new URL('agent/skills/scientific-skills.mjs', root));
 const map = JSON.parse(fs.readFileSync(new URL('agent/skills/scientific-skill-map.json', root), 'utf8'));
 const service = new ScientificSkills({
   map, bundledRoot: fileURLToPath(new URL('agent/builtin-skills/', root)),
