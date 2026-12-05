@@ -4,7 +4,7 @@
 
 ## 准备签名附件
 
-1. 确定正式版本号 `X.Y.Z`，对齐 `package.json` 的 `version`、`build.directories.output` 和 `installation/manifest.json` 的 `version`、`release_revision`、`source_ref`。同步安装说明中的版本和标签，更新 `CHANGELOG.md` 和对应的 `docs/releases/` 版本记录。修订已发布的安装包时使用新的版本号。
+1. 确定正式版本号 `X.Y.Z`，对齐 `package.json` 的 `version`、`build.directories.output` 和 `installation/manifest.json` 的 `version`、`release_revision`、`source_ref`。同步安装说明中的版本和标签，在 `CHANGELOG.md` 中为每项用户可见的变化写一条简短说明，并更新对应的 `docs/releases/` 版本记录。修订已发布的安装包时使用新的版本号。
 2. 在持有项目签名私钥的 Windows 发布机上，从仓库根目录运行 `pnpm run pack`。打包命令把成品写入 `release/vX.Y.Z/`。按下表取出更新附件并保留原名。清单登记了 `appPayload` 时一并分发应用载荷。[打包配置](../../package.json) · [签名清单生成脚本](../../scripts/package-companions.mjs)
 
 | 附件 | 客户端用途 |
