@@ -238,8 +238,7 @@ export function compareConfigurations(summary) {
   return {comparison: comparisons, preferred: complete ? preferred : null, status: complete ? 'complete' : 'inconclusive'};
 }
 
-export function readingManifest(receipts, version) {
-  const snapshot = makeSnapshots();
+export function readingManifest(receipts, version, snapshot = makeSnapshots()) {
   return receipts.map(row => {
     const injected = row.arm === 'A' ? 'AGENTS.md (AIMatterLab original)' :
       row.arm === 'B' ? 'domain.md' : 'minimal.md';
@@ -271,7 +270,7 @@ export function readingManifest(receipts, version) {
   });
 }
 
-export function unblind(directory, registered) {
+export function unblind(directory, registered, snapshot) {
   const selection = load(path.join(directory, 'private-selection.json'));
   const packet = load(path.join(directory, 'blind-packet.json'));
   const haveJudge = packet.anonymous.length > 0;
@@ -334,7 +333,7 @@ export function unblind(directory, registered) {
     controls, snapshots, trials: trialScores, summary, ...compareConfigurations(summary)
   };
   save(path.join(directory, 'scorecard.json'), safe);
-  save(path.join(directory, 'reading-manifest.json'), readingManifest(rows, registered.protocolVersion));
+  save(path.join(directory, 'reading-manifest.json'), readingManifest(rows, registered.protocolVersion, snapshot));
   console.log(json({status: safe.status, summary, preferred: safe.preferred}));
 }
 

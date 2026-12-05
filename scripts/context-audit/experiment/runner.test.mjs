@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {armInstructions, blob, makeReader, makeSnapshots, protocol, runtime, task} from './repository.mjs';
+import {blob, domain, makeReader, minimal, protocol, runtime, task} from './repository.mjs';
 import {modelTurn} from './codex-session.mjs';
 import {load, save, selectTrials, solveTrial} from './run.mjs';
 import {blindViolation, compareConfigurations, grade, judgeFallbackApplies, resultPoints, splitBlindPacket, unblind} from './report.mjs';
@@ -26,10 +26,25 @@ function fixture(t) {
   return directory;
 }
 
+const fixtureSkill = '.agents/skills/dev-orchestrator/SKILL.md';
+
+function snapshotFixture() {
+  const rootInstructions = '# Full guidance fixture\n';
+  const sourceText = Array.from({length: 60}, (_, index) => '# Source line ' + (index + 1)).join('\n');
+  return {
+    rootInstructions,
+    source: new Map([[protocol.target, {local: sourceText, category: 'source'}]]),
+    guidance: new Map([
+      ['AGENTS.md', {local: rootInstructions, category: 'guidance'}],
+      [fixtureSkill, {local: '# Project skill fixture\n', category: 'skill'}]
+    ])
+  };
+}
+
 test('a timed-out solver retains precise file receipts and stays outside the selected sample', async t => {
   t.mock.timers.enable({apis: ['setTimeout']});
   const directory = fixture(t);
-  const snapshot = makeSnapshots();
+  const snapshot = snapshotFixture();
   const send = [];
   const fake = async ({directory: modelDirectory}, use) => {
     cleanWithin(t, modelDirectory, os.tmpdir());
@@ -56,6 +71,7 @@ test('a timed-out solver retains precise file receipts and stays outside the sel
   assert.equal(receipt.reads[0].file, protocol.target);
   assert.equal(receipt.reads[0].start, 51);
   assert.equal(send[0].result.success, true);
+  assert.match(JSON.parse(send[0].result.contentItems[0].text).content, /^# Source line 51\n/);
   const output = path.join(directory, 'trials', receipt.id);
   assert.deepEqual(load(path.join(output, 'receipt.json')).reads, receipt.reads);
   assert(!fs.existsSync(path.join(output, 'answer.txt')));
@@ -66,15 +82,16 @@ test('a timed-out solver retains precise file receipts and stays outside the sel
 });
 
 test('each trial can read only its own root AGENTS and its registered sources', () => {
-  const snapshot = makeSnapshots();
-  for (const arm of ['A', 'B', 'C']) {
+  const snapshot = snapshotFixture();
+  const rootByArm = {A: snapshot.rootInstructions, B: domain, C: minimal};
+  for (const [arm, rootInstructions] of Object.entries(rootByArm)) {
     const reader = makeReader(snapshot, arm);
     const agent = reader.read({operation: 'read', path: 'AGENTS.md'});
     assert.equal(agent.success, true);
-    assert.equal(JSON.parse(agent.contentItems[0].text).content, armInstructions(snapshot, arm));
+    assert.equal(JSON.parse(agent.contentItems[0].text).content, rootInstructions);
     assert.equal(reader.read({operation: 'read', path: protocol.target}).success, true);
     assert.equal(reader.read({operation: 'read', path: '../AGENTS.md'}).success, false);
-    assert.equal(reader.read({operation: 'read', path: '.agents/skills/dev-orchestrator/SKILL.md'}).success, arm === 'A');
+    assert.equal(reader.read({operation: 'read', path: fixtureSkill}).success, arm === 'A');
   }
 });
 
@@ -172,7 +189,7 @@ test('a blocked independent judge preserves objective results and the review gap
   });
   save(path.join(directory, 'snapshots.json'), {arms: {A: {id: 'snapshot'}}});
   save(path.join(directory, 'controls.json'), {});
-  unblind(directory, {commit: 'registered', protocolVersion: 'v1'});
+  unblind(directory, {commit: 'registered', protocolVersion: 'v1'}, snapshotFixture());
   const result = load(path.join(directory, 'scorecard.json'));
   assert.equal(result.status, 'inconclusive');
   assert.equal(result.judgeStatus.reason, 'Model turn timed out');
