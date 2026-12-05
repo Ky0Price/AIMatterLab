@@ -97,7 +97,8 @@ test('Custom-CV intent reaches the implemented draft tools and current public gu
  const map=JSON.parse(await fs.readFile(new URL("../../agent/skills/scientific-skill-map.json",import.meta.url),'utf8'));
  const {selectScientificFunctions}=await import("../../agent/skills/scientific-context.mjs");
  assert.deepEqual(selectScientificFunctions({text:'请讨论一个自定义 CV 的公式',parameters:{engine:'gpumd.sampling'}}),['pygas.custom-cv']);
- const router=new ScientificSkillRouter({map,sourceRoot:source=>source==='studio'?fileURLToPath(new URL("../../agent/builtin-skills/",import.meta.url)):undefined,consent:()=>false});
+ const root=fileURLToPath(new URL("../../agent/builtin-skills/",import.meta.url));
+ const router=new ScientificSkillRouter({map,sourceRoot:source=>source==='studio'?root:undefined,consent:()=>false});
  const route=(await router.catalog('codex')).functions.find(r=>r.id==='pygas.custom-cv');
  assert.equal(route.phase,'authoring');assert.equal(route.permission,'allowed');
  assert.equal(route.status,'implemented_private_draft_registry_and_human_numeric_gate');
@@ -109,7 +110,12 @@ test('Custom-CV intent reaches the implemented draft tools and current public gu
  for(const id of ['pygas.cv','pygas.bias']){const composition=map.functions.find(item=>item.id===id);assert(composition.reference_files['studio-cv-bias-planning'].includes('references/plumed.json'),'Concrete '+id+' retains its explicit PLUMED equivalence reference');}
  assert.match(result.text,/current conversation/);assert.match(result.text,/Human|human/);
  assert.match(result.text,/requires explicit current-version sharing/);assert.match(result.text,/not a passed numerical report/);
- assert.match(result.text,/This tool never approves, generates implementation code, checks numerics or executes/);
+ const reviewId='studio-cv-bias-planning/references/custom-review.md';
+ assert(result.document_ids.includes(reviewId));
+ const review=await router.read('codex',route.id,reviewId);
+ assert.equal(review.status,'passed',review.reason);
+ assert.deepEqual(review.attachments.map(file=>file.name),[reviewId]);
+ assert.equal(review.text,await fs.readFile(path.join(root,reviewId),'utf8'));
  for(const forbidden of ['approve_formula','approve_code','customCv.validate','customCv.sharing','submit_run'])assert(!route.tools.includes(forbidden));
 });
 
@@ -127,17 +133,25 @@ test('native NEB guidance keeps the reviewed workflow and the delegated independ
  const map = JSON.parse(await fs.readFile(new URL('../../agent/skills/scientific-skill-map.json', import.meta.url), 'utf8'));
  const bundled = fileURLToPath(new URL('../../agent/builtin-skills/', import.meta.url));
  const router = new ScientificSkillRouter({map, sourceRoot: () => bundled, consent: () => false});
+ const catalog = await router.catalog('deepseek');
+ assert.deepEqual(catalog.functions.find(route => route.id === 'neb.gpumd').engines, ['gpumd.neb']);
+ const pydyn = catalog.functions.find(route => route.id === 'neb.pydyn');
+ assert.equal(pydyn.status, 'planned_missing_adapter');
+ assert.deepEqual(pydyn.engines, []);
  const neb = await router.read('deepseek', 'neb.gpumd');
  assert.equal(neb.status, 'passed');
  assert.match(neb.text, /present_task/);
  assert.match(neb.text, /independent job in ordinary chat/i);
  assert.match(neb.text, /cluster\.lsf-slurm-deployment/);
- assert.match(neb.text, /eV\/Å for the FIRE force tolerance and GPa for variable-cell pressure/);
- const native = await router.read('deepseek', 'neb.gpumd', 'studio-neb-workflow/references/native-input.md');
+ const nativeId = 'studio-neb-workflow/references/native-input.md';
+ const rulesId = 'studio-neb-workflow/references/neb.json';
+ assert.deepEqual(neb.attachments.map(file => file.name), ['studio-neb-workflow/SKILL.md']);
+ assert(neb.document_ids.includes(nativeId) && neb.document_ids.includes(rulesId));
+ const native = await router.read('deepseek', 'neb.gpumd', nativeId);
  assert.equal(native.status, 'passed');
  assert.match(native.text, /force tolerance in eV\/Å/);
  assert.match(native.text, /variable-cell pressure in GPa/);
- const rules = await router.read('deepseek', 'neb.gpumd', 'studio-neb-workflow/references/neb.json');
+ const rules = await router.read('deepseek', 'neb.gpumd', rulesId);
  assert.equal(rules.status, 'passed');
  for (const entries of Object.values(JSON.parse(rules.text).rules)) {
   assert(entries.some(rule => /force_tolerance[^。]*eV\/Å/.test(rule) && /pressure_gpa[^。]*GPa/.test(rule)));
