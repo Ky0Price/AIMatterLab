@@ -229,7 +229,7 @@ Qwen 日常对话通过随包 DSH，使用所选模型配置和 API Key 接入�
 | 从已认证的 SSH 目标恢复原服务 | 未登记、不可核对和多候选分别说明。目标仍不确定时，核对入口保持只读并保留原连接。用户确认同一目标后才继续登记或更新。 | [原工作区交互](../tests/frontend/ssh-workspace-service-recovery.test.mjs)、[SSH 作业服务来源](../tests/integration/ssh-worker-source.test.mjs) |
 | 保护特权边界与持久项目授权 | 受限请求返回明确原因，旧连接、旧会话或已撤回的授权不能写入。工作台经主进程的类型化 IPC 发起特权操作。终端按当前会话租约、目标及审批方式核对操作，经作业服务派发时由 worker 核对当前项目执行许可。 | [IPC 与归属契约](../tests/contracts/ipc-and-ownership-contracts.test.mjs)、[worker 本地算力策略](../backend/worker/tests/test_local_compute_policy.py) |
 | 用实际目标验证 Bias 产物 | 在实际目标环境重载已序列化的产物，用本次运行的真实目标结构核对所需邻居、力和 virial 契约。显式选用的 AOTI 不兼容时保留原错误并暂停派发，不切换后端。 | [执行检查与失败传播](../backend/worker/tests/test_execution_findings.py)、[Bias 契约](contracts.md#bias)。目标设备与数值结论另行验收。 |
-| 从报错返回正确信息和恢复入口 | 使用完整报错编号在画布找到实际入口、条件和结果。无 worker 时，普通聊天可用同版指南读取相应操作。版本不同或找不到时说明结果，保留原报错。 | [前端状态机标准](../developer/README.md#前端状态机与核验)、[普通对话界面指导](../tests/agent/user-interface-guide.test.mjs) |
+| 从报错返回正确信息和恢复入口 | 按[界面报错与普通对话帮助](#用户在工作台看见什么)核对同版、跨版本和未知编号，覆盖无 worker 的普通对话。 | [前端状态机标准](../developer/README.md#前端状态机与核验)、[普通对话界面指导](../tests/agent/user-interface-guide.test.mjs) |
 | 升级后保留用户配置与原作业 | 兼容升级可重新发现旧作业和读取原回执。未确认兼容或源身份时保留原记录和必要的恢复入口。按产品条款核对不兼容切换、授权和未完成作业。 | [worker 更新兼容测试](../backend/worker/tests/test_bootstrap.py)、[Windows 更新核验](development/windows-update-release.md) |
 
 [路线图](development/ROADMAP.md)记录待实现或待现场验收的范围。文档、接口或隔离测试所能证明的行为按其证据记录。生产账户、站点可用性、真实引擎运行和具体科学判据分别验收。
