@@ -1,16 +1,14 @@
 ---
 name: studio-neb-workflow
-description: Prepare the implemented native GPUMD GPU-Sampling NEB route from real endpoints and engine contracts; keep PyDyn NEB and physical barrier claims explicit when unsupported.
+description: Prepare native GPUMD GPU-Sampling NEB from real endpoints and a compatible potential, or plan a path for a guidance-only route.
 ---
 
-# Native NEB in AIMatterLab
+# NEB in AIMatterLab
 
-For native NEB use `describe_engine` with `gpumd.neb`. `neb.pydyn` provides planning guidance only. Inspect the supplied endpoints or explicit path for matching atom count, species/order, cell/PBC and potential. Derive correspondence from those structures and resolve any ambiguous mapping. Check the selected execution environment when the requested operation needs it.
+Use the catalog to select the route. If it advertises an engine, use `describe_engine`. For a bound custom or resource tool use its activated execution skill. Inspect endpoints or the supplied path for atom correspondence, species order, cell/PBC and potential. Resolve ambiguous mapping before authoring.
 
-Preserve the user's endpoint paths, optimizer controls and cell mode. Resolve fixed/variable cell, pressure, interpolation, images, climbing choice, force tolerance and step limit from actual intent or source-backed input. Use eV/Å for the FIRE force tolerance and GPa for variable-cell pressure. Label delegated demonstration settings. Use the exact current contract and a real run.in; driver paths belong to file references, not unknown executable-control fields.
+Preserve the user's cell mode, pressure, interpolation and optimizer intent. Derive values from the actual path, evidence or explicit choices, and label demonstration settings. Read the offered [NEB parameter contract](references/neb.json) and [native input guide](references/native-input.md) for exact units, accepted controls and real driver syntax.
 
-For a bound and activated custom or resource tool, read its resource execution skill first. For native `gpumd.neb`, use `describe_engine` and read [the NEB parameter contract](references/neb.json) and [the native input review and tested syntax example](references/native-input.md) by their advertised document IDs on `neb.gpumd`.
+For a saved workflow, update the current input revision and publish the real paths with `present_task` on the same task. Draft-only ends at saved inputs. A reviewed workflow uses its own execution snapshot. For a delegated independent job in ordinary chat, follow `cluster.lsf-slurm-deployment` and the returned preparation and validation receipts.
 
-For a saved workflow, write the real inputs in its authoring directory, use the current SHA before replacing a file, and update the same task with `present_task`. Reuse supplied structures, potential and path. For an explicitly delegated independent job in ordinary chat, follow `cluster.lsf-slurm-deployment` on the acquired resource. Use the returned preparation and validation receipts for that run. A draft-only request ends at saved inputs. A reviewed workflow uses its own snapshot and execution controls.
-
-After execution, inspect each image's atom order and finite geometry/energy and the actual optimizer log. Distinguish step limit, stopping tolerance, runtime integration and a verified transition state. A finite path or a short optimizer stop does not establish a physical saddle or barrier. Preserve historical failures and never resubmit an unknown run automatically.
+After execution check image ordering, finite geometry and energy, and the actual optimizer log. Distinguish reaching a step limit, meeting tolerance, and establishing a physical saddle or barrier. Preserve failed receipts and reconcile an unknown job by its original identity.

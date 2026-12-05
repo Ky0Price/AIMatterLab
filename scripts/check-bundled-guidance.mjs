@@ -65,7 +65,40 @@ async function isolatedCheck(check) {
   }
 }
 
+async function checkOfflineToolWorkflows({Service, map, documents, bundledRoot, studioRoot, releaseToolSources}) {
+  const service = new Service({map, bundledRoot, studioRoot, releaseToolSources, sources: () => [], settings: () => ({})});
+  const scope = {provider: 'deepseek'};
+  const read = args => service.call('read_scientific_skill', args, scope);
+  const startup = fs.readFileSync(path.join(studioRoot, prompt), 'utf8');
+  const receipts = [];
+  for (const line of startup.split('\n')) {
+    const references = [...line.matchAll(/`(studio-[\w-]+\/references\/[^`\s]+)`/g)];
+    if (!references.length) continue;
+    const function_id = /`([a-z-]+\.[a-z-]+)`/.exec(line)?.[1];
+    assert(function_id, 'Missing scientific function next to ' + references[0][1]);
+    const entry = await read({function_id});
+    assert.equal(entry.status, 'passed', 'Startup workflow unavailable offline: ' + function_id);
+    for (const [, document_id] of references) {
+      assert(entry.document_ids.includes(document_id) && !entry.attachments.some(item => item.name === document_id),
+        'Startup workflow reference must be offered on demand: ' + document_id);
+      const result = await read({function_id, document_id});
+      const expected = documents.get(document_id);
+      const [attachment] = result.attachments;
+      assert(result.status === 'passed' && result.function_id === function_id && result.document_id === document_id &&
+        result.attachments.length === 1 && attachment.source === 'studio' && attachment.name === document_id &&
+        expected && attachment.bytes === expected.bytes && attachment.sha256 === expected.sha256 && result.text === expected.text,
+        'Cannot read startup workflow reference offline: ' + document_id);
+      receipts.push({function_id, document_id, sha256: attachment.sha256});
+    }
+  }
+  assert(receipts.length, 'Missing offline startup workflow references');
+  const restricted = await read({function_id: 'cluster.connection-setup'});
+  assert(restricted.status === 'blocked' && restricted.attachments.length === 0, 'Restricted SSH setup guidance requires explicit delegation');
+  return receipts;
+}
+
 async function readBundledRoutes({Service, map, documents, bundledRoot, studioRoot, workerSource, temporary, releaseToolSources, packaged = false}) {
+  const offlineToolWorkflows = await checkOfflineToolWorkflows({Service, map, documents, bundledRoot, studioRoot, releaseToolSources});
   // Mixed routes require provider sharing for upstream material. A route can
   // explicitly offer a bundled-only ordinary read. Use only public test entries.
   const bundled = new Set(map.skills.filter(skill => skill.source === 'studio').map(skill => skill.id));
@@ -141,7 +174,7 @@ async function readBundledRoutes({Service, map, documents, bundledRoot, studioRo
   }
   assert.deepEqual([...observed].sort(), [...documents.keys()].sort(), 'Bundled files missing from scientific skill read receipts');
   const manifest = [...observed].sort().map(name => [name, documents.get(name).sha256]);
-  return {routes: routes.length, mixedRoutes: mixed.length, documents: observed.size, skillInventorySha256: sha256(JSON.stringify(manifest))};
+  return {routes: routes.length, mixedRoutes: mixed.length, documents: observed.size, skillInventorySha256: sha256(JSON.stringify(manifest)), offlineToolWorkflows};
 }
 
 async function checkUserInterfaceGuide(root, version) {
