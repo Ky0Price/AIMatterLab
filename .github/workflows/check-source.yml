@@ -39,6 +39,8 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ steps.manual-ref.outputs.ref }}
+          # The frontend builder remaps anchors from an archived commit.
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify manual source revision
         if: github.event_name == 'workflow_dispatch'
@@ -57,12 +59,17 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Install pinned official DSH test dependencies
+      - name: Install pinned source-check dependencies
         shell: bash
         run: |
           packages="$(node --input-type=commonjs <<'NODE'
+          const {existsSync} = require('node:fs')
           const {devDependencies} = require('./package.json')
-          for (const name of ['@deepseek-ai/dsh', '@deepseek-ai/dsh-mcp-client']) {
+          const names = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-mcp-client']
+          if (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || existsSync('scripts/check-repository-policy.mjs')) {
+            names.push('typescript')
+          }
+          for (const name of names) {
             const version = devDependencies?.[name]
             if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version ?? '')) {
               throw new Error(`Expected an exact ${name} version in package.json`)
@@ -74,14 +81,77 @@ jobs:
           mapfile -t specs <<< "$packages"
           npm install --prefix .studio/agent-runtimes/dsh --no-save --package-lock=false \
             --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org "${specs[@]}"
-      - name: Check contracts, developer kit, links, frontend canvas and bundled guidance
+          if [[ -d .studio/agent-runtimes/dsh/node_modules/typescript ]]; then
+            mkdir -p node_modules
+            ln -s ../.studio/agent-runtimes/dsh/node_modules/typescript node_modules/typescript
+          fi
+      - name: Check repository paths, generated frontend files and ownership contracts
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && ! -f scripts/check-repository-policy.mjs ]]; then
+            if [[ -f scripts/fsm/portable-canvas.mjs ]]; then
+              node scripts/fsm/portable-canvas.mjs
+            fi
+            exit 0
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            node scripts/check-repository-policy.mjs "--tag=$GITHUB_REF_NAME"
+          else
+            node scripts/check-repository-policy.mjs
+          fi
+          node scripts/fsm/build-canvas.mjs --portable --check
+          node scripts/test-node.mjs --file=tests/integration/repository-policy.test.mjs
+
+          base=""
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            base="$PR_BASE"
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch ]]; then
+            base="$PUSH_BASE"
+          fi
+          if [[ ! "$base" =~ ^[a-fA-F0-9]{40}$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base=""
+          fi
+          # Tags and manual checks without a comparison base exercise all of these bounded checks.
+          affected() {
+            [[ -z "$base" ]] || ! git diff --quiet "$base" HEAD -- \
+              .github/workflows/check-source.yml package.json "$@"
+          }
+          if affected frontend/ contracts/frontend/ developer/frontend-state-machine.html scripts/fsm/ scripts/test-node.mjs \
+            agent/context/user-interface-guide.mjs agent/context/user-interface-guide.json \
+            desktop/platform/frontend-error-log.mjs tests/contracts/frontend-operation-diagnostics.test.mjs \
+            tests/helpers/frontend-component-loader.mjs; then
+            node scripts/test-node.mjs --file=tests/contracts/frontend-operation-diagnostics.test.mjs
+          fi
+          if affected desktop/ backend/main/ agent/ contracts/dto/ contracts/transport-policy.mjs \
+            contracts/compute/ contracts/workflows/ frontend/api/ frontend/features/workflows/workflow-catalog.mjs scripts/test-node.mjs \
+            tests/contracts/ipc-and-ownership-contracts.test.mjs tests/agent/mcp-provider-proxy.test.mjs \
+            tests/backend/conversation-resource-access.test.mjs tests/backend/managed-compute-resources.test.mjs \
+            tests/backend/spec-submit-attempt-invariants.test.mjs tests/integration/spec-run-source-invariants.test.mjs \
+            tests/desktop/desktop-shutdown.test.mjs tests/helpers/historical-properties.mjs; then
+            node scripts/test-node.mjs \
+              --file=tests/contracts/ipc-and-ownership-contracts.test.mjs \
+              --file=tests/agent/mcp-provider-proxy.test.mjs \
+              --file=tests/backend/conversation-resource-access.test.mjs \
+              --file=tests/backend/managed-compute-resources.test.mjs \
+              --file=tests/backend/spec-submit-attempt-invariants.test.mjs \
+              --file=tests/desktop/desktop-shutdown.test.mjs \
+              --file=tests/integration/spec-run-source-invariants.test.mjs
+          fi
+          if affected backend/worker/ scripts/test-worker.mjs; then
+            node scripts/test-worker.mjs --pattern=test_launch_protocol.py
+            node scripts/test-worker.mjs --pattern=test_cluster_concurrency.py
+            python3 -m unittest discover -s backend/worker/tests -p test_execution_findings.py -k bias
+          fi
+      - name: Check tool contracts, developer kit, links and bundled guidance
         run: |
           node scripts/sync-tool-contracts.mjs --check
           python3 scripts/package-developer-kit.py --check
           python3 -m unittest backend.worker.tests.test_contracts_and_protocol_suite.NativeNEB.test_bundled_native_input_example_matches_the_worker_contract
           node scripts/check-doc-links.mjs
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f scripts/fsm/portable-canvas.mjs ]]; then
-            node scripts/fsm/portable-canvas.mjs
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f tests/integration/doc-links.test.mjs ]]; then
+            node scripts/test-node.mjs --file=tests/integration/doc-links.test.mjs
           fi
           node scripts/check-bundled-guidance.mjs --source
           node --test tests/agent/scientific-context.test.mjs tests/agent/scientific-skill-router.test.mjs tests/agent/skill-context.test.mjs tests/agent/harness-guidance.test.mjs tests/contracts/engine-enum-consistency.test.mjs tests/integration/tool-source-discovery.test.mjs

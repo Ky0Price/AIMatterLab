@@ -14,6 +14,58 @@ import {SCIENTIFIC_TOOL_ACCESS} from "../../agent/tools/private-cv-access.mjs";
 import {normalizeSteps, workflowMissing} from "../../contracts/workflows/task-fields.mjs";
 import {stageFixture, configured} from "../helpers/task-stage-fixture.mjs";
 
+function desktopMain() {
+ const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');
+ return ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+}
+
+__node_test('the actual desktop BrowserWindow keeps the renderer sandboxed and isolated',()=>{
+ const tree=desktopMain(),windows=[];
+ function visit(node){
+  if(ts.isNewExpression(node)&&node.expression.getText(tree)==='BrowserWindow')windows.push(node);
+  ts.forEachChild(node,visit);
+ }
+ visit(tree);
+ assert(windows.length>0,'No desktop BrowserWindow construction found');
+ for(const window of windows){
+  const options=vm.runInNewContext('('+window.arguments[0].getText(tree)+')',{
+   verifying:false,improvementsVerifying:false,PRODUCT_NAME:'Test',path,here:'desktop',
+  });
+  assert.equal(options.webPreferences.nodeIntegration,false);
+  assert.equal(options.webPreferences.contextIsolation,true);
+  assert.equal(options.webPreferences.sandbox,true);
+ }
+});
+
+__node_test('direct main-process IPC registrations and the common handler reject foreign senders',async()=>{
+ const tree=desktopMain(),declarations=[],registrations=[];
+ for(const statement of tree.statements){
+  if(ts.isFunctionDeclaration(statement))declarations.push(statement.getText(tree));
+  if(!ts.isExpressionStatement(statement)||!ts.isCallExpression(statement.expression))continue;
+  const call=statement.expression.expression;
+  if(ts.isPropertyAccessExpression(call)&&call.expression.getText(tree)==='ipcMain'&&
+    ['handle','handleOnce','on','once'].includes(call.name.text))registrations.push(statement.getText(tree));
+ }
+ assert(registrations.length>0,'No direct IPC registrations found');
+ const routes=new Map(),register=(channel,fn)=>routes.set(channel,fn);
+ const alive=()=>false,origin='file:///studio/index.html';
+ vm.runInNewContext([...declarations,...registrations,"handle('test.guard', privilegedEffect);"].join('\n'),{
+  ipcMain:{handle:register,handleOnce:register,on:register,once:register},
+  window:{isDestroyed:alive,webContents:{id:41,isDestroyed:alive,getURL:()=>origin}},shuttingDown:false,
+  privilegedEffect:()=>assert.fail('An untrusted sender reached a privileged operation'),
+ });
+ assert(routes.has('studio:test.guard'));
+ const sender={id:41,isDestroyed:alive},senderFrame={parent:null,url:origin};
+ const untrusted=[
+  {sender:{...sender,id:42},senderFrame},
+  {sender,senderFrame:{...senderFrame,parent:{}}},
+  {sender,senderFrame:{...senderFrame,url:'https://foreign.invalid/'}},
+ ];
+ for(const [channel,handle] of routes){
+  for(const event of untrusted)await assert.rejects(async()=>handle(event,{}),/Untrusted IPC sender/,channel);
+ }
+});
+
 await __describe("compute-profile-removal-ipc", async () => {
 const test = __node_test;
 test('preload exposes only the named saved-profile removal method and forwards the exact request',async()=>{
@@ -62,7 +114,7 @@ const test = __node_test;
 const names=['open','list','state','authRead','authInput','authResize','confirm','completeLogin','loginStatus','openShell','close'];
 const body=method=>method==='open'?{profileId:'profile',profileVersion:1,requestId:'open-request'}:method==='list'?{}:method==='authInput'?{connectionId:'connection',requestId:'input-request',data:'SYNTHETIC_TEST_INPUT'}:method==='authResize'?{connectionId:'connection',cols:90,rows:30}:['openShell','completeLogin','loginStatus'].includes(method)?{connectionId:'connection',requestId:'shell-request'}:{connectionId:'connection'};
 test('each new privileged route uses actual main sender validation and retains human-only authentication entry points',async()=>{
- const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8'),tree=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),declarations=tree.statements.filter(node=>ts.isFunctionDeclaration(node)&&['handle','trusted'].includes(node.name?.text)).map(node=>node.getText(tree));
+ const tree=desktopMain(),declarations=tree.statements.filter(node=>ts.isFunctionDeclaration(node)&&['handle','trusted'].includes(node.name?.text)).map(node=>node.getText(tree));
  let registration;function visit(node){if(ts.isCallExpression(node)&&node.expression.getText(tree)==='registerSshConnectionRoutes')registration=node.getText(tree);ts.forEachChild(node,visit);}visit(tree);assert.equal(declarations.length,2);assert(registration);
  const handlers=new Map(),calls=[],events=[],service={connectionLost:id=>calls.push({method:'serviceUnknown',id}),connectionClosed:id=>calls.push({method:'serviceClosed',id})},connections=Object.fromEntries(names.map(method=>[method,async value=>{
   calls.push({method,value});
