@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createSshConnections} from '../../desktop/platform/terminal-service/ssh-connection.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
+import {commandTimeoutMs,commandCaptureLimit,commandDisplayLimit} from '../../contracts/compute/ssh-command-receipt.mjs';
 
 const profile = {id:'workspace-fixture',version:1,kind:'ssh',mode:'interactive',host:'fixture.invalid',
   username:'fixture',port:22,ssh_client:'/usr/bin/ssh',proxy_jump:[]};
@@ -12,7 +13,7 @@ const workspaceKey = [identity.hostname,identity.uid,identity.machineId,identity
 const noService = {status:'new',namespace:'ws-'+createHash('sha256').update(JSON.stringify(workspaceKey)).digest('hex')};
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 
-async function nativeWorkspace(t) {
+async function nativeWorkspace(t,options={}) {
   let onData, onExit, nonce, sequence = 0;
   const writes = [], messages = [];
   const term = {
@@ -25,7 +26,7 @@ async function nativeWorkspace(t) {
       if (value.startsWith('[')) messages.push(JSON.parse(value));
     },
   };
-  const manager = createSshConnections({sessions:new Map(),pty:{spawn:()=>term},
+  const manager = createSshConnections({...options,sessions:new Map(),pty:{spawn:()=>term},
     host:{allocate:()=>({native:true,file:process.execPath,args:['-tt'],cwd:process.cwd(),env:{}})}});
   t.after(() => manager.closeAll());
   const connection = await manager.open({profile,profileId:profile.id,profileVersion:1,requestId:'workspace-login'});
@@ -60,6 +61,58 @@ async function nativeWorkspace(t) {
   }
   return {manager,ref,messages,ready,result,pong,frame};
 }
+
+test('an actual command deadline cancels just the original exec channel',async t=>{
+ const f=await nativeWorkspace(t,{commandTimeout:40});
+ const result=assert.rejects(f.manager.runWorkspaceCommand({...f.ref,root,cwd:root,identity,mode:'confined',
+  args:['printf "%s" inventory | wc -c\nprintf done']}),{code:'ssh_command_timeout'});
+ await nextTurn();f.ready();await nextTurn();
+ const [,channel]=f.messages[0];f.frame('opened',channel,901);
+ await result;
+ assert.deepEqual(f.messages.map(row=>row[0]),['exec','close']);
+ assert.equal(f.manager.list().connections[0].status,'authenticated');
+});
+
+test('ordinary commands run beyond the original 10s and keep their footer after large output',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const f=await nativeWorkspace(t);
+ const result=f.manager.runWorkspaceCommand({...f.ref,root,cwd:root,identity,mode:'confined',
+  args:['printf analysis | wc -c\nprintf done']});
+ await nextTurn();f.ready();await nextTurn();
+ const [,channel,command]=f.messages[0],marker=command.match(/__AIM_COMMAND_[a-f0-9]{40}__/)[0];
+ f.frame('opened',channel,901);await nextTurn();
+ t.mock.timers.tick(14000);
+ assert.equal(f.messages.length,1);assert(commandTimeoutMs>14000);
+ const output='a'.repeat(40000)+'no-newline';
+ const bytes=Buffer.from(marker+'sandbox:landlock\n'+output+'\n'+marker+'\nresult\n17\n'+marker+'\n');
+ for(let at=0;at<bytes.length;at+=256)f.frame('data',channel,bytes.subarray(at,at+256).toString('base64'));
+ f.frame('exit',channel,0);await nextTurn();f.pong(f.messages.at(-1));
+ const observed=await result;
+ assert.equal(observed.code,17);assert.equal(observed.confinement,'landlock');
+ assert.equal(observed.output_truncated,true);assert.equal(observed.output_bytes,Buffer.byteLength(output));
+ assert(Buffer.byteLength(observed.output)<=commandDisplayLimit);assert(observed.output.endsWith('no-newline'));
+});
+
+test('command channel exit, malformed footer, sandbox proof and capture limit have separate receipts',async t=>{
+ for(const fault of ['channel_exit','receipt_invalid','confinement_unconfirmed','output_limit']){
+  const f=await nativeWorkspace(t);
+  const result=assert.rejects(f.manager.runWorkspaceCommand({...f.ref,root,cwd:root,identity,mode:'confined',
+   args:['printf value | wc -c']}),{code:'ssh_command_'+fault});
+  await nextTurn();f.ready();await nextTurn();
+  const [,channel,command]=f.messages[0],marker=command.match(/__AIM_COMMAND_[a-f0-9]{40}__/)[0];
+  f.frame('opened',channel,902);await nextTurn();
+  if(fault==='output_limit'){
+   const chunk=Buffer.alloc(256,97).toString('base64');
+   for(let count=0;count<=commandCaptureLimit/256;count++)f.frame('data',channel,chunk);
+  }else{
+   f.frame('data',channel,Buffer.from(fault==='confinement_unconfirmed'?'value\n'+marker+'\nresult\n0\n'+marker+'\n':'partial').toString('base64'));
+   f.frame('exit',channel,fault==='channel_exit'?3:0);await nextTurn();
+   if(fault!=='channel_exit')f.pong(f.messages.at(-1));
+  }
+  await result;
+  assert.equal(f.messages.filter(packet=>packet[0]==='exec').length,1);
+ }
+});
 
 test('e4c21903: a lost proof retries on the original SSH route without repeating directory confirmation', async t => {
   t.mock.timers.enable({apis:['setTimeout']});
@@ -199,7 +252,7 @@ test('a workspace proof retry stops at the original profile generation and never
   await preview;
 
   const command = f.manager.runWorkspaceCommand({...f.ref,root,cwd:root,identity,mode:'read',args:['pwd']});
-  const commandTimeout = assert.rejects(command,{code:'ssh_control_timeout'});
+  const commandTimeout = assert.rejects(command,{code:'ssh_command_preflight_timeout'});
   await nextTurn();
   assert.equal(f.messages[2]?.[0],'ping');
   t.mock.timers.tick(5000);

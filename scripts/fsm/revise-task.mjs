@@ -238,7 +238,7 @@ export function reviseTask(graph) {
       '点击标题区「返回会话 · 会话名」，选择对应的原会话。',app('data-testid="detail-origin-conversation"'));
   }
   const sidebar=state('chat.sidebar').variants.find(variant=>variant.id==='chat.sidebar');
-  revise('chat.sidebar',{see:sidebar.see+' 作业徽章随原服务状态刷新。同一作业在兼容服务上核对到较新状态后更新徽章，历史消息保留。'});
+  revise('chat.sidebar',{see:sidebar.see+' 作业徽章随原服务状态刷新。同一作业在兼容服务上核对到较新状态后更新徽章，历史消息保留。已核实的同一工作区显示一个资源徽记。同名工作区用目录区分。'});
   // Match manually reviewed owners when a control moved across Git diff hunks.
   const removedSidebarSearch=(c,e)=>c.fromVariant==='chat.sidebar'&&e.button==='搜索聊天正文';
   dropCases(removedSidebarSearch);
@@ -394,6 +394,9 @@ export function reviseTask(graph) {
     for(const e of s.edges)for(const c of e.cases)repair(c,e.button);
   }
 
+  revise(draft,{src:anchor('frontend/features/conversations/Composer.tsx','<textarea ref={inputRef}')});
+  revise('chat.question.input',{see:'输入框正上方显示待选问题。聊天记录中同时提示需要用户选择。',can:'在选择卡内选择选项或填写回答。输入框保留普通消息草稿。',src:agent('data-testid="agent-question-reminder"')});
+  revise('chat.question.pending',{see:'选择卡正在提交回答，聊天中显示请求状态。',can:'等待这次回答的回执。仍可编辑消息草稿。',src:agent('data-testid="agent-question-reminder"')});
   revise('chat.select.existing',{see:'选择回执返回前保留原会话。若工作区正在恢复作业服务，可同时看到服务的读取提示。',can:'等待原选择回执；随后根据会话来源恢复正文。',src:'frontend/features/conversations/useConversationSelection.ts:60'});
   revise('chat.attention.locating',{see:'菜单收起后继续显示当前会话；目标会话或对应问题、审批、消息可用后，焦点移到目标。定位期间没有独立提示。',src:'frontend/app/App.tsx:338'});
   dropCases((c,e)=>c.fromVariant==='chat.attention.locating'&&c.toVariant==='chat.history.scrolled'&&e.button==='问题／审批锚点出现');

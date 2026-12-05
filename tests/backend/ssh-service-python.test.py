@@ -31,20 +31,26 @@ NONCE = 'a' * 64
 PREFIX = '__STUDIO_SERVICE_V1__:' + NONCE + ':'
 
 
-def bundle(port=23456, worker=WORKER, *, profile_id='owned-v2-fixture', transport=TRANSPORT, overrides=None):
+def bundle(port=23456, worker=WORKER, *, profile_id='owned-v2-fixture', transport=TRANSPORT, overrides=None, workspace=None):
     files = {name: (worker / name).read_bytes() for name in worker_files(worker)}
     files.update(overrides or {})
     value = {'schema_version': 1, 'profile_id': profile_id, 'port': port,
              'expected_runtime_id': bridge.digest_files(files)[:20],
              'files': [{'path': name, 'size': len(content), 'sha256': hashlib.sha256(content).hexdigest(),
                         'base64': base64.b64encode(content).decode()} for name, content in files.items()]}
+    if workspace is not None:
+        value['workspace_root'] = str(workspace)
     raw = json.dumps(value, separators=(',', ':')).encode(); packed = gzip.compress(raw)
     source = (transport / 'bridge.py').read_bytes()
+    if transport == TRANSPORT:
+        source = (WORKER / 'studio_worker/workspace/physical_service.py').read_bytes() + b'\n' + source
     hello = {'schema_version': 2, 'profile_id': value['profile_id'], 'port': port,
              'expected_runtime_id': value['expected_runtime_id'], 'worker_manifest_sha256': bridge.digest_files(files),
              'transport_sha256': hashlib.sha256(source).hexdigest(), 'transport_size': len(source),
              'worker_gzip_size': len(packed), 'worker_gzip_sha256': hashlib.sha256(packed).hexdigest(),
              'worker_size': len(raw), 'worker_sha256': hashlib.sha256(raw).hexdigest()}
+    if workspace is not None:
+        hello['workspace_root'] = str(workspace)
     return hello, source, packed, value, files
 
 
@@ -89,12 +95,13 @@ def cache_evidence(root):
 
 
 class Client:
-    def __init__(self, home, hello, source, packed, prefix='', *, transport=TRANSPORT):
+    def __init__(self, home, hello, source, packed, prefix='', *, transport=TRANSPORT, v1=False):
         self.hello, self.source, self.packed, self.wire, self.uploads = hello, source, packed, [], []
         environment = os.environ.copy()
         environment.update(HOME=str(home), PYTHONDONTWRITEBYTECODE='1')
         environment.pop('SSH_AUTH_SOCK', None)
-        self.process = subprocess.Popen([sys.executable, '-I', '-u', '-c', prefix + (transport / 'bootstrap.py').read_text(), NONCE],
+        loader = WORKER / 'ssh_service_bootstrap.py' if v1 else transport / 'bootstrap.py'
+        self.process = subprocess.Popen([sys.executable, '-I', '-u', '-c', prefix + loader.read_text(), NONCE],
                                         cwd=str(home), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment, bufsize=0)
 
     def read(self):
@@ -138,6 +145,20 @@ class Client:
             elif kind == 'ERROR':
                 return kind, identifier, value
 
+    def start_v1(self, payload):
+        assert self.read() == ('BOOTSTRAP_READY', '-', {'protocol':1})
+        raw = json.dumps(payload, separators=(',', ':')).encode()
+        self.upload(raw, 'INSTALL_END', {'size':len(raw), 'sha256':hashlib.sha256(raw).hexdigest()})
+        fragments = bytearray()
+        while True:
+            kind, _, value = self.read()
+            if kind == 'ERROR':
+                return value
+            assert kind == 'FRAGMENT' and value['kind'] == 'READY' and value['index'] * 96 == len(fragments)
+            fragments.extend(base64.b64decode(value['chunk']))
+            if value['last']:
+                return json.loads(fragments)
+
     def request(self, target, data=None, mcp=False):
         self.send('REQUEST', 'request-' + str(len(self.wire)), {'method': 'POST' if data is not None else 'GET', 'target': target,
                                                               'mcp': mcp, **({'data': data} if data is not None else {})})
@@ -179,6 +200,70 @@ class Client:
 
 @unittest.skipUnless(os.name == 'posix', 'Linux process/socket and terminal identities')
 class TransportTests(unittest.TestCase):
+    def test_physical_workspace_concurrent_ssh_transports_and_occupied_port(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import pwd
+        from studio_worker.workspace.service_authority import claim_workspace_owner, workspace_owner
+        from studio_worker.workspace.service_discovery import physical_namespace
+        identity = {'account':pwd.getpwuid(os.getuid()).pw_name, 'uid':os.getuid(),
+                    'machineId':Path('/etc/machine-id').read_text().strip(), 'hostname':socket.gethostname()}
+        with tempfile.TemporaryDirectory(prefix='aimatterlab-physical-transports-') as directory:
+            home = Path(directory)
+            with socket.socket() as available:
+                available.bind(('127.0.0.1', 0))
+                preferred = available.getsockname()[1]
+            clients, roots, observed = [], [], []
+            try:
+                for label in ('alpha','beta'):
+                    workspace = home / label
+                    workspace.mkdir()
+                    namespace = physical_namespace(workspace, identity)
+                    root = workspace / '.aimatterlab/job-service'
+                    roots.append(root)
+                    claim_workspace_owner(workspace, workspace_owner(namespace, str(root), identity))
+                    overrides = {}
+                    if label == 'beta':
+                        # A reassigned port stays reserved while the second controller initializes its store.
+                        server = 'studio_worker/transport/server.py'
+                        content = (WORKER / server).read_bytes()
+                        start = b'    service = Service(root,'
+                        self.assertIn(start, content)
+                        overrides[server] = content.replace(start, b'    __import__("time").sleep(0.8)\n' + start, 1)
+                    hello, source, packed, payload, _ = bundle(preferred, profile_id=namespace, workspace=workspace,
+                                                               overrides=overrides)
+                    modern = Client(home, hello, source, packed)
+                    clients.append(modern)
+                    if label == 'alpha':
+                        original = Client(home, hello, source, packed, v1=True)
+                        clients.append(original)
+                        with ThreadPoolExecutor(2) as executor:
+                            attempts = [executor.submit(modern.start), executor.submit(original.start_v1, payload)]
+                            current, old = [attempt.result() for attempt in attempts]
+                        self.assertIsInstance(old, dict)
+                        self.assertEqual(old['root'],str(root), old)
+                        self.assertEqual(old['port'],current['port'])
+                    else:
+                        current = modern.start()
+                    self.assertIsInstance(current, dict, current)
+                    observed.append(current)
+                    self.assertEqual(current['root'], str(root))
+                    self.assertEqual(Path(current['runtime']).parent, root / 'runtimes')
+                    self.assertEqual(len(self.owned_workers(root,current['port'])), 1)
+                    with sqlite3.connect((root/'worker.sqlite').as_uri()+'?mode=rw',uri=True) as db:
+                        db.execute('INSERT INTO runs VALUES(?,?,?,?,?)', ('same-id','project','intent','hash',
+                            json.dumps({'id':'same-id','name':label,'status':'succeeded'})))
+                    self.assertEqual(modern.request('/api/runs')['data'][0]['name'],label)
+                self.assertNotEqual(observed[0]['port'], observed[1]['port'])
+                self.assertEqual(clients[0].request('/api/runs')['data'][0]['name'],'alpha')
+                self.assertFalse((home/'.local/state/gpu-sampling-studio/ssh-services').exists())
+            finally:
+                for client in clients:
+                    client.dispose()
+                for root in roots:
+                    marker = root / 'ssh-service.json'
+                    if marker.exists() and 'port' in (value := json.loads(marker.read_bytes())):
+                        self.stop_workers(root, value['port'])
+
     def test_missing_tracking_record_defers_only_its_source_on_the_cleanup_tick(self):
         from contextlib import ExitStack, closing
         from types import SimpleNamespace
@@ -196,7 +281,7 @@ class TransportTests(unittest.TestCase):
                 root.mkdir()
                 store = Store(root)
                 scope.enter_context(closing(store.db))
-                workspaces.sources.append(SimpleNamespace(root=root,store=store,clusters=Mock(),
+                workspaces.sources.append(SimpleNamespace(root=root,store=store,clusters=Mock(),record=workspaces.record,
                     losses={('cluster-run','missing'):'missing tracking'} if name=='missing-job' else {},cleanup_complete=False))
             missing, finished = workspaces.sources
             with patch('studio_worker.workspace.migrated_jobs.clean_retired_registration',return_value=True) as registrations, \
@@ -290,7 +375,7 @@ class TransportTests(unittest.TestCase):
                     fault = at + (b"            if (root / 'fixture-startup-failure').is_file():\n"
                                   b"                raise OSError('fixture startup I/O failure after the handoff')\n")
                 else:
-                    at = b'    http.server_bind()\n'
+                    at = b'    if listener_fd is None:\n'
                     fault = (b"    if (root / 'fixture-startup-failure').is_file():\n"
                              b"        raise OSError('fixture startup I/O failure')\n") + at
                 self.assertIn(at, target_source.replace(b'\r\n', b'\n'))
@@ -359,7 +444,9 @@ class TransportTests(unittest.TestCase):
                              else {**candidate, 'update_review': proof})
                     retried = Client(home, retry, source, packed)
                     clients.append(retried)
-                    self.assertEqual(retried.start()['runtime_id'], candidate['expected_runtime_id'])
+                    retry_result = retried.start()
+                    self.assertIsInstance(retry_result, dict, retry_result)
+                    self.assertEqual(retry_result['runtime_id'], candidate['expected_runtime_id'])
                     self.assertEqual(len(self.owned_workers(root, port)), 1)
                     receipt = retried.request('/api/cluster-runs')['data'][0]
                     self.assertEqual((receipt['status'], receipt['job_id'], receipt['exit']),
@@ -525,9 +612,15 @@ class TransportTests(unittest.TestCase):
             with socket.socket() as free:
                 free.bind(('127.0.0.1', 0))
                 port = free.getsockname()[1]
-            hello, source, packed, _, _ = bundle(port)
-            namespace = hello['profile_id']
-            root = home / '.local/state/gpu-sampling-studio/ssh-services' / namespace
+            identity = {'uid':os.getuid(), 'account':pwd.getpwuid(os.getuid()).pw_name, 'hostname':socket.gethostname(),
+                        'machineId':Path('/etc/machine-id').read_text().strip()}
+            planned = probe.discover(home, str(workspace), identity['account'], identity['hostname'],
+                                     identity['machineId'], 'first-desktop', True)
+            self.assertEqual(planned['status'], 'new')
+            namespace, root = planned['namespace'], Path(planned['root'])
+            from studio_worker.workspace.service_authority import workspace_owner, claim_workspace_owner
+            claim_workspace_owner(workspace, workspace_owner(namespace, str(root), identity))
+            hello, source, packed, _, _ = bundle(port, workspace=workspace, profile_id=namespace)
             first = Client(directory, hello, source, packed)
             second = restarted = None
             try:
@@ -538,7 +631,7 @@ class TransportTests(unittest.TestCase):
                 resource = probe.digest(namespace, host['hostname'], host['uid'], host['machineId'], account)
                 workspace_id = probe.digest(resource, str(workspace))
                 discover = lambda: probe.discover(home, str(workspace), account, host['hostname'], host['machineId'], 'second-desktop-profile', True)
-                self.assertEqual(discover()['association'], 'review')
+                self.assertEqual(discover()['root'], str(workspace / '.aimatterlab/job-service'))
                 result = first.request('/api/resource-workspace/register', {'resource_id':resource,'workspace_id':workspace_id,
                     'profile_id':namespace, 'root':str(workspace), 'account':account, 'host_identity':host})
                 self.assertEqual(result['status'], 200, result)
@@ -557,7 +650,7 @@ class TransportTests(unittest.TestCase):
                 self.assertEqual(first.request('/api/workspace/read', {'project_id':project,'name':'shared.txt'})['data']['text'], 'second')
                 self.assertEqual(self.owned_workers(root, port), before)
                 self.assertFalse(any(kind=='INSTALL_END' for kind,_ in second.uploads))
-                self.assertEqual(len(list(root.parent.iterdir())), 1)
+                self.assertEqual([child for child in root.parent.iterdir() if (child/'worker.sqlite').exists()], [root])
                 self.assertEqual(json.loads((root / 'ssh-service.json').read_text()), {
                     'schema_version':2,'profile_id':namespace,'role':'ssh-login-service','runtime_id':health['runtime_id'],'port':port})
                 run_id = 'original-completed-run'
@@ -750,7 +843,7 @@ class TransportTests(unittest.TestCase):
             TRANSPORT.parent/'workspace-service.py']
         code = '\n'.join(path.read_text() for path in libraries[:-1])
         entrypoint = libraries[-1].read_text()
-        initial_worker = Path(os.environ.get('STUDIO_TEST_RELEASED_032_WORKER', WORKER))
+        initial_worker = WORKER
         shared_id = 'a' * 24
 
         def port():
@@ -862,7 +955,7 @@ def migration_plan(workspace, identity, result):
                 unreadable = parent/'unchecked-third'
                 unreadable.mkdir()
                 self.assertEqual(probe('preview')['reason'], 'competing_service_bindings')
-                self.assertNotIn('migrationReview', probe('migration-review'))
+                self.assertIn('migrationReview', probe('migration-review'))
                 unreadable.rmdir()
 
                 shared_root = home/'other-workspace'
@@ -946,6 +1039,7 @@ def migration_plan(workspace, identity, result):
                 self.assertEqual(receipt['retiredSourceRoots'], retired)
                 self.assertEqual(probe('migrate',red['fingerprint'],candidate_runtime), receipt)
                 target_root = Path(red['targetRoot'])
+                self.assertEqual(target_root,workspace/'.aimatterlab/job-service')
                 target_marker = json.loads((target_root/'ssh-service.json').read_text())
                 for path, _, old_hello, old_source, old_worker in sources:
                     self.assertFalse(self.owned_workers(path,old_hello['port']))
@@ -960,7 +1054,7 @@ def migration_plan(workspace, identity, result):
                 (first_root/'runtimes').rename(first_root/'.retired-runtimes')
                 operator_note = first_root/'.retired-runtimes/operator-note.txt'
                 operator_note.write_text('keep this file\n')
-                target_hello, target_source, target_worker, _, _ = bundle(target_marker['port'],initial_worker,profile_id=receipt['namespace'])
+                target_hello, target_source, target_worker, _, _ = bundle(target_marker['port'],initial_worker,profile_id=receipt['namespace'],workspace=workspace)
                 target = Client(folder,target_hello,target_source,target_worker)
                 clients.append((target,target_root,target_marker['port']))
                 self.assertEqual(target.start()['runtime_id'], candidate_runtime)
@@ -1025,7 +1119,7 @@ def migration_plan(workspace, identity, result):
                         destination.write_bytes((WORKER/filename).read_bytes())
                     with (package/'pyproject.toml').open('a') as metadata:
                         metadata.write(f'\n# Fixture build {name}\n')
-                    return bundle(target_port, package, profile_id=receipt['namespace'])
+                    return bundle(target_port, package, profile_id=receipt['namespace'], workspace=workspace)
 
                 def upgrade(bundle_version, previous_id, inventory):
                     hello, source, packed, _, _ = bundle_version
@@ -1117,15 +1211,25 @@ def migration_plan(workspace, identity, result):
                 self.assertEqual(request(independent,'/api/resource-workspace/allocate',{'resource_id':other_resource,
                     'workspace_id':other_registration['workspace_id'],'provider':'codex','thread_id':'independent','date':'2026-12-05'})['root'],str(shared_root))
                 if os.environ.get('STUDIO_TEST_RELEASED_032_WORKER'):
-                    legacy_sources = (initial_worker/'studio_worker/infrastructure/sqlite_snapshot.py',
-                        initial_worker/'studio_worker/workspace/service_authority.py',initial_worker/'studio_worker/workspace/service_discovery.py',
-                        initial_worker.parents[1]/'terminal-service/workspace-service.py')
+                    older_worker = Path(os.environ['STUDIO_TEST_RELEASED_032_WORKER'])
+                    legacy_sources = (older_worker/'studio_worker/infrastructure/sqlite_snapshot.py',
+                        older_worker/'studio_worker/workspace/service_authority.py',older_worker/'studio_worker/workspace/service_discovery.py',
+                        older_worker.parents[1]/'terminal-service/workspace-service.py')
                     legacy_probe = '\n'.join(f.read_text() for f in legacy_sources)
-                    for checked_workspace, expected_root in ((shared_root,other_root),(workspace,target_root)):
-                        legacy_preview = subprocess.check_output([sys.executable,'-I','-c',legacy_probe,
-                            folder,str(checked_workspace),account,identity['hostname'],identity['machineId'],'other-desktop','ok'],text=True)
-                        observed = json.loads(legacy_preview)
-                        self.assertEqual((observed['status'],observed.get('root')),('existing',str(expected_root)),observed)
+                    def released_preview(checked_workspace, expected=None):
+                        raw = subprocess.check_output([sys.executable,'-I','-c',legacy_probe,
+                            folder,str(checked_workspace),account,identity['hostname'],identity['machineId'],'other-desktop',
+                            'ok',json.dumps(expected)],text=True)
+                        return json.loads(raw)
+
+                    # A 0.3.2 desktop can reuse its saved B registration. Its global first-use
+                    # scan cannot interpret newer retirement receipts from an unrelated workspace.
+                    expected = {'namespace':other_root.name, 'root':str(other_root), 'identity':{**identity,'account':account},
+                                'runtimeId':other_hello['expected_runtime_id'], 'port':other_hello['port']}
+                    old_bound = released_preview(shared_root,expected)
+                    self.assertEqual((old_bound['status'],old_bound['root']),('existing',str(other_root)),old_bound)
+                    self.assertEqual(released_preview(shared_root)['reason'],'receipt_unverified')
+                    self.assertNotIn(released_preview(workspace)['status'],('new','existing'))
             finally:
                 for connection, path, listen_port in clients:
                     connection.dispose()

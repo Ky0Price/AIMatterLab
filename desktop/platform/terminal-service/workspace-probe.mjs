@@ -139,14 +139,22 @@ export function workspaceProbeCommand({mode, directory, expected, expectedServic
         !observedIdentity(identity) || !absoluteWorkspace(home) && home !== '/' || !workspaceCandidate(root) ||
         state !== 'conflict' && !absoluteWorkspace(root) || state === 'conflict' && !workspaceCandidate(conflict)) reject('ssh_workspace_unconfirmed');
     if (state === 'changed') reject('ssh_workspace_changed');
-    let service;
+    let service, physicalRoot=root;
     const extra = lines[start + 10];
     if (profileId && state !== 'conflict') {
       try { service = JSON.parse(extra); } catch { reject('ssh_workspace_unconfirmed'); }
       const review=service?.migrationReview;
       const serviceParent=posix.join(home,'.local/state/gpu-sampling-studio/ssh-services');
+      // The remote probe returns the recorded path only after checking that both
+      // names refer to the same directory (bind mounts need more than pwd -P).
+      if(service?.canonicalWorkspace!==undefined){
+        if(!absoluteWorkspace(service.canonicalWorkspace))reject('ssh_workspace_unconfirmed');
+        physicalRoot=service.canonicalWorkspace;
+      }
+      const physicalService=posix.join(physicalRoot,'.aimatterlab/job-service');
+      const legacySource=path=>absoluteWorkspace(path)&&posix.dirname(path)===serviceParent&&namespaceId(posix.basename(path));
       const history=service?.migrationHistory;
-      if(history!==undefined&&(mode!=='migration-history'||!service.retiredSourceRoots?.length||history?.root!==root||
+      if(history!==undefined&&(mode!=='migration-history'||!service.retiredSourceRoots?.length||history?.root!==physicalRoot||
           !Number.isSafeInteger(history.total)||history.total<0||history.offset!==historyOffset||
           !Array.isArray(history.items)||history.items.length>16||history.truncated!==(historyOffset+history.items.length<history.total)||
           history.items.some(row=>!service.retiredSourceRoots.includes(row?.sourceRoot)||!clean(row.id,200)||
@@ -154,23 +162,26 @@ export function workspaceProbeCommand({mode, directory, expected, expectedServic
             !clean(row.lastStatus,120)||typeof row.trackingLost!=='boolean'))) reject('workspace_migration_unavailable');
       if(service?.retiredSourceRoots!==undefined&&(!Array.isArray(service.retiredSourceRoots)||
           !['new','existing','offline'].includes(service.status)||!namespaceId(service.namespace)||
-          service.retiredSourceRoots.length>8||service.retiredSourceRoots.some(root=>!absoluteWorkspace(root)||
-          posix.dirname(root)!==serviceParent||!namespaceId(posix.basename(root))||posix.basename(root)===service.namespace))) reject('ssh_workspace_unconfirmed');
+          service.retiredSourceRoots.length>16||service.retiredSourceRoots.some(path=>!legacySource(path)))) reject('ssh_workspace_unconfirmed');
       if (review !== undefined && (mode !== 'migration-review' || service.reason !== 'competing_service_bindings' ||
           !/^[0-9a-f]{64}$/.test(review?.fingerprint) || !namespaceId(review.targetNamespace) ||
-          review.targetRoot !== posix.join(home,'.local/state/gpu-sampling-studio/ssh-services',review.targetNamespace) ||
+          review.targetRoot !== physicalService ||
           ![review.unfinishedCount,review.totalCount,review.lossCount].every(n=>Number.isSafeInteger(n)&&n>=0) ||
           review.unfinishedCount>review.totalCount || review.lossCount>review.totalCount ||
           review.level !== (review.lossCount ? 'danger' : review.unfinishedCount ? 'warning' : 'ready') ||
           service.migrationSources?.length !== service.sourceCount || !Array.isArray(review.tasks) || review.tasks.length>100 ||
-          review.tasks.some(row=>!clean(row?.id,200)||!service.migrationSources.some(s=>s.root===row.sourceRoot)))) reject('workspace_migration_unavailable');
+          review.previousSourceRoots!==undefined&&(!Array.isArray(review.previousSourceRoots)||review.previousSourceRoots.length>8||
+            review.previousSourceRoots.some(path=>!legacySource(path))) ||
+          review.tasks.some(row=>!clean(row?.id,200)||!service.migrationSources.some(s=>s.root===row.sourceRoot)&&!review.previousSourceRoots?.includes(row.sourceRoot)))) reject('workspace_migration_unavailable');
       if (service?.migrationTransferred !== undefined && (mode !== 'migrate' || service.migrationTransferred !== true ||
           !['new','existing','offline'].includes(service.status) || service.authorityReserved !== true || !namespaceId(service.namespace))) reject('workspace_migration_unavailable');
       if (!['new','existing','offline','unknown','ambiguous'].includes(service?.status) ||
           service.reason !== undefined && !(service.status === 'unknown' && discoveryReasons.has(service.reason) ||
             service.status === 'ambiguous' && service.reason === 'competing_service_bindings') ||
           service.namespace !== undefined && !namespaceId(service.namespace) ||
-          service.root !== undefined && (!service.namespace || service.root !== posix.join(home,'.local/state/gpu-sampling-studio/ssh-services',service.namespace)) ||
+          service.root !== undefined && (!service.namespace || service.root !== physicalService) ||
+          service.status === 'new' && (service.port !== undefined || service.runtimeId !== undefined) &&
+            (!servicePort(service.port) || !runtimeId(service.runtimeId)) ||
           service.status === 'offline' && !service.root ||
           service.status === 'existing' && (!service.root || !runtimeId(service.runtimeId) || !servicePort(service.port)) ||
           service.claimChanged !== undefined && service.claimChanged !== true ||
@@ -183,7 +194,7 @@ export function workspaceProbeCommand({mode, directory, expected, expectedServic
             service.migrationSources.some(source => !absoluteWorkspace(source?.root) || posix.dirname(source.root)!==serviceParent ||
               !namespaceId(posix.basename(source.root))||!clean(source?.hostname, 255)))) reject('ssh_workspace_unconfirmed');
     }
-    return {root, home, identity, ready: state === 'ok', ...(state === 'conflict' ? {conflict} : {}), ...service ? {service} : {}};
+    return {root:physicalRoot, home, identity, ready: state === 'ok', ...(state === 'conflict' ? {conflict} : {}), ...service ? {service} : {}};
   }
   return {command, decode};
 }

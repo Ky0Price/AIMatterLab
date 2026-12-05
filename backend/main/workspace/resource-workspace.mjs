@@ -19,6 +19,7 @@ const sameTarget = (left, right) => refFields.every(key => left?.[key] === right
 const hostOf = ({hostname, uid, machineId}) => ({hostname, uid, machineId});
 const targetOf = profile => hash(profile.host, profile.username, profile.port, profile.proxy_jump || [], profile.via || []);
 const layout = root => [posix.join(root, 'workfile'), posix.join(root, 'software')];
+const serviceAt = root => posix.join(root,'.aimatterlab/job-service');
 const resourceOf = (profileId, identity) => hash(profileId, identity.hostname, identity.uid, identity.machineId, identity.account);
 const blockedDiscovery = service => ['owner_host_unavailable','competing_service_bindings','identity_mismatch'].includes(service?.reason);
 const dateOf = value => {
@@ -102,11 +103,12 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     const view = registration?.read({profileId: ref.profileId, profileVersion: ref.profileVersion},{persistLegacy:false});
     const saved = view?.registration;
     if (!saved) return undefined;
-    const namespace = typeof saved.root === 'string' ? posix.basename(saved.root) : '';
+    const local = saved.root === serviceAt(workspace.root);
+    const namespace = local ? workspace.serviceNamespace ?? ref.profileId : typeof saved.root === 'string' ? posix.basename(saved.root) : '';
     const recovering = namespace !== (workspace.serviceNamespace ?? ref.profileId);
     if (view.reason === 'configuration_changed' || saved.profileId !== ref.profileId ||
         saved.configuredAtProfileVersion !== ref.profileVersion || !equal(saved.hostIdentity, workspace.hostIdentity) ||
-        !identifier(namespace) || !absoluteWorkspace(saved.root) || !saved.root.endsWith('/.local/state/gpu-sampling-studio/ssh-services/' + namespace) ||
+        !identifier(namespace) || !absoluteWorkspace(saved.root) || !local && !saved.root.endsWith('/.local/state/gpu-sampling-studio/ssh-services/' + namespace) ||
         !/^[0-9a-f]{20}$/.test(saved.runtimeId || '') || saved.runtime !== saved.root + '/runtimes/' + saved.runtimeId ||
         !Number.isInteger(saved.port) || saved.port < 1024 || saved.port > 65535) {
       if (recovering) fail('ssh_service_registration_identity_changed');
@@ -146,7 +148,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if (observed?.retiredSourceRoots?.includes(expectedService.root) &&
         found.root===workspace.root && equal(found.identity,expectedService.identity)) {
       return {...found,retiredSource:{root:expectedService.root,
-        targetRoot:posix.join(posix.dirname(expectedService.root),observed.namespace)}};
+        targetRoot:observed.root ?? serviceAt(found.root)}};
     }
     // A peer desktop may have updated the runtime at the same registered endpoint;
     // the service attachment checks that live manifest before adopting it.
@@ -224,7 +226,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
       found = await probe(value, fresh, {mode: 'preview'});
       resourceId = resourceOf(namespace(profile, found, saved), found.identity);
     }
-    if (!found.originalService && !blockedDiscovery(found.service) && value.directory === undefined && (!storedRoot || saved.resourceId !== resourceId)) {
+    if (!found.originalService && !blockedDiscovery(found.service) && value.directory === undefined && !storedRoot) {
       const legacy = legacyRoot(profile, found.identity);
       if (legacy) {
         found = await probe(value, fresh, {mode: 'preview', directory: legacy});
@@ -450,7 +452,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if (found.service?.status === 'new' && found.service.namespace && !found.service.authorityReserved) fail('ssh_workspace_confirmation_required');
     const serviceNamespace=saved.serviceNamespace??profile.id;
     const serviceObservation=found.service?.status==='new'
-      ? {...found.service,namespace:serviceNamespace,root:posix.join(found.home,'.local/state/gpu-sampling-studio/ssh-services',serviceNamespace)}
+      ? {...found.service,namespace:serviceNamespace,root:serviceAt(found.root)}
       : found.service;
     return {...structuredClone(saved), ...serviceObservation ? {serviceObservation} : {}};
   }
@@ -461,10 +463,10 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if (!active || resourceId && active.resourceId !== resourceId || hostIdentity && !equal(active.hostIdentity, hostOf(hostIdentity))) return null;
     return structuredClone(active);
   }
-  function resolveHistoricalWorkspace({profileId, profileVersion, resourceId, hostIdentity, sourceId}) {
+  function resolveHistoricalWorkspace({profileId, profileVersion, resourceId, hostIdentity, sourceId, serviceRoot}) {
     const profile = profileFor({profileId, profileVersion});
     const matches = catalog.list(REGISTRATION).filter(row => row.profileId === profileId && row.targetStamp === targetOf(profile) &&
-      (!resourceId || row.resourceId === resourceId) && equal(row.hostIdentity, hostIdentity));
+      (!resourceId || row.resourceId === resourceId) && (!serviceRoot?.endsWith('/.aimatterlab/job-service') || serviceAt(row.root)===serviceRoot) && equal(row.hostIdentity, hostIdentity));
     if (matches.length === 1) return registrationOf(matches[0].workspaceId, profileId);
     const hosted = catalog.get('managed-ssh-hosting', profileId);
     if (!hosted || hosted.profileVersion !== profileVersion || !sourceId ||
@@ -474,10 +476,9 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     return workspace && sameHostedTarget(hosted, {profileId,profileVersion,targetFingerprint:resourceFingerprint(profile),
       workspaceRegistration:workspace}) ? workspace : null;
   }
-  async function forService(ref, guard, registered) {
+  async function forService(ref, guard) {
     const saved=read({profileId:ref.profileId,profileVersion:ref.profileVersion});
     if(saved.status==='confirmed')return assertHandoff(ref,guard);
-    if(registered)return null;
     const found=await probe(ref,guard,{mode:'preview'});
     if(['unknown','ambiguous'].includes(found.service?.status))return {
       profileId:ref.profileId,hostIdentity:hostOf(found.identity),serviceObservation:found.service,
@@ -526,6 +527,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
   function executionRegistration(task, identity) {
     const active = resolveHostedResourceWorkspace(undefined, {profileId: identity.profileId, hostIdentity: identity.hostIdentity});
     if (!active) fail('ssh_workspace_confirmation_required');
+    if (identity.root?.endsWith('/.aimatterlab/job-service') && identity.root!==serviceAt(active.root)) fail('ssh_workspace_changed');
     const key = hash(active.resourceId, task.provider, task.threadId);
     const prior = catalog.get(SESSION, key);
     const saved = prior ? registrationOf(prior.workspaceId, identity.profileId) : active;
@@ -576,7 +578,7 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
       const saved = registrationOf(row.workspaceId, row.profileId);
       if (!saved || saved.resourceId !== row.resourceId) continue;
       let receipt = row.receipt, status = 'last_confirmed';
-      if (identity?.kind === 'ssh' && identity.profileId === saved.profileId && equal(hostOf(identity.hostIdentity), saved.hostIdentity)) {
+      if (identity?.kind === 'ssh' && identity.profileId === saved.profileId && (!identity.root?.endsWith('/.aimatterlab/job-service') || identity.root===serviceAt(saved.root)) && equal(hostOf(identity.hostIdentity), saved.hostIdentity)) {
         try {
           const assertCurrent = () => { if (scope && scope.checkCurrent?.() !== true) fail('ssh_workspace_changed'); };
           const remote = await connectionContext(owner, assertCurrent).request('POST', '/api/resource-workspace/session',

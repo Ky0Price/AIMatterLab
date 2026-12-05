@@ -1,6 +1,7 @@
 """Private stdlib relay inside the human's existing SSH PTY; credentials stay here."""
 import base64
 import hashlib
+import errno
 import http.client
 import json
 import os
@@ -41,7 +42,8 @@ def namespace_matches(value, expected):
 def validate_payload(value):
     required = {'schema_version', 'profile_id', 'port', 'expected_runtime_id', 'files'}
     if (not isinstance(value, dict) or not required <= value.keys() or
-            value.keys() - required - {'worker_root'} or value['schema_version'] != 1 or
+            value.keys() - required - {'worker_root', 'workspace_root'} or value['schema_version'] != 1 or
+            'workspace_root' in value and 'worker_root' in value or
             not isinstance(value['profile_id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', value['profile_id']) or
             type(value['port']) is not int or not 1024 <= value['port'] <= 65535 or
             not isinstance(value['expected_runtime_id'], str) or not re.fullmatch(r'[a-f0-9]{20}', value['expected_runtime_id']) or
@@ -84,7 +86,7 @@ def private_directory(path):
         missing.append(current); current = current.parent
     for candidate in [current, *reversed(missing)]:
         if not candidate.exists():
-            candidate.mkdir(mode=0o700)
+            candidate.mkdir(mode=0o700, exist_ok=True)
         info = candidate.lstat()
         if not stat.S_ISDIR(info.st_mode) or candidate.is_symlink() or info.st_uid != os.getuid():
             fail()
@@ -95,9 +97,21 @@ def private_directory(path):
 def stage_runtime(value, files, home=None):
     home = Path.home().resolve() if home is None else Path(home).resolve()
     namespace = home / '.local/state/gpu-sampling-studio/ssh-services' / value['profile_id']
+    if 'workspace_root' in value:
+        # This helper is part of the digest-verified worker bundle. The legacy
+        # bootstrap runs before the remote runtime is installed or importable.
+        source = files.get('studio_worker/workspace/physical_service.py')
+        if not source:
+            fail()
+        scope = {}
+        exec(compile(source, '<workspace-service-owner>', 'exec'), scope)
+        namespace = scope['verified_physical_service_root'](value['workspace_root'], value['profile_id'])
+        ancestors = ()
+    else:
+        ancestors = [home, *[home.joinpath(*namespace.relative_to(home).parts[:index])
+                              for index in range(1, len(namespace.relative_to(home).parts) + 1)]]
     # A private leaf is insufficient beneath an ancestor other users can rename.
-    for ancestor in [home, *[home.joinpath(*namespace.relative_to(home).parts[:index])
-                             for index in range(1, len(namespace.relative_to(home).parts) + 1)]]:
+    for ancestor in ancestors:
         if ancestor.exists() or ancestor.is_symlink():
             info = ancestor.lstat()
             if (ancestor.is_symlink() or not stat.S_ISDIR(info.st_mode) or
@@ -112,13 +126,19 @@ def stage_runtime(value, files, home=None):
     private_directory(root)
     marker = root / 'ssh-service.json'
     expected = {'schema_version': 1, 'profile_id': value['profile_id'], 'role': 'ssh-login-service'}
-    if marker.exists():
-        if marker.is_symlink() or marker.stat().st_uid != os.getuid() or not namespace_matches(json.loads(marker.read_text()), expected):
-            fail()
-    else:
-        with marker.open('x') as stream:
-            json.dump(expected, stream)
-        marker.chmod(0o600)
+    if not marker.exists():
+        temporary_marker = root / ('namespace-' + uuid.uuid4().hex)
+        try:
+            with os.fdopen(os.open(temporary_marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w') as stream:
+                json.dump(expected, stream)
+            try:
+                os.link(temporary_marker, marker)
+            except FileExistsError:
+                pass
+        finally:
+            temporary_marker.unlink(missing_ok=True)
+    if marker.is_symlink() or marker.stat().st_uid != os.getuid() or not namespace_matches(json.loads(marker.read_text()), expected):
+        fail()
     parent = private_directory(root / 'runtimes')
     target = parent / value['expected_runtime_id']
     if not target.exists():
@@ -132,8 +152,9 @@ def stage_runtime(value, files, home=None):
             (temporary / 'runtime.json').write_text(json.dumps({'id': value['expected_runtime_id'], 'files': len(files)}))
             try:
                 temporary.rename(target)
-            except FileExistsError:
-                pass
+            except OSError as exc:
+                if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise
         finally:
             if temporary.exists():
                 shutil.rmtree(temporary)  # Only the just-created, owned staging directory.
@@ -251,19 +272,22 @@ def start_worker(root, runtime, port):
                             env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=25)
     if result.returncode or len(result.stdout) > 131072 or len(result.stderr) > 131072:
         fail()
+    if root.parent.name == '.aimatterlab' and root.name == 'job-service':
+        port = json.loads((root / 'ssh-service.json').read_bytes())['port']
     health = forward(root, port, {'method': 'GET', 'target': '/api/health'})
     value = health.get('data')
     if (health['status'] != 200 or not isinstance(value, dict) or value.get('name') != 'gpu-sampling-studio' or
             value.get('root') != str(root) or value.get('runtime') != str(runtime) or
             value.get('execution_policy') != 'desktop-review-v1' or value.get('worker_role') != 'ssh-login-service'):
         fail()
-    return value
+    return {**value, 'port': port}
 
 
 def run(payload, nonce, original_termios=None):
     files = validate_payload(payload)
     root, runtime = stage_runtime(payload, files)
     health = start_worker(root, runtime, payload['port'])
+    port = health.get('port', payload['port'])
     lock, stopped, slots = threading.Lock(), threading.Event(), threading.Semaphore(8)
     seen = set()
     prefix = PREFIX + nonce + ':'
@@ -285,13 +309,13 @@ def run(payload, nonce, original_termios=None):
                                              'chunk': base64.b64encode(raw[at:at + 96]).decode()})
 
     safe = {key: health[key] for key in ('name', 'root', 'runtime', 'execution_policy', 'hostname', 'uid', 'machineId', 'home')}
-    safe.update(runtime_id=payload['expected_runtime_id'], port=payload['port'], transport_kind='ssh-service', ssh_service=True)
+    safe.update(runtime_id=payload['expected_runtime_id'], port=port, transport_kind='ssh-service', ssh_service=True)
     fragmented('READY', '-', safe)
 
     def request(identifier, value):
         try:
             try:
-                result = forward(root, payload['port'], value)
+                result = forward(root, port, value)
             except Exception:
                 result = {'status': 502, 'data': {'error': 'SSH service request unconfirmed; reconcile existing state, never replay'}}
             fragmented('RESPONSE', identifier, result)

@@ -1,3 +1,4 @@
+import {titleReviewToolName} from '../../contracts/agent/conversation-title.mjs';
 import {managedComputeCapabilities} from '../../contracts/agent/managed-compute-capabilities.mjs';
 import {codexRuntime} from '../../desktop/platform/codex-runtime.mjs';
 import {createHash} from 'node:crypto';
@@ -125,7 +126,7 @@ export class CodexBridge extends EventEmitter {
       for(const tool of ['lookup_user_interface_guide',...Object.values(frontendFsmToolNames),'write_shared_terminal','scientific_skill_catalog','read_scientific_skill','inspect_pygas_catalog','read_runtime_guide','read_custom_cv','import_materials_project','create_structure','render_pygas_workflow','propose_custom_cv','present_task','draft_cluster_setup','prepare_cluster_run','prepare_run','resume_run','write_project_input','create_workflow','validate_run','submit_run','cancel_run','reconcile_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run'])
         args.push('-c','mcp_servers.gpusampling.tools.'+tool+'.approval_mode="approve"');
       // These are transport prompts. The main-owned tool still verifies the lease and operation.
-      if(this.managedApprovalAttached)for(const tool of managedComputeCapabilities.codexDesktopApproval)
+      if(this.managedApprovalAttached)for(const tool of [titleReviewToolName,...managedComputeCapabilities.codexDesktopApproval])
         args.push('-c','mcp_servers.gpusampling.tools.'+tool+'.approval_mode="approve"');
       env.GSS_MCP_TOKEN = worker.tokens.mcp;
     }

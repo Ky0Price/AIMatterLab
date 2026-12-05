@@ -38,9 +38,10 @@ type Props={
  workflowControl?:ReactNode;
  modelControl?:ReactNode;
  approvalControl?:ReactNode;
+ question?:ReactNode;
 };
 
-export default function Composer({drafts,inputRef,working,sendDisabledReason,prominent,onEdit,onSend,attachments,followUp,skillName,onClearSkill,newWorkflow,planningControl,workflowControl,modelControl,approvalControl}:Props){
+export default function Composer({drafts,inputRef,working,sendDisabledReason,prominent,onEdit,onSend,attachments,followUp,skillName,onClearSkill,newWorkflow,planningControl,workflowControl,modelControl,approvalControl,question}:Props){
  const text=useSyncExternalStore(drafts.subscribe,drafts.text);
  const owner=useSyncExternalStore(drafts.subscribe,drafts.attachmentOwner);
  const filePicker=useRef<HTMLInputElement>(null);
@@ -58,6 +59,7 @@ export default function Composer({drafts,inputRef,working,sendDisabledReason,pro
   <input ref={filePicker} hidden type="file" multiple data-testid="chat-file-picker" onChange={event=>{
    const files=Array.from(event.target.files||[]);event.target.value='';attachments.onImport(files);
   }}/>
+  {question}
   <textarea ref={inputRef} aria-keyshortcuts="Enter Shift+Enter" data-guide-target="composer" data-composer-paste={JSON.stringify(owner)} aria-label={t('会话输入框')} aria-busy={working}
    value={text} onChange={event=>onEdit(event.target.value)} placeholder={t('输入消息…')}
    onPaste={event=>{

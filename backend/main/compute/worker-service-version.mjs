@@ -46,11 +46,11 @@ const jobId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value)
 export function originalMigratedRunSource(catalog,sourceId,destination){
  if(!sha256(sourceId)||destination?.kind!=='ssh'||!destination.hostIdentity||!destination.root)return null;
  const remembered=catalog?.get?.(SSH_WORKER_HISTORY,sourceId);
- if(remembered?.sourceId===sourceId&&remembered.root?.startsWith('/')&&remembered.root!==destination.root&&
+ if(remembered?.sourceId===sourceId&&remembered.root?.startsWith('/')&&remembered.root!==destination.root&&!remembered.root.endsWith('/.aimatterlab/job-service')&&
     isDeepStrictEqual(remembered.hostIdentity,destination.hostIdentity))return remembered;
  const retired=(catalog?.list?.('ssh-service-retired-registration')??[]).filter(row=>row.targetRoot===destination.root).map(row=>row.previous);
  for(const old of [...retired,...(catalog?.list?.('ssh-service-registration')??[])]){
-  if(!old||old.root===destination.root||!isDeepStrictEqual(old.hostIdentity,destination.hostIdentity))continue;
+  if(!old||old.root===destination.root||old.root?.endsWith('/.aimatterlab/job-service')||!isDeepStrictEqual(old.hostIdentity,destination.hostIdentity))continue;
   try{
    const binding=stableSshWorkerBinding({...old,kind:'ssh',profileVersion:old.configuredAtProfileVersion});
    if(sshSourceId(binding)===sourceId)return binding;

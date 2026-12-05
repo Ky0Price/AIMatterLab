@@ -212,7 +212,10 @@ test('command leases isolate directories and recover on the original target with
  f.lose(prior);await f.app.settle();
  const restarted=f.start(),next=await f.open('main',restarted);await f.login(next,restarted);await restarted.settle();
  f.lose(next,'timeout');
- assert.equal((await run(chat,'write-lost','mkdir partial',restarted)).execution_status,'unconfirmed');
+ const recovered=await run(chat,'write-lost','mkdir partial',restarted);
+ assert.equal(recovered.execution_status,'unconfirmed');
+ assert.equal(recovered.command_stage,'legacy_receipt');
+ assert.equal(recovered.request_id,'write-lost');
  assert.equal((await run(chat,'write-ok','mkdir complete',restarted)).replayed,true);
  await assert.rejects(run(chat,'write-ok','mkdir another',restarted),/invalid_request/);
  f.lose(next,'authenticated');
@@ -269,7 +272,9 @@ test('short commands distinguish a timed-out connection check from a lost dispat
  const readId='outside-read',read='ls -ld "$HOME/workfile"';
  await assert.rejects(run(readId,read),error=>{
   const reply=receipt(error);
-  assert.equal(reply.code,'workspace_unconfirmed');
+  assert.equal(reply.code,'command_receipt_unconfirmed');
+  assert.equal(reply.request_id,readId);
+  assert.equal(reply.command_stage,'legacy_receipt');
   assert.equal(reply.operation_state,'read_started');
   assert.equal(reply.status,'blocked');
   assert.match(reply.next_step,/Retry on the same resource with the same request_id/);

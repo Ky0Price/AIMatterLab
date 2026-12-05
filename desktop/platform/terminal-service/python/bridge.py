@@ -148,9 +148,17 @@ def digest_files(files):
 
 def namespace(hello):
     home = Path.home().resolve()
-    root = home / '.local/state/gpu-sampling-studio/ssh-services' / hello['profile_id']
-    for item in [home, *[home.joinpath(*root.relative_to(home).parts[:i])
-                         for i in range(1, len(root.relative_to(home).parts) + 1)]]:
+    if 'workspace_root' in hello:
+        try:
+            root = verified_physical_service_root(hello['workspace_root'], hello['profile_id'])
+        except (OSError, ValueError, KeyError):
+            fail('namespace_unsafe', 'checking_cache')
+        ancestors = ()
+    else:
+        root = home / '.local/state/gpu-sampling-studio/ssh-services' / hello['profile_id']
+        ancestors = [home, *[home.joinpath(*root.relative_to(home).parts[:i])
+                             for i in range(1, len(root.relative_to(home).parts) + 1)]]
+    for item in ancestors:
         if item.exists() or item.is_symlink():
             info = item.lstat()
             if (item.is_symlink() or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
@@ -172,7 +180,8 @@ def namespace(hello):
                     or type(port) is not int or not 1024 <= port <= 65535
                     or value != {**legacy, 'schema_version': 2, 'runtime_id': runtime, 'port': port}):
                 fail('namespace_unsafe', 'checking_cache')
-            if not hello.get('update_review') and (hello['expected_runtime_id'], hello['port']) != (runtime, port):
+            if not hello.get('update_review') and (hello['expected_runtime_id'] != runtime or
+                    hello['port'] != port and ('workspace_root' not in hello or hello.get('reuse_only'))):
                 fail('maintenance_required', 'checking_cache')
     elif (root / 'worker.sqlite').exists():
         fail('namespace_unsafe', 'checking_cache')
@@ -343,7 +352,8 @@ def receive_bundle(hello, read, send):
 
 
 def validate_manifest(value, hello):
-    if (not isinstance(value, dict) or set(value) - {'schema_version', 'profile_id', 'port', 'expected_runtime_id', 'files'}
+    if (not isinstance(value, dict) or set(value) - {'schema_version', 'profile_id', 'port', 'expected_runtime_id', 'files', 'workspace_root'}
+            or ('workspace_root' in value) != ('workspace_root' in hello) or value.get('workspace_root') != hello.get('workspace_root')
             or value.get('schema_version') != 1 or value.get('profile_id') != hello['profile_id']
             or value.get('port') != hello['port'] or value.get('expected_runtime_id') != hello['expected_runtime_id']
             or not isinstance(value.get('files'), list) or not 5 <= len(value['files']) <= MAX_FILES):
@@ -395,6 +405,17 @@ def health_checked(legacy, root, runtime, port, phase, review=None):
         failed = result.returncode != 0 or len(result.stdout) > 131072 or len(result.stderr) > 131072
     except subprocess.TimeoutExpired:
         fail('worker_start_timeout', 'starting_worker')
+    if root.name == 'job-service' and root.parent.name == '.aimatterlab':
+        # An occupied preferred port can belong to a different workspace. Even
+        # after an incomplete startup, observe only this root's pinned endpoint.
+        try:
+            receipt = json.loads((root / 'ssh-service.json').read_bytes())
+            port = receipt['port']
+            if (receipt.get('schema_version') != 2 or receipt.get('role') != 'ssh-login-service'
+                    or receipt.get('runtime_id') != runtime.name or type(port) is not int or not 1024 <= port <= 65535):
+                raise ValueError('Invalid endpoint')
+        except (OSError, KeyError, TypeError, ValueError):
+            fail('worker_start_failed', 'starting_worker')
     phase('checking_health')
     # The original bootstrap waits about five seconds. A slow shared filesystem
     # may leave its detached controller importing after bootstrap has exited.
@@ -408,7 +429,7 @@ def health_checked(legacy, root, runtime, port, phase, review=None):
             if time.monotonic() >= deadline:
                 fail('worker_start_failed', 'starting_worker')
             time.sleep(.1)
-    return verified_health(value,root,runtime)
+    return {**verified_health(value,root,runtime), 'port': port}
 
 
 def verified_health(value,root,runtime):
@@ -644,6 +665,8 @@ def run(hello, nonce, read, send, phase, restore, original_termios=None):
                    'expected_runtime_id': hello['expected_runtime_id'],
                    'files': [{'path': name, 'sha256': hashlib.sha256(content).hexdigest(), 'base64': base64.b64encode(content).decode()}
                              for name, content in files.items()]}
+        if 'workspace_root' in hello:
+            payload['workspace_root'] = hello['workspace_root']
     legacy = legacy_transport(files)
     files = legacy['validate_payload'](payload)
     send('WORKER_READY', '-', {'cached': cached}); phase('preparing_runtime')
@@ -667,7 +690,8 @@ def run(hello, nonce, read, send, phase, restore, original_termios=None):
         except (ValueError, TypeError):
             fail('worker_cache_invalid' if cached else 'namespace_unsafe', 'preparing_runtime')
         health = health_checked(legacy, root, runtime, hello['port'], phase, review)
-    health['locations'] = location_evidence(legacy, root, hello['port'])
+    port = health.get('port', hello['port'])
+    health['locations'] = location_evidence(legacy, root, port)
     # This metadata belongs to the actual hash-checked worker distribution.
     # Older runtimes and non-numeric versions still use the capability handshake.
     project = re.search(rb'(?ms)^\[project\][ \t]*\r?\n(.*?)(?=^\[|\Z)', files.get('pyproject.toml', b''))
@@ -683,4 +707,4 @@ def run(hello, nonce, read, send, phase, restore, original_termios=None):
     legacy['forward'] = lambda _root, _port, value: forward(legacy, _root, _port, value)
     # Existing bounded fragmented responses, no-replay ledger, per-request
     # socket ownership, and STOP quiescence remain the released implementation.
-    relay_lane(payload, nonce, send, restore, legacy, root, hello['port'], health, hello.get('response_encoding'))
+    relay_lane(payload, nonce, send, restore, legacy, root, port, health, hello.get('response_encoding'))

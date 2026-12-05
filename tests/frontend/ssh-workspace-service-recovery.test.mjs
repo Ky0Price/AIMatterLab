@@ -14,7 +14,7 @@ const reviewReceipt=(discovery,root)=>({...target,resourceName:'login2',account:
  confirmationId:'original-approval',serviceDiscovery:discovery});
 const sources=[{hostname:'fixture',root:'/fixture/first'},{hostname:'fixture',root:'/fixture/second'}];
 const collision={...reviewReceipt('ambiguous',root),confirmationId:undefined,serviceDiscoveryReason:'competing_service_bindings',serviceMigration:{sourceCount:2,sources}};
-const targetRoot='/fixture/final';
+const targetRoot=root+'/.aimatterlab/job-service';
 const migrationReview=(level,approvalId='ticket-one')=>({root,sources,targetRoot:level==='blocked'?'':targetRoot,level,approvalId:level==='blocked'?undefined:approvalId,
  totalCount:3,unfinishedCount:level==='warning'?1:0,lossCount:level==='danger'?1:0});
 const migrated={...reviewReceipt('existing',root),confirmationId:undefined,status:'confirmed',existingServiceRoot:targetRoot,migrationActivation:'ready',retiredSourceCount:2};
@@ -45,14 +45,16 @@ test('conflicting legacy services remain visible but cannot confirm a workspace 
  assert(!h.find(node=>node.props?.['data-testid']==='workspace-migration-start'));
 });
 
-test('verified migration is read only until one explicit click and passes only its ticket',async t=>{
+for(const n of [1,2])test('migration of '+n+' verified sources waits for one explicit click and passes only its ticket',async t=>{
+ const selected=sources.slice(0,n);
+ const receipt={...migrated,retiredSourceCount:n};
  const accepted=[];
  const h=sshUiHarness(reviewFile,{props:{target,resourceName:'login2',changing:true,serviceRecovery:'terminal',isCurrent:()=>true,
   onConfirmed:(receipt,action)=>accepted.push({receipt,action})},invoke:(method,data)=>{
-   if(method==='compute.resourceWorkspace.preview')return collision;
-   if(method==='compute.resourceWorkspace.reviewMigration')return migrationReview('ready');
+   if(method==='compute.resourceWorkspace.preview')return {...collision,serviceMigration:{sourceCount:n,sources:selected}};
+   if(method==='compute.resourceWorkspace.reviewMigration')return {...migrationReview('ready'),sources:selected};
    assert.equal(method,'compute.resourceWorkspace.migrate');assert.deepEqual(data,{...target,approvalId:'ticket-one'});
-   return migrated;
+   return receipt;
   }});
  t.after(h.unmount);await h.flush();
  assert.deepEqual(h.calls.map(call=>call.method),['compute.resourceWorkspace.preview','compute.resourceWorkspace.reviewMigration']);
@@ -61,7 +63,7 @@ test('verified migration is read only until one explicit click and passes only i
  assert.deepEqual(h.calls.filter(call=>call.method==='compute.resourceWorkspace.migrate').map(call=>call.data),[{...target,approvalId:'ticket-one'}]);
  assert.equal(h.id('workspace-migration-complete').props.severity,'success');assert.deepEqual(accepted,[]);
  h.click('resource-workspace-return');await h.flush();
- assert.deepEqual(accepted,[{receipt:migrated,action:'migration'}]);
+ assert.deepEqual(accepted,[{receipt,action:'migration'}]);
 });
 
 test('no target startup receipt does not repeat retirement and still exposes history',async t=>{

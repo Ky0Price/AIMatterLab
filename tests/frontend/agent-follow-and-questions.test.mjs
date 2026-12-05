@@ -102,11 +102,15 @@ test('DeepSeek displays a composer question and restores the draft after cancell
   h.emit({provider:'deepseek',method:'turn/started',params:{threadId:'questions',turn:{id:'working'}}});
   h.emit({...request('deepseek-choice'),provider:'deepseek'});await h.flush();
   const composer=h.find(node=>node.props?.className==='composer');
-  assert.equal(within(composer,'agent-question-request'),panel(h,'deepseek-choice'));assert(!visit(composer).some(node=>node.type==='textarea'));
+  assert.equal(within(composer,'agent-question-request'),panel(h,'deepseek-choice'));assert.equal(h.textarea().props.value,'Keep this draft');
+  assert.match(text(h.find(node=>node.props?.['data-testid']==='agent-question-reminder')),/在输入框上方选择或回答/);
+  const enter={key:'Enter',nativeEvent:{isComposing:false},preventDefault(){}};
+  h.textarea().props.onKeyDown(enter);await h.flush();assert.equal(responses(h).length,0);
+  assert.equal(h.calls.filter(call=>call.method==='agent.rpc'&&call.data.method==='turn/start').length,0);
   assert.match(text(composer),/等待你的回答/);assert(within(composer,'agent-stop'));
   input(h,'deepseek-choice').props.onChange({target:{value:'abandoned selection'}});
   h.emit({provider:'deepseek',method:'turn/completed',params:{threadId:'questions',turn:{id:'working',status:'cancelled'}}});await h.flush();
-  assert.throws(()=>panel(h,'deepseek-choice'));assert.equal(h.find(node=>node.type==='textarea').props.value,'Keep this draft');assert.equal(responses(h).length,0);
+  assert.throws(()=>panel(h,'deepseek-choice'));assert.throws(()=>h.find(node=>node.props?.['data-testid']==='agent-question-reminder'));assert.equal(h.find(node=>node.type==='textarea').props.value,'Keep this draft');assert.equal(responses(h).length,0);
  }finally{h.unmount();}
 });
 

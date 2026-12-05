@@ -46,7 +46,7 @@ export interface ComputeConsoleSnapshot {
   foregroundLocal?:{distribution:string;port:number;foregroundEpoch:number;service:ComputeLinkObservation}|null;
 }
 export interface ResourceBadge {
-  profileId:string; label:string; kind:string; color:number;
+  badgeKey?:string; workspaceRoot?:string; profileId:string; label:string; kind:string; color:number;
   status:'idle'|'running'|'queued'|'unknown'|'offline'; observedAt:number|null;
 }
 export interface ConversationActivity {

@@ -14,6 +14,48 @@ source = Path(__file__).resolve().parents[2] / 'desktop/platform/terminal-servic
 
 @unittest.skipUnless(sys.platform == 'linux' and os.access('/bin/sh', os.X_OK), 'Linux SSH relay required')
 class NativeRelayTests(unittest.TestCase):
+    def test_raw_login_pty_carries_one_long_multiline_exec_packet(self):
+        import pty
+        master, slave = pty.openpty()
+        try:
+            with subprocess.Popen([sys.executable, '-u', str(source), 'multiline'], stdin=slave,
+                                  stdout=subprocess.PIPE) as relay:
+                deadline = threading.Timer(5, relay.kill)
+                deadline.start()
+                try:
+                    def frame():
+                        line = relay.stdout.readline()
+                        while line and not line.strip():
+                            line = relay.stdout.readline()
+                        self.assertTrue(line.endswith(b':__AIM_END__\r\n'), line)
+                        return json.loads(line.split(b'__:', 1)[1].rsplit(b':__AIM_END__', 1)[0])[1:]
+
+                    self.assertEqual(frame(), ['ready','multiline'])
+                    program = ('# bounded inventory line ' + 'x' * 640 + '\n') * 27
+                    program += "for name in alpha beta; do printf '%s\\n' \"$name\"; done | wc -l\nprintf done\nexit 7"
+                    packet = json.dumps(['exec',1,program]).encode() + b'\n'
+                    self.assertGreater(len(packet), 16384)
+                    for offset in range(0, len(packet), 101):
+                        self.assertEqual(os.write(master, packet[offset:offset+101]),len(packet[offset:offset+101]))
+                    self.assertEqual(frame()[:2], ['opened',1])
+                    output = bytearray()
+                    while True:
+                        kind, channel, value = frame()
+                        self.assertEqual(channel, 1)
+                        if kind == 'exit':
+                            self.assertEqual(value,7)
+                            break
+                        self.assertEqual(kind, 'data')
+                        output.extend(base64.b64decode(value))
+                    self.assertEqual(output.strip(), b'2\ndone')
+                finally:
+                    relay.terminate()
+                    relay.wait()
+                    deadline.cancel()
+        finally:
+            os.close(master)
+            os.close(slave)
+
     def test_eof_and_cancellation_preserve_independent_exit_receipts(self):
         requests = [
             ['open', 'early-eof', 100, 30, 'printf before; exec 0<&- 1>&- 2>&-; sleep .15; exit 0'],

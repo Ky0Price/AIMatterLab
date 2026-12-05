@@ -39,7 +39,8 @@ export function createManagedComputeServices({connections,registration,source,tr
  }
  async function ssh(resource,profile,assertCurrent,{configure=false,repairMaintenance=false,upgrade,existingOnly=false,resumeOriginal}={}){
   const ref={connectionId:resource.connectionId},profileRef={profileId:profile.id,profileVersion:profile.version},requestBase={...ref,...profileRef};
-  const identityOptions={includeIdentityGeneration:true};
+  const workspace=resource.workspaceRegistration, discovery=workspace?.serviceObservation;
+  const identityOptions={includeIdentityGeneration:true,...workspace?{workspace}:{}};
   const initial=configure?registration.read(profileRef,identityOptions):null;
   const maintenance=initial?.status==='maintenance_required';
   const sameWorkspaceHost=!!(initial?.registration&&equal(initial.registration.hostIdentity,resource.workspaceRegistration?.hostIdentity));
@@ -49,7 +50,6 @@ export function createManagedComputeServices({connections,registration,source,tr
   const repair=first&&sameWorkspaceHost?initial.registration:null;
   const registered=health=>registration.validateReuse(profile,health,identityOptions);
   let saved=first?null:registered();
-  const workspace=resource.workspaceRegistration, discovery=workspace?.serviceObservation;
   const namespace=workspace?.serviceNamespace || profile.id;
   if(discovery?.status==='ambiguous'||discovery?.status==='unknown')fail('ssh_service_discovery_unconfirmed');
   if(discovery?.status!=='new'&&discovery?.namespace&&discovery.namespace!==namespace)fail('ssh_service_registration_identity_changed');
@@ -82,18 +82,29 @@ export function createManagedComputeServices({connections,registration,source,tr
    return view;
   };
   let view=checkView(await connections.serviceState(ref));
+  const workspaceLaunch=discovery?.root===workspace?.root+'/.aimatterlab/job-service'?{workspaceRoot:workspace.root}:{};
+  if(!existingOnly&&!upgrade&&workspaceLaunch.workspaceRoot&&view.status==='connected'&&view.serviceActive===true&&view.channelKind==='private'){
+   const previous=normalizeSshServiceHealth(view),suffix='/.aimatterlab/job-service';
+   if(previous.root!==discovery.root&&previous.root.endsWith(suffix)&&equal(previous.hostIdentity,workspace.hostIdentity)){
+    const oldWorkspace={root:previous.root.slice(0,-suffix.length),hostIdentity:previous.hostIdentity};
+    const old=registration.read(profileRef,{workspace:oldWorkspace,persistLegacy:false}).registration;
+    if(!old||!sameRepairTarget(old,previous)||old.runtimeId!==previous.runtimeId)fail('managed_compute_service_changed');
+    view=checkView(await connections.closeService({...ref,serviceId:view.serviceId}));
+    if(view.serviceActive!==false)fail('terminal_service_unknown');
+   }
+  }
   const prepareBundled=async(port,previousVersion)=>{
-   const {workerPackageVersion,...bootstrap}=await prepareResources(source,{profileId:namespace,transportSource,
+   const {workerPackageVersion,...bootstrap}=await prepareResources(source,{profileId:namespace,...workspaceLaunch,transportSource,
     ...port!==undefined?{port}:{},...previousVersion?{describePackage:true}:{}});
    if(compareWorkerPackageVersions(previousVersion,workerPackageVersion)?.order==='remote_newer')fail('ssh_service_desktop_update_available');
    return bootstrap;
   };
   const repairVersion=repair&&(!discovery?.root||discovery.root===repair.root)?repair.workerPackageVersion:undefined;
   const prepare=()=>{
-   if(adopt)return prepareResources(source,{profileId:namespace,transportSource,port:observed.port,reuseOnly:true,expectedRuntimeId:observed.runtimeId});
-   if(saved&&!upgrade)return prepareResources(source,{profileId:namespace,transportSource,port:saved.port,reuseOnly:true,expectedRuntimeId:saved.runtimeId,
+   if(adopt)return prepareResources(source,{profileId:namespace,...workspaceLaunch,transportSource,port:observed.port,reuseOnly:true,expectedRuntimeId:observed.runtimeId});
+   if(saved&&!upgrade)return prepareResources(source,{profileId:namespace,...workspaceLaunch,transportSource,port:saved.port,reuseOnly:true,expectedRuntimeId:saved.runtimeId,
     ...saved.runtimeManifestSha256?{expectedRuntimeManifestSha256:saved.runtimeManifestSha256}:{}});
-   return prepareBundled((repair||saved)?.port,repairVersion);
+   return prepareBundled((repair||saved)?.port??discovery?.port,repairVersion);
   };
   let bootstrap,upgradeManifest,repairedConfigured=false;
   if(upgrade){
@@ -152,13 +163,13 @@ export function createManagedComputeServices({connections,registration,source,tr
   if(first||upgrade||repairedConfigured||adopt){
    const expected=(bootstrap??await prepare()).payload;
    fresh();
-   if(expected?.expected_runtime_id!==health.runtimeId||expected?.port!==health.port||!health.runtimeManifestSha256)fail('managed_compute_service_changed');
+   if(expected?.expected_runtime_id!==health.runtimeId||(!expected?.workspace_root||recorded||discovery?.port)&&expected?.port!==health.port||!health.runtimeManifestSha256)fail('managed_compute_service_changed');
    const requestId=uuid();
    const toolReply=await forward('POST','/mcp',{jsonrpc:'2.0',id:requestId,method:'tools/list',params:{}},true,10000);
    fresh();
    const tools=toolReply.status===200&&toolReply.data?.id===requestId&&toolReply.data.result?.tools;
    const count=Array.isArray(tools)&&tools.length>0&&tools.every(tool=>typeof tool?.name==='string')?tools.length:0;
-   registration.remember(profile,health,{status:count?'ready':'warning',count});
+   registration.remember(profile,health,{status:count?'ready':'warning',count},identityOptions);
    saved=registered(health);
    replacingRegistration=false;
   }else registered(health);

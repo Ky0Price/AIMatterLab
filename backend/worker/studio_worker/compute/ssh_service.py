@@ -26,7 +26,11 @@ def mode_for_root(root):
         raise ValueError('SSH service namespace receipt unavailable')
     from studio_worker.workspace.service_authority import ssh_service_receipt
     value = json.loads(marker.read_text())
-    ssh_service_receipt(value.get('profile_id') if isinstance(value, dict) else None, value)
+    namespace = value.get('profile_id') if isinstance(value, dict) else None
+    ssh_service_receipt(namespace, value)
+    if root.name == 'job-service' and root.parent.name == '.aimatterlab':
+        from studio_worker.workspace.physical_service import verified_physical_service_root
+        verified_physical_service_root(str(root.parent.parent), namespace)
     return True
 
 

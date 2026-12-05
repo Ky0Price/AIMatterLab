@@ -20,6 +20,40 @@ MAX_MIGRATION_SOURCES = 8
 MIGRATION_STORE_SCHEMA = 3
 
 
+def physical_service_root(workspace):
+    return Path(workspace) / '.aimatterlab' / 'job-service'
+
+
+def is_physical_service_root(root):
+    return Path(root).parts[-2:] == ('.aimatterlab', 'job-service')
+
+
+def canonical_owner_workspace(workspace):
+    directory = Path(workspace).resolve()
+    owner = read_workspace_owner(directory)
+    if owner:
+        root = Path(owner['service_root'])
+        if is_physical_service_root(root):
+            if not root.parent.parent.samefile(directory):
+                raise PermissionError('Workspace registration points to another physical directory')
+            return root.parent.parent
+    return directory
+
+
+def legacy_service_parent(path):
+    return Path(path).parts[-4:] == ('.local', 'state', 'gpu-sampling-studio', 'ssh-services')
+
+
+def service_namespace(root):
+    root = Path(root)
+    if not is_physical_service_root(root):
+        return root.name
+    owner = read_workspace_owner(root.parent.parent)
+    if not owner or owner['service_root'] != str(root):
+        raise PermissionError('Workspace service registration cannot be verified')
+    return owner['namespace']
+
+
 def workspace_owner(namespace, service_root, identity):
     if not isinstance(namespace, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', namespace):
         raise ValueError('Invalid workspace service namespace')
@@ -64,14 +98,14 @@ def read_ssh_service_authority(root):
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
                 or info.st_size > 4096):
             raise PermissionError('SSH service namespace receipt unavailable')
-        return ssh_service_receipt(marker.parent.name, json.loads(stream.read(4097)))
+        return ssh_service_receipt(service_namespace(root), json.loads(stream.read(4097)))
 
 
 def stage_ssh_service_authority(root, endpoint):
     """Write and flush the receipt before changing the controller recorded at the root."""
     marker = Path(root) / 'ssh-service.json'
     read_ssh_service_authority(root)
-    value = {'schema_version': 1, 'profile_id': marker.parent.name, 'role': 'ssh-login-service'}
+    value = {'schema_version': 1, 'profile_id': service_namespace(root), 'role': 'ssh-login-service'}
     if endpoint is not None:
         checked = service_endpoint(endpoint['runtimeId'], endpoint['port'])
         value.update(schema_version=2, runtime_id=checked['runtimeId'], port=checked['port'])
@@ -132,18 +166,28 @@ def read_workspace_migration(workspace):
     record = read_private_authority(workspace / MIGRATION_FILE, optional=True)
     if record is None:
         return None
-    if (not isinstance(record, dict) or record.keys() != {'schema', 'workspace', 'state', 'owner', 'token', 'fingerprint', 'sources', 'target'}
+    return _validate_workspace_migration(workspace, record)
+
+
+def _validate_workspace_migration(workspace, record, *, predecessor=False):
+    required = {'schema', 'workspace', 'state', 'owner', 'token', 'fingerprint', 'sources', 'target'}
+    if (not isinstance(record, dict) or record.keys() not in (required, required | {'previous'})
             or record['schema'] != 1 or record['state'] not in ('pending', 'transferred') or record['workspace'] != str(workspace)
             or record['owner'] != owner_identity(record['owner']) or not re.fullmatch('[a-f0-9]{64}', record['fingerprint'])
             or record['target'] != service_endpoint(record['target']['runtimeId'], record['target']['port'])):
         raise ValueError('Invalid workspace migration receipt')
     target = Path(record['owner']['service_root'])
     sources = record['sources']
-    if not isinstance(sources, list) or not 2 <= len(sources) <= MAX_MIGRATION_SOURCES:
+    physical = target == physical_service_root(workspace)
+    if not physical and not legacy_service_parent(target.parent):
+        raise ValueError('Invalid workspace migration target')
+    if not isinstance(sources, list) or not (1 if physical else 2) <= len(sources) <= MAX_MIGRATION_SOURCES:
         raise ValueError('Invalid workspace migration sources')
     for source in sources:
         path = Path(source['root'])
-        if (path == target or path.parent != target.parent or not re.fullmatch('[A-Za-z0-9_-]{1,100}', path.name)
+        if (path == target or not path.is_absolute() or '..' in path.parts or not legacy_service_parent(path.parent)
+                or path.parent != Path(sources[0]['root']).parent or not physical and path.parent != target.parent
+                or not re.fullmatch('[A-Za-z0-9_-]{1,100}', path.name)
                 or source['sourceId'] != migration_hash(['source', str(path), record['owner']['identity']])
                 or not isinstance(source.get('losses'), list) or not re.fullmatch('[a-f0-9]{64}', source['inventory'])
                 or not isinstance(source.get('configuration'), str) or not re.fullmatch('[a-f0-9]{64}', source['configuration'])):
@@ -151,7 +195,19 @@ def read_workspace_migration(workspace):
     roots = [source['root'] for source in sources]
     if roots != sorted(set(roots)) or record['token'] != migration_hash([str(workspace), record['owner'], roots]):
         raise ValueError('Invalid workspace migration scope')
+    if 'previous' in record:
+        if predecessor or not physical:
+            raise ValueError('Invalid historical workspace migration')
+        prior = _validate_workspace_migration(workspace, record['previous'], predecessor=True)
+        if (prior['state'] != 'transferred' or prior['owner']['service_root'] not in roots or
+                prior['owner']['identity'] != record['owner']['identity'] or
+                set(roots).intersection(row['root'] for row in prior['sources'])):
+            raise ValueError('Invalid predecessor workspace migration')
     return record
+
+
+def migration_records(record):
+    return [record, record['previous']] if 'previous' in record else [record]
 
 
 def retired_service_marker(root, record):
@@ -163,6 +219,7 @@ def verified_retired_service(root, value):
     if not isinstance(value, dict) or value.get('role') != 'retired-workspace-service':
         return None
     record = read_workspace_migration(value['workspace'])
+    record = next((item for item in migration_records(record) if item['token'] == value.get('token')), None) if record else None
     if (not record or value != retired_service_marker(root, record)
             or str(root) not in {row['root'] for row in record['sources']}):
         raise PermissionError('Legacy service retirement unavailable')
@@ -181,10 +238,11 @@ def migrated_workspace_sources(root):
     if (not record or record['state'] != 'transferred' or record['owner']['service_root'] != str(root) or
             not owner or owner_identity(owner) != record['owner'] or index != {'workspace':record['workspace'],'token':record['token']}):
         raise PermissionError('Original workspace handoff is unconfirmed')
-    for source in record['sources']:
-        archive = Path(source['root'])
-        if verified_retired_service(archive, read_private_authority(archive / 'ssh-service.json')) != record:
-            raise PermissionError('Original job-service retirement cannot be verified')
+    for generation in migration_records(record):
+        for source in generation['sources']:
+            archive = Path(source['root'])
+            if verified_retired_service(archive, read_private_authority(archive / 'ssh-service.json')) != generation:
+                raise PermissionError('Original job-service retirement cannot be verified')
     return record
 
 

@@ -903,7 +903,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
  },[intent?.id,sessionSelection?.nonce,thread,provider,busy,applying]);
  useEffect(()=>{if(pendingDefaults||!intent?.autoSend||consumedIntent.current===intent.id||busy||queueComposer||requestsRef.current.some(isUserInputRequest)||applying||connecting||!localApiThread&&(!connected||!models.length)||terminalSelected&&!terminalReady&&!canAcquireTerminal||(intent.threadId&&thread!==intent.threadId)||(intent.provider&&providerRef.current!==intent.provider))return;consumedIntent.current=intent.id;void send(intent.text,{reviewMode:intent.reviewMode,taskId:intent.taskId});},[intent?.id,connected,busy,applying,connecting,thread,localApiThread,models.length,terminalReady,canAcquireTerminal,pendingDefaults,requests.length,followUpQueues]);
  async function send(textOverride?:string,action:{reviewMode?:boolean;taskId?:string}={}){
-  if(pendingDefaults)return;
+  if(pendingDefaults||requestsRef.current.some(isUserInputRequest)||missingRequest)return;
   const reconnectHistory=localApiThread&&(!connected||!models.length);
   const draft=drafts.capture(),manual=textOverride===undefined,fileRefs=manual?draft.files:[];
   const operation=manual?(newWorkflow?'chat.send-new-workflow':'chat.send'):undefined;
@@ -1085,6 +1085,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
  const missingTool=!composerQuestion&&localConversation&&missingWorkflowToolQuestion?.provider===localConversation.provider&&missingWorkflowToolQuestion.threadId===localConversation.threadId?missingWorkflowToolQuestion:null;
  const setupToolLabel=t('让 Agent 配置');
  const missingRequest:RpcEvent|null=missingTool?{method:'item/tool/requestUserInput',id:missingTool.id,params:{questions:[{id:'action',question:t('流程缺少工具')+' · '+missingTool.tool,options:[{label:setupToolLabel},{label:t('稍后')}]}]}}:null;
+ const questionVisible=!!(composerQuestion&&questionDraft||missingRequest);
  const queueKey=thread&&localConversation?.provider===provider&&localConversation.threadId===thread?followUpKey(provider,thread):null;
  const queue=queueKey?followUpQueues[queueKey]:undefined;
  const queueItems=queue?.items??[];
@@ -1248,6 +1249,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
  const queueHint=t(busy&&!turn?'回复开始后可以排队':!supportsDraftSteer?'Enter 排队 · Shift+Enter 换行':
   followUpEnter==='steer'?'Enter 引导 · Ctrl/Cmd+Enter 排队 · Shift+Enter 换行':'Enter 排队 · Ctrl/Cmd+Enter 引导 · Shift+Enter 换行');
  function sendFromComposer(alternate=false){
+  if(questionVisible||requestsRef.current.some(isUserInputRequest))return;
   if(!queueComposer){void send();return;}
   const action=alternate?(followUpEnter==='queue'?'steer':'queue'):followUpEnter;
   if(action==='steer'&&canSteerTextDraft&&!drafts.files().length)void steer();
@@ -1270,12 +1272,12 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
  </Button>:null;
  const approvalRequests=requests.filter(request=>!isUserInputRequest(request));
  const proposalVisible=promptProposal&&promptProposal.provider===composerOwner.provider&&promptProposal.threadId===composerOwner.threadId;
- const sendBlockedReason=pendingDefaults?t('请在输入框下方选择可用的模型和推理强度。'):
+ const sendBlockedReason=questionVisible?t('请在输入框上方选择或回答。'):pendingDefaults?t('请在输入框下方选择可用的模型和推理强度。'):
   recovery||composerUnbound?t('请先恢复当前对话，输入草稿已保留。'):
   applying||connecting||selectionPending.current||historyHidden?t('正在恢复会话，请稍后发送。'):
   !localApiThread&&(!connected||!models.length)?t('请先连接服务商并选择模型。'):
   terminalSelected&&!terminalReady&&!canAcquireTerminal?t(terminalNotice):undefined;
- const composerProminent=(!sendBlockedReason||queueComposer)&&!approvalRequests.length&&!proposalVisible;
+ const composerProminent=!questionVisible&&(!sendBlockedReason||queueComposer)&&!approvalRequests.length&&!proposalVisible;
  const showToolConnectionNotice=!terminalSelected&&!managedToolState&&(connected||computeResource?.kind!=='ssh-connection')&&
   (tools.status==='blocked'||computeConnected===false&&!managedCompute&&tools.scope!=='terminal-only');
  const toolRepairUsesChooser=computeConnected===false&&!!onConnectCompute;
@@ -1385,6 +1387,9 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
       ['item/commandExecution/requestApproval','item/fileChange/requestApproval','execCommandApproval','applyPatchApproval'].includes(r.method)?<div className="button-row"><Button variant={approvalVariant} disabled={pending} loading={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{decision:'accept'},'chat.approval-decision')}>{tr("允许一次")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{decision:'acceptForSession'},'chat.approval-decision')}>{tr("会话内允许")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{decision:'decline'},'chat.approval-decision')}>{tr("拒绝")}</Button></div>:
       <div className="button-row"><Button  disabled={pending} onClick={()=>void respond(r,{decision:'decline'},'chat.approval-decision')}>{tr("拒绝")}</Button></div>}
    </div>;})}
+   {questionVisible&&<div className="agent-question-reminder" role="status" data-testid="agent-question-reminder">
+    {t('需要你的决定')} · {t('请在输入框上方选择或回答。')}
+   </div>}
    {busy&&(!composerQuestions.length||stopStatus)&&(stopStatus==='unknown'?
     <div className="thinking" data-testid="agent-work-state" role="status">{t('停止结果待确认')}</div>:
     <LoadingState className="thinking" data-testid="agent-work-state" inline label={t(stopStatus==='waiting'?'正在确认提交，随后停止…':stopStatus==='stopping'?'等待服务确认停止…':retrying?.threadId===thread?'正在重新连接模型服务…':activeSend.current?.phase==='preparing'?'正在准备消息…':'Agent 正在工作')}/>)}
@@ -1451,17 +1456,18 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
   {!historyHidden&&onReviewResourceTool&&<div className="agent-tool-alert"><Button type="button"  data-testid="agent-resource-tool-review" data-guide-target="resource-tool-review" onClick={onReviewResourceTool}>{t('核对准备好的工具配置')}</Button></div>}
   <div className="composer" onDragOver={event=>{if(event.dataTransfer.types.includes('Files'))event.preventDefault();}} onDrop={event=>{
    if(event.dataTransfer.files.length){event.preventDefault();if(!composerQuestion&&!missingRequest)void importFiles(Array.from(event.dataTransfer.files));}
-  }} data-state={composerQuestion&&questionDraft||missingRequest?'question':undefined}>
+  }} data-state={questionVisible?'question':undefined}>
    {!historyHidden&&thread&&<TerminalWorkspaceApproval key={`${provider}:${thread}:${computeResource?.selectionId}`} provider={provider} threadId={thread} active={!hidden} selection={computeResource?.selectionId}
     isCurrent={()=>!sessionPendingRef.current&&!selectionPending.current&&providerRef.current===provider&&threadRef.current===thread&&resourceRef.current?.selectionId===computeResource?.selectionId}/>}
-   {composerQuestion&&questionDraft?<div className="agent-composer-questions">
+   <Composer drafts={drafts} inputRef={composerInput} working={applying||connecting} onEdit={updatePrompt} onSend={sendFromComposer}
+    question={composerQuestion&&questionDraft?<div className="agent-composer-questions">
     <ComposerQuestion key={requestScope(composerQuestion)} request={composerQuestion} questions={composerQuestionItems(composerQuestion)} progress={questionDraft.progress}
      pending={questionDraft.pending||stopStatus==='waiting'||stopStatus==='stopping'} active={!hidden}
       onDismiss={composerQuestion.provider==='kimi'&&composerQuestion.params?.canDismiss===true?()=>void respond(composerQuestion,{action:'cancel'},'chat.question'):undefined}
      stopControl={stopControl}
      onChange={(index,update)=>changeQuestion(composerQuestion,index,update)}
      onSubmit={(index,update)=>changeQuestion(composerQuestion,index,update||((current)=>current),true)}/>
-   </div>:missingRequest&&missingTool?<div className="agent-composer-questions" data-testid="agent-missing-tool-question">
+   </div>:questionVisible&&missingRequest&&missingTool?<div className="agent-composer-questions" data-testid="agent-missing-tool-question">
     <ComposerQuestion key={missingTool.id} request={missingRequest} questions={composerQuestionItems(missingRequest)} progress={missingToolProgress?.id===missingTool.id?missingToolProgress.value:initialQuestionProgress} active={!hidden} pending={false} stopControl={stopControl}
      onChange={(_index,update)=>setMissingToolProgress(current=>({id:missingTool.id,value:update(current?.id===missingTool.id?current.value:initialQuestionProgress)}))}
      onSubmit={(_index,update)=>{
@@ -1469,12 +1475,12 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
       const answer=update(initialQuestionProgress).answers.action;
       if(answer?.kind==='choice'){answeredMissingTool.current=missingTool.id;missingTool.onAnswer(answer.value===setupToolLabel?'setup':'later');}
      }}/>
-   </div>:<Composer drafts={drafts} inputRef={composerInput} working={applying||connecting} onEdit={updatePrompt} onSend={sendFromComposer}
+   </div>:null}
     sendDisabledReason={sendBlockedReason} prominent={composerProminent}
     skillName={skill?.name} onClearSkill={()=>{if(draftGuide)drafts.setGuide(undefined);if(selectedSkill)attachmentClearRef.current?.();}} newWorkflow={newWorkflow}
     attachments={{pickDisabled:historyHidden||composerUnbound,busy:fileImportBusy,imageMismatch:draftImageMismatch,
      onImport:files=>void importFiles(files),onPreview:showFile,onRemove:id=>{drafts.removeFile(id);refreshFiles();}}}
-    followUp={queueComposer?{hint:queueHint,queueAllowed,onQueue:()=>void enqueuePrompt(),stopControl,
+    followUp={queueComposer?{hint:queueHint,queueAllowed,onQueue:()=>void enqueuePrompt(),stopControl:questionVisible?null:stopControl,
      steer:provider!=='kimi'&&busy?{allowed:!fileImportBusy&&canSteer&&supportsDraftSteer,busy:steering.current.has(queueKey??''),
       title:t(draftHasFiles?'带文件的消息将在下一轮发送':skill?'带技能的消息将在下一轮发送':'将文字发送到当前回复'),onSteer:()=>void steer()}:undefined}:undefined}
     approvalControl={approvalControl}
@@ -1491,7 +1497,7 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
      models={models.map(entry=>({...entry,disabled:!!thread&&!!currentModel?.profileId&&entry.profileId!==currentModel.profileId}))}
      model={model} effort={effort} disabled={busy||applying||connecting||historyHidden} disabledReason={pendingReason}
      onSelect={(value,level)=>void selectModel(value,level)}/>}
-   />}
+   />
   </div>
   {filePreview&&filePreview.scope===JSON.stringify(drafts.attachmentOwner())&&<ChatFilePreview value={filePreview.value} close={()=>setFilePreview(null)}/>}
   {login&&<ProviderLogin provider={provider} onClose={()=>setLogin(false)} onConfigured={()=>{setLogin(false);void connect();}} onError={onError}/>}

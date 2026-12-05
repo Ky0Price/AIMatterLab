@@ -43,6 +43,8 @@ export function migrationActivationMessage(activation:WorkspacePreview['migratio
 const migrationChanged='workspace_migration_review_changed';
 const migrationUnavailable='workspace_migration_unavailable';
 const migrationBlockedMessages=new Map([
+ ['workspace_migration_shared_service','旧服务也管理其他工作区。当前版本无法单独收回它对这个工作区的写权，原服务继续运行。'],
+ ['workspace_migration_source_unverified','旧记录指向这个工作区，但原作业归属或服务写权尚未核实。请在原连接查看作业记录。'],
  ['workspace_migration_project_conflict','旧服务对同一项目的授权登记不一致，暂时无法接管。'],
  ['workspace_migration_environment_conflict','旧服务对正式计算环境的登记不一致，暂时无法接管。'],
  ['workspace_migration_cluster_conflict','旧服务的队列目标或派发政策存在冲突，暂时无法接管。'],
@@ -71,7 +73,7 @@ function verifiedMigration(workspace:WorkspacePreview,review:ResourceServiceMigr
     typeof review.approvalId!=='string'||!review.approvalId||typeof review.targetRoot!=='string'||!review.targetRoot.startsWith('/'))throw Error(migrationUnavailable);
  const originals=workspace.serviceMigration?.sources??[];
  const uniqueSources=new Set(review.sources.map(source=>JSON.stringify([source.hostname,source.root])));
- if(originals.length<2||originals.length!==review.sources.length||uniqueSources.size!==review.sources.length||
+ if(!originals.length||workspace.serviceMigration?.sourceCount!==originals.length||originals.length!==review.sources.length||uniqueSources.size!==review.sources.length||
     originals.some(source=>!uniqueSources.has(JSON.stringify([source.hostname,source.root]))))throw Error(migrationChanged);
  return review;
 }
@@ -214,9 +216,9 @@ export default function ResourceWorkspaceReview({target,resourceName,initial,ini
 const discoveryMessages={
  existing:'已核对到此工作区的在线作业服务。此次核对只读取状态。',
  offline:'已找到原作业服务目录，尚未观测到运行中的原服务。请在原终端核对服务状态后重试。',
- new:'此工作区未发现已有作业服务。若曾在其他目录使用作业服务，请先核对此前的工作区。',
+ new:'此工作区尚无作业服务。确认目录后，可在此工作区创建服务。',
  unknown:'尚无法核对这个目录的作业服务。请核对远端账号、原工作区路径及访问权限，然后重新核对。',
- ambiguous:'找到多个可能的原作业服务。可输入已知的原工作区重新核对。若同一目录仍有多个候选，请回原终端核对；此处仅查看状态。',
+ ambiguous:'此工作区的旧服务归属仍待核对。请在原终端检查此目录的登记后重试。',
 } as const;
 const discoveryReasons={
  layout_unverified:'工作区布局或访问权限尚未核对。',

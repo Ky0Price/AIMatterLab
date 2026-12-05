@@ -16,6 +16,37 @@ const health={name:'gpu-sampling-studio',execution_policy:'desktop-review-v1',ro
  hostIdentity:{hostname:'remote',uid:1001,machineId:'machine'},runtimeManifestSha256:'a'.repeat(64)};
 const tools={status:'ready',count:2};
 
+test('a confirmed second workspace on the same connection starts its own endpoint and accepts its assigned port',async()=>{
+ const entries=new Map(),catalog={get:(kind,key)=>entries.get(kind+key),put:(kind,key,value)=>entries.set(kind+key,value)};
+ const profiles={read:()=>profile,list:()=>[profile]};
+ const make=(root,namespace)=>({root,serviceNamespace:namespace,hostIdentity:health.hostIdentity,
+  serviceObservation:{status:'new',root:root+'/.aimatterlab/job-service',namespace,authorityReserved:true}});
+ const a=make('/cluster/project A','ws-a'),b=make('/cluster/project B','ws-b');
+ let selected=a;
+ const registration=createSshServiceRegistration({catalog,profiles,selectedWorkspace:()=>selected});
+ const endpoint=(workspace,port)=>({...health,root:workspace.serviceObservation.root,port,
+  runtime:workspace.serviceObservation.root+'/runtimes/'+health.runtimeId});
+ const first=endpoint(a,26101),second=endpoint(b,26102);
+ registration.remember(profile,first,tools);
+ selected=b;
+ let active=first;
+ const closed=[],started=[];
+ const state=()=>active?{...ref,channelKind:'private',status:'connected',serviceActive:true,
+  serviceId:active===first?'a-channel':'b-channel',service:active}:{...ref,status:'idle',serviceActive:false};
+ const services=createManagedComputeServices({registration,connections:{serviceState:async()=>state(),
+  closeService:async({serviceId})=>{closed.push(serviceId);active=null;return state();},
+  openService:async(_ref,launch)=>{started.push(launch.payload);active=second;return state();},
+  privateServiceRequest:async({target,data})=>({status:200,data:target==='/api/health'?active:{id:data.id,result:{tools:[{name:'fixture'}]}}})},
+  prepareResources:async(_source,options)=>({payload:{workspace_root:options.workspaceRoot,profile_id:options.profileId,
+   port:26101,expected_runtime_id:health.runtimeId}})});
+ const client=await services.ssh({...ref,workspaceRegistration:b},profile,()=>{},{configure:true});
+ assert.deepEqual(closed,['a-channel']);
+ assert.equal(started[0].workspace_root,b.root);assert.equal(started[0].profile_id,b.serviceNamespace);
+ assert.equal(client.health.port,26102);
+ assert.equal(registration.read(registrationRef).registration.root,b.serviceObservation.root);
+ selected=a;
+ assert.equal(registration.validateReuse(profile).root,a.serviceObservation.root);
+});
 test('a second desktop only attaches the original observed runtime and refuses ambiguous, offline or substituted identities',async()=>{
  const remoteId='first-desktop',remoteRoot='/home/fixture/.local/state/gpu-sampling-studio/ssh-services/'+remoteId;
  const remote={...health,root:remoteRoot,runtime:remoteRoot+'/runtimes/'+health.runtimeId};

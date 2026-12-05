@@ -6,6 +6,8 @@ if __name__ == '__main__':
     try:
         expected = json.loads(sys.argv[8]) if len(sys.argv) > 8 else None
         home, workspace, account, host, machine, namespace, layout = sys.argv[1:8]
+        selected = workspace
+        workspace = str(canonical_owner_workspace(selected))
         arguments = (Path(home), workspace, account, host, machine, namespace, layout == 'ok', expected)
         result = discover(*arguments)
         claim = sys.argv[9] if len(sys.argv) > 9 else ''
@@ -19,7 +21,7 @@ if __name__ == '__main__':
                 plan = migration_plan(workspace, identity, result)
                 if plan:
                     result = {**result, 'migrationReview': plan[1]}
-            except MigrationConfigurationBlocked as error:
+            except (MigrationConfigurationBlocked, MigrationScopeBlocked) as error:
                 result = {**result, 'migrationBlockedReason': error.reason}
         if layout == 'ok' and action == 'migrate':
             identity = {'account': account, 'hostname': host, 'uid': os.getuid(), 'machineId': machine}
@@ -27,7 +29,7 @@ if __name__ == '__main__':
             runtime = sys.argv[12] if len(sys.argv) > 12 else ''
             try:
                 transferred = transfer_workspace_migration(Path(home), workspace, identity, namespace, fingerprint, runtime)
-            except MigrationConfigurationBlocked:
+            except (MigrationConfigurationBlocked, MigrationScopeBlocked):
                 transferred = None
             result = discover(*arguments)
             if transferred and result.get('namespace') == transferred['owner']['namespace']:
@@ -38,7 +40,7 @@ if __name__ == '__main__':
             if result['namespace'] != claim:
                 result = {**result, 'claimChanged': True}
             else:
-                root = Path(home) / '.local/state/gpu-sampling-studio/ssh-services' / claim
+                root = Path(result['root'])
                 identity = {'account': account, 'hostname': host, 'uid': os.getuid(), 'machineId': machine}
                 try:
                     claim_workspace_owner(workspace, workspace_owner(claim, str(root), identity))
@@ -49,6 +51,9 @@ if __name__ == '__main__':
                     result = discover(*arguments)
                     if result.get('status') in ('new', 'existing', 'offline'):
                         result = {**result, 'claimChanged': True}
+        canonical = str(canonical_owner_workspace(selected))
+        if canonical != selected:
+            result['canonicalWorkspace'] = canonical
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
         result = unknown('probe_unavailable')
     print(json.dumps(result, separators=(',', ':')))

@@ -248,3 +248,27 @@ test('52ea41a0: structure cards grow around the real wrapped legend and retain t
     }
   });
 }));
+
+
+test('sidebar badges distinguish equal resource labels by the shortest unique workspace path and expose full titles',browserOptions,()=>withPage(async page=>{
+  const root=fileURLToPath(new URL('../..',import.meta.url));
+  const bundle=await build({absWorkingDir:root,bundle:true,format:'iife',jsx:'automatic',write:false,outfile:'badges.js',
+    define:{'process.env.NODE_ENV':JSON.stringify('production')},stdin:{loader:'tsx',resolveDir:root,contents:`
+      import {createRoot} from 'react-dom/client';
+      import {flushSync} from 'react-dom';
+      import ConversationResourceStatus from './frontend/features/conversations/ConversationResourceStatus';
+      const root=createRoot(document.querySelector('#root'));
+      window.renderBadges=badges=>flushSync(()=>root.render(<ConversationResourceStatus activity={{badges,replying:false}}/>));
+    `}});
+  await page.setContent('<div id="root"></div>');
+  await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
+  const badge={badgeKey:'workspace:first',profileId:'profile',label:'cluster',color:1,status:'idle',workspaceRoot:'/first/projects'};
+  const peer={...badge,badgeKey:'workspace:second',workspaceRoot:'/second/projects',color:2,status:'offline'};
+  const draw=items=>page.evaluate(items=>window.renderBadges(items),items);
+  const tags=page.locator('.conversation-resource-badge');
+  await draw([badge,peer]);
+  assert.deepEqual(await tags.allTextContents(),['cluster · first/projects','cluster · second/projects']);
+  assert((await tags.nth(0).getAttribute('title')).includes('/first/projects'));
+  assert((await tags.nth(1).getAttribute('aria-label')).includes('/second/projects'));
+  await draw([badge]);assert.deepEqual(await tags.allTextContents(),['cluster']);
+}));

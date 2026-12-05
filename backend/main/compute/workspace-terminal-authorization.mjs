@@ -1,3 +1,4 @@
+import {commandStages} from '../../../contracts/compute/ssh-command-receipt.mjs';
 /** Scope and review agent SSH commands before any input reaches a remote shell. */
 import {createHash,randomUUID} from 'node:crypto';
 import {posix} from 'node:path';
@@ -227,7 +228,7 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
         const response = await connections.runWorkspaceCommand({connectionId:ref.connectionId, profileId:ref.profileId, profileVersion:ref.profileVersion, root, cwd, identity, mode:transportMode, args}, dispatchGuard);
         received=true;
         dispatchGuard();
-        if (!response || !['result','outside','destructive','changed','unavailable','submission_unconfirmed'].includes(response.status) || !Number.isInteger(response.code) || typeof response.output !== 'string') throw Error('ssh_workspace_unconfirmed');
+        if (!response || !['result','outside','destructive','changed','unavailable','submission_unconfirmed'].includes(response.status) || !Number.isInteger(response.code) || typeof response.output !== 'string') throw Error('ssh_command_receipt_invalid');
         if (response.status === 'changed') throw Object.assign(Error('ssh_workspace_changed'),{operationDispatched:false});
         return response;
       } catch(error) {
@@ -266,13 +267,13 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
     if (reason === 'unverified_effects' || fullMutation) {
       response = await execute('confined', args,fullMutation?automaticGuard:guard);
       if (response.status === 'result' && ['landlock','bubblewrap'].includes(response.confinement)) reason = null;
-      else if (response.status !== 'unavailable') fail('ssh_workspace_unconfirmed');
+      else if (response.status !== 'unavailable') throw Error('ssh_command_confinement_unconfirmed');
     }
     if (mode === 'job_preview') {
       response = await execute(mode, args);
       if (response.status === 'result' && response.code === 0) {
         const [path, sha, ...lines] = response.output.split('\n');
-        if (!absoluteWorkspace(path) || !inside(root, path) || !/^[a-f0-9]{64}$/.test(sha) || !lines.length) fail('ssh_workspace_unconfirmed');
+        if (!absoluteWorkspace(path) || !inside(root, path) || !/^[a-f0-9]{64}$/.test(sha) || !lines.length) throw Error('ssh_command_receipt_invalid');
         commands.push(lines.join('\n'));
         paths = [path, cwd];
         reason = 'independent_job';
@@ -289,7 +290,7 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
       const observation=await execute(mode,args);
       if(observation.status==='result'&&observation.code===0){
         const [source,destination,...rest]=observation.output.replace(/\n$/,'').split('\n');
-        if(rest.length||!absoluteWorkspace(source)||!absoluteWorkspace(destination)||!inside(root,destination))fail('ssh_workspace_unconfirmed');
+        if(rest.length||!absoluteWorkspace(source)||!absoluteWorkspace(destination)||!inside(root,destination))throw Error('ssh_command_receipt_invalid');
         // Send only the canonical target from this read-only observation. The
         // copy lane canonicalizes again, checks containment and never clobbers.
         mode='copy';args=[source,destination];paths=[destination];
@@ -311,7 +312,7 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
     if (replacement) {
       const result=await execute('confined_overwrite',replacement,automaticGuard);
       if(result.status==='result'&&['landlock','bubblewrap'].includes(result.confinement)){response=result;reason=null;}
-      else if(result.status!=='unavailable')fail('ssh_workspace_unconfirmed');
+      else if(result.status!=='unavailable')throw Error('ssh_command_confinement_unconfirmed');
     }
     if(full&&reason==='independent_job'&&commands.length===2&&workspaceJobDirectives(commands[1],scheduler)){
       // The remote helper reserves this exact script before submission, including in full mode.
@@ -326,14 +327,14 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
     }
     if (response.status === 'result' && response.code === 0 && mode==='cwd') {
       const actualPath=response.output.replace(/\r?\n$/,'');
-      if (!canonicalDirectory(actualPath)) throw Object.assign(Error('ssh_workspace_unconfirmed'),{readOnlyOperation:true,operationDispatched:true});
+      if (!canonicalDirectory(actualPath)) throw Object.assign(Error('ssh_command_receipt_invalid'),{readOnlyOperation:true,operationDispatched:true});
       entry.previousCwd=entry.cwd;
       entry.cwd=actualPath;
     }
     const jobReceipt=scheduler==='bsub'?/\bJob <([0-9]+)>/:/^([0-9]+)(?:;[^\s;]+)?$/;
     const job=mode==='job'&&response.code===0?response.output.split('\n').map(line=>jobReceipt.exec(line.trim())).find(match=>match)?.[1]:null;
     return {accepted:true, execution_status:response.status==='submission_unconfirmed'?'submission_unconfirmed':response.code !== 0 ? 'failed' : mode==='job' ? job?'submitted':'submission_unconfirmed' : 'completed',
-      exit_code:response.code, output:response.output, cwd:entry.cwd,...job?{job_id:job}:{},...response.confinement?{confinement:response.confinement}:{}};
+      exit_code:response.code, output:response.output, cwd:entry.cwd,...response.output_truncated===true?{output_truncated:true,output_bytes:response.output_bytes}:{},...job?{job_id:job}:{},...response.confinement?{confinement:response.confinement}:{}};
   }
   async function operate({scope, ref, input, channel, assertCurrent, verifyConnection}) {
     const registered = workspace.forTerminal(ref, scope);
@@ -415,6 +416,10 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
               if(catalog.remove){catalog.remove('ssh-command-receipt',receiptId);entry.requests.delete(input.requestId);}
             } catch { /* Keep the reservation if the local store cannot clear it. */ }
           }
+          if(claimed&&error.operationDispatched!==false&&!error.operationNotStarted&&commandStages.has(error.message)){
+            try{catalog.put('ssh-command-receipt',receiptId,{digest,receipt:{accepted:true,execution_status:'unconfirmed',
+              command_stage:commandStages.get(error.message),reason:error.message}});}catch{/* The original reservation still prevents replay. */}
+          }
           throw error;
         }
         if (claimed) {
@@ -447,7 +452,10 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
   }
   return {
     input:({sessionId,ownerEpoch,...params})=>operate({...params,channel:['terminal',sessionId,ownerEpoch]}),
-    execute:({leaseId,requestId,command,...params})=>operate({...params,channel:['command',leaseId],input:{requestId,command}}),
+    async execute({leaseId,requestId,command,...params}){
+      try{return {...await operate({...params,channel:['command',leaseId],input:{requestId,command}}),request_id:requestId};}
+      catch(error){error.commandRequestId=requestId;throw error;}
+    },
     pending, decide, activity,
     revalidatePending() { for (const row of [...approvals.values()]) try { row.guard(); } catch { settle(row, 'changed'); } },
     revokeConnection(connectionId) { for (const row of [...approvals.values()]) if (row.view.connectionId === connectionId) settle(row, 'changed'); },

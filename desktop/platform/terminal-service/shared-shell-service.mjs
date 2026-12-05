@@ -13,6 +13,8 @@ export function sharedShellService({session,sessionId,bootstrap,requestId,author
  async function exchange(auth,action,initial=false){
   let s=verify(auth);await session.waitShellReady(()=>verify(auth));s=verify(auth);if(unknown||session.serviceState().serviceActive)fail('service_transport_unknown');
   const {updateReview:review,...reuseBootstrap}=bootstrap;
+  if(!initial && health && bootstrap.payload?.workspace_root)
+   reuseBootstrap.payload={...bootstrap.payload,port:health.port};
   const start={ownerEpoch:s.ownerEpoch,requestId:randomUUID(),borrowed:true,scope:auth.scope,bootstrap:initial?bootstrap:{...reuseBootstrap,reuseOnly:true,startCached:false}};
   try{
    const result=await session.serviceStart(start);verify(auth);const view=session.serviceState();physical=view.serviceId;

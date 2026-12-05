@@ -6,7 +6,7 @@ import {readWorkerProbeSource} from './worker-probe-source.mjs';
 const quote=text=>"'"+text.replaceAll("'","'\\''")+"'";
 const reject=()=>{throw Error('service_update_inventory_unavailable');};
 const script=`
-import json, os, re, socket, stat, sys
+import json, os, pwd, re, socket, stat, sys
 from pathlib import Path
 source=json.loads(sys.argv[1]); root=Path(source['root'])
 host={'hostname':socket.gethostname(),'uid':os.getuid(),'machineId':Path('/etc/machine-id').read_text().strip()}
@@ -14,11 +14,19 @@ def owned(path,directory):
     info=path.lstat()
     return (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode) and info.st_uid==os.getuid() and not info.st_mode & 0o022
 parent=Path.home().resolve()/'.local/state/gpu-sampling-studio/ssh-services'
-if root.parent!=parent or root.resolve()!=root or host!=source['hostIdentity'] or not owned(root,True): raise ValueError()
+if root.resolve()!=root or host!=source['hostIdentity'] or not owned(root,True): raise ValueError()
+if root.name=='job-service' and root.parent.name=='.aimatterlab':
+    owner=read_workspace_owner(root.parent.parent)
+    if (not owner or owner['state']!='registered' or owner['service_root']!=str(root) or
+            owner['identity']!={**host,'account':pwd.getpwuid(os.getuid()).pw_name}): raise ValueError()
+    namespace=owner['namespace']
+elif root.parent==parent:
+    namespace=root.name
+else: raise ValueError()
 receipt=root/'ssh-service.json'
 if not owned(receipt,False) or receipt.stat().st_size>4096: raise ValueError()
 identity=json.loads(receipt.read_bytes())
-legacy={'schema_version':1,'role':'ssh-login-service','profile_id':root.name}
+legacy={'schema_version':1,'role':'ssh-login-service','profile_id':namespace}
 protected={**legacy,'schema_version':2,'runtime_id':source['runtimeId'],'port':source['port']}
 if identity not in (legacy,protected): raise ValueError()
 runtime=root/'runtimes'/source['runtimeId']

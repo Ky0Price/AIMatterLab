@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import secrets
+import socket
 import sys
 import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -60,10 +61,19 @@ def load_tokens(root):
         atomic_json(path, {"schema_version": 1, **tokens})
     return tokens
 
-def serve(root, port, http, *, protected_ssh=False):
+def serve(root, port, http, *, protected_ssh=False, listener_fd=None):
     # Bind before starting the dispatcher; an occupied port cannot leave a
     # partially started controller writing to the original service database.
-    http.server_bind()
+    if listener_fd is None:
+        http.server_bind()
+    else:
+        # Bootstrap reserved this socket while publishing the first endpoint.
+        # Keep the port bound throughout the handoff, including parallel starts.
+        http.socket.close()
+        http.socket = socket.socket(fileno=listener_fd)
+        if http.socket.family != socket.AF_INET or http.socket.getsockname() != ('127.0.0.1', port):
+            raise RuntimeError('Unexpected SSH controller socket')
+        http.server_name, http.server_port = 'localhost', port
     tokens = load_tokens(root)
     service = Service(root, schedule=False, protected_ssh=protected_ssh, recover_validations=False)
     service.listen_port = port
@@ -78,7 +88,8 @@ def serve(root, port, http, *, protected_ssh=False):
 
     try:
         http.RequestHandlerClass = handler_factory(service, tokens, dispatch=dispatch, mcp_tool_call=mcp_tool_call, tools=tools)
-        http.server_activate()
+        if listener_fd is None:
+            http.server_activate()
         if protected_ssh:
             # Validation recovery, dispatch and HTTP requests follow the durable handoff.
             finish_reviewed_update(service.store, WORKER_ROOT.name, port)
@@ -91,6 +102,11 @@ def serve(root, port, http, *, protected_ssh=False):
             publish_registered_endpoints(service)
         service.recover_validations()
         service.start_scheduling()
+        if listener_fd is not None:
+            # The inherited descriptor already reserves the exact port. Publish the
+            # listener only when this controller can accept and prove a client stream.
+            http.server_activate()
+            http.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         http.serve_forever()
     finally:
         service.close()
@@ -113,9 +129,13 @@ def main():
         if bool(authority) != args.ssh_authority_v2 or authority and authority != service_endpoint(WORKER_ROOT.name, args.port):
             raise RuntimeError('SSH service namespace authority unavailable')
     inherited = os.environ.pop(CONTROLLER_LOCK_FD, None)
+    listener = os.environ.pop('STUDIO_SSH_LISTENER_FD', None)
+    if listener is not None and not (staged_ssh and args.ssh_authority_v2 and inherited is not None):
+        raise RuntimeError('Unexpected SSH controller socket')
     with service_lock(root / CONTROLLER_LOCK, inherited=int(inherited) if inherited is not None else None):
         with ThreadingHTTPServer(('127.0.0.1', args.port), BaseHTTPRequestHandler, bind_and_activate=False) as http:
-            serve(root, args.port, http, protected_ssh=args.ssh_authority_v2)
+            serve(root, args.port, http, protected_ssh=args.ssh_authority_v2,
+                  listener_fd=int(listener) if listener is not None else None)
 
 
 if __name__ == "__main__":

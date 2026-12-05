@@ -15,7 +15,7 @@ from studio_worker.compute.ssh_service import active, identity
 from studio_worker.infrastructure.store import encoded
 from studio_worker.infrastructure.paths import WORKER_ROOT
 from studio_worker.workspace.service_authority import (
-    OWNER_FILE, claim_workspace_owner, owner_identity, read_workspace_migration, read_workspace_owner, service_endpoint, workspace_owner,
+    OWNER_FILE, claim_workspace_owner, owner_identity, read_workspace_migration, read_workspace_owner, service_endpoint, workspace_owner, is_physical_service_root, physical_service_root,
 )
 from studio_worker.workspace.service_discovery import candidates, competing_bindings
 
@@ -71,6 +71,8 @@ def _layout(service, root):
     if not _text(root, 4096) or not root.startswith('/') or root.startswith('//') or root == '/' or str(Path(root)) != root:
         raise ValueError('A canonical absolute resource workspace path is required')
     directory = _check_directory(Path(root))
+    if is_physical_service_root(service.root) and physical_service_root(directory) != service.root:
+        raise PermissionError('This SSH job service belongs to another physical workspace')
     for name in ('workfile', 'software'):
         child = directory / name
         # The root may be the user's home. Its content directories cannot
@@ -153,6 +155,8 @@ def guard_workspace_write(service, path):
         migrated_writer(path)
         return
     directory = Path(path).resolve()
+    if is_physical_service_root(service.root) and not directory.is_relative_to(service.root.parent.parent):
+        raise PermissionError('Job write is outside the bound physical workspace')
     for root in (directory, *directory.parents):
         if os.path.lexists(root / OWNER_FILE):
             _, profile, account, host = _actual_resource(service)

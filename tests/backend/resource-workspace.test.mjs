@@ -742,7 +742,7 @@ test('migration approval binds the source list, original workspace, and current 
  const directory='/home/user1/review',parent='/home/user1/.local/state/gpu-sampling-studio/ssh-services';
  const sources=['legacy-one','legacy-two'].map(name=>({root:parent+'/'+name,hostname:host.hostname}));
  let eligible=true, fingerprint='a'.repeat(64), transferred=0;
- const namespace='ws-successor', targetRoot=parent+'/'+namespace;
+ const namespace='ws-successor', targetRoot=directory+'/.aimatterlab/job-service';
  const registration={read:()=>({status:'unconfigured'}),archiveRetiredSource(_profile,identity,roots,target){
   assert.deepEqual(identity,host);assert.deepEqual(roots,sources.map(row=>row.root));assert.equal(target,targetRoot);
  }};
@@ -759,7 +759,7 @@ test('migration approval binds the source list, original workspace, and current 
   const base={...run(),ready:true};
   if(value.mode==='migrate'&&value.migrationFingerprint===fingerprint){
    assert.equal(value.directory,directory);assert.deepEqual(value.expected,base.identity);transferred++;
-   return {...base,service:{status:'new',namespace,authorityReserved:true,migrationTransferred:true}};
+   return {...base,service:{status:'new',namespace,root:targetRoot,authorityReserved:true,migrationTransferred:true}};
   }
   return {...base,service:{status:'ambiguous',reason:'competing_service_bindings',sourceCount:2,migrationSources:sources,
    ...(eligible&&value.mode==='migration-review'?{migrationReview:{fingerprint,level:'warning',unfinishedCount:1,totalCount:2,lossCount:0,

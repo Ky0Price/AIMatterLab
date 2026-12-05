@@ -1,5 +1,6 @@
 """Launch or reconnect to the detached local Linux service; stdout is private JSON."""
 import argparse
+import errno
 import json
 import os
 import subprocess
@@ -212,18 +213,23 @@ def open_service_log():
         raise
 
 
-def start_controller(runtime, log, lock_fd=None, *, protected=False):
+def start_controller(runtime, log, lock_fd=None, *, protected=False, listener=None):
     env = os.environ.copy()
     env.pop(UPGRADE_REVIEW_ENV, None)
     env.pop(CONTROLLER_LOCK_FD, None)
+    env.pop('STUDIO_SSH_LISTENER_FD', None)
     env['PYTHONPATH'] = str(runtime)
     env.setdefault('STUDIO_REQUIRE_TOOL_DECLARATIONS', '0')
     if lock_fd is not None:
         env[CONTROLLER_LOCK_FD] = str(lock_fd)
+    descriptors = [] if lock_fd is None else [lock_fd]
+    if listener is not None:
+        descriptors.append(listener.fileno())
+        env['STUDIO_SSH_LISTENER_FD'] = str(listener.fileno())
     return subprocess.Popen([sys.executable, *controller_argv(root, args.port, protected=protected)],
                             env=env, cwd=runtime, stdin=subprocess.DEVNULL,
                             stdout=log, stderr=log, start_new_session=True,
-                            pass_fds=() if lock_fd is None else (lock_fd,))
+                            pass_fds=tuple(descriptors))
 
 
 def await_controller(process):
@@ -304,6 +310,21 @@ def switch_reviewed_controller(runtime, value, previous_format, review, protecte
             raise RuntimeError(WORKER_START_FAILED) from exc
 
 
+def reserve_controller_port(preferred):
+    for port in (preferred, 0):
+        listener = socket.socket()
+        try:
+            # Keep exclusive ownership from selection through controller initialization.
+            # A listening socket here would accept handshakes before the worker can own
+            # the accepted stream used by the authenticated health probe.
+            listener.bind(('127.0.0.1', port))
+            return listener
+        except OSError as exc:
+            listener.close()
+            if exc.errno != errno.EADDRINUSE or port == 0:
+                raise
+
+
 def start_or_reuse():
     runtime = Path(__file__).resolve().parent
     ssh = runtime.parent == root / 'runtimes' and os.environ.get('STUDIO_SSH_SERVICE_ROOT') == str(root)
@@ -316,6 +337,14 @@ def start_or_reuse():
     maintenance = service_lock(root / 'service-bootstrap.lock', timeout=5) if ssh else nullcontext()
     with maintenance, ExitStack() as handoff:
         protected = read_ssh_service_authority(root) if ssh else None
+        listener = None
+        if ssh and root.parent.name == '.aimatterlab' and root.name == 'job-service' and raw_review is None:
+            if protected and protected['runtimeId'] == runtime.name:
+                # A simultaneous first attach may have suggested a different port.
+                args.port = protected['port']
+            elif not protected and not (root / 'worker.sqlite').exists():
+                listener = handoff.enter_context(reserve_controller_port(args.port))
+                args.port = listener.getsockname()[1]
         desired = service_endpoint(runtime.name, args.port) if ssh else None
         if protected and raw_review is None and protected != desired:
             raise RuntimeError(REVIEW_CHANGED)
@@ -348,7 +377,7 @@ def start_or_reuse():
             if not protected and not (root / 'worker.sqlite').exists():
                 protect_ssh_service_authority(root, runtime.name, args.port)
                 protected = desired
-            process = start_controller(runtime, log, lock_fd, protected=protected == desired)
+            process = start_controller(runtime, log, lock_fd, protected=protected == desired, listener=listener)
         if not value:
             value = await_controller(process)
         if value['health'].get('execution_policy') != 'desktop-review-v1' or value['health'].get('runtime') != str(runtime):

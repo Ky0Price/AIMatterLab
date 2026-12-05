@@ -36,9 +36,9 @@ async function mount(page,{theme='dark',language='zh-CN',workspaceRecovery=false
     let confirmedWorkspace={...workspace,status:'confirmed',source:'confirmed',resourceId:'ssh:profile-b',workspaceId:'fixture-workspace'};
     let workspaceConfirmed=false;
     const migrationMethods=['compute.resourceWorkspace.preview','compute.resourceWorkspace.reviewMigration','compute.resourceWorkspace.migrate','compute.resourceWorkspace.migrationHistory'];
-    const fixtureSources=[{hostname:workspace.hostname,root:'/srv/old-job-service-1'},{hostname:workspace.hostname,root:'/srv/old-job-service-2'}];
-    const targetRoot='/srv/consolidated-job-service';
-    let migrationRisk=migration==='stale'?'warning':['history','activation'].includes(migration)?'ready':migration,reviewSerial=0,approvalId,retryHistory=true;
+    const fixtureSources=[{hostname:workspace.hostname,root:'/srv/old-job-service-1'},{hostname:workspace.hostname,root:'/srv/old-job-service-2'}].slice(0,migration==='single'?1:2);
+    const targetRoot=root+'/.aimatterlab/job-service';
+    let migrationRisk=migration==='stale'?'warning':['history','activation','single'].includes(migration)?'ready':migration,reviewSerial=0,approvalId,retryHistory=true;
     f.migrationRequests=[];f.migrationChanges=0;
     const local={...base,key:'wsl:profile-local:3',name:'本地 WSL',kind:'wsl',profileId:'profile-local',profileVersion:3,connectionId:null,target:'Fixture WSL · :8790',
       master:null,service:{kind:'wsl',...status('online')},managedId:'wsl:profile-local',localGeneration:'wsl-generation',foregroundEpoch:null,
@@ -197,7 +197,7 @@ export async function workspaceMigrationCases({check,out}){
   const historyMethod='compute.resourceWorkspace.migrationHistory';
   const target={connectionId:'connection-b',profileId:'profile-b',profileVersion:1};
   const baseline=[previewMethod,reviewMethod];
-  for(const entry of ['console','independent'])for(const risk of ['ready','warning',entry==='console'?'all':'danger','blocked','stale','activation',
+  for(const entry of ['console','independent'])for(const risk of ['ready','single','warning',entry==='console'?'all':'danger','blocked','stale','activation',
    ...(entry==='console'?['unavailable','configuration']:['history'])]){
     const name=`workspace-migration-experience-${entry}-${risk}`;
     await check(name,async(page,context)=>{
@@ -239,14 +239,14 @@ export async function workspaceMigrationCases({check,out}){
         assert.deepEqual(await methods(),[...baseline,...baseline]);
         assert.equal(await performed(),0);
       }else{
-        await offer.getByText('/srv/consolidated-job-service',{exact:true}).waitFor();
+        await offer.getByText('/home/fixture/AIMatterLab/.aimatterlab/job-service',{exact:true}).waitFor();
         await sources.getByText(/\/srv\/old-job-service-1/).waitFor();
-        await sources.getByText(/\/srv\/old-job-service-2/).waitFor();
+        assert.equal(await sources.locator('li').count(),risk==='single'?1:2);
         assert.deepEqual(await methods(),baseline);
         assert.equal(await performed(),0);
         assert.equal(await modal.getByTestId('resource-workspace-confirm').count(),0);
         await page.screenshot({path:path.join(out,name+'-source-preview.png'),animations:'disabled'});
-        if(['ready','history','activation'].includes(risk))await start.dblclick();
+        if(['ready','single','history','activation'].includes(risk))await start.dblclick();
         else {
           await confirm(risk==='stale'?'warning':risk);
           await riskDialog.getByRole('button',{name:'取消',exact:true}).click();
@@ -390,12 +390,12 @@ export async function frontendResourceConsoleCases({check,out}) {
     await settings.getByTestId('ssh-service-review-workspace').click();
     const review=page.getByRole('dialog',{name:'核对原工作区与作业服务',exact:true});
     const observation=review.getByTestId('ssh-service-workspace-discovery');
-    await observation.getByText(/找到多个可能的原作业服务/).waitFor();
+    await observation.getByText(/此工作区的旧服务归属仍待核对/).waitFor();
     assert.equal(await observation.getAttribute('data-status'),'ambiguous');
     assert.equal(await review.getByTestId('resource-workspace-confirm').count(),0);
     await review.getByTestId('resource-workspace-preview').click();
     await page.waitForFunction(()=>window.__test.consoleCalls.filter(row=>row.method==='compute.resourceWorkspace.preview').length===2);
-    await observation.getByText(/若同一目录仍有多个候选，请回原终端核对/).waitFor();
+    await observation.getByText(/请在原终端检查此目录的登记后重试/).waitFor();
     assert.equal(await observation.getAttribute('data-status'),'ambiguous');
     assert.equal(await review.getByTestId('resource-workspace-confirm').count(),0);
     await capture('original-ssh-independent-ambiguous');
