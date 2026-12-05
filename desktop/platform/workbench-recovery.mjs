@@ -18,8 +18,10 @@ export function loadRecoverableWorkbench({window, load, isQuitting, recordExit, 
       }, error => {
         if (current !== generation || !active()) return;
         if (recovering) void prompt();
-        else if (contents.isCrashed()) setImmediate(() => {
-          if (current === generation && active()) void prompt();
+        // Electron may reject loadFile on did-stop-loading before it delivers
+        // render-process-gone or marks the original renderer as crashed.
+        else if (contents.isCrashed() || error?.code === 'ERR_FAILED' || error?.code === 'ERR_ABORTED') setImmediate(() => {
+          if (current === generation && active()) navigate(true);
         });
         else reject(error);
       });

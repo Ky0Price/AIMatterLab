@@ -179,6 +179,89 @@ class Client:
 
 @unittest.skipUnless(os.name == 'posix', 'Linux process/socket and terminal identities')
 class TransportTests(unittest.TestCase):
+    def test_missing_tracking_record_defers_only_its_source_on_the_cleanup_tick(self):
+        from contextlib import ExitStack, closing
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from studio_worker.infrastructure.store import Store
+        from studio_worker.workspace.migrated_jobs import MigratedJobs
+
+        with tempfile.TemporaryDirectory(prefix='aimatterlab-missing-retired-job-') as temporary, ExitStack() as scope:
+            workspaces = MigratedJobs.__new__(MigratedJobs)
+            workspaces.record = {'token':'a'*64}
+            workspaces.verify_owner = Mock()
+            workspaces.sources = []
+            for name in ('missing-job','finished'):
+                root = Path(temporary)/name
+                root.mkdir()
+                store = Store(root)
+                scope.enter_context(closing(store.db))
+                workspaces.sources.append(SimpleNamespace(root=root,store=store,clusters=Mock(),
+                    losses={('cluster-run','missing'):'missing tracking'} if name=='missing-job' else {},cleanup_complete=False))
+            missing, finished = workspaces.sources
+            with patch('studio_worker.workspace.migrated_jobs.clean_retired_registration',return_value=True) as registrations, \
+                 patch('studio_worker.workspace.migrated_jobs.clean_retired_programs',return_value=True) as programs:
+                workspaces.tick()
+                self.assertFalse(missing.cleanup_complete)
+                self.assertTrue(finished.cleanup_complete)
+                registrations.assert_called_once_with(finished.root,workspaces.record,finished.store.db)
+                programs.assert_called_once_with(finished.root,workspaces.record['token'])
+
+    def test_interrupted_retired_program_cleanup_resumes_without_removing_unowned_files(self):
+        from ssh_service_bridge import stage_runtime
+        from studio_worker.workspace.retired_programs import clean_retired_programs
+
+        with tempfile.TemporaryDirectory(prefix='aimatterlab-retired-program-retry-') as home:
+            files = {'bootstrap.py':b'# program\n','studio_worker/module.py':b'# worker\n'}
+            build_id = bridge.digest_files(files)[:20]
+            root, build = stage_runtime({'expected_runtime_id':build_id,'profile_id':'source'},files,home)
+            operator_file = build/'operator-note.txt'
+            operator_file.write_text('keep\n')
+            historical = root/'job-receipt.json'
+            historical.write_bytes(b'{"job_id":"8122"}\n')
+            rename = os.rename
+
+            def interrupt(name,destination,**kwargs):
+                if name == 'module.py' and kwargs.get('src_dir_fd') is not None:
+                    raise OSError('fixture shutdown before final module')
+                return rename(name,destination,**kwargs)
+
+            token = 'c'*64
+            with patch('studio_worker.workspace.retired_programs.os.rename',side_effect=interrupt):
+                self.assertFalse(clean_retired_programs(root,token))
+            self.assertFalse((build/'bootstrap.py').exists())
+            self.assertTrue((build/'studio_worker/module.py').exists())
+            self.assertTrue(clean_retired_programs(root,token))
+            self.assertTrue(clean_retired_programs(root,token))
+            self.assertEqual(list(build.iterdir()),[operator_file])
+            self.assertEqual(operator_file.read_text(),'keep\n')
+            self.assertEqual(historical.read_bytes(),b'{"job_id":"8122"}\n')
+
+    def test_retired_cleanup_preserves_a_file_replaced_after_inventory(self):
+        from ssh_service_bridge import stage_runtime
+        from studio_worker.workspace.retired_programs import clean_retired_programs
+
+        with tempfile.TemporaryDirectory(prefix='aimatterlab-retired-program-replacement-') as home:
+            files = {'studio_worker/module.py':b'# installed module\n'}
+            build_id = bridge.digest_files(files)[:20]
+            root, build = stage_runtime({'expected_runtime_id':build_id,'profile_id':'source'},files,home)
+            module = build/'studio_worker/module.py'
+            receipt = module.with_name('operator-content.txt')
+            receipt.write_text('keep original operator data\n')
+            rename = os.rename
+
+            def replace_then_rename(name,destination,**kwargs):
+                if name == module.name and receipt.exists():
+                    os.replace(receipt,module)
+                return rename(name,destination,**kwargs)
+
+            with patch('studio_worker.workspace.retired_programs.os.rename',side_effect=replace_then_rename):
+                clean_retired_programs(root,'d'*64)
+            self.assertFalse(receipt.exists())
+            self.assertEqual(module.read_text(),'keep original operator data\n')
+            clean_retired_programs(root,'d'*64)
+            self.assertEqual(module.read_text(),'keep original operator data\n')
+
     def test_a_new_worker_policy_is_distinct_from_a_wrong_remote_identity(self):
         root = Path('/owned/fixture')
         runtime = root / 'runtimes' / ('a' * 20)
@@ -667,6 +750,7 @@ class TransportTests(unittest.TestCase):
             TRANSPORT.parent/'workspace-service.py']
         code = '\n'.join(path.read_text() for path in libraries[:-1])
         entrypoint = libraries[-1].read_text()
+        initial_worker = Path(os.environ.get('STUDIO_TEST_RELEASED_032_WORKER', WORKER))
         shared_id = 'a' * 24
 
         def port():
@@ -760,9 +844,16 @@ def migration_plan(workspace, identity, result):
                         stored.update(id=shared_id,directory=str(folder_run),job_name='gss-'+shared_id,remote_directory=str(scheduler_root/shared_id))
                         stored.update(status='succeeded',job_id='8122',exit={'exit_code':0}) if name.endswith('-a') else stored.update(status='unknown')
                         db.execute("UPDATE objects SET id=?,data=? WHERE kind='cluster-run' AND id=?", (shared_id,json.dumps(stored),run['id']))
+                    remote_job = scheduler_root/shared_id
+                    remote_job.mkdir()
+                    (remote_job/'console.log').write_text(f'{name} log\n')
                     if name.endswith('-b'):
-                        (scheduler_root/shared_id).mkdir()
-                        (scheduler_root/shared_id/'.submit-attempt').write_text(stored['nonce'])
+                        (remote_job/'.submit-attempt').write_text(stored['nonce'])
+                    else:
+                        (remote_job/'result.txt').write_text('retained result\n')
+                        request(connection,'/api/cluster/collect',{'run_id':shared_id,'names':['result.txt']})
+                        with sqlite3.connect(root/'worker.sqlite') as db:
+                            stored = json.loads(db.execute("SELECT data FROM objects WHERE kind='cluster-run' AND id=?", (shared_id,)).fetchone()[0])
                     sources.append((root,stored,hello,source,packed))
 
                 preview = probe('preview')
@@ -788,7 +879,7 @@ def migration_plan(workspace, identity, result):
 
                 review = probe('migration-review')['migrationReview']
                 self.assertEqual((review['level'],review['unfinishedCount'],review['totalCount'],review['lossCount']), ('warning',1,2,0))
-                candidate_runtime = bundle()[0]['expected_runtime_id']
+                candidate_runtime = bundle(worker=initial_worker)[0]['expected_runtime_id']
                 self.assertTrue(probe('migrate','0'*64,candidate_runtime)['claimChanged'])
                 self.assertTrue(all(self.owned_workers(path, listen) for _, path, listen in clients))
 
@@ -834,6 +925,21 @@ def migration_plan(workspace, identity, result):
                 self.assertEqual(probe('preview')['reason'], 'competing_service_bindings')
                 self.assertEqual(probe('migration-review')['migrationReview']['fingerprint'], red['fingerprint'])
 
+                # Another service on the same host serves a different workspace throughout the transfer.
+                other_port = port()
+                other_name = 'independent-workspace-service'
+                other_hello, other_source, other_worker, _, _ = bundle(other_port,released,profile_id=other_name,transport=transport)
+                other_root = parent/other_name
+                independent = Client(folder,other_hello,other_source,other_worker,transport=transport)
+                clients.append((independent,other_root,other_port))
+                self.assertEqual(independent.start()['runtime_id'],other_hello['expected_runtime_id'])
+                other_resource = digest(other_name,identity['hostname'],identity['uid'],identity['machineId'],account)
+                other_registration = {**shared,'profile_id':other_name,'resource_id':other_resource,
+                    'workspace_id':digest(other_resource,str(shared_root))}
+                request(independent,'/api/resource-workspace/register',other_registration)
+                unaffected_cache = cache_evidence(other_root)
+                other_input = shared_root/'workfile'/'input.txt'
+                other_input.write_text('other workspace input\n')
                 receipt = probe('migrate',red['fingerprint'],candidate_runtime)
                 self.assertTrue(receipt.get('migrationTransferred'), receipt)
                 retired = [str(path) for path, *_ in sources]
@@ -850,7 +956,11 @@ def migration_plan(workspace, identity, result):
                         with self.assertRaisesRegex(sqlite3.OperationalError, 'studio_workspace_migration_owner'):
                             db.execute("UPDATE objects SET data='{}' WHERE kind='cluster-run' AND id=?", (shared_id,))
 
-                target_hello, target_source, target_worker, _, _ = bundle(target_marker['port'], profile_id=receipt['namespace'])
+                # A previously retired 0.3.2/0.3.3 source may already have archived its programs.
+                (first_root/'runtimes').rename(first_root/'.retired-runtimes')
+                operator_note = first_root/'.retired-runtimes/operator-note.txt'
+                operator_note.write_text('keep this file\n')
+                target_hello, target_source, target_worker, _, _ = bundle(target_marker['port'],initial_worker,profile_id=receipt['namespace'])
                 target = Client(folder,target_hello,target_source,target_worker)
                 clients.append((target,target_root,target_marker['port']))
                 self.assertEqual(target.start()['runtime_id'], candidate_runtime)
@@ -903,6 +1013,7 @@ def migration_plan(workspace, identity, result):
                 second_root, second_row, *_ = sources[1]
                 ongoing = by_root[str(second_root)]
                 self.assertEqual((ongoing['status'],ongoing['job_id']), ('unknown',None))
+                self.assertTrue((second_root/'runtimes'/sources[1][2]['expected_runtime_id']).is_dir())
                 target_port = target_marker['port']
                 inventory_path = '/api/maintenance/upgrade-inventory'
 
@@ -934,13 +1045,29 @@ def migration_plan(workspace, identity, result):
                 yellow_runtime = replacement.start()['runtime_id']
                 self.assertEqual(yellow_runtime, yellow_build[0]['expected_runtime_id'])
                 self.assertEqual(request(replacement, '/api/cluster/observation', {'run_id':ongoing['id']})['status'], 'unknown')
+                with sqlite3.connect((second_root/'worker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM objects WHERE kind='resource-workspace'").fetchone()[0],1)
+                self.assertTrue((second_root/'runtimes'/sources[1][2]['expected_runtime_id']).is_dir())
 
+                # 0.3.1 precedes the controller receipt. A later, mismatching controller
+                # must be left alone; retry is safe once the original endpoint is verified.
+                controller = second_root/'service-controller.json'
+                old_hello = sources[1][2]
+                checked_controller = {'schema':1,'runtime_id':old_hello['expected_runtime_id'],'port':old_hello['port']}
+                different_controller = {**checked_controller,'runtime_id':'0'*20}
+                controller.write_text(json.dumps(different_controller))
+                controller.chmod(0o600)
                 exit_record = Path(second_row['remote_directory'])/'exit.json'
                 exit_record.write_text(json.dumps({'nonce':second_row['nonce'],'job_id':'8123','exit_code':0}))
                 result = request(replacement,'/api/cluster/status',{'run_id':ongoing['id']})
                 self.assertEqual((result['id'],result['status'],result['job_id']), (ongoing['id'],'succeeded','8123'))
+                self.assertEqual(json.loads(controller.read_text()),different_controller)
+                self.assertTrue((second_root/'runtimes'/old_hello['expected_runtime_id']).is_dir())
+                controller.write_text(json.dumps(checked_controller))
+                self.assertEqual(request(replacement,'/api/cluster/status',{'run_id':ongoing['id']})['job_id'],'8123')
+                self.assertFalse(os.path.lexists(controller))
                 self.assertFalse((second_root/'runtimes').exists())
-                self.assertTrue((second_root/'.retired-runtimes').is_dir())
+                self.assertFalse((second_root/'.retired-runtimes').exists())
                 green = request(replacement, inventory_path)
                 self.assertEqual((green['unfinishedCount'],green['trackedCount'],green['lostCount']), (0,1,0))
                 green_build = alternate('green-build')
@@ -954,6 +1081,51 @@ def migration_plan(workspace, identity, result):
                 self.assertEqual(refreshed.start()['runtime_id'],green_build[0]['expected_runtime_id'])
                 self.assertEqual(request(refreshed,'/api/cluster/observation',{'run_id':ongoing['id']})['job_id'],'8123')
                 self.assertEqual(probe('preview')['retiredSourceRoots'],retired)
+                for original_root, _, old_hello, old_source, old_worker in sources:
+                    archive = original_root/'.retired-runtimes'
+                    if original_root == first_root:
+                        self.assertEqual(list(archive.iterdir()),[operator_note])
+                        self.assertEqual(operator_note.read_text(),'keep this file\n')
+                    else:
+                        self.assertFalse(os.path.lexists(archive))
+                    retired_marker = json.loads((original_root/'ssh-service.json').read_bytes())
+                    self.assertEqual(retired_marker['role'],'retired-workspace-service')
+                    self.assertEqual(retired_marker['workspace'],str(workspace))
+                    self.assertEqual(retired_marker['target_root'],str(target_root))
+                    self.assertNotIn('port',retired_marker)
+                    self.assertNotIn('runtime_id',retired_marker)
+                    original_identity = json.loads((original_root/'.retired-ssh-service.json').read_bytes())
+                    self.assertEqual(original_identity,{'schema_version':1,'role':'ssh-login-service','profile_id':original_root.name})
+                    for name in ('service-controller.json','connection.json','runtimes'):
+                        self.assertFalse(os.path.lexists(original_root/name), (original_root.name,name))
+                    with sqlite3.connect((original_root/'worker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                        self.assertEqual(db.execute("SELECT count(*) FROM objects WHERE kind='resource-workspace'").fetchone()[0],0)
+                    stale = Client(folder,{**old_hello,'reuse_only':True,'start_cached':True},old_source,old_worker,transport=transport)
+                    clients.append((stale,original_root,old_hello['port']))
+                    self.assertEqual(stale.start()[2]['code'],'namespace_unsafe')
+                    job = by_root[str(original_root)]
+                    self.assertEqual(request(refreshed,'/api/cluster/input',{'run_id':job['id'],'name':'run.py'})['text'],
+                                     f'# {original_root.name}\n')
+                    self.assertEqual(request(refreshed,'/api/cluster/log',{'run_id':job['id'],'name':'console.log'})['text'],
+                                     f'{original_root.name} log\n')
+                result_scope = {'run_id':by_root[str(first_root)]['id'],'project_id':own['project']['id'],'cluster_id':own['scheduler']['id']}
+                self.assertEqual(request(refreshed,'/api/cluster/result',{**result_scope,'name':'result.txt'})['text'],'retained result\n')
+                self.assertEqual(request(refreshed,'/api/cluster/result',{**result_scope,'list':True})['files'][0]['name'],'result.txt')
+                self.assertEqual(cache_evidence(other_root),unaffected_cache)
+                self.assertEqual(request(independent,'/api/health')['root'],str(other_root))
+                self.assertEqual(other_input.read_text(),'other workspace input\n')
+                self.assertEqual(request(independent,'/api/resource-workspace/allocate',{'resource_id':other_resource,
+                    'workspace_id':other_registration['workspace_id'],'provider':'codex','thread_id':'independent','date':'2026-12-05'})['root'],str(shared_root))
+                if os.environ.get('STUDIO_TEST_RELEASED_032_WORKER'):
+                    legacy_sources = (initial_worker/'studio_worker/infrastructure/sqlite_snapshot.py',
+                        initial_worker/'studio_worker/workspace/service_authority.py',initial_worker/'studio_worker/workspace/service_discovery.py',
+                        initial_worker.parents[1]/'terminal-service/workspace-service.py')
+                    legacy_probe = '\n'.join(f.read_text() for f in legacy_sources)
+                    for checked_workspace, expected_root in ((shared_root,other_root),(workspace,target_root)):
+                        legacy_preview = subprocess.check_output([sys.executable,'-I','-c',legacy_probe,
+                            folder,str(checked_workspace),account,identity['hostname'],identity['machineId'],'other-desktop','ok'],text=True)
+                        observed = json.loads(legacy_preview)
+                        self.assertEqual((observed['status'],observed.get('root')),('existing',str(expected_root)),observed)
             finally:
                 for connection, path, listen_port in clients:
                     connection.dispose()

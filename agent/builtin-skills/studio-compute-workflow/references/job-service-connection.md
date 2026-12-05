@@ -6,6 +6,12 @@ Use this reference for explicit service setup or repair. A saved connection, aut
 
 Select the installed distribution and saved service root. Prefer an existing dedicated interpreter and discover bounded Conda/venv candidates before proposing installation. Use AIMatterLab's local connection entry and verify the returned service identity. A service interpreter is distinct from the Python registered for individual engines. A local connection grants no project paths, GPUs or execution limits.
 
+## Worker 0.14.1 compatibility
+
+0.3.4 包含作业服务 0.14.1。更新桌面后，在原 SSH 连接上核对原工作区并升级作业服务，远端才会使用新的退役清理逻辑。共用该工作区的 0.3.1 桌面请先升级。已退役来源的作业记录、输入和结果继续按原服务与作业标识读取。仍在运行或归属待核对的服务请先在原工作区核实。
+
+AIMatterLab 0.3.4 bundles worker 0.14.1. After updating the desktop, verify the original workspace on its SSH connection and upgrade the job service there to enable retirement cleanup. Update any 0.3.1 desktops that share the workspace first. Historical inputs and results remain accessible by original service and job ID. Review active services and unresolved ownership on their original workspace.
+
 ## Worker 0.14.0 compatibility
 
 多台桌面共用工作区时，请先把需要访问它的 0.3.1 桌面升级到 0.3.2 或以上，再连接集群、核对原工作区并升级作业服务。0.3.2 可以接入原作业服务 0.13.0。远端升级到 0.14.0 后，0.3.1 桌面将无法通过该服务查询或管理作业。如果多个旧服务的写权尚未核实，工作区会保留在待迁移状态。
