@@ -68,6 +68,16 @@
 
 已安装工作区和目标发行版具有相同的 `runtimeAbiVersion` 时，更新器优先选择经过签名的 `appPayload`。Electron 壳、原生运行时和安装器结构变化时会使用签名安装包。应用更新成功后，差分仍按最近一次 NSIS 安装版本查找基准包和块索引。应用更新交接要在退出旧进程前确认文件和权限。新版工作台未能启动时，更新辅助进程恢复应用文件，下一次检查继续使用安装包。[应用更新实现](../../desktop/platform/layered-update.mjs)
 
+## 核对 NSIS 实际安装的文件
+
+改动解包器或安装路径处理时，用同一份候选安装器分别安装到两个全新的隔离工作区。一处用短路径，另一处让程序文件的绝对路径超过 260 个字符；保留两次安装的目标路径长度、TEMP 路径长度及退出码。从同一次构建取程序清单和最终的 `win-unpacked`。对每个实际安装目录运行：
+
+```powershell
+node scripts/check-installed-workspace.mjs <版本-win.files> <win-unpacked> <已安装工作区> --report <本次新建的回执.json>
+```
+
+清单在 `.studio/installer/`。回执逐项记录程序文件的预期及实装 SHA-256，并核对清单目录。分别查看两份 `win10-arm64` ConPTY 文件的记录。用户配置、项目和缓存按各自的保留要求检查。
+
 ## 发布后验收
 
 1. 从 GitHub 读回最新 `latest.yml`，核对签名和目标版本，再把清单所需更新附件的 SHA-256 与发布机的 `SHA256SUMS.txt` 比对。私有发行页可在更新面板配置该仓库的 Contents 只读权限。[GitHub 发行附件](https://docs.github.com/en/rest/releases/assets)

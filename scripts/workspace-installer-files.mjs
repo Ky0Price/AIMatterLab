@@ -4,6 +4,7 @@ import path from 'node:path';
 import {appOwnershipPath,appPathKind,formatAppInventory,parseAppInventory,runtimeMarkerPath} from '../desktop/platform/app-payload.mjs';
 import {fileDigest} from '../desktop/platform/update-release.mjs';
 import {verifyBundledGuidance} from './check-bundled-guidance.mjs';
+import {workspace7zip,workspace7zipSha256} from './prepare-workspace-nsis.mjs';
 import {installerNoticeSource,readWorkerCompatibility} from './worker-compatibility-notice.mjs';
 
 // The uninstaller embeds this list. Workspace files are never removal inputs.
@@ -72,8 +73,9 @@ async function stageLayeredFiles({appOutDir,packager,arch}, noticeFile) {
   }
   const profile = {arch,appId:config.appId,productName:config.productName,electronFuses:config.electronFuses??null,
     electron:packager.info.framework.version,builder:JSON.parse(fs.readFileSync(path.join(projectDir,'node_modules/electron-builder/package.json'),'utf8')).version,
-    nsis:config.nsis??{}};
-  const configurationFiles = [config.nsis?.include, 'build/workspace-files.ps1',config.win?.icon,
+    nsis:config.nsis??{},workspace7zipSha256};
+  const configurationFiles = [config.nsis?.include, 'build/workspace-files.ps1','build/extractAppPackage.nsh',
+    'scripts/prepare-workspace-nsis.mjs',config.win?.icon,
     'desktop/entry.mjs','desktop/platform/layered-update.mjs'].filter(Boolean).map(name=>[name,path.resolve(projectDir,name)]);
   // An older installed runtime must use the installer if it has never shown this notice.
   if (noticeFile) configurationFiles.push(['worker-compatibility-notice',noticeFile]);
@@ -96,6 +98,12 @@ export default async function afterPack({electronPlatformName,appOutDir,packager
   const notice = readWorkerCompatibility(path.join(appOutDir,'resources'));
   const noticeFile = path.join(directory,packager.appInfo.version+'-worker-compatibility.nsh');
   fs.writeFileSync(noticeFile,installerNoticeSource(notice));
+  const {license,copying} = await workspace7zip();
+  const licenses = path.join(appOutDir,'resources','installer-licenses','7-Zip');
+  fs.mkdirSync(licenses,{recursive:true});
+  fs.copyFileSync(license,path.join(licenses,'LICENSE.txt'));
+  fs.copyFileSync(copying,path.join(licenses,'COPYING'));
+  fs.copyFileSync(path.join(packager.projectDir,'installation','7-zip-notice.txt'),path.join(licenses,'NOTICE.txt'));
   await stageLayeredFiles({appOutDir,packager,arch}, notice ? noticeFile : undefined);
   fs.writeFileSync(path.join(directory,packager.appInfo.version+'-win.files'),workspaceManifest(appOutDir));
 }

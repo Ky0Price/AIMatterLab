@@ -7,6 +7,7 @@ import childProcess,{spawnSync} from 'node:child_process';
 import {syncBuiltinESMExports} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {workspaceManifest} from '../../scripts/workspace-installer-files.mjs';
+import {archiveWorkspaceSizes} from '../../scripts/prepare-workspace-nsis.mjs';
 import * as studioProfile from '../../desktop/platform/studio-profile.mjs';
 import {discoverSources} from '../../backend/main/tools/source-projects.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
@@ -22,7 +23,7 @@ function fixture(t){
  const payload=path.join(dir,'payload'),workspace=path.join(dir,'中文 workspace'),manifest=path.join(dir,'program.files');
  create(payload,'AIMatterLab.exe');create(payload,'resources/app.asar');create(payload,'resources/sub/part.bin');
  fs.writeFileSync(manifest,workspaceManifest(payload));
- const run=mode=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,'-Mode',mode,'-Workspace',workspace,'-Manifest',manifest],{encoding:'utf8',windowsHide:true,timeout:45000});
+ const run=(mode,...args)=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,'-Mode',mode,'-Workspace',workspace,'-Manifest',manifest,...args],{encoding:'utf8',windowsHide:true,timeout:45000});
  return {payload,workspace,run,manifest};
 }
 
@@ -96,6 +97,43 @@ test('the embedded manifest refuses user files and local Electron diagnostics',t
   const file=create(payload,name);assert.throws(()=>workspaceManifest(payload),/Unexpected installer payload/);
   fs.rmSync(name.includes('/')?path.dirname(file):file,{recursive:true});
  }
+});
+test('installer sizes come from the final archive and cover the entire ownership list',()=>{
+ const dir='Path = resources\r\nSize = 0\r\nAttributes = D\r\nBlock = ';
+ const file='Path = resources\\app.asar\r\nSize = 1039\r\nAttributes = A\r\nBlock = 0';
+ const exe='Path = AIMatterLab.exe\r\nSize = 49152\r\nAttributes = A\r\nBlock = 1';
+ const ownership='D|resources\nF|resources\\app.asar\nF|AIMatterLab.exe\n';
+ const listed=(...entries)=>entries.join('\r\n\r\n')+'\r\n\r\n';
+ assert.equal(archiveWorkspaceSizes(listed(exe,file,dir),ownership),'49152|AIMatterLab.exe\n1039|resources\\app.asar\n');
+ assert.throws(()=>archiveWorkspaceSizes(listed(dir,exe),ownership),/Missing installer archive entry.*app\.asar/);
+ assert.throws(()=>archiveWorkspaceSizes(listed(dir,exe,file,file),ownership),/Unexpected installer archive entry.*app\.asar/);
+ assert.throws(()=>archiveWorkspaceSizes(listed(dir,exe,file.replace('1039','invalid')),ownership),/Invalid installer archive file size/);
+});
+test('installer verification checks names and sizes beyond MAX_PATH and rejects incomplete writes',{skip:process.platform!=='win32'},t=>{
+ const {payload,workspace,run,manifest}=fixture(t);
+ const deepName=['resources',...Array.from({length:6},(_,index)=>'payload-'+index+'a'.repeat(40)),'part.bin'].join('/');
+ create(payload,deepName,'exact payload');
+ assert.ok(path.join(workspace,deepName).length>260);
+ const ownership=workspaceManifest(payload);
+ fs.writeFileSync(manifest,ownership);
+ const sizes=ownership.trimEnd().split('\n').filter(line=>line.startsWith('F|')).map(line=>{
+  const name=line.slice(2);
+  return fs.statSync(path.join(payload,name)).size+'|'+name;
+ });
+ const sizeFile=create(path.dirname(manifest),'payload.sizes',sizes.join('\n')+'\n');
+ const verify=()=>run('Verify','-PayloadSizes',sizeFile);
+ let result=run('Install');assert.equal(result.status,0,result.stderr);
+ fs.cpSync(payload,workspace,{recursive:true});
+ const userFile=create(workspace,'resources/user-data.txt','retained');
+ result=verify();assert.equal(result.status,0,result.stderr);
+ const deepFile=create(workspace,deepName,'too short');
+ result=verify();assert.notEqual(result.status,0);assert.match(result.stderr,/Incorrect installed program file size/);
+ fs.unlinkSync(deepFile);
+ result=verify();assert.notEqual(result.status,0);assert.match(result.stderr,/Missing installed program file/);
+ create(workspace,deepName,'exact payload');
+ result=run('Remove');assert.equal(result.status,0,result.stderr);
+ assert.equal(fs.existsSync(deepFile),false);
+ assert.equal(fs.readFileSync(userFile,'utf8'),'retained');
 });
 test('install, update and uninstall preserve unknown files, profiles, cache, sources and prompts',{skip:process.platform!=='win32'},t=>{
  const {payload,workspace,run}=fixture(t);

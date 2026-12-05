@@ -1,7 +1,8 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('Install','Remove')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('Install','Verify','Remove')][string]$Mode,
     [Parameter(Mandatory)][string]$Workspace,
-    [Parameter(Mandatory)][string]$Manifest
+    [Parameter(Mandatory)][string]$Manifest,
+    [string]$PayloadSizes
 )
 $ErrorActionPreference = 'Stop'
 
@@ -57,7 +58,8 @@ function Read-HotProgramFiles([IO.DirectoryInfo]$Root) {
 
 try {
     if ($Workspace -notmatch '^[A-Za-z]:[\\/]' -or $Workspace -match '[\r\n]') { throw 'Choose a local workspace directory.' }
-    $rootDir = [IO.DirectoryInfo]::new([IO.Path]::GetFullPath($Workspace))
+    # Use extended paths for payload IO even without Windows' long-path opt-in.
+    $rootDir = [IO.DirectoryInfo]::new('\\?\' + [IO.Path]::GetFullPath($Workspace))
     if (!$rootDir.Parent) { throw 'Choose a workspace folder inside the drive.' }
     for ($ancestor = $rootDir; $null -ne $ancestor; $ancestor = $ancestor.Parent) {
         if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Choose a workspace without linked parent folders.' }
@@ -81,8 +83,8 @@ try {
         if ($markerEntry[0] -isnot [IO.FileInfo] -or ($markerEntry[0].Attributes -band [IO.FileAttributes]::ReparsePoint) -or $markerEntry[0].Length -gt 64 -or [IO.File]::ReadAllText($marker) -ne $markerText) { throw 'Unrecognized workspace marker.' }
         $known = $true
     }
-    if ($Mode -eq 'Remove' -and !$known) { throw 'Cannot confirm the installed workspace.' }
-    if ($known -and $files.Contains('resources\studio-updater\app-files.txt')) {
+    if ($Mode -ne 'Install' -and !$known) { throw 'Cannot confirm the installed workspace.' }
+    if ($Mode -ne 'Verify' -and $known -and $files.Contains('resources\studio-updater\app-files.txt')) {
         $hot = Read-HotProgramFiles $rootDir
         if ($hot) {
             if ($Mode -eq 'Remove') {
@@ -96,11 +98,12 @@ try {
     $ownedFiles = [Collections.Generic.List[IO.FileInfo]]::new()
     $ownedDirs = [Collections.Generic.List[IO.DirectoryInfo]]::new()
     $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $rootLength = $rootDir.FullName.TrimEnd('\').Length + 1
     $pending.Push($rootDir)
     while ($pending.Count) {
         $parent = $pending.Pop()
         foreach ($entry in $parent.EnumerateFileSystemInfos()) {
-            $relative = $entry.FullName.Substring($rootDir.FullName.TrimEnd('\').Length + 1)
+            $relative = $entry.FullName.Substring($rootLength)
             if (!$files.Contains($relative) -and !$directories.Contains($relative)) { continue }
             if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked program path: $relative" }
             if ($directories.Contains($relative) -and $entry -is [IO.DirectoryInfo]) {
@@ -111,7 +114,24 @@ try {
             } else { throw "Conflicting workspace path: $relative" }
         }
     }
-    if ($Mode -eq 'Install') {
+    if ($Mode -eq 'Verify') {
+        if (!$PayloadSizes) { throw 'Missing installer payload size list.' }
+        foreach ($entry in $ownedDirs) { [void]$directories.Remove($entry.FullName.Substring($rootLength)) }
+        if ($directories.Count) { throw ('Missing installed program directory: ' + ($directories | Select-Object -First 1)) }
+
+        $sizes = [Collections.Generic.Dictionary[string,long]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($line in [IO.File]::ReadLines($PayloadSizes)) {
+            if ($line -notmatch '^([0-9]+)\|(.+)$' -or !$files.Contains($Matches[2])) { throw 'Invalid installer payload size list.' }
+            $sizes.Add($Matches[2],[long]$Matches[1])
+        }
+        if ($sizes.Count -ne $files.Count) { throw 'Incomplete installer payload size list.' }
+        foreach ($entry in $ownedFiles) {
+            $relative = $entry.FullName.Substring($rootLength)
+            if ($entry.Length -ne $sizes[$relative]) { throw "Incorrect installed program file size: $relative" }
+            [void]$files.Remove($relative)
+        }
+        if ($files.Count) { throw ('Missing installed program file: ' + ($files | Select-Object -First 1)) }
+    } elseif ($Mode -eq 'Install') {
         if (!$known -and ($ownedFiles.Count -or $ownedDirs.Count)) {
             # An earlier unpacked AIMatterLab distribution can keep its .config in place.
             $exe = [IO.Path]::Combine($rootDir.FullName,'AIMatterLab.exe')
