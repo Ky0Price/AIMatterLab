@@ -57,6 +57,32 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Check repository policy
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ steps.manual-ref.outputs.ref }}
+        run: |
+          ref="$GITHUB_REF"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            if [[ ! -f scripts/check-repository-policy.mjs ]]; then
+              echo 'Repository policy check is unavailable at this historical revision.'
+              exit 0
+            fi
+            ref="$REQUESTED_REF"
+          fi
+          if [[ "$ref" == refs/tags/* ]]; then
+            node scripts/check-repository-policy.mjs "--tag=${ref#refs/tags/}"
+          else
+            node scripts/check-repository-policy.mjs
+          fi
+      - name: Test repository and documentation checks
+        shell: bash
+        run: |
+          for test_file in tests/integration/repository-policy.test.mjs tests/integration/doc-links.test.mjs; do
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f "$test_file" ]]; then
+              node --test "$test_file"
+            fi
+          done
       - name: Install pinned official DSH test dependencies
         shell: bash
         run: |

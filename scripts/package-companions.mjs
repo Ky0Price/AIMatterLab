@@ -6,9 +6,11 @@ import {appPayloadName,appPayloadSigningPayload,fileDigest,readSignedRelease,set
 import {appOwnershipPath,createAppPayload,parseAppInventory,readAppPayload,runtimeMarkerPath} from '../desktop/platform/app-payload.mjs';
 import {releaseSignature} from './sign-windows-setup.mjs';
 import {readWorkerCompatibility} from './worker-compatibility-notice.mjs';
+import {checkRepositoryPolicy} from './check-repository-policy.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const metadata=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+checkRepositoryPolicy(root,{tag:'v'+metadata.version});
 const prefix=metadata.productName+'-'+metadata.version;
 const release=path.resolve(root,metadata.build.directories.output);
 const kit=prefix+'-developer-kit.zip';

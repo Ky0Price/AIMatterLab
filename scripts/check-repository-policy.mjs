@@ -106,12 +106,26 @@ function checkRuntimePaths(root) {
   }
 }
 
+const releaseVersionSyntax = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?`;
+const releaseVersionPattern = new RegExp(`^${releaseVersionSyntax}$`);
+const titleVersionPattern = new RegExp(`(?<![\\w.+-])v?(${releaseVersionSyntax})(?![\\w.+-])`);
+
+function matchesLinkedReleaseRecord(markdown, version, tag) {
+  const title = markdown.match(/^#[ \t]+([^\r\n]+)/m)?.[1];
+  const titleVersion = title?.match(titleVersionPattern)?.[1];
+  if (titleVersion) return titleVersion === version;
+
+  // The historical setup guide records its preview version in the installer validation table.
+  const installerRecords = markdown.matchAll(/^\|[ \t]*(?:passed|failed|blocked|not_run)[ \t]*\|[^|\r\n]*安装版[ \t]+`([^`\r\n]+)`[^|\r\n]*\|/gm);
+  return [...installerRecords].some(([, installedVersion]) => installedVersion === version || installedVersion === tag);
+}
+
 function checkReleaseMetadata(root, tag) {
   const read = file => readFileSync(path.join(root, file), 'utf8');
   const app = JSON.parse(read('package.json'));
   const manifest = JSON.parse(read('installation/manifest.json'));
   const version = app.version;
-  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
+  if (typeof version !== 'string' || !releaseVersionPattern.test(version)) {
     throw Error('package.json must declare a release version.');
   }
   if (tag !== 'v' + version) throw Error(`The release tag must match package.json (expected v${version}).`);
@@ -126,10 +140,12 @@ function checkReleaseMetadata(root, tag) {
     throw Error(`CHANGELOG.md needs a section for ${version}.`);
   }
   const versionRecord = `docs/releases/aimatterlab-${version}.md`;
+  if (existsSync(path.join(root, versionRecord)) && read(versionRecord).trim()) return;
+
   const links = [...entry.matchAll(/\]\((?:\.\/)?(docs\/releases\/[^/\\\s#?)]+\.md)(?:#[^\s)]*)?\)/g)]
     .map(([, file]) => file).filter(file => file !== 'docs/releases/README.md');
-  if (![versionRecord, ...links].some(file => existsSync(path.join(root, file)) && read(file).trim())) {
-    throw Error(`Write the release record at ${versionRecord} or link it from this CHANGELOG.md section.`);
+  if (!links.some(file => existsSync(path.join(root, file)) && matchesLinkedReleaseRecord(read(file), version, tag))) {
+    throw Error(`Write the release record at ${versionRecord} or link a record for ${version} from this CHANGELOG.md section.`);
   }
 }
 

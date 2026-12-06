@@ -9,10 +9,26 @@ const broken=[];
 const pattern=/\]\((?:<([^>\n]+)>|([^\s()]+))(?:\s+"[^"\n]*")?\)/g;
 const ownerGuides=new Set(['AGENTS.md','README.md','INSTALL_AGENT.md','docs/architecture.md',
  'docs/contracts.md','docs/development/README.md','docs/software-specification.md','developer/README.md']);
+
+function stripFencedExamples(text){
+ const lines=text.split(/\r\n?|\n/);
+ let opening=null;
+ for(let index=0;index<lines.length;index++){
+  const fence=/^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/.exec(lines[index]);
+  if(opening){
+   // The same marker may close with a longer run and trailing whitespace.
+   if(fence&&fence[1].startsWith(opening)&&/^[ \t]*$/.test(fence[2]))opening=null;
+  }else if(fence&&(fence[1][0]==='~'||!fence[2].includes('`'))){
+   opening=fence[1];
+  }else continue;
+  lines[index]='';
+ }
+ return lines.join('\n');
+}
+
 for(const file of files){
- let text=fs.readFileSync(path.join(root,file),'utf8');
  // Ignore markdown examples inside fenced blocks and inline code spans.
- text=text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[\t ]*\r?$/gm,'').replace(/`[^`\n]*`/g,'');
+ const text=stripFencedExamples(fs.readFileSync(path.join(root,file),'utf8')).replace(/`[^`\n]*`/g,'');
  const sourceLinks=ownerGuides.has(file)||file.endsWith('/AGENTS.md')||/(?:^|\/)(?:skills|builtin-skills)\//.test(file);
  for(const match of text.matchAll(pattern)){
   const raw=match[1]??match[2];

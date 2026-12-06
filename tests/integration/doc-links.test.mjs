@@ -27,3 +27,45 @@ test('a developer guide links to real source files while examples and historical
   fs.writeFileSync(path.join(directory, 'source file.py'), '');
   assert.equal(run().status, 0);
 });
+
+test('fenced examples end at a long enough matching fence and leave prose links visible', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aimlab-doc-fences-'));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  execFileSync('git', ['init', '--quiet', directory]);
+  fs.writeFileSync(path.join(directory, 'AGENTS.md'), [
+    '[before fences](before.py)',
+    '  ````markdown',
+    '[backtick example](example-backticks.py)',
+    '```',
+    '[still inside after a short fence](example-short.py)',
+    '~~~~~',
+    '[still inside after the other marker](example-other-marker.py)',
+    '````` trailing text',
+    '[still inside after trailing text](example-trailing-text.py)',
+    '    `````',
+    '[still inside after four spaces](example-indented.py)',
+    '   ````` \t',
+    '[after backticks](after-backticks.py)',
+    '~~~ info with `backticks`',
+    '[tilde example](example-tildes.py)',
+    '~~~~~\t',
+    '[after tildes](after-tildes.py)',
+    '```markdown',
+    '[equal-length example](example-equal.py)',
+    '```',
+    '``` [inline example](example-inline.py) ``` [after inline code](after-inline.py)',
+    '~~~',
+    '[unclosed fence example](example-eof.py)',
+  ].join('\r\n'));
+  const targets = ['before.py', 'after-backticks.py', 'after-tildes.py', 'after-inline.py'];
+  const run = () => spawnSync(process.execPath, [checker], {cwd: directory, encoding: 'utf8'});
+  const missing = run();
+  assert.equal(missing.status, 1);
+  assert.deepEqual(missing.stderr.trim().split(/\r?\n/), [
+    `Broken local document links: ${targets.length}`,
+    ...targets.map(target => 'AGENTS.md -> ' + target),
+  ]);
+  for (const target of targets) fs.writeFileSync(path.join(directory, target), '');
+  const resolved = run();
+  assert.equal(resolved.status, 0, resolved.stderr);
+});
