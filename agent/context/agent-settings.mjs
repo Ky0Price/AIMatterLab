@@ -24,6 +24,8 @@ export const STUDIO_INSTRUCTIONS = fs.readFileSync(new URL('./AGENTS.md',import.
 // guides append to an older guide. Check the longest exact prefix at a line boundary.
 const workspaceGuideFingerprints=[
  [STUDIO_INSTRUCTIONS.length,createHash('sha256').update(STUDIO_INSTRUCTIONS).digest('hex')],
+ [3813,'bd9102d4ad6575d89fc70b95f3a948f9cffc2ffbe642cb0cbbeb404811a41933'], // runtime guide preceding the offline tool workflow references
+ [4617,'dce74e0a81166d65a3d523596988f790cddde8069156ae5220f656489c6238f5'], // runtime guide shipped through 0.3.5
  [1140,'e51690c8498db0f3234675e0d452236b29de57d756f9bca8cb22b62c373dacac'], // installation/workspace-guide.md
  [963,'2e893fac5ce0011b86799cb31245fe742dd53c064257426534b4164ddb675816'], // 0.2.7 workspace guide
  [825,'f151de04342ea8a8ec8bc54b53c5251bcdaadb041bf6b07bf8a204f2315b83a6'], // previous installer index

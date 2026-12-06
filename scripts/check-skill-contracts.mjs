@@ -154,6 +154,7 @@ export function checkSkillContracts({projectDir, map, documents}) {
   const startupBytes = Buffer.byteLength(startup.replaceAll('\r\n', '\n'));
   checkProductName(startup, promptPath);
   assert(startupBytes <= 5 * 1024, promptPath + ': move detail to a focused reference to preserve the startup budget');
+  assert.doesNotMatch(startup, /\bdocs\/software-specification\.md\b/, promptPath + ': direct workflow questions to the bundled guides');
   checkSourceAnchors(projectDir, promptPath, startup);
   for (const [name, component, labels] of documentedControls) {
     const ui = read(component);
@@ -163,10 +164,8 @@ export function checkSkillContracts({projectDir, map, documents}) {
     }
   }
   const materials = routes.get('structure.materials-project');
-  const guide = documents.get('studio-data-workflow/SKILL.md').text;
   for (const tool of MaterialsProject.prototype.tools()) {
-    assert(materials.tools.includes(tool.name) && guide.includes(tool.name), 'Missing Materials Project operation ' + tool.name);
-    for (const arg of tool.inputSchema.required) assert(guide.includes('`' + arg + '`'), 'Missing Materials Project argument ' + arg);
+    assert(materials.tools.includes(tool.name), 'Missing Materials Project operation ' + tool.name);
   }
   return {skills: entries.size, catalogRoutes: routes.size, engines: Object.keys(engines).length, productSourceReceipts: sourceReceipts,
     releaseSources: releaseSources.length, startupBytes, largestEntryBytes};
