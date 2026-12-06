@@ -1458,6 +1458,17 @@ print('__STUDIO_JSON__'+json.dumps(record))
             # Only the latest started poll may commit a success or failure reply.
             token=secrets.token_hex(16) if observation_token is None else observation_token
             self.save(r,observation_token=token,identity_verified=False)
+
+        def current_observation():
+            current = self.raw(identifier)
+            if current.get('observation_token') != token or current['status'] in (*TERMINAL, INTERRUPTED):
+                return None
+            if current.get('managed_child'):
+                self.allowed(current['project_id'], current['cluster_id'])
+                if not scheduler.can_poll(current, managed):
+                    return None
+            return current
+
         p=r["cluster_snapshot"]
         source = Path(__file__).with_name("scheduler_observation.py").read_text(encoding="utf-8")
         source += "\nprint('__STUDIO_JSON__'+json.dumps(observe(p)))"
@@ -1467,8 +1478,8 @@ print('__STUDIO_JSON__'+json.dumps(record))
             transport=self.transport(p)
             result=parse_output(transport.run(script) if timeout is None else transport.run(script,timeout=timeout))
             with self.store.lock:
-                current=self.raw(identifier)
-                if current.get("observation_token")!=token or current["status"] in TERMINAL:
+                current = current_observation()
+                if current is None:
                     return self.run(identifier)
                 verified = result.get("identity_verified") is True
                 state=result.get("scheduler_state","unknown").upper() if verified else "UNKNOWN"
@@ -1511,8 +1522,8 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 return self.run(identifier)
         except Exception as error:
             with self.store.lock:
-                current=self.raw(identifier)
-                if current.get("observation_token")!=token or current["status"] in TERMINAL:
+                current = current_observation()
+                if current is None:
                     return self.run(identifier)
                 changes = {}
                 if str(error) == 'needs_human_auth':

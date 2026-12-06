@@ -1,10 +1,11 @@
 import {forgetTurnInputManifests,turnInputHistory} from './turn-input-manifest.mjs';
 import {createHash} from 'node:crypto';
-import {conversationText,conversationTurnTitle,historyTextItem} from '../../contracts/agent/conversation-history.mjs';
+import {conversationText,conversationTurnTitle,historyTextItem,keepToolReceipt,pendingToolResult} from '../../contracts/agent/conversation-history.mjs';
 import {redactTranscriptText,sanitizeProtocolTranscript} from '../../contracts/agent/transcript-sanitizer.mjs';
 import {titleReviewToolName} from '../../contracts/agent/conversation-title.mjs';
 import {attachmentHeader,chatAttachmentRefs} from '../../contracts/agent/chat-attachments.mjs';
 import {desktopNotificationTurns,nativeTurnTime,serviceHistory,serviceNotificationRows} from './wake-delivery.mjs';
+import {recoveredSubmissionCards} from '../../backend/main/compute/managed-compute-attempts.mjs';
 
 const pageSize=30, directoryPageSize=100, maxMatches=60;
 const bookmarkKind='conversation-bookmarks';
@@ -64,6 +65,7 @@ function mergeLiveItems(turn,live){
   // A stream can lag behind the provider's history read for the very same item.
   if(saved?.type==='agentMessage'&&typeof saved.text==='string'&&
      (item.type!=='agentMessage'||typeof item.text!=='string'||!item.text.startsWith(saved.text)))continue;
+  if(saved?.type===item.type&&visibleTool(saved)&&keepToolReceipt(saved.status,item.status))continue;
   items.set(item.id,item);
  }
  const status=terminalHistoryStatuses.has(turn.status)?turn.status:live.status??turn.status;
@@ -216,9 +218,10 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   const {thread:ignored,turn,...session}=live||{};
   const append=atLatest&&turn&&!turns.some(row=>row.id===turn.id);
   const conversation=assertUnchanged(owner);
+  const recoveredSubmissions=atLatest?recoveredSubmissionCards(catalog,conversation):[];
   if(atLatest)restoreTitle?.(owner.provider,{id:owner.threadId,turns});
   return {conversation,turns:turns.map(pageTurn),before,atLatest,bookmarks:bookmarks(owner.id),...live?{studioSession:session}:{},
-   ...append?{liveTurn:pageTurn(turn)}:{}};
+   ...append?{liveTurn:pageTurn(turn)}:{},...recoveredSubmissions.length?{recoveredSubmissions}:{}};
  }
  // A local before cursor is the next page's exclusive newest boundary. A
  // subsequent append leaves its position unchanged even while a turn streams.
@@ -405,13 +408,13 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
   const found=(await localTurns(owner)).find(turn=>!turn.id.startsWith('legacy-turn:')&&terminal(turn)&&turn.items.some(matches));
   return found?.id??null;
  }
- async function exactTurn(owner,turnId,{full=false}={}){
+ async function exactTurn(owner,turnId,{full=false,readSaved=false}={}){
   if(turnId.startsWith('service:')){
    const note=desktopNotificationTurns(catalog,owner.provider,owner.threadId).find(turn=>turn.id===turnId);
    if(note)return note;
   }
   const live=liveTurn(owner,turnId);
-  if(live?.status==='inProgress')return live;
+  if(live?.status==='inProgress'&&!readSaved)return live;
   return mode(owner,async()=>{
    const found=await nativeFind(owner,turnId,full?'full':'summary');
    return found?.turns.find(turn=>turn.id===turnId)||live;
@@ -420,11 +423,23 @@ export function createConversationHistory({catalog,records,agents,nativeRequest,
  async function detail(value){
   const anchor=anchorRequest(value),owner=conversation(anchor.conversationId);
   if(!anchor.itemId)throw Error('Choose a tool history entry');
-  let item=liveTurn(owner,anchor.turnId)?.items.find(item=>item.id===anchor.itemId);
-  if(!item&&nativeEnabled(owner)){
-   try{await nativeItems(owner,anchor.turnId,entry=>{if(entry.item.id!==anchor.itemId)return;item=entry.item;return false;});}catch(error){if(!unsupported(error))throw error;}
+  const liveItem=()=>liveTurn(owner,anchor.turnId)?.items.find(item=>item.id===anchor.itemId);
+  const initial=liveItem();
+  let saved;
+  if(!initial||pendingToolResult(initial.status)){
+   let fallback=true;
+   if(nativeEnabled(owner))try{
+    await nativeItems(owner,anchor.turnId,entry=>{if(entry.item.id!==anchor.itemId)return;saved=entry.item;return false;});
+    fallback=!initial&&!saved;
+   }catch(error){
+    if(!unsupported(error)&&!initial)throw error;
+    fallback=unsupported(error);
+   }
+   if(!saved&&fallback)try{
+    saved=(await exactTurn(owner,anchor.turnId,{full:true,readSaved:true}))?.items.find(item=>item.id===anchor.itemId);
+   }catch(error){if(!initial)throw error;}
   }
-  if(!item)item=(await exactTurn(owner,anchor.turnId,{full:true}))?.items.find(item=>item.id===anchor.itemId);
+  const live=liveItem()||initial,item=live&&!(saved?.type===live.type&&keepToolReceipt(saved.status,live.status))?live:saved;
   if(!visibleTool(item))throw Error('This tool entry is no longer available');
   assertUnchanged(owner);
   return sanitizeProtocolTranscript({turn:{id:anchor.turnId,items:[item]}}).turn.items[0];

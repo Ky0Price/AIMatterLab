@@ -82,6 +82,43 @@ export async function frontendClusterObservationCases({check,out}){
    ['/api/cluster/submit',jobId,7,sourceId],['/api/cluster/submit',jobId,7,sourceId],
   ]);
  });
+ await check('cluster-observation-separates-aoti-scientific-status',async page=>{
+  await configureFixture(page);
+  const scope='serialized AOTI bias ABI checks only, finite differences not_run';
+  await page.evaluate(scope=>{
+   const f=window.__test;
+   f.job={...f.job,engine:'gpumd.sampling',scientific_validation:{status:'passed',artifact_status:'passed',scientific_status:'not_run',derivatives:{status:'not_run'},scope}};
+   return window.renderTest('ClusterRunPage',{id:f.job.id,onAgent(){},onError:error=>{throw error;}});
+  },scope);
+  const panel=page.getByTestId('cluster-review');
+  const scientific=panel.getByText(/^科学验证 · /);
+  await scientific.waitFor();
+  assert.equal(await scientific.innerText(),'科学验证 · not_run');
+  await panel.getByText('计算节点检查 · passed',{exact:true}).waitFor();
+  await panel.getByText('有限差分 · not_run',{exact:true}).waitFor();
+  await captureState(page,'ops.clusterRun','AOTI 节点检查通过，有限差分与科学验证未执行');
+
+  const inspect=panel.getByRole('button',{name:'核对作业与日志',exact:true});
+  const failure='Synthetic selected Bias ABI load failed';
+  const historicalScope='serialized bias ABI and sampled finite differences; target-engine and restart parity require run evidence';
+  for(const {receipt,preflight,science,detail} of [
+   {receipt:{status:'failed',message:failure},preflight:'failed',science:'未记录',detail:failure},
+   {receipt:{status:'passed'},preflight:'passed',science:'未记录'},
+   {receipt:{status:'passed',scientific_status:'not_run',derivatives:null,scope:historicalScope},preflight:'passed',science:'not_run'},
+   {receipt:{status:'not_run'},preflight:'not_run',science:'not_run'},
+   {receipt:{status:'passed',scientific_status:'failed'},preflight:'passed',science:'failed'},
+  ]){
+   await page.evaluate(receipt=>{window.__test.job={...window.__test.job,scientific_validation:receipt};},receipt);
+   await inspect.click();
+   await panel.getByText('计算节点检查 · '+preflight,{exact:true}).waitFor();
+   await panel.getByText('科学验证 · '+science,{exact:true}).waitFor();
+   if(detail)await panel.getByText(detail,{exact:true}).waitFor();
+   assert.equal(await panel.getByText(historicalScope,{exact:true}).count(),0);
+  }
+  assert.equal(await readCount(page,'/api/cluster/status'),5);
+  assert.equal(await readCount(page,'/api/cluster/submit'),0);
+ });
+
  await check('cluster-cancel-confirmation-preserves-original-job',async page=>{
   await configureFixture(page);
   await page.evaluate(()=>{

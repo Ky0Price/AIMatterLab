@@ -1720,7 +1720,7 @@ export function App(){
  const assetWorkerScope=JSON.stringify([settings.distribution,settings.workerRoot,settings.workerPort,workerHydrationEpoch.current]);
  async function openChatOriginalRun(id:string,ref?:import('../features/conversations/tool-activity.mjs').OriginalToolRun,verifiedSourceId?:string){
   if(!ref){openWorkflowRun(id,'cluster',activeFlow);return;}
-  await openIndexedRun(id,ref.kind==='cluster-run'?'cluster':'local',ref.toolCallId?verifiedSourceId:ref.sourceId,ref.projectId);
+  await openIndexedRun(id,ref.kind==='cluster-run'?'cluster':'local',verifiedSourceId??ref.sourceId,ref.projectId);
  }
  async function openIndexedRun(id:string,location:Job['location'],sourceId:string|undefined,projectId:string){
   const epoch=workerHydrationEpoch.current,selection=conversationSelectionSeq.current;

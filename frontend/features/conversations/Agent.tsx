@@ -28,8 +28,9 @@ import ConversationTurnActivity from './ConversationTurnActivity';
 import type {ConversationActivity,ConversationAttentionTarget} from '../../../contracts/dto/conversation-activity';
 import {resumedEffort,importedCodexSelection,readCodexDefaultsCatalog} from "./resume-effort.mjs";
 
-import type {OriginalToolRun,ToolReconciliationEvidence} from './tool-activity.mjs';
-import {appendMessageDeltas,messageKey,upsertItemMessage,replayMessages,type MessageDelta} from './message-mapping.mjs';
+import {updateObservedSubmission,type OriginalToolRun} from './tool-activity.mjs';
+import type {SubmissionObservation} from '../../../contracts/compute/run-operation-receipt.mjs';
+import {appendMessageDeltas,keepToolMessageReceipt,messageKey,upsertItemMessage,replayMessages,type MessageDelta} from './message-mapping.mjs';
 import {createReadingPositions,readingKey} from './reading-position.mjs';
 import {elicitationHasEditableInput,elicitationToolArguments} from './elicitation-input.mjs';
 import Composer,{ComposerNotice} from './Composer';
@@ -101,11 +102,13 @@ function mergeResumedMessages(history:Message[],live:Message[]){
  const rows=new Map(history.map(message=>[messageKey(message),message]));
  for(const message of live){
   const key=messageKey(message),saved=rows.get(key);
-  if(!saved||!message.deferredDetail&&(message.role!=='agent'||message.text.startsWith(saved.text)))rows.set(key,message);
+  if(!saved||!message.deferredDetail&&!keepToolMessageReceipt(saved,message)&&(message.role!=='agent'||message.text.startsWith(saved.text)))rows.set(key,message);
  }
  return [...rows.values()];
 }
-function pageMessages(page:ConversationHistoryPage){return replayMessages(page.liveTurn?[...page.turns,page.liveTurn]:page.turns);}
+function pageMessages(page:ConversationHistoryPage){
+ return [...replayMessages([{items:page.recoveredSubmissions}]),...replayMessages(page.liveTurn?[...page.turns,page.liveTurn]:page.turns)];
+}
 function sshResourceReady(resource:ComputeResourceState|null|undefined,tools:AgentToolsStatus){
  if(resource?.kind==='ssh-connection'){
   if(resource.schemaVersion!==2||resource.status!=='selected'||resource.alive!==true||resource.authentication!=='verified'||tools.status!=='ready')return false;
@@ -206,22 +209,24 @@ export default function Agent({approvalControl,terminalDraft,historyTarget,onOpe
  const originalRunReads=useRef(new Map<string,symbol>());
  const messageActions=useRef<ChatMessageActions|null>(null);if(!messageActions.current)messageActions.current={workflow:id=>messageCallbacks.current.onOpenTask?.(id),run:id=>messageCallbacks.current.onOpenRun?.(id),originalRun:async(id,ref)=>{
   let verifiedSourceId:string|undefined,verifiedRunId:string|undefined;
-  if(ref?.toolCallId){
-   const ticket=Symbol();originalRunReads.current.set(ref.toolCallId,ticket);
+  if(ref){
+   const request=ref.toolCallId?{toolCallId:ref.toolCallId}:{attemptId:ref.attemptId};
+   const ticket=Symbol(),revision=selectionSeq.current,ownerThread=threadRef.current,ownerProvider=providerRef.current;
+   const current=()=>mounted.current&&revision===selectionSeq.current&&ownerThread===threadRef.current&&ownerProvider===providerRef.current&&originalRunReads.current.get(ref.attemptId)===ticket;
+   originalRunReads.current.set(ref.attemptId,ticket);
    try{
-    const receipt=await invoke<{state:string;jobId?:string;observedSourceId?:string;observedRunId?:string;reconciliationEvidence?:ToolReconciliationEvidence}>('compute.managed.observeToolRun',{toolCallId:ref.toolCallId});
-    if(originalRunReads.current.get(ref.toolCallId)!==ticket||!mounted.current)return;
+    const receipt=await invoke<SubmissionObservation>('compute.managed.observeToolRun',request);
+    if(!current())return;
     verifiedSourceId=receipt.observedSourceId;
     verifiedRunId=receipt.observedRunId;
     setMessages(previous=>previous.map(message=>{
-     if(message.activity?.originalRun?.toolCallId!==ref.toolCallId)return message;
-     const state=receipt.state==='observed'&&receipt.jobId?'submitted':receipt.state==='unconfirmed'?'unknown':receipt.state==='not_started'?'notStarted':message.activity.state;
-     return {...message,activity:{...message.activity,state,originalRun:{...ref,jobId:receipt.jobId,reconciliationEvidence:receipt.reconciliationEvidence},...(state==='submitted'?{summary:'调度器已确认作业号',hint:undefined}:state==='unknown'?{summary:'提交结果待核对',hint:'请先核对原作业或操作记录，避免重复执行。'}:{})}};
+     const activity=message.activity;
+     return activity?.originalRun?.attemptId===ref.attemptId?{...message,activity:updateObservedSubmission(activity,receipt)}:message;
     }));
-   }catch(error){if(originalRunReads.current.get(ref.toolCallId)===ticket&&mounted.current)messageCallbacks.current.onError(markOperationError('chat.open-original-run',error));return;}
-   finally{if(originalRunReads.current.get(ref.toolCallId)===ticket)originalRunReads.current.delete(ref.toolCallId);}
+   }catch(error){if(current())messageCallbacks.current.onError(markOperationError('chat.open-original-run',error));return;}
+   finally{if(originalRunReads.current.get(ref.attemptId)===ticket)originalRunReads.current.delete(ref.attemptId);}
   }
-  if(!ref?.toolCallId||verifiedSourceId)messageCallbacks.current.onOpenOriginalRun?.(verifiedRunId??id,ref,verifiedSourceId);
+  if(!ref||verifiedSourceId)messageCallbacks.current.onOpenOriginalRun?.(verifiedRunId??id,ref,verifiedSourceId);
  },cluster:()=>messageCallbacks.current.onOpenCluster?.(),compute:()=>{void Promise.resolve().then(()=>{const cb=messageCallbacks.current;return (cb.onReviewWorkerUpdate||cb.onReviewWorker||cb.onConnectCompute)?.();}).catch(error=>messageCallbacks.current.onError(error));}};
  if(!messageActions.current.previewFile)messageActions.current.previewFile=showFile;
  if(historyEnabled&&!messageActions.current.detail)messageActions.current.detail=message=>void messageDetail.current(message);

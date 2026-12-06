@@ -22,6 +22,7 @@ const documentedControls = [
   ['studio-compute-workflow/SKILL.md', 'frontend/features/terminal/SshConnectionPanel.tsx', ['登录完成，交由 AIMatterLab 管理','交由 AIMatterLab 管理']],
   ['studio-compute-workflow/references/base-workspace.md', 'frontend/features/compute/ComputeConnectionChooser.tsx', ['编辑连接', '高级：基础工作区']],
   ['studio-compute-workflow/references/job-service-connection.md', 'frontend/features/compute/ComputeConnectionChooser.tsx', ['高级：Python 环境']],
+  ['studio-compute-workflow/references/reconcile.md', 'frontend/features/cluster/ClusterRunPage.tsx', ['核对作业与日志']],
   ['studio-workflow-roadmap/SKILL.md', 'frontend/features/workflows/RoadmapExecutionPanel.tsx', ['执行整张流程图', '核对执行快照', '确认并执行整张图']],
   ['studio-main-agent/references/workbench.md', 'frontend/features/workflows/AgentTaskPage.tsx', ['让 Agent 复核', '人工核对输入（不发给模型）', '配置当前任务运行']],
   ['studio-main-agent/references/workbench.md', 'frontend/features/workflows/DeploymentPanel.tsx', ['准备输入快照', '保存并运行']],

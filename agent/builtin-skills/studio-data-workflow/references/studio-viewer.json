@@ -77,37 +77,37 @@
       {
         "source_id": "studio",
         "path": "frontend/features/runs/RunDetail.tsx",
-        "sha256": "6df303aab4c9963708f7e45379d248c09fb889ce62caaeb2fdca58c2e87664b3",
-        "bytes": 39323,
+        "sha256": "33f230986cb0a8f1bbb6fde9d08c1c43511acefe02868d8477f4ac53b5fc8ac9",
+        "bytes": 39631,
         "role": "available_result_files_and_frame_selection",
         "line_ranges": [
           [
-            37,
-            45
+            38,
+            46
           ],
           [
-            60,
-            63
+            61,
+            64
           ],
           [
-            74,
-            85
+            75,
+            86
           ],
           [
-            204,
-            239
+            205,
+            240
           ],
           [
-            345,
-            350
+            348,
+            353
           ],
           [
-            365,
-            385
+            371,
+            391
           ]
         ],
         "read_scope": "Reviewed original-source routing for the artifact list and saved files, in-place list refresh and retry with an operation reference on explicit failure, retry of the still-selected file, prior data retention, frame choice and stale response handling, and the run project and environment used for the supported local preview.",
-        "observed_on": "2026-12-04",
+        "observed_on": "2026-12-06",
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256"
       },
       {

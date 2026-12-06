@@ -1,11 +1,51 @@
 import {randomUUID} from 'node:crypto';
-import {clusterReceiptConflict,observedClusterJobId,workerRunOperationFailure,validDshToolCallId,toolAttemptNamespace} from '../../../contracts/compute/run-operation-receipt.mjs';
+import {clusterReceiptConflict,observedClusterJobId,observedLocalSubmissionStatus,submitAttemptToolReceipt,workerRunOperationFailure,validDshToolCallId,toolAttemptNamespace} from '../../../contracts/compute/run-operation-receipt.mjs';
 
 const namespace='managed-compute-submit-attempt';
-const submittedStatuses=new Set(['queued','running','succeeded','failed','cancelled']);
 const conversationFields=['provider','threadId','projectId'];
+const selectionFields=[...conversationFields,'taskId','environmentId','inputRoot'];
 const key=({sourceId,runId,kind})=>JSON.stringify([sourceId,kind,runId]);
+const attemptIdValid=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+const conversationKey=(provider,threadId)=>provider+':'+threadId;
 const matchesConversation=(row,scope)=>!!scope?.projectId&&conversationFields.every(field=>row?.[field]===scope[field]);
+const attemptRows=(catalog,{provider,threadId})=>catalog.computeAttemptsForConversation?.(provider,threadId)??catalog.list?.(namespace)??[];
+
+// The native context was replaced, while the observed operation still belongs to
+// its original thread. The persisted recovery receipts provide only read access.
+function recoveredOwners(catalog,scope){
+ if(!scope?.provider||!scope.threadId||!scope.projectId)return [];
+ const {provider,projectId}=scope,currentKey=conversationKey(provider,scope.threadId);
+ const active=catalog.get('conversation',currentKey);
+ if(!matchesConversation(active,scope)||(active.taskId??null)!==(scope.taskId??null)||catalog.get('deleted-conversation',currentKey)||
+    catalog.get('retired-conversation-context',currentKey))return [];
+ const checked=new Set([scope.threadId]),ancestors=[];
+ let threadId=scope.threadId;
+ for(;;){
+  const links=(catalog.retiredContextsForReplacement?.(provider,threadId)??catalog.list?.('retired-conversation-context')??[])
+   .filter(link=>link?.provider===provider&&link.replacementThreadId===threadId);
+  if(links.length!==1)return ancestors;
+  const [link]=links,previous=link.threadId;
+  if(typeof previous!=='string'||!previous||previous.length>200||link.projectId!==projectId||link.taskId!==null||
+     !(link.reason==='explicit-missing-history-recovery'||provider==='codex'&&link.reason==='verified-empty-recovery'))return ancestors;
+  if(checked.has(previous))return [];
+  const previousKey=conversationKey(provider,previous);
+  if(link.id!==undefined&&link.id!==previousKey||catalog.get('deleted-conversation',previousKey)||catalog.get('conversation',previousKey))return ancestors;
+  checked.add(previous);ancestors.push({provider,threadId:previous,projectId});threadId=previous;
+ }
+}
+
+function recoveredAttempts(catalog,scope){
+ return recoveredOwners(catalog,scope).flatMap(owner=>attemptRows(catalog,owner).filter(row=>
+  matchesConversation(row,owner)&&row.taskId===null&&row.state!=='not_started'&&attemptIdValid(row.attemptId)));
+}
+
+export function recoveredSubmissionCards(catalog,scope){
+ return recoveredAttempts(catalog,scope).sort((left,right)=>right.startedAt-left.startedAt).map(row=>({
+  id:'recovered-submit-'+row.attemptId,type:'mcpToolCall',tool:'submit_compute_run',
+  ...submitAttemptToolReceipt(row),recoveredSubmission:true,
+ }));
+}
+
 export function workerRunFromMcpReply(response,rpcId){
  const data=response?.data,blocks=data?.result?.content;
  if(response?.status!==200||data?.jsonrpc!=='2.0'||data.id!==rpcId||data.error||data.result?.isError===true||
@@ -48,7 +88,7 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
   return !run?.reconciliation_evidence?.conflict&&run?.id===ref.runId&&run.project_id===scope.projectId&&
    (cluster?run.kind===undefined||run.kind==='cluster-run':run.kind!=='cluster-run')&&
    (!cluster||!ref.toolCallId||observedClusterJobId(run.job_id))&&
-   (submittedStatuses.has(run.status)||cluster&&run.status==='unknown'&&observedClusterJobId(run.job_id));
+   (observedLocalSubmissionStatus(run.status)||cluster&&run.status==='unknown'&&observedClusterJobId(run.job_id));
  }
  function recordConflict(row,run,observedSourceId=row.sourceId){
   if(!row.toolCallId||row.kind!=='cluster-run'||run?.id!==row.runId||run.project_id!==row.projectId||
@@ -88,15 +128,14 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
  }
  function originalAttempt(scope,ref){
   const row=read(ref);
-  if(row?.state!=='not_started'&&row?.resourceId===ref.resourceId&&matchesConversation(row,scope))return row;
+  if(!row||row.state==='not_started'||row.resourceId!==ref.resourceId)return;
+  if(matchesConversation(row,scope)||row.taskId===null&&recoveredOwners(catalog,scope).some(owner=>matchesConversation(row,owner)))return row;
  }
- async function observeToolRun(toolCallId,selectedOwner,serviceRequest){
-  if(!validDshToolCallId(toolCallId))throw Error('Invalid submission reference');
-  const row=catalog.get(toolAttemptNamespace,toolCallId),selected=selectedOwner();
+ async function observeOriginal(row,selected,selectedOwner,serviceRequest){
   const current=()=>{
    const next=selectedOwner();
-   return row?.toolCallId===toolCallId&&row.toolName==='submit_compute_run'&&next.revision===selected.revision&&
-    matchesConversation(row,next.context)&&originalAttempt(next.context,row)?.attemptId===row.attemptId;
+   return !!row&&next.revision===selected.revision&&selectionFields.every(field=>next.context?.[field]===selected.context?.[field])&&
+    originalAttempt(next.context,row)?.attemptId===row.attemptId;
   };
   const checkCurrent=()=>{if(!current())throw Error('managed_compute_context_changed');};
   checkCurrent();
@@ -113,11 +152,22 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
    ?response.observedRunId:undefined;
   return {state:updated.state,...response.observedSourceId?{observedSourceId:response.observedSourceId}:{},...updated.reconciliationEvidence?{reconciliationEvidence:updated.reconciliationEvidence}:{},
    ...observedRunId?{observedRunId}:{},
-   ...updated.state==='observed'&&observedClusterJobId(updated.jobId)?{jobId:updated.jobId}:{}};
+   ...updated.state==='observed'&&updated.kind==='cluster-run'&&observedClusterJobId(updated.jobId)?{jobId:updated.jobId}:{},
+   ...updated.state==='observed'&&updated.kind==='run'&&observedLocalSubmissionStatus(updated.status)?{runStatus:updated.status}:{}};
+ }
+ function observeToolRun(toolCallId,selectedOwner,serviceRequest){
+  if(!validDshToolCallId(toolCallId))throw Error('Invalid submission reference');
+  const row=catalog.get(toolAttemptNamespace,toolCallId);
+  return observeOriginal(row?.toolCallId===toolCallId&&row.toolName==='submit_compute_run'?row:null,selectedOwner(),selectedOwner,serviceRequest);
+ }
+ function observeRecoveredRun(attemptId,selectedOwner,serviceRequest){
+  if(!attemptIdValid(attemptId))throw Error('Invalid submission reference');
+  const selected=selectedOwner(),row=recoveredAttempts(catalog,selected.context).find(row=>row.attemptId===attemptId);
+  return observeOriginal(row,selected,selectedOwner,serviceRequest);
  }
  function history(scope){
-  const rows=catalog.computeAttemptsForConversation?.(scope?.provider,scope?.threadId)??catalog.list?.(namespace)??[];
-  return rows.filter(row=>matchesConversation(row,scope)&&row.state!=='not_started');
+  if(!scope?.projectId)return [];
+  return [...attemptRows(catalog,scope).filter(row=>matchesConversation(row,scope)&&row.state!=='not_started'),...recoveredAttempts(catalog,scope)];
  }
  function summarize(rows){
   return rows.filter(row=>row.state==='unconfirmed')
@@ -131,5 +181,5 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
   const rows=history(scope);
   return {history:rows,attempts:summarize(rows)};
  }
- return {assertAvailable,begin,finish,captureRead,list,originalAttempt,observeToolRun,history,conversationState};
+ return {assertAvailable,begin,finish,captureRead,list,originalAttempt,observeToolRun,observeRecoveredRun,history,conversationState};
 }

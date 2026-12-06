@@ -58,6 +58,7 @@ import {knownRunReconcile,knownRunReconcileScope} from "../../../contracts/workf
 import {ObservedRead,type ReadObservation} from "../../api/observed-read.mjs";
 
 import RunDetail from "../runs/RunDetail";
+import {hasLegacyAotiValidationScope} from '../runs/validation-scope';
 import PygasTaskComposer,{taskHasComposition,type CompositionState} from "../pygas/PygasTaskComposer";
 import {getLanguage,t} from "../../ui/i18n";
 import {useTaskPygasDirty} from "../pygas/pygas-local-draft";
@@ -157,6 +158,8 @@ export default function AgentTaskPage({worker,runSourceScope,task,environments,o
  async function reconcile(){if(!worker||!reconcileTarget||reconcilePending.current)return;const ticket=++reconcileSequence.current,owner=reconcileScope;reconcilePending.current=true;setReconciling(true);const current=()=>alive.current&&ticket===reconcileSequence.current&&owner===reconcileOwner.current;try{await taskApi.linkRun(reconcileTarget.request);if(current())await onRefresh();}catch(e){if(current())onError(e);}finally{if(current()){reconcilePending.current=false;setReconciling(false);}}}
  const runStale=!!runObservation&&(!runObservation.connected||!!runObservation.error);
  const state=reviewState({worker:worker&&!runStale,saving,saveError,missing,task,artifact,run}),canExecute=state.canExecute;
+ const runValidationScope=run&&!('kind' in run)
+  ?(hasLegacyAotiValidationScope(run)?t('旧 AOTI 回执未记录独立有限差分。'):run.validation?.scope):undefined;
  const localNotice=localReviewNotice(task,localReviewStatus,busy),localNoticeVisible=!!localNotice&&(localReviewStatus.phase==='error'||!(task.review?.status==='ready'&&task.review?.parameterRevision===task.parameterRevision));
  const stages=['定义目标','补齐输入','复核输入','执行验证','运行与结果'];
  const visibleStage=localReady&&state.stage===2&&!saving&&!saveError&&!missing.length?3:state.stage,visibleReason=localReady?'本地人工输入复核已确认；目标环境与实际产物仍须验证。':!saving&&!saveError&&!missing.length&&localNoticeVisible&&localNotice?localNotice.message:state.reason;
@@ -271,7 +274,7 @@ export default function AgentTaskPage({worker,runSourceScope,task,environments,o
   <p>{run.engine} · {run.id}</p>
   {'kind' in run&&<p>{t('输入契约验证')} · {run.validation?.status||'not_run'}</p>}
   <p>{t('计算节点预检')} · {('kind' in run?run.scientific_validation?.status:run.validation?.scientific_status)||'not_run'}{run.validation?.message&&' · '+run.validation.message}</p>
-  {!('kind' in run)&&<p>{t('输入契约检查')} · {run.validation?.status||'not_run'}{run.validation?.scope&&' · '+run.validation.scope}</p>}
+  {!('kind' in run)&&<p>{t('输入契约检查')} · {run.validation?.status||'not_run'}{runValidationScope&&' · '+runValidationScope}</p>}
   {!('kind' in run)&&!['draft','ready'].includes(run.status)&&<RunDetail sourceScope={boundRunScope} connected={runConnected} viewActive={viewActive} run={run} onError={onError} onRefresh={onRefresh} onOpenRun={onRun} onOpenWorkflow={onOpenWorkflow}/>}
  </section>}
  </div>;

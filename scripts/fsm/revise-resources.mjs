@@ -548,6 +548,17 @@ export function reviseResources(graph) {
   // Remap baseline receipts for rows replaced or split by the current controls.
   const results = marker => source('features/cluster/ClusterResults.tsx', marker);
   const clusterRun = marker => source('features/cluster/ClusterRunPage.tsx', marker);
+  const clusterDetails=owner.get('ops.clusterRun');
+  const validationView='计算节点检查与科学验证按回执分别显示，有限差分有明确结果时单独显示。旧回执只有节点检查成败时，科学验证显示未记录。节点检查的失败原因仍可读。';
+  variant('ops.clusterRun').see+='。'+validationView;
+  clusterDetails.see+='。'+validationView;
+  const validationReceipt=clusterRun("t('科学验证')");
+  for(const edge of clusterDetails.edges.filter(edge=>['原记录读取成功','状态和日志读取'].includes(edge.button))){
+    for(const entry of edge.cases.filter(entry=>entry.toVariant==='ops.clusterRun')){
+      entry.gain+='。按原作业回执更新计算节点检查、科学验证和已记录的有限差分状态。';
+      entry.otherSources=[...entry.otherSources??[],validationReceipt];
+    }
+  }
   const unconfirmed='ops.clusterRun.submissionUnconfirmed';
   const unconfirmedNotice=clusterRun('data-testid="cluster-submission-unconfirmed"');
   const submissionGuard=clusterRun('const canContinue=()=>current()');

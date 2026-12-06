@@ -11,6 +11,8 @@ import {createAgentWorkflowContext} from "../../agent/sessions/workflow-context.
 import {resumeConversationContext} from "../../agent/sessions/conversation-recovery.mjs";
 import {createChatAttachments} from '../../agent/sessions/chat-attachments.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
+import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
+import {createConversationHistory} from '../../agent/sessions/conversation-history.mjs';
 
 function fixture(t,{state='empty',withTask=true}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-conversation-recovery-')),catalog=new Catalog(root),events=[],calls=[];
@@ -218,6 +220,101 @@ for(const provider of ['deepseek','kimi'])test('explicit recovery supports '+pro
  assert.equal(calls.some(call=>call.method==='turn/start'),false);
  assert.equal(events.some(event=>event.method==='studio/conversationContextChanged'&&event.provider===provider),true);
 });
+test('a recovered ordinary chat can observe its pending submission without moving the original attempt',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-recovered-run-')),catalog=new Catalog(root);
+ t.after(()=>{catalog.db.close();fs.rmSync(root,{recursive:true,force:true});});
+ const records=new TaskRecords(catalog,()=>{});
+ const original={provider:'deepseek',threadId:'old-run-chat',projectId:'project',taskId:null};
+ records.remember(original);
+ const attempts=createComputeSubmitAttempts({catalog});
+ const ref={sourceId:'original-source',resourceId:'wsl:local',kind:'run',runId:'original-run'};
+ const toolCallId='dsh-call-'+'1'.repeat(64);
+ const pending=attempts.begin(original,ref,'original-request',toolCallId,'original-turn');
+ attempts.finish(pending);
+ const nonDsh={...ref,runId:'another-original-run'};
+ const pendingWithoutTool=attempts.begin(original,nonDsh,'second-request');
+ attempts.finish(pendingWithoutTool);
+ const workflow=createAgentWorkflowContext({records,activeTasks:new Map(),selectedProvider:()=>original.provider});
+ let next='new-run-chat';
+ const calls=[];
+ const agents={
+  assertContextIdle(){},selectContext:async()=>{},forget(){},
+  rpc:async(_provider,method)=>{calls.push(method);if(method==='thread/resume')throw Error('Session history unavailable');return {thread:{id:next,turns:[]}};},
+  readLocalConversationHistory:async(provider,id)=>({id,provider,turns:[]}),historySession:()=>null
+ };
+ const ticket=workflow.begin(original.provider,original.threadId);
+ const {result}=await resumeConversationContext({records,workflowContext:workflow,agents,ticket,provider:original.provider,threadId:original.threadId,explicit:true});
+ assert.equal(result.studioRecovery.status,'recovered');
+ assert.deepEqual(calls,['thread/resume','thread/start']);
+ assert.equal(records.deleted(original.provider,original.threadId),true);
+ const selected=()=>workflow.selectedOwner(),replacement=selected().context;
+ assert.deepEqual(new Set(attempts.list(replacement).map(row=>row.attemptId)),new Set([pending.attemptId,pendingWithoutTool.attemptId]));
+ assert.deepEqual(attempts.list({...replacement,projectId:'other'}),[]);
+ assert.deepEqual(attempts.list({...replacement,threadId:'different-chat'}),[]);
+ assert.throws(()=>attempts.assertAvailable(ref),/unconfirmed/);
+ next='third-run-chat';
+ const second=await resumeConversationContext({records,workflowContext:workflow,agents,ticket:workflow.begin(original.provider,replacement.threadId),
+  provider:original.provider,threadId:replacement.threadId,explicit:true});
+ assert.equal(second.result.studioRecovery.status,'recovered');
+ assert.deepEqual(calls,['thread/resume','thread/start','thread/resume','thread/start']);
+ const reopened=createComputeSubmitAttempts({catalog});
+ assert.equal(reopened.list(replacement).length,0);
+ assert.equal(reopened.list(selected().context).length,2);
+ const history=createConversationHistory({catalog,records,agents});
+ const current=await history.page({conversationId:second.result.studioRecovery.conversation.id});
+ assert.equal(current.turns.length,0);
+ assert.deepEqual(new Set(current.recoveredSubmissions.map(item=>item.originalRun.attemptId)),new Set([pending.attemptId,pendingWithoutTool.attemptId]));
+ assert.equal(current.recoveredSubmissions.find(item=>item.originalRun.attemptId===pendingWithoutTool.attemptId).originalRun.toolCallId,undefined);
+ const dispatched=[];
+ const forward=async(scope,request)=>{
+  const originalRun=[ref,nonDsh].find(row=>row.runId===request.data.params.arguments.run_id);
+  assert.ok(originalRun);
+  dispatched.push(originalRun.runId);
+  assert.equal(scope.threadId,next);
+  assert.equal(request.expectedRunSourceId,originalRun.sourceId);
+  assert.equal(request.resourceId,originalRun.resourceId);
+  assert.deepEqual(request.data.params,{name:'run_status',arguments:{run_id:originalRun.runId}});
+  const id=request.data.id,reply={status:200,observedSourceId:ref.sourceId,data:{jsonrpc:'2.0',id,result:{content:[{type:'text',
+   text:JSON.stringify({id:originalRun.runId,project_id:original.projectId,status:'running'})}]}}};
+  reopened.captureRead(scope,originalRun)(reply,id);
+  return reply;
+ };
+ for(const changes of [{threadId:'different-chat'},{projectId:'different-project'},{provider:'codex'},{taskId:'different-workflow'}]){
+  const wrong=()=>({revision:1,context:{...selected().context,...changes}});
+  await assert.rejects(reopened.observeToolRun(toolCallId,wrong,forward),/context_changed/);
+  await assert.rejects(reopened.observeRecoveredRun(pendingWithoutTool.attemptId,wrong,forward),/context_changed/);
+ }
+ assert.deepEqual(dispatched,[]);
+ const observed=await reopened.observeToolRun(toolCallId,selected,forward);
+ assert.equal(observed.state,'observed');
+ assert.equal(observed.observedSourceId,ref.sourceId);
+ assert.equal(observed.runStatus,'running');
+ assert.equal(observed.jobId,undefined);
+ assert.deepEqual(dispatched,[ref.runId]);
+ const other=await reopened.observeRecoveredRun(pendingWithoutTool.attemptId,selected,forward);
+ assert.equal(other.state,'observed');
+ assert.deepEqual(dispatched,[ref.runId,nonDsh.runId]);
+ assert.equal(reopened.list(selected().context).length,0);
+ const stored=catalog.get('managed-compute-tool-attempt',toolCallId);
+ assert.equal(stored.threadId,original.threadId);
+ assert.equal(stored.attemptId,pending.attemptId);
+ assert.equal(stored.sourceId,ref.sourceId);
+ assert.equal(stored.status,'running');
+ const confirmed=await history.page({conversationId:second.result.studioRecovery.conversation.id});
+ assert.deepEqual(confirmed.recoveredSubmissions.map(item=>[item.status,item.originalRun.runStatus]),[['submitted','running'],['submitted','running']]);
+ const oldRetirement=catalog.get('retired-conversation-context',original.provider+':'+original.threadId);
+ catalog.put('retired-conversation-context',original.provider+':'+original.threadId,{...oldRetirement,projectId:'different-project'});
+ assert.equal((await history.page({conversationId:second.result.studioRecovery.conversation.id})).recoveredSubmissions,undefined);
+ catalog.put('retired-conversation-context',original.provider+':'+original.threadId,oldRetirement);
+ const fakeOld=original.provider+':not-a-predecessor';
+ catalog.put('retired-conversation-context',fakeOld,{...oldRetirement,threadId:'not-a-predecessor',replacementThreadId:next});
+ assert.equal((await history.page({conversationId:second.result.studioRecovery.conversation.id})).recoveredSubmissions,undefined);
+ catalog.remove('retired-conversation-context',fakeOld);
+ const beforeCycle=selected().context;
+ catalog.put('retired-conversation-context',original.provider+':'+next,{...oldRetirement,threadId:next,replacementThreadId:original.threadId});
+ assert.equal(reopened.originalAttempt(beforeCycle,ref),undefined);
+});
+
 test('86b3b5c9: Codex resume forwards history omission while preserving the existing conversation',t=>{
  const f=fixture(t,{state:'has_turns'}),before=f.records.read(f.task.id);
  return checkGenerated(async ({index,pick})=>{

@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from studio_worker.compute.managed_child import child_batch
 from studio_worker.compute.managed_schedule_policy import fingerprint, project_run
-from studio_worker.compute.managed_schedules import DELEGATION, MANUAL_OBSERVATION, ROUND, ManagedSchedules
+from studio_worker.compute.managed_schedules import DELEGATION, MANUAL_OBSERVATION, ROUND, SCHEDULE, ManagedSchedules
 from studio_worker.compute.service import Service
 from studio_worker.infrastructure.store import Store
 from studio_worker.transport.routes import dispatch
@@ -38,6 +38,7 @@ class ManagedScheduleTest(unittest.TestCase):
         self.path.write_text("print('managed fixture')", encoding='utf8')
         self.time = 1000
         self.calls, self.cancelled, self.submissions, self.terminal = [], set(), {}, set()
+        self.readable_submissions = set()
         self.lost, self.wrong_identity = False, False
         self.before_submit, self.before_poll = None, None
         self.open()
@@ -85,8 +86,13 @@ class ManagedScheduleTest(unittest.TestCase):
             if self.before_poll:
                 self.before_poll(p)
             job = p['job_id']
-            receipt = {'job_id': job, 'identity_verified': not self.wrong_identity}
-            if not self.wrong_identity:
+            receipt = {'job_id': job}
+            if job is None and p['id'] in self.readable_submissions:
+                job, nonce = self.submissions[p['id']]
+                self.assertEqual(p['nonce'], nonce)
+                receipt.update(job_id=job, job_id_source='submission_receipt')
+            receipt['identity_verified'] = job is not None and not self.wrong_identity
+            if receipt['identity_verified']:
                 receipt['scheduler_state'] = 'CANCELLED' if job in self.cancelled else 'RUNNING'
             if p['id'] in self.terminal:
                 receipt['exit'] = {'nonce': p['nonce'], 'exit_code': 0}
@@ -671,6 +677,143 @@ class ManagedScheduleTest(unittest.TestCase):
         self.assertFalse(self.cancelled)
         self.schedules.stop(self.request(plan))
         self.assertEqual(len(self.submissions), 2)
+
+    def test_lost_child_reply_recovers_the_same_round_and_job_after_restart(self):
+        plan = self.script(maxRuns=1, expiresAt=1100)
+        self.time = plan['nextAt']
+        self.lost = True
+        self.pump()
+        first = self.status(plan)
+        child = first['active']['childId']
+        job, nonce = self.submissions[child]
+        self.assertEqual((first['status'], first['count'], first['delegationCount']), ('unknown', 1, 1))
+        self.assertIsNotNone(first['active']['nextCheckAt'])
+        self.assertLess(first['active']['nextCheckAt'], first['active']['deadlineAt'])
+
+        self.readable_submissions.add(child)
+        self.close()
+        self.open()
+        requests = []
+        self.before_poll = lambda request: requests.append((request['id'], request['nonce']))
+        self.time = first['active']['nextCheckAt']
+        self.controlled('pump', {'sourceId': 'new', 'previousSourceIds': ['source-a']})
+        self.assertEqual(requests, [])
+        self.pump(resume=True)
+        watching = self.status(plan)
+        self.assertEqual((watching['status'], watching['active']['id'], watching['active']['jobId']),
+                         ('running', first['active']['id'], job))
+        self.assertEqual(requests, [(child, nonce)])
+        self.assertEqual(self.clusters.raw(child)['status'], 'running')
+
+        self.terminal.add(child)
+        self.time = watching['active']['nextCheckAt']
+        self.pump()
+        final = self.status(plan)
+        self.assertEqual((final['status'], final['count'], final['delegationCount']), ('exhausted', 1, 1))
+        self.assertIsNone(final['active'])
+        self.assertEqual((final['history'][0]['id'], final['history'][0]['childId'], final['history'][0]['status']),
+                         (first['active']['id'], child, 'succeeded'))
+        self.assertEqual(requests, [(child, nonce), (child, nonce)])
+        self.assertEqual(len(self.submissions), 2)
+        self.assertFalse(self.cancelled)
+
+    def test_older_unconfirmed_child_can_be_inspected_after_the_delegation_expires(self):
+        plan = self.script(maxRuns=1, expiresAt=1018)
+        self.time = plan['nextAt']
+        self.lost = True
+        self.pump()
+        saved = self.service.store.get(SCHEDULE, plan['id'])
+        child = saved['active']['childId']
+        # Before bounded recovery, a lost reply persisted an unconfirmed round without a next check.
+        saved['active'].update(phase='unconfirmed', nextCheckAt=None)
+        self.service.store.put(SCHEDULE, saved)
+        self.close()
+        self.open()
+        self.readable_submissions.add(child)
+        self.terminal.add(child)
+        self.time = plan['expiresAt']
+        self.calls.clear()
+
+        self.pump(resume=True)
+        request = {'run_id': child}
+        self.assertEqual(dispatch(self.service, 'POST', '/api/cluster/observation', request, True)['status'], 'unknown')
+        self.assertEqual(dispatch(self.service, 'POST', '/api/cluster/status', request, False)['status'], 'unknown')
+        self.assertEqual(self.calls, [])
+
+        project = self.service.store.get('project', self.project['id'])
+        revoked = self.service.store.put('project', {**project, 'policy': {**project['policy'], 'clusters': []}})
+        with self.assertRaises(PermissionError):
+            dispatch(self.service, 'POST', '/api/cluster/status', request, True)
+        self.assertEqual(self.calls, [])
+        self.service.store.put('project', {**revoked, 'policy': project['policy']})
+
+        observed = dispatch(self.service, 'POST', '/api/cluster/status', request, True)
+        self.assertEqual((observed['status'], observed['job_id']), ('succeeded', self.submissions[child][0]))
+        final = self.status(plan)
+        self.assertEqual((final['count'], final['delegationCount']), (1, 1))
+        self.assertIsNone(final['active'])
+        self.assertEqual((final['lastResult']['status'], final['lastResult']['childId']), ('succeeded', child))
+        self.assertEqual(final['history'][0]['jobId'], self.submissions[child][0])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(self.submissions), 2)
+        self.assertFalse(self.cancelled)
+
+    def test_older_unconfirmed_child_retries_only_readback_within_the_original_expiry(self):
+        plan = self.script(maxRuns=1, expiresAt=1040)
+        self.time = plan['nextAt']
+        self.lost = True
+        self.pump()
+        saved = self.service.store.get(SCHEDULE, plan['id'])
+        child = saved['active']['childId']
+        saved['active'].update(phase='unconfirmed', nextCheckAt=None)
+        self.service.store.put(SCHEDULE, saved)
+        self.close()
+        self.open()
+        self.calls.clear()
+
+        self.time = 1010
+        self.pump(resume=True)
+        unavailable = self.status(plan)
+        self.assertEqual((unavailable['status'], unavailable['count']), ('unknown', 1))
+        self.assertEqual(unavailable['active']['nextCheckAt'], 1025)
+        self.assertEqual([timeout for _, data, timeout in self.calls if data is None], [30])
+
+        self.readable_submissions.add(child)
+        self.terminal.add(child)
+
+        def expire_during_poll(_request):
+            self.time = plan['expiresAt']
+
+        self.before_poll = expire_during_poll
+        self.time = unavailable['active']['nextCheckAt']
+        self.pump()
+        expired = self.status(plan)
+        self.assertEqual((expired['status'], expired['count'], expired['delegationCount']), ('unknown', 1, 1))
+        self.assertIsNone(expired['active']['nextCheckAt'])
+        self.assertEqual(self.clusters.raw(child)['status'], 'unknown')
+        self.pump()
+        self.assertEqual([timeout for _, data, timeout in self.calls if data is None], [30, 15])
+        self.assertEqual(len(self.submissions), 2)
+        self.assertFalse(self.cancelled)
+
+    def test_short_child_round_checks_the_original_attempt_before_its_deadline(self):
+        plan = self.script(maxRuns=1, timeoutSeconds=10, expiresAt=1100)
+        self.time = plan['nextAt']
+        self.lost = True
+        self.pump()
+        active = self.status(plan)['active']
+        child = active['childId']
+        self.readable_submissions.add(child)
+        self.terminal.add(child)
+        self.assertIsNotNone(active['nextCheckAt'])
+        self.assertLess(self.time, active['nextCheckAt'])
+        self.assertLess(active['nextCheckAt'], active['deadlineAt'])
+        self.time = active['nextCheckAt']
+        self.pump()
+        final = self.status(plan)
+        self.assertEqual((final['count'], final['lastResult']['status']), (1, 'succeeded'))
+        self.assertEqual(len(self.submissions), 2)
+        self.assertFalse(self.cancelled)
 
     def test_stop_wins_while_child_archive_is_prepared(self):
         plan = self.script()

@@ -144,13 +144,23 @@ export function reviseTask(graph) {
 
   const toolActivity='chat.message.tools',originalRun='打开原作业';
   const openOriginal=app("await openJob(record,'chat')");
-  const originalConfirmed='原作业的项目、作业和服务来源均已核对。';
+  const originalObserved=agent('updateObservedSubmission(activity,receipt)');
+  const originalConfirmed='原作业的项目、作业和服务来源均已核对。恢复的会话也须拥有原资源当前的作业服务许可。';
+  revise(toolActivity,{see:'工具调用、已收到的结果、可展开的原详情及仍需核对的提交。恢复同一普通会话后还可查看原会话的提交记录。',
+    can:'展开详情或按原来源核对作业。已完成的历史结果保留；本地作业由原作业服务确认，集群作业号由调度器回执确认。',
+    src:anchor('frontend/features/conversations/ConversationMessages.tsx','function ToolGroup(')});
+  link(latest,toolActivity,'auto','显示原会话的作业提交','恢复后的当前普通会话仍匹配原项目，且有保留的提交记录。',
+    '显示原尝试和实际回执，提供原作业读入口。',agent('items:page.recoveredSubmissions'));
   link(toolActivity,'work.run','nav',originalRun,originalConfirmed+' 当前为本地作业，且是运行详情或当前范围仅可读取。',
-    '打开原本地作业详情。',openOriginal);
+    '依据原作业服务回执更新提交卡，打开原本地作业详情。',openOriginal);
   link(toolActivity,'work.review','nav',originalRun,originalConfirmed+' 当前为可写的本地草稿或已就绪记录，且未绑定工具组。',
     '打开原本地作业的「审阅计算参数」。',runReview('data-testid="task-review"'));
-  link(toolActivity,toolActivity,'nav',originalRun,'原记录或所属计算服务未能核对。',
-    '保留当前会话，显示报错编号和原因。连接原计算服务并刷新作业记录后可再核对。',app("onRecordError(error,'chat.open-original-run')"));
+  link(toolActivity,toolActivity,'nav',originalRun,'原记录、原会话归属、当前项目许可或所属计算服务未能核对。',
+    '保留原尝试和当前会话，显示报错编号和原因。可恢复原服务许可后重试读取。',agent("markOperationError('chat.open-original-run'"));
+  link(toolActivity,toolActivity,'nav',originalRun,'原服务已返回回执，当前作业详情索引尚不可用。',
+    '工具卡保留刚取得的回执，显示详情读取的报错编号。刷新原作业记录后可再打开。',app("onRecordError(error,'chat.open-original-run')"));
+  link(toolActivity,toolActivity,'auto','更新原提交回执','原服务已确认本地作业的提交，或集群回执含已核对的调度作业号。',
+    '工具卡显示已提交，保留相应的来源。',originalObserved);
 
   rename(draft,'选空白示例／引用到草稿','选择空白示例',src('agent',1269));
   rename(draft,'选示例／引用或外部建议','已有草稿时选择示例或加入外部建议',src('agent',1318));
@@ -178,7 +188,11 @@ export function reviseTask(graph) {
   };
   for(const edge of state('work.task').edges){
     if(Object.hasOwn(formAnchors,edge.button))for(const condition of edge.cases)condition.src=formAnchors[edge.button];
+    if(['修改参数','编辑参数'].includes(edge.button))for(const condition of edge.cases){
+      condition.gain+=' 整体替换参数对象时覆盖之前对子字段的修改，随后编辑的子字段按输入顺序保存。';
+    }
   }
+  revise('work.task_saving',{can:'可继续编辑当前流程、查看部署设置或等待保存回执。重新打开草稿时恢复待保存的改动，较早的回执只确认当时发出的字段版本。',src:anchor('frontend/features/workflows/draft-outbox.mjs','async flush(save)')});
   link('work.task','work.task','action','完整路径','展开的步骤有文件条目。','查看该文件的完整路径。执行清单中已经注明用途的条目只读，可到对应字段修改。',anchor(parameterForm,"summary={t('完整路径')}"));
   link('work.task','work.task','action','已手动修改','当前字段有手动编辑记录，且已展开其步骤。','查看原字段标识和原始说明，保留可读标签及当前值。',anchor(parameterForm,"summary={t('已手动修改')}"));
   for (const [oldLabel,newLabel,line] of [['按流程图执行','执行整张流程图',198],['本地人工复核 · 不发送模型','人工核对输入（不发给模型）',233],['复核','让 Agent 复核',231],['配置部署','配置当前任务运行',246],['执行','执行当前任务',249]]) rename('work.task',oldLabel,newLabel,src('task',line));
@@ -211,6 +225,17 @@ export function reviseTask(graph) {
   link('work.run_logs',preview,'nav','结果','先前产物仍有当前已读文件','显示结果和当前文件。',src('run',269));
   link(preview,'work.run_evaluation','nav','评估','当前运行已读取评估报告','显示缓存的评估结果。',src('run',290));
   link('work.run_logs','work.run_logs','auto','评估读取完成','请求后用户已切回日志且仍是同一运行与服务','保留日志；评估报告可在结果中查看。',src('run',237));
+  const localRun=state('work.run').variants.find(variant=>variant.id==='work.run');
+  const taskRun=state('work.task').variants.find(variant=>variant.id==='work.task');
+  revise('work.run',{see:localRun.see+'。可核实为旧 AOTI 回执时，概览说明独立有限差分未记录；在验证详情中仍可阅读标注的历史回执原文。'});
+  revise('work.task',{see:taskRun.see+'。本地作业摘要在可核实的旧 AOTI 回执上说明独立有限差分未记录。'});
+  const localValidationScope=anchor(files.run,'const legacyAotiReceipt=');
+  for(const owner of graph.states)for(const edge of owner.edges.filter(edge=>edge.button==='概览')){
+    for(const entry of edge.cases.filter(entry=>entry.toVariant==='work.run')){
+      entry.gain+='。呈现实际验证范围，并按旧 AOTI 回执区分摘要与历史原文。';
+      entry.otherSources=[...entry.otherSources??[],localValidationScope];
+    }
+  }
   const filter='app.runs.status', planning='app.runs.planning';
   variant('app.runs',filter,'运行记录 · 已选状态筛选','状态卡片已选中，列表及计数应用全部筛选。','再次点击同一卡片可仅清除此状态，其他筛选不变。',src('jobs',48));
   variant('app.runs',planning,'规划中的计算流程','规划列表展开，焦点在标题。','可收起或打开对应的流程会话。',src('jobs',49));
@@ -238,7 +263,10 @@ export function reviseTask(graph) {
       '点击标题区「返回会话 · 会话名」，选择对应的原会话。',app('data-testid="detail-origin-conversation"'));
   }
   const sidebar=state('chat.sidebar').variants.find(variant=>variant.id==='chat.sidebar');
-  revise('chat.sidebar',{see:sidebar.see+' 作业徽章随原服务状态刷新。同一作业在兼容服务上核对到较新状态后更新徽章，历史消息保留。已核实的同一工作区显示一个资源徽记。同名工作区用目录区分。'});
+  revise('chat.sidebar',{
+    see:sidebar.see+' 作业徽章随原服务状态刷新。同一作业在兼容服务上核对到较新状态后更新徽章，历史消息保留。已核实的同一工作区显示一个资源徽记。同名工作区用目录区分。旧会话有原作业、目录回执或已确认的资源使用记录时显示原工作区。目录待核对时显示连接档案，徽记提示保留档案身份。',
+    src:anchor('frontend/features/conversations/ConversationRow.tsx','<ConversationResourceStatus activity='),
+  });
   // Match manually reviewed owners when a control moved across Git diff hunks.
   const removedSidebarSearch=(c,e)=>c.fromVariant==='chat.sidebar'&&e.button==='搜索聊天正文';
   dropCases(removedSidebarSearch);

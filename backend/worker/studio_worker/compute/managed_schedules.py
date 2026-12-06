@@ -24,6 +24,7 @@ TERMINAL_JOBS = ('succeeded', 'failed', 'cancelled')
 ACTIVE_JOBS = ('queued', 'running')
 CHILD_OBSERVATION_SECONDS = 15
 BUILTIN_MONITOR = 'managed-submit'
+UNCONFIRMED_SUBMISSION_REASONS = ('submission_unconfirmed', 'interrupted_child_submission', 'execution_unconfirmed')
 
 
 class ManagedSchedules:
@@ -34,7 +35,7 @@ class ManagedSchedules:
         self._poll_token = object()
         self._manual_poll_token = object()
         self._cancel_token = object()
-        self.explicit_parent_inspect = object()
+        self.explicit_run_inspect = object()
         self.explicit_parent_cancel = object()
         self._dispatching = set()
         self._cancelling = set()
@@ -389,12 +390,39 @@ class ManagedSchedules:
         row = self._owned_child(run) if token is self._cancel_token else None
         return bool(row and row['active'].get('cancelAttemptedAt') is not None)
 
+    @staticmethod
+    def _awaiting_child_receipt(row):
+        active = row['active']
+        return (row['status'] != INTERRUPTED and row['stopRequestedAt'] is None and active['childId'] and
+                active.get('cancelAttemptedAt') is None and (active['phase'] == 'submitting' or
+                active['phase'] == 'unconfirmed' and
+                (row.get('lastResult') or {}).get('reason') in UNCONFIRMED_SUBMISSION_REASONS))
+
+    def _child_receipt_deadline(self, row):
+        active = row['active']
+        plan = self.store.get(ROUND, active['id'])['plan']
+        return min(active['deadlineAt'], row['expiresAt'], plan.get('expiresAt', row['expiresAt']))
+
     def can_poll(self, run, token):
         if run.get('managed_child'):
-            row = self._owned_child(run) if token is self._poll_token or token is self._cancel_token else None
-            return bool(row and (token is self._cancel_token or row['stopRequestedAt'] is None and
-                                 row['active'].get('cancelAttemptedAt') is None))
-        if token is self.explicit_parent_inspect or token is self.explicit_parent_cancel:
+            if token not in (self._poll_token, self._cancel_token, self.explicit_run_inspect):
+                return False
+            row = self._owned_child(run)
+            if row is None or row['status'] == INTERRUPTED:
+                return False
+            active = row['active']
+            if token is self._cancel_token:
+                return True
+            if row['stopRequestedAt'] is not None or active.get('cancelAttemptedAt') is not None:
+                return False
+            if token is self.explicit_run_inspect:
+                return bool(run.get('submit_attempted') and self._awaiting_child_receipt(row)
+                            and active['id'] not in self._dispatching)
+            if run['status'] == 'unknown':
+                return bool(run.get('submit_attempted') and self._awaiting_child_receipt(row)
+                            and self.clock() < self._child_receipt_deadline(row))
+            return True
+        if token is self.explicit_run_inspect or token is self.explicit_parent_cancel:
             return True
         if token is self._manual_poll_token:
             return run['id'] in self._manually_observing
@@ -405,17 +433,35 @@ class ManagedSchedules:
     def _remaining(self, row):
         return max(1, math.ceil(row['active']['deadlineAt'] - self.clock()))
 
-    def _finish(self, owned, result, *, retain_child=False, cancellation=None):
+    def inspect_run(self, identifier):
+        observed = self.service.clusters.poll(identifier, managed=self.explicit_run_inspect)
+        if observed.get('managed_child') and observed['status'] in TERMINAL_JOBS:
+            with self.store.lock:
+                child = self.service.clusters.raw(identifier)
+                row = self._owned_child(child)
+                if row and self._awaiting_child_receipt(row):
+                    self.service.clusters.allowed(child['project_id'], child['cluster_id'])
+                    self._finish_child(row, child)
+        return observed
+
+    def _finish(self, owned, result, *, retain_child=False, cancellation=None, next_check_at=None):
         with self.store.lock:
             row = self._active(owned)
             if row is None:
                 return
             active = row['active']
+            recovered = result['status'] in TERMINAL_JOBS and self._awaiting_child_receipt(row)
             if retain_child:
-                active.update(phase='unconfirmed', nextCheckAt=None)
+                active.update(phase='unconfirmed', nextCheckAt=next_check_at)
+            observed = result.get('run')
+            if observed and observed['id'] == active['childId'] and observed['jobId'] is not None:
+                active['jobId'] = observed['jobId']
             now = self.clock()
             result = {'occurrence': active['occurrence'], 'dueAt': active['dueAt'], 'finishedAt': now, **result}
             receipt = self.store.get(ROUND, active['id'])
+            if recovered:
+                receipt.pop('reason', None)
+                row['status'] = 'running'
             records = [(ROUND, {**receipt, **active, **result})]
             # Publish each occurrence and its delivery in the same transaction.
             if row['kind'] == 'wake_agent' and receipt['plan'].get('wakeText') and result['status'] == 'succeeded' and row['stopRequestedAt'] is None:
@@ -437,6 +483,42 @@ class ManagedSchedules:
                 self._advance(row, now)
             self._schedule_state(row, now)
             self._put(row, *records)
+
+    def _finish_child(self, row, child):
+        self._finish(row, {'status': child['status'], 'childId': child['id'], 'run': project_run(child),
+                           'exit': child.get('exit')}, retain_child=child['status'] == 'unknown')
+
+    def _remember_unconfirmed_submission(self, owned, child):
+        with self.store.lock:
+            row = self._active(owned)
+            if row is None:
+                return
+            now = self.clock()
+            deadline = self._child_receipt_deadline(row)
+            remaining = deadline - now
+            interval = CHILD_OBSERVATION_SECONDS
+            if row['active']['phase'] == 'submitting':
+                # Give a short round one chance to read its original receipt before it expires.
+                interval = min(interval, remaining / 2)
+            next_check = (min(deadline, now + interval)
+                          if remaining > 0 and self._awaiting_child_receipt(row) else None)
+            self._finish(row, {'status': 'unknown', 'childId': child['id'], 'reason': 'submission_unconfirmed',
+                               'run': project_run(child)},
+                         retain_child=True, next_check_at=next_check)
+
+    def _watch_child(self, row, child):
+        active = row['active']
+        receipt = self.store.get(ROUND, active['id'])
+        if self._awaiting_child_receipt(row):
+            row['status'] = 'running'
+            last = row.get('lastResult') or {}
+            if last.get('occurrence') == active['occurrence']:
+                row['lastResult'] = None
+            for field in ('finishedAt', 'reason'):
+                receipt.pop(field, None)
+        active.update(phase='watching', jobId=child['job_id'], status=child['status'],
+                      nextCheckAt=min(active['deadlineAt'], self.clock() + CHILD_OBSERVATION_SECONDS))
+        self._put(row, (ROUND, {**receipt, **active}))
 
     def _observe_round(self, row, parent):
         now = self.clock()
@@ -482,7 +564,7 @@ class ManagedSchedules:
             # unknown reservation before invoking the real scheduler.
             stored = self.service.clusters.raw(child['id'])
             if stored.get('submit_attempted'):
-                self._finish(row, {'status': 'unknown', 'childId': child['id'], 'reason': 'submission_unconfirmed'}, retain_child=True)
+                self._remember_unconfirmed_submission(row, stored)
                 return
             self.service.clusters.merge(child['id'], status='failed', error='Managed child did not reach submission')
             raise
@@ -490,12 +572,9 @@ class ManagedSchedules:
             current = self._active(row)
             stored = self.service.clusters.raw(child['id'])
             if stored['status'] == 'unknown':
-                self._finish(row, {'status': 'unknown', 'childId': child['id'], 'reason': 'submission_unconfirmed'}, retain_child=True)
+                self._remember_unconfirmed_submission(row, stored)
                 return
-            active = current['active']
-            active.update(phase='watching', jobId=stored['job_id'], status=stored['status'],
-                          nextCheckAt=min(active['deadlineAt'], self.clock() + CHILD_OBSERVATION_SECONDS))
-            self._put(current, (ROUND, {**self.store.get(ROUND, active['id']), **active, 'status': stored['status']}))
+            self._watch_child(current, stored)
 
     def _execute(self, row):
         try:
@@ -515,8 +594,11 @@ class ManagedSchedules:
         except Exception:
             current = self._active(row)
             linked = current and current['active'].get('childId')
-            retain = bool(linked and self.service.clusters.raw(linked).get('submit_attempted'))
-            self._finish(row, {'status': 'unknown', 'reason': 'execution_unconfirmed'}, retain_child=retain)
+            child = self.service.clusters.raw(linked) if linked else None
+            if child and child.get('submit_attempted'):
+                self._remember_unconfirmed_submission(row, child)
+            else:
+                self._finish(row, {'status': 'unknown', 'reason': 'execution_unconfirmed'})
         finally:
             with self.store.lock:
                 self._dispatching.discard(row['active']['id'])
@@ -632,16 +714,21 @@ class ManagedSchedules:
             self._finish(row, {'status': 'unknown', 'reason': 'interrupted_round'})
             return
         child = self.service.clusters.raw(active['childId'])
-        if child['status'] not in ACTIVE_JOBS and child['status'] not in TERMINAL_JOBS:
+        recovering = (child['status'] == 'unknown' and child.get('submit_attempted')
+                      and self._awaiting_child_receipt(row))
+        if not recovering and child['status'] not in ACTIVE_JOBS and child['status'] not in TERMINAL_JOBS:
             self._finish(row, {'status': 'unknown', 'reason': 'interrupted_child_submission', 'childId': child['id']},
                          retain_child=bool(child.get('submit_attempted')))
             return
         if child['status'] in ACTIVE_JOBS and now >= active['deadlineAt']:
             return self._cancel_active(row, timed_out=True)
+        remaining = self._child_receipt_deadline(row) - now if recovering else self._remaining(row)
+        if recovering and remaining <= 0:
+            return self._remember_unconfirmed_submission(row, child)
         observation_failed = False
-        if child['status'] in ACTIVE_JOBS:
+        if recovering or child['status'] in ACTIVE_JOBS:
             try:
-                self.service.clusters.poll(child['id'], managed=self._poll_token, timeout=min(40, self._remaining(row)))
+                self.service.clusters.poll(child['id'], managed=self._poll_token, timeout=min(40, remaining))
                 child = self.service.clusters.raw(active['childId'])
             except Exception:
                 observation_failed = True
@@ -649,16 +736,15 @@ class ManagedSchedules:
             current = self._active(row)
             if current is None or current['stopRequestedAt'] is not None:
                 return
-            if observation_failed:
+            if recovering and (observation_failed or child['status'] == 'unknown'):
+                self._remember_unconfirmed_submission(current, child)
+            elif observation_failed:
                 self._finish(current, {'status': 'unknown', 'reason': 'child_observation_unavailable', 'childId': child['id']},
                              retain_child=True)
             elif child['status'] not in ACTIVE_JOBS:
-                result = {'status': child['status'], 'childId': child['id'], 'run': project_run(child), 'exit': child.get('exit')}
-                self._finish(row, result, retain_child=child['status'] == 'unknown')
+                self._finish_child(current, child)
             else:
-                current['active'].update(phase='watching', jobId=child['job_id'], status=child['status'],
-                                         nextCheckAt=min(active['deadlineAt'], self.clock() + CHILD_OBSERVATION_SECONDS))
-                self._put(current, (ROUND, {**self.store.get(ROUND, active['id']), **current['active'], 'status': child['status']}))
+                self._watch_child(current, child)
 
     def _pending(self, source):
         interrupted = {row['id'] for row in self._rows(source) if row['status'] == INTERRUPTED}
@@ -708,6 +794,11 @@ class ManagedSchedules:
                     interrupted = (active['phase'] in ('cancel_claimed', 'verify_cancel_claimed') and
                                    active['id'] not in self._cancelling)
                     check_at = now if interrupted else active['nextCheckAt']
+                    if check_at is None and self._awaiting_child_receipt(row):
+                        child = self.store.get('cluster-run', active['childId'], default=None)
+                        if child and (child['status'] in TERMINAL_JOBS or
+                                      child.get('submit_attempted') and now < self._child_receipt_deadline(row)):
+                            check_at = now
                     if check_at is not None and check_at <= now:
                         candidates.append((check_at, row['id'], row))
                     continue

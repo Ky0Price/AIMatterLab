@@ -31,7 +31,8 @@
       "排队/断线不自动判失败，按真实job id恢复观测，未知不重提。",
       "此版本确认的流程固定原队列和资源。派发时复核当前授权、环境、硬限额和已审阅的付费条件。其他队列授权或排序变化可以继续使用仍获准的原队列。",
       "提交回执缺失或损坏时，按原运行和提交尝试核对队列及退出证据。作业号或状态互相矛盾时保留原作业号和待核对状态，沿同一次提交继续核对。",
-      "手动单次核对以本次请求的回执判断是否已观测。并发查询更新的状态归当前快照，已核实的持久终态可直接读取。"
+      "手动单次核对以本次请求的回执判断是否已观测。并发查询更新的状态归当前快照，已核实的持久终态可直接读取。",
+      "计划子作业丢失提交回复时，按原轮次和提交身份核对。自动核对遵守该轮和原委托时限。获准的桌面可在到期后核对该子作业，沿用原轮次。"
     ],
     "en": [
       "Use bsub/bjobs/bkill through the selected versioned profile; use actual site resource/GPU policy.",
@@ -40,7 +41,8 @@
       "Never embed credentials/endpoints into published skills/tutorials.",
       "A Roadmap confirmed with this version pins its queue and resources. Dispatch rechecks current authorization, environment, hard limits and reviewed paid terms. Changes to other queue grants or order can proceed when the pinned queue remains authorized.",
       "If a submission receipt is missing or damaged, reconcile the original run and attempt against the scheduler and exit evidence. When identities or states conflict, retain the original job ID and leave the observation unresolved while reconciling the same attempt.",
-      "Use the manual observation receipt to establish whether that request verified the job. A concurrent check updates the current snapshot. A verified terminal state in persistent records remains available."
+      "Use the manual observation receipt to establish whether that request verified the job. A concurrent check updates the current snapshot. A verified terminal state in persistent records remains available.",
+      "For a scheduled child with an unconfirmed submission, reconcile the original attempt in its recorded round. Automatic readback respects the round and delegation deadlines. An authorized desktop check can observe that child after expiry and retains the original round."
     ]
   },
   "display_policy": {
@@ -52,14 +54,14 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-12-03T18:59:54.232Z",
-    "rule_input_sha256": "be667f33e53ab556fe0a17a833c3f2fbfc270b109bc1a7de7068fc460527124f",
+    "observed_at": "2026-12-05T23:39:54.297Z",
+    "rule_input_sha256": "5faaa631cae3f4753a55880a2fc0ba405a306a98ac58ee9279bc5a757a79e3df",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "32292b6f94558b87cd44843cf1e5a279d0c1de232756479f31a5109ca933863f",
-        "bytes": 111240,
+        "sha256": "1c227b9c81ec226bf170b5650d131a03fe41b8252c32510ef4d2b9665c351240",
+        "bytes": 111587,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
@@ -109,31 +111,31 @@
           ],
           [
             1448,
-            1526
+            1537
           ],
           [
-            1528,
-            1592
+            1539,
+            1603
           ],
           [
-            1594,
-            1606
+            1605,
+            1617
           ],
           [
-            1608,
-            1721
+            1619,
+            1732
           ],
           [
-            1723,
-            1769
+            1734,
+            1780
           ],
           [
-            1796,
-            1824
+            1807,
+            1835
           ]
         ],
-        "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes exact project/key draft replay, the private-source copy gate, the request-owned poll token, the locked observation result, byte-paged log retrieval, and hash-verified collection recovery before atomic publication. Saved input and collected result previews verify the recorded size and digest in a single file observation.",
-        "observed_on": "2026-12-04"
+        "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes exact project/key draft replay, the private-source copy gate, the request-owned poll token, the locked observation result, byte-paged log retrieval, and hash-verified collection recovery before atomic publication. Applying a managed child observation rechecks the current project grant and its owning schedule. Saved input and collected result previews verify the recorded size and digest in a single file observation.",
+        "observed_on": "2026-12-06"
       },
       {
         "source_id": "studio-worker",
@@ -201,18 +203,34 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/managed_schedules.py",
-        "sha256": "b2213df454dd43b8380e11b7f3783104d33e9c59d8a3de36a01056ef71fc5f21",
-        "bytes": 44326,
+        "sha256": "b957300e9c1676b87a987499cb4cf6506fe61f9c66104f49994830ceed49e3cb",
+        "bytes": 48795,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "manual_scheduler_observation_receipt",
         "line_ranges": [
           [
-            268,
+            269,
             357
+          ],
+          [
+            377,
+            521
+          ],
+          [
+            551,
+            577
+          ],
+          [
+            707,
+            747
+          ],
+          [
+            779,
+            804
           ]
         ],
-        "read_scope": "Manual single-observation allowance, per-request ownership, applicable saved terminal facts and durable receipts.",
-        "observed_on": "2026-12-04"
+        "read_scope": "Manual single-observation allowance, per-request ownership, applicable saved terminal facts and durable receipts. Scheduled child recovery follows the original attempt within the round and delegation deadlines. An authorized desktop inspection can recover the child without claiming another round.",
+        "observed_on": "2026-12-06"
       }
     ],
     "primary_references": [

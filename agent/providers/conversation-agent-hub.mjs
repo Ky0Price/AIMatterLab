@@ -7,6 +7,7 @@ import {providerContext} from '../tools/provider-scope.mjs';
 import {serviceHistory,serviceNotificationRows} from '../sessions/wake-delivery.mjs';
 import {API_PROVIDER_GROUPS} from '../../contracts/agent/model-profiles.mjs';
 import {sanitizeProtocolTranscript} from '../../contracts/agent/transcript-sanitizer.mjs';
+import {keepToolReceipt} from '../../contracts/agent/conversation-history.mjs';
 import {readApiHistory} from './api-model-bridge.mjs';
 import {dshPublicThread,markInterruptedDshTurns} from './dsh.mjs';
 import {remember} from '../../backend/main/workspace/bounded-map.mjs';
@@ -30,7 +31,9 @@ function rememberLiveTurn(entry,event,params){
   if(['item/started','item/completed'].includes(event)&&liveItemTypes.has(item?.type)&&exactThreadId(item.id)&&
      (event==='item/completed'||item.type!=='contextCompaction')){
    const index=active.items.findIndex(value=>value.id===item.id);
-   if(index===-1)active.items.push(item);else active.items[index]={...active.items[index],...item};
+   if(index===-1)active.items.push(item);
+   else if(!['mcpToolCall','commandExecution','fileChange'].includes(item.type)||!keepToolReceipt(active.items[index].status,item.status))
+    active.items[index]={...active.items[index],...item};
   }else if(event==='item/agentMessage/delta'&&exactThreadId(itemId)&&typeof delta==='string'){
    const index=active.items.findIndex(value=>value.id===itemId),prior=active.items[index];
    if(prior?.type==='agentMessage')active.items[index]={...prior,text:((prior.text||'')+delta).slice(0,2*1024*1024)};
