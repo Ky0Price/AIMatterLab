@@ -1,4 +1,5 @@
 """Bounded release acquisition and read-only discovery on an authenticated resource."""
+import codecs
 import hashlib
 import http.client
 import ipaddress
@@ -56,6 +57,34 @@ def script_class(body):
     return ', '.join(sorted(entrypoints)[:8]) or 'unclassified', scheduler, tuple(modules)
 
 
+def oversized_extensionless_script(path):
+    """Look for script evidence within the scan budget without hashing a partial file."""
+    if path.resolve(strict=True) != path:
+        raise ValueError('Script changed during the scan')
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
+    descriptor = os.open(path, flags)
+    try:
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode) or before.st_size <= MAX_SCRIPT:
+            raise ValueError('Script changed during the scan')
+        with os.fdopen(descriptor, 'rb', closefd=False) as stream:
+            raw = stream.read(MAX_SCRIPT)
+        after = os.fstat(descriptor)
+        current = path.lstat()
+        def identity(info):
+            return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns
+        if (len(raw) != MAX_SCRIPT or identity(before) != identity(after) or identity(after) != identity(current)
+                or path.resolve(strict=True) != path):
+            raise ValueError('Script changed during the scan')
+    finally:
+        os.close(descriptor)
+    if b'\0' in raw:
+        return False
+    # The prefix boundary may bisect a valid UTF-8 character.
+    body = codecs.getincrementaldecoder('utf-8')().decode(raw, final=False)
+    return body.startswith('#!') or any(line.lstrip().startswith(('#SBATCH ', '#BSUB ')) for line in body.splitlines())
+
+
 def discover(directory):
     root = absolute_path(directory).resolve(strict=True)
     if not root.is_dir():
@@ -95,7 +124,7 @@ def discover(directory):
                 continue
             try:
                 if path.stat().st_size > MAX_SCRIPT:
-                    if suffix in SUFFIXES:
+                    if suffix in SUFFIXES or oversized_extensionless_script(path):
                         limits.add('script_size')
                     continue
                 raw = read_bounded_unlinked(path,MAX_SCRIPT,scope_error='Script grew beyond the scan limit',

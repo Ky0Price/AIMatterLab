@@ -8,6 +8,7 @@ import test from 'node:test';
 import {ProjectSkills} from '../../agent/skills/project-skills.mjs';
 import {inspectDesktopSource,transferRelease} from '../../backend/main/compute/resource-release-transfer.mjs';
 import {createResourceToolController} from '../../backend/main/compute/resource-tools.mjs';
+import {toolSetupOwner} from '../../backend/main/compute/resource-tool-scope.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {classifyWorkspaceCommand,createWorkspaceTerminalAuthorization} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
 import {workspaceCommand} from '../../desktop/platform/terminal-service/workspace-command.mjs';
@@ -333,9 +334,54 @@ test('a conversation reviews and starts its exact queue test and another chat se
  revoked=true;await assert.rejects(api.call('read_resource_tool_setup',read,scope),/lease revoked/);
 });
 
+test('a shared legacy project never proves private setup ownership',async t=>{
+ let desktopApprovals=0,chatApprovals=0;
+ const f=await fixture(t,{confirm:async()=>{desktopApprovals++;return true;},requestApproval:async()=>{chatApprovals++;return true;}});
+ const ref=f.ref(),{resource_id}=ref,original={...f.scope};
+ const unowned=f.setup(),owned=f.setup(),active=f.setup('active');
+ owned.conversation_owner=toolSetupOwner(original);
+ owned.manifest.test={max_seconds:5};
+ active.manifest.id='installed-example';
+ for(const row of [unowned,owned]){
+  row.manifest.inputs={private:{filename:'confidential.xyz'}};
+  row.test={private_input:'/private/setup/confidential.xyz'};
+ }
+ const read=row=>({resource_id,setup_id:row.id});
+ const start=row=>({...read(row),revision:row.revision,plan_sha256:row.plan_sha256});
+ const starts=()=>f.calls.filter(call=>call.route.endsWith('/start')).length;
+ f.scope.threadId='other-chat-sharing-project';
+ assert.equal(f.scope.projectId,original.projectId);
+ const panel=await f.controller.list(ref);
+ assert.deepEqual(panel.setups,[]);
+ assert.equal(panel.summaries.length,3);
+ const chat=await f.api.call('list_resource_tools',{resource_id},f.scope);
+ assert.equal(chat.setups.length,3);
+ assert.deepEqual(chat.tools.map(tool=>tool.id),['installed-example']);
+ for(const result of [panel,chat]){
+  const serialized=JSON.stringify(result);
+  for(const secret of [unowned.id,owned.id,'confidential.xyz','plan_sha256'])assert(!serialized.includes(secret));
+ }
+ for(const row of [unowned,owned]){
+  await assert.rejects(f.controller.status(read(row)),/owns this tool setup/);
+  await assert.rejects(f.controller.start(start(row)),/owns this tool setup/);
+  await assert.rejects(f.api.call('read_resource_tool_setup',read(row),f.scope),/another conversation/);
+  await assert.rejects(f.api.call('start_resource_tool_setup',start(row),f.scope),/another conversation/);
+ }
+ assert.equal(starts(),0);assert.equal(desktopApprovals,0);assert.equal(chatApprovals,0);
+ f.scope.threadId=original.threadId;
+ assert.deepEqual((await f.controller.list(ref)).setups.map(row=>row.id),[owned.id]);
+ await assert.rejects(f.controller.status(read(unowned)),/owns this tool setup/);
+ await assert.rejects(f.api.call('read_resource_tool_setup',read(unowned),f.scope),/another conversation/);
+ assert.equal((await f.controller.status(read(owned))).id,owned.id);
+ assert.equal((await f.api.call('read_resource_tool_setup',read(owned),f.scope)).id,owned.id);
+ assert.equal((await f.api.call('start_resource_tool_setup',start(owned),f.scope)).status,'acquiring');
+ assert.equal(starts(),1);assert.equal(chatApprovals,1);
+});
+
 test('a lost setup start reply carries its original IDs and is reconciled without replay',async t=>{
  const f=await fixture(t,{requestApproval:async()=>true,startError:Error('lost response')});
  const row=f.setup();row.manifest.test={max_seconds:5};
+ row.conversation_owner=toolSetupOwner(f.scope);
  const keys={resource_id:f.ref().resource_id,setup_id:row.id};
  await assert.rejects(f.api.call('start_resource_tool_setup',{...keys,revision:row.revision,plan_sha256:row.plan_sha256},f.scope),error=>{
   const failure=JSON.parse(toolFailure(error,{toolName:'start_resource_tool_setup'}).content[0].text);
@@ -494,6 +540,7 @@ test('resource setup fences a changed confirmation and reserves only accepted ex
  let f,accept=false,move=false;
  f=await fixture(t,{confirm:async()=>{if(move)f.moveContext();return accept;}});
  const setup=f.setup();
+ setup.conversation_owner=toolSetupOwner(f.scope);
  const ref={...f.ref(),setup_id:setup.id,revision:setup.revision,plan_sha256:setup.plan_sha256};
  assert.deepEqual(await f.controller.start(ref),{...setup,resource_id:ref.resource_id,cancelled:true});
  assert.equal(f.calls.some(call=>call.route.endsWith('/start')),false);
@@ -512,6 +559,7 @@ test('desktop download failure exposes file selection only after trying the pinn
  const attempts=[];
  const f=await fixture(t,{withRelease:async source=>{attempts.push(source);throw Error('network failure');}});
  const row=f.setup('desktop_fallback');
+ row.conversation_owner=toolSetupOwner(f.scope);
  row.supply='package';
  await f.controller.status({...f.ref(),setup_id:row.id});
  assert.equal(row.status,'desktop_fallback');
@@ -524,6 +572,7 @@ test('desktop download failure exposes file selection only after trying the pinn
 test('active worker execution skill reads back in the exact acquired resource library',async t=>{
  const f=await fixture(t);
  const active=f.setup('active');
+ active.conversation_owner=toolSetupOwner(f.scope);
  const saved=await f.controller.status({...f.ref(),setup_id:active.id});
  assert.equal(saved.skill.status,'saved');
  assert.equal(saved.skill.body,f.expectedSkill.body);

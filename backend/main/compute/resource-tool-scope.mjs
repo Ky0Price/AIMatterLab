@@ -103,13 +103,14 @@ export async function readSetupOwnerScope(selected,id){
 
 export async function ownsResourceSetup(selected,scope,row,legacyProject){
  if(!row||row.workspace_id!==selected.registration.workspaceId)return false;
- if(row.conversation_owner&&row.conversation_owner!==toolSetupOwner(scope))return false;
+ const owner=toolSetupOwner(scope);
+ if(row.conversation_owner&&row.conversation_owner!==owner)return false;
  const id=row.target?.project_id;
- if(legacyProject&&id===legacyProject&&!id.startsWith('workflow-scope-'))return true;
- if(typeof id!=='string'||!id.startsWith('workflow-scope-'))return false;
+ if(typeof id!=='string')return false;
+ if(!id.startsWith('workflow-scope-'))return id===legacyProject&&row.conversation_owner===owner;
  const record=await readSetupOwnerScope(selected,id);
  const context=record?.conversation_scope;
- return record?.id===id&&context?.workflow==='resource-tool'&&context.owner===toolSetupOwner(scope)&&
+ return record?.id===id&&context?.workflow==='resource-tool'&&context.owner===owner&&
   context.resourceId===selected.ref.resource_id&&context.workspaceId===row.workspace_id&&
   context.resource===digest(selected.origin.binding)&&context.target==='cluster'&&context.targetId===row.target.cluster_id;
 }

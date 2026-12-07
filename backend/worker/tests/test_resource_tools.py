@@ -439,6 +439,35 @@ printf '%s;fixture\\n' "$$"
         self.assertTrue(timeout['truncated'])
         self.assertEqual(self.submission_count(),0)
 
+    def test_discovery_reports_oversized_scripts_only_when_supported_by_evidence(self):
+        from studio_worker.tools import resource_tool_sources as sources
+        scripts = self.root/'oversized-scripts'
+        scripts.mkdir()
+        (scripts/'ordinary-data').write_bytes(b'data\n'*sources.MAX_SCRIPT)
+        (scripts/'binary').write_bytes(b'#!/bin/sh\n\0'+b'x'*sources.MAX_SCRIPT)
+        (scripts/'keep.sh').write_text('#!/bin/sh\necho keep\n')
+        oversized = (
+            ('run.sh', b'#!/bin/sh\n#SBATCH --time=1\n'),
+            ('run', b'#!/bin/sh\n#SBATCH --time=1\n'),
+            ('slurm', b'  #SBATCH --time=1\n'),
+            ('lsf', b'  #BSUB -W 1\n'),
+            ('shebang', b'#!/bin/sh\n'),
+        )
+        def review():
+            result = self.call('discover',{**self.source,'directory':str(scripts)})
+            self.assertEqual([Path(row['path']).name for row in result['candidates']], ['keep.sh'])
+            return result
+        self.assertFalse(review()['truncated'])
+        for name, header in oversized:
+            with self.subTest(name=name):
+                path = scripts/name
+                path.write_bytes(header+b'#'*(sources.MAX_SCRIPT-len(header)-1)+'é\n'.encode())
+                result = review()
+                self.assertTrue(result['truncated'])
+                self.assertEqual(result['limits_reached'], ['script_size'])
+                path.unlink()
+        self.assertEqual(self.submission_count(),0)
+
     def test_reused_tests_keep_the_original_output_digest_even_if_replacements_pass(self):
         script = self.root/'evidence-source.sh'
         script.write_bytes(self.script)

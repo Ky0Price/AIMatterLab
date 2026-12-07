@@ -336,9 +336,9 @@ export function createResourceToolController({resources,workspaces,skills,develo
    const active=current(), guard=()=>{if(current()!==active)throw Error('Tool setup review context changed');};
    const selected=target(ref,guard);
    const row=await browse(selected,ref.setup_id,{publishSkill:false});
+   await checkDesktopSetupOwner(selected,row);
    if(row.status!=='planned'||row.revision!==ref.revision||row.plan_sha256!==ref.plan_sha256||
       row.workspace_id!==selected.registration.workspaceId)throw Error('The reviewed setup changed. Open its current plan');
-   await checkDesktopSetupOwner(selected,row);
    let paid_review=await resourceToolPaidReview(selected,row),billingCheck;
    if(paid_review&&resources.billing){
     const info=await authorizeTestBilling(currentConversation(),selected,{manifest:row.manifest,...row.target},paid_review,
@@ -362,8 +362,8 @@ export function createResourceToolController({resources,workspaces,skills,develo
    const active=current();
    const selected=target(ref,()=>{if(current()!==active)throw Error('Tool setup context changed');});
    const row=await browse(selected,ref.setup_id,{publishSkill:false});
-   if(row.status!=='needs_file'||row.revision!==ref.revision)throw Error('Refresh the release request before selecting a file');
    await checkDesktopSetupOwner(selected,row);
+   if(row.status!=='needs_file'||row.revision!==ref.revision)throw Error('Refresh the release request before selecting a file');
    const file=await chooseFile(event);
    selected.check();
    if(!file)return {...row,cancelled:true};
@@ -602,9 +602,12 @@ export function createResourceToolController({resources,workspaces,skills,develo
   if(name===managedComputeSetupNames.read||name===managedComputeSetupNames.start){
    fields(args,['resource_id','setup_id',...writing?['revision','plan_sha256']:[]]);
    const result=await browse(selected,args.setup_id,{publishSkill:false});
+   const newExecution=result.target.project_id.startsWith('workflow-scope-');
+   if(!newExecution&&!await ownsResourceSetup(selected,scope,result,scope.projectId))
+    throw Error('This setup belongs to another conversation or execution scope');
    let project_id;
    if(writing){
-    selected=await resolveSkills(scope,args.resource_id,'service',turn,{newExecution:result.target.project_id.startsWith('workflow-scope-'),targetId:result.target.queue_target_id,clusterId:result.target.cluster_id});
+    selected=await resolveSkills(scope,args.resource_id,'service',turn,{newExecution,targetId:result.target.queue_target_id,clusterId:result.target.cluster_id});
     project_id=selected.legacyProject;
    }else if(scope.projectId&&result.target.project_id===scope.projectId){
     const verified=await resolveSkills(scope,args.resource_id,'service');
