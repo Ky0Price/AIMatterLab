@@ -4,7 +4,7 @@ This recipe describes a file handoff between a pyGAS producer and a registered `
 
 ## Resolve actual inputs
 
-Read `describe_engine` for `pygas.build` and `gpumd.sampling`, the current workflow, project authorization, and registered environment. Keep the selected versions and explicit artifact format. Record the registered executable and actual prepared input identities; do not silently select another binary, engine checkout or model.
+Read `describe_engine` for `pygas.build` and `gpumd.sampling`, the current workflow, current conversation authorization, and registered environment. Keep the selected versions and explicit artifact format. Record the registered executable and actual prepared input identities; do not silently select another binary, engine checkout or model.
 
 Use the user's structure and fixed NEP potential with their intended species and units. The paired bias manifest, CV dimensions, atom indices, PBC convention and cutoff must describe the actual serialized artifact and structure. An existing artifact can be inspected and used directly. If the workflow calls for building one, save the pyGAS composition and real build script, execute its `pygas.build` attempt in the authorized producer environment, and read the returned artifact and manifest. Keep the failed build attempt when a repair is needed.
 
@@ -14,7 +14,7 @@ The native input set normally includes `run.in`, `model.xyz`, `GAScfg.yaml`, the
 
 Record these dependencies in the same conversation-owned workflow. Copy/adopt the artifact through the existing project-scoped artifact path when crossing producer and consumer input roots, retaining the source run and hash. A model file produced in one environment is not a shared Python dependency installation in another.
 
-Prepare a new immutable attempt. Scientific review can remain `not_run` or contain findings. The submit path independently checks project permission, actual snapshots and the serialized artifact against the target. An explicit `.pt2` failure stays an AOTI failure; do not substitute `.pt` or another backend.
+Prepare a new immutable attempt. Scientific review can remain `not_run` or contain findings. The submit path independently checks current conversation permission, actual snapshots and the serialized artifact against the target. An explicit `.pt2` failure stays an AOTI failure; do not substitute `.pt` or another backend.
 
 ## Run, inspect and repair
 

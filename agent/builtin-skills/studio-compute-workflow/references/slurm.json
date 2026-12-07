@@ -186,8 +186,8 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/workspace/roadmap_cluster.py",
-        "sha256": "d8bd7376d3335093acff0c7934ad59e7f5037d0fcb42c706d69620f6f2ba98bb",
-        "bytes": 12587,
+        "sha256": "6ce9ca547eae2430e07f7fb74ae656b1657c8438a7cebe8563a2b69f8f2431bb",
+        "bytes": 12381,
         "observed_source": "development working tree, identified by whole-file SHA-256",
         "role": "confirmed_roadmap_scheduler_target",
         "line_ranges": [
