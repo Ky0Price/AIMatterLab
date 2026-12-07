@@ -8,7 +8,7 @@ import {toolActivity} from '../../frontend/features/conversations/tool-activity.
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {EventEmitter} from 'node:events';import {PassThrough} from 'node:stream';
-import {DshBridge,dshLegacyContext,dshPublicItemId,normalizeDshPublicTurns} from '../../agent/providers/dsh.mjs';
+import {DshBridge,dshLegacyContext,dshPublicItemId,dshPublicThread,normalizeDshPublicTurns} from '../../agent/providers/dsh.mjs';
 import {DSH_QUESTION_TOOL,dshToolAllowed,checkDshInventory} from '../../agent/providers/dsh-policy.mjs';
 import {inventoryDigest,prepareManifestWorkflow,readTurnInputManifest,withTurnInputManifest} from '../../agent/sessions/turn-input-manifest.mjs';
 import {dshRuntime,prepareDshProfile,scopedDshWorker} from '../../desktop/platform/dsh-runtime.mjs';
@@ -302,6 +302,35 @@ test('official DSH classifies a lost submission receipt and only the original wo
  read(run);
  assert.equal(f.events.findLast(e=>e.method==='studio/toolReceipt').params.item.originalRun.jobId,'314');
  assert.equal(writes,1);assert.equal(f.count,1);
+});
+
+test('only an observed original local submission leaves the DSH card confirmed without a scheduler job ID',()=>{
+ const ledger=catalog(),attempts=createComputeSubmitAttempts({catalog:ledger});
+ const scope={provider:'deepseek',projectId:'project',threadId:'local-chat'};
+ const ref={kind:'run',runId:'local-run',sourceId:'local-source',resourceId:'wsl:local'};
+ const toolCallId=dshToolCallId('native-chat',1,0,'pending-tool');
+ const turn={id:'turn-1',status:'completed',items:[{id:'pending-tool',type:'mcpToolCall',tool:'submit_compute_run',
+  status:'unknown',recoveryCode:'TOOL_OUTCOME_UNKNOWN',toolCallId,arguments:{run_id:ref.runId,resource_id:ref.resourceId}}]};
+ const thread={id:scope.threadId,turns:[turn]};
+ const dispatch=attempts.begin(scope,ref,'request-1',toolCallId,turn.id);
+ attempts.finish(dispatch);
+ const card=()=>dshPublicThread(thread,scope.provider,ledger).turns[0].items[0];
+ const observe=status=>{
+  const response={status:200,data:{jsonrpc:'2.0',id:'read',result:{content:[{type:'text',text:JSON.stringify({
+   id:ref.runId,project_id:scope.projectId,status
+  })}]}}};
+  attempts.captureRead(scope,ref)(response,'read');
+ };
+ observe('ready');
+ assert.equal(toolActivity(card()).state,'unknown');
+ observe('running');
+ const finished=card();
+ assert.equal(toolActivity(finished).state,'submitted');
+ assert.equal(finished.originalRun.runStatus,'running');
+ assert.equal(finished.originalRun.jobId,undefined);
+ assert.equal(toolActivity({...finished,originalRun:{...finished.originalRun,runStatus:undefined}}).state,'unknown');
+ assert.equal(toolActivity(card()).summary,'原作业服务已确认提交');
+ assert.equal(thread.turns[0].items[0].status,'unknown');
 });
 
 test('official recovery distinguishes an unstarted proposal from a started call without trusting tool prose',async()=>{

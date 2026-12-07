@@ -2,6 +2,85 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 export async function frontendDshHistoryCases({check,out}){
+ await check('chat-recovered-original-run-retries-and-shows-confirmed-local-submission',async page=>{
+  const attemptId='c267a640-76d4-45e6-ae39-650af1fcb1cd',id='recovered-submit-'+attemptId;
+  await page.evaluate(async({id,attemptId})=>{
+   const f=window.__test,invoke=window.studio.invoke;
+   const chat={id:'deepseek:replacement',provider:'deepseek',threadId:'replacement',name:'Recovered chat',projectId:'project',taskId:null};
+   const originalRun={runId:'local-run',resourceId:'wsl:local',kind:'run',projectId:'project',sourceId:'local-source',attemptId};
+   f.recovered={reads:[],errors:[],opened:[],checked:false};
+   f.settings.agentProvider='deepseek';window.studio.conversationHistory=true;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='conversation.history.page')return {conversation:chat,turns:[],before:null,atLatest:true,bookmarks:[],recoveredSubmissions:[{
+     id,type:'mcpToolCall',tool:'submit_compute_run',recoveredSubmission:true,status:f.recovered.checked?'submitted':'unknown',
+     originalRun:{...originalRun,...f.recovered.checked?{runStatus:'running'}:{}}
+    }]};
+    if(method==='compute.managed.observeToolRun'){
+     f.recovered.reads.push(data);
+     if(f.recovered.reads.length===1)throw Error('Original worker temporarily unavailable');
+     f.recovered.checked=true;
+     return {state:'observed',runStatus:'running',observedSourceId:originalRun.sourceId};
+    }
+    return invoke(method,data);
+   };
+   f.renderRecovered=()=>window.renderTest('Agent',{width:620,planningMode:false,onPlanningModeChange(){},context:'{}',
+    onError:error=>f.recovered.errors.push(error.message),selectedLocalConversation:chat,sessionSelection:{nonce:1,conversation:chat},
+    onOpenOriginalRun:(runId,_ref,sourceId)=>f.recovered.opened.push({runId,sourceId})});
+   return f.renderRecovered();
+  },{id,attemptId});
+  const card=page.locator('[data-message-id="'+id+'"]'), group=page.getByTestId('tool-group');
+  const read=page.getByTestId('agent-open-original-run');
+  await card.getByText('提交结果待核对',{exact:true}).waitFor();
+  await read.click();
+  await page.waitForFunction(()=>window.__test.recovered.errors.length===1);
+  await card.getByText('提交结果待核对',{exact:true}).waitFor();
+  await read.click();
+  await page.waitForFunction(()=>window.__test.recovered.opened.length===1);
+  if(!(await group.evaluate(node=>node.open)))await group.locator('summary').first().click();
+  await card.getByText('原作业服务已确认提交',{exact:true}).waitFor();
+  assert.equal(await card.getByText('调度作业号',{exact:true}).count(),0);
+  const observed=await page.evaluate(()=>window.__test.recovered);
+  assert.deepEqual(observed.reads,[{attemptId},{attemptId}]);
+  assert.deepEqual(observed.opened,[{runId:'local-run',sourceId:'local-source'}]);
+  await page.evaluate(async()=>{window.testRoot.render(null);await new Promise(resolve=>requestAnimationFrame(resolve));return window.__test.renderRecovered();});
+  await group.waitFor();if(!(await group.evaluate(node=>node.open)))await group.locator('summary').first().click();
+  await card.getByText('原作业服务已确认提交',{exact:true}).waitFor();
+  await page.screenshot({path:path.join(out,'recovered-original-local-submission.png')});
+ });
+ await check('chat-stored-tool-receipt-and-detail-survive-late-start',async page=>{
+  const item={id:'same-tool',type:'mcpToolCall',tool:'describe_engine',status:'completed'};
+  const threadId='stored-receipt',turnId='stored-receipt-turn';
+  await page.evaluate(async({item,threadId,turnId})=>{
+   const f=window.__test,invoke=window.studio.invoke;
+   const chat={id:'deepseek:'+threadId,provider:'deepseek',threadId,name:'Stored tool receipt',projectId:null,taskId:null};
+   f.lateTool={detail:[]};f.settings.agentProvider='deepseek';window.studio.conversationHistory=true;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='conversation.history.page')return {conversation:chat,before:null,atLatest:true,bookmarks:[],turns:[{
+     id:turnId,status:'completed',items:[{...item,studioDetail:true}]
+    }]};
+    if(method==='conversation.history.detail'){
+     f.lateTool.detail.push(data);
+     return {...item,result:{content:[{type:'text',text:'Completed engine description'}]}};
+    }
+    return invoke(method,data);
+   };
+   return window.renderTest('Agent',{width:620,planningMode:false,onPlanningModeChange(){},context:'{}',onError(){},
+    selectedLocalConversation:chat,sessionSelection:{nonce:1,conversation:chat}});
+  },{item,threadId,turnId});
+  const group=page.getByTestId('tool-group');
+  await group.getByText('已完成 1',{exact:true}).waitFor();
+  await group.locator('summary').first().click();
+  await page.evaluate(async({item,threadId,turnId})=>{
+   const event={provider:'deepseek',method:'item/started',params:{threadId,turnId,item:{...item,status:'inProgress'}}};
+   for(const callback of window.__test.events)callback(event);
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  },{item,threadId,turnId});
+  const card=page.locator('[data-message-id="'+item.id+'"]');
+  await card.getByText('已完成',{exact:true}).waitFor();
+  await card.getByText('查看工具详情',{exact:true}).click();
+  await card.getByText(/Completed engine description/).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.__test.lateTool.detail),[{conversationId:'deepseek:'+threadId,turnId,itemId:item.id}]);
+ });
  await check('dsh-tool-receipts-live-and-restored',async page=>{
   const threadId='receipt-thread',turnId='receipt-turn',tool='submit_compute_run';
   const originalRun={runId:'run-one',resourceId:'ssh:A',kind:'cluster-run',projectId:'fixture-project',sourceId:'original-source',attemptId:'submit-one',toolCallId:'dsh-call-'+'1'.repeat(64)};

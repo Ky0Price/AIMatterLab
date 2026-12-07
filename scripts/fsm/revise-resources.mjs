@@ -200,7 +200,7 @@ export function reviseResources(graph) {
   const recoveryReview='term.workspace.serviceReview',recoveryUnknown='term.workspace.serviceUnknown',recoveryAmbiguous='term.workspace.serviceAmbiguous';
   addVariant('term.workspace.review',recoveryReview,'原工作区与作业服务核对','当前账号、远端工作区与本次发现的服务状态。','修改或重读原目录。若需确认工作区，需明确点击。',discoveryView);
   addVariant('term.workspace.review',recoveryUnknown,'原服务身份待核对','目录或服务身份暂时无法核对，显示远端回传的可用原因。','核对账号、路径和访问权限后，重读同一来源。',discoveryView);
-  addVariant('term.workspace.review',recoveryAmbiguous,'有多个可能的原服务','已发现多个候选，无法唯一确认原服务。','核对原工作区路径后再读，保留现有登录和作业。',discoveryView);
+  addVariant('term.workspace.review',recoveryAmbiguous,'此工作区的旧服务归属待核对','选定的物理目录有待核实的旧登记。','核对原工作区路径后再读，保留现有登录和作业。',discoveryView);
   for(const from of ['ops.resources.detail','ops.chooser.service']){
     add(from,'term.workspace.previewing','核对原工作区与作业服务','nav','当前入口已有已核验的原 SSH 登录，可审阅原工作区及服务。',
       '打开置顶的只读核对窗口，仅向该连接、档案和版本读取工作区。已有接管回执时可按需查看旧记录。',recoveryEntry,[discoveryRead]);
@@ -210,7 +210,7 @@ export function reviseResources(graph) {
   for(const [to,when,gain] of [
     [recoveryReview,'探测明确报告原服务在线、已离线或目录中没有原服务。','显示实际发现结果、原账号与工作区。'],
     [recoveryUnknown,'原工作区探测未能核对服务目录、访问条件或身份。','显示核对原因并允许重读；保留现有服务登记与作业。'],
-    [recoveryAmbiguous,'已认证原工作区探测报告存在多个可能的服务。','显示歧义和恢复操作，等待核对原来源。']
+    [recoveryAmbiguous,'已认证连接在选定目录发现归属有待核实的旧服务。','显示歧义和恢复操作，等待核对原来源。']
   ]){
     add('term.workspace.previewing',to,'读取原工作区与服务返回','auto',when,gain,discoveryView,[discoveryRead,inspectDiscovery]);
     add(to,'term.workspace.previewing','重新核对','action','原连接仍有效且没有在途核对，用户明确请求重读。',
@@ -545,6 +545,17 @@ export function reviseResources(graph) {
   // Remap baseline receipts for rows replaced or split by the current controls.
   const results = marker => source('features/cluster/ClusterResults.tsx', marker);
   const clusterRun = marker => source('features/cluster/ClusterRunPage.tsx', marker);
+  const clusterDetails=owner.get('ops.clusterRun');
+  const validationView='计算节点检查与科学验证按回执分别显示，有限差分有明确结果时单独显示。旧回执只有节点检查成败时，科学验证显示未记录。节点检查的失败原因仍可读。';
+  variant('ops.clusterRun').see+='。'+validationView;
+  clusterDetails.see+='。'+validationView;
+  const validationReceipt=clusterRun("t('科学验证')");
+  for(const edge of clusterDetails.edges.filter(edge=>['原记录读取成功','状态和日志读取'].includes(edge.button))){
+    for(const entry of edge.cases.filter(entry=>entry.toVariant==='ops.clusterRun')){
+      entry.gain+='。按原作业回执更新计算节点检查、科学验证和已记录的有限差分状态。';
+      entry.otherSources=[...entry.otherSources??[],validationReceipt];
+    }
+  }
   const unconfirmed='ops.clusterRun.submissionUnconfirmed';
   const unconfirmedNotice=clusterRun('data-testid="cluster-submission-unconfirmed"');
   const submissionGuard=clusterRun('const canContinue=()=>current()');

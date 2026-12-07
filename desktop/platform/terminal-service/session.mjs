@@ -2,7 +2,7 @@
 import path from 'node:path';
 import {checkedSshLocations} from './ssh-service-locations.mjs';
 import {createHash,randomUUID,randomBytes} from 'node:crypto';
-import {gzipSync} from 'node:zlib';
+import {deflateSync,gzipSync} from 'node:zlib';
 import {deltaBundle} from './worker-delta.mjs';
 import {decodeGzipResponse} from './response-codec.mjs';
 import {isRunObservationRequest,runObservationRequestPrefix} from './run-observation-request.mjs';
@@ -14,7 +14,7 @@ function validateUpdateReview({updateReview:proof,payload,transport,reuseOnly}){
     !/^[a-f0-9]{20}$/.test(proof.source_runtime_id)||!/^[a-f0-9]{20}$/.test(proof.target_runtime_id)||
     !/^[a-f0-9]{64}$/.test(proof.fingerprint)||typeof proof.source_root!=='string'||proof.source_root.length>4096||
     !proof.source_root.startsWith('/')||path.posix.normalize(proof.source_root)!==proof.source_root||
-    /[\x00-\x1f\x7f]/.test(proof.source_root)||path.posix.basename(proof.source_root)!==payload.profile_id)fail('invalid_request');
+    /[\x00-\x1f\x7f]/.test(proof.source_root)||(payload.workspace_root===undefined ? path.posix.basename(proof.source_root)!==payload.profile_id : proof.source_root!==payload.workspace_root+'/.aimatterlab/job-service'))fail('invalid_request');
 }
 export class TerminalFault extends Error{constructor(code,status=400){super(code);this.code=code;this.status=status;}}
 // The bundled node-pty ConPTY DLL waits for a final console byte to drain its
@@ -333,6 +333,7 @@ function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,a
   if(request.bootstrap.updateReview!==undefined)validateUpdateReview(request.bootstrap);
   if(cancelledStarts.has(request.requestId))fail('service_start_cancelled',409);
   const {source,payload,transport,serviceEnvironment,reuseOnly,startCached,updateReview}=request.bootstrap,v2=transport!==undefined;if(!bounded(source,v2?32768:16384)||!source.trim()||!object(payload)||reuseOnly!==undefined&&typeof reuseOnly!=='boolean'||reuseOnly&&!v2||startCached!==undefined&&typeof startCached!=='boolean'||startCached&&!reuseOnly)fail('invalid_request');let environment;try{environment=validateServiceEnvironment(serviceEnvironment);}catch{fail('invalid_request');}if(environment&&!v2)fail('invalid_request');let install;try{install=Buffer.from(JSON.stringify(payload));}catch{fail('invalid_request');}if(install.length>MAX_INSTALL)fail('request_too_large',413);
+  if(payload.workspace_root!==undefined&&(!bounded(payload.workspace_root,4096)||!payload.workspace_root.startsWith('/')||payload.workspace_root.endsWith('/')||path.posix.normalize(payload.workspace_root)!==payload.workspace_root||/[\x00-\x1f\x7f]/.test(payload.workspace_root)))fail('invalid_request');
   let transportBytes,workerPacked,hello,launcher=source;
   if(v2){
    exact(transport,['source','sha256']);if(!bounded(transport.source,128*1024)||!transport.source||!/^[a-f0-9]{64}$/.test(transport.sha256)||hash(Buffer.from(transport.source))!==transport.sha256)fail('invalid_request');
@@ -345,8 +346,8 @@ function createServiceLane({terminal,kind,epoch,reserve,prepareRelease,release,a
    }
    const workerManifest=cacheOnly?(payload.runtime_manifest_sha256??null):manifest.digest('hex');if(!cacheOnly&&workerManifest.slice(0,20)!==payload.expected_runtime_id)fail('invalid_request');
    transportBytes=Buffer.from(transport.source);workerPacked=gzipSync(install,{level:6});if(workerPacked.length>8*1024*1024)fail('request_too_large',413);
-   hello={schema_version:2,profile_id:payload.profile_id,port:payload.port,expected_runtime_id:payload.expected_runtime_id,worker_manifest_sha256:workerManifest,transport_sha256:transport.sha256,transport_size:transportBytes.length,worker_gzip_size:workerPacked.length,worker_gzip_sha256:hash(workerPacked),worker_size:install.length,worker_sha256:hash(install),...updateReview?{update_review:updateReview}:{},...reuseOnly?{reuse_only:true,...cacheOnly?{cache_only:true}:{},...startCached?{start_cached:true}:{}}:{}};
-   launcher='import base64,gzip;exec(compile(gzip.decompress(base64.b64decode("'+gzipSync(Buffer.from(source),{level:6}).toString('base64')+'")),"<studio-service-bootstrap>","exec"))';
+   hello={schema_version:2,profile_id:payload.profile_id,...payload.workspace_root!==undefined?{workspace_root:payload.workspace_root}:{},port:payload.port,expected_runtime_id:payload.expected_runtime_id,worker_manifest_sha256:workerManifest,transport_sha256:transport.sha256,transport_size:transportBytes.length,worker_gzip_size:workerPacked.length,worker_gzip_sha256:hash(workerPacked),worker_size:install.length,worker_sha256:hash(install),...updateReview?{update_review:updateReview}:{},...reuseOnly?{reuse_only:true,...cacheOnly?{cache_only:true}:{},...startCached?{start_cached:true}:{}}:{}};
+   launcher='import base64,zlib;exec(zlib.decompress(base64.b64decode("'+deflateSync(Buffer.from(source),{level:9}).toString('base64')+'")))';
    if(Buffer.byteLength('python3 -I -u -c '+shellQuote(launcher)+' '+shellQuote('0'.repeat(64))+'\r')>=4096||/[^\x20-\x7e]/.test(launcher))fail('invalid_request');
   }
   const digest=createHash('sha256').update(source).update(install).update(transport?.sha256||'').update(JSON.stringify(environment??null)).update(String(reuseOnly===true)).update(String(startCached===true)).update(JSON.stringify(updateReview??null)).digest('hex'),previous=starts.get(request.requestId);if(previous){if(previous.digest!==digest)fail('request_changed',409);return previous.promise;}

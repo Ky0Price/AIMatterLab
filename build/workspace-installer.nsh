@@ -16,6 +16,10 @@ LangString WorkspaceCheckRunning 2052 "正在检查应用文件是否仍在使�
 LangString WorkspaceCheckRunning 1033 "Checking whether application files are in use…"
 LangString WorkspaceFiles 2052 "正在替换旧版程序，解压并写入应用文件…"
 LangString WorkspaceFiles 1033 "Replacing the program and extracting application files…"
+LangString WorkspaceVerify 2052 "正在逐项核对已写入的程序文件…"
+LangString WorkspaceVerify 1033 "Checking the installed program files…"
+LangString WorkspaceExtractError 2052 "无法完整解压程序文件"
+LangString WorkspaceExtractError 1033 "Could not extract all application files"
 LangString WorkspaceRegister 2052 "正在登记 Windows 应用和快捷方式…"
 LangString WorkspaceRegister 1033 "Registering the Windows application and shortcuts…"
 LangString WorkspaceGuide 2052 "正在核对工作区指南…"
@@ -31,6 +35,23 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
   Var workspaceRestartDir
   !include "${PROJECT_DIR}\.studio\installer\${VERSION}-worker-compatibility.nsh"
 
+  !ifndef APP_64
+    !error "The workspace installer requires an embedded x64 application archive."
+  !endif
+  !ifdef APP_32 | APP_ARM64 | APP_BUILD_DIR | APP_PACKAGE_URL | ZIP_COMPRESSION
+    !error "The workspace installer requires a single embedded x64 7z archive."
+  !endif
+
+  ; Read the final archive, after electron-builder has edited and signed the payload.
+  !tempfile AIMLAB_PAYLOAD_SIZES
+  !tempfile AIMLAB_NSIS_INPUTS
+  !system 'node "${PROJECT_DIR}\scripts\prepare-workspace-nsis.mjs" "${PROJECT_DIR}" "${VERSION}" "${APP_64}" "${AIMLAB_PAYLOAD_SIZES}" "${AIMLAB_NSIS_INPUTS}"' = 0
+  !include "${AIMLAB_NSIS_INPUTS}"
+  !delfile "${AIMLAB_NSIS_INPUTS}"
+  !undef AIMLAB_NSIS_INPUTS
+
+  !addincludedir "${AIMLAB_BUILDER_TEMPLATES}"
+
   !macro confirmWorkerCompatibility
     !ifdef STUDIO_WORKER_COMPATIBILITY_NOTICE
       MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$(WorkerCompatibility)" IDOK +3
@@ -44,6 +65,9 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
 !macro customHeader
   !ifndef BUILD_UNINSTALLER
     ShowInstDetails show
+    ; The builder has already loaded its common, multi-user and assisted UI
+    ; includes. Override the extraction include when installSection is loaded.
+    !cd "${BUILD_RESOURCES_DIR}"
   !endif
 !macroend
 
@@ -72,13 +96,21 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
   InitPluginsDir
   File /oname=$PLUGINSDIR\workspace-files.ps1 "${BUILD_RESOURCES_DIR}\workspace-files.ps1"
   File /oname=$PLUGINSDIR\workspace-program.files "${PROJECT_DIR}\.studio\installer\${VERSION}-win.files"
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\workspace-files.ps1" -Mode ${MODE} -Workspace "$INSTDIR" -Manifest "$PLUGINSDIR\workspace-program.files"'
+  !if "${MODE}" == "Verify"
+    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\workspace-files.ps1" -Mode ${MODE} -Workspace "$INSTDIR" -Manifest "$PLUGINSDIR\workspace-program.files" -PayloadSizes "$PLUGINSDIR\workspace-payload.sizes"'
+  !else
+    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\workspace-files.ps1" -Mode ${MODE} -Workspace "$INSTDIR" -Manifest "$PLUGINSDIR\workspace-program.files"'
+  !endif
   Pop $0
   Pop $1
   ${If} $0 != "0"
     MessageBox MB_OK|MB_ICONSTOP "$(WorkspaceError)$\r$\n$1" /SD IDOK
     SetErrorLevel 1
-    Abort
+    !if "${MODE}" == "Verify"
+      Quit
+    !else
+      Abort
+    !endif
   ${EndIf}
 !macroend
 
@@ -189,10 +221,6 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
   !insertmacro MUI_PAGE_FINISH
 !macroend
 
-!macro customFiles_x64
-  DetailPrint "$(WorkspaceRegister)"
-!macroend
-
 !macro workspaceInstallerSize FILE OUT
   StrCpy ${OUT} ""
   ClearErrors
@@ -208,6 +236,9 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
 !macroend
 
 !macro customInstall
+  !ifndef AIMLAB_USED_WORKSPACE_EXTRACTION
+    !error "The workspace extraction include did not run."
+  !endif
   DetailPrint "$(WorkspaceGuide)"
   File /oname=$PLUGINSDIR\workspace-guide.md "${PROJECT_DIR}\installation\workspace-guide.md"
   ; Seed a local directory guide on fresh install. Runtime instructions come from app.asar.

@@ -1,3 +1,4 @@
+import {commandStages,commandTimeoutMs,commandCaptureLimit} from '../../contracts/compute/ssh-command-receipt.mjs';
 const checkSshLogin=['connection_unconfirmed','Check the original saved SSH connection. Resume a pending login and have the user handle prompts in its private terminal. Wait for verified hosting before acquiring a capability.'];
 const checkSshControl=['connection_unconfirmed','The control check did not complete. Refresh the original saved SSH resource and job service. If the resource shows a verified login, retry the read on that connection. Resume a pending login only when its private terminal shows an authentication prompt. For an unconfirmed write, reconcile the original setup or job first.'];
 const managedRecovery=new Map([
@@ -53,6 +54,8 @@ export function toolFailure(error,{dispatched=false,toolName}={}){
  else if(error?.operationNotStarted===true)dispatched=false;
  else if(error?.terminalCleanup==='unconfirmed'||message==='ssh_command_outcome_unconfirmed')dispatched=true;
  const readOnly=error?.readOnlyOperation===true;
+ const commandStage=toolName==='run_compute_command'?commandStages.get(message):undefined;
+ const commandRequest=toolName==='run_compute_command'&&typeof error?.commandRequestId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(error.commandRequestId)?{request_id:error.commandRequestId}:{};
  const original=typeof error?.originalRunId==='string'?{run_id:error.originalRunId}:{};
  if(typeof error?.originalSetupId==='string'&&typeof error.originalResourceId==='string'){
   original.setup_id=error.originalSetupId;original.resource_id=error.originalResourceId;
@@ -69,6 +72,9 @@ export function toolFailure(error,{dispatched=false,toolName}={}){
  if(toolName==='acquire_compute_resource'&&['ssh_channel_unavailable','ssh_channel_refused','ssh_shell_readiness_timeout','ssh_shell_interaction_required'].includes(message)){
   code='terminal_channel_unavailable';
   next_step='The private shell was not confirmed. Keep the original hosted SSH resource and inspect the actual lease state. For a queue check, use the same resource’s service-only path when the tool offers it. Preserve an unconfirmed attempt without replay. A channel failure alone calls for neither a new login nor a manual handoff. A service lease provides no shell.';
+ }else if(commandStage){
+  code=message==='ssh_workspace_unconfirmed'?'command_receipt_unconfirmed':message.slice(4);
+  next_step=dispatched?'Reconcile the original command using its request_id and inspect any existing effects before issuing another action.':'Check the original connection and command channel before dispatch.';
  }else if(toolName==='run_compute_command'&&['ssh_control_timeout','ssh_control_unavailable'].includes(message)){
   code='connection_unconfirmed';
   next_step=dispatched
@@ -100,7 +106,7 @@ export function toolFailure(error,{dispatched=false,toolName}={}){
   code='operation_unconfirmed';
   next_step='Use read_resource_tool_setup on the original resource_id and setup_id to reconcile this test before another start.';
  }
- return {content:[{type:'text',text:JSON.stringify({status:dispatched&&!readOnly?'unknown':code==='tool_error'?'failed':'blocked',code,message,next_step,...original,
+ return {content:[{type:'text',text:JSON.stringify({status:dispatched&&!readOnly?'unknown':code==='tool_error'?'failed':'blocked',code,message,next_step,...original,...commandRequest,...commandStage?{command_stage:commandStage}:{},...message==='ssh_command_timeout'?{timeout_ms:commandTimeoutMs}:{},...message==='ssh_command_output_limit'?{output_limit_bytes:commandCaptureLimit}:{},
   ...error?.projectObservationStage?{project_access_step:error.projectObservationStage}:{},
   ...error?.projectObservationHttpStatus?{project_access_http_status:error.projectObservationHttpStatus}:{},
   ...error?.serviceFailure?{service_failure:error.serviceFailure}:{},operation_state:dispatched?(readOnly?'read_started':'unconfirmed'):'not_started',automatic_retry:false})}],isError:true};

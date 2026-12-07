@@ -1254,6 +1254,36 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   const edits=await p.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.edit').map(call=>[call.data.id,call.data.changes.temperature]));
   assert.deepEqual(edits,[['shared-outbox-ui',320],['shared-outbox-ui',350]]);
  });
+ await check('workflow-overlapping-parameter-edits-save-the-last-object',async p=>{
+  await p.evaluate(()=>{
+   const test=window.__test, original=window.studio.invoke;
+   const fields=[['seed','integer'],['training.settings','object'],['training.settings.epochs','integer']]
+    .map(([key,type])=>({key,label:key,type,required:false,advanced:false}));
+   test.task={id:'overlapping-fields',name:'Training',parameters:{seed:1,training:{settings:{epochs:1}}},
+    steps:[{id:'settings',title:'Training settings',fields}],artifacts:[],updatedAt:1};
+   window.studio.invoke=async(method,data)=>{
+    if(method==='task.edit'&&!test.releaseFirstSave)await new Promise(resolve=>{test.releaseFirstSave=resolve;});
+    return original(method,data);
+   };
+   return window.renderTest('AgentTaskPage',{task:test.task,worker:false,onRefresh(){},onError:e=>{throw e;}});
+  });
+  await p.locator('.visual-step-heading').filter({hasText:'Training settings'}).click();
+  const field=key=>p.locator('[data-field="'+key+'"]');
+  await field('seed').locator('input').fill('7');
+  await p.waitForFunction(()=>!!window.__test.releaseFirstSave);
+  const parent=field('training.settings'), editor=parent.locator('textarea'), leaf=field('training.settings.epochs').locator('input');
+  await parent.locator('.advanced-parameters summary').click();
+  await editor.fill('{"epochs":2}');
+  await editor.press('Tab');
+  await leaf.fill('3');
+  await editor.fill('{"epochs":4}');
+  await editor.press('Tab');
+  assert.equal(await leaf.inputValue(),'4');
+  await p.evaluate(()=>window.__test.releaseFirstSave());
+  await p.waitForFunction(()=>localStorage.getItem('studio.pending.overlapping-fields')===null);
+  assert.equal(await p.evaluate(()=>window.__test.task.parameters.training.settings.epochs),4);
+  assert.equal(await leaf.inputValue(),'4');
+ });
  await check('workflow-offline-key-parameters-edit-current-draft-without-compute',async p=>{
   await p.evaluate(()=>{window.__test.task={id:'offline-key',workflowVersion:2,name:'Current workflow',parameters:{temperature:300,seed:1},steps:[{id:'md',title:'MD',fields:[{key:'temperature',label:'Temperature',type:'number',required:true,unit:'K'},{key:'seed',label:'Seed',type:'integer',required:false,advanced:true}]}],artifacts:[],updatedAt:1};return window.renderTest('AgentTaskPage',{worker:false,task:window.__test.task,onError:()=>{},onRefresh:()=>{},onReconnect:()=>{window.__test.reconnected=true;}});});
   await p.getByTestId('workflow-offline').waitFor();const summary=p.getByTestId('workflow-key-parameters');assert.match(await summary.innerText(),/300/);assert(!(await summary.innerText()).includes('Seed'));

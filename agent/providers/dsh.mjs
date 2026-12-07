@@ -3,7 +3,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {dshRuntime} from '../../desktop/platform/dsh-runtime.mjs';
 import {createJsonlFramer} from './jsonl-frames.mjs';
 import {DSH_CONTROL_METHOD,DSH_QUESTION_TOOL,dshToolCallId} from './dsh-policy.mjs';
-import {observedClusterJobId,toolAttemptNamespace,validDshToolCallId} from '../../contracts/compute/run-operation-receipt.mjs';
+import {submitAttemptToolReceipt,toolAttemptNamespace,validDshToolCallId} from '../../contracts/compute/run-operation-receipt.mjs';
 import {inventoryDigest,observeAdapterInput,observeAdapterPromise,trackNormalizedTurnInputs} from '../sessions/turn-input-manifest.mjs';
 import {DEEPSEEK_URL,redact} from './contracts.mjs';
 import {STUDIO_INSTRUCTIONS} from '../context/agent-settings.mjs';
@@ -46,12 +46,9 @@ function applySubmitObservation(item,provider,threadId,turn,catalog){
  if(!row||row.toolCallId!==item.toolCallId||row.provider!==provider||row.threadId!==threadId||row.chatTurnId!==turn.id||
     row.toolName!==item.tool||row.resourceId!==args?.resource_id||row.runId!==args?.run_id||
     !['run','cluster-run'].includes(row.kind)||!safeId(row.sourceId)||!safeId(row.projectId)||!safeId(row.attemptId))return item;
- const originalRun={sourceId:row.sourceId,resourceId:row.resourceId,projectId:row.projectId,runId:row.runId,kind:row.kind,attemptId:row.attemptId,toolCallId:row.toolCallId};
- if(row.reconciliationEvidence)return {...item,status:'unknown',originalRun:{...originalRun,reconciliationEvidence:row.reconciliationEvidence}};
- if(row.state==='not_started')return {...item,status:'notStarted',originalRun};
- if(row.state==='observed'&&row.kind==='cluster-run'&&observedClusterJobId(row.jobId))
-  return {...item,status:'submitted',originalRun:{...originalRun,jobId:row.jobId}};
- return {...item,...row.state==='unconfirmed'&&item.status!=='inProgress'?{status:'unknown'}:{},originalRun};
+ const {originalRun,status}=submitAttemptToolReceipt(row);
+ const resolved=row.reconciliationEvidence||status!=='unknown'||row.state==='unconfirmed'&&item.status!=='inProgress';
+ return {...item,...resolved?{status}:{},originalRun};
 }
 export function dshPublicThread(session,provider,catalog){
  const turns=normalizeDshPublicTurns(session.id,session.turns);

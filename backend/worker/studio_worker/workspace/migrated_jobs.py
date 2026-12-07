@@ -11,7 +11,7 @@ from studio_worker.infrastructure.upgrade_inventory import FINISHED
 from studio_worker.workspace.retired_programs import clean_retired_programs
 from studio_worker.workspace.service_retirement import clean_retired_registration
 from studio_worker.workspace.service_authority import (
-    migrated_workspace_sources, migration_hash, owner_identity, read_private_authority,
+    migrated_workspace_sources, migration_hash, migration_records, owner_identity, read_private_authority,
     read_workspace_owner, verified_retired_service, verify_migration_database_fence,
 )
 from studio_worker.workspace.migration_configuration import restore_workspace_configuration
@@ -32,6 +32,7 @@ class _SourceJobs(RunArtifactsMixin, RunInputsMixin):
     def __init__(self, current, record, source, verify_owner):
         from studio_worker.infrastructure.store import Store
         self.root = Path(source['root'])
+        self.record = record
         self.source_id = source['sourceId']
         self.runtime_id = source.get('runtimeId','unconfirmed')
         self.losses = {(row['kind'], row['id']):row['reason'] for row in source['losses']}
@@ -99,15 +100,19 @@ class MigratedJobs:
         self.verify_owner()
         self.sources, self.index = [], {}
         try:
-            for source in record['sources']:
-                archive = _SourceJobs(current, record, source, self.verify_owner)
-                self.sources.append(archive)
-                for kind in ('run','cluster-run'):
-                    for row in archive.rows(kind):
-                        identifier = row['id']
-                        alias = 'migrated-' + migration_hash([archive.source_id, kind, identifier])
-                        self.index[alias] = (archive, kind, identifier)
-            restore_workspace_configuration(current, record, self.sources)
+            for generation in migration_records(record):
+                archives = []
+                for source in generation['sources']:
+                    archive = _SourceJobs(current, generation, source, self.verify_owner)
+                    archives.append(archive)
+                    self.sources.append(archive)
+                    for kind in ('run','cluster-run'):
+                        for row in archive.rows(kind):
+                            identifier = row['id']
+                            alias = 'migrated-' + migration_hash([archive.source_id, kind, identifier])
+                            self.index[alias] = (archive, kind, identifier)
+                if generation is record:
+                    restore_workspace_configuration(current, record, archives)
             for archive in self.sources:
                 self._clean_retired_source(archive)
         except BaseException:
@@ -216,10 +221,10 @@ class MigratedJobs:
             if in_use:
                 return
             with source.store.database_access():
-                if not clean_retired_registration(source.root, self.record, source.store.db):
+                if not clean_retired_registration(source.root, source.record, source.store.db):
                     return
             try:
-                source.cleanup_complete = clean_retired_programs(source.root, self.record['token'])
+                source.cleanup_complete = clean_retired_programs(source.root, source.record['token'])
             except (OSError, ValueError):
                 # A later monitor tick retries cleanup while history remains available.
                 pass

@@ -10,6 +10,7 @@ import {openTerminalSession,drainOwnedConpty,terminateOwnedPty,terminalOutputChu
 import {MANAGED_SSH_SHELL_CAPACITY,managedSshShells} from './managed-ssh-shells.mjs';
 import {workspaceProbeCommand} from './workspace-probe.mjs';
 import {workspaceCommand} from './workspace-command.mjs';
+import {commandTimeoutMs,commandCaptureLimit,commandDisplayLimit} from './ssh-command-receipt.mjs';
 import {upgradeInventoryCommand} from './upgrade-inventory-probe.mjs';
 
 const fail=(code,status=409)=>{throw new TerminalFault(code,status);};
@@ -18,7 +19,6 @@ const text=(value,max=4096)=>typeof value==='string'&&value.length<=max&&!/[\0\r
 export const sshLoginName=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})?$/;
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-const workspaceCommandTimeout=10000;
 const workspaceProbeTimeout=30000;
 const helperPath=fileURLToPath(new URL('./ssh-multiplex-helper.py',import.meta.url));
 const DEFAULT_ENV=()=>Object.fromEntries(['SystemRoot','WINDIR','ComSpec','ProgramData','PATH','PATHEXT','TEMP','TMP','USERPROFILE','HOME','USER','LOGNAME','LANG','LC_ALL','SSH_AUTH_SOCK'].filter(k=>typeof process.env[k]==='string').map(k=>[k,process.env[k]]));
@@ -41,9 +41,10 @@ export function multiplexArgs(profile,socket,{master=false,control,tty=false,com
  else{args=['-o','ProxyCommand=/bin/false','-F','/dev/null','-o','ControlMaster=no','-o','ControlPersist=no','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','PermitLocalCommand=no','-S',socket];args.push(...control?['-O',control]:[tty?'-tt':'-T']);}
  args.push('-l',profile.username,'-p',String(profile.port),profile.host);if(command!==undefined)args.push(command);return [profile.ssh_client,...args];
 }
-function execute(file,args,{timeout=10000,limit=262144}={}){
+function execute(file,args,{timeout=10000,limit=262144,workspaceCommand=false}={}){
  return new Promise((resolve,reject)=>execFile(file,args,{windowsHide:true,encoding:'utf8',timeout,maxBuffer:limit,env:DEFAULT_ENV()},(error,stdout,stderr)=>{
-  if(error?.killed)return reject(new TerminalFault('ssh_control_timeout'));
+  if(workspaceCommand&&error?.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER')return reject(new TerminalFault('ssh_command_output_limit'));
+  if(error?.killed)return reject(new TerminalFault(workspaceCommand?'ssh_command_timeout':'ssh_control_timeout'));
   if(error&&!Number.isInteger(error.code))return reject(new TerminalFault('ssh_control_unavailable'));
   resolve({code:error?.code??0,stdout,stderr});
  }));
@@ -92,13 +93,13 @@ export function createMultiplexHost({platform=process.platform,cwd=process.cwd()
   close:(profile,proof,master)=>helper('close',profile,{proof,master}),
   observeClosed:(profile,proof,master)=>helper('closed',profile,{proof,master}),
   cleanup:(profile,proof)=>helper('cleanup',profile,{proof}),
-  async workspace(profile,proof,command,{timeout=workspaceCommandTimeout}={}){
+  async workspace(profile,proof,command,{timeout=commandTimeoutMs,workspaceCommand=false}={}){
    const argv=multiplexArgs(multiplexProfile(profile),proof.socket,{command}),t=transport(profile);
-   const options={timeout,limit:32768};
+   const options={timeout,limit:workspaceCommand?commandCaptureLimit:32768,...workspaceCommand?{workspaceCommand:true}:{}};
    const result=await (t.prefix.length?run(t.file,[...t.prefix,...argv],options):run(argv[0],argv.slice(1),options));
    if(result.code!==0&&/exec request (?:failed|refused)|exec request[^\r\n]*(?:denied|not allowed)/i.test(result.stderr))fail('ssh_exec_unavailable');
    if(result.code!==0&&/session (?:open|request) (?:failed|refused)|administratively prohibited/i.test(result.stderr))fail('ssh_channel_refused');
-   if(result.code!==0)fail('ssh_workspace_unconfirmed');
+   if(result.code!==0)fail(workspaceCommand?'ssh_command_channel_exit':'ssh_workspace_unconfirmed');
    return result.stdout;
   },
   masterLaunch:(profile,proof,nonce)=>python(profile,['-I','-u','-c',MASTER_WRAPPER,nonce,JSON.stringify(multiplexArgs(localProfile(profile),proof.socket,{master:true}))]),
@@ -106,7 +107,7 @@ export function createMultiplexHost({platform=process.platform,cwd=process.cwd()
  };
 }
 
-export function createSshConnections({pty,sessions,shellOpenings={count:0},now=Date.now,host=createMultiplexHost(),serviceTimeouts,sessionFactory=openTerminalSession,profileUpdateLeaseMs=30000,closeWaitMs=2000}={}){
+export function createSshConnections({pty,sessions,shellOpenings={count:0},now=Date.now,host=createMultiplexHost(),serviceTimeouts,sessionFactory=openTerminalSession,profileUpdateLeaseMs=30000,closeWaitMs=2000,commandTimeout=commandTimeoutMs}={}){
  if(!Number.isInteger(closeWaitMs)||closeWaitMs<0||closeWaitMs>2000)fail('invalid_request',400);
  if(!Number.isInteger(profileUpdateLeaseMs)||profileUpdateLeaseMs<1||profileUpdateLeaseMs>60000)fail('invalid_request',400);
  const records=new Map(),opens=new Map(),profileUpdates=new Map();let closing=false;
@@ -262,24 +263,44 @@ export function createSshConnections({pty,sessions,shellOpenings={count:0},now=D
    }
    check();
   }
-  const timeout=migration?180000:directoryProbe?workspaceProbeTimeout:workspaceCommandTimeout;
-  await verifyWorkspace();
+  const timeout=migration?180000:directoryProbe?workspaceProbeTimeout:commandTimeout;
+  try{await verifyWorkspace();}
+  catch(error){
+   if(!directoryProbe&&controlTimedOut(error))fail('ssh_command_preflight_timeout');
+   throw error;
+  }
   let output;
   if(r.native){
    const channel=await r.native.openChannel(command,{pty:false,check});
    output=await new Promise((resolve,reject)=>{
-    let collected='';
-    const timer=setTimeout(()=>abort(directoryProbe?'ssh_workspace_timeout':'ssh_workspace_unconfirmed'),timeout);
-    function abort(code='ssh_workspace_unconfirmed'){clearTimeout(timer);reject(new TerminalFault(code,409));try{channel.kill();}catch{}}
-    channel.onData(data=>{collected+=data;if(Buffer.byteLength(collected)>32768)abort();});
-    channel.onExit(event=>{clearTimeout(timer);if(event.exitCode===0)resolve(collected);else abort();});
+    const chunks=[];let bytes=0,done=false;
+    const timer=setTimeout(()=>abort(directoryProbe?'ssh_workspace_timeout':'ssh_command_timeout'),timeout);
+    function abort(code){if(done)return;done=true;clearTimeout(timer);reject(new TerminalFault(code,409));try{channel.kill();}catch{}}
+    channel.onData(data=>{
+     if(done)return;
+     bytes+=Buffer.byteLength(data);
+     if(bytes>(directoryProbe?32768:commandCaptureLimit))abort(directoryProbe?'ssh_workspace_unconfirmed':'ssh_command_output_limit');
+     else chunks.push(data);
+    });
+    channel.onExit(event=>{if(done)return;clearTimeout(timer);if(event.exitCode!==0){abort(directoryProbe?'ssh_workspace_unconfirmed':'ssh_command_channel_exit');return;}done=true;resolve(chunks.join(''));});
    });
   }else{
-   try{output=await host.workspace(r.profile,r.proof,command,{timeout});}
+   try{output=await host.workspace(r.profile,r.proof,command,{timeout,...directoryProbe?{}:{workspaceCommand:true}});}
    catch(error){if(directoryProbe&&controlTimedOut(error))fail('ssh_workspace_timeout',409);throw error;}
   }
-  await verifyWorkspace();
-  return decode(output);
+  try{await verifyWorkspace();}
+  catch(error){
+   if(!directoryProbe&&controlTimedOut(error))fail('ssh_command_postcheck_timeout');
+   throw error;
+  }
+  const result=decode(output);
+  if(!directoryProbe&&Buffer.byteLength(result.output)>commandDisplayLimit){
+   const bytes=Buffer.from(result.output),tail=8192,head=commandDisplayLimit-tail-64;
+   result.output=bytes.subarray(0,head).toString('utf8')+'\n[output truncated]\n'+bytes.subarray(-tail).toString('utf8');
+   result.output_truncated=true;
+   result.output_bytes=bytes.length;
+  }
+  return result;
  }
  function workspace(value){
   exact(value,['connectionId','profileId','profileVersion','mode','directory','expected','expectedService','claimNamespace','migrationFingerprint','migrationRuntimeId','historyOffset'],['connectionId','profileId','profileVersion','mode']);

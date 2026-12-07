@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import {createConversationActivity} from '../../backend/main/compute/conversation-activity.mjs';
+import {createManagedSshHosting} from '../../backend/main/compute/managed-ssh-hosting.mjs';
 import {managedProjectAccess} from '../../backend/main/compute/managed-project-access.mjs';
 import {createRunActionIntents,createScheduleDelegations,runActionTarget} from '../../backend/main/compute/schedule-delegation.mjs';
 import {installManagedTray} from '../../desktop/platform/managed-tray.mjs';
@@ -42,6 +44,137 @@ test('persistent badges reflect only the exact source and conversation while tur
  const reloaded=createConversationActivity({catalog}).snapshot({resources:[],turns:[]}).conversations[0];
  assert.equal(reloaded.badges[0].label,'Renamed A');assert.equal(reloaded.badges[0].color,colors[0]);assert.equal(reloaded.badges[0].status,'offline');
  assert.equal(index.runKind(two,'s1','shared-id'),undefined);
+});
+test('two approvals, two profile aliases and a reconnect retain a single badge for the same physical workspace',()=>{
+ const catalog=storage(),activity=createConversationActivity({catalog});
+ const hostIdentity={hostname:'login',uid:1000,machineId:'machine'};
+ const registered=(profileId,workspaceId,root)=>({profileId,workspaceId,root,account:'fixture',hostIdentity});
+ const first=registered(a.profileId,'first','/cluster/common'),alias=registered(b.profileId,'alias','/cluster/common');
+ const different=registered(a.profileId,'other','/cluster/other');
+ for(const ws of [first,alias,different])catalog.put('resource-workspace-registration',ws.workspaceId,ws);
+ const alpha={...a,name:'shared',workspaceRegistration:first},beta={...b,name:'shared',workspaceRegistration:alias};
+ activity.acquired(one,alpha);activity.acquired(one,{...alpha,connectionId:'next-login'});activity.acquired(one,beta);
+ const badges=resources=>createConversationActivity({catalog}).snapshot({resources}).conversations[0].badges;
+ assert.equal(badges([alpha,beta]).length,1);assert.equal(badges([beta])[0].status,'idle');
+ activity.acquired(one,{...alpha,workspaceRegistration:different});
+ const distinct=badges([beta]);assert.equal(distinct.length,2);
+ assert.deepEqual(distinct.map(row=>[row.label,row.workspaceRoot,row.status]),[['shared',first.root,'idle'],['shared',different.root,'offline']]);
+ assert.notEqual(distinct[0].badgeKey,distinct[1].badgeKey);
+});
+function workspaceBadgeFixture(){
+ const catalog=storage(),activity=createConversationActivity({catalog,now:()=>200});
+ activity.style(a);
+ const hostIdentity={hostname:'login',uid:1234,machineId:'fixture'},resourceId='c'.repeat(64);
+ const workspace=root=>({profileId:a.profileId,workspaceId:createHash('sha256').update(root).digest('hex'),resourceId,root,account:'owner',hostIdentity});
+ const original=workspace('/project-a'),selected=workspace('/project-b');
+ for(const row of [original,selected])catalog.put('resource-workspace-registration',row.workspaceId,row);
+ catalog.put('resource-workspace-default',a.profileId,{workspaceId:selected.workspaceId});
+ const resources=[{...a,workspace:{workspaceId:selected.workspaceId}}];
+ const historyKey=scope=>JSON.stringify([scope.provider,scope.threadId]);
+ const history=(scope,value)=>catalog.put('conversation-compute-history',historyKey(scope),{...scope,profileIds:[],...value});
+ const savedHistory=scope=>catalog.get('conversation-compute-history',historyKey(scope));
+ const sourceId=workspace=>`${workspace.workspaceId}-source`;
+ const indexSource=workspace=>{
+  const id=sourceId(workspace),{profileId,workspaceId,resourceId,hostIdentity}=workspace;
+  catalog.put('managed-ssh-runtime-history',id,{sourceId:id,profileId,workspaceId,resourceId,hostIdentity});
+  return id;
+ };
+ const recordJob=(scope,workspace,status)=>{
+  const id=indexSource(workspace),run={id:'same-run',projectId:scope.projectId,jobId:'42',scheduler:'slurm',status,observedAt:195};
+  activity.recordRun({scope,sourceId:id,resourceId,kind:'cluster-run',runId:run.id,
+   observation:{id:run.id,kind:'cluster-run',status,job_id:run.jobId},observationStartedAt:activity.nextObservationStartedAt()});
+  return {id,profileId:a.profileId,connected:workspace===selected,runs:[run]};
+ };
+ const badges=(scope,sources=[])=>createConversationActivity({catalog,now:()=>200}).snapshot({resources,sources})
+  .conversations.find(row=>row.provider===scope.provider&&row.threadId===scope.threadId)?.badges.map(({workspaceRoot,status})=>[workspaceRoot,status]);
+ return {catalog,activity,original,selected,history,savedHistory,recordJob,badges};
+}
+
+test('legacy workspace badges keep profile-only history unassigned after the default changes',()=>{
+ const f=workspaceBadgeFixture();
+ f.history(one,{profileIds:[a.profileId]});
+ assert.deepEqual(f.badges(one),[[undefined,'unknown']]);
+ f.activity.restoreWorkspaceBadges();
+ const restored=f.savedHistory(one);
+ assert.deepEqual(restored.profileIds,[]);
+ assert.equal(restored.workspaceBindings?.length??0,0);
+ assert.deepEqual(f.badges(one),[[undefined,'unknown']]);
+ f.catalog.put('resource-workspace-default',a.profileId,{workspaceId:f.original.workspaceId});
+ f.activity.restoreWorkspaceBadges();
+ assert.deepEqual(f.savedHistory(one),restored);
+ assert.deepEqual(f.badges(one),[[undefined,'unknown']]);
+});
+
+test('legacy workspace badges recover the original job workspace when an earlier desktop saved an ambiguous badge',()=>{
+ const f=workspaceBadgeFixture(),sameProfile={badgeKey:'workspace:legacy-assumption',workspaceRoot:f.selected.root,profileId:a.profileId};
+ f.history(one,{workspaceBindings:[sameProfile]});
+ f.history(two,{workspaceBindings:[sameProfile]});
+ const originalSource=f.recordJob(one,f.original,'succeeded');
+ f.activity.restoreWorkspaceBadges();
+ assert.deepEqual(f.badges(one),[[f.original.root,'offline']], 'a saved job observation works while its source is unavailable');
+ assert.deepEqual(f.badges(one,[originalSource]),[[f.original.root,'offline']]);
+ assert.deepEqual(f.badges(two),[[undefined,'unknown']], 'another conversation cannot borrow this job evidence');
+ for(const scope of [one,two])assert.deepEqual(f.savedHistory(scope).workspaceBindings,[sameProfile]);
+});
+
+test('legacy workspace badges keep same-ID jobs from different source roots independent',()=>{
+ const f=workspaceBadgeFixture();
+ for(const scope of [one,two])f.history(scope,{profileIds:[a.profileId]});
+ const originalSource=f.recordJob(one,f.original,'succeeded'),currentSource=f.recordJob(two,f.selected,'queued');
+ assert.deepEqual(f.badges(one,[originalSource,currentSource]),[[f.original.root,'offline']]);
+ assert.deepEqual(f.badges(one,[currentSource]),[[f.original.root,'offline']]);
+ assert.deepEqual(f.badges(two,[originalSource,currentSource]),[[f.selected.root,'queued']]);
+});
+
+test('legacy workspace badges use a confirmed conversation directory, ignoring a pending or mismatched receipt',()=>{
+ const f=workspaceBadgeFixture();
+ const workspaceId=f.original.workspaceId,resourceId=f.original.resourceId;
+ for(const scope of [one,two])f.history(scope,{profileIds:[a.profileId]});
+ const allocation={provider:one.provider,threadId:one.threadId,profileId:a.profileId,resourceId,workspaceId};
+ const receipt={provider:one.provider,thread_id:one.threadId,resource_id:resourceId,workspace_id:workspaceId,root:f.original.root,
+  path:f.original.root+'/workfile/2026-12-06/task-1',task_number:1,date:'2026-12-06',checked_at:1000};
+ f.catalog.put('resource-workspace-session','confirmed', {...allocation,receipt});
+ f.catalog.put('resource-workspace-session','unconfirmed', {...allocation,threadId:two.threadId});
+ f.catalog.put('resource-workspace-session','other-owner', {...allocation,threadId:two.threadId,receipt});
+ assert.deepEqual(f.badges(one),[[f.original.root,'offline']]);
+ assert.deepEqual(f.badges(two),[[undefined,'unknown']]);
+});
+
+test('legacy workspace badges keep a verified acquisition corroborated by its original retained resource',()=>{
+ const f=workspaceBadgeFixture();
+ for(const scope of [one,two])f.history(scope,{profileIds:[a.profileId]});
+ const hosting=createManagedSshHosting(f.catalog);
+ const record=hosting.replace({...a,profileVersion:1,targetFingerprint:'f'.repeat(64),connectionId:'original-connection',workspaceRegistration:f.original});
+ hosting.setLease(record,one,{...one,id:'retained-lease',command:{authority:'conversation',taskId:one.taskId}});
+ assert.deepEqual(f.badges(one),[[f.original.root,'offline']]);
+ assert.deepEqual(f.badges(two),[[undefined,'unknown']]);
+});
+
+test('legacy workspace badges fall back to the profile when the original source workspace evidence is ambiguous',()=>{
+ const f=workspaceBadgeFixture();
+ f.history(one,{profileIds:[a.profileId]});
+ const originalSource=f.recordJob(one,f.original,'succeeded');
+ const history=f.catalog.get('managed-ssh-runtime-history',originalSource.id);
+ f.catalog.put('managed-ssh-runtime-history',originalSource.id,{...history,workspaceId:null});
+ f.catalog.remove('resource-workspace-registration',f.original.workspaceId);
+ assert.deepEqual(f.badges(one,[originalSource]),[[undefined,'unknown']], 'even a single saved directory is not historical ownership');
+});
+
+test('legacy workspace badges can confirm a previously ambiguous row through a fresh acquisition in that conversation',()=>{
+ const f=workspaceBadgeFixture(),resource={...a,workspaceRegistration:f.selected};
+ f.activity.acquired(one,resource);
+ const binding=f.savedHistory(one).workspaceBindings[0];
+ const legacy={badgeKey:binding.badgeKey,workspaceRoot:binding.workspaceRoot,profileId:binding.profileId};
+ f.history(one,{workspaceBindings:[legacy]});
+ f.history(two,{workspaceBindings:[legacy]});
+ assert.deepEqual(f.badges(one),[[undefined,'unknown']]);
+ assert.deepEqual(f.badges(two),[[undefined,'unknown']]);
+ f.activity.acquired(one,resource);
+ f.activity.acquired(one,resource);
+ assert.deepEqual(f.badges(one),[[f.selected.root,'idle']]);
+ assert.equal(f.savedHistory(one).workspaceBindings.length,1);
+ assert.deepEqual(f.savedHistory(two).workspaceBindings,[legacy]);
+ assert.deepEqual(f.badges(two),[[undefined,'unknown']]);
 });
 test('ordinary-chat job links project only confirmed authorized owners onto exact or compatible sources',()=>{
  const index=createConversationActivity({catalog:storage(),now:()=>200});

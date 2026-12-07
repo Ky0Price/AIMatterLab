@@ -1,12 +1,24 @@
+import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {observedClusterJobId} from '../../../contracts/compute/run-operation-receipt.mjs';
+import {matchesResourceWorkspaceReceipt} from '../workspace/resource-workspace.mjs';
+import {createManagedSshHosting,hostedWorkspace} from './managed-ssh-hosting.mjs';
 
 /** Desktop index of resource use. Run states and execution receipts belong to their original worker. */
 const STYLE = 'compute-resource-style';
+const WORKSPACE_STYLE='compute-workspace-badge-style';
+function physicalBadge(workspace) {
+  const {hostname,uid,machineId}=workspace?.hostIdentity??{};
+  if(!hostname||!Number.isSafeInteger(uid)||!machineId||!workspace?.account||!workspace?.root?.startsWith('/'))return null;
+  const key=createHash('sha256').update(JSON.stringify([hostname,uid,machineId,workspace.account,workspace.root])).digest('hex');
+  return {badgeKey:'workspace:'+key,workspaceRoot:workspace.root};
+}
 const HISTORY = 'conversation-compute-history';
 const RUNS = 'conversation-compute-run';
 const runKey = (scope,sourceId,runId) => JSON.stringify([scope.provider,scope.threadId,scope.taskId,scope.projectId,sourceId,runId]);
 const paletteSize = 12;
 const scopeKey = (provider, threadId) => JSON.stringify([provider, threadId]);
+const workspaceKey = (profileId, workspaceId) => JSON.stringify([profileId, workspaceId]);
 const sameRunScope=(row,scope)=>['provider','threadId','projectId','taskId'].every(field=>(row[field]??null)===(scope[field]??null));
 
 function compatibleReplacements(sources) {
@@ -49,12 +61,51 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
     catalog.put(STYLE, profileId, result);
     return result;
   }
+  function rememberWorkspaceStyle(workspace,profileStyle){
+    if(catalog.get(WORKSPACE_STYLE,workspace.badgeKey))return;
+    const used=new Set(catalog.list(WORKSPACE_STYLE).map(row=>row.color));
+    let color=profileStyle.color;
+    for(let i=1;i<paletteSize&&used.has(color);i++)color=(profileStyle.color+i)%paletteSize;
+    catalog.put(WORKSPACE_STYLE,workspace.badgeKey,{color,profileId:profileStyle.profileId,...workspace});
+  }
+  function restoreWorkspaceBadges(){
+    // Preserve the old profileIds retirement rule used by legacy lease renewal.
+    // Retired entries remain profile-level display history.
+    const records=catalog.list('resource-workspace-registration');
+    for(const history of catalog.list(HISTORY)){
+      const profileIds=history.profileIds??[];
+      const remaining=[],legacyBadgeProfileIds=new Set(history.legacyBadgeProfileIds);
+      for(const profileId of profileIds){
+        const id=catalog.get('resource-workspace-default',profileId)?.workspaceId;
+        const workspace=physicalBadge(records.find(row=>row.profileId===profileId&&row.workspaceId===id));
+        if(workspace&&catalog.get(STYLE,profileId))legacyBadgeProfileIds.add(profileId);
+        else remaining.push(profileId);
+      }
+      if(remaining.length!==profileIds.length){
+        const {id,...row}=history;
+        catalog.put(HISTORY,scopeKey(history.provider,history.threadId),{...row,profileIds:remaining,legacyBadgeProfileIds:[...legacyBadgeProfileIds]});
+      }
+    }
+  }
   function acquired(scope, resource) {
     if (!scope?.threadId || !scope.provider || !resource?.profileId) return;
-    style(resource);
+    const profileStyle=style(resource);
     const key = scopeKey(scope.provider, scope.threadId);
     const history = catalog.get(HISTORY, key) || {provider:scope.provider,threadId:scope.threadId,profileIds:[]};
-    if (!history.profileIds.includes(resource.profileId)) catalog.put(HISTORY, key, {...history,profileIds:[...history.profileIds,resource.profileId]});
+    const workspace=physicalBadge(resource.workspaceRegistration);
+    if(workspace){
+      rememberWorkspaceStyle(workspace,profileStyle);
+      const bindings=history.workspaceBindings??[];
+      const index=bindings.findIndex(row=>row.badgeKey===workspace.badgeKey&&row.profileId===resource.profileId);
+      if(bindings[index]?.acquired!==true){
+        const verified={...workspace,profileId:resource.profileId,acquired:true};
+        const workspaceBindings=index<0?[...bindings,verified]:bindings.map((row,position)=>position===index?verified:row);
+        catalog.put(HISTORY,key,{...history,workspaceBindings});
+      }
+      return;
+    }
+    const profileIds=history.profileIds??[];
+    if (!profileIds.includes(resource.profileId)) catalog.put(HISTORY, key, {...history,profileIds:[...profileIds,resource.profileId]});
   }
   function recordRun({scope,sourceId,observedSourceId=sourceId,resourceId,kind,runId,workerProjectId,observation,operation,observationStartedAt}) {
     if (!scope?.provider || !scope.threadId || !sourceId || !runId || !['run','cluster-run'].includes(kind)) throw Error('managed_run_identity_invalid');
@@ -104,24 +155,72 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
     const runLinks = permitsRunConversation && runConversations(permitsRunConversation, historicalRunSources, linkedRuns);
     const conversations = new Map();
     const styles = new Map(catalog.list(STYLE).map(item => [item.profileId, item]));
-    const online = new Set(resources.map(resource => resource.profileId));
+    const workspaceStyles=new Map(catalog.list(WORKSPACE_STYLE).map(row=>[row.badgeKey,row]));
+    const workspaces=new Map();
+    for(const record of catalog.list('resource-workspace-registration')){
+      const workspace=physicalBadge(record);
+      if(workspace)workspaces.set(workspaceKey(record.profileId,record.workspaceId),{record,workspace});
+    }
+    const workspaceFor=(profileId,workspaceId)=>workspaces.get(workspaceKey(profileId,workspaceId));
+    const knownSources=new Map(catalog.list('managed-ssh-runtime-history').map(row=>[row.sourceId,row]));
+    function sourceWorkspace(sourceId,profileId){
+      const origin=knownSources.get(sourceId);
+      if(!origin?.workspaceId||profileId!==undefined&&origin.profileId!==profileId)return;
+      const saved=workspaceFor(origin.profileId,origin.workspaceId);
+      if(saved&&origin.resourceId===saved.record.resourceId&&isDeepStrictEqual(origin.hostIdentity,saved.record.hostIdentity))return saved;
+    }
+    const online = new Set(resources.map(resource => (physicalBadge(resource.workspaceRegistration)??
+      workspaceFor(resource.profileId,resource.workspace?.workspaceId)?.workspace)?.badgeKey??'profile:'+resource.profileId));
+    const onlineProfiles=new Set(resources.map(resource=>resource.profileId));
+    const legacyHistories=new Map();
+
     function row(scope) {
       const key = scopeKey(scope.provider, scope.threadId);
       if (!conversations.has(key)) conversations.set(key, {provider:scope.provider,threadId:scope.threadId,replying:false,nextWakeAt:null,badges:[]});
       return conversations.get(key);
     }
-    function badge(owner, profileId) {
+    function badge(owner, profileId, workspace) {
       if (!styles.has(profileId)) return null;
-      let item = owner.badges.find(b => b.profileId === profileId);
+      if(workspace)legacyHistories.get(owner)?.confirmed.add(profileId);
+      const badgeKey=workspace?.badgeKey??'profile:'+profileId;
+      let item = owner.badges.find(b => b.badgeKey === badgeKey);
       if (!item) {
-        item = {...styles.get(profileId),status:online.has(profileId) ? 'idle' : 'offline',observedAt:null};
+        const preferred=workspaceStyles.get(badgeKey),style=styles.get(preferred?.profileId)??styles.get(profileId);
+        const unknownWorkspace=!workspace&&style.kind==='ssh'&&onlineProfiles.has(profileId);
+        item = {...style,badgeKey,...workspace?{workspaceRoot:workspace.workspaceRoot}:{},color:preferred?.color??style.color,
+          status:online.has(badgeKey) ? 'idle' : unknownWorkspace ? 'unknown' : 'offline',observedAt:null};
         owner.badges.push(item);
       }
       return item;
     }
     for (const history of catalog.list(HISTORY)) {
       const owner = row(history);
-      for (const profileId of history.profileIds) badge(owner, profileId);
+      const bindings=history.workspaceBindings??[];
+      // Earlier releases used the same record shape for acquisition and a guessed default.
+      const profiles=new Set([...(history.profileIds??[]),...(history.legacyBadgeProfileIds??[]),
+        ...bindings.filter(binding=>binding.acquired!==true).map(binding=>binding.profileId)]);
+      const legacyProfiles=new Set([...profiles].filter(profileId=>styles.get(profileId)?.kind==='ssh'));
+      if(legacyProfiles.size)legacyHistories.set(owner,{profiles:legacyProfiles,confirmed:new Set()});
+      for(const profileId of profiles)badge(owner,profileId);
+      for(const binding of bindings)if(binding.acquired===true)badge(owner,binding.profileId,binding);
+    }
+    if(legacyHistories.size){
+      function confirmHistory(scope,saved){
+        if(!saved)return;
+        const owner=conversations.get(scopeKey(scope.provider,scope.threadId)),profileId=saved.record.profileId;
+        if(legacyHistories.get(owner)?.profiles.has(profileId))badge(owner,profileId,saved.workspace);
+      }
+      for(const link of linkedRuns)if(link.lastObservation)confirmHistory(link,sourceWorkspace(link.sourceId));
+      for(const session of catalog.list('resource-workspace-session')){
+        const {profileId,workspaceId,resourceId,receipt}=session;
+        const saved=workspaceFor(profileId,workspaceId);
+        if(saved&&saved.record.resourceId===resourceId&&matchesResourceWorkspaceReceipt(receipt,saved.record,session))confirmHistory(session,saved);
+      }
+      for(const record of createManagedSshHosting(catalog).list()){
+        const saved=workspaceFor(record.profileId,record.workspace.workspaceId);
+        if(!saved||!isDeepStrictEqual(hostedWorkspace(saved.record),record.workspace))continue;
+        for(const lease of Object.values(record.leases))confirmHistory(lease,saved);
+      }
     }
     for (const turn of turns) if (turn?.provider && turn.threadId && turn.busy !== false) row(turn).replying = true;
     const linksBySource = sources.length && Map.groupBy(linkedRuns, link => link.sourceId);
@@ -130,6 +229,7 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
     const bySource = new Map(sources.map(source => [source.id,{source,runs:new Map((source.runs || []).map(run=>[run.id,run]))}]));
     for (const source of sources) {
       const observations = bySource.get(source.id).runs;
+      const workspace=sourceWorkspace(source.id,source.profileId)?.workspace;
       const intervals=new Map();
       for(const plan of source.schedules||[]){
         if(!['scheduled','running'].includes(plan.status)||!plan.intervalSeconds)continue;
@@ -147,11 +247,11 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
              run?.jobId&&next.jobId!==run.jobId||evidenceTime(next)<=evidenceTime(run))continue;
           run=next;connected=true;
         }
-        const item = badge(owner, source.profileId);
+        const item = badge(owner, source.profileId,workspace);
         if (!item || !run) return;
         const timestamp=Number.isFinite(run.observedAt)&&run.observedAt>0?run.observedAt:null;
         item.observedAt = Math.max(item.observedAt || 0, timestamp || 0) || null;
-        if (!online.has(source.profileId)) { item.status='offline'; return; }
+        if (!online.has(item.badgeKey)) return;
         if (!connected) { if(item.status==='idle')item.status='unknown'; return; }
         if (run.status === 'running' && timestamp && now()-timestamp <= (intervals.get(run.id)||60)+120) item.status='running';
         else if (run.status === 'running' && item.status==='idle') item.status='unknown';
@@ -168,7 +268,7 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
       for (const plan of source.schedules || []) {
         if (!plan.scope?.threadId || !plan.scope.provider) continue;
         const owner = row(plan.scope);
-        badge(owner, source.profileId);
+        badge(owner, source.profileId,workspace);
         const parent=observations.get(plan.scope.runId);
         observe(owner,plan.scope.runId,plan.scope.projectId,plan.parent?.kind==='cluster'||parent?.scheduler?'cluster-run':'run');
         if (plan.active?.childId) observe(owner,plan.active.childId,plan.scope.projectId,'cluster-run');
@@ -177,8 +277,10 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
         }
       }
     }
+    for(const [owner,{confirmed}] of legacyHistories)
+      owner.badges=owner.badges.filter(item=>item.workspaceRoot||item.observedAt!==null||!confirmed.has(item.profileId));
     return {resources,conversations:[...conversations.values()],sources:sources.map(source=>({...source,name:styles.get(source.profileId)?.label||source.kind})),
       ...permitsRunConversation?{runConversations:runLinks}:{}};
   }
-  return {style,label:profileId=>catalog.get(STYLE,profileId)?.label,acquired,recordRun,runKind,runProject,runsFor,runConversations,nextObservationStartedAt,modelObservations,snapshot,forget(provider,threadId){catalog.remove(HISTORY,scopeKey(provider,threadId));}};
+  return {style,restoreWorkspaceBadges,label:profileId=>catalog.get(STYLE,profileId)?.label,acquired,recordRun,runKind,runProject,runsFor,runConversations,nextObservationStartedAt,modelObservations,snapshot,forget(provider,threadId){catalog.remove(HISTORY,scopeKey(provider,threadId));}};
 }

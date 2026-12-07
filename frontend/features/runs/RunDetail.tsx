@@ -26,6 +26,7 @@ import {EvidenceSelection,evidencePreSelection,type EvidenceLineRange} from '../
 import './jobs-experience.css';
 import RunOrigin from './RunOrigin';
 import RunTrackingNotice from './RunTrackingNotice';
+import {hasLegacyAotiValidationScope} from './validation-scope';
 const terminal=(status:string)=>['succeeded','failed','cancelled'].includes(status);
 const cancellable=(status:string,bound:boolean)=>status==='queued'||status==='running'||status==='unknown'&&!bound;
 const initialResumeParameters='{}';
@@ -309,6 +310,8 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
  }
  const primaryTab=resultTab?'结果':tab==='验证'?'概览':tab;
  const partialFile=fileRange&&fileRange.offset<fileRange.size?<Notice compact   data-testid="artifact-partial-preview">{tr('部分预览：仅显示文件前缀，曲线不代表完整结果。')} {fileRange.offset.toLocaleString()} / {fileRange.size.toLocaleString()} bytes</Notice>:null;
+ const legacyAotiReceipt=hasLegacyAotiValidationScope(run);
+ const validationScope=legacyAotiReceipt?tr('旧 AOTI 回执未记录独立有限差分。'):run.validation?.scope;
  return <div className="run-detail">
   <div className="detail-heading"><div><h2>{run.name}</h2><p className="run-identity"><RunOrigin run={run}/><code>{run.engine}</code><code>{run.migration_origin?.run_id??run.id}</code></p></div><Badge status={run.status}/>{conversationLink?.(run.id)}</div>
   {workflowBound&&<Notice compact announce={false}  data-testid="tool-workflow-run-readonly"><span>{tr('此运行由工具组步骤管理；审阅与执行请返回所属步骤。')}</span>{onOpenWorkflow&&<Button  data-testid="open-tool-workflow-step" onClick={()=>onOpenWorkflow(run.id)}>{tr('返回所属工具组步骤')}</Button>}</Notice>}
@@ -354,10 +357,13 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
   {(tab==='概览'||tab==='验证')&&<div className="validation-report run-overview"><dl><div><dt>{tr('计算环境')}</dt><dd>{run.environment_id}</dd></div><div><dt>{tr('执行范围标识')}</dt><dd>{run.project_id}</dd></div></dl>
    {run.error&&<section className="run-error"><h4>{tr('错误')}</h4><pre>{run.error}</pre></section>}
    <section className="run-checks"><h4>{tr('验证范围')} <Badge status={run.validation.status}/></h4>
-    {run.validation.scope&&<p>{run.validation.scope}</p>}{run.validation.message&&run.validation.message!==run.validation.scope&&<p>{run.validation.message}</p>}
+    {validationScope&&<p>{validationScope}</p>}{run.validation.message&&run.validation.message!==run.validation.scope&&<p>{run.validation.message}</p>}
     {run.validation.scientific_status&&<p>{tr('科学验证')} · <Badge status={run.validation.scientific_status}/></p>}
     {run.execution_check&&<p>{tr('计算节点预检')} · <Badge status={run.execution_check.status}/> {run.execution_check.message}</p>}
-    <Disclosure className="run-evidence" summary={<>{tr('验证详情')}</>}><pre>{JSON.stringify(run.validation,null,2)}</pre>{run.execution_check&&<pre>{JSON.stringify(run.execution_check,null,2)}</pre>}</Disclosure>
+    <Disclosure className="run-evidence" summary={<>{tr('验证详情')}</>}>
+     {legacyAotiReceipt&&<p>{tr('历史验证回执原文')}</p>}
+     <pre>{JSON.stringify(run.validation,null,2)}</pre>{run.execution_check&&<pre>{JSON.stringify(run.execution_check,null,2)}</pre>}
+    </Disclosure>
    </section>
    <Disclosure className="run-evidence" summary={<>{tr('工作目录')}</>}><code>{run.directory}</code></Disclosure>
    {run.exit&&<Disclosure className="run-evidence" summary={<>{tr('退出状态')} · {run.exit.exit_code}</>}><pre>{JSON.stringify(run.exit,null,2)}</pre></Disclosure>}</div>}

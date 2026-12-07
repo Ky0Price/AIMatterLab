@@ -6,10 +6,27 @@ export function scientificRunStatus(run){
  if(!report||!Object.hasOwn(run,'compute_node_validation')||report.run_id!==run.id||!run.engine||report.engine!==run.engine||!report.scope||!Array.isArray(report.checks)||!report.checks.length)return 'not_run';
  return scientificOutcomes.has(report.status)?report.status:'not_run';
 }
+const observedSubmissionStatuses=new Set(['queued','running','succeeded','failed','cancelled']);
 export const executionNotStartedPrefix='execution_not_started: ';
 export const observedClusterJobId=value=>typeof value==='string'&&/^[0-9]{1,40}$/.test(value);
+export const observedLocalSubmissionStatus=value=>observedSubmissionStatuses.has(value);
 export const validDshToolCallId=value=>typeof value==='string'&&/^dsh-call-[a-f0-9]{64}$/.test(value);
 export const toolAttemptNamespace='managed-compute-tool-attempt';
+export function hasSubmissionReceipt(run){
+ return run?.kind==='run'?observedLocalSubmissionStatus(run.runStatus):run?.kind==='cluster-run'&&observedClusterJobId(run.jobId);
+}
+
+export function submitAttemptToolReceipt(row){
+ const {sourceId,resourceId,projectId,runId,kind,attemptId,toolCallId,reconciliationEvidence}=row;
+ const state=row.state==='not_started'?'notStarted':'unknown';
+ const originalRun={sourceId,resourceId,projectId:row.workerProjectId||projectId,runId,kind,attemptId,...toolCallId?{toolCallId}:{},
+  ...reconciliationEvidence?{reconciliationEvidence}:{}};
+ if(row.state==='observed'&&!reconciliationEvidence){
+  if(kind==='run'&&observedLocalSubmissionStatus(row.status))originalRun.runStatus=row.status;
+  if(kind==='cluster-run'&&observedClusterJobId(row.jobId))originalRun.jobId=row.jobId;
+ }
+ return {originalRun,status:hasSubmissionReceipt(originalRun)?'submitted':state};
+}
 export function clusterReceiptConflict(run,previousJobId){
  const evidence=run?.reconciliation_evidence;
  const different=observedClusterJobId(previousJobId)&&observedClusterJobId(run?.job_id)&&previousJobId!==run.job_id;

@@ -24,6 +24,13 @@ function repository(t) {
   return { root, git, write };
 }
 
+function writeReleaseMetadata(write) {
+  write('package.json', JSON.stringify({ version, build: { directories: { output: 'release/' + tag } } }));
+  const manifest = { version, release_revision: tag, source_ref: 'refs/tags/' + tag };
+  write('installation/manifest.json', JSON.stringify(manifest));
+  return manifest;
+}
+
 test('normal source checks permit ignored runtime files and a tracked public example', t => {
   const { root, git, write } = repository(t);
   write('.studio/synthetic/runtime.json', '{}');
@@ -97,20 +104,33 @@ test('a forced private path in the index is rejected without reporting its filen
 test('release metadata checks are opt-in and accept matching prerelease records', t => {
   const { root, write } = repository(t);
   checkRepositoryPolicy(root);
-  write('package.json', JSON.stringify({ version, build: { directories: { output: 'release/' + tag } } }));
-  const manifest = { version, release_revision: tag, source_ref: 'refs/tags/' + tag };
-  write('installation/manifest.json', JSON.stringify(manifest));
+  const manifest = writeReleaseMetadata(write);
   assert.throws(() => checkRepositoryPolicy(root, { tag: 'v0.9.1' }), /must match package\.json/);
   write('CHANGELOG.md', '## 0.9.1-rc.1\n');
   assert.throws(() => checkRepositoryPolicy(root, { tag }), /CHANGELOG\.md needs a section/);
   write('CHANGELOG.md', '## ' + version + '\n');
   assert.throws(() => checkRepositoryPolicy(root, { tag }), /Write the release record/);
-  write('CHANGELOG.md', '## ' + tag + '\n\n[Validation](docs/releases/synthetic-release-record.md)\n');
-  write('docs/releases/synthetic-release-record.md', '# Synthetic linked release record\n');
+  write('CHANGELOG.md', `## ${tag}\n\n[Validation](./docs/releases/${tag}.md#validation)\n`);
+  write(`docs/releases/${tag}.md`, `# ${tag}：Release validation\n`);
   checkRepositoryPolicy(root, { tag });
   write('CHANGELOG.md', '## ' + version + '\n');
   write(`docs/releases/aimatterlab-${version}.md`, '# Synthetic release record\n');
   checkRepositoryPolicy(root, { tag });
   write('installation/manifest.json', JSON.stringify({ ...manifest, source_ref: 'refs/heads/main' }));
   assert.throws(() => checkRepositoryPolicy(root, { tag }), /Align the package output directory and installation manifest/);
+});
+
+test('a linked report must identify the release it verifies', t => {
+  const { root, write } = repository(t);
+  writeReleaseMetadata(write);
+  const report = 'docs/releases/setup-guide-unreleased.md';
+  write('CHANGELOG.md', `## ${tag}\n\n[Validation](${report})\n`);
+  write(report, `# Release 0.9.1-rc.1\n\nThe next candidate is ${tag}.\n`);
+  assert.throws(() => checkRepositoryPolicy(root, { tag }), /Write the release record/);
+
+  write(report, `# Setup guide\n\n| passed | 本机 Windows x64 安装版 \`${version}0\`（源码） |\n`);
+  assert.throws(() => checkRepositoryPolicy(root, { tag }), /Write the release record/);
+
+  write(report, `# Setup guide\n\n| passed | 本机 Windows x64 安装版 \`${version}\`（源码） |\n`);
+  checkRepositoryPolicy(root, { tag });
 });

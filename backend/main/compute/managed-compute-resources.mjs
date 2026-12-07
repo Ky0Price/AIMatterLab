@@ -273,12 +273,31 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    if(restore&&!inherits)return null;
    const previousSetup=workspaceRegistration&&serviceRegistration?.read({profileId:profile.id,profileVersion:profile.version});
    if(!hosted)resource.legacySourceId=priorServiceSource(resource,previousSetup);
-   if(previous&&!replacing&&equal(resourceRef(previous),data)&&(!hosted||inherits)){
+   if(previous&&!replacing&&equal(resourceRef(previous),data)&&(!hosted||inherits)&&previous.workspaceRegistration?.workspaceId===workspaceRegistration?.workspaceId){
     previous.unconfirmed=false;
     if(workspaceRegistration)previous.workspaceRegistration=workspaceRegistration;
     previous.hosting??=hosting.replace(previous);
     if(previous.pendingRecovery)void recoverLeases(previous);
     changed();return desktopView(previous);
+   }
+   // A master has one private bridge. Changing its bound workspace releases only that
+   // bridge, after matching the previous endpoint. Its detached worker and jobs stay live.
+   if(!replacing && !inherits && previous?.workspaceRegistration?.root && workspaceRegistration &&
+      previous.workspaceRegistration.root!==workspaceRegistration.root){
+    if(previous.preparing)await previous.preparing;
+    checkPublication();
+    const old=previous.service;
+    if(old){
+     if(old.canUpdate?.()===false||[...leases.values()].some(lease=>lease.resource===previous&&busy(lease.scope)))fail('managed_compute_channel_busy');
+     const view=await connections.serviceState({connectionId:data.connectionId});
+     checkPublication();
+     if(view.serviceActive===true){
+      if(view.channelKind!=='private'||view.serviceId!==old.generation||old.health.root!==previous.workspaceRegistration.serviceObservation?.root)fail('managed_compute_service_changed');
+      const result=await connections.closeService({connectionId:data.connectionId,serviceId:old.generation});
+      checkPublication();
+      if(result.serviceActive!==false)fail('terminal_service_unknown');
+     }
+    }
    }
    resource.hosting=hosting.replace(resource,inherits?hosted:undefined);
    if(hosted&&!resource.hosting)hosting.forget(hosted);
@@ -430,10 +449,17 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
 
  async function configureService(data){
   exact(data,['connectionId','profileId','profileVersion'],['connectionId','profileId','profileVersion']);
-  const resource=resources.get('ssh:'+data.profileId);
+  let resource=resources.get('ssh:'+data.profileId);
   if(!resource||!equal(data,resourceRef(resource)))fail('managed_compute_resource_unavailable');
   await checkConnection(resource);
-  if(resourceWorkspace)resource.workspaceRegistration=await resourceWorkspace.assertHandoff(data,()=>current(resource));
+  if(resourceWorkspace){
+   const workspace=await resourceWorkspace.assertHandoff(data,()=>current(resource));
+   if(resource.workspaceRegistration && resource.workspaceRegistration.workspaceId!==workspace.workspaceId){
+    await publish(data);
+    resource=resources.get('ssh:'+data.profileId);
+    if(resource?.workspaceRegistration?.workspaceId!==workspace.workspaceId)fail('ssh_workspace_changed');
+   }else resource.workspaceRegistration=workspace;
+  }
   if(resource.preparing)await resource.preparing;
   current(resource);
   if(!resource.service&&!await prepareService(resource,{configure:true,repairMaintenance:true}))fail(resource.serviceError||'managed_compute_private_service_unavailable');
@@ -474,7 +500,11 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const {expectedRuntimeId,bundledRuntimeId,...ref}=data,resource=resources.get('ssh:'+data.profileId);
   if(!resource||!equal(ref,resourceRef(resource)))fail('managed_compute_resource_unavailable');
   await checkConnection(resource);
-  if(resourceWorkspace)resource.workspaceRegistration=await resourceWorkspace.assertHandoff(ref,()=>current(resource));
+  if(resourceWorkspace){
+   const workspace=await resourceWorkspace.assertHandoff(ref,()=>current(resource));
+   if(resource.workspaceRegistration && resource.workspaceRegistration.workspaceId!==workspace.workspaceId)fail('ssh_workspace_changed');
+   resource.workspaceRegistration=workspace;
+  }
   const original=resource.service;
   if(resource.preparing||!original||original.canUpdate?.()!==true||[...leases.values()].some(lease=>lease.resource===resource&&busy(lease.scope)))fail('managed_compute_channel_busy');
   const health=await original.verify();current(resource);
@@ -896,7 +926,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     if(!restore)rememberSelection(scope,lease,answer,check);
     rememberChannel(scope,lease,'terminal',authority);
     terminal.shell=state;lease.touchedAt=now();
-    if(!restore&&!terminal.developerWorkspaceId)onAcquired(scope,view(lease.resource));
+    if(!restore&&!terminal.developerWorkspaceId)onAcquired(scope,{...view(lease.resource),workspaceRegistration:lease.resource.workspaceRegistration});
    }catch(error){
     const closed=await closeTerminal(lease,terminal);
     if(terminal.dispatched&&terminalFailureCodes.has(error.message))throw Object.assign(Error(error.message),{terminalCleanup:closed?'confirmed':'unconfirmed'});
@@ -1030,7 +1060,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     lease.service=service;
     try{rememberChannel(scope,lease,'service',authority);}catch(error){lease.service=previous;removeUnused(lease);throw error;}
     lease.touchedAt=now();
-    if(!reused){if(!lease.developerServiceWorkspace)onAcquired(scope,view(resource));changed();}
+    if(!reused){if(!lease.developerServiceWorkspace)onAcquired(scope,{...view(resource),workspaceRegistration:resource.workspaceRegistration});changed();}
     return acquired(lease,access,reused);
    }
     if(access==='command'){
@@ -1048,7 +1078,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
       rememberChannel(scope,lease,access,authority);
      }catch(error){lease.command=reused;if(!reused)delete lease.developerCommandWorkspace;removeUnused(lease);throw error;}
      lease.touchedAt=now();
-     if(!reused){if(!lease.developerCommandWorkspace)onAcquired(scope,view(resource));changed();}
+     if(!reused){if(!lease.developerCommandWorkspace)onAcquired(scope,{...view(resource),workspaceRegistration:resource.workspaceRegistration});changed();}
      return acquired(lease,access,reused);
     }
    try{

@@ -31,7 +31,9 @@ function regular(file,directory=false){
  if(!same(fs.realpathSync(file),path.resolve(file)))throw Error('ssh_service_resources_invalid');
  const stat=fs.statSync(file);if(!directory&&(!stat.isFile()||stat.size>2*1024*1024||stat.nlink!==1))throw Error('ssh_service_resources_invalid');return stat;
 }
-export function prepareSshServiceResources(source,{profileId,port,transportSource,expectedRuntimeId,expectedRuntimeManifestSha256,reuseOnly=false,verifiedCacheOnly=false,describePackage=false}={}){
+export function prepareSshServiceResources(source,{profileId,workspaceRoot,port,transportSource,expectedRuntimeId,expectedRuntimeManifestSha256,reuseOnly=false,verifiedCacheOnly=false,describePackage=false}={}){
+ if(workspaceRoot!==undefined&&(typeof workspaceRoot!=='string'||workspaceRoot.length>4096||!workspaceRoot.startsWith('/')||
+    workspaceRoot==='/'||workspaceRoot.endsWith('/')||path.posix.normalize(workspaceRoot)!==workspaceRoot||/[\x00-\x1f\x7f]/.test(workspaceRoot)))throw Error('ssh_service_resources_invalid');
  if(port===undefined&&typeof profileId==='string')port=20000+(Number.parseInt(sha(Buffer.from(profileId)).slice(0,8),16)%30000);
  if(typeof source!=='string'||!path.isAbsolute(source)||typeof profileId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(profileId)||!Number.isInteger(port)||port<1024||port>65535)throw Error('ssh_service_resources_invalid');
  if(typeof verifiedCacheOnly!=='boolean'||verifiedCacheOnly&&(reuseOnly!==true||transportSource===undefined||expectedRuntimeId!==undefined||expectedRuntimeManifestSha256!==undefined))throw Error('ssh_service_resources_invalid');
@@ -64,7 +66,7 @@ export function prepareSshServiceResources(source,{profileId,port,transportSourc
   }
  }
  const bridge=files.find(row=>row.path==='ssh_service_bootstrap.py');
- const result={source:Buffer.from(bridge.base64,'base64').toString('utf8'),payload:{schema_version:1,profile_id:profileId,port,expected_runtime_id:runtimeId,files:cachedRuntime?[]:files,...verifiedCacheOnly?{runtime_manifest_sha256:manifest()}:cachedRuntime&&expectedRuntimeManifestSha256?{runtime_manifest_sha256:expectedRuntimeManifestSha256}:{}}};
+ const result={source:Buffer.from(bridge.base64,'base64').toString('utf8'),payload:{schema_version:1,profile_id:profileId,...workspaceRoot!==undefined?{workspace_root:workspaceRoot}:{},port,expected_runtime_id:runtimeId,files:cachedRuntime?[]:files,...verifiedCacheOnly?{runtime_manifest_sha256:manifest()}:cachedRuntime&&expectedRuntimeManifestSha256?{runtime_manifest_sha256:expectedRuntimeManifestSha256}:{}}};
  if(describePackage){
   const metadata=files.find(row=>row.path==='pyproject.toml');
   const project=metadata&&Buffer.from(metadata.base64,'base64').toString('utf8').split(/^\[project\][ \t]*\r?\n/m)[1]?.split(/^\[/m)[0];
@@ -74,7 +76,10 @@ export function prepareSshServiceResources(source,{profileId,port,transportSourc
  if(transportSource!==undefined){
   if(typeof transportSource!=='string'||!path.isAbsolute(transportSource))throw Error('ssh_service_resources_invalid');regular(transportSource,true);
   const read=name=>{const file=path.join(transportSource,name),before=regular(file),content=fs.readFileSync(file),after=regular(file);if(before.size!==content.length||before.ino!==after.ino||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs)throw Error('ssh_service_resources_changed');return content;};
-  const loader=read('bootstrap.py'),transport=read('bridge.py');
+  const physicalModule=files.find(row=>row.path==='studio_worker/workspace/physical_service.py');
+  if(workspaceRoot&&!physicalModule)throw Error('ssh_service_resources_incomplete');
+  const loader=read('bootstrap.py'),bridgeSource=read('bridge.py');
+  const transport=physicalModule?Buffer.concat([Buffer.from(physicalModule.base64,'base64'),Buffer.from('\n'),bridgeSource]):bridgeSource;
   if(loader.length>32768||transport.length>128*1024)throw Error('ssh_service_resources_invalid');
   result.source=loader.toString('utf8');result.transport={source:transport.toString('utf8'),sha256:sha(transport)};
  }

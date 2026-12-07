@@ -151,7 +151,7 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
     onRunObserved:entry=>{
       const wasLinked=entry.operation==='prepare'&&!!authorizeRun(entry.scope,{sourceId:entry.sourceId,runId:entry.runId});
       const original=entry.operation==='status'&&submitAttempts.originalAttempt(entry.scope,entry);
-      resourceActivity.recordRun(original?{...entry,scope:{...entry.scope,taskId:original.taskId}}:entry);
+      resourceActivity.recordRun(original?{...entry,scope:{...entry.scope,threadId:original.threadId,taskId:original.taskId}}:entry);
       notify();void schedules.refresh(entry.sourceId).catch(()=>{});
       return !wasLinked;
     }
@@ -204,8 +204,13 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
   handle('compute.console.detachLocal',value=>consoleView.detachLocal(value));
   handle('compute.managed.snapshot',value=>{fields(value,[]);return snapshot();});
   handle('compute.managed.observeToolRun',async value=>{
+    const selectedOwner=()=>workflow.selectedOwner();
+    if(value&&Object.hasOwn(value,'attemptId')){
+      fields(value,['attemptId']);
+      return submitAttempts.observeRecoveredRun(value.attemptId,selectedOwner,resources.serviceRequest);
+    }
     fields(value,['toolCallId']);
-    return submitAttempts.observeToolRun(value.toolCallId,()=>workflow.selectedOwner(),resources.serviceRequest);
+    return submitAttempts.observeToolRun(value.toolCallId,selectedOwner,resources.serviceRequest);
   });
   registerManagedRunRecords({handle,desktopRunSource:resources.desktopRunSource,bundledRuntimeId:()=>worker?.bundledRuntimeId,
     onInspect:sourceId=>{void schedules.refresh(sourceId).catch(()=>{});}});

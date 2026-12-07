@@ -59,6 +59,32 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Check repository policy
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ steps.manual-ref.outputs.ref }}
+        run: |
+          ref="$GITHUB_REF"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            if [[ ! -f scripts/check-repository-policy.mjs ]]; then
+              echo 'Repository policy check is unavailable at this historical revision.'
+              exit 0
+            fi
+            ref="$REQUESTED_REF"
+          fi
+          if [[ "$ref" == refs/tags/* ]]; then
+            node scripts/check-repository-policy.mjs "--tag=${ref#refs/tags/}"
+          else
+            node scripts/check-repository-policy.mjs
+          fi
+      - name: Test repository and documentation checks
+        shell: bash
+        run: |
+          for test_file in tests/integration/repository-policy.test.mjs tests/integration/doc-links.test.mjs; do
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f "$test_file" ]]; then
+              node --test "$test_file"
+            fi
+          done
       - name: Install pinned source-check dependencies
         shell: bash
         run: |
@@ -85,24 +111,15 @@ jobs:
             mkdir -p node_modules
             ln -s ../.studio/agent-runtimes/dsh/node_modules/typescript node_modules/typescript
           fi
-      - name: Check repository paths, generated frontend files and ownership contracts
+      - name: Check generated frontend files and affected source contracts
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BASE: ${{ github.event.before }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && ! -f scripts/check-repository-policy.mjs ]]; then
-            if [[ -f scripts/fsm/portable-canvas.mjs ]]; then
-              node scripts/fsm/portable-canvas.mjs
-            fi
             exit 0
           fi
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
-            node scripts/check-repository-policy.mjs "--tag=$GITHUB_REF_NAME"
-          else
-            node scripts/check-repository-policy.mjs
-          fi
           node scripts/fsm/build-canvas.mjs --portable --check
-          node scripts/test-node.mjs --file=tests/integration/repository-policy.test.mjs
 
           base=""
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -144,14 +161,14 @@ jobs:
             node scripts/test-worker.mjs --pattern=test_cluster_concurrency.py
             python3 -m unittest discover -s backend/worker/tests -p test_execution_findings.py -k bias
           fi
-      - name: Check tool contracts, developer kit, links and bundled guidance
+      - name: Check contracts, developer kit, links, frontend canvas and bundled guidance
         run: |
           node scripts/sync-tool-contracts.mjs --check
           python3 scripts/package-developer-kit.py --check
           python3 -m unittest backend.worker.tests.test_contracts_and_protocol_suite.NativeNEB.test_bundled_native_input_example_matches_the_worker_contract
           node scripts/check-doc-links.mjs
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f tests/integration/doc-links.test.mjs ]]; then
-            node scripts/test-node.mjs --file=tests/integration/doc-links.test.mjs
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f scripts/fsm/portable-canvas.mjs ]]; then
+            node scripts/fsm/portable-canvas.mjs
           fi
           node scripts/check-bundled-guidance.mjs --source
           node --test tests/agent/scientific-context.test.mjs tests/agent/scientific-skill-router.test.mjs tests/agent/skill-context.test.mjs tests/agent/harness-guidance.test.mjs tests/contracts/engine-enum-consistency.test.mjs tests/integration/tool-source-discovery.test.mjs

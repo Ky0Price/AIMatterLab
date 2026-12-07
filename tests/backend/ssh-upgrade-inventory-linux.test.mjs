@@ -10,16 +10,22 @@ function shell(command,...args){
   {encoding:'utf8',timeout:30000,windowsHide:true,stdio:['ignore','pipe','pipe']}).trim();
 }
 
-test('the authenticated SSH fallback reads idle, active and untrackable legacy SQLite records without changing them',{skip:process.platform!=='linux'&&!wsl},t=>{
+for(const physical of [false,true])test('read-only offline upgrade inventory verifies '+(physical?'workspace-local ownership':'legacy ownership'),{skip:process.platform!=='linux'&&!wsl},t=>{
  const home=shell('mktemp -d /tmp/aimlab-inventory.XXXXXXXX');
  assert.match(home,/^\/tmp\/aimlab-inventory\.[a-zA-Z0-9]+$/);
  t.after(()=>shell('case "$1" in /tmp/aimlab-inventory.*) rm -r -- "$1" ;; esac',home));
  const runtimeId='a'.repeat(20);
- const root=home+'/.local/state/gpu-sampling-studio/ssh-services/example';
+ const root=home+(physical?'/work/.aimatterlab/job-service':'/.local/state/gpu-sampling-studio/ssh-services/example');
  const seed=`import json,os,socket,sqlite3,sys
 from pathlib import Path
 root=Path(sys.argv[1]); runtime=root/'runtimes'/sys.argv[2];runtime.mkdir(parents=True,exist_ok=True)
 (root/'ssh-service.json').write_text(json.dumps(dict(schema_version=1,role='ssh-login-service',profile_id='example')))
+if root.name=='job-service':
+    import pwd
+    owner=root.parent.parent/'.aimatterlab-job-service.json'
+    identity=dict(account=pwd.getpwuid(os.getuid()).pw_name,uid=os.getuid(),hostname=socket.gethostname(),machineId=Path('/etc/machine-id').read_text().strip())
+    owner.write_text(json.dumps(dict(schema=1,state='registered',namespace='example',service_root=str(root),identity=identity)))
+    owner.chmod(0o600)
 db=sqlite3.connect(root/'worker.sqlite')
 db.execute('PRAGMA journal_mode=WAL')
 db.execute('CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY,data TEXT)')

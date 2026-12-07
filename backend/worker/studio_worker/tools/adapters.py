@@ -475,16 +475,22 @@ class Adapter:
                     raise ValueError("Selected environment has no pydyn.sampling integration")
             if execution_only:
                 return {"status":"passed", "artifact_status":"passed", "scientific_status":"not_run", "scope":"Serialized artifact load and actual target integration only; numerical findings are independent", "native_runtime":runtime}
-            derivatives = {"status":"not_run", "reason":"OPES stateful finite-difference validation is not implemented; only serialized ABI/state checks were performed"} if p["mode"] == "opes" else None
-            if p["mode"] != "opes" and not p["bias_file"].endswith(".pt2"):
+            if p["mode"] == "opes":
+                derivatives = {"status": "not_run", "reason": "OPES stateful finite-difference validation is not implemented; only serialized ABI/state checks were performed"}
+                scope = "serialized OPES ABI/state checks only; finite differences not_run"
+            elif p["bias_file"].endswith(".pt2"):
+                derivatives = {"status": "not_run", "reason": "The AOTI validation path checks the serialized artifact ABI only"}
+                scope = "serialized AOTI bias ABI checks only, finite differences not_run"
+            else:
                 payload = {**p, "engine":self.engine, "bias_file":str(directory / p["bias_file"]), "structure_file":str(directory / p["structure_file"]), "_studio_cell_contract":cell_derivative_contract}
                 if p.get("validation_history"):
                     payload["validation_history"] = str(directory / p["validation_history"])
                 print("AIMatterLab validation: sampled force/virial check started", file=sys.stderr, flush=True)
                 derivatives = run_json(self.executable(environment,"python"),SCIENTIFIC,"derivatives",payload,process_env(environment,spec["gpu"]),timeout=120)
                 print("AIMatterLab validation: sampled force/virial check passed", file=sys.stderr, flush=True)
+                scope = "serialized bias ABI and sampled finite differences"
             return {"status": "passed", "native_runtime":runtime, "artifact_status":"passed", "scientific_status":"not_run", "output": result.stdout[-12000:], "derivatives":derivatives,
-                    "scope": ("serialized OPES ABI/state checks only; finite differences not_run; target-engine and restart parity require run evidence" if p["mode"] == "opes" else "serialized bias ABI and sampled finite differences; target-engine and restart parity require run evidence")}
+                    "scope": scope + "; target-engine and restart parity require run evidence"}
         if self.engine == "pygas.build" and p.get("output_file", "").endswith(".pt2"):
             raise ValueError("AOTI needs explicit dual export and target-toolchain preflight")
         if self.engine == "pydyn.md":

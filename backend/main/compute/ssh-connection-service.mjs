@@ -59,16 +59,17 @@ export function verifiedLiveSshServiceHealth(ready,value,{mismatch='ssh_service_
   ...ready.runtimeSourceScope?{runtimeSourceScope:ready.runtimeSourceScope}:{},...ready.locations?{locations:ready.locations}:{},
   ...ready.workerPackageVersion?{workerPackageVersion:ready.workerPackageVersion}:{}};
 }
-function createConnectionService({worker,connections,profiles,resource,source,transportSource,registration,workspaceFor,preferredRuntimeId=()=>undefined,current=()=>null,assertIdle=()=>{},publish=()=>{},remember=()=>{},onRuntimeUpdated,prepareResources=prepareSshServiceResourcesAsync}){
+function createConnectionService({worker,connections,profiles,resource,source,transportSource,registration,workspaceFor,registerWorkspace,workspaceRootFor=()=>undefined,preferredRuntimeId=()=>undefined,current=()=>null,assertIdle=()=>{},publish=()=>{},remember=()=>{},onRuntimeUpdated,prepareResources=prepareSshServiceResourcesAsync}){
  let record=null,connecting=null,stopping=null,updating=null,updatingGrant=null,reattaching=null,selectingHosted=false,serial=0,revision=0,grant=null,grantIntent=0;
  const updates=new Map(),updateOrigins=new WeakMap();
  const upgradeReviews=createServiceUpdateReviews();
  const authoringGrants=new WeakMap(),scope=v=>v&&typeof v.provider==='string'&&typeof v.threadId==='string'&&v.threadId?{provider:v.provider,threadId:v.threadId,...v.taskId?{taskId:v.taskId}:{}}:null;
  const contextScope=v=>{const owner=scope(v);return owner?{...owner,...Object.fromEntries(['projectId','environmentId','inputRoot'].map(k=>[k,v[k]??null]))}:null;};
- const selectedRecord=owned=>{const s=resource.peek();return s?.schemaVersion===2&&s.kind==='ssh-connection'&&s.connectionId===owned?.connectionId&&s.profileId===owned.profileId&&s.profileVersion===owned.profileVersion;};
+ const sameWorkspace=owned=>!owned?.workspaceRoot||workspaceRootFor(owned.profileId)===owned.workspaceRoot;
+ const selectedRecord=owned=>{const s=resource.peek();return s?.schemaVersion===2&&s.kind==='ssh-connection'&&s.connectionId===owned?.connectionId&&s.profileId===owned.profileId&&s.profileVersion===owned.profileVersion&&sameWorkspace(owned);};
  function hasCurrentGrant(provider,caller){return !!(grant&&record?.status==='connected'&&selectedRecord(record)&&worker.connection===record.connection&&equal(worker.identity,grant.identity)&&grant.provider===provider&&grant.connectionId===record.connectionId&&grant.serviceId===record.serviceId&&grant.attemptId===record.attemptId&&equal(grant.scope,contextScope(current()))&&(caller===undefined||equal(grant.scope,contextScope(caller))));}
  function revokeGrant(){if(grant)worker.revokeProvider?.(grant.provider);grant=null;}
- function safe(){return {schemaVersion:2,status:record?.status||'disconnected',workflowReady:!!(record?.status==='connected'&&worker.connection===record.connection&&worker.identity?.kind==='ssh'&&worker.identity.connectionId===record.connectionId&&worker.connectionTarget?.serviceId===record.serviceId),operator:hasCurrentGrant(scope(current())?.provider)?'agent':'human',revision,...record?{...record.warnings?.length?{warnings:[...record.warnings]}:{},connectionId:record.connectionId,profileId:record.profileId,profileVersion:record.profileVersion,attemptId:record.attemptId,serviceActive:record.active,...record.serviceId?{serviceId:record.serviceId}:{},phase:record.phase,startedAt:record.startedAt,phaseStartedAt:record.phaseStartedAt,updatedAt:record.updatedAt,...record.health?{health:structuredClone(record.health)}:{},...record.progress?{progress:structuredClone(record.progress)}:{},...record.error?{error:structuredClone(record.error)}:{}}:{serviceActive:false}};}
+ function safe(){return {schemaVersion:2,status:record?.status||'disconnected',workflowReady:!!(record?.status==='connected'&&sameWorkspace(record)&&worker.connection===record.connection&&worker.identity?.kind==='ssh'&&worker.identity.connectionId===record.connectionId&&worker.connectionTarget?.serviceId===record.serviceId),operator:hasCurrentGrant(scope(current())?.provider)?'agent':'human',revision,...record?{...record.warnings?.length?{warnings:[...record.warnings]}:{},connectionId:record.connectionId,profileId:record.profileId,profileVersion:record.profileVersion,attemptId:record.attemptId,serviceActive:record.active,...record.serviceId?{serviceId:record.serviceId}:{},phase:record.phase,startedAt:record.startedAt,phaseStartedAt:record.phaseStartedAt,updatedAt:record.updatedAt,...record.health?{health:structuredClone(record.health)}:{},...record.progress?{progress:structuredClone(record.progress)}:{},...record.error?{error:structuredClone(record.error)}:{}}:{serviceActive:false}};}
  function changed(owned=record){if(owned&&owned!==record)return;revision++;if(record)record.updatedAt=Date.now();publish();}
  function phase(owned,value){if(record!==owned)return;const next=safeSshServicePhase(value,owned.phase);if(next===owned.phase)return;owned.phase=next;owned.phaseStartedAt=Date.now();delete owned.progress;changed(owned);}
  function maintenance(profile,code){try{registration?.markMaintenance?.(profile,code);}catch{}}
@@ -173,7 +174,7 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
     else if(!sameRegistrationIdentity(saved,registration.validateReuse(profile,health,registrationIdentityOptions)))fail('ssh_service_registration_changed');
    };
    const ready=normalizeSshServiceHealth(view);verifyRegistration(ready);
-   const startedAt=Date.now(),owned={...data,attemptId:view.attemptId,serviceId:view.serviceId,status:'connected',active:true,dispatched:false,observedActive:true,phase:'ready',startedAt,phaseStartedAt:startedAt};
+   const startedAt=Date.now(),owned={...data,workspaceRoot:workspaceRootFor(data.profileId),attemptId:view.attemptId,serviceId:view.serviceId,status:'connected',active:true,dispatched:false,observedActive:true,phase:'ready',startedAt,phaseStartedAt:startedAt};
    const request=serviceTransportRequest(owned,{preparing:()=>{if(!committed)fresh();return !committed;},privateOnly:true});
    const reply=await request({method:'GET',path:'/api/health',mcp:false,timeoutMs:10000});fresh();
    if(reply.status!==200)fail('worker_health_invalid');
@@ -275,6 +276,18 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
   assertIdle();if(stopping||selectingHosted)fail('ssh_service_busy');const profile=profiles.read({id:data.profileId,version:data.profileVersion});if(profile.kind!=='ssh'||!selectedRecord(data))fail('ssh_service_selection_changed');
   const restorationSource=restoringUpdate&&updateOrigins.get(updateOrigin);
   const key=JSON.stringify([data,startCached,terminalSessionId,conversationChannel,existingOnly]);if(connecting){if(connecting.key===key)return connecting.promise;fail('ssh_service_busy');}
+  if(record?.status==='connected'&&sameResource(record,data)&&!sameWorkspace(record)){
+   const owned=record;
+   if(owned.pendingRequests)fail('ssh_service_busy');
+   const view=await connections.serviceState({connectionId:data.connectionId});
+   if(record!==owned||sameWorkspace(owned)||!sameResource(owned,view))fail('ssh_service_context_changed');
+   if(view.serviceActive===true&&view.serviceId===owned.serviceId){
+    const closed=await disconnect({connectionId:data.connectionId,attemptId:owned.attemptId});
+    if(closed.serviceActive!==false)fail('ssh_service_channel_in_use');
+   }else if(view.serviceActive===false||livePrivate(owned,view)&&view.serviceId!==owned.serviceId){
+    connectionClosed(data.connectionId);
+   }else fail('ssh_service_unavailable');
+  }
   if(existingOnly&&record?.status==='unknown'&&record.phase==='ready'&&sameResource(record,data)&&worker.connection===record.connection){
    return check({connectionId:record.connectionId,attemptId:record.attemptId},{privateOnly:true});
   }
@@ -296,7 +309,7 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
    }
   }
   if(record?.status==='failed'&&record.active===false)record=null;if(record)fail('ssh_service_channel_in_use');
-  const ticket=resource.capture(),owner=structuredClone(current()),intent=++serial,startedAt=Date.now(),attempt={...data,attemptId:data.requestId,status:'connecting',active:false,dispatched:false,phase:'preparing_local',startedAt,phaseStartedAt:startedAt};
+  const ticket=resource.capture(),owner=structuredClone(current()),intent=++serial,startedAt=Date.now(),attempt={...data,workspaceRoot:workspaceRootFor(data.profileId),attemptId:data.requestId,status:'connecting',active:false,dispatched:false,phase:'preparing_local',startedAt,phaseStartedAt:startedAt};
   const fresh=()=>{if(intent!==serial||!conversationChannel&&!equal(owner,current())||record!==attempt)fail('ssh_service_context_changed');resource.assertCurrent(ticket);if(!selectedRecord(attempt))fail('ssh_service_selection_changed');profiles.read({id:data.profileId,version:data.profileVersion});updateOrigin?.assertCurrent();};
   const reference={profileId:profile.id,profileVersion:profile.version};
   let registered;
@@ -315,6 +328,12 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
     registered=registration.read(reference,registrationIdentityOptions);
     if(!saved)fail('ssh_service_registration_required');
     if(restorationSource&&!sameHealth(saved,restorationSource))fail('ssh_service_identity_changed');
+   }
+   const workspace=await workspaceFor?.({connectionId:data.connectionId,...reference},fresh,!!saved);fresh();
+   if(reuse&&workspace){
+    checkedServiceWorkspace(workspace,{profileId:data.profileId,saved});
+    if(workspace.serviceObservation?.root && workspace.serviceObservation.root!==saved.root ||
+       workspace.hostIdentity && !equal(workspace.hostIdentity,saved.hostIdentity))fail('ssh_service_registration_identity_changed');
    }
    const registrationFresh=()=>registration.validateReconciliation(profile,saved);
    const checkRegistrationWrite=()=>{
@@ -355,7 +374,6 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
     }
    }
    if(existingOnly)fail('ssh_service_unavailable');
-   const workspace=await workspaceFor?.({connectionId:data.connectionId,...reference},fresh,!!saved);fresh();
    const previousRegistration=mode==='update'&&!updateOrigin?registration?.read(reference,registrationIdentityOptions):undefined;
    const previous=previousRegistration?.registration;
    const original=updateOrigin?updateOrigins.get(updateOrigin):previous;
@@ -368,9 +386,9 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
    const prepare=async()=>{
     checkRegistrationWrite();
     if(reconciling||healthMaintenance)registrationFresh();
-    const expectedRuntimeId=adopt?observed.runtimeId:reconciling?undefined:reuse?saved.runtimeId:mode==='update'?undefined:preferredRuntimeId(profile);
+    const expectedRuntimeId=adopt?observed.runtimeId:reconciling?undefined:reuse?saved.runtimeId:mode==='update'?undefined:preferredRuntimeId(profile,workspace);
     const savedManifest=restorationSource?.runtimeManifestSha256||saved?.runtimeManifestSha256;
-    const {workerPackageVersion,...value}=await prepareResources(source,{profileId:namespace,...adopt?{port:observed.port,reuseOnly:true}:reuse?{port:saved.port,reuseOnly:true,...reconciling?{verifiedCacheOnly:true}:savedManifest?{expectedRuntimeManifestSha256:savedManifest}:{}}:port?{port}:{},...transportSource?{transportSource}:{},...expectedRuntimeId?{expectedRuntimeId}:{},...matchingVersion?{describePackage:true}:{}});fresh();await authenticated(attempt);fresh();
+    const {workerPackageVersion,...value}=await prepareResources(source,{profileId:namespace,...workspace?.root&&observed?.root===workspace.root+'/.aimatterlab/job-service'?{workspaceRoot:workspace.root}:{},...adopt?{port:observed.port,reuseOnly:true}:reuse?{port:saved.port,reuseOnly:true,...reconciling?{verifiedCacheOnly:true}:savedManifest?{expectedRuntimeManifestSha256:savedManifest}:{}}:port?{port}:{},...transportSource?{transportSource}:{},...expectedRuntimeId?{expectedRuntimeId}:{},...matchingVersion?{describePackage:true}:{}});fresh();await authenticated(attempt);fresh();
     if(compareWorkerPackageVersions(matchingVersion,workerPackageVersion)?.order==='remote_newer')fail('ssh_service_desktop_update_available');
     checkRegistrationWrite();
     if(reconciling||healthMaintenance)registrationFresh();
@@ -385,7 +403,7 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
     if(live?.status==='connected'&&live.serviceActive===true&&live.attemptId!==attempt.attemptId){
      if(!livePrivate(attempt,live))fail('terminal_service_active');
      const health=normalizeSshServiceHealth(live),expected=bootstrap.payload;
-     if(health.runtimeId!==expected.expected_runtime_id||health.port!==expected.port||
+     if(health.runtimeId!==expected.expected_runtime_id||(!expected.workspace_root||adopt)&&health.port!==expected.port||
       (adopt?!health.runtimeManifestSha256:!Array.isArray(expected.files)||!expected.files.length||health.runtimeManifestSha256!==shippedSshServiceManifest(expected.files)))fail('ssh_service_identity_changed');
      attempt.attemptId=live.attemptId;attempt.observedActive=true;applyView(attempt,live);result=live;
     }
@@ -409,6 +427,14 @@ function createConnectionService({worker,connections,profiles,resource,source,tr
    else if(saved&&(!sameHealth(health,saved)||healthMaintenance&&saved.runtimeManifestSha256!==undefined&&health.runtimeManifestSha256!==saved.runtimeManifestSha256))fail('ssh_service_identity_changed');attempt.health=health;phase(attempt,'checking_health');
    await attach(attempt,fresh);
    attempt.connection=worker.connection;phase(attempt,'checking_tools');const tools=await checkedTools(attempt);fresh();
+   if(mode==='setup'&&workspace?.root&&observed?.root===workspace.root+'/.aimatterlab/job-service'&&registerWorkspace){
+    const request=serviceTransportRequest(attempt);
+    await registerWorkspace(workspace,async(method,path,data)=>{
+     fresh();const reply=await request({method,path,data,mcp:false,timeoutMs:10000});fresh();
+     if(reply.status!==200)fail('ssh_workspace_unconfirmed');
+     return reply.data;
+    });
+   }
    if(reconciling||healthMaintenance){await authenticated(attempt);fresh();}
    checkRegistrationWrite();
    if(!restoringUpdate){

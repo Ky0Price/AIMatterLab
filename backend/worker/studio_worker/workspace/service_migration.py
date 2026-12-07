@@ -1,6 +1,8 @@
 """Review and fence legacy job services for an explicitly approved workspace handoff."""
 from contextlib import ExitStack, closing, contextmanager
+import errno
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -19,15 +21,15 @@ if 'MIGRATION_FILE' not in globals():
         MIGRATION_TARGET_FILE, OWNER_FILE, claim_workspace_owner, migration_hash, owner_identity,
         read_private_authority, read_workspace_migration, read_workspace_owner, retired_service_marker,
         migration_database_fences, service_endpoint, ssh_service_receipt, stage_private_authority,
-        verified_retired_service, verify_migration_database_fence, workspace_owner,
+        verified_retired_service, verify_migration_database_fence, workspace_owner, physical_service_root, legacy_service_parent,
     )
 
 if 'running' not in globals():
-    from studio_worker.workspace.service_discovery import candidates, discover, running, service_directory
+    from studio_worker.workspace.service_discovery import candidates, digest, discover, physical_namespace, running, service_directory
 
 if 'read_source_configuration' not in globals():
     from studio_worker.workspace.migration_configuration import (
-        configuration_sha256, merge_source_configurations, read_source_configuration,
+        MigrationConfigurationBlocked, configuration_sha256, merge_source_configurations, read_source_configuration,
     )
 
 _TERMINAL = {'succeeded', 'failed', 'cancelled', 'tracking_interrupted'}
@@ -38,6 +40,12 @@ _MANAGED_TERMINAL = {
 }
 _MAX_ROWS = 4096
 _MAX_DETAILS = 24
+
+
+class MigrationScopeBlocked(PermissionError):
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(reason)
 
 
 def _known_scheduler_attempt(directory, identifier, row):
@@ -73,23 +81,33 @@ def _project_id(row):
     return None
 
 
-def _retirement_inventory(db, source, workspace, identity):
+def _retirement_inventory(db, source, workspace, identity, *, archived=False):
     if db.execute('PRAGMA user_version').fetchone()[0] > MIGRATION_STORE_SCHEMA:
         raise ValueError('Unverified legacy worker database format')
-    registrations = db.execute("SELECT data FROM objects WHERE kind='resource-workspace' LIMIT 2").fetchall()
-    if len(registrations) != 1:
-        raise PermissionError('Original job service is shared with another workspace')
-    registration = json.loads(registrations[0][0])
+    registrations = db.execute("SELECT id,data FROM objects WHERE kind='resource-workspace' LIMIT 2").fetchall()
+    if len(registrations) > 1:
+        raise MigrationScopeBlocked('workspace_migration_shared_service')
+    if not registrations and not archived:
+        raise MigrationScopeBlocked('workspace_migration_source_unverified')
+    registration = json.loads(registrations[0][1]) if registrations else None
     host = {key: identity[key] for key in ('hostname', 'uid', 'machineId')}
-    if (registration['profile_id'], registration['root'], registration['account'], registration['host_identity']) != (
-            source.name, workspace, identity['account'], host):
-        raise PermissionError('Legacy workspace binding changed')
+    if registrations:
+        if not isinstance(registration, dict) or not isinstance(registration.get('root'), str) or not Path(registration['root']).is_absolute():
+            raise MigrationScopeBlocked('workspace_migration_source_unverified')
+        resource = digest(source.name, host['hostname'], host['uid'], host['machineId'], identity['account'])
+        wid = digest(resource, registration['root'])
+        if (not Path(registration['root']).samefile(workspace) or
+                (registration['profile_id'], registration['account'], registration['host_identity']) !=
+                (source.name, identity['account'], host) or
+                (registrations[0][0], registration['id'], registration['workspace_id'], registration['resource_id']) !=
+                (wid, wid, wid, resource)):
+            raise MigrationScopeBlocked('workspace_migration_source_unverified')
     sessions = db.execute("SELECT data FROM objects WHERE kind='resource-workspace-session' LIMIT ?", (_MAX_ROWS+1,)).fetchall()
     if len(sessions) > _MAX_ROWS:
         raise ValueError('Legacy service session review exceeds its bound')
     for (raw,) in sessions:
         session = json.loads(raw)
-        if (session['workspace_id'], session['resource_id']) != (registration['workspace_id'], registration['resource_id']):
+        if registration and (session['workspace_id'], session['resource_id']) != (registration['workspace_id'], registration['resource_id']):
             raise PermissionError('Legacy job service holds a session from another workspace')
     projects = {}
     rows = db.execute('''
@@ -152,7 +170,7 @@ def _retirement_inventory(db, source, workspace, identity):
 
 
 def _prepare_migration(workspace, identity, roots, existing):
-    if not 2 <= len(roots) <= MAX_MIGRATION_SOURCES or roots != sorted(set(roots)):
+    if not 1 <= len(roots) <= MAX_MIGRATION_SOURCES or roots != sorted(set(roots)):
         return None
     workspace = Path(workspace)
     if workspace.resolve(strict=True) != workspace:
@@ -161,10 +179,23 @@ def _prepare_migration(workspace, identity, roots, existing):
     parent = paths[0].parent
     if any(path.parent != parent or path.resolve(strict=True) != path for path in paths):
         return None
-    if service_directory(parent.parents[3], parent) != 'verified':
+    if not legacy_service_parent(parent) or service_directory(parent.parents[3], parent) != 'verified':
         return None
-    namespace = 'ws-' + migration_hash(['workspace migration', str(workspace), identity, roots])
-    target = parent / namespace
+    previous = None
+    if existing:
+        if existing['state'] == 'transferred':
+            previous, existing = existing, None
+        else:
+            previous = existing.get('previous')
+    # Finish a partially approved older handoff using its original receipt.
+    target = Path(existing['owner']['service_root']) if existing else physical_service_root(workspace)
+    namespace = existing['owner']['namespace'] if existing else physical_namespace(workspace, identity)
+    if (target == physical_service_root(workspace) and os.path.lexists(target.parent)
+            and (target.parent.resolve(strict=True) != target.parent or not target.parent.is_dir()
+                 or target.parent.stat().st_uid != os.getuid() or target.parent.stat().st_mode & 0o022)):
+        return None
+    if previous and (previous['owner']['service_root'] not in roots or 'previous' in previous):
+        return None
     if os.path.lexists(target):
         if target.is_symlink() or not target.is_dir():
             return None
@@ -214,12 +245,27 @@ def _prepare_migration(workspace, identity, roots, existing):
         configurations.append(configuration)
         entries.extend({'sourceId':key,'sourceRoot':str(path),**task} for task in tasks)
     merge_source_configurations(configurations)
-    losses = sum(len(row['losses']) for row in sources)
+    prior_observations = []
+    if previous:
+        for archived in previous['sources']:
+            archive = Path(archived['root'])
+            if verified_retired_service(archive, read_private_authority(archive / 'ssh-service.json')) != previous:
+                return None
+
+            def prior_tasks(database, parameters):
+                with closing(sqlite3.connect(database.as_uri() + parameters, uri=True, timeout=2)) as db:
+                    verify_migration_database_fence(db, previous['token'])
+                    return _retirement_inventory(db, archive, str(workspace), identity, archived=True)
+
+            inventory, tasks = observe_database(archive / 'worker.sqlite', prior_tasks)
+            prior_observations.append(inventory)
+            entries.extend({'sourceId':archived['sourceId'],'sourceRoot':str(archive),**task} for task in tasks)
+    losses = sum(bool(task['reason']) for task in entries)
     unfinished = sum(task['active'] for task in entries)
-    fingerprint = migration_hash([str(workspace), owner, sources])
+    fingerprint = migration_hash([str(workspace), owner, sources, *prior_observations])
     token = migration_hash([str(workspace), owner, roots])
     record = {'schema':1,'workspace':str(workspace),'owner':owner,'token':token,'state':'pending',
-              'fingerprint':fingerprint,'sources':sources}
+              'fingerprint':fingerprint,'sources':sources,**({'previous':previous} if previous else {})}
     if existing and existing['token'] != token:
         return None
     affected = sorted((task for task in entries if task['visible'] and (task['active'] or task['reason'])),
@@ -229,13 +275,15 @@ def _prepare_migration(workspace, identity, roots, existing):
     review = {'fingerprint':fingerprint,'level':'danger' if losses else 'warning' if unfinished else 'ready',
               'unfinishedCount':unfinished,'totalCount':len(entries),'lossCount':losses,'tasks':details,
               'targetNamespace':namespace,'targetRoot':str(target),'tasksTruncated':len(affected) > _MAX_DETAILS}
+    if previous:
+        review['previousSourceRoots'] = [source['root'] for source in previous['sources']]
     return record, review, processes
 
 
 def _has_unreviewed_sources(parent, workspace, identity, target_namespace, roots):
-    rows, unresolved = candidates(parent, workspace, identity)
-    return bool(unresolved and not rows or any((row.get('status') == 'unknown' and name != target_namespace) or
-                (row.get('binding') and row['root'] not in roots) for name, row in rows.items()))
+    rows, _ = candidates(parent, workspace, identity)
+    return any(row.get('binding') and row['root'] not in roots for row in rows.values())
+
 
 
 def migration_plan(workspace, identity, result):
@@ -244,7 +292,12 @@ def migration_plan(workspace, identity, result):
     if any(row['hostname'] != identity['hostname'] for row in result['migrationSources']):
         return None
     paths = sorted(row['root'] for row in result['migrationSources'])
-    return _prepare_migration(workspace, identity, paths, read_workspace_migration(workspace))
+    try:
+        return _prepare_migration(workspace, identity, paths, read_workspace_migration(workspace))
+    except (MigrationScopeBlocked, MigrationConfigurationBlocked):
+        raise
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as error:
+        raise MigrationScopeBlocked('workspace_migration_source_unverified') from error
 
 
 @contextmanager
@@ -285,12 +338,21 @@ def transfer_workspace_migration(home, workspace, identity, namespace, fingerpri
         record, _, processes = prepared
         target_namespace = record['owner']['namespace']
         target_port = 20000 + int(hashlib.sha256(target_namespace.encode()).hexdigest()[:8], 16) % 30000
-        record['target'] = service_endpoint(target_runtime, target_port)
-        if observed and observed['target'] != record['target']:
-            return None
+        pending = observed if observed and observed['state'] == 'pending' else None
+        if pending:
+            if pending['target']['runtimeId'] != target_runtime:
+                return None
+            target_port = pending['target']['port']
         if target_port not in {item['port'] for item in processes.values()}:
             with socket.socket() as probe:
-                probe.bind(('127.0.0.1', target_port))
+                try:
+                    probe.bind(('127.0.0.1', target_port))
+                except OSError as error:
+                    if pending or error.errno != errno.EADDRINUSE:
+                        raise
+                    probe.bind(('127.0.0.1', 0))
+                    target_port = probe.getsockname()[1]
+        record['target'] = service_endpoint(target_runtime, target_port)
         databases = []
         configurations = []
         pidfds = {}
@@ -358,9 +420,14 @@ def transfer_workspace_migration(home, workspace, identity, namespace, fingerpri
                 return None
             verify_migration_database_fence(db, record['token'])
 
-        if _has_unreviewed_sources(target.parent, str(workspace), identity, target.name,
+        if _has_unreviewed_sources(Path(record['sources'][0]['root']).parent, str(workspace), identity, target_namespace,
                                    {source['root'] for source in record['sources']}):
             return None
+        if target == physical_service_root(workspace):
+            target.parent.mkdir(mode=0o700, exist_ok=True)
+            info = target.parent.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+                return None
         target.mkdir(mode=0o700, exist_ok=True)
         info = target.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:

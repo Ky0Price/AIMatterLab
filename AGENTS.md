@@ -1,5 +1,7 @@
 # AIMatterLab
 
+Work within the user's delegation. Preserve existing work and real jobs. Verify the behavior you change and report what you actually observed.
+
 On 2026-12-07 the owner adopted the [软件规范](docs/software-specification.md) and [开发规范](docs/development/README.md). Dev implements changes and Drift verifies them against the current approved versions of both documents.
 
 Apply the product's weak-validation principle to every change. Give the Agent the minimum constraints needed for data safety and the user's delegated operation. Use built-in workflows, skills and task planning as preferred, reusable paths. An authorized ordinary chat can inspect queues, configure its environment or submit a clearly requested independent job. Justify each blocking check by the concrete data, permission, target, hard resource limit or irreversible duplicate side effect it protects. Present suggestions, optional setup and compatible version differences as guidance or warnings. Review both the recommended workflow and an authorized alternative through their normal entry points.

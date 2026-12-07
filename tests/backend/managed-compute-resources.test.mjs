@@ -1350,6 +1350,62 @@ test('a restart preserves event ordering even with a clock behind the last persi
  assert.equal(reopened.modelObservations(entry.scope)[0].status,'succeeded');
 });
 
+test('recovered ordinary submissions use an acquired same-source service for either observation entry',async t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'managed-recovered-run-')),catalog=new Catalog(directory);
+ t.after(()=>{catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+ const previous={provider:'deepseek',threadId:'retired-chat',projectId:'project',taskId:null};
+ const owner={...previous,threadId:'replacement-chat',checkCurrent:()=>true};
+ const oldId=previous.provider+':'+previous.threadId;
+ catalog.put('retired-conversation-context',oldId,{...previous,replacementThreadId:owner.threadId,reason:'explicit-missing-history-recovery'});
+ catalog.put('conversation',owner.provider+':'+owner.threadId,{...owner,checkCurrent:undefined});
+ const attempts=createComputeSubmitAttempts({catalog});
+ const ref={sourceId:'a'.repeat(64),resourceId:'ssh:A',kind:'cluster-run',runId:'original-run'};
+ const row=attempts.begin(previous,ref,'original-request');
+ attempts.finish(row);
+ let authorized=true,runStatus='draft';
+ const reads=[],hostIdentity={hostname:'fixture',uid:100,machineId:'fixture'};
+ const run={id:ref.runId,project_id:owner.projectId,cluster_id:'cluster-A',kind:ref.kind};
+ const scopeFor=(scope,reference)=>reference.readStatus?attempts.originalAttempt(scope,reference)?.kind:null;
+ const f=fixture(t,{selectionCatalog:catalog,submitAttempts:attempts,authorizeRun:(scope,reference)=>scopeFor(scope,reference)===reference.kind,
+  resourceWorkspace:{assertHandoff:async({profileId})=>({workspaceId:'workspace-'+profileId}),publicWorkspace:value=>value},
+  services:{async ssh(resource){
+   const cluster={id:'cluster-'+resource.profileId,version:1,transport_kind:'ssh-service-local'};
+   return {id:resource.profileId.toLowerCase().repeat(64),binding:{kind:'ssh',root:'/worker',hostIdentity},health:{},async verify(){},
+    async forward(_method,target,data,_mcp,_timeout,before){
+     before?.({});
+     if(target==='/api/projects')return {status:200,data:authorized?[{id:owner.projectId,policy:{clusters:[cluster.id]}}]:[]};
+     if(target==='/api/clusters')return {status:200,data:[cluster]};
+     if(target==='/api/cluster/profile')return {status:200,data:{...cluster,service_binding:{root:'/worker',...hostIdentity}}};
+     assert.equal(target,'/mcp');
+     assert.deepEqual(data.params,{name:'cluster_run_status',arguments:{run_id:ref.runId}});
+     reads.push(resource.resourceId);
+     const value={...run,status:runStatus,...runStatus==='queued'?{job_id:'912'}:{}};
+     return {status:200,data:{jsonrpc:'2.0',id:data.id,result:{content:[{type:'text',text:JSON.stringify(value)}]}}};
+    }};
+  }}});
+ const selected=()=>({revision:1,context:owner});
+ const observe=(forward=f.manager.serviceRequest)=>attempts.observeRecoveredRun(row.attemptId,selected,forward);
+ await assert.rejects(observe(),/lease_required/);
+ for(const id of ['A','B']){await f.publish(id);await f.manager.refreshService({connectionId:'conn-'+id});}
+ f.turn(owner,'Check the original job at 材料中心 and inspect 图形中心');
+ for(const id of ['A','B'])assert.equal((await f.manager.acquire(owner,{resourceId:'ssh:'+id,access:'service'})).status,'acquired');
+ authorized=false;
+ await assert.rejects(observe(),/grant_required/);
+ authorized=true;
+ const tools=createManagedComputeTools({resources:f.manager,schedules:{},assertRunSource:({scope,...reference})=>scopeFor(scope,reference),assertRunIntent:()=>true});
+ const request={resource_id:ref.resourceId,run_id:ref.runId};
+ await assert.rejects(tools.call('submit_compute_run',request,owner),/original service/);
+ await assert.rejects(tools.call('read_compute_run_log',{...request,name:'queue.out'},owner),/original service/);
+ await assert.rejects(observe((scope,request)=>f.manager.serviceRequest(scope,{...request,resourceId:'ssh:B'})),/run_source_changed/);
+ assert.deepEqual(reads,[]);
+ assert.deepEqual(await observe(),{state:'unconfirmed',observedSourceId:ref.sourceId});
+ runStatus='queued';
+ assert.equal((await tools.call('read_compute_run_status',request,owner)).job_id,'912');
+ assert.deepEqual(await observe(),{state:'observed',observedSourceId:ref.sourceId,jobId:'912'});
+ assert.equal(attempts.originalAttempt(owner,ref).threadId,previous.threadId);
+ assert.deepEqual(reads,[ref.resourceId,ref.resourceId,ref.resourceId]);
+});
+
 test('the original-tool reader keeps only its newest authorized cluster observation, including conflicts after confirmation',async()=>{
  const rows=new Map(),catalog={get:(kind,id)=>rows.get(kind+id),put:(kind,id,row)=>rows.set(kind+id,row)};
  const attempts=createComputeSubmitAttempts({catalog}),ref={sourceId:'source-A',resourceId:'ssh:A',kind:'cluster-run',runId:'reused-string'};

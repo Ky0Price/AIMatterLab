@@ -7,7 +7,7 @@ import sqlite3
 if 'verify_migration_database_fence' not in globals():
     from studio_worker.infrastructure.sqlite_snapshot import observe_database
     from studio_worker.workspace.service_authority import (
-        owner_identity, read_private_authority, read_workspace_migration, read_workspace_owner, verified_retired_service,
+        migration_records, owner_identity, read_private_authority, read_workspace_migration, read_workspace_owner, verified_retired_service,
     )
     from studio_worker.workspace.service_migration import _project_id, verify_migration_database_fence
 
@@ -19,16 +19,17 @@ def workspace_migration_history(workspace, identity, offset):
             owner['identity'] != identity or type(offset) is not int or offset < 0):
         raise PermissionError('Original workspace handoff is unconfirmed')
     total, page = 0, []
-    for source in record['sources']:
+    archives = [(generation, source) for generation in migration_records(record) for source in generation['sources']]
+    for generation, source in archives:
         root = Path(source['root'])
-        if verified_retired_service(root, read_private_authority(root / 'ssh-service.json')) != record:
+        if verified_retired_service(root, read_private_authority(root / 'ssh-service.json')) != generation:
             raise PermissionError('Original job service retirement is unconfirmed')
         losses = {(item['kind'], item['id']) for item in source['losses']}
 
         def collect(path, parameters):
             nonlocal total
             with closing(sqlite3.connect(path.as_uri() + parameters, uri=True, timeout=3)) as db:
-                verify_migration_database_fence(db, record['token'])
+                verify_migration_database_fence(db, generation['token'])
                 visible = set()
                 for identifier, raw in db.execute("SELECT id,data FROM objects WHERE kind='project'"):
                     project = json.loads(raw)

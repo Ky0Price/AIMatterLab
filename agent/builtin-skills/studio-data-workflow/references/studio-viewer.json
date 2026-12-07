@@ -43,7 +43,7 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-12-03T06:54:57.509Z",
+    "observed_at": "2026-12-07T07:34:16.802Z",
     "rule_input_sha256": "4870dad2047c60f7338ca9c1235c113b7291db9a4faf170b667058325c82ac0a",
     "local_files": [
       {
@@ -77,33 +77,33 @@
       {
         "source_id": "studio",
         "path": "frontend/features/runs/RunDetail.tsx",
-        "sha256": "465bef8e21dc07ccd2a1354954261456c9e35a464966d362610f492342e298b1",
-        "bytes": 39329,
+        "sha256": "d9d6086c9b593abe0d6da7fc90c5daa55d3349ee0db309b215eb10bc7b7a358b",
+        "bytes": 39637,
         "role": "available_result_files_and_frame_selection",
         "line_ranges": [
           [
             37,
-            45
+            46
           ],
           [
             60,
-            63
+            64
           ],
           [
             74,
-            85
+            86
           ],
           [
             204,
-            239
+            240
           ],
           [
             345,
-            350
+            353
           ],
           [
             365,
-            385
+            391
           ]
         ],
         "read_scope": "Reviewed original-source routing for the artifact list and saved files, in-place list refresh and retry with an operation reference on explicit failure, retry of the still-selected file, prior data retention, frame choice and stale response handling, and the run project and environment used for the supported local preview.",

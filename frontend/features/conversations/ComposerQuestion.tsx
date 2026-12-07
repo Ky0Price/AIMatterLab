@@ -33,7 +33,7 @@ export default function ComposerQuestion({request,questions,progress,pending,act
  const draft=answers[id],savedOption=draft?.kind==='choice'?options.findIndex(option=>option.value===draft.value):-1;
  const checked=draft?.kind==='multiple'?draft.values:[];
  const highlight=progress.highlight??Math.max(savedOption,0),value=draft?.kind==='text'?draft.value:'';
- const focusInAgent=active&&(typeof document==='undefined'||document.activeElement===document.body||!!document.activeElement?.closest('.agent-panel'));
+ const focusInAgent=active&&(typeof document==='undefined'||document.activeElement===document.body||!!document.activeElement?.closest('.agent-panel')&&!document.activeElement?.matches('textarea[data-guide-target="composer"]'));
  const last=index===questions.length-1;
  const label=title;
  const updateAnswer=(next:Answer)=>(current:QuestionProgress)=>({...current,answers:{...current.answers,[id]:next}});

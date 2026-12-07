@@ -181,10 +181,11 @@ test('published broker and its session dependencies load after the owned source 
  const locationsName='ssh-service-locations.mjs',locationsPath='contracts/compute/'+locationsName;
  const locations=fs.readFileSync(new URL('../../'+locationsPath,import.meta.url));
  for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
-  if(entry.isFile()&&entry.name!==locationsName&&/\.(mjs|py)$/.test(entry.name))
+  if(entry.isFile()&&![locationsName,'ssh-command-receipt.mjs'].includes(entry.name)&&/\.(mjs|py)$/.test(entry.name))
    f.write('resources/terminal-service/'+entry.name,fs.readFileSync(new URL(entry.name,directory),'utf8'));
  }
  f.write('resources/terminal-service/'+locationsName,locations.toString('utf8'));
+ f.write('resources/terminal-service/ssh-command-receipt.mjs',fs.readFileSync(new URL('../../contracts/compute/ssh-command-receipt.mjs',import.meta.url),'utf8'));
  for(const section of ['infrastructure','workspace']){
   const source=new URL('../../backend/worker/studio_worker/'+section+'/',import.meta.url);
   for(const name of fs.readdirSync(source).filter(name=>name.endsWith('.py')))

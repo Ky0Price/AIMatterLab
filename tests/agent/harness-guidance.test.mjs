@@ -67,13 +67,42 @@ test('ACP profiles deliver the same bounded AIMatterLab core and progressive ski
   assert.match(document,/A listed source does not mean the tool is configured on the target/);
   assert.match(document,/A single-tool test does not establish group compatibility/);
   assert.match(document,/Report untested state as `not_run` or `blocked`/);
-  for (const anchor of ['installation/tool-sources.json', 'contracts/tools/engine-contracts.json', 'contracts/tools/tool-package.schema.json', 'docs/software-specification.md']) {
+  for (const anchor of ['installation/tool-sources.json', 'contracts/tools/engine-contracts.json', 'contracts/tools/tool-package.schema.json']) {
    assert.ok(document.includes('`'+anchor+'`'), 'Missing runtime source anchor '+anchor);
   }
   const kimi=prepareProfile(root,'kimi'),qwen=prepareProfile(root,'qwen');
   assert.equal(fs.readFileSync(path.join(kimi.home,'SYSTEM.md'),'utf8'),STUDIO_INSTRUCTIONS);
   assert.equal(qwen.args[qwen.args.indexOf('--append-system-prompt')+1],STUDIO_INSTRUCTIONS);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('the startup tool workflow reads focused bundled guides in ordinary chat',async()=>{
+ const map=JSON.parse(fs.readFileSync(new URL('../../agent/skills/scientific-skill-map.json',import.meta.url),'utf8'));
+ const bundledRoot=fileURLToPath(new URL('../../agent/builtin-skills/',import.meta.url));
+ const service=new ScientificSkills({map,bundledRoot,sources:()=>[],settings:()=>({})});
+ const scope={provider:'deepseek'};
+ const read=args=>service.call('read_scientific_skill',args,scope);
+ const routes=[
+  ['tool.onboarding','studio-tool-onboarding/references/local-onboarding-template.md'],
+  ['product.workbench','studio-main-agent/references/workbench.md'],
+  ['cluster.resource-tools','studio-compute-workflow/references/resource-tools.md'],
+ ];
+ for(const [function_id,document_id] of routes){
+  assert.ok(STUDIO_INSTRUCTIONS.split('\n').some(line=>
+   line.includes('`'+function_id+'`') && line.includes('`'+document_id+'`')),function_id);
+  const entry=await read({function_id});
+  assert.equal(entry.status,'passed',entry.reason);
+  assert(entry.document_ids.includes(document_id),function_id);
+  assert(!entry.attachments.some(item=>item.name===document_id),function_id);
+  const focused=await read({function_id,document_id});
+  assert.equal(focused.status,'passed',focused.reason);
+  assert.equal(focused.document_id,document_id);
+  assert.deepEqual(focused.attachments.map(({source,name})=>({source,name})),[{source:'studio',name:document_id}]);
+  assert.equal(focused.text,fs.readFileSync(path.join(bundledRoot,document_id),'utf8'));
+ }
+ const gated=await read({function_id:'cluster.connection-setup'});
+ assert.equal(gated.status,'blocked');
+ assert.deepEqual(gated.attachments,[]);
 });
 
 test('a fresh chat can discover every scientific route and its read schema without a printed route list',async()=>{
@@ -144,6 +173,8 @@ test('workspace upgrades remove the longest shipped guide and preserve custom no
  // was appended to the otherwise identical guide shipped with 0.1.11.
  const guide012=fs.readFileSync(new URL('../fixtures/workspace-guide-v0.1.12.md',import.meta.url),'utf8').trim();
  const guide0214=fs.readFileSync(new URL('../fixtures/workspace-guide-v0.2.14.md',import.meta.url),'utf8').replaceAll('\r\n','\n').trim();
+ const guideBeforeOfflineReferences=fs.readFileSync(new URL('../fixtures/workspace-guide-f34c40aa.md',import.meta.url),'utf8').replaceAll('\r\n','\n').trim();
+ const guide035=fs.readFileSync(new URL('../fixtures/workspace-guide-v0.3.5.md',import.meta.url),'utf8').replaceAll('\r\n','\n').trim();
  const guide011=guide012.slice(0,guide012.lastIndexOf('\n\n'));
  const oldTail=guide012.slice(guide011.length).trim();
  const notes='## My diffraction notes\n\n    Preserve this indentation.\n\nRead the powder-indexing skill.';
@@ -153,7 +184,7 @@ test('workspace upgrades remove the longest shipped guide and preserve custom no
   assert.equal(workspaceAgentInstructions({directory}),expected);
   assert.equal(fs.readFileSync(file,'utf8'),body);
  }
- for(const guide of [guide011,guide012,guide0214]){
+ for(const guide of [guide011,guide012,guide0214,guide035,guideBeforeOfflineReferences]){
   check(guide+'\n');
   check([guide,notes].join('\n\n').replaceAll('\n','\r\n')+'\r\n',notes);
  }
@@ -163,6 +194,13 @@ test('workspace upgrades remove the longest shipped guide and preserve custom no
  check(guide012+' Keep this edit.',oldTail+' Keep this edit.');
  const custom=guide011.replace('# AIMatterLab runtime','# My custom workflow')+'\n\n'+notes;
  check(custom,custom);
+ const edited035=guide035.replace('Use the user\'s language.','Use my diffraction terminology.');
+ const edited035Notes=[edited035,notes].join('\n\n');
+ fs.writeFileSync(file,edited035Notes);
+ const effectiveGuide=workspaceAgentInstructions({directory});
+ assert.match(effectiveGuide,/Use my diffraction terminology\./);
+ assert.ok(effectiveGuide.endsWith(notes));
+ assert.equal(fs.readFileSync(file,'utf8'),edited035Notes);
 });
 
 test('Codex login threads receive the same AIMatterLab core through the main-owned instruction path',async()=>{

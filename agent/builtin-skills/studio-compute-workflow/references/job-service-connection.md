@@ -6,6 +6,18 @@ Use this reference for explicit service setup or repair. A saved connection, aut
 
 Select the installed distribution and saved service root. Prefer an existing dedicated interpreter and discover bounded Conda/venv candidates before proposing installation. Use AIMatterLab's local connection entry and verify the returned service identity. A service interpreter is distinct from the Python registered for individual engines. A local connection grants no project paths, GPUs or execution limits.
 
+## Worker 0.15.0 compatibility
+
+0.3.5 将作业服务 0.15.0 存放在物理工作区内。共用该工作区的桌面请先升级到 0.3.5，再从原 SSH 连接核对该目录并按提示交接旧作业。桌面升级后，远端服务仍需单独接入。其他工作区可以继续使用自己的服务。
+
+AIMatterLab 0.3.5 stores worker 0.15.0 in the physical workspace. Update desktops sharing that workspace to 0.3.5 before opening its original SSH connection and reviewing the handoff there. The desktop update leaves remote service activation as a separate step. Other workspaces keep their own services.
+
+## Worker 0.14.1 compatibility
+
+0.3.4 包含作业服务 0.14.1。更新桌面后，在原 SSH 连接上核对原工作区并升级作业服务，远端才会使用新的退役清理逻辑。共用该工作区的 0.3.1 桌面请先升级。已退役来源的作业记录、输入和结果继续按原服务与作业标识读取。仍在运行或归属待核对的服务请先在原工作区核实。
+
+AIMatterLab 0.3.4 bundles worker 0.14.1. After updating the desktop, verify the original workspace on its SSH connection and upgrade the job service there to enable retirement cleanup. Update any 0.3.1 desktops that share the workspace first. Historical inputs and results remain accessible by original service and job ID. Review active services and unresolved ownership on their original workspace.
+
 ## Worker 0.14.0 compatibility
 
 多台桌面共用工作区时，请先把需要访问它的 0.3.1 桌面升级到 0.3.2 或以上，再连接集群、核对原工作区并升级作业服务。0.3.2 可以接入原作业服务 0.13.0。远端升级到 0.14.0 后，0.3.1 桌面将无法通过该服务查询或管理作业。如果多个旧服务的写权尚未核实，工作区会保留在待迁移状态。
@@ -14,7 +26,9 @@ If several desktops share a workspace, update each 0.3.1 desktop that needs acce
 
 ## Authenticated and hosted SSH resources
 
-At first handoff, review the account, resolved workspace and discovered service with the user. Reuse a verified existing service on its original root and port. A new workspace can create its first service after confirmation. If the workspace belongs to another login node, use the original connection. If several old services claim the same workspace, review the listed original roots and affected jobs on the authenticated connection. The user can choose **接管并退役旧服务** when ownership and retirement can be verified. A yellow or red warning requires another explicit confirmation. Shared or unverified sources remain pending. Identify a migrated job by its original service and job ID together. Use the reported step when repairing the environment. On ordinary reconnect, read the measured remote and bundled versions before proposing an update. See `cluster.workspace-setup` for the chat's compute directory and `cluster.resource-tools` when the user wants a scientific program installed or adopted.
+At first handoff, review the account, resolved workspace and discovered service with the user. Reuse the service registered under the resolved workspace. A new workspace can create its own service after confirmation even when the same account has services in other directories. Reconnecting through another path to the same directory reuses its service. If the workspace belongs to another login node, use the original connection. If one or more legacy services claim the selected workspace, review the listed original roots and affected jobs on the authenticated connection. The user can choose **接管并退役旧服务** when ownership and retirement can be verified. A yellow or red warning requires another explicit confirmation. Shared or unverified sources remain pending. Identify a migrated job by its original service and job ID together. Use the reported step when repairing the environment. On ordinary reconnect, read the measured remote and bundled versions before proposing an update. See `cluster.workspace-setup` for the chat's compute directory and `cluster.resource-tools` when the user wants a scientific program installed or adopted.
+
+For a later update, review the original service's inventory on the same workspace. The affected work includes jobs still tracked from earlier handoffs. If the inventory changes or cannot be verified, reread it on the original service before confirming the change.
 
 1. Use `list_compute_resources` and `acquire_compute_resource` with one selector for the desired resource. Choose `access: "service"` to examine the available registered service or its read-only queue probe. Choose `access: "command"` for a short inspection or `access: "terminal"` when an interactive shell is needed. AIMatterLab lists hosted SSH resources after verified login. A free slot or service lease does not establish a shell. Follow an offered same-resource service retry after a terminal failure when it can fulfill the request. On Windows OpenSSH, the user finishes any login-node selection privately before clicking **登录完成，交由 AIMatterLab 管理**. Preserve the user's SSH client, username and key namespace.
 2. Use an acquired command or terminal capability to inspect the chosen interpreter and activation recipe within the requested scope. Prefer a saved interpreter, existing Conda/venv or site module. Check its actual Python version and `sqlite3` import against the shipped worker, separately from scientific engine dependencies. A missing executable on PATH, activation failure, unsupported version and unanswered probe have different remedies. Consult the minimum version of the bundled worker and loader. Keep checks targeted to the intended environment.

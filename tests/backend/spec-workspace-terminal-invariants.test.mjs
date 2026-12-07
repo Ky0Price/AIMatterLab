@@ -127,7 +127,7 @@ test('independent desktop record readers preserve the original structured write 
     const initial = execute(first, 'initial');
     await reached.promise;
     assert.deepEqual(await execute(second, 'other-reader'),
-      {accepted: true, execution_status: 'unconfirmed', cwd: workspace.path, replayed: true});
+      {accepted: true, execution_status: 'unconfirmed', cwd: workspace.path, replayed: true, request_id: 'write-reservation-' + id});
     await assert.rejects(execute(second, 'other-intent', 'mkdir different'), /invalid_request/);
 
     if (result === 'completed') {

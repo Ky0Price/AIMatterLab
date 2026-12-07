@@ -1,12 +1,13 @@
 """Release retired service registrations while keeping the original job store readable."""
 import json
 import os
+from pathlib import Path
 import sqlite3
 from contextlib import ExitStack
 
 from studio_worker.infrastructure.job_compatibility import CONTROLLER_RECEIPT, controller_receipt
 from studio_worker.workspace.service_authority import (
-    MIGRATION_SOURCE_FILE, owner_identity, read_private_authority, read_workspace_owner,
+    MIGRATION_SOURCE_FILE, migration_records, owner_identity, read_private_authority, read_workspace_migration, read_workspace_owner,
     ssh_service_receipt, stage_private_authority, verified_retired_service, verify_migration_database_fence,
 )
 from studio_worker.workspace.service_discovery import digest, running
@@ -21,8 +22,11 @@ def _exclusive_workspace_registration(db, root, record):
     rows = db.execute("SELECT id,data FROM objects WHERE kind='resource-workspace' LIMIT 2").fetchall()
     if rows:
         row = json.loads(rows[0][1])
+        if not isinstance(row, dict) or not Path(row['root']).samefile(record['workspace']):
+            return None
+        workspace_id = digest(resource_id, row['root'])
         expected = {'id': workspace_id, 'workspace_id': workspace_id, 'resource_id': resource_id,
-                    'profile_id': root.name, 'root': record['workspace'], 'host_identity': host,
+                    'profile_id': root.name, 'root': row['root'], 'host_identity': host,
                     'account': identity['account']}
         if (len(rows) != 1 or rows[0][0] != workspace_id or not isinstance(row, dict) or
                 any(row.get(k) != v for k, v in expected.items())):
@@ -41,7 +45,9 @@ def clean_retired_registration(root, record, db):
                 scope.enter_context(_migration_lock(root / name))
             scope.enter_context(db)
             owner = read_workspace_owner(record['workspace'])
-            if (not owner or owner_identity(owner) != record['owner'] or
+            current = read_workspace_migration(record['workspace'])
+            if (not owner or not current or current['state'] != 'transferred' or
+                    owner_identity(owner) != current['owner'] or record not in migration_records(current) or
                     verified_retired_service(root, read_private_authority(root / 'ssh-service.json')) != record or
                     running(root) is not None):
                 return False

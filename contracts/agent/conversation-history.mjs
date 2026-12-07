@@ -2,6 +2,12 @@ import {visibleUserText} from './user-message.mjs';
 import {redactTranscriptText} from './transcript-sanitizer.mjs';
 import {attachmentOffset} from './chat-attachments.mjs';
 
+const toolReceiptStatuses=new Set(['completed','failed','interrupted','cancelled','canceled','blocked','notStarted','unknown','submitted']);
+const pendingToolStatuses=new Set(['proposed','pending','inProgress','in_progress','running']);
+
+export function pendingToolResult(status){return status==null||pendingToolStatuses.has(status);}
+export function keepToolReceipt(saved,incoming){return toolReceiptStatuses.has(saved)&&pendingToolResult(incoming);}
+
 export function conversationText(item){
  if(item?.type==='userMessage'){
   const content=Array.isArray(item.content)?item.content:[{type:'text',text:item.text}];

@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import http from 'node:http';
 import {createHash} from 'node:crypto';
-import {gunzipSync,gzipSync} from 'node:zlib';
+import {gunzipSync,gzipSync,inflateSync} from 'node:zlib';
 import {createTerminalSession} from '../../desktop/platform/terminal-service/session.mjs';
 import {startBroker} from '../../desktop/platform/terminal-service/broker.mjs';
 
@@ -101,7 +101,7 @@ test('an owned prompt marker never authenticates a foreign bootstrap nonce',asyn
 test('V2 single-line ASCII bootstrap validates both caches before sending any source bundle',async()=>{
  const f=fixture();try{f.output('previous human history\r\n');const pending=f.start(),ready=await pending;
   assert.equal(ready.serviceStatus,'connected');assert.equal(ready.servicePhase,'ready');assert.equal(ready.terminalAccess,'reserved');assert.equal(f.uploads.length,0);assert(!f.writes.some(v=>v.includes(':INSTALL:')));
-  const command=f.writes[0];assert.match(command,/^python3 -I -u -c /);assert(Buffer.byteLength(command)<4096);assert(!command.slice(0,-1).includes('\n'));assert.match(command.slice(0,-1),/^[\x20-\x7e]+$/);const encoded=/b64decode\("([A-Za-z0-9+/=]+)"\)/.exec(command)[1];assert.equal(gunzipSync(Buffer.from(encoded,'base64')).toString(),f.trusted.source);
+  const command=f.writes[0];assert.match(command,/^python3 -I -u -c /);assert(Buffer.byteLength(command)<4096);assert(!command.slice(0,-1).includes('\n'));assert.match(command.slice(0,-1),/^[\x20-\x7e]+$/);const encoded=/b64decode\("([A-Za-z0-9+/=]+)"\)/.exec(command)[1];assert.equal(inflateSync(Buffer.from(encoded,'base64')).toString(),f.trusted.source);
   assert.equal(f.hello.worker_manifest_sha256.slice(0,20),f.trusted.payload.expected_runtime_id);assert.equal(f.hello.transport_sha256,f.trusted.transport.sha256);assert.equal(f.hello.worker_sha256,hash(Buffer.from(JSON.stringify(f.trusted.payload))));assert.equal(f.session.read({actor:'human',ownerEpoch:2}).chunks.map(c=>c.data).join(''),'previous human history\r\n');
  }finally{f.session.dispose();}
 });
@@ -181,7 +181,7 @@ test('compressed frame count is bounded by exact chunk lengths and an exact fina
 });
 
 test('the shipped V2 loader fits one canonical terminal line after compression and is not typed as multiline Python',async()=>{
- const source=fs.readFileSync(new URL('../../desktop/platform/terminal-service/python/bootstrap.py',import.meta.url),'utf8'),f=fixture({auto:false,sourceOptions:{source}});try{const pending=f.start();pending.catch(()=>{});assert.equal(f.writes.length,1);const command=f.writes[0];assert(Buffer.byteLength(command)<4096);assert.match(command.slice(0,-1),/^[\x20-\x7e]+$/);assert(!command.includes('\n'));assert.equal(gunzipSync(Buffer.from(/b64decode\("([A-Za-z0-9+/=]+)"\)/.exec(command)[1],'base64')).toString(),source);f.session.dispose();await assert.rejects(pending,/service_disconnected/);}finally{f.session.dispose();}
+ const source=fs.readFileSync(new URL('../../desktop/platform/terminal-service/python/bootstrap.py',import.meta.url),'utf8'),f=fixture({auto:false,sourceOptions:{source}});try{const pending=f.start();pending.catch(()=>{});assert.equal(f.writes.length,1);const command=f.writes[0];assert(Buffer.byteLength(command)<4096);assert.match(command.slice(0,-1),/^[\x20-\x7e]+$/);assert(!command.includes('\n'));assert.equal(inflateSync(Buffer.from(/b64decode\("([A-Za-z0-9+/=]+)"\)/.exec(command)[1],'base64')).toString(),source);f.session.dispose();await assert.rejects(pending,/service_disconnected/);}finally{f.session.dispose();}
 });
 
 test('V2 cold connection uploads separately verified transport then gzip worker and resets ACK indices',async()=>{

@@ -5,11 +5,98 @@ import ts from 'typescript';
 import * as workflowDraft from "../../frontend/features/workflows/draft-outbox.mjs";
 import {reviewState} from "../../frontend/features/workflows/review-state.mjs";
 import {checkGenerated} from '../helpers/historical-properties.mjs';
+import {TaskRecords} from '../../backend/main/workspace/task-records.mjs';
+import {selectedInputs} from '../../backend/main/workspace/task-authoring.mjs';
+import {setParameter} from '../../contracts/workflows/task-fields.mjs';
 
 const {deploymentOutbox,deleteDeploymentOutbox,deploymentConfig}=deploymentDraft;
 const {DraftOutbox,workflowOutbox,deleteWorkflowOutbox}=workflowDraft;
 
 function storage(){const values=new Map();return {getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};}
+
+test('overlapping parameter edits preserve their order through projection, remount and task.edit', async () => {
+ const local=storage(), catalog=new Map();
+ const records=new TaskRecords({
+  get:(kind,id)=>catalog.get(kind+'|'+id),
+  put:(kind,id,value)=>catalog.set(kind+'|'+id,structuredClone(value))
+ },()=>{});
+ const task=records.create({provider:'codex',planningMode:true,workflowVersion:2,request:'Prepare training'});
+ const box=new DraftOutbox(task.id,local), gate=Promise.withResolvers();
+ let saves=0;
+ box.stage('seed',7);
+ const flight=box.flush(async changes=>{
+  if(++saves===1)await gate.promise;
+  return records.edit({id:task.id,changes});
+ });
+ box.stage('training.settings',{epochs:2,removed:true});
+ box.stage('training.settings.epochs',3);
+ box.stage('training.settingsExtra',true);
+ box.stage('training.settings',{epochs:4,batch:8});
+ box.stage('training.settings.batch',16);
+ const projected=box.apply(task.parameters);
+ const restored=new DraftOutbox(task.id,local).apply(task.parameters);
+ gate.resolve();
+ await flight;
+ const expected={settings:{epochs:4,batch:16},settingsExtra:true};
+ assert.deepEqual(projected.training,expected);
+ assert.deepEqual(restored.training,expected);
+ assert.deepEqual(records.read(task.id).parameters.training,expected);
+ assert.equal(box.pendingCount,0);
+});
+
+test('pending drafts from previous versions replay their saved sequence with numeric parent keys', async () => {
+ const local=storage();
+ local.setItem('studio.pending.legacy',JSON.stringify({
+  '2':{seq:3,value:{active:true}},'2.obsolete':{seq:2,value:true},
+  'group.leaf':{seq:5,value:9},group:{seq:4,value:{leaf:1}}
+ }));
+ const box=new DraftOutbox('legacy',local);
+ const expected={'2':{active:true},group:{leaf:9}};
+ assert.deepEqual(box.apply({}),expected);
+ let parameters={},saves=0;
+ const write=changes=>{
+  for(const [path,value] of Object.entries(changes))parameters=setParameter(parameters,path,value);
+  return {id:'legacy',parameters};
+ };
+ await assert.rejects(box.flush(async changes=>{
+  if(++saves===2)throw Error('offline');
+  return write(changes);
+ }),/offline/);
+ const restored=new DraftOutbox('legacy',local);
+ assert.deepEqual(restored.apply(parameters),expected);
+ await restored.flush(async changes=>{
+  assert.equal(Object.hasOwn(changes,'2.obsolete'),false);
+  return write(changes);
+ });
+ assert.deepEqual(parameters,expected);
+ assert.equal(local.getItem('studio.pending.legacy'),null);
+});
+
+test('replacing an object preserves the receipt only for a file explicitly selected in its own field', async () => {
+ for(const keepSelection of [true,false]){
+  const catalog=new Map(),records=new TaskRecords({
+   get:(kind,id)=>catalog.get(kind+'|'+id),
+   put:(kind,id,value)=>catalog.set(kind+'|'+id,structuredClone(value))
+  },()=>{});
+  const task=records.create({provider:'codex',planningMode:true,workflowVersion:2,request:'Prepare structure'});
+  const before='/data/a.xyz',selected='/data/b.xyz',final=keepSelection?selected:'/data/c.xyz';
+  task.parameters={structure:{initial:before},files:[before]};
+  task.steps=[{id:'structure',title:'Structure',fields:[
+   {key:'structure',label:'Structure',type:'object',required:false},
+   {key:'structure.initial',label:'Initial structure',type:'file',required:true}
+  ]}];
+  records.save(task);
+  const box=new DraftOutbox(task.id,storage());
+  box.stage('structure.initial',selected);
+  box.stage('structure',{initial:final});
+  await box.flush(changes=>records.edit({id:task.id,changes}));
+  const saved=records.read(task.id);
+  assert.equal(saved.parameters.structure.initial,final);
+  assert.deepEqual(saved.parameters.files,[final]);
+  assert.equal(saved.manualEdits['structure.initial'],saved.parameterRevision);
+  assert.deepEqual(selectedInputs(saved).map(({source})=>source),keepSelection?[selected]:[]);
+ }
+});
 
 test('8fbfb133: deleting a conversation fences acknowledged and newer edits for every removed deployment draft',()=>{
  const source=fs.readFileSync(new URL('../../frontend/app/App.tsx',import.meta.url),'utf8');
