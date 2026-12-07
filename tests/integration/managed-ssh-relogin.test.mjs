@@ -20,9 +20,10 @@ import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 const root='/scratch/fixture-workspace';
 const profile=id=>({id,kind:'ssh',version:1,name:'材料中心',host:id+'.invalid',port:22,username:'fixture-user',mode:'interactive',ssh_client:'/usr/bin/ssh'});
 const identity=id=>({hostname:id+'.fixture.invalid',uid:1000,machineId:'fixture-machine-'+id});
-const runtimeId='1'.repeat(20),workerRoot='/scratch/fixture-service';
-const health=id=>({name:'gpu-sampling-studio',version:'fixture',execution_policy:'desktop-review-v1',port:22101,root:workerRoot,
- runtime:workerRoot+'/runtimes/'+runtimeId,runtimeId,hostIdentity:identity(id)});
+const runtimeId='1'.repeat(20),home='/home/fixture-user';
+const workerRoot=id=>home+'/.local/state/gpu-sampling-studio/ssh-services/'+id;
+const health=id=>({name:'gpu-sampling-studio',version:'fixture',execution_policy:'desktop-review-v1',port:22101,root:workerRoot(id),
+ runtime:workerRoot(id)+'/runtimes/'+runtimeId,runtimeId,hostIdentity:identity(id)});
 const ref=({connectionId,profileId,profileVersion})=>({connectionId,profileId,profileVersion});
 const ownerKey=({provider,threadId})=>JSON.stringify([provider,threadId]);
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
@@ -78,7 +79,9 @@ function fixture(t,{developerCompute,commandResult}={}){
    check();
    const entry=phases.get(value.connectionId);
    if(entry.mode!=='authenticated')throw Error('ssh_workspace_unconfirmed');
-   return {root:value.directory||root,identity:{...entry.hostIdentity,account:entry.account},ready:true};
+   const {root:serviceRoot,port}=health(entry.profileId);
+   return {root:value.directory||root,home,identity:{...entry.hostIdentity,account:entry.account},ready:true,
+    service:{status:'existing',namespace:entry.profileId,root:serviceRoot,port,runtimeId,association:'registered',authorityReserved:true}};
   },
   async runWorkspaceCommand(value,check){
    check();
@@ -115,7 +118,7 @@ function fixture(t,{developerCompute,commandResult}={}){
    const cluster={id:'fixture-cluster',version:1,transport_kind:'ssh-service-local'};
    if(value.method==='GET'&&value.target==='/api/clusters')return {status:200,data:[cluster]};
    if(value.method==='POST'&&value.target==='/api/cluster/profile')return {status:200,
-    data:{...cluster,service_binding:{root:workerRoot,...identity(entry.profileId)}}};
+    data:{...cluster,service_binding:{root:workerRoot(entry.profileId),...identity(entry.profileId)}}};
    throw Error('Unexpected service operation');
   },
  };
@@ -209,7 +212,10 @@ test('command leases isolate directories and recover on the original target with
  f.lose(prior);await f.app.settle();
  const restarted=f.start(),next=await f.open('main',restarted);await f.login(next,restarted);await restarted.settle();
  f.lose(next,'timeout');
- assert.equal((await run(chat,'write-lost','mkdir partial',restarted)).execution_status,'unconfirmed');
+ const recovered=await run(chat,'write-lost','mkdir partial',restarted);
+ assert.equal(recovered.execution_status,'unconfirmed');
+ assert.equal(recovered.command_stage,'legacy_receipt');
+ assert.equal(recovered.request_id,'write-lost');
  assert.equal((await run(chat,'write-ok','mkdir complete',restarted)).replayed,true);
  await assert.rejects(run(chat,'write-ok','mkdir another',restarted),/invalid_request/);
  f.lose(next,'authenticated');
@@ -266,7 +272,9 @@ test('short commands distinguish a timed-out connection check from a lost dispat
  const readId='outside-read',read='ls -ld "$HOME/workfile"';
  await assert.rejects(run(readId,read),error=>{
   const reply=receipt(error);
-  assert.equal(reply.code,'workspace_unconfirmed');
+  assert.equal(reply.code,'command_receipt_unconfirmed');
+  assert.equal(reply.request_id,readId);
+  assert.equal(reply.command_stage,'legacy_receipt');
   assert.equal(reply.operation_state,'read_started');
   assert.equal(reply.status,'blocked');
   assert.match(reply.next_step,/Retry on the same resource with the same request_id/);

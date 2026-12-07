@@ -50,6 +50,7 @@ import {frontendTerminalReadObservationCases} from './frontend-terminal-read-obs
 import {frontendClusterObservationCases} from './frontend-cluster-observation-cases.mjs';
 import {frontendClusterEnvironmentCases} from './frontend-cluster-environment-cases.mjs';
 import {frontendWorkerUpgradeCases} from './frontend-worker-upgrade-cases.mjs';
+import {workspaceMigrationCases} from './frontend-resource-console-cases.mjs';
 import {frontendOriginalWorkerUpdateCases} from './frontend-original-worker-update-cases.mjs';
 import {frontendCompletionCases} from './frontend-completion-cases.mjs';
 const {chromium,_electron}=await loadPlaywright({explainMissing:true});
@@ -66,11 +67,28 @@ const relativeHarness=path.relative(process.cwd(),path.join(out,'harness.html'))
 const harnessPath=relativeHarness.split(path.sep).join('/');
 if(path.isAbsolute(relativeHarness)||harnessPath.startsWith('../'))throw Error('Frontend evidence must stay inside the workspace');
 await fs.mkdir(out,{recursive:true});
-if(native)await fs.writeFile(path.join(out,'native-main.cjs'),`const {app,BrowserWindow}=require('electron');
+const nativeUpgradeIpc=native&&process.env.STUDIO_FRONTEND_NATIVE_UPGRADE_IPC==='1';
+const nativeUpgradeMethods=JSON.stringify(['compute.resource.activate','compute.sshService.reviewUpdate','compute.sshService.connect','compute.managed.reviewServiceUpdate','compute.managed.updateService',
+ 'compute.resourceWorkspace.preview','compute.resourceWorkspace.reviewMigration','compute.resourceWorkspace.migrate','compute.resourceWorkspace.migrationHistory']);
+if(nativeUpgradeIpc)await fs.writeFile(path.join(out,'native-upgrade-preload.cjs'),`const {contextBridge,ipcRenderer}=require('electron');
+const methods=new Set(${nativeUpgradeMethods});
+contextBridge.exposeInMainWorld('__nativeUpgradeFixture',{invoke:(method,data)=>{
+ if(!methods.has(method))throw Error('Unexpected native upgrade fixture route');
+ return ipcRenderer.invoke('studio:'+method,data);
+}});`);
+if(native)await fs.writeFile(path.join(out,'native-main.cjs'),`const {app,BrowserWindow,ipcMain}=require('electron');
+const path=require('node:path');
 app.setPath('userData',process.env.STUDIO_FRONTEND_NATIVE_PROFILE);
 let fixture=0;
 const fixtureWindows=new Set();
-app.on('open-fixture',async()=>{await app.whenReady();const window=new BrowserWindow({show:process.env.STUDIO_FRONTEND_NATIVE_HIDDEN!=='1',width:1440,height:1000,useContentSize:true,title:'AIMatterLab frontend regression - isolated fixtures',webPreferences:{partition:'isolated-fixture-'+(++fixture),backgroundThrottling:false,sandbox:true,contextIsolation:true,nodeIntegration:false}});fixtureWindows.add(window);window.once('closed',()=>fixtureWindows.delete(window));window.webContents.setWindowOpenHandler(()=>({action:'deny'}));window.webContents.session.setPermissionRequestHandler((_w,_p,callback)=>callback(false));window.loadURL('data:text/html,<title>AIMatterLab renderer fixture</title>');});
+const upgradeIpc=${nativeUpgradeIpc};
+if(upgradeIpc)for(const method of ${nativeUpgradeMethods})ipcMain.handle('studio:'+method,(event,data)=>{
+ const owner=BrowserWindow.fromWebContents(event.sender);
+ if(!fixtureWindows.has(owner)||event.senderFrame!==event.sender.mainFrame)throw Error('Unexpected upgrade fixture sender');
+ owner.upgradeIpcRequests.push({method,data});
+ return true;
+});
+app.on('open-fixture',async()=>{await app.whenReady();const window=new BrowserWindow({show:process.env.STUDIO_FRONTEND_NATIVE_HIDDEN!=='1',width:1440,height:1000,useContentSize:true,title:'AIMatterLab frontend regression - isolated fixtures',webPreferences:{partition:'isolated-fixture-'+(++fixture),backgroundThrottling:false,sandbox:true,contextIsolation:true,nodeIntegration:false,...upgradeIpc&&{preload:path.join(__dirname,'native-upgrade-preload.cjs')}}});window.upgradeIpcRequests=[];fixtureWindows.add(window);window.once('closed',()=>fixtureWindows.delete(window));window.webContents.setWindowOpenHandler(()=>({action:'deny'}));window.webContents.session.setPermissionRequestHandler((_w,_p,callback)=>callback(false));window.loadURL('data:text/html,<title>AIMatterLab renderer fixture</title>');});
 app.on('window-all-closed',()=>{if(process.env.STUDIO_FRONTEND_NATIVE_REUSE!=='1')app.quit();});`);
 await fs.writeFile(path.join(out,'harness.html'),`<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module">
 import '/frontend/app/style.css';import '/frontend/features/workflows/task-flow.css';import React from 'react';import {createRoot} from 'react-dom/client';import {ConfirmProvider} from '/frontend/ui/ConfirmDialog.tsx';import {ToastProvider} from '/frontend/ui/Toast.tsx';import * as echarts from 'echarts';
@@ -293,6 +311,7 @@ try{
   }
  });
  await frontendWorkerUpgradeCases({check,out});
+ await workspaceMigrationCases({check,out});
  await frontendOriginalWorkerUpdateCases({check,out});
  await frontendTerminalReadObservationCases({check,out});
  await frontendClusterObservationCases({check,out});

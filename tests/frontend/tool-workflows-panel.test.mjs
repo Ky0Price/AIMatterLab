@@ -40,6 +40,21 @@ test('status preserves independent step verdicts and never prepares an eligible 
  const h=toolWorkflowsHarness({withWorkflow:true});await opened(h);h.click('tool-step-prepare-step-1');await h.flush();h.click('tool-step-execute-step-1');await h.flush();const value=h.data.executions.get('execution-A');value.execution.revision++;value.execution.status='failed';value.execution.steps[0].status='failed';value.execution.steps[0].run_status='succeeded';value.execution.steps[0].reason='Actual child receipt does not match';h.tick();await h.flush();assert.match(h.text(node(h,'tool-workflow-step-step-1')),/步骤判定: failed · 实际作业状态: succeeded/);assert.match(h.text(node(h,'tool-workflow-step-step-1')),/Actual child receipt/);assert.equal(node(h,'tool-step-prepare-step-2').props.disabled,true);assert.equal(h.timers.size,0);value.execution.revision++;value.execution.status='pending';value.execution.steps[0].status='passed';value.execution.steps[1].eligible=true;value.execution.steps[1].reason=null;h.click('核对原流程状态');await h.flush();assert.equal(node(h,'tool-step-prepare-step-2').props.disabled,false);assert.equal(calls(h,'tools.workflows.prepareStep').length,1);h.unmount();
 });
 
+test('interrupted workflow tracking retains the original execution and cannot run a saved step',async t=>{
+ const h=toolWorkflowsHarness({withWorkflow:true});t.after(h.unmount);
+ await opened(h);h.click('tool-step-prepare-step-1');await h.flush();
+ const {execution}=h.data.executions.get('execution-A');
+ execution.revision++;
+ execution.status='tracking_interrupted';
+ execution.tracking={status:'interrupted',lastStatus:'prepared',sourceRuntimeId:'a'.repeat(20),sourceSchema:1,reason:'unsupported_tracking_contract'};
+ await Promise.resolve(h.click('核对原流程状态'));await h.flush();
+ assert.match(h.text(node(h,'tool-workflow-execution')),/追踪已中断/);
+ assert.equal(node(h,'tool-step-execute-step-1').props.disabled,true);
+ node(h,'tool-step-execute-step-1').props.onClick();await h.flush();
+ assert.equal(calls(h,'tools.workflows.executeStep').length,0);
+ assert.equal(h.timers.size,0);
+});
+
 test('unknown state and observation failures preserve original run and require manual observation without new attempts',async()=>{
  let observationFails=false;const h=toolWorkflowsHarness({withWorkflow:true,override:(method,value,standard)=>method==='tools.workflows.status'&&observationFails?Promise.reject(Error('Observation lost')):standard(method,value)});await opened(h);h.click('tool-step-prepare-step-1');await h.flush();h.click('tool-step-execute-step-1');await h.flush();observationFails=true;h.tick();await h.flush();assert.equal(h.timers.size,0);assert.match(h.text(node(h,'tool-workflow-step-step-1')),/original-run-step-1/);observationFails=false;const value=h.data.executions.get('execution-A');value.execution.status='unknown';value.execution.revision++;value.execution.steps[0].status='unknown';value.execution.steps[0].reason='Original submission reply unavailable';h.click('核对原流程状态');await h.flush();assert.equal(node(h,'tool-step-prepare-step-1').props.disabled,true);assert.equal(node(h,'tool-step-execute-step-1').props.disabled,true);assert.match(h.text(node(h,'tool-workflow-step-step-1')),/Original submission reply unavailable/);assert.equal(h.timers.size,0);assert.equal(calls(h,'tools.workflows.prepareStep').length,1);assert.equal(calls(h,'tools.workflows.executeStep').length,1);h.unmount();
 });

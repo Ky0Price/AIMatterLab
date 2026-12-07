@@ -46,7 +46,7 @@ export interface ComputeConsoleSnapshot {
   foregroundLocal?:{distribution:string;port:number;foregroundEpoch:number;service:ComputeLinkObservation}|null;
 }
 export interface ResourceBadge {
-  profileId:string; label:string; kind:string; color:number;
+  badgeKey?:string; workspaceRoot?:string; profileId:string; label:string; kind:string; color:number;
   status:'idle'|'running'|'queued'|'unknown'|'offline'; observedAt:number|null;
 }
 export interface ConversationActivity {
@@ -54,6 +54,7 @@ export interface ConversationActivity {
 }
 export interface ManagedSchedule {
   id:string; name?:string; sourceId:string; kind:string; status:string;
+  tracking?:import('./runs').RunTrackingEvidence['tracking'];
   scope:{provider:AgentProvider;threadId:string;taskId?:string;projectId:string;runId?:string};
   intervalSeconds:number; maxRuns:number; count:number; delegationCount?:number; expiresAt:number; nextAt:number|null;
   connected?:boolean; history?:unknown[]; revision?:number; stopRequestedAt?:number|null; stopNeedsConfirmation?:boolean; lastResult?:unknown;

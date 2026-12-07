@@ -488,7 +488,12 @@
   }
 
   .agent-composer-questions {
-    max-height: min(50dvh,28em);
+    max-height: min(34dvh,24em);
+    margin-block-end: var(--space-2);
+    border: 1px solid color-mix(in srgb,var(--accent) 55%,var(--hairline-strong));
+    border-inline-start: 3px solid var(--accent);
+    border-radius: var(--radius-md);
+    background: var(--bg);
     overflow: auto;
     min-width: 0;
     container-type: inline-size;
@@ -868,9 +873,13 @@
     box-shadow: none;
   }
 
-  .agent-panel .composer[data-state=question] {
-    padding: 0;
-    border-color: color-mix(in srgb,var(--accent) 55%,var(--hairline-strong));
+  .agent-question-reminder {
+    margin: var(--space-3) 0;
+    padding-inline-start: var(--space-3);
+    border-inline-start: 2px solid var(--accent);
+    color: var(--text);
+    font-size: var(--chat-font-size);
+    overflow-wrap: anywhere;
   }
 
   .agent-panel .composer-workflow-notice {

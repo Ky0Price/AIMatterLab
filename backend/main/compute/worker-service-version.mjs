@@ -40,6 +40,40 @@ export function workerServiceVersionEvidence(worker){
 
 export const sshSourceId=binding=>crypto.createHash('sha256').update(JSON.stringify(['studio-worker-source-v2',binding])).digest('hex');
 export const SSH_WORKER_HISTORY='managed-ssh-runtime-history';
+const sha256=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+const jobId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value);
+
+export function originalMigratedRunSource(catalog,sourceId,destination){
+ if(!sha256(sourceId)||destination?.kind!=='ssh'||!destination.hostIdentity||!destination.root)return null;
+ const remembered=catalog?.get?.(SSH_WORKER_HISTORY,sourceId);
+ if(remembered?.sourceId===sourceId&&remembered.root?.startsWith('/')&&remembered.root!==destination.root&&!remembered.root.endsWith('/.aimatterlab/job-service')&&
+    isDeepStrictEqual(remembered.hostIdentity,destination.hostIdentity))return remembered;
+ const retired=(catalog?.list?.('ssh-service-retired-registration')??[]).filter(row=>row.targetRoot===destination.root).map(row=>row.previous);
+ for(const old of [...retired,...(catalog?.list?.('ssh-service-registration')??[])]){
+  if(!old||old.root===destination.root||old.root?.endsWith('/.aimatterlab/job-service')||!isDeepStrictEqual(old.hostIdentity,destination.hostIdentity))continue;
+  try{
+   const binding=stableSshWorkerBinding({...old,kind:'ssh',profileVersion:old.configuredAtProfileVersion});
+   if(sshSourceId(binding)===sourceId)return binding;
+  }catch{/* Local history without a verified binding cannot resolve a migrated run. */}
+ }
+ return null;
+}
+
+export async function resolveMigratedRun({catalog,sourceId,destination,kind,runId,request,assertCurrent}){
+ const source=originalMigratedRunSource(catalog,sourceId,destination);
+ if(!source||!['run','cluster-run'].includes(kind)||!jobId(runId))return null;
+ const {hostname,uid,machineId}=source.hostIdentity;
+ const identity={kind,run_id:runId,root:source.root,hostname,uid,machineId};
+ assertCurrent();
+ let row;
+ try{row=await request('POST','/api/maintenance/migrated-run',identity);}
+ finally{assertCurrent();}
+ const origin=row?.migration_origin;
+ if(!origin||!/^migrated-[a-f0-9]{64}$/.test(row?.id||'')||!sha256(origin.source_id)||
+    Object.entries(identity).some(([field,value])=>origin[field]!==value))return null;
+ return row;
+}
+
 export function rememberSshWorkerData(catalog,{sourceId,profileId,profileVersion,workspace,root,hostIdentity,jobRecordSchema=1}){
  if(!catalog?.put||!workspace?.workspaceId||!workspace.resourceId||!root||!hostIdentity||
     !isDeepStrictEqual(workspace.hostIdentity,hostIdentity)||!(/^[a-f0-9]{64}$/).test(sourceId))return;
@@ -89,27 +123,44 @@ export function requestClusterActionFromSource(worker,method,target,data,expecte
  if(!isClusterRunAction(method,target))throw Error('Invalid scoped cluster action');
  return requestFromOriginalSource(worker,method,target,data,expectedSourceId);
 }
-export async function requestClusterDetailFromSource(worker,method,target,data,expectedSourceId){
+export async function requestClusterDetailFromSource(worker,method,target,data,expectedSourceId,{catalog}={}){
  if(!clusterDetailRoutes.has(`${method} ${target}`)){
   throw Error('Invalid scoped cluster detail request');
  }
- return requestFromOriginalSource(worker,method,target,data,expectedSourceId);
+ return requestFromOriginalSource(worker,method,target,data,expectedSourceId,'cluster',catalog);
 }
 const localRunRoutes=new Set(['/api/run/submit','/api/run/cancel','/api/run/revise','/api/run/resume',
  '/api/run/status','/api/run/input','/api/run/validate','/api/run/reconcile','/api/run/log','/api/run/collect','/api/run/file']);
 export const isLocalRunRequest=(method,target)=>method==='GET'&&target==='/api/runs'||method==='POST'&&localRunRoutes.has(target);
-export function requestLocalRunFromSource(worker,method,target,data,expectedSourceId){
+export function requestLocalRunFromSource(worker,method,target,data,expectedSourceId,{catalog}={}){
  if(!isLocalRunRequest(method,target))throw Error('Invalid scoped run request');
- return requestFromOriginalSource(worker,method,target,data,expectedSourceId,'run');
+ return requestFromOriginalSource(worker,method,target,data,expectedSourceId,'run',catalog);
 }
-async function requestFromOriginalSource(worker,method,target,data,expectedSourceId,kind='cluster'){
+const migratedReadRoutes=new Set(['/api/cluster/observation','/api/cluster/status','/api/cluster/log','/api/cluster/result',
+ '/api/run/status','/api/run/log','/api/run/input','/api/run/file']);
+async function requestFromOriginalSource(worker,method,target,data,expectedSourceId,kind='cluster',catalog){
  if(typeof expectedSourceId!=='string'||!/^[a-f0-9]{64}$/.test(expectedSourceId))throw Error('Invalid scoped '+kind+' source');
  const connection=worker.connection,epoch=worker.connectionEpoch;
+ const activeSourceId=workerObservationEvidence(worker).sourceId;
  const assertSource=()=>{
   if(!connection||worker.connecting||worker.restoring||worker.connection!==connection||worker.connectionEpoch!==epoch||
-     workerObservationEvidence(worker).sourceId!==expectedSourceId)throw Error(kind+'_source_changed');
+     workerObservationEvidence(worker).sourceId!==activeSourceId)throw Error(kind+'_source_changed');
  };
  assertSource();
+ if(activeSourceId!==expectedSourceId){
+  if(!activeSourceId||!catalog||method!=='POST'||!migratedReadRoutes.has(target))throw Error(kind+'_source_changed');
+  const resolved=await resolveMigratedRun({catalog,sourceId:expectedSourceId,destination:actualAuthoringWorker(worker),
+   kind:kind==='cluster'?'cluster-run':'run',runId:data?.run_id,request:(...args)=>worker.request(...args),assertCurrent:assertSource});
+  if(!resolved)throw Error(kind+'_source_changed');
+  if(['/api/cluster/observation','/api/run/status'].includes(target))return resolved;
+  try{
+   const result=await worker.request(method,target,{...data,run_id:resolved.id});
+   if(target==='/api/cluster/status'&&(result?.id!==resolved.id||result.project_id!==resolved.project_id||
+     !isDeepStrictEqual(result.migration_origin,resolved.migration_origin)))throw Error(kind+'_source_changed');
+   return result;
+  }
+  finally{assertSource();}
+ }
  try{return await worker.request(method,target,data);}
  finally{assertSource();}
 }

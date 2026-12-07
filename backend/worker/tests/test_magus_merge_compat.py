@@ -1,4 +1,4 @@
-"""MAGUS integration regressions for the 0.3.1 interface refactor; no scientific execution."""
+"""MAGUS integration regressions for upstream interface merges; no scientific execution."""
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -85,6 +85,34 @@ class MagusMergeCompatibility(unittest.TestCase):
             with self.assertRaisesRegex(PermissionError, 'wrong result scope'):
                 Clusters.result_frame(service, 'run', 'simulation/out.traj', 0, project_id='project', cluster_id='cluster')
             scoped.assert_called_once_with('run', 'project', 'cluster')
+
+    def test_tracking_interrupted_magus_child_never_submits_or_observes_a_scheduler(self):
+        from studio_worker.compute.cluster import Clusters
+        import threading
+        clusters = object.__new__(Clusters)
+        run = {'id': 'run', 'project_id': 'project', 'cluster_id': 'cluster', 'status': 'tracking_interrupted',
+               'bound_invocation': {'owner': {'kind': 'magus-generation-child'}}}
+        clusters.service = SimpleNamespace()
+        clusters.store = SimpleNamespace(lock=threading.RLock())
+        clusters.raw = lambda identifier: run
+        clusters.allowed = lambda *_: ({}, {})
+        clusters.run = lambda identifier: run
+        with patch.object(Clusters, 'validate', side_effect=AssertionError('No validation or dispatch')):
+            self.assertIs(clusters.submit('run'), run)
+            self.assertIs(clusters.poll('run'), run)
+            self.assertIs(clusters.cancel('run'), run)
+
+    def test_physical_service_rejects_a_magus_workspace_registered_for_another_root(self):
+        from studio_worker.workspace import resource_workspace
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            service = SimpleNamespace(root=root / 'A' / '.aimatterlab' / 'job-service')
+            other = root / 'B'
+            other.mkdir()
+            for child in ('workfile', 'software'):
+                (other / child).mkdir()
+            with self.assertRaisesRegex(PermissionError, 'another physical workspace'):
+                resource_workspace._layout(service, str(other))
 
     def test_resource_choices_do_not_offer_another_projects_activation(self):
         definition = {'id': 'fixture'}

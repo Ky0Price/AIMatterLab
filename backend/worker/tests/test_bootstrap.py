@@ -586,6 +586,67 @@ class JobFormatUpgrade(unittest.TestCase):
                 writer.execute('INSERT INTO runs VALUES(?)', ('{"status":"queued"}',))
                 writer.commit()
 
+    def test_reviewed_inventory_tracks_attempts_and_only_proven_losses_across_sources(self):
+        from studio_worker.infrastructure.store import Store
+        from studio_worker.infrastructure.upgrade_inventory import read_upgrade_inventory
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = Store(root)
+            self.addCleanup(store.db.close)
+            store.put('cluster-run', {'id': 'draft', 'status': 'draft', 'project_id': 'one'})
+            store.put('cluster-run', {'id': 'attempt', 'status': 'ready', 'submit_attempted': True, 'project_id': 'two'})
+            store.put('cluster-run', {'id': 'old-run', 'status': 'running', 'job_id': '998',
+                                      'cluster_snapshot': {'scheduler': 'slurm'}, 'project_id': 'two'})
+            store.put('cluster-run', {'id': 'lost', 'status': 'succeeded', 'tracking_schema': 2, 'project_id': 'three'})
+            store.put('roadmap-state', {'id': 'roadmap', 'status': 'needs_review'})
+            store.put('workflow-execution', {'id': 'w', 'status': 'submitting'})
+            store.put('managed-schedule', {'id': 'poll', 'status': 'stopped', 'active': {'phase': 'verify_cancel'}})
+            inventory = read_upgrade_inventory(root, 2, 'a' * 20, 23456, include_details=True)
+            self.assertEqual((inventory['unfinishedCount'], inventory['trackedCount'], inventory['lostCount']), (4, 6, 1))
+            self.assertEqual({row['id'] for row in inventory['taskRows']}, {'attempt', 'old-run', 'lost', 'w', 'poll'})
+            self.assertFalse(inventory['taskRowsTruncated'])
+            self.assertRegex(inventory['fingerprint'], '^[a-f0-9]{64}$')
+
+    def test_review_waits_for_concurrent_job_commit_and_keeps_old_writer_on_stale_approval(self):
+        import sqlite3
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import closing
+        from studio_worker.infrastructure.job_compatibility import REVIEW_CHANGED, reserve_reviewed_update
+        from studio_worker.infrastructure.store import Store
+        from studio_worker.infrastructure.upgrade_inventory import read_upgrade_inventory
+
+        with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=1) as pool:
+            root = Path(directory)
+            store = Store(root)
+            store.db.close()
+            initial = read_upgrade_inventory(root, 1, 'a' * 20, 23456)
+            approval = {'source_root': str(root), 'source_port': 23456, 'source_runtime_id': 'a' * 20,
+                        'target_runtime_id': 'b' * 20, 'fingerprint': initial['fingerprint']}
+            with closing(sqlite3.connect(root / 'worker.sqlite')) as writer:
+                writer.execute('BEGIN IMMEDIATE')
+                writer.execute('INSERT INTO objects VALUES(?,?,?)', ('cluster-run', 'second-desktop',
+                    '{"id":"second-desktop","status":"unknown","submit_attempted":true}'))
+                checking = threading.Event()
+                connect = sqlite3.connect
+
+                def traced(*args, **kwargs):
+                    connection = connect(*args, **kwargs)
+                    connection.set_trace_callback(lambda query: checking.set() if query == 'BEGIN IMMEDIATE' else None)
+                    return connection
+
+                def update():
+                    with reserve_reviewed_update(root, 1, 'a' * 20, 23456, 'b' * 20, approval):
+                        self.fail('The older approval cannot stop this writer')
+
+                with patch.object(sqlite3, 'connect', traced):
+                    result = pool.submit(update)
+                    self.assertTrue(checking.wait(2))
+                    writer.commit()
+                    with self.assertRaisesRegex(RuntimeError, REVIEW_CHANGED):
+                        result.result(timeout=4)
+            self.assertEqual(read_upgrade_inventory(root, 1, 'a' * 20, 23456)['unfinishedCount'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

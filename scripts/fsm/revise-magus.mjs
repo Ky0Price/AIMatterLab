@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {tools} from '../../frontend/features/workflows/workflow-catalog.mjs';
 
-// Retain the existing MAGUS entry points alongside the upstream 0.3.1 model.
+// Retain MAGUS entry points alongside the upstream physical-workspace model.
 const source=(file,needle)=>{
   const path='frontend/'+file;
   const index=readFileSync(new URL('../../'+path,import.meta.url),'utf8').split(/\r?\n/).findIndex(line=>line.includes(needle));
@@ -43,13 +43,13 @@ export function reviseMagus(graph){
     '原作业 ID、冻结输入散列、提交脚本、执行状态和结果回收区。',
     '审阅后提交一次；反馈未知时核对原作业，不自动重投。',jobs('data-testid="magus-science-review"'));
   add('app.resourceTool','app.magus.draft','项目、环境、队列与功能','input','当前资源具有该项目的已测试 MAGUS 功能。',
-    '选择精确项目及安装，显示该配方的输入与参数。',jobs('data-testid="magus-science-target"'));
+    '选择精确项目及安装，显示该配方的输入与参数；切换物理工作区后清除原作业审阅。',jobs('data-testid="magus-science-target"'));
   add('app.resourceTool','app.magus.review','最近的 MAGUS 作业','nav','原资源可用且已选择记录。',
     '读取属于该资源和项目的原作业详情，不提交新作业。',jobs('const open='));
   add('app.magus.draft','app.magus.review','准备科学作业草稿','action','原资源可用，已填写受授权输入和资源限制。',
     '冻结输入并显示原生提交脚本；失败时保留输入，不提交队列。',jobs('data-testid="magus-science-draft"'));
   add('app.magus.review','app.magus.review','审阅完成，提交到集群','action','原资源可用，作业仍为未提交草稿，没有待核对的提交。',
-    '按冻结的 MAGUS 安装和项目授权提交一次；反馈未知时保留原作业并停用重复提交。',jobs('data-testid="magus-science-submit"'));
+    '按原物理工作区、冻结的 MAGUS 安装和项目授权提交一次；工作区已切换时拒绝旧操作，反馈未知时不重复提交。',jobs('data-testid="magus-science-submit"'));
   add('app.magus.review','app.magus.review','核对原作业状态','action','原资源可用且当前没有其他操作。',
     '核对同一原作业，不创建或重投新作业。',jobs("action:'status'"));
   add('app.magus.review','app.magus.review','取消队列作业','action','原作业仍在运行或排队且用户确认取消。',

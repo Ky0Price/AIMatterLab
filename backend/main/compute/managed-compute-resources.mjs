@@ -3,7 +3,7 @@ import {managedResourceTools} from '../../../contracts/agent/managed-compute-cap
 import {randomUUID} from 'node:crypto';
 import {schedulerInspectionPath,schedulerObservation} from '../../../contracts/compute/scheduler-observation.mjs';
 import {scheduleOwnerId} from '../../../desktop/platform/schedule-owner.mjs';
-import {checkJobFormatUpdate} from '../../../contracts/compute/worker-job-format.mjs';
+import {createServiceUpdateReviews,observeServiceUpdate} from './service-update-review.mjs';
 import path from 'node:path';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {terminalToolInput,sharedTerminalTools} from './shared-terminal.mjs';
@@ -14,7 +14,7 @@ import {MANAGED_SSH_SHELL_CAPACITY} from '../../../desktop/platform/terminal-ser
 import {safeSshServiceError,safeSshServicePhase,safeSshServiceProgress} from './ssh-service-state.mjs';
 import {createManagedSshHosting,hostedLeaseKey,sameHostedTarget} from './managed-ssh-hosting.mjs';
 import {stableSshWorkerBinding} from '../../../contracts/compute/task-worker-binding.mjs';
-import {sshSourceId,SSH_WORKER_HISTORY,rememberSshWorkerData} from './worker-service-version.mjs';
+import {sshSourceId,SSH_WORKER_HISTORY,rememberSshWorkerData,originalMigratedRunSource,resolveMigratedRun} from './worker-service-version.mjs';
 import {observedRunRevision,workerRunOperationFailure} from '../../../contracts/compute/run-operation-receipt.mjs';
 
 const rejectedBeforeDispatch=new Set(['managed_compute_invalid_request','managed_compute_user_instruction_required',
@@ -59,6 +59,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
  onConnectionLost=()=>{},onConnectionReplaced=()=>{},resourceWorkspace,serviceRegistration,terminalAuthorization,developerCompute,
  terminalPolicyRevision=()=>0,busy=()=>false,now=Date.now,uuid=randomUUID}){
  const resources=new Map(),leases=new Map(),publishing=new Map(),scheduledSweeps=new Map(),pendingAcquisitions=new Set();
+ const upgradeReviews=createServiceUpdateReviews();
  const loginStarts=new Map(),recoveryCandidates=new Map();
  const activeRunActions=new Set(),dispatchedRunActions=new Set();
  const connections=terminal.connections,intent=createManagedComputeIntent(selectionCatalog),hosting=createManagedSshHosting(selectionCatalog);
@@ -176,11 +177,29 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    }catch(error){
     if(resources.get(resource.resourceId)===resource){
      if(upgrade&&original){
-      try{await original.verify();fresh();resource.service=original;resource.serviceStatus='ready';return original;}
-      catch{/* Preserve the actual unconfirmed or failed remote state. */}
+      const refused=['service_update_review_changed','service_update_inventory_unavailable','worker_start_failed'].includes(error.message);
+      let retained;
+      try{await original.verify();fresh();retained=original;}catch{/* The original bridge may have closed before the remote inventory check. */}
+      if(refused&&!retained){
+       try{
+        const restored=await services.ssh(resource,resource.profile,fresh,{resumeOriginal:original.health});
+        fresh();
+        if(restored.id===original.id&&equal(restored.binding,original.binding))retained=restored;
+       }catch{/* An unreachable or replaced controller cannot receive its former grants. */}
+      }
+      if(retained){
+       resource.service=retained;resource.serviceStatus='ready';
+       if(refused){
+        for(const lease of leases.values()){
+         if(lease.resource===resource&&lease.service===original&&!lease.releasing)lease.service=retained;
+        }
+        throw error;
+       }
+       return retained;
+      }
      }
      resource.serviceStatus=['ssh_service_registration_required','ssh_service_maintenance_required','ssh_service_registration_identity_changed'].includes(error.message)?'configuration_required':'unavailable';
-     resource.serviceError=['ssh_service_existing_offline','ssh_service_discovery_unconfirmed','job_format_requires_finished_tasks','worker_protocol_incompatible','ssh_service_registration_required','ssh_service_maintenance_required','ssh_service_registration_identity_changed','ssh_service_desktop_update_available','managed_compute_service_changed','terminal_service_active','terminal_service_unknown','ssh_authentication_unconfirmed'].includes(error.message)?error.message:'managed_compute_private_service_unavailable';
+     resource.serviceError=['ssh_service_existing_offline','ssh_service_discovery_unconfirmed','service_update_review_changed','service_update_inventory_unavailable','job_format_requires_finished_tasks','worker_protocol_incompatible','ssh_service_registration_required','ssh_service_maintenance_required','ssh_service_registration_identity_changed','ssh_service_desktop_update_available','managed_compute_service_changed','terminal_service_active','terminal_service_unknown','ssh_authentication_unconfirmed'].includes(error.message)?error.message:'managed_compute_private_service_unavailable';
     }
     return null;
    }finally{
@@ -247,12 +266,31 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    if(restore&&!inherits)return null;
    const previousSetup=workspaceRegistration&&serviceRegistration?.read({profileId:profile.id,profileVersion:profile.version});
    if(!hosted)resource.legacySourceId=priorServiceSource(resource,previousSetup);
-   if(previous&&!replacing&&equal(resourceRef(previous),data)&&(!hosted||inherits)){
+   if(previous&&!replacing&&equal(resourceRef(previous),data)&&(!hosted||inherits)&&previous.workspaceRegistration?.workspaceId===workspaceRegistration?.workspaceId){
     previous.unconfirmed=false;
     if(workspaceRegistration)previous.workspaceRegistration=workspaceRegistration;
     previous.hosting??=hosting.replace(previous);
     if(previous.pendingRecovery)void recoverLeases(previous);
     changed();return desktopView(previous);
+   }
+   // A master has one private bridge. Changing its bound workspace releases only that
+   // bridge, after matching the previous endpoint. Its detached worker and jobs stay live.
+   if(!replacing && !inherits && previous?.workspaceRegistration?.root && workspaceRegistration &&
+      previous.workspaceRegistration.root!==workspaceRegistration.root){
+    if(previous.preparing)await previous.preparing;
+    checkPublication();
+    const old=previous.service;
+    if(old){
+     if(old.canUpdate?.()===false||[...leases.values()].some(lease=>lease.resource===previous&&busy(lease.scope)))fail('managed_compute_channel_busy');
+     const view=await connections.serviceState({connectionId:data.connectionId});
+     checkPublication();
+     if(view.serviceActive===true){
+      if(view.channelKind!=='private'||view.serviceId!==old.generation||old.health.root!==previous.workspaceRegistration.serviceObservation?.root)fail('managed_compute_service_changed');
+      const result=await connections.closeService({connectionId:data.connectionId,serviceId:old.generation});
+      checkPublication();
+      if(result.serviceActive!==false)fail('terminal_service_unknown');
+     }
+    }
    }
    resource.hosting=hosting.replace(resource,inherits?hosted:undefined);
    if(hosted&&!resource.hosting)hosting.forget(hosted);
@@ -333,12 +371,75 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   return prepareService(resource,{existingOnly});
  }
 
+ async function adoptMigratedWorkspace({ref,workspace,targetRoot,targetRuntimeId,retiredRoots,guard}){
+  const resource=resources.get('ssh:'+ref.profileId);
+  if(!resource || !equal(resourceRef(resource),ref))return;
+  const before=resource.workspaceRegistration;
+  if(!before || before.root!==workspace.root || before.account!==workspace.account ||
+     !equal(before.hostIdentity,workspace.hostIdentity))return;
+  if(resource.preparing)await resource.preparing;
+  guard();await checkConnection(resource);guard();
+  // A hosted service outlives the conversation which confirmed migration.
+  const stillHosted=()=>current(resource);
+  const client=await services.ssh({...resource,workspaceRegistration:workspace},resource.profile,stillHosted,{existingOnly:true});
+  guard();stillHosted();
+  if(client.health?.root!==targetRoot || client.health?.runtimeId!==targetRuntimeId ||
+     !equal(client.health.hostIdentity,workspace.hostIdentity))fail('managed_compute_service_changed');
+  const previous=resource.hosting;
+  const renewed=new Map();
+  for(const lease of leases.values()){
+   const prior=lease.service,scope=lease.scope,key=hostedLeaseKey(scope);
+   const priorGrant=previous?.leases[key]?.service;
+   if(lease.resource!==resource||!prior||lease.releasing||lease.developerServiceWorkspace||
+      !retiredRoots.includes(prior.binding?.root)||priorGrant?.sourceId!==prior.id)continue;
+   const stillGranted=()=>{
+    guard();stillHosted();liveScope(scope);
+    if(leases.get(lease.key)!==lease||lease.releasing||lease.service!==prior||
+        resource.hosting!==previous||previous.leases[key]?.service!==priorGrant)fail('managed_compute_resource_lease_changed');
+   };
+   try{
+    stillGranted();
+    const allowed=scope.projectId?await managedWorkerProject(scope,resource,client,stillGranted):priorGrant.authority==='conversation';
+    stillGranted();if(allowed)renewed.set(key,{lease,prior,priorGrant});
+   }catch{/* The current project and conversation must still authorize the service. */}
+  }
+  guard();stillHosted();
+  const grants={};
+  for(const [key,row] of Object.entries(previous?.leases??{})){
+   const {service,...other}=row;
+   const match=renewed.get(key);
+   if(match && match.priorGrant===service && leases.get(match.lease.key)===match.lease &&
+      !match.lease.releasing && match.lease.service===match.prior)other.service={...service,sourceId:client.id};
+   if(other.terminal||other.command||other.service)grants[key]=other;
+  }
+  const nextHosting=hosting.replace({...resource,workspaceRegistration:workspace},previous&&{...previous,leases:grants});
+  for(const lease of leases.values()){
+   if(lease.resource===resource&&lease.service){
+    lease.service=grants[hostedLeaseKey(lease.scope)]?.service?client:null;
+    delete lease.developerServiceWorkspace;
+   }
+  }
+  resource.hosting=nextHosting;resource.workspaceRegistration=workspace;
+  resource.service=client;resource.serviceStatus='ready';delete resource.serviceError;delete resource.serviceFailure;
+  if(client.binding)rememberSshWorkerData(selectionCatalog,{sourceId:client.id,profileId:resource.profileId,
+   profileVersion:resource.profileVersion,workspace,root:client.health.root,hostIdentity:client.health.hostIdentity,
+   jobRecordSchema:client.health.job_record_schema});
+  changed();
+ }
+
  async function configureService(data){
   exact(data,['connectionId','profileId','profileVersion'],['connectionId','profileId','profileVersion']);
-  const resource=resources.get('ssh:'+data.profileId);
+  let resource=resources.get('ssh:'+data.profileId);
   if(!resource||!equal(data,resourceRef(resource)))fail('managed_compute_resource_unavailable');
   await checkConnection(resource);
-  if(resourceWorkspace)resource.workspaceRegistration=await resourceWorkspace.assertHandoff(data,()=>current(resource));
+  if(resourceWorkspace){
+   const workspace=await resourceWorkspace.assertHandoff(data,()=>current(resource));
+   if(resource.workspaceRegistration && resource.workspaceRegistration.workspaceId!==workspace.workspaceId){
+    await publish(data);
+    resource=resources.get('ssh:'+data.profileId);
+    if(resource?.workspaceRegistration?.workspaceId!==workspace.workspaceId)fail('ssh_workspace_changed');
+   }else resource.workspaceRegistration=workspace;
+  }
   if(resource.preparing)await resource.preparing;
   current(resource);
   if(!resource.service&&!await prepareService(resource,{configure:true,repairMaintenance:true}))fail(resource.serviceError||'managed_compute_private_service_unavailable');
@@ -373,26 +474,45 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    ...error?{error:safeSshServiceError(error,phase||'preparing_local')}:{},...runtimeComparison?{runtimeComparison}:{}};
  }
 
- async function updateService(data){
+ async function inspectServiceUpdate(data){
   const keys=['connectionId','profileId','profileVersion','expectedRuntimeId','bundledRuntimeId'];exact(data,keys,keys);
   if(!/^[a-f0-9]{20}$/.test(data.expectedRuntimeId)||!/^[a-f0-9]{20}$/.test(data.bundledRuntimeId))fail('managed_compute_invalid_request');
   const {expectedRuntimeId,bundledRuntimeId,...ref}=data,resource=resources.get('ssh:'+data.profileId);
   if(!resource||!equal(ref,resourceRef(resource)))fail('managed_compute_resource_unavailable');
   await checkConnection(resource);
-  if(resourceWorkspace)resource.workspaceRegistration=await resourceWorkspace.assertHandoff(ref,()=>current(resource));
+  if(resourceWorkspace){
+   const workspace=await resourceWorkspace.assertHandoff(ref,()=>current(resource));
+   if(resource.workspaceRegistration && resource.workspaceRegistration.workspaceId!==workspace.workspaceId)fail('ssh_workspace_changed');
+   resource.workspaceRegistration=workspace;
+  }
   const original=resource.service;
   if(resource.preparing||!original||original.canUpdate?.()!==true||[...leases.values()].some(lease=>lease.resource===resource&&busy(lease.scope)))fail('managed_compute_channel_busy');
   const health=await original.verify();current(resource);
-  await checkJobFormatUpdate(health,async()=>{
-   const response=await original.forward('GET','/api/maintenance/job-activity',undefined,false,10000,()=>current(resource));
-   return response?.status===200?response.data:null;
-  });current(resource);
+  if(health.runtimeId!==expectedRuntimeId)fail('managed_compute_service_changed');
   if(services.comparison){
    const versions=await services.comparison(resource.profile,health);current(resource);
    if(versions.release?.order==='remote_newer')fail('ssh_service_desktop_update_available');
+   if(versions.bundledRuntimeId!==bundledRuntimeId||versions.status!=='different')fail('managed_compute_service_changed');
   }
+  const snapshot=await observeServiceUpdate({source:health,targetRuntimeId:bundledRuntimeId,
+   context:{...data,generation:original.generation,host:health.hostIdentity},
+   read:target=>original.forward('GET',target,undefined,false,10000,()=>current(resource)),
+   probe:connections.jobInventory&&(()=>connections.jobInventory({...ref,source:{root:health.root,port:health.port,runtimeId:expectedRuntimeId,hostIdentity:health.hostIdentity}},()=>current(resource)))});
+  current(resource);
   if(resource.service!==original||original.canUpdate()!==true)fail('managed_compute_service_changed');
-  const next=await prepareService(resource,{upgrade:{expectedRuntimeId,bundledRuntimeId,generation:original.generation}});
+  return {resource,original,snapshot};
+ }
+ async function reviewServiceUpdate(data){
+  const {resource,snapshot}=await inspectServiceUpdate(data);
+  return upgradeReviews.present(resource.resourceId,snapshot);
+ }
+ async function updateService(data){
+  if(!data||typeof data!=='object')fail('managed_compute_invalid_request');
+  const {approvalId,...request}=data;
+  const {resource,original,snapshot}=await inspectServiceUpdate(request);
+  const updateReview=upgradeReviews.authorize(resource.resourceId,snapshot,approvalId);
+  const {expectedRuntimeId,bundledRuntimeId}=request;
+  const next=await prepareService(resource,{upgrade:{expectedRuntimeId,bundledRuntimeId,generation:original.generation,updateReview}});
   current(resource);
   if(!next||next===original||next.health?.runtimeId!==bundledRuntimeId)fail(resource.serviceError||'managed_compute_service_changed');
   return desktopView(resource);
@@ -785,7 +905,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     if(!restore)rememberSelection(scope,lease,answer,check);
     rememberChannel(scope,lease,'terminal',authority);
     terminal.shell=state;lease.touchedAt=now();
-    if(!restore&&!terminal.developerWorkspaceId)onAcquired(scope,view(lease.resource));
+    if(!restore&&!terminal.developerWorkspaceId)onAcquired(scope,{...view(lease.resource),workspaceRegistration:lease.resource.workspaceRegistration});
    }catch(error){
     const closed=await closeTerminal(lease,terminal);
     if(terminal.dispatched&&terminalFailureCodes.has(error.message))throw Object.assign(Error(error.message),{terminalCleanup:closed?'confirmed':'unconfirmed'});
@@ -919,7 +1039,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     lease.service=service;
     try{rememberChannel(scope,lease,'service',authority);}catch(error){lease.service=previous;removeUnused(lease);throw error;}
     lease.touchedAt=now();
-    if(!reused){if(!lease.developerServiceWorkspace)onAcquired(scope,view(resource));changed();}
+    if(!reused){if(!lease.developerServiceWorkspace)onAcquired(scope,{...view(resource),workspaceRegistration:resource.workspaceRegistration});changed();}
     return acquired(lease,access,reused);
    }
     if(access==='command'){
@@ -937,7 +1057,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
       rememberChannel(scope,lease,access,authority);
      }catch(error){lease.command=reused;if(!reused)delete lease.developerCommandWorkspace;removeUnused(lease);throw error;}
      lease.touchedAt=now();
-     if(!reused){if(!lease.developerCommandWorkspace)onAcquired(scope,view(resource));changed();}
+     if(!reused){if(!lease.developerCommandWorkspace)onAcquired(scope,{...view(resource),workspaceRegistration:resource.workspaceRegistration});changed();}
      return acquired(lease,access,reused);
     }
    try{
@@ -1273,14 +1393,16 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    }
   };
   check();
-  return {id:service.id,generation:service.generation,runtimeId:service.health?.runtimeId,check,
-   ...services.comparison?{comparison:()=>services.comparison(resource.profile,service.health)}:{},
-   async request(method,target,data,timeoutMs=12000){
+  const request=async(method,target,data,timeoutMs=12000)=>{
    const response=await anchored(resource,service,method,target,data,false,timeoutMs,check);
    check();
    if(response.status!==200)fail(response.data?.error||'managed_compute_worker_request_failed');
    return response.data;
-  }};
+  };
+  return {id:service.id,generation:service.generation,runtimeId:service.health?.runtimeId,check,
+   ...services.comparison?{comparison:()=>services.comparison(resource.profile,service.health)}:{},
+   request,resolveOriginal:(sourceId,kind,runId)=>resolveMigratedRun({catalog:selectionCatalog,sourceId,
+    destination:service.binding,kind,runId,request,assertCurrent:check})};
  }
  function listSources({scheduleReady=false,historicalRuns=false}={}){
   const sources=[];
@@ -1507,11 +1629,15 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const originalStatus=data.expectedRunSourceId!==undefined;
   if(originalStatus&&(!id(data.expectedRunSourceId)||data.method!=='POST'||data.target!=='/mcp'||data.mcp!==true||data.data?.method!=='tools/call'||
       !['run_status','cluster_run_status'].includes(data.data.params?.name)))fail('managed_compute_invalid_request');
+  const migratedStatus=originalStatus&&!!service&&service.id!==data.expectedRunSourceId&&
+   !historicalReadSources(resource,service).includes(data.expectedRunSourceId)&&
+   !!originalMigratedRunSource(selectionCatalog,data.expectedRunSourceId,service.binding);
   const check=()=>{
    assertLease(scope,lease);assertResourceIntent(scope,resource);data.checkCurrent?.();
-   if(originalStatus&&service.id!==data.expectedRunSourceId&&!historicalReadSources(resource,service).includes(data.expectedRunSourceId))fail('managed_compute_run_source_changed');
+   if(originalStatus&&service.id!==data.expectedRunSourceId&&!historicalReadSources(resource,service).includes(data.expectedRunSourceId)&&
+      !(migratedStatus&&originalMigratedRunSource(selectionCatalog,data.expectedRunSourceId,service.binding)))fail('managed_compute_run_source_changed');
   };
-  let payload=data.data,finishRunObservation;
+  let payload=data.data,finishRunObservation,migratedRun;
   let previousSourceIds=[],historicalTarget=false,takeoverUpsert=false;
   if(data.method!=='POST'||!service)fail('managed_compute_private_service_unavailable');
   if(data.mcp===true){
@@ -1526,7 +1652,21 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     }else if(['read_log','run_status','cluster_run_status','cluster_read_log'].includes(name)){
      const kind=name.startsWith('cluster_')?'cluster-run':'run';
      const readStatus=name==='run_status'||name==='cluster_run_status';
-     const originalSourceId=await assertRun(scope,resource,service,args?.run_id,kind,{readOnly:true,readStatus});
+     let originalSourceId;
+     if(migratedStatus){
+      originalSourceId=data.expectedRunSourceId;
+      if(!grant||!await authorizeRun?.(scope,{sourceId:originalSourceId,resourceId:resource.resourceId,runId:args?.run_id,kind,readStatus}))
+       fail('managed_compute_run_source_changed');
+      migratedRun=await resolveMigratedRun({catalog:selectionCatalog,sourceId:originalSourceId,destination:service.binding,kind,
+       runId:args.run_id,assertCurrent:check,request:async(method,path,body)=>{
+        const observed=await anchored(resource,service,method,path,body,false,10000,check);
+        if(observed.status!==200)fail('managed_compute_run_source_changed');
+        return observed.data;
+       }});
+      if(!migratedRun||migratedRun.project_id!==scope.projectId||
+         !(kind==='cluster-run'?grant.clusterIds.includes(migratedRun.cluster_id):grant.environmentIds.includes(migratedRun.environment_id)))
+       fail('managed_compute_run_source_changed');
+     }else originalSourceId=await assertRun(scope,resource,service,args?.run_id,kind,{readOnly:true,readStatus});
      if(originalStatus&&originalSourceId!==data.expectedRunSourceId)fail('managed_compute_run_source_changed');
      if(readStatus)finishRunObservation=submitAttempts?.captureRead(scope,{
       sourceId:originalSourceId,observedSourceId:service.id,resourceId:resource.resourceId,runId:args.run_id,kind,
@@ -1573,6 +1713,18 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   };
   let verified;
   try{
+   if(migratedRun){
+    // The archived worker has read-only desktop routes. Keep the MCP caller's original run identity in its receipt.
+    const path=migratedRun.migration_origin.kind==='cluster-run'?'/api/cluster/status':'/api/run/status';
+    const reply=await anchored(resource,service,'POST',path,{run_id:migratedRun.id},false,data.timeoutMs,beforeDispatch);
+    check();
+    const run=reply.data;
+    if(reply.status!==200||run?.id!==migratedRun.id||run.project_id!==migratedRun.project_id||
+       !equal(run.migration_origin,migratedRun.migration_origin))fail('managed_compute_run_source_changed');
+    const text=JSON.stringify({...run,id:migratedRun.migration_origin.run_id});
+    verified={status:200,data:{jsonrpc:'2.0',id:payload.id,result:{isError:false,content:[{type:'text',text}]}}};
+    return {...verified,observedSourceId:service.id,observedRunId:run.id};
+   }
    const response=await anchored(resource,service,data.method,data.target,payload,data.mcp===true,data.timeoutMs,beforeDispatch);
    check();
    checkScheduleSource();
@@ -1645,6 +1797,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
 
  function remove(resource,{preserve=false,detach=false}={}){
   if(resources.get(resource.resourceId)!==resource)return Promise.resolve([]);
+  upgradeReviews.forget(resource.resourceId);
   resources.delete(resource.resourceId);resource.service?.close?.();resource.service=null;
   const closing=[...leases.values()].filter(lease=>lease.resource===resource).map(lease=>{
    if(detach)leases.delete(lease.key);
@@ -1779,7 +1932,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   if(name==='run_compute_command')return runCommand(scope,args);
   return callTerminalTool(name,args,scope);
  }
- return {publish,publishWsl,noteLogin,restoreHosted,restorePublished,configureService,serviceStatus,updateService,snapshot,list,acquire,release,resolveLease,resolveSkillLibrary,resolveService,inspectService,capture,needsExplicitResource,callTerminalTool,callTool,owns,tools:()=>tools,
+ return {publish,publishWsl,adoptMigratedWorkspace,noteLogin,restoreHosted,restorePublished,configureService,serviceStatus,reviewServiceUpdate,updateService,snapshot,list,acquire,release,resolveLease,resolveSkillLibrary,resolveService,inspectService,capture,needsExplicitResource,callTerminalTool,callTool,owns,tools:()=>tools,
   terminalTools:()=>terminalTools,serviceRequest,listSources,desktopRunSource,eligibleProject,eligibleForWake,refreshService,revokeConnection,confirmConnectionClosed,confirmAlias,bindComputeChoice,bindResourceQuestion,endDeveloperAccess,isDeveloperWorkspace,
   recordUserTurn,sweep,stop,touch,forget,forgetProfile,assertProfileEnvironmentUpdate,profileEnvironmentUpdated,consoleEntries,observeConsoleLease,observeConsoleService,releaseFromConsole,detachLocalFromConsole};
 }

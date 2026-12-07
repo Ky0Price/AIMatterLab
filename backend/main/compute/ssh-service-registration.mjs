@@ -7,6 +7,9 @@ import {stableSshWorkerBinding} from '../../../contracts/compute/task-worker-bin
 import {rememberSshWorkerData,sshSourceId} from './worker-service-version.mjs';
 import {isWorkerPackageVersion} from './ssh-service-resources.mjs';
 const KIND='ssh-service-registration',SCHEMA=1;
+const retiredKind='ssh-service-retired-registration';
+const retiredKey=(profileId,health)=>createHash('sha256').update(JSON.stringify([profileId,health.root,
+ health.hostIdentity.hostname,health.hostIdentity.uid,health.hostIdentity.machineId])).digest('hex');
 const maintenanceCodes=new Set(['environment_activation_failed','python_start_failed','python_unsupported','sqlite_unavailable','transport_hash_mismatch','transport_cache_invalid','worker_hash_mismatch','worker_cache_invalid','namespace_unsafe','permission_denied','storage_unavailable','worker_start_failed','worker_identity_unavailable','worker_health_invalid','identity_unconfirmed','tools_unavailable','local_resources_unavailable','maintenance_required']);
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(value);
@@ -46,29 +49,52 @@ export function matchesOfflineSshService(observed,namespace,hostIdentity,recorde
  return observed?.status==='offline'&&observed.namespace===namespace&&!!observed.root&&
   observed.root===recorded?.root&&equal(hostIdentity,recorded.hostIdentity);
 }
-export function createSshServiceRegistration({catalog,profiles,legacyBinding=()=>null,resolveHistoricalWorkspace,now=Date.now}){
+export function hasRegisteredOfflineEndpoint(observed,namespace){
+ return observed?.status==='offline'&&observed.namespace===namespace&&observed.registeredEndpoint===true&&
+  absolute(observed.root)&&/^[a-f0-9]{20}$/.test(observed.runtimeId||'')&&Number.isInteger(observed.port)&&
+  observed.port>=1024&&observed.port<=65535;
+}
+export function createSshServiceRegistration({catalog,profiles,legacyBinding=()=>null,selectedWorkspace=()=>null,resolveHistoricalWorkspace,now=Date.now}){
  if(!catalog?.get||!catalog?.put||!profiles?.read||!profiles?.list)fail('ssh_service_registration_invalid');
  function selected(request){if(!object(request)||Object.keys(request).some(key=>!['profileId','profileVersion'].includes(key))||!id(request.profileId)||!Number.isSafeInteger(request.profileVersion)||request.profileVersion<1)fail('ssh_service_registration_invalid');const profile=profiles.read({id:request.profileId,version:request.profileVersion});profileValid(profile);return profile;}
+ const scopedKey=(profile,workspace)=>retiredKey(profile.id,{root:workspace.root+'/.aimatterlab/job-service',hostIdentity:workspace.hostIdentity});
+ function recordFor(profile,workspace,persistLegacy){
+  if(workspace){
+   const key=scopedKey(profile,workspace),raw=catalog.get(KIND,key);
+   if(raw)return {key,raw};
+  }
+  const key=profile.id,raw=catalog.get(KIND,key)??legacyRegistration(profile,false);
+  if(workspace&&raw){
+   const namespace=workspace.serviceNamespace??profile.id;
+   if(!equal(raw.hostIdentity,workspace.hostIdentity)||!raw.root?.endsWith('/.local/state/gpu-sampling-studio/ssh-services/'+namespace))return {};
+  }
+  if(raw&&persistLegacy&&!catalog.get(KIND,key))return {key,raw:legacyRegistration(profile,true)};
+  return {key,raw};
+ }
  function legacyRegistration(profile,persist){
   const legacy=legacyBinding();if(legacy?.kind!=='ssh'||legacy.version!==2||legacy.profileId!==profile.id||legacy.profileVersion!==profile.version||!Number.isFinite(legacy.checkedAt)||legacy.checkedAt<=0)return null;
   let health;try{health=checkedHealth(legacy.health||legacy);}catch{return null;}
+  if(catalog.get(retiredKind,retiredKey(profile.id,health)))return null;
   // A legacy descriptor without its actual port/health is not setup evidence.
   const value={schemaVersion:SCHEMA,profileId:profile.id,configuredAtProfileVersion:profile.version,configurationSignature:signature(profile),revision:1,checkedAt:legacy.checkedAt,...health,tools:{status:'legacy_not_recorded'}};
   if(persist){value.identityGeneration=randomUUID();catalog.put(KIND,profile.id,value);}
   return value;
  }
- function read(request,{includeIdentityGeneration=false,persistLegacy=true}={}){
-  const profile=selected(request);let raw=catalog.get(KIND,profile.id),registration;
-  if(!raw)raw=legacyRegistration(profile,persistLegacy);
+ function read(request,{includeIdentityGeneration=false,persistLegacy=true,workspace}={}){
+  const profile=selected(request);const {raw}=recordFor(profile,workspace??selectedWorkspace(profile),persistLegacy);let registration;
   if(!raw)return {status:'unconfigured',profileId:profile.id,profileVersion:profile.version};
   try{registration=stored(raw);if(registration.profileId!==profile.id)throw Error();}catch{return {status:'maintenance_required',reason:'registration_invalid',profileId:profile.id,profileVersion:profile.version};}
   const changed=registration.configurationSignature!==signature(profile),maintenance=changed||!!registration.maintenance&&registration.maintenance.code!=='tools_unavailable';
   return {status:maintenance?'maintenance_required':'configured',...maintenance?{reason:changed?'configuration_changed':registration.maintenance.code}:{},profileId:profile.id,profileVersion:profile.version,registration:publicRecord(registration,includeIdentityGeneration)};
  }
- function remember(profile,health,tools){
+ function remember(profile,health,tools,{workspace=selectedWorkspace(profile)}={}){
   profileValid(profile);const current=profiles.read({id:profile.id,version:profile.version});if(signature(current)!==signature(profile))fail('ssh_service_registration_changed');
   const observed=checkedHealth(health);if(!['ready','warning'].includes(tools?.status)||!Number.isSafeInteger(tools.count)||tools.count<0||tools.status==='ready'&&tools.count<1)fail('ssh_service_registration_invalid');
-  let revision=1,previous;const old=catalog.get(KIND,profile.id);if(old){try{previous=stored(old);revision=previous.revision+1;}catch{revision=1;}}
+  const target=workspace?.root+'/.aimatterlab/job-service',physical=observed.root===target;
+  if(workspace&&(!equal(observed.hostIdentity,workspace.hostIdentity)||!physical&&
+      !observed.root.endsWith('/.local/state/gpu-sampling-studio/ssh-services/'+(workspace.serviceNamespace??profile.id))))fail('ssh_service_registration_identity_changed');
+  const key=physical?scopedKey(profile,workspace):profile.id;
+  let revision=1,previous;const old=catalog.get(KIND,key);if(old){try{previous=stored(old);revision=previous.revision+1;}catch{revision=1;}}
   const sameIdentity=previous?.profileId===profile.id&&previous.configurationSignature===signature(profile)&&['root','runtime','runtimeId','port'].every(key=>previous[key]===observed[key])&&['hostname','uid','machineId'].every(key=>previous.hostIdentity[key]===observed.hostIdentity[key]);
   // The bridge and the worker can report different subsets of the same runtime evidence.
   if(sameIdentity)for(const field of ['runtimeManifestSha256','job_record_schema','workerPackageVersion']){
@@ -93,10 +119,10 @@ export function createSshServiceRegistration({catalog,profiles,legacyBinding=()=
      previous.configuredAtProfileVersion===profile.version&&(previous.job_record_schema??1)===(observed.job_record_schema??1)){
    const binding=stableSshWorkerBinding({...previous,kind:'ssh',profileVersion:profile.version});
    const proof={sourceId:sshSourceId(binding),profileId:profile.id,profileVersion:profile.version,hostIdentity:binding.hostIdentity};
-   const workspace=resolveHistoricalWorkspace(proof);
+   const workspace=resolveHistoricalWorkspace(binding.root.endsWith('/.aimatterlab/job-service')?{...proof,serviceRoot:binding.root}:proof);
    if(workspace)rememberSshWorkerData(catalog,{...proof,workspace,root:binding.root,jobRecordSchema:previous.job_record_schema});
   }
-  catalog.put(KIND,profile.id,value);return read({profileId:profile.id,profileVersion:profile.version});
+  catalog.put(KIND,key,value);return read({profileId:profile.id,profileVersion:profile.version},{workspace});
  }
  function validateReuse(profile,health,options){
   profileValid(profile);const view=read({profileId:profile.id,profileVersion:profile.version},options);if(view.status!=='configured')fail(view.status==='unconfigured'?'ssh_service_registration_required':'ssh_service_maintenance_required');
@@ -131,15 +157,28 @@ export function createSshServiceRegistration({catalog,profiles,legacyBinding=()=
   profileValid(profile);profiles.read({id:profile.id,version:profile.version});
   if(code==='ssh_service_registration_identity_changed')code='identity_unconfirmed';
   if(!maintenanceCodes.has(code))return read({profileId:profile.id,profileVersion:profile.version});
-  const raw=catalog.get(KIND,profile.id);
+  const {key,raw}=recordFor(profile,selectedWorkspace(profile),false);
   if(raw){
    let value;try{value=stored(raw);}catch{return read({profileId:profile.id,profileVersion:profile.version});}
    if(value.profileId!==profile.id)fail('ssh_service_registration_invalid');
    const identityGeneration=code==='tools_unavailable'?value.identityGeneration:randomUUID();
-   catalog.put(KIND,profile.id,{...value,identityGeneration,revision:value.revision+1,maintenance:{code}});
+   catalog.put(KIND,key,{...value,identityGeneration,revision:value.revision+1,maintenance:{code}});
   }
   return read({profileId:profile.id,profileVersion:profile.version});
  }
  function list(){return profiles.list({kind:'ssh'}).map(profile=>read({profileId:profile.id,profileVersion:profile.version}));}
- return {read,remember,list,validateReuse,validateReconciliation,reconcileCurrent,rememberVerifiedReuse,markMaintenance};
+ function archiveRetiredSource(profile,host,sources,targetRoot){
+  // A peer or an earlier desktop can still have the retired receipt under a different profile alias.
+  const rows=catalog.list?.(KIND)??[];
+  const previous=catalog.get(KIND,profile.id)??legacyRegistration(profile,false);
+  if(previous)rows.push({...previous,id:profile.id});
+  for(const row of rows){
+   if(!row||row.root===targetRoot||!sources.includes(row.root)||!equal(row.hostIdentity,host))continue;
+   const {id:key,...record}=row;
+   const owner=record.profileId;
+   catalog.put(retiredKind,retiredKey(owner,record),{previous:record,targetRoot,archivedAt:now()});
+   catalog.remove(KIND,key??owner);
+  }
+ }
+ return {read,remember,list,validateReuse,validateReconciliation,reconcileCurrent,rememberVerifiedReuse,markMaintenance,archiveRetiredSource};
 }

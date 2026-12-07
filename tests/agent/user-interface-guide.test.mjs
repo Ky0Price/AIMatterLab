@@ -160,6 +160,14 @@ test('each ordinary provider reaches the desktop-owned readonly lookup without a
   assert(diagnostic.results.some(({action}) => action.operation_reference === operation_reference &&
    action.canvas_anchor === source.canvas + '#edge/' + action.id &&
    action.cases.some(item => item.when && item.outcome)));
+  for(const id of ['compute.workspace-review-migration','compute.workspace-migrate','compute.workspace-migration-history']){
+   const migrationReference=manifest.appVersion+'@'+id;
+   const review=await readReply(await request(connection,'tools/call',{name:definition.name,arguments:{operation_id:migrationReference,limit:6}}));
+   assert.equal(review.status,'passed');
+   assert.deepEqual(review.lookup,{operation_id:id,requested_version:manifest.appVersion,version_status:'current'});
+   assert(review.results.length&&review.results.every(({action})=>action.operation_reference===migrationReference&&
+    action.canvas_anchor===source.canvas+'#edge/'+action.id&&action.cases.some(item=>item.when&&item.outcome)));
+  }
   const resetGuide=await readReply(await request(connection,'tools/call',{name:definition.name,
    arguments:{operation_id:'settings.reset-preferences'}}));
   assert.equal(resetGuide.status,'passed');

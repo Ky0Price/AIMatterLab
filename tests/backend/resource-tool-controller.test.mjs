@@ -83,6 +83,7 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
   resourceId:String(index+1).repeat(64),workspaceId:String(index+3).repeat(64),profileId:name,account:'same-name',
   root:'/opt/'+name,hostIdentity:{hostname:name,uid:1000,machineId:name}
  }));
+ const bindings=registry.map(row=>({root:row.root+'/.aimatterlab/job-service'}));
  const views=registry.map(({profileId,workspaceId})=>({resourceId:'ssh:'+profileId,profileId,profileVersion:1,kind:'ssh',name:'Lab',connectionId:profileId,workspace:{workspaceId}}));
  const expectedSkill={name:'tool-example-123456789abc',body:'---\nname: tool-example-123456789abc\ndescription: Run this resource tool.\n---\n\nVerified invocation.\n'};
  expectedSkill.sha256=sha(expectedSkill.body);
@@ -96,7 +97,7 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
    return {registration:registry[index],check(){if(!scope.checkCurrent())throw Error('Scope changed');}};
   },
   listSources:()=>registry.map((registration,index)=>({
-   profileId:registration.profileId,kind:'ssh',id:'service-'+index,generation:'generation-'+index,
+   profileId:registration.profileId,kind:'ssh',id:'service-'+index,generation:'generation-'+index,binding:bindings[index],
    health:{hostIdentity:registration.hostIdentity,resource_tool_schema:1,resource_tool_definition_schema:1},
    async request(method,route,data,options){
     options.beforeDispatch?.();
@@ -137,7 +138,7 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
    target:{project_id:'project1'},...status==='active'?{skill:{name:expectedSkill.name,sha256:expectedSkill.sha256,status:'available'}}:{}};
   rows.push(row);return row;
  }
- return {controller:controller.controller,api:controller,scope,skills,rows,calls,views,events,timers,setup,expectedSkill,temp,
+ return {controller:controller.controller,api:controller,scope,skills,rows,calls,views,registry,bindings,events,timers,setup,expectedSkill,temp,
   moveContext:()=>context++,ref:(index=0)=>({resource_id:views[index].resourceId,profile_version:1})};
 }
 
@@ -162,6 +163,34 @@ test('science drafts bind the exact resource, and only an explicit operation sub
  await assert.rejects(f.controller.magusJob({...f.ref(1),run_id:id,action:'other'}),/original scientific run/);
  const sent=await f.controller.magusJob({...f.ref(1),run_id:id,action:'submit'});assert.equal(sent.status,'queued');assert.equal(calls.length,2);
  assert.deepEqual(calls[1].data,{workspace_id:'4'.repeat(64),resource_id:'2'.repeat(64),run_id:id,action:'submit'});
+});
+
+test('MAGUS operations reject a captured workspace after the same profile switches directories, even for the same run ID',async t=>{
+ const id='ab'.repeat(12),activation=sha('magus-workspace');
+ const f=await fixture(t,{magusRequest({registration}){return {id,project_id:'science',cluster_id:'slurm1',bound_invocation:{owner:{kind:'magus-job',activation_id:activation,resource_id:registration.resourceId,workspace_id:registration.workspaceId}}};}});
+ const library=await f.controller.list(f.ref());assert.equal(library.workspace_id,'3'.repeat(64));
+ const original={...f.ref(),workspace_id:library.workspace_id};
+ f.registry[0]={...f.registry[0],workspaceId:'9'.repeat(64),root:'/opt/another-workspace'};
+ f.views[0]={...f.views[0],workspace:{workspaceId:f.registry[0].workspaceId}};
+ f.bindings[0]={root:f.registry[0].root+'/.aimatterlab/job-service'};
+ const before=f.calls.length;
+ for(const action of ['read','submit','status','cancel','restart'])await assert.rejects(f.controller.magusJob({...original,run_id:id,action}),/workspace changed/);
+ for(const action of ['collect','result'])await assert.rejects(f.controller.magusResults({...original,run_id:id,action,...action==='result'?{name:'simulation/out.traj',frame:0}:{}}),/workspace changed/);
+ const draft={...original,activation_id:activation,request_id:'workspace-123',project_id:'science',cluster_id:'slurm1',environment_id:'cluster:slurm1',inputs:{},parameters:{},resources:{cpus:1,gpus:0,memory_mb:512},max_seconds:60,name:'Fixture'};
+ await assert.rejects(f.controller.magusDraft(draft),/workspace changed/);assert.equal(f.calls.length,before);
+ const result=await f.controller.magusJob({...f.ref(),workspace_id:'9'.repeat(64),run_id:id,action:'read'});assert.equal(result.id,id);
+ assert.equal(f.calls.at(-1).data.workspace_id,'9'.repeat(64));
+});
+
+test('resource tools reject a physical job service bound to another directory before dispatch',async t=>{
+ const f=await fixture(t);f.bindings[0]={root:'/opt/other/.aimatterlab/job-service'};
+ await assert.rejects(f.controller.list(f.ref()),/workspace changed/);assert.equal(f.calls.length,0);
+});
+
+test('MAGUS drops a late result when its physical workspace changes during the request',async t=>{
+ const f=await fixture(t,{magusRequest(){f.registry[0]={...f.registry[0],workspaceId:'9'.repeat(64),root:'/opt/moved'};return {text:'late'};}});
+ await assert.rejects(f.controller.magusResults({...f.ref(),workspace_id:'3'.repeat(64),run_id:'ab'.repeat(12),action:'result',name:'simulation/out.traj'}),/workspace changed/);
+ assert.equal(f.calls.length,1);
 });
 
 test('restart accepts only a new child of the selected resource run, without submitting it',async t=>{

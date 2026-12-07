@@ -97,18 +97,18 @@ test('WSL directory commands get their own execution deadline and report timeout
  const f=fixture(t),c=await f.ready(),ref={connectionId:c.connectionId,profileId:profile.id,profileVersion:1};
  const budgets=[];
  let timedOut=true;
- f.host.workspace=createMultiplexHost({platform:'win32',async run(_file,args,{timeout}){
+ f.host.workspace=createMultiplexHost({platform:'win32',async run(_file,args,{timeout,workspaceCommand,limit}){
   assert.deepEqual(args.slice(0,3),['--distribution',profile.distribution,'--exec']);
-  budgets.push(timeout);
-  if(timedOut)throw new TerminalFault('ssh_control_timeout');
+  budgets.push([timeout,limit]);
+  if(timedOut)throw new TerminalFault(workspaceCommand?'ssh_command_timeout':'ssh_control_timeout');
   return {code:255,stderr:'exec request failed on channel 0'};
  }}).workspace;
  await assert.rejects(f.manager.workspace({...ref,mode:'preview'}),{code:'ssh_workspace_timeout'});
  await assert.rejects(f.manager.runWorkspaceCommand({...ref,mode:'read',root:'/workspace',cwd:'/workspace',args:['pwd'],
-  identity:{account:'fixture',uid:1000,hostname:'fixture-host',machineId:'fixture-machine'}}),{code:'ssh_control_timeout'});
+  identity:{account:'fixture',uid:1000,hostname:'fixture-host',machineId:'fixture-machine'}}),{code:'ssh_command_timeout'});
  timedOut=false;
  await assert.rejects(f.manager.workspace({...ref,mode:'preview'}),{code:'ssh_exec_unavailable'});
- assert.deepEqual(budgets,[30000,10000,30000]);
+ assert.deepEqual(budgets,[[30000,32768],[30000,1024*1024],[30000,32768]]);
  assert.equal(f.manager.list().connections[0].status,'authenticated');
 });
 test('confirmation completing after explicit connection close cannot revive authenticated state',async t=>{

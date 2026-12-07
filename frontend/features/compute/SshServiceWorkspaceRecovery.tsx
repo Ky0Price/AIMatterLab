@@ -3,7 +3,7 @@ import type {ResourceWorkspaceReference} from '../../../contracts/dto/compute';
 import Button from '../../ui/Button';
 import {useToast} from '../../ui/Toast';
 import {t} from '../../ui/i18n';
-import ResourceWorkspaceReview,{sameWorkspaceTarget,type ServiceRecovery} from './ResourceWorkspaceReview';
+import ResourceWorkspaceReview,{migrationActivationMessage,sameWorkspaceTarget,type ServiceRecovery} from './ResourceWorkspaceReview';
 
 export default function SshServiceWorkspaceRecovery({target,resourceName,entry,disabled=false,onConfirmed}:{
  target:ResourceWorkspaceReference;resourceName:string;entry:ServiceRecovery;disabled?:boolean;onConfirmed?:()=>void;
@@ -24,9 +24,9 @@ export default function SshServiceWorkspaceRecovery({target,resourceName,entry,d
  return <>
   <Button data-testid="ssh-service-review-workspace" disabled={disabled} onClick={show}>{t('核对原工作区与作业服务')}</Button>
   {open&&original&&sameWorkspaceTarget(original,target)&&<ResourceWorkspaceReview target={original} resourceName={resourceName}
-   changing serviceRecovery={entry} isCurrent={isCurrent} onClose={close} onConfirmed={()=>{
+   changing serviceRecovery={entry} isCurrent={isCurrent} onClose={close} onConfirmed={(receipt,action)=>{
     if(!isCurrent())return;
-    close();onConfirmed?.();toast.show({message:t('工作区已确认。作业服务尚未启动或停止。')});
+    close();onConfirmed?.();toast.show(action==='migration'?{message:migrationActivationMessage(receipt.migrationActivation),severity:receipt.migrationActivation==='ready'?'success':'info'}:{message:t('工作区已确认。作业服务尚未启动或停止。')});
    }}/>}
  </>;
 }

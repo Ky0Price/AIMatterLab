@@ -123,6 +123,7 @@ import {createCodexSubscriptionRuntime} from './platform/codex-subscription-runt
 import {ConversationAgentHub} from '../agent/providers/conversation-agent-hub.mjs';
 import {createConversationActivity as createChatActivity} from '../agent/sessions/conversation-activity.mjs';
 import {createChatEvidence} from '../agent/sessions/chat-evidence.mjs';
+import {createManagedComputeServices} from '../backend/main/compute/managed-compute-services.mjs';
 import {createManagedWorkbench} from './platform/managed-workbench.mjs';
 import {loginUrl} from '../agent/providers/agent-hub.mjs';
 import {CredentialVault} from './platform/credential-vault.mjs';
@@ -289,7 +290,9 @@ const userPermissions=createUserPermissions({catalog,desktopRoot:app.isPackaged?
 const chatAttachments=createChatAttachments({catalog,deleted:(provider,threadId)=>taskRecords.deleted(provider,threadId)});
 handle('agent.attachments.import',value=>chatAttachments.stage(value));
 handle('agent.attachments.preview',value=>chatAttachments.preview(value));
-resourceActivity=createConversationActivity({catalog});projectTerminalAccess=managedProjectAccess({catalog});
+resourceActivity=createConversationActivity({catalog});
+resourceActivity.restoreWorkspaceBadges();
+projectTerminalAccess=managedProjectAccess({catalog});
 const explicitProfile=Boolean(process.env.STUDIO_PROFILE_DIR)||verifying;
 setupGuide=createSetupGuide({catalog,existingProfile,directory:explicitProfile?profileDirectory:path.dirname(profileDirectory),directoryKind:explicitProfile?'profile':'workspace',openDirectory:directory=>shell.openPath(directory)});
 const savedSettings=catalog.get('settings','main');
@@ -432,6 +435,7 @@ const lastCompute=catalog.get('worker-binding','last-explicit');
 const computeProfiles=createComputeProfiles({catalog,guideRoot:path.join(app.getPath('userData'),'ssh-service-environments'),initialWsl:lastCompute?.kind!=='ssh'&&validExplicitBinding(lastCompute,settings)?{distribution:lastCompute.distribution,root:lastCompute.root,port:lastCompute.port,intent:lastCompute.intent||'standard'}:undefined});
 for(const profile of computeProfiles.list())resourceActivity.style(profile);
 const serviceRegistration=createSshServiceRegistration({catalog,profiles:computeProfiles,legacyBinding:()=>catalog.get('worker-binding','last-explicit'),
+ selectedWorkspace:profile=>resourceWorkspace.resolveHostedResourceWorkspace(undefined,{profileId:profile.id}),
  resolveHistoricalWorkspace:proof=>resourceWorkspace.resolveHistoricalWorkspace(proof)});
 handle('compute.profiles.list',value=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length)throw Error('Invalid connection listing');return {profiles:computeProfiles.list(),serviceRegistrations:serviceRegistration.list().map(({profileId,profileVersion,status})=>({profileId,profileVersion,status})),inUseProfileIds:[...new Set([...(sharedTerminal?.inUseProfileIds()||[]),...(managedResources?.snapshot().filter(row=>row.kind==='ssh').map(row=>row.profileId)||[])])],...worker.connection&&!worker.connecting&&!worker.restoring&&worker.identity&&worker.identity.kind!=='ssh'&&worker.connectionTarget?{activeLocal:{distribution:worker.identity.distribution,root:worker.identity.root,requestedRoot:worker.connectionTarget.requestedRoot,port:worker.connectionTarget.port}}:{},defaults:{distribution:settings.distribution,root:settings.workerRoot,port:settings.workerPort,ssh_client:process.platform==='win32'?path.join(process.env.SystemRoot||'C:\\Windows','System32','OpenSSH','ssh.exe'):'/usr/bin/ssh'}};});
 handle('compute.profiles.read',value=>computeProfiles.read(value));
@@ -457,7 +461,11 @@ sharedTerminal=createSharedTerminal({worker,profiles:computeProfiles,encryption:
 // Schema 1 remains readable; selecting a real new connection archives it in a
 // versioned transition rather than discarding saved state on desktop startup.
 computeResource=createComputeResourceBinding({catalog,profiles:computeProfiles,terminal:sharedTerminal,connections:sharedTerminal.connections,current:()=>workflowContext.selectedOwner(),serviceState:connectionId=>sshService?.peek(connectionId?{connectionId}:{})});
-sshService=createSshService({worker,connections:sharedTerminal.connections,profiles:computeProfiles,resource:computeResource,registration:serviceRegistration,workspaceFor:(ref,guard,registered)=>resourceWorkspace.forService(ref,guard,registered),source:workerSource,transportSource:sshTransportSource,preferredRuntimeId:profile=>preferredSshRuntime(profile,selectedSshBinding(profile),catalog.get('ssh-runtime-preference',profile.id)),current:()=>workflowContext.current(),assertIdle:()=>{assertIdleAgent();agents.assertContextIdle();},publish:()=>{emit('studio:event',{method:'studio/sshServiceChanged',params:sshService?.peek()||{status:'disconnected'}});},onRuntimeUpdated:update=>updateDraftWorker(taskRecords,worker,update),remember:(identity,health)=>{catalog.put('worker-binding','last-explicit',{...identity,port:health.port,health,checkedAt:Date.now(),sourceIdentity:{runtimeId:health.runtimeId}});}});
+sshService=createSshService({worker,connections:sharedTerminal.connections,profiles:computeProfiles,resource:computeResource,registration:serviceRegistration,workspaceRootFor:profileId=>resourceWorkspace.resolveHostedResourceWorkspace(undefined,{profileId})?.root,workspaceFor:(ref,guard)=>resourceWorkspace.forService(ref,guard),registerWorkspace:(workspace,request)=>resourceWorkspace.registerWithWorker(workspace,request),source:workerSource,transportSource:sshTransportSource,preferredRuntimeId:(profile,workspace)=>{
+ const binding=selectedSshBinding(profile);
+ if(workspace?.serviceObservation?.root&&binding?.root!==workspace.serviceObservation.root)return undefined;
+ return preferredSshRuntime(profile,binding,catalog.get('ssh-runtime-preference',profile.id));
+},current:()=>workflowContext.current(),assertIdle:()=>{assertIdleAgent();agents.assertContextIdle();},publish:()=>{emit('studio:event',{method:'studio/sshServiceChanged',params:sshService?.peek()||{status:'disconnected'}});},onRuntimeUpdated:update=>updateDraftWorker(taskRecords,worker,update),remember:(identity,health)=>{catalog.put('worker-binding','last-explicit',{...identity,port:health.port,health,checkedAt:Date.now(),sourceIdentity:{runtimeId:health.runtimeId}});}});
 conversationTerminals=createConversationTerminals({terminal:sharedTerminal,service:sshService,registration:serviceRegistration,
  resource:computeResource,current:()=>workflowContext.current(),conversationName:(provider,threadId)=>taskRecords.conversation(provider,threadId)?.name,idleMinutes:()=>settings.terminalIdleMinutes,
  busy:scope=>agents.isBusy(scope.provider,scope.threadId),
@@ -520,6 +528,7 @@ async function connectSelectedSshService(value,useHosted=false){
  emit('studio:event',{method:'studio/computeResourceChanged',params:await computeResource.status({})});return result;
 }
 handle('compute.sshService.connect',value=>connectSelectedSshService(value));
+handle('compute.sshService.reviewUpdate',value=>sshService.reviewUpdate(value));
 handle('compute.sshService.status',value=>sshService.status(value));
 handle('compute.sshService.scheduler',async value=>{const result=await sshService.scheduler(value);emit('studio:event',{method:'studio/sshSchedulerChanged',params:{profileId:result.id,version:result.version}});return result;});
 handle('compute.sshService.disconnect',async value=>{conversationTerminals.serviceOwner(value.connectionId,'human');const result=await sshService.disconnect(value);emit('studio:event',{method:'studio/computeResourceChanged',params:await computeResource.status({})});return result;});
@@ -573,10 +582,15 @@ handle('compute.managed.useForWorkflow',async value=>{
 });
 const terminalTools=sharedTerminal.tools(),terminalToolNames=new Set(terminalTools.map(tool=>tool.name));
 const computeInspection=createComputeResourceInspection({worker,resource:()=>computeResource,service:()=>sshService,connections:()=>sharedTerminal.connections});
-const resourceWorkspace=createResourceWorkspace({catalog,profiles:computeProfiles,connections:sharedTerminal.connections,
+const managedServices=createManagedComputeServices({connections:sharedTerminal.connections,registration:serviceRegistration,source:workerSource,transportSource:sshTransportSource});
+const resourceWorkspace=createResourceWorkspace({activateMigration:managedServices.activateMigration,
+ adoptMigratedWorkspace:async args=>{
+  await managedWorkbench.resources.adoptMigratedWorkspace(args);
+  await sshService.adoptMigratedWorkspace(args);
+ },catalog,profiles:computeProfiles,connections:sharedTerminal.connections,
  resource:computeResource,worker,current:()=>workflowContext.current(),registration:serviceRegistration,
  emit:()=>emit('studio:event',{method:'studio/resourceWorkspaceChanged'})});
-for(const method of ['read','preview','confirm','cancel'])handle('compute.resourceWorkspace.'+method,value=>resourceWorkspace[method](value));
+for(const method of ['read','preview','confirm','cancel','reviewMigration','migrate','migrationHistory'])handle('compute.resourceWorkspace.'+method,value=>resourceWorkspace[method](value));
 handle('compute.resourceWorkspace.session',value=>resourceWorkspace.forSession(value));
  const developerCompute=developerComputeAccess({workspaceId:()=>settings.developerComputeWorkspaceId,mode:()=>agentApprovalMode(settings),
   userTurn:scope=>agents.turnOrigin(scope.provider,scope.threadId)==='human'&&agents.isBusy(scope.provider,scope.threadId)});
@@ -626,7 +640,7 @@ worker.setAuthoringGuard(composeToolGuards(privateAccess,compositionToolGuard(ta
 worker.setProjectSkills(projectSkills);
 const runToolScope=(scope,run)=>agents.runForScope(scope,()=>workflowContext.runForScope(scope,run));
 worker.setToolScope(runToolScope);
-managedWorkbench=createManagedWorkbench({catalog,profiles:computeProfiles,registration:serviceRegistration,terminal:sharedTerminal,projectSkills,resourceActivity,
+managedWorkbench=createManagedWorkbench({managedServices,catalog,profiles:computeProfiles,registration:serviceRegistration,terminal:sharedTerminal,projectSkills,resourceActivity,
  english:()=>settings.language==='en',
  resourceChoiceTitle:()=>settings.language==='en'?'Choose a compute resource for this task':'选择本次操作的计算资源',
  resourceWorkspace,terminalAuthorization:workspaceTerminalAuthorization,developerCompute,
@@ -891,7 +905,7 @@ handle('worker.request',async({method,target,data,projectScope,expectedSourceId}
   const scopedLocalRun=expectedSourceId!==undefined&&isLocalRunRequest(method,target);
   if(expectedSourceId!==undefined){
     if(projectScope!==undefined)throw Error('Invalid scoped worker request');
-    if(!scopedLocalRun&&!isClusterRunAction(method,target))return requestClusterDetailFromSource(worker,method,target,data,expectedSourceId);
+    if(!scopedLocalRun&&!isClusterRunAction(method,target))return requestClusterDetailFromSource(worker,method,target,data,expectedSourceId,{catalog});
   }
   const route=new URL(target,'http://127.0.0.1').pathname;
   if(method==='POST'&&worker.identity?.kind==='ssh'&&['/api/cluster/cancel','/api/cluster/revise'].includes(route)&&worker.connection?.health?.run_action_revision_schema!==1){
@@ -915,7 +929,7 @@ handle('worker.request',async({method,target,data,projectScope,expectedSourceId}
   let result;
   try{
     result=expectedSourceId===undefined?await worker.request(method,target,data):
-      scopedLocalRun?await requestLocalRunFromSource(worker,method,target,data,expectedSourceId):
+      scopedLocalRun?await requestLocalRunFromSource(worker,method,target,data,expectedSourceId,{catalog}):
       await requestClusterActionFromSource(worker,method,target,data,expectedSourceId);
   }catch(error){
     // Electron IPC preserves Error.message, but not the worker's rejection field.

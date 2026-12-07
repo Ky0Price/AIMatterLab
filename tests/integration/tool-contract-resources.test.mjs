@@ -78,6 +78,9 @@ test('build synchronizes resources and distributable files include canonical and
 test('synchronization preserves canonical bytes and check refuses stale output without writing',t=>{
  const root=temporary(t),source=put(root,'contracts/tools/engine-contracts.json',canonical);
  put(root,'contracts/tools/tool-package.schema.json',packageSchema);
+ for(const name of ['magus-mtp-levels','magus-stage-chain','magus-external-programs']){
+  const sourceName='contracts/tools/'+name+'.json';put(root,sourceName,fs.readFileSync(path.join(checkout,sourceName)));
+ }
  for(const name of ['task-draft','roadmap']){
   const sourceName='contracts/workflows/'+name+'.schema.json';
   put(root,sourceName,fs.readFileSync(path.join(checkout,sourceName)));

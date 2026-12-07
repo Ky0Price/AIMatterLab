@@ -2,7 +2,7 @@ import type {ComputeResourceActivation,ComputeResourceState,SshServiceConnectReq
 import {invoke} from './studio';
 import type {ResourceWorkspaceReference,ManagedSshServiceStatus,ManagedSshServiceUpdateRequest} from '../../contracts/dto/compute';
 import type {PublishedSshResource} from '../../contracts/dto/managed-compute';
-import type {ResourceWorkspacePreviewRequest,ResourceWorkspaceConfirmRequest,ResourceWorkspaceReadRequest,ResourceWorkspaceReadResult,ResourceWorkspacePreview,SessionWorkspaceResult,TerminalWorkspaceApproval,TerminalWorkspaceDecision} from '../../contracts/dto/compute';
+import type {ResourceServiceMigrationReview,ResourceWorkspacePreviewRequest,ResourceWorkspaceConfirmRequest,ResourceWorkspaceReadRequest,ResourceWorkspaceReadResult,ResourceWorkspacePreview,SessionWorkspaceResult,TerminalWorkspaceApproval,TerminalWorkspaceDecision,WorkspaceMigrationReviewRequest,WorkspaceMigrationRequest,WorkspaceMigrationHistoryRequest,WorkspaceMigrationHistory} from '../../contracts/dto/compute';
 
 export const computeResources={
  status:()=>invoke<ComputeResourceState>('compute.resource.status',{}),
@@ -12,6 +12,9 @@ export const computeResources={
 export const resourceWorkspaces={
  read:(request:ResourceWorkspaceReadRequest)=>invoke<ResourceWorkspaceReadResult>('compute.resourceWorkspace.read',request),
  preview:(request:ResourceWorkspacePreviewRequest)=>invoke<ResourceWorkspacePreview>('compute.resourceWorkspace.preview',request),
+ reviewMigration:(request:WorkspaceMigrationReviewRequest)=>invoke<ResourceServiceMigrationReview>('compute.resourceWorkspace.reviewMigration',request),
+ migrate:(request:WorkspaceMigrationRequest)=>invoke<ResourceWorkspacePreview>('compute.resourceWorkspace.migrate',request),
+ migrationHistory:(request:WorkspaceMigrationHistoryRequest)=>invoke<WorkspaceMigrationHistory>('compute.resourceWorkspace.migrationHistory',request),
  confirm:(request:ResourceWorkspaceConfirmRequest)=>invoke<ResourceWorkspacePreview>('compute.resourceWorkspace.confirm',request),
  cancel:(request:ResourceWorkspaceConfirmRequest)=>invoke<{cancelled:boolean}>('compute.resourceWorkspace.cancel',request),
  session:(request:{profileId?:string}={})=>invoke<SessionWorkspaceResult>('compute.resourceWorkspace.session',request),

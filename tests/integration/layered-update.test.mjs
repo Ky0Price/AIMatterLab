@@ -8,8 +8,9 @@ import {gzipSync,gunzipSync} from 'node:zlib';
 import {appHelperPath,appOwnershipPath,createAppPayload,formatAppInventory,parseAppInventory,readAppPayload,runtimeMarkerPath} from '../../desktop/platform/app-payload.mjs';
 import {beginApplicationUpdate,finishApplicationUpdate,readJournal,stagedPayload,transactionPaths,updatePaths} from '../../desktop/platform/app-update-transaction.mjs';
 import {createLayeredWorkspaceUpdate,prepareLayeredStartup} from '../../desktop/platform/layered-update.mjs';
-import {appPayloadName,appPayloadSigningPayload,readSignedRelease,setupName,signingPayload} from '../../desktop/platform/update-release.mjs';
+import {appPayloadName,appPayloadSigningPayload,readSignedRelease,setupName,signingPayload,workerNoticeSigningPayload} from '../../desktop/platform/update-release.mjs';
 import {runtimeAbiVersion} from '../../scripts/workspace-installer-files.mjs';
+import {installerNoticeSource,readWorkerCompatibility} from '../../scripts/worker-compatibility-notice.mjs';
 
 const {privateKey,publicKey} = generateKeyPairSync('rsa',{modulusLength:2048});
 const hash = bytes => createHash('sha512').update(bytes).digest('base64');
@@ -18,6 +19,34 @@ const currentVersion = '0.2.10', version = '0.2.11';
 const decodeManifest = data => readSignedRelease(data,publicKey);
 const compiled = value => Buffer.from(JSON.stringify(value));
 const signature = value => sign('sha256',value,privateKey).toString('base64');
+
+test('the offline worker compatibility notice is publisher-signed and bound to the exact desktop release',()=>{
+ const old=release(Buffer.from('fixture'));
+ assert.equal(decodeManifest(compiled(old)).workerCompatibility,undefined);
+ const info={...old,workerCompatibility:'Worker 0.13.0 requires an explicit migration for exclusive workspace ownership.'};
+ info.workerCompatibilitySignature=signature(workerNoticeSigningPayload(info));
+ assert.equal(decodeManifest(compiled(info)).workerCompatibility,info.workerCompatibility);
+ assert.throws(()=>decodeManifest(compiled({...info,workerCompatibility:'different target'})),/notice signature/);
+});
+
+test('the legacy installer and signed manifest use the same versioned worker notice',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'studio-worker-notice-'));
+ t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const metadata=path.join(root,'app.asar.unpacked/worker/pyproject.toml');
+ const guide=path.join(root,'studio-skills/studio-compute-workflow/references/job-service-connection.md');
+ for(const file of [metadata,guide])await fs.mkdir(path.dirname(file),{recursive:true});
+ await fs.writeFile(metadata,'[project]\r\nversion = "0.14.0"\r\n');
+ const zh='请先升级桌面，再升级作业服务。';
+ const en='Update the desktop before updating the job service.';
+ await fs.writeFile(guide,['# Job services','## Worker 0.13.0 compatibility','An older change.','## Worker 0.14.0 compatibility',zh,en,'## Service setup'].join('\r\n\r\n'));
+ const notice=readWorkerCompatibility(root);
+ assert.deepEqual(notice,{zh,en});
+ assert.match(installerNoticeSource(notice),new RegExp('LangString WorkerCompatibility 2052 "'+zh+'"'));
+ assert.match(installerNoticeSource(notice),new RegExp('LangString WorkerCompatibility 1033 "'+en+'"'));
+ await fs.writeFile(metadata,'[project]\nversion = "0.15.0"\n');
+ assert.equal(readWorkerCompatibility(root),null);
+ assert.equal(installerNoticeSource(null),'');
+});
 
 function release(bytes,runtimeAbiVersion=fingerprint) {
   const url = setupName(version), sha512 = hash(Buffer.from('fixture signed NSIS bytes'));

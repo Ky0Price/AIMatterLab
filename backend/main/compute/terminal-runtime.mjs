@@ -5,8 +5,9 @@ import {createHash,randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {prepareResourcesOffThread} from './preparation-worker-client.mjs';
+import {workerProbeSourceFile} from '../../../desktop/platform/terminal-service/worker-probe-source.mjs';
 export function prepareTerminalRuntimeAsync(options){return prepareResourcesOffThread('terminal',options);}
 
 export const TERMINAL_RUNTIME_SCHEMA='studio-terminal-runtime-v1';
@@ -16,7 +17,6 @@ const WIN32_MAX_PATH=260;
 const standardDependencyDirectory='dependencies',compactDependencyDirectory='d';
 const nativePackage=(platform,arch)=>'@lydell/node-pty-'+platform+'-'+arch;
 const sourceServiceDirectory=fileURLToPath(new URL('../../../desktop/platform/terminal-service',import.meta.url));
-const locationsContract=fileURLToPath(new URL('../../../contracts/compute/ssh-service-locations.mjs',import.meta.url));
 const nativeFilesRoot=(dependencyDirectory,platform,arch)=>
  `${dependencyDirectory}/node_modules/${nativePackage(platform,arch)}`;
 const conptyConsole=(dependencyDirectory,platform,arch)=>
@@ -120,10 +120,24 @@ async function sourcePlan({nodeExecutable,servicePath,dependencyRoot,dependencyD
  const codec=path.join(path.dirname(servicePath),'response-codec.mjs');if(fs.existsSync(codec))await add(codec,'service/response-codec.mjs');
  const launcher=path.join(path.dirname(servicePath),'service-launch.mjs');if(fs.existsSync(launcher))await add(launcher,'service/service-launch.mjs');
  const serviceDirectory=path.dirname(servicePath);
- const locationsName='ssh-service-locations.mjs';
- if(samePath(serviceDirectory,sourceServiceDirectory))await add(locationsContract,'service/'+locationsName);
- else if(fs.existsSync(path.join(serviceDirectory,locationsName)))await add(path.join(serviceDirectory,locationsName),'service/'+locationsName);
+ for(const name of ['ssh-service-locations.mjs','ssh-command-receipt.mjs']){
+  const source=samePath(serviceDirectory,sourceServiceDirectory)
+   ? fileURLToPath(new URL('../../../contracts/compute/'+name,import.meta.url)):path.join(serviceDirectory,name);
+  if(fs.existsSync(source))await add(source,'service/'+name);
+ }
  for(const name of ['ssh-connection.mjs','ssh-multiplex-helper.py','native-ssh.mjs','native-ssh-relay.py','managed-ssh-shells.mjs','shared-shell-service.mjs','run-observation-request.mjs','worker-delta.mjs','workspace-probe.mjs','workspace-service.py','workspace-command.mjs']){const file=path.join(serviceDirectory,name);if(fs.existsSync(file))await add(file,'service/'+name);}
+ if(entries.some(entry=>entry.path==='service/ssh-connection.mjs')){
+  for(const name of ['worker-probe-source.mjs','upgrade-inventory-probe.mjs'])
+   await add(path.join(serviceDirectory,name),'service/'+name);
+  // Keep the packaged worker layout so detached brokers can build probes after a desktop update.
+  const probeModules=['infrastructure/sqlite_snapshot.py','infrastructure/upgrade_inventory.py',
+   'workspace/physical_service.py','workspace/service_authority.py','workspace/service_discovery.py','workspace/migration_configuration.py',
+   'workspace/service_migration.py','workspace/migration_history.py'];
+  for(const name of probeModules){
+   const relative='studio_worker/'+name;
+   await add(fileURLToPath(workerProbeSourceFile(relative,pathToFileURL(servicePath))),'app.asar.unpacked/worker/'+relative);
+  }
+ }
  if(entries.some(entry=>entry.path==='service/workspace-command.mjs'))
   await add(workspaceConfinementPath||fileURLToPath(new URL('../../worker/studio_worker/compute/workspace_confinement.py',import.meta.url)),'service/workspace-confinement.py');
  const resolver=createRequire(path.join(dependencyRoot,'runtime.cjs'));

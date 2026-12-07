@@ -22,9 +22,10 @@ import type {UpdateState} from '../../../contracts/dto/update';
 import {operationErrorMessage} from '../../api/operation-diagnostics';
 import type {ComputeResourceState,ManagedSshServiceStatus,ResourceWorkspaceReference,SharedTerminalResizeRequest} from '../../../contracts/dto/compute';
 import type {AgentProvider,Conversation} from '../../../contracts/dto/agent';
-import {verifiedSshConnection,verifiedSshService,sshConnectionCode,sshConnectionMessage,workspaceReceiptPending,sshActionLabel,sshStateLabel,type SshConnectionState,type IndependentSshService} from '../compute/ssh-connection-types';
-import ResourceWorkspaceReview,{previewResourceWorkspace,sameWorkspaceTarget,workspaceFailureMessage,type WorkspacePreview} from '../compute/ResourceWorkspaceReview';
-import SshServiceWorkspaceRecovery from '../compute/SshServiceWorkspaceRecovery';
+import {verifiedSshConnection,verifiedSshService,sshConnectionCode,sshConnectionMessage,workspaceReceiptPending,workspaceRecoveryCode,sshActionLabel,sshStateLabel,type SshConnectionState,type IndependentSshService} from '../compute/ssh-connection-types';
+import ResourceWorkspaceReview,{migrationActivationMessage,previewResourceWorkspace,sameWorkspaceTarget,workspaceFailureMessage,type ServiceRecovery,type WorkspacePreview} from '../compute/ResourceWorkspaceReview';
+import {retryableUpdateReview,useServiceUpdateReview} from '../compute/useServiceUpdateReview';
+import type {ServiceUpdateReview} from '../../../contracts/dto/compute';
 
 type Shell={sessionId:string;serviceGrantPending?:boolean;conversationName?:string;humanInputSequence?:number;outputWait?:boolean;awaitingConversation?:boolean;conversationTerminal?:boolean;currentConversation?:boolean;connectionId?:string;resource?:{kind:string;connectionId?:string;profileId?:string;profileVersion?:number};name:string;owner:'human'|'agent';ownerEpoch:number;alive:boolean|null;expired?:boolean;output?:string;cursor?:number;dropped?:boolean};
 type PendingAction='workspace'|'publish'|'terminal';
@@ -180,7 +181,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  const managed=useManagedResources();
  const [desktopUpdate,setDesktopUpdate]=useState<UpdateState['phase']|null>(null),[desktopUpdateDiagnostic,setDesktopUpdateDiagnostic]=useState('');
  const [publication,setPublication]=useState<PublishedSshResource|null>(null);
- const [workspaceReview,setWorkspaceReview]=useState<{target:ResourceWorkspaceReference;preview?:WorkspacePreview;initialError?:string;resumeHandoff?:boolean;scope:string;nonce:string;changing:boolean}|null>(null);
+ const [workspaceReview,setWorkspaceReview]=useState<{target:ResourceWorkspaceReference;preview?:WorkspacePreview;initialError?:string;resumeHandoff?:boolean;scope:string;nonce:string;changing:boolean;serviceRecovery?:ServiceRecovery}|null>(null);
  const workspaceGuideOpened=useRef('');
  const [inventoryError,setInventoryError]=useState<{id:string;scope:string;code:string}|null>(null);
  const [serviceReadError,setServiceReadError]=useState<{id:string;scope:string;code:string}|null>(null);
@@ -573,7 +574,8 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  const failedConnectionCode=sameLogin&&connection&&['unavailable','requires_review','unsupported'].includes(connection.status)?connection.error?.code:undefined;
  const failureReplacesDiagnostic=failedConnectionCode&&diagnostic&&diagnostic.connectionId===connection?.connectionId&&diagnostic.requestId===login.current.requestId&&['compute.sshConnection.completeLogin','compute.sshConnection.loginStatus'].includes(diagnostic.action)&&['ssh_connection_changed','ssh_authentication_unconfirmed'].includes(diagnostic.code);
  const workflowIssue=diagnostic?.action===workflowAction&&diagnostic.workflowScope===resourceScope&&diagnostic.connectionId===selected&&!workflowBound?diagnostic:null;
- const visibleDiagnostic=diagnostic?.action===workflowAction?null:failureReplacesDiagnostic?{...diagnostic,code:failedConnectionCode,message:t(sshConnectionMessage(failedConnectionCode))}:diagnostic;
+ const updateIssue=diagnostic?.action==='compute.managed.updateService'&&diagnostic.connectionId===selected&&diagnostic.requestId===login.current.requestId&&retryableUpdateReview(diagnostic.code)?diagnostic:null;
+ const visibleDiagnostic=diagnostic?.action===workflowAction||updateIssue?null:failureReplacesDiagnostic?{...diagnostic,code:failedConnectionCode,message:t(sshConnectionMessage(failedConnectionCode))}:diagnostic;
  const openIssue=login.current.awaitingOpen&&visibleDiagnostic?.action==='compute.sshConnection.open'&&visibleDiagnostic.requestId===login.current.requestId?visibleDiagnostic:null;
  const error=visibleDiagnostic?.code||(sameLogin?connection?.error?.code:undefined);
  const manualHandoff=!request.exact&&connection?.status==='authenticating'&&connection.capabilities.manualHandoff===true;
@@ -589,6 +591,7 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  const runtime=ownService?.runtimeComparison;
  const newerWorker=runtime?.release?.order==='remote_newer';
  const canUpdateService=serviceReady&&!servicePending&&!serviceReadIssue&&runtime?.status==='different'&&!!runtime.remoteRuntimeId&&!newerWorker;
+ const updateReview=useServiceUpdateReview(visible&&ready&&hosted&&connection&&canUpdateService?JSON.stringify([resourceScope,request.nonce,connection.connectionId,connection.profileVersion,ownService?.serviceId,runtime?.remoteRuntimeId,runtime?.bundledRuntimeId]):'',request.profileName||connection?.profileId||'');
  const versionUnconfirmed=!!(ready&&hosted&&serviceReady&&ownService&&!serviceReadIssue&&(!runtime||runtime.status==='unconfirmed'));
  const managedServiceUnconfirmed=!!(ready&&hosted&&!serviceIssue&&ownService&&
   (ownService.status==='unknown'||ownService.status==='connected'&&!ownService.workflowReady));
@@ -608,9 +611,17 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
  async function maintainService(update=false){
   if(!connection||connection.connectionId!==latest.current.selected||!latest.current.visible||!ready||!hosted||update&&!canUpdateService)return;
   const serviceAction=update?'compute.managed.updateService':'compute.managed.configureService';
-  await action(async current=>{
+  await action(async active=>{
+   const current=()=>active()&&latest.current.visible&&latest.current.resourceScope===resourceScope;
    const base={connectionId:connection.connectionId,profileId:connection.profileId,profileVersion:connection.profileVersion};
-   const next=update&&runtime?.remoteRuntimeId?await managedSshServices.update({...base,expectedRuntimeId:runtime.remoteRuntimeId,bundledRuntimeId:runtime.bundledRuntimeId}):await sshInvoke<PublishedSshResource>('compute.managed.configureService',base);
+   let next:PublishedSshResource|undefined;
+   if(update&&runtime?.remoteRuntimeId){
+    const target={...base,expectedRuntimeId:runtime.remoteRuntimeId,bundledRuntimeId:runtime.bundledRuntimeId};
+    next=await updateReview.reviewAndUpdate(current,
+     ()=>invoke<ServiceUpdateReview>('compute.managed.reviewServiceUpdate',target),
+     approvalId=>managedSshServices.update({...target,approvalId}));
+    if(!next)return;
+   }else next=await sshInvoke<PublishedSshResource>('compute.managed.configureService',base);
    if(!current())return;
    if(!next||!sameWorkspaceTarget(next,base))throw Error('ssh_service_status_unconfirmed');
    setPublication(next);
@@ -661,10 +672,8 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    content:<>
     {reviewService&&<p data-testid="ssh-service-identity-notice">{t(shell?.alive===true?'SSH 认证有效；作业服务身份尚未核对，当前终端保留。':'SSH 认证有效；作业服务身份尚未核对。')}</p>}
     {serviceIssue&&<p>{t(serviceErrorMessage(serviceIssue))}</p>}
-    {serviceIssue==='ssh_service_registration_identity_changed'&&connection&&<SshServiceWorkspaceRecovery
-     key={JSON.stringify([connection.connectionId,connection.profileId,connection.profileVersion])}
-     target={{connectionId:connection.connectionId,profileId:connection.profileId,profileVersion:connection.profileVersion}}
-     resourceName={request.profileName||connection.profileId} entry={hosted?'terminal':'settings'} disabled={busy} onConfirmed={()=>void refresh()}/>}
+    {workspaceRecoveryCode(serviceIssue)&&connection&&<button type="button" className="button" data-testid="ssh-service-review-workspace" disabled={busy}
+     onClick={()=>setWorkspaceReview({target:connection,scope:resourceScope,nonce:request.nonce,changing:true,serviceRecovery:hosted?'terminal':'settings'})}>{t('核对原工作区与作业服务')}</button>}
     {!showConnectionIssue&&serviceActionDiagnostic&&serviceIssue===visibleDiagnostic?.code&&visibleDiagnostic?.reference&&<code data-testid="ssh-error-operation">{visibleDiagnostic.reference}</code>}
     {['worker_protocol_incompatible','ssh_service_desktop_update_available'].includes(serviceIssue||'')&&desktopUpdateControl}
     {serviceWarning&&<p>{t('工具清单待核对，可继续由 Agent 协助配置环境。')}</p>}
@@ -797,15 +806,21 @@ export default function SshConnectionPanel({visible,request,provider,resourceSco
    <p>{t('当前桌面已连接此版本。需要与远端版本配套的功能时，请更新本地桌面。')}</p>
    {newerWorker&&<p>{t('远端作业服务比本地桌面版本新')}</p>}
    <p>{t('远端版本')} · <code>{runtime.release?.remoteVersion||runtime.remoteRuntimeId}</code>{runtime.remoteManifestSha256&&<> · <code>{runtime.remoteManifestSha256}</code></>}</p>
-   {!newerWorker&&runtime.jobRecordsCompatible===false&&<Notice severity="warning">{t('此次更新与旧作业格式不兼容。请在原服务上核对所有任务均已完成，再更新。')}</Notice>}
+   {!newerWorker&&runtime.jobRecordsCompatible===false&&<Notice severity="warning">{t('此次更新涉及作业记录格式变化，升级前将核对原任务的追踪情况。')}</Notice>}
    <p>{t('随包版本')} · <code>{runtime.release?.bundledVersion||runtime.bundledRuntimeId}</code>{runtime.bundledManifestSha256&&<> · <code>{runtime.bundledManifestSha256}</code></>}</p>
    {desktopUpdateControl}
-    {!newerWorker&&<button type="button" className="button" data-testid="ssh-managed-service-update" disabled={busy||!canUpdateService} onClick={()=>void maintainService(true)}>{t(runtime.release?.order==='bundled_newer'?'更新此连接的作业服务':'切换到本地随包的服务构建')}</button>}
+   {updateIssue&&<Notice compact severity="warning" data-testid="service-update-review-failed">{updateIssue.message}{updateIssue.reference&&<> <code>{updateIssue.reference}</code></>}</Notice>}
+    {!newerWorker&&<button type="button" className="button" data-testid="ssh-managed-service-update" disabled={busy||!canUpdateService} onClick={()=>void maintainService(true)}>{t(updateReview.retry?'重新核对托管任务':runtime.release?.order==='bundled_newer'?'更新此连接的作业服务':'切换到本地随包的服务构建')}</button>}
   </Disclosure>}
-   {workspaceReview&&currentWorkspaceReview(workspaceReview)&&<ResourceWorkspaceReview key={workspaceReview.nonce+workspaceReview.target.connectionId} target={workspaceReview.target} resourceName={profileName} initial={workspaceReview.preview} initialError={workspaceReview.initialError} resumeHandoff={workspaceReview.resumeHandoff} changing={workspaceReview.changing}
-   isCurrent={()=>currentWorkspaceReview(workspaceReview)} onClose={()=>{setWorkspaceReview(null);if(!workspaceReview.changing&&lessonTarget)onHandoffLesson?.('ssh-login',lessonTarget);}} onConfirmed={async receipt=>{
-    if(!workspaceReview.changing)await publish(()=>currentWorkspaceReview(workspaceReview));
-    if(currentWorkspaceReview(workspaceReview)){setWorkspaceReview(null);setNotice(t('远端总工作区')+' · '+receipt.root);void refresh();}
+   {updateReview.dialog}
+   {workspaceReview&&currentWorkspaceReview(workspaceReview)&&<ResourceWorkspaceReview key={workspaceReview.nonce+workspaceReview.target.connectionId} target={workspaceReview.target} resourceName={profileName} initial={workspaceReview.preview} initialError={workspaceReview.initialError} resumeHandoff={workspaceReview.resumeHandoff} changing={workspaceReview.changing} serviceRecovery={workspaceReview.serviceRecovery}
+   isCurrent={()=>currentWorkspaceReview(workspaceReview)} onClose={()=>{setWorkspaceReview(null);if(!workspaceReview.changing&&lessonTarget)onHandoffLesson?.('ssh-login',lessonTarget);}} onConfirmed={async (receipt,action)=>{
+    if(!workspaceReview.changing&&action!=='migration')await publish(()=>currentWorkspaceReview(workspaceReview));
+    if(currentWorkspaceReview(workspaceReview)){
+     setWorkspaceReview(null);
+     setNotice(action==='migration'?migrationActivationMessage(receipt.migrationActivation):workspaceReview.serviceRecovery?t('工作区已确认。作业服务尚未启动或停止。'):t('远端总工作区')+' · '+receipt.root);
+     void refresh();
+    }
    }}/>}
  </section>;
 }

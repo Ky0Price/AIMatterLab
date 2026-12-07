@@ -6,7 +6,7 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {createResourceWorkspace} from '../../backend/main/workspace/resource-workspace.mjs';
 import {workspaceProbeCommand} from '../../desktop/platform/terminal-service/workspace-probe.mjs';
 import {workspaceCommand} from '../../desktop/platform/terminal-service/workspace-command.mjs';
-import {createWorkspaceTerminalAuthorization} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
+import {createWorkspaceTerminalAuthorization,classifyWorkspaceCommand} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
 
 const wsl = process.env.STUDIO_WORKSPACE_TEST_WSL;
 const linux = process.platform === 'linux' || wsl;
@@ -15,14 +15,31 @@ function shell(command, ...args) {
  return execFileSync(wsl?'wsl.exe':'/bin/sh',[...prefix,'-c',command,'aimatterlab-fixture',...args],{encoding:'utf8',timeout:20000,windowsHide:true});
 }
 
+test('real Linux confined multiline inventory keeps shell status, sandbox proof and output without a final newline',{skip:!linux},t=>{
+ const root=shell('mktemp -d /tmp/aimatterlab-command-test.XXXXXXXX').trim();
+ assert.match(root,/^\/tmp\/aimatterlab-command-test\.[A-Za-z0-9]+$/);
+ t.after(()=>shell('rmdir -- "$1"',root));
+ const [account,uid,hostname,machineId]=shell('id -un; id -u; uname -n; cat /etc/machine-id').trim().split(/\r?\n/);
+ const identity={account,uid:Number(uid),hostname,machineId:machineId||'-'};
+ const script=['set -e',...Array.from({length:25},(_,i)=>'# fixture inventory section '+i+' '+ 'x'.repeat(40)),
+  'for part in alpha beta; do printf "%s\\n" "$part"; done | wc -l','printf done','exit 7'].join('\n');
+ const classified=classifyWorkspaceCommand(script,root,root);
+ assert.equal(classified.reason,'unverified_effects');
+ const remote=workspaceCommand({root,cwd:root,identity,mode:'confined',args:[script]});
+ const result=remote.decode(shell(remote.command));
+ assert.equal(result.status,'result');assert.equal(result.code,7);
+ assert(['landlock','bubblewrap'].includes(result.confinement));
+ assert.equal(result.output.trim(),'2\ndone');
+});
+
 function serviceDiscoveryFixture(t, ready=false){
  const home=shell('mktemp -d /tmp/aimatterlab-discovery-test.XXXXXXXX').trim();
  assert.match(home,/^\/tmp\/aimatterlab-discovery-test\.[A-Za-z0-9]+$/);
  const workspace=home+'/AIMatterLab',parent=home+'/.local/state/gpu-sampling-studio/ssh-services';
  t.after(()=>shell('case "$1" in /tmp/aimatterlab-discovery-test.*) chmod u+rwx -- "$1/.local" 2>/dev/null || :; rm -r -- "$1" ;; esac',home));
  if(ready)shell('mkdir -m 700 -p -- "$1/workfile" "$1/software"',workspace);
- const runProbe=(request)=>{
-  const command=workspaceProbeCommand(request,'desktop-profile');
+ const runProbe=(request, profile='desktop-profile')=>{
+  const command=workspaceProbeCommand(request,profile);
   return command.decode(shell('HOME="$1"; export HOME; '+command.command,home));
  };
  const probe=(expectedService)=>runProbe({mode:'preview',...expectedService?{directory:workspace,expectedService}:{}});
@@ -46,40 +63,31 @@ with sqlite3.connect(sys.argv[1]) as db:
  return {home,parent,probe,runProbe,seed};
 }
 
-test('real Linux SSH discovery recognizes zero, one, and two old service layouts before workspace setup', {skip:!linux}, t=>{
+test('unbound historical services do not change the selected physical workspace', {skip:!linux}, t=>{
  const {probe,seed}=serviceDiscoveryFixture(t);
- assert.equal(probe().service.status,'new');
- seed('old-profile');
- assert.deepEqual(probe().service,{status:'unknown',reason:'unbound_offline'});
- seed('desktop-profile');
- assert.deepEqual(probe().service,{status:'ambiguous'});
+ const initial=probe();
+ assert.equal(initial.service.root,initial.root+'/.aimatterlab/job-service');assert.equal(initial.service.status,'new');
+ seed('old-profile');seed('desktop-profile');
+ assert.deepEqual(probe().service,initial.service);
 });
-
-test('real Linux SSH discovery separates a missing namespace from an inaccessible ancestor', {skip:!linux}, t=>{
+test('an inaccessible account catalogue cannot make an unrelated workspace own a service', {skip:!linux}, t=>{
  const {home,probe}=serviceDiscoveryFixture(t);
- assert.equal(probe().service.status,'new');
- assert.notEqual(shell('id -u').trim(),'0','POSIX denial fixture must not run as root');
+ const initial=probe();
  shell('mkdir -m 000 -- "$1/.local"',home);
- assert.deepEqual(probe().service,{status:'unknown',reason:'layout_unverified'});
+ assert.deepEqual(probe().service,initial.service);
 });
-
-test('real Linux SSH discovery can verify the recorded original independently of unrelated namespaces', {skip:!linux}, t=>{
- const {parent,probe,seed}=serviceDiscoveryFixture(t,true);
+test('only the original workspace receives the single legacy handoff offer', {skip:!linux}, t=>{
+ const {home,parent,probe,runProbe,seed}=serviceDiscoveryFixture(t,true);
  const original=seed('desktop-profile',true);
- assert.deepEqual(probe().service,{status:'offline',namespace:original.namespace,root:original.root});
- seed('second-bound-profile',true);
- assert.deepEqual(probe().service,{status:'ambiguous'});
- assert.deepEqual(probe(original).service,{status:'offline',namespace:original.namespace,root:original.root});
- shell('mkdir -m 700 -- "$1/unrelated"',parent);
- assert.deepEqual(probe().service,{status:'unknown',reason:'receipt_unverified'});
- assert.deepEqual(probe(original).service,{status:'offline',namespace:original.namespace,root:original.root});
- assert.equal(probe({...original,identity:{...original.identity,machineId:'other-machine'}}).service.status,'unknown');
- assert.equal(probe({...original,root:parent+'/different'}).service.status,'unknown');
- shell('mv -- "$1/worker.sqlite" "$1/missing-database"',original.root);
- assert.equal(probe(original).service.status,'unknown');
+ const offer={status:'ambiguous',reason:'competing_service_bindings',sourceCount:1,
+  migrationSources:[{root:original.root,hostname:original.identity.hostname}]};
+ assert.deepEqual(probe().service,offer);
+ seed('unbound-profile');shell('mkdir -m 700 -- "$1/unrelated"',parent);
+ assert.deepEqual(probe().service,offer);assert.deepEqual(probe(original).service,offer);
+ const other=runProbe({mode:'preview',directory:home+'/B'});
+ assert.equal(other.service.status,'new');assert.equal(other.service.root,home+'/B/.aimatterlab/job-service');
 });
-
-test('real Linux discovery restores a historical service namespace only after workspace confirmation', {skip:!linux}, async t=>{
+test('real Linux discovery freezes registration changes once a second legacy binding appears at the same root', {skip:!linux}, async t=>{
  const {home,seed,probe,runProbe}=serviceDiscoveryFixture(t,true);
  const journal=home+'/desktop-workspaces.json';
  const storage=wsl?shell('wslpath -w "$1"',journal).trim():journal;
@@ -91,8 +99,7 @@ test('real Linux discovery restores a historical service namespace only after wo
   put(kind,id,value){const all=rows();(all[kind]??={})[id]=value;writeFileSync(storage,JSON.stringify(all));},
  };
  const target={connectionId:'fixture-connection',profileId:'desktop-profile',profileVersion:1};
- const original=seed(target.profileId,true);
- const {account,...hostIdentity}=original.identity;
+ const {account,...hostIdentity}=probe().identity;
  const profile={id:target.profileId,version:1,kind:'ssh',host:'fixture.invalid',username:account,port:22};
  let registration=null;
  const probes=[];
@@ -102,15 +109,19 @@ test('real Linux discovery restores a historical service namespace only after wo
   connections:{workspace(request,guard){guard();probes.push(request);return runProbe(request);}},
  });
  const defaultId=()=>catalog.get('resource-workspace-default',target.profileId)?.workspaceId;
- const confirm=async()=>{const preview=await workspace.preview(target);assert.equal(preview.status,'confirmation_required');return workspace.confirm({...target,confirmationId:preview.confirmationId});};
- const first=await confirm();
- shell('mv -- "$1" "$2/original-held"',original.root,home);
+ const original=seed(target.profileId,true);
+ // Existing 0.3.4 desktop registration before either source is handed off.
+ const digest=(...fields)=>createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+ const root=home+'/AIMatterLab',resourceId=digest(profile.id,hostIdentity.hostname,hostIdentity.uid,hostIdentity.machineId,account);
+ const workspaceId=digest(resourceId,root);
+ catalog.put('resource-workspace-registration',workspaceId,{profileId:profile.id,workspaceId,resourceId,root,account,hostIdentity,
+  checkedAt:1,directories:[root+'/workfile',root+'/software'],targetStamp:digest(profile.host,account,profile.port,[],[])});
+ catalog.put('resource-workspace-default',profile.id,{workspaceId});
+ const first=workspace.read({profileId:profile.id,profileVersion:profile.version});
  const peer=seed('other-desktop',true);
- const drifted=await confirm();
- assert.notEqual(drifted.workspaceId,first.workspaceId);
- assert.equal(defaultId(),drifted.workspaceId);
- shell('mv -- "$1/original-held" "$2"',home,original.root);
- assert.equal(probe().service.status,'ambiguous');
+ assert.equal(defaultId(),first.workspaceId);
+ assert.equal(probe().service.reason,'competing_service_bindings');
+ assert.equal(probe(original).service.reason,'competing_service_bindings');
  const remoteDigests=()=>shell('sha256sum "$1"/worker.sqlite "$1"/ssh-service.json "$2"/worker.sqlite "$2"/ssh-service.json',original.root,peer.root);
  const unchangedRemote=remoteDigests(),before=rows();
  registration={profileId:profile.id,configuredAtProfileVersion:profile.version,hostIdentity,root:original.root,
@@ -118,22 +129,48 @@ test('real Linux discovery restores a historical service namespace only after wo
  probes.length=0;
  const review=await workspace.preview(target);
  assert.equal(review.status,'confirmation_required');
- assert.equal(review.serviceDiscovery,'offline');
- assert.equal(review.existingServiceRoot,original.root);
- assert.equal(probes.some(call=>call.expectedService?.root===original.root),true);
- assert.equal(defaultId(),drifted.workspaceId);
- workspace.cancel({...target,confirmationId:review.confirmationId});
+ assert.equal(review.serviceDiscovery,'ambiguous');
+ assert.equal(review.serviceDiscoveryReason,'competing_service_bindings');
+ assert.deepEqual(review.serviceMigration,{sourceCount:2,sources:[original,peer].map(source=>({root:source.root,hostname:source.identity.hostname}))});
+ assert.equal(review.confirmationId,undefined);
+ assert.equal(defaultId(),first.workspaceId);
+ await assert.rejects(workspace.forService(target,()=>{}),/ssh_service_discovery_unconfirmed/);
  assert.deepEqual(rows(),before);
  assert(probes.every(call=>call.mode==='preview'));
- const accepted=await confirm();
- assert.equal(accepted.workspaceId,first.workspaceId);
- const expected=structuredClone(before);
- expected['resource-workspace-default'][target.profileId]={workspaceId:first.workspaceId};
- assert.deepEqual(rows(),expected);
- const handoff=await workspace.forService(target,()=>{});
- assert.equal(handoff.workspaceId,first.workspaceId);
- assert.deepEqual(handoff.serviceObservation,{status:'offline',namespace:original.namespace,root:original.root});
  assert.equal(remoteDigests(),unchangedRemote);
+});
+
+test('real Linux claims one physical directory for simultaneous desktop profiles and path aliases', {skip:!linux}, t=>{
+ const {home,runProbe}=serviceDiscoveryFixture(t,true);
+ shell('ln -s -- "$1/AIMatterLab" "$1/workspace-alias"',home);
+ const first=runProbe({mode:'preview'},'desktop-profile-a');
+ const second=runProbe({mode:'preview',directory:home+'/workspace-alias'},'desktop-profile-b');
+ assert.equal(first.root,second.root);
+ assert.equal(first.service.namespace,second.service.namespace);
+ const command=(observed, profile)=>workspaceProbeCommand({mode:'confirm',directory:observed.root,
+  expected:observed.identity,claimNamespace:observed.service.namespace},profile);
+ const a=command(first,'desktop-profile-a'),b=command(second,'desktop-profile-b');
+ const output=shell('HOME="$1"; export HOME; sh -c "$2" > "$1/a" & p=$!; sh -c "$3" > "$1/b" & q=$!; wait "$p" && wait "$q" && cat "$1/a" "$1/b"',home,a.command,b.command);
+ for(const command of [a,b])assert.deepEqual(command.decode(output).service,{...first.service,authorityReserved:true});
+ const authority=JSON.parse(shell('cat -- "$1/.aimatterlab-job-service.json"',first.root));
+ assert.equal(authority.namespace,first.service.namespace);
+ assert.equal(authority.state,'reserved');
+ assert.equal(shell('find "$1" -maxdepth 1 -name ".aimatterlab-job-service.json*" | wc -l',first.root).trim(),'1');
+});
+
+test('real Linux physical workspace blocks a second login node and identifies the original node', {skip:!linux}, t=>{
+ const {home,runProbe}=serviceDiscoveryFixture(t,true);
+ const first=runProbe({mode:'preview'},'desktop-profile-a');
+ const firstConfirm={mode:'confirm',directory:first.root,expected:first.identity,claimNamespace:first.service.namespace};
+ assert.equal(runProbe(firstConfirm,'desktop-profile-a').service.authorityReserved,true);
+ shell('mkdir -- "$1/node-b" && printf \'#!/bin/sh\\nprintf "%%s\\\\n" fixture-node-b\\n\' > "$1/node-b/uname" && chmod u+x "$1/node-b/uname"',home);
+ const probe=workspaceProbeCommand({mode:'preview',directory:first.root},'desktop-profile-b');
+ const remote=probe.decode(shell('HOME="$1"; PATH="$1/node-b:$PATH"; export HOME PATH; '+probe.command,home));
+ assert.equal(remote.identity.hostname,'fixture-node-b');
+ assert.equal(remote.service.reason,'owner_host_unavailable');
+ assert.equal(remote.service.ownerHostname,first.identity.hostname);
+ assert.equal(remote.service.ownerRoot,first.root+'/.aimatterlab/job-service');
+ assert.equal(shell('find "$1" -maxdepth 1 -name ".aimatterlab-job-service.json*" | wc -l',first.root).trim(),'1');
 });
 
 for(const live of [false,true])test(`real Linux SSH discovery reads ${live?'an active WAL':'a closed WAL database'} without changing side files`, {skip:!linux}, t=>{
@@ -165,7 +202,7 @@ with closing(sqlite3.connect(database)) as db:
 if sys.argv[3]=='closed':
     assert set(snapshot())=={'worker.sqlite'}
     probe()`,original.root,probe.command,live?'live':'closed');
- assert.deepEqual(probe.decode(output).service,{status:'offline',namespace:original.namespace,root:original.root});
+ assert.deepEqual(probe.decode(output).service.migrationSources,[{root:original.root,hostname:original.identity.hostname}]);
 });
 
 test('real Linux workspace probe, shell boundary, and the actual script delivered to a scheduler', {skip:!linux}, async t=>{
@@ -305,4 +342,43 @@ printf 'Job <7319> is submitted\\n'
  assert.equal(run('job',lsfRequest,bin).output.trim(),'Job <7319> is submitted');
  assert.equal(run('job',lsfRequest,bin).status,'submission_unconfirmed');
  assert.equal(shell('wc -l < "$1"',root+'/lsf-submissions.log').trim(),'1');
+});
+test('the actual SSH workspace commands retire exactly the explicitly reviewed legacy sources', {skip:!linux}, t=>{
+ const {home,runProbe,seed}=serviceDiscoveryFixture(t,true),directory=home+'/AIMatterLab';
+ const originals=[seed('previous-one',true),seed('previous-two',true)];
+ const seedRows=`import sqlite3,sys,json
+with sqlite3.connect(sys.argv[1]) as db:
+ db.execute("CREATE TABLE runs(id TEXT PRIMARY KEY,data TEXT)")
+ db.execute("CREATE TABLE events(id INTEGER PRIMARY KEY,data TEXT)")
+ db.execute("INSERT INTO objects VALUES('project','visible',?)",(json.dumps(dict(id='visible',policy=dict(clusters=[],environments=[]))),))
+ db.execute("INSERT INTO objects VALUES('project','workflow-scope-private',?)",(json.dumps(dict(id='workflow-scope-private',conversation_scope='private',policy=dict(clusters=[],environments=[]))),))
+ for n in range(11):
+    name='plan-'+str(n)
+    row=dict(id=name,status='completed',project_id='visible' if n<10 else 'workflow-scope-private')
+    db.execute("INSERT INTO objects VALUES('managed-schedule',?,?)",(name,json.dumps(row)))
+ db.execute("INSERT INTO runs VALUES(?,?)",('same-id',json.dumps(dict(id='same-id',status='succeeded',name=sys.argv[2]))))`;
+ for(const original of originals)shell('python3 -c "$1" "$2" "$3"',seedRows,original.root+'/worker.sqlite',original.namespace);
+ const options={mode:'migration-review',directory};
+ const preview=runProbe(options),review=preview.service.migrationReview;
+ assert.equal(preview.service.status,'ambiguous');
+ assert.equal(review?.level,'ready',preview.service.migrationBlockedReason);assert.equal(review.totalCount,24);
+ const execute={mode:'migrate',directory,expected:preview.identity,migrationFingerprint:review.fingerprint,migrationRuntimeId:'1'.repeat(20)};
+ assert.throws(()=>runProbe({...execute,mode:'preview'}));
+ const changed=runProbe({...execute,migrationFingerprint:'f'.repeat(64)});
+ assert.notEqual(changed.service.migrationTransferred,true);
+ const result=runProbe(execute);
+ assert.equal(result.service.migrationTransferred,true);
+ assert.equal(result.service.namespace,review.targetNamespace);
+ const again=runProbe(execute);
+ assert.equal(again.service.migrationTransferred,true);
+ const rediscovered=runProbe({mode:'preview',directory});
+ assert.equal(rediscovered.service.namespace,review.targetNamespace);
+ assert.deepEqual(rediscovered.service.retiredSourceRoots?.slice().sort(),originals.map(o=>o.root).sort());
+ const history=historyOffset=>runProbe({mode:'migration-history',directory,historyOffset}).service.migrationHistory;
+ const first=history(0);
+ assert.equal(first.total,20);assert.equal(first.items.length,16);assert.equal(first.truncated,true);
+ const second=history(16);assert.equal(second.items.length,4);assert.equal(second.truncated,false);
+ const rows=[...first.items,...second.items];
+ assert.equal(new Set(rows.map(row=>row.sourceRoot+'/'+row.id)).size,20);
+ assert.ok(rows.every(row=>row.lastStatus==='completed'&&!row.trackingLost&&row.id!=='plan-10'));
 });

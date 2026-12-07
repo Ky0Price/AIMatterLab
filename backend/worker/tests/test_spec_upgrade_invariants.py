@@ -1,5 +1,6 @@
 """Check maintenance classification and the database writer fence against real worker code."""
 
+import json
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -7,8 +8,9 @@ from threading import RLock
 from types import SimpleNamespace
 import unittest
 
-from studio_worker.infrastructure.job_compatibility import JOB_RECORD_SCHEMA, WAIT_FOR_JOBS, reserve_update
+from studio_worker.infrastructure.job_compatibility import JOB_RECORD_SCHEMA, WAIT_FOR_JOBS, reserve_reviewed_update, reserve_update
 from studio_worker.infrastructure.store import Store
+from studio_worker.infrastructure.upgrade_inventory import read_upgrade_inventory
 from studio_worker.tools.package_contract import encoded, sha
 from studio_worker.transport.routes import dispatch
 from studio_worker.workspace.roadmap_execution import RoadmapExecutions
@@ -25,6 +27,25 @@ class SpecUpgradeInvariants(unittest.TestCase):
 
     def activity(self):
         return dispatch(self.service, 'GET', '/api/maintenance/job-activity', {}, True)
+
+    def test_interrupted_schedule_preserves_original_receipt_and_advances_its_state_revision(self):
+        row = {'id': 'original-plan', 'sourceId': 'original', 'scope': {'runId': 'original-run'},
+               'status': 'running', 'stateRevision': 3, 'revision': 2, 'tracking_schema': 2,
+               'active': {'jobId': 'original-job'}, 'lastResult': {'observedAt': 990}}
+        self.store.put('managed-schedule', row)
+        review = {'source_root': str(self.root), 'source_port': 8767,
+                  'source_runtime_id': 'a' * 20, 'target_runtime_id': 'b' * 20}
+        inventory = read_upgrade_inventory(self.root, JOB_RECORD_SCHEMA, 'a' * 20, 8767)
+        self.assertEqual(inventory['lostCount'], 1)
+        with reserve_reviewed_update(self.root, JOB_RECORD_SCHEMA, 'a' * 20, 8767, 'b' * 20,
+                                     {**review, 'fingerprint': inventory['fingerprint']}):
+            pass
+        retained = self.store.get('managed-schedule', row['id'])
+        self.assertEqual(retained.pop('tracking')['lastStatus'], 'running')
+        self.assertEqual(retained, {**row, 'status': 'tracking_interrupted', 'stateRevision': 4})
+        with self.store.database_access():
+            last_data, = self.store.db.execute('SELECT last_data FROM interrupted_job_tracking').fetchone()
+        self.assertEqual(json.loads(last_data), row)
 
     def test_finished_workflow_awaiting_scientific_review_can_survive_incompatible_upgrade(self):
         execution = 'review-fixture'

@@ -236,10 +236,17 @@ export async function frontendReviewCases({check,out}){
   await args.waitFor();
   assert.deepEqual(JSON.parse(await args.innerText()),{resource_id:'ssh:fixture-east',access:'service'});
   assert.equal(await card.locator('textarea').count(),0);
+  const acceptButton=card.getByRole('button',{name:'接受',exact:true});
+  const approvalWidth=await acceptButton.evaluate(button=>{
+    const style=getComputedStyle(button);
+    if(style.paddingInlineStart!==style.paddingInlineEnd)throw Error('Idle approval text should be centered');
+    return button.getBoundingClientRect().width;
+  });
   await snapshot(page,'review-fixes-tool-approval-arguments');
   await captureTransition(page,{from:'chat.decision.input',to:'chat.decision.pending',button:'接受／拒绝',action:async()=>{
     await card.getByRole('button',{name:'拒绝',exact:true}).click();
     await page.waitForFunction(()=>Boolean(window.__test.finishToolApproval));
+    assert.equal(await acceptButton.evaluate(button=>button.getBoundingClientRect().width),approvalWidth);
   }});
   await captureTransition(page,{from:'chat.decision.pending',to:'chat.turn.running',button:'决定提交回执成功或请求已解除',action:async()=>{
     await page.evaluate(()=>window.__test.finishToolApproval());await card.waitFor({state:'hidden'});
@@ -268,6 +275,8 @@ export async function frontendReviewCases({check,out}){
  await check('review-fixes-questions-isolated-selectable-secret-and-pending',async page=>{
   await agent(page);
   await page.setViewportSize({width:420,height:640});
+  const draft=page.locator('textarea[data-guide-target="composer"]');
+  await draft.fill('Unsaved text stays here');
   await page.evaluate(()=>{
    document.querySelector('.agent-panel').style.width='min(100%, 360px)';
    const test=window.__test,original=window.studio.invoke;test.answerWaiters=[];
@@ -276,6 +285,15 @@ export async function frontendReviewCases({check,out}){
    test.events.forEach(fn=>fn(test.question('first-question')));
   });
   const first=page.locator('.composer').getByTestId('agent-question-request').first();
+  const reminder=page.locator('.chat-scroll').getByTestId('agent-question-reminder');
+  await reminder.waitFor();
+  const above=await page.locator('.agent-composer-questions').boundingBox(),below=await draft.boundingBox();
+  assert(above&&below&&above.y+above.height<=below.y+1,'pending choices sit above the message editor '+JSON.stringify({above,below}));
+  assert.equal(await page.getByTestId('agent-question-request').count(),1);
+  assert.equal(await draft.evaluate(node=>node===document.activeElement),true,'incoming choices preserve draft focus');
+  await draft.press('Enter');
+  assert.equal(await draft.inputValue(),'Unsaved text stays here');
+  assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='agent.respond').length),0);
   const choice=first.getByRole('radio',{name:/只检查界面/});
   assert.equal(await choice.getAttribute('data-highlighted'),'true');
   assert.equal(await choice.getAttribute('aria-checked'),'false');
@@ -309,6 +327,8 @@ export async function frontendReviewCases({check,out}){
   await snapshot(page,'review-fixes-question-controls');
   await page.evaluate(()=>window.__test.events.forEach(fn=>fn({provider:'codex',method:'serverRequest/resolved',params:{threadId:'fixture-thread',requestId:'second-question'}})));
   await page.waitForFunction(()=>document.querySelectorAll('[data-testid="agent-question-request"]').length===0);
+  assert.equal(await reminder.count(),0);
+  assert.equal(await draft.inputValue(),'Unsaved text stays here');
   await noExecution(page);
  });
 

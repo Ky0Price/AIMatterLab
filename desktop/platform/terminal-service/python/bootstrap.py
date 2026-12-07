@@ -1,4 +1,3 @@
-"""Small fixed loader. Only hash-verified transport code is executed."""
 import base64,hashlib,json,os,re,stat,sys
 from pathlib import Path
 
@@ -6,7 +5,7 @@ _n=sys.argv[1]
 if not re.fullmatch('[a-f0-9]{64}',_n):raise SystemExit(2)
 _p='__STUDIO_SERVICE_V1__:'+_n+':'
 _old=None;_phase='waiting_python'
-_codes=set('maintenance_required python_unsupported sqlite_unavailable tty_unavailable invalid_hello protocol_failed transport_hash_mismatch transport_cache_invalid worker_hash_mismatch worker_cache_invalid namespace_unsafe permission_denied storage_unavailable worker_start_timeout worker_start_failed job_format_requires_finished_tasks worker_identity_unavailable worker_health_invalid worker_protocol_incompatible service_request_unconfirmed internal_error'.split())
+_codes=set('maintenance_required python_unsupported sqlite_unavailable tty_unavailable invalid_hello protocol_failed transport_hash_mismatch transport_cache_invalid worker_hash_mismatch worker_cache_invalid namespace_unsafe permission_denied storage_unavailable worker_start_timeout worker_start_failed job_format_requires_finished_tasks service_update_review_changed service_update_inventory_unavailable worker_identity_unavailable worker_health_invalid worker_protocol_incompatible service_request_unconfirmed internal_error'.split())
 _phases=set('waiting_python checking_cache transferring_transport transferring_worker preparing_runtime starting_worker checking_health request'.split())
 class Failure(Exception):
  def __init__(self,code,phase=None):self.code=code;self.phase=phase or _phase
@@ -32,13 +31,12 @@ def phase(value):
  global _phase
  _phase=value
  if value in ('preparing_runtime','starting_worker','checking_health'):send('PHASE','-',{'phase':value})
-def private(path,create=False):
- home=Path.home().resolve()
+def private(path,home,create=False):
  if not path.is_relative_to(home):raise Failure('namespace_unsafe')
  for p in [home,*[home.joinpath(*path.relative_to(home).parts[:i]) for i in range(1,len(path.relative_to(home).parts)+1)]]:
   if not p.exists() and not p.is_symlink():
    if not create:return False
-   p.mkdir(mode=0o700)
+   p.mkdir(mode=0o700,exist_ok=True)
   s=p.lstat()
   if p.is_symlink() or not stat.S_ISDIR(s.st_mode) or s.st_uid!=os.getuid() or s.st_mode&0o022:raise Failure('namespace_unsafe')
  return True
@@ -56,7 +54,8 @@ def main():
  send('BOOTSTRAP_READY','-',{'protocol':2,'python':list(sys.version_info[:3]),'sqlite':[int(x) for x in sqlite3.sqlite_version.split('.')[:3]],'capabilities':{'responseEncodings':['gzip-fragments-v1'],'uploadChunkBytes':[2048,4096,8192],'workerEncodings':['gzip-files-v1','gzip-delta-v1']}})
  k,i,h=read()
  fields=set('schema_version profile_id port expected_runtime_id worker_manifest_sha256 transport_sha256 transport_size worker_gzip_size worker_gzip_sha256 worker_size worker_sha256'.split())
- if k!='HELLO' or i!='-' or not fields<=set(h) or set(h)-fields-{'response_encoding','upload_chunk_bytes','worker_encoding','reuse_only','start_cached','cache_only'} or type(h.get('cache_only',False)) is not bool or h.get('cache_only') and not h.get('reuse_only') or h.get('reuse_only',False) not in (True,False) or type(h.get('reuse_only',False)) is not bool or type(h.get('start_cached',False)) is not bool or h.get('start_cached',False) and not h.get('reuse_only',False) or h['schema_version']!=2 or not isinstance(h['profile_id'],str) or not re.fullmatch('[A-Za-z0-9_-]{1,100}',h['profile_id']) or type(h['port']) is not int or not 1024<=h['port']<=65535:raise Failure('invalid_hello')
+ flags={'reuse_only','start_cached','cache_only'}
+ if k!='HELLO' or i!='-' or not fields<=set(h) or set(h)-fields-flags-{'response_encoding','upload_chunk_bytes','worker_encoding','update_review','workspace_root'} or any(type(h.get(f,False)) is not bool for f in flags) or (h.get('cache_only') or h.get('start_cached')) and not h.get('reuse_only') or h['schema_version']!=2 or not isinstance(h['profile_id'],str) or not re.fullmatch('[A-Za-z0-9_-]{1,100}',h['profile_id']) or type(h['port']) is not int or not 1024<=h['port']<=65535:raise Failure('invalid_hello')
  for key in ['transport_sha256','worker_gzip_sha256','worker_sha256']+([] if h.get('cache_only') and h['worker_manifest_sha256'] is None else ['worker_manifest_sha256']):
   if not isinstance(h[key],str) or not re.fullmatch('[a-f0-9]{64}',h[key]):raise Failure('invalid_hello')
  if not isinstance(h['expected_runtime_id'],str) or not re.fullmatch('[a-f0-9]{20}',h['expected_runtime_id']) or h['worker_manifest_sha256'] is not None and h['expected_runtime_id']!=h['worker_manifest_sha256'][:20]:raise Failure('invalid_hello')
@@ -65,8 +64,9 @@ def main():
  if h.get('worker_encoding') not in (None,'gzip-files-v1','gzip-delta-v1'):raise Failure('invalid_hello')
  if h.get('response_encoding') not in (None,'gzip-fragments-v1') or h.get('upload_chunk_bytes',2048) not in (2048,4096,8192):raise Failure('invalid_hello')
  phase('checking_cache')
- folder=Path.home().resolve()/'.local/state/gpu-sampling-studio/ssh-transport-v2'/h['transport_sha256'];file=folder/'bridge.py';code=None
- if private(folder) and (file.exists() or file.is_symlink()):
+ w=h.get('workspace_root');home=Path(w or '~').expanduser().resolve()
+ folder=home/('.aimatterlab/ssh-transport-v2' if w else '.local/state/gpu-sampling-studio/ssh-transport-v2')/h['transport_sha256'];file=folder/'bridge.py';code=None
+ if private(folder,home) and (file.exists() or file.is_symlink()):
   s=file.lstat()
   if file.is_symlink() or not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_mode&0o022 or s.st_size!=h['transport_size']:raise Failure('transport_cache_invalid')
   code=file.read_bytes()
@@ -83,7 +83,9 @@ def main():
    c=base64.b64decode(v['chunk'],validate=True)
    if not 0<len(c)<=h.get('upload_chunk_bytes',2048) or len(b)+len(c)>h['transport_size']:raise Failure('transport_hash_mismatch')
    b.extend(c);send('ACK',index,{'accepted':index});index+=1
-  private(folder,True)
+  scope={};exec(compile(code,'<transport>','exec'),scope)
+  if w:scope['verified_physical_service_root'](w,h['profile_id'])
+  private(folder,home,True)
   temporary=folder/('.'+os.urandom(12).hex()+'.tmp')
   try:
    with temporary.open('xb') as f:f.write(code)
@@ -91,7 +93,7 @@ def main():
   finally:
    if temporary.exists():temporary.unlink()
  send('HELPER_READY','-',{'cached':cached})
- scope={'__name__':'studio_transport_v2'};exec(compile(code,'<studio-service-transport>','exec'),scope)
+ if cached:scope={};exec(compile(code,'<transport>','exec'),scope)
  scope['run'](h,_n,read,send,phase,restore,_old)
 try:main()
 except Stopped as e:

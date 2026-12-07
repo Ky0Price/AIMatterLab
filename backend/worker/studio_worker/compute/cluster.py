@@ -19,6 +19,7 @@ from pathlib import Path
 from studio_worker.tools.adapters import Adapter, LEGACY_ENGINES as ENGINES, SUPPORTED_ENGINES
 from studio_worker.infrastructure.run_state import (RunIdempotencyConflict, RunRevisionConflict, has_observed_run_revision,
                                                     require_run_revision, run_revision_view, updated_run_state, wire_run_revision)
+from studio_worker.infrastructure.upgrade_inventory import INTERRUPTED
 from studio_worker.infrastructure.util import atomic_json, contained, digest, leaf, read_bounded_unlinked, stable_file_snapshot
 from studio_worker.workspace.private_lineage import current_rows, private_copy_rows
 from studio_worker.compute.bound_cluster import COMPUTE_CHECK, bound_batch_body, confinement_source, invocation, job_root, private_engine
@@ -379,7 +380,11 @@ def public(p):
 
 def cluster_run_view(record):
     run = dict(record)
-    run["cluster"] = public(run.pop("cluster_snapshot"))
+    snapshot = run.pop('cluster_snapshot', None)
+    if run['status'] == INTERRUPTED and not isinstance(snapshot, dict):
+        run['cluster'] = public({'id': run.get('cluster_id')})
+    else:
+        run['cluster'] = public(snapshot)
     return run_revision_view(run)
 
 
@@ -563,6 +568,11 @@ class Clusters:
         self.prepare_lock = threading.RLock()
         self._private_init_lock = threading.RLock()
 
+    def _guard_workspace_write(self, snapshot, directory):
+        if snapshot.get('transport_kind') == 'ssh-service-local':
+            from studio_worker.workspace.resource_workspace import guard_workspace_write
+            guard_workspace_write(self.service, directory)
+
     @property
     def auth(self):
         with self._private_init_lock:
@@ -609,6 +619,12 @@ class Clusters:
             raise ValueError("Cluster profile changed; reload before saving")
         p["version"] = (previous or {}).get("version", 0) + 1
         p.pop('probe',None);p.pop('connection_check',None)
+        self.write_profile_skill(p)
+        self.store.put("cluster-version",{**p,"id":p["id"]+"-v"+str(p["version"])})
+        self.store.put("cluster", p)
+        return public(p)
+
+    def write_profile_skill(self, p):
         skill_root=self.service.root/"cluster-skills"/p["id"]/("v"+str(p["version"]))
         skill_root.mkdir(parents=True,exist_ok=True)
         skill_fields={k:p.get(k) for k in ("id","name","version","scheduler","queue","limits","lsf_memory_scope","environment")}
@@ -629,9 +645,6 @@ class Clusters:
             "cluster tools.\n\n" + str(p.get("notes", ""))
         )
         (skill_root/"SKILL.md").write_text(source,encoding="utf8")
-        self.store.put("cluster-version",{**p,"id":p["id"]+"-v"+str(p["version"])})
-        self.store.put("cluster", p)
-        return public(p)
 
     def allowed(self, project_id, cluster_id):
         project = self.store.get("project", project_id)
@@ -1022,6 +1035,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
                 self.validate_queue_snapshot(previous, project, p)
             return self.run(previous["id"])
         p, r, selected_target, selected_policy = self.select_queue_target(project, p, spec)
+        self._guard_workspace_write(p, bound['root'] if bound else p['remote_root'])
         if (spec["engine"].endswith("sampling") or spec["engine"] == "bias.validate") and r["gpus"] < 1:
             raise ValueError("Bias target validation requires a GPU allocation")
         roots = project["policy"]["input_roots"] + [str(self.service.root/"projects"/project["id"]/"inputs")]
@@ -1158,6 +1172,7 @@ print('__STUDIO_JSON__'+json.dumps(out))
         # Keep the SQLite row and its diagnostic snapshot ordered across HTTP
         # requests and the background monitor (including the shared .tmp file).
         with self.store.lock:
+            self._guard_workspace_write(r.get('cluster_snapshot') or {}, r.get('remote_directory'))
             r.update(updated_run_state(r, changes))
             if related:
                 self.store.put_many([("cluster-run", r), *related])
@@ -1295,6 +1310,8 @@ except Exception as e:
         def reviewed():
             r=self.raw(identifier)
             project,p=self.allowed(r["project_id"],r["cluster_id"])
+            if r['status'] == INTERRUPTED:
+                return None, None
             if (r.get('bound_invocation') or {}).get('owner',{}).get('kind')=='magus-generation-child':
                 if magus_owner is not self._magus_child_token:raise PermissionError('Only the owning MAGUS search may dispatch this child')
                 if r['status'] in ('draft','ready'):
@@ -1418,6 +1435,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
                           managed_submit_monitor=enrollment)
             else:
                 self.save(r,status="unknown",submit_attempted=True)
+        self._guard_workspace_write(p, r.get('remote_directory'))
         try:
             result=parse_output(self.transport(p).run(python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"nonce":r["nonce"],"scheduler":p["scheduler"]}),data=data,timeout=timeout))
             if result.get("id",r["id"])!=r["id"] or result.get("nonce")!=r["nonce"] or not re.fullmatch(r"[0-9]+",result.get("job_id","")):
@@ -1454,7 +1472,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
             if (r.get("managed_child") or r.get("managed_schedule_parent")) and (
                     scheduler is None or not scheduler.can_poll(r, managed)):
                 return self.run(identifier)
-            if r["status"] in ("draft","ready",*TERMINAL):
+            if r["status"] in ("draft","ready",INTERRUPTED,*TERMINAL):
                 return self.run(identifier)
             # Additive per-request ownership; legacy records need no migration.
             # Only the latest started poll may commit a success or failure reply.
@@ -1534,6 +1552,8 @@ print('__STUDIO_JSON__'+json.dumps(record))
             with run_preflight():
                 before=self.raw(identifier)
                 self.allowed(before['project_id'],before['cluster_id'])
+                if before['status'] == INTERRUPTED:
+                    return self.run(identifier)
                 scheduler = getattr(self.service, 'managed_schedules', None)
                 if before.get("managed_child") and (scheduler is None or not scheduler.can_cancel_child(before, managed)):
                     raise PermissionError("Stop the owning schedule to cancel its verified child")
@@ -1581,6 +1601,7 @@ print('__STUDIO_JSON__'+json.dumps(record))
             p=r["cluster_snapshot"]
             command=["bkill" if p["scheduler"]=="lsf" else "scancel",r["job_id"]]
             self.save(r,cancellation={**requested,"signal_sent":None})
+        self._guard_workspace_write(p, r.get('remote_directory'))
         try:
             transport = self.transport(p)
             transport.run(shlex.join(command)) if timeout is None else transport.run(shlex.join(command),timeout=timeout)
@@ -1861,13 +1882,17 @@ print('__STUDIO_JSON__'+json.dumps(out))
 """
         return parse_output(self.transport(p).run(python_script({**p,"environment":{"executables":{"python":"python3"}}},source,{"root":roots[root_index],"relative":relative,"offset":offset})))
 
-    def tick(self):
+    def tick(self, *, eligible=None):
         now = time.time()
         if now - self.last_poll < 15:
             return
         self.last_poll = now
-        runs = self.store.objects_by_status("cluster-run", "queued", "running", "unknown")
-        active = [r["id"] for r in runs if not (r.get("managed_child") or r.get("managed_schedule_parent"))]
+        statuses = ('queued', 'running', 'unknown') if eligible is None else ('queued', 'running', 'unknown', 'submitting')
+        runs = self.store.objects_by_status('cluster-run', *statuses)
+        if eligible is None:
+            active = [r["id"] for r in runs if not (r.get("managed_child") or r.get("managed_schedule_parent"))]
+        else:
+            active = [r['id'] for r in runs if eligible(r)]
         active_ids = set(active)
         for identifier in list(self._next_poll):
             if identifier not in active_ids:

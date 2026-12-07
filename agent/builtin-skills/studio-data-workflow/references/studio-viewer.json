@@ -77,38 +77,38 @@
       {
         "source_id": "studio",
         "path": "frontend/features/runs/RunDetail.tsx",
-        "sha256": "b39568b2f2232f94a509dd6c98d33ba024dd726e61603b2687f04d37bd7f7beb",
-        "bytes": 47575,
+        "sha256": "3facd8ceb1b9fe0d6462a7ab671ddaee479c81fb210ff6b2756a945eaabc9565",
+        "bytes": 47905,
         "role": "available_result_files_and_frame_selection",
         "line_ranges": [
           [
-            66,
-            73
+            67,
+            75
           ],
           [
-            88,
-            91
+            90,
+            93
           ],
           [
-            102,
-            113
+            104,
+            115
           ],
           [
-            232,
-            267
+            234,
+            269
           ],
           [
-            372,
-            377
+            375,
+            380
           ],
           [
-            427,
-            447
+            430,
+            450
           ]
         ],
         "read_scope": "Reviewed original-source routing for the artifact list and saved files, in-place list refresh and retry with an operation reference on explicit failure, retry of the still-selected file, prior data retention, frame choice and stale response handling, and the run project and environment used for the supported local preview.",
-        "observed_on": "2026-12-04",
-        "observed_source": "Merged AIMatterLab v0.3.1 with retained MAGUS integration; source-byte identity only, not new scientific validation."
+        "observed_on": "2026-12-07",
+        "observed_source": "Merged AIMatterLab v0.3.5 with retained MAGUS integration; source-byte identity only, not new scientific validation."
       },
       {
         "source_id": "studio-worker",

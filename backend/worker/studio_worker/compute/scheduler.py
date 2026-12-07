@@ -268,6 +268,9 @@ class SchedulerMixin:
         while not self.stop_event.wait(delay):
             try:
                 self.clusters.tick()
+                migrated = getattr(self, 'migrated_jobs', None)
+                if migrated:
+                    migrated.tick()
                 if getattr(self, 'ssh_service_mode', False):
                     from studio_worker.tools.resource_tools import ResourceTools
                     ResourceTools(self).tick()
@@ -315,5 +318,8 @@ class SchedulerMixin:
         for thread in setup_threads:
             thread.join()
         self.clusters.close()
+        migrated = getattr(self, 'migrated_jobs', None)
+        if migrated:
+            migrated.close()
         if hasattr(self, "authority_lock"):
             self.authority_lock.close()

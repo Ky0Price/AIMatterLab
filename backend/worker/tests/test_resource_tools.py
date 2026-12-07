@@ -171,7 +171,8 @@ printf '%s;fixture\\n' "$$"
         self.scheduler.install_command('scancel',f"printf '%s\\n' \"$1\" >> {shlex.quote(str(marker))}")
         payload={**self.source,'run_id':rid,'action':'cancel'}
         self.assertTrue(self.call('magus-job-action',payload)['cancellation']['signal_sent'])
-        with self.assertRaisesRegex(ValueError,'cancellable'):self.call('magus-job-action',payload)
+        repeated=self.call('magus-job-action',payload)
+        self.assertTrue(repeated['cancellation']['signal_sent'])
         self.assertEqual(marker.read_text().splitlines(),[job]);self.assertEqual(self.submission_count(),0)
     def test_temporary_postprocessor_requires_activation_and_project_permission_before_graph_review(self):
         from studio_worker.workspace.roadmap_execution import RoadmapExecutions

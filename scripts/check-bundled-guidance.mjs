@@ -28,7 +28,7 @@ const guidanceModules = [
   'agent/skills/scientific-skill-router.mjs', 'agent/skills/scientific-skills.mjs',
   'agent/skills/explicit-setup-stage.mjs', 'agent/skills/read-policy.mjs', 'agent/skills/public-rule-evidence.mjs',
   'agent/skills/policy-io.mjs', 'agent/skills/selected-managed-guidance.mjs', 'agent/skills/managed-tool-context.mjs',
-  'agent/tools/tool-failure.mjs', 'agent/tools/frontend-fsm.mjs', 'contracts/agent/user-message.mjs', 'contracts/agent/conversation-title.mjs', 'backend/main/workspace/task-authoring.mjs',
+  'agent/tools/tool-failure.mjs', 'contracts/compute/ssh-command-receipt.mjs', 'agent/tools/frontend-fsm.mjs', 'contracts/agent/user-message.mjs', 'contracts/agent/conversation-title.mjs', 'backend/main/workspace/task-authoring.mjs',
 ];
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 

@@ -16,6 +16,7 @@ import {EvidenceSelection,evidencePreSelection,type EvidenceLineRange} from '../
 import {executionNotStarted} from '../diagnostics/ui-diagnostics.mjs';
 import ClusterResults from './ClusterResults';
 import RunOrigin from '../runs/RunOrigin';
+import RunTrackingNotice from '../runs/RunTrackingNotice';
 import {ClusterObservationStatus,observationDelay,usePageVisibility} from './cluster-observation';
 import './cluster.css';
 
@@ -23,11 +24,12 @@ type ClusterConnectionObservation=ClusterRun&{connection_action?:{kind:'authenti
 const terminalStatuses:readonly ClusterRun['status'][]=['succeeded','failed','cancelled'];
 const cancellableStatuses:readonly ClusterRun['status'][]=['queued','running','unknown'];
 const draftStatuses:readonly ClusterRun['status'][]=['draft','ready'];
+const hasNoAutomaticObservation=(status:ClusterRun['status'])=>terminalStatuses.includes(status)||status==='tracking_interrupted';
 // Keep uncertain submissions fenced even when the user leaves and reopens the record.
 const unconfirmedSubmissions=new Map<string,{pending:boolean}>();
 
 function hasSubmissionEvidence(run:ClusterRun){
- return run.submit_attempted===true||!!run.job_id||cancellableStatuses.includes(run.status)||terminalStatuses.includes(run.status);
+ return run.submit_attempted===true||!!run.job_id||run.status==='tracking_interrupted'||cancellableStatuses.includes(run.status)||terminalStatuses.includes(run.status);
 }
 
 function clusterReviewSpec(run:ClusterRun){
@@ -84,7 +86,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  const connectionAction=connection?.scope===scope?connection.action:null;
  const log=output?.scope===scope?output.text:'';
  const revised=editor?.scope===scope?editor.text:'',edit=editor?.scope===scope&&editor.editing;
- const canWrite=connected&&!readOnly;
+ const canWrite=connected&&!readOnly&&!run?.migration_origin&&run?.status!=='tracking_interrupted';
  const writable=useRef(canWrite);writable.current=canWrite;
  const owner=useRef<RunObservationTarget>({scope,workerGeneration,connected}),mounted=useRef(false);
  if(owner.current.scope!==scope||owner.current.workerGeneration!==workerGeneration||owner.current.connected!==connected)owner.current={scope,workerGeneration,connected};
@@ -130,7 +132,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;inspection.current=null;operation.current=null;};},[]);
  useEffect(()=>{setLogEvidenceRange(null);},[scope]);
  useEffect(()=>{
-  if(!connected||!watching||busy||inspecting||!awaitingCurrent&&run&&terminalStatuses.includes(run.status))return;
+  if(!connected||!watching||busy||inspecting||!awaitingCurrent&&run&&hasNoAutomaticObservation(run.status))return;
   const visibility=watch.current,epoch=readEpoch.current;
   const active=()=>current()&&watch.current===visibility&&readEpoch.current===epoch&&inspection.current!==target&&operation.current!==target;
   let accepted:ClusterConnectionObservation|null=null,seenFailures=0;
@@ -140,7 +142,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
     accepted=state.value;
     seenFailures=0;
     accept(state.value);
-    if(terminalStatuses.includes(state.value.status))reader.setConnected(false);
+    if(hasNoAutomaticObservation(state.value.status))reader.setConnected(false);
    }
    if(state.error&&state.failures>seenFailures){
     seenFailures=state.failures;
@@ -158,9 +160,10 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
   setChecking(target);
   const active=()=>current()&&inspection.current===target;
   try{
-   const next=await readClusterRun(activeId,active,expectedSourceId,withLogs,readRun);
+   const inspectScheduler=withLogs&&run?.status!=='tracking_interrupted';
+   const next=await readClusterRun(activeId,active,expectedSourceId,inspectScheduler,readRun);
    if(!active())return;
-   accept(next,scope,withLogs);
+   accept(next,scope,inspectScheduler);
    if(withLogs&&next.job_id){
     try{
      const data=readRun?await readRun<{text:string}>({kind:'cluster',operation:'log',runId:activeId}):
@@ -255,8 +258,8 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  </div>;
  const logReadFailed=failedLog===scope;
  const submissionUnconfirmed=unconfirmedSubmissions.has(scope);
- const verifyJobAndLogs=<Button disabled={!connected||inspecting||busy} onClick={()=>void inspect(true)}>{t('核对作业与日志')}</Button>;
- return <div className="page cluster-review" data-testid="cluster-review"><div className="page-heading"><div><span className="eyebrow"><RunOrigin run={run}/> · {run.cluster.scheduler} · {run.engine}</span><h1>{run.name}</h1><p>{t('审阅运行参数与完整提交脚本。科学检查结果供参考。适用的执行检查须在计算节点通过，作业才会启动引擎。')}</p></div><span className="tag">{run.status}</span>{conversationLink?.(activeId)}</div>
+ const verifyJobAndLogs=<Button disabled={!connected||inspecting||busy} onClick={()=>void inspect(true)}>{t(run.status==='tracking_interrupted'?'读取原作业与日志':'核对作业与日志')}</Button>;
+ return <div className="page cluster-review" data-testid="cluster-review"><div className="page-heading"><div><span className="eyebrow"><RunOrigin run={run}/> · {run.cluster.scheduler} · {run.engine}</span><h1>{run.name}</h1><p>{t('审阅运行参数与完整提交脚本。科学检查结果供参考。适用的执行检查须在计算节点通过，作业才会启动引擎。')}</p></div><StatusBadge status={run.status}/>{conversationLink?.(activeId)}</div>
  {observed}
  {recovery}
  {submissionUnconfirmed&&!busy&&<Notice compact severity="warning" data-testid="cluster-submission-unconfirmed">
@@ -265,7 +268,8 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  {run.cancellation&&['running','queued','unknown'].includes(run.status)&&<Notice compact   data-testid="cluster-cancellation-receipt">
   {t(run.cancellation.signal_sent===true?'撤销命令已送达，正在等待作业的最终状态。':run.cancellation.status==='requested'?'已记录撤销请求，正在核对原作业。':run.cancellation.signal_sent===false?'原作业身份尚未核实，本次撤销命令未发出。':'撤销命令的送达情况未知，请核对原作业。')}
  </Notice>}
- {readOnly&&<Notice compact   data-testid="run-readonly-observation">{t('运行记录可查看；提交、续算等操作需匹配原服务与权限。')}</Notice>}
+ <RunTrackingNotice run={run}/>
+ {(readOnly||run.migration_origin)&&<Notice compact   data-testid="run-readonly-observation">{t('运行记录可查看；提交、续算等操作需匹配原服务与权限。')}</Notice>}
  <LoadingState busy={busy} label={operationLabel?.text||''}/>
  <ol className="run-flow">{['输入快照','审阅与资源检查','SSH 上传与提交','执行节点科学验证','计算与结果监控'].map(v=><li key={v}>{t(v)}</li>)}</ol>
  {run.queue_target_snapshot&&<section className="card resolved-queue-target" data-testid="resolved-queue-target"><strong>{run.queue_target_snapshot.queue} · {run.queue_target_snapshot.id}</strong><span>{t(run.queue_target_snapshot.usage_class==='owned'?'自有':run.queue_target_snapshot.usage_class==='paid'?'付费':'未知')} · {run.cluster_id} · v{run.queue_profile_version}</span><small>{t('环境')} · {Object.entries(run.queue_target_snapshot.environment.executables).map(([name,path])=>name+' '+path).join(' · ')}</small></section>}
@@ -279,12 +283,13 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
   <h3>{t('验证与监控')}</h3>
   {(!logReadFailed||log)&&verifyJobAndLogs}
   <p>{t('输入验证')} · {run.validation.status} · {run.validation.scope}</p><p>{t('科学验证')} · {run.scientific_validation.status}</p><p>Job ID · {run.job_id||t(submissionUnconfirmed||hasSubmissionEvidence(run)?'作业编号尚未确认':'未提交')}</p>
+  {run.migration_origin&&run.status!=='tracking_interrupted'&&<p>{t('原作业标识')} · <code>{run.migration_origin.run_id}</code></p>}
   {logReadFailed&&log&&<Notice compact severity="warning">{t('日志连接暂不可用')} · {t('上次记录')}</Notice>}
    {log?<><pre className="console" onMouseUp={e=>setLogEvidenceRange(evidencePreSelection(e.currentTarget))}>{log}</pre>{(!readRun||!readOnly)&&<EvidenceSelection source={{kind:'log',runId:run.id,target:'cluster'}} text={log} range={logEvidenceRange}/>}</>:
    logReadFailed?<ErrorState title="日志连接暂不可用" action={verifyJobAndLogs}/>:<EmptyState title="暂无运行日志" body="核对作业与日志"/>}
  </section>
  {!run.superseded_by&&edit&&<Button variant="primary"  disabled={!canWrite||busy} onClick={revise}>{t('保存修订并预览脚本')}</Button>}
- <ClusterResults key={scope} run={run} readRun={readRun} sourceId={sourceId} connected={connected&&!awaitingCurrent} workerGeneration={workerGeneration} readOnly={readOnly} onError={onError}/>
+ <ClusterResults key={scope} run={run} readRun={readRun} sourceId={sourceId} connected={connected&&!awaitingCurrent} workerGeneration={workerGeneration} readOnly={readOnly||!!run.migration_origin} onError={onError}/>
  <ActionBar status={<StatusBadge status={run.status}/>}>
   {canWrite&&<Button onClick={()=>onAgent(t('检查集群任务 {id} 的已记录参数和日志。只读监控，不重提 unknown 任务。').replace('{id}',run.id))}><Sparkles size={15}/>{t('让 Agent 分析')}</Button>}
   {run.superseded_by?<Button disabled={!connected||busy} onClick={()=>{if(current()&&run.superseded_by)setRevision({origin,id:run.superseded_by});}}>{t('打开修订后的作业')}</Button>

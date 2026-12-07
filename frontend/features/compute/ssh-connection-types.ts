@@ -100,6 +100,9 @@ export function sshConnectionMessage(error:unknown){return connectionErrors[sshC
 export function workspaceReceiptPending(error:unknown){
  return ['ssh_workspace_unconfirmed','ssh_workspace_timeout','ssh_control_timeout','ssh_control_unavailable','ssh_channel_unavailable','terminal_unavailable'].includes(sshConnectionCode(error));
 }
+export function workspaceRecoveryCode(code?:string){
+ return !!code&&['ssh_service_discovery_unconfirmed','ssh_workspace_confirmation_required','ssh_service_existing_offline','ssh_service_registration_identity_changed'].includes(code);
+}
 export function sshWorkspaceMessage(error:unknown,stage:'preview'|'confirm'|'handoff'){
  const code=sshConnectionCode(error);
  if(workspaceReceiptPending(error)){

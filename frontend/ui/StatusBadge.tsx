@@ -14,6 +14,7 @@ const states = {
   failed: {icon: CircleX, tone: 'error', 'zh-CN': '失败', en: 'Failed'},
   blocked: {icon: Ban, tone: 'error', 'zh-CN': '环境阻塞', en: 'Blocked'},
   cancelled: {icon: CircleMinus, tone: 'neutral', 'zh-CN': '已取消', en: 'Cancelled'},
+  tracking_interrupted: {icon: CircleHelp, tone: 'warning', 'zh-CN': '追踪已中断', en: 'Tracking interrupted'},
   unknown: {icon: CircleHelp, tone: 'warning', 'zh-CN': '状态未知', en: 'Unknown'},
   not_run: {icon: CircleDashed, tone: 'neutral', 'zh-CN': '未验证', en: 'Not Validated'},
 };

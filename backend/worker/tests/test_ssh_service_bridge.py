@@ -295,7 +295,8 @@ class DaemonTests(unittest.TestCase):
                 for process in Path('/proc').iterdir():
                     if not process.name.isdigit(): continue
                     record = bridge.process_record(process)
-                    if record and record[0] == [record[0][0], '-m', 'studio_worker.server', '--root', str(root), '--port', str(value['port'])]:
+                    argv = ['-m', 'studio_worker.server', '--root', str(root), '--port', str(value['port'])]
+                    if record and record[0][1:] in (argv, [*argv, '--ssh-authority-v2']):
                         os.kill(int(process.name), signal.SIGTERM)
 
 

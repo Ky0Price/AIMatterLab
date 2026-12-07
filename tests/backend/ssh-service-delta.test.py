@@ -12,6 +12,7 @@ import unittest
 
 spec = importlib.util.spec_from_file_location('transport_fixture', Path(__file__).with_name('ssh-service-python.test.py'))
 f = importlib.util.module_from_spec(spec); spec.loader.exec_module(f)
+from studio_worker.infrastructure.upgrade_inventory import read_upgrade_inventory
 
 
 def versioned(port, files=None):
@@ -73,8 +74,19 @@ class DeltaTests(unittest.TestCase):
             base = versioned(port); root = home / '.local/state/gpu-sampling-studio/ssh-services' / base[0]['profile_id']
             clients = []
             def connect(resources, label):
+                hello = resources[0]
+                original = json.loads((root/'service-controller.json').read_bytes()) if (root/'service-controller.json').exists() else None
+                if original and original['runtime_id'] != hello['expected_runtime_id']:
+                    observed = read_upgrade_inventory(root, 1, original['runtime_id'], port)
+                    self.assertEqual((observed['unfinishedCount'], observed['lostCount']), (0, 0))
+                    hello['update_review'] = dict(source_root=str(root), source_runtime_id=original['runtime_id'],
+                                                  source_port=port, target_runtime_id=hello['expected_runtime_id'],
+                                                  fingerprint=observed['fingerprint'])
                 client = DeltaClient(home, resources); clients.append(client)
-                health = client.start(); self.assertIsInstance(health, dict, str(health))
+                health = client.start()
+                if not isinstance(health, dict):
+                    log = root / 'service.log'
+                    self.fail(str(health) + ('\n' + log.read_text()[-2400:] if log.is_file() else ''))
                 self.assertEqual(health['runtime_id'], resources[0]['expected_runtime_id'])
                 self.assertEqual(health['runtime_manifest_sha256'], resources[0]['worker_manifest_sha256'])
                 receipts.append({'case': label, 'sourceBytes': client.source_bytes, 'changedPaths': client.changed_paths,

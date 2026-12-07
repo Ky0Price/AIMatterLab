@@ -5,13 +5,14 @@ import Button from '../../ui/Button';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {TypedInvoke} from '../../../contracts/dto/ipc';
 import type {RoadmapExecution,RoadmapMissingTools,RoadmapNodeReceipt,RoadmapPreview} from '../../../contracts/dto/roadmap-execution';
+import RunTrackingNotice from '../runs/RunTrackingNotice';
 import {invoke} from '../../api/studio';
 import {deploymentApi} from '../../api/deployment-client';
 import {t} from '../../ui/i18n';
 
 import {evidenceReason,stepEvidence,type ToolEvidence} from './roadmap-tool-evidence';
 const request:TypedInvoke=invoke;
-const stateNames:Record<string,string>={pending:'等待输入',running:'运行中',queued:'排队中',submitted:'已提交',succeeded:'已成功退出',passed:'通过',failed:'失败',unknown:'待核对',blocked:'受阻',needs_review:'待人工验收',unavailable:'尚无产物',cancelled:'已取消'};
+const stateNames:Record<string,string>={pending:'等待输入',running:'运行中',queued:'排队中',submitted:'已提交',succeeded:'已成功退出',passed:'通过',failed:'失败',unknown:'待核对',blocked:'受阻',needs_review:'待人工验收',unavailable:'尚无产物',cancelled:'已取消',tracking_interrupted:'追踪已中断'};
 const stateText=(key:string)=>t(stateNames[key]||key);
 const portStatus={observed:'已观察文件',missing:'文件缺失',invalid:'解析或完整性检查失败'};
 const consumptionStatus={passed:'消费证明通过',failed:'消费证明检查失败',unobserved:'未记录消费证明'};
@@ -190,6 +191,7 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
   </div>
   {historyError&&<ErrorState title={t('暂时无法读取执行回执')} retained={history?.length?t('保留上次读取的执行回执。'):undefined} details={<pre>{historyError}</pre>}/>}
   {history?.map(row=><section className="roadmap-receipt" key={row.id} aria-label={t('执行回执')} data-guide-target="roadmap-results"><h4>{stateText(row.status)} · {row.id.slice(0,12)}</h4>
+   <RunTrackingNotice run={row} recordLabel="原执行标识" testId="roadmap-tracking-interrupted"/>
    {row.directory&&<Disclosure summary={<>{t('本次运行目录')}</>}><code>{row.directory}</code></Disclosure>}
    <FrozenSnapshot taskId={taskId} id={row.id} reload={reload}/>
    {row.project_policy_sha256&&<Disclosure summary={t('确认时的项目策略摘要')}><code>{row.project_policy_sha256}</code></Disclosure>}

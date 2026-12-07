@@ -24,10 +24,13 @@ def mode_for_root(root):
     marker = Path(root) / 'ssh-service.json'
     if marker.is_symlink() or not marker.is_file() or marker.stat().st_uid != os.getuid():
         raise ValueError('SSH service namespace receipt unavailable')
+    from studio_worker.workspace.service_authority import ssh_service_receipt
     value = json.loads(marker.read_text())
-    if (not isinstance(value, dict) or set(value) != {'schema_version', 'profile_id', 'role'} or
-            value['schema_version'] != 1 or value['role'] != 'ssh-login-service'):
-        raise ValueError('SSH service namespace receipt unavailable')
+    namespace = value.get('profile_id') if isinstance(value, dict) else None
+    ssh_service_receipt(namespace, value)
+    if root.name == 'job-service' and root.parent.name == '.aimatterlab':
+        from studio_worker.workspace.physical_service import verified_physical_service_root
+        verified_physical_service_root(str(root.parent.parent), namespace)
     return True
 
 

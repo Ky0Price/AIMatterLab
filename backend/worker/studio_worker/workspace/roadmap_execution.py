@@ -12,6 +12,7 @@ import time
 from studio_worker.compute.ssh_service import require_local_execution
 from studio_worker.compute.bound_cluster import private_engine
 from studio_worker.infrastructure.util import contained
+from studio_worker.infrastructure.upgrade_inventory import INTERRUPTED
 from studio_worker.tools.adapters import run_process_env
 from studio_worker.tools.package_contract import encoded, sha
 from studio_worker.transport.roadmap import validate_roadmap
@@ -623,6 +624,8 @@ class RoadmapExecutions:
                 active.update(status="unknown",reason="Submission unconfirmed; reconcile the original run")
         elif run["status"]=="succeeded":
             self._collect(state,node,active,run)
+        elif run['status'] == INTERRUPTED:
+            active.update(status='unknown', reason=INTERRUPTED)
         elif run["status"] in ("failed","cancelled"):
             active.update(status=run["status"],run_status=run["status"],reason=run.get("launch_error") or run.get("error") or str(run.get("exit",{})))
         else:

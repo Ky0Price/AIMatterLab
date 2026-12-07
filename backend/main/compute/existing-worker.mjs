@@ -130,12 +130,11 @@ try:
    if not roots: raise ValueError()
    resolved=[Path(value).expanduser().resolve() for value in roots]
    root_candidate=root in resolved
-   if len(roots)!=1 or len(argv)!=7 or argv[1:4]!=['-m','studio_worker.server','--root'] or argv[5]!='--port' or not argv[6].isdigit(): raise ValueError()
-   candidate=resolved[0]
-   if candidate!=root: continue
-   root_candidate=True
+   if not root_candidate: continue
+   if len(roots)!=1 or len(argv) not in (7,8) or not argv[6].isdigit(): raise ValueError()
+   expected=[argv[0],'-m','studio_worker.server','--root',str(root),'--port',argv[6]]
+   if argv not in (expected,[*expected,'--ssh-authority-v2']): raise ValueError()
    start=process_start(process)
-   if argv!=[argv[0],'-m','studio_worker.server','--root',str(root),'--port',argv[-1]] or not argv[-1].isdigit(): raise ValueError()
    with (process/'cmdline').open('rb') as stream: fresh=stream.read(65537)
    if fresh!=raw or process_start(process)!=start: raise ValueError()
    conflict=True

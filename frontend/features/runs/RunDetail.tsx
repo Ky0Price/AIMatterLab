@@ -55,6 +55,7 @@ import {Chart,Structure,CodeEditor} from "../../ui/widgets";
 import {EvidenceSelection,evidencePreSelection,type EvidenceLineRange} from '../conversations/EvidenceSelection';
 import './jobs-experience.css';
 import RunOrigin from './RunOrigin';
+import RunTrackingNotice from './RunTrackingNotice';
 const terminal=(status:string)=>['succeeded','failed','cancelled'].includes(status);
 const cancellable=(status:string,bound:boolean)=>status==='queued'||status==='running'||status==='unknown'&&!bound;
 const initialResumeParameters='{}';
@@ -63,7 +64,8 @@ const unsubmittedRun=(status:string)=>status==='draft'||status==='ready';
 type ResumeDiscard={identity:string;raw:string};
 type RunArtifactList={run:string;artifacts:unknown[]};
 type RunArtifactFile={offset:number;size:number;text?:string;image?:string};
-export default function RunDetail({run,conversationLink,sourceScope,connected=true,readOnly=false,readRun,viewActive=true,onRefresh,onError,onOpenRun,onOpenWorkflow}:{conversationLink?:(id:string)=>React.ReactNode;run:Run;sourceScope:string;connected?:boolean;readOnly?:boolean;readRun?:ManagedRunReader;viewActive?:boolean;onRefresh:()=>void|Promise<void>;onError:(e:unknown)=>void;onOpenRun?:(id:string)=>void;onOpenWorkflow?:(runId:string)=>void}){
+export default function RunDetail({run,conversationLink,sourceScope,connected=true,readOnly:readOnlyView=false,readRun,viewActive=true,onRefresh,onError,onOpenRun,onOpenWorkflow}:{conversationLink?:(id:string)=>React.ReactNode;run:Run;sourceScope:string;connected?:boolean;readOnly?:boolean;readRun?:ManagedRunReader;viewActive?:boolean;onRefresh:()=>void|Promise<void>;onError:(e:unknown)=>void;onOpenRun?:(id:string)=>void;onOpenWorkflow?:(runId:string)=>void}){
+ const readOnly=readOnlyView||!!run.migration_origin;
  const confirm=useConfirm(),askingAction=useRef(false);
  const readOnlyRef=useRef(readOnly);readOnlyRef.current=readOnly;
   const viewActiveRef=useRef(viewActive);viewActiveRef.current=viewActive;
@@ -191,7 +193,7 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
   const allowed=()=>{
    const current=workflowRunRef.current;
    if(readOnlyRef.current||!mounted.current||!connectedRef.current||workingRef.current||collection.current.identity!==identity||current.id!==run.id)return false;
-   if(current.bound&&name!=='cancel')return false;
+   if(current.status==='tracking_interrupted'||current.bound&&name!=='cancel')return false;
    if(confirms&&(!viewActiveRef.current||latestAction.current!==actionRevision))return false;
    if(name==='cancel')return cancellable(current.status,current.bound);
    return name!=='submit'||!localSubmissionsAwaitingStatus.has(identity)&&!current.superseded&&unsubmittedRun(current.status);
@@ -274,14 +276,14 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
    cachedResume.current===null&&unassignedLegacyResume()!==null;
  }
  function openContinuation(){
-  if(readOnlyRef.current||workflowRunRef.current.bound||!viewActiveRef.current||collection.current.identity!==identity)return;
+  if(readOnlyRef.current||workflowRunRef.current.bound||!terminal(workflowRunRef.current.status)||!viewActiveRef.current||collection.current.identity!==identity)return;
   try{
    if(resumeRecordChanged()&&!readResumeRecord())return;
    setResume(identity);
   }catch(error){onError(error);}
  }
  async function createResume(){
-   if(readOnlyRef.current||!viewActiveRef.current||!mounted.current||workflowRunRef.current.bound||!connectedRef.current||collection.current.identity!==identity||workingRef.current||resumeStorageError)return;
+   if(readOnlyRef.current||!viewActiveRef.current||!mounted.current||workflowRunRef.current.bound||!terminal(workflowRunRef.current.status)||!connectedRef.current||collection.current.identity!==identity||workingRef.current||resumeStorageError)return;
   if(!continuationRef.current.allowed){onError(Error(tr(continuationRef.current.reason!)));return;}
   const flight=Symbol();workingRef.current=flight;setWorkingLabel(tr('正在创建续算草稿…'));setWorking(true);
   const epoch=sourceEpoch.current,current=()=>mounted.current&&workingRef.current===flight&&collection.current.identity===identity&&
@@ -338,9 +340,10 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
  const primaryTab=resultTab?'结果':tab==='验证'?'概览':tab;
  const partialFile=fileRange&&fileRange.offset<fileRange.size?<Notice compact   data-testid="artifact-partial-preview">{tr('部分预览：仅显示文件前缀，曲线不代表完整结果。')} {fileRange.offset.toLocaleString()} / {fileRange.size.toLocaleString()} bytes</Notice>:null;
  return <div className="run-detail">
-  <div className="detail-heading"><div><h2>{run.name}</h2><p className="run-identity"><RunOrigin run={run}/><code>{run.engine}</code><code>{run.id}</code></p></div><Badge status={run.status}/>{conversationLink?.(run.id)}</div>
+  <div className="detail-heading"><div><h2>{run.name}</h2><p className="run-identity"><RunOrigin run={run}/><code>{run.engine}</code><code>{run.migration_origin?.run_id??run.id}</code></p></div><Badge status={run.status}/>{conversationLink?.(run.id)}</div>
   {workflowBound&&<Notice compact announce={false}  data-testid="tool-workflow-run-readonly"><span>{tr('此运行由工具组步骤管理；审阅与执行请返回所属步骤。')}</span>{onOpenWorkflow&&<Button  data-testid="open-tool-workflow-step" onClick={()=>onOpenWorkflow(run.id)}>{tr('返回所属工具组步骤')}</Button>}</Notice>}
   {!workflowBound&&run.superseded_by&&<Notice compact announce={false} >{tr('此草稿已被审阅版本替换')}<Button  onClick={()=>onOpenRun?.(run.superseded_by!)}>{tr('打开审阅版本')}</Button></Notice>}
+  <RunTrackingNotice run={run}/>
   {readOnly&&<Notice compact   data-testid="run-readonly-observation">{tr('运行记录可查看；提交、续算等操作需匹配原服务与权限。')}</Notice>}
   {!readOnly&&!workflowBound&&legacyResume?.identity===identity&&<Notice compact severity="warning">
    {tr('旧版续算记录只保存了作业号。请核对原服务与作业目录后，再将该记录关联到此作业。')}
@@ -449,7 +452,7 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
   {tab==='评估'&&<pre className="report">{JSON.stringify(analysis,null,2)}</pre>}
   {tab==='曲线'&&<>{partialFile}<Chart text={text} name={selected} viewKey={JSON.stringify([identity,selected])}/></>}
   </div>
-   {viewActive&&!readOnly&&!workflowBound&&resume===identity&&<Modal title={tr("从实际 checkpoint 创建续算")} onClose={()=>setResume(null)}>
+   {viewActive&&!readOnly&&!workflowBound&&terminal(run.status)&&resume===identity&&<Modal title={tr("从实际 checkpoint 创建续算")} onClose={()=>setResume(null)}>
     <ResumeParametersEditor engine={run.engine} value={resumeParameters} onChange={setResumeParameters} disabled={!connected||working||resumePending}/>
     <Button variant="primary"  disabled={!connected||working||!continuation.allowed} onClick={()=>void createResume()}>{tr(resumePending?'重试同一续算请求':'创建续算草稿')}</Button>
     {resumePending&&<Notice compact >{tr('响应未确认；保留原参数与幂等键，重试只核对同一草稿，不提交计算。')}</Notice>}

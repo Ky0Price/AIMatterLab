@@ -1,3 +1,5 @@
+import {isDeepStrictEqual} from 'node:util';
+
 const referenceFields=['connectionId','profileId','profileVersion'];
 const identifier=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value);
 const sourceId=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
@@ -35,28 +37,39 @@ export function registerManagedRunRecords({handle,desktopRunSource,bundledRuntim
   return {sourceId:source.id,generation:source.generation,serviceVersion,local:rows[0],cluster:rows[1],...release?{release}:{}};
  });
  handle('compute.managed.readRun',async value=>{
-  const ref=reference(value),{sourceId:expected,generation,runId,kind,operation,name,offset}=value;
+  const ref=reference(value),{sourceId:expected,originalSourceId,generation,runId,kind,operation,name,offset}=value;
   const kindRoutes=Object.hasOwn(operations,kind)?operations[kind]:null;
   if(!kindRoutes||!Object.hasOwn(kindRoutes,operation)||!sourceId(expected)||!identifier(generation)||!identifier(runId))invalid();
   const registered=kind==='cluster'&&['registeredFiles','registeredFile'].includes(operation);
   const extra=registered?['projectId','clusterId',...operation==='registeredFile'?['name']:[]]:operation==='file'?['name']:kind==='local'&&operation==='log'?['offset']:[];
   const keys=[...referenceFields,'sourceId','generation','runId','kind','operation',...extra];
-  if(Object.keys(value).some(key=>!keys.includes(key))||keys.some(key=>!Object.hasOwn(value,key)))invalid();
+  if(Object.keys(value).some(key=>key!=='originalSourceId'&&!keys.includes(key))||keys.some(key=>!Object.hasOwn(value,key))||
+     Object.hasOwn(value,'originalSourceId')&&!sourceId(originalSourceId))invalid();
   if(registered&&(!identifier(value.projectId)||!identifier(value.clusterId)))invalid();
   if(extra.includes('name')&&!artifactName(name)||extra.includes('offset')&&(!Number.isSafeInteger(offset)||offset<0))invalid();
   const source=desktopRunSource(ref);
   if(source?.id!==expected||source.generation!==generation)throw Error('managed_compute_service_changed');
+  let targetId=runId,migrated;
+  if(originalSourceId&&originalSourceId!==expected){
+   migrated=await source.resolveOriginal?.(originalSourceId,kind==='cluster'?'cluster-run':'run',runId);
+   source.check();
+   if(!migrated)throw Error('managed_compute_run_source_changed');
+   if(operation==='status'||operation==='observation')return migrated;
+   targetId=migrated.id;
+  }
   const path='/api/'+(kind==='local'?'run':'cluster')+'/'+kindRoutes[operation];
-  const data=registered?{run_id:runId,project_id:value.projectId,cluster_id:value.clusterId,...operation==='registeredFiles'?{list:true}:{name}}:
-   {run_id:runId,...Object.fromEntries(extra.map(key=>[key,value[key]]))};
+  const data=registered?{run_id:targetId,project_id:value.projectId,cluster_id:value.clusterId,...operation==='registeredFiles'?{list:true}:{name}}:
+   {run_id:targetId,...Object.fromEntries(extra.map(key=>[key,value[key]]))};
   const timeout=operation==='inspect'||kind==='cluster'&&operation==='log'?60000:undefined;
   try{
    const result=await source.request('POST',path,data,timeout);
-   if(operation==='inspect'&&result?.id===runId)onInspect(source.id);
+   if(migrated&&operation==='inspect'&&(result?.id!==migrated.id||result.project_id!==migrated.project_id||
+      !isDeepStrictEqual(result.migration_origin,migrated.migration_origin)))throw Error('managed_compute_run_source_changed');
+   if(operation==='inspect'&&result?.id===targetId)onInspect(source.id);
    return result;
   }
   catch(error){
-   if(operation!=='observation'||!routeUnavailable(error))throw error;
+   if(operation!=='observation'||targetId!==runId||!routeUnavailable(error))throw error;
    const rows=await source.request('GET','/api/cluster-runs');
    const run=Array.isArray(rows)&&rows.find(row=>row.id===runId);
    if(!run)throw error;

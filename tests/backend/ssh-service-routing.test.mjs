@@ -1,3 +1,4 @@
+import {commandStages} from '../../contracts/compute/ssh-command-receipt.mjs';
 import __node_test, {describe as __describe} from 'node:test';
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -52,7 +53,7 @@ function transport({timeout=false,abort=false,refusal}={}){
   req.setTimeout=(milliseconds,callback)=>{calls.push({url,method:options.method,milliseconds});req.timer=callback;};
   return req;
  }};
- const run=new Function('http','descriptorValid','brokerRefusals','return ('+node.getText(tree)+');')(http,()=>true,new Map());return {run,calls};
+ const run=new Function('http','descriptorValid','brokerRefusals','commandStages','return ('+node.getText(tree)+');')(http,()=>true,new Map(),commandStages);return {run,calls};
 }
 const descriptor={origin:'http://127.0.0.1:12345',controlToken:'inert'};
 test('an interactive shell has time for SSH proof, relay launch and channel open, and an unknown receipt preserves its broker',async()=>{
@@ -96,14 +97,14 @@ test('a control proof can outlast a normal status read and a missing proof does 
 });
 test('directory probes have time for cold relay setup and proof renewal, while commands retain their budget',async()=>{
  const base='/connections/owned/workspace',f=transport();
- for(const [route,budget] of [[base,85000],[base+'/command',45000]]){
+ for(const [route,budget] of [[base,85000],[base+'/command',65000]]){
   assert.deepEqual(await f.run(descriptor,'POST',route,{}),{observed:true});
   assert.equal(f.calls.at(-1).milliseconds,budget);
  }
  for(const refusal of ['ssh_workspace_timeout','ssh_exec_unavailable']){
   const rejected=transport({refusal});
   await assert.rejects(rejected.run(descriptor,'POST',base,{}),error=>error.message===refusal&&error.terminalRejected===true);
-  await assert.rejects(rejected.run(descriptor,'POST',base+'/command',{}),error=>error.message==='ssh_workspace_unconfirmed'&&error.terminalRejected===true);
+  await assert.rejects(rejected.run(descriptor,'POST',base+'/command',{}),error=>error.message===(refusal==='ssh_exec_unavailable'?refusal:'ssh_command_transport_unconfirmed')&&error.terminalRejected===true);
  }
  const unknown=transport({timeout:true});
  await assert.rejects(unknown.run(descriptor,'POST',base,{}),error=>error.message==='ssh_workspace_unconfirmed'&&error.terminalRejected===true);
@@ -263,6 +264,30 @@ test('a registration identity mismatch invalidates previous grants and retains t
  assert.equal(after.registration.root,before.root);
  assert.notEqual(after.registration.identityGeneration,before.identityGeneration);
  assert.throws(()=>f.registry.validateReuse(profile),/ssh_service_maintenance_required/);
+});
+test('one connection profile retains separate setup and maintenance receipts for two physical workspaces',t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'studio-workspace-setup-'));
+ const catalog=new Catalog(directory);t.after(()=>{catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+ const profiles={read:()=>profile,list:()=>[profile]};
+ const make=root=>({root,hostIdentity:health.hostIdentity,serviceNamespace:'ws-'+root.slice(1)});
+ const a=make('/project-a'),b=make('/project-b');
+ let selected=a;
+ const registry=createSshServiceRegistration({catalog,profiles,selectedWorkspace:()=>selected});
+ const report=(workspace,port)=>{const root=workspace.root+'/.aimatterlab/job-service';
+  return {...health,root,port,runtime:root+'/runtimes/'+health.runtimeId};};
+ const ready={status:'ready',count:2};
+ const first=registry.remember(profile,report(a,23001),ready).registration;
+ selected=b;
+ assert.equal(registry.read(request).status,'unconfigured');
+ assert.throws(()=>registry.remember(profile,report(a,23001),ready),/identity_changed/);
+ const second=registry.remember(profile,report(b,23002),ready).registration;
+ assert.equal(registry.read(request,{workspace:a}).registration.port,23001);
+ registry.markMaintenance(profile,'worker_cache_invalid');
+ selected=a;
+ assert.deepEqual(registry.validateReuse(profile),first);
+ assert.equal(registry.read(request,{workspace:b}).reason,'worker_cache_invalid');
+ selected=b;
+ assert.equal(registry.read(request).registration.root,second.root);
 });
 test('independent runtime replacement preserves the original hosted schedule source across desktop restart',t=>{
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'studio-schedule-upgrade-'));

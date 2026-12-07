@@ -43,11 +43,24 @@ export function appPayloadSigningPayload(info) {
     runtimeAbiVersion, appPayload.url, appPayload.size, appPayload.sha512]));
 }
 
+export function workerNoticeSigningPayload(info){
+  if(typeof info.workerCompatibility!=='string'||!info.workerCompatibility.trim()||
+      info.workerCompatibility.length>2048||/[\x00-\x1f\x7f]/.test(info.workerCompatibility))
+    throw Error('Invalid worker compatibility notice');
+  return Buffer.from(JSON.stringify(['AIMatterLab worker compatibility v1',signingPayload(info).toString('utf8'),info.workerCompatibility]));
+}
+
 export function readSignedRelease(bytes, publicKey = publisher.publicKey) {
   if (Buffer.byteLength(bytes) > maxReleaseManifest) throw Error('Release manifest is too large');
   const info = JSON.parse(bytes.toString('utf8'));
   if (typeof info.signature !== 'string' || !verify('sha256', signingPayload(info), publicKey, Buffer.from(info.signature,'base64'))) throw Error('Release signature verification failed');
-  const {runtimeAbiVersion, appPayload, appPayloadSignature, ...installer} = info;
+  const {runtimeAbiVersion, appPayload, appPayloadSignature,workerCompatibility,workerCompatibilitySignature,...installer} = info;
+  if(workerCompatibility!==undefined||workerCompatibilitySignature!==undefined){
+    if(typeof workerCompatibilitySignature!=='string'||
+       !verify('sha256',workerNoticeSigningPayload(info),publicKey,Buffer.from(workerCompatibilitySignature,'base64')))
+      throw Error('Worker compatibility notice signature verification failed');
+    Object.assign(installer,{workerCompatibility,workerCompatibilitySignature});
+  }
   try {
     if (typeof appPayloadSignature === 'string' &&
         verify('sha256', appPayloadSigningPayload(info), publicKey, Buffer.from(appPayloadSignature,'base64'))) {

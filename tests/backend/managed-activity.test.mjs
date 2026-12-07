@@ -43,6 +43,44 @@ test('persistent badges reflect only the exact source and conversation while tur
  assert.equal(reloaded.badges[0].label,'Renamed A');assert.equal(reloaded.badges[0].color,colors[0]);assert.equal(reloaded.badges[0].status,'offline');
  assert.equal(index.runKind(two,'s1','shared-id'),undefined);
 });
+test('two approvals, two profile aliases and a reconnect retain a single badge for the same physical workspace',()=>{
+ const catalog=storage(),activity=createConversationActivity({catalog});
+ const hostIdentity={hostname:'login',uid:1000,machineId:'machine'};
+ const registered=(profileId,workspaceId,root)=>({profileId,workspaceId,root,account:'fixture',hostIdentity});
+ const first=registered(a.profileId,'first','/cluster/common'),alias=registered(b.profileId,'alias','/cluster/common');
+ const different=registered(a.profileId,'other','/cluster/other');
+ for(const ws of [first,alias,different])catalog.put('resource-workspace-registration',ws.workspaceId,ws);
+ const alpha={...a,name:'shared',workspaceRegistration:first},beta={...b,name:'shared',workspaceRegistration:alias};
+ activity.acquired(one,alpha);activity.acquired(one,{...alpha,connectionId:'next-login'});activity.acquired(one,beta);
+ const badges=resources=>createConversationActivity({catalog}).snapshot({resources}).conversations[0].badges;
+ assert.equal(badges([alpha,beta]).length,1);assert.equal(badges([beta])[0].status,'idle');
+ activity.acquired(one,{...alpha,workspaceRegistration:different});
+ const distinct=badges([beta]);assert.equal(distinct.length,2);
+ assert.deepEqual(distinct.map(row=>[row.label,row.workspaceRoot,row.status]),[['shared',first.root,'idle'],['shared',different.root,'offline']]);
+ assert.notEqual(distinct[0].badgeKey,distinct[1].badgeKey);
+});
+test('legacy badges from a deleted and a current profile share the proven default without moving an old run',()=>{
+ const catalog=storage(),activity=createConversationActivity({catalog,now:()=>200});
+ const old={...a,name:'same'},current={...b,name:'same'},hostIdentity={hostname:'login',uid:1234,machineId:'fixture'};
+ activity.style(old);activity.style(current);
+ for(const resource of [old,current]){
+  const row=(workspaceId,root)=>({profileId:resource.profileId,workspaceId,root,account:'owner',hostIdentity});
+  const original=row('historic-'+resource.profileId,'/old'),selected=row('default','/default');
+  catalog.put('resource-workspace-registration','legacy-'+resource.profileId,original);
+  catalog.put('resource-workspace-registration','alias-'+resource.profileId,selected);
+  catalog.put('resource-workspace-default',resource.profileId,{workspaceId:selected.workspaceId});
+ }
+ catalog.put('conversation-compute-history',JSON.stringify([one.provider,one.threadId]),{...one,profileIds:[old.profileId,current.profileId]});
+ const resources=[{...current,workspace:{workspaceId:'default'}}];
+ assert.equal(activity.snapshot({resources}).conversations[0].badges.length,1);
+ catalog.put('managed-ssh-runtime-history','historic-source',{sourceId:'historic-source',workspaceId:'historic-'+old.profileId});
+ activity.recordRun({scope:one,sourceId:'historic-source',kind:'run',runId:'old-run'});
+ const sources=[{id:'historic-source',profileId:old.profileId,connected:false,runs:[{id:'old-run',projectId:one.projectId,status:'running',observedAt:195}]}];
+ activity.restoreWorkspaceBadges();activity.restoreWorkspaceBadges();
+ catalog.put('resource-workspace-default',current.profileId,{workspaceId:'historic-'+current.profileId});
+ const observed=activity.snapshot({resources,sources}).conversations[0].badges;
+ assert.deepEqual(observed.map(row=>[row.workspaceRoot,row.status]),[['/default','idle'],['/old','offline']]);
+});
 test('ordinary-chat job links project only confirmed authorized owners onto exact or compatible sources',()=>{
  const index=createConversationActivity({catalog:storage(),now:()=>200});
  const record=(scope,sourceId,runId,confirmed=true)=>index.recordRun({scope,sourceId,runId,kind:'cluster-run',resourceId:'fixture',

@@ -29,6 +29,32 @@ test('a crash during first load replaces the original navigation without failing
   assert.equal(f.loads.length,2);assert.deepEqual(f.exits,[{reason:'crashed',exitCode:2}]);
   f.loads[1].resolve();assert.equal(await f.task,true);assert.equal(f.dialogs.length,0);
 });
+test('interrupted startup stays recoverable when Electron rejects the navigation before reporting the renderer exit',async()=>{
+  const f=fixture();
+  await tick();
+  f.loads[0].reject(Object.assign(Error('initial navigation stopped'),{code:'ERR_FAILED'}));
+  await Promise.resolve();
+  await Promise.resolve();
+  f.crash();
+  await tick();
+  assert.equal(f.loads.length,2);
+  assert.equal(f.dialogs.length,0);
+  f.loads[1].resolve();
+  assert.equal(await f.task,true);
+});
+test('an interrupted initial navigation without an exit event retries once and offers recovery if that fails',async()=>{
+  const f=fixture();
+  await tick();
+  f.loads[0].reject(Object.assign(Error('navigation aborted'),{code:'ERR_ABORTED'}));
+  await tick();await tick();
+  assert.equal(f.loads.length,2);
+  f.loads[1].reject(Error('reload failed'));
+  await tick();
+  assert.equal(f.dialogs.length,1);
+  f.dialogs[0].resolve(true);
+  await tick();f.loads[2].resolve();
+  assert.equal(await f.task,true);
+});
 test('a second rapid exit asks once and a deferred retry resumes on the next tray open',async()=>{
   const f=fixture();await tick();f.loads[0].resolve();await f.task;
   f.crash();await tick();f.crash();f.loads[1].reject(Error('old load'));f.crash();await tick();

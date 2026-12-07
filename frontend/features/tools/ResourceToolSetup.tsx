@@ -90,7 +90,7 @@ function ResourceToolSetupPanel({temporary,onBindTemporary,resourceId,profileVer
  const setups=(library?.setups||[]).filter(row=>!temporary||row.target.project_id===temporary.projectId&&row.target.cluster_id===temporary.clusterId&&row.manifest.description===temporary.description);
  const receipt=setups.find(row=>row.id===selected),candidate=discovery?.candidates.find(row=>row.id===candidateId);
  const targets=(library?.targets||[]).filter(item=>!temporary||item.project_id===temporary.projectId&&item.cluster_id===temporary.clusterId),picked=target?targets.find(item=>targetKey(item)===target):targets.length===1?targets[0]:undefined;
- const base={resource_id:resourceId,profile_version:profileVersion};
+ const base={resource_id:resourceId,profile_version:profileVersion,...library?.workspace_id?{workspace_id:library.workspace_id}:{}};
  const selectSetup=useCallback((id:string)=>{selectedOwner.current=id;setSelected(id);},[]);
  const updateLibrary=useCallback(async(showProgress=false)=>{
   const owner=lifetime.current;
@@ -165,14 +165,14 @@ function ResourceToolSetupPanel({temporary,onBindTemporary,resourceId,profileVer
    if(!owner.busy){
     const version=owner.actionVersion;
     try{
-     const row=await request('tools.resource.status',{resource_id:resourceId,profile_version:profileVersion,setup_id:receiptId});
+     const row=await request('tools.resource.status',{...base,setup_id:receiptId});
      if(current()&&owner.actionVersion===version)accept(row);
     }catch(error){if(current()&&owner.actionVersion===version){setError(errorText(error));return;}}
    }
    if(current())timer=setTimeout(read,2000);
   };
   timer=setTimeout(read,1500);return()=>{cancelled=true;clearTimeout(timer);};
- },[suspended,resourceId,profileVersion,receiptId,receiptStatus,accept]);
+ },[suspended,resourceId,profileVersion,library?.workspace_id,receiptId,receiptStatus,accept]);
  function switchRoute(next:ResourceToolRoute){
   if(!receipt&&route===next&&!magusRecipe)return;
   setMagusRecipe('');
@@ -237,7 +237,7 @@ function ResourceToolSetupPanel({temporary,onBindTemporary,resourceId,profileVer
  return <section className="resource-tool-setup" data-testid="resource-tool-setup" data-guide-target="resource-tool-setup">
   <p className="resource-tool-scope"><strong>{resourceName}</strong><code title={resourceId}>{resourceId}</code>{missingTool&&<span>{t('流程缺少工具')} · {missingTool}</span>}</p>
   {temporary&&<Notice compact><p>{temporary.description}</p>{t('此入口登记独立读取上游文件并写出新产物的脚本。请提供真实程序、具名端口和最小测试。')}</Notice>}
-  {library?.magus_jobs!==undefined&&<MagusResourceJobs resource={{resource_id:resourceId,profile_version:profileVersion}} library={library} suspended={suspended||!!pending}/>}
+  {library?.magus_jobs!==undefined&&<MagusResourceJobs key={JSON.stringify([resourceId,profileVersion,library.workspace_id])} resource={{resource_id:resourceId,profile_version:profileVersion,...library.workspace_id?{workspace_id:library.workspace_id}:{}}} library={library} suspended={suspended||!!pending}/>}
    {!receipt&&<section className="card" data-testid="resource-built-in-magus"><h3>MAGUS</h3>
    {library?.magus_recipes?.length?<label>{t('选择此资源的 MAGUS 功能')}<select aria-label={t('选择此资源的 MAGUS 功能')} data-testid="magus-queue-recipe" value={magusRecipe} disabled={!!pending} onChange={e=>chooseMagus(e.currentTarget.value)}><option value="" disabled>{t('请选择')}</option>{library.magus_recipes.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>:<p className="muted">{t(library?'此资源的作业服务未提供 MAGUS 接口。请核对作业服务版本。':'正在读取资源工具…')}</p>}
   </section>}

@@ -1,6 +1,8 @@
 """Authenticated admin/public route policy and domain dispatch; no independent state."""
+from studio_worker import WORKER_API_VERSION
 from studio_worker.infrastructure.paths import WORKER_ROOT
 from studio_worker.infrastructure.job_compatibility import JOB_RECORD_SCHEMA, has_unfinished_jobs
+from studio_worker.infrastructure.upgrade_inventory import read_upgrade_inventory
 import re
 import secrets
 import subprocess
@@ -82,6 +84,26 @@ def _visible_records(records, admin):
 
 
 def dispatch(service, method, path, data, admin=False):
+    migrated = getattr(service, 'migrated_jobs', None)
+    if path == '/api/maintenance/migrated-run':
+        if method != 'POST' or not admin or not getattr(service, 'ssh_service_mode', False):
+            raise PermissionError('Desktop migration observation required')
+        if (not isinstance(data, dict) or set(data) != {'kind', 'run_id', 'root', 'hostname', 'uid', 'machineId'} or
+                data['kind'] not in ('run', 'cluster-run') or type(data['uid']) is not int or data['uid'] < 0 or
+                not isinstance(data['run_id'], str) or not re.fullmatch('[A-Za-z0-9_-]{1,100}', data['run_id']) or
+                not isinstance(data['root'], str) or not data['root'].startswith('/') or len(data['root']) > 4096 or
+                re.search(r'[\x00-\x1f\x7f]', data['root']) or
+                any(not isinstance(data[key], str) or not 0 < len(data[key]) <= 256 or re.search(r'[\x00-\x1f\x7f]', data[key])
+                    for key in ('hostname', 'machineId'))):
+            raise ValueError('Exact original migration identity required')
+        result = migrated.lookup(data) if migrated is not None else None
+        if result is None:
+            raise ValueError('Unknown original migration record')
+        return result
+    if migrated is not None and method == 'POST' and isinstance(data, dict) and path.startswith(('/api/run/', '/api/cluster/')):
+        result = migrated.request(path, data, admin=admin)
+        if result is not None:
+            return result
     if not admin and isinstance(data, dict):
         spec = data.get('spec') if isinstance(data.get('spec'), dict) else {}
         project_ids = (data.get('project_id'), spec.get('project_id'))
@@ -164,17 +186,20 @@ def dispatch(service, method, path, data, admin=False):
         return getattr(ToolConfigurations(service), operation)(data)
     if method == "GET":
         if path == "/api/health":
-            value = {"name": "gpu-sampling-studio", "product_name": "AIMatterLab", "version": "0.18.8", "root": str(service.root), "runtime":str(WORKER_ROOT), "execution_policy":"desktop-review-v1", "tool_configuration_schema":1, "tool_workflow_schema":1, "managed_schedule_schema":1, "managed_run_action_schema":1, "managed_submit_monitor_schema":1}
+            value = {"name": "gpu-sampling-studio", "product_name": "AIMatterLab", "version": WORKER_API_VERSION, "root": str(service.root), "runtime":str(WORKER_ROOT), "execution_policy":"desktop-review-v1", "tool_configuration_schema":1, "tool_workflow_schema":1, "managed_schedule_schema":1, "managed_run_action_schema":1, "managed_submit_monitor_schema":1}
             value["local_compute_schema"] = 1
             value["managed_schedule_takeover_schema"] = 1
             value["run_action_revision_schema"] = 1
             value["roadmap_execution_schema"]=1
             value["job_record_schema"]=JOB_RECORD_SCHEMA
             value["job_activity_schema"]=1
+            value["upgrade_inventory_schema"]=1
             value["roadmap_definition_schema"]=2
             if getattr(service, 'ssh_service_mode', False):
                 value["resource_tool_schema"] = 1
                 value["resource_tool_definition_schema"] = 1
+                if migrated is not None:
+                    value['job_migration_schema'] = 1
                 from studio_worker.compute.ssh_service import identity
                 host = identity(service.root)
                 value.update(hostname=host['hostname'], uid=host['uid'], machineId=host['machineId'],
@@ -186,6 +211,11 @@ def dispatch(service, method, path, data, admin=False):
             if not admin:
                 raise PermissionError("Desktop maintenance access required")
             return {"job_record_schema": JOB_RECORD_SCHEMA, "unfinished": has_unfinished_jobs(service.root)}
+        if path == '/api/maintenance/upgrade-inventory':
+            if not admin:
+                raise PermissionError('Desktop maintenance access required')
+            return read_upgrade_inventory(service.root, JOB_RECORD_SCHEMA, WORKER_ROOT.name,
+                                          getattr(service, 'listen_port', None), include_details=True, desktop_projects_only=True)
         if path == "/api/tools/status":
             return service.diagnose_tools()
         if path == "/api/compute/readiness":
@@ -211,11 +241,13 @@ def dispatch(service, method, path, data, admin=False):
             return [public(p) for p in store.list("cluster")]
         if path == "/api/cluster-runs":
             from studio_worker.compute.cluster import cluster_run_view
-            return [cluster_run_view(row) for row in _visible_records(store.list("cluster-run"), admin)]
+            result = [cluster_run_view(row) for row in _visible_records(store.list("cluster-run"), admin)]
+            return result + (migrated.list('cluster-run') if admin and migrated is not None else [])
         if path == "/api/cluster-drafts":
             return _visible_records(store.list("cluster-draft"), admin)
         if path == "/api/runs":
-            return [run_view(run) for run in _visible_records(store.runs(), admin)]
+            result = [run_view(run) for run in _visible_records(store.runs(), admin)]
+            return result + (migrated.list('run') if admin and migrated is not None else [])
         if path == "/api/events":
             return store.events(data.get("after", 0))
         if path == "/api/engines":

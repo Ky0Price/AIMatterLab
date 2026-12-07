@@ -21,11 +21,12 @@ interface ConfirmDialogProps extends ConfirmOptions {
  pending?:boolean;
  disabled?:boolean;
  contentTestId?:string;
+ dismissOnBackdrop?:boolean;
 }
 
-export function ConfirmDialog({title,target,consequence,confirmLabel,cancelLabel=t('取消'),tone='default',testId,onConfirm,onCancel,pending=false,disabled=false,contentTestId}:ConfirmDialogProps){
+export function ConfirmDialog({title,target,consequence,confirmLabel,cancelLabel=t('取消'),tone='default',testId,onConfirm,onCancel,pending=false,disabled=false,contentTestId,dismissOnBackdrop}:ConfirmDialogProps){
  const cancel=useRef<HTMLButtonElement>(null),description=useId();
- return createPortal(<Modal title={title} onClose={onCancel} closeDisabled={pending} initialFocus={cancel} describedBy={description}>
+ return createPortal(<Modal title={title} onClose={onCancel} closeDisabled={pending} initialFocus={cancel} describedBy={description} dismissOnBackdrop={dismissOnBackdrop}>
   <div className="confirm-dialog" data-testid={contentTestId}>
    <div id={description} className="confirm-dialog-description">
     <div className="confirm-dialog-target">{target}</div>
