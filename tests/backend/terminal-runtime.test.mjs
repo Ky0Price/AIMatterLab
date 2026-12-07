@@ -185,8 +185,13 @@ test('published broker and its session dependencies load after the owned source 
    f.write('resources/terminal-service/'+entry.name,fs.readFileSync(new URL(entry.name,directory),'utf8'));
  }
  f.write('resources/terminal-service/'+locationsName,locations.toString('utf8'));
+ for(const section of ['infrastructure','workspace']){
+  const source=new URL('../../backend/worker/studio_worker/'+section+'/',import.meta.url);
+  for(const name of fs.readdirSync(source).filter(name=>name.endsWith('.py')))
+   f.write('resources/app.asar.unpacked/worker/studio_worker/'+section+'/'+name,fs.readFileSync(new URL(name,source),'utf8'));
+ }
  const canonical=fs.readFileSync(new URL('../../backend/worker/studio_worker/compute/workspace_confinement.py',import.meta.url));
- f.options.workspaceConfinementPath=f.write('resources/app.asar.unpacked/worker/workspace_confinement.py',canonical.toString('utf8'));
+ f.options.workspaceConfinementPath=f.write('resources/app.asar.unpacked/worker/studio_worker/compute/workspace_confinement.py',canonical.toString('utf8'));
  const runtime=await f.prepare();
  assert.deepEqual(await prepareTerminalRuntime({...f.options,servicePath:fileURLToPath(new URL('broker.mjs',directory))}),runtime);
  fs.rmSync(f.source,{recursive:true,force:true});
@@ -196,6 +201,12 @@ test('published broker and its session dependencies load after the owned source 
  const loaded=await import(pathToFileURL(path.join(path.dirname(runtime.servicePath),'session.mjs')).href);assert.equal(typeof loaded.createTerminalSession,'function');
  const delta=await import(pathToFileURL(path.join(path.dirname(runtime.servicePath),'worker-delta.mjs')).href);assert.equal(delta.deltaBundle({files:[]},[]).sourceBytes,0);
  const connection=await import(pathToFileURL(path.join(path.dirname(runtime.servicePath),'ssh-connection.mjs')).href);assert.equal(typeof connection.createSshConnections,'function');
+ const serviceUrl=pathToFileURL(runtime.servicePath);
+ const {workspaceProbeCommand}=await import(new URL('workspace-probe.mjs',serviceUrl));
+ assert.match(workspaceProbeCommand({mode:'migration-history',directory:'/work',historyOffset:0},'profile').command,/migration-history/);
+ const {upgradeInventoryCommand}=await import(new URL('upgrade-inventory-probe.mjs',serviceUrl));
+ const source={root:'/service/profile',runtimeId:'a'.repeat(20),port:9020,hostIdentity:{hostname:'host',uid:1000,machineId:'machine'}};
+ assert.match(upgradeInventoryCommand(source).command,/__AIM_JOB_INVENTORY_/);
  const remoteLocations=await import(pathToFileURL(path.join(path.dirname(runtime.servicePath),locationsName)).href);
  const observed={schemaVersion:1,scope:'remote-observed',loginDirectory:'/home/test',observedAt:1,workspaces:[],skills:[]};
  assert.deepEqual(remoteLocations.checkedSshLocations(observed),observed);

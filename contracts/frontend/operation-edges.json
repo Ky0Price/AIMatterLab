@@ -83,7 +83,6 @@
     {"from":"term.ssh.hosted","kind":"action","button":"准备作业服务","to":"term.ssh.hosted"},
     {"from":"term.ssh.issue","kind":"action","button":"重试作业服务","to":"term.ssh.hosted"}
   ],
-  "compute.console-project-access": {"from":"ops.resources.project","kind":"action","button":"允许终端／禁止终端","to":"ops.resources.pending"},
   "compute.console-refresh": {"from":"ops.resources","kind":"action","button":"刷新状态","to":"ops.resources"},
   "compute.console-refresh-detail": {"from":"ops.resources.detail","kind":"action","button":"刷新状态","to":"ops.resources"},
   "compute.console-refresh-feedback": {"from":"ops.resources.pending","kind":"action","button":"刷新状态","to":"ops.resources"},
@@ -220,12 +219,10 @@
   "editor.save-project-input": {"from":"work.editor","kind":"action","button":"保存到项目输入","to":"work.editor"},
   "editor.save-windows": {"from":"work.editor","kind":"action","button":"另存到 Windows","to":"work.editor"},
   "environment.save-json": {"from":"ops.environments.json","kind":"action","button":"保存环境","to":"ops.environments.json"},
-  "project.authorization-open": [
-    {"from":"app.projects","kind":"nav","button":"计算权限设置","to":"app.projEdit"},
-    {"from":"app.home","kind":"nav","button":"计算权限设置","to":"app.projEdit"}
+  "conversation.workspace-ensure": [
+    {"from":"work.assets","kind":"action","button":"使用会话工作区","to":"work.assets"},
+    {"from":"work.editor","kind":"action","button":"使用会话工作区","to":"work.editor"}
   ],
-  "project.authorization-save": {"from":"app.projEdit","kind":"action","button":"保存变更","to":"app.projects"},
-  "project.create": {"from":"app.projNew","kind":"action","button":"创建（提交授权表单）","to":"app.return"},
   "run.cancel": {"from":"work.run","kind":"action","button":"取消 / 取消作业","to":"work.run"},
   "run.cluster-cancel": {"from":"ops.clusterRun.cancelConfirm","kind":"action","button":"取消作业","to":"ops.clusterRun.pending"},
   "run.cluster-revise": {"from":"ops.clusterRun.editor","kind":"action","button":"保存修订并预览脚本","to":"ops.clusterRun.pending"},

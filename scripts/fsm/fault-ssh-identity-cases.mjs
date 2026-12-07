@@ -147,6 +147,26 @@ export async function faultSshIdentityCases({check,out}){
     });
   });
 
+  await checkSsh(check,out,'terminal-start-failure-before-login-keeps-details-and-request',async page=>{
+    await fixture(page,'open-unknown');
+    await gated(page,'open');
+    await release(page,'open',{error:'terminal_start_failed'});
+    const details=page.getByTestId('ssh-diagnostic-toggle'),code=page.getByTestId('ssh-error-code');
+    await details.click();
+    assert.equal(await code.innerText(),'terminal_start_failed');
+    const observations=await calls(page,'compute.sshConnection.list');
+    await page.waitForFunction(count=>window.__test.identity.calls.filter(row=>row.method==='compute.sshConnection.list').length>=count+2,observations.length,{timeout:10000});
+    assert.equal(await code.isVisible(),true);
+    const opens=await calls(page,'compute.sshConnection.open');
+    assert.equal(opens.length,1);
+    await page.getByTestId('ssh-login-retry').click();
+    await gated(page,'open');
+    assert.deepEqual(await calls(page,'compute.sshConnection.open'),[opens[0],opens[0]]);
+    await release(page,'open',{error:'terminal_start_failed'});
+    await details.click();
+    assert.equal(await code.innerText(),'terminal_start_failed');
+  });
+
   await checkSsh(check,out,'original-automatic-login-check',async page=>{
     await fixture(page,'auto-auth');await gated(page,'complete');
     await page.getByTestId('ssh-login-progress').getByText(/正在检查原登录/).waitFor();

@@ -38,7 +38,7 @@ export function reviseOriginalWorkerUpdate(graph) {
   const queueReview=anchor(clusters,'className="cluster-queues-section"');
   for(const [from,source] of [['ops.cluster',clusterReview],['ops.cluster.queues',queueReview]]){
     add(from,'ops.chooser.service','nav',updateLabel,
-      '当前集群功能需较新的作业服务。已知原流程 SSH 档案版本，或已核对当前 SSH 资源。',
+      '原服务的健康回执和实际运行时均未证明支持所用高级集群档案。已知原流程 SSH 档案版本，或已核对当前 SSH 资源。',
       '打开对应档案的作业服务设置。仅后续明确确认才更新。',source,[review]);
     add(from,'term.ssh.runtimeDiff','nav',updateLabel,
       '此流程原来源与已核对的托管 SSH 记录来源及代次一致，托管构建不同。',

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {exerciseFault} from './fsm/fault-condition.mjs';
 import path from 'node:path';
 
-const resourceTestTarget={project_id:'tool-check-project',cluster_id:'tool-check-cluster',environment_id:'tool-check-env',queue_target_id:'tool-check-queue',queue:'fixture',scheduler:'slurm'};
+const resourceTestTarget={cluster_id:'tool-check-cluster',environment_id:'tool-check-env',queue_target_id:'tool-check-queue',queue:'fixture',scheduler:'slurm'};
 const resourceTestManifest={id:'fixture-analysis',name:'Fixture analysis',version:'1.2.0',source:{kind:'installed',executable:'/fixture/analysis'},argv:[],inputs:{},outputs:{},test:{inputs:{},max_seconds:120}};
 
 async function openManualForm(panel,labels){
@@ -23,7 +23,12 @@ async function openResourceToolForm(page,language='zh-CN'){
     master:{status:'online',checkedAt:now},service:{kind:'private',status:'online',checkedAt:now},managedId:resource_id,terminals:[],channels:[],projectPolicies:[]};
    const snapshot={checkedAt:now,observation:'complete',resources:[resource],standalone:[],projects:[]};
    f.manualToolCalls=[];
+   const chat={id:'codex:tool-check',provider:'codex',threadId:'tool-check',name:'Resource check',projectId:null};
+   localStorage.setItem('studio.conversation',chat.id);
    window.studio.invoke=async(method,data)=>{
+    if(method==='conversation.list')return [chat];
+    if(method==='conversation.select')return chat;
+    if(method==='agent.rpc'&&['thread/read','thread/resume'].includes(data.method))return {thread:{id:chat.threadId,turns:[]}};
     if(['compute.console.snapshot','compute.console.refresh'].includes(method))return snapshot;
     if(method==='compute.resourceWorkspace.read')return {...data,status:'confirmed',root:'/fixture',account:'fixture',hostname:'fixture.invalid',checkedAt:now};
     if(!method.startsWith('tools.resource.'))return standard(method,data);
@@ -39,6 +44,7 @@ async function openResourceToolForm(page,language='zh-CN'){
    return window.renderTest('App');
   },{language,target:resourceTestTarget});
   const labels=language==='en'?['Tool name','Tool ID','Tool version','Absolute remote executable path']:['工具名称','工具 ID','工具版本','远端程序绝对路径'];
+  await page.locator('nav').getByTestId('navigate-compute-resources').filter({visible:true}).click();
   await page.getByTestId('resource-configure-tools').click();
   const panel=page.getByRole('dialog',{name:language==='en'?'Set up resource tools':'配置资源工具',exact:true});
   await openManualForm(panel,labels);
@@ -85,8 +91,8 @@ export async function frontendManagedToolCases({check,out}){
   assert.equal(operations.length,1);
   const {method,data}=operations[0];assert.equal(method,'tools.resource.plan');
   assert.equal(data.resource_id,'ssh:tool-check-profile');assert.equal(data.profile_version,7);assert.equal(data.route,'custom');
-  const {project_id,cluster_id,environment_id,queue_target_id}=resourceTestTarget;
-  assert.deepEqual([data.project_id,data.cluster_id,data.environment_id,data.queue_target_id],[project_id,cluster_id,environment_id,queue_target_id]);
+  const {cluster_id,environment_id,queue_target_id}=resourceTestTarget;
+  assert.deepEqual([data.project_id,data.cluster_id,data.environment_id,data.queue_target_id],[undefined,cluster_id,environment_id,queue_target_id]);
   assert.deepEqual(JSON.parse(JSON.stringify(data.manifest)),{...resourceTestManifest,argv:['{output:summary}'],outputs:{summary:{filename:'summary.txt',format:'text'}},dependencies:['fixture']});
  });
 
@@ -136,8 +142,8 @@ export async function frontendManagedToolCases({check,out}){
    assert.equal(await primary.getAttribute('data-testid'),'resource-tool-start');
    const [call,...extra]=await planCalls(page);
    assert.deepEqual(extra,[]);assert.equal(call.method,'tools.resource.plan');
-   const {project_id,cluster_id,environment_id,queue_target_id}=resourceTestTarget;
-   assert.deepEqual([call.data.resource_id,call.data.profile_version,call.data.project_id,call.data.cluster_id,call.data.environment_id,call.data.queue_target_id],['ssh:tool-check-profile',7,project_id,cluster_id,environment_id,queue_target_id]);
+   const {cluster_id,environment_id,queue_target_id}=resourceTestTarget;
+   assert.deepEqual([call.data.resource_id,call.data.profile_version,call.data.project_id,call.data.cluster_id,call.data.environment_id,call.data.queue_target_id],['ssh:tool-check-profile',7,undefined,cluster_id,environment_id,queue_target_id]);
    assert.deepEqual(call.data.manifest,{...resourceTestManifest,argv,
     inputs:{settings:{filename:'settings.ini',format:'text'},seed:{filename:'seed.xyz',format:'xyz'}},
     outputs:{summary:{filename:'summary.txt',format:'text'}},
@@ -201,7 +207,7 @@ export async function frontendManagedToolCases({check,out}){
     'ssh:second:8':[{...target,environment_id:'second-v8'}]
    };
    const f=window.__test.resourceOwners={destinations,calls:[],latest:{},gates:{},waiting:{}};
-   f.open=(resourceId,profileVersion,options={})=>window.testRoot.render(window.React.createElement(Component,{resourceId,profileVersion,resourceName:'Same-name fixture',onClose(){},...options}));
+   f.open=(resourceId,profileVersion,options={})=>window.testRoot.render(window.React.createElement(Component,{resourceId,profileVersion,resourceName:'Same-name fixture',conversationId:'codex:tool-check',onClose(){},...options}));
    f.notify=resource_id=>window.__test.events.forEach(listener=>listener({method:'studio/resourceToolSetupChanged',params:{resource_id}}));
    f.defer=(method,key,name)=>{f.gates[method+' '+key]=name;};
    window.studio.invoke=async(method,data)=>{
@@ -231,7 +237,7 @@ export async function frontendManagedToolCases({check,out}){
   await page.evaluate(()=>window.__test.resourceOwners.open('ssh:second',7));
   await openManualForm(panel,labels);
   await target.locator('option').filter({hasText:'second-v7-one'}).waitFor({state:'attached'});
-  await target.selectOption({label:'second-v7-one · slurm fixture · tool-check-project'});
+  await target.selectOption({label:'second-v7-one · slurm fixture'});
   await page.evaluate(()=>{
    const f=window.__test.resourceOwners;
    f.waiting.oldResourceList.reject(Error('Late failure from earlier resource'));
@@ -251,7 +257,7 @@ export async function frontendManagedToolCases({check,out}){
   assert.equal(await target.locator('option').filter({hasText:'second-v7-one'}).count(),0);
   assert.equal(await panel.getByRole('alert').count(),0);
   assert.equal(await panel.getByTestId('resource-tool-plan').isEnabled(),false);
-  await target.selectOption({label:'second-v7-two · slurm fixture · tool-check-project'});
+  await target.selectOption({label:'second-v7-two · slurm fixture'});
   await page.evaluate(()=>window.__test.resourceOwners.defer('tools.resource.plan','ssh:second:7','oldVersionPlan'));
   await panel.getByTestId('resource-tool-plan').click();await waiting('oldVersionPlan');
   await page.evaluate(()=>window.__test.resourceOwners.open('ssh:second',8));

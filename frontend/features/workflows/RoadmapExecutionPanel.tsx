@@ -82,7 +82,7 @@ function StepReceipt({id,node,onRun}:{id:string;node:RoadmapNodeReceipt;onRun:Pr
 export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connected,disabled,configured,onRun,focusKey,onConfigure,configureDisabled,nodes,environments,defaultEnvironment,projectId,cluster=false,toolSetupRevision,onMissingTool,onMissingToolQuestion}:Props){
  const [open,setOpen]=useState(false),[history,setHistory]=useState<RoadmapExecution[]|null>(null),[historyError,setHistoryError]=useState('');
  const queueScope=useMemo(()=>open&&cluster&&connected&&defaultEnvironment
-  ? {taskId,projectId,clusterId:defaultEnvironment} : null,[open,cluster,connected,taskId,projectId,defaultEnvironment]);
+  ? {taskId,clusterId:defaultEnvironment} : null,[open,cluster,connected,taskId,defaultEnvironment]);
  const [queueRead,setQueueRead]=useState<{scope:NonNullable<typeof queueScope>;options:{id:string;name:string}[];error?:string}|null>(null);
  const queue=queueRead?.scope===queueScope?queueRead:null;
  const [preview,setPreview]=useState<{scope:symbol;value:RoadmapPreview|RoadmapMissingTools}|null>(null);
@@ -111,15 +111,14 @@ export default function RoadmapExecutionPanel({taskId,onEvidence,revision,connec
  },[history,scope]);
  useEffect(()=>{
   if(!queueScope)return;
-  const {taskId,projectId,clusterId}=queueScope;
+  const {taskId,clusterId}=queueScope;
   let disposed=false;
   void deploymentApi.read(taskId).then(context=>{
    if(disposed||context.taskId!==taskId)return;
    const profile=context.clusters.find(item=>item.id===clusterId),targets=profile?.queue_targets;
-   const policy=context.projects.find(item=>item.id===projectId)?.policy.cluster_queue_policies?.[clusterId];
    if(!Array.isArray(targets))return;
-   const choices=projectId?(policy?.profile_version===profile?.version?policy?.new_submission_order.map(id=>targets.find(item=>item?.id===id)):[]):targets.filter(item=>item?.usage_class==='owned');
-   const options=(choices||[]).filter(item=>item?.enabled&&typeof item.queue==='string').map(item=>({id:item.id,name:item.queue}));
+   const options=targets.filter(item=>item?.enabled&&['owned','paid'].includes(item.usage_class)&&typeof item.queue==='string')
+    .map(item=>({id:item.id,name:item.usage_class==='paid'?item.queue+' · '+t('付费'):item.queue}));
    setQueueRead({scope:queueScope,options});
   },error=>{if(!disposed)setQueueRead({scope:queueScope,options:[],error:String(error?.message||error)});});
   return()=>{disposed=true;};

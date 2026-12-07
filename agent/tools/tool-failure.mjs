@@ -10,7 +10,7 @@ const managedRecovery=new Map([
  ['Invalid skill name',['invalid_input','Supply name as 1 to 64 lowercase ASCII letters, digits or hyphens, beginning with a letter. For writes, match the name in the SKILL.md front matter and supply body and expected_sha256. Use null to create a new skill.']],
  ['managed_compute_user_instruction_required',['resource_selection_required','Use a resource the user selected in the picker or directly named in this chat. If a picker is already open, wait for its answer. Report a project or login refusal only when its own receipt identifies that cause.']],
  ['managed_compute_resource_lease_required',['resource_lease_required','List the hosted resources and acquire the resource named in this chat with the required access. Then use the corresponding command tool, returned terminal or service. A workflow is optional.']],
- ['managed_compute_resource_project_changed',['resource_lease_project_changed','The existing conversation channel belongs to the earlier project context. Ask the user to release that conversation channel in Computing Resources, then reacquire the original resource for the selected project. Keep the saved SSH login and job service.']],
+ ['managed_compute_resource_project_changed',['resource_lease_project_changed','The existing conversation channel belongs to the earlier project context. Release the stale channel and reacquire the original resource in this conversation when the user delegates continued access. Keep the saved SSH login and job service.']],
  ['managed_compute_resource_unavailable',['connection_unconfirmed','Refresh the hosted resource list and check the original saved connection. Use its current verified resource ID and lease. A missing entry alone leaves the reason unconfirmed.']],
  ['ssh_authentication_unconfirmed',checkSshLogin],
  ['ssh_control_timeout',checkSshControl],
@@ -26,7 +26,7 @@ const managedRecovery=new Map([
  ['managed_compute_choice_changed',['resource_selection_required','Refresh the hosted resource list and confirm the changed candidate in this chat. Keep the current requested access and use the returned resource_id after the user chooses.']],
  ['managed_compute_choice_pending',['resource_selection_required','Wait for the open resource picker and follow its target_selected.retry when the user answers.']],
  ['managed_compute_choice_interrupted',['resource_selection_required','The resource picker was closed before an answer. Continue when the user resumes this request.']],
- ['managed_compute_project_required',['project_required','For a tracked worker job, select a project authorized on this original service. Queue inspection and authorized operations in the conversation terminal are available in ordinary chat.']],
+ ['managed_compute_project_required',['project_required','Check the execution scope on the service leased by this conversation. Use its reported resource, environment and limits.']],
  ['ssh_service_registration_required',['service_setup_required','Open the original resource settings and prepare its job service. Its authorized terminal can still be used.']],
  ['ssh_service_maintenance_required',['service_setup_required','Inspect the registered job service on the original resource. Updating it requires the explicit update action.']],
  ['managed_compute_worker_update_required',['capability_required','Inspect the original worker version and its advertised capabilities. Update through its resource settings to use this operation.']],
@@ -54,6 +54,9 @@ export function toolFailure(error,{dispatched=false,toolName}={}){
  else if(error?.terminalCleanup==='unconfirmed'||message==='ssh_command_outcome_unconfirmed')dispatched=true;
  const readOnly=error?.readOnlyOperation===true;
  const original=typeof error?.originalRunId==='string'?{run_id:error.originalRunId}:{};
+ if(typeof error?.originalSetupId==='string'&&typeof error.originalResourceId==='string'){
+  original.setup_id=error.originalSetupId;original.resource_id=error.originalResourceId;
+ }
  if(error?.workerFailure){
   const value=error.workerFailure;
   const observationFailed=readOnly&&value.operation_state==='unconfirmed';
@@ -93,6 +96,10 @@ export function toolFailure(error,{dispatched=false,toolName}={}){
    ?'Verify and reacquire the job service on the original resource, then reconcile the original operation by its identity before another write. The original action is not replayed.'
    :'Verify the job service on the original resource and reacquire access: service there before repeating the read.';
  }else if(dispatched&&!readOnly&&original.run_id)next_step='Read the status of the exact original run before another write.';
+ if(dispatched&&original.setup_id){
+  code='operation_unconfirmed';
+  next_step='Use read_resource_tool_setup on the original resource_id and setup_id to reconcile this test before another start.';
+ }
  return {content:[{type:'text',text:JSON.stringify({status:dispatched&&!readOnly?'unknown':code==='tool_error'?'failed':'blocked',code,message,next_step,...original,
   ...error?.projectObservationStage?{project_access_step:error.projectObservationStage}:{},
   ...error?.projectObservationHttpStatus?{project_access_http_status:error.projectObservationHttpStatus}:{},

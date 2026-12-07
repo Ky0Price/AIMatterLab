@@ -81,6 +81,17 @@ const sha='a'.repeat(64),file=(text='fixture A')=>({exists:true,base64:Buffer.fr
 function setup(override){return experienceHarness({component:'ClusterFiles',invoke:async(method,data)=>{const result=override?.(method,data);if(result!==undefined)return result;if(method==='worker.request')return file();if(method==='cluster.download')return {bytes:9,sha256:sha};throw Error('Unexpected fixture action');}});}
 const pathInput=h=>h.find(node=>node.type==='input');
 async function preview(h,path='a.xyz'){h.change(pathInput(h),path);h.button('浏览 / 预览').props.onClick();await h.flush();}
+test('ordinary conversation browses and downloads the exact registered SSH profile without a project',async()=>{
+ const h=setup((method)=>method==='conversation.clusterFiles.browse'?file():method==='conversation.clusterFiles.download'?{path:'fixture.xyz',bytes:9,sha256:sha}:undefined);
+ try{
+  h.render({projectId:undefined,conversationId:'codex:one',profileVersion:4,clusterId:'server'});
+  await preview(h);assert.match(h.text(),/fixture A/);
+  h.button('下载文件').props.onClick();await h.flush();
+  const target={cluster_id:'server',relative:'a.xyz',root_index:0,conversationId:'codex:one',profile_version:4};
+  assert.deepEqual(h.calls.map(c=>[c.method,c.data]),[['conversation.clusterFiles.browse',target],['conversation.clusterFiles.download',{...target,expected_sha256:sha}]]);
+  h.render({conversationId:'codex:two'});await h.flush();assert(!h.text().includes('fixture A'));assert.equal(h.calls.length,2);
+ }finally{h.unmount();}
+});
 for(const source of ['path','root','project','cluster','root-list','scope','connection'])test(source+' change hides remote preview/download and asks for an explicit new read',async()=>{
  const h=setup();try{await preview(h);assert.match(h.text(),/fixture A/);const calls=h.calls.length;
   if(source==='path')h.change(pathInput(h),'b.xyz');else if(source==='root'){h.change(h.find(n=>n.type==='select'),'1');assert.equal(pathInput(h).props.value,'');}else h.render(source==='project'?{projectId:'project-b'}:source==='cluster'?{clusterId:'cluster-b'}:source==='root-list'?{roots:['~/other']} :source==='scope'?{scope:'other-source'}:{enabled:false});

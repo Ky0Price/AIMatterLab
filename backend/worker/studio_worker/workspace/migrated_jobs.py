@@ -7,6 +7,9 @@ import stat
 from types import SimpleNamespace
 
 from studio_worker.compute.cluster import Clusters
+from studio_worker.infrastructure.upgrade_inventory import FINISHED
+from studio_worker.workspace.retired_programs import clean_retired_programs
+from studio_worker.workspace.service_retirement import clean_retired_registration
 from studio_worker.workspace.service_authority import (
     migrated_workspace_sources, migration_hash, owner_identity, read_private_authority,
     read_workspace_owner, verified_retired_service, verify_migration_database_fence,
@@ -35,6 +38,7 @@ class _SourceJobs(RunArtifactsMixin, RunInputsMixin):
         self.workspace = Path(record['workspace'])
         self.verify_owner = verify_owner
         self.current = current
+        self.cleanup_complete = False
         marker = read_private_authority(self.root / 'ssh-service.json')
         if verified_retired_service(self.root, marker) != record:
             raise PermissionError('Original job-service retirement cannot be verified')
@@ -104,6 +108,8 @@ class MigratedJobs:
                         alias = 'migrated-' + migration_hash([archive.source_id, kind, identifier])
                         self.index[alias] = (archive, kind, identifier)
             restore_workspace_configuration(current, record, self.sources)
+            for archive in self.sources:
+                self._clean_retired_source(archive)
         except BaseException:
             self.close()
             raise
@@ -177,7 +183,7 @@ class MigratedJobs:
                 if operation == 'status' and (kind, identifier) not in source.losses:
                     source.clusters.poll(identifier)
                     raw = source.raw(kind, identifier)
-                    self._archive_programs_when_idle(source)
+                    self._clean_retired_source(source)
                 return self.view(alias, source, kind, identifier, raw)
             if operation == 'input':
                 return source.clusters.input_file(identifier, data['name'])
@@ -195,22 +201,47 @@ class MigratedJobs:
         self.verify_owner()
         for source in self.sources:
             source.clusters.tick(eligible=lambda row: ('cluster-run', row['id']) not in source.losses)
-            self._archive_programs_when_idle(source)
+            self._clean_retired_source(source)
+
+    def _clean_retired_source(self, source):
+        with source.store.lock:
+            if source.cleanup_complete:
+                return
+            self.verify_owner()
+            try:
+                in_use = self._programs_in_use(source)
+            except (ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, OSError):
+                # An incomplete historical observation defers cleanup of this source only.
+                return
+            if in_use:
+                return
+            with source.store.database_access():
+                if not clean_retired_registration(source.root, self.record, source.store.db):
+                    return
+            try:
+                source.cleanup_complete = clean_retired_programs(source.root, self.record['token'])
+            except (OSError, ValueError):
+                # A later monitor tick retries cleanup while history remains available.
+                pass
 
     @staticmethod
-    def _archive_programs_when_idle(source):
-        if any(kind not in ('run','cluster-run') for kind, _ in source.losses):
-            return
-        if source.store.runs_by_status('queued','running','unknown','validating') or source.store.objects_by_status('cluster-run','queued','running','unknown','submitting'):
-            return
-        interrupted = source.store.runs_by_status('tracking_interrupted') + source.store.objects_by_status('cluster-run','tracking_interrupted')
-        if any(row.get('tracking', {}).get('lastStatus') not in ('succeeded','failed','cancelled') for row in interrupted):
-            return
-        live_cache, archive = source.root / 'runtimes', source.root / '.retired-runtimes'
-        if live_cache.is_dir() and not live_cache.is_symlink() and not os.path.lexists(archive):
-            # Prior job records, input snapshots and collected artifacts stay in
-            # their original directories. Archived program files leave the startup path.
-            os.rename(live_cache, archive)
+    def _programs_in_use(source):
+        if (source.store.runs_by_status('queued', 'running', 'unknown', 'validating') or
+                source.store.objects_by_status('cluster-run', 'queued', 'running', 'unknown', 'submitting')):
+            return True
+        for kind, identifier in source.losses:
+            row = source.store.run(identifier) if kind == 'run' else source.store.get(kind, identifier)
+            status = row.get('status')
+            if status == 'tracking_interrupted':
+                status = row.get('tracking', {}).get('lastStatus')
+            if status not in FINISHED[kind] or row.get('active'):
+                return True
+        for kind, finished in FINISHED.items():
+            interrupted = (source.store.runs_by_status('tracking_interrupted') if kind == 'run' else
+                           source.store.objects_by_status(kind, 'tracking_interrupted'))
+            if any(row.get('tracking', {}).get('lastStatus') not in finished for row in interrupted):
+                return True
+        return False
 
     def close(self):
         for source in self.sources:

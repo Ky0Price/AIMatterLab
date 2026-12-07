@@ -56,11 +56,12 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
     const history = catalog.get(HISTORY, key) || {provider:scope.provider,threadId:scope.threadId,profileIds:[]};
     if (!history.profileIds.includes(resource.profileId)) catalog.put(HISTORY, key, {...history,profileIds:[...history.profileIds,resource.profileId]});
   }
-  function recordRun({scope,sourceId,observedSourceId=sourceId,resourceId,kind,runId,observation,operation,observationStartedAt}) {
-    if (!scope?.provider || !scope.threadId || !scope.projectId || !sourceId || !runId || !['run','cluster-run'].includes(kind)) throw Error('managed_run_identity_invalid');
+  function recordRun({scope,sourceId,observedSourceId=sourceId,resourceId,kind,runId,workerProjectId,observation,operation,observationStartedAt}) {
+    if (!scope?.provider || !scope.threadId || !sourceId || !runId || !['run','cluster-run'].includes(kind)) throw Error('managed_run_identity_invalid');
     const id=runKey(scope,sourceId,runId), previous=catalog.get(RUNS,id);
-    if(previous&&previous.kind!==kind)throw Error('managed_run_identity_changed');
-    const row=previous??{provider:scope.provider,threadId:scope.threadId,taskId:scope.taskId??null,projectId:scope.projectId,sourceId,runId,kind};
+    if(!previous&&!workerProjectId&&!scope.projectId)throw Error('managed_run_identity_invalid');
+    if(previous&&(previous.kind!==kind||workerProjectId&&(previous.workerProjectId||previous.projectId)!==workerProjectId))throw Error('managed_run_identity_changed');
+    const row=previous??{provider:scope.provider,threadId:scope.threadId,taskId:scope.taskId??null,projectId:scope.projectId??null,...workerProjectId&&workerProjectId!==scope.projectId?{workerProjectId}:{},sourceId,runId,kind};
     if(observation?.id===runId&&observation.kind===kind&&typeof resourceId==='string'&&
        /^[a-z_]{1,64}$/.test(observation.status||'')&&Number.isSafeInteger(observationStartedAt)&&observationStartedAt>0&&
        observationStartedAt>(previous?.lastObservation?.startedAt||0)){
@@ -84,13 +85,16 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
     });
   }
   function modelObservations(scope,attempts=[]){
-    if(!scope.projectId)return [];
+    if(!scope.provider||!scope.threadId)return [];
     const prior=new Set(attempts.map(row=>runKey(row,row.sourceId,row.runId)));
     const candidates=attempts.some(row=>row.provider!==scope.provider||row.threadId!==scope.threadId)?catalog.list(RUNS):runsInConversation(scope);
     return candidates.filter(row=>row.lastObservation&&
      (sameRunScope(row,scope)||prior.has(runKey(row,row.sourceId,row.runId))))
       .sort((a,b)=>b.lastObservation.startedAt-a.lastObservation.startedAt)
       .slice(0,12).map(({runId,kind,sourceId,lastObservation:{startedAt,...observation}})=>({runId,kind,sourceId,...observation}));
+  }
+  function runProject(scope,sourceId,runId){
+    const row=catalog.get(RUNS,runKey(scope,sourceId,runId));return row?.workerProjectId||row?.projectId;
   }
   function runKind(scope,sourceId,runId) {
     return catalog.get(RUNS,runKey(scope,sourceId,runId))?.kind;
@@ -154,7 +158,7 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
         else if (item.status !== 'running' && run.status === 'queued') item.status='queued';
         else if (item.status === 'idle' && run.status === 'unknown') item.status='unknown';
       };
-      for (const link of linksBySource.get(source.id) ?? []) observe(row(link),link.runId,link.projectId,link.kind);
+      for (const link of linksBySource.get(source.id) ?? []) observe(row(link),link.runId,link.workerProjectId||link.projectId,link.kind);
       for (const task of tasksBySource.get(source.id) ?? []) {
         if (!task.provider || !task.threadId) continue;
         for (const artifact of task.artifacts || []) {
@@ -176,5 +180,5 @@ export function createConversationActivity({catalog,now=()=>Date.now()/1000}) {
     return {resources,conversations:[...conversations.values()],sources:sources.map(source=>({...source,name:styles.get(source.profileId)?.label||source.kind})),
       ...permitsRunConversation?{runConversations:runLinks}:{}};
   }
-  return {style,label:profileId=>catalog.get(STYLE,profileId)?.label,acquired,recordRun,runKind,runsFor,runConversations,nextObservationStartedAt,modelObservations,snapshot,forget(provider,threadId){catalog.remove(HISTORY,scopeKey(provider,threadId));}};
+  return {style,label:profileId=>catalog.get(STYLE,profileId)?.label,acquired,recordRun,runKind,runProject,runsFor,runConversations,nextObservationStartedAt,modelObservations,snapshot,forget(provider,threadId){catalog.remove(HISTORY,scopeKey(provider,threadId));}};
 }

@@ -74,6 +74,32 @@ function fixture({externalLease=false,catalogOverride}={}){
   hook:value=>{hook=value;},confirm:value=>{confirmHook=value;},owner:value=>{owner={...owner,...value};},target:value=>{target=value===null?null:{...target,...value};},advance:value=>{clock+=value;},expireScope:()=>{scopeAlive=false;},get ownerValue(){return clone(owner);},get targetValue(){return clone(target);}};
 }
 
+test('a new chat plans a CPU package check without a project selector and owns its draft after reopening',async()=>{
+ const f=fixture(),scopes=[];
+ f.owner({taskId:null,projectId:null,environmentId:null,inputRoot:null});f.target(null);
+ f.hook((method,route,args,next)=>{
+  if(method==='GET'&&route==='/api/environments')return [{id:'environment'}];
+  if(method==='POST'&&route==='/api/projects'){scopes.push(clone(args));return clone(args);}
+  return next();
+ });
+ const args={package_id:'atlas',package_version:V1,environment_id:'environment',request_id:'chat-package-check'};
+ const plan=await f.controller.plan(args);
+ assert.equal(plan.target.project_id,scopes[0].id);
+ assert.deepEqual(scopes[0].policy.engines,['installation.check']);
+ assert.deepEqual(scopes[0].policy.gpus,[]);
+ assert.equal(scopes[0].policy.max_seconds,30);
+ assert.equal((await f.restart().plan(args)).configuration_id,plan.configuration_id);
+ f.owner({threadId:'another-conversation'});
+ assert.deepEqual(f.controller.list({}),[]);
+ await assert.rejects(f.controller.status({configuration_id:plan.configuration_id}),/Unknown tool configuration/);
+ await assert.rejects(f.controller.plan({...args,project_id:scopes[0].id}),/differs from the current conversation/);
+ f.owner({threadId:'thread',projectId:'existing-limits'});
+ f.hook((method,route,args,next)=>method==='GET'&&route==='/api/projects'?[{id:'existing-limits'}]:next());
+ const bounded=await f.controller.plan({...args,request_id:'legacy-bounded-check'});
+ assert.equal(bounded.target.project_id,'existing-limits');
+ assert.equal(scopes.length,2);
+});
+
 test('typed plan, human confirmation, execution, observed tests, activation, binding and metadata-first resolution form one real controller chain',async()=>{
  const f=fixture(),plan=await f.plan();assert.equal(plan.status,'planned');assert.equal(f.confirmations.length,0);
  await assert.rejects(Promise.resolve().then(()=>f.controller.activate({...f.reviewed(plan),passed:true})),/Exact typed/);assert.equal(f.states.get(plan.configuration_id).status,'planned');
@@ -197,7 +223,7 @@ test('an injected provider lease works without a global worker provider-scope re
 });
 
 test('typed production route registrations preserve the execute event and expose no generic caller success controls',async()=>{
- const f=fixture(),handlers=new Map();registerToolConfigurationRoutes({handle:(name,handler)=>handlers.set(name,handler),controller:f.controller});assert.deepEqual([...handlers.keys()].sort(),['context','list','createProject','plan','status','activate','read','bind','grant','execute'].map(name=>'tools.configurations.'+name).sort());const plan=await handlers.get('tools.configurations.plan')({package_id:'atlas',package_version:V1,project_id:'compute-project',environment_id:'environment',request_id:'typed-route-request'});const event={sender:'typed-human'};await handlers.get('tools.configurations.execute')(f.reviewed(plan),event);assert.equal(f.confirmations[0].event,event);await assert.rejects(Promise.resolve().then(()=>handlers.get('tools.configurations.read')({configuration_id:plan.configuration_id,passed:true})),/Exact typed/);
+ const f=fixture(),handlers=new Map();registerToolConfigurationRoutes({handle:(name,handler)=>handlers.set(name,handler),controller:f.controller});assert.deepEqual([...handlers.keys()].sort(),['context','list','plan','status','activate','read','bind','grant','execute'].map(name=>'tools.configurations.'+name).sort());const plan=await handlers.get('tools.configurations.plan')({package_id:'atlas',package_version:V1,project_id:'compute-project',environment_id:'environment',request_id:'typed-route-request'});const event={sender:'typed-human'};await handlers.get('tools.configurations.execute')(f.reviewed(plan),event);assert.equal(f.confirmations[0].event,event);await assert.rejects(Promise.resolve().then(()=>handlers.get('tools.configurations.read')({configuration_id:plan.configuration_id,passed:true})),/Exact typed/);
 });
 
 test('configuration context is metadata only, exposes sharing separately and changes its opaque owner on actual scope changes',async()=>{
@@ -205,35 +231,6 @@ test('configuration context is metadata only, exposes sharing separately and cha
  f.target({environmentId:'new'});assert.notEqual(f.controller.context({}).owner_key,initial.owner_key);f.target({environmentId:'environment'});assert.equal(f.controller.context({}).owner_key,initial.owner_key);
  f.leaseMap.get('codex').epoch++;assert.notEqual(f.controller.context({}).owner_key,initial.owner_key);f.owner({threadId:null});const missing=f.controller.context({});assert.equal(missing.hasConversation,false);assert.equal(missing.owner_key,null);assert.equal(f.calls.length,0);
  assert.throws(()=>f.controller.context({provider:'qwen'}),/Exact typed/);
-});
-
-function projectApi(f,{environments=[{id:'environment'}],projects=[]}={}){
- let entries=projects;const requests=[];
- f.hook((method,route,value,next)=>{
-  if(route==='/api/environments'){assert.equal(method,'GET');return clone(environments);}
-  if(route==='/api/projects'&&method==='GET')return clone(entries);
-  if(route==='/api/tool-configuration/project/create'&&method==='POST'){assert.deepEqual(Object.keys(value).sort(),['environment_id','name','project_id']);const created={id:value.project_id,name:value.name,policy:{engines:['installation.check'],gpus:[0],max_seconds:30,max_concurrent:1,input_roots:['/worker/projects/'+value.project_id+'/inputs'],environments:[value.environment_id]}},existing=entries.find(item=>item.id===created.id);if(existing&&!equalProject(existing,created))throw Error('Existing project authorization is preserved');requests.push(clone(value));if(!existing)entries=[...entries,clone(created)];return clone(existing||created);}
-  return next();
- });
- return {requests,entries:()=>entries,replace:value=>{entries=value;}};
-}
-const equalProject=(left,right)=>JSON.stringify(left)===JSON.stringify(right);
-
-test('explicit configuration project creation grants only a new bounded CPU reference scope and never overwrites an old project',async()=>{
- const f=fixture(),old={id:'protected',name:'User project',policy:{engines:['gpumd.md'],environments:['private-env']}},service=projectApi(f,{projects:[old]}),request={environment_id:'environment',name:' Reference check ',request_id:'project-request-001'};
- const created=await f.controller.createProject(request);assert.match(created.id,/^tool-config-[0-9a-f]{24}$/);assert.equal(created.name,'Reference check');assert.deepEqual(created.policy,{engines:['installation.check'],gpus:[0],max_seconds:30,max_concurrent:1,input_roots:['/worker/projects/'+created.id+'/inputs'],environments:['environment']});assert.deepEqual(service.entries()[0],old);
- assert.deepEqual(await f.controller.createProject(request),created);assert.equal(service.requests.length,1);service.replace([old,{...created,policy:{...created.policy,engines:['gpumd.md']}}]);await assert.rejects(f.controller.createProject(request),/preserved/);assert.equal(service.requests.length,1);
-});
-
-test('project creation rejects unknown environments, invalid responses and typed privilege extensions before any create',async()=>{
- for(const mode of ['missing-env','invalid-projects','extra-policy']){const f=fixture(),service=projectApi(f,{environments:mode==='missing-env'?[]:[{id:'environment'}],projects:mode==='invalid-projects'?{}:[]}),request={environment_id:'environment',name:'CPU check',request_id:'project-request-001',...mode==='extra-policy'?{policy:{engines:['gpumd.md']}}:{}};await assert.rejects(f.controller.createProject(request),/unavailable|Invalid project|Exact typed/);assert.equal(service.requests.length,0);}
-});
-
-test('a scope change while reading configuration projects cannot dispatch a new authorization',async()=>{
- const f=fixture(),entered=deferred(),release=deferred();let created=0;f.hook(async(method,route,args,next)=>{
-  if(route==='/api/environments')return [{id:'environment'}];if(route==='/api/projects'&&method==='GET'){entered.resolve();await release.promise;return [];}
-  if(route==='/api/projects'&&method==='POST'){created++;return args;}return next();
- });const pending=f.controller.createProject({environment_id:'environment',name:'CPU check',request_id:'project-request-001'});await entered.promise;f.owner({threadId:'new-owner'});release.resolve();await assert.rejects(pending,/changed/);assert.equal(created,0);
 });
 
 test('an activation rejected before dispatch cannot seal guidance or manufacture a lost-reply intent',async()=>{
@@ -245,14 +242,6 @@ test('an activation rejected before dispatch cannot seal guidance or manufacture
  }
 });
 
-test('a project appearing after the GET snapshot reaches only the atomic create route and keeps its real authorization',async()=>{
- const f=fixture(),service=projectApi(f),request=f.worker.request;let protectedProject;
- f.worker.request=async(method,route,args)=>{
-  if(route==='/api/tool-configuration/project/create'){protectedProject={id:args.project_id,name:'Concurrent human project',policy:{engines:['gpumd.md'],environments:['environment'],gpus:[0],max_seconds:1000,max_concurrent:2,input_roots:['/private-inputs']}};service.replace([clone(protectedProject)]);}
-  return request(method,route,args);
- };
- await assert.rejects(f.controller.createProject({environment_id:'environment',name:'CPU check',request_id:'project-request-001'}),/preserved/);assert.deepEqual(service.entries(),[protectedProject]);assert.equal(service.requests.length,0);assert(!f.calls.some(call=>call.method==='POST'&&call.route==='/api/projects'));const call=f.calls.find(call=>call.route==='/api/tool-configuration/project/create');assert.deepEqual(Object.keys(call.args).sort(),['environment_id','name','project_id']);
-});
 
 test('SSH chat keeps local tool guidance sealed without asking the remote service for WSL configuration state',async()=>{
  const f=fixture();

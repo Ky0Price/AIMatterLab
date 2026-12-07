@@ -262,7 +262,17 @@ test('ACP reserves the session before asynchronous model choices so concurrent s
 
 test('ACP approves an exact registered MCP execution request and denies a forged native name',()=>{
  const {bridge}=historyBridge(),sent=[];bridge.process.stdin.write=text=>sent.push(JSON.parse(text));
- try{for(const name of ['submit_run','bash']){bridge.receive({id:name,method:'session/request_permission',params:{sessionId:'session',toolCall:{title:name,kind:'execute',_meta:{serverId:'gpusampling',toolName:name}},options:[{kind:'allow_once',optionId:'once'}]}});assert.equal(sent.at(-1).result.outcome.outcome,name==='submit_run'?'selected':'cancelled');}}finally{bridge.close();}
+ try{
+  for(const [serverId,name,expected] of [
+   ['gpusampling','submit_run','selected'],['gpusampling','list_resource_tools','selected'],
+   ['gpusampling','acquire_compute_resource','selected'],['gpusampling','start_resource_tool_setup','selected'],
+   ['gpusampling','read_project_skill','selected'],['gpusampling','review_conversation_title','selected'],
+   ['gpusampling','bash','cancelled'],['gpusampling','gpusampling__unknown','cancelled'],['other','gpusampling__list_resource_tools','cancelled']
+  ]){
+   bridge.receive({id:name,method:'session/request_permission',params:{sessionId:'session',toolCall:{title:name,kind:'execute',_meta:{serverId,toolName:name}},options:[{kind:'allow_once',optionId:'once'}]}});
+   assert.equal(sent.at(-1).result.outcome.outcome,expected);
+  }
+ }finally{bridge.close();}
 });
 
 

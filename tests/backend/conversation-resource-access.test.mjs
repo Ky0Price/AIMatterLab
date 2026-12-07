@@ -2,13 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createManagedComputeResources} from '../../backend/main/compute/managed-compute-resources.mjs';
+import {createConversationActivity} from '../../backend/main/compute/conversation-activity.mjs';
 import {managedProjectAccess} from '../../backend/main/compute/managed-project-access.mjs';
 import {resourceFingerprint} from '../../backend/main/compute/managed-compute-aliases.mjs';
+import {createQueueBilling,billingResource} from '../../backend/main/compute/queue-billing.mjs';
 import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools.mjs';
 import {toolFailure,toolValueResult} from '../../agent/tools/tool-failure.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
-function fixture(t,{serviceReady=true,selectionCatalog}={}) {
+function fixture(t,{serviceReady=true,selectionCatalog,resourceOptions,toolOptions}={}) {
  const profiles=new Map(),states=new Map(),shells=new Map(),store=new Map(),calls=[],shellRequests=[],cancelled=new Set(),control={};
  let generation=0;
  const access=managedProjectAccess({catalog:{get:(k,id)=>store.get(id),put:(k,id,row)=>store.set(id,row),list:()=>[...store.values()]}});
@@ -16,10 +18,12 @@ function fixture(t,{serviceReady=true,selectionCatalog}={}) {
   if(!serviceReady)throw Error('ssh_service_registration_required');
   const serviceGeneration='fixture-service-'+(++generation),cluster={id:'scheduler-'+resource.profileId,version:1,transport_kind:'ssh-service-local'};
   const binding={root:'/fixture/worker',hostIdentity:{hostname:'fixture.invalid',uid:1000,machineId:'fixture'}};
-  return {id:'source-'+resource.profileId,generation:serviceGeneration,binding,health:{},schedulerInspection:true,
+  return {id:'source-'+resource.profileId,generation:serviceGeneration,binding,health:{...control.health},schedulerInspection:true,
    async verify(){await control.verify?.(serviceGeneration);},
    async forward(method,target,body,mcp,timeout,check){
-    check?.();calls.push(target);
+    check?.(control.health);calls.push(target);
+    const overridden=await control.workerRoute?.(target,body,method);
+    if(overridden!==undefined)return {status:200,data:overridden};
     const workerProject=control.workerProjects?.[resource.profileId];
     if(target==='/api/projects')return control.projectCatalog?await control.projectCatalog(cluster):
      {status:200,data:workerProject?[{id:workerProject,policy:{clusters:[cluster.id]}}]:[]};
@@ -44,11 +48,11 @@ function fixture(t,{serviceReady=true,selectionCatalog}={}) {
    return shells.get(ref.leaseId);
   }}},
   profiles:{read:({id})=>profiles.get(id)},authorizeTerminal:access.terminalDecision,
-  services:{ssh:jobService,wsl:jobService}
+  services:{ssh:jobService,wsl:jobService},...resourceOptions
  });
  t.after(()=>manager.stop());
  const scope={provider:'deepseek',threadId:'chat',taskId:null,projectId:null,checkCurrent:()=>true};
- const gateway=createManagedComputeTools({resources:manager,assertWorkflow:()=>assert.fail('A chat attempted to create or require a workflow')});
+ const gateway=createManagedComputeTools({resources:manager,assertWorkflow:()=>assert.fail('A chat attempted to create or require a workflow'),...toolOptions});
  const speak=(text,owner=scope)=>manager.recordUserTurn({...owner,text,turnId:randomUUID()});
  async function host(id,name,hostname='fixture.invalid') {
   const profile={id,name,version:1,kind:'ssh',host:hostname,port:22,username:'fixture',ssh_client:'ssh'};
@@ -80,7 +84,7 @@ test('DeepSeek can inspect queues on the only hosted SSH target in an ordinary c
   assert.equal(lease.status,'acquired');assert(lease.terminal.sessionId);
   const probe=await f.gateway.call('inspect_compute_service',{resource_id,probe_scheduler:true},scope);
   assert.equal(probe.terminal_available,true);
-  assert.equal(probe.project_access,projectId?'project_missing':'no_project');
+  assert.equal(probe.project_access,projectId?'project_missing':'service_lease_required');
   assert.equal(probe.project_id,projectId??undefined);
   assert.equal(probe.scheduler.observations[0].queues[0].node_state,'idle');
   assert.deepEqual(probe.cluster_ids,[]);
@@ -104,7 +108,7 @@ test('inspect compute service reports project evidence separately from service a
   {reply:{status:200,data:{}},access:'unobserved',reason:'invalid_receipt',step:'project_catalog',httpStatus:200},
   {reply:Error('private forward detail'),access:'unobserved',reason:'request_failed',step:'project_catalog'},
   {reply:{status:200,data:[{id:'different-project',policy:{clusters:['scheduler-a']}}]},access:'project_missing'},
-  {reply:catalog(['scheduler-a'],true),access:'authoring_only'},
+  {reply:catalog(['scheduler-a'],true),access:'conversation'},
   {reply:catalog(['different-cluster']),access:'not_granted'},
   {reply:catalog(['scheduler-a']),clusterCatalog:{status:503},access:'unobserved',reason:'request_failed',step:'cluster_catalog',httpStatus:503},
   {reply:catalog(['scheduler-a']),clusterProfile:{status:404,data:{error:'private cluster detail'}},access:'unobserved',reason:'request_failed',step:'cluster_profile',httpStatus:404},
@@ -120,12 +124,169 @@ test('inspect compute service reports project evidence separately from service a
   assert.equal(probe.project_access_reason,reason);
   assert.equal(probe.project_access_step,step);
   assert.equal(probe.project_access_http_status,httpStatus);
-  assert.deepEqual(probe.cluster_ids,access==='authorized'?['scheduler-a']:[]);
+  assert.deepEqual(probe.cluster_ids,['authorized','conversation'].includes(access)?['scheduler-a']:[]);
   assert.equal(probe.scheduler.observations[0].queues[0].node_state,'idle');
   assert.doesNotMatch(JSON.stringify(probe),/private/);
  }
  f.control.projectCatalog=()=>catalog(['scheduler-a'],true);
- await assert.rejects(f.manager.resolveService(scope,resource_id),/project_grant_required/);
+ assert.deepEqual((await f.manager.resolveService(scope,resource_id)).clusterIds,['scheduler-a']);
+});
+
+test('a chat uses an acquired service for one independently prepared job and keeps its worker identity across retries and other conversations',async t=>{
+ const runs=new Map(),projects=new Map(),index=new Map();
+ const activity=createConversationActivity({catalog:{get:(kind,id)=>index.get(kind+id),put:(kind,id,value)=>index.set(kind+id,value),list:()=>[...index.values()]}});
+ const runProject=(scope,{sourceId,runId})=>activity.runProject(scope,sourceId,runId);
+ const f=fixture(t,{resourceOptions:{authorizeRun:(scope,ref)=>!!runProject(scope,ref),runProject,authorizeRunAction:()=>true},
+  toolOptions:{assertRunIntent:()=>true,assertRunSource:({scope,...ref})=>runProject(scope,ref)?'cluster-run':null,
+   runProject:({scope,...ref})=>runProject(scope,ref),onRunObserved:activity.recordRun}});
+ f.control.health={managed_submit_monitor_schema:1,managed_run_action_schema:1,run_action_revision_schema:1};
+ const resource_id=await f.host('a','示例甲');
+ const scope=f.scope,spec={engine:'gpumd.md',cluster_id:'scheduler-a',inputs:{},resources:{cpus:1},max_seconds:20,idempotency_key:'first'};
+ let monitor,submissions=0;
+ f.control.workerRoute=(route,body,method)=>{
+  if(route==='/api/projects'&&method==='POST'){
+   if(projects.has(body.id)&&JSON.stringify(projects.get(body.id))!==JSON.stringify(body))throw Error('The original conversation deployment scope is immutable');
+   projects.set(body.id,body);return {...body,revision:0};
+  }
+  if(route==='/api/cluster/prepare'){
+   const {project_id,idempotency_key}=body.spec;
+   assert(projects.has(project_id));
+   const id=idempotency_key.slice(0,24);
+   if(!runs.has(id))runs.set(id,{id,kind:'cluster-run',cluster_id:spec.cluster_id,project_id,status:'draft'});
+   return runs.get(id);
+  }
+  if(route==='/api/cluster/validate')return Object.assign(runs.get(body.run_id),{status:'ready'});
+  if(route==='/api/cluster/submit'){submissions++;monitor=body.managed_monitor;return Object.assign(runs.get(body.run_id),{job_id:'39',status:'queued'});}
+  if(route==='/api/cluster/status'||route==='/api/cluster/observation')return runs.get(body.run_id);
+  if(route==='/api/cluster/cancel')return Object.assign(runs.get(body.run_id),{cancel_requested:true});
+  if(route==='/api/cluster/log')return {text:'observed'};
+ };
+ f.speak('在示例甲提交独立作业');await f.gateway.call('acquire_compute_resource',{resource_id,access:'service'},scope);
+ const prepare=()=>f.gateway.call('prepare_compute_run',{resource_id,kind:'cluster-run',spec},scope);
+ const first=await prepare();assert.deepEqual(await prepare(),first);
+ await assert.rejects(f.gateway.call('prepare_compute_run',{resource_id,kind:'cluster-run',spec:{...spec,max_seconds:21}},scope),/immutable/);
+ assert.equal(runs.size,1);
+ assert.equal(projects.size,1);const [project]=projects.values();
+ assert.deepEqual(project.policy.clusters,['scheduler-a']);assert.deepEqual(project.policy.engines,['gpumd.md']);
+ assert.equal(project.policy.max_seconds,spec.max_seconds);assert.equal(project.conversation_scope.resourceId,resource_id);
+ const ref={resource_id,run_id:first.id};
+ assert.equal((await f.gateway.call('validate_compute_run',ref,scope)).status,'ready');
+ assert.equal((await f.gateway.call('submit_compute_run',ref,scope)).job_id,'39');
+ assert.equal(submissions,1);assert.equal(monitor.scope.projectId,project.id);assert.equal(monitor.scope.threadId,scope.threadId);
+ assert.equal((await f.gateway.call('read_compute_run_status',ref,scope)).status,'queued');
+ assert.deepEqual(await f.gateway.call('read_compute_run_log',{...ref,name:'console.log'},scope),{text:'observed'});
+ const foreign={...scope,threadId:'other-chat'};
+ f.speak('在示例甲查作业',foreign);await f.gateway.call('acquire_compute_resource',{resource_id,access:'service'},foreign);
+ await assert.rejects(f.gateway.call('read_compute_run_status',ref,foreign),/linked to this conversation/);
+ assert.equal((await f.gateway.call('cancel_compute_run',ref,scope)).cancel_requested,true);
+ await f.manager.release(scope,{resourceId:resource_id});
+ await assert.rejects(prepare(),/lease_required/);
+ assert.equal(submissions,1);
+});
+
+test('project-free paid execution accepts only an explicit target and unchanged user-reviewed terms and limits',async t=>{
+ const target={id:'paid-target',queue:'metered',account:'fixture-account',enabled:true,usage_class:'paid',engines:['gpumd.md'],
+  limits:{cpus:4,gpus:1,memory_mb:2048,max_seconds:300}};
+ const cluster={id:'scheduler-a',version:2,transport_kind:'ssh-service-local',queue_targets:[target]};
+ const reviews=[];let decision=false,onReview,run;
+ const f=fixture(t,{resourceOptions:{authorizeRun:()=>true,runProject:()=>run?.project_id,authorizeRunAction:()=>true,
+  requestPaidQueueApproval:async(_scope,details)=>{reviews.push(details);await onReview?.();return decision;}},
+  toolOptions:{schedules:{},runProject:()=>run?.project_id,assertRunSource:()=> 'cluster-run',assertRunIntent:()=>true}});
+ f.control.health={managed_submit_monitor_schema:1};
+ const resource_id=await f.host('a','示例甲'),writes=[],binding={root:'/fixture/worker',hostname:'fixture.invalid',uid:1000,machineId:'fixture'};
+ f.control.workerRoute=(route,data,method)=>{
+  if(route==='/api/clusters')return [structuredClone(cluster)];
+  if(route==='/api/cluster/profile')return {...structuredClone(cluster),service_binding:binding};
+  if(route==='/api/projects'&&method==='POST'){writes.push(data);return {...data,revision:0};}
+  if(route==='/api/cluster/prepare')return run={...data.spec,id:'run',status:'ready',queue_profile_version:cluster.version,
+   queue_target_snapshot:structuredClone(target),queue_policy_snapshot:writes.at(-1).policy.cluster_queue_policies[cluster.id]};
+  if(route==='/api/cluster/observation')return {...run};
+  if(route==='/api/cluster/submit')return Object.assign(run,{status:'queued',job_id:'71'});
+ };
+ const scope=f.scope,spec={engine:'gpumd.md',cluster_id:cluster.id,inputs:{},max_seconds:20,idempotency_key:'paid-1',
+  resources:{cpus:2,gpus:0,memory_mb:512}};
+ const prepare=()=>f.gateway.call('prepare_compute_run',{resource_id,kind:'cluster-run',spec},scope);
+ f.speak('在示例甲提交独立作业');await f.gateway.call('acquire_compute_resource',{resource_id,access:'service'},scope);
+ await assert.rejects(prepare(),/已授权队列环境/);
+ spec.resources.queue_target_id=target.id;
+ await assert.rejects(prepare(),/declined/);
+ assert.equal(reviews.length,1);
+ assert.deepEqual(reviews[0].estimate.unknowns,['rate','expected_seconds']);
+ spec.paid_conditions='Fixture account will pay the specified allocation';
+ await assert.rejects(prepare(),/declined/);assert.deepEqual(writes,[]);
+ assert.equal(reviews[0].account,'fixture-account');assert.equal(reviews[0].limits.max_seconds,20);
+ decision=true;onReview=()=>cluster.version++;
+ await assert.rejects(prepare(),/configuration changed/);assert.deepEqual(writes,[]);
+ onReview=()=>f.manager.release(scope,{resourceId:resource_id});
+ await assert.rejects(prepare(),/lease_required/);assert.deepEqual(writes,[]);
+ onReview=null;await f.gateway.call('acquire_compute_resource',{resource_id,access:'service'},scope);
+ assert.equal((await prepare()).id,'run');
+ assert.deepEqual(writes[0].policy.cluster_queue_policies[cluster.id].paid.limits,{cpus:2,gpus:0,memory_mb:512,max_seconds:20});
+ assert.deepEqual(writes[0].policy.cluster_queue_policies[cluster.id].allowed_target_ids,[target.id]);
+ await f.manager.release(scope,{resourceId:resource_id});
+ await f.gateway.call('acquire_compute_resource',{resource_id,access:'service'},scope);
+ const submit=()=>f.gateway.call('submit_compute_run',{resource_id,run_id:'run'},scope);
+ decision=false;await assert.rejects(submit(),/declined/);
+ assert.equal(f.calls.filter(call=>call.endsWith('/submit')).length,0);
+ decision=true;assert.equal((await submit()).job_id,'71');
+ assert.equal(f.calls.filter(call=>call.endsWith('/submit')).length,1);
+});
+test('the chat saves and corrects a queue rate and runtime; an authorized paid job prepares without inventing a user time limit',async t=>{
+ const realTarget={id:'paid-target',queue:'metered',account:'fixture-account',enabled:true,usage_class:'paid',engines:['gpumd.md'],
+  limits:{cpus:8,gpus:4,memory_mb:8192,max_seconds:28800}};
+ const profile={id:'scheduler-a',version:1,transport_kind:'ssh-service-local',queue_targets:[realTarget]};
+ const stored=[],asking=[],f=fixture(t,{resourceOptions:{requestPaidQueueApproval:async(_scope,details)=>{asking.push(details);return false;}}});
+ const resource_id=await f.host('a','示例甲'),scope=f.scope,base={resource_id,cluster_id:profile.id,queue_target_id:realTarget.id,software:'GPUMD',task_type:'md'};
+ f.control.workerRoute=(route,data,method)=>{
+  if(route==='/api/clusters')return [profile];
+  if(route==='/api/cluster/profile')return {...profile,service_binding:{root:'/fixture/worker',hostname:'fixture.invalid',uid:1000,machineId:'fixture'}};
+  if(route==='/api/projects'&&method==='POST')return {...data,revision:0};
+  if(route==='/api/cluster/prepare'){stored.push(data.spec);return {id:'fixture-run',project_id:data.spec.project_id,status:'draft'};}
+ };
+ f.speak('使用示例甲，检查队列');
+ await f.gateway.call('acquire_compute_resource',{resource_id,access:'service'},scope);
+ const read=()=>f.gateway.call('read_queue_billing',{...base,resources:{gpus:2}},scope);
+ assert.deepEqual((await read()).estimate.unknowns,['rate','expected_seconds']);
+ const quote='单价3元/GPU小时，平均耗时30分钟';f.speak(quote);
+ await f.gateway.call('record_queue_billing',{...base,source_text:quote,rate:{amount:3,currency:'CNY',unit:'gpu_hour'},expected_seconds:1800},scope);
+ assert.equal((await read()).estimate.amount,3);
+ f.speak('单价改为4元/GPU小时');
+ await f.gateway.call('record_queue_billing',{...base,source_text:'单价改为4元/GPU小时',rate:{amount:4,currency:'CNY',unit:'gpu_hour'}},scope);
+ assert.equal((await read()).estimate.amount,4);
+ const raw={engine:'gpumd.md',cluster_id:profile.id,billing_software:'GPUMD',billing_task_type:'md',resources:{queue_target_id:'paid-target',gpus:2},inputs:{},idempotency_key:'one'};
+ const prepare=()=>f.gateway.call('prepare_compute_run',{resource_id,kind:'cluster-run',spec:raw},scope);
+ f.speak('不计价格，直接提交');
+ const result=await prepare();assert.equal(asking.length,0);assert.equal(result.billing.estimate.amount,4);
+ assert.equal(result.billing.authorization.mode,'ignore_cost');assert.equal(result.billing.user_max_seconds,null);
+ assert.equal(result.billing.site_max_seconds,28800);assert.equal(stored[0].max_seconds,null);
+ f.speak('不计费用直接提交，最长运行2小时');raw.idempotency_key='two';
+ const limited=await prepare();assert.equal(limited.billing.user_max_seconds,7200);assert.equal(stored[1].max_seconds,7200);
+ const other={...scope,threadId:'another-chat'};f.speak('使用示例甲，检查队列',other);
+ await f.gateway.call('acquire_compute_resource',{resource_id,access:'service'},other);
+ assert.equal((await f.gateway.call('read_queue_billing',{...base,resources:{gpus:2}},other)).estimate.amount,4);
+ await assert.rejects(f.gateway.call('prepare_compute_run',{resource_id,kind:'cluster-run',spec:raw},other),/declined/);
+ assert.equal(asking.length,1);assert.equal(stored.length,2);
+});
+
+test('a delegated project-free wake uses an empty worker policy and loses access when the service lease ends',async t=>{
+ let project,saved;
+ const schedules={snapshot:()=>({sources:saved?[{id:saved.sourceId,schedules:[saved]}]:[]}),
+  upsert:(value,operation)=>operation.request('POST','/api/managed-schedules/upsert',value)};
+ const f=fixture(t,{toolOptions:{schedules,assertScheduleIntent:()=> 'wake-request'}});
+ f.control.health={managed_schedule_schema:1};
+ const resource_id=await f.host('a','示例甲');
+ f.control.workerRoute=(route,data,method)=>{
+  if(route==='/api/projects'&&method==='POST'){project=data;return {...project,revision:0};}
+  if(route==='/api/managed-schedules/upsert'){saved={...data,id:'wake',status:'scheduled'};return saved;}
+ };
+ f.speak('使用示例甲，定时提醒我检查作业');await f.gateway.call('acquire_compute_resource',{resource_id,access:'service'},f.scope);
+ const plan=await f.gateway.call('attach_task_schedule',{resource_id,kind:'wake_agent',wake_text:'查看进度',mutation_id:'wake1',interval_seconds:300,max_runs:2},f.scope);
+ assert.equal(plan.scope.projectId,project.id);
+ assert.deepEqual(project.policy.engines,[]);assert.deepEqual(project.policy.clusters,[]);assert.deepEqual(project.policy.environments,[]);
+ assert.equal((await f.gateway.call('list_task_schedules',{resource_id},f.scope)).schedules.length,1);
+ assert.equal(await f.manager.eligibleForWake(f.scope,'source-a'),true);
+ await f.manager.release(f.scope,{resourceId:resource_id});
+ assert.equal(await f.manager.eligibleForWake(f.scope,'source-a'),false);
 });
 
 test('checking a compute environment offers its sole candidate and a confirmed selection permits one terminal acquisition',async t=>{
@@ -346,10 +507,10 @@ test('a confirmed PTY failure advertises the same verified service and still req
  assert.equal(service.access,'service');assert.equal(Object.hasOwn(service,'terminal'),false);
  assert.deepEqual(f.shellRequests.map(row=>row.op),['open','close']);
  const probe=await f.gateway.call('inspect_compute_service',{resource_id,probe_scheduler:true},f.scope);
- assert.equal(probe.project_access,'no_project');assert.equal(probe.terminal_available,false);
+ assert.equal(probe.project_access,'conversation');assert.equal(probe.terminal_available,false);
  assert.equal(probe.scheduler.observations[0].queues[0].name,'fixture-only');
  assert.equal(f.calls.includes('/api/projects'),false);
- await assert.rejects(f.manager.resolveService(f.scope,resource_id),/project_grant_required/);
+ assert.deepEqual((await f.manager.resolveService(f.scope,resource_id)).clusterIds,['scheduler-a']);
  const foreign={...f.scope,provider:'codex'};
  await assert.rejects(f.gateway.call('inspect_compute_service',{resource_id,probe_scheduler:true},foreign),/resource_lease_required/);
  await assert.rejects(acquire({access:'service'}),/invalid_request/);
@@ -466,4 +627,28 @@ test('choice candidates follow the requested lane across SSH and WSL, including 
  assert.equal((await acquire(deniedTerminal.retry)).access,'service');
  assert.deepEqual((await f.manager.resolveService(scope,denied)).clusterIds,['scheduler-b']);
  assert.equal(f.shellRequests.length,0);
+});
+
+test('controller-attested aliases share price and runtime facts while grants follow the conversation and selected resource',async()=>{
+ const billing=createQueueBilling(),scope={provider:'codex',threadId:'owner'};
+ const host=id=>({root:'/work/'+id,hostIdentity:{machineId:id,uid:1000}});
+ const context=(id,key)=>({resource_id:id,resource_key:billingResource(id,host(id),key),software:'science',task_type:'sample'});
+ const review={queue:'paid',profile_version:1,cluster_id:'scheduler',queue_target_id:'q-paid',engines:['science'],limits:{gpus:2}};
+ const controller='a'.repeat(64),first=context('login-one',controller),alias=context('login-two',controller);
+ const quote='单价2元/GPU小时，平均耗时30分钟';
+ billing.note({...scope,text:quote,turnId:'quote'});
+ billing.note({...scope,text:'用登录节点一',turnId:'target'});
+ billing.record(scope,first,review,{source_text:quote,rate:{amount:2,currency:'CNY',unit:'gpu_hour'},expected_seconds:1800});
+ const no=async()=>false;
+ billing.note({...scope,text:'本会话可以使用付费队列',turnId:'standing'});
+ const before=await billing.authorize(scope,first,review,'job1',no);
+ assert.equal(before.estimate.amount,2);
+ assert.equal(billing.facts(scope,alias,review).estimate.amount,2);
+ assert.equal(billing.facts(scope,context('other',undefined),review).rate,null);
+ assert.equal(billing.facts(scope,context('other','b'.repeat(64)),review).rate,null);
+ await assert.rejects(billing.authorize(scope,alias,review,'job2',no),/declined/);
+ await assert.rejects(billing.authorize({...scope,threadId:'other'},first,review,'job3',no),/declined/);
+ billing.note({...scope,text:'不要跑付费队列',turnId:'stop'});
+ assert.throws(before.assertCurrent,/withdrew/);
+ await assert.rejects(billing.authorize(scope,first,review,'job4',no),/withdrew/);
 });

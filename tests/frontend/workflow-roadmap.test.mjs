@@ -10,10 +10,12 @@ const {layoutRoadmap,layoutFrozenGroup,legacyRoadmap}=workflowExperienceEnvironm
 test('tool evidence distinguishes registered activation, native readiness and an observed failure of the same snapshot',()=>{
  const {stepEvidence,evidenceLabel}=workflowExperienceEnvironment().load('frontend/features/workflows/roadmap-tool-evidence.ts');
  const digest='a'.repeat(64),preview={snapshot_sha256:digest,snapshot:{task_id:'task',steps:[
-  {id:'native',entry:{kind:'native_adapter'}},{id:'tested',entry:{kind:'resource_tool',activation_id:'activation'}}]}};
+  {id:'native',entry:{kind:'native_adapter'}},{id:'tested',entry:{kind:'resource_tool',activation_id:'activation',tested_here:true}},
+  {id:'otherQueue',entry:{kind:'resource_tool',activation_id:'activation',tested_here:false}}]}};
  const failed={id:'run',task_id:'task',snapshot_sha256:digest,nodes:{native:{status:'failed',reason:'loader unavailable'}}};
  const independent=stepEvidence(preview,[{...failed,snapshot_sha256:'b'.repeat(64)}]);
  assert.equal(evidenceLabel(independent.native),'可派发 · 待检查');assert.equal(evidenceLabel(independent.tested),'已实测 · 可派发');
+ assert.equal(evidenceLabel(independent.otherQueue),'可派发 · 待检查');
  const actual=stepEvidence(preview,[failed]);assert.equal(actual.native.status,'unchecked');assert.equal(actual.native.reason,'loader unavailable');
  assert.equal(actual.tested.activation,'activation');
  assert.deepEqual(stepEvidence({task_id:'task',missing_tools:[],verified_steps:[{step_id:'invalid',verification_sha256:'unverified'}]}),{});

@@ -64,17 +64,17 @@ function assemble(form:Form):ResourceToolManifest{
 }
 
 type SelectedSource=ResourceToolSourcePick;
-export type ResourceToolDiscussion={route:ResourceToolRoute;tool?:string;directory?:string;candidate?:{path:string;sha256:string};target?:ResourceToolTarget;description?:string;source?:Omit<SelectedSource,'local_source'>;setupIds:string[]};
-type Props={temporary?:{description:string;projectId:string;clusterId:string};onBindTemporary?:(tool:string)=>Promise<void>;resourceId:string;profileVersion:number;resourceName:string;initialRoute?:ResourceToolRoute;missingTool?:string;newPlanAfter?:string[];suspended?:boolean;onDiscuss?:(scope:ResourceToolDiscussion)=>void;onConfigureTarget?:(kind:'scheduler'|'project')=>void;onClose:()=>void;onRoute?:(route:ResourceToolRoute)=>void};
+export type ResourceToolDiscussion={route:ResourceToolRoute;tool?:string;directory?:string;candidate?:{path:string;sha256:string};target?:ResourceToolTarget;paidConditions?:string;description?:string;source?:Omit<SelectedSource,'local_source'>;setupIds:string[]};
+type Props={temporary?:{description:string;projectId?:string;clusterId:string};onBindTemporary?:(tool:string)=>Promise<void>;resourceId:string;profileVersion:number;resourceName:string;initialRoute?:ResourceToolRoute;missingTool?:string;newPlanAfter?:string[];suspended?:boolean;onDiscuss?:(scope:ResourceToolDiscussion)=>void;onConfigureTarget?:()=>void;conversationId?:string;onClose:()=>void;onRoute?:(route:ResourceToolRoute)=>void};
 type SetupLifetime={busy:boolean;actionVersion:number;listRequest:symbol|null;refreshAfterAction:boolean;suspended:boolean};
 export default function ResourceToolSetup(props:Props){
  // Drafts, file selections and receipts belong to one saved resource version.
- return <ResourceToolSetupPanel key={JSON.stringify([props.resourceId,props.profileVersion])} {...props}/>;
+ return <ResourceToolSetupPanel key={JSON.stringify([props.resourceId,props.profileVersion,props.conversationId])} {...props}/>;
 }
-function ResourceToolSetupPanel({temporary,onBindTemporary,resourceId,profileVersion,resourceName,initialRoute,missingTool,newPlanAfter,suspended=false,onDiscuss,onConfigureTarget,onClose,onRoute}:Props){
+function ResourceToolSetupPanel({conversationId,temporary,onBindTemporary,resourceId,profileVersion,resourceName,initialRoute,missingTool,newPlanAfter,suspended=false,onDiscuss,onConfigureTarget,onClose,onRoute}:Props){
  const [manualExpanded,setManualExpanded]=useState(false);
  const [route,setRoute]=useState(initialRoute),[form,setForm]=useState(()=>startForm(initialRoute||'fresh',missingTool));
- const [library,setLibrary]=useState<ResourceToolLibrary|null>(null),[selected,setSelected]=useState(''),[target,setTarget]=useState('');
+ const [library,setLibrary]=useState<ResourceToolLibrary|null>(null),[selected,setSelected]=useState(''),[target,setTarget]=useState(''),[paidConditions,setPaidConditions]=useState('');
  const [directory,setDirectory]=useState(''),[discovery,setDiscovery]=useState<ResourceToolDiscovery|null>(null),[candidateId,setCandidateId]=useState(''),[remote,setRemote]=useState('');
  const [description,setDescription]=useState('');
  const [localSource,setLocalSource]=useState<SelectedSource|null>(null),[manual,setManual]=useState<SelectedSource|null>(null);
@@ -83,9 +83,11 @@ function ResourceToolSetupPanel({temporary,onBindTemporary,resourceId,profileVer
  const pending=action||(reading?'正在读取资源工具…':'');
  const lifetime=useRef<SetupLifetime|null>(null),planIdentity=useRef<{stamp:string;id:string}|null>(null);
  const selectedOwner=useRef(''),reviewedPlan=useRef<string[]|undefined>(undefined);
- const setups=(library?.setups||[]).filter(row=>!temporary||row.target.project_id===temporary.projectId&&row.target.cluster_id===temporary.clusterId&&row.manifest.description===temporary.description);
+ const setups=(library?.setups||[]).filter(row=>!temporary||(!temporary.projectId||row.target.project_id===temporary.projectId)&&row.target.cluster_id===temporary.clusterId&&row.manifest.description===temporary.description);
+ const summaries=temporary?[]:library?.summaries||[];
+ const installations=temporary?[]:library?.installations??[];
  const receipt=setups.find(row=>row.id===selected),candidate=discovery?.candidates.find(row=>row.id===candidateId);
- const targets=(library?.targets||[]).filter(item=>!temporary||item.project_id===temporary.projectId&&item.cluster_id===temporary.clusterId),picked=target?targets.find(item=>targetKey(item)===target):targets.length===1?targets[0]:undefined;
+ const targets=(library?.targets||[]).filter(item=>!temporary||(!temporary.projectId||item.project_id===temporary.projectId)&&item.cluster_id===temporary.clusterId),picked=target?targets.find(item=>targetKey(item)===target):targets.length===1&&targets[0].usage_class!=='paid'?targets[0]:undefined;
  const base={resource_id:resourceId,profile_version:profileVersion};
  const selectSetup=useCallback((id:string)=>{selectedOwner.current=id;setSelected(id);},[]);
  const updateLibrary=useCallback(async(showProgress=false)=>{
@@ -96,7 +98,7 @@ function ResourceToolSetupPanel({temporary,onBindTemporary,resourceId,profileVer
   const current=()=>lifetime.current===owner&&owner.listRequest===read;
   if(showProgress){setReading(true);setError('');}
   try{
-   const result=await request('tools.resource.list',{resource_id:resourceId,profile_version:profileVersion});
+   const result=await request('tools.resource.list',{resource_id:resourceId,profile_version:profileVersion,...temporary?.projectId?{project_id:temporary.projectId}:{}});
    if(!current())return;
    if(result.setups.some(row=>row.resource_id!==resourceId))throw Error(t('配置回执与当前资源不一致。'));
    setLibrary(previous=>{
@@ -105,7 +107,7 @@ function ResourceToolSetupPanel({temporary,onBindTemporary,resourceId,profileVer
    });
   }catch(error){if(current())setError(errorText(error));}
   finally{if(current()){owner.listRequest=null;setReading(false);}}
- },[resourceId,profileVersion]);
+ },[resourceId,profileVersion,temporary]);
  const accept=useCallback((row:ResourceToolSetup)=>{
   if(row.resource_id!==resourceId)throw Error(t('配置回执与当前资源不一致。'));
   setLibrary(previous=>({...previous,targets:previous?.targets||[],setups:[latestReceipt(previous?.setups.find(old=>old.id===row.id),row),...(previous?.setups||[]).filter(old=>old.id!==row.id)]}));
@@ -198,14 +200,14 @@ function ResourceToolSetupPanel({temporary,onBindTemporary,resourceId,profileVer
   if(!onDiscuss||!route)return;
   const source=localSource&&{kind:localSource.kind,name:localSource.name,size:localSource.size,sha256:localSource.sha256,text:localSource.text,truncated:localSource.truncated};
   const notes=[description.trim(),manual?`${t('本机手册')} · ${manual.name} · SHA-256 ${manual.sha256}${manual.text?`\n${manual.text}`:''}`:null].filter(Boolean).join('\n\n');
-  onDiscuss({route,tool:missingTool||form.name.trim()||undefined,directory:directory.trim()||undefined,candidate:candidate?{path:candidate.path,sha256:candidate.sha256}:undefined,target:picked,description:notes||undefined,source:source||undefined,setupIds:setups.map(row=>row.id)});
+  onDiscuss({route,tool:missingTool||form.name.trim()||undefined,directory:directory.trim()||undefined,candidate:candidate?{path:candidate.path,sha256:candidate.sha256}:undefined,target:picked,paidConditions:picked?.usage_class==='paid'?paidConditions.trim()||undefined:undefined,description:notes||undefined,source:source||undefined,setupIds:setups.map(row=>row.id)});
  }
  async function plan(current:()=>boolean){
-  if(!route||!picked)return;
+  if(!conversationId||!route||!picked)return;
   const manifest=assemble(form),source=manifest.source;
   if(temporary)manifest.description=temporary.description;
   const selectedSource=localSource?.local_source&&(source.kind==='binary'||source.kind==='archive')&&source.sha256===localSource.sha256&&source.filename===localSource.name?localSource.local_source:null;
-  const args={...base,route,manifest,project_id:picked.project_id,environment_id:picked.environment_id,cluster_id:picked.cluster_id,...picked.queue_target_id?{queue_target_id:picked.queue_target_id}:{},...candidate?{candidate:{path:candidate.path,sha256:candidate.sha256}}:{},...form.priorRun.trim()?{prior_run_id:form.priorRun.trim()}:{},...selectedSource?{local_source:selectedSource}:{} };
+  const args={...base,route,manifest,...temporary?.projectId?{project_id:temporary.projectId}:{},environment_id:picked.environment_id,cluster_id:picked.cluster_id,...picked.usage_class==='paid'&&paidConditions.trim()?{paid_conditions:paidConditions.trim()}:{},...picked.queue_target_id?{queue_target_id:picked.queue_target_id}:{},...candidate?{candidate:{path:candidate.path,sha256:candidate.sha256}}:{},...form.priorRun.trim()?{prior_run_id:form.priorRun.trim()}:{},...selectedSource?{local_source:selectedSource}:{} };
   const stamp=JSON.stringify(args);
   if(planIdentity.current?.stamp!==stamp)planIdentity.current={stamp,id:crypto.randomUUID()};
   const row=await request('tools.resource.plan',{...args,request_id:planIdentity.current.id});
@@ -228,11 +230,16 @@ function ResourceToolSetupPanel({temporary,onBindTemporary,resourceId,profileVer
   <div className="resource-tool-routes" role="group" aria-label={t('工具接入方式')}>
    {routes.map(([key,Icon])=><Button type="button" data-control="choice" aria-pressed={!receipt&&route===key} disabled={!!pending} data-testid={'resource-tool-'+key} key={key} onClick={()=>switchRoute(key)}><Icon size={17}/><span><strong>{t(routeLabels[key])}</strong><small>{t(routeDetails[key])}</small></span></Button>)}
   </div>
-  {setups.length>0&&<Disclosure open={!route&&!receipt} summary={<>{t('此资源的工具与配置记录')}</>}><ul className="resource-tool-list">{setups.map(row=><li key={row.id}>
-   <button type="button" data-control="row" aria-current={receipt?.id===row.id||undefined} className="text-button" disabled={!!pending} onClick={()=>{selectSetup(row.id);setRoute(row.route);setError('');}}>{row.manifest.name} · {row.manifest.version}</button><span>{t(statuses[row.status])}</span></li>)}</ul></Disclosure>}
+  {installations.length>0&&<Disclosure open={!route&&!receipt} summary={t('此集群已安装的工具')}>
+   <ul className="resource-tool-list">{installations.map(item=><li key={item.activation_id} data-testid="cluster-installed-tool">
+    <span>{item.name} · {item.version}</span>
+    <small>{item.engine} · {t('最小测试环境')} {item.target.environment_id} · {item.target.queue}</small>
+   </li>)}</ul>
+  </Disclosure>}
+  {(setups.length>0||summaries.length>0)&&<Disclosure open={!route&&!receipt} summary={<>{t('此资源的工具与配置记录')}</>}><ul className="resource-tool-list">{setups.map(row=><li key={row.id}>
+   <button type="button" data-control="row" aria-current={receipt?.id===row.id||undefined} className="text-button" disabled={!!pending} onClick={()=>{selectSetup(row.id);setRoute(row.route);setError('');}}>{row.manifest.name} · {row.manifest.version}</button><span>{t(statuses[row.status])}</span></li>)}{summaries.map((row,index)=><li key={'summary-'+index} data-testid="resource-tool-summary"><span>{row.name} · {row.version}</span><span>{t(statuses[row.status])}</span></li>)}</ul></Disclosure>}
   {route&&!receipt&&<>
-   {!targets.length&&library&&<EmptyState title={t('没有可用的测试目标')} body={t('没有可用的测试目标。请先在该资源登记调度器、计算环境和项目授权。')} action={onConfigureTarget&&<Button data-testid="resource-tool-configure-scheduler" type="button" disabled={!!pending} onClick={()=>onConfigureTarget('scheduler')}>{t('打开此资源的调度器设置')}</Button>}/>}
-   {!targets.length&&library&&onConfigureTarget&&<Button data-testid="resource-tool-configure-project" type="button" disabled={!!pending} onClick={()=>onConfigureTarget('project')}>{t('设置项目授权')}</Button>}
+   {!targets.length&&library&&<EmptyState title={t('没有可用的测试目标')} body={t('请核对该资源已登记的调度器、测试队列和计算环境。')} action={onConfigureTarget&&<Button data-testid="resource-tool-configure-scheduler" type="button" disabled={!!pending} onClick={onConfigureTarget}>{t('打开此资源的调度器设置')}</Button>}/>}
    {route==='existing'&&<section className="resource-tool-discovery" data-guide-target="resource-tool-discover" aria-label={t('查找已有脚本')}>
     <label>{t('远端脚本目录')}<input data-testid="resource-tool-scan-path" value={directory} onChange={event=>{setDirectory(event.currentTarget.value);setDiscovery(null);setCandidateId('');}} disabled={!!pending}/></label>
     <Button type="button" data-testid="resource-tool-scan" loading={action==='正在只读扫描…'} disabled={!!pending&&action!=='正在只读扫描…'||!directory.trim()} onClick={()=>void act('正在只读扫描…',discover)}><FolderSearch size={16}/>{t('扫描脚本')}</Button>
@@ -246,9 +253,10 @@ function ResourceToolSetupPanel({temporary,onBindTemporary,resourceId,profileVer
      {candidateId&&<button type="button" className="text-button" onClick={()=>{setCandidateId('');setForm(startForm('existing',missingTool));}}>{t('跳过这个脚本')}</button>}
     </fieldset>}
    </section>}
-   {!!targets.length&&<label>{t('计算环境与测试队列')}<select value={picked?targetKey(picked):''} data-testid="resource-tool-target" onChange={event=>setTarget(event.currentTarget.value)} disabled={!!pending}>
-    <option value="">{t('请选择')}</option>{targets.map(value=><option key={targetKey(value)} value={targetKey(value)}>{value.environment_id} · {value.scheduler} {value.queue} · {value.project_id}</option>)}
+   {!!targets.length&&<label>{t('计算环境与测试队列')}<select value={picked?targetKey(picked):''} data-testid="resource-tool-target" onChange={event=>{setTarget(event.currentTarget.value);setPaidConditions('');}} disabled={!!pending}>
+    <option value="">{t('请选择')}</option>{targets.map(value=><option key={targetKey(value)} value={targetKey(value)}>{value.environment_id} · {value.scheduler} {value.queue}{value.usage_class==='paid'?' · '+t('付费'):''}</option>)}
    </select></label>}
+   {picked?.usage_class==='paid'&&<label>{t('本次付费说明（可选）')}<input data-testid="resource-tool-paid-conditions" maxLength={2048} disabled={!!pending} value={paidConditions} onChange={event=>setPaidConditions(event.target.value)}/></label>}
    {route==='custom'&&<div className="resource-tool-source-picker">
     <div className="button-row"><Button type="button"  data-testid="resource-tool-choose-program" disabled={!!pending} onClick={()=>void act('正在核对本机文件…',current=>chooseSource('program',current))}><FolderOpen size={16}/>{t('选择本机程序或脚本')}</Button>
      <Button type="button"  data-testid="resource-tool-choose-manual" disabled={!!pending} onClick={()=>void act('正在核对本机文件…',current=>chooseSource('manual',current))}><FileText size={16}/>{t('选择本机手册')}</Button></div>
@@ -280,7 +288,7 @@ function ResourceToolSetupPanel({temporary,onBindTemporary,resourceId,profileVer
      }}/>
     </fieldset>
     {route==='existing'&&field('priorRun','原测试运行 ID（如有）')}
-    <div className="button-row"><Button variant={picked?'primary':'secondary'} type="submit" data-testid="resource-tool-plan" disabled={!!pending||!picked}>{t('核对配置与最小测试')}</Button></div>
+    <div className="button-row"><Button variant={picked?'primary':'secondary'} type="submit" data-testid="resource-tool-plan" disabled={!!pending||!picked||!conversationId} disabledReason={!conversationId?t('请在对话中开始本次配置。'):undefined}>{t('核对配置与最小测试')}</Button></div>
    </form></Disclosure>
   </>}
   {receipt&&<section className="resource-tool-receipt" data-testid="resource-tool-receipt" data-guide-target="resource-tool-receipt">
@@ -314,7 +322,6 @@ function ResourceToolSetupPanel({temporary,onBindTemporary,resourceId,profileVer
    <div className="button-row">
     {receipt.status==='planned'&&<Button variant="primary" type="button"  data-testid="resource-tool-start" disabled={!!pending} onClick={()=>apply('start')}>{t(receipt.route==='fresh'?'确认安装并运行最小测试':'确认配置并核对最小测试')}</Button>}
     {receipt.status==='active'&&receipt.skill?.status!=='saved'&&<Button type="button"  data-testid="resource-tool-save-skill" disabled={!!pending} onClick={()=>apply('skill')}>{t('补写执行技能')}</Button>}
-    {receipt.status==='active'&&missingTool&&onConfigureTarget&&<Button type="button"  disabled={!!pending} onClick={()=>onConfigureTarget('project')}>{t('核对原流程的项目授权')}</Button>}
     {receipt.status==='active'&&receipt.activation_id&&receipt.test?.status==='passed'&&temporary&&onBindTemporary&&<Button type="button" disabled={!!pending} data-testid="resource-tool-bind-step" onClick={()=>void act('关联流程步骤',()=>onBindTemporary('private.'+receipt.manifest.id))}>{t('将已测试工具关联到此步骤')}</Button>}
     {receipt.status==='active'&&<Button type="button" disabled={!!pending} data-testid="resource-tool-return" onClick={onClose}>{t('返回原工作页')}</Button>}
     <Button type="button" data-testid="resource-tool-refresh" disabled={!!pending} onClick={()=>apply('status')}>

@@ -194,14 +194,22 @@ test('True control changes, unknown metadata, other engines and any previously s
 });
 
 
-test('Changing deployment directory can recover the proven legacy execution anchor without treating obsolete prepared inputs as current',async()=>{
+function checkLegacyAnchor(artifactProjectId){
+ return async()=>{
  const {TaskRecords}=await import("../../agent/sessions/task-records.mjs");const {saveDeployment}=await import("../../backend/main/workspace/task-deployment.mjs");
  const data=new Map(),catalog={get:(k,id)=>structuredClone(data.get(k+id)),put:(k,id,v)=>{data.set(k+id,structuredClone(v));return v;},list:k=>[...data.entries()].filter(([key])=>key.startsWith(k)).map(([,v])=>structuredClone(v))},records=new TaskRecords(catalog,()=>{}),f=fixture();
- const task=records.create({workflowVersion:2,planningMode:true,provider:'codex',threadId:'thread',request:'NEB',projectId:'p'});Object.assign(task,{parameters:{engine:'gpumd.neb',files:f.prior.snapshots.map(file=>file.source),...f.next},parameterRevision:4,inputBinding:f.task.inputBinding,review:{status:'ready',parameterRevision:4},execution:{phase:'blocked',artifactId:f.prior.id},artifacts:[{id:f.prior.id,engine:'gpumd.neb',kind:'run',preparedRevision:1}]});records.save(task);
+ const task=records.create({workflowVersion:2,planningMode:true,provider:'codex',threadId:'thread',request:'NEB',projectId:'p'});Object.assign(task,{parameters:{engine:'gpumd.neb',files:f.prior.snapshots.map(file=>file.source),...f.next},parameterRevision:4,inputBinding:f.task.inputBinding,review:{status:'ready',parameterRevision:4},execution:{phase:'blocked',artifactId:f.prior.id},artifacts:[{id:f.prior.id,engine:'gpumd.neb',kind:'run',preparedRevision:1,...artifactProjectId?{projectId:artifactProjectId}:{}}]});records.save(task);
  const cfg={target:'local',targetId:'e',projectId:'p',directoryName:'second',maxSeconds:30,resources:{cpus:1,gpus:1,memory_mb:1000}};saveDeployment(records,{taskId:task.id,value:cfg});assert.equal(records.read(task.id).deployment.prepared,undefined);
- const calls=[],worker={request:async(_method,route,value)=>{calls.push(route);if(route==='/api/run/status')return {...f.prior,project_id:'p'};return {id:'corrected',engine:'gpumd.neb',project_id:'p',status:'draft',snapshots:f.prior.snapshots,input_contract:{status:'passed'}};}};
- await prepareDeployment(records,worker,{taskId:task.id});const saved=records.read(task.id);assert.equal(saved.inputBinding.artifactId,'corrected');assert.equal(saved.inputBinding.correction.previousArtifactId,f.prior.id);assert.equal(saved.deployment.prepared.artifactId,'corrected');assert.equal(saved.inputBinding.semanticStatus,'not_run');assert(!calls.some(route=>/validate|submit/.test(route)));
-});
+ const calls=[],worker={request:async(_method,route,value)=>{calls.push(route);if(route==='/api/run/status'){assert.equal(value.run_id,f.prior.id);return {...f.prior,project_id:'p'};}return {id:'corrected',engine:'gpumd.neb',project_id:value.spec.project_id,status:'draft',snapshots:f.prior.snapshots,input_contract:{status:'passed'}};}};
+ await prepareDeployment(records,worker,{taskId:task.id});const saved=records.read(task.id);assert.equal(saved.inputBinding.artifactId,'corrected');if(artifactProjectId)assert.equal(saved.inputBinding.correction,undefined);
+ else assert.equal(saved.inputBinding.correction.previousArtifactId,f.prior.id);
+ assert.match(saved.deployment.prepared.projectId,/^workflow-scope-[a-f0-9]{48}$/);
+ assert.equal(saved.artifacts.find(row=>row.id==='corrected').projectId,saved.deployment.prepared.projectId);
+ assert.equal(saved.deployment.prepared.artifactId,'corrected');assert.equal(saved.inputBinding.semanticStatus,'not_run');assert(!calls.some(route=>/validate|submit/.test(route)));
+ };
+}
+test('Changing deployment directory can recover the proven legacy execution anchor without treating obsolete prepared inputs as current',checkLegacyAnchor());
+test('A prior run from another saved artifact scope cannot authorize a NEB input correction',checkLegacyAnchor('other-owner'));
 
 function prepareDeployment(records,worker,args,localReview){return prepareActualDeployment(records,withComputeProject(worker,records.read(args.taskId)),args,localReview);}
 });

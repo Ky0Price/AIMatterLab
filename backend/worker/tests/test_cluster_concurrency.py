@@ -358,7 +358,8 @@ class ClusterConcurrentState(unittest.TestCase):
              'exit': receipt, 'validation': {'status': 'passed'}})
         self.assertEqual(run['status'], 'succeeded')
         self.assertEqual(run['exit'], receipt)
-        self.assertEqual(run['scientific_validation']['status'], 'passed')
+        self.assertEqual(run['compute_node_validation']['status'], 'passed')
+        self.assertEqual(run['scientific_validation']['status'], 'not_run')
 
     def test_older_error_cannot_replace_newer_terminal(self):
         run = self.delayed_poll(ConnectionError('fixture stale failure'), {

@@ -60,19 +60,23 @@ export interface ResourceToolPlan extends ResourceToolRef {
  request_id:string;
  route:ResourceToolRoute;
  manifest:ResourceToolManifest;
- project_id:string;
+ project_id?:string;
  environment_id:string;
  cluster_id:string;
  queue_target_id?:string;
+ paid_conditions?:string;
  candidate?:Pick<ResourceToolCandidate,'path'|'sha256'>;
  prior_run_id?:string;
  local_source?:string;
 }
 export interface ResourceToolTarget {
- project_id:string;
+ project_id?:string;
  cluster_id:string;
  environment_id:string;
  queue_target_id?:string;
+ usage_class?:'paid';
+ limits?:{cpus:number;gpus:number;memory_mb:number;max_seconds:number};
+ account?:string|null;
  queue:string;
  scheduler:'slurm'|'lsf';
 }
@@ -100,7 +104,7 @@ export interface ResourceToolSetup {
  plan_sha256:string;
  manifest:ResourceToolManifest;
  onboarding?:ResourceToolOnboarding;
- target:ResourceToolTarget;
+ target:ResourceToolTarget & {project_id:string};
  install_root:string;
  activity:{stage:string;status:'passed'|'failed'|'pending'|'reused';message:string}[];
  build?:{run_id:string;job_id?:string;status:string;directory?:string};
@@ -112,4 +116,11 @@ export interface ResourceToolSetup {
  cancelled?:boolean;
 }
 export interface ResourceToolScheduler {id:string;name:string;scheduler:'slurm'|'lsf';queue?:string;queue_targets:boolean}
-export interface ResourceToolLibrary {setups:ResourceToolSetup[];targets:ResourceToolTarget[];schedulers?:ResourceToolScheduler[];workfile_root?:string}
+export interface ResourceToolSummary {name:string;version:string;status:ResourceToolSetup['status'];stage:ResourceToolSetup['stage']}
+export interface ResourceToolInstallation {
+ id:string;name:string;version:string;engine:string;activation_id:string;target:ResourceToolTarget;
+ inputs:ResourceToolManifest['inputs'];outputs:ResourceToolManifest['outputs'];
+ parameters:Record<string,{type:'integer'|'number'|'string'|'boolean';required:boolean}>;
+ verification:{scope:'minimal_scheduler_test';status:'passed';environment_sha256:string};
+}
+export interface ResourceToolLibrary {installations?:ResourceToolInstallation[];summaries?:ResourceToolSummary[];setups:ResourceToolSetup[];targets:ResourceToolTarget[];schedulers?:ResourceToolScheduler[];workfile_root?:string}

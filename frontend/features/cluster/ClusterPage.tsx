@@ -66,13 +66,13 @@ const moreSections=[['skill','提交 Skill'],['files','远程文件'],['monitor'
 type ClusterTab=(typeof readinessLinks)[number][1]|(typeof moreSections)[number][0];
 const readinessLabels={unknown:'未知',configured:'已配置',verified:'已验证',stale:'需要重新检查',expired:'已过期',failed:'检查失败'} as const;
 const blank={auth_mode:'key',proxy_jump:[] as string[],name:'SSH 集群',scheduler:'lsf',host:'',username:'',target:'',port:22,identity_file:'',ssh_client:'/mnt/c/Windows/System32/OpenSSH/ssh.exe',via:[],remote_root:'~/.gpu-sampling-studio/runs',queue:'',activation:'',environment:{executables:{python:'/usr/bin/python3'},repositories:{},variables:{}},limits:{cpus:64,gpus:8,memory_mb:262144}};
-export default function ClusterPage({worker,workerGeneration=0,sourceId='',visible=true,project,settings,onError,onRefresh,onAgent,onRun,onTerminal,onConnectCompute,onReviewWorkerUpdate=onConnectCompute,onAuthenticate,serviceVersion,selectedClusterId,focusSection,draft,onQueueTest}:{onQueueTest?:(text:string)=>void|Promise<void>;selectedClusterId?:string;focusSection?:{section:'queues';nonce:string};serviceVersion?:'current'|'different'|'unconfirmed';onAuthenticate:(request:SshAuthenticationRequest)=>void;onConnectCompute:()=>Promise<unknown>;onReviewWorkerUpdate?:()=>Promise<unknown>;onTerminal:(id:string,mode:'interactive'|'key',version:number)=>void;worker:boolean;workerGeneration?:number;sourceId?:string;visible?:boolean;project?:Project;settings:Settings;onError:(e:unknown)=>void;onRefresh:()=>void;onAgent:(text:string)=>void;onRun:(id:string)=>void;draft?:any}){
+export default function ClusterPage({conversationId,onOpenConversation,worker,workerGeneration=0,sourceId='',visible=true,project,settings,onError,onRefresh,onAgent,onRun,onTerminal,onConnectCompute,onReviewWorkerUpdate=onConnectCompute,onAuthenticate,serviceVersion,clusterProfileSchema,selectedClusterId,focusSection,draft,onQueueTest}:{conversationId?:string;onOpenConversation?:()=>void;clusterProfileSchema?:number;onQueueTest?:(text:string)=>void|Promise<void>;selectedClusterId?:string;focusSection?:{section:'queues';nonce:string};serviceVersion?:'current'|'different'|'unconfirmed';onAuthenticate:(request:SshAuthenticationRequest)=>void;onConnectCompute:()=>Promise<unknown>;onReviewWorkerUpdate?:()=>Promise<unknown>;onTerminal:(id:string,mode:'interactive'|'key',version:number)=>void;worker:boolean;workerGeneration?:number;sourceId?:string;visible?:boolean;project?:Project;settings:Settings;onError:(e:unknown)=>void;onRefresh:()=>void;onAgent:(text:string)=>void;onRun:(id:string)=>void;draft?:any}){
  const toast=useToast();
  const [readRoots,setReadRoots]=useState('');
  const operation=useRef(false),[busyLabel,setBusyLabel]=useState('');
  function beginOperation(label:string){if(operation.current)return false;operation.current=true;setBusyLabel(label);setBusy(true);return true;}
  function finishOperation(){operation.current=false;if(mounted.current)setBusy(false);}
- const [profiles,setProfiles]=useState<any[]>([]),[existing,setExisting]=useState<ExistingSshReference[]>([]),[value,setValue]=useState<any>(blank),[environment,setEnvironment]=useState(()=>makeEnvironmentDraft(blank.environment)),[via,setVia]=useState(''),[revealed,setRevealed]=useState<string|null>(null),[busy,setBusy]=useState(false),[probe,setProbe]=useState<ClusterProbe|null>(null),[tab,setTab]=useState<ClusterTab>(focusSection?.section??'connection'),[notice,setNotice]=useState(''),[skillSource,setSkillSource]=useState('');
+ const [profiles,setProfiles]=useState<any[]>([]),[existing,setExisting]=useState<ExistingSshReference[]>([]),[value,setValue]=useState<any>(blank),[environment,setEnvironment]=useState(()=>makeEnvironmentDraft(blank.environment)),[via,setVia]=useState(''),[revealed,setRevealed]=useState<string|null>(null),[busy,setBusy]=useState(false),[probe,setProbe]=useState<ClusterProbe|null>(null),[tab,setTab]=useState<ClusterTab>(focusSection?.section??'connection'),[notice,setNotice]=useState(''),[skillSource,setSkillSource]=useState<{owner:string;text:string}|null>(null);
  const [queuesVisited,setQueuesVisited]=useState(focusSection?.section==='queues'),[queueValid,setQueueValid]=useState(true),[savedQueueOptIn,setSavedQueueOptIn]=useState(false);
  const environmentEdited=useRef(false);
  const mounted=useRef(false);useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;profileRequest.current++;};},[]);
@@ -93,11 +93,27 @@ export default function ClusterPage({worker,workerGeneration=0,sourceId='',visib
  const [unconfirmedProbe,setUnconfirmedProbe]=useState<{scope:string;startedAt:number;baseline:number}|null>(null);
  const listedProfile=listedWorker.current===workerContext.current?profiles.find(profile=>profile.id===value.id):undefined;
  const savedCurrent=worker&&!loadingProfile&&savedProfileSource.current===source&&!!listedProfile&&listedProfile.version===value.version;
+ const skillOwner=JSON.stringify([source,workerGeneration,conversationId,project?.id,value.id,value.version]);
+ const latestSkillOwner=useRef(skillOwner);latestSkillOwner.current=skillOwner;
+ async function readClusterSkill(){
+  const ticket=profileRequest.current,cluster=value.id,version=value.version;
+  const current=()=>mounted.current&&ticket===profileRequest.current&&latestSkillOwner.current===skillOwner;
+  try{
+   const receipt=project&&!project.authoring_only?
+    await api('POST','/api/cluster/skill',{project_id:project.id,cluster_id:cluster}):
+    await invoke('conversation.clusterFiles.skill',{conversationId,cluster_id:cluster,profile_version:version});
+   if(!current())return;
+   if(receipt.cluster_id!==cluster||receipt.version!==version||typeof receipt.source!=='string')throw Error(t('集群提交指南与当前连接版本不一致，请刷新后重试。'));
+   setSkillSource({owner:skillOwner,text:receipt.source});
+  }catch(error){if(current())onError(error);}
+ }
  const listedReceipt=savedCurrent?listedProfile:undefined;
  const environmentValue=writableEnvironment(environment);
  const formScope=useRef('');formScope.current=JSON.stringify([formSnapshot(value,environment.text,via,readRoots),environment.rowIssue?environment.rows:null]);
  const importBlocked=!!value.import_review?.requires_review;
- const needsWorkerUpdate=(value.auth_mode==='interactive'||value.proxy_jump?.length>0||value.queue_targets!==undefined)&&serviceVersion!=='current';
+ const profileSupported=serviceVersion==='current'||clusterProfileSchema===1;
+ const transportUnsupported=(value.auth_mode==='interactive'||value.proxy_jump?.length>0)&&!profileSupported;
+ const needsWorkerUpdate=transportUnsupported||value.queue_targets!==undefined&&!profileSupported;
  const formDirty=!value.id||!environmentValue||formSnapshot(value,environmentValue,via,readRoots)!==savedForm;
  const savedCheck=latestClusterObservation<ClusterConnectionCheck>(value.connection_check,listedReceipt?.connection_check);
  const recentProbe=latestClusterObservation<ClusterProbe>(probe,listedReceipt?.probe);
@@ -117,7 +133,7 @@ export default function ClusterPage({worker,workerGeneration=0,sourceId='',visib
  const scienceTab=tab==='environment';
  const moreSection=moreSections.find(([id])=>tab===id);
  const configuredPython=(environmentValue?.executables as {python?:unknown}|undefined)?.python;
- const readiness=clusterReadiness({profile:value,project,savedCurrent,formDirty,sshTest:sshTest?.owner===receiptOwner?sshTest:null,
+ const readiness=clusterReadiness({profile:value,savedCurrent,formDirty,sshTest:sshTest?.owner===receiptOwner?sshTest:null,
   sshTestCurrent:testMatches,probe:recentProbe,probeCurrent:!!currentProbe,
   check:savedCheck,checkCurrent:checkMatches&&(!probeUnconfirmed||(checkTime??0)>attempt.baseline),
   environmentConfigured:typeof configuredPython==='string'&&!!configuredPython.trim()&&(!!value.id||environmentEdited.current||configuredPython!==blank.environment.executables.python),now});
@@ -141,14 +157,14 @@ export default function ClusterPage({worker,workerGeneration=0,sourceId='',visib
  function readinessDetails(key:keyof typeof readiness){
   const {state,scope,observedAt}=readiness[key],time=observedAt==null?null:new Date(observedAt);
   return <span className="cluster-readiness-info" id={'cluster-readiness-'+key}>
-   <strong>{t(key==='queues'&&state==='verified'?'已批准':readinessLabels[state])}</strong>
+   <strong>{t(readinessLabels[state])}</strong>
    <small>{t(scope)}{key==='queues'&&savedCurrent&&project&&value.queue_targets!==undefined&&value.version?' v'+value.version:null}</small>
    {time&&<time dateTime={time.toISOString()}>{time.toLocaleString()}</time>}
   </span>;
  }
- function authenticate(){if(importBlocked)return;if(!controlledJumpsValid(value)){setNotice(t('受控交互跳板须逐跳填写 用户@主机:端口；IPv6 主机使用方括号。历史密钥别名保持原语义。'));return;}if(needsWorkerUpdate){setNotice(t('此连接方式需要按原来源更新作业服务；不会自动更新或改用其它连接。'));return;}if(profilePending.current||formDirty){setNotice(t('连接有未保存修改；请先保存连接或恢复已保存配置。'));return;}onAuthenticate({owner:null,clusterId:value.id,version:value.version,expected:connectionFields(value)});}
+ function authenticate(){if(importBlocked)return;if(!controlledJumpsValid(value)){setNotice(t('受控交互跳板须逐跳填写 用户@主机:端口；IPv6 主机使用方括号。历史密钥别名保持原语义。'));return;}if(transportUnsupported){setNotice(t('此连接方式需要按原来源更新作业服务；不会自动更新或改用其它连接。'));return;}if(profilePending.current||formDirty){setNotice(t('连接有未保存修改；请先保存连接或恢复已保存配置。'));return;}onAuthenticate({owner:null,clusterId:value.id,version:value.version,expected:connectionFields(value)});}
  function connectionError(error:unknown){if(String(error).includes('needs_worker_update')){setNotice(t('此连接方式需要按原来源更新作业服务；不会自动更新或改用其它连接。'));}else if(needsHumanAuth(error)){setNotice(t('需要人工认证；请打开私有认证界面，现有作业不会重提。'));}else onError(error);}
- function newProfile(){profileRequest.current++;profilePending.current=false;environmentEdited.current=false;setRevealed(null);setSshTest(null);setLoadingProfile(false);setQueueValid(true);setSavedQueueOptIn(false);setValue(blank);setEnvironment(makeEnvironmentDraft(blank.environment));setVia('');setReadRoots('');setProbe(null);setNotice('');setSkillSource('');}
+ function newProfile(){profileRequest.current++;profilePending.current=false;environmentEdited.current=false;setRevealed(null);setSshTest(null);setLoadingProfile(false);setQueueValid(true);setSavedQueueOptIn(false);setValue(blank);setEnvironment(makeEnvironmentDraft(blank.environment));setVia('');setReadRoots('');setProbe(null);setNotice('');setSkillSource(null);}
  function patch(v:any){setValue((old:any)=>({...old,...v}));setNotice('');}
  function editEnvironment(edit:(previous:ClusterEnvironmentDraft)=>ClusterEnvironmentDraft){
   if(operation.current||profilePending.current)return;
@@ -200,31 +216,16 @@ export default function ClusterPage({worker,workerGeneration=0,sourceId='',visib
   }catch(e){if(current())onError(e);}
   finally{if(current()){profilePending.current=false;setLoadingProfile(false);}}
  }
- async function importExisting(ref:string){const ticket=++profileRequest.current;profilePending.current=true;setLoadingProfile(true);try{const p=await invoke('ssh.import',{ref});if(!mounted.current||ticket!==profileRequest.current||p?.cancelled)return;environmentEdited.current=true;setRevealed(null);setSshTest(null);setQueueValid(true);setSavedQueueOptIn(false);setValue(fields(p));setEnvironment(makeEnvironmentDraft(p.environment));setVia((p.via||[]).join('\n'));setReadRoots('');setProbe(null);setSkillSource('');selectTab('connection');setNotice(t('连接仅填入表单，尚未保存或授权'));}catch(e){if(mounted.current&&ticket===profileRequest.current)onError(e);}finally{if(mounted.current&&ticket===profileRequest.current){profilePending.current=false;setLoadingProfile(false);}}}
+ async function importExisting(ref:string){const ticket=++profileRequest.current;profilePending.current=true;setLoadingProfile(true);try{const p=await invoke('ssh.import',{ref});if(!mounted.current||ticket!==profileRequest.current||p?.cancelled)return;environmentEdited.current=true;setRevealed(null);setSshTest(null);setQueueValid(true);setSavedQueueOptIn(false);setValue(fields(p));setEnvironment(makeEnvironmentDraft(p.environment));setVia((p.via||[]).join('\n'));setReadRoots('');setProbe(null);setSkillSource(null);selectTab('connection');setNotice(t('连接仅填入表单，尚未保存或授权'));}catch(e){if(mounted.current&&ticket===profileRequest.current)onError(e);}finally{if(mounted.current&&ticket===profileRequest.current){profilePending.current=false;setLoadingProfile(false);}}}
  async function save(){
   if(operation.current||!queueValid||importBlocked)return;
   const missingLimit=resourceLimits.find(key=>value.limits[key]==null);
   if(missingLimit){selectTab('skill');setNotice(t('请填写资源上限。')+' · '+missingLimit);return;}
   if(!environmentValue){setNotice(t('修正科学环境草稿后再保存。'));return;}
-  if(!controlledJumpsValid(value)){setNotice(t('受控交互跳板须逐跳填写 用户@主机:端口；IPv6 主机使用方括号。历史密钥别名保持原语义。'));return;}if(needsWorkerUpdate){setNotice(t('此连接方式需要按原来源更新作业服务；不会自动更新或改用其它连接。'));return;}const expected=workerContext.current,ticket=profileRequest.current,wanted=JSON.stringify(currentScope.current),current=()=>mounted.current&&expected===workerContext.current&&ticket===profileRequest.current&&wanted===JSON.stringify(currentScope.current);if(!beginOperation('正在保存连接…'))return;try{const saved=await api('POST','/api/clusters',{...value,port:Number(value.port),environment:environmentValue,read_roots:readRoots.split('\n').map(v=>v.trim()).filter(Boolean),via:via.split('\n').map(v=>v.trim()).filter(Boolean)});if(!current())return;const loadingTicket=profileRequest.current+1;await load(saved.id);if(!mounted.current||expected!==workerContext.current||profileRequest.current!==loadingTicket)return;toast.show({message:t('连接已保存；项目授权未改变。')});onRefresh();await refreshProfiles();}catch(e){if(current())onError(e);}finally{finishOperation();}}
- async function grant(){
-  if(operation.current||!project||!value.id||formDirty)return;
-  const ticket=profileRequest.current,wanted={projectId:project.id,clusterId:value.id,version:value.version};
-  const isCurrent=()=>mounted.current&&ticket===profileRequest.current&&!profilePending.current&&
-   currentScope.current.projectId===wanted.projectId&&currentScope.current.clusterId===wanted.clusterId&&currentScope.current.version===wanted.version;
-  if(!beginOperation('正在保存项目授权…'))return;
-  try{
-   const current=(await api<Project[]>('GET','/api/projects')).find(p=>p.id===wanted.projectId);
-   if(!isCurrent()||!current)return;
-   await api('POST','/api/projects',{...current,policy:{...current.policy,clusters:[...new Set([...(current.policy.clusters||[]),wanted.clusterId])]}});
-   if(isCurrent())toast.show({message:t('当前项目已获准使用此连接；其它授权保持原样。')});
-   onRefresh();
-  }catch(e){onError(String(e).includes('project_edit_conflict')?new Error(t('项目记录已变化，请关闭后重新打开并检查最新授权。')):e);}
-  finally{finishOperation();}
- }
+  if(!controlledJumpsValid(value)){setNotice(t('受控交互跳板须逐跳填写 用户@主机:端口；IPv6 主机使用方括号。历史密钥别名保持原语义。'));return;}if(needsWorkerUpdate){setNotice(t('此连接方式需要按原来源更新作业服务；不会自动更新或改用其它连接。'));return;}const expected=workerContext.current,ticket=profileRequest.current,wanted=JSON.stringify(currentScope.current),current=()=>mounted.current&&expected===workerContext.current&&ticket===profileRequest.current&&wanted===JSON.stringify(currentScope.current);if(!beginOperation('正在保存连接…'))return;try{const saved=await api('POST','/api/clusters',{...value,port:Number(value.port),environment:environmentValue,read_roots:readRoots.split('\n').map(v=>v.trim()).filter(Boolean),via:via.split('\n').map(v=>v.trim()).filter(Boolean)});if(!current())return;const loadingTicket=profileRequest.current+1;await load(saved.id);if(!mounted.current||expected!==workerContext.current||profileRequest.current!==loadingTicket)return;toast.show({message:t('连接已保存')});onRefresh();await refreshProfiles();}catch(e){if(current())onError(e);}finally{finishOperation();}}
  async function testSsh(){
   if(operation.current||loadingProfile||importBlocked||!worker||!value.host||!value.username||!queueValid)return;
-  if(needsWorkerUpdate){setNotice(t('此连接方式需要按原来源更新作业服务；不会自动更新或改用其它连接。'));return;}
+  if(transportUnsupported){setNotice(t('此连接方式需要按原来源更新作业服务；不会自动更新或改用其它连接。'));return;}
   if(value.auth_mode==='interactive'&&formDirty){setNotice(t('连接有未保存修改；请先保存连接或恢复已保存配置。'));return;}
   const request=++observationRequest.current,ticket=profileRequest.current,epoch=connectionEpoch.current,wanted=connectionScope.current;
   const current=()=>mounted.current&&request===observationRequest.current&&ticket===profileRequest.current&&epoch===connectionEpoch.current&&wanted===connectionScope.current;
@@ -248,7 +249,7 @@ export default function ClusterPage({worker,workerGeneration=0,sourceId='',visib
  }
  async function detect(){
   if(operation.current||importBlocked)return;
-  if(needsWorkerUpdate){setNotice(t('此连接方式需要按原来源更新作业服务；不会自动更新或改用其它连接。'));return;}
+  if(transportUnsupported){setNotice(t('此连接方式需要按原来源更新作业服务；不会自动更新或改用其它连接。'));return;}
   if(loadingProfile||formDirty){setNotice(t('连接有未保存修改；请先保存连接或恢复已保存配置。'));return;}
   const request=++observationRequest.current,ticket=profileRequest.current,epoch=connectionEpoch.current,wanted=connectionScope.current,form=formScope.current;
   const current=()=>mounted.current&&request===observationRequest.current&&ticket===profileRequest.current&&epoch===connectionEpoch.current&&wanted===connectionScope.current&&form===formScope.current;
@@ -295,7 +296,7 @@ export default function ClusterPage({worker,workerGeneration=0,sourceId='',visib
   {value.id&&<div className="cluster-selection-actions">
    <Button  data-testid="shared-ssh-interactive" disabled={loadingProfile||busy||formDirty||importBlocked||!worker} onClick={()=>onTerminal(value.id,'interactive',value.version)}><Terminal size={15}/>{t('交互式登录')}</Button>
    <Button  data-testid="shared-ssh-key" disabled={loadingProfile||busy||formDirty||importBlocked||!worker} onClick={()=>onTerminal(value.id,'key',value.version)}>{t('密钥自动登录')}</Button>
-   {project&&<Button  onClick={()=>onAgent(t('为当前项目 {project} 准备集群计算任务，cluster_id={cluster}，scheduler={scheduler}。先 present_task 展示流程和科学参数，询问缺失输入文件和引擎条件；prepare_cluster_run 只准备本机快照与批处理脚本，停下等待我审阅提交。').replace('{project}',project.id).replace('{cluster}',value.id).replace('{scheduler}',value.scheduler))}><Sparkles size={15}/>{t('让 Agent 准备集群任务')}</Button>}
+   <Button onClick={()=>onAgent(t('在本会话准备集群作业草稿。cluster_id={cluster}，scheduler={scheduler}。列出实际输入、引擎和资源，准备脚本供我审阅。').replace('{cluster}',value.id).replace('{scheduler}',value.scheduler))}><Sparkles size={15}/>{t('让 Agent 准备集群任务')}</Button>
   </div>}
  </div>
  <nav className="cluster-readiness" aria-label={t('集群配置步骤')} data-testid="cluster-connection-health">
@@ -346,9 +347,9 @@ export default function ClusterPage({worker,workerGeneration=0,sourceId='',visib
   <p>{t(currentProbe?'探测来自登录节点；计算节点验证在作业中执行':'登录节点观察不代表计算节点 GPU、模型或 Bias 已通过验证。')}</p>{currentProbe?.selected_scheduler_match===false&&<Notice compact  ><span>{t('所选调度器与探测结果不同')}</span>{(currentProbe.detected_schedulers||[]).filter((scheduler:string)=>['lsf','slurm'].includes(scheduler)&&scheduler!==value.scheduler).map((scheduler:string)=><Button  key={scheduler} data-testid={'scheduler-draft-'+scheduler} disabled={busy||loadingProfile} onClick={()=>patch({scheduler})}>{t('改用探测到的调度器草稿')} · {scheduler}</Button>)}</Notice>}{currentProbe&&<Disclosure summary={<>{t('探测详情')}</>}><pre className="report">{JSON.stringify(currentProbe,null,2)}</pre></Disclosure>}
   <div className="cluster-science-environment" id="cluster-scientific-environment" role="region" aria-label={t('科学环境')} ref={scienceEditor} tabIndex={-1}>{environmentEditor}</div>
  </section>}
- {queuesVisited&&<div className="cluster-queues-section" role="region" aria-label={t('队列与环境')} ref={queueSection} tabIndex={-1} hidden={tab!=='queues'}>{serviceVersion!=='current'&&!needsWorkerUpdate&&<Notice compact  ><span>{t('此连接方式需要按原来源更新作业服务；不会自动更新或改用其它连接。')}</span><Button  disabled={busy||loadingProfile} onClick={()=>void onReviewWorkerUpdate().catch(onError)}>{t('按原来源更新作业服务')}</Button></Notice>}<ClusterQueueSettings key={[value.id,value.version,project?.id].join(':')} profile={value} project={project} worker={worker&&serviceVersion==='current'} busy={busy||loadingProfile} profileDirty={formDirty} visible={tab==='queues'} canCancelOptIn={!savedQueueOptIn} environmentText={environmentValue?environment.text:null} probe={currentProbe} onTargets={targets=>{setValue((old:any)=>{const {queue_targets,...rest}=old;return targets===undefined?rest:{...old,queue_targets:targets};});}} onValidity={setQueueValid} onRefresh={onRefresh} onError={onError} onQueueTest={onQueueTest}/></div>}
- {tab==='skill'&&<section className="card"><h3>{t('版本化集群提交 Skill')}</h3>{value.id&&project&&<Button  onClick={()=>void api('POST','/api/cluster/skill',{project_id:project.id,cluster_id:value.id}).then(r=>setSkillSource(r.source)).catch(onError)}>{t('查看注册的 SKILL.md')}</Button>}{skillSource&&<pre className="report">{skillSource}</pre>}<p>{t('Agent 可以提出修改；连接、授权及提交 Skill 必须在此审阅保存。作业绑定保存时的版本。')}</p><div className="form-row"><div className="queue-field"><label>{t('队列 / 分区')}<input aria-label={t('队列 / 分区')} value={value.queue||''} onChange={e=>patch({queue:e.target.value})}/></label><QueueChoices queues={currentProbe?.queues} value={value.queue||''} language={settings.language||'zh-CN'} onChange={queue=>patch({queue})}/></div>{resourceLimits.map(key=><label key={key}>{key}<input type="number" min={key==='gpus'?0:1} value={value.limits[key]??''} onChange={e=>patch({limits:{...value.limits,[key]:e.target.value===''?undefined:e.target.valueAsNumber}})}/></label>)}</div><label>{t('LSF 内存预留语义 · memory_mb 为合计')}<select value={value.lsf_memory_scope||'per_slot'} onChange={e=>patch({lsf_memory_scope:e.target.value})}><option value="per_slot">{t('按 CPU slot 预留（自动均分合计内存）')}</option><option value="per_job">{t('按整个作业预留')}</option></select></label><label>{t('Modules / 虚拟环境初始化 · Bash')}<textarea className="skill-script" rows={9} value={value.activation} onChange={e=>patch({activation:e.target.value})} placeholder="module load …"/></label><label>{t('提交 Skill 补充约定')}<textarea rows={4} value={value.notes||''} onChange={e=>patch({notes:e.target.value})}/></label>{environmentEditor}</section>}
- {tab==='files'&&<ClusterFiles key={[project?.id,value.id,value.version].join(':')} projectId={project?.id} clusterId={value.id} scope={JSON.stringify([project?.id,value.id,value.version,worker,serviceVersion,value.remote_root,readRoots])} roots={[value.remote_root,...readRoots.split('\n').filter(Boolean)]} enabled={worker&&!formDirty&&!loadingProfile&&!importBlocked}/>}
+ {queuesVisited&&<div className="cluster-queues-section" role="region" aria-label={t('队列与环境')} ref={queueSection} tabIndex={-1} hidden={tab!=='queues'}>{!profileSupported&&!needsWorkerUpdate&&<Notice compact  ><span>{t('此连接方式需要按原来源更新作业服务；不会自动更新或改用其它连接。')}</span><Button  disabled={busy||loadingProfile} onClick={()=>void onReviewWorkerUpdate().catch(onError)}>{t('按原来源更新作业服务')}</Button></Notice>}<ClusterQueueSettings key={[value.id,value.version].join(':')} profile={value} worker={worker&&profileSupported} busy={busy||loadingProfile} profileDirty={formDirty} visible={tab==='queues'} canCancelOptIn={!savedQueueOptIn} environmentText={environmentValue?environment.text:null} probe={currentProbe} onTargets={targets=>{setValue((old:any)=>{const {queue_targets,...rest}=old;return targets===undefined?rest:{...old,queue_targets:targets};});}} onValidity={setQueueValid} onError={onError} onQueueTest={onQueueTest}/></div>}
+ {tab==='skill'&&<section className="card"><h3>{t('版本化集群提交 Skill')}</h3>{value.id&&(project&&!project.authoring_only||conversationId)&&<Button onClick={()=>void readClusterSkill()}>{t('查看注册的 SKILL.md')}</Button>}{skillSource?.owner===skillOwner&&<pre className="report">{skillSource.text}</pre>}<p>{t('保存连接后生成对应版本的提交指南。已创建的作业使用其记录中的版本。')}</p><div className="form-row"><div className="queue-field"><label>{t('队列 / 分区')}<input aria-label={t('队列 / 分区')} value={value.queue||''} onChange={e=>patch({queue:e.target.value})}/></label><QueueChoices queues={currentProbe?.queues} value={value.queue||''} language={settings.language||'zh-CN'} onChange={queue=>patch({queue})}/></div>{resourceLimits.map(key=><label key={key}>{key}<input type="number" min={key==='gpus'?0:1} value={value.limits[key]??''} onChange={e=>patch({limits:{...value.limits,[key]:e.target.value===''?undefined:e.target.valueAsNumber}})}/></label>)}</div><label>{t('LSF 内存预留语义 · memory_mb 为合计')}<select value={value.lsf_memory_scope||'per_slot'} onChange={e=>patch({lsf_memory_scope:e.target.value})}><option value="per_slot">{t('按 CPU slot 预留（自动均分合计内存）')}</option><option value="per_job">{t('按整个作业预留')}</option></select></label><label>{t('Modules / 虚拟环境初始化 · Bash')}<textarea className="skill-script" rows={9} value={value.activation} onChange={e=>patch({activation:e.target.value})} placeholder="module load …"/></label><label>{t('提交 Skill 补充约定')}<textarea rows={4} value={value.notes||''} onChange={e=>patch({notes:e.target.value})}/></label>{environmentEditor}</section>}
+ {tab==='files'&&<ClusterFiles key={[project?.id,value.id,value.version].join(':')} conversationId={conversationId} onOpenConversation={onOpenConversation} profileVersion={value.version} projectId={project?.id} clusterId={value.id} scope={JSON.stringify([project?.id,value.id,value.version,worker,serviceVersion,value.remote_root,readRoots])} roots={[value.remote_root,...readRoots.split('\n').filter(Boolean)]} enabled={worker&&!formDirty&&!loadingProfile&&!importBlocked}/>}
  {tab==='monitor'&&<section className="card" data-testid="cluster-monitor">
   <p>{t('提交后由集群调度器托管；关闭桌面不会停止作业。失联显示 unknown，重新连接核对作业身份，不重复提交。')}</p>
   {!monitorFailed&&syncRecords}
@@ -360,7 +361,7 @@ export default function ClusterPage({worker,workerGeneration=0,sourceId='',visib
  </section>}
  {notice&&<Notice compact>{notice}</Notice>}
  <ActionBar>
-  {project&&<Button disabled={busy||loadingProfile||!worker||!value.id||formDirty} onClick={()=>void grant()}>{t('允许当前项目使用此连接')}</Button>}
+
   <Button variant={savePrimary?'primary':'secondary'} disabled={busy||loadingProfile||importBlocked||!worker||!value.host||!value.username} loading={busy&&busyLabel==='正在保存连接…'}
    disabledReason={!worker?t('请先连接作业服务。'):!value.host||!value.username?t('请填写主机和用户名。'):undefined}
    onClick={()=>void save()}><Save size={15}/>{t('保存连接')}</Button>

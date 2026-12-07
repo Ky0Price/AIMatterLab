@@ -1,4 +1,5 @@
 import Notice from '../../ui/Notice';
+import {scientificRunStatus} from '../../../contracts/compute/run-operation-receipt.mjs';
 import {EmptyState, ErrorState, LoadingState} from '../../ui/States';
 import Button from '../../ui/Button';
 import Disclosure from '../../ui/Disclosure';
@@ -270,7 +271,7 @@ export default function AgentTaskPage({worker,runSourceScope,task,environments,o
   {!state.runCurrent&&<p>{t('此作业属于之前的输入；当前参数需独立复核和执行。')}</p>}
   <p>{run.engine} · {run.id}</p>
   {'kind' in run&&<p>{t('输入契约验证')} · {run.validation?.status||'not_run'}</p>}
-  <p>{t('计算节点预检')} · {('kind' in run?run.scientific_validation?.status:run.validation?.scientific_status)||'not_run'}{run.validation?.message&&' · '+run.validation.message}</p>
+  <p>{t('科学验证')} · {scientificRunStatus(run)}</p>
   {!('kind' in run)&&<p>{t('输入契约检查')} · {run.validation?.status||'not_run'}{run.validation?.scope&&' · '+run.validation.scope}</p>}
   {!('kind' in run)&&!['draft','ready'].includes(run.status)&&<RunDetail sourceScope={boundRunScope} connected={runConnected} viewActive={viewActive} run={run} onError={onError} onRefresh={onRefresh} onOpenRun={onRun} onOpenWorkflow={onOpenWorkflow}/>}
  </section>}

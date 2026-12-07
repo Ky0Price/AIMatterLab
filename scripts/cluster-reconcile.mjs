@@ -6,11 +6,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
+import {scientificRunStatus} from '../contracts/compute/run-operation-receipt.mjs';
 
 const ROUTES=new Set(['/api/cluster/status','/api/cluster/collect','/api/cluster/result']);
 const RUN_STATES=new Set(['draft','validating','ready','queued','running','succeeded','failed','cancelled','unknown']);
 const TERMINAL=new Set(['succeeded','failed','cancelled']);
-const CHECK_STATES=new Set(['passed','failed','blocked','not_run']);
 const HEX=/^[0-9a-f]{64}$/;
 const MAX_MANIFEST=256*1024,MAX_RESPONSE=4*1024*1024,MAX_PREVIEW=2*1024*1024;
 class ReconcileError extends Error{constructor(code){super(code);this.code=code;}}
@@ -118,7 +118,7 @@ export async function reconcile({manifest,request,timeoutMs=60000,pollIntervalMs
      entry.pinnedJob=observed.job_id;result.job_id=observed.job_id;
     }
     if(entry.pinnedJob&&TERMINAL.has(observed.status)&&observed.job_id!==entry.pinnedJob)fail('job_identity_mismatch');
-    result.scientific_validation={status:CHECK_STATES.has(observed.scientific_validation?.status)?observed.scientific_validation.status:'not_run'};
+    result.scientific_validation={status:scientificRunStatus(observed)};
     if(TERMINAL.has(observed.status)){
      result.observation.status='passed';entry.done=true;
      await recover(entry);

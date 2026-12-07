@@ -340,7 +340,7 @@ test('adding a workflow retains the original chat channel and inspection without
  assert.deepEqual(observed,[]);
 });
 
-test('a project-free chat keeps only its acquired service inspection after planning starts',async t=>{
+test('a project-free chat keeps its acquired service and requires a genuine target receipt after planning starts',async t=>{
  const catalog={get:()=>null};
  const services={ssh:async resource=>({id:'service-'+resource.profileId,verify:async()=>({})})};
  const f=fixture(t,{services,authorizeTerminal:managedProjectAccess({catalog}).terminalDecision});
@@ -350,12 +350,12 @@ test('a project-free chat keeps only its acquired service inspection after plann
  await f.manager.acquire(ordinary,{resourceId:'ssh:A',access:'service'});
  f.turn(planning,'继续写流程');
  const access=await f.manager.inspectService(planning,'ssh:A');
- assert.equal(access.project_access,'no_project');
+ assert.equal(access.project_access,'unobserved');
  assert.equal(access.terminal_available,false);
  const terminal=await f.manager.acquire(planning,{resourceId:'ssh:A',access:'terminal'});
  assert.equal(terminal.status,'terminal_unavailable');
  assert.equal(terminal.code,'managed_compute_project_grant_required');
- await assert.rejects(f.manager.resolveService(planning,'ssh:A'),/project_grant_required/);
+ await assert.rejects(f.manager.resolveService(planning,'ssh:A'),/project_observation_failed/);
  assert.equal(f.calls.filter(({op})=>op==='open').length,0);
 });
 
@@ -1787,6 +1787,47 @@ test('activating a completed migration closes only the retired transport and sta
  assert.equal(client.health.root,next.root);assert.equal(saved.runtimeId,targetRuntimeId);
  assert.deepEqual(calls,[['close','retired-channel'],['open',targetRuntimeId]]);
 });
+test('a same-directory service migration retains only the still-authorized conversation service lease',async t=>{
+ const f=fixture(t),ref={connectionId:'conn-A',profileId:'A',profileVersion:1};
+ const hostIdentity={hostname:'fixture',uid:1000,machineId:'fixture-id'};
+ const old={profileId:'A',root:'/fixture/workspace',account:'fixture',hostIdentity,resourceId:'1'.repeat(64),workspaceId:'2'.repeat(64)};
+ const next={...old,resourceId:'3'.repeat(64),workspaceId:'4'.repeat(64)};
+ let active=old,deny=false,releasedDuringReview=false;
+ const scope=threadId=>({provider:'codex',threadId,projectId:null,taskId:null,checkCurrent:()=>true});
+ const first=scope('retained'),revoked=scope('revoked'),interrupted=scope('revoked-in-flight');
+ const manager=f.make({restoreOwner:({provider,threadId})=>({provider,threadId,projectId:null,taskId:null}),
+  authorizeTerminal:async scope=>{
+   if(scope.threadId==='revoked-in-flight'&&active===next&&!releasedDuringReview){
+    releasedDuringReview=true;await manager.release(interrupted,{resourceId:'ssh:A'});
+   }
+   return scope.threadId==='revoked'&&deny?'denied':true;
+  },
+  terminalPolicyRevision:scope=>scope.threadId==='revoked'&&deny?1:0,
+  resourceWorkspace:{assertHandoff:async()=>active,publicWorkspace:value=>value,resolveHostedResourceWorkspace:()=>active},
+  services:{async ssh(resource){
+   const selected=resource.workspaceRegistration,oldTarget=selected.workspaceId===old.workspaceId;
+   const root=oldTarget?'/fixture/old':'/fixture/elected',runtimeId=(oldTarget?'a':'b').repeat(20);
+   return {id:(oldTarget?'a':'b').repeat(64),binding:{kind:'ssh',root,hostIdentity},health:{root,runtimeId,hostIdentity},
+    async verify(){},async forward(){return {status:200,data:[]};}};
+  }}});
+ t.after(()=>manager.stop());
+ await manager.publish(ref);await manager.refreshService({connectionId:ref.connectionId});
+ for(const owner of [first,revoked,interrupted]){
+  f.turn(owner,'使用材料中心',undefined,manager);
+  await manager.acquire(owner,{resourceId:'ssh:A',access:'service'});
+  assert.equal((await manager.resolveService(owner,'ssh:A')).sourceId,'a'.repeat(64));
+ }
+ const migration={ref,workspace:next,targetRoot:'/fixture/elected',targetRuntimeId:'b'.repeat(20),retiredRoots:['/fixture/old'],guard(){}};
+ await manager.adoptMigratedWorkspace({...migration,workspace:{...next,root:'/different/path'}});
+ assert.equal((await manager.resolveService(first,'ssh:A')).sourceId,'a'.repeat(64));
+ active=next;deny=true;
+ await manager.adoptMigratedWorkspace(migration);
+ assert.equal((await manager.resolveService(first,'ssh:A')).sourceId,'b'.repeat(64));
+ await assert.rejects(manager.resolveService(revoked,'ssh:A'),/lease_required|grant_required/);
+ assert.equal(releasedDuringReview,true);
+ await assert.rejects(manager.resolveService(interrupted,'ssh:A'),/lease_required/);
+});
+
 test('an already hosted connection reads the verified successor immediately after the workspace handoff',async t=>{
  const f=fixture(t), ref={connectionId:'conn-A',profileId:'A',profileVersion:1};
  const hostIdentity={hostname:'fixture',uid:1000,machineId:'fixture-id'},root='/fixture/workspace';

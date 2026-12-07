@@ -1,5 +1,5 @@
 import {providerId} from '../providers/contracts.mjs';
-import {scheduleOwnerId} from '../../desktop/platform/schedule-owner.mjs';
+import {scheduleOwnerId,parentlessScheduleProject} from '../../desktop/platform/schedule-owner.mjs';
 
 const namespace='agent-service-notification';
 const identifier=value=>typeof value==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(value);
@@ -55,7 +55,7 @@ export function serviceHistory(catalog,provider,threadId,turns=[],{appendUnmatch
 }
 
 /** Only the main-owned worker poller can admit a background model turn. */
-export function createAgentWakeDelivery({catalog,agents,dispatch,canWake=()=>true,now=Date.now}){
+export function createAgentWakeDelivery({catalog,agents,dispatch,canWake=()=>true,runProject=()=>null,now=Date.now}){
  return async function wake(delivery){
   const scope=delivery?.scope,provider=providerId(scope?.provider),threadId=scope?.threadId;
   if(!identifier(delivery?.id)||!identifier(delivery.scheduleId)||!identifier(threadId)||!identifier(scope.taskId)||!identifier(scope.projectId)||typeof delivery.text!=='string'||!delivery.text.trim()||Buffer.byteLength(delivery.text)>8192)throw Error('Invalid scheduled notification');
@@ -64,12 +64,11 @@ export function createAgentWakeDelivery({catalog,agents,dispatch,canWake=()=>tru
   const ownsSchedule=()=>{
    const conversation=catalog.get('conversation',provider+':'+threadId);
    if(conversation?.provider!==provider||conversation.threadId!==threadId)return false;
-   if(conversation.taskId){
-    const task=catalog.get('agent-task',conversation.taskId);
-    return task?.id===scope.taskId&&task.provider===provider&&task.threadId===threadId&&
-     (task.authoring?.projectId||task.projectId)===scope.projectId;
-   }
-   return conversation.projectId===scope.projectId&&scheduleOwnerId(conversation)===scope.taskId;
+   const task=conversation.taskId&&catalog.get('agent-task',conversation.taskId);
+   if(conversation.taskId&&(!task||task.provider!==provider||task.threadId!==threadId))return false;
+   const owner={provider,threadId,taskId:task?.id??null,projectId:task?.authoring?.projectId||task?.projectId||conversation.projectId||null};
+   const expected=scope.runId?runProject(owner,delivery.sourceId,scope.runId)||owner.projectId:parentlessScheduleProject(owner);
+   return expected===scope.projectId&&scheduleOwnerId(owner)===scope.taskId;
   };
   if(!ownsSchedule()||!await canWake(delivery))return 'discarded';
   return agents.runInConversation(provider,threadId,async()=>{

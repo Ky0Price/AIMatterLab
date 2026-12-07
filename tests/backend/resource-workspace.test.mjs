@@ -628,6 +628,24 @@ test('outside navigation and bounded inspection preserve ordinary access while c
  assert.deepEqual(calls.map(value=>value.mode),['cwd','read_pipeline','copy_target','copy','copy_target']);
 });
 
+test('an SSH approval stays with its original chat while another chat is in front',async()=>{
+ const ready=Promise.withResolvers(),actions=[];
+ let foreground={...scope,threadId:'other'},revision=1;
+ const controller=createWorkspaceTerminalAuthorization({current:()=>({...foreground,revision}),emit:()=>ready.resolve(),
+  workspace:{forTerminal:()=>({workspaceId:'w',root:'/work',path:'/work',identity:{...host,account:'user1'}})},
+  connections:{async runWorkspaceCommand(value){actions.push(value);return {status:'result',code:0,output:'ok'};}}});
+ const run=controller.execute({scope,ref:{...ref,resourceName:'Cluster'},leaseId:'lease',requestId:'one',command:'mkdir /elsewhere',assertCurrent(){}});
+ await ready.promise;assert.equal(controller.pending({}),null);
+ foreground=scope;revision++;
+ const card=controller.pending({});assert.equal(card.threadId,scope.threadId);
+ foreground={...scope,threadId:'other'};revision++;
+ assert.throws(()=>controller.decide({approvalId:card.approvalId,decision:'approve'}),/changed/);
+ assert.equal(actions.length,0);
+ foreground=scope;revision++;
+ controller.decide({approvalId:card.approvalId,decision:'approve'});
+ assert.equal((await run).execution_status,'completed');assert.equal(actions.length,1);
+});
+
 test('both terminal callers can wait for exact protected approval, denying or revoking without dispatch',async()=>{
  const calls=[];
  let revision=0, valid=true, review;

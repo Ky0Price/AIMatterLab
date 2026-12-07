@@ -13,14 +13,33 @@ async function observeSsh(bound,worker,settings,current){
  return {...observed,...detail,reason:observed.status==='connected'?'restored':'ssh_service_unconfirmed'};
 }
 
-export async function restoreConversationWorker({records,catalog,worker,settings,selection,selectionEpoch,selectedResource},args){
+export async function restoreConversationWorker({records,catalog,worker,settings,selection,selectionEpoch,selectedResource,captureResources},args){
  const response=(status,reason)=>({status,reason,conversationId:args.conversationId,checkedAt:Date.now(),...status==='connected'?workerObservationEvidence(worker):{}}),owner=selection();
  if(!owner?.threadId||args.conversationId!==owner.provider+':'+owner.threadId)return response('unknown','selection_changed');
  const conversation=records.conversation(owner.provider,owner.threadId);
  if(!conversation||records.deleted(owner.provider,owner.threadId))return response('unknown','selection_changed');
  // An explicit task owns its original binding, including failure. Never fall back to a global record.
  if(owner.taskId||conversation.taskId){if(!owner.taskId||owner.taskId!==conversation.taskId)return response('unknown','selection_changed');return restoreTaskWorker({records,catalog,worker,settings,selection,selectionEpoch,selectedResource},{taskId:owner.taskId});}
- if(!conversation.projectId)return response('disconnected','project_missing');
+ if(!conversation.projectId){
+  const stored=catalog.get('conversation-file-service',args.conversationId),leases=captureResources?.(owner.provider,owner.threadId);
+  const current=()=>equal(owner,selection())&&!records.deleted(owner.provider,owner.threadId)&&
+    equal(stored,catalog.get('conversation-file-service',args.conversationId));
+  if(stored?.binding&&validTaskWorkerSource({source:'authoring',binding:stored.binding})){
+   const bound=stored.binding;
+   const observed=bound.kind==='ssh'?await observeSsh(bound,worker,settings,current):
+    await worker.restore({...settings(),distribution:bound.distribution,workerRoot:bound.root,workerPort:bound.port},{current});
+   if(!current())return response('unknown','selection_changed');
+   return {...observed,conversationId:args.conversationId};
+  }
+  if(leases?.bindings.some(binding=>binding.service)){
+   const observed=await readWorkerStatus(worker,settings);
+   try{leases.assertCurrent();}catch{return response('unknown','selection_changed');}
+   if(!current())return response('unknown','selection_changed');
+   if(observed.status==='connected'&&leases.bindings.some(binding=>binding.service===observed.sourceId))
+    return {...observed,conversationId:args.conversationId};
+  }
+  return response('disconnected','conversation_service_unbound');
+ }
  const project=catalog.get('projects',conversation.projectId);if(!project||project.id!==conversation.projectId)return response('disconnected','project_missing');
  const target=settings(),bound=catalog.get('worker-binding',explicitWorkerBindingKey);
  if(!validExplicitBinding(bound,target))return response('disconnected','explicit_binding_missing');
@@ -47,9 +66,9 @@ export async function restoreGlobalWorker({catalog,worker,settings,selection,sel
  if(!current())return response('unknown','selection_changed');
  return {...response(observed.status,observed.reason),...bound.kind==='ssh'?{sourceKind:'ssh',profileId:bound.profileId,profileVersion:bound.profileVersion}:{}};
 }
-export async function restoreTaskWorker({records,catalog,worker,settings,selection,selectionEpoch,selectedResource},args){
+export async function restoreTaskWorker({records,catalog,worker,settings,selection,selectionEpoch,selectedResource,captureResources},args){
  if(args&&typeof args==='object'&&Object.keys(args).join(',')==='scope'&&args.scope==='global')return restoreGlobalWorker({catalog,worker,settings,selection,selectionEpoch});
- if(args&&typeof args==='object'&&Object.keys(args).join(',')==='conversationId'&&typeof args.conversationId==='string'&&args.conversationId&&args.conversationId.length<=210)return restoreConversationWorker({records,catalog,worker,settings,selection,selectionEpoch,selectedResource},args);
+ if(args&&typeof args==='object'&&Object.keys(args).join(',')==='conversationId'&&typeof args.conversationId==='string'&&args.conversationId&&args.conversationId.length<=210)return restoreConversationWorker({records,catalog,worker,settings,selection,selectionEpoch,selectedResource,captureResources},args);
  if(!args||typeof args!=='object'||Object.keys(args).join(',')!=='taskId'||typeof args.taskId!=='string'||!args.taskId||args.taskId.length>200)throw Error('Invalid typed worker restoration');
  const response=(status,reason)=>({status,reason,taskId:args.taskId,checkedAt:Date.now(),...status==='connected'?workerObservationEvidence(worker):{}}),task=records.read(args.taskId),source=taskWorkerSource(task);
  if(!source&&unboundWorkflow(task)&&worker.identity?.kind==='ssh'&&selectedResource){

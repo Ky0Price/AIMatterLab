@@ -16,7 +16,7 @@ export default function StructureBuilder({projectId,environments,onSaved,worker=
  const {show}=useToast();
  const request=useAssetRequest<any>(JSON.stringify([workerScope,worker,projectId,environment,kind,name,crystal,a,repeat])),{value:result,pending:busy}=request;
  const ready=worker&&!!projectId&&!!name.trim()&&environments.some(value=>value.id===environment);
- const missing=!worker?'作业服务未连接':!projectId?'先选择或创建项目':!name.trim()?'请填写元素或分子名称。':'请选择计算环境。';
+ const missing=!worker?'作业服务未连接':!projectId?'请先打开会话工作区。':!name.trim()?'请填写元素或分子名称。':'请选择计算环境。';
  async function build(){
   if(!ready)return;
   const recipe:any={kind,name,repeat};if(kind==='bulk'){if(crystal)recipe.crystalstructure=crystal;if(a)recipe.a=Number(a);}

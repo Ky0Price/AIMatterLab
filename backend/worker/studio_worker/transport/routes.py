@@ -180,10 +180,15 @@ def dispatch(service, method, path, data, admin=False):
             raise PermissionError('Desktop human tool configuration channel required')
         from studio_worker.tools.configurations import ToolConfigurations
         operation = {'/api/tool-package/register': 'register', '/api/tool-configuration/project/create': 'create_project', '/api/tool-configuration/plan': 'plan', '/api/tool-configuration/execute': 'execute', '/api/tool-configuration/status': 'status', '/api/tool-configuration/activate': 'activate', '/api/tool-execution-skill/read': 'read'}[path]
+        if operation == 'read' and data.get('for_workflow') is True:
+            return ToolConfigurations(service).read({key:value for key,value in data.items() if key!='for_workflow'},for_execution=True)
         return getattr(ToolConfigurations(service), operation)(data)
     if method == "GET":
         if path == "/api/health":
             value = {"name": "gpu-sampling-studio", "product_name": "AIMatterLab", "version": WORKER_API_VERSION, "root": str(service.root), "runtime":str(WORKER_ROOT), "execution_policy":"desktop-review-v1", "tool_configuration_schema":1, "tool_workflow_schema":1, "managed_schedule_schema":1, "managed_run_action_schema":1, "managed_submit_monitor_schema":1}
+            value["cluster_profile_schema"] = 1
+            value["tool_workflow_conversation_schema"] = 1
+            value["conversation_cluster_files_schema"] = 1
             value["local_compute_schema"] = 1
             value["managed_schedule_takeover_schema"] = 1
             value["run_action_revision_schema"] = 1
@@ -195,6 +200,7 @@ def dispatch(service, method, path, data, admin=False):
             if getattr(service, 'ssh_service_mode', False):
                 value["resource_tool_schema"] = 1
                 value["resource_tool_definition_schema"] = 1
+                value["resource_tool_conversation_inputs_schema"] = 1
                 if migrated is not None:
                     value['job_migration_schema'] = 1
                 from studio_worker.compute.ssh_service import identity
@@ -234,8 +240,8 @@ def dispatch(service, method, path, data, admin=False):
         if path == "/api/task-parameters":
             return store.list("task-parameters")
         if path == "/api/clusters":
-            from studio_worker.compute.cluster import public
-            return [public(p) for p in store.list("cluster")]
+            from studio_worker.compute.cluster import billing_profile
+            return [billing_profile(service,p) for p in store.list("cluster")]
         if path == "/api/cluster-runs":
             from studio_worker.compute.cluster import cluster_run_view
             result = [cluster_run_view(row) for row in _visible_records(store.list("cluster-run"), admin)]
@@ -252,6 +258,27 @@ def dispatch(service, method, path, data, admin=False):
                 from studio_worker.tools.resource_tools import registered_engines
                 return [*ENGINES, *registered_engines(service)]
             return list(ENGINES)
+    if method == 'POST' and path in ('/api/desktop/cluster-files/browse','/api/desktop/cluster-files/skill'):
+        if not admin:
+            raise PermissionError('Desktop conversation selection required')
+        skill = path.endswith('/skill')
+        fields = {'project_id','cluster_id','profile_version'}
+        if not skill:
+            fields.update(('relative','root_index','offset'))
+        if (set(data) != fields or type(data['profile_version']) is not int or
+                not skill and (type(data['offset']) is not int or data['offset'] < 0)):
+            raise ValueError('Exact cluster file selection required')
+        with store.lock:
+            project = store.get('project', data['project_id']) if data['project_id'] else None
+            if project and not project.get('authoring_only'):
+                _,profile = service.clusters.allowed(project['id'],data['cluster_id'])
+            else:
+                profile = store.get('cluster',data['cluster_id'])
+            if profile.get('version') != data['profile_version']:
+                raise ValueError('The registered cluster profile changed')
+        if skill:
+            return service.clusters.profile_skill(profile)
+        return service.clusters.browse_profile(profile,data['relative'],data['root_index'],data['offset'])
     if method == 'POST' and path == '/api/desktop/deployment-scope/read':
         if not admin:
             raise PermissionError('Desktop conversation scope required')
@@ -395,7 +422,8 @@ def dispatch(service, method, path, data, admin=False):
         return service.clusters.test_connection(data["connection"])
     if path=="/api/cluster/profile":
         if not admin:raise PermissionError("Connection details are private")
-        return store.get("cluster",data["cluster_id"])
+        from studio_worker.compute.cluster import billing_profile
+        return billing_profile(service,store.get("cluster",data["cluster_id"]),private=True)
     if path=="/api/cluster/probe":
         return service.clusters.probe(data["cluster_id"])
     if path=="/api/cluster/draft":
@@ -413,6 +441,9 @@ def dispatch(service, method, path, data, admin=False):
         return service.clusters.result_file(data["run_id"], data["name"],
                                             project_id=data.get("project_id"), cluster_id=data.get("cluster_id"))
     if path=="/api/cluster/prepare":
+        if admin and str(data["spec"].get("engine", "")).startswith("private."):
+            from studio_worker.tools.resource_tools import prepare_installed_run
+            return prepare_installed_run(service, data["spec"])
         return service.clusters.prepare(data["spec"])
     if path=="/api/cluster/skill":
         return service.clusters.skill(data["project_id"],data["cluster_id"])

@@ -26,7 +26,7 @@ export const workflowInputSourceTools = [
   inputSchema:{type:'object', properties:{project_id:boundedPath, local_file:boundedPath, url:boundedPath, name:{type:'string', maxLength:200}, sha256:{type:'string', pattern:'^[a-f0-9]{64}$'}}, required:['project_id'], additionalProperties:false}, annotations:{readOnlyHint:false, destructiveHint:false, idempotentHint:true, openWorldHint:true}},
 ];
 
-function assertDataPath(value){
+export function assertDataPath(value){
  const parts = value.split(/[\\/]/).map(part => part.toLowerCase());
  const name = parts.at(-1);
  if(parts.some(part => privateParts.has(part)) || /^(?:credentials|secrets?|tokens?)(?:\.|$)|^\.env(?:\.|$)|^id_(?:rsa|ed25519|ecdsa)|\.(?:pem|key)$|^materials-project\.bin$/.test(name))throw Error('Choose a scientific input outside private account or application state');
@@ -168,10 +168,12 @@ export function createWorkflowInputSources({worker, current, userRequest, protec
   }};
   owner.guard();
   const request=userRequest(scope)||task.request;
-  const supplied=(value,file)=>{
+  const supplied=(value,file,readingDirectory=false)=>{
    const matches=[pathMention(request,value),pathMention(request,value+path.sep)];
    if(matches.includes('excluded'))throw Object.assign(Error('desktop_input_excluded_by_user'),{operationNotStarted:true});
-   return permissions?permissions.desktop('read',file):matches.includes('selected')||!!desktopRoot&&within(desktopRoot,file);
+   if(matches.includes('selected'))return true;
+   if(permissions)return readingDirectory?permissions.desktop('read',file):permissions.inDesktopWorkspace(file);
+   return !!desktopRoot&&within(desktopRoot,file);
   };
   const confirm=async(operation,details,unavailable)=>{
    if(!requestApproval)throw Error(unavailable);
@@ -181,7 +183,8 @@ export function createWorkflowInputSources({worker, current, userRequest, protec
   if(name==='find_local_input_files'){
    if(Object.keys(args).some(key=>!['project_id','directory','name_contains'].includes(key))||args.name_contains!==undefined&&(typeof args.name_contains!=='string'||args.name_contains.length>120))throw Error('Use an explicit desktop directory and optional filename filter');
    const root=nativePath(args.directory,protectedRoots);
-   const authorized=supplied(args.directory,root);
+   const designated=supplied(args.directory,root);
+   const authorized=designated||supplied(args.directory,root,true);
    if(!authorized&&!permissions?.allowsDesktopRead(scope,'list',root))await confirm('list',{directory:root,...args.name_contains?{filter:args.name_contains}:{}},'Use the desktop directory explicitly named in the current user request');
    if(!(await nativeStat(root)).isDirectory())throw Error('The desktop input path is not a directory');
    const found=[],pending=[{directory:root,depth:0}];let visited=0,truncated=false;
@@ -199,7 +202,7 @@ export function createWorkflowInputSources({worker, current, userRequest, protec
     }
    }
    owner.guard();
-   if(authorized){
+   if(designated){
     const prior=candidates.get(task.id),files=prior?.projectId===owner.projectId?prior.files:new Set();
     for(const entry of found)files.add(canonical(path.join(root,entry.relative_file)));
     candidates.delete(task.id);candidates.set(task.id,{projectId:owner.projectId,files:new Set([...files].slice(-128))});

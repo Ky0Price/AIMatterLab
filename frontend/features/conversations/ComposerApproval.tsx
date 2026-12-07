@@ -94,9 +94,9 @@ export default function ComposerApproval({mode,workspaceId,resources,observation
         <ModeIcon size={16} aria-hidden="true"/><span className="composer-approval-label">{label}</span><ChevronDown size={13} aria-hidden="true"/>
       </Button>
     </Tooltip>
-    {open&&!unavailable&&<div className="composer-approval-menu" id={popupId} role="group" aria-label={t('工作台操作审批')}
+    {open&&!unavailable&&<div className="composer-approval-menu" id={popupId} role="group" aria-label={t('当前会话操作审批')}
       aria-busy={saving||undefined} data-testid="composer-approval-menu">
-      <div className="composer-approval-heading">{t('工作台操作审批')}</div>
+      <div className="composer-approval-heading">{t('当前会话操作审批')}</div>
       {!choosingWorkspace&&(Object.keys(approvalModes) as AgentApprovalMode[]).map(item=>{
         const {label,description}=approvalModes[item],selected=mode===item,descriptionId=`${popupId}-${item}`;
         return <Button key={item} data-control="choice" ref={selected?currentOption:undefined} variant="ghost" size="sm" className="composer-approval-option"

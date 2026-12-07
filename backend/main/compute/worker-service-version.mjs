@@ -103,15 +103,16 @@ export function taskForRecordIndex(task){
 // Opaque, stable identity for local drafts. Called only after health verification;
 // neither paths nor credentials are exposed to the renderer.
 export function workerObservationEvidence(worker){
+ const capabilities=worker.connection?.health?.cluster_profile_schema===1?{clusterProfileSchema:1}:{};
  if(worker.identity?.kind==='ssh'){try{
   const binding=actualAuthoringWorker(worker),identity=worker.identity,target=worker.connectionTarget;
   const connection=identity.version===3&&/^[A-Za-z0-9_-]{1,200}$/.test(identity.connectionId||'')&&worker.connection.transport==='ssh-connection'&&target?.kind==='ssh'&&target.version===3&&target.connectionId===identity.connectionId?{connectionId:identity.connectionId}:{};
-  return {...workerServiceVersionEvidence(worker),sourceId:sshSourceId(binding),sourceKind:'ssh',profileId:binding.profileId,profileVersion:binding.profileVersion,...connection};
+  return {...workerServiceVersionEvidence(worker),...capabilities,sourceId:sshSourceId(binding),sourceKind:'ssh',profileId:binding.profileId,profileVersion:binding.profileVersion,...connection};
  }catch{return {serviceVersion:'unconfirmed'};}}
  const identity=worker.identity,port=worker.connectionTarget?.port;
  const sourceId=identity&&worker.connection?.health?.root===identity.root?wslSourceId({...identity,port}):null;
  const source=sourceId?{sourceId}:{};
- return {...workerServiceVersionEvidence(worker),...source};
+ return {...workerServiceVersionEvidence(worker),...capabilities,...source};
 }
 
 const clusterDetailRoutes=new Set([

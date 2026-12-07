@@ -42,9 +42,6 @@ export function reviseResources(graph) {
     '点击「清除覆盖值」后移除这个节点的旧值，继续使用工作流选定的结构。其余草稿保留，等待用户保存。',clearOverride,
     [source('features/pygas/PygasComposer.tsx','function unset(')]);
   add('term.ssh.listing','term.ssh.issue','原连接回执或终端缺失','auto','Windows ConPTY 运行时的缓存路径超过本机支持范围。','显示 ConPTY 缓存路径过长提示并保留原 SSH 档案。',source('features/compute/ssh-connection-types.ts','terminal_runtime_path_too_long:'));
-  const applyJson=source('features/compute/ProjectAuthorizationForm.tsx','onClick={applyJson}');
-  add('app.projNew','app.projNew','应用 JSON','action','高级 JSON 授权缺少绝对输入目录','点击后显示缺失输入目录的字段错误，保留可编辑的授权草稿。',applyJson);
-  add('app.projNew','app.projNew','应用 JSON','action','高级 JSON 授权有效','将 JSON 中的名称和授权范围同步到表单。用户仍可核对并决定是否保存。',applyJson);
   Object.assign(variant('ops.auth.error'),{see:'认证或本机登录终端启动失败时，连接行显示原因、详情和可用的重试入口。',can:'展开详情核对失败发生在本机终端启动还是 SSH 登录，再针对原连接重试。',src:source('features/compute/ssh-connection-types.ts','terminal_start_failed:')});
   function drop(stateId, label) {
     const state = owner.get(stateId);
@@ -634,4 +631,67 @@ export function reviseResources(graph) {
       for (const entry of edge.cases) entry.when='原作业处于终态，原服务已连接且有写入权限。';
     }
   }
+  // Previously exposed compute projects no longer select the scope of new work.
+  const retired=new Set(['app.projects','app.projNew','app.projEdit','ops.resources.project','app.settings.permissions','ops.cluster.grantPending','ops.cluster.queuePolicy','ops.cluster.queuePaid','ops.cluster.queueApprove']);
+  graph.states=graph.states.filter(state=>!retired.has(state.id));
+  for(const state of graph.states){
+    state.variants=state.variants.filter(v=>!retired.has(v.id));
+    for(const e of state.edges)e.cases=e.cases.filter(c=>!retired.has(c.fromVariant)&&!retired.has(c.toVariant));
+    state.edges=state.edges.filter(e=>e.cases.length&&!retired.has(e.to)&&!['设置项目授权','核对原流程的项目授权','创建检查项目'].includes(e.button));
+  }
+  for(const [id,see,can] of [
+    ['ops.cluster.queues','登记的队列、环境、启用状态、实际资源上限及可选的站点时限。','编辑队列登记，选择环境和引擎，起草队列测试。'],
+    ['work.deploy','会话的计算资源、目录、输入来源、时限、GPU、队列和复核建议。','编辑部署、准备输入快照、运行或恢复原连接。'],
+    ['work.editor',variant('work.editor').see,'打开和编辑输入，写入当前工作区或另存到 Windows。'],
+    ['work.asset_search',variant('work.asset_search').see,'搜索实际结构，导入当前会话的工作区。']
+  ]){Object.assign(variant(id),{see,can});Object.assign(owner.get(id),{see,can});}
+  for(const state of graph.states)for(const edge of state.edges)for(const c of edge.cases){
+    if(c.fromVariant==='ops.cluster.saving'&&edge.button==='保存完成')c.gain='读取新版本并刷新当前分区。';
+    if(c.fromVariant==='ops.cluster.queueTarget'&&edge.button==='队列／使用类型／启用')c.gain='修改已登记队列目标的草稿。';
+  }
+  const jobFilters=source('features/runs/JobsPage.tsx','className="jobs-filters"');
+  rename('app.runs','搜索任务 / 位置 / 状态 / 时间 / 项目','搜索任务 / 位置 / 状态 / 时间',jobFilters);
+  for(const edge of owner.get('app.runs').edges.filter(e=>e.button==='搜索任务 / 位置 / 状态 / 时间')){
+    for(const c of edge.cases)Object.assign(c,{when:'运行记录页面已打开。',gain:'按文本、计算位置、状态及创建时间筛选已读取的作业记录。',src:jobFilters});
+  }
+  for(const from of ['work.assets','work.editor']){
+    add(from,from,'使用会话工作区','action','当前会话已连接作业服务，需要准备文件工作区。','读取或创建本会话用于资料与文件的工作区。',source('app/App.tsx','async function openFileWorkspace()'));
+    add(from,'chat.composer.draft','打开会话','nav','尚无当前会话。','打开普通对话输入框。',source('app/App.tsx','data-testid="use-conversation-workspace"'));
+  }
+  for(const c of owner.get('app.raw').edges.find(e=>e.button==='创建输入快照与草稿').cases)Object.assign(c,{
+    when:'已核对当前会话、原服务、实际引擎、登记环境及输入。',src:source('app/App.tsx','async function prepareNativeDraft()')});
+  for(const edge of owner.get('ops.cluster.skill').edges.filter(edge=>edge.button==='查看注册的 SKILL.md')){
+    for(const c of edge.cases)Object.assign(c,{when:'已选定集群档案和原版本，有当前会话或原绑定。',gain:'读取该版本的真实提交指南。切换会话或档案后丢弃迟到回执。',src:source('features/cluster/ClusterPage.tsx','async function readClusterSkill()')});
+  }
+  const clusterFiles=source('features/cluster/ClusterFiles.tsx',"'conversation.clusterFiles.browse'");
+  for(const id of ['ops.cluster.files','ops.cluster.filesPreview']){
+    for(const edge of owner.get(id).edges.filter(edge=>edge.button==='浏览 / 预览'||edge.button==='上一级目录'||edge.button==='下载文件')){
+      for(const c of edge.cases)Object.assign(c,{when:'当前会话、已保存的原集群档案版本和目录范围已核对；下载使用实际预览的文件摘要。',src:edge.button==='下载文件'?source('features/cluster/ClusterFiles.tsx',"'conversation.clusterFiles.download'"):clusterFiles});
+    }
+  }
+  add('ops.cluster.queues','ops.cluster.queues','编辑站点时限规则','input','正在编辑已登记的队列目标。','记录站点是否要求时限和可选的默认秒数、最长时限。站点规定未知可留空。改变草稿不提交作业。',source('features/cluster/ClusterQueueSettings.tsx','queue-requires-walltime-'));
+  const queueTest=source('features/cluster/ClusterQueueSettings.tsx','function boundedTest(');
+  for(const state of graph.states){
+    for(const edge of state.edges){
+      for(const c of edge.cases){
+        if(edge.button==='新建队列测试任务')Object.assign(c,{when:'已保存原队列目标并选定引擎，当前无在途操作。',gain:'在原会话填入受限测试的草稿，由用户发送。',src:queueTest});
+        if(edge.button==='让 Agent 准备集群任务')Object.assign(c,{when:'有选定的实际集群配置。',gain:'在普通会话中准备集群任务的输入与脚本。',src:source('features/cluster/ClusterPage.tsx',"'让 Agent 准备集群任务'")});
+      }
+    }
+  }
+  add('work.deploy','work.deploy','填写本次付费说明（可选）','input','已明确选择本次付费队列。','根据当前会话的付费声明和已知计价信息估算费用，未另设时限时按站点规定提交。',source('features/workflows/DeploymentPanel.tsx',"'本次付费说明（可选）'"));
+  for(const route of ['fresh','custom','existing']){
+    add('app.rt.'+route,'app.rt.'+route,'填写本次付费说明（可选）','input','已明确选择资源工具测试的付费队列。','可补充本次费用说明。测试使用所选队列的计价信息与本次会话的授权。',tool('data-testid="resource-tool-paid-conditions"'));
+  }
+  const list=tool("const result=await request('tools.resource.list'");
+  for(const id of ['app.resourceTool','app.rt.fresh','app.rt.existing','app.rt.custom']){
+    Object.assign(variant(id),{see:'已安装工具列出名称、版本及最小测试的环境和队列。选中该集群的会话可调用工具，并用自己的输入运行；私有配置仍在原会话查看。',src:list});
+  }
+  add('app.pkgTarget','chat.composer.draft','打开会话','nav','尚无会话，工具包准备配置。','打开普通对话，可建立本次配置的会话。',source('features/tools/ToolPackagesPanel.tsx',"'打开会话'"));
+  const pkgTarget=owner.get('app.pkgTarget');
+  Object.assign(pkgTarget,{see:'当前会话和所选版本化环境的配置目标。',can:'选择计算环境并生成配置计划。',src:source('features/tools/ToolPackagesPanel.tsx','data-testid="tool-configuration-target"')});
+  Object.assign(variant('app.pkgTarget'),{see:pkgTarget.see,can:pkgTarget.can,src:pkgTarget.src});
+  for(const e of pkgTarget.edges.filter(e=>e.button==='生成配置计划'))for(const c of e.cases)Object.assign(c,{when:'当前会话存在且已选择登记的计算环境。',src:pkgTarget.src});
+  for(const e of owner.get('app.rt.manual').edges.filter(e=>e.button==='核对配置与最小测试'))for(const c of e.cases)Object.assign(c,{when:'当前会话已选定计算环境与测试队列，配置字段完整。',src:tool('data-testid="resource-tool-plan"')});
+
 }

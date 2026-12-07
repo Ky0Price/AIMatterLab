@@ -1,4 +1,5 @@
 import {networkProxy,configureNetworkSession} from './platform/network-proxy.mjs';
+import {billingSummary} from '../contracts/compute/billing-summary.mjs';
 import {PRODUCT_NAME} from '../contracts/product.mjs';
 import {consoleMessage} from './platform/verification/console-message.mjs';
 import {installManagedTray} from './platform/managed-tray.mjs';
@@ -6,6 +7,7 @@ import {loadRecoverableWorkbench} from './platform/workbench-recovery.mjs';
 import {createConversationActivity} from '../backend/main/compute/conversation-activity.mjs';
 import {managedProjectAccess} from '../backend/main/compute/managed-project-access.mjs';
 import {createUserPermissions} from '../backend/main/compute/user-permissions.mjs';
+import {createDesktopFileTools} from '../backend/main/workspace/desktop-file-tools.mjs';
 import {agentApprovalMode,developerComputeAccess} from '../backend/main/compute/developer-compute-access.mjs';
 import {installDesktopShutdown} from './platform/desktop-shutdown.mjs';
 import {createWorkspaceUpdater,launchWorkspaceUpdate} from './platform/workspace-updater.mjs';
@@ -19,7 +21,8 @@ import {cliRuntimeRequest} from '../contracts/agent/cli-runtime.mjs';
 import {createPerformanceTimeline} from './platform/performance.mjs';
 import {createFrontendErrorRecorder} from './platform/frontend-error-log.mjs';
 import {createFrontendFsmProfile} from './platform/frontend-fsm-profile.mjs';
-import {clusterDownloadRequest} from '../contracts/compute/cluster-download.mjs';
+import {clusterDownloadRequest,conversationClusterFileRequest} from '../contracts/compute/cluster-download.mjs';
+import {downloadClusterFile} from '../backend/main/compute/cluster-file-download.mjs';
 import {installedWorkspace,studioProfileRoot,workspaceSessionDirectory} from './platform/studio-profile.mjs';
 import {createSetupGuide} from './platform/setup-guide.mjs';
 import {terminalExecutionCache} from './platform/terminal-execution-cache.mjs';
@@ -42,6 +45,7 @@ import {createSshService} from '../backend/main/compute/ssh-service.mjs';
 import {TerminalMcp,workerToolBridge} from "../agent/tools/terminal-mcp.mjs";
 
 import {selectConversation} from "../agent/sessions/conversation-selection.mjs";
+import {createConversationWorkspace} from '../backend/main/workspace/conversation-workspace.mjs';
 import {createWindowsSaveAs} from "./platform/windows-save-as.mjs";
 import {createStructureWithAuthoringContext} from "../backend/main/workspace/structure-authoring.mjs";
 import {environmentApiTool,createEnvironmentApiReader} from "../backend/main/compute/environment-api-read.mjs";
@@ -123,6 +127,7 @@ import {ConversationAgentHub} from '../agent/providers/conversation-agent-hub.mj
 import {createConversationActivity as createChatActivity} from '../agent/sessions/conversation-activity.mjs';
 import {createChatEvidence} from '../agent/sessions/chat-evidence.mjs';
 import {createManagedComputeServices} from '../backend/main/compute/managed-compute-services.mjs';
+import {billingResource} from '../backend/main/compute/queue-billing.mjs';
 import {createManagedWorkbench} from './platform/managed-workbench.mjs';
 import {loginUrl} from '../agent/providers/agent-hub.mjs';
 import {CredentialVault} from './platform/credential-vault.mjs';
@@ -205,7 +210,7 @@ const codexRoot=path.join(app.getPath('userData'),'provider-contexts','codex');
 const subscriptionRuntime=createCodexSubscriptionRuntime({root:codexRoot,runtime:codexRuntime,
  onEnvPrompt:prompt=>emit('studio:event',{method:'studio/codexEnvImport',params:{prompt}})});
 const createCodex=(host=createCodexSubscriptionRuntime({root:codexRoot,runtime:codexRuntime,sharedEnvImport:subscriptionRuntime.envImport}))=>
-  new CodexBridge({strictIsolation:true,isolationRoot:codexRoot,host,approvalMode:()=>agentApprovalMode(settings)});
+  new CodexBridge({strictIsolation:true,isolationRoot:codexRoot,host,approvalMode:()=>effectiveApproval(workflowContext?.current()).agentApprovalMode});
 const codex=createCodex(subscriptionRuntime), worker = new WorkerClient({host:computeRuntime,resourceSource:workerSource,userInterfaceGuide});
 bindBundledWorkerRuntimeId(worker,workerSource);
 const resourceRouting=createAgentResourceRouting({worker,terminal:()=>terminalMcp,resource:()=>computeResource,sharedTerminal:()=>sharedTerminal,agents:()=>agents,service:()=>sshService,managed:()=>managedResources,taskSource:scope=>taskWorkerSource(taskRecords?.bound(scope.provider,scope.threadId))});
@@ -282,9 +287,11 @@ const frontendFsm=()=>frontendFsmProfile??=createFrontendFsmProfile({catalog,bas
 handle('frontendFsm.read',value=>frontendFsm().read(value));
 handle('frontendFsm.edit',value=>frontendFsm().edit(value));
 handle('frontendFsm.activate',value=>frontendFsm().activate(value));
-const frontendFsmTools=createFrontendFsmTools({profile:frontendFsm,humanTurn:scope=>agents.turnOrigin(scope.provider,scope.threadId)==='human'&&
+const frontendFsmTools=createFrontendFsmTools({profile:frontendFsm,
+ requestApproval:(scope,details,options)=>agents.requestOperationApproval(scope,{message:settings.language==='en'?'Apply these interface changes?':'将这些修改应用到工作台界面？',details},options),
+ humanTurn:scope=>agents.turnOrigin(scope.provider,scope.threadId)==='human'&&
  !!agents.activeTurn(scope.provider,scope.threadId)});
-const userPermissions=createUserPermissions({catalog,desktopRoot:app.isPackaged?path.dirname(process.execPath):root,
+const userPermissions=createUserPermissions({catalog,desktopRoot:()=>settings.cwd,
  changed:params=>emit('studio:event',{method:'studio/conversationApprovalChanged',params})});
 const chatAttachments=createChatAttachments({catalog,deleted:(provider,threadId)=>taskRecords.deleted(provider,threadId)});
 handle('agent.attachments.import',value=>chatAttachments.stage(value));
@@ -411,9 +418,37 @@ toolWorkflows=createToolWorkflowController({catalog,groups:toolGroups,configurat
 });
 registerToolWorkflowRoutes({handle,controller:toolWorkflows});
 const roadmapNotifications=createRoadmapNotifications({catalog,sources:()=>managedResources?.listSources()||[],english:()=>settings.language==='en',emit:event=>emit('studio:event',event)});
-const roadmapExecutions=createRoadmapController({worker,catalog,groups:toolGroups,packages:toolPackages,getSettings:()=>settings,current:()=>workflowContext.current(),getTask:id=>taskRecords.read(id),assertIdle:assertIdleAgent,completed:(task,state)=>roadmapNotifications.completed(task,state),sources:()=>managedResources?.listSources()||[],
+// Renderer-initiated workflows have no active model turn. Keep their paid
+// target review attached to the originating conversation and frozen task revision.
+async function approveWorkflowPaidQueue(task,review){
+ const owner=workflowContext.current(),en=settings.language==='en';
+ const current=()=>{const selected=workflowContext.current();return !!selected&&(owner?.taskId??null)===(task.id??null)&&
+  (selected?.taskId??null)===(task.id??null)&&selected.provider===task.provider&&selected.threadId===task.threadId&&selected.serial===owner.serial;};
+ if(!current())throw Error('Open the conversation that owns this workflow');
+ const detail=[task.name,review.queue+' / '+(review.account||'—'),'CPU '+review.limits.cpus+' · GPU '+review.limits.gpus+
+  ' · '+review.limits.memory_mb+' MiB',...billingSummary(review,settings.language),
+  ...review.nodes?[review.nodes.join(', ')]:[],...review.steps?[review.steps.join(', ')]:[],review.conditions].filter(Boolean).join('\n');
+ const answer=await dialog.showMessageBox(window,{type:'question',buttons:en?['Cancel','Authorize paid queue']:['取消','批准本次使用付费队列'],
+  defaultId:0,cancelId:0,message:en?'Authorize the paid allocation for this workflow?':'批准此流程使用所示付费队列？',detail});
+ return current()&&answer.response===1;
+}
+function authorizeWorkflowBilling(task,review,guard){
+ const resourceId='ssh:'+worker.identity.profileId;
+ const software=task.deployment?.config?.billingSoftware||review.engines.join(', ');
+ const ctx={resource:resourceId,resource_id:resourceId,resource_key:billingResource(resourceId,worker.identity,review.billing_account_key),
+  software,task_type:task.deployment?.config?.billingTaskType||software};
+ const scope={provider:task.provider,threadId:task.threadId,taskId:task.id};
+ const key=JSON.stringify([task.id,task.parameterRevision,task.deployment?.revision,review.nodes||'run']);
+ const declared=managedResources.billing.userTimeLimit(scope,ctx,review);
+ if(declared&&review.user_max_seconds==null){
+  if(review.site_max_seconds!=null&&declared>review.site_max_seconds)throw Error('The requested runtime exceeds the registered site limit');
+  review={...review,user_max_seconds:declared,limits:{...review.limits,max_seconds:declared}};
+ }
+ return managedResources.billing.authorize(scope,ctx,review,key,details=>approveWorkflowPaidQueue(task,details),guard);
+}
+const roadmapExecutions=createRoadmapController({worker,catalog,approvePaidQueue:authorizeWorkflowBilling,groups:toolGroups,packages:toolPackages,getSettings:()=>settings,current:()=>workflowContext.current(),getTask:id=>taskRecords.read(id),assertIdle:assertIdleAgent,completed:(task,state)=>roadmapNotifications.completed(task,state),sources:()=>managedResources?.listSources()||[],
  allocateWorkspace:(data,guard)=>resourceWorkspace.forExecution(data,guard),
- sessionWorkspace:task=>resourceWorkspace.knownForExecution(task),
+ sessionWorkspace:task=>resourceWorkspace.knownForExecution(task),toolExecutionTarget:task=>resourceWorkspace.toolExecutionTarget(task),
  confirm:async(review,event)=>{
   trusted(event);const {snapshot}=review,en=settings.language==='en';
   const result=await dialog.showMessageBox(window,{type:'question',buttons:en?['Cancel','Freeze and run']:['取消','冻结并执行'],defaultId:0,cancelId:0,
@@ -580,9 +615,9 @@ const resourceWorkspace=createResourceWorkspace({activateMigration:managedServic
  emit:()=>emit('studio:event',{method:'studio/resourceWorkspaceChanged'})});
 for(const method of ['read','preview','confirm','cancel','reviewMigration','migrate','migrationHistory'])handle('compute.resourceWorkspace.'+method,value=>resourceWorkspace[method](value));
 handle('compute.resourceWorkspace.session',value=>resourceWorkspace.forSession(value));
- const developerCompute=developerComputeAccess({workspaceId:()=>settings.developerComputeWorkspaceId,mode:()=>agentApprovalMode(settings),
+ const developerCompute=developerComputeAccess({workspaceId:()=>settings.developerComputeWorkspaceId,mode:()=>agentApprovalMode(settings),preference:userPermissions.approvalPreference,
   userTurn:scope=>agents.turnOrigin(scope.provider,scope.threadId)==='human'&&agents.isBusy(scope.provider,scope.threadId)});
-const workspaceTerminalAuthorization=createWorkspaceTerminalAuthorization({workspace:resourceWorkspace,connections:sharedTerminal.connections,developerCompute,permissions:userPermissions,catalog,
+const workspaceTerminalAuthorization=createWorkspaceTerminalAuthorization({reviewSchedulerBilling:(...args)=>managedResources?.reviewSchedulerBilling(...args),workspace:resourceWorkspace,connections:sharedTerminal.connections,developerCompute,permissions:userPermissions,catalog,
  current:()=>{const selected=workflowContext.selectedOwner();return {...selected.context,revision:selected.revision+':'+computeResource.revision()};},
  emit:()=>emit('studio:event',{method:'studio/terminalApprovalChanged'})});
 for(const method of ['pending','decide'])handle('compute.terminalApproval.'+method,value=>workspaceTerminalAuthorization[method](value));
@@ -661,9 +696,13 @@ try{computeResource.clearLegacyTerminal?.();}catch{}
 void managedResources.restorePublished();
 const resourceToolSetups=createResourceToolController({
  resources:managedResources,workspaces:resourceWorkspace,skills:projectSkills,developerCompute,permissions:userPermissions,current:()=>workflowContext.revision(),
+ currentConversation:()=>workflowContext.selectedOwner().context,
+ approveDesktopPaidQueue:(scope,review)=>approveWorkflowPaidQueue({provider:scope.provider,threadId:scope.threadId,id:scope.taskId,name:'科学工具最小测试'},review),
  requestApproval:(scope,operation,details,options)=>{
   const en=settings.language==='en';
   const message=operation==='discover'?(en?'Inspect scripts in this directory on the selected resource?':'允许查看所选计算资源上这个目录里的脚本？'):
+   operation==='paid'?(en?'Authorize the displayed paid allocation for this tool setup?':'批准此工具配置使用所示付费队列和资源额度？'):
+   operation==='start'?(en?'Start the minimal queue test for this tool configuration?':'确认这份工具配置并启动最小队列测试？'):
    (en?'Save this tool setup as a draft for review?':'允许保存这份工具配置草稿供复核？');
   return agents.requestOperationApproval(scope,{message,details},options);
  },
@@ -685,7 +724,8 @@ const resourceToolSetups=createResourceToolController({
    row.manifest.name+' '+row.manifest.version,row.install_root,reviewedSource,
    ...row.onboarding?[row.onboarding.package_id+' @ '+row.onboarding.package_version,
      row.onboarding.function_id+' / '+row.onboarding.reference_test_case_id]:[],
-   [target.project_id,target.cluster_id,target.environment_id,target.scheduler,target.queue].join(' / '),
+   [target.cluster_id,target.environment_id,target.scheduler,target.queue].join(' / '),
+   ...row.paid_review?[...billingSummary(row.paid_review,settings.language),row.paid_review.conditions].filter(Boolean):[],
    ...row.manifest.build?[(en?'Build limit ':'构建时限 ')+row.manifest.build.max_seconds+(en?' seconds':' 秒'),
      JSON.stringify(row.manifest.build.steps).slice(0,3200)]:[],
    (en?'Minimal test limit ':'最小测试时限 ')+row.manifest.test.max_seconds+(en?' seconds':' 秒'),
@@ -699,11 +739,19 @@ const resourceToolSetups=createResourceToolController({
 });
 projectSkills.resolveResource=resourceToolSetups.resolveSkills;
 registerResourceToolRoutes(handle,resourceToolSetups.controller);
+const desktopFiles=createDesktopFileTools({workspace:()=>settings.cwd,distribution:()=>settings.distribution,catalog,preferences:userPermissions.approvalPreference,
+ protectedRoots:()=>[app.getPath('userData'),path.join(root,'.studio'),path.join(root,'.git')],
+ readOnlyRoots:()=>app.isPackaged?[path.dirname(process.execPath)]:
+  ['desktop','backend','agent','contracts','frontend','scripts','installation','node_modules','build','dist','package.json','pnpm-lock.yaml','vite.config.ts','index.html'].map(part=>path.join(root,part)),
+ requestApproval:(scope,details,options)=>agents.requestOperationApproval(scope,{
+  message:details.operation==='write'?(settings.language==='en'?'Write these contents to the selected file?':'将这些内容写入所示文件？'):
+   (settings.language==='en'?'Run this command in the workspace sandbox?':'在工作区沙箱运行所示程序和参数？'),details},options)});
 const desktopAgentTools={
- tools:()=>[...managedWorkbench.desktopTools.tools(),...resourceToolSetups.tools(),...frontendFsmTools.tools(),conversationTitleTool],
- owns:name=>name===conversationTitleTool.name||managedWorkbench.desktopTools.owns(name)||resourceToolSetups.owns(name)||frontendFsmTools.owns(name),
+ tools:()=>[...managedWorkbench.desktopTools.tools(),...resourceToolSetups.tools(),...frontendFsmTools.tools(),...desktopFiles.tools(),conversationTitleTool],
+ owns:name=>name===conversationTitleTool.name||managedWorkbench.desktopTools.owns(name)||resourceToolSetups.owns(name)||frontendFsmTools.owns(name)||desktopFiles.owns(name),
  call:(name,args,scope,options)=>{
   if(name===conversationTitleTool.name)return titleReviews.propose(args,scope);
+  if(desktopFiles.owns(name))return desktopFiles.call(name,args,scope,options);
   if(frontendFsmTools.owns(name))return frontendFsmTools.call(name,args,scope,options);
   return resourceToolSetups.owns(name)?resourceToolSetups.call(name,args,scope,options):managedWorkbench.desktopTools.call(name,args,scope,options);
  },
@@ -739,7 +787,7 @@ agents.on('event',event=>{
 });
 registerWorkspaceTaskRoutes({
  records:taskRecords,catalog,worker,workflowContext,agents,handle,assertIdle:assertIdleAgent,authoringAuthorization,groups:toolGroups,
- getSettings:()=>settings,getLocalReview:()=>localReview,emit,
+ getSettings:()=>settings,getLocalReview:()=>localReview,approvePaidQueue:authorizeWorkflowBilling,emit,
  chooseFile:async()=>{const value=await dialog.showOpenDialog(window,{properties:['openFile']});return value.canceled?null:value.filePaths[0];},
 });
 handle('conversation.delete',({id})=>{const prior=catalog.get('conversation',id);if(prior&&(agents.isBusy(prior.provider,prior.threadId)||followUpQueue?.isBusy?.(prior.provider,prior.threadId)))throw Error('Stop this conversation before deleting it');
@@ -752,6 +800,23 @@ function conversationApprovalOwner(value,keys){
  return selected;
 }
 handle('conversation.approvals',value=>userPermissions.list(conversationApprovalOwner(value,'provider,threadId')));
+function effectiveApproval(scope){
+ const preference=userPermissions.approvalPreference(scope)??settings;
+ return {agentApprovalMode:agentApprovalMode(preference),developerComputeWorkspaceId:preference.developerComputeWorkspaceId??null};
+}
+handle('conversation.approvalMode.read',value=>effectiveApproval(conversationApprovalOwner(value,'provider,threadId')));
+handle('conversation.approvalMode.save',value=>{
+ const scope=conversationApprovalOwner(value,'agentApprovalMode,developerComputeWorkspaceId,provider,threadId');
+ const {agentApprovalMode:mode,developerComputeWorkspaceId:id}=value;
+ if(!['manual','auto','full'].includes(mode)||(mode==='full'?!/^[a-f0-9]{64}$/.test(id):id!==null))throw Error('Invalid conversation approval setting');
+ developerCompute.verifyChange(null,id,managedResources.snapshot());
+ const previous=effectiveApproval(scope);
+ userPermissions.saveApprovalPreference(scope,{agentApprovalMode:mode,developerComputeWorkspaceId:id});
+ if(previous.developerComputeWorkspaceId!==id)managedResources.endDeveloperAccess(previous.developerComputeWorkspaceId,
+  owner=>owner.provider===scope.provider&&owner.threadId===scope.threadId);
+ workspaceTerminalAuthorization.revalidatePending();
+ return effectiveApproval(scope);
+});
 handle('conversation.revokeApproval',value=>{
  const scope=conversationApprovalOwner(value,'id,provider,threadId');
  if(typeof value.id!=='string'||value.id.length>100)throw Error('Invalid approval identity');
@@ -767,33 +832,61 @@ handle('conversation.deleteGroup',value=>taskRecords.deleteGroup(value));
 handle('conversation.organize',value=>taskRecords.organize(value));
 handle('conversation.rename',value=>{if(!value||Object.keys(value).sort().join(',')!=='id,name')throw Error('Invalid typed conversation name');return taskRecords.rename(value);});
 handle('conversation.select',async value=>{const result=await selectConversation({catalog,records:taskRecords,workflowContext,agents,conversationTerminals,assertIdle:assertIdleAgent},value);emit('studio:event',{method:'studio/conversationTerminalChanged'});return result;});
+const conversationFiles=createConversationWorkspace({records:taskRecords,catalog,worker,getSettings:()=>settings,selected:()=>workflowContext.selectedOwner(),
+ onPrepared:(scope,sourceId,run)=>{
+  const source=managedResources.listSources().find(item=>item.id===sourceId);
+  resourceActivity.recordRun({scope,sourceId,resourceId:source?source.kind+':'+source.profileId:null,kind:'run',runId:run.id,
+   workerProjectId:run.project_id,operation:'prepare',observationStartedAt:resourceActivity.nextObservationStartedAt(),
+   observation:{id:run.id,kind:'run',status:run.status}});
+  emit('studio:event',{method:'studio/managedActivity'});
+ }});
+handle('conversation.workspace.ensure',conversationFiles.ensure);
+handle('conversation.run.prepare',conversationFiles.prepare);
 handle('ssh.existing',()=>existingConnections(app.getPath('home'),{documents:app.getPath('documents'),includeXshellPicker:true}));
 handle('ssh.import',({ref})=>existingProfile(app.getPath('home'),ref,{documents:app.getPath('documents'),selectXshellSession:async()=>{
   const response=await dialog.showOpenDialog(window,{properties:['openFile'],filters:[{name:'Xshell session',extensions:['xsh']}]});
   return response.canceled?null:response.filePaths[0];
 }}));
+const chooseClusterDestination=name=>dialog.showSaveDialog(window,{defaultPath:name});
 handle('cluster.download',async value=>{
- value=clusterDownloadRequest(value);
- const {expected_sha256,...request}=value;
- const first=await worker.request('POST','/api/cluster/browse',{...request,offset:0});
- if(typeof first.base64!=='string'||!first.sha256)throw Error('Select a regular file in an authorized read root');
- if(expected_sha256!==undefined&&expected_sha256!==first.sha256)throw Error('远程文件已变化，请重新预览后下载');
- const response=await dialog.showSaveDialog(window,{defaultPath:path.basename(value.relative)});
- if(response.canceled)return null;
- const file=response.filePath,temp=file+'.partial-'+randomUUID(),hash=createHash('sha256');let fd=null,current=first,offset=0;
- try{
-  fd=fs.openSync(temp,'w');
-  for(let pages=0;;pages++){
-   if(pages>16384)throw Error('Remote file exceeds the bounded download window');
-   const data=Buffer.from(current.base64,'base64');if(!data.length&&offset<first.size)throw Error('Remote file changed');fs.writeSync(fd,data);hash.update(data);offset=current.offset;
-   if(offset>=first.size)break;
-    current=await worker.request('POST','/api/cluster/browse',{...request,offset});if(current.size!==first.size)throw Error('Remote file changed');
-  }
-  if(hash.digest('hex')!==first.sha256)throw Error('Remote file hash mismatch');
-  fs.closeSync(fd);fd=null;
-  fs.renameSync(temp,file);
- }catch(error){if(fd!==null)try{fs.closeSync(fd)}catch{};try{fs.unlinkSync(temp)}catch{};throw error;}
- return {path:file,bytes:offset,sha256:first.sha256};
+ const {expected_sha256,...request}=clusterDownloadRequest(value);
+ const connection=worker.connection,epoch=worker.connectionEpoch;
+ const check=()=>{if(worker.connection!==connection||worker.connectionEpoch!==epoch)throw Error('文件来源已变化，请重新预览。');};
+ const read=async offset=>{check();const reply=await worker.request('POST','/api/cluster/browse',{...request,offset});check();return reply;};
+ return downloadClusterFile({...request,expected_sha256},read,chooseClusterDestination,check);
+});
+function conversationClusterFile(value){
+ const {conversationId,expected_sha256,...request}=conversationClusterFileRequest(value);
+ const selected=workflowContext.selectedOwner(),scope=selected.context;
+ if(!scope?.threadId||conversationId!==scope.provider+':'+scope.threadId)throw Error('请选择浏览此资源的原会话。');
+ const connection=worker.connection,epoch=worker.connectionEpoch;
+ const check=()=>{
+  const current=workflowContext.selectedOwner();
+  if(!connection||worker.connection!==connection||worker.connectionEpoch!==epoch||current.revision!==selected.revision||
+    current.context?.projectId!==scope.projectId||taskRecords.deleted(scope.provider,scope.threadId))throw Error('文件来源或会话已变化，请重新预览。');
+ };
+ check();
+ if(connection.health?.conversation_cluster_files_schema!==1)throw Error('此作业服务尚不支持按会话读取中转集群目录。请更新原服务，或使用该资源已授权的 SSH 通道。');
+ const skill=async()=>{
+  check();
+  const reply=await worker.request('POST','/api/desktop/cluster-files/skill',{cluster_id:request.cluster_id,profile_version:request.profile_version,project_id:scope.projectId??null});
+  check();return reply;
+ };
+ const read=async offset=>{
+  check();
+  const reply=await worker.request('POST','/api/desktop/cluster-files/browse',{...request,project_id:scope.projectId??null,offset});
+  check();return reply;
+ };
+ return {request:{...request,expected_sha256},check,read,skill};
+}
+handle('conversation.clusterFiles.skill',value=>{
+ if(!value||Object.keys(value).sort().join(',')!=='cluster_id,conversationId,profile_version')throw Error('Invalid conversation cluster skill request');
+ return conversationClusterFile(value).skill();
+});
+handle('conversation.clusterFiles.browse',value=>conversationClusterFile(value).read(0));
+handle('conversation.clusterFiles.download',value=>{
+ const {request,read,check}=conversationClusterFile(value);
+ return downloadClusterFile(request,read,chooseClusterDestination,check);
 });
 handle('agent.bindProject',({projectId,provider})=>{providerId(provider);if(typeof projectId!=='string'||!projectId||projectId.length>100)throw Error('Select a project');settings=catalog.put('settings','main',{...settings,projectAgents:{...settings.projectAgents,[projectId]:provider}});return {projectId,provider};});
 handle('state',() => ({ settings, threads:catalog.list('thread'), ssh:catalog.list('ssh'), setupGuide:verifying?null:setupGuide.info() }));
@@ -825,7 +918,7 @@ handle('settings',data=>{
   if(previousApprovalMode!==nextApprovalMode||previousDeveloperWorkspace!==nextDeveloperWorkspace){
    developerCompute.changed(previousDeveloperWorkspace,nextDeveloperWorkspace,{modeChanged:previousApprovalMode!==nextApprovalMode});
    workspaceTerminalAuthorization.revalidatePending();
-   if(previousDeveloperWorkspace!==nextDeveloperWorkspace)managedResources.endDeveloperAccess(previousDeveloperWorkspace);
+   if(previousDeveloperWorkspace!==nextDeveloperWorkspace)managedResources.endDeveloperAccess(previousDeveloperWorkspace,scope=>!userPermissions.approvalPreference(scope));
   emit('studio:event',{method:'studio/managedActivity'});
  }
  if(projectSkills.root!==settings.userCacheDirectory){
@@ -885,7 +978,7 @@ handle('ssh.tunnel.status',(value,event)=>sshConnection.tunnelStatus(value,event
 handle('ssh.tunnel.close',(value,event)=>sshConnection.tunnelClose(value,event));
 handle('worker.connect',()=>connectToLocalResource(async()=>{const target={...settings},result=await worker.connect(target,workerSource),receipt=explicitWorkerReceipt(worker,target);await bindSources();await rememberExplicitWorker({catalog,worker,settings:()=>settings},receipt);discoverCompute();await managedWorkbench.publishLocal(worker);emit('studio:event',{method:'studio/workerConnected',params:{}});return result;}));
 handle('worker.status',()=>readWorkerStatus(worker,()=>settings));
-handle('worker.restore',value=>restoreTaskWorker({records:taskRecords,catalog,worker,settings:()=>settings,selection:()=>workflowContext.current(),selectionEpoch:()=>workflowContext.revision(),selectedResource:()=>computeResource.peek()},value));
+handle('worker.restore',value=>restoreTaskWorker({records:taskRecords,catalog,worker,settings:()=>settings,selection:()=>workflowContext.current(),selectionEpoch:()=>workflowContext.revision(),selectedResource:()=>computeResource.peek(),captureResources:(...args)=>managedResources.capture(...args)},value));
 handle('task.authoring.bindWorker',value=>{assertIdleAgent();return bindLegacyAuthoringWorker({records:taskRecords,worker,selection:()=>workflowContext.current(),settings:()=>settings},value).then(taskForRecordIndex);});
 handle('worker.request',async({method,target,data,projectScope,expectedSourceId}) => {
   assertRendererWorkerRoute(method,target);
@@ -911,8 +1004,8 @@ handle('worker.request',async({method,target,data,projectScope,expectedSourceId}
   }
   if(method==='POST'&&route==='/api/cluster/submit'&&data&&Object.hasOwn(data,'managed_monitor'))throw Error('Managed submission metadata belongs to the private resource service');
   if(method==='POST'&&route==='/api/structures/create')return createStructureWithAuthoringContext({records:taskRecords,worker,selection:()=>workflowContext.current()},data);
-  if(method==='POST'&&['/api/clusters','/api/cluster/test'].includes(route)&&requiresCurrentSshWorker(route==='/api/cluster/test'?data?.connection:data))await requireCurrentSshWorker(worker,()=>readWorkerStatus(worker,()=>settings));
-  if(method==='POST'&&['/api/cluster/probe','/api/cluster/browse'].includes(route)&&data?.cluster_id){const connection=worker.connection,epoch=worker.connectionEpoch,observed=await readWorkerStatus(worker,()=>settings);if(observed.status!=='connected'||observed.serviceVersion!=='current'){const profile=await worker.request('POST','/api/cluster/profile',{cluster_id:data.cluster_id});if(worker.connection!==connection||worker.connectionEpoch!==epoch||requiresCurrentSshWorker(profile))throw Error('needs_worker_update');}}
+  if(method==='POST'&&['/api/clusters','/api/cluster/test'].includes(route)&&requiresCurrentSshWorker(route==='/api/cluster/test'?data?.connection:data,route==='/api/clusters'))await requireCurrentSshWorker(worker,()=>readWorkerStatus(worker,()=>settings));
+  if(method==='POST'&&['/api/cluster/probe','/api/cluster/browse'].includes(route)&&data?.cluster_id){const connection=worker.connection,epoch=worker.connectionEpoch,observed=await readWorkerStatus(worker,()=>settings);if(observed.status!=='connected'||observed.serviceVersion!=='current'&&observed.clusterProfileSchema!==1){const profile=await worker.request('POST','/api/cluster/profile',{cluster_id:data.cluster_id});if(worker.connection!==connection||worker.connectionEpoch!==epoch||requiresCurrentSshWorker(profile))throw Error('needs_worker_update');}}
   let result;
   try{
     result=expectedSourceId===undefined?await worker.request(method,target,data):

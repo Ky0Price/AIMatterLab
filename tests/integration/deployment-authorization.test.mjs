@@ -18,6 +18,13 @@ function fixture(){
  return {records,task};
 }
 
+function savedRequest(records,task){
+ const stored=records.read(task.id);
+ stored.deployment.request={id:'original-prepare-request',parameterRevision:stored.parameterRevision,deploymentRevision:stored.deployment.revision};
+ records.save(stored);
+}
+function pendingFixture(){const f=fixture();savedRequest(f.records,f.task);return f;}
+
 test('A workflow with no compute project prepares and executes on its selected resource in its own scope',async()=>{
  const {records,task}=fixture(),requests=[];
  const next=records.read(task.id);next.parameters.files.push('/other/trajectory.xyz');records.save(next);
@@ -109,12 +116,35 @@ test('Formal local deployment sends the selected resource allocation and rejects
  }};
  assert.equal(deploymentProjectIssue(project,req,'gpumd.md').code,'local-purpose');
  assert.equal(deploymentProjectIssue(grant,{...req,resources:{cpus:4,memory_mb:1024}},'gpumd.md').code,'local-resources');
- saveDeployment(records,{taskId:task.id,value:req},null,worker);
+ saveDeployment(records,{taskId:task.id,value:req},null,worker);savedRequest(records,task);
  await assert.rejects(prepareDeployment(records,worker,{taskId:task.id}),/不支持/);
  assert.deepEqual(calls.map(([,route])=>route),['/api/projects']);
  worker.connection.health.local_compute_schema=1;
  await prepareDeployment(records,worker,{taskId:task.id});
  assert.deepEqual(calls.at(-1)[2].spec.local_resources,{cpus:1,memory_mb:4096});
+});
+test('formal local deployment binds CPU and memory limits to the owning conversation without selecting a project',async()=>{
+ const {records,task}=fixture(),calls=[];
+ let project;
+ const worker={connection:{health:{root:'/worker'}},identity:{distribution:'fixture',root:'/worker'},request:async(method,route,data)=>{
+  calls.push(route);
+  if(route==='/api/environments')return [{id:'gpu-env'}];
+  if(route==='/api/projects'){assert.equal(method,'POST');project=data;return project;}
+  if(route==='/api/authoring/adopt')return {paths:{}};
+  if(route==='/api/runs/prepare'){
+   assert.deepEqual(data.spec.local_resources,{cpus:1,memory_mb:4096});
+   return {id:'run',project_id:project.id,status:'draft',snapshots:[]};
+  }
+  throw Error(route);
+ }};
+ saveDeployment(records,{taskId:task.id,value:{...config,projectId:'retired-project',localPurpose:'compute'}},null,worker);
+ await assert.rejects(prepareDeployment(records,worker,{taskId:task.id}),/不支持/);
+ assert.deepEqual(calls,[]);
+ worker.connection.health.local_compute_schema=1;
+ const run=await prepareDeployment(records,worker,{taskId:task.id});
+ assert.equal(run.project_id,project.id);
+ assert.deepEqual(project.policy.local_compute,{purpose:'compute',cpus:1,memory_mb:4096});
+ assert.equal(project.conversation_scope.workflow,task.id);
 });
 test('Draft workspaces are never compute projects, even with permissive legacy fields',()=>{
  assert.equal(deploymentProjectIssue({...project,authoring_only:true},config,'gpumd.md').code,'compute-project-required');
@@ -126,8 +156,8 @@ for(const [label,change,code] of [
  ['engine',p=>({...p,policy:{...p.policy,engines:[]}}),'engine'],['environment',p=>({...p,policy:{...p.policy,environments:[]}}),'target'],
  ['GPU',p=>({...p,policy:{...p.policy,gpus:[1]}}),'gpu'],['zero local GPUs',p=>({...p,policy:{...p.policy,gpus:[]}}),'gpu'],
  ['duration',p=>({...p,policy:{...p.policy,max_seconds:20}}),'duration'],
-])test('Prepare rejects '+label+' before saving an idempotency request, adopting inputs or creating a run',async()=>{
- const {records,task}=fixture(),before=records.read(task.id),candidate=change(structuredClone(project)),calls=[];
+])test('Resuming the saved preparation rejects '+label+' before saving an idempotency request, adopting inputs or creating a run',async()=>{
+ const {records,task}=pendingFixture(),before=records.read(task.id),candidate=change(structuredClone(project)),calls=[];
  const worker={request:async(method,route)=>{calls.push([method,route]);assert.equal(route,'/api/projects');return candidate?[candidate]:[];}};
  assert.equal(deploymentProjectIssue(candidate,config,'gpumd.md').code,code);
  await assert.rejects(prepareDeployment(records,worker,{taskId:task.id}),new RegExp(deploymentProjectIssue(candidate,config,'gpumd.md').message));
@@ -152,12 +182,12 @@ test('Local GPU authorization uses only explicit GPU IDs and honors the two fixe
  assert.equal(validDeployment({...config,gpu:undefined}).gpu,0);
 });
 test('The deployment entry point prepares a fixed trajectory analysis for a project with zero local GPUs',async()=>{
- const {records,task}=fixture(),calls=[],engine='trajectory.density';
+ const {records,task}=pendingFixture(),calls=[],engine='trajectory.density';
  const cpuProject={...project,policy:{...project.policy,engines:[engine],gpus:[]}};
  const next=records.read(task.id);
  next.parameters={engine,files:['/inputs/trajectory.xyz']};
  records.save(next);
- saveDeployment(records,{taskId:task.id,value:{...config,gpu:7}});
+ saveDeployment(records,{taskId:task.id,value:{...config,gpu:7}});savedRequest(records,task);
  const worker={request:async(_method,route,data)=>{
   calls.push(route);
   if(route==='/api/projects')return [cpuProject];
@@ -175,23 +205,23 @@ test('The deployment entry point prepares a fixed trajectory analysis for a proj
 });
 test('An unavailable project catalog fails closed without input copying or record writes',async()=>{
  for(const response of [null,{},'offline']){
-  const {records,task}=fixture(),before=records.read(task.id);
+  const {records,task}=pendingFixture(),before=records.read(task.id);
   await assert.rejects(prepareDeployment(records,{request:async()=>response},{taskId:task.id}),/无法读取计算项目/);
   assert.deepEqual(records.read(task.id),before);
  }
 });
 test('A late catalog response cannot prepare the old deployment after a user edit',async()=>{
- const {records,task}=fixture(),calls=[],worker={request:async(method,route)=>{calls.push(route);const changed=records.read(task.id);changed.deployment.revision++;changed.deployment.config.targetId='different';records.save(changed);return [project];}};
+ const {records,task}=pendingFixture(),calls=[],worker={request:async(method,route)=>{calls.push(route);const changed=records.read(task.id);changed.deployment.revision++;changed.deployment.config.targetId='different';records.save(changed);return [project];}};
  await assert.rejects(prepareDeployment(records,worker,{taskId:task.id}),/部署已修改/);
- assert.deepEqual(calls,['/api/projects']);assert.equal(records.read(task.id).deployment.request,undefined);
+ assert.deepEqual(calls,['/api/projects']);assert.equal(records.read(task.id).deployment.request.id,'original-prepare-request');
 });
 test('A changed advisory review during catalog read leaves actual project permission and preparation independent',async()=>{
- const {records,task}=fixture(),calls=[],localReview={authority:t=>t.review?.status==='ready'?{kind:'ai',parameterRevision:t.parameterRevision}:null},worker={request:async(method,route)=>{calls.push(route);if(route==='/api/projects'){const next=records.read(task.id);next.review.status='needs-information';records.save(next);return [project];}if(route==='/api/authoring/adopt')return {paths:{}};return {id:'prepared',project_id:'compute',engine:'gpumd.md',status:'draft',snapshots:[]};}};
+ const {records,task}=pendingFixture(),calls=[],localReview={authority:t=>t.review?.status==='ready'?{kind:'ai',parameterRevision:t.parameterRevision}:null},worker={request:async(method,route)=>{calls.push(route);if(route==='/api/projects'){const next=records.read(task.id);next.review.status='needs-information';records.save(next);return [project];}if(route==='/api/authoring/adopt')return {paths:{}};return {id:'prepared',project_id:'compute',engine:'gpumd.md',status:'draft',snapshots:[]};}};
  const run=await prepareDeployment(records,worker,{taskId:task.id},localReview);assert.equal(run.status,'draft');assert.equal(records.read(task.id).review.status,'needs-information');assert.deepEqual(calls,['/api/projects','/api/authoring/adopt','/api/runs/prepare']);
 });
 
-test('Explicit compute selection preserves the authoring workflow; adoption and preparation stay separate from execution',async()=>{
- const {records,task}=fixture(),calls=[],before=structuredClone(project),run={id:'prepared',status:'draft',engine:'gpumd.md',project_id:'compute',snapshots:[]};
+test('Restoring a saved execution request preserves the authoring workflow; adoption and preparation stay separate from execution',async()=>{
+ const {records,task}=pendingFixture(),calls=[],before=structuredClone(project),run={id:'prepared',status:'draft',engine:'gpumd.md',project_id:'compute',snapshots:[]};
  const worker={request:async(method,route,data)=>{calls.push([method,route]);if(route==='/api/projects')return [structuredClone(project)];if(route==='/api/authoring/adopt'){assert.equal(data.source_project_id,'draft');assert.equal(data.target_project_id,'compute');return {paths:{}};}if(route==='/api/runs/prepare')return run;if(route==='/api/run/status')return run;throw Error(route);}};
  await prepareDeployment(records,worker,{taskId:task.id});await prepareDeployment(records,worker,{taskId:task.id});
  assert.equal(records.read(task.id).projectId,'draft');assert.equal(records.read(task.id).authoring.projectId,'draft');assert.equal(records.read(task.id).deployment.prepared.artifactId,'prepared');assert.deepEqual(project,before);

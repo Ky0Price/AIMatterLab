@@ -100,13 +100,17 @@ def function_identity(registered):
 def resource_entry(tool, target):
     tested = tool['target']
     resources = target['resources']
-    if (tested['project_id'] != target['project_id'] or tested['cluster_id'] != target['cluster_id'] or
+    if (tool.get('execution_project_id', tested['project_id']) != target['project_id'] or tested['cluster_id'] != target['cluster_id'] or
             tested['queue'] != resources['queue'] or tested.get('queue_target_id') != resources.get('queue_target_id')):
         raise ValueError('The resource tool was verified for a different scheduler or queue environment')
-    return {'kind': 'resource_tool', 'activation_id': tool['activationId'],
+    original = tool.get('test_target', tested)
+    tested_here = (tool.get('target_environment_tested', True) and
+                   all(original.get(key) == tested.get(key) for key in ('scheduler', 'queue', 'environment_id')))
+    return {'kind': 'resource_tool', 'activation_id': tool['activationId'], 'tested_here': tested_here,
             'resource_id': tool['resource_id'], 'workspace_id': tool['workspace_id'],
             'definition_sha256': tool['definition_sha256'], 'catalogue_sha256': tool['catalogueSha256'],
-            'test_target': tested, 'template': tool['template'],
+            'test_target':tool.get('test_target', tested),
+            'template': tool['template'],
             'ports': {side: {name: list(port) for name, port in tool[side].items()} for side in ('inputs', 'outputs')}}
 
 
@@ -115,8 +119,11 @@ def verify_resource_invocation(service, node, environment):
     tool = roadmap_cluster.declared_tool(service, node['tool'], node['parameters'], environment['id'], target,
                                          activation_id=(entry or {}).get('activation_id', node['version'].get('activation_id')),
                                          registered_function=function_identity(node.get('registered_function')))
+    actual_entry = resource_entry(tool, target) if tool and entry else None
+    if actual_entry and 'tested_here' not in entry:
+        actual_entry.pop('tested_here', None)
     if (not tool or tool['version'] != node['version'] or tool['argv'] != node['argv'] or tool.get('activation') != node.get('activation') or
-            entry and resource_entry(tool, target) != entry):
+            entry and actual_entry != entry):
         raise ValueError('The confirmed resource tool activation, ports or command changed')
 
 

@@ -27,11 +27,10 @@ const routeExpectations={
  'ops.chooser':async page=>{await dialog(page,'连接计算资源').getByTestId('compute-choice-ssh').waitFor();},
  'app.settings':async page=>{await dialog(page,'工作台设置').getByRole('heading',{name:'外观',exact:true}).waitFor();},
  'chat.history.list':async page=>{await dialog(page,'历史会话').getByRole('textbox',{name:'搜索历史会话',exact:true}).waitFor();},
- 'app.projects':async page=>{await dialog(page,'计算项目').getByTestId('project-management').getByTestId('project-compute-resources').waitFor();},
  'app.updates':async page=>{await dialog(page,'软件更新').locator('.software-update').getByText(/local-fixture/).first().waitFor();},
  'app.commands':async page=>{await dialog(page,'搜索与命令').getByRole('textbox',{name:'搜索页面、引擎或任务…',exact:true}).waitFor();},
 };
-const modalRoutes=['ops.chooser','app.settings','chat.history.list','app.projects','app.updates','app.commands'];
+const modalRoutes=['ops.chooser','app.settings','chat.history.list','app.updates','app.commands'];
 const heading=(page,name)=>page.getByRole('heading',{name,exact:true});
 const dialog=(page,name)=>page.getByRole('dialog',{name,exact:true});
 const returnId='user.audit-return',returnLabel='挂接界面返回验证';

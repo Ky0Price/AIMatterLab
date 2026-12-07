@@ -1,4 +1,4 @@
-import {observedRunRevision} from '../../../contracts/compute/run-operation-receipt.mjs';
+import {observedRunRevision,scientificRunStatus} from '../../../contracts/compute/run-operation-receipt.mjs';
 import Button from '../../ui/Button';
 import ActionBar from '../../ui/ActionBar';
 import StatusBadge from '../../ui/StatusBadge';
@@ -282,7 +282,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  <section className="card">
   <h3>{t('验证与监控')}</h3>
   {(!logReadFailed||log)&&verifyJobAndLogs}
-  <p>{t('输入验证')} · {run.validation.status} · {run.validation.scope}</p><p>{t('科学验证')} · {run.scientific_validation.status}</p><p>Job ID · {run.job_id||t(submissionUnconfirmed||hasSubmissionEvidence(run)?'作业编号尚未确认':'未提交')}</p>
+  <p>{t('输入验证')} · {run.validation.status} · {run.validation.scope}</p><p>{t('科学验证')} · {scientificRunStatus(run)}</p><p>Job ID · {run.job_id||t(submissionUnconfirmed||hasSubmissionEvidence(run)?'作业编号尚未确认':'未提交')}</p>
   {run.migration_origin&&run.status!=='tracking_interrupted'&&<p>{t('原作业标识')} · <code>{run.migration_origin.run_id}</code></p>}
   {logReadFailed&&log&&<Notice compact severity="warning">{t('日志连接暂不可用')} · {t('上次记录')}</Notice>}
    {log?<><pre className="console" onMouseUp={e=>setLogEvidenceRange(evidencePreSelection(e.currentTarget))}>{log}</pre>{(!readRun||!readOnly)&&<EvidenceSelection source={{kind:'log',runId:run.id,target:'cluster'}} text={log} range={logEvidenceRange}/>}</>:

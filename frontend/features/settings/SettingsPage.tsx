@@ -20,7 +20,7 @@ import CustomFsmSettings from '../ui-customization/CustomFsmSettings';
 import type {FrontendFsmClient} from '../ui-customization/useFrontendFsm';
 import './settings-page.css';
 import './typography-preview.css';
-const categories=[['appearance','外观',Palette],['layout','工作区布局',PanelsTopLeft],['customization','自定义按钮',MousePointer2],['language','语言',Languages],['agent','Agent',Brain],['connections','计算连接',Server],['permissions','计算权限',Server],['science','科学资源与技能',BookOpen],['data','数据源',Server],['updates','软件更新',RefreshCw],['developer','开发者选项',FlaskConical]] as const;
+const categories=[['appearance','外观',Palette],['layout','工作区布局',PanelsTopLeft],['customization','自定义按钮',MousePointer2],['language','语言',Languages],['agent','Agent',Brain],['connections','计算连接',Server],['science','科学资源与技能',BookOpen],['data','数据源',Server],['updates','软件更新',RefreshCw],['developer','开发者选项',FlaskConical]] as const;
 const num=(value:string)=>value===''?undefined:Number(value);
 // Keep the raw edit text until blur so clearing does not reinsert a display default.
 function NumberSettingInput({value,min,max,onChange,testId,id,errorId,descriptionId}:{errorId?:string;value:number|undefined;min:number;max:number;onChange:(value:number|undefined)=>void;testId?:string;id?:string;descriptionId?:string}){
@@ -29,7 +29,7 @@ function NumberSettingInput({value,min,max,onChange,testId,id,errorId,descriptio
 }
 function validPort(value:number){return Number.isInteger(value)&&value>=1024&&value<=65535;}
 function fit(value:number|undefined,min:number,max:number){return typeof value==='number'&&Number.isFinite(value)?Math.min(max,Math.max(min,value)):undefined;}
-export default function SettingsPage({updates,settings,onPreferencesReset,layoutKey='agentLayout',initialCategory='appearance',frontendFsm,onAskFsmRepair,onChange,onClose,onSaved,onSavingChange,onError,onOpenSkills,onOpenComputeResources,onOpenLocalCompute,onOpenSshCompute,onOpenProjects}:{onPreferencesReset:(result:StudioResponse<'onboarding.resetPreferences'>)=>void;layoutKey?:'agentLayout'|'overviewAgentLayout';initialCategory?:'appearance'|'customization';frontendFsm?:FrontendFsmClient;onAskFsmRepair?:()=>void;updates?:ReturnType<typeof useWorkspaceUpdate>;onOpenComputeResources?:()=>void;onOpenLocalCompute?:()=>void;onOpenSshCompute?:()=>void;onOpenProjects?:()=>void;onOpenSkills?:()=>void;settings:Settings;onChange:(s:Settings)=>void;onClose:()=>void;onSaved?:(s:Settings)=>void;onSavingChange?:(saving:boolean)=>void;onError:(e:unknown)=>void}){
+export default function SettingsPage({updates,settings,onPreferencesReset,layoutKey='agentLayout',initialCategory='appearance',frontendFsm,onAskFsmRepair,onChange,onClose,onSaved,onSavingChange,onError,onOpenSkills,onOpenComputeResources,onOpenLocalCompute,onOpenSshCompute}:{onPreferencesReset:(result:StudioResponse<'onboarding.resetPreferences'>)=>void;layoutKey?:'agentLayout'|'overviewAgentLayout';initialCategory?:'appearance'|'customization';frontendFsm?:FrontendFsmClient;onAskFsmRepair?:()=>void;updates?:ReturnType<typeof useWorkspaceUpdate>;onOpenComputeResources?:()=>void;onOpenLocalCompute?:()=>void;onOpenSshCompute?:()=>void;onOpenSkills?:()=>void;settings:Settings;onChange:(s:Settings)=>void;onClose:()=>void;onSaved?:(s:Settings)=>void;onSavingChange?:(saving:boolean)=>void;onError:(e:unknown)=>void}){
  const chatCentered=settings[layoutKey]==='center';
  const layoutLabel=t(layoutKey==='agentLayout'?'会话与计算流程':'工具、资源与运行记录');
  const [category,setCategory]=useState<string>(initialCategory),[saving,setSaving]=useState(false);
@@ -166,10 +166,11 @@ export default function SettingsPage({updates,settings,onPreferencesReset,layout
      <select id="settings-language" value={settings.language||'zh-CN'} onChange={e=>patch({language:e.target.value as Settings['language']})}><option value="zh-CN">简体中文</option><option value="en">English</option></select>
     </div>}
     {category==='agent'&&<>
+     <p className="settings-note">{t('这些是会话审批的默认设置。可在每个会话的输入框旁单独调整。')}</p>
      <DeveloperComputeOptions mode={approvalMode} workspaceId={settings.developerComputeWorkspaceId} invalid={invalid?.field==='approval'} disabled={saving}
       onModeChange={agentApprovalMode=>{if(invalid?.field==='approval')setInvalid(null);patch({agentApprovalMode,developerComputeWorkspaceId:agentApprovalMode==='full'?settings.developerComputeWorkspaceId:null});}}
       onWorkspaceChange={developerComputeWorkspaceId=>{if(invalid?.field==='approval')setInvalid(null);patch({developerComputeWorkspaceId});}}/>
-     <Notice>{t('普通聊天可在项目授权范围内提交你明确委托的独立作业。多步工作流可在参数面板审阅和执行。')}</Notice>
+     <Notice>{t('普通聊天可使用本会话获准的资源查询工具、配置环境和提交你委托的独立作业。多步工作流可在参数面板审阅和执行。')}</Notice>
      <Disclosure className="settings-advanced" variant="detail" summary={t('服务商高级配置')}>
       <div className="settings-form-grid">
        <label>{t('Codex 可执行路径')}<input value={settings.codexPath} onChange={e=>patch({codexPath:e.target.value})}/></label>
@@ -180,10 +181,6 @@ export default function SettingsPage({updates,settings,onPreferencesReset,layout
       <p className="settings-note">{t('Kimi 使用本地 CLI 和设备登录。当前 Qwen 使用「账号与 API」中的 API 配置。')}</p>
      </Disclosure>
     </>}
-    {category==='permissions'&&<div className="settings-action-line">
-     <p className="settings-note">{t('管理计算项目可用的资源与运行限额。')}</p>
-     <button className="button" data-testid="settings-project-management" disabled={saving||!onOpenProjects} onClick={onOpenProjects}>{t('计算项目')}</button>
-    </div>}
     {category==='connections'&&<>
      <button className="button" data-testid="settings-connect-resources" disabled={saving||!onOpenComputeResources} onClick={onOpenComputeResources}>{t('管理计算资源')}</button>
      <div className="settings-field"><label htmlFor="settings-terminal-idle">{t('会话终端空闲时长（分钟）')}</label>

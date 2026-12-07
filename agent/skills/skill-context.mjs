@@ -18,6 +18,7 @@ const PARENT_NEWLINES={from:'d5ab63b2c2a514ffaaa60191d12ffd064f6a8f00610bfa8ec80
 // revision keeps the overlay's scope and private profile validation intact.
 const COMPACT_PARENT='83373c3322ef4dcd35456e4112e6a5ac42a0beb92d4950f98be7574c160b498c';
 const PICKER_PARENT='86961ea43ad58d7cbc59b6f3b2fdeb445e66a990d279af6458b2a490002ce249';
+const CONVERSATION_PARENT='674327c057a9da2b675699ca1cc7e213bca5f4f3cb2d52d104035572c099d797';
 const EARLIER_PARENTS=[
  '871c06a6fabcb7f424fff7b9eff01672bb3e3b3e000aaeb441099cf5c35fb122', // v0.2.0–v0.2.5
  '7803cde8eab91146c9c4f9970a2bc97cc52c27200e0ecc6e2934d63cb39b8bf1', // v0.2.6
@@ -26,6 +27,7 @@ const EARLIER_PARENTS=[
 const REVIEWED_PARENT_UPGRADES=new Map([
  [COMPACT_PARENT,EARLIER_PARENTS],
  [PICKER_PARENT,[...EARLIER_PARENTS,COMPACT_PARENT]],
+ [CONVERSATION_PARENT,[...EARLIER_PARENTS,COMPACT_PARENT,PICKER_PARENT]],
 ]);
 const PROVENANCE_SCOPE='private guidance only; no environment probe, registration, submission or execution performed';
 const DEFAULT_LIMITS={maxFiles:12,maxFileBytes:256*1024,maxTotalBytes:512*1024};
@@ -51,7 +53,7 @@ function checkProvenance(value,publicHash,legacyParent=false){
  const digest=value?.portable_skill_sha256;
  const legacyNewlines=legacyParent&&digest===PARENT_NEWLINES.from;
  const reviewedUpgrade=REVIEWED_PARENT_UPGRADES.get(publicHash)?.includes(digest);
- const matching=digest===publicHash||reviewedUpgrade||legacyNewlines&&[PARENT_NEWLINES.to,COMPACT_PARENT,PICKER_PARENT].includes(publicHash);
+ const matching=digest===publicHash||reviewedUpgrade||legacyNewlines&&[PARENT_NEWLINES.to,COMPACT_PARENT,PICKER_PARENT,CONVERSATION_PARENT].includes(publicHash);
  if(!plain(value)||Object.keys(value).length!==allowed.length||Object.keys(value).some(k=>!allowed.includes(k))||value.schema_version!==1||value.validation_status!=='not_run'||value.scope!==PROVENANCE_SCOPE||typeof value.created_at!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value.created_at)||!Number.isFinite(Date.parse(value.created_at))||!matching)fail('invalid_or_stale_provenance');
  return value;
 }

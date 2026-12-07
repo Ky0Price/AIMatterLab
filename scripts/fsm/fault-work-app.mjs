@@ -16,13 +16,13 @@ async function app(page,view){
   const audit=window.workApp={calls:[],assets:[],showRun:false};
   const run={...f.run,id:runId,name:'Original read-back local run',status:'succeeded'};
   const viewId={task:'agent-task:'+taskId,deployment:'agent-task:'+taskId,assets:'assets',record:'task:'+runId}[view];
-  if(offline)f.conversation=chat;
+  if(offline||view==='assets')f.conversation=chat;
   localStorage.setItem('studio.section',viewId);
-  if(offline)localStorage.setItem('studio.conversation',chat.id);
+  if(offline||view==='assets')localStorage.setItem('studio.conversation',chat.id);
   window.studio.invoke=async(method,request)=>{
    if(method==='worker.restore'||method==='worker.status')return f.workerStatus;
-   if(method==='conversation.list')return offline?[chat]:[];
-   if(method==='conversation.select')return offline?chat:{fresh:true};
+   if(method==='conversation.list')return offline||view==='assets'?[chat]:[];
+   if(method==='conversation.select')return offline||view==='assets'?chat:{fresh:true};
    if(method==='task.list')return [f.task];
    if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(request.method))return {thread:{id:chat.threadId,turns:[]},model:'audit-model'};
    if(method==='compute.connection.plan'){
@@ -90,8 +90,6 @@ export async function workAppFaults({check}){
   await page.clock.install();await app(page,'assets');
   const inspector=page.getByTestId('asset-inspector'),assets=page.getByTestId('registered-project-assets');
   await inspector.waitFor();
-  await page.getByTestId('open-project-selector').click();
-  await page.getByRole('dialog',{name:'计算项目',exact:true}).getByRole('button',{name:'Fixture project',exact:true}).click();
   await inspector.getByTestId('asset-environment').selectOption('env');
   await inspector.getByTestId('asset-path').fill('/fixture/project/original.xyz');
   await inspector.getByTestId('asset-register').press('Enter');await inspector.getByText('未能确认资产登记',{exact:true}).waitFor();

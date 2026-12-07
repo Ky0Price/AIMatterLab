@@ -9,7 +9,6 @@ const destinations = [
  ['app.skills','skills','技能库','Skills'],
  ['app.settings','settings','设置','Settings'],
  ['chat.history.list','history','历史会话','Conversation history'],
- ['app.projects','projects','计算项目','Compute projects'],
  ['app.updates','software-updates','软件更新','Software update'],
  ['app.relations','relations','工具关系图','Tool relationships'],
  ['ops.environments','environments','计算环境','Compute environments'],

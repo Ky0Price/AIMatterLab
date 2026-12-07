@@ -1,9 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {billingSummary} from '../../contracts/compute/billing-summary.mjs';
 import {clusterDeploymentChoice,validDeployment,scienceOnly,snapshotIdentity} from "../../contracts/compute/deployment.mjs";
 
 import {validDeploymentDraft} from "../../contracts/compute/deployment-draft.mjs";
 import {DeploymentOutbox} from "../../frontend/features/workflows/deployment-draft.mjs";
+
+test('the shared cost summary distinguishes typical runtime, user cap and an unknown price',()=>{
+ const estimate={amount:4,currency:'CNY',unit:'gpu_hour',quantity:2,expected_seconds:1800,unknowns:[]};
+ const known=billingSummary({rate:{amount:4,currency:'CNY'},estimate,user_max_seconds:null,site_max_seconds:86400});
+ assert(known.includes('预计费用 4 CNY'));
+ assert(known.includes('预计耗时 1800 s'));
+ assert(known.includes('站点时限 86400 s'));
+ assert(!known.some(line=>line.includes('用户时限')));
+ const missing=billingSummary({estimate:{...estimate,amount:null,unknowns:['rate']},user_max_seconds:7200});
+ assert(missing.includes('用户时限 7200 s'));
+ assert(missing.includes('费用待估 · 单价'));
+});
 
 import {memoryStorage} from "../helpers/agent-hooks.mjs";
 import {deploymentHarness,deploymentFixture} from "../helpers/deployment-diagnostic-hooks.mjs";
@@ -55,13 +68,14 @@ test('policy target survives settings draft/outbox restart without preparing a r
  assert.deepEqual(stripped.parameters,{engine:'pydyn.md',md:{temperature:300}});
 });
 
-function harness({approved=policy,mode,initialTarget='owned'}={}){
+function harness({approved=policy,mode,initialTarget='owned',catalog=cluster,revoked=false}={}){
  const initial=deploymentFixture('queue-ui');initial.task.deployment.config={...structuredClone(config),...(mode==='policy'?clusterDeploymentChoice(resources,cluster,initialTarget):{})};
  initial.run={...initial.run,kind:'cluster-run',cluster:{scheduler:'slurm'},queue_target_snapshot:cluster.queue_targets[0],queue_profile_version:4};initial.task.deployment.prepared.inputIdentity=snapshotIdentity(initial.task,initial.run);
  const project={id:'project',name:'Fixture project',policy:{engines:['pydyn.md'],environments:[],clusters:['cluster'],gpus:[0],max_seconds:3600,cluster_queue_policies:{cluster:structuredClone(approved)}}};
  const navigations=[];
  const h=deploymentHarness({initial,properties:{projects:[project],onQueueSettings:id=>navigations.push(id),onOpenConnections:()=>assert.fail('Queue settings must use their own destination')},override:async(method,data,standard)=>{
-  if(method==='task.deployment.context')return {taskId:initial.task.id,projects:[project],environments:[],clusters:[structuredClone(cluster)]};
+  if(method==='task.deployment.context'&&revoked)throw Error('Conversation access to the selected resource was revoked');
+  if(method==='task.deployment.context')return {taskId:initial.task.id,projects:[project],environments:[],clusters:[structuredClone(catalog)]};
   if(method==='worker.request'&&data.target==='/api/cluster/status')return structuredClone(initial.run);
   return standard(method,data);
  }});return {...h,navigations};
@@ -101,15 +115,30 @@ test('choosing an explicit queue target preserves exact id and changes no author
  assert(!h.calls.some(c=>c.method==='worker.request'&&c.data.target==='/api/projects'));h.unmount();
 });
 
-for(const [name,approved] of [['outdated',{...policy,profile_version:3}],['revoked',{...policy,allowed_target_ids:[],new_submission_order:[]}]])test(name+' queue scope blocks preparation before any worker prepare',async()=>{
- const h=harness({approved,mode:'policy'});await h.flush();assert.equal(h.find(n=>n.props?.['data-testid']==='prepare-deployment').props.disabled,true);
- assert(!h.calls.some(c=>c.method==='task.deployment.prepare'));h.unmount();
+test('a saved local project policy cannot hide a registered queue from a new conversation draft',async()=>{
+ const h=harness({approved:{...policy,profile_version:3,allowed_target_ids:[],new_submission_order:[]},mode:'policy',initialTarget:'paid'});
+ try{await h.flush();assert.equal(h.find(n=>n.props?.['data-testid']==='prepare-deployment').props.disabled,false);assert(!h.calls.some(c=>c.method==='task.execute'));}finally{h.unmount();}
 });
 
-test('revoking one explicit target cannot prepare it merely because another target remains allowed',async()=>{
- const h=harness({approved:{...policy,allowed_target_ids:['owned'],new_submission_order:['owned']},mode:'policy',initialTarget:'paid'});await h.flush();
- assert.equal(h.find(n=>n.props?.['data-testid']==='prepare-deployment').props.disabled,true);
- assert(!h.calls.some(c=>c.method==='task.deployment.prepare'));h.unmount();
+test('a paid queue with no reported site maximum accepts an explicit duration',async()=>{
+ const catalog={...cluster,queue_targets:[{...cluster.queue_targets[1],limits:{cpus:2,gpus:1,memory_mb:8192,max_seconds:null}}]};
+ const h=harness({catalog,mode:'policy',initialTarget:'paid'});
+ try{
+  await h.flush();
+  assert.equal(h.find(n=>n.props?.['data-testid']==='prepare-deployment').props.disabled,false);
+  assert(!h.calls.some(c=>c.method==='task.execute'));
+ }finally{h.unmount();}
+});
+
+for(const [name,catalog,revoked] of [
+ ['the current resource grant was revoked',cluster,true],
+ ['the selected queue is disabled',{...cluster,queue_targets:cluster.queue_targets.map(q=>q.id==='owned'?{...q,enabled:false}:q)},false],
+ ['the request exceeds the selected queue hardware limits',{...cluster,queue_targets:cluster.queue_targets.map(q=>q.id==='owned'?{...q,limits:{gpus:0,cpus:1,memory_mb:4096,max_seconds:60}}:q)},false]
+])test(name+' blocks new preparation and submission',async()=>{
+ const h=harness({mode:'policy',catalog,revoked});
+ try{await h.flush();assert.equal(h.find(n=>n.props?.['data-testid']==='prepare-deployment').props.disabled,true);
+  assert.equal(h.find(n=>n.props?.['data-testid']==='execute-deployment').props.disabled,true);assert(!h.calls.some(c=>c.method==='task.deployment.prepare'||c.method==='task.execute'));
+ }finally{h.unmount();}
 });
 
 test('review displays the immutable resolved target rather than only a JSON field',async()=>{

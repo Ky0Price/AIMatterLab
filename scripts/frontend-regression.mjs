@@ -1,3 +1,4 @@
+import {selectFixtureConversation} from './fixtures/frontend-conversation.mjs';
 // Isolated browser renderer checks. No real worker/provider/SSH or science jobs.
 import {browserFixtureScript} from './fixtures/browser-fixture.mjs';
 import {loadPlaywright} from './fixtures/playwright.mjs';
@@ -196,7 +197,6 @@ async function fixture(){
    if(method==='frontendFsm.read')return {revision:0,baseRevision:'renderer-fixture',previousBaseRevision:null,catalog:{nodes:[],actions:[],placements:[],buttons:[],draft:null},nodes:[],edges:[],buttons:[],issues:[]};
    if(method==='task.deployment.context'){const projects=test.deploymentProjects||window.props?.projects||[test.project],environments=window.props?.environments||[test.environment],clusters=await window.studio.invoke('worker.request',{method:'GET',target:'/api/clusters'});return {taskId:data.taskId,worker:{distribution:'Ubuntu',root:'/synthetic-worker'},projects,environments,clusters};}
    if(method==='task.deployment.draft'){const current=test.task||window.props?.task;if(!current)throw Error('Synthetic task missing');const revision=current.deploymentDraft?.revision||0;if(data.expectedRevision!==revision)throw Error('Synthetic deployment conflict');test.task={...current,deploymentDraft:{revision:revision+1,config:data.value,lastMutationId:data.mutationId,workerBinding:{distribution:'Ubuntu',root:'/synthetic-worker'}}};return test.task;}
-   if(method==='task.deployment.createProject'){const project=await window.studio.invoke('worker.request',{method:'POST',target:'/api/projects',data:data.spec});test.created=project;test.deploymentProjects=[...(window.props?.projects||[test.project]).filter(item=>item.id!==project.id),project];test.task={...test.task,deploymentDraft:{revision:(test.task.deploymentDraft?.revision||0)+1,config:{...data.config,projectId:project.id},lastMutationId:data.requestId}};return {project,task:test.task};}
    if(method==='task.deployment.open'){const task=test.task||window.props?.task;if(!task||task.id!==data.taskId)throw Error('Synthetic workflow mismatch');return {task,conversation:{id:task.provider+':'+task.threadId,provider:task.provider||'codex',threadId:task.threadId||'fixture-thread',name:task.name,projectId:task.projectId,taskId:task.id}};}
    if(['task.list','conversation.list'].includes(method))return [];
    if(method==='conversation.remember'){test.conversation={...(test.conversation||{}),id:data.provider+':'+data.threadId,provider:data.provider,threadId:data.threadId,name:data.name||window.titleForIntent(data.intent),projectId:data.projectId,taskId:test.task?.id||null};return test.conversation;}
@@ -221,7 +221,6 @@ async function fixture(){
 }
 async function connectWorker(p){await p.evaluate(()=>window.studio.invoke('worker.connect'));}
 async function revealWorkspace(p){const button=p.getByTestId('show-workspace');if(await button.count())await button.first().click();}
-async function openProjectManagement(p){await p.getByRole('button',{name:'设置',exact:true}).first().click();await p.locator('.settings-nav').getByRole('button',{name:'计算权限',exact:true}).click();await p.getByTestId('settings-project-management').click();await p.getByTestId('project-management').waitFor();}
 async function openSkills(p,{keyboard=false}={}){
  await p.locator('nav').getByTestId('navigate-tools').click();
  const management=p.getByTestId('tool-directory-resources');
@@ -297,7 +296,7 @@ async function renderGatedWorkerStartup(p){
 }
 try{
  await frontendAppearanceCases({check,out});
- await frontendCompletionCases({check,connectWorker,openProjectManagement,out});
+ await frontendCompletionCases({check,connectWorker,out});
  await check('aimatterlab-brand-native-experience',async p=>{
   await p.evaluate(()=>window.renderTest('App'));
   await p.locator('.titlebar .brand strong').waitFor();
@@ -327,7 +326,7 @@ try{
   await page.setViewportSize({width:1440,height:960});
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.evaluate(()=>window.renderTest('App'));
-  const controls=[page.getByTestId('open-project-selector'),page.locator('.workspace-layout-menu > summary'),page.getByTestId('new-computation').filter({visible:true}).first()];
+  const controls=[page.locator('.workspace-layout-menu > summary'),page.getByTestId('new-computation').filter({visible:true}).first()];
   const surface=node=>{const s=getComputedStyle(node);return [s.backgroundColor,s.backgroundImage,s.borderColor].join('|');};
   for(const theme of ['dark','light']){
    await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);
@@ -691,7 +690,7 @@ try{
   assert.equal(await p.locator('.composer textarea').inputValue(),'Keep the exact unsent NEP preview draft');
   assert.equal(await p.getByTestId('agent-task-page').count(),0);assert.equal(await p.evaluate(()=>window.__test.conversation.projectId),'project');
   const calls=await p.evaluate(()=>window.__test.chatTrace);assert(!calls.some(call=>['worker.connect','compute.setup','task.create','task.deployment.prepare','task.execute'].includes(call.method)||call.method==='agent.rpc'&&call.rpcMethod==='turn/start'));
-  if(outcome==='connected'){await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('WSL 已连接'));assert.match(await p.locator('.title-path').innerText(),/Fixture project/);assert.doesNotMatch(await p.locator('.title-path').innerText(),/Unrelated first/);}
+  if(outcome==='connected'){await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('WSL 已连接'));assert.match(await p.locator('.title-path').innerText(),/Saved NEP preview/);assert.doesNotMatch(await p.locator('.title-path').innerText(),/Unrelated first/);}
   else{assert(!calls.some(call=>call.method==='worker.request'));assert.equal(await p.locator('.composer textarea').isVisible(),true);}
  });
  await check('startup-unassigned-chat-explicit-connect-keeps-project-unassigned',async p=>{
@@ -703,7 +702,7 @@ try{
   await p.waitForFunction(()=>window.__test.unassignedResumed);await connectWorker(p);
   await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('WSL 已连接'));
   assert.doesNotMatch(await p.locator('.title-path').innerText(),/Fixture project/);assert.equal(await p.evaluate(()=>window.__test.conversation.projectId),null);
-  await openProjectManagement(p);assert.equal(await p.getByTestId('new-project').isEnabled(),true);
+  assert.equal(await p.getByTestId('new-project').count(),0);
   const calls=await p.evaluate(()=>window.__test.calls);assert.equal(calls.filter(call=>call.method==='worker.connect').length,1);assert(!calls.some(call=>['task.create','task.deployment.prepare','task.execute'].includes(call.method)||call.method==='agent.rpc'&&call.data?.method==='turn/start'));
  });
  for(const outcome of ['connected','disconnected','unknown'])await check('startup-saved-flow-gates-worker-reads-'+outcome,async p=>{
@@ -772,11 +771,7 @@ try{
   await p.locator('.navigation-rail').getByTestId('new-computation').waitFor();
   assert.equal(await create.count(),1);
 
-  await p.getByTestId('open-project-selector').press('Enter');
-  const projectPicker=p.getByRole('dialog',{name:'计算项目',exact:true});
-  await projectPicker.getByTestId('project-management').waitFor();
-  await projectPicker.press('Escape');
-  await projectPicker.waitFor({state:'detached'});
+  assert.equal(await p.getByTestId('open-project-selector').count(),0);
   const history=p.locator('.navigation-rail').getByRole('button',{name:'历史会话',exact:true});
   await history.hover();
   const tooltip=p.getByRole('tooltip').filter({hasText:/^历史会话 · Ctrl\+B$/});
@@ -949,15 +944,15 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
    return window.renderTest('DeploymentPanel',{task:fixture.task,worker:true,projects:fixture.deploymentProjects,environments:[fixture.environment],onTask(){},onRun(){},onError(e){fixture.error=String(e);},onRefresh(){}});
   });
   const purpose=p.getByLabel('本地算力用途');
-  await purpose.selectOption('formal');
+  await purpose.selectOption('compute');
   await p.getByLabel('cpus',{exact:true}).fill('2');
   await p.getByLabel('memory_mb',{exact:true}).fill('768');
   await p.getByTestId('deployment-more-actions').locator('summary').click();
   await p.getByTestId('save-deployment').click();
   await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='task.deployment.save'&&call.data.value?.localPurpose==='compute'));
   const saved=await p.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.deployment.save').at(-1).data.value);
-  assert.equal(saved.projectId,'formal');assert.equal(saved.resources.cpus,2);assert.equal(saved.resources.memory_mb,768);
-  await purpose.selectOption('');
+  assert.equal(saved.projectId,'');assert.equal(saved.resources.cpus,2);assert.equal(saved.resources.memory_mb,768);
+  await purpose.selectOption('check');
   assert.equal(await p.getByLabel('cpus',{exact:true}).count(),0);
  });
  await check('accounts-missing-credentials-point-to-global-login-and-preserve-unsent-input',async p=>{
@@ -1084,8 +1079,13 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.getByLabel('部署环境',{exact:true}).selectOption(targetId);
   if(target==='cluster'){
    const queue=p.getByLabel('部署队列环境',{exact:true});
-   assert.equal(await queue.locator('option[value=paid]').count(),0);
-   await queue.selectOption('owned');
+   assert.equal(await queue.locator('option[value=paid]').count(),1);
+   assert.notEqual(await queue.inputValue(),'paid');
+   await queue.selectOption('paid');
+   assert.equal(await p.getByLabel('本次付费说明（可选）',{exact:true}).inputValue(),'');
+   const duration=p.getByLabel('部署时长',{exact:true});await duration.fill('');
+   assert.equal(await duration.getAttribute('placeholder'),'按站点规定');assert.equal(await prepare.isEnabled(),true);
+   assert.deepEqual(await p.evaluate(()=>window.__test.deploymentOperations),[]);
   }
   assert.equal(await p.getByLabel('部署项目',{exact:true}).count(),0);
   assert.equal(await p.getByTestId('deployment-project-setup').count(),0);
@@ -1101,7 +1101,8 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   assert.equal(result.operations[0].data.value.targetId,targetId);
   if(target==='cluster'){
    assert.equal(result.operations[0].data.value.queueSelection,'policy');
-   assert.equal(result.operations[0].data.value.resources.queue_target_id,'owned');
+   assert.equal(result.operations[0].data.value.resources.queue_target_id,'paid');
+   assert.equal(result.operations[0].data.value.maxSeconds,null);assert.equal(result.operations[0].data.value.paidConditions,undefined);
   }
   assert.equal(result.task.authoring.projectId,'draft');
   assert.deepEqual(result.task.parameters,{engine:'pygas.build',files:['/fixture/run.in']});
@@ -1109,7 +1110,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   assert(!result.calls.some(call=>['task.execute','task.create','task.deployment.createProject'].includes(call.method)||
    call.method==='worker.request'&&call.data.method==='POST'&&call.data.target==='/api/projects'));
  });
- await check('deployment-restricted-project-has-actionable-settings-before-prepare',async p=>{
+ await check('deployment-legacy-local-project-does-not-gate-a-new-formal-session-draft',async p=>{
   await p.evaluate(()=>{
    const fixture=window.__test,local_compute={purpose:'compute',cpus:2,memory_mb:4096};
    const restricted={...fixture.project,policy:{...fixture.project.policy,local_compute}};
@@ -1117,24 +1118,21 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
    fixture.deploymentProjects=[restricted,allowed];
    fixture.task={id:'restricted',workflowVersion:2,name:'Restricted fixture',parameters:{engine:'pygas.build'},parameterRevision:1,
     review:{status:'ready',parameterRevision:1},deployment:{revision:1,config:{target:'local',localPurpose:'compute',
-     projectId:'project',targetId:'env',gpu:0,maxSeconds:60,resources:{}}}};
+     projectId:'project',targetId:'env',inputSource:'local',directoryName:'local-draft',gpu:0,maxSeconds:60,resources:{cpus:1,gpus:0,memory_mb:256}}}};
    return window.renderTest('DeploymentPanel',{task:fixture.task,worker:true,projects:fixture.deploymentProjects,environments:[fixture.environment],
     onTask(){},onRun(){},onError:e=>{throw e;},onRefresh(){}});
   });
   const issue=p.getByText('此项目尚未启用当前引擎，请在项目设置中检查工具与引擎。',{exact:true});
   const purpose=p.getByLabel('本地算力用途',{exact:true});
-  await issue.waitFor();
-  assert.equal(await purpose.inputValue(),'project');
-  assert.equal(await p.getByTestId('prepare-deployment').isDisabled(),true);
-  assert.equal(await p.getByTestId('execute-deployment').isDisabled(),true);
-  assert.equal(await p.getByLabel('部署环境',{exact:true}).isEnabled(),true);
-  await purpose.selectOption('allowed');
-  await issue.waitFor({state:'detached'});
-  await p.waitForFunction(()=>window.__test.task.deploymentDraft?.config.projectId==='allowed');
+  await purpose.waitFor();
+  assert.equal(await issue.count(),0);
+  assert.equal(await purpose.inputValue(),'compute');
   assert.equal(await p.getByTestId('prepare-deployment').isEnabled(),true);
-  assert.equal(await p.getByTestId('execute-deployment').isEnabled(),true);
+  assert.equal(await p.getByTestId('deployment-project-issue').count(),0);
+  assert.equal(await p.getByLabel('部署环境',{exact:true}).isEnabled(),true);
+  assert.equal(await purpose.locator('option[value=allowed]').count(),0);
   const calls=await p.evaluate(()=>window.__test.calls);
-  assert(calls.some(call=>call.method==='task.deployment.draft'&&call.data.taskId==='restricted'&&call.data.value.localPurpose==='compute'));
+  assert(!calls.some(call=>call.method==='task.deployment.draft'&&call.data?.value?.projectId==='allowed'));
   assert(!calls.some(call=>['task.deployment.createProject','task.deployment.prepare','task.execute'].includes(call.method)));
  });
  await check('deployment-late-resource-context-cannot-rebind-another-workflow',async p=>{
@@ -1820,14 +1818,14 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.setViewportSize({width:1280,height:900});await p.evaluate(()=>window.renderTest('App'));await revealWorkspace(p);await connectWorker(p);await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent?.includes('已连接'));assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await p.screenshot({path:path.join(out,'dashboard-dark.png')});await p.getByRole('button',{name:'切换主题',exact:true}).click();await p.waitForFunction(()=>document.documentElement.dataset.theme==='light');assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await p.screenshot({path:path.join(out,'dashboard-light.png')});
  });
  await check('ase-builder-submits-recipe-and-displays-real-asset',async p=>{
+  await selectFixtureConversation(p);
   await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>{if(method==='worker.request'&&data.target==='/api/structures/create'){window.__test.calls.push({method,data});return {path:'/fixture/created.xyz',formula:'Cu',n_atoms:1,positions:[[0,0,0]],symbols:['Cu'],cell:[[3,0,0],[0,3,0],[0,0,3]],provenance:{version:'fixture',assumptions:[{field:'lattice',source:'ASE reference_states'}]}};}return original(method,data);};return window.renderTest('App');});
   await revealWorkspace(p);
   await connectWorker(p);
-  await p.getByTestId('open-project-selector').click();
-  await p.getByRole('dialog',{name:'计算项目',exact:true}).getByRole('button',{name:'Fixture project',exact:true}).click();
   await p.locator('nav').getByTestId('navigate-tools').click();
   await p.getByTestId('tools-directory').getByRole('button',{name:'数据资产与请求',exact:true}).click();
   await p.getByRole('button',{name:'打开已接入功能',exact:true}).click();
+  await p.getByTestId('use-conversation-workspace').click();
   const builder=p.locator('.structure-builder');
   await builder.getByRole('heading',{name:'ASE 结构工坊',exact:true}).waitFor();
   await builder.getByLabel('检查环境',{exact:true}).selectOption('env');
@@ -1969,9 +1967,9 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
  });
 
  await check('authoring-project-footer-does-not-claim-gpu-permission',async p=>{
+  await selectFixtureConversation(p,'project');
   await p.evaluate(()=>{window.__test.project={...window.__test.project,name:'Long draft request',authoring_only:true,authoring_task_id:'draft',policy:{...window.__test.project.policy,engines:[]}};return window.renderTest('App');});await revealWorkspace(p);await connectWorker(p);await p.waitForFunction(()=>window.__test.calls.some(c=>c.method==='worker.request'&&c.data.method==='GET'&&c.data.target==='/api/projects'));
-  assert.match(await p.locator('.title-path').innerText(),/尚未选择项目/);assert.doesNotMatch(await p.locator('.statusbar').innerText(),/草稿工作区|GPU 0|项目授权/);await openProjectManagement(p);await p.getByRole('button',{name:'Long draft request',exact:true}).click();await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent?.includes('草稿工作区'));
-  assert.match(await p.locator('.title-path').innerText(),/Long draft request/);assert.doesNotMatch(await p.locator('.statusbar').innerText(),/GPU 0|项目授权/);assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='task.execute'||c.method==='worker.request'&&c.data.method==='POST')),false);
+  assert.match(await p.locator('.title-path').innerText(),/Manual check/);assert.doesNotMatch(await p.locator('.statusbar').innerText(),/GPU 0|项目授权/);assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='task.execute'||c.method==='worker.request'&&c.data.method==='POST')),false);
  });
  await check('compute-authorization-form-is-explicit-validates-and-syncs-json',async p=>{
   await p.evaluate(()=>window.renderTest('ProjectAuthorizationForm',{environments:[window.__test.environment],suggestedInputRoot:'/fixture/draft/inputs',onSubmit:async value=>window.__test.authorization=value}));
@@ -2044,7 +2042,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   const modules=await icons.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-module-icon')));
   assert.deepEqual(modules,['md','pygas','training','hamiltonian','activelearning','assets','viewer','queue']);
   assert.equal(new Set(await icons.evaluateAll(nodes=>nodes.map(n=>n.innerHTML))).size,modules.length);
-  await p.getByTestId('navigate-home').click();await connectWorker(p);await p.waitForFunction(()=>document.querySelector('.resource-mini small')?.textContent.includes('已连接 · 服务版本未核对'));assert.equal(await p.getByTestId('worker-service-version').getAttribute('data-version'),'unconfirmed');assert.match(await p.getByTestId('worker-service-version').innerText(),/作业服务实现版本尚未核对/);await p.getByTestId('navigate-home').click();await openProjectManagement(p);await p.getByRole('button',{name:'计算权限设置 · Fixture project',exact:true}).click();await p.getByTestId('project-authorization').waitFor();assert.equal(await p.getByTestId('project-tools-details').locator('input:checked').count(),1);await p.getByRole('button',{name:'取消',exact:true}).click();if(!await p.getByTestId('project-management').count())await openProjectManagement(p);await p.getByTestId('project-compute-resources').click();
+  await p.getByTestId('navigate-home').click();await connectWorker(p);await p.waitForFunction(()=>document.querySelector('.resource-mini small')?.textContent.includes('已连接 · 服务版本未核对'));assert.equal(await p.getByTestId('worker-service-version').getAttribute('data-version'),'unconfirmed');assert.match(await p.getByTestId('worker-service-version').innerText(),/作业服务实现版本尚未核对/);await p.getByTestId('navigate-home').click();await p.getByTestId('navigate-compute-resources').click();
   await p.getByTestId('compute-resource-console').getByRole('heading',{name:'计算资源',exact:true}).waitFor();
   assert.equal(await p.getByTestId('navigate-compute-resources').getAttribute('aria-current'),'page');
   await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='compute.console.snapshot'));
@@ -2055,16 +2053,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='worker.request'&&call.data.target==='/api/runtime-guide'));
   assert.deepEqual(await p.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.request'&&c.data.method==='POST').map(c=>({target:c.data.target,data:c.data.data}))),[{target:'/api/runtime-guide',data:{environment_id:'env',engine:'pydyn.md'}}]);assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='compute.setup'||/prepare|execute/.test(c.method))),false);assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start')),false);
  });
- await check('project-menu-create-only-on-explicit-save-keeps-old-policy',async p=>{
-  await p.evaluate(()=>{const original=window.studio.invoke;window.__test.savedProject=null;window.studio.invoke=async(method,data)=>{if(method==='worker.request'&&data.target==='/api/projects'){if(data.method==='POST'){window.__test.savedProject={id:'new-project',...structuredClone(data.data)};return window.__test.savedProject;}return [window.__test.project,...window.__test.savedProject?[window.__test.savedProject]:[]];}return original(method,data);};window.__test.protectedPolicy=JSON.stringify(window.__test.project.policy);return window.renderTest('App');});await connectWorker(p);await p.waitForFunction(()=>document.querySelector('.resource-mini small')?.textContent.includes('已连接 · 服务版本未核对'));assert.equal(await p.getByTestId('worker-service-version').getAttribute('data-version'),'unconfirmed');assert.match(await p.getByTestId('worker-service-version').innerText(),/作业服务实现版本尚未核对/);await p.getByTestId('navigate-home').click();await openProjectManagement(p);await p.getByTestId('new-project').click();await p.getByTestId('project-authorization').waitFor();assert.equal(await p.evaluate(()=>window.__test.savedProject),null);assert.equal(await p.getByLabel('输入目录',{exact:true}).inputValue(),'');await p.getByLabel('项目名称',{exact:true}).fill('New bounded project');await p.getByLabel('输入目录',{exact:true}).fill('/fixture/new/input');
-  const engineOptions=p.getByTestId('project-tools-details');await engineOptions.locator('summary').click();
-  const engineIds=await p.evaluate(async()=>(await import('/frontend/ui/presentation/engines.ts')).engines.map(([id])=>id));
-  assert.equal(await engineOptions.getByRole('checkbox',{checked:true}).count(),engineIds.length);
-  assert.equal(await p.evaluate(()=>window.__test.savedProject),null);
-  await p.getByTestId('save-project-authorization').click();await p.waitForFunction(()=>window.__test.savedProject);
-  assert.deepEqual(await p.evaluate(()=>window.__test.savedProject.policy.engines),engineIds);
-  assert.deepEqual(await p.evaluate(()=>window.__test.savedProject.policy.environments),['env']);assert.deepEqual(await p.evaluate(()=>window.__test.savedProject.policy.input_roots),['/fixture/new/input']);assert.equal(await p.evaluate(()=>JSON.stringify(window.__test.project.policy)===window.__test.protectedPolicy),true);assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start')),false);
- });
+
  await check('current-draft-and-historical-run-have-independent-stages',async p=>{
   await p.evaluate(()=>{window.__test.task={id:'history',name:'Current draft',workflowVersion:2,provider:'codex',threadId:'fixture',parameterRevision:2,updatedAt:1,parameters:{temperature:315},review:{status:'not_run',parameterRevision:1},artifacts:[{id:'run',kind:'run',preparedRevision:1}]};window.__test.run={...window.__test.run,status:'succeeded'};return window.renderTest('AgentTaskPage',{worker:true,task:window.__test.task,onError:e=>{throw e;},onRefresh:()=>{}});});
   await p.getByTestId('workflow-run-history').waitFor();assert.equal(await p.locator('.workflow-pipeline .current').innerText(),'3\n复核输入');assert.match(await p.getByTestId('workflow-run-history').innerText(),/历史作业/);assert.match(await p.getByTestId('workflow-run-history').innerText(),/参数版本 1/);
@@ -2168,7 +2157,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.evaluate(()=>{const original=window.studio.invoke;window.__test.settings.pygasSkillProviders=['codex'];window.__test.settings.scientificSkillProviders={gpumd:['qwen']};window.__test.saveErrors=[];window.studio.invoke=async(method,data)=>{if(method==='settings'&&data.scientificSkillProviders&&!window.__test.allowResourceSave)throw Error('Synthetic settings write denied');return original(method,data);};return window.renderTest('SkillsWorkbench',{provider:'kimi',settings:window.__test.settings,onSaved:()=>{},onSelect:()=>{},onError:e=>window.__test.saveErrors.push(String(e))});});await p.locator('.skill-config>summary').click();await p.locator('.skill-sharing-options').getByLabel('GPUMD',{exact:true}).check();await p.getByTestId('save-scientific-skills').click();await p.waitForFunction(()=>window.__test.saveErrors.length===1);assert.deepEqual(await p.evaluate(()=>window.__test.settings.scientificSkillProviders),{gpumd:['qwen']});assert.equal(await p.locator('.skill-sharing-options').getByLabel('GPUMD',{exact:true}).isChecked(),true);assert.equal(await p.getByTestId('save-scientific-skills').isEnabled(),true);await p.evaluate(()=>window.__test.allowResourceSave=true);await p.getByTestId('save-scientific-skills').click();await p.waitForFunction(()=>window.__test.settings.scientificSkillProviders.gpumd.includes('kimi'));assert.deepEqual(await p.evaluate(()=>window.__test.settings.scientificSkillProviders),{gpumd:['qwen','kimi']});assert.deepEqual(await p.evaluate(()=>window.__test.settings.pygasSkillProviders),['codex']);
  });
  await check('scientific-manual-chip-remove-new-conversation-project-clear',async p=>{
-  await p.evaluate(()=>{localStorage.setItem('studio.section','skills');return window.renderTest('App');});await p.locator('.skill-local>summary').click();const attach=p.locator('.skill-local').getByRole('button',{name:'用于下条消息',exact:true});await attach.click();await p.getByRole('button',{name:'移除本条消息技能',exact:true}).click();assert.equal(await p.locator('.skill-chip').count(),0);await attach.click();await p.getByRole('button',{name:'新对话',exact:true}).click();assert.equal(await p.locator('.skill-chip').count(),0);await openSkills(p);await openSkills(p);await p.locator('.skill-local>summary').click();await p.locator('.skill-local').getByRole('button',{name:'用于下条消息',exact:true}).click();await p.getByTestId('navigate-home').click();await connectWorker(p);await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('WSL 已连接'));await p.getByRole('button',{name:'设置',exact:true}).first().click();await p.locator('.settings-nav').getByRole('button',{name:'计算权限',exact:true}).click();await p.getByTestId('settings-project-management').click();await p.getByRole('dialog',{name:'计算项目',exact:true}).getByRole('button',{name:'Fixture project',exact:true}).click();assert.equal(await p.locator('.skill-chip').count(),0);assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start')),false);
+  await p.evaluate(()=>{localStorage.setItem('studio.section','skills');return window.renderTest('App');});await p.locator('.skill-local>summary').click();const attach=p.locator('.skill-local').getByRole('button',{name:'用于下条消息',exact:true});await attach.click();await p.getByRole('button',{name:'移除本条消息技能',exact:true}).click();assert.equal(await p.locator('.skill-chip').count(),0);await attach.click();await p.getByRole('button',{name:'新对话',exact:true}).click();assert.equal(await p.locator('.skill-chip').count(),0);await openSkills(p);await openSkills(p);await p.locator('.skill-local>summary').click();await p.locator('.skill-local').getByRole('button',{name:'用于下条消息',exact:true}).click();await p.getByTestId('navigate-home').click();await connectWorker(p);await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('WSL 已连接'));await p.getByRole('button',{name:'新对话',exact:true}).filter({visible:true}).first().click();assert.equal(await p.locator('.skill-chip').count(),0);assert.equal(await p.evaluate(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start')),false);
  });
  await check('scientific-receipt-hashes-are-scoped-to-provider-and-thread',async p=>{
   await p.evaluate(()=>window.renderTest('Agent',{planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:e=>{throw e;}}));await p.getByTestId('agent-connect').click();await p.locator('.composer textarea').fill('Explain this scientific task.');await p.getByRole('button',{name:'发送',exact:true}).click();await p.waitForFunction(()=>window.__test.calls.some(c=>c.method==='agent.rpc'&&c.data.method==='turn/start'));await p.evaluate(()=>{for(const [provider,threadId] of [['kimi','fixture-thread'],['codex','foreign-thread']])window.__test.events.forEach(fn=>fn({provider,method:'studio/skillsLoaded',params:{threadId,status:'passed',names:['foreign'],attachments:[]}}));});assert.equal(await p.locator('.agent-auto-skills').count(),0);await p.evaluate(()=>window.__test.events.forEach(fn=>fn({provider:'codex',method:'studio/skillsLoaded',params:{requestId:window.__test.calls.filter(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start').at(-1)?.data.params.studioTurnRequestId,threadId:'fixture-thread',status:'passed',names:['md.pydyn'],attachments:[{name:'studio-md-workflow/SKILL.md',sha256:'a'.repeat(64),bytes:128}]}})));await p.locator('.agent-auto-skills summary').click();assert.match(await p.locator('.agent-auto-skills').innerText(),new RegExp('a'.repeat(64)));assert.match(await p.locator('.agent-auto-skills').innerText(),/128 bytes/);assert.doesNotMatch(await p.locator('.agent-auto-skills').innerText(),/验证通过/);await p.evaluate(()=>window.__test.events.forEach(fn=>fn({provider:'codex',method:'studio/skillsLoaded',params:{requestId:window.__test.calls.filter(c=>c.method==='agent.rpc'&&c.data?.method==='turn/start').at(-1)?.data.params.studioTurnRequestId,threadId:'fixture-thread',status:'already_loaded',names:['md.pydyn'],attachments:[]}})));await p.waitForFunction(()=>document.querySelector('.agent-auto-skills summary')?.textContent.includes('当前会话已有相同指导'));assert.match(await p.locator('.agent-auto-skills summary').innerText(),/当前会话已有相同指导/);

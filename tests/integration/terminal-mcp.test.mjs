@@ -197,6 +197,6 @@ test('an earlier project channel asks for targeted release with the SSH login in
  const receipt=JSON.parse(toolFailure(error,{toolName:'acquire_compute_resource',dispatched:true}).content[0].text);
  assert.equal(receipt.code,'resource_lease_project_changed');
  assert.equal(receipt.operation_state,'not_started');
- assert.match(receipt.next_step,/release that conversation channel in Computing Resources/);
+ assert.match(receipt.next_step,/Release the stale channel and reacquire the original resource in this conversation/);
  assert.match(receipt.next_step,/Keep the saved SSH login and job service/);
 });

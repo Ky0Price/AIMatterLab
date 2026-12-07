@@ -4,7 +4,7 @@ import path from 'node:path';
 import {captureState,captureTransition} from './fsm/capture.mjs';
 
 const profile={id:'guide-resource',version:4,kind:'ssh',name:'Fixture research cluster',host:'fixture.invalid',username:'fixture',port:22,ssh_client:'ssh',mode:'interactive'};
-const target={project_id:'fixture-project',environment_id:'fixture-env',cluster_id:'fixture-scheduler',queue_target_id:'fixture-queue',queue:'short',scheduler:'slurm'};
+const target={environment_id:'fixture-env',cluster_id:'fixture-scheduler',queue_target_id:'fixture-queue',queue:'short',scheduler:'slurm'};
 const copy={
  'zh-CN':{welcome:'欢迎使用 AIMatterLab',agent:'选择你的 AI 助手',compute:'在哪里运行计算？',ready:'开始使用工作台',next:'继续',later:'稍后配置',remote:/^远程集群/,light:'浅色',dark:'深色石墨',setup:'配置资源工具',dismiss:'关闭提示',discuss:'让 Agent 帮我配置',close:'关闭'},
  en:{welcome:'Welcome to AIMatterLab',agent:'Choose your AI assistant',compute:'Where will you compute?',ready:'Explore your workspace',next:'Continue',later:'Set up later',remote:/^Remote cluster/,light:'Light',dark:'Graphite',setup:'Set up resource tools',dismiss:'Dismiss hint',discuss:'Set up with Agent',close:'Close'}
@@ -46,7 +46,7 @@ async function mountGuide(page,{language='zh-CN',theme='dark',font=18,start='wel
     if(data.resource_id!=='ssh:'+profile.id||data.profile_version!==profile.version)throw Error('Incorrect fixture resource');
     if(method==='tools.resource.list'){
      if(++f.toolReads===1&&fail)throw Error('Fixture tool library temporarily unavailable');
-     return {setups:[],targets:empty&&!f.projectSaved?[]:[target],...readySsh?{workfile_root:'/home/fixture/AIMatterLab/workfile',schedulers:[{id:target.cluster_id,name:'Fixture scheduler',scheduler:'slurm',queue:target.queue}]}:{}};
+     return {setups:[],installations:readySsh?[{id:'diffraction',name:'Diffraction fit',version:'2.4',engine:'private.diffraction',activation_id:'checked-installation',target:{...target,queue:'short'},inputs:{},outputs:{},parameters:{},verification:{scope:'minimal_scheduler_test',status:'passed',environment_sha256:'c'.repeat(64)}}]:[],summaries:readySsh?[{name:'Plane-wave tool',version:'1',status:'testing',stage:'test'},{name:'Structural analysis',version:'2',status:'active',stage:'active'}]:[],targets:empty?[]:[target],...readySsh?{workfile_root:'/home/fixture/AIMatterLab/workfile',schedulers:[{id:target.cluster_id,name:'Fixture scheduler',scheduler:'slurm',queue:target.queue}]}:{}};
     }
     if(method==='tools.resource.discover'){
      if(f.holdScan)await new Promise(resolve=>{f.finishScan=resolve;});
@@ -283,7 +283,7 @@ export async function frontendClusterOnboardingCases({check,out}){
   const existing=dialog.getByTestId('resource-tool-existing');await existing.waitFor();assert.equal(await existing.count(),1);await existing.click();
   await dialog.getByRole('heading',{name:'没有可用的测试目标',exact:true}).waitFor();
   assert.equal(await dialog.getByTestId('resource-tool-target').count(),0);
-  await visibleInWindow(dialog.getByTestId('resource-tool-configure-project'));
+  assert.equal(await dialog.getByTestId('resource-tool-configure-project').count(),0);
   await dialog.getByTestId('resource-tool-scan-path').fill('/home/fixture/scripts');
   const scan=dialog.getByTestId('resource-tool-scan');
   const scanFrom=async from=>{
@@ -334,44 +334,49 @@ export async function frontendClusterOnboardingCases({check,out}){
   await noDispatch(page);
  });
 
- await check('cluster-novice-experience-project-permissions-retry-and-return',async page=>{
-  await page.setViewportSize({width:1024,height:768});
-  await mountGuide(page,{start:'ready',font:24,empty:true,readySsh:true});
-  await page.waitForFunction(()=>window.__test.calls.some(c=>c.method==='worker.request'&&c.data.method==='GET'&&c.data.target==='/api/projects'));
+ await check('session-ssh-files-preview-and-hashed-download-without-project',async page=>{
+  await page.evaluate(async()=>{
+   const Component=(await import('/frontend/features/cluster/ClusterFiles.tsx')).default;
+   window.__test.fileReads=[];
+   window.studio.invoke=async(method,data)=>{
+    window.__test.fileReads.push({method,data});
+    if(method==='conversation.clusterFiles.browse')return {relative:data.relative,exists:true,base64:btoa('preview'),sha256:'a'.repeat(64),size:7};
+    if(method==='conversation.clusterFiles.download')return {path:'saved.xyz',sha256:data.expected_sha256,bytes:7};
+    throw Error('Unexpected file operation '+method);
+   };
+   window.renderWithProviders(window.React.createElement(Component,{conversationId:'codex:files',profileVersion:3,clusterId:'remote',scope:'original',roots:['/fixture'],enabled:true}));
+  });
+  await page.getByLabel('相对路径',{exact:true}).fill('structure.xyz');
+  await page.getByRole('button',{name:'浏览 / 预览',exact:true}).click();
+  await page.getByTestId('cluster-file-preview-size').waitFor();
+  await page.getByRole('button',{name:'下载文件',exact:true}).click();
+  const target={conversationId:'codex:files',cluster_id:'remote',profile_version:3,relative:'structure.xyz',root_index:0};
+  assert.deepEqual(await page.evaluate(()=>window.__test.fileReads),[{method:'conversation.clusterFiles.browse',data:target},{method:'conversation.clusterFiles.download',data:{...target,expected_sha256:'a'.repeat(64)}}]);
+ });
+
+ await check('session-resource-inventory-works-without-selecting-a-project',async page=>{
+  await mountGuide(page,{start:'ready',readySsh:true});
   await page.getByTestId('setup-first-resource-tool').click();
-  await page.getByTestId('guide-spotlight').getByRole('button',{name:'关闭提示',exact:true}).click();
+  await page.getByTestId('guide-spotlight').getByRole('button',{name:'关闭提示',exact:true}).press('Enter');
   const tools=page.getByRole('dialog',{name:'配置资源工具',exact:true});
-  await tools.getByTestId('resource-tool-fresh').click();
-  await tools.getByTestId('resource-tool-description').fill('Install the reviewed fixture program.');
-  await tools.getByTestId('resource-tool-configure-project').click();
-  const projectList=page.getByTestId('project-management');await projectList.getByTestId('new-project').click();
-  const form=page.getByTestId('project-authorization');
-  await form.getByRole('textbox',{name:'项目名称',exact:true}).fill('Scoped fixture project');
-  const workfile=form.getByTestId('project-resource-workfile');await workfile.waitFor();
-  const body=page.getByRole('dialog',{name:'新建计算项目',exact:true}).locator('.modal-body');
-  const bodyBox=await body.boundingBox();assert.ok(bodyBox);
-  await page.mouse.move(bodyBox.x+bodyBox.width-24,bodyBox.y+bodyBox.height*.5);
-  await page.mouse.wheel(0,Math.round(bodyBox.height*.55));
-  await page.waitForFunction(()=>{
-   const button=document.querySelector('[data-testid="project-resource-workfile"]');
-   if(!button)return false;
-   const box=button.getBoundingClientRect();
-   return button.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
-  },undefined,{polling:25});
-  await workfile.click();
-  await form.getByTestId('project-resource-scheduler').check();
-  await form.getByRole('checkbox',{name:'工具安装与最小测试',exact:true}).check();
-  const save=form.getByTestId('save-project-authorization');
-  await page.evaluate(()=>window.__test.projectWorkerChanged=true);await save.click();
-  await form.getByRole('alert').getByText(/项目、会话或计算连接已变化/).waitFor();
-  assert.equal(await page.evaluate(()=>window.__test.projectSaved),undefined);
-  await page.evaluate(()=>window.__test.projectWorkerChanged=false);await save.click();
-  await tools.getByTestId('resource-tool-target').waitFor();
-  assert.equal(await tools.getByTestId('resource-tool-description').inputValue(),'Install the reviewed fixture program.');
-  assert.equal(await tools.getByTestId('resource-tool-fresh').getAttribute('aria-pressed'),'true');
-  assert.deepEqual(await page.evaluate(()=>window.__test.project.policy.clusters),[target.cluster_id]);
-  assert.deepEqual(await page.evaluate(()=>window.__test.project.policy.input_roots),['/home/fixture/AIMatterLab/workfile']);
-  assert.equal(await page.evaluate(()=>window.__test.project.policy.engines.includes('installation.check')),true);
+  const installation=tools.getByTestId('cluster-installed-tool');
+  await installation.waitFor({state:'attached'});
+  if(!await installation.isVisible())await tools.locator('summary').filter({hasText:'此集群已安装的工具'}).click();
+  await installation.waitFor();assert.match(await installation.innerText(),/Diffraction fit · 2.4/);assert.match(await installation.innerText(),/fixture-env · short/);
+  assert.equal(await installation.getByRole('button').count(),0);
+  const inventory=tools.getByTestId('resource-tool-summary').first().locator('..');
+  if(!await inventory.isVisible())await tools.locator('summary').filter({hasText:'此资源的工具与配置记录'}).click();
+  assert.match(await inventory.innerText(),/Plane-wave tool.*最小测试中/s);assert.match(await inventory.innerText(),/Structural analysis.*工具已激活/s);
+  assert.equal(await inventory.getByRole('button').count(),0);
+  await tools.getByTestId('resource-tool-custom').click();
+  const targets=tools.getByTestId('resource-tool-target');
+  await targets.waitFor();assert.match(await targets.innerText(),/fixture-env/);
+  assert.equal(await tools.getByTestId('resource-tool-configure-project').count(),0);
+  assert.equal(await tools.getByTestId('resource-tool-plan').isDisabled(),true);
+  await tools.getByTestId('resource-tool-description').fill('Inspect the existing tools on this resource.');
+  await tools.getByTestId('resource-tool-discuss').click();
+  await page.waitForFunction(()=>document.querySelector('.composer textarea')?.value.includes('list_resource_tools'));
+  assert.equal(await page.getByTestId('agent-planning-mode').isChecked(),false);
   await noDispatch(page);
  });
 

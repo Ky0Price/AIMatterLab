@@ -152,7 +152,7 @@ export function classifyWorkspaceCommand(text, root, cwd) {
     reason: destructive ? 'destructive' : !inside(root, cwd) || outside ? 'outside_workspace' : 'unverified_effects'};
 }
 
-export function createWorkspaceTerminalAuthorization({workspace, connections, current, developerCompute, permissions, catalog, emit = () => {}, now = Date.now, uuid = randomUUID}) {
+export function createWorkspaceTerminalAuthorization({workspace, connections, current, developerCompute, permissions, catalog, reviewSchedulerBilling, emit = () => {}, now = Date.now, uuid = randomUUID}) {
   const stages = new Map(), approvals = new Map();
   function settle(row, decision) {
     clearTimeout(row.timer);
@@ -193,16 +193,13 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
   function review({scope, ref, guard, root, cwd, commands, paths, reason}) {
     guard();
     const owner = owning(scope);
-    if (owning(current()) !== owner) fail('ssh_terminal_approval_changed');
     if ([...approvals.values()].some(row => row.owner === owner)) fail('ssh_terminal_approval_pending');
     const approvalId = uuid(), at = now(), expiresAt = at + 120000;
     const view = {approvalId, provider:scope.provider, threadId:scope.threadId, resourceName:ref.resourceName,
       connectionId:ref.connectionId, workspaceRoot:root, cwd, commands, paths, reason, expiresAt};
-    const revision = current()?.revision;
     const approvalGuard = () => {
       guard();
-      const fresh = current();
-      if (owning(fresh) !== owner || revision !== fresh?.revision || now() >= expiresAt) fail('ssh_terminal_approval_changed');
+      if (now() >= expiresAt) fail('ssh_terminal_approval_changed');
     };
     return new Promise(resolve => {
       const row = {owner, view, guard:approvalGuard, resolve, at};
@@ -238,7 +235,7 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
     };
     let {mode, args, paths, reason, scheduler} = classifyWorkspaceCommand(command, root, cwd);
     const commands = [command];
-    let response, replacement;
+    let response, replacement,billing;
     const approvalMode=developerCompute?.approvalMode(scope,registered.workspaceId)??'manual';
     const full=approvalMode==='full';
     const workspaceWrite=permissions?.compute('write',root,cwd)===true;
@@ -278,6 +275,8 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
         reason = 'independent_job';
         mode = 'job';
         args = [path, sha, scheduler];
+        billing=await reviewSchedulerBilling?.(scope,ref,{script:lines.join('\n'),scheduler,digest:sha},guard);
+        guard();billing?.assertCurrent?.();
       } else if (response.status === 'outside') {
         reason = 'outside_workspace';
         paths = [...paths, response.output.trim()];
@@ -313,16 +312,16 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
       if(result.status==='result'&&['landlock','bubblewrap'].includes(result.confinement)){response=result;reason=null;}
       else if(result.status!=='unavailable')fail('ssh_workspace_unconfirmed');
     }
-    if(full&&reason==='independent_job'&&commands.length===2&&workspaceJobDirectives(commands[1],scheduler)){
+    if((full||billing?.submit_delegated===true)&&reason==='independent_job'&&commands.length===2&&workspaceJobDirectives(commands[1],scheduler)){
       // The remote helper reserves this exact script before submission, including in full mode.
-      response=await execute('job',[...args,uuid()],automaticGuard);
+      response=await execute('job',[...args,uuid()],()=>{automaticGuard();billing?.assertCurrent?.();});
       reason=null;
     }
     if (reason) {
       const approval=await review({...config, commands, paths, reason});
       if (approval.decision !== 'approved') return {accepted:false, execution_status:'denied', approval_status:approval.decision, cwd};
       if(mode==='job')args=[...args,approval.approvalId];
-      response = await execute(mode, args, approval.guard);
+      response = await execute(mode, args, ()=>{approval.guard();billing?.assertCurrent?.();});
     }
     if (response.status === 'result' && response.code === 0 && mode==='cwd') {
       const actualPath=response.output.replace(/\r?\n$/,'');
@@ -333,17 +332,17 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
     const jobReceipt=scheduler==='bsub'?/\bJob <([0-9]+)>/:/^([0-9]+)(?:;[^\s;]+)?$/;
     const job=mode==='job'&&response.code===0?response.output.split('\n').map(line=>jobReceipt.exec(line.trim())).find(match=>match)?.[1]:null;
     return {accepted:true, execution_status:response.status==='submission_unconfirmed'?'submission_unconfirmed':response.code !== 0 ? 'failed' : mode==='job' ? job?'submitted':'submission_unconfirmed' : 'completed',
-      exit_code:response.code, output:response.output, cwd:entry.cwd,...job?{job_id:job}:{},...response.confinement?{confinement:response.confinement}:{}};
+      exit_code:response.code, output:response.output, cwd:entry.cwd,...job?{job_id:job}:{},...billing?{billing:Object.fromEntries(Object.entries(billing).filter(([key])=>key!=='assertCurrent'))}:{},...response.confinement?{confinement:response.confinement}:{}};
   }
   async function operate({scope, ref, input, channel, assertCurrent, verifyConnection}) {
     const registered = workspace.forTerminal(ref, scope);
-    const modeRevision=developerCompute?.revision(registered.workspaceId);
+    const modeRevision=developerCompute?.revision(registered.workspaceId,scope);
     // Authoring can narrow the grant while retaining the same PTY and owner epoch.
     const scopeBinding = JSON.stringify([scope.taskId, scope.projectId, scope.environmentId, scope.inputRoot]);
     const key = JSON.stringify([owning(scope), ref.connectionId, channel]);
     const guard = () => {
       assertCurrent();
-      if(modeRevision!==developerCompute?.revision(registered.workspaceId))fail('ssh_terminal_approval_changed');
+      if(modeRevision!==developerCompute?.revision(registered.workspaceId,scope))fail('ssh_terminal_approval_changed');
       const fresh = workspace.forTerminal(ref, scope);
       if (fresh.workspaceId !== registered.workspaceId || fresh.path !== registered.path) fail('ssh_workspace_changed');
     };
@@ -418,10 +417,10 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
           throw error;
         }
         if (claimed) {
-          const {accepted,execution_status,exit_code,job_id,approval_status} = result;
+          const {accepted,execution_status,exit_code,job_id,approval_status,billing} = result;
           try {
             catalog.put('ssh-command-receipt',receiptId,{digest,receipt:{accepted,execution_status,
-              ...exit_code!==undefined?{exit_code}:{},...job_id?{job_id}:{},...approval_status?{approval_status}:{}}});
+              ...exit_code!==undefined?{exit_code}:{},...job_id?{job_id}:{},...approval_status?{approval_status}:{},...billing?{billing}:{}}});
           } catch {
             // Keep the original dispatch record when a completed receipt cannot be saved.
           }

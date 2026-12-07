@@ -2,7 +2,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {workspaceController} from "./workspaces.mjs";
 import {taskOperation} from "./task-operations.mjs";
 import {saveDeployment,prepareDeployment} from "./task-deployment.mjs";
-import {saveDeploymentDraft,deploymentContext,createDeploymentProject,deploymentWorker} from "./deployment-state.mjs";
+import {saveDeploymentDraft,deploymentContext,deploymentWorker} from "./deployment-state.mjs";
 import {openDeploymentSession} from "./deployment-session.mjs";
 import {executeTask} from "./task-execution.mjs";
 import {readTaskInput} from "./task-input-preview.mjs";
@@ -55,7 +55,7 @@ export function createWorkflowDraft({records,catalog,worker,workflowContext,auth
 /** Register application operations through the host's existing trusted IPC port. */
 export function registerWorkspaceTaskRoutes({
   handle,records,catalog,worker,workflowContext,agents,assertIdle,authoringAuthorization,groups,
-  getSettings,getLocalReview=()=>undefined,chooseFile,emit=()=>{},
+  getSettings,getLocalReview=()=>undefined,approvePaidQueue,chooseFile,emit=()=>{},
 }){
   handle('task.create',value=>createWorkflowDraft({records,catalog,worker,workflowContext,authoringAuthorization},value));
   const workspaces=()=>workspaceController({
@@ -86,8 +86,7 @@ export function registerWorkspaceTaskRoutes({
       if(observed.status==='connected')emit('studio:event',{method:'studio/workerConnected',params:{}});
     },
   },value));
-  handle('task.deployment.createProject',value=>{assertIdle();return createDeploymentProject(records,worker,value);});
-  handle('task.deployment.prepare',value=>prepareDeployment(records,worker,value,getLocalReview()));
+  handle('task.deployment.prepare',value=>prepareDeployment(records,worker,value,getLocalReview(),approvePaidQueue));
   handle('task.list',value=>{
     if(value?.encoding!=='catalog-json-v1')return catalog.list('agent-task').map(taskForRecordIndex);
     return {rows:catalog.encodedTaskList(task=>{
@@ -103,7 +102,7 @@ export function registerWorkspaceTaskRoutes({
   handle('task.pygas.normalize',value=>saveTaskPygas(records,worker,value,true));
   handle('task.edit',value=>records.edit(value));
   handle('task.roadmap.edit',value=>records.editRoadmap(value,workflowContext.current(),groups?.read));
-  handle('task.execute',value=>executeTask(records,worker,value,getLocalReview()));
+  handle('task.execute',value=>executeTask(records,worker,value,getLocalReview(),approvePaidQueue));
   handle('task.linkRun',async({taskId,runId,kind,expectedPrepared})=>{
     if(!['run','cluster-run'].includes(kind)||typeof runId!=='string')throw Error('Invalid run reference');
     const connection=worker.connection,epoch=worker.connectionEpoch;

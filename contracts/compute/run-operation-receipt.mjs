@@ -1,5 +1,11 @@
 const failureStatuses=new Set(['blocked','failed','needs_human_auth','needs_worker_update','unknown']);
 const operationStates=new Set(['not_started','read_started','unconfirmed']);
+const scientificOutcomes=new Set(['passed','failed','blocked']);
+export function scientificRunStatus(run){
+ const report=run?.scientific_validation;
+ if(!report||!Object.hasOwn(run,'compute_node_validation')||report.run_id!==run.id||!run.engine||report.engine!==run.engine||!report.scope||!Array.isArray(report.checks)||!report.checks.length)return 'not_run';
+ return scientificOutcomes.has(report.status)?report.status:'not_run';
+}
 export const executionNotStartedPrefix='execution_not_started: ';
 export const observedClusterJobId=value=>typeof value==='string'&&/^[0-9]{1,40}$/.test(value);
 export const validDshToolCallId=value=>typeof value==='string'&&/^dsh-call-[a-f0-9]{64}$/.test(value);

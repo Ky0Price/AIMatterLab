@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {consumerTargetScope,assertPreparedConsumerTarget,assertConsumerSnapshotReadback} from './consumer-target-identity.mjs';
 import {digest,reviewFingerprint,guardedReviewRequests,nextReviewEpoch,requireTaskRequest,hasAuthoringOwner} from './review-authority.mjs';
-import {scientificSpec,validDeployment} from "../../../contracts/compute/deployment.mjs";
+import {validDeployment} from "../../../contracts/compute/deployment.mjs";
 import {describeWorkflowDeploymentScope} from './workflow-deployment-scope.mjs';
 
 const clone=v=>structuredClone(v);
@@ -15,20 +15,20 @@ export function createTaskConsumerTarget({records,worker,current,assertHuman,sci
  function owner(id,verification=false){const task=records.read(id),selection=clone(current());if(!['bias.validate','gpumd.sampling'].includes(task.parameters?.engine)||task.workflowVersion!==2||!hasAuthoringOwner(records,task,selection)||!worker.connection)throw Error('Select this same workflow in its connected original authoring context');return {task,selection,verification,connection:worker.connection,state:clone(worker.connection)};}
  const {guard,call:requestWorker}=guardedReviewRequests(worker,owner,'Target workflow, selected config, owner, revision or worker changed');
  const call=(snapshot,method,target,data)=>requestWorker(snapshot,target,data,method);
- async function observed(o,actual=false){
+ async function observed(o,actual=false,preparedProjectId){
   const checked=await (actual?scienceService.verifyActual(o.task.id):scienceService.verify(o.task.id));guard(o);
   const science={...checked.data,closureSha:checked.receipt.closureSha,authority:checked.authority};
   if(!['local-human','input-observation'].includes(science.authority?.kind)||science.engine!==o.task.parameters.engine)throw Error('Independent current scientific input receipt required before choosing a target');
   const config=validDeployment(o.task.deployment?.config);
   let project;
-  if(config.projectId){
+  if(actual&&config.projectId&&config.projectId===preparedProjectId){
    const projects=await call(o,'GET','/api/projects');
    if(!Array.isArray(projects)||projects.length>4096)throw Error('Actual current project catalog unavailable');
    const matches=projects.filter(p=>p.id===config.projectId);
    if(matches.length!==1)throw Error('Select exactly one registered target project');
    [project]=matches;
   }else{
-   const description=await describeWorkflowDeploymentScope(worker,o.task,config,{engines:[science.engine],localInputs:Object.values(scientificSpec(o.task).inputs)},()=>guard(o));
+   const description=await describeWorkflowDeploymentScope(worker,o.task,config,{engines:[science.engine],localInputs:Object.values(science.spec.inputs)},()=>guard(o));
    config.projectId=description.id;
    if(actual){
     project=await call(o,'POST','/api/desktop/deployment-scope/read',{project_id:description.id});
@@ -51,8 +51,8 @@ export function createTaskConsumerTarget({records,worker,current,assertHuman,sci
    if(!value.truncated){if(value.offset!==entry.size||Buffer.byteLength(text)!==entry.size||digest(text)!==entry.sha256)throw Error('Actual full adopted UTF-8 copy differs');return;}offset=value.offset;
   }throw Error('Adopted text exceeds bounded complete read pages');
  }
- async function verifyPrepared(taskId,run,config,sourcePaths,execution=false,actual=false){const o=owner(taskId,true),observation=actual?await observed(o,true):null,data=actual?{...observation,receipt:{id:observation.scope.scopeSha,scope:observation.scope}}:await verify(taskId);guard(o);if(!equal(config,data.config))throw Error('Selected deployment differs from target receipt');const workerIdentity=await call(o,'POST','/api/run/environment-identity',{run_id:run.id});const proof=assertPreparedConsumerTarget({scope:data.receipt.scope,task:o.task,science:data.science,config,project:data.project,runtime:data.runtime,run,workerIdentity,sourcePaths,execution});const lineage=[];for(const entry of data.science.entries){const adopted=sourcePaths[entry.name];if(adopted!==entry.path){if(!/^[A-Za-z0-9_-]{1,128}$/.test(config.projectId)||!adopted.endsWith('/projects/'+config.projectId+'/inputs/adopt-'+entry.sha256.slice(0,24)+'/'+entry.name))throw Error('Unknown source-to-adoption lineage');await adoptedInput(o,config.projectId,adopted,entry);}
-  const immutable=await call(o,'POST','/api/run/input',{run_id:run.id,name:entry.name});assertConsumerSnapshotReadback(entry,immutable);lineage.push({name:entry.name,role:entry.role,sourcePath:entry.path,adoptedPath:adopted,sha256:entry.sha256,size:entry.size});}const final=await observed(o,actual);if(!equal(final.scope,data.receipt.scope))throw Error('Consumer target policy/runtime/science changed during immutable file review');guard(o);return {authority:data.science.authority,lineage,closureSha:data.science.closureSha,targetAuthority:{kind:actual?'target-observation':'local-human-consumer-target',id:data.receipt.id,sha256:digest(data.receipt),scopeSha:proof.scopeSha}};}
+ async function verifyPrepared(taskId,run,config,sourcePaths,execution=false,actual=false){const o=owner(taskId,true),observation=actual?await observed(o,true,config.projectId):null,data=actual?{...observation,receipt:{id:observation.scope.scopeSha,scope:observation.scope}}:await verify(taskId);guard(o);if(!equal(config,data.config))throw Error('Selected deployment differs from target receipt');const workerIdentity=await call(o,'POST','/api/run/environment-identity',{run_id:run.id});const proof=assertPreparedConsumerTarget({scope:data.receipt.scope,task:o.task,science:data.science,config,project:data.project,runtime:data.runtime,run,workerIdentity,sourcePaths,execution});const lineage=[];for(const entry of data.science.entries){const adopted=sourcePaths[entry.name];if(adopted!==entry.path){if(!/^[A-Za-z0-9_-]{1,128}$/.test(config.projectId)||!adopted.endsWith('/projects/'+config.projectId+'/inputs/adopt-'+entry.sha256.slice(0,24)+'/'+entry.name))throw Error('Unknown source-to-adoption lineage');await adoptedInput(o,config.projectId,adopted,entry);}
+  const immutable=await call(o,'POST','/api/run/input',{run_id:run.id,name:entry.name});assertConsumerSnapshotReadback(entry,immutable);lineage.push({name:entry.name,role:entry.role,sourcePath:entry.path,adoptedPath:adopted,sha256:entry.sha256,size:entry.size});}const final=await observed(o,actual,config.projectId);if(!equal(final.scope,data.receipt.scope))throw Error('Consumer target policy/runtime/science changed during immutable file review');guard(o);return {authority:data.science.authority,lineage,closureSha:data.science.closureSha,targetAuthority:{kind:actual?'target-observation':'local-human-consumer-target',id:data.receipt.id,sha256:digest(data.receipt),scopeSha:proof.scopeSha}};}
  function status(v,e){request(v,['taskId']);human(e);const o=owner(v.taskId,true),r=stored(o.task);guard(o);human(e);return {taskId:v.taskId,parameterRevision:o.task.parameterRevision,deploymentRevision:o.task.deployment?.revision??null,status:r?'current':o.task.localTargetReview?'stale':'not_run',scope:r?clone(r.scope):null,fileCheck:'Current science/runtime/policy re-read during prepare and execute; metadata status is not scientific validation'};}
  return {inspect,confirm:confirmTarget,status,verify,verifyPrepared,verifyPreparedActual:(id,run,config,paths,execution=false)=>verifyPrepared(id,run,config,paths,execution,true)};
 }

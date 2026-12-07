@@ -519,15 +519,23 @@ class ClusterLifecycle(unittest.TestCase):
         with self.assertRaisesRegex(ConnectionError,'status query interrupted'):self.cluster.cancel(run['id'])
         actual=self.cluster.raw(run['id']);self.assertTrue(actual['cancel_requested']);self.assertFalse(actual['cancellation']['signal_sent'])
 
-    def test_exit_zero_and_failed_scientific_findings_are_independent(self):
+    def test_successful_exploration_preserves_preflight_without_certifying_result(self):
         run=self.submitted()
+        report={'status':'passed','scientific_status':'passed','scope':'preflight supplied as evidence',
+                'run_id':'another-run','observed':3}
         class Completed(FakeSSH):
             def run(self,script,data=None,timeout=40):
-                return '__STUDIO_JSON__'+json.dumps({'job_id':'123','scheduler_state':'DONE','identity_verified':True,'exit':{'exit_code':0},'validation':{'status':'failed','message':'scientific warning'}})
+                return '__STUDIO_JSON__'+json.dumps({'job_id':'123','scheduler_state':'DONE','identity_verified':True,'exit':{'exit_code':0},'validation':report})
         self.cluster.transport=Completed
         result=self.cluster.poll(run['id'])
         self.assertEqual(result['status'],'succeeded')
-        self.assertEqual(result['scientific_validation']['status'],'failed')
+        self.assertEqual(result['compute_node_validation'],report)
+        self.assertEqual(result['scientific_validation'],{'status':'not_run'})
+        from studio_worker.compute.cluster import cluster_run_view
+        for unproven in ({'status':'passed'}, report, {**report,'run_id':run['id']}):
+            saved={**self.cluster.raw(run['id']),'scientific_validation':unproven}
+            saved.pop('compute_node_validation',None)
+            self.assertEqual(cluster_run_view(saved)['scientific_validation'],{'status':'not_run'})
         self.assertFalse(any("bkill 123" in text for text,_ in FakeSSH.calls))
     def test_receipts_persist_across_reopen(self):
         r=self.submitted();self.assertEqual(r["status"],"queued");r=self.cluster.poll(r["id"]);self.assertEqual(r["status"],"running")

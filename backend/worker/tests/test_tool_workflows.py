@@ -94,6 +94,31 @@ class ToolWorkflowLifecycle(unittest.TestCase):
         changed = copy.deepcopy(self.arguments); changed['name'] = 'Changed same request'
         with self.assertRaises(ValueError): self.api.create(changed)
 
+    def test_two_installed_configurations_from_different_projects_execute_in_current_workflow(self):
+        from studio_worker.tools.package_contract import encoded,sha
+        api=ToolConfigurations(self.service)
+        self.service.register_project({'id':'second-origin','name':'Original test project','policy':copy.deepcopy(self.project['policy'])})
+        plan=api.plan({'package_id':self.manifest['id'],'package_version':self.version,'target':{'target':'local',
+            'project_id':'second-origin','environment_id':'python'},'request_id':'second-install-source'})
+        result=api.execute({'configuration_id':plan['id'],'expected_revision':plan['revision'],'plan_sha256':plan['plan_sha256']})
+        deadline=time.monotonic()+15
+        while result['status']=='testing' and time.monotonic()<deadline:
+            self.service.tick();time.sleep(.03);result=api.status({'configuration_id':plan['id']})
+        active=api.activate({'configuration_id':plan['id'],'expected_revision':result['revision'],'plan_sha256':result['plan_sha256']})
+        self.arguments['configurations'][1]['configuration_id']=active['configuration_id']
+        self.arguments['conversation']={'owner':'a'*64,'workflow':'current-workflow'}
+        target='workflow-scope-'+sha(encoded(['a'*64,'current-workflow',self.workspace['id'],self.arguments['request_id']]))[:48]
+        self.arguments['target']['project_id']=target
+        old=self.service.store.get('project','second-origin')
+        old['policy']['engines']=[]
+        self.service.register_project(old)
+        current=self.create()
+        for step in ('first','second'):
+            current=self.complete(self.execute(self.prepare(current,step),step),step)
+        for step in current['execution']['steps']:
+            self.assertEqual(self.service.store.run(step['run_id'])['project_id'],target)
+            self.assertEqual(step['evidence']['status'],'passed')
+
     def test_create_and_replay_use_exact_keys_as_unrelated_history_grows(self):
         store = self.service.store
         template = self.create()['execution']

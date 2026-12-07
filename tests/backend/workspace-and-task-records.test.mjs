@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {remember} from "../../backend/main/workspace/bounded-map.mjs";
 import _imp_0_fs from "node:fs";
 import path from "node:path";
+import {downloadClusterFile} from '../../backend/main/compute/cluster-file-download.mjs';
 import {clusterDownloadRequest} from "../../contracts/compute/cluster-download.mjs";
 import os from "node:os";
 import {Catalog} from "../../backend/main/workspace/catalog.mjs";
@@ -30,6 +31,17 @@ import {engineContracts} from "../../contracts/tools/engine-contracts.mjs";
 import {terminalExecutionCache} from "../../desktop/platform/terminal-execution-cache.mjs";
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
+function preparedCopy(f,spec,id,privateVersions=[]){
+ const snapshots=Object.entries(spec.inputs).map(([name,source])=>{
+  const copy=f.adopted.get(source);
+  assert.equal(copy?.projectId,spec.project_id,'input must be adopted into the same execution scope');
+  return {name,source,sha256:_imp_2_digest(copy.text),size:Buffer.byteLength(copy.text)};
+ });
+ f.runProjects.set(id,spec.project_id);
+ return {...clone(spec),id,status:'draft',validation:{status:'not_run'},identity:null,
+  environment_snapshot:clone(f.environment),snapshots,private_cv_versions:privateVersions};
+}
+
 await __describe("bounded-map", async () => {
 const test = __node_test;
 test('remember keeps the most recent entries and evicts the oldest',()=>{
@@ -55,10 +67,10 @@ test('invalid maps and bounds are rejected',()=>{
 
 await __describe("cluster-download-preview", async () => {
 const test = __node_test;
-const fs = _imp_0_fs;
-const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8'),start=source.indexOf("handle('cluster.download',async value=>{")+"handle('cluster.download',async value=>{".length,end=source.indexOf('\n});',start);
-const compiled=new (Object.getPrototypeOf(async function(){}).constructor)('value','worker','dialog','path','window','clusterDownloadRequest',source.slice(start,end));
-const handler=(value,worker,dialog,path)=>compiled({project_id:'project-a',cluster_id:'cluster-a',...value},worker,dialog,path,undefined,clusterDownloadRequest);
+const handler=async(value,worker,dialog)=>{
+ const {expected_sha256,...request}=clusterDownloadRequest({project_id:'project-a',cluster_id:'cluster-a',...value});
+ return downloadClusterFile({...request,expected_sha256},offset=>worker.request('POST','/api/cluster/browse',{...request,offset}),defaultPath=>dialog.showSaveDialog(undefined,{defaultPath}),()=>{});
+};
 test('download refuses a file changed since preview before showing a save dialog',async()=>{let dialogs=0;const worker={request:async()=>({base64:'QQ==',sha256:'b'.repeat(64)})},dialog={showSaveDialog:async()=>{dialogs++;return {canceled:true};}};await assert.rejects(handler({relative:'file.xyz',expected_sha256:'a'.repeat(64)},worker,dialog,path),/远程文件已变化/);assert.equal(dialogs,0);});
 test('a matching preview reaches the native dialog and cancellation returns no success receipt',async()=>{let dialogs=0;const sha='a'.repeat(64),worker={request:async()=>({base64:'QQ==',sha256:sha})},dialog={showSaveDialog:async()=>{dialogs++;return {canceled:true};}};assert.equal(await handler({relative:'file.xyz',expected_sha256:sha},worker,dialog,path),null);assert.equal(dialogs,1);});
 test('download request validates the optional checksum and preserves older callers without one',()=>{const old={project_id:'project-a',cluster_id:'cluster-a',relative:'file.xyz'};assert.deepEqual(clusterDownloadRequest(old),{...old,root_index:0});for(const patch of [{expected_sha256:42},{expected_sha256:'bad'},{root_index:-1},{root_index:'0'},{relative:'/absolute'},{relative:'a\0b'},{extra:true},{project_id:''}])assert.throws(()=>clusterDownloadRequest({...old,...patch}));});
@@ -301,19 +313,25 @@ function privateFixture(){const f=fixture(),module='studio_custom_'+generated.co
  f.mutate(t=>{t.parameters.files.push(directory+'/'+module);t.customCv={id:binding.id,specSha:binding.spec_sha256,codeSha:binding.code_sha256,parametersSha:binding.parameters_sha256,revision:binding.revision,sharing:{codex:false}};t.composition=clone(f.pair.composition);});
  return {f,binding,module};}
 const config={target:'local',projectId:'compute',targetId:'env',inputSource:'local',maxSeconds:60,directoryName:'human-private',resources:{cpus:1,gpus:0,memory_mb:512,queue:'',account:''},gpu:0};
-async function adoptFixture(){const {f,binding,module}=privateFixture(),seen=[],adopted=new Map();const orig=f.worker.request.bind(f.worker);
+async function adoptFixture(){
+ const {f,binding,module}=privateFixture(),seen=[],original=f.worker.request.bind(f.worker);
  f.worker.request=async(method,target,args)=>{
-  if(target==='/api/run/environment-identity')return {kind:'immutable-run-environment-identity-v1',run_id:args.run_id,project_id:'compute',environment_id:'env',engine:'pygas.build',configuration_sha256:f.runtime.facts.configuration_sha256,interpreter:f.environment.executables.python};
-  if(target==='/api/authoring/adopt'){seen.push(target);assert.equal(args.source_project_id,'authoring');assert.equal(args.target_project_id,'compute');const paths={};for(const source of args.paths){const text=f.files.get(source),name=source.split('/').at(-1),dest='/worker/projects/compute/inputs/adopt-'+digest(text).slice(0,24)+'/'+name;paths[source]=dest;adopted.set(dest,text);}return {paths};}
-  if(target==='/api/runs/prepare'){seen.push(target);return {...clone(args.spec),id:'private-build',status:'draft',validation:{status:'not_run'},identity:null,environment_snapshot:clone(f.environment),snapshots:Object.entries(args.spec.inputs).map(([name,source])=>({name,source,sha256:digest(adopted.get(source)),size:Buffer.byteLength(adopted.get(source))})),private_cv_versions:[{entry_id:binding.id,spec_sha256:binding.spec_sha256,code_sha256:binding.code_sha256,parameters_sha256:binding.parameters_sha256}]};}
-  if(target==='/api/workspace/read'&&args.project_id==='compute'){const text=adopted.get(args.name);return {path:args.name,sha256:digest(text),size:Buffer.byteLength(text),binary:false,truncated:false,text,offset:Buffer.byteLength(text)};}
-  return orig(method,target,args);
+  if(target==='/api/authoring/adopt'){
+   seen.push(target);assert.notEqual(args.target_project_id,args.source_project_id);
+  }
+  if(target==='/api/runs/prepare'){
+   seen.push(target);
+   return preparedCopy(f,args.spec,'private-build',[{entry_id:binding.id,spec_sha256:binding.spec_sha256,code_sha256:binding.code_sha256,parameters_sha256:binding.parameters_sha256}]);
+  }
+  return original(method,target,args);
  };
- const v=await viewed(f);await f.service.confirm({taskId:'task',snapshotId:v.snapshotId},{});saveDeployment(f.records,{taskId:'task',value:config},f.service);
- return {f,binding,module,seen,adopted,prepare:()=>prepareDeployment(f.records,f.worker,{taskId:'task'},f.service)};}
+ const view=await viewed(f);await f.service.confirm({taskId:'task',snapshotId:view.snapshotId},{});
+ saveDeployment(f.records,{taskId:'task',value:config},f.service);
+ return {f,binding,module,seen,prepare:()=>prepareDeployment(f.records,f.worker,{taskId:'task'},f.service)};
+}
 test('Real deterministic generator source is included as an exact private closure with sharing OFF',async()=>{const {f,binding}=privateFixture(),v=await viewed(f);assert.equal(v.entries.length,4);const module=v.entries.find(e=>e.role==='approved-private-module');assert.equal(module.sha256,binding.code_sha256);await f.service.confirm({taskId:'task',snapshotId:v.snapshotId},{});assert.equal(f.task().customCv.sharing.codex,false);assert.equal(f.task().review.status,'not_run');});
-test('Realistic content-addressed adoption preserves names/roles/current private version and immutable full readback',async()=>{const {f,prepare,seen}=await adoptFixture(),run=await prepare();assert.equal(run.project_id,'compute');assert.deepEqual(seen,['/api/authoring/adopt','/api/runs/prepare']);assert.equal(f.task().deployment.prepared.localInputLineage.length,4);for(const row of f.task().deployment.prepared.localInputLineage){assert.ok(row.sourcePath.startsWith(directory+'/'));assert.ok(row.adoptedPath.includes('/projects/compute/inputs/adopt-'+row.sha256.slice(0,24)+'/'));assert.ok(row.role);}assert.equal(f.task().customCv.sharing.codex,false);});
-for(const kind of ['sha','size','path','bytes','truncated'])test('Adopted '+kind+' mismatch cannot authorize the run',async()=>{const {f,prepare}=await adoptFixture(),original=f.worker.request.bind(f.worker);f.worker.request=async(method,target,args)=>{const v=await original(method,target,args);if(target==='/api/workspace/read'&&args.project_id==='compute'){if(kind==='sha')v.sha256='e'.repeat(64);if(kind==='size')v.size++;if(kind==='path')v.path='/other';if(kind==='bytes')v.text+='unexpected';if(kind==='truncated')v.truncated=true;}return v;};await assert.rejects(prepare(),/adopted copy differs/);assert.equal(f.task().deployment.prepared,undefined);});
+test('Realistic content-addressed adoption preserves names/roles/current private version and immutable full readback',async()=>{const {f,prepare,seen}=await adoptFixture(),run=await prepare();assert.match(run.project_id,/^workflow-scope-[a-f0-9]{48}$/);assert.equal(run.project_id,f.task().deployment.prepared.projectId);assert.deepEqual(seen,['/api/authoring/adopt','/api/runs/prepare']);assert.equal(f.task().deployment.prepared.localInputLineage.length,4);for(const row of f.task().deployment.prepared.localInputLineage){assert.ok(row.sourcePath.startsWith(directory+'/'));assert.ok(row.adoptedPath.includes('/projects/'+run.project_id+'/inputs/adopt-'+row.sha256.slice(0,24)+'/'));assert.ok(row.role);}assert.equal(f.task().customCv.sharing.codex,false);});
+for(const kind of ['sha','size','path','bytes','truncated'])test('Adopted '+kind+' mismatch cannot authorize the run',async()=>{const {f,prepare}=await adoptFixture(),original=f.worker.request.bind(f.worker);f.worker.request=async(method,target,args)=>{const v=await original(method,target,args);if(target==='/api/workspace/read'&&f.adopted.has(args.name)){if(kind==='sha')v.sha256='e'.repeat(64);if(kind==='size')v.size++;if(kind==='path')v.path='/other';if(kind==='bytes')v.text+='unexpected';if(kind==='truncated')v.truncated=true;}return v;};await assert.rejects(prepare(),/adopted copy differs/);assert.equal(f.task().deployment.prepared,undefined);});
 for(const kind of ['old-code','other-entry','extra-entry','unknown-version'])test('Run private lineage '+kind+' cannot inherit current local approval',async()=>{const {f,prepare}=await adoptFixture(),original=f.worker.request.bind(f.worker);f.worker.request=async(method,target,args)=>{const v=await original(method,target,args);if(target==='/api/runs/prepare'){if(kind==='old-code')v.private_cv_versions[0].code_sha256='0'.repeat(64);if(kind==='other-entry')v.private_cv_versions[0].entry_id='foreign';if(kind==='extra-entry')v.private_cv_versions.push({entry_id:'other'});if(kind==='unknown-version')v.private_cv_versions=[{entry_id:'owned-private-entry',version_status:'unknown'}];}return v;};await assert.rejects(prepare(),/private version lineage/);});
 test('Changed private module bytes cannot be approved merely because metadata matches',async()=>{const {f,module}=privateFixture();f.files.set(directory+'/'+module,generated.source+'\n# changed');await assert.rejects(f.service.inspect({taskId:'task'},{}),/structure\/reference\/module changed/);});
 
@@ -384,8 +402,35 @@ test('Worker-authoritative complete immutable A identity passes only with full c
 for(const mode of ['python','repository','variables','float-lexeme','extra-field','missing-fingerprint','run-id','project','environment','engine','interpreter','kind'])test('Immutable worker identity '+mode+' cannot inherit A receipt even while current registration returns to A',async()=>{const {f,data,config,run}=await ready(),original=f.worker.request.bind(f.worker);f.worker.request=async(method,target,args)=>{const v=await original(method,target,args);if(target==='/api/run/environment-identity'){if(['python','repository','variables','float-lexeme','extra-field'].includes(mode))v.configuration_sha256='b'.repeat(64);if(mode==='missing-fingerprint')delete v.configuration_sha256;if(mode==='run-id')v.run_id='other';if(mode==='project')v.project_id='foreign';if(mode==='environment')v.environment_id='other';if(mode==='engine')v.engine='gpumd.md';if(mode==='interpreter')v.interpreter='/different/python';if(mode==='kind')v.kind='assumed';}return v;};for(const execution of [false,true])await assert.rejects(f.service.verifyPrepared('task',run,config,data.spec.inputs,execution),/worker-authoritative/);});
 for(const mode of ['missing','only-id','wrong-python'])test('Missing or unknown returned run snapshot '+mode+' stays blocked',async()=>{const {f,data,config,run}=await ready();if(mode==='missing')delete run.environment_snapshot;if(mode==='only-id')run.environment_snapshot={id:'env'};if(mode==='wrong-python')run.environment_snapshot.executables.python='/other';await assert.rejects(f.service.verifyPrepared('task',run,config,data.spec.inputs),/snapshot|runtime/);});
 for(const change of ['selection','revision','disconnect'])test('Final authoritative await '+change+' cannot release prepared authority',async()=>{const {f,data,config,run}=await ready();f.hooks['/api/run/environment-identity']=()=>{if(change==='selection')f.switch();if(change==='revision')f.mutate(t=>t.parameterRevision++);if(change==='disconnect')f.worker.connection=null;};await assert.rejects(f.service.verifyPrepared('task',run,config,data.spec.inputs),/changed|Connect/);});
-test('Actual copied prepare rejects B immutable fingerprint before promotion',async()=>{const {f,config,run}=await ready(),original=f.worker.request.bind(f.worker);saveDeployment(f.records,{taskId:'task',value:config},f.service);f.worker.request=async(method,target,args)=>{if(target==='/api/runs/prepare')return clone(run);const v=await original(method,target,args);if(target==='/api/run/environment-identity')v.configuration_sha256='b'.repeat(64);return v;};await assert.rejects(prepareDeployment(f.records,f.worker,{taskId:'task'},f.service),/worker-authoritative/);assert.equal(f.task().deployment.prepared,undefined);});
-test('Actual copied execute rejects later B identity before validation or submit',async()=>{const {f,config,run}=await ready(),original=f.worker.request.bind(f.worker);saveDeployment(f.records,{taskId:'task',value:config},f.service);let changed=false;const calls=[];f.worker.request=async(method,target,args)=>{calls.push(target);if(target==='/api/runs/prepare'||target==='/api/run/status')return clone(run);const v=await original(method,target,args);if(target==='/api/run/environment-identity'&&changed)v.configuration_sha256='b'.repeat(64);return v;};await prepareDeployment(f.records,f.worker,{taskId:'task'},f.service);changed=true;await assert.rejects(executeTask(f.records,f.worker,{runChecks:true,taskId:'task',artifactId:run.id,inputReceipt:f.task().deployment.prepared.inputIdentity},f.service),/worker-authoritative/);assert.equal(calls.includes('/api/run/validate'),false);assert.equal(calls.includes('/api/run/submit'),false);});
+test('Actual copied prepare rejects B immutable fingerprint before promotion',async()=>{
+ const {f,config}=await ready(),original=f.worker.request.bind(f.worker);
+ saveDeployment(f.records,{taskId:'task',value:config},f.service);
+ f.worker.request=async(method,target,args)=>{
+  if(target==='/api/runs/prepare')return preparedCopy(f,args.spec,'run');
+  const value=await original(method,target,args);
+  if(target==='/api/run/environment-identity')value.configuration_sha256='b'.repeat(64);
+  return value;
+ };
+ await assert.rejects(prepareDeployment(f.records,f.worker,{taskId:'task'},f.service),/worker-authoritative/);
+ assert.equal(f.task().deployment.prepared,undefined);
+});
+test('Actual copied execute rejects later B identity before validation or submit',async()=>{
+ const {f,config}=await ready(),original=f.worker.request.bind(f.worker),calls=[];
+ saveDeployment(f.records,{taskId:'task',value:config},f.service);
+ let run,changed=false;
+ f.worker.request=async(method,target,args)=>{
+  calls.push(target);
+  if(target==='/api/runs/prepare'){run=preparedCopy(f,args.spec,'run');return clone(run);}
+  if(target==='/api/run/status'){assert.equal(args.run_id,run.id);return clone(run);}
+  const value=await original(method,target,args);
+  if(target==='/api/run/environment-identity'&&changed)value.configuration_sha256='b'.repeat(64);
+  return value;
+ };
+ await prepareDeployment(f.records,f.worker,{taskId:'task'},f.service);
+ changed=true;
+ await assert.rejects(executeTask(f.records,f.worker,{runChecks:true,taskId:'task',artifactId:run.id,inputReceipt:f.task().deployment.prepared.inputIdentity},f.service),/worker-authoritative/);
+ assert.equal(calls.includes('/api/run/validate'),false);assert.equal(calls.includes('/api/run/submit'),false);
+});
 
 test('Configured invocation alias may differ from observed sys.executable when the actual guide registration_match passed',async()=>{const f=fixture();f.runtime.facts.python.executable='/registered/real/python3';f.runtime.facts.executables.python=f.environment.executables.python;const view=await viewed(f);await f.service.confirm({taskId:'task',snapshotId:view.snapshotId},{});const {data}=await f.service.verify('task');assert.equal(data.runtimeInterpreter,'/registered/real/python3');assert.equal(data.runtimeConfiguredInvocation,'/registered/python');const run={id:'alias-run',engine:data.engine,project_id:'authoring',environment_id:'env',environment_snapshot:clone(f.environment),status:'draft',validation:{status:'not_run'},parameters:data.spec.parameters,inputs:data.spec.inputs,snapshots:data.entries.map(e=>({name:e.name,source:e.path,size:e.size,sha256:e.sha256})),private_cv_versions:[]};const result=await f.service.verifyPrepared('task',run,{target:'local',targetId:'env',projectId:'authoring',inputSource:'local'},data.spec.inputs);assert.equal(result.authority.kind,'local-human');});
 test('Missing registered invocation fact is unknown, not inferred from observed interpreter',async()=>{const f=fixture();delete f.runtime.facts.executables;await assert.rejects(f.service.inspect({taskId:'task'},{}),/observed registered runtime/);});

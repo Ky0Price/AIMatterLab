@@ -77,8 +77,8 @@
       {
         "source_id": "studio",
         "path": "frontend/features/runs/RunDetail.tsx",
-        "sha256": "6df303aab4c9963708f7e45379d248c09fb889ce62caaeb2fdca58c2e87664b3",
-        "bytes": 39323,
+        "sha256": "465bef8e21dc07ccd2a1354954261456c9e35a464966d362610f492342e298b1",
+        "bytes": 39329,
         "role": "available_result_files_and_frame_selection",
         "line_ranges": [
           [

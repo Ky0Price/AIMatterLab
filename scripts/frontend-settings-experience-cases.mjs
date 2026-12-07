@@ -18,7 +18,7 @@ export async function frontendSettingsExperienceCases({check,out}){
   await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click();
   const dialog=page.getByRole('dialog',{name:'工作台设置'}),nav=dialog.locator('.settings-nav');
   let from='app.settings.appearance';
-  const steps=[['layout','工作区布局'],['language','语言'],['agent','Agent'],['connections','计算连接'],['permissions','计算权限'],['data','数据源'],['updates','软件更新'],['science','科学资源与技能']];
+  const steps=[['layout','工作区布局'],['language','语言'],['agent','Agent'],['connections','计算连接'],['data','数据源'],['updates','软件更新'],['science','科学资源与技能']];
   for(const [category,label] of steps){
    const to='app.settings.'+category;
    await captureTransition(page,{from,to,button:label,action:async()=>{
@@ -133,7 +133,7 @@ export async function frontendSettingsExperienceCases({check,out}){
   assert.equal(await page.evaluate(()=>!!window.__test.savedCluster),false);
   await limit.fill('0');
   await page.getByRole('button',{name:'保存连接',exact:true}).click();
-  await page.getByTestId('toast-region').getByText('连接已保存；项目授权未改变。',{exact:true}).waitFor();
+  await page.getByTestId('toast-region').getByText('连接已保存',{exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>window.__test.savedCluster.limits),{cpus:64,gpus:0,memory_mb:262144});
  });
  await check('third-settings-empty-port-stays-blank-until-valid-save',async page=>{

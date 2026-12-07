@@ -132,7 +132,7 @@ export async function frontendPlanExperienceCases({check,out}){
     await approval.waitFor({state:'hidden'});
   }});
   assert.match(await trigger.getAttribute('aria-label'),/自动审批/);
-  assert.deepEqual(await writes(),[{agentApprovalMode:'auto',developerComputeWorkspaceId:null}]);
+  assert.deepEqual(await writes(),[]);
 
   const composer=page.locator('.composer textarea');
   await composer.fill('Keep the unsent draft while changing approval mode.');
@@ -150,7 +150,7 @@ export async function frontendPlanExperienceCases({check,out}){
    const bounds=button.getBoundingClientRect(),menu=button.closest('[data-testid="composer-approval-menu"]').getBoundingClientRect();
    return bounds.top>=menu.top-1&&bounds.bottom<=Math.min(menu.bottom,innerHeight)+1;
   }),true,'The target form shows its save action in the default conversation pane');
-  assert.equal((await writes()).length,1);
+  assert.equal((await writes()).length,0);
   assert.match(await trigger.getAttribute('aria-label'),/自动审批/);
   await shot(page,'compact-composer-approval-workspace');
   await captureTransition(page,{from:'chat.composer.workspace',to:'chat.composer.workspace',button:'选择工作区',action:async()=>{
@@ -161,7 +161,7 @@ export async function frontendPlanExperienceCases({check,out}){
     await save.press('Escape');
     await approval.waitFor({state:'hidden'});
   }});
-  assert.equal((await writes()).length,1);
+  assert.equal((await writes()).length,0);
   assert.match(await trigger.getAttribute('aria-label'),/自动审批/);
   await trigger.click();
   await mode('full').click();
@@ -172,7 +172,7 @@ export async function frontendPlanExperienceCases({check,out}){
     await approval.waitFor({state:'hidden'});
   }});
   assert.match(await trigger.getAttribute('aria-label'),/完全权限/);
-  assert.deepEqual((await writes()).at(-1),{agentApprovalMode:'full',developerComputeWorkspaceId:workspaceId});
+  assert.deepEqual(await writes(),[]);
 
   await trigger.click();
   await captureTransition(page,{from:'chat.composer.approval',to:'chat.composer.draft',button:'手动审批',action:async()=>{
@@ -180,8 +180,7 @@ export async function frontendPlanExperienceCases({check,out}){
     await approval.waitFor({state:'hidden'});
   }});
   assert.match(await trigger.getAttribute('aria-label'),/手动审批/);
-  assert.deepEqual((await writes()).at(-1),{agentApprovalMode:'manual',developerComputeWorkspaceId:null});
-  assert.equal((await writes()).length,3);
+  assert.deepEqual(await writes(),[]);
   assert.equal(await composer.inputValue(),'Keep the unsent draft while changing approval mode.');
   await noExecution(page);
  });
@@ -355,9 +354,9 @@ export async function frontendPlanExperienceCases({check,out}){
  await check('plan-experience-status-cards-preserve-all-other-filters',async page=>{
   await page.evaluate(async()=>{const {default:JobsPage}=await import('/frontend/features/runs/JobsPage.tsx');const f=window.__test;f.initialRun=JSON.stringify(f.run);const now=Date.now()/1000;
    window.testRoot.render(window.React.createElement(JobsPage,{local:[{...f.run,id:'local',created_at:now,status:'running'}],cluster:[{...f.run,id:'cluster',kind:'cluster-run',created_at:now,status:'queued'}],observations:{local:{loaded:true,at:now,stale:false},cluster:{loaded:true,at:now,stale:true}},projects:[f.project],projectId:f.project.id,tasks:[],conversations:[],worker:true,busy:false,onOpen:()=>{},onConversation:()=>{},onRefresh:()=>{}}));});
-  await page.getByLabel('计算位置筛选',{exact:true}).selectOption('cluster');await page.locator('.jobs-more-filters>summary').click();await page.getByLabel('任务时间筛选',{exact:true}).selectOption('7');await page.getByLabel('任务项目筛选',{exact:true}).selectOption('current');await page.getByLabel('搜索任务',{exact:true}).fill('Fixture');
+  await page.getByLabel('计算位置筛选',{exact:true}).selectOption('cluster');await page.locator('.jobs-more-filters>summary').click();await page.getByLabel('任务时间筛选',{exact:true}).selectOption('7');assert.equal(await page.getByLabel('任务项目筛选',{exact:true}).count(),0);await page.getByLabel('搜索任务',{exact:true}).fill('Fixture');
   await page.getByTestId('jobs-overview-running').click();assert.equal(await page.locator('.job-record').count(),0);
-  assert.equal(await page.getByLabel('计算位置筛选',{exact:true}).inputValue(),'cluster');assert.equal(await page.getByLabel('任务时间筛选',{exact:true}).inputValue(),'7');assert.equal(await page.getByLabel('任务项目筛选',{exact:true}).inputValue(),'current');assert.equal(await page.getByLabel('搜索任务',{exact:true}).inputValue(),'Fixture');
+  assert.equal(await page.getByLabel('计算位置筛选',{exact:true}).inputValue(),'cluster');assert.equal(await page.getByLabel('任务时间筛选',{exact:true}).inputValue(),'7');assert.equal(await page.getByLabel('搜索任务',{exact:true}).inputValue(),'Fixture');
   await page.getByTestId('jobs-overview-queued').click();assert.equal(await page.locator('.job-record').count(),1);await page.getByRole('button',{name:'清除筛选',exact:true}).click();assert.equal(await page.locator('.job-record').count(),2);await noExecution(page);
  });
 

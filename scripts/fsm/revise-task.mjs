@@ -103,7 +103,7 @@ export function reviseTask(graph) {
   variant(latest, directory,'浏览回合目录','纵向回合标记、当前位置和键盘焦点。','移动焦点、跳转到所选回合。',src('directory',119));
   variant(model,model,'模型选择菜单','输入框底部模型按钮打开当前可用模型列表。','选择无强度模型或展开模型的推理等级。',src('model',249));
   variant(model,effort,'模型推理等级菜单','宽窗口并列显示等级；空间不足时用带返回入口的等级菜单。','选择等级或返回模型列表。',src('model',284));
-  variant(permission,permission,'选择工作台操作审批','工具栏弹出手动审批、自动审批和完全权限选项。','选择模式、进一步选择 SSH 工作区或退出。',src('approval',96));
+  variant(permission,permission,'选择当前会话操作审批','工具栏弹出手动审批、自动审批和完全权限选项。','选择模式、进一步选择 SSH 工作区或退出。',src('approval',96));
   variant(permission,workspace,'选择完全权限的 SSH 工作区','可核对的托管工作区、选择框和保存按钮。','选择已核对的 SSH 工作区、取消或保存。',src('approval',110));
   for (const from of [draft,'chat.composer.planning','chat.provider.defaults','chat.attach.mismatch']) {
     link(from,model,'nav','对话模型','工具栏有可选模型且当前允许更改','打开可用模型列表；草稿保留。',src('agent',1398));
@@ -113,11 +113,11 @@ export function reviseTask(graph) {
   link(model,draft,'close','Escape','模型菜单已展开','关闭并回到模型按钮。',src('model',222));
   link(effort,model,'close','返回模型列表','等级菜单已展开；按 Escape、左方向键或窄窗返回按钮','回到原模型行。',src('model',222));
   link(effort,draft,'input','选择推理等级','选中的等级属于可用模型','采用模型和等级并关闭菜单。',src('model',216));
-  for (const from of [draft,'chat.composer.planning']) link(from,permission,'nav','操作审批','当前有可用的工作台设置','打开审批模式，保留草稿。',src('approval',92));
-  for (const mode of ['手动审批','自动审批']) link(permission,draft,'input',mode,'选项可用并已保存，或重新选择当前项','显示已选模式，回到输入区。',src('approval',75));
+  for (const from of [draft,'chat.composer.planning']) link(from,permission,'nav','操作审批','已核对当前会话的审批设置或新会话的默认设置','打开审批模式，保留草稿。',src('approval',92));
+  for (const mode of ['手动审批','自动审批']) link(permission,draft,'input',mode,'选项可用，已保存本会话设置或暂存到本条新会话草稿','显示已选模式，回到输入区。',src('approval',75));
   link(permission,workspace,'nav','完全权限','用户选择完全权限模式','显示工作区选择区域，等待确认。',src('approval',75));
   link(workspace,workspace,'input','选择工作区','下拉列表内有可核对的工作区','保留选择并启用保存。',src('approval',112));
-  link(workspace,draft,'action','保存','所选工作区可核对，设置保存成功或已经是当前设置','关闭菜单并显示完全权限。',src('approval',125));
+  link(workspace,draft,'action','保存','所选工作区可核对，已保存本会话设置或暂存到本条新会话草稿','关闭菜单并显示本会话的权限，其他会话沿用各自设置。',src('approval',125));
   link(workspace,permission,'close','取消','工作区表单打开','返回模式列表。',src('approval',124));
   link(workspace,'ops.resources','nav','计算资源','当前没有可用的托管 SSH 工作区，资源状态已读取','打开资源管理。',src('approval',122));
   link(workspace,workspace,'action','重试','资源读取待核对','重新读取资源状态。',src('approval',121));

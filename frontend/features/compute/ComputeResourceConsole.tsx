@@ -8,7 +8,7 @@ import {invoke} from '../../api/studio';
 import {markOperationError,operationErrorMessage,operationErrorReference,type OperationId} from '../../api/operation-diagnostics';
 import {resourceWorkspaces} from '../../api/compute-resources';
 import type {ResourceWorkspaceReadResult} from '../../../contracts/dto/compute';
-import type {ResourceToolSetup} from '../../../contracts/dto/resource-tools';
+import type {ResourceToolSummary} from '../../../contracts/dto/resource-tools';
 import {type ConfirmOptions,useConfirm} from '../../ui/ConfirmDialog';
 import {useToast} from '../../ui/Toast';
 import Button from '../../ui/Button';
@@ -20,7 +20,6 @@ import SshServiceWorkspaceRecovery from './SshServiceWorkspaceRecovery';
 import './compute-resource-console.css';
 
 interface Props {
-  projectId?:string;
   onConnections:()=>void;
   onConnectSsh:(resource:ComputeConsoleResource)=>void;
   onOpenTerminal:(resource:ComputeConsoleResource|null,terminal?:ComputeConsoleTerminal)=>void;
@@ -70,7 +69,7 @@ function TerminalList({terminals,onOpen}:{terminals:ComputeConsoleTerminal[];onO
   </li>)}</ul>;
 }
 
-export default function ComputeResourceConsole({projectId,onConnections,onConnectSsh,onOpenTerminal,onOpenConversation,onConfigure,onWorkspace,onTools,onGuide,onUseForWorkflow}:Props) {
+export default function ComputeResourceConsole({onConnections,onConnectSsh,onOpenTerminal,onOpenConversation,onConfigure,onWorkspace,onTools,onGuide,onUseForWorkflow}:Props) {
   const [receipt,setReceipt] = useState<{snapshot:ComputeConsoleSnapshot;readAt:number}|null>(null);
   const snapshot=receipt?.snapshot;
   const [selection,setSelection] = useState<Pick<ComputeConsoleResource,'key'|'profileId'|'profileVersion'>|null>(null);
@@ -87,7 +86,7 @@ export default function ComputeResourceConsole({projectId,onConnections,onConnec
       let nextError:ReadFailure|null=null;
       try {
         const next = await typed(refresh ? 'compute.console.refresh' : 'compute.console.snapshot',{});
-        if (!Array.isArray(next?.resources)||!Array.isArray(next.standalone)||!Array.isArray(next.projects)) throw Error('invalid_compute_console_snapshot');
+        if (!Array.isArray(next?.resources)||!Array.isArray(next.standalone)) throw Error('invalid_compute_console_snapshot');
         if (mounted.current && ticket === readTicket.current) setReceipt({snapshot:next,readAt:Date.now()});
       } catch (reason) {
         nextError={reference:edgeId?operationErrorReference(markOperationError(edgeId,reason)):undefined};
@@ -211,7 +210,7 @@ export default function ComputeResourceConsole({projectId,onConnections,onConnec
           </button>;
         })}
       </nav>
-      <ResourceDetail key={JSON.stringify([selected.key,selected.profileId,selected.profileVersion])} resource={selected} snapshot={snapshot!} initialProjectId={projectId} running={running} stale={stale} run={run} confirm={ask}
+      <ResourceDetail key={JSON.stringify([selected.key,selected.profileId,selected.profileVersion])} resource={selected} snapshot={snapshot!} running={running} stale={stale} run={run} confirm={ask}
         onOpenTerminal={terminal=>onOpenTerminal(selected,terminal)} onConnectSsh={()=>onConnectSsh(selected)} onConfigure={section=>onConfigure(selected,section)}
         onWorkspace={onWorkspace?mode=>onWorkspace(selected,mode):undefined} onTools={onTools?()=>onTools(selected):undefined} onGuide={onGuide?()=>onGuide(selected):undefined}
         onUseForWorkflow={onUseForWorkflow?()=>onUseForWorkflow(selected):undefined}
@@ -222,19 +221,16 @@ export default function ComputeResourceConsole({projectId,onConnections,onConnec
 }
 
 interface DetailProps {
-  resource:ComputeConsoleResource; snapshot:ComputeConsoleSnapshot; initialProjectId?:string; running:boolean; stale:boolean;
+  resource:ComputeConsoleResource; snapshot:ComputeConsoleSnapshot; running:boolean; stale:boolean;
   run:(edgeId:OperationId,work:()=>Promise<unknown>,done:string)=>Promise<void>;confirm:(value:Confirmation)=>void;
   onOpenTerminal:(terminal?:ComputeConsoleTerminal)=>void;onConnectSsh:()=>void;onConfigure:(section?:'service')=>void;
   onOpenConversation:(channel:ComputeConsoleChannel)=>void;
   onWorkspace?:(mode:'handoff'|'change')=>void;onTools?:()=>void;onGuide?:()=>void;
   onUseForWorkflow?:()=>Promise<unknown>;
 }
-function ResourceDetail({resource,snapshot,initialProjectId,running,stale,run,confirm,onOpenTerminal,onConnectSsh,onConfigure,onOpenConversation,onWorkspace,onTools,onGuide,onUseForWorkflow}:DetailProps) {
-  const [projectId,setProjectId] = useState(initialProjectId || '');
+function ResourceDetail({resource,snapshot,running,stale,run,confirm,onOpenTerminal,onConnectSsh,onConfigure,onOpenConversation,onWorkspace,onTools,onGuide,onUseForWorkflow}:DetailProps) {
   const [workspace,setWorkspace]=useState<ResourceWorkspaceReadResult|null>(null);
-  const [installed,setInstalled]=useState<ResourceToolSetup[]>([]);
-  const project = snapshot.projects.find(row=>row.id===projectId);
-  const post = resource.projectPolicies.find(value=>value.projectId===project?.id)?.allowed;
+  const [installed,setInstalled]=useState<Pick<ResourceToolSummary,'name'|'version'>[]>([]);
   const profile = {profileId:resource.profileId,profileVersion:resource.profileVersion};
   const ssh = resource.connectionId ? {...profile,connectionId:resource.connectionId} : null;
   const active = resource.master?.status==='online';
@@ -253,7 +249,7 @@ function ResourceDetail({resource,snapshot,initialProjectId,running,stale,run,co
     if(resource.kind!=='ssh'||!resource.current||resource.service.status!=='online'){setInstalled([]);return;}
     let current=true;
     async function readTools(){
-      try{const value=await typed('tools.resource.list',{resource_id:'ssh:'+resource.profileId,profile_version:resource.profileVersion});if(current)setInstalled(value.setups.filter(row=>row.status==='active'));}
+      try{const value=await typed('tools.resource.list',{resource_id:'ssh:'+resource.profileId,profile_version:resource.profileVersion});if(current)setInstalled([...value.setups.filter(row=>row.status==='active').map(row=>row.manifest),...(value.summaries||[]).filter(row=>row.status==='active')]);}
       catch{if(current)setInstalled([]);}
     }
     void readTools();
@@ -323,7 +319,7 @@ function ResourceDetail({resource,snapshot,initialProjectId,running,stale,run,co
       {workspace?.status==='confirmed'?<><code data-testid="resource-workspace-root">{workspace.root}</code><small>{workspace.account}@{workspace.hostname}</small><Checked at={workspace.checkedAt}/></>:
         <small>{t(workspace?'交接时确认目录':'正在核对工作区')}</small>}
       {active&&resource.managedId&&onWorkspace&&<button type="button" className="text-button" onClick={()=>onWorkspace('change')}>{t('更换远端总工作区')}</button>}
-      {installed.length>0&&<small data-testid="resource-activated-tools">{t('已激活功能')} · {installed.slice(0,3).map(row=>row.manifest.name+' '+row.manifest.version).join(' · ')}{installed.length>3?' · '+installed.length:''}</small>}
+      {installed.length>0&&<small data-testid="resource-activated-tools">{t('已激活功能')} · {installed.slice(0,3).map(row=>row.name+' '+row.version).join(' · ')}{installed.length>3?' · '+installed.length:''}</small>}
       {onTools&&<button type="button" className="text-button" data-testid="resource-configure-tools" data-guide-target="resource-configure-tools" onClick={onTools}>{t('配置此资源的科学工具')}</button>}
     </section>}
 
@@ -332,7 +328,7 @@ function ResourceDetail({resource,snapshot,initialProjectId,running,stale,run,co
       {!resource.channels.length ? <p className="compute-console-channel-empty muted">{t('当前没有分配给会话的通道。')}</p> :
         <ul>{resource.channels.map(channel=><li key={[channel.source,channel.provider,channel.threadId,channel.leaseId ?? 'pending'].join(':')}>
           <div className="compute-console-channel-name"><strong title={channel.threadId}>{channelName(channel)}</strong>
-            <small>{t(providerNames[channel.provider]||channel.provider)} · {channel.projectName||channel.projectId||t('未绑定项目')}</small></div>
+            <small>{t(providerNames[channel.provider]||channel.provider)}</small></div>
           <small className="compute-console-channel-type">{t(channel.commandContext&&!channel.sessionId?'命令权限':channel.serviceOnly?'服务上下文':channel.source==='handoff'?'交接 Shell':'托管 Shell')}
             {channel.commandContext&&channel.sessionId&&<span>{t('命令权限')}</span>}
             {channel.serviceContext&&(!channel.serviceOnly||channel.commandContext)&&<span>{t('服务上下文')}</span>}
@@ -346,15 +342,5 @@ function ResourceDetail({resource,snapshot,initialProjectId,running,stale,run,co
         </li>)}</ul>}
     </section>
 
-    {ssh && resource.managedId && active && resource.current && <Disclosure className="compute-console-project-access" variant="section" summary={t('项目的 SSH 终端授权')}>
-      <p className="muted">{t('此设置适用于该项目的 SSH 终端。正式作业遵循作业服务的项目策略。')}</p>
-      <label>{t('计算项目')} <select value={project?.id??''} onChange={event=>setProjectId(event.target.value)} aria-label={t('计算项目')}>
-        <option value="">{t('选择项目')}</option>{snapshot.projects.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
-      </select></label>
-      {project && <div className="compute-console-actions"><span className="muted">{t(post===true?'项目已明确允许':post===false?'项目已明确禁止':'项目未设置终端授权')}</span>
-        {[true,false].map(allowed=><button type="button" key={String(allowed)} data-control="choice" aria-pressed={post===allowed} className="button" disabled={running||post===allowed}
-          onClick={()=>void run('compute.console-project-access',()=>typed('compute.console.projectAccess',{...ssh,projectId:project.id,allowed}),'项目终端授权已保存')}>{t(allowed?'允许终端':'禁止终端')}</button>)}
-      </div>}
-    </Disclosure>}
   </section>;
 }

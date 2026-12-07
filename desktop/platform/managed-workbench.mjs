@@ -11,7 +11,7 @@ import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {createAgentWakeDelivery} from '../../agent/sessions/wake-delivery.mjs';
 import {randomUUID} from 'node:crypto';
-import {scheduleOwnerId} from './schedule-owner.mjs';
+import {scheduleOwnerId,parentlessScheduleProject} from './schedule-owner.mjs';
 import {resourceSessionWorkspaceTool} from '../../backend/main/workspace/resource-workspace.mjs';
 import {registerManagedRunRecords} from './managed-run-records.mjs';
 
@@ -33,7 +33,7 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
     if(row?.toolCallId)agents.bridge?.(row.provider,row.threadId)?.refreshToolReceipt?.(row);
   }});
   function authorizeRun(scope,{sourceId,runId,kind,resourceId,readStatus},task=records.bound(scope.provider,scope.threadId)) {
-    if(!scope.threadId||!scope.projectId||(task?.id??null)!==(scope.taskId??null))return null;
+    if(!scope.threadId||(task?.id??null)!==(scope.taskId??null))return null;
     const recorded=resourceActivity.runKind(scope,sourceId,runId);
     if(recorded)return !kind||recorded===kind?recorded:null;
     if(readStatus){
@@ -78,7 +78,11 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
       return agents.requestOperationApproval(scope,{message,details},options);
     }:undefined,
     authorizeRun:(scope,args)=>!!authorizeRun(scope,args),
+    runProject:(scope,{sourceId,runId})=>resourceActivity.runProject(scope,sourceId,runId),
     authorizeRunAction:(scope,{action,runId,resourceId,sourceId})=>permitsRunAction(scope,action,runId,resourceId,sourceId),
+    requestPaidQueueApproval:agents.requestOperationApproval?(scope,details,options)=>agents.requestOperationApproval(scope,{
+      message:english()?'Authorize this paid queue for the specified job and allocation?':'允许本次作业使用所示付费队列和资源额度？',details
+    },options):undefined,
     requestRunApproval:agents.requestOperationApproval?async(scope,ref,run,resource,{signal})=>{
       const turn=runApprovalTurn(scope,ref);
       if(!turn)throw Error('managed_run_user_instruction_required');
@@ -92,22 +96,29 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
       return ()=>!signal?.aborted&&runApprovalTurn(scope,ref)===turn;
     }:undefined,
     authorizeSchedule:(scope,{sourceId,scheduleId})=>!!schedules?.snapshot().sources.find(s=>s.id===sourceId)?.schedules.some(p=>
-       p.id===scheduleId&&p.scope.taskId===scheduleOwnerId(scope)&&['provider','threadId','projectId'].every(k=>p.scope[k]===scope[k])),
+       p.id===scheduleId&&p.scope.taskId===scheduleOwnerId(scope)&&p.scope.provider===scope.provider&&p.scope.threadId===scope.threadId&&
+       p.scope.projectId===(p.scope.runId?resourceActivity.runProject(scope,sourceId,p.scope.runId)||scope.projectId:parentlessScheduleProject(scope))),
     onAcquired:(scope,resource)=>{resourceActivity.acquired(scope,resource);notify();},
     onChange:notify,busy:scope=>agents.isBusy(scope.provider,scope.threadId)});
   function authorizedWake(event) {
     const {scope}=event;
-    const checkCurrent=()=>{
+    const owner=()=>{
+      const chat=records.conversation(scope.provider,scope.threadId);
+      if(!chat)return null;
       const task=records.bound(scope.provider,scope.threadId);
-      const row=schedules.snapshot().sources.find(s=>s.id===event.sourceId)?.schedules.find(p=>p.id===event.scheduleId);
-      const conversation=!task&&records.conversation(scope.provider,scope.threadId);
-      const projectId=task?.authoring?.projectId||task?.projectId||conversation?.projectId;
-      return !!projectId&&projectId===scope.projectId&&scheduleOwnerId({...scope,taskId:task?.id??null})===scope.taskId&&!!row&&
-        row.stopRequestedAt==null&&!row.stopNeedsConfirmation;
+      return {provider:scope.provider,threadId:scope.threadId,projectId:task?.authoring?.projectId||task?.projectId||chat.projectId||null,taskId:task?.id??null};
     };
-    return checkCurrent()&&resources.eligibleForWake({...scope,checkCurrent},event.sourceId);
+    const selected=owner();
+    const checkCurrent=()=>{
+      const live=owner();
+      if(!live||!selected||live.projectId!==selected.projectId||live.taskId!==selected.taskId||scheduleOwnerId(live)!==scope.taskId)return false;
+      const row=schedules.snapshot().sources.find(s=>s.id===event.sourceId)?.schedules.find(p=>p.id===event.scheduleId);
+      const expected=scope.runId?resourceActivity.runProject(live,event.sourceId,scope.runId)||live.projectId:parentlessScheduleProject(live);
+      return expected===scope.projectId&&!!row&&row.stopRequestedAt==null&&!row.stopNeedsConfirmation;
+    };
+    return checkCurrent()&&resources.eligibleForWake({...selected,checkCurrent},event.sourceId);
   }
-  const wake=createAgentWakeDelivery({catalog,agents,dispatch,canWake:authorizedWake});
+  const wake=createAgentWakeDelivery({catalog,agents,dispatch,canWake:authorizedWake,runProject:(scope,sourceId,runId)=>resourceActivity.runProject(scope,sourceId,runId)});
   schedules=createManagedSchedules({catalog,listSources:()=>resources.listSources({scheduleReady:true}),wake,onChange:updated});
   const computeTools=createManagedComputeTools({resources,schedules,assertWorkflow:scope=>workflow.assertScope(scope),
     requestResourceChoice:agents.requestComputeResource?(scope,receipt,{confirm,...options})=>
@@ -133,6 +144,7 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
       const {run_id:runId,resource_id:resourceId}=args;
       if(!permitsRunAction(scope,action,runId,resourceId,sourceId)&&!runApprovalTurn(scope,{action,runId,resourceId,sourceId}))throw Error('managed_run_user_instruction_required');
     },
+    runProject:({scope,sourceId,runId})=>resourceActivity.runProject(scope,sourceId,runId),
     assertRunSource:({scope,...ref})=>authorizeRun(scope,ref),
     captureRunPreparation:scope=>liveHumanTurn(scope)?runIntents.capturePreparation(scope):undefined,
     nextObservationStartedAt:resourceActivity.nextObservationStartedAt,
@@ -169,7 +181,7 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
       const key=JSON.stringify([row.provider,row.threadId]);
       if(!conversations.has(key))conversations.set(key,{chat:records.conversation(row.provider,row.threadId)});
       const state=conversations.get(key);
-      if(state.chat?.projectId!==row.projectId||state.chat.taskId)return false;
+      if(!state.chat||(state.chat.projectId??null)!==(row.projectId??null)||state.chat.taskId)return false;
       state.active??=!records.deleted(row.provider,row.threadId);
       if(!state.active)return false;
       if(!Object.hasOwn(state,'task'))state.task=records.bound(row.provider,row.threadId);

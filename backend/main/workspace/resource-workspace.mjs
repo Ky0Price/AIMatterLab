@@ -532,6 +532,11 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if (!saved || active.resourceId !== saved.resourceId) fail('ssh_workspace_changed');
     return {key, saved, prior};
   }
+  function toolExecutionTarget(task) {
+    if(worker.identity?.kind!=='ssh')return null;
+    const {saved}=executionRegistration(task,worker.identity);
+    return {resourceId:'ssh:'+worker.identity.profileId,workspaceId:saved.workspaceId};
+  }
   function knownForExecution(task) {
     if (worker.identity?.kind !== 'ssh') return null;
     const {saved, prior} = executionRegistration(task, worker.identity);
@@ -597,6 +602,6 @@ export function createResourceWorkspace({catalog, profiles, connections, resourc
     if (results.length === 1) return results[0];
     return results.length ? {status: 'multiple', workspaces: results} : {status: 'unassigned'};
   }
-  return {read, preview, confirm, cancel, reviewMigration, migrate, migrationHistory, assertHandoff, forService, resolveHostedResourceWorkspace, resolveHistoricalWorkspace, registerWithWorker, knownForExecution, forExecution, forSession, forTerminal,
+  return {read, preview, confirm, cancel, reviewMigration, migrate, migrationHistory, assertHandoff, forService, resolveHostedResourceWorkspace, resolveHistoricalWorkspace, registerWithWorker, toolExecutionTarget, knownForExecution, forExecution, forSession, forTerminal,
     publicWorkspace, callSessionTool: (args, scope) => { exact(args, [], ['profile_id']); return forSession(args.profile_id === undefined ? {} : {profileId: args.profile_id}, scope); }};
 }

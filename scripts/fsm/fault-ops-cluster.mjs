@@ -3,8 +3,8 @@ import {button,calls,expand,finish,gate} from './fault-ops-support.mjs';
 
 const workerCalls=async(page,method,target)=>(await calls(page,'worker.request')).filter(row=>row.data.method===method&&row.data.target===target).map(row=>row.data.data);
 
-async function mountCluster(page,{queue=false}={}){
- await page.evaluate(async queue=>{
+async function mountCluster(page,{queue=false,conversationId=''}={}){
+ await page.evaluate(async ({queue,conversationId})=>{
   const {installResourceFixture}=await import('/scripts/fsm/fault-ops-support.mjs');
   const f=window.__test,environment={executables:{python:'/fixture/bin/python',gpumd:'/fixture/bin/gpumd'},repositories:{},variables:{}};
   const registered={id:'original-cluster',version:4,name:'Original cluster profile',scheduler:'slurm',auth_mode:'key',host:'fixture.invalid',username:'owner',port:2222,ssh_client:'/usr/bin/ssh',
@@ -17,6 +17,7 @@ async function mountCluster(page,{queue=false}={}){
   const fixture=installResourceFixture({registered,project,errors:[],profileMode:'initial',monitorMode:'success'},({method,data,fixture,hold,previous})=>{
    if(method==='ssh.existing')return [{ref:'cancelled-import',label:'Saved import source'}];
    if(method==='ssh.import')return hold('import',()=>({cancelled:true}));
+   if(method==='conversation.clusterFiles.skill')return hold('skill',()=>({cluster_id:registered.id,version:registered.version,source:'# Session submission guide'}));
    if(method==='cluster.download')return hold('download',()=>{throw Error('Fixture download was rejected');});
    if(method!=='worker.request')return previous(method,data);
    if(data.target==='/api/clusters')return data.method==='GET'?[registered]:hold('save',()=>{throw Error('Original cluster save refused');});
@@ -30,7 +31,7 @@ async function mountCluster(page,{queue=false}={}){
    if(data.target==='/api/environments')return [];
    if(data.target==='/api/engines')return ['gpumd.md'];
    if(data.target==='/api/projects'&&data.method==='GET')return [project];
-   if(data.target==='/api/cluster/skill')return hold('skill',()=>({source:'# Published original cluster skill\nOnly the pinned project and cluster.'}));
+   if(data.target==='/api/cluster/skill')return hold('skill',()=>({cluster_id:registered.id,version:registered.version,source:'# Published original cluster skill\nOnly the pinned project and cluster.'}));
    if(data.target==='/api/cluster/browse')return {exists:true,size:16,sha256:'a'.repeat(64),base64:btoa('Original preview')};
    if(data.target==='/api/cluster-runs')return fixture.monitorMode==='fail'?hold('monitor',()=>{throw Error('Original monitor unavailable');}):hold('monitor',()=>[job]);
    return previous(method,data);
@@ -39,12 +40,12 @@ async function mountCluster(page,{queue=false}={}){
   const {useToast}=await import('/frontend/ui/Toast.tsx');
   function Page(){
    const {show}=useToast();
-   return window.React.createElement(ClusterPage,{worker:true,sourceId:'fixture-bound-cluster',settings:f.settings,serviceVersion:'current',project,
+   return window.React.createElement(ClusterPage,{worker:true,sourceId:'fixture-bound-cluster',settings:f.settings,serviceVersion:'current',project:conversationId?undefined:project,conversationId,
     selectedClusterId:registered.id,onRefresh(){},onAgent(){},onRun:id=>{fixture.openedRun=id;},onAuthenticate(){},onConnectCompute:async()=>{},onTerminal(){},
     onError:error=>{fixture.errors.push(String(error));show({severity:'error',message:error.message||String(error),testId:'cluster-fixture-diagnostic'});}});
   }
   window.renderWithProviders(window.React.createElement('div',{style:{height:'100vh',overflow:'auto'}},window.React.createElement(Page)));
- },queue);
+ },{queue,conversationId});
  const panel=page.getByTestId('cluster-settings');
  await panel.getByLabel('集群配置').locator('option[value="original-cluster"]').waitFor({state:'attached'});
  await page.waitForFunction(()=>document.querySelector('[aria-label="集群配置"]')?.value==='original-cluster');
@@ -59,6 +60,14 @@ async function tab(panel,name){
 }
 
 export async function faultOpsCluster({check,edge}){
+ await check('session-cluster-skill-uses-the-selected-profile-and-conversation',async page=>{
+  const panel=await mountCluster(page,{conversationId:'codex:files'});
+  await tab(panel,'提交 Skill');
+  await button(panel,'查看注册的 SKILL.md').click();await gate(page,'skill');await finish(page,'skill');
+  await panel.getByText('# Session submission guide',{exact:true}).waitFor();
+  assert.deepEqual((await calls(page,'conversation.clusterFiles.skill')).map(c=>c.data),[{conversationId:'codex:files',cluster_id:'original-cluster',profile_version:4}]);
+  assert.deepEqual(await workerCalls(page,'POST','/api/cluster/skill'),[]);
+ });
  await check('fault-ops-cluster-form-original-profile-recovery',async page=>{
   page.setDefaultTimeout(12_000);
   const panel=await mountCluster(page),name=panel.getByLabel('连接名称',{exact:true}),save=button(panel,'保存连接');
@@ -123,18 +132,11 @@ export async function faultOpsCluster({check,edge}){
   assert.equal((await workerCalls(page,'POST','/api/clusters')).length,0);
  });
 
- await check('fault-ops-cluster-queue-policy-version-conflict-and-json',async page=>{
+ await check('fault-ops-cluster-queue-environment-json',async page=>{
   const panel=await mountCluster(page,{queue:true}),queue=panel.getByTestId('cluster-queue-settings');
   await panel.getByTestId('cluster-ready-queues').click();
   await queue.waitFor();
-  const approve=queue.getByTestId('queue-policy-approve'),original=queue.getByTestId('queue-allow-owned-target');
-  await original.check();
-  await page.evaluate(()=>{window.__test.ops.profileMode='approval';});
-  await approve.click();await gate(page,'profile');
-  await edge(page,'c-8c5299c691ab659f71',async()=>{
-   await finish(page,'profile');await page.getByTestId('cluster-fixture-diagnostic').getByText('连接版本或项目已变化，请重新读取。',{exact:true}).waitFor();
-   assert(await original.isChecked());assert.equal(await panel.getByLabel('集群配置',{exact:true}).inputValue(),'original-cluster');
-  });
+  assert.equal(await queue.getByTestId('queue-policy-approve').count(),0);
   assert.deepEqual(await workerCalls(page,'POST','/api/projects'),[]);
   assert((await workerCalls(page,'POST','/api/cluster/profile')).every(row=>row.cluster_id==='original-cluster'));
 
@@ -143,7 +145,7 @@ export async function faultOpsCluster({check,edge}){
   await edge(page,'c-628adfabdfb34ffba1',async()=>{
    await account.fill('draft-owned-account');await json.fill(raw);
    await queue.getByText('请先填写有效环境。',{exact:true}).waitFor();assert.equal(await json.inputValue(),raw);
-   assert.equal(await account.inputValue(),'draft-owned-account');assert.equal(await approve.isDisabled(),true);
+   assert.equal(await account.inputValue(),'draft-owned-account');assert.equal(await queue.getByTestId('queue-policy-approve').count(),0);
   });
   await edge(page,'c-92a70dab817a8381b6',async()=>{
    await button(panel,'保存连接').click();

@@ -116,7 +116,7 @@ def compile_graph(service, data, *, discover=False):
         require_local_execution(service)
         exact({key: value for key, value in target.items() if key != "local_resources"},
               ("project_id","environment_id","gpu","max_seconds"))
-    if type(target["gpu"]) is not int or type(target["max_seconds"]) is not int:
+    if type(target["gpu"]) is not int or type(target["max_seconds"]) is not int and not (remote and target["max_seconds"] is None):
         raise ValueError("Explicit deployment resources required")
     if not graph["outputs"] or not graph["steps"]:
         raise ValueError("Define the deliverables and their producing tools first")
@@ -243,7 +243,7 @@ def compile_graph(service, data, *, discover=False):
                       "outputs":{port:{"resource":rid,"name":tool["outputs"][port][0],"format":tool["outputs"][port][1]} for port,rid in outs.items()}})
         if missing:
             receipt = {'step_id':source['id'], 'verification_sha256':sha(encoded({'step':steps[-1], 'initial':initial, 'revision':data['revision']}))}
-            if invocation['entry']['kind'] == 'resource_tool':
+            if invocation['entry']['kind'] == 'resource_tool' and invocation['entry']['tested_here']:
                 receipt['activation_id'] = invocation['entry']['activation_id']
             verified.append(receipt)
     if missing:

@@ -66,6 +66,7 @@ async function fixture(t,{manifest=true,legacy=false}={}){
    assert.equal(serviceId,'original-channel');
    requests.push(target);
    if(target==='/api/health')return {status:200,data:observed};
+   if(target==='/api/clusters')return {status:200,data:[]};
    assert.equal(target,schedulerInspectionPath);
    return {status:200,data:scheduler};
   },

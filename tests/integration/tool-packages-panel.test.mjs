@@ -32,7 +32,7 @@ test('an empty tool catalog shows the same source commands and upstream guides s
  }finally{h.unmount();}
 });
 const selected=async(h,id='worker-reference')=>{await h.flush();h.change('已登记工具包',id);await h.flush();};
-async function planned(h){await selected(h);h.click('tool-configuration-start');await h.flush();h.change('工具配置环境','environment-A');h.change('工具配置项目','project-A');h.click('tool-configuration-plan');await h.flush();}
+async function planned(h){await selected(h);h.click('tool-configuration-start');await h.flush();h.change('工具配置环境','environment-A');h.click('tool-configuration-plan');await h.flush();}
 async function active(h){await selected(h);h.change('已登记配置','configuration-01');await h.flush();h.click('查看执行技能与指导范围');await h.flush();}
 
 test('production SkillsWorkbench composes the tool package panel and panel startup is metadata-only',async()=>{
@@ -67,12 +67,23 @@ test('non-reference engines remain registrable but have no configuration-start c
  const record=packageRecord();record.manifest.functions[0].engine='pydyn.md';const h=toolPackagesHarness({records:[record]});await selected(h);assert.match(h.text(node(h,'tool-package-unsupported')),/配置尚不支持/);assert.throws(()=>node(h,'tool-configuration-start'),/not found/);assert.equal(calls(h,'worker.request').length,0);assert.equal(calls(h,'tools.configurations.plan').length,0);h.unmount();
 });
 
-test('configuration explicitly reads existing targets and filters authoring or unauthorized projects without changing policy',async()=>{
- const h=toolPackagesHarness();h.data.projects.push({...structuredClone(h.data.projects[0]),id:'authoring',authoring_only:true},{...structuredClone(h.data.projects[0]),id:'wrong-engine',policy:{...h.data.projects[0].policy,engines:['pydyn.md']}});const before=structuredClone(h.data.projects);await selected(h);assert.equal(calls(h,'worker.request').length,0);h.click('tool-configuration-start');await h.flush();assert.deepEqual(calls(h,'worker.request').map(call=>call.data),[{method:'GET',target:'/api/projects',data:undefined},{method:'GET',target:'/api/environments',data:undefined}]);assert.equal(node(h,'tool-configuration-plan').props.disabled,true);h.change('工具配置环境','environment-A');const choices=h.find(node=>node.props?.['aria-label']==='工具配置项目');assert.match(h.text(choices),/Existing authorized CPU project/);assert(!h.text(choices).includes('wrong-engine'));assert.equal(h.all().filter(node=>node.type==='option'&&node.props.value==='authoring').length,0);assert.deepEqual(h.data.projects,before);assert.equal(calls(h,'tools.configurations.execute').length,0);h.unmount();
+test('configuration reads only registered environments; preparing a session target does not alter project policies',async()=>{
+ const h=toolPackagesHarness();try{
+  const before=structuredClone(h.data.projects);await selected(h);h.click('tool-configuration-start');await h.flush();
+  assert.deepEqual(calls(h,'worker.request').map(c=>c.data),[{method:'GET',target:'/api/environments',data:undefined}]);
+  assert.equal(node(h,'tool-configuration-plan').props.disabled,true);h.change('工具配置环境','environment-A');await h.flush();
+  assert.equal(node(h,'tool-configuration-plan').props.disabled,false);assert.throws(()=>h.find(n=>n.props?.['aria-label']==='工具配置项目'));
+  assert.deepEqual(h.data.projects,before);assert.equal(calls(h,'tools.configurations.execute').length,0);
+ }finally{h.unmount();}
 });
-
-test('createProject only sends explicit environment/name/request identity, and plan never executes implicitly',async()=>{
- const h=toolPackagesHarness();await selected(h);h.click('tool-configuration-start');await h.flush();h.change('工具配置环境','environment-A');h.change('CPU 检查项目名称','New isolated CPU project');h.click('创建检查项目');await h.flush();const value=calls(h,'tools.configurations.createProject')[0].data;assert.equal(value.environment_id,'environment-A');assert.equal(value.name,'New isolated CPU project');assert.match(value.request_id,/^[a-f0-9-]{36}$/);assert.deepEqual(Object.keys(value).sort(),['environment_id','name','request_id']);h.click('tool-configuration-plan');await h.flush();assert.equal(calls(h,'tools.configurations.plan')[0].data.project_id,'created-project');assert.match(h.text(node(h,'tool-configuration-result')),/\/fixture\/installed/);assert.equal(calls(h,'tools.configurations.execute').length,0);assert.equal(calls(h,'tools.configurations.activate').length,0);h.unmount();
+test('a CPU configuration plan sends the exact environment, version and retry key without choosing an independent project',async()=>{
+ const h=toolPackagesHarness();try{
+  await planned(h);const request=calls(h,'tools.configurations.plan')[0].data;
+  assert.deepEqual(Object.keys(request).sort(),['environment_id','package_id','package_version','request_id']);
+  assert.equal(request.environment_id,'environment-A');assert.match(request.request_id,/^[a-f0-9-]{36}$/);
+  assert.match(h.text(node(h,'tool-configuration-result')),/\/fixture\/installed/);
+  for(const method of ['createProject','execute','activate'])assert.equal(calls(h,'tools.configurations.'+method).length,0);
+ }finally{h.unmount();}
 });
 
 test('execute uses the exact reviewed plan, polls actual status and waits for a separate activation action',async()=>{
@@ -142,8 +153,12 @@ test('a nonactive activation response stays a real failure and never announces a
  const record=packageRecord(),h=toolPackagesHarness({configuration:configurationRecord(record,'tested'),override:async(method,data,standard)=>{const value=await standard(method,data);return method==='tools.configurations.activate'?{...value,status:'stale',execution_skill:undefined,reason:'Interpreter fingerprint changed'}:value;}});await selected(h);h.change('已登记配置','configuration-01');await h.flush();h.click('tool-configuration-activate');await h.flush();assert.match(h.text(node(h,'tool-package-error')),/Interpreter fingerprint changed/);assert.match(h.text(node(h,'tool-configuration-result')),/stale/);assert.equal(node(h,'tool-execution-bind').props.disabled,true);assert.equal(h.attachments.length,0);assert.throws(()=>node(h,'tool-package-notice'),/not found/);h.unmount();
 });
 
-test('explicit retries of the same project or plan preserve request idempotency after a lost reply',async()=>{
- let fail=true;const h=toolPackagesHarness({override:(method,data,standard)=>method==='tools.configurations.createProject'&&fail?Promise.reject(Error('reply lost')):standard(method,data)});await selected(h);h.click('tool-configuration-start');await h.flush();h.change('工具配置环境','environment-A');h.click('创建检查项目');await h.flush();fail=false;h.click('创建检查项目');await h.flush();assert.equal(calls(h,'tools.configurations.createProject').length,2);assert.equal(calls(h,'tools.configurations.createProject')[0].data.request_id,calls(h,'tools.configurations.createProject')[1].data.request_id);h.click('tool-configuration-plan');await h.flush();h.click('tool-configuration-plan');await h.flush();assert.equal(calls(h,'tools.configurations.plan').length,2);assert.equal(calls(h,'tools.configurations.plan')[0].data.request_id,calls(h,'tools.configurations.plan')[1].data.request_id);assert.equal(calls(h,'tools.configurations.execute').length,0);h.unmount();
+test('retrying the same session plan preserves its request identity after a lost reply',async()=>{
+ let fail=true;const h=toolPackagesHarness({override:(method,data,standard)=>method==='tools.configurations.plan'&&fail?Promise.reject(Error('reply lost')):standard(method,data)});
+ try{await planned(h);fail=false;h.click('tool-configuration-plan');await h.flush();
+  const attempts=calls(h,'tools.configurations.plan');assert.equal(attempts.length,2);assert.deepEqual(attempts[0].data,attempts[1].data);
+  assert.equal(calls(h,'tools.configurations.createProject').length,0);assert.equal(calls(h,'tools.configurations.execute').length,0);
+ }finally{h.unmount();}
 });
 
 test('changed owner during binding cannot attach execution guidance to a new conversation',async()=>{
@@ -178,7 +193,7 @@ test('changed provider or owner and unmount suppress late grants, attachments an
 });
 
 test('late old-target plans and mismatched package replies cannot release execution controls',async()=>{
- const pending=deferred(),record=packageRecord(),other=packageRecord('other-reference');const h=toolPackagesHarness({records:[record,other],override:(method,data,standard)=>method==='tools.configurations.plan'?pending.promise:standard(method,data)});await selected(h);h.click('tool-configuration-start');await h.flush();h.change('工具配置环境','environment-A');h.change('工具配置项目','project-A');h.click('tool-configuration-plan');await h.flush();h.change('已登记工具包','other-reference');await h.flush();pending.resolve(configurationRecord(record));await h.flush();assert.throws(()=>node(h,'tool-configuration-result'),/not found/);assert.equal(calls(h,'tools.configurations.execute').length,0);h.unmount();
+ const pending=deferred(),record=packageRecord(),other=packageRecord('other-reference');const h=toolPackagesHarness({records:[record,other],override:(method,data,standard)=>method==='tools.configurations.plan'?pending.promise:standard(method,data)});await selected(h);h.click('tool-configuration-start');await h.flush();h.change('工具配置环境','environment-A');h.click('tool-configuration-plan');await h.flush();h.change('已登记工具包','other-reference');await h.flush();pending.resolve(configurationRecord(record));await h.flush();assert.throws(()=>node(h,'tool-configuration-result'),/not found/);assert.equal(calls(h,'tools.configurations.execute').length,0);h.unmount();
  const mismatch=toolPackagesHarness({override:(method,data,standard)=>method==='tools.configurations.plan'?configurationRecord(other):standard(method,data)});await planned(mismatch);assert.match(mismatch.text(node(mismatch,'tool-package-error')),/配置响应与所选工具或配置不符/);assert.throws(()=>node(mismatch,'tool-configuration-result'),/not found/);mismatch.unmount();
 });
 test('configuration history shows each original service and preserves a refused selection for explicit recovery',async()=>{

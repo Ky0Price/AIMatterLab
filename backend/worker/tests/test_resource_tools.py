@@ -39,6 +39,7 @@ class ResourceToolsTest(unittest.TestCase):
         self.root = Path(temporary.name)
         service = Service(self.root/'worker',schedule=False)
         self.service = service
+        service.installation_catalog_root = self.root/'account-installed-tools'
         self.addCleanup(service.store.db.close)
         self.addCleanup(service.close)
         service.ssh_service_mode=True
@@ -204,6 +205,171 @@ printf '%s;fixture\\n' "$$"
             [{'id':'slurm1','name':'Fixture scheduler','scheduler':'slurm','queue_targets':False,'queue':'short'}])
         authorized=self.call('list',self.source)
         self.assertEqual([row['cluster_id'] for row in authorized['targets']],['slurm1'])
+
+    def test_conversation_tool_scope_checks_exact_input_files_before_queue_test(self):
+        first = self.workspace/'workfile'/'chat-one'
+        second = self.workspace/'workfile'/'chat-two'
+        for folder in (first,second):
+            folder.mkdir()
+            (folder/'input.txt').write_text(folder.name)
+        external = self.root/'designated.txt'
+        external.write_text('designated')
+        project = {'id':'workflow-scope-tool-fixture', 'name':'Tool fixture',
+                   'conversation_scope':{'owner':'owner-one','workflow':'resource-tool','workspaceId':self.source['workspace_id'],
+                                         'resourceId':'ssh:fixture','testInputFiles':[str(external)]},
+                   'policy':{'engines':['installation.check'],'clusters':['slurm1'],'environments':[],
+                             'input_roots':[str(first)],'max_seconds':30}}
+        self.service.register_project(project)
+        definition = deepcopy(self.definition)
+        definition['inputs'] = {'example':{'format':'text','filename':'input.txt'}}
+        def plan_input(file, request_id):
+            definition['test']['inputs'] = {'example':{'path':str(file)}}
+            return self.plan('custom',definition,request_id,project_id=project['id'],conversation_owner='a'*64)
+        with self.assertRaisesRegex(ValueError,'outside the authorized roots'):
+            plan_input(second/'input.txt','foreign-file')
+        self.assertEqual(plan_input(first/'input.txt','own-input')['conversation_owner'],'a'*64)
+        self.assertEqual(plan_input(external,'exact-file')['status'],'planned')
+        self.assertEqual(self.submission_count(),0)
+
+    def test_scientific_tool_activation_can_run_in_another_authorized_conversation(self):
+        common = {'workspaceId':self.source['workspace_id'],'resourceId':'ssh:fixture','target':'cluster','targetId':'slurm1'}
+        def project(name,engine,owner,workflow,**extra):
+            data = {'name':name,'id':'workflow-scope-'+name, 'conversation_scope':{**common,**extra,'owner':owner,'workflow':workflow},
+                    'policy':{'engines':[engine],'clusters':['slurm1'],'environments':[],
+                              'input_roots':[str(self.workspace/'workfile'/name)],'max_seconds':30}}
+            return self.service.register_project(data)['id']
+        origin = project('setup','installation.check','owner-one','resource-tool')
+        script=self.root/'example.sh'
+        script.write_bytes(self.script)
+        definition={**self.definition,'source':{'kind':'installed','executable':str(script)}}
+        draft=self.plan('custom',definition,project_id=origin)
+        self.start(draft)
+        active=self.wait_for_activation(draft)
+        self.assertEqual(active['status'],'active',active)
+        args={'cluster_id':'slurm1','environment_id':'cluster:slurm1','activation_id':active['activation_id']}
+        tool_id='private.example'
+        def resolve(scope):
+            return resolve_invocation(self.service,tool_id,{},project_id=scope,**args)
+        self.assertEqual(resolve(project('other',tool_id,'owner-two','run'))['activationId'],active['activation_id'])
+        self.assertIsNone(resolve(project('different-workspace',tool_id,'owner-one','run',workspaceId='b'*64)))
+        self.assertIsNone(resolve(project('other-engine','installation.check','owner-one','run')))
+        consumer=project('same-chat',tool_id,'owner-one','run')
+        result=resolve(consumer)
+        self.assertEqual(result['execution_project_id'],consumer)
+        self.assertEqual(result['target']['project_id'],consumer)
+        self.assertNotIn('project_id',result['test_target'])
+
+    def test_other_worker_and_workspace_use_installed_tool_with_consumer_inputs_and_queue(self):
+        from studio_worker.workspace import resource_workspace
+        from studio_worker.tools.resource_tool_manifest import fingerprint
+        owner={'provider':'codex','thread_id':'consumer'}
+        original=self.service
+        original.installation_scheduler_ids={'slurm':['research-cluster',['controller']]}
+        script=self.root/'echo-file.sh'
+        script.write_text('cat "$1" > "$2"\n')
+        definition={**self.definition,'source':{'kind':'installed','executable':str(script)},'argv':['{input:data}','{output:out}'],
+                    'inputs':{'data':{'filename':'input.txt','format':'text'}},'outputs':{'out':{'filename':'out.txt','format':'text'}},
+                    'test':{'inputs':{'data':{'text':'private-original-fixture'}},'max_seconds':10,
+                            'outputs':{'out':{'contains':'private-original-fixture'}}}}
+        initial=self.plan('custom',definition)
+        self.start(initial)
+        active=self.wait_for_activation(initial)
+        peer=Service(self.root/'peer-service',schedule=False)
+        self.addCleanup(peer.store.db.close)
+        self.addCleanup(peer.close)
+        peer.ssh_service_mode=True
+        peer.installation_catalog_root=original.installation_catalog_root
+        peer.installation_scheduler_ids={'slurm':['research-cluster',['controller']]}
+        (peer.root/'ssh-service.json').write_text(json.dumps({'schema_version':1,'profile_id':'peer-profile','role':'ssh-login-service'}))
+        peer.clusters.transport=lambda profile:self.scheduler
+        other=self.root/'another-root'
+        for child in ('software','workfile'):
+            (other/child).mkdir(parents=True)
+        resource,profile,account,host=resource_workspace._actual_resource(peer)
+        workspace_id=resource_workspace._digest(resource,str(other))
+        ref={'resource_id':resource,'workspace_id':workspace_id}
+        resource_workspace.register(peer,{**ref,'profile_id':profile,'account':account,'root':str(other),'host_identity':host})
+        scheduler_profile(peer,{'id':'peer-slurm','name':'Peer scheduler','scheduler':'slurm','queue':'other-queue',
+            'environment':{'executables':{'python':sys.executable},'variables':{'OMP_NUM_THREADS':'1'}},
+            'limits':{'cpus':1,'gpus':0,'memory_mb':1024},'remote_root':str(self.root/'unused-peer'),'read_roots':[str(other)]})
+        listed=ResourceTools(peer).list(ref)['installations']
+        self.assertEqual([entry['activation_id'] for entry in listed],[active['activation_id']])
+        self.assertNotIn('private-original-fixture',json.dumps(listed))
+        session=resource_workspace.session(peer,{**ref,**owner,'date':'2026-12-06'},allocate=True)
+        source=Path(session['path'])/'input.txt'
+        source.write_text('consumer input')
+        project=peer.register_project({'id':'workflow-scope-consumer','name':'Consumer','conversation_scope':{
+            'workflow':'chat','owner':fingerprint(list(owner.values())),'conversation':owner,'target':'cluster',
+            'targetId':'peer-slurm','workspaceId':workspace_id,'resourceId':'ssh:peer-profile'},
+            'policy':{'engines':['private.example'],'gpus':[],'clusters':['peer-slurm'],'environments':[],
+                      'input_roots':[str(self.root)],'max_seconds':20,'max_concurrent':1}})
+        spec={'project_id':project['id'],'cluster_id':'peer-slurm','engine':'private.example','max_seconds':20,
+              'resources':{'cpus':1,'gpus':0,'memory_mb':32},'inputs':{'input.txt':str(source)},'parameters':{},
+              'idempotency_key':'consumer-installation-call'}
+        producer=resource_workspace.session(original,{**self.source,'provider':'codex','thread_id':'original-chat','date':'2026-12-05'},allocate=True)
+        private=Path(producer['path'])/'source.txt'
+        private.write_text('private producer file')
+        with self.assertRaisesRegex(PermissionError,'another conversation workspace'):
+            dispatch(peer,'POST','/api/cluster/prepare',{'spec':{**spec,'inputs':{'input.txt':str(private)}}},admin=True)
+        run=dispatch(peer,'POST','/api/cluster/prepare',{'spec':spec},admin=True)
+        peer.clusters.validate(run['id'])
+        peer.clusters.submit(run['id'])
+        self.assertEqual(peer.clusters.poll(run['id'])['status'],'succeeded')
+        raw=peer.clusters.raw(run['id'])
+        self.assertEqual(raw['project_id'],project['id'])
+        self.assertEqual(raw['resources']['queue'],'other-queue')
+        self.assertFalse(raw['bound_invocation']['owner']['target_environment_tested'])
+        self.assertEqual((Path(raw['remote_directory'])/'simulation'/'out.txt').read_text(),'consumer input')
+        self.assertNotIn('private-original-fixture',json.dumps(raw))
+        peer.installation_scheduler_ids={'slurm':['unrelated-cluster',['other-controller']]}
+        self.assertEqual(ResourceTools(peer).list(ref)['installations'],[])
+        with self.assertRaisesRegex(ValueError,'installation matches'):
+            dispatch(peer,'POST','/api/cluster/prepare',{'spec':{**spec,'idempotency_key':'other-cluster'}},admin=True)
+
+    def test_two_legacy_installations_run_in_one_current_cluster_workflow(self):
+        from studio_worker.workspace import resource_workspace
+        from studio_worker.workspace.roadmap_execution import RoadmapExecutions
+        from studio_worker.tools.resource_tool_manifest import fingerprint
+        owner={'provider':'codex','thread_id':'new-consumer'}
+        self.service.installation_scheduler_ids={'slurm':['one-cluster',['controller']]}
+        policy=deepcopy(self.service.store.get('project','research')['policy'])
+        self.service.register_project({'id':'older-second','name':'Second old scope','policy':policy})
+        for name,project,body,argv,ins,test_inputs in [
+            ('first','research','printf first > "$1"',['{output:out}'],{},{}),
+            ('second','older-second','cat "$1" > "$2"; printf second >> "$2"',['{input:data}','{output:out}'],
+             {'data':{'filename':'in.txt','format':'text'}},{'data':{'text':'private-install-test'}})
+        ]:
+            script=self.root/(name+'.sh');script.write_text(body+'\n')
+            manifest={'id':name,'name':name,'version':'1','source':{'kind':'installed','executable':str(script)},'interpreter':'bash',
+                      'argv':argv,'inputs':ins,'outputs':{'out':{'filename':'out.txt','format':'text'}},
+                      'test':{'inputs':test_inputs,'max_seconds':10,'outputs':{'out':{'min_bytes':1}}}}
+            setup=self.plan('custom',manifest,'install-'+name,project_id=project)
+            self.start(setup);self.assertEqual(self.wait_for_activation(setup)['status'],'active')
+        current={'id':'workflow-scope-current','name':'Current','conversation_scope':{'workflow':'mixed','owner':fingerprint(list(owner.values())),
+                 'resourceId':'ssh:current','workspaceId':self.source['workspace_id'],'target':'cluster','targetId':'slurm1'},
+                 'policy':{**policy,'engines':['private.first','private.second']}}
+        self.service.register_project(current)
+        graph={'schema_version':1,'inputs':[],'outputs':['final'],'resources':[{'id':'mid','label':'Intermediate'},{'id':'final','label':'Final'}],
+               'steps':[{'id':'make','label':'Make','tool':'private.first','inputs':[],'outputs':[{'port':'out','resource':'mid'}]},
+                        {'id':'consume','label':'Consume','tool':'private.second','inputs':[{'port':'data','resource':'mid'}],'outputs':[{'port':'out','resource':'final'}]}]}
+        plan={'task_id':'mixed','name':'Mixed','original_request':'Run both tools','revision':1,'roadmap':graph,'parameters':{},
+              'target':{'cluster_id':'slurm1','project_id':current['id'],'gpu':0,'resources':{'cpus':1,'gpus':0,'memory_mb':32},
+                        'max_seconds':15,'conversation':owner}}
+        api=RoadmapExecutions(self.service)
+        preview=api.preview(plan)
+        session=resource_workspace.session(self.service,{**self.source,**owner,'date':'2026-12-06'},allocate=True)
+        state=api.confirm({'plan':plan,'snapshot_sha256':preview['snapshot_sha256'],'workspace_receipt':session})
+        for _ in range(8):
+            api.advance(state['id']);state=api.status({'execution_id':state['id'],'task_id':'mixed'})
+            for node in state['nodes'].values():
+                if node.get('run_id'):self.service.clusters.poll(node['run_id'])
+            if state['status']=='passed':break
+        self.assertEqual(state['status'],'passed',state['nodes'])
+        self.assertEqual(Path(state['goals'][0]['artifact']['path']).read_text(),'firstsecond')
+        for node in state['nodes'].values():
+            run=self.service.clusters.raw(node['run_id'])
+            self.assertEqual(run['project_id'],current['id'])
+            self.assertNotIn('private-install-test',json.dumps(run))
 
     def test_existing_classification_and_same_evidence_reuse(self):
         scripts = self.root/'existing'
@@ -560,6 +726,7 @@ printf '%s;fixture\\n' "$$"
         old.close()
         old.store.db.close()
         reopened=Service(old.root,schedule=False)
+        reopened.installation_catalog_root=self.root/'account-installed-tools'
         self.addCleanup(reopened.store.db.close)
         self.addCleanup(reopened.close)
         reopened.ssh_service_mode=True

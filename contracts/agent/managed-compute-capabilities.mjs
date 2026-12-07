@@ -7,16 +7,23 @@ const runRef={resource_id:id,run_id:id};
 const scheduleRef={resource_id:id,schedule_id:id};
 const kinds=['poll','action','script','wake_agent'];
 const prepareFields={
- name:id,engine:id,idempotency_key:{type:'string',minLength:1,maxLength:128},
+ name:id,engine:id,activation_id:{type:'string',pattern:'^[a-f0-9]{64}$',description:'Exact verified installation from list_resource_tools for a private.* cluster tool.'},idempotency_key:{type:'string',minLength:1,maxLength:128},
  max_seconds:finiteInteger(1,2147483647),inputs:{type:'object',additionalProperties:{type:'string'},maxProperties:128},
  parameters:{type:'object',additionalProperties:true,maxProperties:256}
 };
 
+const billingFields={resource_id:id,cluster_id:id,queue_target_id:id,software:id,task_type:id};
+const billingKeys=Object.keys(billingFields);
 const serviceTools=[
- tool('inspect_compute_service','Inspect the exact resource leased by this conversation, including in ordinary chat. Use probe_scheduler:true for a requested bounded observation of visible queues. Read project_access for the scoped project_id. For unobserved, use project_access_reason and any project_access_step or project_access_http_status to report why verification failed. Service readiness and queue observations are independent of project authorization. The target ID arrays list only matching project grants. Empty arrays do not describe the service inventory.',schema({resource_id:id,probe_scheduler:{type:'boolean'}},['resource_id']),true),
- tool('prepare_compute_run','Prepare an independent job in ordinary chat or a workflow draft on the acquired service. Use an authorized project and target. Standalone input paths are on that worker: paths relative to the project inputs directory or absolute paths under its granted roots.',schema({
+ tool('read_queue_billing','Read the saved rate and software runtime from the selected resource, estimate the task cost and identify missing facts. The data does not grant another conversation paid access.',schema({...billingFields,
+  resources:schema({nodes:finiteInteger(1,2147483647),cpus:finiteInteger(1,2147483647),gpus:finiteInteger(0,2147483647)},[]),user_max_seconds:finiteInteger(1,2147483647)},billingKeys),true),
+ tool('record_queue_billing','Save or correct the rate or typical software runtime supplied by the user. Quote the user message as source_text. Values are facts, not permission.',schema({...billingFields,source_text:{type:'string',minLength:1,maxLength:2048},
+  rate:schema({amount:{type:'number',minimum:0,maximum:1e12},currency:{type:'string',minLength:3,maxLength:3},unit:{enum:['gpu_hour','cpu_hour','node_hour','job_hour']}},['amount','currency','unit']),expected_seconds:finiteInteger(1,2147483647)},[...billingKeys,'source_text'])),
+
+ tool('inspect_compute_service','Inspect the exact resource leased by this conversation, including in ordinary chat. Use probe_scheduler:true for a requested bounded observation of visible queues. Read project_access and the available target IDs for the conversation. For an unobserved result, use project_access_reason and any project_access_step or project_access_http_status to report what the service could verify. Queue observations and permission to submit have separate receipts.',schema({resource_id:id,probe_scheduler:{type:'boolean'}},['resource_id']),true),
+ tool('prepare_compute_run','Prepare an independent job in ordinary chat or a workflow draft on the acquired service. Use the target authorized for this conversation on that worker. Use input paths within its granted input roots.',schema({
   resource_id:id,kind:{enum:['run','cluster-run']},
-  spec:schema({...prepareFields,environment_id:id,gpu:finiteInteger(0,65535),cluster_id:id,resources:schema({queue:id,queue_target_id:id,account:id,qos:id,cpus:finiteInteger(1,2147483647),gpus:finiteInteger(0,2147483647),memory_mb:finiteInteger(1,2147483647)},[])},['engine','max_seconds','inputs','idempotency_key'])
+  spec:schema({...prepareFields,billing_software:id,billing_task_type:id,paid_conditions:{type:'string',minLength:1,maxLength:2048},local_resources:schema({cpus:finiteInteger(1,2147483647),memory_mb:finiteInteger(1,2147483647)},['cpus','memory_mb']),environment_id:id,gpu:finiteInteger(0,65535),cluster_id:id,resources:schema({queue:id,queue_target_id:id,account:id,qos:id,cpus:finiteInteger(1,2147483647),gpus:finiteInteger(0,2147483647),memory_mb:finiteInteger(1,2147483647)},[])},['engine','inputs','idempotency_key'])
  },['resource_id','kind','spec'])),
  tool('read_compute_run_status','Observe one run linked to this conversation or its workflow on the acquired service.',schema(runRef,['resource_id','run_id']),true),
  tool('read_compute_run_log','Read a bounded log from one run linked to this conversation or its workflow on the acquired service.',schema({...runRef,name:{enum:['console.log','queue.out','queue.err']},offset:finiteInteger(0,Number.MAX_SAFE_INTEGER)},['resource_id','run_id','name']),true),
@@ -62,17 +69,21 @@ export const managedComputeSetupNames=Object.freeze({
  list:'list_resource_tools',
  discover:'discover_resource_tool_scripts',
  plan:'plan_resource_tool_setup',
+ start:'start_resource_tool_setup',
  read:'read_resource_tool_setup',
 });
 
 const resourceNames=[...resourceTools.map(tool=>tool.name),...Object.values(terminalProfiles).map(tool=>tool.name)];
+export const desktopFileToolNames=Object.freeze({
+ list:'list_desktop_files',read:'read_desktop_file',write:'write_desktop_file',run:'run_desktop_program',status:'read_desktop_operation',
+});
 export const managedComputeCapabilities=Object.freeze({
  version:1,
  dshVisible:Object.freeze([
-  ...resourceNames,...managedServiceTools.map(tool=>tool.name),...Object.values(managedComputeSetupNames),
+  ...resourceNames,...managedServiceTools.map(tool=>tool.name),...Object.values(managedComputeSetupNames),...Object.values(desktopFileToolNames),
  ]),
  // Transport approval forwards these calls to main-owned review and lease checks.
  codexDesktopApproval:Object.freeze([
-  ...resourceNames,...serviceTools.map(tool=>tool.name),
+  ...resourceNames,...serviceTools.map(tool=>tool.name),...Object.values(managedComputeSetupNames),...Object.values(desktopFileToolNames),
  ]),
 });

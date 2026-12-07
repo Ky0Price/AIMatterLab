@@ -239,14 +239,14 @@ export function originalBindingMatches(original,active){
  return binding.kind!=='ssh'&&binding.distribution===active.distribution&&binding.root===active.root&&binding.port===active.port;
 }
 
-export async function managedWorkerProject(scope,resource,service,assertCurrent){
- const observation=await observeManagedWorkerProject(scope,resource,service,assertCurrent);
+export async function managedWorkerProject(scope,resource,service,assertCurrent,options){
+ const observation=await observeManagedWorkerProject(scope,resource,service,assertCurrent,options);
  return observation.grant??null;
 }
 
-export async function observeManagedWorkerProject(scope,resource,service,assertCurrent){
- if(!scope.projectId)return {access:'no_project'};
+export async function observeManagedWorkerProject(scope,resource,service,assertCurrent,{conversation=false}={}){
  if(!service)return {access:'unobserved',reason:'service_unavailable'};
+ if(!scope.projectId&&!conversation)return {access:'service_lease_required'};
  assertCurrent();
  const validId=id=>typeof id==='string'&&id.length>0;
  const invalid='managed_compute_project_receipt_invalid';
@@ -277,32 +277,39 @@ export async function observeManagedWorkerProject(scope,resource,service,assertC
   const targets=resource.kind==='ssh'?clusters:environments;
   if(Array.isArray(targets)&&targets.every(validId)&&(resource.kind!=='ssh'||targets.length<=128))return targets;
  };
- const project=await query('project_catalog','GET','/api/projects',undefined,rows=>{
+ const project=!scope.projectId?{conversationScoped:true}:await query('project_catalog','GET','/api/projects',undefined,rows=>{
   if(!catalog(rows))return;
   const matches=rows.filter(row=>row.id===scope.projectId);
   if(!matches.length)return {access:'project_missing'};
   if(matches.length!==1)return;
-  if(matches[0].authoring_only===true)return {access:'authoring_only'};
+  if(matches[0].authoring_only===true)return conversation?{conversationScoped:true}:{access:'authoring_only'};
   const targets=targetsOf(matches[0]);
   if(resource.kind!=='ssh'&&matches[0].policy.local_compute?.purpose==='compute'&&service.health?.local_compute_schema!==1)return {access:'unobserved',reason:'local_compute_upgrade_required'};
   if(targets)return {targets};
  });
  if(project.access)return project;
- const {targets}=project;
- if(!targets.length)return {access:'not_granted'};
+ const {targets,conversationScoped}=project;
+ const permitted=id=>conversationScoped||targets.includes(id);
+ const access=conversationScoped?'conversation':'authorized';
+ const grant=conversationScoped?{conversationScoped:true}:{};
+ if(!conversationScoped&&!targets.length)return {access:'not_granted'};
  if(resource.kind!=='ssh'){
   const registered=await query('environment_catalog','GET','/api/environments',undefined,catalog);
-  const environmentIds=registered.filter(row=>targets.includes(row.id)).map(row=>row.id);
-  return environmentIds.length?{access:'authorized',grant:{environmentIds,clusterIds:[]}}:{access:'not_granted'};
+  const environmentIds=registered.filter(row=>permitted(row.id)).map(row=>row.id);
+  return environmentIds.length||conversationScoped?{access,grant:{...grant,environmentIds,clusterIds:[]}}:{access:'not_granted'};
  }
- const rows=await query('cluster_catalog','GET','/api/clusters',undefined,catalog),clusterIds=[];
+ const rows=await query('cluster_catalog','GET','/api/clusters',undefined,catalog),clusterIds=[],paidQueueTargets=[];
  const host=service.binding.hostIdentity,want={root:service.binding.root,hostname:host.hostname,uid:host.uid,machineId:host.machineId};
  for(const cluster of rows){
-  if(cluster.transport_kind!=='ssh-service-local'||!targets.includes(cluster.id))continue;
+  if(cluster.transport_kind!=='ssh-service-local'||!permitted(cluster.id))continue;
   const detail=await query('cluster_profile','POST','/api/cluster/profile',{cluster_id:cluster.id},row=>
    row&&typeof row==='object'&&!Array.isArray(row)&&row.id===cluster.id&&row.version===cluster.version&&
    row.transport_kind===cluster.transport_kind&&row.service_binding&&typeof row.service_binding==='object'&&!Array.isArray(row.service_binding)?row:undefined);
-  if(equal(detail.service_binding,want))clusterIds.push(cluster.id);
+  if(equal(detail.service_binding,want)){
+   clusterIds.push(cluster.id);
+   if(conversation)for(const target of detail.queue_targets||[])if(target.enabled&&target.usage_class==='paid')
+    paidQueueTargets.push({cluster_id:cluster.id,queue_target_id:target.id,queue:target.queue,account:target.account??null,engines:target.engines,limits:target.limits});
+  }
  }
- return clusterIds.length?{access:'authorized',grant:{environmentIds:[],clusterIds}}:{access:'not_granted'};
+ return clusterIds.length||conversationScoped?{access,grant:{...grant,environmentIds:[],clusterIds,...paidQueueTargets.length?{paidQueueTargets}:{}}}:{access:'not_granted'};
 }

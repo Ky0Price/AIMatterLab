@@ -15,8 +15,8 @@ function fixture({catalog,completed}={}){
  const owner={provider:'codex',threadId:'thread',taskId:'task',serial:1};
  const task={id:'task',provider:'codex',threadId:'thread',workflowVersion:2,workspaceChoice:'draft',
   request:'Deliver the original trajectory',name:'Workflow',parameterRevision:2,parameters:{files:['D:/input/run.in']},
-  roadmap:{resources:[{id:'control',field:'files'}],steps:[{id:'md'}]},deployment:{workerBinding,revision:3,
-   config:{target:'local',projectId:'project',targetId:'env',gpu:1,maxSeconds:120}}};
+  roadmap:{inputs:['control'],resources:[{id:'control',field:'files'}],steps:[{id:'md',tool:'gpumd.md'}]},deployment:{workerBinding,revision:3,
+   config:{target:'local',projectId:'project',targetId:'env',directoryName:'graph',resources:{cpus:1,gpus:1,memory_mb:512},gpu:1,maxSeconds:120}}};
  const state={id:createHash('sha256').update(JSON.stringify([task.id,hash])).digest('hex'),task_id:task.id,snapshot_sha256:hash,confirmed_at:1,status:'running',goals:[]};
  const worker={identity:{distribution:'Fixture',root:'/worker'},connectionTarget:{port:8999},connectionEpoch:1,connection:{health}};
  const calls=[],index=new Map(),hooks={confirm:()=>true,states:()=>[state],preview:()=>hash,sources:()=>[],
@@ -24,6 +24,9 @@ function fixture({catalog,completed}={}){
  worker.request=async(method,route,body)=>{
   calls.push({method,route,body:structuredClone(body)});
   if(route==='/api/health')return worker.connection.health;
+  if(route==='/api/environments')return [{id:'env'},{id:'per-node'}];
+  if(route==='/api/clusters')return [{id:'slurm',version:1}];
+  if(route==='/api/projects'){assert.equal(method,'POST');return {...body,revision:0};}
   if(route.endsWith('/status'))return hooks.status?hooks.status():structuredClone(state);
   if(route.endsWith('/preview')||route.endsWith('/snapshot'))return {snapshot_sha256:hooks.preview(),snapshot:hooks.snapshot?.()||{task_id:task.id},...hooks.retryReceipt?{retry_receipt:hooks.retryReceipt}:{}};
   if(route.endsWith('/list'))return hooks.states();
@@ -33,7 +36,7 @@ function fixture({catalog,completed}={}){
  const controller=createRoadmapController({worker,current:()=>owner,getTask:id=>id===task.id?task:null,
   getSettings:()=>({distribution:'Fixture',workerRoot:'/worker',workerPort:8999}),assertIdle:()=>{},
   catalog:catalog??{get:(kind,id)=>index.get(kind==='roadmap-execution-index'?id:kind+':'+id),put:(_kind,id,data)=>index.set(id,structuredClone(data)),list:kind=>kind==='roadmap-execution-index'?[...index.values()]:hooks.attempts||[]},
-  sources:()=>hooks.sources(),sessionWorkspace:task=>hooks.sessionWorkspace(task),
+  sources:()=>hooks.sources(),sessionWorkspace:task=>hooks.sessionWorkspace(task),toolExecutionTarget:()=>hooks.toolTarget,
   allocateWorkspace:(...args)=>hooks.allocateWorkspace(...args),confirm:(...args)=>hooks.confirm(...args),completed});
  const request={taskId:'task',environments:{md:'per-node'}};
  return {controller,worker,owner,task,request,approval:{...request,snapshotSha256:hash},state,hooks,calls,index};
@@ -157,7 +160,7 @@ function sshFixture(){
   Object.assign(f.worker,{identity,connectionTarget:{...identity,port:8999},connection:{transport:'ssh-connection',health:health(binding)},connectionEpoch:f.worker.connectionEpoch+1});
  };
  f.task.deployment.workerBinding=structuredClone(original);
- f.task.deployment.config={...f.task.deployment.config,target:'cluster',resources:{},targetId:'slurm'};
+ f.task.deployment.config={...f.task.deployment.config,target:'cluster',resources:{cpus:1,gpus:0,memory_mb:512,queue:'short'},targetId:'slurm'};
  connect(original);
  return {...f,original,upgraded,connect,health};
 }
@@ -166,7 +169,7 @@ test('one native confirmation binds original intent, current files, revision, sc
  const f=fixture();const review=await f.controller.preview(f.request);
  const post=f.calls.at(-1);assert.equal(post.body.original_request,f.task.request);
  assert.deepEqual(post.body.parameters.files,['/mnt/d/input/run.in']);assert.deepEqual(post.body.node_environments,{md:'per-node'});
- assert.deepEqual(post.body.revision,{parameters:2,deployment:3});assert.deepEqual(post.body.target,{project_id:'project',environment_id:'env',gpu:1,max_seconds:120});
+ assert.deepEqual(post.body.revision,{parameters:2,deployment:3});assert.match(post.body.target.project_id,/^workflow-scope-/);assert.deepEqual(post.body.target,{project_id:post.body.target.project_id,environment_id:'env',gpu:1,max_seconds:120});
  const event={};let confirmed=0;f.hooks.confirm=(snapshot,sender)=>{assert.equal(sender,event);assert.deepEqual(snapshot,review);confirmed++;return true;};
  assert.deepEqual(await f.controller.confirm(f.approval,event),f.state);assert.equal(confirmed,1);
  assert.equal(f.index.get(f.state.id).observation.status,'running');
@@ -175,7 +178,7 @@ test('one native confirmation binds original intent, current files, revision, sc
 
 test('local formal graph preview and confirmation freeze the project allocation only on a capable worker',async()=>{
  const f=fixture();
- Object.assign(f.task.deployment.config,{localPurpose:'compute',resources:{cpus:2,memory_mb:512}});
+ Object.assign(f.task.deployment.config,{localPurpose:'compute',resources:{cpus:2,gpus:1,memory_mb:512}});
  await assert.rejects(f.controller.preview(f.request),/支持硬配额/);
  assert.equal(f.calls.some(call=>call.route.endsWith('/preview')),false);
  f.worker.connection.health.local_compute_schema=1;
@@ -183,6 +186,22 @@ test('local formal graph preview and confirmation freeze the project allocation 
  assert.deepEqual(f.calls.at(-1).body.target.local_resources,{cpus:2,memory_mb:512});
  await f.controller.confirm(f.approval,{});
  assert.deepEqual(f.calls.at(-1).body.plan.target.local_resources,{cpus:2,memory_mb:512});
+});
+
+test('formal graph preview derives a private scope with the conversation allocation when no project was selected',async()=>{
+ const f=fixture(),requests=f.worker.request,config=f.task.deployment.config;
+ Object.assign(config,{projectId:'',directoryName:'graph',localPurpose:'compute',resources:{cpus:2,memory_mb:512,gpus:1}});
+ f.task.roadmap.inputs=['control'];f.task.roadmap.steps[0].tool='gpumd.md';
+ f.worker.connection.health.local_compute_schema=1;
+ let scope;
+ f.worker.request=async(method,route,data)=>{
+  if(route==='/api/environments')return [{id:'env'},{id:'per-node'}];
+  if(route==='/api/projects'){assert.equal(method,'POST');scope=data;return {...scope,revision:0};}
+  return requests(method,route,data);
+ };
+ await f.controller.preview(f.request);
+ assert.equal(f.calls.at(-1).body.target.project_id,scope.id);
+ assert.deepEqual(scope.policy.local_compute,{purpose:'compute',cpus:2,memory_mb:512});
 });
 
 test('retrying the original preflight requires a fresh explicit receipt and human confirmation',async()=>{
@@ -201,13 +220,32 @@ test('retrying the original preflight requires a fresh explicit receipt and huma
 
 test('new graph definitions require an advertised worker capability while old snapshots remain readable',async()=>{
  const f=fixture();f.task.roadmap.steps[0].depends_on=['readiness'];
- f.task.roadmap.steps.push({id:'readiness'});
+ f.task.roadmap.steps.push({id:'readiness',tool:'installation.check'});
  await assert.rejects(f.controller.preview(f.request),/尚不支持步骤依赖/);
  assert(f.calls.every(call=>!call.route.endsWith('/preview')));
  assert.equal((await f.controller.snapshot({taskId:'task',executionId:f.state.id})).snapshot_sha256,f.state.snapshot_sha256);
  f.worker.connection.health.roadmap_definition_schema=2;
  await f.controller.preview(f.request);
  assert.deepEqual(f.calls.at(-1).body.roadmap.steps[0].depends_on,['readiness']);
+});
+
+test('a private tool roadmap uses the original registered workspace of the same conversation and rejects a switch before dispatch',async()=>{
+ const f=sshFixture(),request=f.worker.request;
+ f.task.roadmap.inputs=['control'];f.task.roadmap.steps[0].tool='private.demo';
+ Object.assign(f.task.deployment.config,{projectId:'',directoryName:'workflow',resources:{cpus:1,gpus:0,memory_mb:512,queue:'short'}});
+ f.hooks.toolTarget={workspaceId:'original-workspace',resourceId:'ssh:saved-profile'};
+ let project;
+ f.worker.request=async(method,route,data)=>{
+  if(route==='/api/clusters')return [{id:'slurm',version:1}];
+  if(route==='/api/projects'){assert.equal(method,'POST');project=data;return {...data,revision:0};}
+  return request(method,route,data);
+ };
+ await f.controller.preview(f.request);
+ assert.equal(project.conversation_scope.workspaceId,'original-workspace');
+ assert.equal(project.conversation_scope.resourceId,'ssh:saved-profile');
+ f.hooks.confirm=()=>{f.hooks.toolTarget={...f.hooks.toolTarget,workspaceId:'replacement'};return true;};
+ await assert.rejects(f.controller.confirm(f.approval,{}),/工作区已修改/);
+ assert.equal(f.calls.filter(call=>call.route.endsWith('/confirm')).length,0);
 });
 
 test('an existing SSH session directory satisfies the draft workspace step and is frozen at approval',async()=>{

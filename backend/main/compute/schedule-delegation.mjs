@@ -125,13 +125,13 @@ export function createScheduleDelegations(catalog) {
     const key=keyOf(scope.provider,scope.threadId),grant=catalog.get(namespace,key);
     const purpose=purposeFor(operation,args);
     const turn=evidencedTurn(grant,purpose);
-    if(!scope.threadId||!scope.projectId||!turn||!sameScope(grant,scope))throw Error('managed_schedule_task_delegation_required');
+    if(!scope.threadId||!turn||!sameScope(grant,scope))throw Error('managed_schedule_task_delegation_required');
     if(!grant.taskId||!grant.projectId)catalog.put(namespace,key,{...grant,taskId:scope.taskId,projectId:scope.projectId});
     return turn;
   }
   function confirmationTurn(scope,operation,args){
     const row=turns.get(keyOf(scope.provider,scope.threadId)),purpose=purposeFor(operation,args);
-    if(purpose&&scope.projectId&&row&&sameScope(row,scope)&&!row.removed.has(purpose))return row.turnId;
+    if(purpose&&scope.threadId&&row&&sameScope(row,scope)&&!row.removed.has(purpose))return row.turnId;
   }
   return {record,assert,confirmationTurn};
 }
@@ -243,7 +243,7 @@ export function createRunActionIntents() {
   }
   function capturePreparation(scope) {
     const key=keyOf(scope.provider,scope.threadId),row=turns.get(key);
-    if(!row?.fresh||!scope.projectId||row.projectId!==scope.projectId||(row.taskId??null)!==(scope.taskId??null))return;
+    if(!row?.fresh||!scope.threadId||(row.projectId??null)!==(scope.projectId??null)||(row.taskId??null)!==(scope.taskId??null))return;
     return {turnId:row.turnId,record:({sourceId,resourceId,runId})=>{
       if(turns.get(key)===row&&!row.prepared&&scope.checkCurrent?.()===true&&sourceId&&resourceId&&runId)row.prepared={sourceId,resourceId,runId};
     }};
@@ -255,7 +255,7 @@ export function createRunActionIntents() {
   function permits(scope,operation,runId,candidates,targetName,{sourceId,resourceId}={}) {
     const row=turns.get(keyOf(scope.provider,scope.threadId));
     if(!row||!Object.hasOwn(runCommands,operation)||typeof runId!=='string'||!runId
-      ||!scope.threadId||!scope.projectId||!sameScope(row,scope))return false;
+      ||!scope.threadId||!sameScope(row,scope))return false;
     const {clauses}=row;
     if(forbidsRunAction(row,operation))return false;
     const matches=candidates.filter(c=>c.runId===runId);
@@ -271,7 +271,7 @@ export function createRunActionIntents() {
   }
   function confirmationTurn(scope,{action,runId,sourceId,resourceId}){
     const row=turns.get(keyOf(scope.provider,scope.threadId));
-    if(!row||!scope.projectId||!runId||!sameScope(row,scope)||!Object.hasOwn(runCommands,action)||forbidsRunAction(row,action,{confirmation:true}))return;
+    if(!row||!scope.threadId||!runId||!sameScope(row,scope)||!Object.hasOwn(runCommands,action)||forbidsRunAction(row,action,{confirmation:true}))return;
     if(action==='submit'&&row.fresh&&(row.prepared?.runId!==runId||row.prepared.sourceId!==sourceId||row.prepared.resourceId!==resourceId))return;
     const selections=row.clauses.filter(part=>runCommand(part,action)).flatMap(part=>explicitRunSelectors(part,action));
     if(selections.length&&!selections.includes(runId))return;

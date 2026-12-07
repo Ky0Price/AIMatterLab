@@ -5,7 +5,7 @@ const namespace='managed-compute-submit-attempt';
 const submittedStatuses=new Set(['queued','running','succeeded','failed','cancelled']);
 const conversationFields=['provider','threadId','projectId'];
 const key=({sourceId,runId,kind})=>JSON.stringify([sourceId,kind,runId]);
-const matchesConversation=(row,scope)=>!!scope?.projectId&&conversationFields.every(field=>row?.[field]===scope[field]);
+const matchesConversation=(row,scope)=>!!scope?.provider&&!!scope.threadId&&conversationFields.every(field=>(row?.[field]??null)===(scope[field]??null));
 export function workerRunFromMcpReply(response,rpcId){
  const data=response?.data,blocks=data?.result?.content;
  if(response?.status!==200||data?.jsonrpc!=='2.0'||data.id!==rpcId||data.error||data.result?.isError===true||
@@ -45,13 +45,13 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
  }
  function observed(scope,ref,run){
   const cluster=ref.kind==='cluster-run';
-  return !run?.reconciliation_evidence?.conflict&&run?.id===ref.runId&&run.project_id===scope.projectId&&
+  return !run?.reconciliation_evidence?.conflict&&run?.id===ref.runId&&run.project_id===(ref.workerProjectId||scope.projectId)&&
    (cluster?run.kind===undefined||run.kind==='cluster-run':run.kind!=='cluster-run')&&
    (!cluster||!ref.toolCallId||observedClusterJobId(run.job_id))&&
    (submittedStatuses.has(run.status)||cluster&&run.status==='unknown'&&observedClusterJobId(run.job_id));
  }
  function recordConflict(row,run,observedSourceId=row.sourceId){
-  if(!row.toolCallId||row.kind!=='cluster-run'||run?.id!==row.runId||run.project_id!==row.projectId||
+  if(!row.toolCallId||row.kind!=='cluster-run'||run?.id!==row.runId||run.project_id!==(row.workerProjectId||row.projectId)||
      run.kind!==undefined&&run.kind!=='cluster-run')return false;
   const evidence=clusterReceiptConflict(run,row.jobId);
   if(!evidence)return false;
@@ -80,7 +80,7 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
    latestRead.delete(row.attemptId);
    const run=workerRunFromMcpReply(response,rpcId);
    const current=read(ref);
-   if(!current||current.attemptId!==row.attemptId||run?.id!==row.runId||run.project_id!==scope.projectId)return;
+   if(!current||current.attemptId!==row.attemptId||run?.id!==row.runId||run.project_id!==(row.workerProjectId||scope.projectId))return;
    const observedSourceId=ref.observedSourceId??ref.sourceId;
    if(recordConflict(current,run,observedSourceId))return;
    if(observed(scope,current,run)&&current.state==='unconfirmed')update(current,'observed',run.status,run.job_id,observedSourceId);
@@ -106,7 +106,7 @@ export function createComputeSubmitAttempts({catalog,now=Date.now,uuid=randomUUI
    data:{jsonrpc:'2.0',id:rpcId,method:'tools/call',params:{name,arguments:{run_id:row.runId}}},timeoutMs:20000,checkCurrent});
   checkCurrent();
   const run=workerRunFromMcpReply(response,rpcId);
-  if(run?.id!==row.runId||run.project_id!==row.projectId||(row.kind==='cluster-run'?run.kind!==undefined&&run.kind!=='cluster-run':run.kind==='cluster-run'))throw Error('未能核对原作业，请检查原计算服务。');
+  if(run?.id!==row.runId||run.project_id!==(row.workerProjectId||row.projectId)||(row.kind==='cluster-run'?run.kind!==undefined&&run.kind!=='cluster-run':run.kind==='cluster-run'))throw Error('未能核对原作业，请检查原计算服务。');
   // The service records only the newest read. A late response must return that durable result.
   const updated=read(row);
   const observedRunId=run.migration_origin?.run_id===row.runId&&/^migrated-[a-f0-9]{64}$/.test(response.observedRunId||'')

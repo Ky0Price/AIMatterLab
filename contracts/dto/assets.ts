@@ -8,3 +8,6 @@ export interface CompositionAssetImportResult{taskId:string;cancelled:boolean;as
 
 export interface ClusterDownloadRequest{project_id:string;cluster_id:string;relative:string;root_index:number;expected_sha256?:string}
 export interface ClusterDownloadReceipt{path:string;bytes:number;sha256:string}
+
+export interface ConversationClusterFileRef {conversationId:string;cluster_id:string;profile_version:number;relative:string;root_index:number}
+export interface ClusterFilePreview {relative:string;exists:boolean;entries?:{name:string;directory:boolean;symlink:boolean;size:number}[];base64?:string;sha256?:string;size?:number;truncated?:boolean}

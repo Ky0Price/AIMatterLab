@@ -9,8 +9,6 @@ const aliases = {
   'app.tools': ['功能目录', '科学工具', 'tool catalog', 'scientific tools'],
   'app.queue': ['底部队列', 'run queue', 'bottom panel'],
   'app.commands': ['查找页面', 'command palette', 'search and commands'],
-  'app.projects': ['切换计算项目', 'select project', 'switch project'],
-  'app.projEdit': ['项目授权', '路径权限', 'project authorization', 'path access'],
   'app.settings': ['软件设置', '开发者选项', '重置界面偏好', '重新设置', '从头设置', 'appearance', 'preferences', 'theme', 'interface language', 'developer options', 'reset preferences', 'restart onboarding'],
   'app.customSettings': ['自定义前端','第三方连线','更改按钮位置','新增功能','customize buttons','custom frontend'],
   'app.customUpgrade': ['重新加载自定义设置','修复合并','merge custom frontend'],

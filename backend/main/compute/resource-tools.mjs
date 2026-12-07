@@ -1,10 +1,12 @@
 import {managedComputeSetupNames} from '../../../contracts/agent/managed-compute-capabilities.mjs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {billingResource} from './queue-billing.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {visibleUserText} from '../../../contracts/agent/user-message.mjs';
 import {inspectDesktopSource,transferRelease,withDesktopRelease} from './resource-release-transfer.mjs';
 import {bindResourceToolDefinition} from './resource-tool-definition.mjs';
+import {isResourceWorkflowOwner,ownsResourceSetup,publicToolTargets,resourceToolProject,resourceToolPaidReview,resourceToolTargets,toolSetupOwner} from './resource-tool-scope.mjs';
 
 const selection=/^ssh:[A-Za-z0-9_-]{1,100}$/;
 const sha256=/^[a-f0-9]{64}$/;
@@ -81,19 +83,20 @@ const manifest={
  description:'Tool definition and bounded test for desktop review. Supply inputs and outputs as maps keyed by port name.',
 };
 const definitions=[
- input(managedComputeSetupNames.list,'List tool setup progress and scheduler targets for the acquired SSH resource and current project. Active entries include their exact environment, execution skill, and minimal test job.',{resource_id}),
+ input(managedComputeSetupNames.list,'List tool setup states and scheduler targets in the acquired SSH workspace. Setups owned by this conversation include their review and execution receipts.',{resource_id}),
  input(managedComputeSetupNames.discover,'Scan an exact directory on the acquired SSH resource. AIMatterLab asks for confirmation when the directory needs a user decision. Report script groups and representative file hashes for the user to select.',{resource_id,directory:text}),
- input(managedComputeSetupNames.plan,'Save an editable resource tool setup for desktop review. The desktop starts installation or the allocation test after review. Use exact resource and scheduler IDs from list_resource_tools and read the bundled setup guide.',{
-  resource_id,route:{enum:['fresh','existing','custom']},cluster_id:text,environment_id:text,queue_target_id:text,prior_run_id:{type:'string',pattern:'^[a-f0-9]{24}$'},
+ input(managedComputeSetupNames.plan,'Save a resource tool setup for review. Use exact resource and scheduler IDs from list_resource_tools. Return the draft revision and plan digest for confirmation in this conversation.',{
+  resource_id,route:{enum:['fresh','existing','custom']},cluster_id:text,environment_id:text,queue_target_id:text,paid_conditions:{type:'string',minLength:1,maxLength:2048},prior_run_id:{type:'string',pattern:'^[a-f0-9]{24}$'},
   manifest,selected_definition,candidate:{...object({path:text,sha256:setup_id}),description:'For the existing route, use the reviewed script path as manifest.source.executable and supply the digest of that same file.'}
  },['resource_id','route','cluster_id','environment_id','manifest'],false),
- input(managedComputeSetupNames.read,'Read one verified tool setup for the acquired resource and project. Recover transfer and test progress here. Read the saved execution skill using read_project_skill with scope=resource.',{resource_id,setup_id}),
+ input(managedComputeSetupNames.read,'Read the original tool setup receipt in this conversation on the acquired resource. Read the saved execution skill using read_project_skill with scope=resource.',{resource_id,setup_id}),
+ input(managedComputeSetupNames.start,'Ask the user to confirm the exact reviewed configuration and start its bounded scheduler test. For an uncertain dispatch, read the original setup receipt.',{resource_id,setup_id,revision:{type:'integer',minimum:1},plan_sha256:setup_id},undefined,false),
 ];
 const names=new Set(definitions.map(tool=>tool.name));
 const terminalStates=new Set(['active','failed','needs_file','planned']);
 
-export function createResourceToolController({resources,workspaces,skills,developerCompute,permissions,chooseFile,confirm,requestApproval,resolveSelectedDefinition,emit=()=>{},
- current=()=>true,withRelease=withDesktopRelease,upload=transferRelease,inspect=inspectDesktopSource,setTimer=setTimeout,clearTimer=clearTimeout}){
+export function createResourceToolController({resources,workspaces,skills,developerCompute,permissions,chooseFile,confirm,approveDesktopPaidQueue,requestApproval,resolveSelectedDefinition,emit=()=>{},
+ current=()=>true,currentConversation=()=>null,withRelease=withDesktopRelease,upload=transferRelease,inspect=inspectDesktopSource,setTimer=setTimeout,clearTimer=clearTimeout}){
  const desktopDownloads=new Map(),watches=new Map(),turns=new Map(),saveFailures=new Map();
  const selectedFiles=new Map(),setupFiles=new Map();
  let closed=false;
@@ -117,8 +120,17 @@ export function createResourceToolController({resources,workspaces,skills,develo
   };
   const request=async(method,route,data,timeoutMs)=>{
    check();
-   const result=await origin.request(method,route,data,{beforeDispatch:check,timeoutMs});
-   check();return result;
+   let dispatched=false;
+   try{
+    const result=await origin.request(method,route,data,{beforeDispatch:()=>{check();dispatched=true;},timeoutMs});
+    check();
+    if(route==='/api/resource-tools/start')receipt(result,{ref,registration},data.setup_id);
+    return result;
+   }catch(error){
+    if(route==='/api/resource-tools/start')Object.assign(error,{operationDispatched:dispatched&&error.operationNotStarted!==true,
+     originalSetupId:data.setup_id,originalResourceId:ref.resource_id});
+    throw error;
+   }
   };
   const call=(operation,data={},timeoutMs)=>request('POST','/api/resource-tools/'+operation,{...data,resource_id:registration.resourceId},timeoutMs);
   const register=async()=>{check();await workspaces.registerWithWorker(registration,request);check();};
@@ -126,7 +138,7 @@ export function createResourceToolController({resources,workspaces,skills,develo
  }
 
  function receipt(value, selected, id){
-  if(value?.resource_id!==selected.registration.resourceId||!sha256.test(value.id||'')||id&&value.id!==id||
+  if(value?.resource_id!==selected.registration.resourceId||value.workspace_id!==selected.registration.workspaceId||!sha256.test(value.id||'')||id&&value.id!==id||
      !Number.isSafeInteger(value.revision)||!sha256.test(value.plan_sha256||''))throw Error('Worker tool setup receipt differs from the selected resource');
   return {...value,resource_id:selected.ref.resource_id};
  }
@@ -236,27 +248,46 @@ export function createResourceToolController({resources,workspaces,skills,develo
   schedule(250);
  }
 
+ function authorizeTestBilling(scope,selected,ref,review,ask){
+  if(!resources.billing)return ask?.(review);
+  const ctx={resource:selected.selected.name,resource_id:selected.ref.resource_id,resource_key:billingResource(selected.ref.resource_id,selected.origin.binding,review.billing_account_key),
+   software:ref.manifest.id,authority_software:ref.manifest.id,task_type:'minimal-test'};
+  const key=JSON.stringify(['tool-test',ref.manifest.id,ref.manifest.version,ref.cluster_id,ref.queue_target_id]);
+  const declared=resources.billing.userTimeLimit(scope,ctx,review);
+  if(declared&&review.technical_max_seconds>declared)throw Error('Use a minimal test within the maximum runtime specified in this conversation');
+  const scoped={...review,user_max_seconds:declared??review.user_max_seconds};
+  return resources.billing.authorize(scope,ctx,scoped,key,ask,selected.check);
+ }
  const controller={
   async list(ref){
    fields(ref,['resource_id'],['profile_version']);
-   const selected=target(ref);await selected.register();
+   const active=current(),scope=currentConversation(),selected=target(ref,()=>{if(current()!==active)throw Error('Tool setup context changed');});await selected.register();
    const data=await selected.call('list',{workspace_id:selected.registration.workspaceId});
-   const setups=data.setups.map(value=>receipt(value,selected));
-   for(const row of setups)watch(ref,row);
-   const published=[];
-   for(const row of setups)published.push(await save(selected,row));
-   return {setups:published,targets:data.targets,schedulers:data.schedulers,workfile_root:data.workfile_root};
+   const setups=data.setups.filter(row=>row.workspace_id===selected.registration.workspaceId).map(value=>receipt(value,selected));
+   const published=[],summaries=[];
+   for(const row of setups){
+    if(await desktopOwnsSetup(selected,scope,row)){
+     watch(ref,row);
+     published.push(await save(selected,row));
+    }else summaries.push({name:row.manifest.name,version:row.manifest.version,status:row.status,stage:row.stage});
+   }
+   const targets=publicToolTargets(await resourceToolTargets(selected,data.schedulers??[]));
+   selected.check();return {setups:published,summaries,installations:data.installations??[],targets,schedulers:data.schedulers,workfile_root:data.workfile_root};
   },
   async discover(ref){
    fields(ref,['resource_id','directory'],['profile_version']);
    return discoverScripts(target(ref),ref.directory);
   },
   async plan(ref){
-   fields(ref,['resource_id',...planFields],['profile_version','candidate','queue_target_id','prior_run_id','local_source']);
-   const selected=target(ref);await selected.register();
+   fields(ref,['resource_id',...planFields.filter(name=>name!=='project_id')],['profile_version','candidate','queue_target_id','paid_conditions','prior_run_id','local_source']);
+   const scope=currentConversation();
+   if(!scope?.provider||!scope.threadId)throw Error('Open a conversation to configure this resource');
+   const revision=current(),selected=target(ref,()=>{if(current()!==revision||ownerKey(currentConversation()??{})!==ownerKey(scope))throw Error('Tool setup conversation changed');});
+   await selected.register();
+   const project_id=await resourceToolProject(selected,scope,ref,undefined,review=>authorizeTestBilling(scope,selected,ref,review,details=>approveDesktopPaidQueue?.(scope,details)));
    const file=ref.local_source===undefined?null:selectedFiles.get(ref.local_source);
    if(ref.local_source!==undefined&&!sameLocalSelection(file,selected,ref.manifest?.source))throw Error('Select the exact local program or release for this setup');
-   const result=await plan(selected,ref);
+   const result=await plan(selected,{...ref,project_id},undefined,scope);
    if(file)attachFile(result.id,file);
    return result;
   },
@@ -279,8 +310,10 @@ export function createResourceToolController({resources,workspaces,skills,develo
   },
   async status(ref){
    fields(ref,['resource_id','setup_id'],['profile_version']);
-   const selected=target(ref);
-   const result=await browse(selected,ref.setup_id,{withBody:true});
+   const active=current(),selected=target(ref,()=>{if(current()!==active)throw Error('Tool setup context changed');});
+   const row=await browse(selected,ref.setup_id,{publishSkill:false});
+   await checkDesktopSetupOwner(selected,row);
+   const result=await save(selected,row,{withBody:true});
    watch(ref,result);
    return result;
   },
@@ -291,10 +324,17 @@ export function createResourceToolController({resources,workspaces,skills,develo
    const row=await browse(selected,ref.setup_id,{publishSkill:false});
    if(row.status!=='planned'||row.revision!==ref.revision||row.plan_sha256!==ref.plan_sha256||
       row.workspace_id!==selected.registration.workspaceId)throw Error('The reviewed setup changed. Open its current plan');
-   if(!await confirm(row,selected.selected,selected.registration,event)){
+   await checkDesktopSetupOwner(selected,row);
+   let paid_review=await resourceToolPaidReview(selected,row),billingCheck;
+   if(paid_review&&resources.billing){
+    const info=await authorizeTestBilling(currentConversation(),selected,{manifest:row.manifest,...row.target},paid_review,
+     details=>approveDesktopPaidQueue?.(currentConversation(),details));
+    const {assertCurrent,...metadata}=info;billingCheck=assertCurrent;paid_review={...paid_review,...metadata};
+   }
+   if(!await confirm(paid_review?{...row,paid_review}:row,selected.selected,selected.registration,event)){
     selected.check();return {...row,cancelled:true};
    }
-   selected.check();
+   selected.check();billingCheck?.();
    if(!fileFor(selected,row)){
     const files=[...selectedFiles.values()].filter(file=>sameLocalSelection(file,selected,row.manifest.source));
     if(files.length===1)attachFile(row.id,files[0]);
@@ -309,6 +349,7 @@ export function createResourceToolController({resources,workspaces,skills,develo
    const selected=target(ref,()=>{if(current()!==active)throw Error('Tool setup context changed');});
    const row=await browse(selected,ref.setup_id,{publishSkill:false});
    if(row.status!=='needs_file'||row.revision!==ref.revision)throw Error('Refresh the release request before selecting a file');
+   await checkDesktopSetupOwner(selected,row);
    const file=await chooseFile(event);
    selected.check();
    if(!file)return {...row,cancelled:true};
@@ -320,18 +361,35 @@ export function createResourceToolController({resources,workspaces,skills,develo
   },
   async supplyRemote(ref){
    fields(ref,['resource_id','setup_id','revision','path'],['profile_version']);
-   const selected=target(ref);
+   const active=current(),selected=target(ref,()=>{if(current()!==active)throw Error('Tool setup context changed');});
+   await checkDesktopSetupOwner(selected,await browse(selected,ref.setup_id,{publishSkill:false}));
    const result=receipt(await selected.call('supply-remote',{setup_id:ref.setup_id,revision:ref.revision,path:ref.path},120000),selected,ref.setup_id);
    watch(ref,result);
    return result;
   },
   async saveSkill(ref){
    fields(ref,['resource_id','setup_id'],['profile_version']);
-   const selected=target(ref);
+   const active=current(),selected=target(ref,()=>{if(current()!==active)throw Error('Tool setup context changed');});
    const row=await browse(selected,ref.setup_id,{publishSkill:false});
+   await checkDesktopSetupOwner(selected,row);
    return save(selected,row,{retry:true,withBody:true});
   },
  };
+
+ async function checkDesktopSetupOwner(selected,row){
+  if(await desktopOwnsSetup(selected,currentConversation(),row))return;
+  throw Error('Open the conversation that owns this tool setup');
+ }
+ async function desktopOwnsSetup(selected,scope,row){
+  if(!scope?.provider||!scope.threadId||row.conversation_owner&&row.conversation_owner!==toolSetupOwner(scope))return false;
+  if(await ownsResourceSetup(selected,scope,row,scope.projectId))return true;
+  return !!scope.taskId&&row.target.project_id.startsWith('workflow-scope-')&&await ownsDeployment(selected,scope,row.target.project_id);
+ }
+
+ async function ownsDeployment(selected,scope,id){
+  const project=await selected.request('POST','/api/desktop/deployment-scope/read',{project_id:id});
+  return isResourceWorkflowOwner(selected,scope,project);
+ }
 
  function sameLocalSelection(file,selected,source){
   return !!file&&file.context===current()&&file.resourceId===selected.registration.resourceId&&
@@ -339,10 +397,12 @@ export function createResourceToolController({resources,workspaces,skills,develo
    ['archive','binary'].includes(source?.kind)&&!source.url&&file.sha256===source.sha256;
  }
 
- async function plan(selected,value,onboarding){
+ async function plan(selected,value,onboarding,scope){
   const payload=Object.fromEntries([...planFields,'candidate','queue_target_id','prior_run_id'].filter(key=>value[key]!==undefined).map(key=>[key,value[key]]));
-  const result=receipt(await selected.call('plan',{...payload,workspace_id:selected.registration.workspaceId,...onboarding?{onboarding}:{}}),selected);
-  if(!isDeepStrictEqual(result.onboarding,onboarding))throw Error('The target setup receipt differs from the selected package version');
+  const conversation_owner=selected.origin.health.resource_tool_conversation_inputs_schema===1?toolSetupOwner(scope):undefined;
+  const result=receipt(await selected.call('plan',{...payload,workspace_id:selected.registration.workspaceId,...onboarding?{onboarding}:{},
+   ...conversation_owner?{conversation_owner}:{}}),selected);
+  if(!isDeepStrictEqual(result.onboarding,onboarding)||result.target?.project_id!==value.project_id||result.conversation_owner!==conversation_owner)throw Error('The target setup receipt differs from the selected package or execution scope');
   emit({resource_id:selected.ref.resource_id,setup_id:result.id});
   return result;
  }
@@ -376,21 +436,25 @@ export function createResourceToolController({resources,workspaces,skills,develo
   return selected.call('discover',{workspace_id:selected.registration.workspaceId,directory});
  }
 
- async function resolveSkills(scope,id,inventory=false,draftTurn){
+ async function resolveSkills(scope,id,action,draftTurn,operation){
   const captured=resources.capture(scope.provider,scope.threadId);
   const workspaceId=developerCompute&&resources.snapshot().find(resource=>resource.resourceId===id)?.workspace?.workspaceId;
-  const development=developerCompute?.allows(scope,workspaceId)===true,revision=developerCompute?.revision(workspaceId);
+  const development=developerCompute?.allows(scope,workspaceId)===true,revision=developerCompute?.revision(workspaceId,scope);
+  let granted;
   const guard=()=>{
    if(scope.checkCurrent?.()!==true||draftTurn&&turns.get(ownerKey(scope))!==draftTurn)throw Error('The resource tool conversation changed');
-   if(development&&(!developerCompute.allows(scope,workspaceId)||developerCompute.revision(workspaceId)!==revision))throw Error('Developer workspace access changed');
+   if(development&&(!developerCompute.allows(scope,workspaceId)||developerCompute.revision(workspaceId,scope)!==revision))throw Error('Developer workspace access changed');
    captured.assertCurrent();
+   granted?.policyCurrent?.();
+   if(action==='service'&&granted?.lease&&granted.lease.service!==granted.service)throw Error('The conversation service lease changed');
   };
   guard();
   const ref=captured.resources.find(value=>value.resourceId===id);
   if(!ref)throw Error('Acquire this SSH resource in the current conversation');
-  await resources.resolveLease(scope,id,scope.projectId&&!(inventory&&development)?'service':'inspect');
+  granted=await resources.resolveLease(scope,id,action,operation);
   guard();
-  return target({resource_id:id,profile_version:ref.profileVersion},guard);
+  return {...target({resource_id:id,profile_version:ref.profileVersion},guard),legacyProject:
+   action==='service'&&granted?.grant?.conversationScoped!==true?scope.projectId:null};
  }
 
  function rememberTurn(key,user,directoryInstruction){
@@ -404,12 +468,12 @@ export function createResourceToolController({resources,workspaces,skills,develo
   return turn;
  }
 
- function scanContext({selected,registration,origin},projectId){
-  return JSON.stringify([projectId,selected.resourceId,selected.profileVersion,selected.connectionId,
+ function scanContext({selected,registration,origin}){
+  return JSON.stringify([selected.resourceId,selected.profileVersion,selected.connectionId,
    registration.resourceId,registration.workspaceId,registration.account,origin.id,origin.generation]);
  }
 
- function recordUserTurn({provider,method,projectId=null,params={}}){
+ function recordUserTurn({provider,method,params={}}){
   if(!['turn/start','turn/steer'].includes(method)||typeof params.threadId!=='string')return;
   const input=Array.isArray(params.input)?visibleUserText(params.input).slice(0,16000):'';
   const key=ownerKey({provider,threadId:params.threadId});
@@ -420,7 +484,7 @@ export function createResourceToolController({resources,workspaces,skills,develo
    if(candidates.length===1){
     try{
      const selected=target({resource_id:candidates[0].resourceId});
-     directoryInstruction={text:input,context:scanContext(selected,projectId)};
+     directoryInstruction={text:input,context:scanContext(selected)};
     }catch{/* A directory can be named again once this resource has a verified workspace. */}
    }
   }
@@ -430,9 +494,9 @@ export function createResourceToolController({resources,workspaces,skills,develo
  async function call(name,args,scope,{signal}={}){
   if(!names.has(name)||!args||scope.checkCurrent?.()!==true)throw Error('Invalid resource tool arguments');
   const key=ownerKey(scope),turn=turns.get(key)??rememberTurn(key,'');
-  const selected=await resolveSkills(scope,args.resource_id,name===managedComputeSetupNames.list||name===managedComputeSetupNames.discover,
-   name===managedComputeSetupNames.plan?turn:undefined);
-  const project_id=scope.projectId;
+  const writing=name===managedComputeSetupNames.plan||name===managedComputeSetupNames.start;
+  let selected=await resolveSkills(scope,args.resource_id,name===managedComputeSetupNames.plan?'service':'inspect',writing?turn:undefined,
+   {newExecution:name===managedComputeSetupNames.plan,targetId:args.queue_target_id,clusterId:args.cluster_id});
   const workspace_id=selected.registration.workspaceId;
   const development=developerCompute?.allows(scope,workspace_id)===true;
   const user=turn.user;
@@ -448,7 +512,7 @@ export function createResourceToolController({resources,workspaces,skills,develo
   }:null;
   if(name===managedComputeSetupNames.discover){
    fields(args,['resource_id','directory']);
-   const scan={context:scanContext(selected,project_id??null),representatives:null};
+   const scan={context:scanContext(selected),representatives:null};
    const remembered=turn.directoryInstruction;
    const instruction=remembered?.context===scan.context?remembered.text:user;
    turn.scan=scan;turn.examples=null;
@@ -461,22 +525,13 @@ export function createResourceToolController({resources,workspaces,skills,develo
    }
    return result;
   }
-  if(development&&name===managedComputeSetupNames.list&&!project_id){
-   fields(args,['resource_id']);await selected.register();
-   const result=await selected.call('list',{workspace_id});
-   return {resource_id:args.resource_id,workfile_root:result.workfile_root,
-    tools:result.setups.filter(row=>row.status==='active'&&row.workspace_id===workspace_id&&row.resource_id===selected.registration.resourceId).map(row=>({
-     id:row.manifest.id,name:row.manifest.name,version:row.manifest.version,inputs:row.manifest.inputs,outputs:row.manifest.outputs
-    }))};
-  }
-  if(!project_id)throw Error('Select the authorized project for this resource');
   if(name===managedComputeSetupNames.plan){
-   fields(args,['resource_id','manifest','route','cluster_id','environment_id'],['candidate','queue_target_id','prior_run_id','selected_definition']);
+   fields(args,['resource_id','manifest','route','cluster_id','environment_id'],['candidate','queue_target_id','paid_conditions','prior_run_id','selected_definition']);
    const needsIntent=!development&&!setupRequest.test(user);
    if(needsIntent&&!review)throw Object.assign(Error('A current user request for tool setup is required before drafting'),{operationNotStarted:true});
    const source=args.manifest?.source;
    const scan=turn.scan;
-   const reviewed=scan?.context===scanContext(selected,project_id)&&(turn.examples?.has(source?.executable)||
+   const reviewed=scan?.context===scanContext(selected)&&(turn.examples?.has(source?.executable)||
     args.route==='existing'&&args.candidate?.path===source?.executable&&sha256.test(args.candidate?.sha256)&&
     scan.representatives?.get(source?.executable)===args.candidate.sha256);
    const needsSource=source?.kind==='installed'&&(!source.executable||!portablePath(selected.registration.root,source.executable)&&
@@ -497,28 +552,78 @@ export function createResourceToolController({resources,workspaces,skills,develo
     ...source?.executable?{program:source.executable}:{},environment_id:args.environment_id,cluster_id:args.cluster_id,
     ...args.queue_target_id?{queue_target_id:args.queue_target_id}:{}});
    await selected.register();
+   const project_id=await resourceToolProject(selected,scope,args,async files=>{
+    const additional=files.filter(file=>!namesDirectory(user,file));
+    if(!additional.length)return;
+    if(!review)throw Error('Use test input files selected by this conversation');
+    await review('plan',{tool:setupManifest.name,version:setupManifest.version,test_input_files:additional});
+   },details=>authorizeTestBilling(scope,selected,args,details,review&& (async info=>{await review('paid',{tool:setupManifest.name,...info});return true;})));
    binding?.check();
-   return plan(selected,{...args,manifest:setupManifest,request_id:randomUUID(),project_id},onboarding);
+   return plan(selected,{...args,manifest:setupManifest,request_id:randomUUID(),project_id},onboarding,scope);
   }
-  if(name===managedComputeSetupNames.read){
-   fields(args,['resource_id','setup_id']);
+  if(name===managedComputeSetupNames.read||name===managedComputeSetupNames.start){
+   fields(args,['resource_id','setup_id',...writing?['revision','plan_sha256']:[]]);
    const result=await browse(selected,args.setup_id,{publishSkill:false});
-   if(result.target.project_id!==project_id)throw Error('This setup is outside the current resource project');
+   let project_id;
+   if(writing){
+    selected=await resolveSkills(scope,args.resource_id,'service',turn,{newExecution:result.target.project_id.startsWith('workflow-scope-'),targetId:result.target.queue_target_id,clusterId:result.target.cluster_id});
+    project_id=selected.legacyProject;
+   }else if(scope.projectId&&result.target.project_id===scope.projectId){
+    const verified=await resolveSkills(scope,args.resource_id,'service');
+    project_id=verified.legacyProject;verified.check();
+   }
+   if(!await ownsResourceSetup(selected,scope,result,project_id))throw Error('This setup belongs to another conversation or execution scope');
+   if(writing){
+    if(result.status!=='planned'||result.revision!==args.revision||result.plan_sha256!==args.plan_sha256)
+     throw Error('The reviewed setup changed. Read its current receipt before starting');
+    if(!review)throw Error('Conversation confirmation is unavailable for this tool test');
+    const {manifest,target}=result;let billingCheck,paid_review=await resourceToolPaidReview(selected,result);
+    if(paid_review&&resources.billing){
+     const {assertCurrent,...info}=await authorizeTestBilling(scope,selected,{manifest,...target},paid_review,
+      async details=>{await review('paid',{tool:manifest.name,...details});return true;});
+     assertCurrent();billingCheck=assertCurrent;paid_review={...paid_review,...info};
+    }
+    await review('start',{...paid_review?{paid_review}:{},setup_id:result.id,revision:result.revision,plan_sha256:result.plan_sha256,tool:manifest.name,
+     version:manifest.version,source:manifest.source,install_root:result.install_root,...target,
+     max_seconds:manifest.test.max_seconds,resources:manifest.test.resources??{},argv:manifest.argv,...manifest.build?{build:manifest.build}:{}});
+    billingCheck?.();
+    const started=receipt(await selected.call('start',{setup_id:args.setup_id,revision:args.revision,plan_sha256:args.plan_sha256}),selected,args.setup_id);
+    watch(selected.ref,started);
+    return started;
+   }
    watch(selected.ref,result);
    return save(selected,result);
   }
   fields(args,['resource_id']);await selected.register();
-  const result=await selected.call('list',{workspace_id,project_id});
+  const result=await selected.call('list',{workspace_id});
+  // Read-only resource inventory remains available to a chat with a terminal/command lease.
+  // A historical receipt can be opened separately under its original execution scope.
   const setups=[];
   for(const value of result.setups){
+   if(value.workspace_id!==workspace_id)continue;
    const current=receipt(value,selected);
+   const owned=await ownsResourceSetup(selected,scope,current);
+   const tool={id:current.manifest.id,name:current.manifest.name,version:current.manifest.version,
+    ...current.status==='active'?{engine:'private.'+current.manifest.id,
+     target:Object.fromEntries(['cluster_id','environment_id','queue_target_id','queue','scheduler'].filter(key=>current.target[key]!==undefined).map(key=>[key,current.target[key]])),
+     verification:{scope:'minimal_scheduler_test',status:current.test?.status??'unknown'},
+     parameters: Object.fromEntries(Object.entries(current.manifest.parameter_specs??current.manifest.parameters??{}).map(([name,entry])=>
+      [name,typeof entry==='object'&&entry?{type:entry.type,required:entry.required}:{type:typeof entry,required:false}]))}:{} ,
+    ...current.status==='active'||owned?{inputs:current.manifest.inputs,outputs:current.manifest.outputs}:{}};
+   const summary={resource_id:current.resource_id,status:current.status,stage:current.stage,tool};
+   if(!owned){setups.push(summary);continue;}
    watch(selected.ref,current);
    const row=await save(selected,current);
-   setups.push({id:row.id,resource_id:row.resource_id,route:row.route,status:row.status,stage:row.stage,target:row.target,test:row.test,skill:row.skill,
-    tool:{id:row.manifest.id,name:row.manifest.name,version:row.manifest.version,inputs:row.manifest.inputs,outputs:row.manifest.outputs},
-    activation_id:row.activation_id});
+   setups.push({...summary,id:row.id,revision:row.revision,plan_sha256:row.plan_sha256,route:row.route,target:row.target,
+    test:row.test,skill:row.skill,activation_id:row.activation_id});
   }
-  return {...result,setups};
+  const targets=publicToolTargets(await resourceToolTargets(selected,result.schedulers??[]));
+  const installed=result.installations??[];
+  const known=new Set(installed.map(tool=>tool.activation_id));
+  const tools=[...installed,...setups.filter(row=>row.status==='active'&&!known.has(row.activation_id)&&
+   !installed.some(tool=>tool.id===row.tool.id&&tool.version===row.tool.version)).map(row=>row.tool)];
+  return {resource_id:args.resource_id,workfile_root:result.workfile_root,setups,targets,schedulers:result.schedulers,
+   tools};
  }
 
  return {controller,tools:()=>definitions,owns:name=>names.has(name),call,resolveSkills:(scope,id)=>resources.resolveSkillLibrary(scope,id),recordUserTurn,

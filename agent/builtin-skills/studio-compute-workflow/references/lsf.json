@@ -29,7 +29,7 @@
       "以实际LSF bsub/bjobs/bqueues接口和核查过的提交模板为准。",
       "IBM中英文bsub页面获取失败须保留状态，使用可核查官方支持文档与实际命令输出。",
       "排队/断线不自动判失败，按真实job id恢复观测，未知不重提。",
-      "此版本确认的流程固定原队列和资源。派发时复核当前授权、环境、硬限额和已审阅的付费条件。其他队列授权或排序变化可以继续使用仍获准的原队列。",
+      "流程确认后固定所选队列和请求资源。按会话委托使用付费队列，依据单价、计费资源量和同类任务耗时估价。用户明确不计价格时可按站点默认时限提交。",
       "提交回执缺失或损坏时，按原运行和提交尝试核对队列及退出证据。作业号或状态互相矛盾时保留原作业号和待核对状态，沿同一次提交继续核对。",
       "手动单次核对以本次请求的回执判断是否已观测。并发查询更新的状态归当前快照，已核实的持久终态可直接读取。"
     ],
@@ -38,7 +38,7 @@
       "Preserve explicit SSH username and profile; never infer the local Windows username for a remote connection.",
       "PEND/RUN/DONE/EXIT and exit/output evidence are distinct; preserve unknown on unreachable scheduler.",
       "Never embed credentials/endpoints into published skills/tutorials.",
-      "A Roadmap confirmed with this version pins its queue and resources. Dispatch rechecks current authorization, environment, hard limits and reviewed paid terms. Changes to other queue grants or order can proceed when the pinned queue remains authorized.",
+      "A confirmed workflow pins its queue and resources. Estimate authorized paid submissions from the unit rate, billable allocation and typical runtime. An explicit price waiver may use the normal scheduler time policy.",
       "If a submission receipt is missing or damaged, reconcile the original run and attempt against the scheduler and exit evidence. When identities or states conflict, retain the original job ID and leave the observation unresolved while reconciling the same attempt.",
       "Use the manual observation receipt to establish whether that request verified the job. A concurrent check updates the current snapshot. A verified terminal state in persistent records remains available."
     ]
@@ -52,87 +52,71 @@
   "source_receipt": {
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
-    "observed_at": "2026-12-03T18:59:54.232Z",
-    "rule_input_sha256": "be667f33e53ab556fe0a17a833c3f2fbfc270b109bc1a7de7068fc460527124f",
+    "observed_at": "2026-12-05T18:40:21.291Z",
+    "rule_input_sha256": "9e749251b7223ea038324d33186fb7c4e6cf332a438c8c212bbd9dd10c35fd66",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "32292b6f94558b87cd44843cf1e5a279d0c1de232756479f31a5109ca933863f",
-        "bytes": 111240,
+        "sha256": "218b9285c80b34b6ee992488b8b1ee2ff3d9f8e2469b42322a7feab32b822eb1",
+        "bytes": 119586,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
           [
-            274,
-            305
+            218,
+            225
           ],
           [
-            308,
-            350
+            288,
+            295
           ],
           [
-            454,
-            495
+            419,
+            426
           ],
           [
-            639,
-            743
+            499,
+            506
           ],
           [
-            808,
-            849
+            539,
+            546
           ],
           [
-            1000,
-            1025
+            744,
+            751
           ],
           [
-            1060,
-            1068
+            1051,
+            1058
           ],
           [
-            1131,
-            1154
+            1271,
+            1278
           ],
           [
-            1181,
-            1215
+            1323,
+            1330
           ],
           [
-            1231,
-            1291
+            1384,
+            1391
           ],
           [
-            1292,
-            1446
+            1540,
+            1547
           ],
           [
-            1448,
-            1526
+            1622,
+            1629
           ],
           [
-            1528,
-            1592
-          ],
-          [
-            1594,
-            1606
-          ],
-          [
-            1608,
-            1721
-          ],
-          [
-            1723,
-            1769
-          ],
-          [
-            1796,
-            1824
+            1712,
+            1719
           ]
         ],
-        "read_scope": "Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes exact project/key draft replay, the private-source copy gate, the request-owned poll token, the locked observation result, byte-paged log retrieval, and hash-verified collection recovery before atomic publication. Saved input and collected result previews verify the recorded size and digest in a single file observation.",
+        "read_scope": "Reviewed registered queue limits, optional wall time, task-owned preparation and submission, compute-node preflight, scientific status, original job reconciliation and collection.",
         "observed_on": "2026-12-04"
       },
       {
@@ -142,7 +126,12 @@
         "bytes": 1150,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "shared_local_and_cluster_log_decoding",
-        "line_ranges": [[6, 24]],
+        "line_ranges": [
+          [
+            6,
+            24
+          ]
+        ],
         "read_scope": "Byte offset and incomplete UTF-8 handling for active and terminal jobs, and bounded reads of the known file inside the original job directory.",
         "observed_on": "2026-12-03"
       },
@@ -165,37 +154,37 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/workspace/roadmap_cluster.py",
-        "sha256": "7df06906eb8b4a2daef2263eae9d60a3c8e58551d3bc90dd799b6222cb4fda51",
-        "bytes": 12333,
+        "sha256": "d8bd7376d3335093acff0c7934ad59e7f5037d0fcb42c706d69620f6f2ba98bb",
+        "bytes": 12587,
         "observed_source": "development working tree, identified by whole-file SHA-256",
         "role": "confirmed_roadmap_scheduler_target",
         "line_ranges": [
           [
-            11,
-            15
-          ],
-          [
             18,
-            38
+            25
           ],
           [
-            41,
-            64
+            42,
+            49
           ],
           [
-            73,
-            99
+            53,
+            60
           ],
           [
-            116,
-            146
+            74,
+            81
           ],
           [
-            149,
-            205
+            117,
+            124
+          ],
+          [
+            150,
+            157
           ]
         ],
-        "read_scope": "Reviewed the missing-tools result carrying verified steps, original scheduler allocation, submission authorization and reconciliation of the original run.",
+        "read_scope": "Reviewed shared tool installation selection, queue and environment checks, original run ownership and per-step dispatch.",
         "observed_on": "2026-12-01"
       },
       {

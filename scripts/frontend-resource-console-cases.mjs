@@ -414,9 +414,6 @@ export async function frontendResourceConsoleCases({check,out}) {
     const console=page.getByTestId('compute-resource-console'),detail=page.getByTestId('compute-console-detail'),edge=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
     await page.locator('nav [data-testid="navigate-compute-resources"]:visible').click();
     await detail.getByRole('heading',{name:'材料中心',exact:true}).waitFor();
-    const disclosure=detail.locator('summary').filter({hasText:'项目的 SSH 终端授权'});
-    await edge('ops.resources.detail','ops.resources.project','项目的 SSH 终端授权',async()=>{await disclosure.click();await detail.getByRole('combobox',{name:'计算项目'}).selectOption('fixture-project');});
-    await edge('ops.resources.project','ops.resources.detail','折叠',()=>disclosure.click());
     const channel=detail.locator('li').filter({hasText:'材料结构分析'});
     await page.evaluate(()=>{const previous=window.studio.invoke;window.studio.invoke=async(method,data)=>{
       if(method==='compute.console.release')await new Promise(resolve=>window.__test.completeRelease=resolve);
@@ -630,13 +627,7 @@ export async function frontendResourceConsoleCases({check,out}) {
     await showServiceWithTerminal('restore');
     await serviceLease.getByText('释放中',{exact:true}).waitFor();
 
-    await detail.getByText('项目的 SSH 终端授权',{exact:true}).click();
-    await captureState(page,'ops.resources.project','SSH 终端按项目的授权设置');
-    await detail.getByRole('combobox',{name:'计算项目'}).selectOption('fixture-project');
-    await detail.getByRole('button',{name:'禁止终端',exact:true}).click();
-    await detail.getByText('项目已明确禁止',{exact:true}).waitFor();
-    await detail.getByRole('button',{name:'允许终端',exact:true}).click();
-    await detail.getByText('项目已明确允许',{exact:true}).waitFor();
+    assert.equal(await detail.getByRole('combobox',{name:'计算项目'}).count(),0);
 
     const original=detail.locator('li').filter({hasText:'材料结构分析'});
     await original.getByRole('button',{name:'释放',exact:true}).click();
@@ -720,8 +711,6 @@ export async function frontendResourceConsoleCases({check,out}) {
     await page.waitForFunction(()=>window.__test.consoleCalls.some(row=>row.method==='conversation.select'&&row.data.id==='kimi:kimi-thread'));
     const writes=await page.evaluate(()=>window.__test.consoleCalls.filter(row=>['compute.console.release','compute.console.disconnectSsh','compute.console.projectAccess','compute.console.attachLocal','compute.console.detachLocal','compute.resourceWorkspace.preview','compute.resourceWorkspace.confirm','compute.managed.publish','compute.managed.configureService','conversation.select'].includes(row.method)));
     assert.deepEqual(writes,[
-      {method:'compute.console.projectAccess',data:{profileId:'profile-a',profileVersion:2,connectionId:'connection-a',projectId:'fixture-project',allowed:false}},
-      {method:'compute.console.projectAccess',data:{profileId:'profile-a',profileVersion:2,connectionId:'connection-a',projectId:'fixture-project',allowed:true}},
       {method:'compute.console.release',data:{resourceId:'ssh:profile-a',connectionId:'connection-a',source:'managed',leaseId:'lease-a',provider:'codex',threadId:'codex-thread'}},
       {method:'compute.console.detachLocal',data:{profileId:'profile-local',profileVersion:3,generation:'wsl-generation',foregroundEpoch:null}},
       {method:'compute.console.attachLocal',data:{profileId:'profile-local',profileVersion:3}},

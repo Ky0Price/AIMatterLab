@@ -21,7 +21,7 @@ export function stepEvidence(result:RoadmapMissingTools|RoadmapPreview,history:R
    if(run&&actual&&(interrupted.includes(actual.status)||interrupted.includes(actual.run_status||''))){
     rows[step.id]={status:'unchecked',reason:actual.reason||'请核对原执行回执。',receipt:run.id};
    }else{
-    rows[step.id]={status:'ready',receipt:result.snapshot_sha256,activation:step.entry?.kind==='resource_tool'?step.entry.activation_id:undefined};
+    rows[step.id]={status:'ready',receipt:result.snapshot_sha256,activation:step.entry?.kind==='resource_tool'&&step.entry.tested_here===true?step.entry.activation_id:undefined};
    }
   }
   return rows;

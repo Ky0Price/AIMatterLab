@@ -57,7 +57,7 @@ export default function SetupAssistant({info,page,settings,localConnected,resour
     assets:{icon:Box,title:say('导入结构','Import a structure'),body:say('在「数据资产」导入结构文件或用 ASE 创建晶胞。以左侧的铜为例，先核对元素、晶格和周期边界。','In Data assets, import a structure or create a cell with ASE. For copper, check the element, lattice and periodic boundaries.')},
     'tour-goal':{icon:MessageSquare,title:say('描述目标','Describe your goal'),body:say('在普通对话中描述想观察的量。准备生成流程时开启「任务规划」，例如询问怎样得到铜的轨迹和温度随时间的变化。','Discuss what you want to measure. Enable task planning when ready to build a workflow, for example to obtain a copper trajectory and a temperature time series.')},
     'review-workflow':{icon:GitBranch,title:say('核对流程','Review the workflow'),body:say('在流程图中点开结构、势模型和 MD 节点，核对输入文件、温度、步长与输出频率。','Open the structure, potential and MD nodes. Check the input files, temperature, time step and output interval.')},
-    'preview-deployment':{icon:SlidersHorizontal,title:say('预览部署','Preview deployment'),body:say('在部署页选择计算项目和已登记的环境，预览工作目录、资源和实际命令。准备就绪后由你选择执行。','Choose a project and registered environment. Review the directory, resources and commands, then decide when to execute.')},
+    'preview-deployment':{icon:SlidersHorizontal,title:say('预览部署','Preview deployment'),body:say('在部署页选择已登记的计算环境，预览工作目录、资源和实际命令。准备就绪后由你选择执行。','Choose a registered compute environment for this conversation. Review the directory, resources and commands, then decide when to execute.')},
     runs:{icon:Layers3,title:say('查看结果','Inspect the results'),body:say('在「运行记录」打开实际任务，查看状态、日志、轨迹与结果文件。','Open the job in Run history to inspect its status, logs, trajectory and result files.')}
   };
   async function act(operation:()=>Promise<void>) {

@@ -131,13 +131,13 @@ export async function environmentScenarios(check) {
       window.studio.invoke=async(method,data)=>{
         if(method==='tools.packages.list')return registered?[{...record,name:record.manifest.name}]:[];
         if(method==='tools.configurations.list')return [];
-        if(method==='tools.configurations.context')return {provider:'codex',providers:[],hasConversation:false};
+        if(method==='tools.configurations.context')return {provider:'codex',providers:[],hasConversation:true,owner_key:'fixture-chat'};
         if(method==='tools.packages.choose')return {package_root:record.package_root};
         if(method==='tools.packages.inspect')return record;
         if(method==='tools.packages.register'){registered=true;return record;}
         if(method==='worker.request'&&data.target==='/api/projects')return [{id:'project-A',name:'示例工程',policy:{engines:['installation.check'],gpus:[0],max_seconds:30,max_concurrent:1,input_roots:['/fixture/input'],environments:['environment-A']}}];
         if(method==='worker.request'&&data.target==='/api/environments')return [{id:'environment-A',name:'示例 CPU 环境',executables:{python:'/fixture/python'}}];
-        if(method==='tools.configurations.plan')return configuration;
+        if(method==='tools.configurations.plan'){if('project_id' in data)throw Error('Unexpected separate project selection');return configuration;}
         if(method==='tools.configurations.read')return {...configuration,status:'planned',guidance_resources:[],reason:'尚未执行安装及测试。'};
         throw Error('Unexpected package operation: '+method);
       };
@@ -148,7 +148,7 @@ export async function environmentScenarios(check) {
     await edge('app.packages','app.pkgInspect','选择并检查工具包',async()=>{await panel.getByTestId('tool-package-choose').click();await button('登记此工具包').waitFor();});
     await edge('app.pkgInspect','app.packages','登记此工具包 / 更新为此版本 / 仅更新包位置',async()=>{await button('登记此工具包').click();await panel.getByTestId('tool-package-record').waitFor();});
     await edge('app.packages','app.pkgTarget','配置此版本',async()=>{await panel.getByTestId('tool-configuration-start').click();await panel.getByTestId('tool-configuration-target').waitFor();});
-    await panel.getByLabel('工具配置环境').selectOption('environment-A');await panel.getByLabel('工具配置项目').selectOption('project-A');
+    await panel.getByLabel('工具配置环境').selectOption('environment-A');assert.equal(await panel.getByLabel('工具配置项目').count(),0);
     await edge('app.pkgTarget','app.pkgPlan','生成配置计划',async()=>{await panel.getByTestId('tool-configuration-plan').click();await panel.getByTestId('tool-configuration-result').waitFor();});
     await edge('app.pkgPlan','app.pkgSkill','生成执行技能并封存前置指导 / 查看执行技能与指导范围',async()=>{await button('查看执行技能与指导范围').click();await panel.getByTestId('tool-execution-skill').waitFor();});
     assert.equal(await panel.getByTestId('tool-execution-bind').isDisabled(),true);

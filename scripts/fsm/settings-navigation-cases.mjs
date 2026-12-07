@@ -3,7 +3,7 @@ import {exerciseFault} from './fault-condition.mjs';
 import {captureTransition,registerNativeCapture} from './capture.mjs';
 
 const pages={appearance:'外观',layout:'工作区布局',language:'语言',agent:'Agent',connections:'计算连接',
- permissions:'计算权限',science:'科学资源与技能',data:'数据源',updates:'软件更新',customization:'自定义按钮'};
+ science:'科学资源与技能',data:'数据源',updates:'软件更新',customization:'自定义按钮'};
 const state=key=>key==='customization'?'app.customSettings':'app.settings.'+key;
 
 async function openSettings(page){
@@ -23,7 +23,7 @@ async function select(dialog,key){
 export async function settingsNavigationCases({check}){
  await check('fault-app-save-each-settings-section',async page=>{
   const dialog=await openSettings(page),save=dialog.getByRole('button',{name:'保存设置',exact:true});
-  const sections={appearance:'c-34d6e804d27666ea4e',layout:'c-1a3da7073f8dc10fc1',language:'c-234ce578561d4946ff',agent:'c-6b39c4ca58380f61be',connections:'c-047b5264fe4c7396d6',permissions:'c-ae9f26800f6d71293d',science:'c-373b1847c5b2340620',data:'c-230f3d12dbda021619',updates:'c-287824a478dca973aa'};
+  const sections={appearance:'c-34d6e804d27666ea4e',layout:'c-1a3da7073f8dc10fc1',language:'c-234ce578561d4946ff',agent:'c-6b39c4ca58380f61be',connections:'c-047b5264fe4c7396d6',science:'c-373b1847c5b2340620',data:'c-230f3d12dbda021619',updates:'c-287824a478dca973aa'};
   let writes=0;
   for(const [key,id] of Object.entries(sections)){
    await select(dialog,key);

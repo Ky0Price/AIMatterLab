@@ -1,3 +1,4 @@
+import {selectFixtureConversation} from './fixtures/frontend-conversation.mjs';
 import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -295,6 +296,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
    ['哈密顿量重构','hotham.export','hotham-input.yaml'],
    ['能带与 DOS','hotham.diagonalize','diagonal.py'],
   ];
+  await selectFixtureConversation(page);
   await page.evaluate(engines=>{
    window.__test.workerStatus={status:'connected',checkedAt:1};
    window.__test.project.policy.engines=engines;
@@ -307,9 +309,6 @@ export async function frontendWorkflowExperienceCases({check,out}){
   await computeGroup.getByTestId('open-tool-hamiltonian').click();
   const detail = page.locator('.tool-page');
   await detail.getByRole('heading',{name:'机器学习哈密顿量',exact:true}).waitFor();
-  assert.equal(await detail.getByRole('button',{name:'数据集生成',exact:true}).isDisabled(),true);
-  await page.getByTestId('open-project-selector').click();
-  await page.getByRole('dialog',{name:'计算项目',exact:true}).getByRole('button',{name:'Fixture project',exact:true}).click();
   for(const [label,engine,input] of routes){
    await detail.getByRole('button',{name:label,exact:true}).click();
    const draft=page.getByRole('dialog',{name:'高级：原生计算草稿'});

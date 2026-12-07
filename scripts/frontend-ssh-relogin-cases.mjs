@@ -338,11 +338,11 @@ export async function frontendSshReloginCases({check,out}){
  await check('ssh-relogin-experience-fresh-request-reopens-exact-terminal',async page=>{
   await page.evaluate(async()=>{
    const f=window.__test,original=window.studio.invoke,profile={id:'relogin-profile',version:1,kind:'ssh',name:'Fixture school SSH',host:'fixture.invalid',username:'fixture',port:22,ssh_client:'ssh',mode:'interactive'};
-   f.sshConnections=[];f.sshAuthenticated=false;f.sshSession=null;f.sshOpenCount=0;
+   f.sshConnections=[];f.sshAuthenticated=false;f.sshSession=null;f.sshOpenCount=0;f.sshInventoryReads=0;
    window.studio.invoke=async(method,data)=>{
     if(method==='compute.profiles.list')return {profiles:[profile],defaults:{distribution:'Ubuntu',root:'~/fixture',port:8767,ssh_client:'ssh'}};
     if(method==='compute.profiles.read')return profile;
-    if(method==='compute.sshConnection.list')return {connections:f.sshConnections};
+    if(method==='compute.sshConnection.list'){f.sshInventoryReads++;return {connections:f.sshConnections};}
     if(method==='compute.managed.snapshot')return {resources:f.sshHosted?[f.sshHosted]:[],conversations:[],sources:[]};
     if(method==='compute.resourceWorkspace.preview'){
      f.calls.push({method,data});const root=data.directory||'/home/fixture/AIMatterLab';
@@ -394,7 +394,19 @@ export async function frontendSshReloginCases({check,out}){
   });
   await page.getByTestId('new-conversation').click();await page.locator('.composer textarea').fill('Preserve these unsent school connection instructions');
   const openSaved=async name=>{await page.getByTestId('unified-compute-entry').click();await page.getByTestId('saved-compute-profile').getByRole('button',{name,exact:true}).click();};
-  await openSaved('恢复 SSH 连接');await page.getByTestId('ssh-login-retry').waitFor();await page.getByTestId('ssh-diagnostic-toggle').click();assert.equal(await page.getByTestId('ssh-error-code').innerText(),'terminal_start_failed');await page.getByTestId('ssh-login-retry').click();await page.waitForFunction(()=>typeof window.__test.finishSshOpen==='function');assert.equal(await page.getByTestId('ssh-login-error').count(),0);assert.equal(await page.getByTestId('ssh-login-progress').count(),0);
+  await openSaved('恢复 SSH 连接');
+  const retry=page.getByTestId('ssh-login-retry'),code=page.getByTestId('ssh-error-code');
+  await retry.waitFor();
+  await page.getByTestId('ssh-diagnostic-toggle').click();
+  assert.equal(await code.innerText(),'terminal_start_failed');
+  const detailsOpened=await page.evaluate(()=>({reads:window.__test.sshInventoryReads,time:performance.now()}));
+  await page.waitForFunction(start=>window.__test.sshInventoryReads>=start.reads+2&&performance.now()-start.time>=4000,detailsOpened,{timeout:10000});
+  assert.equal(await code.isVisible(),true,'Terminal error details remain readable across inventory refreshes');
+  assert.equal(await page.evaluate(()=>window.__test.sshOpenCount),1,'Inspection preserves the original login attempt');
+  await retry.click();
+  await page.waitForFunction(()=>typeof window.__test.finishSshOpen==='function');
+  assert.equal(await page.getByTestId('ssh-login-error').count(),0);
+  assert.equal(await page.getByTestId('ssh-login-progress').count(),0);
   await page.evaluate(()=>window.__test.finishSshOpen());await page.getByTestId('ssh-login-progress').getByText('请在原终端完成密码或验证码输入。',{exact:true}).waitFor();await page.getByRole('region',{name:'SSH 登录终端',exact:true}).locator('.xterm').waitFor();assert.equal(await page.getByTestId('ssh-login-error').count(),0);await page.screenshot({path:path.join(out,'ssh-relogin-fresh-authentication.png')});
   await page.evaluate(()=>window.__test.sshAuthenticated=true);await page.getByTestId('ssh-publish-resource').waitFor();await page.getByRole('region',{name:'SSH 终端',exact:true}).locator('.xterm').waitFor();assert.equal(await page.locator('.composer textarea').inputValue(),'Preserve these unsent school connection instructions');
   await page.getByTestId('ssh-publish-resource').click();

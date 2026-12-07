@@ -1,3 +1,4 @@
+import {selectFixtureConversation} from './fixtures/frontend-conversation.mjs';
 import {captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
@@ -30,7 +31,7 @@ async function shownFocus(page) {
   });
 }
 
-export async function frontendCompletionCases({check, connectWorker, openProjectManagement, out}) {
+export async function frontendCompletionCases({check, connectWorker, out}) {
   await check('experience-completion-settings-toast-pause-and-expiry', async page => {
     await page.setViewportSize({width:1024,height:768});
     await page.emulateMedia({reducedMotion:'reduce'});
@@ -74,11 +75,10 @@ export async function frontendCompletionCases({check, connectWorker, openProject
   });
 
   await check('experience-completion-json-field-and-single-primary', async page => {
+    await selectFixtureConversation(page);
     await page.evaluate(() => window.renderTest('App'));
     await connectWorker(page);
     await page.waitForFunction(() => window.__test.calls.some(call => call.data?.target === '/api/projects'));
-    await openProjectManagement(page);
-    await page.getByRole('button',{name:'Fixture project',exact:true}).click();
     await page.locator('.home-disclosure > summary').filter({hasText:'记录统计与高级入口'}).click();
     await page.getByRole('button',{name:'高级：原生计算草稿',exact:true}).click();
     const draft = page.getByRole('dialog',{name:'高级：原生计算草稿'});

@@ -13,9 +13,10 @@ const within=(paths,root,file)=>{
 /** The catalog and installed root are owned by the current desktop profile. */
 export function createUserPermissions({catalog,desktopRoot,changed=()=>{},now=Date.now}){
  const normalized=file=>process.platform==='win32'?path.normalize(file).toLowerCase():path.normalize(file);
- const root=normalized(desktopRoot);
+ const root=()=>normalized(typeof desktopRoot==='function'?desktopRoot():desktopRoot);
+ const inDesktopWorkspace=file=>typeof file==='string'&&path.isAbsolute(file)&&within(path,root(),normalized(file));
  function desktopKey(action,file){
-  return createHash('sha256').update(JSON.stringify([root,action,normalized(file)])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([root(),action,normalized(file)])).digest('hex');
  }
  function history(scope){return catalog.get(kind,owner(scope))||{receipts:[],desktopReads:{}};}
  function record(scope,{id,operation,resource,paths=[],desktopRead}){
@@ -31,7 +32,17 @@ export function createUserPermissions({catalog,desktopRoot,changed=()=>{},now=Da
   changed({provider:scope.provider,threadId:scope.threadId});
  }
  return {
-  desktop(action,file){return actions.has(action)&&within(path,root,normalized(file));},
+  inDesktopWorkspace,
+  desktop(action,file){return actions.has(action)&&typeof file==='string'&&path.isAbsolute(file)&&(action==='read'||inDesktopWorkspace(file));},
+  approvalPreference(scope){return scope?.threadId?history(scope).preference:null;},
+  saveApprovalPreference(scope,preference){
+   catalog.transaction(()=>{
+    const stored=history(scope);
+    stored.preference={...preference,revision:(stored.preference?.revision??0)+1};
+    catalog.put(kind,owner(scope),stored);
+   });
+   changed({provider:scope.provider,threadId:scope.threadId});
+  },
   compute(action,workspace,file){return actions.has(action)&&typeof file==='string'&&(action==='read'?(path.posix.isAbsolute(file)||file==='~'||file.startsWith('~/')):within(path.posix,workspace,file));},
   allowsDesktopRead(scope,action,file){return Object.hasOwn(history(scope).desktopReads,desktopKey(action,file));},
   record,

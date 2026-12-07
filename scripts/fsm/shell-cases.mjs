@@ -144,10 +144,7 @@ export async function shellFsmCases({check,out}){
     const account=p.getByTestId('account-center');
     await go(p,'app.home','app.account','账号与 API',await entry('open-accounts'),()=>account.waitFor(),'直接打开服务商账号配置。');
     await p.keyboard.press('Escape');await account.waitFor({state:'hidden'});
-    await go(p,'app.home','app.projNew','新建计算项目',await entry('home-new-project'),
-      ()=>p.getByTestId('project-authorization').waitFor(),'服务在线时，直接打开独立计算项目的授权表单。');
-    await p.keyboard.press('Escape');await p.getByTestId('project-management').waitFor();
-    await p.keyboard.press('Escape');await p.getByTestId('project-management').waitFor({state:'hidden'});
+    assert.equal(await p.getByTestId('home-new-project').count(),0);
     await go(p,'app.home','ops.environments','计算环境',await entry('home-environments'),
       ()=>p.getByTestId('compute-environments').waitFor(),'直接打开已登记的计算环境。');
     await p.getByTestId('navigate-home').filter({visible:true}).click();await home.waitFor();
@@ -172,20 +169,6 @@ export async function shellFsmCases({check,out}){
     const unexpected=calls.filter(c=>['compute.profiles.save','compute.connection.connect','worker.connect','task.execute','terminal.start'].includes(c.method)||
       c.method==='worker.request'&&c.data?.method==='POST'&&c.data.target!=='/api/runtime-guide'||c.method==='agent.rpc'&&c.data?.method==='turn/start');
     assert.deepEqual(unexpected.map(c=>[c.method,c.data?.target||c.data?.method]),[],'opening setup destinations only performs reads');
-  });
-  await check('fsm-shell-project-forms-and-return',async p=>{
-    await shell(p);
-    await p.evaluate(()=>window.studio.invoke('worker.connect'));
-    await p.waitForFunction(()=>window.__test.calls.some(c=>c.data?.target==='/api/projects'));
-    const openProjects=()=>p.getByTestId('open-project-selector').click();
-    await openProjects();
-    const projects=p.getByTestId('project-management');
-    const fresh=p.getByRole('dialog',{name:'新建计算项目',exact:true});
-    await go(p,'app.projects','app.projNew','新建计算项目',projects.getByTestId('new-project'),()=>fresh.getByTestId('project-authorization').waitFor(),'从项目列表打开新表单。');
-    await go(p,'app.projNew','app.projects','取消',fresh.getByRole('button',{name:'取消',exact:true}),()=>projects.waitFor(),'取消新建，回到项目列表。');
-    const editor=p.getByRole('dialog',{name:'计算权限设置',exact:true});
-    await go(p,'app.projects','app.projEdit','计算权限设置',projects.getByRole('button',{name:'计算权限设置 · Fixture project',exact:true}),()=>editor.getByTestId('project-authorization').waitFor(),'进入已有项目的权限表单。');
-    await captureTransition(p,{from:'app.projEdit',to:'app.return',button:'关闭 / Esc',description:'从首页进入的项目编辑器关闭后恢复首页。历史返回点随调用入口而变化。',action:async()=>{await editor.press('Escape');await editor.waitFor({state:'hidden'});await p.locator('.home-page').waitFor();}});
   });
   await check('fsm-shell-command-help-and-image',async p=>{
     await shell(p);
@@ -258,9 +241,9 @@ export async function shellFsmCases({check,out}){
     const layout=p.locator('.workspace-layout-menu > summary');
     await go(p,'app.shell','app.layout','布局',layout,()=>p.getByTestId('priority-chat').waitFor(),'展开布局菜单。');
     await captureTransition(p,{from:'app.layout',to:'app.shell',button:'Escape',description:'按 Esc，确认菜单关闭且焦点回到布局控件。',action:async()=>{await layout.press('Escape');await p.getByTestId('priority-chat').waitFor({state:'hidden'});assert(await layout.evaluate(el=>el===document.activeElement));}});
-    for(const [label,id,name] of [['选择计算项目','app.projects','计算项目'],['账号与 API','app.account','账号与 API'],['设置','app.settings','工作台设置'],['软件更新','app.updates','软件更新']]){
+    for(const [label,id,name] of [['账号与 API','app.account','账号与 API'],['设置','app.settings','工作台设置'],['软件更新','app.updates','软件更新']]){
       const dialog=p.getByRole('dialog',{name,exact:true});
-      const control=label==='选择计算项目'?p.getByTestId('open-project-selector'):p.getByRole('button',{name:label,exact:true}).filter({visible:true}).first();
+      const control=p.getByRole('button',{name:label,exact:true}).filter({visible:true}).first();
       await go(p,'app.shell',id,label,control,()=>dialog.waitFor(),'打开「'+name+'」并识别弹窗标题。');
       await dialog.press('Escape');await dialog.waitFor({state:'hidden'});
     }

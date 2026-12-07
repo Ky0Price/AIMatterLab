@@ -284,7 +284,7 @@ export const workflowEnglish: Readonly<Record<string, string>> = {
   "托管输出（只读）": "Managed outputs (read only)",
   "工作区记录（只读）": "Workspace records (read only)",
   "历史设置（只读）": "Legacy settings (read only)",
-  "选择已授权项目资产": "Choose an authorized project asset",
+  "选择当前工作区的资产": "Choose an asset from this workspace",
   "已保存引用": "Saved reference",
   "只列出实际授权资产。已有快照引用由后端重新核对；此处不会扩大文件权限。": "Only authorized assets are listed. Existing snapshot references are checked by the worker. This does not expand file access.",
   "文件来源与保存指纹": "File source and saved fingerprint",

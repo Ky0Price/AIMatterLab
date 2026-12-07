@@ -7,6 +7,7 @@ import test from 'node:test';
 import {ProjectSkills} from '../../agent/skills/project-skills.mjs';
 import {inspectDesktopSource,transferRelease} from '../../backend/main/compute/resource-release-transfer.mjs';
 import {createResourceToolController} from '../../backend/main/compute/resource-tools.mjs';
+import {toolFailure} from '../../agent/tools/tool-failure.mjs';
 import {validateProjectSpec} from '../../contracts/compute/project-policy.mjs';
 import {createProjectPolicyEditor} from '../../frontend/features/compute/project-policy-edit.mjs';
 
@@ -25,7 +26,7 @@ test('a selected delivery only creates a reviewed draft on an acquired resource 
  }});
  f.api.recordUserTurn({provider:'codex',method:'turn/start',projectId:'project1',params:{threadId:'setup-chat',
   input:[{type:'text',text:'Configure the selected portable tool on the first resource.'}]}});
- const args={resource_id:'ssh:first',route:'custom',cluster_id:'cluster',environment_id:'env',
+ const args={resource_id:'ssh:first',route:'custom',cluster_id:'cluster',environment_id:'cluster:cluster',
   selected_definition:{package_ref:'advertised-in-this-turn',function_id:'extract',test_case_id:'small'},
   manifest:{id:'fixture',version:'1',source:{kind:'installed',executable:'/opt/first/run.py',sha256:entrypoint},
    interpreter:'python',argv:['{output:output}'],inputs:{},outputs:{output:{filename:'result.json',format:'json'}},
@@ -59,7 +60,7 @@ test('plan_resource_tool_setup propagates declared parameter_specs and enforces 
  const f=await fixture(t,{ownedResources:['ssh:first'],async resolveSelectedDefinition(){return {record,check(){}};}});
  f.api.recordUserTurn({provider:'codex',method:'turn/start',projectId:'project1',params:{threadId:'setup-chat',
   input:[{type:'text',text:'Configure multi-function package on the first resource.'}]}});
- const base={resource_id:'ssh:first',route:'fresh',cluster_id:'cluster',environment_id:'env',
+ const base={resource_id:'ssh:first',route:'fresh',cluster_id:'cluster',environment_id:'cluster:cluster',
   selected_definition:{package_ref:'turn-ref',function_id:'calc.a',test_case_id:'case-a'},
   manifest:{id:'multi--calc-a',name:'Multi A',version:'1',source:{kind:'git',url:'https://github.com/example/multi.git',commit,executable:'a.py'},
    interpreter:'python',argv:['{param:steps}','{param:temp}','{output:output}'],inputs:{},outputs:{output:{filename:'out.json',format:'json'}},
@@ -73,12 +74,12 @@ test('plan_resource_tool_setup propagates declared parameter_specs and enforces 
 });
 
 async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>null,developerCompute,reportedHome,discover=()=>[],
- resolveSelectedDefinition,ownedResources,requestApproval}={}){
+ resolveSelectedDefinition,ownedResources,requestApproval,resolveLease,schedulerProfile,startError}={}){
  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'aimlab-resource-tools-'));
  t.after(()=>fs.rm(temp,{recursive:true,force:true}));
  const scope={provider:'codex',threadId:'setup-chat',projectId:'project1',checkCurrent:()=>true};
  const skills=new ProjectSkills({root:path.join(temp,'skills'),current:()=>scope});
- const rows=[],calls=[],events=[],timers=[];
+ const rows=[],calls=[],events=[],timers=[],projects=new Map();
  const registry=['first','second'].map((name,index)=>({
   resourceId:String(index+1).repeat(64),workspaceId:String(index+3).repeat(64),profileId:name,account:'same-name',
   root:'/opt/'+name,hostIdentity:{hostname:name,uid:1000,machineId:name}
@@ -89,7 +90,7 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
  const resources={
   snapshot:()=>views,
   capture:()=>({resources:ownedResources?views.filter(row=>ownedResources.includes(row.resourceId)):views,assertCurrent(){}}),
-  async resolveLease(_scope,id){if(!views.find(row=>row.resourceId===id))throw Error('unknown lease');},
+  async resolveLease(scope,id,access,operation){if(!views.find(row=>row.resourceId===id))throw Error('unknown lease');return resolveLease?.(scope,id,access,operation);},
   async resolveSkillLibrary(scope,id){
    const index=views.findIndex(row=>row.resourceId===id);
    if(index<0)throw Error('unknown lease');
@@ -97,30 +98,37 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
   },
   listSources:()=>registry.map((registration,index)=>({
    profileId:registration.profileId,kind:'ssh',id:'service-'+index,generation:'generation-'+index,
-   health:{hostIdentity:registration.hostIdentity,resource_tool_schema:1,resource_tool_definition_schema:1},
+   binding:{kind:'ssh',root:'/worker-'+index},health:{hostIdentity:registration.hostIdentity,resource_tool_schema:1,resource_tool_definition_schema:1,resource_tool_conversation_inputs_schema:1},
    async request(method,route,data,options){
     options.beforeDispatch?.();
     calls.push({method,route,data});
-    const match=rows.find(row=>row.id===data.setup_id&&row.resource_id===data.resource_id);
+    const match=data&&rows.find(row=>row.id===data.setup_id&&row.resource_id===data.resource_id);
     if(route==='/api/resource-workspace/register')return {id:data.workspace_id,...data};
+    if(route==='/api/resource-workspace/session')return null;
+    if(route==='/api/clusters')return schedulerProfile?[structuredClone(schedulerProfile)]:[{id:'cluster',version:2,scheduler:'slurm',queue:'short',transport_kind:'ssh-service-local'}];
+    if(route==='/api/projects'&&method==='GET')return [{id:'project1',authoring_only:false}];
+    if(route==='/api/projects'){projects.set(data.id,data);return data;}
+    if(route==='/api/desktop/deployment-scope/read')return projects.get(data.project_id);
     if(route==='/api/health')return {home:reportedHome};
     if(route==='/api/resource-tools/discover'){
      if(!path.posix.isAbsolute(data.directory))throw Error('Use an absolute path on the selected SSH resource');
      return {directory:data.directory,candidates:await discover(data.directory),truncated:false};
     }
-    if(route==='/api/resource-tools/plan')return Object.assign(setup('planned',index),{manifest:data.manifest,target:{project_id:data.project_id},
+    if(route==='/api/resource-tools/plan')return Object.assign(setup('planned',index),{manifest:data.manifest,
+     target:{project_id:data.project_id,cluster_id:data.cluster_id,environment_id:data.environment_id,...data.queue_target_id?{queue_target_id:data.queue_target_id}:{},queue:'short'},
+     conversation_owner:data.conversation_owner,
      ...data.onboarding?{onboarding:data.onboarding}:{}});
-    if(route.endsWith('/list'))return {setups:rows.filter(row=>row.resource_id===data.resource_id),targets:[]};
+    if(route.endsWith('/list'))return {setups:rows.filter(row=>row.resource_id===data.resource_id),targets:[],schedulers:[{id:'cluster',scheduler:'slurm',queue:'short'}]};
     if(route.endsWith('/status')&&match)return match;
     if(route.endsWith('/skill')&&match)return expectedSkill;
-    if(route.endsWith('/start')&&match){match.status='acquiring';match.revision++;return match;}
+    if(route.endsWith('/start')&&match){match.status='acquiring';match.revision++;if(startError)throw startError;return match;}
     if(route.endsWith('/desktop-failed')&&match){match.status='needs_file';match.revision++;return match;}
     throw Error('unexpected fixture dispatch '+route);
    },
   })),
  };
  let context=1;
- const controller=createResourceToolController({resources,skills,chooseFile,withRelease,confirm,requestApproval,developerCompute,resolveSelectedDefinition,current:()=>context,
+ const controller=createResourceToolController({resources,skills,chooseFile,withRelease,confirm,requestApproval,developerCompute,resolveSelectedDefinition,current:()=>context,currentConversation:()=>scope,
   emit:value=>events.push(value),setTimer:value=>{timers.push(value);return {};},clearTimer:()=>{},
   workspaces:{
    resolveHostedResourceWorkspace:(id,{profileId,hostIdentity})=>registry.find(row=>row.profileId===profileId&&row.hostIdentity.machineId===hostIdentity.machineId&&(!id||id===row.resourceId)),
@@ -157,16 +165,143 @@ test('the agent can discover the required manifest and bounded test fields befor
  assert.deepEqual(Object.keys(smoke.properties.resources.properties),['cpus','gpus','memory_mb','qos']);
 });
 
-test('an unbound developer conversation can inspect activated tool interfaces in its selected workspace',async t=>{
+test('an acquired resource lists setup states in ordinary or developer chat without a project',async t=>{
  const developerCompute={allows:(_scope,id)=>id==='3'.repeat(64),revision:()=>0};
- const f=await fixture(t,{developerCompute});f.scope.projectId=null;
+ const f=await fixture(t,{developerCompute,ownedResources:['ssh:first','ssh:second']});f.scope.projectId=null;
  const here=f.setup('active');f.setup('active',1);
  const previous=f.setup('active');previous.workspace_id='f'.repeat(64);
  f.setup('planned');
  const inventory=await f.api.call('list_resource_tools',{resource_id:'ssh:first'},f.scope);
  assert.deepEqual(inventory.tools.map(row=>row.id),[here.manifest.id]);
+ assert.deepEqual(inventory.setups.map(row=>row.status),['active','planned']);
  assert.equal(JSON.stringify(inventory).includes('project1'),false);
- await assert.rejects(f.api.call('list_resource_tools',{resource_id:'ssh:second'},f.scope),/authorized project/);
+ assert.deepEqual((await f.api.call('list_resource_tools',{resource_id:'ssh:second'},f.scope)).setups.map(row=>row.status),['active']);
+ await assert.rejects(f.api.call('list_resource_tools',{resource_id:'ssh:third'},f.scope),/Acquire this SSH resource/);
+});
+
+test('desktop and ordinary chat discover registered targets and save under the current conversation despite a retained project ID',async t=>{
+ const actions=[];
+ const f=await fixture(t,{requestApproval:async()=>true,resolveLease(_scope,_id,action,operation){
+  actions.push([action,operation?.newExecution]);
+  if(action==='service'&&!operation?.newExecution)throw Error('managed_compute_project_grant_required');
+  return {grant:{conversationScoped:action==='service'}};
+ }});
+ const ref=f.ref(),resource_id=ref.resource_id;
+ const prior=f.setup('planned');
+ const args={resource_id,route:'custom',cluster_id:'cluster',environment_id:'cluster:cluster',
+  manifest:{id:'demo',name:'Demo',version:'1',source:{kind:'installed',executable:'/opt/first/demo'},argv:[],
+   inputs:{},outputs:{out:{filename:'out.txt',format:'text'}},test:{inputs:{},max_seconds:10}}};
+ for(const old of ['project1','draft-missing-on-this-resource']){
+  f.scope.projectId=old;
+  f.api.recordUserTurn({provider:f.scope.provider,method:'turn/start',params:{threadId:f.scope.threadId,input:[{type:'text',text:'Configure demo.'}]}});
+  const panel=await f.controller.list(ref);
+  const chat=await f.api.call('list_resource_tools',{resource_id},f.scope);
+  assert.deepEqual(panel.targets,chat.targets);
+  assert.deepEqual(chat.targets.map(target=>[target.cluster_id,target.environment_id,target.project_id]),[['cluster','cluster:cluster',undefined]]);
+  assert.equal(chat.setups.find(item=>item.tool.id===prior.manifest.id).id,undefined);
+  const native=await f.controller.plan({...args,request_id:'desktop-demo-'+old});
+  const saved=await f.api.call('plan_resource_tool_setup',args,f.scope);
+  assert.equal(native.target.project_id,saved.target.project_id);
+  assert.match(saved.target.project_id,/^workflow-scope-[a-f0-9]{48}$/);
+  await assert.rejects(f.api.call('read_resource_tool_setup',{resource_id,setup_id:saved.id},{...f.scope,threadId:'another-chat'}),/another conversation/);
+  const receipt=await f.api.call('start_resource_tool_setup',{resource_id,setup_id:saved.id,revision:saved.revision,plan_sha256:saved.plan_sha256},f.scope);
+  assert.equal(receipt.status,'acquiring');
+ }
+ assert(!f.calls.some(call=>call.method==='GET'&&call.route==='/api/projects'));
+ assert(!f.calls.some(call=>call.route.endsWith('/list')&&call.data?.project_id));
+ assert(actions.filter(([action])=>action==='service').every(([,fresh])=>fresh));
+ await assert.rejects(f.controller.plan({...args,request_id:'foreign-scope',project_id:'another-chat'}),/Invalid resource tool request/);
+ assert.equal(prior.status,'planned');
+});
+
+test('a conversation reviews and starts its exact queue test and another chat sees only tool state',async t=>{
+ let accept=false,revoked=false;
+ const approvals=[];
+ const f=await fixture(t,{requestApproval:async(_scope,op,details)=>{
+  approvals.push([op,details]);return accept;
+ },resolveLease:()=>({grant:{conversationScoped:true},policyCurrent(){if(revoked)throw Error('lease revoked');}})});
+ const {scope,api}=f;scope.projectId=null;
+ api.recordUserTurn({provider:scope.provider,method:'turn/start',params:{threadId:scope.threadId,input:[{type:'text',text:'Configure the example tool.'}]}});
+ const resource_id=f.ref().resource_id;
+ const args={resource_id,route:'custom',cluster_id:'cluster',environment_id:'cluster:cluster',manifest:{id:'demo',name:'Demo',version:'1',
+  source:{kind:'installed',executable:'/opt/first/demo'},argv:[],inputs:{},outputs:{},test:{inputs:{},max_seconds:10}}};
+ const draft=await api.call('plan_resource_tool_setup',args,scope);
+ const project=f.calls.find(row=>row.route==='/api/projects').data;
+ assert.equal(project.conversation_scope.workflow,'resource-tool');
+ assert.deepEqual(project.policy.engines,['installation.check']);
+ assert.deepEqual(project.policy.clusters,['cluster']);
+ assert.deepEqual(project.policy.input_roots,['/worker-0/projects/'+project.id+'/inputs']);
+ assert.equal((await f.controller.list(f.ref())).targets[0].project_id,undefined);
+ const original=scope.threadId;
+ scope.threadId='another-panel-owner';
+ const panel=await f.controller.list(f.ref());
+ assert.equal(panel.setups.length,0);assert.equal(panel.summaries[0].status,'planned');
+ assert.equal(panel.summaries[0].id,undefined);assert.equal(panel.summaries[0].target,undefined);
+ await assert.rejects(f.controller.status({...f.ref(),setup_id:draft.id}),/owns this tool setup/);
+ scope.threadId=original;
+ assert.equal((await api.call('list_resource_tools',{resource_id},scope)).setups[0].id,draft.id);
+ const other={...scope,threadId:'other-chat'};
+ const summary=(await api.call('list_resource_tools',{resource_id},other)).setups[0];
+ assert.equal(summary.status,'planned');assert.equal(summary.id,undefined);assert.equal(summary.target,undefined);
+ const read={resource_id,setup_id:draft.id},ref={...read,revision:draft.revision,plan_sha256:draft.plan_sha256};
+ await assert.rejects(api.call('read_resource_tool_setup',read,other),/another conversation/);
+ await assert.rejects(api.call('start_resource_tool_setup',ref,other),/another conversation/);
+ await assert.rejects(api.call('start_resource_tool_setup',{...ref,revision:2},scope),/reviewed setup changed/);
+ await assert.rejects(api.call('start_resource_tool_setup',ref,scope),/declined/);
+ assert.equal(f.calls.filter(call=>call.route.endsWith('/start')).length,0);
+ accept=true;assert.equal((await api.call('start_resource_tool_setup',ref,scope)).status,'acquiring');
+ assert.deepEqual(approvals.map(([op])=>op),['start','start']);assert.equal(approvals[0][1].plan_sha256,ref.plan_sha256);
+ await assert.rejects(api.call('start_resource_tool_setup',ref,scope),/reviewed setup changed/);
+ assert.equal(f.calls.filter(call=>call.route.endsWith('/start')).length,1);
+ revoked=true;await assert.rejects(api.call('read_resource_tool_setup',read,scope),/lease revoked/);
+});
+
+test('a lost setup start reply carries its original IDs and is reconciled without replay',async t=>{
+ const f=await fixture(t,{requestApproval:async()=>true,startError:Error('lost response')});
+ const row=f.setup();row.manifest.test={max_seconds:5};
+ const keys={resource_id:f.ref().resource_id,setup_id:row.id};
+ await assert.rejects(f.api.call('start_resource_tool_setup',{...keys,revision:row.revision,plan_sha256:row.plan_sha256},f.scope),error=>{
+  const failure=JSON.parse(toolFailure(error,{toolName:'start_resource_tool_setup'}).content[0].text);
+  assert.equal(failure.operation_state,'unconfirmed');assert.equal(failure.automatic_retry,false);
+  assert.equal(failure.setup_id,keys.setup_id);assert.equal(failure.resource_id,keys.resource_id);
+  assert.match(failure.next_step,/read_resource_tool_setup/);
+  return true;
+ });
+ assert.equal((await f.api.call('read_resource_tool_setup',keys,f.scope)).status,'acquiring');
+ assert.equal(f.calls.filter(call=>call.route.endsWith('/start')).length,1);
+});
+
+test('a paid-only setup shows the exact terms and spending resources; a decline or change cannot start a job',async t=>{
+ const target={id:'metered',queue:'short',enabled:true,usage_class:'paid',account:'test-account',engines:['installation.check'],
+  limits:{cpus:4,gpus:1,memory_mb:2048,max_seconds:300}};
+ const schedulerProfile={id:'cluster',version:2,scheduler:'slurm',queue:'short',transport_kind:'ssh-service-local',queue_targets:[target]};
+ let decision=false;
+ const reviews=[],f=await fixture(t,{schedulerProfile,requestApproval:async(_scope,op,details)=>{reviews.push([op,details]);return decision;},
+  resolveLease:()=>({grant:{conversationScoped:true},policyCurrent(){}})});
+ f.scope.projectId=null;
+ f.api.recordUserTurn({provider:f.scope.provider,method:'turn/start',params:{threadId:f.scope.threadId,input:[{type:'text',text:'Configure the example tool.'}]}});
+ const resource_id=f.ref().resource_id;
+ const inventory=await f.api.call('list_resource_tools',{resource_id},f.scope);
+ assert.equal(inventory.targets[0].usage_class,'paid');
+ const plan={resource_id,route:'custom',cluster_id:'cluster',environment_id:'metered',queue_target_id:'metered',
+  manifest:{id:'demo',name:'Demo',version:'1',source:{kind:'installed',executable:'/opt/first/demo'},argv:[],inputs:{},outputs:{},test:{inputs:{},max_seconds:10}}};
+ await assert.rejects(f.api.call('plan_resource_tool_setup',plan,f.scope),/declined/);
+ assert.equal(reviews.length,1);
+ plan.paid_conditions='Fixture account rate agreed by the operator';
+ await assert.rejects(f.api.call('plan_resource_tool_setup',plan,f.scope),/declined/);
+ assert.equal(f.calls.filter(call=>call.route==='/api/projects'||call.route.endsWith('/start')).length,0);
+ assert.deepEqual(reviews[0][1].limits,{cpus:1,gpus:0,memory_mb:1024,max_seconds:10});
+ assert.equal(reviews[0][1].account,target.account);
+ decision=true;
+ const draft=await f.api.call('plan_resource_tool_setup',plan,f.scope);
+ const policy=f.calls.find(row=>row.route==='/api/projects').data.policy.cluster_queue_policies.cluster;
+ assert.deepEqual(policy.allowed_target_ids,['metered']);assert.equal(policy.paid.conditions,plan.paid_conditions);
+ const start={resource_id,setup_id:draft.id,revision:draft.revision,plan_sha256:draft.plan_sha256};
+ decision=false;await assert.rejects(f.api.call('start_resource_tool_setup',start,f.scope),/declined/);
+ assert.equal(reviews.at(-1)[1].paid_review.conditions,plan.paid_conditions);
+ assert.equal(f.calls.filter(call=>call.route.endsWith('/start')).length,0);
+ decision=true;await f.api.call('start_resource_tool_setup',start,f.scope);
+ assert.equal(f.calls.filter(call=>call.route.endsWith('/start')).length,1);
 });
 
 test('both script discovery entries resolve a named home directory on their selected worker',async t=>{
@@ -188,7 +323,7 @@ test('both script discovery entries resolve a named home directory on their sele
  assert.equal(other.calls.filter(call=>call.route.endsWith('/discover')).length,1);
 });
 
-test('a directory named before resource selection survives a follow-up on the same target and project',async t=>{
+test('a directory named before resource selection survives a draft change in the same conversation on the same target',async t=>{
  const home='/storage/remote account', f=await fixture(t,{reportedHome:home});
  f.views.pop();
  const resource_id=f.ref().resource_id,scope=f.scope;
@@ -199,7 +334,7 @@ test('a directory named before resource selection survives a follow-up on the sa
  speak('Inspect "~/past calculations".');speak('Yes, continue on this server.');
  assert.equal((await scan(absolute)).directory,absolute);
  await assert.rejects(scan(home),/directory designated/);
- await assert.rejects(scan(absolute,{...scope,projectId:'different'}),/directory designated/);
+ assert.equal((await scan(absolute,{...scope,projectId:'different'})).directory,absolute);
  const other={...scope,threadId:'different'};speak('Continue',other);
  await assert.rejects(scan(absolute,other),/directory designated/);
  f.views[0].connectionId='replacement';
@@ -210,7 +345,7 @@ test('a directory named before resource selection survives a follow-up on the sa
  speak('Continue',scope,[{type:'text',text:'[AIMatterLab workspace context]\nInspect '+absolute}]);
  assert.equal((await scan(home+'/new folder')).directory,home+'/new folder');
  await assert.rejects(scan(absolute),/directory designated/);
- assert.equal(f.calls.filter(row=>row.route.endsWith('/discover')).length,2);
+ assert.equal(f.calls.filter(row=>row.route.endsWith('/discover')).length,3);
 });
 
 test('a later setup request can use the last reviewed representative only within its original scope',async t=>{
@@ -222,7 +357,7 @@ test('a later setup request can use the last reviewed representative only within
   params:{threadId:owner.threadId,input:[{type:'text',text},...extra]}});
  const scan=folder=>f.api.call('discover_resource_tool_scripts',{resource_id,directory:folder},scope);
  const plan=(changes={},owner=scope)=>f.api.call('plan_resource_tool_setup',{resource_id,route:'existing',cluster_id:'cluster',
-  environment_id:'env',manifest:{source:{kind:'installed',executable:script}},candidate,...changes},owner);
+  environment_id:'cluster:cluster',manifest:{source:{kind:'installed',executable:script},test:{inputs:{},max_seconds:5}},candidate,...changes},owner);
  speak('Scan '+directory);
  assert.equal((await scan(directory)).candidates[0].sha256,candidate.sha256);
  speak('请先保存并读回待审草稿。');
@@ -231,7 +366,7 @@ test('a later setup request can use the last reviewed representative only within
  await assert.rejects(plan({candidate:{...candidate,sha256:sha('changed')}}),/reviewed scan/);
  await assert.rejects(plan({candidate:{...candidate,path:another},manifest:{source:{kind:'installed',executable:another}}}),/reviewed scan/);
  await assert.rejects(plan({resource_id:f.ref(1).resource_id}),/reviewed scan/);
- await assert.rejects(plan({}, {...scope,projectId:'other'}),/reviewed scan/);
+ assert.equal((await plan({}, {...scope,projectId:'other'})).status,'planned');
  const other={...scope,threadId:'another-chat'};speak('Register the reviewed script',other);
  await assert.rejects(plan({},other),/reviewed scan/);
  f.views[0].connectionId='replacement';
@@ -241,7 +376,7 @@ test('a later setup request can use the last reviewed representative only within
  await assert.rejects(plan(),/current user request/);
  speak('Scan /other');await scan('/other');speak('Register the reviewed script');
  await assert.rejects(plan(),/reviewed scan/);
- assert.equal(f.calls.filter(row=>row.route.endsWith('/plan')).length,1);
+ assert.equal(f.calls.filter(row=>row.route.endsWith('/plan')).length,2);
  assert.equal(f.calls.filter(row=>row.route.endsWith('/start')).length,0);
 });
 
@@ -257,8 +392,8 @@ test('an undesignated script directory and tool draft wait for approval in the o
  allow=true;assert.equal((await discover()).directory,directory);
  assert.deepEqual(approvals[0],{operation:'discover',details:{resource:'Lab',resource_id,directory}});
 
- const manifest={name:'Example',version:'1',source:{kind:'installed',executable:directory+'/tool.sh'}};
- const draft=await f.api.call('plan_resource_tool_setup',{resource_id,route:'existing',cluster_id:'cluster',environment_id:'env',manifest},f.scope);
+ const manifest={name:'Example',version:'1',source:{kind:'installed',executable:directory+'/tool.sh'},test:{inputs:{},max_seconds:5}};
+ const draft=await f.api.call('plan_resource_tool_setup',{resource_id,route:'existing',cluster_id:'cluster',environment_id:'cluster:cluster',manifest},f.scope);
  assert.equal(draft.status,'planned');
  assert.equal(approvals.at(-1).operation,'plan');assert.equal(approvals.at(-1).details.program,manifest.source.executable);
  assert.equal(f.calls.some(call=>call.route.endsWith('/start')),false);
@@ -274,7 +409,7 @@ test('a script discovery that completes after the next user turn cannot replace 
  const old=f.api.call('discover_resource_tool_scripts',{resource_id,directory},f.scope);
  await dispatched;speak('Register the chosen script');release([{...candidate,examples:[candidate.path]}]);
  assert.equal((await old).candidates[0].path,candidate.path);
- await assert.rejects(f.api.call('plan_resource_tool_setup',{resource_id,route:'existing',cluster_id:'cluster',environment_id:'env',
+ await assert.rejects(f.api.call('plan_resource_tool_setup',{resource_id,route:'existing',cluster_id:'cluster',environment_id:'cluster:cluster',
   manifest:{source:{kind:'installed',executable:candidate.path}},candidate},f.scope),/reviewed scan/);
 });
 

@@ -502,7 +502,7 @@ test('default chat honors a real historical target when the user renews the leas
  const repeated=await f.talk(planned,'acquire_compute_resource',{profile_id:'main'});
  assert.equal(first.status,'acquired');assert.deepEqual(first.terminal,repeated.terminal);
  assert.equal(f.opens(sameName).length,0);
- await assert.rejects(f.app.resources.resolveService(planned,'ssh:main'),/project_grant_required/);
+ await assert.rejects(f.app.resources.resolveService(planned,'ssh:main'),/resource_lease_required/);
 });
 
 test('desktop main wiring orders agent.disconnect cleanly, clears stale bindings, and unblocks local WSL over dead SSH',()=>{

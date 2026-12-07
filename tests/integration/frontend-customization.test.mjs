@@ -118,6 +118,22 @@ test('invalid changes roll back the entire write, while removed endpoints and un
  assert.deepEqual(catalog.get('frontend-fsm-overlay','profile'),unsupported);
 });
 
+test('an unrecognized editing verb can reach an exact chat confirmation',async()=>{
+ const scope={provider:'kimi',threadId:'one',sessionId:'tool-session',checkCurrent:()=>true};
+ const edit={expectedRevision:2,changes:[{kind:'remove-node',id:'user.old'}]};
+ let accept=false;const seen=[],writes=[];
+ const tools=createFrontendFsmTools({profile:()=>({edit:v=>writes.push(v)}),humanTurn:()=>true,
+  async requestApproval(owner,details){assert.equal(owner,scope);seen.push(details);return accept;}});
+ const turn=text=>tools.recordUserTurn({...scope,method:'turn/start',params:{threadId:scope.threadId,input:[{type:'text',text}]}});
+ turn('请将工具栏按钮从右侧拖到左侧。');
+ await assert.rejects(tools.call(frontendFsmToolNames.edit,edit,scope),/declined/);
+ assert.deepEqual(writes,[]);accept=true;
+ await tools.call(frontendFsmToolNames.edit,edit,scope);assert.deepEqual(writes,[edit]);
+ turn('只查看工具栏，不要保存。');
+ assert.equal((await tools.call(frontendFsmToolNames.edit,edit,scope)).status,'blocked');
+ assert.equal(seen.length,2);
+});
+
 test('scoped ordinary-chat MCP reads without a worker and edits only on a current delegated human turn',async t=>{
  const {catalog}=fixture(t),profile=createFrontendFsmProfile({catalog,base:base()});
  let live=true;

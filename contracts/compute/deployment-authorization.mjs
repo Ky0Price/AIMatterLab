@@ -17,7 +17,7 @@ export function deploymentProjectIssue(project,config,engine){
   const fixedCpu=engine==='installation.check'||engine==='trajectory.density';
   if(!fixedCpu&&!policy.gpus.includes(gpu))return {code:'gpu',message:'所选 GPU 不在项目的资源范围内，请调整 GPU 或项目设置。'};
  }
- if(!Number.isSafeInteger(config.maxSeconds)||config.maxSeconds<1||!Number.isSafeInteger(policy.max_seconds)||config.maxSeconds>policy.max_seconds)return {code:'duration',message:'运行时长超出项目上限，请调整时长或项目设置。'};
+ if(!(remote&&config.maxSeconds==null)&&(!Number.isSafeInteger(config.maxSeconds)||config.maxSeconds<1||!Number.isSafeInteger(policy.max_seconds)||config.maxSeconds>policy.max_seconds))return {code:'duration',message:'运行时长超出项目上限，请调整时长或项目设置。'};
  return null;
 }
 
@@ -43,4 +43,34 @@ export function resourceDeploymentQueue(cluster,engine,legacyPolicy){
  const owned=targets.filter(target=>target.usage_class==='owned');
  const ids=owned.map(target=>target.id);
  return {targets:owned,policy:{profile_version:cluster.version,allowed_target_ids:ids,new_submission_order:ids}};
+}
+
+/** Only an explicitly chosen, registered paid target can produce this review.
+ * Catalog entries describe allocations. They carry no price quote. */
+export function paidQueueReview(cluster,engines,targetId,resources,maxSeconds,conditions){
+ if(!targetId)return null;
+ const target=cluster?.queue_targets?.find(row=>row.id===targetId);
+ if(target?.usage_class!=='paid')return null;
+ const engineIds=Array.isArray(engines)?engines:[engines];
+ if(!target.enabled||!engineIds.every(engine=>target.engines.includes(engine)))throw Error('The selected paid queue is unavailable for this engine');
+ if(conditions!=null&&(typeof conditions!=='string'||conditions.length>2048||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(conditions)))
+  throw Error('付费条件文本无效。');
+ const limits={cpus:resources?.cpus??1,gpus:resources?.gpus??0,memory_mb:resources?.memory_mb??1024,max_seconds:maxSeconds??target.limits.max_seconds??null};
+ for(const [key,value] of Object.entries(limits)){
+  if(key==='max_seconds'&&target.limits.max_seconds==null){
+   if(value!==null&&(!Number.isSafeInteger(value)||value<1))throw Error('Invalid requested scheduler walltime');
+   continue;
+  }
+  if(!Number.isSafeInteger(value)||value<(key==='gpus'?0:1)||!Number.isSafeInteger(target.limits?.[key])||value>target.limits[key])
+   throw Error('Requested allocation exceeds the registered paid queue limit: '+key);
+ }
+ if(resources?.queue&&resources.queue!==target.queue||resources?.account&&resources.account!==target.account)
+  throw Error('Queue or account differs from the explicitly selected paid target');
+ return {...cluster.billing_account_key?{billing_account_key:cluster.billing_account_key}:{},cluster_id:cluster.id,profile_version:cluster.version,queue_target_id:target.id,queue:target.queue,account:target.account||null,
+  usage_class:'paid',engines:[...new Set(engineIds)].sort(),limits,registered_limits:{...target.limits},conditions:conditions?.trim()||'',user_max_seconds:maxSeconds??null,site_max_seconds:target.limits.max_seconds??null,price_source:'No site price was supplied by the registered scheduler target'};
+}
+
+export function paidQueuePolicy(review){
+ return {profile_version:review.profile_version,allowed_target_ids:[review.queue_target_id],new_submission_order:[review.queue_target_id],
+  paid:{permitted:true,authorization:'conversation',conditions:review.conditions||'',limits:{...review.limits}}};
 }

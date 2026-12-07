@@ -147,26 +147,30 @@ function queueFreshFixture(select){
  const props=()=>h.find(n=>n.type==='./Agent').props;
  const open=async()=>{props().onOpenCluster();await h.flush();return h.find(n=>n.type==='./ClusterPage').props.onQueueTest;};return {h,props,open,storage,original,other,task};
 }
-test('queue test is a fresh planning chat, atomically prefills only after main ack and preserves original task/draft',async()=>{
- let ack;const ready=new Promise(r=>ack=r),f=queueFreshFixture(()=>ready);await f.h.flush();const a=agentHarness({storage:f.storage,props:f.props(),override:(m,d,standard)=>m==='conversation.remember'?f.original:standard(m,d)});await a.flush();const old=f.props(),action=(await f.open())('Queue bounded test draft');await f.h.flush();assert.equal(f.props().sessionSelection.pending,true);assert.equal(f.props().sessionSelection.initialPrompt,undefined);a.render(f.props());await a.flush();assert(!f.h.calls.some(c=>c.method==='task.create'||c.method==='task.execute'));
- ack({fresh:true});await action;await f.h.flush();const fresh=f.props();assert.equal(fresh.planningMode,true);assert.equal(fresh.sessionSelection.initialPrompt,'Queue bounded test draft');assert.equal(fresh.intent,undefined);old.onConversation(f.original,old.sessionSelection.nonce);await f.h.flush();a.render(f.props());await a.flush();assert.equal(a.textarea().props.value,'Queue bounded test draft');a.type('Edited new queue test draft');a.render(f.props());await a.flush();assert.equal(a.textarea().props.value,'Edited new queue test draft');assert.equal(f.task.parameters.temperature,310);await f.h.flush();
- f.h.find(n=>n.type==='button'&&n.props?.children?.[0]?.props?.children===f.original.name).props.onClick();await f.h.flush();a.render(f.props());await a.flush();assert.equal(a.textarea().props.value,'Preserve original unsent OPES draft');assert.equal(f.props().sessionSelection.initialPrompt,undefined);assert(![...f.h.calls,...a.calls].some(c=>c.method==='task.create'||c.method==='task.execute'||c.method==='agent.rpc'&&c.data.method==='turn/start'));a.unmount();f.h.unmount();
-});
-test('late queue fresh acknowledgement cannot prefill a subsequently selected chat',async()=>{
- let ack;const ready=new Promise(r=>ack=r),f=queueFreshFixture(()=>ready);await f.h.flush();const action=(await f.open())('Do not enter other chat');await f.h.flush();f.h.find(n=>n.type==='button'&&n.props?.children?.[0]?.props?.children===f.other.name).props.onClick();await f.h.flush();ack({fresh:true});await action;await f.h.flush();assert.equal(f.props().sessionSelection.conversation.id,f.other.id);assert.equal(f.props().sessionSelection.initialPrompt,undefined);assert.equal(f.props().intent,undefined);f.h.unmount();
-});
-test('failed queue fresh selection rolls back main before restoring the original chat without queue seed',async()=>{
- const f=queueFreshFixture(()=>Promise.reject(Error('fresh bind failed')));await f.h.flush();const a=agentHarness({storage:f.storage,props:f.props(),override:(m,d,standard)=>m==='conversation.remember'?f.original:standard(m,d)});await a.flush();await (await f.open())('Never overwrite original');await f.h.flush();assert.equal(f.props().sessionSelection.conversation.id,f.original.id);assert.equal(f.props().sessionSelection.initialPrompt,undefined);a.render(f.props());await a.flush();assert.equal(a.textarea().props.value,'Preserve original unsent OPES draft');assert.equal(f.h.calls.filter(c=>c.method==='conversation.select'&&c.data.id===f.original.id).length,2);a.unmount();f.h.unmount();
-});
-test('an ongoing reply permits a fresh queue chat and a failed first selection can be retried explicitly',async()=>{
- let attempts=0;const h=appWorkerHarness({override:(m,d,standard)=>m==='conversation.select'&&d.new?++attempts===1?Promise.reject(Error('fresh failed')):{fresh:true}:standard(m,d)});
+test('a queue test proposal stays in the original conversation and preserves the existing draft',async()=>{
+ const f=queueFreshFixture(()=>assert.fail('A queue draft must not select a fresh conversation'));await f.h.flush();
+ const agent=agentHarness({storage:f.storage,props:f.props(),override:(m,d,standard)=>m==='conversation.remember'?f.original:standard(m,d)});
  try{
-  await h.flush();const props=()=>h.find(n=>n.type==='./Agent').props;props().onOpenCluster();await h.flush();
-  props().onBusyChange(true);await h.flush();await h.find(n=>n.type==='./ClusterPage').props.onQueueTest('Retry queue test');await h.flush();
-  assert.equal(attempts,1);assert.equal(props().sessionSelection.pending,true);assert.equal(props().sessionSelection.initialPrompt,undefined);
-  await props().onNewConversation();await h.flush();assert.equal(props().planningMode,true);assert.equal(props().sessionSelection.initialPrompt,'Retry queue test');
-  assert.equal(attempts,2);assert(!h.calls.some(c=>c.method==='task.create'||c.method==='task.execute'));
- }finally{h.unmount();}
+  await agent.flush();(await f.open())('Queue bounded test draft');await f.h.flush();
+  assert.equal(f.props().sessionSelection.conversation.id,f.original.id);assert.equal(f.props().intent.threadId,f.original.threadId);
+  agent.render(f.props());await agent.flush();assert.equal(agent.textarea().props.value,'Preserve original unsent OPES draft');
+  agent.click('agent-prompt-append');await agent.flush();assert.equal(agent.textarea().props.value,'Preserve original unsent OPES draft\n\nQueue bounded test draft');
+  assert.equal(f.task.parameters.temperature,310);assert(![...f.h.calls,...agent.calls].some(c=>c.method==='task.create'||c.method==='task.execute'||c.method==='agent.rpc'&&c.data.method==='turn/start'));
+ }finally{agent.unmount();f.h.unmount();}
+});
+test('switching to another conversation discards a pending queue proposal for the original owner',async()=>{
+ const f=queueFreshFixture(()=>assert.fail('Unexpected fresh selection'));try{
+  await f.h.flush();(await f.open())('Do not enter other chat');await f.h.flush();
+  f.h.find(n=>n.type==='button'&&n.props?.children?.[0]?.props?.children===f.other.name).props.onClick();await f.h.flush();
+  assert.equal(f.props().sessionSelection.conversation.id,f.other.id);assert.equal(f.props().intent,undefined);
+ }finally{f.h.unmount();}
+});
+test('an ongoing reply retains a queue draft proposal without selecting a thread or sending it',async()=>{
+ const f=queueFreshFixture(()=>assert.fail('Unexpected fresh selection'));try{
+  await f.h.flush();const add=await f.open();f.props().onBusyChange(true);await f.h.flush();add('Queue draft while busy');await f.h.flush();
+  assert.equal(f.props().intent.text,'Queue draft while busy');assert.equal(f.props().intent.threadId,f.original.threadId);
+  assert.equal(f.props().sessionSelection.conversation.id,f.original.id);assert(!f.h.calls.some(c=>c.method==='task.execute'||c.method==='conversation.select'&&c.data.new));
+ }finally{f.h.unmount();}
 });
 
 test('deleting a conversation clears active rename modal state for that conversation',async()=>{

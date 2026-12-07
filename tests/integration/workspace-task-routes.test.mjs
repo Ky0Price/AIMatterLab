@@ -24,6 +24,7 @@ function mainRoutes({records,catalog,worker,workflowContext={current:()=>({})},a
     registerWorkspaceTaskRoutes,taskRecords:records,catalog,worker,workflowContext,agents,dialog,authoringAuthorization:null,toolGroups:null,
     ipcMain:{handle:(name,handler)=>{assert(!handlers.has(name),'Duplicate route '+name);handlers.set(name,handler);}},
     window:nativeWindow(7),shuttingDown:false,settings:{distribution:'Global',workerRoot:'/global',workerPort:9999},
+    approveWorkflowPaidQueue:async()=>assert.fail('Unexpected paid queue approval'),
     localReview:undefined,assertIdleAgent:()=>{},emit:()=>{},
   };
   // Execute the production composition call, including its live dependency closures.

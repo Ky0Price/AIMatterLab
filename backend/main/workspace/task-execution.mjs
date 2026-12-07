@@ -1,3 +1,4 @@
+import {paidQueueReview} from '../../../contracts/compute/deployment-authorization.mjs';
 import {snapshotIdentity,deploymentCurrent,preparedProjectId} from '../../../contracts/compute/deployment.mjs';
 import {assertDeploymentWorker,assertConfirmedDeployment} from './deployment-state.mjs';
 import {taskOperation} from './task-operations.mjs';
@@ -7,13 +8,13 @@ import {executionNotStartedPrefix} from '../../../contracts/compute/run-operatio
 const immutableRun=run=>({...Object.fromEntries(['id','kind','project_id','cluster_id','nonce','directory','engine','snapshots','inputs','parameters','resources','local_resources','local_purpose','environment_id','gpu','max_seconds','command','environment_snapshot','private_cv_versions'].map(key=>[key,run[key]])),cluster:run.cluster?Object.fromEntries(Object.entries(run.cluster).filter(([key])=>!['probe','connection_check'].includes(key))):null});
 const unsubmitted=error=>error?.message?.startsWith(executionNotStartedPrefix)?error:Error(executionNotStartedPrefix+String(error?.message||error),{cause:error});
 const authRequired=error=>['needs_human_auth','needs_worker_update'].includes(error?.workerFailure?.code||error?.message);
-export async function executeTask(records,worker,value,localReview){
+export async function executeTask(records,worker,value,localReview,approvePaidQueue){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!['taskId','artifactId','inputReceipt','runChecks'].includes(key))||typeof value.taskId!=='string'||!value.taskId||typeof value.artifactId!=='string'||!value.artifactId||value.inputReceipt!==undefined&&typeof value.inputReceipt!=='string'||value.runChecks!==undefined&&typeof value.runChecks!=='boolean')throw unsubmitted(Error('Invalid typed task execution request'));
  const {taskId,artifactId,inputReceipt,runChecks=false}=value;
- return taskOperation(records,taskId,'execute',JSON.stringify([artifactId,inputReceipt,runChecks]),()=>executeOnce(records,worker,{taskId,artifactId,inputReceipt,runChecks},localReview))
+ return taskOperation(records,taskId,'execute',JSON.stringify([artifactId,inputReceipt,runChecks]),()=>executeOnce(records,worker,{taskId,artifactId,inputReceipt,runChecks},localReview,approvePaidQueue))
   .catch(error=>{throw error?.operationNotStarted===true?unsubmitted(error):error;});
 }
-async function executeOnce(records,worker,{taskId,artifactId,inputReceipt,runChecks},localReview){
+async function executeOnce(records,worker,{taskId,artifactId,inputReceipt,runChecks},localReview,approvePaidQueue){
  let attempt,proveNotSubmitted,submitRequested=false;
  try{
   const task=records.read(taskId),target=task.workflowVersion===2?task.deployment?.config?.target:null;
@@ -38,6 +39,15 @@ async function executeOnce(records,worker,{taskId,artifactId,inputReceipt,runChe
    (artifact.kind==='cluster-run'?run.kind==='cluster-run':run.kind!=='cluster-run');
   if(!matchesRun(current))throw Error('Run identity does not match the workflow deployment');
   if(!['draft','ready'].includes(current.status)){records.linkRun(taskId,current);return current;}
+  let billing;
+  if(current.queue_target_snapshot?.usage_class==='paid'){
+   const q=current.queue_target_snapshot;
+   const review=paidQueueReview({id:current.cluster_id,version:current.queue_profile_version,billing_account_key:current.billing_account_key,queue_targets:[q]},current.engine,q.id,current.resources,
+    Object.hasOwn(current,'user_max_seconds')?current.user_max_seconds:current.max_seconds,current.queue_policy_snapshot?.paid?.conditions);
+   billing=await approvePaidQueue?.(task,review,assertWorker);
+   if(billing!==true&&!billing?.authorization)throw Error('operation_declined_by_user');
+   assertWorker();
+  }
   const pending=records.read(taskId);
   if(pending.execution&&['validating','submitting','unknown'].includes(pending.execution.phase))throw Error('An execution request is pending; reconcile its recorded run, never resubmit unknown');
   attempt={artifactId,artifactKind:artifact.kind,parameterRevision:task.parameterRevision,deploymentRevision:task.deployment?.revision,inputIdentity:inputReceipt,runChecks};
@@ -56,7 +66,7 @@ async function executeOnce(records,worker,{taskId,artifactId,inputReceipt,runChe
    assertWorker();const proof=await worker.request('POST',prefix+'status',{run_id:artifact.id});assertWorker();
    return matchesRun(proof)&&['draft','ready'].includes(proof.status)&&!proof.submit_attempted&&!current.submit_attempted&&proof.job_id==null&&current.job_id==null&&isDeepStrictEqual(immutableRun(current),immutableRun(proof));
   };
-  submitRequested=true;
+  billing?.assertCurrent?.();submitRequested=true;
   const result=await worker.request('POST',prefix+'submit',{run_id:artifact.id});assertWorker();
   if(!matchesRun(result)||!['queued','running','unknown','succeeded','failed','cancelled'].includes(result.status))throw Error('The worker did not confirm the exact submitted run');
   records.linkRun(taskId,result);const done=records.read(taskId);done.execution={...attempt,phase:result.status==='unknown'?'unknown':'confirmed',status:result.status};records.save(done);return result;
