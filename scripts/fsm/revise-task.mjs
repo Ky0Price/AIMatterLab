@@ -453,6 +453,22 @@ export function reviseTask(graph) {
   }
   const cvDraft=state('work.cv_formula').variants.find(v=>v.id==='work.cv_formula');
   revise('work.cv_formula',{can:cvDraft.can+'。编辑后保留当前任务的未保存草稿；后台状态刷新等待保存或放弃修改。'});
+  const workspaceProject=marker=>anchor('frontend/features/workflows/WorkspacePanel.tsx',marker);
+  variant('work.workspace','work.workspace.projectMissing','作业服务已连接，草稿项目缺失',
+   '当前服务成功返回项目清单，但其中没有草稿引用的项目。来源可核对时显示原连接提示。',
+   '在原草稿选择当前服务上的恢复目标。',workspaceProject('data-testid="workspace-project-status"'));
+  variant('work.workspace','work.workspace.projectConfirm','确认恢复草稿关联',
+   '展示所选项目和恢复操作说明。','确认或取消。',workspaceProject('data-testid="workspace-project-confirm"'));
+  link('work.workspace','work.workspace.projectMissing','auto','当前服务缺少草稿项目','当前服务的项目清单成功返回，原项目 ID 缺失',
+   '保持服务连接和原草稿，显示可用恢复目标。',workspaceProject('data-testid="workspace-project-status"'));
+  link('work.workspace.projectMissing','work.workspace.projectConfirm','action','恢复草稿关联','已选择当前服务上的项目',
+   '进入确认，原关联保留。',workspaceProject("t('恢复草稿关联')"));
+  link('work.workspace.projectConfirm','work.workspace.projectMissing','close','取消','确认尚未提交',
+   '结束确认并保留原关联。',workspaceProject("setConfirmTarget(false)}>{t('取消')"));
+  link('work.workspace.projectConfirm','work.workspace','action','确认恢复','当前服务、草稿、目标项目和输入仍可核对',
+   '保存同一草稿的项目关联并重新读取，恢复操作不提交作业。',workspaceProject("t('确认恢复')"));
+  link('work.workspace.projectConfirm','work.workspace.projectMissing','auto','恢复未完成','输入不可读、关联变化或服务查询失败',
+   '保留原关联并报告当前问题。',workspaceProject('unreadable.map(file'));
   const enqueue=state('chat.turn.running').edges.find(e=>e.to==='chat.queue.admitting'&&e.button==='排队／回车快捷键');
   for(const condition of enqueue.cases) condition.gain+=' 引导成功通知显示期间，排队按钮仍可用指针直接点击。';
   revise('chat.menu.archivePending',{see:'请求发出后菜单关闭，原会话仍在列表。归档回执抵达后才移动条目，失败显示全局错误。',src:'frontend/app/App.tsx:363'});

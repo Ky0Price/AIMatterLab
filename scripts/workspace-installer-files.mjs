@@ -1,8 +1,11 @@
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import {appOwnershipPath,appPathKind,formatAppInventory,parseAppInventory,runtimeMarkerPath} from '../desktop/platform/app-payload.mjs';
+import {appIntegrityPath,appOwnershipPath,appPathKind,formatAppInventory,parseAppInventory,runtimeMarkerPath} from '../desktop/platform/app-payload.mjs';
+import {writeProgramIntegrity} from '../desktop/platform/release-integrity.mjs';
 import {fileDigest} from '../desktop/platform/update-release.mjs';
+import {releaseSignature} from './sign-windows-setup.mjs';
+import {brandIconDirectory,brandIconFilename} from '../desktop/platform/windows-brand-icon.mjs';
 import {verifyBundledGuidance} from './check-bundled-guidance.mjs';
 import {workspace7zip,workspace7zipSha256} from './prepare-workspace-nsis.mjs';
 import {installerNoticeSource,readWorkerCompatibility} from './worker-compatibility-notice.mjs';
@@ -76,7 +79,7 @@ async function stageLayeredFiles({appOutDir,packager,arch}, noticeFile) {
     nsis:config.nsis??{},workspace7zipSha256};
   const configurationFiles = [config.nsis?.include, 'build/workspace-files.ps1','build/extractAppPackage.nsh',
     'scripts/prepare-workspace-nsis.mjs',config.win?.icon,
-    'desktop/entry.mjs','desktop/platform/layered-update.mjs'].filter(Boolean).map(name=>[name,path.resolve(projectDir,name)]);
+    'desktop/entry.mjs','desktop/platform/layered-update.mjs','desktop/platform/release-integrity.mjs'].filter(Boolean).map(name=>[name,path.resolve(projectDir,name)]);
   // An older installed runtime must use the installer if it has never shown this notice.
   if (noticeFile) configurationFiles.push(['worker-compatibility-notice',noticeFile]);
   const version = await runtimeAbiVersion({appDir:appOutDir,electronExe,profile,configurationFiles});
@@ -95,6 +98,13 @@ export default async function afterPack({electronPlatformName,appOutDir,packager
   console.log('Verified packaged AIMatterLab guidance: '+JSON.stringify(guidance));
   const directory = path.join(packager.projectDir, '.studio', 'installer');
   fs.mkdirSync(directory,{recursive:true});
+  const icon=fs.readFileSync(path.resolve(packager.projectDir,packager.config.win.icon));
+  const iconFilename=brandIconFilename(icon);
+  const branding=path.join(appOutDir,'resources',brandIconDirectory);
+  fs.mkdirSync(branding,{recursive:true});
+  fs.writeFileSync(path.join(branding,iconFilename),icon);
+  fs.writeFileSync(path.join(directory,packager.appInfo.version+'-brand-icon.nsh'),
+    '!define AIMLAB_BRAND_ICON "resources\\'+brandIconDirectory+'\\'+iconFilename+'"\n');
   const notice = readWorkerCompatibility(path.join(appOutDir,'resources'));
   const noticeFile = path.join(directory,packager.appInfo.version+'-worker-compatibility.nsh');
   fs.writeFileSync(noticeFile,installerNoticeSource(notice));
@@ -104,6 +114,22 @@ export default async function afterPack({electronPlatformName,appOutDir,packager
   fs.copyFileSync(license,path.join(licenses,'LICENSE.txt'));
   fs.copyFileSync(copying,path.join(licenses,'COPYING'));
   fs.copyFileSync(path.join(packager.projectDir,'installation','7-zip-notice.txt'),path.join(licenses,'NOTICE.txt'));
+  // Reserve the manifest so the updater includes and replaces it with app.asar.
+  fs.writeFileSync(path.join(appOutDir,appIntegrityPath),'');
   await stageLayeredFiles({appOutDir,packager,arch}, notice ? noticeFile : undefined);
+}
+
+export async function afterSign({electronPlatformName,appOutDir,packager}) {
+  if(electronPlatformName!=='win32')return;
+  const directory=path.join(packager.projectDir,'.studio','installer');
+  const version=packager.appInfo.version;
+  const marker=path.join(appOutDir,runtimeMarkerPath);
+  const runtimeId=fs.existsSync(marker)?JSON.parse(fs.readFileSync(marker,'utf8')).runtimeAbiVersion:version;
+  const payload=path.join(directory,version+'-program-integrity.payload');
+  const files=inventoryEntries(workspaceManifest(appOutDir)).filter(([kind])=>kind==='F').map(([,name])=>name);
+  await writeProgramIntegrity(appOutDir,version,files,bytes=>{
+    fs.writeFileSync(payload,bytes);
+    return releaseSignature('Manifest',payload);
+  },runtimeId);
   fs.writeFileSync(path.join(directory,packager.appInfo.version+'-win.files'),workspaceManifest(appOutDir));
 }

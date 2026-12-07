@@ -10,6 +10,8 @@ import {readTaskPygas,saveTaskPygas,initializeTaskPygas} from "./task-pygas.mjs"
 import {restoreTaskWorker} from "../compute/worker-restore.mjs";
 import {assertTaskWorker,sameWorkerBinding,taskWorkerSource} from "../../../contracts/compute/task-worker-binding.mjs";
 import {taskForRecordIndex} from "../compute/worker-service-version.mjs";
+import {draftProjectRecovery} from './draft-project-recovery.mjs';
+import {requireTaskRequest} from './review-authority.mjs';
 
 const WORKSPACE_INDEX='workspace-index';
 
@@ -55,20 +57,29 @@ export function createWorkflowDraft({records,catalog,worker,workflowContext,auth
 /** Register application operations through the host's existing trusted IPC port. */
 export function registerWorkspaceTaskRoutes({
   handle,records,catalog,worker,workflowContext,agents,assertIdle,authoringAuthorization,groups,
-  getSettings,getLocalReview=()=>undefined,approvePaidQueue,chooseFile,emit=()=>{},
+  getSettings,getLocalReview=()=>undefined,approvePaidQueue,chooseFile,emit=()=>{},selectedResource=()=>null,
 }){
   handle('task.create',value=>createWorkflowDraft({records,catalog,worker,workflowContext,authoringAuthorization},value));
+  const onBound=workspace=>catalog.put(WORKSPACE_INDEX,workspaceIndexId(workspace),{...workspace,assets:[]});
+  const refreshContext=async task=>{
+    const current=workflowContext.current();
+    if(current.taskId===task.id){
+      const ticket=workflowContext.begin(task.provider,task.threadId);
+      await workflowContext.synchronize(ticket,(provider,context)=>agents.selectContext(provider,context));
+    }
+  };
+  const recovery=draftProjectRecovery({records,catalog,worker,selection:()=>workflowContext.current(),selectedResource,assertIdle,onBound,refreshContext});
+  handle('workspace.projectStatus',value=>{
+    requireTaskRequest(value,['taskId'],'Invalid draft project request');
+    return recovery.status(value);
+  });
+  handle('workspace.recoverProject',value=>{
+    requireTaskRequest(value,['taskId','projectId','epoch','revision'],'Invalid draft recovery request');
+    return taskOperation(records,value.taskId,'workspace-recover',JSON.stringify(value),()=>recovery.recover(value));
+  });
   const workspaces=()=>workspaceController({
     records,worker,selection:()=>workflowContext.current(),assertIdle,authorization:authoringAuthorization,
-    onBound:workspace=>catalog.put(WORKSPACE_INDEX,workspaceIndexId(workspace),{...workspace,assets:[]}),
-    chooseFile,
-    refreshContext:async task=>{
-      const current=workflowContext.current();
-      if(current.taskId===task.id){
-        const ticket=workflowContext.begin(task.provider,task.threadId);
-        await workflowContext.synchronize(ticket,(provider,context)=>agents.selectContext(provider,context));
-      }
-    },
+    onBound,chooseFile,refreshContext,
   });
   for(const [method,action]of [
     ['workspace.list','list'],['workspace.create','create'],['workspace.select','select'],

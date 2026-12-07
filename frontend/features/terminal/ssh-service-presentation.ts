@@ -26,6 +26,8 @@ const errorMessages:Record<string,string>={
  exec_unavailable:'SSH 网关拒绝远程命令，尚未运行 Python。请在连接设置使用“用户名/资产 IP/资产账号”的直达格式，或使用允许服务命令的集群入口，再人工登录。现有终端仍可使用。',
  channel_refused:'SSH 服务通道被拒绝，尚未运行 Python。请核对网关资产直达配置及多通道支持。现有终端仍可使用，不会自动重新登录。',
  channel_timeout:'SSH 服务通道未就绪，尚未运行 Python。请核对网关路由和服务通道支持。现有终端仍可使用，不会自动重新登录。',
+ channel_start_failed:'未能打开私有 SSH 终端，远端 Python 尚未启动。',
+ ssh_control_timeout:'核对 SSH 主连接超时，远端 Python 尚未启动。',
  terminal_busy:'终端尚未回到可确认的 shell 提示符，未发送服务命令。请等待当前命令结束，再明确交接。',
  identity_unconfirmed:'远端服务身份或版本未通过核对，已停止接入。',
  ssh_service_registration_identity_changed:'本次核对的作业服务与此 SSH 连接已保存的登记不一致。请核对原工作区与作业服务。',

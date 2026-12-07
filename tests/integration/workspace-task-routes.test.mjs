@@ -12,7 +12,7 @@ import {snapshotIdentity} from "../../contracts/compute/deployment.mjs";
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
 
-function mainRoutes({records,catalog,worker,workflowContext={current:()=>({})},agents={},dialog={showOpenDialog:async()=>({canceled:true})}}){
+function mainRoutes({records,catalog,worker,workflowContext={current:()=>({})},agents={},selectedResource=()=>null,dialog={showOpenDialog:async()=>({canceled:true})}}){
   const handlers=new Map(),source=fs.readFileSync(new URL("../../desktop/main.mjs",import.meta.url),'utf8');
   const parsed=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
   const declarations=parsed.statements.filter(node=>ts.isFunctionDeclaration(node)&&['trusted','handle'].includes(node.name?.text)).map(node=>node.getText(parsed));
@@ -26,6 +26,7 @@ function mainRoutes({records,catalog,worker,workflowContext={current:()=>({})},a
     window:nativeWindow(7),shuttingDown:false,settings:{distribution:'Global',workerRoot:'/global',workerPort:9999},
     authorizeWorkflowBilling:async()=>assert.fail('Unexpected paid queue authorization'),
     localReview:undefined,assertIdleAgent:()=>{},emit:()=>{},
+    computeResource:{peek:selectedResource},
   };
   // Execute the production composition call, including its live dependency closures.
   vm.runInNewContext(declarations.join('\n')+'\n'+registrations[0],context);
@@ -92,6 +93,75 @@ async function createWorkspaceDraft(desktop,threadId,newWorkflow=false){
   return desktop.invoke('task.create',{provider:'codex',threadId,newWorkflow,planningMode:true,workflowVersion:2,request:'Registered test workspace'});
 }
 
+test('pending draft project recovery uses the current SSH service, retains inputs, and commits only a confirmed target',async t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-draft-recovery-'));
+ const catalog=new Catalog(directory);
+ t.after(()=>{catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+ const records=new TaskRecords(catalog,()=>{});
+ const task=records.create({provider:'codex',threadId:'thread',planningMode:true,workflowVersion:2,request:'HotPP training draft'});
+ const oldProject={id:'old-draft',name:'Old draft',authoring_only:true,authoring_task_id:task.id};
+ const target={id:'draft-target',name:'Draft target',authoring_only:true,studio_workspace:{asset_mode:'copy'},policy:{clusters:[]}};
+ Object.assign(task,{projectId:oldProject.id,workspaceChoice:'pending',parameters:{engine:'hotpp.training',files:['/inputs/train.xyz'],epochs:8}});
+ records.save(task);
+ records.bindProject(task.provider,task.threadId,task.projectId);
+ catalog.put('workspace-index','old',{id:oldProject.id,workerBinding:{...sshWorkspaceIdentity,profileId:'A',root:'/data-A'}});
+ const identity={...sshWorkspaceIdentity,profileId:'B',root:'/data-B',connectionId:'login-B'};
+ const selection={serial:1,taskId:task.id,provider:task.provider,threadId:task.threadId};
+ const resource={kind:'ssh-connection',profileId:'B',profileVersion:1,connectionId:'login-B'};
+ let projects=[oldProject,target],missingInput=false,offline=false,switchDuringRead=false;
+ const calls=[];
+ const worker={identity,connectionEpoch:1,connection:{health:{root:identity.root,ssh_service:true,hostIdentity:identity.hostIdentity,runtime:identity.runtime}},
+  async request(method,route,body){
+   calls.push(route);
+   if(offline)throw Error('service unavailable');
+   if(route==='/api/projects')return projects;
+   if(route==='/api/workspace/read'){
+    assert.equal(body.name,'/inputs/train.xyz');
+    if(switchDuringRead)this.connectionEpoch++;
+    if(missingInput)throw Error('Input file does not exist');
+    return {sha256:'a'.repeat(64)};
+   }
+   if(route==='/api/studio-workspace/read')return {id:target.id,root:'/data-B/projects/draft-target/inputs',assets:[]};
+   if(route==='/api/authoring/context')return {project:target,input_root:'/data-B/projects/draft-target/inputs',environment_id:null};
+   assert.fail('Unexpected worker operation: '+route);
+  }};
+ const routes=mainRoutes({records,catalog,worker,selectedResource:()=>resource,
+  workflowContext:{current:()=>selection,begin:()=>selection,synchronize:async()=>{}},agents:{}});
+ const status=()=>routes.invoke('workspace.projectStatus',{taskId:task.id});
+ const original=records.read(task.id);
+ const stillPresent=await status();
+ assert.equal(stillPresent.access,'authoring_only');
+ assert.equal(stillPresent.differentConnection,false);
+ assert.equal(records.read(task.id).projectId,oldProject.id);
+ projects=[target];
+ let review=await status();
+ assert.equal(review.access,'project_missing');
+ assert.equal(review.differentConnection,true);
+ assert.deepEqual(review.targets,[{id:target.id,name:target.name,authoringOnly:true}]);
+ assert.deepEqual(records.read(task.id),original,'closing the review never writes the draft');
+ const recover=()=>routes.invoke('workspace.recoverProject',{taskId:task.id,projectId:target.id,epoch:review.epoch,revision:review.revision});
+ offline=true;
+ assert.equal((await status()).access,'service_unavailable');
+ await assert.rejects(recover(),/恢复目标不可用/);
+ offline=false;missingInput=true;
+ assert.deepEqual(await recover(),{status:'inputs_unavailable',files:['/inputs/train.xyz']});
+ assert.deepEqual(records.read(task.id),original);
+ missingInput=false;switchDuringRead=true;
+ await assert.rejects(recover(),/作业服务已变化/);
+ assert.deepEqual(records.read(task.id),original);
+ switchDuringRead=false;review=await status();
+ const saved=await recover();
+ assert.equal(saved.status,'recovered');
+ assert.equal(saved.authoringOnly,true);
+ const reopened=new TaskRecords(catalog,()=>{}).read(task.id);
+ assert.equal(reopened.projectId,target.id);
+ assert.deepEqual(reopened.parameters,original.parameters);
+ assert.equal(reopened.authoring.workerBinding.profileId,'B');
+ assert.equal(records.conversation(task.provider,task.threadId).projectId,target.id);
+ assert.equal((await status()).access,'authoring_only');
+ assert.ok(!calls.some(route=>/submit|run\/start/.test(route)));
+});
+
 async function indexWorkspace(desktop,threadId){
   const task=await createWorkspaceDraft(desktop,threadId);
   desktop.useTask(task);
@@ -99,7 +169,8 @@ async function indexWorkspace(desktop,threadId){
 }
 
 test('registered workspace/task operations keep the actual main sender and shutdown boundary',async()=>{
-  const f=fixture();assert.equal(f.handlers.size,23);assert(f.handlers.has('studio:task.roadmap.edit'));
+  const f=fixture();assert.equal(f.handlers.size,25);assert(f.handlers.has('studio:task.roadmap.edit'));
+  assert(f.handlers.has('studio:workspace.projectStatus'));assert(f.handlers.has('studio:workspace.recoverProject'));
   assert.equal(f.handlers.has('studio:task.deployment.createProject'),false);
   for(const changed of [
     {sender:{id:8,isDestroyed:()=>false}},

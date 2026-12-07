@@ -424,20 +424,18 @@ export async function frontendResourceConsoleCases({check,out}) {
     await edge('ops.resources.pending','ops.resources','已确认回执',async()=>{await page.evaluate(()=>window.__test.completeRelease());await channel.waitFor({state:'detached'});});
     assert.equal(await console.locator('[data-resource-key="connection-a"]').getAttribute('aria-current'),'true');
   });
-  if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-resource-chooser-ssh-import-edit-and-discard',async page=>{
+  if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-resource-chooser-manual-ssh-edit-and-discard',async page=>{
     await mount(page);
     await page.evaluate(()=>{
       const old=window.studio.invoke;
       const fixture=window.__test.chooserFsm={calls:[],profiles:[]};
       window.studio.invoke=async(method,data)=>{
-        if(!['compute.profiles.list','compute.profiles.save','compute.profiles.inventory','ssh.existing','ssh.import'].includes(method))return old(method,data);
+        if(!['compute.profiles.list','compute.profiles.save','compute.profiles.inventory'].includes(method))return old(method,data);
         fixture.calls.push(method);
         if(method==='compute.profiles.list')return {profiles:fixture.profiles,defaults:{distribution:'Fixture WSL',root:'/fixture/worker',port:8767,ssh_client:'ssh.exe'}};
         if(method==='compute.profiles.inventory')return {distributions:['Fixture WSL']};
-        if(method==='ssh.existing')return [{ref:'fixture',label:'Fixture login'}];
-        if(method==='ssh.import')return {name:'Imported fixture',host:'fixture.invalid',username:'fixture',port:22,ssh_client:'ssh.exe',identity_file:'',proxy_jump:[],via:[]};
         await new Promise(resolve=>fixture.finishSave=resolve);
-        const saved={...data,id:'fixture-imported',version:1};fixture.profiles=[saved];return saved;
+        const saved={...data,id:'fixture-manual',version:1};fixture.profiles=[saved];return saved;
       };
     });
     await page.locator('nav [data-testid="navigate-compute-resources"]:visible').click();
@@ -449,7 +447,7 @@ export async function frontendResourceConsoleCases({check,out}) {
     await addLocal.waitFor();await page.waitForFunction(()=>!document.querySelector('[data-testid="compute-choice-local"]').disabled);
     await edge('','.wslEditor','添加本地 WSL',async()=>{await addLocal.press('Enter');await form.getByTestId('compute-profile-distribution').waitFor();});
     await edge('.wslEditor','','返回连接列表／取消',async()=>{await cancel.click();await addLocal.waitFor();});
-    await edge('','.sshEditor','手动填写 SSH',async()=>{await dialog.getByTestId('compute-choice-ssh').click();await form.getByTestId('compute-profile-host').waitFor();});
+    await edge('','.sshEditor','添加 SSH 集群',async()=>{await dialog.getByTestId('compute-choice-ssh').click();await form.getByTestId('compute-profile-host').waitFor();});
     await form.getByTestId('compute-profile-name').fill('Unsaved fixture');
     const discard=page.getByRole('dialog',{name:'放弃连接修改'});
     await edge('.sshEditor','.discard','返回连接列表／取消／关闭',async()=>{await cancel.click();await discard.waitFor();});
@@ -459,9 +457,11 @@ export async function frontendResourceConsoleCases({check,out}) {
     });
     await cancel.click();await discard.waitFor();
     await edge('.discard','','确认放弃（返回）',async()=>{await discard.getByRole('button',{name:'放弃修改'}).click();await addLocal.waitFor();});
-    const sources=dialog.getByRole('combobox',{name:'选择连接来源'});
-    await edge('','.import','导入已有 SSH',async()=>{await dialog.getByTestId('compute-import-ssh').click();await sources.waitFor();});
-    await edge('.import','.sshEditor','选择连接来源',async()=>{await sources.selectOption('fixture');await form.waitFor();assert.equal(await form.getByTestId('compute-profile-name').inputValue(),'Imported fixture');});
+    assert.equal(await dialog.getByTestId('compute-import-ssh').count(),0);
+    await dialog.getByTestId('compute-choice-ssh').click();
+    await form.getByTestId('compute-profile-name').fill('Manual SSH fixture');
+    await form.getByTestId('compute-profile-host').fill('fixture.invalid');
+    await form.getByTestId('compute-profile-username').fill('fixture');
     await edge('.sshEditor','.saving','保存连接',async()=>{await form.getByRole('button',{name:'保存连接',exact:true}).click();await form.getByRole('button',{name:'保存中…'}).waitFor();});
     const row=dialog.getByTestId('saved-compute-profile');
     await edge('.saving','','保存成功',async()=>{await page.evaluate(()=>window.__test.chooserFsm.finishSave());await row.waitFor();});

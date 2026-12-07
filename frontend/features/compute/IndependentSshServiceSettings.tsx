@@ -125,7 +125,9 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
    if(mode==='stop'?result.status==='disconnected'&&result.serviceActive!==true:result.workflowReady){
     toast.show({message:t(mode!=='stop'?'作业服务已连接，终端仍可使用。':stopAction==='cancel'?'已取消这次作业服务接入，SSH 终端仍可使用。':'此连接的作业服务通道已断开，SSH 终端仍可使用。')});
    }else{
-    const message=t(mode==='stop'?'服务停止尚未确认，请核对原连接；不会自动重试。':'作业服务尚未就绪，请核对当前状态。');
+    const message=mode==='stop'?t('服务停止尚未确认，请核对原连接；不会自动重试。'):
+     result.status==='failed'&&mode==='setup'?t('作业服务启动失败。'):
+     t('作业服务尚未就绪，请核对当前状态。');
     resultFailed=result.status==='failed'||result.status==='unknown'||!!result.error?.code;
     setNotice(resultFailed?operationErrorMessage(operation,Error(result.error?.code||message),message):message);
    }
@@ -196,6 +198,6 @@ export default function IndependentSshServiceSettings({profile,activeResource,in
     target={{connectionId:connection.connectionId,profileId:profile.id,profileVersion:profile.version}} resourceName={profile.name}
     entry={registration?.status==='unconfigured'?'setup':'settings'} disabled={loading||busy||connectionBusy}
     onConfirmed={()=>{setNotice('');void refresh();}}/>}{stopAction&&<button className="button" data-testid="ssh-service-stop" disabled={busy||connectionBusy} onClick={()=>void operate('stop')}>{t(serviceStopLabels[stopAction])}</button>}</div>
-  {ownService&&<Notice compact>{t('作业服务')}：{t(sshStateLabel(ownService.status))}{ownService.status==='connected'&&ownService.workflowReady&&<> · {t(ownService.operator==='agent'?'Agent 使用服务':'服务未交给 Agent')}</>}</Notice>}<SshServiceObservation state={ownService}/>{notice&&<Notice compact severity={updateReview.retry?'warning':'info'} data-testid={updateReview.retry?'service-update-review-failed':undefined}>{notice}</Notice>}{ready&&<div className="ssh-service-scheduler"><SshSchedulerSetup key={selected+':'+ownService!.attemptId} connectionId={selected} attemptId={ownService!.attemptId!} suggestedWorkfileRoot={suggestedWorkfileRoot} onSaved={onSchedulerSaved} currentResource={activeResource?.kind==='ssh-connection'&&activeResource.connectionId===selected&&activeResource.status==='selected'&&activeResource.capabilities?.service.workflowReady===true}/></div>}
+  {ownService&&<Notice compact>{t('作业服务')}：{t(ownService.status==='failed'&&ownService.phase!=='stopping'&&ownService.phase!=='returning_terminal'?'????':sshStateLabel(ownService.status))}{ownService.status==='connected'&&ownService.workflowReady&&<> · {t(ownService.operator==='agent'?'Agent 使用服务':'服务未交给 Agent')}</>}</Notice>}<SshServiceObservation state={ownService}/>{notice&&<Notice compact severity={updateReview.retry?'warning':'info'} data-testid={updateReview.retry?'service-update-review-failed':undefined}>{notice}</Notice>}{ready&&<div className="ssh-service-scheduler"><SshSchedulerSetup key={selected+':'+ownService!.attemptId} connectionId={selected} attemptId={ownService!.attemptId!} suggestedWorkfileRoot={suggestedWorkfileRoot} onSaved={onSchedulerSaved} currentResource={activeResource?.kind==='ssh-connection'&&activeResource.connectionId===selected&&activeResource.status==='selected'&&activeResource.capabilities?.service.workflowReady===true}/></div>}
  </section>;
 }

@@ -36,7 +36,7 @@ flowchart LR
 ## 设置和协作
 
 1. 先连接本地 WSL 作业服务：选择已安装发行版，只有一个时会预选并展示。服务目录与端口放在高级设置；从已有计算流程进入时恢复该流程的原来源。连接后发现并复用已安装环境，不自动安装科学软件。[WSL 命令说明](https://learn.microsoft.com/en-us/windows/wsl/basic-commands)
-2. 进入“SSH 集群”，导入本机已有连接，或填写主机与明确的远程用户名。优先复用已有密钥、SSH agent 或外部转发入口。应用只把所选连接的必要字段填入表单，不复制全量记录；地址、端口和密钥引用默认遮蔽。客户端和密钥引用须属于对应的 Windows / WSL 命名空间，不自动转换路径或复制私钥。[OpenSSH 密钥管理](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement)
+2. 在“连接计算资源”中选择“添加 SSH 集群”，填写连接名称、主机和远程用户名。也可以在“集群连接与托管”中选择“新连接”后手动填写。优先复用已有密钥、SSH agent 或外部转发入口。集群管理页默认遮蔽地址、端口和密钥引用。客户端和密钥引用须属于对应的 Windows / WSL 命名空间，不自动转换路径或复制私钥。[OpenSSH 密钥管理](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement)
 3. 选择 LSF 或 Slurm。已有入口和内部 Slurm 登录节点可以建立两份配置，后者填写内部跳转 Host。内部跳转使用集群已有认证；AIMatterLab 不额外启用 agent forwarding、不复制密钥。既有密钥模式沿用原客户端配置，新受控人工认证模式显式禁用 agent forwarding。
 4. 需要二步验证时选择「交互式登录」。如果验证后还有网关节点菜单，请使用 Windows OpenSSH，在私有终端选完节点后点击交接。保存配置时核对当前客户端所在环境的密钥引用；更改认证模式会保留已有客户端。首次登录请从可信渠道核对主机指纹，由用户亲自完成密码、口令、验证码或设备确认。SSH 登录与调度器及科学环境各自核验。
 5. 已认证连接足以执行批处理时无需额外隧道。确需转发时，在私有认证界面的可选区域审阅目标与回环监听，再明确启动自有转发。AIMatterLab 不接管外部入口；“监听已建立”不表示目标服务已验证，也不表示目标 SSH 已认证。[OpenSSH 转发与连接复用说明](https://man.openbsd.org/ssh_config)

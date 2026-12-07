@@ -8,7 +8,7 @@ import Notice from '../../ui/Notice';
 import Tooltip from '../../ui/Tooltip';
 import {operationErrorMessage,type OperationId} from '../../api/operation-diagnostics';
 import {invoke} from '../../api/studio';
-import {type ComputeResourceState,type ComputeProfile,type WslComputeProfile,type SshComputeProfile,type ComputeProfileRemovalRequest,type ComputeProfileRemovalResult,type ExistingSshReference} from '../../../contracts/dto/compute';
+import {type ComputeResourceState,type ComputeProfile,type WslComputeProfile,type SshComputeProfile,type ComputeProfileRemovalRequest,type ComputeProfileRemovalResult} from '../../../contracts/dto/compute';
 import type {ManagedResource} from '../../../contracts/dto/managed-compute';
 import {savedSshChoice} from './ssh-connection-types';
 import {t} from "../../ui/i18n";
@@ -37,8 +37,7 @@ export default function ComputeConnectionChooser({preferredKind,onLocal,onSsh,on
  const toast=useToast();
  const [listing,setListing]=useState<Listing|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[distributions,setDistributions]=useState<string[]>([]);
  const [listError,setListError]=useState('');
- const [references,setReferences]=useState<ExistingSshReference[]|null>(null);
- const [pendingAction,setPendingAction]=useState<'import'|'save'|'save-login'|null>(null);
+ const [pendingAction,setPendingAction]=useState<'save'|'save-login'|null>(null);
  const [inventoryState,setInventoryState]=useState<'idle'|'loading'|'ready'|'empty'|'failed'>('idle');
  const inventorySequence=useRef(0),distributionEdited=useRef(false);
  const [removal,setRemoval]=useState<ComputeProfile|null>(null),[removalError,setRemovalError]=useState(''),[removalFailed,setRemovalFailed]=useState(false);
@@ -92,24 +91,6 @@ export default function ComputeConnectionChooser({preferredKind,onLocal,onSsh,on
  function openDraft(next:Draft){if(operation.current)return;distributionEdited.current=false;setDraft(next);dirty.current=false;setNotice('');setError('');updateInventory(next);}
  function edit(profile:ComputeProfile){openDraft(draftFor(profile.kind,listing?.defaults,profile));}
  function create(kind:'wsl'|'ssh'){openDraft(draftFor(kind,listing?.defaults));}
- async function importSsh(ref?:string){
-  if(operation.current||!listing)return;
-  operation.current=true;setBusy(true);setError('');if(!ref)setPendingAction('import');
-  try{
-   if(!ref){
-    const values=await invoke<ExistingSshReference[]>('ssh.existing');
-    if(mounted.current)setReferences(values);
-    return;
-   }
-   type Imported={cancelled?:boolean;name:string;host:string;username:string;port:number;ssh_client:string;identity_file:string;proxy_jump:string[];via:string[];import_review?:{requires_review:boolean}};
-   const value=await invoke<Imported>('ssh.import',{ref});
-   if(!mounted.current||value.cancelled)return;
-   if(value.import_review?.requires_review){setError(t('导入来源包含尚未支持的路由或认证引用；请手动核对连接，暂不能测试或保存。'));return;}
-   const imported:Draft={...draftFor('ssh',listing.defaults),name:value.name,host:value.host,username:value.username,port:String(value.port),mode:'key',ssh_client:value.ssh_client,identity_file:value.identity_file,proxy_jump:value.proxy_jump.join('\n'),via:value.via.join('\n')};
-   setDraft(imported);dirty.current=true;setReferences(null);setNotice(t('连接仅填入表单，尚未保存或授权'));updateInventory(imported);
-  }catch(e){if(mounted.current)setError(operationErrorMessage('compute.profile-import-ssh',e));}
-  finally{operation.current=false;if(mounted.current){setBusy(false);setPendingAction(null);}}
- }
  function patch(value:Partial<Draft>){
   if(value.ssh_client!==undefined&&draft&&linuxClient(value.ssh_client)!==linuxClient(draft.ssh_client))updateInventory({...draft,...value});
   if(value.distribution!==undefined)distributionEdited.current=true;
@@ -161,13 +142,11 @@ export default function ComputeConnectionChooser({preferredKind,onLocal,onSsh,on
    <div className="compute-resource-add">
     {preferredKind!=='ssh'&&<button className="button" data-testid="compute-choice-local" data-guide-target="add-wsl" disabled={loading||busy} onClick={()=>create('wsl')}><Plus size={14}/>{t('添加本地 WSL')}</button>}
      {preferredKind!=='wsl'&&<>
-      <Button data-testid="compute-import-ssh" loading={pendingAction==='import'} disabled={loading||busy&&pendingAction!=='import'} onClick={()=>void importSsh()}>{t(pendingAction==='import'?'正在查找 SSH 连接…':'导入已有 SSH')}</Button>
-      <Button data-testid="compute-choice-ssh" data-guide-target="add-ssh" disabled={loading||busy} onClick={()=>create('ssh')}><Plus size={14} aria-hidden="true"/>{t('手动填写 SSH')}</Button>
+      <Button data-testid="compute-choice-ssh" data-guide-target="add-ssh" disabled={loading||busy} onClick={()=>create('ssh')}><Plus size={14} aria-hidden="true"/>{t('添加 SSH 集群')}</Button>
      </>}
     {onOpenResourceConsole&&<button type="button" className="button" data-testid="open-compute-resource-console" disabled={busy} onClick={onOpenResourceConsole}><Server size={15}/>{t('计算资源总览')}</button>}
     <Button variant="icon" size="sm" className="icon-button compute-resource-refresh" aria-label={t('刷新连接列表')} disabled={loading||busy} onClick={()=>void load(true)}><RefreshCw size={15} aria-hidden="true"/></Button>
    </div>
-   {references&&<label>{t('选择连接来源')}<select aria-label={t('选择连接来源')} value="" disabled={busy} onChange={event=>{if(event.target.value)void importSsh(event.target.value);}}><option value="">{t(references.length?'请选择已有连接':'未发现可导入的连接')}</option>{references.map(reference=><option key={reference.ref} value={reference.ref}>{t(reference.label)}</option>)}</select></label>}
    {listing&&listError&&<Notice severity="warning" compact data-testid="compute-profile-refresh-warning">{listError}</Notice>}
    {listing&&loading&&<LoadingState label={t('正在读取连接…')}/>}
    {!listing&&loading?<LoadingState label={t('正在读取连接…')}/>:!listing&&listError?<ErrorState title={listError} action={<Button onClick={()=>void load(true)}>{t('重试')}</Button>}/>:!visibleProfiles.length?<EmptyState className="compute-resource-empty" title="还没有保存的连接" body="添加 SSH 连接或本地 WSL 作业服务。"/>:<ul className="compute-resource-list">{visibleProfiles.map(profile=>{

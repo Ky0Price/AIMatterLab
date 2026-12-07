@@ -1,7 +1,7 @@
 {
   "name": "aimatterlab",
   "productName": "AIMatterLab",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "private": true,
   "type": "module",
   "main": "desktop/entry.mjs",
@@ -75,13 +75,14 @@
     "productName": "AIMatterLab",
     "beforeBuild": "scripts/package-runtime.mjs",
     "afterPack": "scripts/workspace-installer-files.mjs",
+    "afterSign": "scripts/sign-program-integrity.mjs",
     "extraMetadata": {
       "imports": {
         "#codex-config-toml": "./dist/smol-toml/parse.mjs"
       }
     },
     "directories": {
-      "output": "release/v0.3.6"
+      "output": "release/v0.3.7"
     },
     "files": [
       "dist/**",

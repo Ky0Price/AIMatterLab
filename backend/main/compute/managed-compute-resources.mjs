@@ -6,6 +6,7 @@ import {createQueueBilling,billingResource} from './queue-billing.mjs';
 import {paidQueueReview} from '../../../contracts/compute/deployment-authorization.mjs';
 import {conversationInputRoot} from '../workspace/conversation-input-root.mjs';
 import {describeConversationDeploymentScope} from '../workspace/workflow-deployment-scope.mjs';
+import {draftUsedAnotherConnection} from '../workspace/draft-project-recovery.mjs';
 import {schedulerInspectionPath,schedulerObservation} from '../../../contracts/compute/scheduler-observation.mjs';
 import {scheduleOwnerId,parentlessScheduleProject} from '../../../desktop/platform/schedule-owner.mjs';
 import {createServiceUpdateReviews,observeServiceUpdate} from './service-update-review.mjs';
@@ -24,7 +25,7 @@ import {observedRunRevision,workerRunOperationFailure} from '../../../contracts/
 
 const rejectedBeforeDispatch=new Set(['managed_compute_invalid_request','managed_compute_user_instruction_required',
  'managed_compute_no_eligible_resource','managed_compute_resource_lease_required','managed_compute_resource_choice_required',
- 'managed_compute_resource_project_changed',
+ 'managed_compute_resource_project_changed','managed_compute_project_missing',
  'managed_compute_project_grant_required','managed_compute_terminal_not_supported','managed_compute_command_not_supported']);
 const fail=code=>{throw Object.assign(Error(code),rejectedBeforeDispatch.has(code)?{operationNotStarted:true}:{});};
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value);
@@ -206,7 +207,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
       }
      }
      resource.serviceStatus=['ssh_service_registration_required','ssh_service_maintenance_required','ssh_service_registration_identity_changed'].includes(error.message)?'configuration_required':'unavailable';
-     resource.serviceError=['ssh_service_existing_offline','ssh_service_discovery_unconfirmed','service_update_review_changed','service_update_inventory_unavailable','job_format_requires_finished_tasks','worker_protocol_incompatible','ssh_service_registration_required','ssh_service_maintenance_required','ssh_service_registration_identity_changed','ssh_service_desktop_update_available','managed_compute_service_changed','terminal_service_active','terminal_service_unknown','ssh_authentication_unconfirmed'].includes(error.message)?error.message:'managed_compute_private_service_unavailable';
+     resource.serviceError=error.serviceStartupFailure?error.message:['ssh_service_existing_offline','ssh_service_discovery_unconfirmed','service_update_review_changed','service_update_inventory_unavailable','job_format_requires_finished_tasks','worker_protocol_incompatible','ssh_service_registration_required','ssh_service_maintenance_required','ssh_service_registration_identity_changed','ssh_service_desktop_update_available','managed_compute_service_changed','terminal_service_active','terminal_service_unknown','ssh_authentication_unconfirmed'].includes(error.message)?error.message:'managed_compute_private_service_unavailable';
     }
     return null;
    }finally{
@@ -538,12 +539,13 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   return desktopView(resource);
  }
 
- async function projectGrant(scope,resource,{required=false,conversation=false,check=()=>{}}={}){
+ async function projectGrant(scope,resource,{required=false,conversation=false,projectOnly=false,check=()=>{}}={}){
   const expected=resource.service;
   const assertCurrent=()=>{liveScope(scope);current(resource);if(resource.service!==expected)fail('managed_compute_service_changed');};
   assertCurrent();
   if(required&&!expected)failService(resource);
-  try{return await managedWorkerProject(scope,resource,expected,()=>{assertCurrent();check();},{conversation});}
+  let observation;
+  try{observation=await observeManagedWorkerProject(scope,resource,expected,()=>{assertCurrent();check();},{conversation,projectOnly});}
   catch(error){
    liveScope(scope);current(resource);
    if(resource.service!==expected)failService(resource,'managed_compute_service_changed');
@@ -555,6 +557,14 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     projectObservationStage:error?.projectObservationStage,projectObservationHttpStatus:error?.projectObservationHttpStatus,
    });
   }
+  if(required&&projectOnly&&observation.access==='project_missing'){
+   const code='managed_compute_project_missing';
+   if(resource.kind==='ssh'&&draftUsedAnotherConnection({
+    catalog:selectionCatalog,projectId:scope.projectId,binding:taskSource(scope)?.binding,currentProfileId:resource.profileId,inputRoot:scope.inputRoot,
+   }))throw Object.assign(Error(code),{operationNotStarted:true,differentDraftConnection:true});
+   fail(code);
+  }
+  return observation.grant??null;
  }
  const eligibleProject=async(scope,resource,options)=>!!await projectGrant(scope,resource,options);
  function retainedLease(scope,resource){
@@ -1192,9 +1202,11 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   }
   let grant;
   if(action==='service'){
-   if(!await allowed(scope,lease.resource,'service'))fail('managed_compute_project_grant_required');
    const check=()=>{assertLease(scope,lease);policyCurrent();};
    let sessionTarget=operation.newExecution===true&&!!service&&lease.service===service;
+   if(sessionTarget&&scope.taskId&&scope.projectId)
+    await projectGrant(scope,lease.resource,{required:true,projectOnly:true,check});
+   if(!await allowed(scope,lease.resource,'service'))fail('managed_compute_project_grant_required');
    if(lease.service===service&&service&&scope.projectId){
     if(operation.runId)sessionTarget=!!runProject(scope,{sourceId:operation.sourceId||service.id,runId:operation.runId,
      kind:lease.resource.kind==='ssh'?'cluster-run':'run',resourceId:lease.resource.resourceId,readStatus:operation.readStatus===true})?.startsWith('workflow-scope-');
@@ -1515,6 +1527,10 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
     next_step:'Verify the job service on the original resource and reacquire access: service there before repeating the read.'}:{},
    terminal_available:terminalAvailable,project_access:project.access,
    ...scope.projectId?{project_id:scope.projectId}:{},
+   ...project.authoringOnly?{project_authoring_only:true}:{},
+   ...project.access==='project_missing'&&resource.kind==='ssh'&&draftUsedAnotherConnection({
+    catalog:selectionCatalog,projectId:scope.projectId,binding:taskSource(scope)?.binding,currentProfileId:resource.profileId,inputRoot:scope.inputRoot,
+   })?{draft_used_another_connection:true}:{},
    ...project.reason?{project_access_reason:project.reason}:{},
    ...project.step?{project_access_step:project.step}:{},
    ...project.httpStatus?{project_access_http_status:project.httpStatus}:{},

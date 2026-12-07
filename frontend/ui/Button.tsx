@@ -28,7 +28,7 @@ export function Button({
   const explanation = canExplain ? disabledReason : tooltip ?? (variant === 'icon' ? props['aria-label'] : undefined);
   const button = (
     <button data-control={variant === 'ghost' ? 'quiet' : variant} {...props} type={type} className={['aml-button', className].filter(Boolean).join(' ')}
-      data-variant={variant} data-size={size} data-loading-slot={loading !== undefined || undefined}
+      data-variant={variant} data-size={size} data-loading-slot={loading || undefined}
       aria-busy={loading || props['aria-busy']} aria-disabled={canExplain || loading || props['aria-disabled']}
       disabled={disabled && !canExplain} onClick={unavailable ? blocked : onClick}>
       {loading && <LoaderCircle className="aml-button-spinner" size={16} aria-hidden="true" />}

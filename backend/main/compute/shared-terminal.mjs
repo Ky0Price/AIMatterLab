@@ -390,8 +390,10 @@ export function createSharedTerminal({worker={},profiles,encryption,root,catalog
      try{
       const result=await requestApi(broker,'POST','/connections/'+connectionId+'/service/state',{});
       if(result?.connectionId===connectionId&&result.profileId===profileId&&result.profileVersion===profileVersion){
+       const startupFailed=result.status==='failed'&&result.serviceActive===false&&
+        (!identifier(result.serviceId)||['waiting_python','preparing_environment','checking_cache','transferring_transport','transferring_worker','preparing_runtime','starting_worker','checking_health'].includes(result.servicePhase));
        service={status:result.status,active:result.serviceActive===true,kind:['private','borrowed'].includes(result.channelKind)?result.channelKind:null,
-        serviceId:identifier(result.serviceId)?result.serviceId:null};
+        serviceId:identifier(result.serviceId)?result.serviceId:null,...startupFailed?{startupFailed:true}:{}};
       }
      }catch{/* A failed observation provides no worker evidence. */}
     }

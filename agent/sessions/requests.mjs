@@ -9,6 +9,7 @@ import {API_PROVIDER_GROUPS} from '../../contracts/agent/model-profiles.mjs';
 import {isWorkspaceContext,visibleUserText} from "../../contracts/agent/user-message.mjs";
 
 import {ensureTaskAuthoring} from '../../backend/main/workspace/task-authoring.mjs';
+import {draftUsedAnotherConnection} from '../../backend/main/workspace/draft-project-recovery.mjs';
 import {isConversationDraft} from '../../backend/main/workspace/workflow-draft-tool.mjs';
 import {formatPreparedTaskTurn,formatConversationState} from '../context/task-turn-context.mjs';
 import {toolGuidanceTarget} from '../../backend/main/compute/tool-guidance-target.mjs';
@@ -119,7 +120,18 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
   if(definitionOnly&&params.reviewMode===true)throw Error('Current sharing covers only this private definition; full workflow review needs separately selected input-file permission');
   const text=visibleUserText(params.input||[]);
   if(managedOnly&&params.reviewMode===true)throw Error('Connect the original workflow worker before reviewing its scientific inputs');
-  const authoring=definitionOnly||notification||managedOnly?null:await ensureTaskAuthoring(taskRecords,worker,{provider,threadId:params.threadId,taskId:params.studioTaskId,text,allowExplicitInputs:params.reviewMode!==true,assertCurrent:check,authorization:authoringAuthorization,baseWorkspace});check();
+  let projectMissing=false;
+  const authoring=definitionOnly||notification||managedOnly?null:await ensureTaskAuthoring(taskRecords,worker,{provider,threadId:params.threadId,taskId:params.studioTaskId,text,allowExplicitInputs:params.reviewMode!==true,assertCurrent:check,authorization:authoringAuthorization,baseWorkspace}).catch(error=>{
+   if(error.message!=='managed_compute_project_missing')throw error;
+   projectMissing=true;
+   return null;
+  });check();
+  if(projectMissing){
+   const different=draftUsedAnotherConnection({catalog,projectId:before?.projectId,currentProfileId:worker.identity?.profileId,inputRoot:before?.authoring?.inputRoot});
+   params={...params,input:[...(params.input||[]),{type:'text',text:'[AIMatterLab project observation] The current job service is connected and its project list confirmed project_missing for this draft.'+
+    (different?' The saved workspace index confirms this draft used another connection.':'')+
+    ' Describe that result. Guide the user to Workspace & files on this draft to choose and confirm a recovery target. Reattaching the current service cannot recover the missing project. Continue independent authorized work without submitting this draft.'}]};
+  }
   if(selectedSsh&&!definitionOnly)params={...params,input:[...(params.input||[]),{type:'text',text:'For a requested base workspace on this selected job-service path, use cluster.workspace-setup. When setup_base_workspace is advertised, it can inspect or initialize the workspace from ordinary chat. Use the returned directory and preserve any existing workflow.'}]};
   if(authoring)params={...params,input:[...(params.input||[]).filter((c,i)=>!(i>0&&c.type==='text'&&isWorkspaceContext(c.text))),{type:'text',text:authoring.text}]};
   let bound=taskRecords.bound(provider,params.threadId);if(bound&&(!managedOnly||bound.customCv?.id)){definitionOnly=(await privateAccess.assertTask(bound,provider)).definitionOnly;check();}

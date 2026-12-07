@@ -42,6 +42,7 @@ const managedRecovery=new Map([
  ['managed_compute_worker_request_failed',['observation_unavailable','Read the service health and available targets on the original resource in this conversation.']],
  ['managed_compute_project_authentication_failed',['connection_unconfirmed','Re-verify the original job service connection before reading its project authorization.']],
  ['managed_compute_project_observation_failed',['observation_unavailable','Read project authorization again on the original verified service.']],
+ ['managed_compute_project_missing',['project_missing','The job service is connected but cannot find the project this draft references. Ask the user to open Workspace & files in this draft and choose a recovery target. Reattaching the same service cannot restore this project.']],
  ['managed_compute_project_receipt_invalid',['observation_unavailable','Inspect the project authorization response from the original worker before taking another action.']],
  ['managed_compute_private_service_unavailable',['connection_unavailable','Check the current job-service receipt on the original resource. If the request can use a private terminal there, use its separately authorized terminal lease. Service unavailability alone does not establish an SSH authentication problem.']],
  ['managed_compute_service_changed',['connection_unavailable','Verify the job service on the original resource and reacquire access: service there before repeating a read. Reconcile an unconfirmed write or submission by its original identity.']],
@@ -86,6 +87,7 @@ export function toolFailure(error,{dispatched=false,toolName}={}){
    :'The connection check ended before this command reached the remote executor. Refresh the original hosted SSH connection and check its current state.';
  }else if(managedRecovery.has(message)){
   [code,next_step]=managedRecovery.get(message);
+  if(code==='project_missing'&&error?.differentDraftConnection)next_step+=' The saved source confirms the draft previously used another connection.';
  }else if(/unknown (?:tool|project|environment)|not (?:bound|belong)|conversation-owned|active conversation|another conversation/i.test(message)){
   code='context_required';next_step='Use the resource_id and registered environment selected in this conversation. For an existing setup or run, read its original receipt in the owning conversation.';
  }else if(/stale|hash|newer human|existing graph in place|saved canonical|reload/i.test(message)){

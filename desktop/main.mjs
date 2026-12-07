@@ -3,6 +3,7 @@ import {billingSummary} from '../contracts/compute/billing-summary.mjs';
 import {PRODUCT_NAME} from '../contracts/product.mjs';
 import {consoleMessage} from './platform/verification/console-message.mjs';
 import {installManagedTray} from './platform/managed-tray.mjs';
+import {windowsBrandIconPath} from './platform/windows-brand-icon.mjs';
 import {loadRecoverableWorkbench} from './platform/workbench-recovery.mjs';
 import {createConversationActivity} from '../backend/main/compute/conversation-activity.mjs';
 import {managedProjectAccess} from '../backend/main/compute/managed-project-access.mjs';
@@ -209,9 +210,7 @@ let activeAuthoringTasks;
 const codexRoot=path.join(app.getPath('userData'),'provider-contexts','codex');
 const subscriptionRuntime=createCodexSubscriptionRuntime({root:codexRoot,runtime:codexRuntime,
  onEnvPrompt:prompt=>emit('studio:event',{method:'studio/codexEnvImport',params:{prompt}})});
-const createCodex=(host=createCodexSubscriptionRuntime({root:codexRoot,runtime:codexRuntime,sharedEnvImport:subscriptionRuntime.envImport}))=>
-  new CodexBridge({strictIsolation:true,isolationRoot:codexRoot,host,approvalMode:()=>effectiveApproval(workflowContext?.current()).agentApprovalMode});
-const codex=createCodex(subscriptionRuntime), worker = new WorkerClient({host:computeRuntime,resourceSource:workerSource,userInterfaceGuide});
+const worker = new WorkerClient({host:computeRuntime,resourceSource:workerSource,userInterfaceGuide});
 bindBundledWorkerRuntimeId(worker,workerSource);
 const resourceRouting=createAgentResourceRouting({worker,terminal:()=>terminalMcp,resource:()=>computeResource,sharedTerminal:()=>sharedTerminal,agents:()=>agents,service:()=>sshService,managed:()=>managedResources,taskSource:scope=>taskWorkerSource(taskRecords?.bound(scope.provider,scope.threadId))});
 const previousSkillRoot=path.join(app.getPath('userData'),'project-skills');
@@ -342,6 +341,9 @@ if(projectSkills.overlapsBundle(projectSkills.root)){
   projectSkills.root=directory;
  }catch{console.warn('Existing skill cache retained. Choose a directory separate from built-in skills in Settings.');}
 }
+const createCodex=(host=createCodexSubscriptionRuntime({root:codexRoot,runtime:codexRuntime,sharedEnvImport:subscriptionRuntime.envImport}))=>
+  new CodexBridge({strictIsolation:true,isolationRoot:codexRoot,host,approvalMode:()=>effectiveApproval(workflowContext?.current()).agentApprovalMode});
+const codex=createCodex(subscriptionRuntime);
 agents=new ConversationAgentHub({authCodex:codex,createCodex,initialProvider:settings.agentProvider||'codex',
  recordOperationApproval:userPermissions.record,
  runSession:(identity,run)=>workflowContext.runInSession(identity,run),dropSession:id=>{resourceRouting.releaseSession(id);workflowContext?.dropSession(id);},instructions:workspaceAgentInstructions(workspace,projectSkills.personalDirectory),resolveCli:provider=>cliRuntimes.resolve(provider),fetchApi:(...args)=>net.fetch(...args),root:path.join(app.getPath('userData'),'agents'),catalog,vault:new CredentialVault(path.join(app.getPath('userData'),'credentials'),safeStorage),settings:()=>settings,
@@ -794,7 +796,7 @@ agents.on('event',event=>{
 });
 registerWorkspaceTaskRoutes({
  records:taskRecords,catalog,worker,workflowContext,agents,handle,assertIdle:assertIdleAgent,authoringAuthorization,groups:toolGroups,
- getSettings:()=>settings,getLocalReview:()=>localReview,approvePaidQueue:authorizeWorkflowBilling,emit,
+ getSettings:()=>settings,getLocalReview:()=>localReview,approvePaidQueue:authorizeWorkflowBilling,emit,selectedResource:()=>computeResource.peek(),
  chooseFile:async()=>{const value=await dialog.showOpenDialog(window,{properties:['openFile']});return value.canceled?null:value.filePaths[0];},
 });
 handle('conversation.delete',({id})=>{const prior=catalog.get('conversation',id);if(prior&&(agents.isBusy(prior.provider,prior.threadId)||followUpQueue?.isBusy?.(prior.provider,prior.threadId)))throw Error('Stop this conversation before deleting it');
@@ -1238,13 +1240,20 @@ desktopShutdown=installDesktopShutdown({app,begin:()=>{
  await managedClosing;
  return await terminalClosing;
 }});
+const sourceDev=!app.isPackaged&&process.argv.includes('--aimatterlab-source-dev');
+const iconPath=process.platform==='win32'
+ ? windowsBrandIconPath(root,app.isPackaged?process.resourcesPath:null)
+ : path.join(root,'build','icon.ico');
+const brandIcon=iconPath?nativeImage.createFromPath(iconPath):nativeImage.createEmpty();
 window=new BrowserWindow({width:1540,height:980,minWidth:640,minHeight:720,frame:false,
-  backgroundColor:'#15151b',title:PRODUCT_NAME,show:false,
-  webPreferences:{backgroundThrottling:!verifying,offscreen:improvementsVerifying,preload:path.join(here,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+  backgroundColor:'#15151b',title:sourceDev?PRODUCT_NAME+' [DEV]':PRODUCT_NAME,show:false,
+  ...brandIcon.isEmpty()?{}:{icon:brandIcon},
+  webPreferences:{backgroundThrottling:!verifying,offscreen:improvementsVerifying,preload:path.join(here,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,
+   additionalArguments:sourceDev?['--aimatterlab-dev-title']:[]}});
+if(sourceDev)window.on('page-title-updated',event=>event.preventDefault());
 performanceTimeline.mark('window-created');
 if(!verifying) {
- const appIcon=nativeImage.createFromPath(path.join(root,'build','icon.ico'));
- const icon=appIcon.isEmpty()?await app.getFileIcon(process.execPath,{size:'small'}):appIcon;
+ const icon=brandIcon.isEmpty()?await app.getFileIcon(process.execPath,{size:'small'}):brandIcon;
  workbenchTray=installManagedTray({app,window,Tray,Menu,icon,language:()=>settings.language,isQuitting:()=>shuttingDown});
  app.on('activate',focusExistingWindow);
 }
@@ -1254,7 +1263,7 @@ window.webContents.on('will-navigate',(event,url)=>{if(url!==window.webContents.
 // The renderer needs no web platform permissions; deny every request explicitly.
 window.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
 window.webContents.session.setPermissionCheckHandler(()=>false);
-const development=process.env.STUDIO_DEV_URL;
+const development=!app.isPackaged&&process.env.STUDIO_DEV_URL;
 if(development && !/^http:\/\/127\.0\.0\.1:5173\/?$/.test(development)) throw new Error('Invalid development origin');
 const loaded=await loadRecoverableWorkbench({
  window,isQuitting:()=>shuttingDown,

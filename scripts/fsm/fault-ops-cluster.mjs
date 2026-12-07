@@ -15,8 +15,6 @@ async function mountCluster(page,{queue=false,conversationId=''}={}){
   const job={...f.run,id:'original-monitor-run',kind:'cluster-run',name:'Original cluster queue record',project_id:project.id,
    cluster_id:registered.id,cluster:{scheduler:'slurm'},status:'running',job_id:'job-fixture-8'};
   const fixture=installResourceFixture({registered,project,errors:[],profileMode:'initial',monitorMode:'success'},({method,data,fixture,hold,previous})=>{
-   if(method==='ssh.existing')return [{ref:'cancelled-import',label:'Saved import source'}];
-   if(method==='ssh.import')return hold('import',()=>({cancelled:true}));
    if(method==='conversation.clusterFiles.skill')return hold('skill',()=>({cluster_id:registered.id,version:registered.version,source:'# Session submission guide'}));
    if(method==='cluster.download')return hold('download',()=>{throw Error('Fixture download was rejected');});
    if(method!=='worker.request')return previous(method,data);
@@ -100,10 +98,9 @@ export async function faultOpsCluster({check,edge}){
    assert.equal(await jump.inputValue(),'fixture-alias-without-user-or-port');
    assert.equal((await workerCalls(page,'POST','/api/clusters')).length,1);
   });
-  await panel.getByLabel('导入本机已有连接').selectOption('cancelled-import');
-  await gate(page,'import');await finish(page,'import');await name.waitFor();
-  assert.equal(await name.inputValue(),'Retained unsaved label');
-  assert.deepEqual((await calls(page,'ssh.import')).map(row=>row.data),[{ref:'cancelled-import'}]);
+  assert.equal(await panel.getByLabel('导入本机已有连接').count(),0);
+  assert.equal((await calls(page,'ssh.existing')).length,0);
+  assert.equal((await calls(page,'ssh.import')).length,0);
  });
 
  await check('fault-ops-cluster-original-ssh-and-probe-guards',async page=>{

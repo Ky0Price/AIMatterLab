@@ -1,5 +1,9 @@
 export function taskWorkerSource(task){for(const source of ['deployment','deploymentDraft','workspace','authoring'])if(task?.[source]?.workerBinding)return {source,binding:task[source].workerBinding};return null;}
 export function unboundWorkflow(task){return task?.workflowVersion===2&&!task.projectId&&!task.authoring&&!task.workspace&&!task.deployment&&!task.deploymentDraft&&!task.execution&&!(task.artifacts||[]).length;}
+export const recoverableProjectDraft=task=>task?.workflowVersion===2&&!!task.projectId&&
+ !task.execution?.artifactId&&
+ !['validating','submitting','unknown'].includes(task.execution?.phase)&&
+ !task.artifacts?.some(item=>['run','cluster-run'].includes(item.kind));
 const text=(value,max=4096)=>typeof value==='string'&&value.length>0&&value.length<=max&&!/[\r\n\0]/.test(value);
 function sshIdentity(value){const host=value?.hostIdentity;if(value?.kind!=='ssh'||!text(value.profileId,200)||!Number.isSafeInteger(value.profileVersion)||value.profileVersion<1||!host||!text(host.hostname,255)||!Number.isSafeInteger(host.uid)||host.uid<0||!text(host.machineId,256)||!text(value.root)||!value.root.startsWith('/')||!text(value.runtime)||!value.runtime.startsWith('/')||!text(value.runtimeId,128))return null;return {kind:'ssh',version:2,profileId:value.profileId,profileVersion:value.profileVersion,hostIdentity:{hostname:host.hostname,uid:host.uid,machineId:host.machineId},root:value.root,runtime:value.runtime,runtimeId:value.runtimeId};}
 export const isSshWorkerBinding=value=>value?.version===2&&!!sshIdentity(value);

@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+const localDirectory=value=>typeof value==='string'&&path.isAbsolute(value)&&
+ !/^[\\/]{2}|[\u0000-\u001f\u007f]/.test(value);
+
 function installedRoot({platform=process.platform,localAppData=process.env.LOCALAPPDATA}={}){
- if(platform!=='win32'||typeof localAppData!=='string'||!path.isAbsolute(localAppData)||/^[\\/]{2}/.test(localAppData))return null;
+ if(platform!=='win32'||!localDirectory(localAppData))return null;
  return path.join(localAppData,'OpenAI','Codex','bin');
 }
 
@@ -26,8 +29,28 @@ function installedCandidate(options={}){
  return candidates[0]?.file??null;
 }
 
+function npmCandidates({appData=process.env.APPDATA,arch=process.arch}={}){
+ if(!localDirectory(appData)||!['x64','arm64'].includes(arch))return [];
+ const modules=path.join(appData,'npm','node_modules');
+ const codex=path.join(modules,'@openai','codex');
+ const optionalPackage=path.join('@openai','codex-win32-'+arch);
+ const triple=(arch==='x64'?'x86_64':'aarch64')+'-pc-windows-msvc';
+ return [path.join(codex,'node_modules',optionalPackage),path.join(modules,optionalPackage),codex]
+  .map(directory=>path.join(directory,'vendor',triple,'bin','codex.exe'));
+}
+
+function discoveredCandidate(options){
+ if((options.platform??process.platform)!=='win32')return null;
+ const fileSystem=options.fileSystem??fs;
+ const isExecutable=file=>stat(file,fileSystem)?.isFile();
+ return installedCandidate(options)??npmCandidates(options).find(isExecutable)??
+  (options.searchPath??process.env.PATH??'').split(';')
+   .map(entry=>entry.trim().replace(/^"([^"]*)"$/,'$1')).filter(localDirectory)
+   .map(directory=>path.join(directory,'codex.exe')).find(isExecutable)??null;
+}
+
 export function findInstalledCodex(options={}){
- return installedCandidate(options)??'codex';
+ return discoveredCandidate(options)??'codex';
 }
 
 function checkedExecutable(value){
@@ -38,13 +61,16 @@ function checkedExecutable(value){
 
 export function resolveCodexExecutable(executable,options={}){
  checkedExecutable(executable);
+ if((options.platform??process.platform)!=='win32')return executable;
+ if(/^codex(?:\.exe)?$/i.test(executable))return discoveredCandidate(options)??executable;
+ if(!localDirectory(executable))return executable;
  const root=installedRoot(options);
- if(!root||!path.isAbsolute(executable))return executable;
- const relative=path.relative(root,path.resolve(executable));
- const parts=relative.split(path.sep);
- if(parts.length!==2||!parts[0]||parts[0]==='..'||parts[1].toLowerCase()!=='codex.exe')return executable;
+ const normalized=path.resolve(executable).toLowerCase();
+ const parts=root?path.relative(root.toLowerCase(),normalized).split(path.sep):[];
+ const official=parts.length===2&&parts[0]!=='..'&&parts[1]==='codex.exe'&&!path.isAbsolute(parts[0]);
+ if(!official&&!npmCandidates(options).some(file=>file.toLowerCase()===normalized))return executable;
  const fileSystem=options.fileSystem??fs;
  // An inaccessible path, directory or symlink remains pinned for the real version probe.
  try{fileSystem.lstatSync(executable);return executable;}catch(error){if(error.code!=='ENOENT')return executable;}
- return installedCandidate(options)??executable;
+ return discoveredCandidate(options)??executable;
 }

@@ -5,8 +5,9 @@ import {maxAppPayload, validReleaseVersion, validRuntimeAbi, validSha512} from '
 export const runtimeMarkerPath = 'resources/studio-updater/runtime-abi.json';
 export const appOwnershipPath = 'resources/studio-updater/app-files.txt';
 export const appHelperPath = 'resources/studio-updater/desktop/platform/app-update-helper.mjs';
+export const appIntegrityPath = 'resources/app-integrity.json';
 
-const appFiles = new Set(['resources/app.asar', 'resources/tool-sources.json', 'resources/agent-runtimes/dsh/runtime.json']);
+const appFiles = new Set(['resources/app.asar', appIntegrityPath, 'resources/tool-sources.json', 'resources/agent-runtimes/dsh/runtime.json']);
 const appTrees = [
   'resources/app.asar.unpacked/worker',
   'resources/agent-runtimes/dsh/bundles',

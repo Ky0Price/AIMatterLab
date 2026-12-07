@@ -1,10 +1,10 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {EventEmitter} from 'node:events';
-import {startSource,sourceOptions,sourceFingerprint,dependencyFingerprint,publishSourceOwner} from '../../scripts/source-start.mjs';
+import {startSource,sourceOptions,sourceFingerprint,dependencyFingerprint,publishSourceOwner,comparePublishedSource} from '../../scripts/source-start.mjs';
 import {networkProxy} from '../../desktop/platform/network-proxy.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 function fixture(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimatterlab-source-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));fs.writeFileSync(path.join(root,'package.json'),JSON.stringify({name:'aimatterlab',version:'9.8.7'}));fs.writeFileSync(path.join(root,'pnpm-lock.yaml'),'lockfileVersion: 9');fs.mkdirSync(path.join(root,'frontend'));fs.writeFileSync(path.join(root,'frontend','main.tsx'),'original');return root;}
 function touch(root,file,value='fixture'){const full=path.join(root,file);fs.mkdirSync(path.dirname(full),{recursive:true});fs.writeFileSync(full,value);}
-function harness(root,extra={}){const calls=[],logs=[],children=[];const options={root,args:[],env:{STUDIO_DEV_URL:'http://unwanted'},preflight:()=>calls.push('preflight'),writeLog:v=>logs.push(v),run:async args=>{calls.push(args.join(' '));if(args[0]==='install'){touch(root,'node_modules/electron/dist/'+(process.platform==='win32'?'electron.exe':'electron'));touch(root,'node_modules/vite/bin/vite.js');}else{touch(root,'dist/index.html');touch(root,'.studio/agent-runtimes/manifest.json');}},launch:async value=>{calls.push('launch');const child=new EventEmitter();children.push({child,value});return child;},...extra};return {options,calls,logs,children};}
+function harness(root,extra={}){const calls=[],logs=[],children=[];const options={root,args:[],compareRelease:()=>({matches:true}),env:{STUDIO_DEV_URL:'http://unwanted'},preflight:()=>calls.push('preflight'),writeLog:v=>logs.push(v),run:async args=>{calls.push(args.join(' '));if(args[0]==='install'){touch(root,'node_modules/electron/dist/'+(process.platform==='win32'?'electron.exe':'electron'));touch(root,'node_modules/vite/bin/vite.js');}else{touch(root,'dist/index.html');touch(root,'.studio/agent-runtimes/manifest.json');}},launch:async value=>{calls.push('launch');const child=new EventEmitter();children.push({child,value});return child;},...extra};return {options,calls,logs,children};}
 async function stop(value){value.child.emit('exit',0);value.release();}
 
 test('5ebcf81b: source launch supplies discovered Windows proxy settings to build and desktop',t=>checkGenerated(async ({integer,index})=>{
@@ -26,6 +26,51 @@ test('5ebcf81b: source launch supplies discovered Windows proxy settings to buil
 
 test('first source start prepares pinned deps/build then launches current version with existing profile',async t=>{const root=fixture(t),h=harness(root),result=await startSource(h.options);assert.deepEqual(h.calls,['preflight','install --frozen-lockfile','run build','launch']);assert.ok(h.logs.some(line=>line.includes('9.8.7')));assert.equal(h.children[0].value.env.STUDIO_PROFILE_DIR,path.join(root,'.config'));assert.equal(h.children[0].value.env.STUDIO_DEV_URL,'');assert.deepEqual(h.children[0].value.args,[]);await stop(result);});
 test('second start reuses dependencies/build and same profile data',async t=>{const root=fixture(t),h=harness(root);await stop(await startSource(h.options));touch(root,'.config/settings.json','keep');h.calls.length=0;await stop(await startSource(h.options));assert.deepEqual(h.calls,['preflight','launch']);assert.equal(fs.readFileSync(path.join(root,'.config/settings.json'),'utf8'),'keep');});
+test('declining modified source cancels before preparation and desktop launch',async t=>{
+ const root=fixture(t),h=harness(root,{compareRelease:()=>({matches:false,reason:'fixture difference'}),
+  confirmDevelopment:async reason=>{assert.equal(reason,'fixture difference');return false;}});
+ assert.deepEqual(await startSource(h.options),{cancelled:true});
+ assert.deepEqual(h.calls,['preflight']);
+ assert.equal(fs.existsSync(path.join(root,'.studio')),false);
+});
+test('source comparison checks working-tree bytes and new files against the release tag',t=>{
+ const root=fixture(t);
+ const git=(...args)=>{
+  const result=spawnSync('git',['-C',root,...args],{encoding:'utf8',windowsHide:true});
+  assert.equal(result.status,0,result.stderr);
+ };
+ git('init','-q');
+ git('add','.');
+ git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Release fixture');
+ git('tag','v9.8.7');
+ assert.deepEqual(comparePublishedSource(root,'9.8.7'),{matches:true});
+ touch(root,'.config/settings.json');
+ assert.equal(comparePublishedSource(root,'9.8.7').matches,true);
+ const entry='frontend/main.tsx';
+ git('update-index','--assume-unchanged',entry);
+ touch(root,entry,'modified');
+ assert.equal(comparePublishedSource(root,'9.8.7').matches,false);
+ touch(root,entry,'original');
+ touch(root,'frontend/new.ts');
+ assert.equal(comparePublishedSource(root,'9.8.7').matches,false);
+ assert.equal(comparePublishedSource(root,'9.8.8').matches,false);
+});
+test('approving modified source rebuilds on each launch and labels only the Dev process',async t=>{
+ const root=fixture(t),h=harness(root);
+ await stop(await startSource(h.options));
+ h.options.compareRelease=()=>({matches:false,reason:'fixture difference'});
+ h.options.confirmDevelopment=async()=>true;
+ h.calls.length=0;
+ let run=await startSource(h.options);
+ assert.deepEqual(h.children.at(-1).value.args,['--aimatterlab-source-dev']);
+ assert.deepEqual(h.calls,['preflight','run build','launch']);
+ await assert.rejects(startSource(h.options),/请先退出/);
+ await stop(run);
+ h.calls.length=0;
+ run=await startSource(h.options);
+ assert.deepEqual(h.calls,['preflight','run build','launch']);
+ await stop(run);
+});
 test('a warm source launch cannot mark an edit observed during its scan as built',async t=>{
  const paths=['frontend/main.tsx','desktop/entry.mjs','backend/main/new.mjs','agent/providers/main.mjs',
   'contracts/schema.json','scripts/command.mjs','installation/readme.md','index.html',
@@ -109,7 +154,7 @@ test('process crash before atomic publication leaves no visible lock and next so
 });
 test('real source launcher processes serialize preparation and reuse the live owner',async t=>{
  const root=fixture(t),module=new URL('../../scripts/source-start.mjs',import.meta.url).href;
- const code=`import fs from 'node:fs';import path from 'node:path';import {EventEmitter} from 'node:events';import {startSource} from ${JSON.stringify(module)};const root=process.argv[1];function touch(file){const target=path.join(root,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,'fixture');}const result=await startSource({root,args:[],env:{},preflight:()=>{},writeLog:()=>{},run:async args=>{fs.appendFileSync(path.join(root,'operations'),args[0]+'\\n');await new Promise(resolve=>setTimeout(resolve,100));if(args[0]==='install'){touch('node_modules/electron/dist/'+(process.platform==='win32'?'electron.exe':'electron'));touch('node_modules/vite/bin/vite.js');}else{touch('dist/index.html');touch('.studio/agent-runtimes/manifest.json');}},launch:async()=>{const child=new EventEmitter();setTimeout(()=>child.emit('exit',0),600);return child;}});console.log(JSON.stringify({reused:!!result.reused}));`;
+ const code=`import fs from 'node:fs';import path from 'node:path';import {EventEmitter} from 'node:events';import {startSource} from ${JSON.stringify(module)};const root=process.argv[1];function touch(file){const target=path.join(root,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,'fixture');}const result=await startSource({root,args:[],env:{},compareRelease:()=>({matches:true}),preflight:()=>{},writeLog:()=>{},run:async args=>{fs.appendFileSync(path.join(root,'operations'),args[0]+'\\n');await new Promise(resolve=>setTimeout(resolve,100));if(args[0]==='install'){touch('node_modules/electron/dist/'+(process.platform==='win32'?'electron.exe':'electron'));touch('node_modules/vite/bin/vite.js');}else{touch('dist/index.html');touch('.studio/agent-runtimes/manifest.json');}},launch:async()=>{const child=new EventEmitter();setTimeout(()=>child.emit('exit',0),600);return child;}});console.log(JSON.stringify({reused:!!result.reused}));`;
  const outcomes=await Promise.all([childResult(code,[root]),childResult(code,[root])]);
  for(const outcome of outcomes)assert.equal(outcome.exitCode,0,outcome.error);
  assert.deepEqual(outcomes.map(value=>JSON.parse(value.output).reused).sort(),[false,true]);

@@ -42,10 +42,6 @@
     box-shadow: var(--focus-ring);
   }
   .aml-button[data-loading-slot]:not([data-variant=icon]) { padding-inline-start: calc(var(--space-4) + 16px); }
-  /* Keep the action centered before approval and keep the same width while submitting. */
-  .approval .aml-button[data-loading-slot][data-size=md]:not([data-variant=icon],[aria-busy=true]) {
-    padding-inline: calc(var(--space-4) + 8px);
-  }
   .aml-button-spinner {
     position: absolute;
     inset-inline-start: var(--space-3);
