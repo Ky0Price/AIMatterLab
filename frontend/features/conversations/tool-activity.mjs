@@ -20,17 +20,38 @@ export function updateObservedSubmission(activity,receipt){
  return status?{...activity,...phaseActivity(status,originalRun,true),originalRun}:activity;
 }
 
+// Some adapters persist only the MCP content envelope. A returned job or tool
+// configuration can itself have a failed status, so interpret only failures
+// encoded as an operation receipt at the top of the response.
+function receiptFailure(result){
+ const envelope=result?.result??result;
+ let data=envelope?.structuredContent??envelope;
+ if(data===envelope&&Array.isArray(envelope?.content)&&envelope.content.length===1&&envelope.content[0]?.type==='text'){
+  try{data=JSON.parse(envelope.content[0].text);}catch{return;}
+ }
+ if(data?.automatic_retry===false&&typeof data.code==='string'&&
+   ['not_started','read_started','unconfirmed'].includes(data.operation_state)&&
+   ['blocked','permission_required','failed','unknown'].includes(data.status))return data;
+}
+
 export function toolActivity(item){
- const result=item.result,failed=!!item.error||item.status==='failed'||result?.isError===true;
+ const result=item.result,receipt=receiptFailure(result);
+ const failed=!!item.error||item.status==='failed'||result?.isError===true||!!receipt;
  const submission=['submit_compute_run','submit_cluster_run','submit_run'].includes(item.tool);
- if(phases.has(item.status)&&(item.status!=='inProgress'||item.toolCallId)){
+ if((submission||!receipt)&&phases.has(item.status)&&(item.status!=='inProgress'||item.toolCallId)){
   const originalRun=item.originalRun;
   return {...phaseActivity(item.status,originalRun,submission),originalRun,details:JSON.stringify(result??item.recoveryCode??item.status,null,2)?.slice(0,16000)||''};
  }
  let artifact,failure;function walk(v,depth=0){if(depth>8||v==null)return;if(typeof v==='string'){try{walk(JSON.parse(v),depth+1);}catch{}return;}if(Array.isArray(v)){for(const x of v)walk(x,depth+1);return;}if(typeof v!=='object')return;if(v.id&&(v.kind==='task-parameters'||v.kind==='cluster-setup'||v.engine))artifact=v;if(['blocked','permission_required','unknown','failed'].includes(v.status)&&(v.automatic_retry===false&&typeof v.code==='string'||['blocked','permission_required'].includes(v.status)))failure=v;for(const key of ['content','structuredContent','result','text','data'])if(key in v)walk(v[key],depth+1);}
  walk(result);
+ if(receipt)failure=receipt;
  const state=failed?(failure?.status==='unknown'?'unknown':['blocked','permission_required'].includes(failure?.status)?'blocked':'failed'):item.status==='completed'||result?'completed':'running';
  const hints={context_required:'请核对当前会话和本次操作所需的资源。',input_changed:'输入已更新，请读取最新版本并保留手工修改。',access_required:'请核对本会话对目标文件或资源的访问权限。',connection_unavailable:'请在设置的计算连接中检查服务，然后重新连接。',invalid_input:'Agent 需要根据工具参数说明补齐技术字段。'};
- const hint=state==='unknown'?'结果尚未确认，请先核对当前流程或任务状态，避免重复提交。':failed?(hints[failure?.code]||'展开详情查看原因；修正后再继续当前流程。'):undefined;
+ let hint=state==='unknown'?'结果尚未确认，请先核对当前流程或任务状态，避免重复提交。':failed?(hints[failure?.code]||'展开详情查看原因；修正后再继续当前流程。'):undefined;
+ if(item.tool==='run_compute_command'&&failure?.code==='connection_unconfirmed'&&failure.message==='ssh_control_timeout'){
+  if(failure.operation_state==='not_started')hint='检查原 SSH 连接超时，本次命令尚未发送。可在当前会话刷新该连接的状态。';
+  if(failure.operation_state==='unconfirmed')hint='SSH 命令可能已发送。请按原请求编号核对执行结果。';
+ }
+ if(item.tool==='list_resource_tools'&&failure?.operation_state==='not_started')hint='本次工具清单查询尚未开始。已有配置的保存状态请查原配置回执。';
  return {state,originalRun:item.originalRun,artifact:failed?undefined:artifact,summary:state==='unknown'?'操作结果待核对':state==='blocked'?'需要补充条件':failed?'工具调用失败':artifact?.kind==='task-parameters'?'计算流程草稿已保存':artifact?.engine?'运行记录已更新':artifact?'已准备模块草稿':state==='completed'?'工具调用完成':'工具正在执行',hint,details:JSON.stringify(result??item.error??item.status,null,2)?.slice(0,16000)||''};
 }

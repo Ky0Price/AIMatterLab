@@ -24,7 +24,7 @@ function mainRoutes({records,catalog,worker,workflowContext={current:()=>({})},a
     registerWorkspaceTaskRoutes,taskRecords:records,catalog,worker,workflowContext,agents,dialog,authoringAuthorization:null,toolGroups:null,
     ipcMain:{handle:(name,handler)=>{assert(!handlers.has(name),'Duplicate route '+name);handlers.set(name,handler);}},
     window:nativeWindow(7),shuttingDown:false,settings:{distribution:'Global',workerRoot:'/global',workerPort:9999},
-    approveWorkflowPaidQueue:async()=>assert.fail('Unexpected paid queue approval'),
+    authorizeWorkflowBilling:async()=>assert.fail('Unexpected paid queue authorization'),
     localReview:undefined,assertIdleAgent:()=>{},emit:()=>{},
   };
   // Execute the production composition call, including its live dependency closures.
@@ -99,7 +99,8 @@ async function indexWorkspace(desktop,threadId){
 }
 
 test('registered workspace/task operations keep the actual main sender and shutdown boundary',async()=>{
-  const f=fixture();assert.equal(f.handlers.size,24);assert(f.handlers.has('studio:task.roadmap.edit'));
+  const f=fixture();assert.equal(f.handlers.size,23);assert(f.handlers.has('studio:task.roadmap.edit'));
+  assert.equal(f.handlers.has('studio:task.deployment.createProject'),false);
   for(const changed of [
     {sender:{id:8,isDestroyed:()=>false}},
     {senderFrame:{parent:{},url:'file:///studio/index.html'}},

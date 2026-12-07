@@ -1,5 +1,7 @@
 # Recover an SSH connection or channel
 
+For `run_compute_command` with `connection_unconfirmed`, check the receipt’s `operation_state`. With `not_started`, the connection check timed out before dispatch. Refresh the original hosted connection and keep the current chat’s resource selection. With `unconfirmed`, check the original request and any observed effects before issuing another command. A control timeout alone leaves the interactive login state unknown.
+
 When a resource lists `developerWorkspace: true`, the desktop user selected its verified SSH workspace under **Settings → Agent → Action approvals → Full workspace access** (**设置 → Agent → 操作审批 → 完全权限**). Use its exact `resource_id` for workspace tool and terminal tests and read the command receipt. Effects outside the workspace or effects that cannot be verified require desktop confirmation. Structured submit and cancel operations still follow the current human request and the worker’s registered project and target.
 
 A submitted option such as **Use “Lab” (ssh:profile-id)** selects that listed target for the current conversation. Continue the requested acquisition with its resource ID and access. The same rule applies to the dedicated resource picker. An answer that only requests a plan leaves the terminal unopened.

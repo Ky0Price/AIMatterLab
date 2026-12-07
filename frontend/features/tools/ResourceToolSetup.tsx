@@ -18,7 +18,7 @@ const routeDetails={fresh:'在目标集群获取指定版本，核对来源并�
 const routes=[['fresh',PackagePlus],['existing',ScrollText],['custom',Plug]] as const;
 const statuses:Record<ResourceToolSetup['status'],string>={planned:'待确认测试',acquiring:'正在获取工具',desktop_fallback:'正在从本机获取工具',needs_file:'等待提供源文件',testing:'最小测试中',active:'工具已激活',failed:'配置失败',unknown:'结果待核对'};
 const activeStatus=(value:ResourceToolSetup['status'])=>['acquiring','desktop_fallback','testing','unknown'].includes(value);
-const targetKey=(target:ResourceToolTarget)=>JSON.stringify([target.project_id,target.cluster_id,target.environment_id,target.queue_target_id]);
+const targetKey=(target:ResourceToolTarget)=>JSON.stringify([target.cluster_id,target.environment_id,target.queue_target_id]);
 const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
 class ResourceToolJsonIssue extends Error {
  constructor(readonly field:InterfaceJsonField,message:string){super(message);}
@@ -65,11 +65,11 @@ function assemble(form:Form):ResourceToolManifest{
 
 type SelectedSource=ResourceToolSourcePick;
 export type ResourceToolDiscussion={route:ResourceToolRoute;tool?:string;directory?:string;candidate?:{path:string;sha256:string};target?:ResourceToolTarget;paidConditions?:string;description?:string;source?:Omit<SelectedSource,'local_source'>;setupIds:string[]};
-type Props={temporary?:{description:string;projectId?:string;clusterId:string};onBindTemporary?:(tool:string)=>Promise<void>;resourceId:string;profileVersion:number;resourceName:string;initialRoute?:ResourceToolRoute;missingTool?:string;newPlanAfter?:string[];suspended?:boolean;onDiscuss?:(scope:ResourceToolDiscussion)=>void;onConfigureTarget?:()=>void;conversationId?:string;onClose:()=>void;onRoute?:(route:ResourceToolRoute)=>void};
+type Props={temporary?:{description:string;clusterId:string};onBindTemporary?:(tool:string)=>Promise<void>;resourceId:string;profileVersion:number;resourceName:string;initialRoute?:ResourceToolRoute;missingTool?:string;newPlanAfter?:string[];suspended?:boolean;onDiscuss?:(scope:ResourceToolDiscussion)=>void;onConfigureTarget?:()=>void;conversationId?:string;onClose:()=>void;onRoute?:(route:ResourceToolRoute)=>void};
 type SetupLifetime={busy:boolean;actionVersion:number;listRequest:symbol|null;refreshAfterAction:boolean;suspended:boolean};
 export default function ResourceToolSetup(props:Props){
  // Drafts, file selections and receipts belong to one saved resource version.
- return <ResourceToolSetupPanel key={JSON.stringify([props.resourceId,props.profileVersion,props.conversationId])} {...props}/>;
+ return <ResourceToolSetupPanel key={JSON.stringify([props.resourceId,props.profileVersion,props.conversationId,props.temporary?.clusterId,props.temporary?.description])} {...props}/>;
 }
 function ResourceToolSetupPanel({conversationId,temporary,onBindTemporary,resourceId,profileVersion,resourceName,initialRoute,missingTool,newPlanAfter,suspended=false,onDiscuss,onConfigureTarget,onClose,onRoute}:Props){
  const [manualExpanded,setManualExpanded]=useState(false);
@@ -83,11 +83,11 @@ function ResourceToolSetupPanel({conversationId,temporary,onBindTemporary,resour
  const pending=action||(reading?'正在读取资源工具…':'');
  const lifetime=useRef<SetupLifetime|null>(null),planIdentity=useRef<{stamp:string;id:string}|null>(null);
  const selectedOwner=useRef(''),reviewedPlan=useRef<string[]|undefined>(undefined);
- const setups=(library?.setups||[]).filter(row=>!temporary||(!temporary.projectId||row.target.project_id===temporary.projectId)&&row.target.cluster_id===temporary.clusterId&&row.manifest.description===temporary.description);
+ const setups=(library?.setups||[]).filter(row=>!temporary||row.target.cluster_id===temporary.clusterId&&row.manifest.description===temporary.description);
  const summaries=temporary?[]:library?.summaries||[];
  const installations=temporary?[]:library?.installations??[];
  const receipt=setups.find(row=>row.id===selected),candidate=discovery?.candidates.find(row=>row.id===candidateId);
- const targets=(library?.targets||[]).filter(item=>!temporary||(!temporary.projectId||item.project_id===temporary.projectId)&&item.cluster_id===temporary.clusterId),picked=target?targets.find(item=>targetKey(item)===target):targets.length===1&&targets[0].usage_class!=='paid'?targets[0]:undefined;
+ const targets=(library?.targets||[]).filter(item=>!temporary||item.cluster_id===temporary.clusterId),picked=target?targets.find(item=>targetKey(item)===target):targets.length===1&&targets[0].usage_class!=='paid'?targets[0]:undefined;
  const base={resource_id:resourceId,profile_version:profileVersion};
  const selectSetup=useCallback((id:string)=>{selectedOwner.current=id;setSelected(id);},[]);
  const updateLibrary=useCallback(async(showProgress=false)=>{
@@ -98,7 +98,7 @@ function ResourceToolSetupPanel({conversationId,temporary,onBindTemporary,resour
   const current=()=>lifetime.current===owner&&owner.listRequest===read;
   if(showProgress){setReading(true);setError('');}
   try{
-   const result=await request('tools.resource.list',{resource_id:resourceId,profile_version:profileVersion,...temporary?.projectId?{project_id:temporary.projectId}:{}});
+   const result=await request('tools.resource.list',{resource_id:resourceId,profile_version:profileVersion});
    if(!current())return;
    if(result.setups.some(row=>row.resource_id!==resourceId))throw Error(t('配置回执与当前资源不一致。'));
    setLibrary(previous=>{
@@ -107,7 +107,7 @@ function ResourceToolSetupPanel({conversationId,temporary,onBindTemporary,resour
    });
   }catch(error){if(current())setError(errorText(error));}
   finally{if(current()){owner.listRequest=null;setReading(false);}}
- },[resourceId,profileVersion,temporary]);
+ },[resourceId,profileVersion]);
  const accept=useCallback((row:ResourceToolSetup)=>{
   if(row.resource_id!==resourceId)throw Error(t('配置回执与当前资源不一致。'));
   setLibrary(previous=>({...previous,targets:previous?.targets||[],setups:[latestReceipt(previous?.setups.find(old=>old.id===row.id),row),...(previous?.setups||[]).filter(old=>old.id!==row.id)]}));
@@ -149,9 +149,10 @@ function ResourceToolSetupPanel({conversationId,temporary,onBindTemporary,resour
  },[suspended,resourceId,updateLibrary]);
  useEffect(()=>{
   if(suspended||selectedOwner.current||!newPlanAfter||reviewedPlan.current===newPlanAfter)return;
-  const recent=setups.filter(row=>row.route===initialRoute&&!newPlanAfter.includes(row.id)&&row.status==='planned');
+  const expectedTool=temporary&&missingTool?.replace(/^private\./,'');
+  const recent=setups.filter(row=>row.route===initialRoute&&!newPlanAfter.includes(row.id)&&row.status==='planned'&&(!expectedTool||row.manifest.id===expectedTool));
   if(recent?.length===1){reviewedPlan.current=newPlanAfter;selectSetup(recent[0].id);}
- },[suspended,setups,newPlanAfter,initialRoute,selectSetup]);
+ },[suspended,setups,newPlanAfter,initialRoute,selectSetup,temporary,missingTool]);
  const receiptId=receipt?.id,receiptStatus=receipt?.status;
  useEffect(()=>{
   const owner=lifetime.current;
@@ -207,7 +208,7 @@ function ResourceToolSetupPanel({conversationId,temporary,onBindTemporary,resour
   const manifest=assemble(form),source=manifest.source;
   if(temporary)manifest.description=temporary.description;
   const selectedSource=localSource?.local_source&&(source.kind==='binary'||source.kind==='archive')&&source.sha256===localSource.sha256&&source.filename===localSource.name?localSource.local_source:null;
-  const args={...base,route,manifest,...temporary?.projectId?{project_id:temporary.projectId}:{},environment_id:picked.environment_id,cluster_id:picked.cluster_id,...picked.usage_class==='paid'&&paidConditions.trim()?{paid_conditions:paidConditions.trim()}:{},...picked.queue_target_id?{queue_target_id:picked.queue_target_id}:{},...candidate?{candidate:{path:candidate.path,sha256:candidate.sha256}}:{},...form.priorRun.trim()?{prior_run_id:form.priorRun.trim()}:{},...selectedSource?{local_source:selectedSource}:{} };
+  const args={...base,route,manifest,environment_id:picked.environment_id,cluster_id:picked.cluster_id,...picked.usage_class==='paid'&&paidConditions.trim()?{paid_conditions:paidConditions.trim()}:{},...picked.queue_target_id?{queue_target_id:picked.queue_target_id}:{},...candidate?{candidate:{path:candidate.path,sha256:candidate.sha256}}:{},...form.priorRun.trim()?{prior_run_id:form.priorRun.trim()}:{},...selectedSource?{local_source:selectedSource}:{} };
   const stamp=JSON.stringify(args);
   if(planIdentity.current?.stamp!==stamp)planIdentity.current={stamp,id:crypto.randomUUID()};
   const row=await request('tools.resource.plan',{...args,request_id:planIdentity.current.id});

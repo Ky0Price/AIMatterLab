@@ -6,6 +6,16 @@ export function scientificRunStatus(run){
  if(!report||!Object.hasOwn(run,'compute_node_validation')||report.run_id!==run.id||!run.engine||report.engine!==run.engine||!report.scope||!Array.isArray(report.checks)||!report.checks.length)return 'not_run';
  return scientificOutcomes.has(report.status)?report.status:'not_run';
 }
+// Old workers returned node preflight under scientific_validation. Its reported
+// status can be shown as history without promoting it to a scientific result.
+export function scientificRunPresentation(run){
+ const historical=run?.legacy_compute_node_validation===true?run.compute_node_validation:
+  run?.kind==='cluster-run'&&!Object.hasOwn(run,'compute_node_validation')?run.scientific_validation:null;
+ if(!historical)return {status:scientificRunStatus(run)};
+ const recorded=historical.scientific_status;
+ if(recorded==='not_run'||(recorded==null&&historical.status==='not_run'))return {status:'not_run'};
+ return {status:null,...scientificOutcomes.has(recorded)?{historicalStatus:recorded}:{}};
+}
 const observedSubmissionStatuses=new Set(['queued','running','succeeded','failed','cancelled']);
 export const executionNotStartedPrefix='execution_not_started: ';
 export const observedClusterJobId=value=>typeof value==='string'&&/^[0-9]{1,40}$/.test(value);

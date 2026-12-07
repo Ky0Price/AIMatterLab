@@ -145,11 +145,11 @@ export function reviseTask(graph) {
   const toolActivity='chat.message.tools',originalRun='打开原作业';
   const openOriginal=app("await openJob(record,'chat')");
   const originalObserved=agent('updateObservedSubmission(activity,receipt)');
-  const originalConfirmed='原作业的项目、作业和服务来源均已核对。恢复的会话也须拥有原资源当前的作业服务许可。';
-  revise(toolActivity,{see:'工具调用、已收到的结果、可展开的原详情及仍需核对的提交。恢复同一普通会话后还可查看原会话的提交记录。',
+  const originalConfirmed='原作业标识、服务来源和当前会话权限均已核对。';
+  revise(toolActivity,{see:'工具回执区分查询未开始、命令尚未发送和派发结果待核对。清单查询失败时可查看原配置回执。恢复普通会话后仍能查看原提交记录。',
     can:'展开详情或按原来源核对作业。已完成的历史结果保留；本地作业由原作业服务确认，集群作业号由调度器回执确认。',
     src:anchor('frontend/features/conversations/ConversationMessages.tsx','function ToolGroup(')});
-  link(latest,toolActivity,'auto','显示原会话的作业提交','恢复后的当前普通会话仍匹配原项目，且有保留的提交记录。',
+  link(latest,toolActivity,'auto','显示原会话的作业提交','当前会话已核对原服务、作业归属及可见的提交记录。',
     '显示原尝试和实际回执，提供原作业读入口。',agent('items:page.recoveredSubmissions'));
   link(toolActivity,'work.run','nav',originalRun,originalConfirmed+' 当前为本地作业，且是运行详情或当前范围仅可读取。',
     '依据原作业服务回执更新提交卡，打开原本地作业详情。',openOriginal);

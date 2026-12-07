@@ -66,9 +66,9 @@ const jobs=h=>h.find(node=>node.type==='./JobsPage').props;
 const refresh=h=>h.find(node=>node.type==='button'&&node.props?.['aria-label']==='刷新');
 const reads=(h,path)=>h.calls.filter(call=>call.method==='worker.request'&&call.data.target===path);
 
-test('fast projects and runs publish before delayed environment and cluster reads finish',async()=>{
+test('local jobs publish before delayed environment and cluster reads finish',async()=>{
  const environment=deferred(),cluster=deferred(),h=appWorkerHarness({override:(method,data,standard)=>method==='worker.request'?data.target==='/api/projects'?[project]:data.target==='/api/runs'?[run]:data.target==='/api/environments'?environment.promise:data.target==='/api/cluster-runs'?cluster.promise:standard(method,data):standard(method,data)});
- try{await h.flush();assert.deepEqual(jobs(h).projects,[project]);assert.deepEqual(jobs(h).local,[run]);assert.deepEqual(jobs(h).cluster,[]);assert.equal(jobs(h).observations.local.loaded,true);assert.equal(jobs(h).observations.cluster.loaded,false);environment.resolve([{id:'env',name:'Late environment',executables:{python:'/fixture/python'}}]);await h.flush();assert.deepEqual(jobs(h).local,[run]);cluster.resolve([]);await h.flush();assert.equal(jobs(h).observations.cluster.loaded,true);}finally{h.unmount();}
+ try{await h.flush();assert.equal(reads(h,'/api/environments').length,1);assert.equal(reads(h,'/api/cluster-runs').length,1);assert.deepEqual(jobs(h).local,[run]);assert.deepEqual(jobs(h).cluster,[]);assert.equal(jobs(h).observations.local.loaded,true);assert.equal(jobs(h).observations.cluster.loaded,false);environment.resolve([{id:'env',name:'Late environment',executables:{python:'/fixture/python'}}]);await h.flush();assert.deepEqual(jobs(h).local,[run]);assert.equal(jobs(h).observations.cluster.loaded,false);cluster.resolve([]);await h.flush();assert.equal(jobs(h).observations.cluster.loaded,true);}finally{h.unmount();}
 });
 
 test('same-tick manual refresh shares one request set and reports partial completion accurately',async()=>{
@@ -84,8 +84,22 @@ test('ordinary panel navigation keeps metadata cached while job observations con
 });
 
 test('late reads from an invalidated worker source cannot publish into its replacement',async()=>{
- let delayed=false;const oldProjects=deferred(),oldRuns=deferred(),h=appWorkerHarness({override:(method,data,standard)=>delayed&&method==='worker.request'&&data.target==='/api/projects'?oldProjects.promise:delayed&&method==='worker.request'&&data.target==='/api/runs'?oldRuns.promise:standard(method,data)});
- try{await h.flush();delayed=true;refresh(h).props.onClick();await h.flush();const settings=h.openSettings();settings.onChange({...settings.settings,distribution:'Replacement source'});await h.flush();oldProjects.resolve([project]);oldRuns.resolve([run]);await h.flush();assert(!jobs(h).projects.some(value=>value.id===project.id));assert(!jobs(h).local.some(value=>value.id===run.id));assert.throws(()=>h.find(node=>node.props?.['data-testid']==='manual-refresh-feedback'));}finally{h.unmount();}
+ let source='initial';
+ const oldRuns=deferred(),replacementRun={...run,id:'replacement-run',name:'Replacement service run',directory:'/replacement/run'};
+ const h=appWorkerHarness({override:(method,data,standard)=>method==='worker.request'&&data.target==='/api/runs'?(source==='old-refresh'?oldRuns.promise:source==='replacement'?[replacementRun]:[]):standard(method,data)});
+ try{
+  await h.flush();
+  const before=reads(h,'/api/runs').length;
+  source='old-refresh';refresh(h).props.onClick();await h.flush();
+  assert.equal(reads(h,'/api/runs').length,before+1);
+  source='replacement';
+  const settings=h.openSettings();settings.onChange({...settings.settings,distribution:'Replacement source'});await h.flush();
+  h.emit({method:'studio/workerConnected',params:{}});await h.flush();
+  assert.deepEqual(jobs(h).local,[replacementRun]);
+  oldRuns.resolve([run]);await h.flush();
+  assert.deepEqual(jobs(h).local,[replacementRun]);
+  assert.throws(()=>h.find(node=>node.props?.['data-testid']==='manual-refresh-feedback'));
+ }finally{h.unmount();}
 });
 
 test('input save dispatches once and a late save cannot clear edits made while saving',async()=>{
@@ -113,7 +127,26 @@ for(const mode of ['settings','selection','unmount'])test('late saved binding su
 });
 test('state failure never treats default guessed settings as permission to attach a saved service',async()=>{const h=fixture((method,data,standard)=>{if(method==='state')throw Error('Saved settings unavailable');return standard(method,data);});await h.flush();assert.deepEqual(reads(h),[]);assert(!h.calls.some(call=>call.method==='worker.restore'));assert.equal(agent(h).sessionSelection.conversation.id,conversation.id);assert(footer(h).includes('WSL 未连接'));h.unmount();});
 test('workerConnected event alone cannot enable dependent routes while actual current health remains unresolved',async()=>{const health=deferred();const h=appWorkerHarness({override:(method,data,standard)=>method==='worker.status'?health.promise:standard(method,data)});await h.flush();assert.deepEqual(h.calls.filter(call=>call.method==='worker.restore').map(call=>call.data),[{scope:'global'}]);assert(!h.calls.some(call=>call.method==='worker.status'));const before=reads(h).length;h.emit({method:'studio/workerConnected',params:{}});h.emit({method:'studio/computeSetup',params:{status:'ready'}});await h.flush();assert.equal(reads(h).length,before);assert(footer(h).includes('WSL 未连接'));held(h,'worker.status');health.resolve({status:'unknown',checkedAt:2});await h.flush();assert(footer(h).includes('WSL 未连接'));assert.equal(reads(h).length,before);assert.equal(h.calls.filter(call=>call.method==='worker.status').length,1);assert(!h.calls.some(call=>['worker.connect','task.create','task.deployment.prepare','task.execute'].includes(call.method)||call.method==='agent.rpc'&&call.data.method==='turn/start'));h.unmount();});
-test('page navigation during saved-service restore preserves the selected conversation and finishes its connection without forcing navigation back',async()=>{const pending=deferred(),h=fixture((method,data,standard)=>method==='worker.restore'?pending.promise:standard(method,data));await h.flush();held(h,'worker.restore',{taskId:'flow'});assert.deepEqual(reads(h),[]);h.find(node=>node.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();assert.deepEqual(reads(h),[]);pending.resolve({status:'connected',taskId:'flow',checkedAt:1});await h.flush();assert(footer(h).includes('WSL 已连接'));assert.equal(agent(h).sessionSelection.conversation.id,conversation.id);assert.equal(h.find(node=>node.type==='./JobsPage').props.worker,true);assert.equal(h.find(node=>node.type==='./JobsPage').props.projectId,'project-kept');h.unmount();});
+test('page navigation during saved-service restore preserves the selected conversation and finishes its connection without forcing navigation back',async()=>{
+ const pending=deferred(),savedRun={id:'saved-run',name:'Run from original service',project_id:'project-kept',status:'succeeded'};
+ const h=fixture((method,data,standard)=>method==='worker.restore'?pending.promise:method==='worker.request'&&data.target==='/api/runs'?[savedRun]:standard(method,data));
+ try{
+  await h.flush();held(h,'worker.restore',{taskId:'flow'});assert.deepEqual(reads(h),[]);
+  h.find(node=>node.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();
+  assert.deepEqual(reads(h),[]);
+  pending.resolve({status:'connected',taskId:'flow',checkedAt:1});await h.flush();
+  assert(footer(h).includes('WSL 已连接'));
+  assert.equal(agent(h).sessionSelection.conversation.id,conversation.id);
+  assert.equal(agent(h).projectId,conversation.projectId);
+  const jobs=h.find(node=>node.type==='./JobsPage');
+  assert.equal(jobs.props.worker,true);
+  assert.deepEqual(jobs.props.local,[savedRun]);
+  assert(h.find(node=>node.type==='div'&&node.props?.hidden===false&&node.props?.children?.props?.children?.type==='./JobsPage'));
+  assert(reads(h).some(call=>call.data.target==='/api/runs'));
+  held(h,'worker.restore',{taskId:'flow'});
+  assert(!h.calls.some(call=>call.method==='worker.connect'));
+ }finally{h.unmount();}
+});
 });
 
 await __describe("app-tool-workflow-navigation", async () => {

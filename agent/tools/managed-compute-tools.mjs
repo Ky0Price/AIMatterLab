@@ -70,9 +70,9 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
   assertCurrent();
   return {task,assertCurrent};
  }
- async function checkedSource(scope,resourceId,args){
+ async function checkedSource(scope,resourceId,args,readStatus){
   const {task,assertCurrent}=await checkedOwner(scope,resourceId);
-  const service=await resources.resolveService(scope,resourceId,{newExecution:!!args?.spec,runId:args?.run_id,clusterId:args?.spec?.cluster_id,targetId:args?.spec?.resources?.queue_target_id});
+  const service=await resources.resolveService(scope,resourceId,{newExecution:!!args?.spec,runId:args?.run_id,readStatus,clusterId:args?.spec?.cluster_id,targetId:args?.spec?.resources?.queue_target_id});
   assertCurrent();
   if(typeof service?.sourceId!=='string'||!service.sourceId)throw Error('managed_compute_service_changed');
   return {task,service,sourceId:service.sourceId,assertCurrent};
@@ -140,7 +140,7 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
    const result=await resources.inspectService(scope,args.resource_id,{probeScheduler:args.probe_scheduler===true});
    assertCurrent();return result;
   }
-  const {task,service,sourceId,assertCurrent}=await checkedSource(scope,args.resource_id,args).catch(error=>{
+  const {task,service,sourceId,assertCurrent}=await checkedSource(scope,args.resource_id,args,name==='read_compute_run_status').catch(error=>{
    // Only read-only checks have run for this tool operation.
    throw Object.assign(error,{operationNotStarted:true});
   });
@@ -148,7 +148,7 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
   const source={resourceId,sourceId};
   const serviceKind={ssh:'cluster-run',wsl:'run'}[service.kind];
   const runScope=(id,originalSourceId,readStatus)=>({task,scope,runId:id,sourceId:originalSourceId,resourceId,kind:serviceKind,readStatus});
-  const actualProject=(id,originalSourceId=sourceId)=>service.conversationScoped?runProject?.(runScope(id,originalSourceId,true)):scope.projectId;
+  const actualProject=(id,originalSourceId=sourceId,readStatus=false)=>service.conversationScoped?runProject?.(runScope(id,originalSourceId,readStatus)):scope.projectId;
   const anchor=(id,readStatus,originalSourceId=sourceId)=>runKind(runScope(id,originalSourceId,readStatus));
   function readableRunSource(id,readStatus){
    if(!service.readSourceIds?.length||assertRunSource?.(runScope(id,sourceId,readStatus)))return sourceId;
@@ -182,7 +182,7 @@ export function createManagedComputeTools({resources,schedules,assertWorkflow,au
    const value=await callWorker(scope,source,assertCurrent,(readLog?logTools:statusTools)[kind],{run_id:runId,...readLog?{name:args.name,offset:args.offset??0}:{}},dispatch);
    anchor(runId,!readLog,originalSourceId);
    if(readLog)return value;
-   const observation=observedRun(value,{kind,runId,projectId:actualProject(runId,originalSourceId)});
+   const observation=observedRun(value,{kind,runId,projectId:actualProject(runId,originalSourceId,true)});
    await onRunObserved({scope,task,sourceId:originalSourceId,observedSourceId:sourceId,resourceId,kind,runId,operation:'status',observationStartedAt:operation.observationStartedAt,observation});assertCurrent();return originalSourceId===sourceId?observation:{...observation,original_source_id:originalSourceId,observed_source_id:sourceId};
   }
   const runAction=runActions.get(name);

@@ -101,21 +101,39 @@ export async function frontendClusterObservationCases({check,out}){
   const inspect=panel.getByRole('button',{name:'核对作业与日志',exact:true});
   const failure='Synthetic selected Bias ABI load failed';
   const historicalScope='serialized bias ABI and sampled finite differences; target-engine and restart parity require run evidence';
-  for(const {receipt,preflight,science,detail} of [
+  for(const {receipt,preflight,science,detail,historical} of [
    {receipt:{status:'failed',message:failure},preflight:'failed',science:'未记录',detail:failure},
    {receipt:{status:'passed'},preflight:'passed',science:'未记录'},
    {receipt:{status:'passed',scientific_status:'not_run',derivatives:null,scope:historicalScope},preflight:'passed',science:'not_run'},
    {receipt:{status:'not_run'},preflight:'not_run',science:'not_run'},
-   {receipt:{status:'passed',scientific_status:'failed'},preflight:'passed',science:'failed'},
+   {receipt:{status:'passed',scientific_status:'failed'},preflight:'passed',science:'未记录',historical:'failed'},
+   {receipt:{status:'passed',scientific_status:'passed'},preflight:'passed',science:'未记录',historical:'passed'},
   ]){
    await page.evaluate(receipt=>{window.__test.job={...window.__test.job,scientific_validation:receipt};},receipt);
    await inspect.click();
    await panel.getByText('计算节点检查 · '+preflight,{exact:true}).waitFor();
    await panel.getByText('科学验证 · '+science,{exact:true}).waitFor();
+   if(historical)await panel.getByText('历史验证回执原文 · '+historical,{exact:true}).waitFor();
    if(detail)await panel.getByText(detail,{exact:true}).waitFor();
    assert.equal(await panel.getByText(historicalScope,{exact:true}).count(),0);
   }
-  assert.equal(await readCount(page,'/api/cluster/status'),5);
+  for(const status of ['passed','failed','blocked']){
+   await page.evaluate(status=>{
+    const f=window.__test;
+    f.job={...f.job,compute_node_validation:{status:'passed'},scientific_validation:{
+     run_id:f.job.id,engine:f.job.engine,status,scope:'fixture observed output',checks:[{name:'output_check',status}]}};
+   },status);
+   await inspect.click();
+   await panel.getByText('科学验证 · '+status,{exact:true}).waitFor();
+   assert.equal(await panel.getByText(/^历史验证回执原文 · /).count(),0);
+  }
+  await page.evaluate(()=>{
+   const f=window.__test;f.job={...f.job,legacy_compute_node_validation:true,compute_node_validation:{status:'failed'},scientific_validation:{status:'not_run'}};
+  });
+  await inspect.click();
+  await panel.getByText('计算节点检查 · failed',{exact:true}).waitFor();
+  await panel.getByText('科学验证 · 未记录',{exact:true}).waitFor();
+  assert.equal(await readCount(page,'/api/cluster/status'),10);
   assert.equal(await readCount(page,'/api/cluster/submit'),0);
  });
 

@@ -251,18 +251,18 @@ test('official DSH classifies a lost submission receipt and only the original wo
  const entered=Promise.withResolvers(),release=Promise.withResolvers(),args={resource_id:'resource-one',run_id:'run-one'};
  const tool='submit_compute_run',definition={name:tool,description:'Submit the selected fixture run',inputSchema:{type:'object',properties:{resource_id:{type:'string'},run_id:{type:'string'}},required:['resource_id','run_id']}};
  let writes=0,row,threadId,scope;
- const ref={sourceId:'source-one',resourceId:args.resource_id,kind:'cluster-run',runId:args.run_id};
+ const ref={sourceId:'source-one',resourceId:args.resource_id,kind:'cluster-run',runId:args.run_id,workerProjectId:'workflow-scope-'+'a'.repeat(48)};
  const f=await nativeFixture(t,{toolCatalog:[definition],responses:[{tool:{name:'mcp__gpusampling__'+tool,args}},{}],async toolCall(params){
   writes++;
   const turn=f.b.activeTurns.get(threadId).turn;
   assert.match(params._meta.studioToolCallId,/^dsh-call-[a-f0-9]{64}$/);
   row=attempts.begin(scope,ref,'authorized-human-request',params._meta.studioToolCallId,turn.id);
   attempts.finish(row,undefined);entered.resolve();await release.promise;
-  return {id:ref.runId,job_id:'314',project_id:scope.projectId,status:'queued'};
+  return {id:ref.runId,job_id:'314',project_id:ref.workerProjectId,status:'queued'};
  }});
  const attempts=createComputeSubmitAttempts({catalog:f.store,onChange:row=>row&&f.b.refreshToolReceipt(row)});
  await f.b.start();({thread:{id:threadId}}=await f.b.request('thread/start'));
- scope={provider:'deepseek',threadId,projectId:'project-one'};
+ scope={provider:'deepseek',threadId,projectId:null};
  const stopped=completion(f.b);
  await f.b.request('turn/start',{threadId,input:[{type:'text',text:'Submit the selected run'}]});
  try{
@@ -278,11 +278,14 @@ test('official DSH classifies a lost submission receipt and only the original wo
  assert.equal(item.recoveryCode,'TOOL_OUTCOME_UNKNOWN');
  assert.equal(toolActivity(item).state,'unknown');
  assert.ok(item.originalRun);assert.equal(item.originalRun.sourceId,ref.sourceId);assert.equal(item.originalRun.jobId,undefined);
+ assert.equal(item.originalRun.projectId,ref.workerProjectId);
  assert.throws(()=>attempts.begin(scope,ref,'another-request'),/unconfirmed/);
  assert.equal(attempts.captureRead({...scope,threadId:'other'},ref),undefined);
  assert.equal(attempts.captureRead(scope,{...ref,sourceId:'other'}),undefined);
+ assert.equal(attempts.captureRead(scope,{...ref,resourceId:'other'}),undefined);
+ assert.equal(attempts.captureRead(scope,{...ref,runId:'other'}),undefined);
  function read(run){attempts.captureRead(scope,ref)({status:200,data:{jsonrpc:'2.0',id:'status',result:{content:[{type:'text',text:JSON.stringify(run)}]}}},'status');}
- const run={id:ref.runId,kind:ref.kind,job_id:'314',project_id:scope.projectId,status:'queued'};
+ const run={id:ref.runId,kind:ref.kind,job_id:'314',project_id:ref.workerProjectId,status:'queued'};
  read({...run,project_id:'other'});read({...run,reconciliation_evidence:{conflict:'job_id_mismatch'}});
  assert.equal(f.b.publicThread(f.b.session(threadId)).turns[0].items.find(i=>i.tool===tool).status,'unknown');
  read(run);
@@ -331,6 +334,32 @@ test('only an observed original local submission leaves the DSH card confirmed w
  assert.equal(toolActivity({...finished,originalRun:{...finished.originalRun,runStatus:undefined}}).state,'unknown');
  assert.equal(toolActivity(card()).summary,'原作业服务已确认提交');
  assert.equal(thread.turns[0].items[0].status,'unknown');
+});
+
+test('projectless DSH history associates only the exact worker attempt with a submission card',()=>{
+ const ledger=catalog(),threadId='ordinary-local',turnId='turn',toolCallId=dshToolCallId('native-owner',1,0,'local');
+ const scope={provider:'deepseek',threadId},ref={kind:'run',runId:'run',resourceId:'wsl:one',sourceId:'worker-one',workerProjectId:'workflow-scope-'+'b'.repeat(48)};
+ const attempts=createComputeSubmitAttempts({catalog:ledger}),attempt=attempts.begin(scope,ref,'request',toolCallId,turnId);
+ const item={id:'tool',tool:'submit_compute_run',type:'mcpToolCall',status:'unknown',toolCallId,
+  arguments:JSON.stringify({run_id:ref.runId,resource_id:ref.resourceId})};
+ const project=(overrides={},owner=scope,turn=turnId)=>dshPublicThread({id:owner.threadId,turns:[{id:turn,items:[{...item,...overrides}]}]},owner.provider,ledger).turns[0].items[0];
+ const observation={id:ref.runId,project_id:ref.workerProjectId,status:'unknown',job_id:'123',
+  validation:{status:'passed'},scientific_validation:{status:'passed'}};
+ const reply=run=>({status:200,data:{jsonrpc:'2.0',id:'read',result:{content:[{type:'text',text:JSON.stringify(run)}]}}});
+ attempts.finish(attempt,reply(observation),{rpcId:'read'});
+ assert.equal(project().status,'unknown');
+ for(const foreign of [
+  project({}, {...scope,threadId:'foreign'}),project({}, {...scope,provider:'other'}),project({},scope,'another-turn'),
+  project({arguments:{run_id:'other',resource_id:ref.resourceId}}),project({arguments:{run_id:ref.runId,resource_id:'wsl:other'}}),
+  project({type:'agentMessage'}),project({toolCallId:dshToolCallId('other',1,0,'local')})]){
+  assert.equal(foreign.originalRun,undefined);
+ }
+ attempts.captureRead(scope,ref)(reply({...observation,project_id:'other',status:'running'}),'read');
+ assert.equal(project().status,'unknown');
+ attempts.captureRead(scope,ref)(reply({...observation,status:'running'}),'read');
+ const confirmed=project();assert.equal(confirmed.status,'submitted');
+ assert.deepEqual(confirmed.originalRun,{sourceId:ref.sourceId,resourceId:ref.resourceId,kind:ref.kind,runId:ref.runId,
+  projectId:ref.workerProjectId,attemptId:attempt.attemptId,toolCallId,runStatus:'running'});
 });
 
 test('official recovery distinguishes an unstarted proposal from a started call without trusting tool prose',async()=>{

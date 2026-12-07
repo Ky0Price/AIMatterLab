@@ -1,6 +1,7 @@
 export function observedRunRevision(revision: number | `r:${number}` | undefined): {expected_revision?: number | `r:${number}`};
 export const executionNotStartedPrefix: string;
 export function scientificRunStatus(run: unknown): 'passed'|'failed'|'blocked'|'not_run';
+export function scientificRunPresentation(run: unknown): {status:ReturnType<typeof scientificRunStatus>|null;historicalStatus?:'passed'|'failed'|'blocked'};
 export function observedClusterJobId(value: unknown): boolean;
 export type ObservedLocalSubmissionStatus='queued'|'running'|'succeeded'|'failed'|'cancelled';
 export function observedLocalSubmissionStatus(value: unknown): value is ObservedLocalSubmissionStatus;

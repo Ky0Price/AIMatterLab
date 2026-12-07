@@ -14,7 +14,7 @@ import {CircleHelp} from 'lucide-react';
 import product from "../../contracts/product.json";
 import type {DeleteConversationGroupRequest,DeleteConversationGroupResult} from '../../contracts/dto/agent';
 import {savedSshChoice,sshConnectionCode,sshStateLabel} from "../features/compute/ssh-connection-types";
-import {taskWorkerSource,unboundWorkflow} from '../../contracts/compute/task-worker-binding.mjs';
+import {isSshWorkerBinding,sameSshWorkerData,taskWorkerSource,unboundWorkflow} from '../../contracts/compute/task-worker-binding.mjs';
 import type {DiagnosticRepairRequest} from '../features/diagnostics/repair-request.mjs';
 import {computeResources,resourceWorkspaces,sshConnections} from '../api/compute-resources';
 import type {ComputeResourceState,ResourceWorkspaceReference,SshServiceState} from '../../contracts/dto/compute';
@@ -169,7 +169,7 @@ function RunTable({items,selected,onOpen,canOpen,canPrepare,onPrepare}:{items:Ru
 type SshGuideState={request:SshAuthenticationRequest;taskId?:string;conversationId?:string;selectionSeq:number;standalone:boolean};
 type ClusterLocation={clusterId:string;focusSection?:{section:'queues';nonce:string}};
 type ComputeChooserEntry='general'|'connect-ssh'|'add-ssh';
-type TemporaryTool={stepId:string;projectId?:string;clusterId:string;description:string;base:import('../../contracts/workflows/roadmap.mjs').WorkflowRoadmap};
+type TemporaryTool={stepId:string;workerBinding:unknown;clusterId:string;description:string;base:import('../../contracts/workflows/roadmap.mjs').WorkflowRoadmap};
 type ResourceToolLocation={temporary?:TemporaryTool;profileId:string;profileVersion:number;name:string;route?:ResourceToolRoute;missing?:string;taskId?:string;conversationId?:string;newPlanAfter?:string[]};
 type WorkflowToolQuestion={id:string;taskId:string;workflowRevision:string;provider:AgentProvider;threadId:string;profileId:string;profileVersion:number;tool:string};
 const toolQuestionRevision=(task:any)=>JSON.stringify([task?.parameterRevision,task?.deployment?.revision,task?.roadmap]);
@@ -1154,21 +1154,22 @@ export function App(){
  }
  function openMissingResourceTool(task:any,tool:string,temporaryStep?:string){
   const binding=taskWorkerSource(task)?.binding,chat=selectedConversationRef.current;
-  if(binding?.kind!=='ssh'||!chat||chat.provider!==task.provider||chat.threadId!==task.threadId)return;
+  if(binding?.kind!=='ssh'||!chat||chat.taskId!==task.id||chat.provider!==task.provider||chat.threadId!==task.threadId)return;
   const resource=managed.resources.find(row=>row.profileId===binding.profileId&&row.profileVersion===binding.profileVersion);
   setWorkflowToolQuestion(previous=>previous?.taskId===task.id?null:previous);
   const config=task.deployment?.config,step=temporaryStep&&task.roadmap?.steps.find((item:{id:string})=>item.id===temporaryStep);
   if(temporaryStep&&(!step||step.tool!==tool||!offersPostprocessor(task.roadmap,step)||config?.target!=='cluster'||!config.targetId))return;
-  const temporary=step?{stepId:step.id,projectId:config.projectId,clusterId:config.targetId,base:structuredClone(task.roadmap),
+  const temporary=step?{stepId:step.id,workerBinding:structuredClone(binding),clusterId:config.targetId,base:structuredClone(task.roadmap),
    description:[t('流程临时后处理工具'),task.id,step.id].join(' · ')}:undefined;
   setToolSetup({profileId:binding.profileId,profileVersion:binding.profileVersion,name:resource?.name||binding.profileId,
    missing:temporary?'private.workflow-'+crypto.randomUUID():tool,...temporary?{route:'custom',temporary}:{},taskId:task.id,conversationId:chat.id});
  }
  async function bindTemporaryTool(tool:string){
   const setup=toolSetup,temporary=setup?.temporary,chat=selectedConversationRef.current;
-  if(!temporary||!setup.taskId||setup.conversationId!==chat?.id||chat?.taskId!==setup.taskId)return;
+  if(!temporary||!setup.taskId||setup.conversationId!==chat?.id||chat?.taskId!==setup.taskId)throw Error(t('流程的计算目标已变化，请重新核对。'));
   const task=agentTasks.find(item=>item.id===setup.taskId),config=task?.deployment?.config,binding=taskWorkerSource(task)?.binding;
-  if(config?.target!=='cluster'||config.projectId!==temporary.projectId||config.targetId!==temporary.clusterId||
+  if(config?.target!=='cluster'||config.targetId!==temporary.clusterId||binding?.kind!=='ssh'||
+     isSshWorkerBinding(temporary.workerBinding)&&!sameSshWorkerData(temporary.workerBinding,binding)||
      binding?.profileId!==setup.profileId||binding?.profileVersion!==setup.profileVersion)throw Error(t('流程的计算目标已变化，请重新核对。'));
   await invoke('task.roadmap.edit',{taskId:setup.taskId,stepId:temporary.stepId,base:temporary.base,tool});
   await refresh();closeResourceTools(true);
@@ -1200,7 +1201,8 @@ export function App(){
   const instructions={fresh:'Prepare a pinned acquisition and minimal test for a new tool.',existing:'Use discover_resource_tool_scripts for a read-only scan and representative-script review when the directory is supplied. I will choose the script.',custom:'Prepare a private manifest for my program with its source, environment, execution interface, input/output and minimal test.'};
   const zh={fresh:'为新工具准备指定版本的获取方案与最小测试。',existing:'在已知目录时用 discover_resource_tool_scripts 只读分类扫描已有脚本，由我核对并选择代表脚本。',custom:'为我的程序准备私有清单，涵盖来源、环境、运行接口、输入输出和最小测试。'};
   const target=`${toolSetup.name} · ssh:${toolSetup.profileId} · v${toolSetup.profileVersion}`;
-  const details=JSON.stringify({tool,directory,candidate,queue,paid_conditions:paidConditions,description,source,...toolSetup.temporary?{manifest:{description:toolSetup.temporary.description},project_id:toolSetup.temporary.projectId,cluster_id:toolSetup.temporary.clusterId}:{}},null,2);
+  const queueDetails=queue&&{cluster_id:queue.cluster_id,environment_id:queue.environment_id,queue_target_id:queue.queue_target_id,queue:queue.queue,scheduler:queue.scheduler,usage_class:queue.usage_class,limits:queue.limits,account:queue.account};
+  const details=JSON.stringify({tool,directory,candidate,queue:queueDetails,paid_conditions:paidConditions,description,source,...toolSetup.temporary?{manifest:{description:toolSetup.temporary.description},cluster_id:toolSetup.temporary.clusterId}:{}},null,2);
   const text=settings.language==='en'?`Use this exact compute resource: ${target}. ${instructions[route]} Read the resource tool setup guidance, use list_resource_tools for available targets, and save a reviewed draft through plan_resource_tool_setup for route ${route}. Show the draft in this conversation. When I ask to start, call start_resource_tool_setup with its exact revision and plan digest.\n${details}`:
    `使用这个计算资源 ${target}。${zh[route]}请读工具配置指导，用 list_resource_tools 核对可用的测试目标，再按 ${route} 路线用 plan_resource_tool_setup 保存待核对草稿。在本会话展示草稿，我要求开始时，用草稿的修订号和摘要调用 start_resource_tool_setup。\n${details}`;
   setToolSetupReview({...toolSetup,route,newPlanAfter:setupIds,conversationId:selectedConversationRef.current?.id,selectionSeq:conversationSelectionSeq.current,provider:agentProvider});

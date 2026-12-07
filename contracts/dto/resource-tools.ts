@@ -60,7 +60,6 @@ export interface ResourceToolPlan extends ResourceToolRef {
  request_id:string;
  route:ResourceToolRoute;
  manifest:ResourceToolManifest;
- project_id?:string;
  environment_id:string;
  cluster_id:string;
  queue_target_id?:string;
@@ -70,7 +69,6 @@ export interface ResourceToolPlan extends ResourceToolRef {
  local_source?:string;
 }
 export interface ResourceToolTarget {
- project_id?:string;
  cluster_id:string;
  environment_id:string;
  queue_target_id?:string;

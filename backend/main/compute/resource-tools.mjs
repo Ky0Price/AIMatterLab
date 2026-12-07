@@ -6,7 +6,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {visibleUserText} from '../../../contracts/agent/user-message.mjs';
 import {inspectDesktopSource,transferRelease,withDesktopRelease} from './resource-release-transfer.mjs';
 import {bindResourceToolDefinition} from './resource-tool-definition.mjs';
-import {isResourceWorkflowOwner,ownsResourceSetup,publicToolTargets,resourceToolProject,resourceToolPaidReview,resourceToolTargets,toolSetupOwner} from './resource-tool-scope.mjs';
+import {isResourceWorkflowOwner,ownsResourceSetup,publicToolTargets,readSetupOwnerScope,resourceToolProject,resourceToolPaidReview,resourceToolTargets,toolSetupOwner} from './resource-tool-scope.mjs';
 
 const selection=/^ssh:[A-Za-z0-9_-]{1,100}$/;
 const sha256=/^[a-f0-9]{64}$/;
@@ -32,6 +32,19 @@ function namesDirectory(text,value){
  return false;
 }
 const directoryRequired=()=>Object.assign(Error('Use the script directory designated by the user for this resource'),{operationNotStarted:true});
+function discoveryRecovery(error,id,directory,command){
+ if(typeof directory!=='string'||typeof id!=='string'||!selection.test(id))return error;
+ const usable=(path.posix.isAbsolute(directory)||directory==='~'||directory.startsWith('~/'))&&
+  directory.length<=2048&&!/[\\\x00-\x1f\x7f]/.test(directory)&&!directory.split('/').includes('..');
+ if(!usable)return error;
+ const quoted="'"+directory.replaceAll("'", `'"'"'`)+"'";
+ const list='find '+quoted+' -mindepth 1 -maxdepth 1 -print | head -n 80';
+ if(Buffer.byteLength(list)>8192)return error;
+ return Object.assign(error,{discoveryRecovery:{resource_id:id,command_lease:command,
+  next_tool_call:command?{name:'run_compute_command',arguments:{resource_id:id,request_id:randomUUID(),
+   command:list}}:
+   {name:'acquire_compute_resource',arguments:{resource_id:id,access:'command'}}}});
+}
 const input=(name,description,properties,required=Object.keys(properties),readOnlyHint=true)=>({
  name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint}
 });
@@ -129,6 +142,7 @@ export function createResourceToolController({resources,workspaces,skills,develo
    }catch(error){
     if(route==='/api/resource-tools/start')Object.assign(error,{operationDispatched:dispatched&&error.operationNotStarted!==true,
      originalSetupId:data.setup_id,originalResourceId:ref.resource_id});
+    if(route==='/api/resource-tools/discover')Object.assign(error,{readOnlyOperation:true,operationDispatched:dispatched&&error.operationNotStarted!==true});
     throw error;
    }
   };
@@ -387,7 +401,7 @@ export function createResourceToolController({resources,workspaces,skills,develo
  }
 
  async function ownsDeployment(selected,scope,id){
-  const project=await selected.request('POST','/api/desktop/deployment-scope/read',{project_id:id});
+  const project=await readSetupOwnerScope(selected,id);
   return isResourceWorkflowOwner(selected,scope,project);
  }
 
@@ -436,8 +450,17 @@ export function createResourceToolController({resources,workspaces,skills,develo
   return selected.call('discover',{workspace_id:selected.registration.workspaceId,directory});
  }
 
- async function resolveSkills(scope,id,action,draftTurn,operation){
+ async function resolveSkills(scope,id,action,draftTurn,operation,discoveryDirectory){
   const captured=resources.capture(scope.provider,scope.threadId);
+  const acquired=captured.resources.filter(row=>row.kind==='ssh');
+  const ref=acquired.find(row=>row.resourceId===id);
+  if(!ref){
+   const known=typeof id==='string'&&selection.test(id)&&resources.snapshot().some(row=>row.kind==='ssh'&&row.resourceId===id);
+   throw Object.assign(Error(known?'Acquire this SSH resource in the current conversation':'Use the complete resource_id from list_compute_resources'),{
+    operationNotStarted:true,acquiredResourceIds:acquired.map(row=>row.resourceId).filter(value=>selection.test(value)).slice(0,32)});
+  }
+  const command=discoveryDirectory!==undefined&&captured.bindings?.some(binding=>binding.id===id&&binding.command===true)===true;
+  if(command)action='command';
   const workspaceId=developerCompute&&resources.snapshot().find(resource=>resource.resourceId===id)?.workspace?.workspaceId;
   const development=developerCompute?.allows(scope,workspaceId)===true,revision=developerCompute?.revision(workspaceId,scope);
   let granted;
@@ -446,15 +469,22 @@ export function createResourceToolController({resources,workspaces,skills,develo
    if(development&&(!developerCompute.allows(scope,workspaceId)||developerCompute.revision(workspaceId,scope)!==revision))throw Error('Developer workspace access changed');
    captured.assertCurrent();
    granted?.policyCurrent?.();
+   if(command&&granted?.lease&&!granted.lease.command)throw Error('managed_compute_resource_lease_changed');
    if(action==='service'&&granted?.lease&&granted.lease.service!==granted.service)throw Error('The conversation service lease changed');
   };
   guard();
-  const ref=captured.resources.find(value=>value.resourceId===id);
-  if(!ref)throw Error('Acquire this SSH resource in the current conversation');
   granted=await resources.resolveLease(scope,id,action,operation);
   guard();
-  return {...target({resource_id:id,profile_version:ref.profileVersion},guard),legacyProject:
-   action==='service'&&granted?.grant?.conversationScoped!==true?scope.projectId:null};
+  try{
+   return {...target({resource_id:id,profile_version:ref.profileVersion},guard),command,legacyProject:
+    action==='service'&&granted?.grant?.conversationScoped!==true?scope.projectId:null};
+  }catch(error){
+   if(['Connect the original job service with resource tool setup support','Confirm the workspace on this authenticated resource and login account'].includes(error.message)){
+    error.operationNotStarted=true;
+    throw discoveryRecovery(error,id,discoveryDirectory,command);
+   }
+   throw error;
+  }
  }
 
  function rememberTurn(key,user,directoryInstruction){
@@ -496,7 +526,8 @@ export function createResourceToolController({resources,workspaces,skills,develo
   const key=ownerKey(scope),turn=turns.get(key)??rememberTurn(key,'');
   const writing=name===managedComputeSetupNames.plan||name===managedComputeSetupNames.start;
   let selected=await resolveSkills(scope,args.resource_id,name===managedComputeSetupNames.plan?'service':'inspect',writing?turn:undefined,
-   {newExecution:name===managedComputeSetupNames.plan,targetId:args.queue_target_id,clusterId:args.cluster_id});
+   {newExecution:name===managedComputeSetupNames.plan,targetId:args.queue_target_id,clusterId:args.cluster_id},
+   name===managedComputeSetupNames.discover?args.directory:undefined);
   const workspace_id=selected.registration.workspaceId;
   const development=developerCompute?.allows(scope,workspace_id)===true;
   const user=turn.user;
@@ -517,8 +548,15 @@ export function createResourceToolController({resources,workspaces,skills,develo
    const instruction=remembered?.context===scan.context?remembered.text:user;
    turn.scan=scan;turn.examples=null;
    const readAllowed=permissions?.compute('read',selected.registration.root,args.directory);
-   const result=await discoverScripts(selected,args.directory,development||readAllowed?undefined:instruction,
-    review?directory=>review('discover',{directory}):undefined);
+   let result;
+   try{
+    result=await discoverScripts(selected,args.directory,development||readAllowed?undefined:instruction,
+     review?directory=>review('discover',{directory}):undefined);
+   }catch(error){
+    if(/timeout|timed out|unavailable|unconfirmed|managed_compute_service_changed/i.test(error.message))
+     throw discoveryRecovery(error,args.resource_id,args.directory,selected.command);
+    throw error;
+   }
    if(turns.get(key)===turn&&turn.scan===scan){
     scan.representatives=new Map(result.candidates.filter(row=>sha256.test(row.sha256)).map(row=>[row.path,row.sha256]));
     turn.examples=new Set(result.candidates.flatMap(row=>row.examples));

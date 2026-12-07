@@ -15,7 +15,7 @@ const readModes = new Set(['read','read_pipeline','read_batch','cwd']);
 const observations = new Set([...readModes,'job_preview','copy_target']);
 
 function words(text) {
-  const tokens = /\s+|'[^']*'|"\$(?:HOME|\{HOME\})(?:\/[^"$`\\]*)?"|"[^"$`\\]*"|\$(?:HOME|\{HOME\})(?:\/[A-Za-z0-9_.\/\-,:+@%*=~?!]*)?|\\[()]|[A-Za-z0-9_.\/\-,:+@%*=~?!]+/gy;
+  const tokens = /\s+|'(?:[^']|'"'"')*'|"\$(?:HOME|\{HOME\})(?:\/[^"$`\\]*)?"|"[^"$`\\]*"|\$(?:HOME|\{HOME\})(?:\/[A-Za-z0-9_.\/\-,:+@%*=~?!]*)?|\\[()]|[A-Za-z0-9_.\/\-,:+@%*=~?!]+/gy;
   const output = [];
   let end = 0, previous = ' ';
   for (const match of text.matchAll(tokens)) {
@@ -27,7 +27,7 @@ function words(text) {
     }
     if (previous !== ' ') return null;
     previous = match[0];
-    if(previous[0]==="'")output.push(previous.slice(1,-1));
+    if(previous[0]==="'")output.push(previous.slice(1,-1).replaceAll(`'"'"'`,"'"));
     else{
       const value=previous[0]==='"'?previous.slice(1,-1):previous.replace(/^\\([()])$/, '$1');
       output.push(value.replace(/^\$(?:HOME|\{HOME\})(?=\/|$)/,'~'));

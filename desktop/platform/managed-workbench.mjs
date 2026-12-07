@@ -32,6 +32,12 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
     notify();
     if(row?.toolCallId)agents.bridge?.(row.provider,row.threadId)?.refreshToolReceipt?.(row);
   }});
+  function runProject(scope,ref) {
+    const direct=resourceActivity.runProject(scope,ref.sourceId,ref.runId);
+    if(direct||!ref.readStatus)return direct;
+    const attempt=submitAttempts.originalAttempt(scope,ref);
+    return attempt?.workerProjectId??attempt?.projectId;
+  }
   function authorizeRun(scope,{sourceId,runId,kind,resourceId,readStatus},task=records.bound(scope.provider,scope.threadId)) {
     if(!scope.threadId||(task?.id??null)!==(scope.taskId??null))return null;
     const recorded=resourceActivity.runKind(scope,sourceId,runId);
@@ -78,7 +84,7 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
       return agents.requestOperationApproval(scope,{message,details},options);
     }:undefined,
     authorizeRun:(scope,args)=>!!authorizeRun(scope,args),
-    runProject:(scope,{sourceId,runId})=>resourceActivity.runProject(scope,sourceId,runId),
+    runProject,
     authorizeRunAction:(scope,{action,runId,resourceId,sourceId})=>permitsRunAction(scope,action,runId,resourceId,sourceId),
     requestPaidQueueApproval:agents.requestOperationApproval?(scope,details,options)=>agents.requestOperationApproval(scope,{
       message:english()?'Authorize this paid queue for the specified job and allocation?':'允许本次作业使用所示付费队列和资源额度？',details
@@ -144,14 +150,15 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
       const {run_id:runId,resource_id:resourceId}=args;
       if(!permitsRunAction(scope,action,runId,resourceId,sourceId)&&!runApprovalTurn(scope,{action,runId,resourceId,sourceId}))throw Error('managed_run_user_instruction_required');
     },
-    runProject:({scope,sourceId,runId})=>resourceActivity.runProject(scope,sourceId,runId),
+    runProject:({scope,...ref})=>runProject(scope,ref),
     assertRunSource:({scope,...ref})=>authorizeRun(scope,ref),
     captureRunPreparation:scope=>liveHumanTurn(scope)?runIntents.capturePreparation(scope):undefined,
     nextObservationStartedAt:resourceActivity.nextObservationStartedAt,
     onRunObserved:entry=>{
       const wasLinked=entry.operation==='prepare'&&!!authorizeRun(entry.scope,{sourceId:entry.sourceId,runId:entry.runId});
       const original=entry.operation==='status'&&submitAttempts.originalAttempt(entry.scope,entry);
-      resourceActivity.recordRun(original?{...entry,scope:{...entry.scope,threadId:original.threadId,taskId:original.taskId}}:entry);
+      resourceActivity.recordRun(original?{...entry,workerProjectId:original.workerProjectId??original.projectId,
+       scope:{...entry.scope,threadId:original.threadId,taskId:original.taskId,projectId:original.projectId}}:entry);
       notify();void schedules.refresh(entry.sourceId).catch(()=>{});
       return !wasLinked;
     }

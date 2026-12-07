@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,8 @@ import {ProjectSkills} from '../../agent/skills/project-skills.mjs';
 import {inspectDesktopSource,transferRelease} from '../../backend/main/compute/resource-release-transfer.mjs';
 import {createResourceToolController} from '../../backend/main/compute/resource-tools.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
+import {classifyWorkspaceCommand,createWorkspaceTerminalAuthorization} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
+import {workspaceCommand} from '../../desktop/platform/terminal-service/workspace-command.mjs';
 import {validateProjectSpec} from '../../contracts/compute/project-policy.mjs';
 import {createProjectPolicyEditor} from '../../frontend/features/compute/project-policy-edit.mjs';
 
@@ -74,7 +77,7 @@ test('plan_resource_tool_setup propagates declared parameter_specs and enforces 
 });
 
 async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>null,developerCompute,reportedHome,discover=()=>[],
- resolveSelectedDefinition,ownedResources,requestApproval,resolveLease,schedulerProfile,startError}={}){
+ resolveSelectedDefinition,ownedResources,requestApproval,resolveLease,schedulerProfile,startError,commandResources=[],workerAvailable=true}={}){
  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'aimlab-resource-tools-'));
  t.after(()=>fs.rm(temp,{recursive:true,force:true}));
  const scope={provider:'codex',threadId:'setup-chat',projectId:'project1',checkCurrent:()=>true};
@@ -89,14 +92,15 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
  expectedSkill.sha256=sha(expectedSkill.body);
  const resources={
   snapshot:()=>views,
-  capture:()=>({resources:ownedResources?views.filter(row=>ownedResources.includes(row.resourceId)):views,assertCurrent(){}}),
+  capture:()=>({resources:ownedResources?views.filter(row=>ownedResources.includes(row.resourceId)):views,
+   bindings:commandResources.map(id=>({id,command:true})),assertCurrent(){}}),
   async resolveLease(scope,id,access,operation){if(!views.find(row=>row.resourceId===id))throw Error('unknown lease');return resolveLease?.(scope,id,access,operation);},
   async resolveSkillLibrary(scope,id){
    const index=views.findIndex(row=>row.resourceId===id);
    if(index<0)throw Error('unknown lease');
    return {registration:registry[index],check(){if(!scope.checkCurrent())throw Error('Scope changed');}};
   },
-  listSources:()=>registry.map((registration,index)=>({
+  listSources:()=>!workerAvailable?[]:registry.map((registration,index)=>({
    profileId:registration.profileId,kind:'ssh',id:'service-'+index,generation:'generation-'+index,
    binding:{kind:'ssh',root:'/worker-'+index},health:{hostIdentity:registration.hostIdentity,resource_tool_schema:1,resource_tool_definition_schema:1,resource_tool_conversation_inputs_schema:1},
    async request(method,route,data,options){
@@ -108,7 +112,10 @@ async function fixture(t,{confirm=async()=>true,withRelease,chooseFile=async()=>
     if(route==='/api/clusters')return schedulerProfile?[structuredClone(schedulerProfile)]:[{id:'cluster',version:2,scheduler:'slurm',queue:'short',transport_kind:'ssh-service-local'}];
     if(route==='/api/projects'&&method==='GET')return [{id:'project1',authoring_only:false}];
     if(route==='/api/projects'){projects.set(data.id,data);return data;}
-    if(route==='/api/desktop/deployment-scope/read')return projects.get(data.project_id);
+    if(route==='/api/desktop/deployment-scope/read'){
+     if(!projects.has(data.project_id))throw Error('Unknown project: '+data.project_id);
+     return projects.get(data.project_id);
+    }
     if(route==='/api/health')return {home:reportedHome};
     if(route==='/api/resource-tools/discover'){
      if(!path.posix.isAbsolute(data.directory))throw Error('Use an absolute path on the selected SSH resource');
@@ -176,7 +183,75 @@ test('an acquired resource lists setup states in ordinary or developer chat with
  assert.deepEqual(inventory.setups.map(row=>row.status),['active','planned']);
  assert.equal(JSON.stringify(inventory).includes('project1'),false);
  assert.deepEqual((await f.api.call('list_resource_tools',{resource_id:'ssh:second'},f.scope)).setups.map(row=>row.status),['active']);
- await assert.rejects(f.api.call('list_resource_tools',{resource_id:'ssh:third'},f.scope),/Acquire this SSH resource/);
+ await assert.rejects(f.api.call('list_resource_tools',{resource_id:'ssh:third'},f.scope),/complete resource_id/);
+});
+
+test('script discovery distinguishes the full leased ID from a bad ID and a different unleased SSH resource',async t=>{
+ const resource_id='ssh:first',directory='/opt/tools';
+ const leaseChecks=[];
+ const f=await fixture(t,{ownedResources:[resource_id],commandResources:[resource_id],resolveLease(_scope,id,action){
+  leaseChecks.push([id,action]);if(action!=='command')throw Error('unexpected service grant');
+ },requestApproval(){throw Error('unexpected confirmation');}});
+ f.api.recordUserTurn({provider:f.scope.provider,method:'turn/start',params:{threadId:f.scope.threadId,input:[{type:'text',text:'Inspect '+directory}]}});
+ const scan=id=>f.api.call('discover_resource_tool_scripts',{resource_id:id,directory},f.scope);
+ for(const [id,code] of [['first','resource_id_mismatch'],['ssh:unpublished','resource_id_mismatch'],['ssh:second','resource_lease_required']]){
+  await assert.rejects(scan(id),error=>{
+   const failure=JSON.parse(toolFailure(error,{toolName:'discover_resource_tool_scripts'}).content[0].text);
+   assert.equal(failure.code,code);assert.deepEqual(failure.acquired_resource_ids,[resource_id]);return true;
+  });
+ }
+ assert.deepEqual(leaseChecks,[]);
+ assert.equal((await scan(resource_id)).directory,directory);
+ assert.deepEqual(leaseChecks,[[resource_id,'command']]);
+ assert.equal(f.calls.filter(row=>row.route.endsWith('/discover')).length,1);
+});
+
+test('unavailable worker and timed-out discovery return a shallow read on the same active command lease',async t=>{
+ const resource_id='ssh:first',directory="/data/scripts and $HOME";
+ for(const workerAvailable of [false,true]){
+  const f=await fixture(t,{ownedResources:[resource_id],commandResources:[resource_id],workerAvailable,
+   discover(){throw Error('ssh_command_timeout');},requestApproval(){throw Error('unexpected confirmation');}});
+  f.api.recordUserTurn({provider:f.scope.provider,method:'turn/start',params:{threadId:f.scope.threadId,input:[{type:'text',text:'Inspect '+directory}]}});
+  await assert.rejects(f.api.call('discover_resource_tool_scripts',{resource_id,directory},f.scope),error=>{
+   const value=JSON.parse(toolFailure(error,{toolName:'discover_resource_tool_scripts',dispatched:true}).content[0].text);
+   assert.equal(value.operation_state,workerAvailable?'read_started':'not_started');assert.equal(value.automatic_retry,false);
+   assert.equal(value.code,workerAvailable?'script_scan_incomplete':'script_scan_unavailable');
+   assert.equal(value.next_tool_call.name,'run_compute_command');
+   const args=value.next_tool_call.arguments;
+   assert.equal(args.resource_id,resource_id);assert.match(args.request_id,/^[A-Za-z0-9_-]+$/);
+   assert.equal(classifyWorkspaceCommand(args.command,'/workspace','/workspace').mode,'read_pipeline');
+   assert(args.command.includes("'"+directory+"'"));assert.match(args.command,/-maxdepth 1/);return true;
+  });
+ }
+});
+
+test('discovery fallback runs through the real Linux read pipeline for remote home and literal quoted paths',
+ {skip:process.platform!=='linux'&&!process.env.STUDIO_WORKSPACE_TEST_WSL},async t=>{
+ const distro=process.env.STUDIO_WORKSPACE_TEST_WSL;
+ const shell=(code,...args)=>execFileSync(distro?'wsl.exe':'/bin/sh',
+  [...distro?['-d',distro,'--exec','/bin/sh']:[],'-c',code,'fixture',...args],{encoding:'utf8',timeout:15000,windowsHide:true});
+ const home=shell('mktemp -d /tmp/aimatterlab-discover.XXXXXXXX').trim(),folder=`both ' " $HOME ; echo injected | text`;
+ assert.match(home,/^\/tmp\/aimatterlab-discover\.[A-Za-z0-9]+$/);
+ shell('mkdir -- "$1/$2" "$1/work"; touch -- "$1/$2/marker.sh"',home,folder);
+ t.after(()=>shell('rm -- "$1/$2/marker.sh"; rmdir -- "$1/$2" "$1/work" "$1"',home,folder));
+ const [account,uid,hostname,machine]=shell('id -un; id -u; uname -n; cat /etc/machine-id').trim().split(/\r?\n/);
+ const identity={account,uid:Number(uid),hostname,machineId:machine||'-'};
+ const resource_id='ssh:first',root=home+'/work';
+ const f=await fixture(t,{workerAvailable:false,ownedResources:[resource_id],commandResources:[resource_id]});
+ const auth=createWorkspaceTerminalAuthorization({current:()=>f.scope,workspace:{forTerminal:()=>({root,path:root,workspaceId:'fixture',identity})},
+  emit:()=>assert.fail('unexpected approval'),connections:{runWorkspaceCommand({mode,args,cwd}){
+   assert.equal(mode,'read_pipeline');const remote=workspaceCommand({root,cwd,identity,mode,args});
+   return remote.decode(shell('HOME="$1"; export HOME; '+remote.command,home));
+  }}});
+ for(const directory of ['~','~/'+folder,home+'/'+folder]){
+  const error=await f.api.call('discover_resource_tool_scripts',{resource_id,directory},f.scope).then(()=>assert.fail('worker unexpectedly available'),e=>e);
+  const {next_tool_call}=JSON.parse(toolFailure(error,{toolName:'discover_resource_tool_scripts'}).content[0].text);
+  const {command,request_id}=next_tool_call.arguments;
+  const receipt=await auth.execute({scope:f.scope,ref:{resourceId:resource_id,connectionId:'fixture'},leaseId:'fixture',
+   requestId:request_id,command,assertCurrent(){}});
+  assert.equal(receipt.execution_status,'completed');assert.equal(receipt.exit_code,0);
+  assert(receipt.output.trim().split('\n').includes(directory==='~'?home+'/'+folder:home+'/'+folder+'/marker.sh'));
+ }
 });
 
 test('desktop and ordinary chat discover registered targets and save under the current conversation despite a retained project ID',async t=>{
@@ -188,6 +263,7 @@ test('desktop and ordinary chat discover registered targets and save under the c
  }});
  const ref=f.ref(),resource_id=ref.resource_id;
  const prior=f.setup('planned');
+ const orphan=f.setup('failed');orphan.target.project_id='workflow-scope-orphaned';
  const args={resource_id,route:'custom',cluster_id:'cluster',environment_id:'cluster:cluster',
   manifest:{id:'demo',name:'Demo',version:'1',source:{kind:'installed',executable:'/opt/first/demo'},argv:[],
    inputs:{},outputs:{out:{filename:'out.txt',format:'text'}},test:{inputs:{},max_seconds:10}}};
@@ -199,6 +275,7 @@ test('desktop and ordinary chat discover registered targets and save under the c
   assert.deepEqual(panel.targets,chat.targets);
   assert.deepEqual(chat.targets.map(target=>[target.cluster_id,target.environment_id,target.project_id]),[['cluster','cluster:cluster',undefined]]);
   assert.equal(chat.setups.find(item=>item.tool.id===prior.manifest.id).id,undefined);
+  assert.equal(chat.setups.find(item=>item.status==='failed').id,undefined);
   const native=await f.controller.plan({...args,request_id:'desktop-demo-'+old});
   const saved=await f.api.call('plan_resource_tool_setup',args,f.scope);
   assert.equal(native.target.project_id,saved.target.project_id);

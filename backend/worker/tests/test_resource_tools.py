@@ -418,6 +418,27 @@ printf '%s;fixture\\n' "$$"
         self.assertEqual(failed['test']['outputs']['report']['checks']['contains'],'failed')
         self.assertEqual(self.submission_count(),2)
 
+    def test_discovery_reports_depth_and_time_limits_without_discarding_reviewed_scripts(self):
+        from studio_worker.tools import resource_tool_sources as sources
+        scripts=self.root/'scripts'
+        leaf=scripts.joinpath(*('a','b','c','d','e'))
+        leaf.mkdir(parents=True)
+        (scripts/'submit').write_text('#SBATCH --time=1\nsrun vasp_std\n')
+        (scripts/'setup.sh').write_text('echo setup\n')
+        (leaf/'nested.sh').write_text('#!/bin/sh\necho deep\n')
+        review=self.call('discover',{**self.source,'directory':str(scripts)})
+        self.assertTrue(review['truncated'])
+        self.assertEqual(review['limits_reached'],['directory_depth'])
+        items={Path(row['path']).name:row for row in review['candidates']}
+        self.assertEqual(set(items),{'submit','setup.sh'})
+        self.assertEqual(items['submit']['sha256'],sha((scripts/'submit').read_bytes()))
+        self.assertEqual(items['submit']['scheduler'],'slurm')
+        with patch.object(sources,'SCAN_SECONDS',0):
+            timeout=self.call('discover',{**self.source,'directory':str(scripts)})
+        self.assertEqual(timeout['limits_reached'],['scan_time'])
+        self.assertTrue(timeout['truncated'])
+        self.assertEqual(self.submission_count(),0)
+
     def test_reused_tests_keep_the_original_output_digest_even_if_replacements_pass(self):
         script = self.root/'evidence-source.sh'
         script.write_bytes(self.script)

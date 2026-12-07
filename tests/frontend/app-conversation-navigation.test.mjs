@@ -7,6 +7,41 @@ import {appWorkerHarness} from "../helpers/app-worker-hooks.mjs";
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {fixtureTreeNodes} from '../helpers/frontend-component-loader.mjs';
 
+test('a temporary postprocessor follows the open conversation and cluster when historical project metadata changes',async()=>{
+ const storage=memoryStorage(),chat={...conversation('codex','temporary-tool'),taskId:'flow'};
+ const step={id:'post',tool:'other.analysis',inputs:[{resource:'input'}],outputs:[{resource:'result'}]};
+ const roadmap={steps:[step]},config={target:'cluster',targetId:'cluster-A',projectId:'previous-project'};
+ const workerBinding={kind:'ssh',version:2,profileId:'registered-site',profileVersion:3,root:'/fixture/work',runtime:'/fixture/v1',runtimeId:'v1',hostIdentity:{hostname:'synthetic',machineId:'worker-A',uid:102}};
+ let task={id:'flow',provider:chat.provider,threadId:chat.threadId,name:'Review tools',workerSourceId:'worker-A',roadmap,
+  deployment:{config,workerBinding},parameters:{},steps:[],artifacts:[]};
+ storage.setItem('studio.conversation',chat.id);storage.setItem('studio.section','agent-task:'+task.id);
+ const h=appWorkerHarness({storage,override:(method,data,standard)=>{
+  if(method==='conversation.list')return [chat];
+  if(method==='conversation.select')return chat;
+  if(method==='task.list')return [task];
+  if(method==='task.roadmap.edit')return task;
+  return standard(method,data);
+ }});
+ const page=()=>h.find(node=>node.type==='./AgentTaskPage').props;
+ const modal=()=>h.find(node=>node.type==='./ResourceToolSetup').props;
+ const open=async()=>{page().onMissingTool(task,step.tool,step.id);await h.flush();};
+ const update=async changes=>{task={...task,...changes};h.emit({method:'studio/taskUpdated',params:{task}});await h.flush();};
+ try{
+  await h.flush();await open();
+  assert.equal(modal().conversationId,chat.id);assert.equal(modal().temporary.clusterId,'cluster-A');
+  assert.equal(Object.hasOwn(modal().temporary,'projectId'),false);
+  await update({workerSourceId:undefined,deployment:{workerBinding,config:{...config,projectId:'changed-metadata'}}});
+  await modal().onBindTemporary('private.verified');await h.flush();
+  const edits=()=>h.calls.filter(call=>call.method==='task.roadmap.edit');
+  assert.deepEqual(edits().map(call=>call.data),[{taskId:'flow',stepId:'post',base:roadmap,tool:'private.verified'}]);
+  await open();await update({deployment:{workerBinding,config:{...config,targetId:'cluster-B'}}});
+  await assert.rejects(modal().onBindTemporary('private.verified'),/目标已变化/);
+  await update({deployment:{workerBinding:{...workerBinding,root:'/different/work'},config}});
+  await assert.rejects(modal().onBindTemporary('private.verified'),/目标已变化/);
+  assert.equal(edits().length,1);
+ }finally{h.unmount();}
+});
+
 test('older history keeps its visible order when the provider cycles cursors across clicks',()=>checkGenerated(async ({index,integer,string})=>{
  const chat=conversation('codex','history-cycle-'+index);
  const depth=integer(2,6),loopAt=integer(0,depth-2);

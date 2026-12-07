@@ -49,7 +49,7 @@ async function prepareOnce(records,worker,{taskId},localReview,approvePaidQueue)
  const formalLocal=config.localPurpose==='compute';
  if(pending&&!pending.projectId&&config.projectId){
   const original=await worker.request('GET','/api/projects');assertLocal();
-  if(!Array.isArray(original))throw Error('无法读取计算项目，请核对原请求。');
+  if(!Array.isArray(original))throw Error('无法核对原作业服务的执行记录，请核对原请求。');
   const issue=deploymentProjectIssue(original.find(row=>row.id===config.projectId),config,science.engine);
   if(issue)throw Error(issue.message);
  }

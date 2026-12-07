@@ -1531,6 +1531,19 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.evaluate(async()=>{await window.renderTest('ToolActivity',{message:{text:'present_task',toolName:'present_task',activity:{state:'failed',summary:'工具调用失败',details:'Fixture tool failure'}},onWorkflow:()=>{},onRun:()=>{}});});
   await p.getByTestId('tool-activity').waitFor();assert.match(await p.getByTestId('tool-activity').innerText(),/失败/);assert.equal(await p.getByRole('button',{name:'打开计算流程'}).count(),0);assert.equal(await p.locator('.agent-activity pre').isVisible(),false);await p.getByText('查看工具详情').click();assert.equal(await p.locator('.agent-activity pre').innerText(),'Fixture tool failure');
  });
+ await check('tool-activity-ssh-control-timeout-before-dispatch',async p=>{
+  await p.evaluate(async()=>{
+   const {toolActivity}=await import('/frontend/features/conversations/tool-activity.mjs');
+   const receipt={status:'blocked',code:'connection_unconfirmed',message:'ssh_control_timeout',request_id:'fixture-read',operation_state:'not_started',automatic_retry:false};
+   const item={tool:'run_compute_command',status:'completed',result:{content:[{type:'text',text:JSON.stringify(receipt)}],structuredContent:null}};
+   await window.renderTest('ToolActivity',{message:{text:item.tool,toolName:item.tool,activity:toolActivity(item)}});
+  });
+  const card=p.getByTestId('tool-activity');
+  await card.waitFor();
+  assert.match(await card.innerText(),/命令尚未发送/);
+  await card.getByText('查看工具详情').click();
+  assert.match(await card.locator('pre').innerText(),/fixture-read/);
+ });
  for(const state of ['blocked','unknown'])await check('tool-activity-'+state+'-has-friendly-label-guidance-and-no-failed-artifact',async p=>{
   await p.evaluate(async state=>{const {toolActivity}=await import("/frontend/features/conversations/tool-activity.mjs");const item={tool:'read_project_input',status:'failed',result:{isError:true,structuredContent:{status:state,code:state==='blocked'?'context_required':'operation_uncertain',automatic_retry:false,message:'Synthetic scoped failure',data:{id:'stale-artifact',engine:'pydyn.md'}}}};return window.renderTest('ToolActivity',{message:{toolName:item.tool,text:item.tool,activity:toolActivity(item)},onWorkflow:()=>{throw Error('No artifact allowed');},onRun:()=>{throw Error('No artifact allowed');}});},state);
   const activity=p.getByTestId('tool-activity');await activity.waitFor();assert.equal(await activity.locator('.activity-heading strong').innerText(),'读取输入文件');assert.match(await activity.innerText(),state==='blocked'?/需要补充条件[\s\S]*当前会话/:/操作结果待核对[\s\S]*避免重复提交/);assert.equal(await activity.getByRole('button').count(),0);assert.equal(await activity.locator('details').getAttribute('open'),null);assert.equal(await activity.locator('pre').isVisible(),false);await activity.locator('summary').click();assert.match(await activity.locator('pre').innerText(),/automatic_retry/);

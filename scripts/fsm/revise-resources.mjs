@@ -546,7 +546,7 @@ export function reviseResources(graph) {
   const results = marker => source('features/cluster/ClusterResults.tsx', marker);
   const clusterRun = marker => source('features/cluster/ClusterRunPage.tsx', marker);
   const clusterDetails=owner.get('ops.clusterRun');
-  const validationView='计算节点检查与科学验证按回执分别显示，有限差分有明确结果时单独显示。旧回执只有节点检查成败时，科学验证显示未记录。节点检查的失败原因仍可读。';
+  const validationView='计算节点检查与科学验证按回执分别显示，有限差分有明确结果时单独显示。旧回执只有节点检查成败时，科学验证显示未记录。旧预检中单列的科学状态保留为历史原文。独立科学回执须对应当前作业、引擎、检查范围和检查项。节点检查的失败原因仍可读。';
   variant('ops.clusterRun').see+='。'+validationView;
   clusterDetails.see+='。'+validationView;
   const validationReceipt=clusterRun("t('科学验证')");
@@ -674,6 +674,8 @@ export function reviseResources(graph) {
   for(const edge of owner.get('ops.cluster.skill').edges.filter(edge=>edge.button==='查看注册的 SKILL.md')){
     for(const c of edge.cases)Object.assign(c,{when:'已选定集群档案和原版本，有当前会话或原绑定。',gain:'读取该版本的真实提交指南。切换会话或档案后丢弃迟到回执。',src:source('features/cluster/ClusterPage.tsx','async function readClusterSkill()')});
   }
+  add('work.roadmap_node','app.rt.custom','登记临时后处理工具','nav','当前会话的流程步骤可使用后处理脚本，已选择集群及其作业服务。','打开原集群的临时工具配置，读取本会话可用的环境和队列。',source('app/App.tsx','function openMissingResourceTool('));
+  add('app.rt.receipt','work.roadmap_node','将已测试工具关联到此步骤','action','原会话已收到当前集群对应工具的激活及测试通过回执。','核对原流程步骤的草稿快照、集群和服务，关联已测试的工具。',source('app/App.tsx','async function bindTemporaryTool('));
   const clusterFiles=source('features/cluster/ClusterFiles.tsx',"'conversation.clusterFiles.browse'");
   for(const id of ['ops.cluster.files','ops.cluster.filesPreview']){
     for(const edge of owner.get(id).edges.filter(edge=>edge.button==='浏览 / 预览'||edge.button==='上一级目录'||edge.button==='下载文件')){

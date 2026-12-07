@@ -535,7 +535,10 @@ class ClusterLifecycle(unittest.TestCase):
         for unproven in ({'status':'passed'}, report, {**report,'run_id':run['id']}):
             saved={**self.cluster.raw(run['id']),'scientific_validation':unproven}
             saved.pop('compute_node_validation',None)
-            self.assertEqual(cluster_run_view(saved)['scientific_validation'],{'status':'not_run'})
+            view=cluster_run_view(saved)
+            self.assertTrue(view['legacy_compute_node_validation'])
+            self.assertEqual(view['compute_node_validation'],unproven)
+            self.assertEqual(view['scientific_validation'],{'status':'not_run'})
         self.assertFalse(any("bkill 123" in text for text,_ in FakeSSH.calls))
     def test_receipts_persist_across_reopen(self):
         r=self.submitted();self.assertEqual(r["status"],"queued");r=self.cluster.poll(r["id"]);self.assertEqual(r["status"],"running")

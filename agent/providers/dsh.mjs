@@ -39,13 +39,14 @@ export function normalizeDshPublicTurns(threadId,turns){
  return copy;
 }
 function applySubmitObservation(item,provider,threadId,turn,catalog){
- if(item.tool!=='submit_compute_run'||!validDshToolCallId(item.toolCallId)||!catalog)return item;
+ if(item.type!=='mcpToolCall'||item.tool!=='submit_compute_run'||!validDshToolCallId(item.toolCallId)||!catalog)return item;
  const row=catalog.get(toolAttemptNamespace,item.toolCallId);
  let args=item.arguments;
  if(typeof args==='string'){if(args.length>8192)return item;try{args=JSON.parse(args);}catch{return item;}}
  if(!row||row.toolCallId!==item.toolCallId||row.provider!==provider||row.threadId!==threadId||row.chatTurnId!==turn.id||
     row.toolName!==item.tool||row.resourceId!==args?.resource_id||row.runId!==args?.run_id||
-    !['run','cluster-run'].includes(row.kind)||!safeId(row.sourceId)||!safeId(row.projectId)||!safeId(row.attemptId))return item;
+    !['run','cluster-run'].includes(row.kind)||!safeId(row.sourceId)||!safeId(row.resourceId)||!safeId(row.runId)||
+    !safeId(row.workerProjectId??row.projectId)||!safeId(row.attemptId))return item;
  const {originalRun,status}=submitAttemptToolReceipt(row);
  const resolved=row.reconciliationEvidence||status!=='unknown'||row.state==='unconfirmed'&&item.status!=='inProgress';
  return {...item,...resolved?{status}:{},originalRun};

@@ -13,6 +13,7 @@ import {createComputeResourceBinding} from '../../backend/main/compute/resource-
 import {registerSshConnectionRoutes} from '../../backend/main/compute/ssh-connection-ipc.mjs';
 import {createSshServiceRegistration} from '../../backend/main/compute/ssh-service-registration.mjs';
 import {createManagedWorkbench} from '../../desktop/platform/managed-workbench.mjs';
+import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {developerComputeAccess} from '../../backend/main/compute/developer-compute-access.mjs';
 import {createWorkspaceTerminalAuthorization} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
@@ -28,7 +29,7 @@ const ref=({connectionId,profileId,profileVersion})=>({connectionId,profileId,pr
 const ownerKey=({provider,threadId})=>JSON.stringify([provider,threadId]);
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
 
-function fixture(t,{developerCompute,commandResult}={}){
+function fixture(t,{developerCompute,commandResult,statusRun}={}){
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-ssh-relogin-'));
  const catalog=new Catalog(directory);
  const policies=managedProjectAccess({catalog}),activity=createConversationActivity({catalog});
@@ -40,7 +41,7 @@ function fixture(t,{developerCompute,commandResult}={}){
  },list:()=>[...saved.values()].map(value=>structuredClone(value))};
  const registration=createSshServiceRegistration({catalog,profiles});
  for(const item of saved.values())registration.remember(item,health(item.id),{status:'ready',count:1});
- let selected=null,serial=0,dropNextOpen=null;
+ let selected=null,serial=0,dropNextOpen=null,selectedOwner={revision:0,context:null};
  const calls=[],connections={
   async open({profileId,profileVersion,requestId}){
    const connectionId='conn-'+profileId+'-'+(++serial),holder={connectionId,profileId,profileVersion,loginRequestId:requestId,mode:'authenticating',
@@ -119,6 +120,7 @@ function fixture(t,{developerCompute,commandResult}={}){
    if(value.method==='GET'&&value.target==='/api/clusters')return {status:200,data:[cluster]};
    if(value.method==='POST'&&value.target==='/api/cluster/profile')return {status:200,
     data:{...cluster,service_binding:{root:workerRoot(entry.profileId),...identity(entry.profileId)}}};
+   if(value.method==='POST'&&value.target==='/api/cluster/status'&&statusRun)return {status:200,data:statusRun};
    throw Error('Unexpected service operation');
   },
  };
@@ -128,7 +130,7 @@ function fixture(t,{developerCompute,commandResult}={}){
  function start(){
   const handlers=new Map(),restorations=[];
   const handle=(name,method)=>handlers.set(name,method),invoke=(name,data={})=>handlers.get(name)(data);
-  const workflow={currentFor:(provider,threadId)=>owners.get(ownerKey({provider,threadId}))};
+  const workflow={currentFor:(provider,threadId)=>owners.get(ownerKey({provider,threadId})),selectedOwner:()=>selectedOwner};
   const records={deleted:()=>false,bound:()=>null,conversation:(provider,threadId)=>workflow.currentFor(provider,threadId),
    conversations:()=>[...owners.values()],tasks:()=>[]};
   const terminalAuthorization=commandResult?createWorkspaceTerminalAuthorization({workspace,connections,catalog,current:()=>selected}):
@@ -177,8 +179,45 @@ function fixture(t,{developerCompute,commandResult}={}){
  function opens(attempt){return calls.filter(row=>row.operation==='open'&&row.connectionId===attempt.connection.connectionId);}
  t.after(async()=>{await Promise.all(workbenches.map(entry=>entry.resources.stop()));catalog.db.close();fs.rmSync(directory,{recursive:true,force:true});});
  return {app,start,catalog,resource,workspace,phases,profiles,policies,workerProjects,activity,calls,open,login,publish,owner,message,talk,lose,opens,
-  failNextOpen(predicate){dropNextOpen=predicate;}};
+  selectChat(context){selectedOwner={revision:selectedOwner.revision+1,context};},failNextOpen(predicate){dropNextOpen=predicate;}};
 }
+
+test('a projectless replacement chat reads the original worker submission through its acquired service without gaining write access',async t=>{
+ const run={id:'prior-run',project_id:'workflow-scope-'+'a'.repeat(48),kind:'cluster-run',cluster_id:'fixture-cluster',status:'queued',job_id:'824'};
+ const f=fixture(t,{statusRun:run}),original=f.owner('deepseek','original'),recovered=f.owner('deepseek','replacement'),foreign=f.owner('deepseek','other');
+ const login=await f.open('main');await f.login(login);await f.publish(login);
+ const resourceId='ssh:main',args={resource_id:resourceId,run_id:run.id};
+ async function acquire(owner){
+  f.message(owner,'读取 ssh:main 上的作业状态');
+  await f.talk(owner,'acquire_compute_resource',{resource_id:resourceId,access:'service'});
+  return f.app.resources.resolveService(owner,resourceId);
+ }
+ const {sourceId}=await acquire(recovered);await acquire(foreign);
+ const ref={sourceId,resourceId,kind:run.kind,runId:run.id,workerProjectId:run.project_id};
+ const attempts=createComputeSubmitAttempts({catalog:f.catalog});
+ const attempted=attempts.begin(original,ref,'initial-request','dsh-call-'+'4'.repeat(64),'initial-turn');attempts.finish(attempted);
+ const active=(owner)=>({id:owner.provider+':'+owner.threadId,provider:owner.provider,threadId:owner.threadId,taskId:null,projectId:null});
+ f.catalog.put('conversation',active(recovered).id,active(recovered));
+ f.catalog.put('conversation',active(foreign).id,active(foreign));
+ f.catalog.put('retired-conversation-context',active(original).id,{...active(original),replacementThreadId:recovered.threadId,reason:'explicit-missing-history-recovery'});
+ const call=(owner,name,target=args)=>f.app.desktopTools.call(name,target,owner);
+ await assert.rejects(call(foreign,'read_compute_run_status'),/exact run/);
+ await assert.rejects(call(recovered,'read_compute_run_status',{...args,run_id:'unrelated'}),/exact run/);
+ await assert.rejects(call(recovered,'submit_compute_run'),/exact run/);
+ await assert.rejects(call(recovered,'cancel_compute_run'),/exact run/);
+ f.selectChat(foreign);
+ await assert.rejects(f.app.invoke('compute.managed.observeToolRun',{attemptId:attempted.attemptId}),/context_changed/);
+ f.selectChat(recovered);
+ const card=await f.app.invoke('compute.managed.observeToolRun',{attemptId:attempted.attemptId});
+ assert.deepEqual([card.state,card.jobId],['observed','824']);
+ const status=await call(recovered,'read_compute_run_status');
+ assert.equal(status.job_id,'824');
+ assert.equal(attempts.originalAttempt(recovered,ref).state,'observed');
+ assert.equal(f.activity.runProject(original,sourceId,run.id),ref.workerProjectId);
+ assert.equal(f.activity.runKind(recovered,sourceId,run.id),undefined);
+ assert.equal(f.calls.filter(call=>call.target==='/api/cluster/status').length,2);
+ assert.equal(f.calls.some(call=>call.target?.endsWith('/submit')||call.target?.endsWith('/cancel')),false);
+});
 
 test('command leases isolate directories and recover on the original target without opening a PTY or replaying a lost mutation',async t=>{
  const f=fixture(t,{commandResult:({mode,cwd,args})=>{

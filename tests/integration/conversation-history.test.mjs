@@ -196,9 +196,10 @@ test('saved display pages refresh after receipt changes, remote catalog writes, 
  if(catalog.readRevision()!=null)assert.equal(physicalReads,1);
 
  catalog.put(toolAttemptNamespace,toolCallId,{toolCallId,provider,threadId,chatTurnId:'fixture-turn',toolName:'submit_compute_run',
-  resourceId:'resource',runId:'run',kind:'cluster-run',sourceId:'worker-source',projectId:'project',attemptId:'attempt',state:'observed',jobId:'82'});
+  resourceId:'resource',runId:'run',kind:'cluster-run',sourceId:'worker-source',projectId:null,workerProjectId:'workflow-scope-'+'a'.repeat(48),attemptId:'attempt',state:'observed',jobId:'82'});
  assert.equal(read()[1].status,'submitted');
  assert.equal(read()[1].originalRun.jobId,'82');
+ assert.equal(read()[1].originalRun.projectId,'workflow-scope-'+'a'.repeat(48));
 
  const writer=new Catalog(root);
  try{

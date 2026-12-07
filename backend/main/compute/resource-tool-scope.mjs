@@ -93,13 +93,21 @@ export async function resourceToolPaidReview(selected,row){
  return project?.conversation_scope?.paidQueueReview;
 }
 
+export async function readSetupOwnerScope(selected,id){
+ try{return await selected.request('POST','/api/desktop/deployment-scope/read',{project_id:id});}
+ catch(error){
+  if(error.message==='Unknown project: '+id)return null;
+  throw error;
+ }
+}
+
 export async function ownsResourceSetup(selected,scope,row,legacyProject){
  if(!row||row.workspace_id!==selected.registration.workspaceId)return false;
  if(row.conversation_owner&&row.conversation_owner!==toolSetupOwner(scope))return false;
  const id=row.target?.project_id;
  if(legacyProject&&id===legacyProject&&!id.startsWith('workflow-scope-'))return true;
  if(typeof id!=='string'||!id.startsWith('workflow-scope-'))return false;
- const record=await selected.request('POST','/api/desktop/deployment-scope/read',{project_id:id});
+ const record=await readSetupOwnerScope(selected,id);
  const context=record?.conversation_scope;
  return record?.id===id&&context?.workflow==='resource-tool'&&context.owner===toolSetupOwner(scope)&&
   context.resourceId===selected.ref.resource_id&&context.workspaceId===row.workspace_id&&

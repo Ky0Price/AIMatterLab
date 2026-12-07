@@ -1196,7 +1196,8 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    const check=()=>{assertLease(scope,lease);policyCurrent();};
    let sessionTarget=operation.newExecution===true&&!!service&&lease.service===service;
    if(lease.service===service&&service&&scope.projectId){
-    if(operation.runId)sessionTarget=!!runProject(scope,{sourceId:operation.sourceId||service.id,runId:operation.runId})?.startsWith('workflow-scope-');
+    if(operation.runId)sessionTarget=!!runProject(scope,{sourceId:operation.sourceId||service.id,runId:operation.runId,
+     kind:lease.resource.kind==='ssh'?'cluster-run':'run',resourceId:lease.resource.resourceId,readStatus:operation.readStatus===true})?.startsWith('workflow-scope-');
     if(!sessionTarget&&operation.targetId&&operation.clusterId){
      const reply=await anchored(lease.resource,service,'POST','/api/cluster/profile',{cluster_id:operation.clusterId},false,10000,check);
      check();const profile=reply.data;
@@ -1807,7 +1808,8 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   exact(data,['resourceId','expectedSourceId','expectedRunSourceId','method','target','data','mcp','timeoutMs','checkCurrent','beforeScheduleDispatch','onDispatch','signal','toolCallId'],['resourceId','method','target']);
   const args=data.data?.params?.arguments;
   const {lease,service,grant,policyCurrent}=await resolveLease(scope,data.resourceId,'service',{runId:args?.run_id,
-   sourceId:data.expectedRunSourceId,newExecution:['prepare_run','prepare_cluster_run'].includes(data.data?.params?.name),clusterId:args?.spec?.cluster_id,targetId:args?.spec?.resources?.queue_target_id}),resource=lease.resource;
+   sourceId:data.expectedRunSourceId,readStatus:['run_status','cluster_run_status'].includes(data.data?.params?.name),
+   newExecution:['prepare_run','prepare_cluster_run'].includes(data.data?.params?.name),clusterId:args?.spec?.cluster_id,targetId:args?.spec?.resources?.queue_target_id}),resource=lease.resource;
   if(data.expectedSourceId!==undefined&&service?.id!==data.expectedSourceId)fail('managed_compute_service_changed');
   const originalStatus=data.expectedRunSourceId!==undefined;
   if(originalStatus&&(!id(data.expectedRunSourceId)||data.method!=='POST'||data.target!=='/mcp'||data.mcp!==true||data.data?.method!=='tools/call'||
@@ -1860,12 +1862,12 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
         if(observed.status!==200)fail('managed_compute_run_source_changed');
         return observed.data;
        }});
-      if(!migratedRun||migratedRun.project_id!==(grant.conversationScoped?runProject(scope,{sourceId:originalSourceId,runId:args.run_id}):scope.projectId)||
+      if(!migratedRun||migratedRun.project_id!==(grant.conversationScoped?runProject(scope,{sourceId:originalSourceId,runId:args.run_id,kind,resourceId:resource.resourceId,readStatus}):scope.projectId)||
          !(kind==='cluster-run'?grant.clusterIds.includes(migratedRun.cluster_id):grant.environmentIds.includes(migratedRun.environment_id)))
        fail('managed_compute_run_source_changed');
      }else originalSourceId=await assertRun(scope,resource,service,args?.run_id,kind,{readOnly:true,readStatus});
      if(grant.conversationScoped&&!migratedRun){
-      const workerProjectId=runProject(scope,{sourceId:originalSourceId,runId:args.run_id});
+      const workerProjectId=runProject(scope,{sourceId:originalSourceId,runId:args.run_id,kind,resourceId:resource.resourceId,readStatus});
       if(!workerProjectId)fail('managed_compute_run_source_changed');
       if(!readStatus){
        const observation=await anchored(resource,service,'POST',kind==='cluster-run'?'/api/cluster/observation':'/api/run/status',{run_id:args.run_id},false,10000,check);

@@ -422,6 +422,7 @@ def cluster_run_view(record):
         report = run.get("scientific_validation")
         if report and report != {"status": "not_run"}:
             run["compute_node_validation"] = report
+            run["legacy_compute_node_validation"] = True
     # The compute-node report is written before the engine runs. Scientific
     # result claims use the workflow's checks of the actual output artifacts.
     run["scientific_validation"] = {"status": "not_run"}

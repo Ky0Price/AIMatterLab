@@ -1,5 +1,5 @@
 import Notice from '../../ui/Notice';
-import {scientificRunStatus} from '../../../contracts/compute/run-operation-receipt.mjs';
+import {scientificRunPresentation} from '../../../contracts/compute/run-operation-receipt.mjs';
 import {EmptyState, ErrorState, LoadingState} from '../../ui/States';
 import Button from '../../ui/Button';
 import Disclosure from '../../ui/Disclosure';
@@ -159,6 +159,7 @@ export default function AgentTaskPage({worker,runSourceScope,task,environments,o
  async function reconcile(){if(!worker||!reconcileTarget||reconcilePending.current)return;const ticket=++reconcileSequence.current,owner=reconcileScope;reconcilePending.current=true;setReconciling(true);const current=()=>alive.current&&ticket===reconcileSequence.current&&owner===reconcileOwner.current;try{await taskApi.linkRun(reconcileTarget.request);if(current())await onRefresh();}catch(e){if(current())onError(e);}finally{if(current()){reconcilePending.current=false;setReconciling(false);}}}
  const runStale=!!runObservation&&(!runObservation.connected||!!runObservation.error);
  const state=reviewState({worker:worker&&!runStale,saving,saveError,missing,task,artifact,run}),canExecute=state.canExecute;
+ const science=scientificRunPresentation(run);
  const runPreflight=run&&('kind' in run?(Object.hasOwn(run,'compute_node_validation')?run.compute_node_validation:run.scientific_validation):run.execution_check);
  const runValidationScope=run&&!('kind' in run)
   ?(hasLegacyAotiValidationScope(run)?t('旧 AOTI 回执未记录独立有限差分。'):run.validation?.scope):undefined;
@@ -276,7 +277,8 @@ export default function AgentTaskPage({worker,runSourceScope,task,environments,o
   <p>{run.engine} · {run.id}</p>
   {'kind' in run&&<p>{t('输入契约验证')} · {run.validation?.status||'not_run'}</p>}
   <p>{t('计算节点预检')} · {runPreflight?.status||'not_run'}{runPreflight?.message&&' · '+runPreflight.message}</p>
-  <p>{t('科学验证')} · {scientificRunStatus(run)}</p>
+  <p>{t('科学验证')} · {science.status??t('未记录')}</p>
+  {science.historicalStatus&&<p>{t('历史验证回执原文')} · {science.historicalStatus}</p>}
   {!('kind' in run)&&<p>{t('输入契约检查')} · {run.validation?.status||'not_run'}{runValidationScope&&' · '+runValidationScope}</p>}
   {!('kind' in run)&&!['draft','ready'].includes(run.status)&&<RunDetail sourceScope={boundRunScope} connected={runConnected} viewActive={viewActive} run={run} onError={onError} onRefresh={onRefresh} onOpenRun={onRun} onOpenWorkflow={onOpenWorkflow}/>}
  </section>}

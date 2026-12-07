@@ -19,6 +19,7 @@ import {memoryStorage} from './agent-hooks.mjs';
 import {loadConversationSelection} from './conversation-selection-hooks.mjs';
 import {fixtureStateHooks,compileFixtureComponent,fixtureDisclosure,fixtureStateNode,fixtureStates,frontendComponentLoader,loadOperationDiagnostics} from './frontend-component-loader.mjs';
 const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
+const roadmapEvidence=frontendComponentLoader()('frontend/features/workflows/roadmap-tool-evidence.ts');
 const deletionControls=frontendComponentLoader()('frontend/features/conversations/deletion-controls.ts');
 const conversationRow=frontendComponentLoader({
  react:{memo:component=>component},'react/jsx-runtime':{jsx:fixtureStateNode,jsxs:fixtureStateNode},
@@ -92,6 +93,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../ui/States')return fixtureStates;
   if(name==='../features/settings/appearance-defaults')return {recommendedMinimumFontSize:13};
   if(name==='../features/settings/approval-options')return approvalOptions;
+  if(name==='../features/workflows/roadmap-tool-evidence')return roadmapEvidence;
   if(name==='../features/ui-customization/useFrontendFsm')return loadNavigation('frontend/features/ui-customization/useFrontendFsm.ts');
   if(name==='../features/ui-customization/CustomFsmSurface')return {baseFsmNode:()=>undefined,fsmActions:()=>({buttons:[],edges:[]}),CustomFsmButtons:'CustomFsmButtons',CustomFsmEdges:'CustomFsmEdges',CustomFsmSurface:'CustomFsmSurface'};
   if(name==='./workspace-shortcuts')return {shortcutLabel:value=>value};

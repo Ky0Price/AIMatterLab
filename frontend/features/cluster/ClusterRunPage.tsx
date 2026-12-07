@@ -1,4 +1,4 @@
-import {observedRunRevision,scientificRunStatus} from '../../../contracts/compute/run-operation-receipt.mjs';
+import {observedRunRevision,scientificRunPresentation} from '../../../contracts/compute/run-operation-receipt.mjs';
 import Button from '../../ui/Button';
 import ActionBar from '../../ui/ActionBar';
 import StatusBadge from '../../ui/StatusBadge';
@@ -260,6 +260,7 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
  const submissionUnconfirmed=unconfirmedSubmissions.has(scope);
  const verifyJobAndLogs=<Button disabled={!connected||inspecting||busy} onClick={()=>void inspect(true)}>{t(run.status==='tracking_interrupted'?'读取原作业与日志':'核对作业与日志')}</Button>;
  // Older receipts can record a node check result without a separate scientific result.
+ const science=scientificRunPresentation(run);
  const targetValidation=Object.hasOwn(run,'compute_node_validation')?run.compute_node_validation:run.scientific_validation;
  return <div className="page cluster-review" data-testid="cluster-review"><div className="page-heading"><div><span className="eyebrow"><RunOrigin run={run}/> · {run.cluster.scheduler} · {run.engine}</span><h1>{run.name}</h1><p>{t('审阅运行参数与完整提交脚本。科学检查结果供参考。适用的执行检查须在计算节点通过，作业才会启动引擎。')}</p></div><StatusBadge status={run.status}/>{conversationLink?.(activeId)}</div>
  {observed}
@@ -287,7 +288,8 @@ export default function ClusterRunPage({id,conversationLink,sourceId='',workerGe
   <p>{t('输入验证')} · {run.validation.status} · {run.validation.scope}</p>
   <p>{t('计算节点检查')} · {targetValidation?.status??t('未记录')}</p>
   {targetValidation?.message&&<p>{targetValidation.message}</p>}
-  <p>{t('科学验证')} · {scientificRunStatus(run)}</p>
+  <p>{t('科学验证')} · {science.status??t('未记录')}</p>
+  {science.historicalStatus&&<p>{t('历史验证回执原文')} · {science.historicalStatus}</p>}
   {targetValidation?.derivatives?.status&&<p>{t('有限差分')} · {targetValidation.derivatives.status}</p>}
   <p>Job ID · {run.job_id||t(submissionUnconfirmed||hasSubmissionEvidence(run)?'作业编号尚未确认':'未提交')}</p>
   {run.migration_origin&&run.status!=='tracking_interrupted'&&<p>{t('原作业标识')} · <code>{run.migration_origin.run_id}</code></p>}

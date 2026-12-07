@@ -206,7 +206,7 @@ test('The deployment entry point prepares a fixed trajectory analysis for a proj
 test('An unavailable project catalog fails closed without input copying or record writes',async()=>{
  for(const response of [null,{},'offline']){
   const {records,task}=pendingFixture(),before=records.read(task.id);
-  await assert.rejects(prepareDeployment(records,{request:async()=>response},{taskId:task.id}),/无法读取计算项目/);
+  await assert.rejects(prepareDeployment(records,{request:async()=>response},{taskId:task.id}),/无法核对原作业服务的执行记录/);
   assert.deepEqual(records.read(task.id),before);
  }
 });
