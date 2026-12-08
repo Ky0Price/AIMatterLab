@@ -83,7 +83,7 @@ for(const engine of engines)test('actual '+engine+' OPES page omits unsupported 
 test('actual page supported mode opens; mode/owner change cannot keep prior Inspect mounted',{timeout:3000},async()=>{
  const original=task('gpumd.sampling','wtmetad',true),h=harness('AgentTaskPage.tsx',{task:original});await h.flush();assert(!h.all().some(byId('open-local-review')));
  graph(h);await h.flush();const local=h.find(byId('open-local-review'));assert.equal(local.props.disabled,false);assert.equal(h.text(local),'人工核对输入（不发给模型）');
- const area=h.find(node=>node.type==='section'&&node.props?.['aria-label']==='复核输入');assert(flatten(area).some(byId('review-workflow')));assert(flatten(area).some(byId('open-local-review')));
+ const area=h.find(byId('workflow-review-entry'));assert.equal(Boolean(area.props.open),false);assert(flatten(area).some(byId('review-workflow')));assert(flatten(area).some(byId('open-local-review')));
  local.props.onClick();await h.flush();assert(h.all().some(node=>node.type==='LocalInputReview'));assert.deepEqual(h.reviews,[]);
  h.changeTask({...original,parameterRevision:8,parameters:{...original.parameters,mode:'opes'}});assert(!h.all().some(node=>node.type==='LocalInputReview'));assert(!h.all().some(byId('open-local-review')));
  h.changeTask({...original,id:'different-owner'});assert(!h.all().some(node=>node.type==='LocalInputReview'));assert(!h.all().some(byId('open-local-review')));await h.flush();assert.deepEqual(h.calls,[]);h.unmount();

@@ -36,8 +36,10 @@ test('actual renderer product-label slots use the canonical name without scannin
  const app=read('frontend/app/App.tsx');
  const brand=app.match(/<div className="brand">([\s\S]*?)<\/div>/)?.[1];
  const sidebar=app.match(/<div className="sidebar-title">([\s\S]*?)<\/div>/)?.[1];
- assert.match(brand||'',/<strong>\{product\.name\}<\/strong>/);
- assert.match(sidebar||'',/<button className="quick-search" aria-label=\{t\('搜索与命令'\)\}/);
+ assert.match(brand||'',/<strong>\{product\.name\}\{window\.studio\?\.sourceDev \? ' \[DEV\]' : ''\}<\/strong>/);
+ assert.match(sidebar||'',/newConversationEntry\(false\)/);
+ assert.doesNotMatch(sidebar||'',/quick-search|搜索与命令/);
+ assert.match(read('frontend/features/settings/SettingsPage.tsx'),/data-testid="settings-search-commands"/);
  assert.match(read('frontend/features/settings/SettingsPage.tsx'),/className="settings-type-body">\{product\.name\}/);
  assert.match(read('frontend/features/conversations/ChatMessage.tsx'),/className="message-role">\{tr\(m.role==='user'\?'你':m.role==='service'\?'服务通知':m.role==='plan'\?'本轮计划':product\.name\)\}/);
  assert.equal(retiredProductLabel(PRODUCT_NAME),false);
