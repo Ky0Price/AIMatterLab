@@ -10,5 +10,10 @@ export function taskComposition(taskId='task-A'){
  return {taskId,catalog:{schema_version:1,status:'passed',source:{files:{}},catalog:{cv:[],bias:[],switch:[],neighbor:[]}},assets:[],reasons:[],graph:{mode:'metad',nodes:[],edges:[],settings:{}},composition:{status:'rendered',graphPath:'fixture/workflow.json',sourcePath:'fixture/bias.py',graph_sha256:sha('a'),source_sha256:sha('b'),expected:{journal_sha256:sha('c'),files:{}}}};
 }
 export function workflowTask(taskId='task-A'){
- return {id:taskId,title:'Synthetic workflow',provider:'codex',threadId:'thread-'+taskId,workflowVersion:2,parameterRevision:1,parameters:{engine:'pygas.build',files:[]},authoring:{projectId:'fixture-project',environmentId:'fixture-environment',inputRoot:'fixture'},customCv:{id:'private-A'},composition:taskComposition(taskId).composition,steps:[],missingFields:[],artifacts:[],review:{status:'ready',parameterRevision:1}};
+ const root='/fixture/worker',projectId='fixture-project';
+ // Stage-race cases represent an already attached, verified SSH source; this is not a real host.
+ const workerBinding={kind:'ssh',version:2,profileId:'fixture-profile',profileVersion:1,
+  hostIdentity:{hostname:'fixture.invalid',uid:1000,machineId:'fixture-machine'},root,
+  runtime:'/fixture/runtime',runtimeId:'fixture-runtime'};
+ return {id:taskId,title:'Synthetic workflow',provider:'codex',threadId:'thread-'+taskId,workflowVersion:2,parameterRevision:1,projectId,parameters:{engine:'pygas.build',files:[]},authoring:{projectId,environmentId:'fixture-environment',inputRoot:root+'/projects/'+projectId+'/inputs',workerBinding},customCv:{id:'private-A'},composition:taskComposition(taskId).composition,steps:[],missingFields:[],artifacts:[],review:{status:'ready',parameterRevision:1}};
 }
