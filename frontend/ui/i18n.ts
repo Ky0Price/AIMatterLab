@@ -146,6 +146,8 @@ const english:Record<string,string> = {
  '作业服务算力用途':'Job-service compute purpose',
  '作业服务 CPU 上限':'Job-service CPU limit',
  '作业服务内存上限 · MiB':'Job-service memory limit · MiB',
+ '留空表示不授权此作业服务的 GPU。多个编号用逗号分隔。':'Leave blank to authorize no GPUs on this job service. Separate IDs with commas.',
+ '未授权此作业服务的 GPU':'No GPUs authorized on this job service',
  '作业服务未连接。仍可讨论或生成草稿；运行计算需要已核对的服务。':'No job service is connected. You can still discuss or save a draft; running it requires a verified service.',
  '服务商未确认所选模型。':'The provider did not confirm the selected model.',
  '模型支持的推理强度已更新，请重新选择。':'The supported reasoning levels changed. Choose a level again.',
