@@ -25,8 +25,8 @@ export type GraphNode={
  offersPostprocessor?:boolean;
  evidence?:import('./roadmap-tool-evidence').ToolEvidence;
  key:string;kind:'input'|'step'|'output'|'missing';label:string;caption:Caption;subtitle:string;issues:string[];notes:string[];
- x:number;y:number;width:number;height:number;column:number;inputs:RoadmapPort[];outputs:RoadmapPort[];
- field?:string;confirm?:boolean;requirements?:string[];outputPitch?:number;
+ x:number;y:number;width:number;height:number;column:number;row:number;direction:1|-1;inputs:RoadmapPort[];outputs:RoadmapPort[];
+ field?:string;confirm?:boolean;requirements?:string[];outputPitch?:number;orderBand?:number;
  runtime?:Partial<Record<'top'|'bottom',{id:string;label:string;caption:Caption}>>;
  components?:{id:string;label:string;role:string;caption:Caption}[];
 };
@@ -35,13 +35,190 @@ export interface RoadmapDrawing {
  nodes:GraphNode[];edges:GraphEdge[];handoffs:{resource:string;caption:Caption;from:string;x:number;y:number}[];width:number;height:number;
  labels:Map<string,string>;formats:Map<string,string>;requirements:Map<string,string[]>;findings:string[];goalCount:number;
 }
+const portPitch=18,orderPitch=14;
+const labelClearance=4;
 export function portY(node:GraphNode,side:'inputs'|'outputs',index:number){
- const count=node[side].length;
- const pitch=side==='outputs'?node.outputPitch||18:18;
- return node.height/2+(index-(count-1)/2)*Math.min(pitch,(node.height-14)/Math.max(1,count-1));
+ const count=node[side].length,pitch=side==='outputs'?node.outputPitch||portPitch:portPitch;
+ const top=(node.orderBand||0)+pitch;
+ return (top+node.height-9)/2+(index-(count-1)/2)*pitch;
 }
 export const companionHeight=(name?:Caption)=>name?12+name.lines.length*14+8:0;
-const point=(x:number,y:number)=>x+' '+y;
+export const handoffSize=(name:Caption)=>({width:name.width*.8+10,height:name.lines.length*14+4});
+const blockHeight=(node:GraphNode)=>node.height+companionHeight(node.runtime?.top?.caption)+companionHeight(node.runtime?.bottom?.caption)
+ +(node.components||[]).reduce((height,item)=>height+companionHeight(item.caption),0);
+
+type Link={source:{node:GraphNode;index:number};node:GraphNode;index:number;resource?:string;key:string};
+type Tracks=Map<string,number>;
+const track=(tracks:Tracks,key:string)=>{if(!tracks.has(key))tracks.set(key,tracks.size);};
+const pitch=11,pad=14,gapY=22;
+const idealAspect=1.6;
+
+type Span={start:number;end:number};
+function extendSpan(ranges:Map<string,Span>,key:string,a:number,b:number){
+ const prior=ranges.get(key);
+ ranges.set(key,{start:Math.min(a,b,prior?.start??Infinity),end:Math.max(a,b,prior?.end??-Infinity)});
+}
+// Disjoint runs reuse a lane; the same resource takes one trunk even when it fans out.
+function allocateLanes(ranges:Map<string,Span>,gap:number){
+ const tracks:Tracks=new Map(),ends:number[]=[];
+ for(const [key,{start,end}] of [...ranges].sort(([,a],[,b])=>a.start-b.start)){
+  const free=ends.findIndex(finish=>finish+gap<=start),lane=free<0?ends.length:free;
+  ends[lane]=end;tracks.set(key,lane);
+ }
+ return {tracks,count:ends.length};
+}
+type Layer={index:number;nodes:GraphNode[];width:number;height:number;names:number;out:Tracks;in:Tracks;left:number;band:Band};
+type Band={direction:1|-1;index:number;layers:Layer[];top:Tracks;laneCount:number;x:number;y:number;width:number;height:number};
+
+// A stable barycentric pass orders peers by their actual neighbors, not by an invented execution sequence.
+function orderPeers(layers:Layer[],links:Link[]){
+ const incoming=new Map<GraphNode,Link[]>(),outgoing=new Map<GraphNode,Link[]>();
+ for(const link of links){
+  const inLinks=incoming.get(link.node)||[];inLinks.push(link);incoming.set(link.node,inLinks);
+  const outLinks=outgoing.get(link.source.node)||[];outLinks.push(link);outgoing.set(link.source.node,outLinks);
+ }
+ const position=new Map<GraphNode,{index:number;count:number}>();
+ const remember=({nodes}:Layer)=>nodes.forEach((node,index)=>position.set(node,{index,count:nodes.length}));
+ layers.forEach(remember);
+ for(const forward of [true,false,true])for(const layer of forward?layers:[...layers].reverse()){
+  const score=(node:GraphNode)=>{
+   const edges=(forward?incoming:outgoing).get(node),own=position.get(node)!;
+   if(!edges?.length)return (own.index+.5)/own.count;
+   return edges.reduce((sum,edge)=>{
+    const other=forward?edge.source.node:edge.node,otherPort=forward?edge.source.index:edge.index;
+    const count=edge.resource?(forward?other.outputs.length:other.inputs.length):0;
+    const {index,count:peers}=position.get(other)!;
+    return sum+(index+(count?(otherPort+1)/(count+1):.5))/peers;
+   },0)/edges.length;
+  };
+  const scores=new Map(layer.nodes.map(node=>[node,score(node)]));
+  layer.nodes.sort((a,b)=>scores.get(a)!-scores.get(b)!);remember(layer);
+ }
+}
+
+function wire(points:[number,number][]){
+ let [x,y]=points[0],path=`M ${x} ${y}`;
+ for(const [nextX,nextY] of points.slice(1)){
+  if(nextX!==x)path+=' H '+nextX;
+  if(nextY!==y)path+=' V '+nextY;
+  x=nextX;y=nextY;
+ }
+ return path;
+}
+
+function placeGraph(nodes:GraphNode[],links:Link[],names:Map<string,Caption>,named:Set<string>){
+ const layersByRank=new Map<number,Layer>();
+ for(const node of nodes){
+  let layer=layersByRank.get(node.column);
+  if(!layer){layer={index:0,nodes:[],width:0,height:-gapY,names:0,out:new Map(),in:new Map(),left:0,band:null!};layersByRank.set(node.column,layer);}
+  layer.nodes.push(node);layer.width=Math.max(layer.width,node.width);layer.height+=blockHeight(node)+gapY;
+ }
+ const layers=[...layersByRank].sort(([a],[b])=>a-b).map(([,layer],index)=>{layer.index=index;return layer;});
+ orderPeers(layers,links);
+ for(const {source:{node},resource} of links)if(resource&&named.has(resource)){
+  const layer=layersByRank.get(node.column)!;
+  layer.names=Math.max(layer.names,handoffSize(names.get(resource)!).width+14);
+ }
+ // Fold a deep, wide plan into alternating bands. Column remains its logical dependency depth.
+ const straight=layers.reduce((sum,layer)=>sum+layer.width+layer.names+44,0);
+ const tallest=Math.max(0,...layers.map(layer=>layer.height));
+ const rowEstimate=layers.reduce((sum,layer)=>sum+layer.height+60,0)/Math.max(1,layers.length);
+ const estimatedRows=Math.round(Math.sqrt(straight/(idealAspect*rowEstimate)));
+ const bandCount=layers.length>=5&&straight>tallest*3?Math.max(1,Math.min(Math.ceil(layers.length/3),estimatedRows)):1;
+ const bands:Band[]=Array.from({length:bandCount},(_,index)=>({index,direction:index%2?-1:1,layers:[],top:new Map(),laneCount:0,x:0,y:0,width:0,height:0}));
+ let offset=0;
+ for(const band of bands){
+  const count=Math.ceil((layers.length-offset)/(bands.length-band.index));
+  band.layers=layers.slice(offset,offset+count);offset+=count;
+  for(const layer of band.layers)layer.band=band;
+  band.height=Math.max(0,...band.layers.map(layer=>layer.height));
+ }
+ const railRanges={left:new Map<string,Span>(),right:new Map<string,Span>()};
+ const routes=links.map(link=>{
+  const from=layersByRank.get(link.source.node.column)!,to=layersByRank.get(link.node.column)!;
+  const outside=from.band!==to.band,next=to.index===from.index+1;
+  const adjacent=!outside&&next,turn=outside&&next;
+  if(!turn)track(from.out,link.key);
+  if(!adjacent&&!turn)track(to.in,link.key);
+  const side=from.band.direction===1?'right':'left';
+  if(outside)extendSpan(railRanges[side],link.key,from.band.index,to.band.index);
+  return {link,from,to,adjacent,outside,turn,side} as const;
+ });
+ const rails={left:allocateLanes(railRanges.left,1),right:allocateLanes(railRanges.right,1)};
+ // Name strips, vertical tracks and skip lanes are separate from node blocks and from arrow tips.
+ for(const band of bands){
+  let u=0;
+  for(const [index,layer] of band.layers.entries()){
+   const inputGap=index>0||layer.in.size>0||band.index>0;
+   u+=(inputGap?14:0)+layer.in.size*pitch;
+   layer.left=u;
+   u+=layer.width+layer.names+(layer.out.size?12+layer.out.size*pitch:0);
+  }
+  band.width=u;
+ }
+ const span=Math.max(0,...bands.map(band=>band.width)),left=pad+rails.left.count*pitch,right=left+span;
+ for(const band of bands)band.x=left+(span-band.width)/2;
+ const at=(band:Band,u:number)=>band.x+(band.direction===1?u:band.width-u);
+ const departure=(layer:Layer,key:string)=>at(layer.band,layer.left+layer.width+layer.names+11+(layer.out.get(key)||0)*pitch);
+ const arrival=(layer:Layer,key:string)=>at(layer.band,layer.left-10-(layer.in.get(key)||0)*pitch);
+ const railX=(side:'left'|'right',key:string)=>side==='right'?right+(1+rails.right.tracks.get(key)!)*pitch:left-(1+rails.left.tracks.get(key)!)*pitch;
+ const skips=new Map<Band,Map<string,Span>>();
+ function skip(band:Band,key:string,a:number,b:number){
+  const tracks=skips.get(band)||new Map<string,Span>();skips.set(band,tracks);extendSpan(tracks,key,a,b);
+ }
+ for(const {link:{key},from,to,adjacent,outside,turn,side} of routes){
+  if(turn||adjacent)continue;
+  const a=departure(from,key),b=arrival(to,key);
+  if(outside){const rail=railX(side,key);skip(from.band,key,a,rail);skip(to.band,key,b,rail);}
+  else skip(from.band,key,a,b);
+ }
+ for(const [band,ranges] of skips){
+  const {tracks,count}=allocateLanes(ranges,pitch);band.top=tracks;band.laneCount=count;
+ }
+ const topLane=(band:Band,key:string)=>band.y+band.top.get(key)!*pitch;
+ let y=pad;
+ for(const band of bands){
+  band.y=y;
+  const count=band.laneCount,blockTop=y+(count?count*pitch+10:0);
+  for(const layer of band.layers){
+   let rowY=blockTop+(band.height-layer.height)/2;
+   for(const node of layer.nodes){
+    node.width=layer.width;node.row=band.index;node.direction=band.direction;
+    node.x=Math.min(at(band,layer.left),at(band,layer.left+node.width));
+    node.y=rowY+companionHeight(node.runtime?.top?.caption);
+    rowY+=blockHeight(node)+gapY;
+   }
+  }
+  y=blockTop+band.height+(band.index===bands.length-1?0:40);
+ }
+ const handoffs:RoadmapDrawing['handoffs']=[];
+ const placed=new Set<string>();
+ const edges:GraphEdge[]=routes.map(({link,from,to,adjacent,outside,turn,side})=>{
+  const {source:{node:producer,index:output},node:consumer,index:input,key,resource}=link;
+  const a=from.left+from.width,b=to.left-4;
+  const ax=at(from.band,a),bx=at(to.band,b);
+  const ay=producer.y+(resource?(producer.kind==='step'?portY(producer,'outputs',output):producer.height/2):8+output*orderPitch);
+  const by=consumer.y+(resource?(consumer.kind==='step'?portY(consumer,'inputs',input):consumer.height/2):8+input*orderPitch);
+  const leave=departure(from,key),enter=arrival(to,key);
+  if(resource&&named.has(resource)&&!placed.has(resource)){
+   placed.add(resource);const name=names.get(resource)!;
+   handoffs.push({from:producer.key,resource,caption:name,x:at(from.band,a+from.names/2),y:ay-handoffSize(name).height/2-labelClearance});
+  }
+  const points:[number,number][]=[[ax,ay]];
+  if(turn){const rail=railX(side,key);points.push([rail,ay],[rail,by]);}
+  else if(adjacent)points.push([leave,ay],[leave,by]);
+  else{
+   const aTop=topLane(from.band,key),bTop=topLane(to.band,key);
+   points.push([leave,ay],[leave,aTop]);
+   if(outside){const rail=railX(side,key);points.push([rail,aTop],[rail,bTop]);}
+   points.push([enter,bTop],[enter,by]);
+  }
+  points.push([bx,by]);
+  return {from:producer.key,to:consumer.key,path:wire(points),...(resource?{kind:'data',resource} as const:
+   {kind:'order',label:t('先决步骤')+' · '+producer.label+' → '+consumer.label} as const)};
+ });
+ return {nodes:layers.flatMap(layer=>layer.nodes),edges,handoffs,width:Math.max(110,right+pad+rails.right.count*pitch),height:Math.max(68,y+pad)};
+}
 
 export function layoutRoadmap(plan:WorkflowRoadmap,parameters:Record<string,unknown>,source:'task'|'legacy'|'group'='task'):RoadmapDrawing{
  const {depths,goals,findings:allFindings}=analyzeRoadmap(plan,parameters);
@@ -57,7 +234,11 @@ export function layoutRoadmap(plan:WorkflowRoadmap,parameters:Record<string,unkn
  distinguish(stepNames);
  const nodes:GraphNode[]=[];
  const notesFor=(id:string,step=false)=>findings.filter(item=>(step?item.step:item.resource)===id).map(item=>t(messages[item.code]));
- const finalColumn=Math.max(0,...Object.values(depths))+1;
+ const produced=new Map(plan.steps.flatMap(step=>step.outputs.map(port=>[port.resource,depths[step.id]] as const)));
+ const consumed=new Set(plan.steps.flatMap(step=>step.inputs.map(port=>port.resource)));
+ const initial=new Set(plan.inputs),final=new Set(plan.outputs);
+ const dependents=new Map<string,number>();
+ for(const step of plan.steps)for(const id of step.depends_on||[])dependents.set(id,(dependents.get(id)||0)+1);
  function boundary(id:string,kind:'input'|'missing'|'output',column:number){
   const resource=resourceById.get(id)!,notes=notesFor(id);
   const field=kind==='input'?resource.field:undefined;
@@ -69,16 +250,12 @@ export function layoutRoadmap(plan:WorkflowRoadmap,parameters:Record<string,unkn
   const required=goal?.inputs.map(input=>labels.get(input)).join('、');
   const name=resourceNames.get(id)!;
   nodes.push({key:kind+':'+id,kind,label:resource.label,caption:name,subtitle:role,issues:notes,requirements:resource.requirements,notes:[...values.filter(v=>v&&v!==resource.label),...(resource.format?[resource.format]:[]),...(resource.requirements||[]),...(required?[t('所需初始输入')+' · '+required]:[])],
-   field,confirm:notes.includes(t('待确认')),column,x:0,y:0,width:Math.max(82,name.width+53),height:Math.max(38,name.lines.length*19+13),inputs:[],outputs:[]});
+   field,confirm:notes.includes(t('待确认')),column,row:0,direction:1,x:0,y:0,width:Math.max(82,name.width+53),height:Math.max(38,name.lines.length*19+13),inputs:[],outputs:[]});
  }
  plan.inputs.forEach(id=>boundary(id,'input',0));
- const produced=new Set(plan.steps.flatMap(step=>step.outputs.map(port=>port.resource)));
- const initial=new Set(plan.inputs);
- const consumed=new Set(plan.steps.flatMap(step=>step.inputs.map(port=>port.resource)));
  for(const id of new Set([...consumed,...plan.outputs])){
   if(!initial.has(id)&&!produced.has(id))boundary(id,'missing',0);
  }
- const final=new Set(plan.outputs);
  plan.steps.forEach((step,index)=>{
   const name=stepNames[index],runtime:NonNullable<GraphNode['runtime']>={};
   for(const side of ['top','bottom'] as const){
@@ -90,77 +267,38 @@ export function layoutRoadmap(plan:WorkflowRoadmap,parameters:Record<string,unkn
   const components=step.components?.map(item=>({...item,label:item.label||item.id,
    caption:caption(item.label||item.id,item.short_label,item.id,t('运行组件'))}));
   const modules=[...Object.values(runtime),...(components||[])];distinguish(modules.map(m=>m.caption));
-  // Handoff names need separate tracks only on the side that carries them.
-  const outputPitch=Math.max(18,...step.outputs.filter(p=>consumed.has(p.resource)&&!final.has(p.resource)).map(p=>resourceNames.get(p.resource)!.lines.length*14+10));
-  const portHeight=Math.max((step.inputs.length-1)*14,(step.outputs.length-1)*outputPitch)+18;
+  // Names are above their data wires; order-only arrows have a separate band above the ports.
+  const outputPitch=Math.max(portPitch,...step.outputs.filter(p=>consumed.has(p.resource)&&!final.has(p.resource)).map(p=>handoffSize(resourceNames.get(p.resource)!).height+9));
+  const orderOut=dependents.get(step.id)||0;
+  const nameHead=outputPitch>portPitch?outputPitch-9+labelClearance:0;
+  const orderBand=Math.max(step.depends_on?.length||0,orderOut)*orderPitch+nameHead;
+  const portHeight=orderBand+Math.max(step.inputs.length*portPitch,step.outputs.length*outputPitch)+9;
   const prerequisites=step.depends_on?.map(id=>stepLabels.get(id)||id);
   nodes.push({key:'step:'+step.id,kind:'step',label:step.label,caption:name,subtitle:step.tool,issues:notesFor(step.id,true),
    notes:prerequisites?.length?[t('先决步骤')+' · '+prerequisites.join('、')]:[],
-   x:0,y:0,width:Math.max(source==='task'?150:94,name.width+55,...modules.map(m=>m.caption.width*.8+28)),height:Math.max(44,name.lines.length*19+16,portHeight)+(source==='task'?18:0),
-   column:depths[step.id],inputs:step.inputs,outputs:step.outputs,outputPitch,runtime:Object.keys(runtime).length?runtime:undefined,components});
+   x:0,y:0,width:Math.max(source==='task'?150:94,name.width+55,...modules.map(m=>m.caption.width*.8+28)),height:Math.max(44,name.lines.length*19+16+(source==='task'?18:0),portHeight),
+   column:depths[step.id],row:0,direction:1,inputs:step.inputs,outputs:step.outputs,outputPitch,orderBand,runtime:Object.keys(runtime).length?runtime:undefined,components});
  });
- plan.outputs.forEach(id=>boundary(id,'output',finalColumn));
- const columns=Array.from({length:finalColumn+1},(_,index)=>nodes.filter(node=>node.column===index));
- const blockHeight=(node:GraphNode)=>node.height+companionHeight(node.runtime?.top?.caption)+companionHeight(node.runtime?.bottom?.caption)
-  +(node.components||[]).reduce((height,item)=>height+companionHeight(item.caption),0);
- const gapY=15;
- const heights=columns.map(column=>column.reduce((sum,node)=>sum+blockHeight(node)+gapY,0)-gapY);
- const contentHeight=Math.max(68,...heights);
+ // A deliverable is adjacent to its own producer, not an unrelated terminal step.
+ plan.outputs.forEach(id=>boundary(id,'output',(produced.get(id)||0)+1));
  const sources=new Map<string,{node:GraphNode;index:number}>();
  for(const node of nodes){
   if(node.kind==='step')node.outputs.forEach((port,index)=>sources.set(port.resource,{node,index}));
   else if(node.kind!=='output')sources.set(node.key.split(':')[1],{node,index:0});
  }
- const links=nodes.flatMap(node=>{
+ const links:Link[]=nodes.flatMap(node=>{
   const ports=node.kind==='output'?[{resource:node.key.slice(7)}]:node.inputs;
   return ports.flatMap((port,index)=>{const source=sources.get(port.resource);return source?[{source,node,index,resource:port.resource,key:port.resource}]:[];});
  });
  const stepNodes=new Map(nodes.filter(node=>node.kind==='step').map(node=>[node.key.slice(5),node]));
- const ordering=plan.steps.flatMap(step=>(step.depends_on||[]).map(id=>({source:{node:stepNodes.get(id)!,index:0},
-  node:stepNodes.get(step.id)!,index:0,resource:undefined,key:'order:'+id+':'+step.id})));
- // Long handoffs travel above intervening boxes, including their runtime annotations.
- const lanes=new Map<string,number>(),departures=columns.map(()=>new Set<string>()),arrivals=columns.map(()=>new Set<string>());
- const named=columns.map(()=>new Set<string>());
- for(const {source,node,resource,key} of [...links,...ordering]){
-  if(resource&&source.node.kind==='step'&&!final.has(resource))named[source.node.column].add(resource);
-  if(node.column-source.node.column<=1)continue;
-  if(!lanes.has(key))lanes.set(key,lanes.size);
-  departures[source.node.column].add(key);arrivals[node.column].add(key);
+ const orderIndex=new Map<string,number>();
+ for(const step of plan.steps)for(const [index,id] of (step.depends_on||[]).entries()){
+  const output=orderIndex.get(id)||0;orderIndex.set(id,output+1);
+  links.push({source:{node:stepNodes.get(id)!,index:output},node:stepNodes.get(step.id)!,index,key:'order:'+id+':'+step.id});
  }
- const tracks=named.map(ids=>ids.size?Math.max(...[...ids].map(id=>resourceNames.get(id)!.width*.8))+16:0);
- const overhead=lanes.size?8+lanes.size*10:0;
- let x=12,right=x;
- columns.forEach((column,index)=>{
-  if(!column.length)return;
-  const columnWidth=Math.max(...column.map(node=>node.width));
-  let y=12+overhead+(contentHeight-heights[index])/2;
-  for(const node of column){
-   node.x=x;node.width=columnWidth;node.y=y+companionHeight(node.runtime?.top?.caption);
-   y+=blockHeight(node)+gapY;
-  }
-  right=x+columnWidth;
-  x=right+tracks[index]+36+8*(departures[index].size+(arrivals[index+1]?.size||0));
- });
- const handoffs:RoadmapDrawing['handoffs']=[];
- for(const ids of named)for(const resource of ids){
-  const {node,index}=sources.get(resource)!,name=resourceNames.get(resource)!;
-  handoffs.push({from:node.key,resource,caption:name,x:node.x+node.width+tracks[node.column]/2,y:node.y+portY(node,'outputs',index)});
- }
- const edges:GraphEdge[]=[...links,...ordering].map(({source,node,index,resource,key})=>{
-  const from=source.node,ax=from.x+from.width,ay=from.y+(resource?(from.kind==='step'?portY(from,'outputs',source.index):from.height/2):5);
-  const bx=node.x-4,by=node.y+(resource?(node.kind==='step'?portY(node,'inputs',index):node.height/2):5);
-  const start=ax+tracks[from.column],mid=(start+bx)/2;
-  let path='M '+point(ax,ay)+' H '+start+' C '+point(mid,ay)+' '+point(mid,by)+' '+point(bx,by);
-  if(node.column-from.column>1){
-   const lane=8+lanes.get(key)!*10;
-   const leave=start+12+[...departures[from.column]].indexOf(key)*8;
-   const enter=bx-12-[...arrivals[node.column]].indexOf(key)*8;
-   path='M '+point(ax,ay)+' H '+(leave-5)+' Q '+point(leave,ay)+' '+point(leave,ay-5)+' V '+(lane+5)+' Q '+point(leave,lane)+' '+point(leave+5,lane)+' H '+(enter-5)+' Q '+point(enter,lane)+' '+point(enter,lane+5)+' V '+(by-5)+' Q '+point(enter,by)+' '+point(enter+5,by)+' H '+bx;
-  }
-  return {from:from.key,to:node.key,path,...(resource?{kind:'data',resource} as const:{kind:'order',label:t('先决步骤')+' · '+from.label+' → '+node.label} as const)};
- });
+ const named=new Set([...consumed].filter(resource=>produced.has(resource)&&!final.has(resource)));
  const descriptions=findings.map(item=>[item.resource?labels.get(item.resource):item.step?stepLabels.get(item.step):'',t(messages[item.code])].filter(Boolean).join(' · '));
- return {nodes,edges,handoffs,labels,formats,requirements,findings:descriptions,goalCount:plan.outputs.length,width:Math.max(110,right+12),height:contentHeight+overhead+24};
+ return {...placeGraph(nodes,links,resourceNames,named),labels,formats,requirements,findings:descriptions,goalCount:plan.outputs.length};
 }
 
 // A frozen group already has resolved bindings. Project those exact ports, keeping
