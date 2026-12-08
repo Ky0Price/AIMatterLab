@@ -40,7 +40,7 @@ flowchart LR
 
 ### 环境交接
 
-安装验收与日常使用必须指向生成 launcher 的同一个 worker root 和 profile。安装结束前在该实例读取 `compute_readiness` / `list_environments`，核对选中的 Python、引擎、源码来源与 CUDA 观察结果，并为实际路线保存 `probe_environment` 运行时收据。另一隔离验收实例跑通，不代表正常实例已经登记。首启/连接时默认发现现有的标准 venv、conda 索引、PATH/已绑定源码中的程序，新增独立版本登记，保留旧环境和项目授权。该搜索有明确范围；自定义前缀和非标准原生构建可由 Agent 用 `draft_local_environment` 提议，在计算环境页用表单审阅保存。GPU 发现、依赖探测与真实科学短例分别记录。
+安装器生成的 launcher 沿用完成桌面验收的同一个 profile。若还验收了算力，交接时另行确认日常使用的是完成 `target-probe` 和 `smoke` 的原作业服务及环境，并在该服务读取 `compute_readiness` / `list_environments`，核对选中的 Python、引擎、源码来源与 CUDA 观察结果，保存 `probe_environment` 回执。只验桌面不要求 worker；不能把另一实例的探测记成当前实例已登记。首启/连接时默认发现现有的标准 venv、conda 索引、PATH/已绑定源码中的程序，新增独立版本登记，保留旧环境和项目授权。该搜索有明确范围；自定义前缀和非标准原生构建可由 Agent 用 `draft_local_environment` 提议，在计算环境页用表单审阅保存。GPU 发现、依赖探测与真实科学短例分别记录。
 
 使用集群时，由用户选择已保存的 SSH 档案或手动填写新档案，不扫描或导入本机 SSH 档案。先只读核验登录用户、调度器及队列，再讨论目标队列、资源与激活路径，使用 `draft_cluster_setup` 生成可审阅设置；连接检查不提交任务。连接页显示实际检查时间，失败清除旧成功，修改配置或结果过旧后显示待复查。计算节点 GPU/模型仍需用户审阅后的短例，不把登录节点探测当成安装成功。
 

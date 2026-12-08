@@ -108,6 +108,30 @@ test('packaged main, contract, and studio-tool modules cannot acquire unstaged b
  }
 });
 
+test('the two approved DSH modules resolve only from the staged MCP component',t=>{
+ const f=fixture(t),source='desktop/platform/dsh-runtime.mjs',from="createRequire(fs.realpathSync(mcpModule))";
+ const resolve=(base,name)=>`import {createRequire} from 'node:module'; ${base}.resolve('${name}');`;
+ for(const name of ['@deepseek-ai/dsh-tools','@deepseek-ai/dsh-subagent']){
+  f.write(source,resolve(from,name));assert(validateApplicationImports(f.root)>0);
+  f.write(source,resolve('createRequire(import.meta.url)',name));assert.throws(()=>validateApplicationImports(f.root),/unstaged bare module/);
+ }
+ f.write(source,resolve(from,'unstaged-vendor-module'));assert.throws(()=>validateApplicationImports(f.root),/unstaged bare module/);
+});
+
+test('the subagent module is a main-owned URL for the isolated DSH policy only',t=>{
+ const f=fixture(t),policy='agent/providers/dsh-policy.mjs',expression='export const load=config=>import(config.subagentModule);';
+ f.write(policy,expression);assert(validateApplicationImports(f.root)>0);
+ f.write(policy,'export const load=config=>import(config.otherModule);');assert.throws(()=>validateApplicationImports(f.root),/Cannot audit dynamic package import/);
+ f.write(policy,expression);f.write('agent/unrelated.mjs',expression);assert.throws(()=>validateApplicationImports(f.root),/Cannot audit dynamic package import/);
+});
+
+test('only update and integrity verification use the physical Electron filesystem',t=>{
+ const f=fixture(t),read="import {createRequire} from 'node:module'; createRequire(import.meta.url)('original-fs');";
+ for(const name of ['app-update-transaction','release-integrity'])f.write('desktop/platform/'+name+'.mjs',read);
+ assert(validateApplicationImports(f.root)>0);
+ f.write('agent/unrelated.mjs',read);assert.throws(()=>validateApplicationImports(f.root),/unstaged bare module original-fs/);
+});
+
 test('the Codex TOML import resolves only to the generated parser and license inside the package',t=>{
  const f=fixture(t),manifest=JSON.parse(fs.readFileSync(path.join(f.root,'package.json'),'utf8'));
  const source="import {parse} from '#codex-config-toml';", parser='dist/smol-toml/parse.mjs';
