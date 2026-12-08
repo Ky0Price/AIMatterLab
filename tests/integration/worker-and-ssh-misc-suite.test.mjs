@@ -87,29 +87,92 @@ function fixture(){let settings={...target},owner={serial:1,provider:'codex',thr
 }
 test('successful explicit receipt persists only verified noncredential identity, exact settings signature and observation time',async()=>{const f=fixture();assert.equal(await f.remember(),true);const value=f.binding();assert.deepEqual(Object.keys(value).sort(),['checkedAt','distribution','port','root','settingsSignature','version']);assert.equal(value.root,identity.root);assert.deepEqual(value.settingsSignature,workerSettingsSignature(target));assert(!/private|tokens|url|runtime/.test(JSON.stringify(value)));assert.deepEqual(f.calls,[{method:'GET',path:'/api/health'}]);});
 for(const mode of ['health-error','health-root','settings','close','connection','epoch','identity','port'])test('no durable binding after failed or late explicit health receipt: '+mode,async()=>{const f=fixture(),pending=deferred(),receipt=explicitWorkerReceipt(f.worker,target);f.worker.request=()=>pending.promise;const result=rememberExplicitWorker(f.context,receipt);if(mode==='settings')f.settings({...target,workerRoot:'/new'});if(mode==='close')f.close();if(mode==='connection')f.worker.connection={...f.worker.connection};if(mode==='epoch')f.worker.connectionEpoch++;if(mode==='identity')f.worker.identity={...f.worker.identity};if(mode==='port')f.worker.connectionTarget.port++;if(mode==='health-error')pending.reject(Error('Synthetic private failure'));else pending.resolve({...health,...mode==='health-root'?{root:'/wrong'}:{}});assert.equal(await result,false);assert.equal(f.binding(),null);});
-test('current selected no-task conversation restores only the last explicit target then confirms the exact saved project on that service',async()=>{const f=fixture();await f.remember();f.calls.length=0;const result=await f.restore();assert.equal(result.status,'connected');assert.equal(result.conversationId,'codex:saved');assert.equal(f.calls[0].restore.workerRoot,identity.root);assert.equal(f.calls[0].restore.workerPort,target.workerPort);assert.deepEqual(f.calls[1],{method:'GET',path:'/api/projects'});assert(!JSON.stringify(result).includes('private'));});
-for(const mode of ['missing-record','settings-root','settings-port','settings-distribution','no-project','removed-project','unknown-owner','deleted'])test('no-task automatic recovery does not guess a target or project: '+mode,async()=>{const f=fixture();if(mode!=='missing-record')await f.remember();f.calls.length=0;if(mode==='settings-root')f.settings({...target,workerRoot:'/other'});if(mode==='settings-port')f.settings({...target,workerPort:8768});if(mode==='settings-distribution')f.settings({...target,distribution:'Other'});if(mode==='no-project')f.catalog.put('conversation',f.conversation.id,{...f.conversation,projectId:null});if(mode==='removed-project')f.catalog.put('projects',f.project.id,null);if(mode==='unknown-owner')f.selection({serial:2,provider:'kimi',threadId:'other',taskId:null});if(mode==='deleted')f.context.records.deleted=()=>true;assert.notEqual((await f.restore()).status,'connected');assert.deepEqual(f.calls,[]);});
-test('authoritative project metadata may change without blocking its immutable service-local ID or overwriting policy during restore',async()=>{const f=fixture();await f.remember();f.worker.request=async()=>[{id:f.project.id,name:'Renamed on service',policy:{engines:['nep.train']},updated_at:12}];assert.equal((await f.restore()).status,'connected');assert.deepEqual(f.catalog.get('projects',f.project.id),f.project);});
-for(const mode of ['missing','wrong-id','read-error','close','selection','settings','conversation','project-cache','new-binding'])test('actual project read cannot create a wrong fallback or publish late restored scope: '+mode,async()=>{const f=fixture();await f.remember();const pending=deferred();f.worker.request=()=>pending.promise;const result=f.restore();await new Promise(resolve=>setImmediate(resolve));if(mode==='close')f.close();if(mode==='selection')f.selection({serial:2,provider:'codex',threadId:'other',taskId:null});if(mode==='settings')f.settings({...target,workerRoot:'/new'});if(mode==='conversation')f.catalog.put('conversation',f.conversation.id,{...f.conversation,projectId:'other'});if(mode==='project-cache')f.catalog.put('projects',f.project.id,{...f.project,name:'Changed'});if(mode==='new-binding')f.catalog.put('worker-binding',explicitWorkerBindingKey,{...f.binding(),checkedAt:0});if(mode==='read-error')pending.reject(Error('Unavailable'));else pending.resolve(mode==='missing'?[]:mode==='wrong-id'?[{...f.project,id:'unrelated-project'}]:[f.project]);assert.equal((await result).status,'unknown');});
-for(const mode of ['missing','legacy-port-missing','explicit-port'])test('conversation with a task uses only its original binding, never the last global port: '+mode,async()=>{const f=fixture();await f.remember();f.calls.length=0;f.catalog.put('conversation',f.conversation.id,{...f.conversation,taskId:'task'});f.selection({serial:1,provider:'codex',threadId:'saved',taskId:'task'});f.context.records.read=()=>({id:'task',provider:'codex',threadId:'saved',...(mode!=='missing'?{deployment:{workerBinding:{distribution:'Original bound distro',root:'/original-task',...mode==='explicit-port'?{port:8999}:{}}}}:{})});const result=await f.restore();if(mode==='explicit-port'){assert.equal(f.calls[0].restore.workerRoot,'/original-task');assert.equal(f.calls[0].restore.workerPort,8999);assert.equal(result.taskId,'task');}else{assert.equal(result.status,'disconnected');if(mode==='legacy-port-missing')assert.equal(result.reason,'legacy_port_unknown');assert.deepEqual(f.calls,[]);}});
-test('typed conversation restoration rejects renderer endpoints and mixed identities',async()=>{const f=fixture();for(const args of [{conversationId:'codex:saved',url:'http://other.invalid'},{conversationId:'codex:saved',taskId:'task'},{conversationId:''}])await assert.rejects(restoreTaskWorker(f.context,args),/Invalid typed/);assert.deepEqual(f.calls,[]);});
-test('actual explicit-connect main handler never remembers a rejected connect and does not record a late/closed bridge',async()=>{
- const source=fs.readFileSync(new URL("../../desktop/main.mjs",import.meta.url),'utf8'),parsed=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);let registration;const visit=node=>{if(ts.isExpressionStatement(node)&&ts.isCallExpression(node.expression)&&node.expression.expression.getText(parsed)==='handle'&&node.expression.arguments[0]?.text==='worker.connect')registration=node;node.forEachChild(visit);};visit(parsed);
- for(const mode of ['failed','closed','settings','epoch','identity','connection','success']){const f=fixture(),handlers=new Map(),config={...target};f.worker.connect=async()=>{if(mode==='failed')throw Error('Connect failed');return health;};new Function('handle','assertIdleAgent','assertLegacyWorkerIdle','agents','worker','settings','workerSource','explicitWorkerReceipt','bindSources','rememberExplicitWorker','catalog','discoverCompute','managedWorkbench','emit','sshService','computeResource','connectToLocalResource',registration.getText(parsed))((name,fn)=>handlers.set(name,fn),()=>{},()=>{},{close(){}},f.worker,config,'/fixture/source',explicitWorkerReceipt,async()=>{if(mode==='closed')f.close();if(mode==='settings')config.workerPort++;if(mode==='epoch')f.worker.connectionEpoch++;if(mode==='identity')f.worker.identity={...f.worker.identity};if(mode==='connection')f.worker.connection={...f.worker.connection};},rememberExplicitWorker,f.catalog,()=>{},{publishLocal:async()=>{}},()=>{},{peek:()=>({status:'disconnected'}),disconnect:async()=>{},resourceChanged:async()=>{}},{peek:()=>null},connect=>connect());const result=handlers.get('worker.connect')();if(mode==='failed')await assert.rejects(result,/Connect failed/);else await result;assert.equal(!!f.binding(),mode==='success');}
+function attachSsh(f){
+ const binding={kind:'ssh',version:2,profileId:'original-profile',profileVersion:3,hostIdentity:{hostname:'original',uid:1000,machineId:'fixture-host'},root:'/fixture/ssh',runtime:'/fixture/ssh/runtime',runtimeId:'runtime-ssh'};
+ const identity={...binding,version:3,connectionId:'original-connection'};
+ const observed={...health,root:binding.root,runtime:binding.runtime,runtimeId:binding.runtimeId,hostIdentity:binding.hostIdentity,ssh_service:true};
+ f.worker.identity=identity;f.worker.connectionTarget={kind:'ssh',version:3,connectionId:identity.connectionId};f.worker.connection={...f.worker.connection,transport:'ssh-connection',health:observed};f.catalog.put('worker-binding',explicitWorkerBindingKey,{...identity,checkedAt:1});
+ f.worker.request=async(method,path)=>{f.calls.push({method,path});if(path==='/api/health')return observed;if(path==='/api/projects')return [f.project];throw Error('Unexpected SSH read '+path);};
+ return binding;
+}
+const projectReads=[{method:'GET',path:'/api/health'},{method:'GET',path:'/api/projects'}];
+test('selected conversation observes only its attached SSH bridge and saved project',async()=>{
+ const f=fixture();attachSsh(f);const value=await f.restore();assert.equal(value.status,'connected');assert.equal(value.conversationId,f.conversation.id);assert.equal(value.connectionId,'original-connection');assert.equal(value.sourceKind,'ssh');assert.deepEqual(f.calls,projectReads);assert(!JSON.stringify(value).includes('private'));
+});
+for(const mode of ['missing-record','legacy-local','no-project','removed-project','unknown-owner','deleted','wrong-connection','wrong-profile','wrong-version','wrong-host'])test('automatic recovery does not guess a service or project: '+mode,async()=>{
+ const f=fixture();if(mode==='legacy-local'){await f.remember();f.calls.length=0;}else if(mode!=='missing-record')attachSsh(f);
+ if(mode==='no-project')f.catalog.put('conversation',f.conversation.id,{...f.conversation,projectId:null});
+ if(mode==='removed-project')f.catalog.put('projects',f.project.id,null);
+ if(mode==='unknown-owner')f.selection({serial:2,provider:'kimi',threadId:'other',taskId:null});
+ if(mode==='deleted')f.context.records.deleted=()=>true;
+ if(mode==='wrong-connection')f.worker.identity.connectionId='other-login';
+ if(mode==='wrong-profile')f.worker.identity.profileId='other-profile';
+ if(mode==='wrong-version')f.worker.identity.profileVersion++;
+ if(mode==='wrong-host')f.worker.identity.hostIdentity={...f.worker.identity.hostIdentity,machineId:'other-host'};
+ const reasons={'missing-record':'explicit_binding_missing','legacy-local':'local_compute_retired','no-project':'conversation_service_unbound','removed-project':'project_missing','unknown-owner':'selection_changed',deleted:'selection_changed'};
+ const value=await f.restore();assert.notEqual(value.status,'connected');assert.equal(value.reason,reasons[mode]||'ssh_reconnect_required');assert.deepEqual(f.calls,[]);
+});
+test('SSH project metadata may change without blocking the immutable ID or overwriting cached policy',async()=>{
+ const f=fixture();attachSsh(f);const request=f.worker.request;f.worker.request=(method,path)=>path==='/api/projects'?Promise.resolve([{id:f.project.id,name:'Renamed on service',policy:{engines:['nep.train']},updated_at:12}]):request(method,path);
+ assert.equal((await f.restore()).status,'connected');assert.deepEqual(f.catalog.get('projects',f.project.id),f.project);
+});
+for(const mode of ['missing','wrong-id','read-error','close','selection','replaced-bridge','conversation','project-cache','new-binding'])test('in-flight SSH project read cannot publish an incorrect or stale scope: '+mode,async()=>{
+ const f=fixture();attachSsh(f);const pending=deferred(),entered=deferred(),request=f.worker.request;
+ f.worker.request=(method,path)=>{if(path!=='/api/projects')return request(method,path);f.calls.push({method,path});entered.resolve();return pending.promise;};
+ const result=f.restore();assert.equal(await Promise.race([entered.promise.then(()=>true),result.then(()=>false)]),true,'the exact SSH project read started');
+ if(mode==='close')f.close();
+ if(mode==='selection')f.selection({serial:2,provider:'codex',threadId:'other',taskId:null});
+ if(mode==='replaced-bridge')f.worker.connectionEpoch++;
+ if(mode==='conversation')f.catalog.put('conversation',f.conversation.id,{...f.conversation,projectId:'other'});
+ if(mode==='project-cache')f.catalog.put('projects',f.project.id,{...f.project,name:'Changed'});
+ if(mode==='new-binding')f.catalog.put('worker-binding',explicitWorkerBindingKey,{...f.binding(),checkedAt:0});
+ if(mode==='read-error')pending.reject(Error('Unavailable'));else pending.resolve(mode==='missing'?[]:mode==='wrong-id'?[{...f.project,id:'unrelated-project'}]:[f.project]);
+ const value=await result;assert.equal(value.status,'unknown');assert.equal(value.reason,['missing','wrong-id','read-error'].includes(mode)?'project_unavailable':'selection_changed');assert.deepEqual(f.calls,projectReads);
+});
+for(const mode of ['missing','legacy-port-missing','explicit-port','original-ssh'])test('a task never falls back to a global receipt: '+mode,async()=>{
+ const f=fixture(),binding=attachSsh(f);f.catalog.put('conversation',f.conversation.id,{...f.conversation,taskId:'task'});f.selection({serial:1,provider:'codex',threadId:'saved',taskId:'task'});
+ const workerBinding=mode==='original-ssh'?binding:mode==='missing'?null:{distribution:'Original bound distro',root:'/original-task',...mode==='explicit-port'?{kind:'wsl',port:8999}:{}};
+ f.context.records.read=()=>({id:'task',provider:'codex',threadId:'saved',...workerBinding?{deployment:{workerBinding}}:{}});
+ const value=await f.restore();assert.equal(value.taskId,'task');
+ if(mode==='original-ssh'){assert.equal(value.status,'connected');assert.deepEqual(f.calls,projectReads.slice(0,1));}
+ else{assert.equal(value.status,'disconnected');assert.equal(value.reason,mode==='missing'?'binding_missing':'local_compute_retired');assert.deepEqual(f.calls,[]);}
+});
+test('typed restoration rejects renderer endpoints and mixed identities',async()=>{const f=fixture();for(const args of [{conversationId:'codex:saved',url:'http://other.invalid'},{conversationId:'codex:saved',taskId:'task'},{conversationId:''}])await assert.rejects(restoreTaskWorker(f.context,args),/Invalid typed/);assert.deepEqual(f.calls,[]);});
+test('actual desktop and preload do not expose retired local worker start or guide IPC',async()=>{
+ const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8'),parsed=ts.createSourceFile('main.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),registered=new Set();
+ const visit=node=>{if(ts.isCallExpression(node)&&node.expression.getText(parsed)==='handle'&&node.arguments[0]&&ts.isStringLiteral(node.arguments[0]))registered.add(node.arguments[0].text);node.forEachChild(visit);};visit(parsed);
+ assert(registered.has('worker.restore'));assert(registered.has('worker.status'));let bridge;const calls=[];
+ vm.runInNewContext(fs.readFileSync(new URL('../../desktop/preload.cjs',import.meta.url),'utf8'),{require:()=>({contextBridge:{exposeInMainWorld:(_,value)=>bridge=value},ipcRenderer:{invoke:(...args)=>calls.push(args)}})});
+ for(const method of ['worker.connect','compute.connection.plan','compute.connection.connect']){assert(!registered.has(method));await assert.rejects(bridge.invoke(method,{}),/Unsupported/);}assert.deepEqual(calls,[]);
 });
 });
 
 await __describe("frontend-compute-attempt-fence", async () => {
-const test = __node_test;
-const deferred = _imp_4_deferred;
+const test=__node_test;
+const retired={status:'disconnected',reason:'local_compute_retired',checkedAt:1};
+const lateSsh={status:'connected',sourceKind:'ssh',serviceVersion:'different',sourceId:'d'.repeat(64),checkedAt:1};
 function fixture(){
- const old=deferred(),h=appWorkerHarness({override:(method,data,standard)=>method==='worker.restore'&&data.scope==='global'?old.promise:method==='worker.status'?{status:'connected',serviceVersion:'current',sourceId:'c'.repeat(64),checkedAt:2}:standard(method,data)});
- return {h,old,guide:()=>h.find(n=>n.type==='./ComputeConnectionGuide').props,connected:()=>h.find(n=>n.type==='./Agent').props.computeConnected,reads:()=>h.calls.filter(c=>c.method==='worker.request').length};
+ const old=_imp_4_deferred(),restores=[];
+ const h=appWorkerHarness({override:(method,data,standard)=>{
+  if(method==='worker.restore'){assert.deepEqual(data,{scope:'global'});restores.push(data);return restores.length===1?old.promise:{...lateSsh,serviceVersion:'current',sourceId:'c'.repeat(64),checkedAt:2};}
+  if(method==='worker.status')return {...lateSsh,serviceVersion:'current',sourceId:'c'.repeat(64),checkedAt:2};
+  return standard(method,data);
+ }});
+ return {h,old,restores,chooser:()=>h.find(n=>n.type==='./ComputeConnectionChooser').props,connected:()=>h.find(n=>n.type==='./Agent').props.computeConnected,workerReads:()=>h.calls.filter(c=>c.method==='worker.request').length};
 }
-test('opening a read-only connection plan leaves an original global restore eligible',async()=>{const f=fixture();try{await f.h.flush();f.h.connect();await f.h.flush();f.old.resolve({status:'connected',serviceVersion:'different',checkedAt:1});await f.h.flush();assert.equal(f.connected(),true);assert(f.reads()>0);assert(!f.h.calls.some(c=>['worker.connect','compute.connection.connect'].includes(c.method)));}finally{f.h.unmount();}});
-test('an explicit connection start invalidates old global success even after failed or abandoned completion',async()=>{const f=fixture();try{await f.h.flush();f.h.connect();await f.h.flush();const guide=f.guide();guide.onConnectStart();guide.onClose(false);await f.h.flush();f.old.resolve({status:'connected',serviceVersion:'different',checkedAt:1});await f.h.flush();assert.equal(f.connected(),false);assert.equal(f.reads(),0);}finally{f.h.unmount();}});
-test('a newer successful connection retains its state when older global success arrives',async()=>{const f=fixture();try{await f.h.flush();f.h.connect();await f.h.flush();const guide=f.guide();guide.onConnectStart();f.h.emit({method:'studio/workerConnected',params:{}});await f.h.flush();guide.onClose(true);await f.h.flush();assert.equal(f.connected(),true);const reads=f.reads();f.old.resolve({status:'connected',serviceVersion:'different',checkedAt:1});await f.h.flush();assert.equal(f.connected(),true);assert.equal(f.reads(),reads);assert.throws(()=>f.h.find(n=>n.props?.['data-testid']==='worker-service-version'));}finally{f.h.unmount();}});
-test('an abandoned guide callback cannot invalidate a later current service',async()=>{const f=fixture();try{await f.h.flush();f.h.connect();await f.h.flush();const oldGuide=f.guide();oldGuide.onClose(false);f.h.emit({method:'studio/workerConnected',params:{}});await f.h.flush();assert.equal(f.connected(),true);oldGuide.onConnectStart();await f.h.flush();assert.equal(f.connected(),true);f.old.resolve({status:'connected',serviceVersion:'different',checkedAt:1});await f.h.flush();assert.equal(f.connected(),true);}finally{f.h.unmount();}});
+const noWrites=h=>assert(!h.calls.some(c=>['worker.connect','task.execute','task.authoring.bindWorker','compute.sshConnection.open','compute.sshService.connect'].includes(c.method)||c.method.startsWith('compute.connection.')));
+test('opening SSH chooser does not promote a retired global receipt into reads or start',async()=>{
+ const f=fixture();try{await f.h.flush();f.h.connect();await f.h.flush();assert.equal(typeof f.chooser().onSsh,'function');f.old.resolve(retired);await f.h.flush();assert.equal(f.connected(),false);assert.equal(f.workerReads(),0);noWrites(f.h);}finally{f.h.unmount();}
+});
+test('newer verified SSH observation wins over late detached global status',async()=>{
+ const f=fixture();try{await f.h.flush();f.h.emit({method:'studio/workerConnected',params:{}});await f.h.flush();assert.equal(f.restores.length,1);assert(f.h.calls.some(call=>call.method==='worker.status'));assert.equal(f.connected(),true);const count=f.workerReads();assert(count>0);f.old.resolve(lateSsh);await f.h.flush();assert.equal(f.connected(),true);assert.equal(f.workerReads(),count);assert.throws(()=>f.h.find(n=>n.props?.['data-testid']==='worker-service-version'));noWrites(f.h);}finally{f.h.unmount();}
+});
+test('closing SSH chooser does not invalidate current verified service or replay a connection',async()=>{
+ const f=fixture();try{await f.h.flush();f.h.connect();await f.h.flush();const chooser=f.chooser();f.h.emit({method:'studio/workerConnected',params:{}});await f.h.flush();assert.equal(f.connected(),true);const count=f.workerReads();chooser.onClose();await f.h.flush();f.old.resolve(retired);await f.h.flush();assert.equal(f.connected(),true);assert.equal(f.workerReads(),count);assert.throws(()=>f.chooser(),/not found/);noWrites(f.h);}finally{f.h.unmount();}
+});
+test('unmount discards a pending observation without reading or replaying a connection',async()=>{
+ const f=fixture();try{await f.h.flush();f.h.unmount();f.old.resolve(lateSsh);await f.h.flush();assert.equal(f.workerReads(),0);noWrites(f.h);}finally{f.h.unmount();}
+});
 });
 
 await __describe("install-verification", async () => {
