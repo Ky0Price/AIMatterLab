@@ -96,7 +96,7 @@ test('a new unbound workflow can read current verified SSH health before choosin
  assert.deepEqual(f.calls.map(c=>c.target),['/api/health']);assert.equal(f.records.read(f.task.id).authoring,undefined);
  assert.equal((await restoreTaskWorker(options,{conversationId:'codex:thread'})).status,'connected');
  f.records.save({...f.records.read(f.task.id),authoring:{projectId:'old',inputRoot:'/old'}});
- assert.equal((await restoreTaskWorker(options,{taskId:f.task.id})).reason,'binding_missing');assert.equal(f.calls.length,2);
+ assert.equal((await restoreTaskWorker(options,{taskId:f.task.id})).reason,'authoring_source_unverified');assert.equal(f.calls.length,2);
 });
 
 test('workspace questions select the bundled setup skill ahead of the previous scientific route',()=>{
