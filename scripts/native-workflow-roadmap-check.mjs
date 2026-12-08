@@ -19,8 +19,8 @@ function seed(name,roadmap,files=['model.xyz','run.in']){
  const fields=['structure_file','potential_file','control_file'].map(key=>({key,label:key,type:'file',required:true}));
  const steps=[{id:'sources',title:'输入文件',fields},
   {id:'observables',title:'采样条件',fields:[
-   {key:'sampling.stride',label:'采样间隔',type:'integer',required:true,unit:'fs',display:{advanced:false,priority:90}},
-   {key:'sampling.seed',label:'采样种子',type:'integer',required:false,display:{advanced:true,priority:60}},
+   {key:'sampling.stride',label:'采样间隔',type:'integer',required:true,unit:'fs',display:{advanced:false,priority:90,reason:'The sampling cadence controls the main output.'}},
+   {key:'sampling.seed',label:'采样种子',type:'integer',required:false,display:{advanced:true,priority:60,reason:'A repeatability setting normally kept unchanged.'}},
   ]},...Array.from({length:18},(_,i)=>({id:'form-'+i,title:'参数分组 '+(i+1),fields:[]}))];
  records.event({provider:'deepseek',method:'item/completed',params:{threadId:thread,item:{tool:'present_task',
   result:{id:task.id,kind:'task-parameters',name,steps,parameters:{engine:'gpumd.md',structure_file:'model.xyz',control_file:'run.in',potential_file:null,files,sampling:{stride:12,seed:4}},missing_fields:['potential_file'],...(roadmap?{roadmap}:{})}}}});

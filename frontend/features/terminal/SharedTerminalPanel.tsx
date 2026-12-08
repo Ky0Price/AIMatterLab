@@ -333,7 +333,7 @@ export function LegacySharedTerminalPanel({activeResource,visible,request,canSha
    const value=await invoke<{sessions:Session[]}>('sharedTerminal.list');
    if(!current())return [];
    if(!Array.isArray(value?.sessions))throw Error(t('终端列表响应无效'));
-   const compatible=value.sessions.filter(item=>standaloneTerminal(item)&&shellInScope(item)&&!closedSessions.current.has(item.sessionId)),ids=new Set(compatible.map(item=>item.sessionId));
+   const compatible=value.sessions.filter(item=>standaloneTerminal(item)&&(!tabbed||item.kind==='ssh')&&shellInScope(item)&&!closedSessions.current.has(item.sessionId)),ids=new Set(compatible.map(item=>item.sessionId));
    onCatalogue?.({sessions:value.sessions,scope:context.scope,provider:context.provider});
    setListed(true);setListIssue(false);setSessions(compatible);
    for(const id of views.current.keys())if(!ids.has(id)&&activeRef.current?.sessionId!==id)releaseView(id);
