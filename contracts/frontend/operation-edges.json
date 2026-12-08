@@ -64,6 +64,11 @@
   "chat.stop": {"from":"chat.turn.running","kind":"action","button":"停止","to":"chat.turn.stopping"},
   "chat.stop-preparing": {"from":"chat.turn.preparing","kind":"action","button":"停止／确认提交中","to":"chat.turn.stopping"},
   "chat.stop-question": {"from":"chat.question.input","kind":"action","button":"停止","to":"chat.turn.stopping"},
+  "compute.bind-draft": [
+    {"from":"work.task","kind":"nav","button":"连接并关联此草稿","to":"ops.chooser"},
+    {"from":"work.task","kind":"nav","button":"连接并关联此草稿","to":"term.main"},
+    {"from":"work.task","kind":"action","button":"连接并关联此草稿","to":"work.task"}
+  ],
   "compute.check-desktop-update": [
     {"from":"app.runs","kind":"action","button":"检查本地桌面更新","to":"app.updates"},
     {"from":"ops.chooser.service","kind":"action","button":"检查本地桌面更新","to":"ops.chooser.service"},

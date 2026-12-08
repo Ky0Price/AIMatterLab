@@ -90,6 +90,11 @@ export function reviseTask(graph) {
     link(from,'ops.chooser.service','nav',button,'原 SSH 档案已保存在流程中，但该档案的终端尚未选中。','打开对应 SSH 档案和版本的作业服务配置；不改绑定。',app('else configureTerminalSsh({profileId:binding.profileId'));
     link(from,'term.main','nav',button,'已选 SSH 终端匹配原绑定，或未绑定草稿已选活动 SSH 终端。','复用已选终端核对原登录，不新开终端。',app('function reuseSelectedTerminal('));
   }
+  const bindDraft='连接并关联此草稿';
+  const bindDraftControl=anchor(files.task,'data-testid={legacyBinding?\'connect-bind-draft\'');
+  link('work.task','ops.chooser','nav',bindDraft,'当前会话仍拥有可恢复的旧草稿，没有已验证且流程可用的 SSH 连接。','打开 SSH 连接选择器，等待用户核对原连接；此次不修改草稿。',bindDraftControl);
+  link('work.task','term.main','nav',bindDraft,'选中的 SSH 连接已经认证，但未核对到同一档案版本的原作业服务。','打开已选 SSH 的原终端，不绑定、不启动另一个连接。',app('setWorkerRestoring(false);reuseSelectedTerminal(resource);'));
+  link('work.task','work.task','action',bindDraft,'旧草稿归当前会话，且核对到同一已验证 SSH 连接、档案版本及原作业服务。','请求绑定该草稿；当前范围不变且成功时刷新关联。失败时保留原草稿并显示操作编号，不提交计算。',app("operationFailed('compute.bind-draft'"));
   link('work.run','work.run','action','核对原记录','本地提交仍待核对，当前是同一原记录和可连接的原服务。','只读原作业。仅确认仍未提交时恢复人工提交入口，须重新确认。',anchor(files.run,'function checkOriginalSubmission()'));
   const draft='chat.composer.draft', model='chat.composer.model', effort='chat.composer.effort',
     permission='chat.composer.approval', workspace='chat.composer.workspace',

@@ -60,9 +60,10 @@ export function reviseShell(graph) {
     can: '选择会话、打开行菜单或管理分组；按会话名称或所属项目查找时使用上方的「搜索会话」。',
   });
   revise(sidebar, {src: at('onToggle={event=>observeChatGroup(group.id')}, 'chat.group.folded');
+  const row = marker => anchor('frontend/features/conversations/ConversationRow.tsx', marker);
   const sidebarControls = {
-    '选择会话': "void chooseConversation(c);}}",
-    '会话菜单': '<ConversationMenu conversation={c} groups={chatGroups}',
+    '选择会话': "open(conversation){if(modal==='conversation-search')",
+    '会话菜单': '<ConversationMenu conversation={conversation} groups={groups}',
     '新建会话分组': 'onClick={()=>openChatGroup()}',
     '下一条待处理／会话注意力徽标': '<NextConversationAttention onSelect=',
     '分组菜单': '<ConversationMenu group={group}',
@@ -72,10 +73,10 @@ export function reviseShell(graph) {
     '会话资源或注意力状态更新': 'activityByConversation.get(c.id)',
   };
   for (const e of sidebar.edges) if (sidebarControls[e.button]) for (const c of e.cases) {
-    c.src = at(sidebarControls[e.button]);
+    c.src = e.button === '会话菜单' ? row(sidebarControls[e.button]) : at(sidebarControls[e.button]);
     if (e.button === '下一条待处理／会话注意力徽标') {
       c.when = '宽侧栏有待处理入口，目标会话仍存在，没有阻挡的弹窗或删除操作。';
-      c.otherSources = [at('<ConversationAttentionBadges activity={attention}')];
+      c.otherSources = [row('<ConversationAttentionBadges activity={attention}')];
     } else if (e.button === '组内新对话／新建未分组会话') {
       c.otherSources = [at('onClick={()=>startGroupConversation(null)}')];
     }
@@ -117,7 +118,7 @@ export function reviseShell(graph) {
     mergeReason: '设置分类共用一个弹窗和保存流程；当前分类决定可用字段。',
   });
   for (const c of settings.edges.find(e => e.button === '关闭 / Esc').cases) c.src = closeSettings;
-  const categoryControl = settingsAt('onClick={()=>setCategory(id)}');
+  const categoryControl = settingsAt("setResetError('');setCategory(id)");
   const categoryIds = new Set(settings.variants.map(v => v.id));
   for (const e of settings.edges) for (const c of e.cases) {
     if (e.kind === 'nav' && e.to === settings.id && categoryIds.has(c.toVariant)) c.src = categoryControl;
@@ -192,9 +193,9 @@ export function reviseShell(graph) {
   const bodySearch = marker => anchor('frontend/features/conversations/ConversationHistory.tsx', marker);
   const closeSearch = '关闭会话搜索，保留原页面、会话及名称查询；原控件仍在时还原焦点。';
   const closeSearchShortcut = '窄窗且最上层是会话搜索弹窗，焦点未在会拦截此快捷键的编辑控件上。';
-  const searchRow = at("if(modal==='conversation-search')closeConversationSearch();void chooseConversation(c);");
-  const archiveAction = at("onClick={()=>void archiveConversation(c)}");
-  const searchRowMenu = at('<ConversationMenu conversation={c} groups={chatGroups}');
+  const searchRow = at("if(modal==='conversation-search')closeConversationSearch();void chooseConversation(conversation);");
+  const archiveAction = row('actions.current.archive(conversation);');
+  const searchRowMenu = row('<ConversationMenu conversation={conversation} groups={groups}');
   revise(list, {label: '搜索会话', src: listInput,
     see: '会话名称或所属项目匹配的结果、可展开的归档列表，以及无匹配反馈。',
     can: '打开原会话、操作会话菜单、管理分组或按条件切换到正文搜索。'});
@@ -220,7 +221,7 @@ export function reviseShell(graph) {
     if (e.to === 'chat.select.existing') Object.assign(c, {src: searchRow,
       when: '结果行未禁用，编辑器无未保存源码或已确认离开。', gain: '关闭会话搜索，发起原会话选择。'});
   }
-  const attentionBadge = at('<ConversationAttentionBadges activity={attention}');
+  const attentionBadge = row('<ConversationAttentionBadges activity={attention}');
   for (const from of [list.id, archived]) link(list, from, 'chat.attention.locating', 'chat.attention.locating', '会话注意力徽标', 'action',
     '原结果显示待处理徽标，目标会话仍存在且未删除中。', '关闭会话搜索；核对并定位原待处理事件，必要时先选择所指会话。', attentionBadge);
   const selectionConfirmation = state('chat.select.editor');
@@ -230,8 +231,8 @@ export function reviseShell(graph) {
   revise(body, {src: bodyView, see: '从会话搜索进入时仅查询当前项目的消息；会话内查找限于当前会话。显示正在搜索、命中片段、无结果或错误。',
     can: '编辑查询、重试或选择消息定位；工作台弹窗可切回按名称和项目查找。'});
   const bodyAnchors = {
-    '输入查询': 'setQuery(event.target.value)', '编辑查询': 'setQuery(event.target.value)', '清空查询': 'if(!query.trim())return;',
-    '查询回执成功': '.then(value=>{if(active)setResult(value);})', '查询回执失败': '.catch(()=>{if(active)setFailed(true);})',
+    '输入查询': 'setQuery(event.target.value)', '编辑查询': 'setQuery(event.target.value)', '清空查询': 'if(!request.query.trim())return;',
+    '查询回执成功': '.then(value=>{if(active)setObservation({request,value});})', '查询回执失败': '.catch(()=>{if(active)setObservation({request,value:null});})',
     '重试': 'onClick={()=>setAttempt(n=>n+1)}', '打开命中片段': 'onClick={()=>onOpen(anchor)}',
   };
   for (const e of body.edges) if (bodyAnchors[e.button]) for (const c of e.cases) c.src = bodySearch(bodyAnchors[e.button]);

@@ -205,11 +205,9 @@ export function reviseTerminalDock(graph) {
   add(main,sharedExact,'auto','核对指定共享终端','入口明确指定独立 SSH 会话的 ID 及档案（若有），且终端面板可见。',
     '只核对原终端，不运行新的登录；收起时不把到达的回执应用到新的视图。',sharedExactRead,[anchor(shared,"if(!visibleOwner.current){lastRequest.current='';return;}")]);
   const exactSharedView=anchor(shared,'const original=sessions.find(item=>item.sessionId===sessionId');
-  const consoleSharedView=anchor(shared,"operationId==='compute.console-open-terminal'&&");
+  const consoleSharedView=anchor(shared,"if(original?.owner==='human'&&original.alive===true&&!original.expired&&!original.awaitingConversation)");
   for(const [to,when] of [[plainHuman,'原会话存活、归用户、未过期，且终端通道可供输入。'],
-    [plainAgent,'不是控制台「打开原终端」请求；原会话存活、未过期且归 Agent。'],
-    [serviceObserved,'原会话的通道仍有作业服务占用，不开放人工输入。'],
-    [unavailable,'不是控制台「打开原终端」请求；原会话已过期、退出或状态未知。']]) add(sharedExact,to,'auto','原共享终端已核对',
+    [serviceObserved,'原会话已核对为用户持有，但其通道仍有作业服务占用，不开放人工输入。']]) add(sharedExact,to,'auto','原共享终端已核对',
     '在底部目录核对到指定的原共享会话，并通过服务通道检查；'+when,
     '只显示原共享会话；没有可核对的人工输入权时保持只读，不切换流程来源。',exactSharedView,[sharedExactRead,consoleSharedView]);
   add(sharedExact,attachFailure,'auto','原共享终端不可用','没有匹配的原共享会话、读取或通道核对失败，或控制台指定的原终端已不是可用的人工会话。',
@@ -291,7 +289,7 @@ export function reviseTerminalDock(graph) {
   add(main,exact,'auto','核对精确终端入口','外部入口指定原 SSH 主连接或该连接下的 Shell，或者关闭原视图后需核对相邻的托管标签。',
     '只读取匹配的原连接或原 Shell。',anchor(app,'function openConsoleTerminal('),[switchTab,readingExact]);
   add(sshList,exact,'auto','目录失败时只核对已有连接','打开已保存 SSH 前，底部的主连接目录读取失败，未观察到可复用连接。',
-    '继续核对原目录和身份，不把读取失败当作没有连接而另开登录。',anchor(shared,'intent.exact||!connectionsStale?intent'),[sshCatalogue]);
+    '继续核对原目录和身份，不把读取失败当作没有连接而另开登录。',anchor(shared,'intent.exact||!connectionsStale&&!intent.connectionId&&!intent.sessionId?intent'),[sshCatalogue]);
   const resume=anchor(ssh,'function resumeConnection(');
   add(exact,auth,'auto','所选原连接仍在认证','同档案版本及连接 ID 匹配，原登录正在进行。','显示原认证终端，不发起新登录。',resume);
   add(exact,authOutput,'auto','显示保留的原登录输出','原连接仍有保留的认证输出，选择的是该登录标签且无活跃登录输入。',

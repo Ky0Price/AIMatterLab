@@ -107,6 +107,7 @@ const movedOperations = {
  'chat.send-new-workflow': [['chat.composer.draft', '发送明确的新流程请求']],
  'editor.open-source': [['app.commands', '打开源码']],
  'chat.restore-worker': [['chat.options.open', '恢复原作业服务']],
+ 'compute.bind-draft': [['work.task', '连接并关联此草稿']],
  'run.command-local-record': [['app.commands', '匹配的本地运行']],
  'terminal.attach': [['term.shared.empty', '选择底部终端标签']],
 };
