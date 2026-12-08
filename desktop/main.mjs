@@ -193,6 +193,9 @@ const providerVerifying=process.argv.includes('--studio-providers-verify');
 const verifying=installationVerifying||improvementsVerifying||providerVerifying||process.argv.includes('--studio-verify');
 const layeredStartupRequested=process.argv.some(value=>value.startsWith(layeredStartupArgument));
 const verificationRoot=process.env.STUDIO_VERIFY_ROOT||root;
+const installVerification=installationVerifying?await import('./platform/verification/install-verification.mjs'):null;
+if(installVerification&&!installVerification.installationLauncherProfile(process.env.STUDIO_PROFILE_DIR,process.env.STUDIO_VERIFY_ROOT))
+ throw Error('Installation verification requires its isolated desktop-profile under STUDIO_VERIFY_ROOT; use the guarded installer launcher.');
 const workspace=!verifying&&!process.env.STUDIO_PROFILE_DIR?installedWorkspace({isPackaged:app.isPackaged,execPath:process.execPath}):null;
 if(process.env.STUDIO_PROFILE_DIR)app.setPath('userData',path.resolve(process.env.STUDIO_PROFILE_DIR));
 else if(verifying)app.setPath('userData',path.join(verificationRoot,'.studio',improvementsVerifying?'verification-v'+app.getVersion():providerVerifying?'verification-providers':app.isPackaged?'verification-packaged':'verification-desktop'));
@@ -356,10 +359,11 @@ if(normalizedSharing!==settings)settings=catalog.put('settings','main',normalize
 const migratedCliSettings=migrateBundledCliPaths(settings);if(migratedCliSettings!==settings)settings=catalog.put('settings','main',migratedCliSettings);
 cliRuntimes=createCliRuntimeManager({root:path.join(app.getPath('userData'),'agent-runtimes'),settings:()=>settings,fetchApi:(...args)=>net.fetch(...args),dependencyRoot:app.isPackaged?path.join(process.resourcesPath,'agent-runtimes'):path.join(root,'.studio','agent-runtimes'),publish:params=>emit('studio:event',{method:'studio/cliInstallProgress',provider:params.provider,params})});
 if(verifying&&!installationVerifying)settings={...settings,agentProvider:'codex',agentLayout:'right',language:'zh-CN',fontSize:13,editorFontSize:13,terminalFontSize:12,fontFamily:'system',workerRoot:JSON.parse(fs.readFileSync(path.join(verificationRoot,'.studio/validation/science.json'),'utf8')).desktop_worker_root,workerPort:8770};
-if(installationVerifying){
+let installProvider;
+if(installVerification){
  const config=JSON.parse(fs.readFileSync(process.env.STUDIO_INSTALL_CONFIG,'utf8'));
- const sourceIds=config.desktop.source_ids??[];if(!Array.isArray(sourceIds)||sourceIds.some(id=>!['pygas','pydyn','gpumd','hotpp','torchnep'].includes(id)))throw Error('Invalid installation source summary scope');
- settings=catalog.put('settings','main',{...settings,distribution:config.worker.distribution,workerRoot:config.worker.root,workerPort:config.worker.port||8767,cwd:root,sourceIds,agentProvider:config.desktop.agent_provider||'codex'});
+ installProvider=installVerification.installationProvider(config,settings.agentProvider);
+ settings={...settings,agentProvider:installProvider.provider};
 }
 const projectSkills=new ProjectSkills({root:settings.userCacheDirectory||defaultUserCacheDirectory,current:()=>workflowContext.current(),bundledRoot:bundledSkillRoot,
  previousRoots:[defaultUserCacheDirectory,previousSkillRoot,path.join(userCacheBase,'user-cache','skills'),...(catalog.get('skill-cache','history')?.roots||[])]});
@@ -1241,7 +1245,8 @@ handle('agent.connect',async({provider,repairTools=false,threadId})=>{
  }
  // Model/account recovery never registers sources or environments.
  // Compute setup owns discovery/registration; App restores its saved binding separately.
- settings=catalog.put('settings','main',{...settings,agentProvider:provider});
+ const installChat=installationVerifying&&!repairTools&&threadId===undefined&&provider===installProvider?.provider;
+ if(!installChat)settings=catalog.put('settings','main',{...settings,agentProvider:provider});
  let info,owner;
  try{
   const connecting=agents.connect(provider,{threadId,checkLogin:true,assertCurrent:()=>{resource.assertCurrent();if(!current())throw Error('Agent connection was superseded');}});
@@ -1257,7 +1262,7 @@ handle('agent.connect',async({provider,repairTools=false,threadId})=>{
   return {cliRequired:error.readiness};
  }
  resource.assertCurrent();
- if(info?.loginRequired)return info;
+ if(info?.loginRequired||installChat)return info;
  const tools=await scientificTools(provider,threadId);resource.assertCurrent();
  emit('studio:event',{method:'studio/toolsStatus',provider,params:tools});
  const defaults=provider==='codex'?subscriptionRuntime.envImport.settings().defaults:null;
@@ -1446,7 +1451,7 @@ if(updatedApplication||await installerCompletedInAppUpdate(updateWorkspace,app.g
    detail:changes.map(change=>'• '+change).join('\n'),buttons:[en?'Done':'完成']}).catch(()=>{});
  });
 }
-if(verifying){const errors=[];window.webContents.on('console-message',(...args)=>{const {level,message}=consoleMessage(args);if(level===3)errors.push(message);});const {verifyDesktop}=await import(installationVerifying?'./platform/verification/install-verification.mjs':improvementsVerifying?'./platform/verification/improvements-verification.mjs':providerVerifying?'./platform/verification/provider-verification.mjs':'./platform/verification/verification.mjs');const ok=await verifyDesktop(window,verificationRoot,errors,{publish:event=>emit('studio:event',event),packaged:app.isPackaged,version:app.getVersion(),taskAttach:(...args)=>taskRecords.attach(...args),taskEvent:event=>taskRecords.event(event),agentPaths:{kimi:settings.kimiPath,qwen:settings.qwenPath}});await desktopShutdown.run();app.exit(ok?0:1);}else window.show();
+if(verifying){const errors=[];window.webContents.on('console-message',(...args)=>{const {level,message}=consoleMessage(args);if(level===3)errors.push(message);});const {verifyDesktop}=installVerification??await import(improvementsVerifying?'./platform/verification/improvements-verification.mjs':providerVerifying?'./platform/verification/provider-verification.mjs':'./platform/verification/verification.mjs');const ok=await verifyDesktop(window,verificationRoot,errors,{publish:event=>emit('studio:event',event),packaged:app.isPackaged,version:app.getVersion(),taskAttach:(...args)=>taskRecords.attach(...args),taskEvent:event=>taskRecords.event(event),agentPaths:{kimi:settings.kimiPath,qwen:settings.qwenPath}});if(ok&&installVerification)installVerification.saveVerifiedInstallationProvider(catalog,installProvider,{profile:profileDirectory,verificationRoot});await desktopShutdown.run();app.exit(ok?0:1);}else window.show();
 app.on('window-all-closed',()=>app.quit());
 if(workspace){const timer=setTimeout(()=>{if(!shuttingDown&&updater.snapshot().phase==='idle')void updater.check();},4000);timer.unref();}
 
