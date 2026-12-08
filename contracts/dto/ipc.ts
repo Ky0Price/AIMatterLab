@@ -47,6 +47,8 @@ export interface StudioIpcMap {
  'conversation.clusterFiles.browse':Route<import('./assets').ConversationClusterFileRef,import('./assets').ClusterFilePreview>;
  'conversation.clusterFiles.download':Route<import('./assets').ConversationClusterFileRef & {expected_sha256:string},import('./assets').ClusterDownloadReceipt|null>;
  'conversation.workspace.ensure':Route<{conversationId:string},{conversationId:string;project:Project}>;
+ 'workspace.projectStatus':Route<{taskId:string},import('./workspace').DraftProjectStatus|null>;
+ 'workspace.recoverProject':Route<import('./workspace').DraftProjectRecoveryRequest,import('./workspace').DraftProjectRecoveryResult>;
  'conversation.history.inputs':Route<{conversationId:string;turnIds:string[];unlinked:boolean}|{conversationId:string;attemptId:string},TurnInputManifest|TurnInputIndex|null>;
  'conversation.history.page':Route<{conversationId:string;before?:string},ConversationHistoryPage>;
  'conversation.history.directory':Route<{conversationId:string;before?:string},ConversationTurnDirectoryPage>;

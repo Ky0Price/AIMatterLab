@@ -2,6 +2,17 @@
 
 export interface Workflow {id:string;project_id:string;name:string;steps:unknown[];run_ids:string[]}
 
+/** Observation of the selected draft's original project; never an execution grant. */
+export interface DraftProjectStatus {
+ access:'authorized'|'authoring_only'|'not_granted'|'project_missing'|'service_unavailable';
+ differentConnection?:boolean;
+ targets?:{id:string;name:string;authoringOnly:boolean}[];
+ epoch?:number;revision?:number;
+}
+export interface DraftProjectRecoveryRequest {taskId:string;projectId:string;epoch:number;revision:number}
+export type DraftProjectRecoveryResult={status:'inputs_unavailable';files:string[]}
+ | {status:'recovered';task:import('./deployment').TaskRecord;authoringOnly:boolean;contextRefreshed:boolean};
+
 export interface TaskEditRequest {id:string;changes:Record<string,unknown>}
 
 export interface TaskExecuteRequest {taskId:string;artifactId:string;inputReceipt?:string;runChecks?:boolean}

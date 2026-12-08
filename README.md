@@ -63,7 +63,7 @@ pnpm run pack
 
 ## 本地源码与结构创建
 
-在「设置 → 科学资源与技能」检查本地 pyGAS/PyDyn/GPUMD/HotPP/TorchNEP 源码；可填写额外绝对路径，保存并重新连接 WSL。源码绑定供 Agent 查询真实 API，不会改动引擎分支或注册环境。状态页区分源码/文件发现与尚未运行的科学验证；TorchNEP/NEPMaker/ActiveMiao 执行适配仍待实现。
+在「设置 → 科学资源与技能」检查本地 pyGAS/PyDyn/GPUMD/HotPP/TorchNEP 源码；可填写额外绝对路径，并在所选资源的已登记环境中重新核对。源码绑定供 Agent 查询真实 API，不会改动引擎分支或注册环境。状态页区分源码/文件发现与尚未运行的科学验证；TorchNEP/NEPMaker/ActiveMiao 执行适配仍待实现。
 
 在「数据资产」使用 ASE 结构工坊生成 bulk/molecule；Agent 工具还可导入文件、创建表面和显式坐标。结果为保存后重新加载检查的 extxyz 资产，附 ASE 版本、配方、参考默认值及轻量预览。让 Agent 读取本地 pyGAS CV 目录，使用真实图编译器生成可执行代码，并在原会话流程中持续修改；代码构建与计算仍需审阅执行。
 

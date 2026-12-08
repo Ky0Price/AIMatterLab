@@ -13,9 +13,10 @@ import {t} from "../../ui/i18n";
 import ToolWorkflowsPanel from "./ToolWorkflowsPanel";
 import type {ToolWorkflowFocus} from "./useToolWorkflows";
 import type {FrozenGroupView} from './roadmap-layout';
+import type {DraftProjectStatus as ProjectStatus} from '../../../contracts/dto/workspace';
+import type {TypedInvoke} from '../../../contracts/dto/ipc';
 type WorkspaceListResult={status:'ready';taskId:string;workspaces:any[]}|{status:'superseded';taskId:string;reason:'selection_changed'|'worker_changed'};
-type RecoveryTarget={id:string;name:string;authoringOnly:boolean};
-type ProjectStatus={access:string;differentConnection?:boolean;targets?:RecoveryTarget[];epoch?:number;revision?:number};
+const request:TypedInvoke=invoke;
 const projectMessage:Record<string,string>={
  project_missing:'作业服务已连接，但当前服务找不到此草稿引用的项目。',
  authoring_only:'此项目可用于编辑草稿。提交作业需满足当前执行目标的授权。',
@@ -37,18 +38,18 @@ export default function WorkspacePanel({task,worker,busy,onRefresh,onError,toolW
   let live=true;
   setTarget('');setConfirmTarget(false);setUnreadable([]);
   if(projectSource&&task.projectId){
-   void invoke<ProjectStatus|null>('workspace.projectStatus',{taskId:task.id}).then(value=>{
+   void request('workspace.projectStatus',{taskId:task.id}).then(value=>{
     if(live)setProject({scope:projectScope,value});
    }).catch(()=>{if(live)setProject({scope:projectScope,value:{access:'service_unavailable'}});});
   }
   return()=>{live=false;};
  },[projectScope]);
  async function recover(){
-  if(busy||saving||!confirmTarget||!recoveryTarget)return;
+  if(busy||saving||!confirmTarget||!recoveryTarget||observation?.epoch===undefined||observation.revision===undefined)return;
   setSaving(true);
   try{
-   const reply=await invoke<{status:'recovered'|'inputs_unavailable';files?:string[]}>('workspace.recoverProject',
-    {taskId:task.id,projectId:recoveryTarget.id,epoch:observation?.epoch,revision:observation?.revision});
+   const reply=await request('workspace.recoverProject',
+    {taskId:task.id,projectId:recoveryTarget.id,epoch:observation.epoch,revision:observation.revision});
    if(liveProjectSession.current!==projectSession||reply.status==='inputs_unavailable'&&liveProject.current!==projectScope)return;
    setConfirmTarget(false);
    if(reply.status==='inputs_unavailable')setUnreadable(reply.files||[]);
