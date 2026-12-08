@@ -5,7 +5,7 @@ description: Register a local scientific tool, inspect a source-local delivery, 
 
 # Register a scientific tool definition
 
-Start with the real production program, pinned source and representative minimal case. Derive the interface, units, defaults, launcher and environment from the implementation. Preserve upstream code and put new declarations or test wrappers in the authorized workspace. Track separate evidence for definition, installation, target test and activation.
+Start with the real production program, pinned source and representative minimal case. Derive the interface, units, defaults, launcher and environment from the implementation. For each function, have the tool author identify the primary inputs and parameters (usually up to three per module) and the secondary ones. Record `display.advanced`, `display.priority` and the reason in the declaration. Presentation never supplies a missing value or grants access. Preserve upstream code and put new declarations or test wrappers in the authorized workspace. Track separate evidence for definition, installation, target test and activation.
 
 Use the [local onboarding template](references/local-onboarding-template.md) for a user-scope definition. For a source-local delivery, check the committed declaration and file closure at its exact commit with `scripts/check-aimlab-tools.mjs` from an authorized checkout. See the [source-local guide](https://github.com/tensor4627/AIMatterLab/blob/main/docs/aimlab-tools-internal.md) at the matching revision.
 
@@ -17,4 +17,4 @@ From **高级：手动附加本地技能**, select the registered delivery for t
 
 Use `cluster.resource-tools` for the selected target. Use the setup schema and declaration to bind the pinned entrypoint, ports and scalar settings. Preserve declared defaults and supply required values in the test. Check each promised output with a real assertion. Use a separately reviewed draft for launchers or ports outside the portable bridge, and the supported setup path for a source-local declaration or older service.
 
-In **配置资源工具**, review the target, source and test. Read the original setup and job receipts and verify the checked outputs. The package case describes requirements and the resource test establishes what ran on this target. Bind the activated function and its execution skill to the confirmed workflow. For a local target use its own supported environment and route.
+In **配置资源工具**, review the target, source and test. Read the original setup and job receipts and verify the checked outputs. The package case describes requirements and the resource test establishes what ran on this target. Bind the activated function and its execution skill to the confirmed workflow. A legacy local registration is not a new SSH compute target.

@@ -1,10 +1,10 @@
-# Local and cluster job-service setup
+# SSH job-service setup and recovery
 
 Use this reference for explicit service setup or repair. A saved connection, authenticated SSH, the conversation's shell, worker health, project access and scientific readiness each have their own evidence. For a queue check on an already hosted resource, follow `compute.queue` and its read-only scheduler discovery instructions.
 
-## Local WSL
+## Existing local registrations
 
-Select the installed distribution and saved service root. Prefer an existing dedicated interpreter and discover bounded Conda/venv candidates before proposing installation. Use AIMatterLab's local connection entry and verify the returned service identity. A service interpreter is distinct from the Python registered for individual engines. A local connection grants no project paths, GPUs or execution limits.
+The desktop no longer starts a local WSL worker. Keep older run records and registrations associated with their original service; do not substitute the current SSH target if that service is unavailable. A WSL/Linux OpenSSH client is a transport to the remote resource, not local compute.
 
 ## Worker 0.15.0 compatibility
 

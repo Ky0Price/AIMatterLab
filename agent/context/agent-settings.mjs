@@ -24,6 +24,8 @@ export const STUDIO_INSTRUCTIONS = fs.readFileSync(new URL('./AGENTS.md',import.
 // guides append to an older guide. Check the longest exact prefix at a line boundary.
 const workspaceGuideFingerprints=[
  [STUDIO_INSTRUCTIONS.length,createHash('sha256').update(STUDIO_INSTRUCTIONS).digest('hex')],
+ [3916,'978216bac40e3bc8756498ad3fa82042328480b708da4916862973ce5f175bba'], // autonomy development workspace
+ [4994,'26b7b10508d56bf9fedd1698556f0eebf394cb7b6bd7aa51001eca2d0d9892d0'], // 0.3.7 development PR
  [4637,'9174b30a9a7c6bc78cf8aed00408d232254be29d1de9e80e1976e78f586ec02c'], // 0.3.6 runtime guide
  [3813,'bd9102d4ad6575d89fc70b95f3a948f9cffc2ffbe642cb0cbbeb404811a41933'], // runtime guide preceding the offline tool workflow references
  [4617,'dce74e0a81166d65a3d523596988f790cddde8069156ae5220f656489c6238f5'], // runtime guide shipped through 0.3.5

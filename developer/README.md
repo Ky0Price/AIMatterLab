@@ -36,8 +36,8 @@ node scripts/create-cpu-reference.mjs --output ../cpu-worker-reference-package
 node scripts/check-manifest.mjs ../cpu-worker-reference-package/tool.json
 ```
 
-1. 在 AIMatterLab 打开「工具与资源 → 第三方工具包」，点击「选择并检查工具包」，选择刚生成的 `cpu-worker-reference-package` 目录。核对源码提交和声明后点击「登记此工具包」。再次打开桌面，仍可查到同一工具版本。
-2. 在当前会话连接可用的 WSL/Linux 作业服务。在「配置真实执行环境」中选择已登记的 Python 3 环境，生成配置计划。核对本次配置的命令、输入与检查条件，确认后执行，并从这次配置的回执读取结果和执行技能。
+1. 在 AIMatterLab 打开「工作区 → 算力与管理 → 第三方工具包」，点击「选择并检查工具包」，选择刚生成的 `cpu-worker-reference-package` 目录。核对源码提交和声明后点击「登记此工具包」。再次打开桌面，仍可查到同一工具版本。
+2. 在当前会话连接所选 SSH 资源的 Linux 作业服务。在「配置真实执行环境」中选择已登记的 Python 3 环境，生成配置计划。核对本次配置的命令、输入与检查条件，确认后执行，并从这次配置的回执读取结果和执行技能。
 3. 在 AIMatterLab 源码根目录可以对同一份交付包重复下面的工程验收。将示例包路径换为 WSL/Linux 的绝对路径。脚本在仓库忽略的 `.studio/` 下新建独立运行目录，启动真实本地 worker，检查配置、安装、执行产物、重启恢复和权限。
 
 ```bash
@@ -57,7 +57,7 @@ node scripts/create-snakemake-reference.mjs --output ../snakemake-series-package
 node scripts/check-manifest.mjs ../snakemake-series-package/tool.json
 ```
 
-在「工具与资源 → 第三方工具包」检查并登记目录。配置支持便携工具的托管 SSH 作业服务时，分别选择 `series.preview` 或 `series.run` 及其样例，在目标资源绑定有 Snakemake 的 Python，把 `Snakefile` 列入支持文件。预览和执行各有原始作业回执，规则使用父作业分配的一颗 CPU。分析产物记录均值、样本数、读取字节数和输入摘要。独立终端也可用同一注册版本和已授权的环境按[工具手册](skills/studio-tool-integration/assets/snakemake-series/manual.md)运行。
+在「工作区 → 算力与管理 → 第三方工具包」检查并登记目录。配置支持便携工具的托管 SSH 作业服务时，分别选择 `series.preview` 或 `series.run` 及其样例，在目标资源绑定有 Snakemake 的 Python，把 `Snakefile` 列入支持文件。预览和执行各有原始作业回执，规则使用父作业分配的一颗 CPU。分析产物记录均值、样本数、读取字节数和输入摘要。独立终端也可用同一注册版本和已授权的环境按[工具手册](skills/studio-tool-integration/assets/snakemake-series/manual.md)运行。
 
 ## 工具接入 skill
 
