@@ -45,6 +45,8 @@ Remove-Item Env:STUDIO_FRONTEND_OUTPUT
 | `backend/tool-package-registry.test.mjs`、`integration/managed-tool-context.test.mjs` | 平台允许创建真实文件符号链接；Node 支持 `node:sqlite`，Git 可用 | 真实相对链接、迁移和越界拒绝；Linux 通过不能写成 Windows 原生链接通过 |
 | `integration/terminal-session-native.test.mjs` | Windows、已有 Electron/ConPTY 依赖，`STUDIO_TEST_TERMINAL_NATIVE=1` | 独立终端服务、真实 shell、交接隔离和退出码；不连接已有终端 |
 
+既有 SQLite 数据目录的只读预检查在 `backend/workspace-and-task-records.test.mjs` 的 `existing-data-root` 组。未选发行版时，在 Windows 原生 Python 的临时目录验证真实数据库、WAL 和 SHM 字节；没有创建文件软链接的权限时改验真实目录联接。原生 Windows 不证明 POSIX UID 或文件软链接，Ubuntu CI 用同一生产探针验证这两项。若明确设置 `STUDIO_TEST_WSL_DISTRIBUTION`，才通过所选 WSL 运行，不选择默认发行版。
+
 设置环境后使用精确文件入口，例如 `node scripts/test-node.mjs --file=tests/agent/workspace-materialize-transport.test.mjs`。开关仅用于本次测试进程，不写入产品配置；用后清除。不同平台的补测结果单独记录，不改写原全库统计，也不将重复执行的普通用例累计成新增覆盖。
 
 ## 测试组织与合并规则

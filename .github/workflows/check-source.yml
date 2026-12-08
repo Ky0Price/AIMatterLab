@@ -156,6 +156,14 @@ jobs:
               --file=tests/desktop/desktop-shutdown.test.mjs \
               --file=tests/integration/spec-run-source-invariants.test.mjs
           fi
+          # Windows tests observe a native junction when file symlinks need privilege.
+          # Run the same immutable database proof here with real POSIX UID and file symlink.
+          if affected backend/main/compute/existing-worker.mjs tests/backend/workspace-and-task-records.test.mjs; then
+            node --test --test-name-pattern=existing-data-root tests/backend/workspace-and-task-records.test.mjs
+          fi
+          if affected backend/worker/studio_worker/infrastructure/util.py backend/worker/tests/test_stable_file_snapshot.py; then
+            python3 -B -m unittest discover -s backend/worker/tests -p test_stable_file_snapshot.py
+          fi
           if affected backend/worker/ scripts/test-worker.mjs; then
             node scripts/test-worker.mjs --pattern=test_launch_protocol.py
             node scripts/test-worker.mjs --pattern=test_cluster_concurrency.py
