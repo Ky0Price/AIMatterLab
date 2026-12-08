@@ -299,41 +299,20 @@ export async function frontendWorkflowExperienceCases({check,out}){
    await snapshot(page,'issue13-training-'+layout+'-'+width);
   }
  });
- await check('workflow-experience-hamiltonian-directory-opens-native-drafts',async page=>{
-  const routes=[
-   ['数据集生成','hotham.datasets','generate_dataset.py'],
-   ['模型训练','hotham.train','hotham-input.yaml'],
-   ['独立评估','hotham.eval','hotham-input.yaml'],
-   ['哈密顿量重构','hotham.export','hotham-input.yaml'],
-   ['能带与 DOS','hotham.diagonalize','diagonal.py'],
-  ];
+ await check('workflow-experience-hamiltonian-directory-lists-engines-without-creating-a-run',async page=>{
   await selectFixtureConversation(page);
-  await page.evaluate(engines=>{
-   window.__test.workerStatus={status:'connected',checkedAt:1};
-   window.__test.project.policy.engines=engines;
-   return window.renderTest('App');
-  },routes.map(([,engine])=>engine));
-  await page.locator('nav').getByTestId('navigate-tools').click();
-  const computeGroup = page.getByTestId('tools-directory').locator('section').filter({
-   has: page.getByRole('heading',{name:'计算与建模',exact:true})
-  });
-  await computeGroup.getByTestId('open-tool-hamiltonian').click();
-  const detail = page.locator('.tool-page');
-  await detail.getByRole('heading',{name:'机器学习哈密顿量',exact:true}).waitFor();
-  for(const [label,engine,input] of routes){
-   await detail.getByRole('button',{name:label,exact:true}).click();
-   const draft=page.getByRole('dialog',{name:'高级：原生计算草稿'});
-   assert.equal(await draft.getByRole('combobox').filter({has:page.locator('option[value="hotham.train"]')}).inputValue(),engine);
-   await page.waitForFunction(engine=>JSON.parse(document.querySelector('[role="dialog"] .json-input')?.value||'{}').engine===engine,engine);
-   const spec=JSON.parse(await draft.locator('textarea').inputValue());
-   assert.equal(spec.engine,engine);assert.deepEqual(spec.inputs,{[input]:''});
-   assert.match(await draft.innerText(),/HotHam 作业的已授权源文件路径/);
-   await draft.press('Escape');
+  await page.evaluate(()=>window.renderTest('App'));
+  const home=page.locator('nav:visible').getByTestId('navigate-home');await home.click();
+  await page.getByTestId('tools-directory').getByTestId('open-tool-hamiltonian').click();
+  const detail=page.locator('.tool-page');await detail.getByRole('heading',{name:'机器学习哈密顿量',exact:true}).waitFor();
+  await detail.getByText('已接入引擎',{exact:true}).click();
+  for(const [label,id] of [['数据集生成','hotham.datasets'],['模型训练','hotham.train'],['独立评估','hotham.eval'],['哈密顿量重构','hotham.export'],['能带与 DOS','hotham.diagonalize']]){
+   await detail.locator('.tool-capabilities').getByText(label,{exact:true}).waitFor();
+   await detail.getByText(id,{exact:true}).waitFor();
   }
-  assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.execute'||call.method==='worker.request'&&call.data.method==='POST'&&call.data.target?.startsWith('/api/run/')).length),0);
-  await snapshot(page,'hamiltonian-tool');
-  await page.locator('nav').getByTestId('navigate-tools').click();
-  await page.getByTestId('open-tool-training').waitFor();
+  assert.equal(await page.getByRole('dialog',{name:'高级：原生计算草稿'}).count(),0);
+  assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.execute'||c.method==='worker.request'&&c.data.method==='POST'&&c.data.target?.startsWith('/api/run/')).length),0);
+  await snapshot(page,'hamiltonian-tool');await home.click();await page.getByTestId('open-tool-training').waitFor();
  });
  async function setup(page){await page.evaluate(async()=>{window.workflowFixtures=await import('/tests/fixtures/frontend-workflow-experience.mjs');window.workflowEvents=[];window.workflowErrors=[];document.getElementById('root').style.cssText='padding:24px;max-width:1000px;margin:auto;background:var(--bg);color:var(--text)';});}
  async function plan(page){await setup(page);await page.evaluate(async()=>{

@@ -80,7 +80,7 @@ export async function frontendWorkspaceFlowCases({check,out}) {
    assert.equal(await page.getByRole('combobox',{name:'共享终端会话'}).count(),0);
    const [content,bottom]=await Promise.all([output.boundingBox(),list.boundingBox()]);assert(bottom.y>=content.y+content.height-1,'tabs sit under the displayed output');
   }
-  const effects=await page.evaluate(()=>window.terminalTrace.filter(c=>['sharedTerminal.open','sharedTerminal.close','sharedTerminal.owner','compute.sshConnection.open','compute.sshService.connect','task.execute'].includes(c.method)));
+  const effects=await page.evaluate(()=>window.terminalTrace.filter(c=>['sharedTerminal.open','sharedTerminal.close','sharedTerminal.owner','compute.resource.activate','compute.sshConnection.open','compute.sshService.connect','task.execute'].includes(c.method)));
   assert.deepEqual(effects,[],'selection does not restart a shell or transfer its owner');
   await page.screenshot({path:path.join(out,'existing-terminal-tabs.png')});
  });

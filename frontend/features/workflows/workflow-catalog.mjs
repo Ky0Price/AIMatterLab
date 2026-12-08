@@ -7,7 +7,7 @@ export const tools=[
  {id:'pygas',name:'pyGAS 插件',description:'独立 pyGAS 与 PyDyn 内置 pyGAS 分别注册版本。定义 CV、偏置、轨迹分析和自由能重建。',engines:['pygas.build','bias.validate','pygas.reweight','pygas.opes-reweight'],status:'partial',capabilities:['CV / Bias','WTMetaD / OPES 重加权','目标环境验证'],page:'bias'},
  {id:'assets',name:'数据资产与请求',description:'结构、轨迹、训练数据、模型、Bias 和待 DFT 复核构型；向计算或分析模块提出请求。',engines:[],status:'partial',capabilities:['资产登记 / 哈希','来源追踪','跨模块请求草稿'],page:'assets'},
  {id:'viewer',name:'结构与轨迹 Viewer',description:'现有 Three.js 分帧预览；OVITO 开源集成、结构拼接和高级编辑待实现。',engines:[],status:'partial',capabilities:['结构 / 轨迹预览','OVITO（待接入）'],page:'assets'},
- {id:'queue',name:'队列与任务监视',description:'WSL 本机持久化队列和进程监视；SSH / LSF / Slurm 提交、日志与任务监视已接入。',engines:[],status:'partial',capabilities:['本机 GPU 队列','日志 / 取消 / 恢复','LSF / Slurm 调度'],page:'runs'}
+ {id:'queue',name:'队列与任务监视',description:'在运行记录中查看已授权 SSH 资源上的作业、日志与调度状态。',engines:[],status:'partial',capabilities:['SSH 作业服务','日志 / 取消 / 恢复','LSF / Slurm 调度'],page:'runs'}
 ];
 
 const step=(id,title,tool,required=true,description='',planned=false)=>({id,title,tool,required,description,planned});

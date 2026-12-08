@@ -60,7 +60,7 @@ export function createConversationDraftTool({records, assertScope, workflowDraft
           parameter_revision:task.parameterRevision,has_roadmap:!!task.roadmap,missing_fields:task.missingFields||[]};
       }catch(error){throw Object.assign(error,{operationNotStarted:true});}
     },
-     async withPlanningThreadStart(session, start) {
+    async withPlanningThreadStart(session, start) {
       if (!session?.id || session.threadId !== null) return start();
       starting.set(session.id, session);
       try { return await start(); }
