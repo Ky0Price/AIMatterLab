@@ -115,7 +115,7 @@ try{
  assert.doesNotMatch(await summary.innerText(),/采样种子/);await cardToggle.click();
  const primary=moduleCard.locator('[data-field="sampling.stride"] input');await primary.fill('15');await primary.press('Tab');
  const secondary=moduleCard.locator('.advanced-field-group');assert.equal(await secondary.getAttribute('open'),null);
- await secondary.locator('summary').click();const seedInput=secondary.locator('[data-field="sampling.seed"] input');
+ await secondary.locator(':scope > summary').click();const seedInput=secondary.locator('[data-field="sampling.seed"] input');
  await seedInput.fill('9');await seedInput.press('Tab');
  await page.waitForFunction(async id=>{const t=await window.studio.invoke('task.read',{id});return t.parameters.sampling.stride===15&&t.parameters.sampling.seed===9;},id);
  const afterEdit=await page.evaluate(id=>window.studio.invoke('task.read',{id}),id);
