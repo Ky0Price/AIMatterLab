@@ -168,11 +168,16 @@ await __describe("existing-data-root", async () => {
 const test = __node_test;
 const setup=String.raw`import tempfile,sqlite3,sys,os,json
 from pathlib import Path
-assert os.name=='posix'
-with tempfile.TemporaryDirectory(prefix='aimatterlab-existing-root-',dir='/tmp') as temporary:
- root=Path(temporary).resolve();db=root/'worker.sqlite';mode=sys.argv[1];schemaMode=sys.argv[2]
+with tempfile.TemporaryDirectory(prefix='aimatterlab-existing-root-',dir='/tmp' if os.name=='posix' else None) as temporary:
+ base=Path(temporary).resolve();root=base/'root';root.mkdir();db=root/'worker.sqlite';mode=sys.argv[1];schemaMode=sys.argv[2]
+ windows=os.name=='nt'
+ # CPython/Windows st_uid is a fixed sentinel, not POSIX ownership evidence.
+ # Adapt only the absent API in this test process. WSL/POSIX uses actual uid.
+ if windows:
+  assert not hasattr(os,'getuid') and root.stat().st_uid==0
+  os.getuid=lambda:0
  assert root.stat().st_uid==os.getuid()
- fixtureDb=None
+ fixtureDb=None;linkKind=None;probeRoot=root;junction=None
  if mode!='missing':
   target=root/'target.sqlite' if mode=='symlink' else db
   fixtureDb=sqlite3.connect(target)
@@ -188,31 +193,45 @@ with tempfile.TemporaryDirectory(prefix='aimatterlab-existing-root-',dir='/tmp')
    fixtureDb.commit()
   if mode not in ('valid-wal','wal-only'):
    fixtureDb.close();fixtureDb=None
-  if mode=='symlink':db.symlink_to(target.name)
-  assert db.stat().st_uid==os.getuid()
- live_wal=root/'worker.sqlite-wal'
- if mode in ('valid-wal','wal-only'):
-  assert live_wal.stat().st_size>32 and (root/'worker.sqlite-shm').is_file()
- assert db.is_symlink()==(mode=='symlink')
- def snapshot():
-  return {p.name:(p.lstat().st_mode,p.lstat().st_uid,os.readlink(p) if p.is_symlink() else p.read_bytes()) for p in root.iterdir()}
- before=snapshot()
+  assert target.stat().st_uid==os.getuid()
  try:
-  sys.argv=['proof',str(root),schemaMode]
+  if mode=='symlink':
+   try:
+    db.symlink_to(target.name)
+    assert db.is_symlink() and db.resolve(strict=True)==target
+    linkKind='file-symlink'
+   except OSError as error:
+    if not windows or error.winerror!=1314:raise
+    # File symlink privilege is absent: a real root junction must also be refused.
+    import _winapi
+    target.rename(db);redirect=base/'redirected';_winapi.CreateJunction(str(root),str(redirect));junction=redirect
+    assert junction.resolve(strict=True)==root and (junction/db.name).samefile(db)
+    probeRoot=junction;linkKind='directory-junction'
+  live_wal=root/'worker.sqlite-wal'
+  if mode in ('valid-wal','wal-only'):
+   assert live_wal.stat().st_size>32 and (root/'worker.sqlite-shm').is_file()
+  def snapshot():
+   def entry(p):
+    info=p.lstat()
+    return (info.st_mode,info.st_uid,info.st_ino,info.st_size,info.st_mtime_ns,os.readlink(p) if p.is_symlink() else p.read_bytes())
+   return ({p.name:entry(p) for p in root.iterdir()},os.readlink(junction) if junction else None)
+  before=snapshot()
+  sys.argv=['proof',str(probeRoot),schemaMode]
   exec(PAYLOAD)
-  assert before==snapshot(),'Existing-root inspection wrote data'
-  print(json.dumps({'platform':sys.platform,'sqlite':sqlite3.sqlite_version,'ownerVerified':True,'isSymlink':db.is_symlink(),
-   'liveWal':live_wal.is_file(),'filesUnchanged':True}))
+  assert before==snapshot(),'Existing-root inspection changed DB, sidecars or redirect'
+  print(json.dumps({'platform':sys.platform,'sqlite':sqlite3.sqlite_version,'ownerCheck':'windows-uid-sentinel' if windows else 'posix-uid',
+   'linkKind':linkKind,'liveWal':live_wal.is_file(),'filesUnchanged':True,'files':sorted(before[0])}))
  finally:
   if fixtureDb is not None:fixtureDb.close()
+  if junction is not None:os.rmdir(junction)
 `;
 
 function checkExistingDatabase(t,mode,schemaMode,expectedStatus){
- const windows=process.platform==='win32';
- const distribution=process.env.STUDIO_TEST_WSL_DISTRIBUTION;
- if(windows)assert.match(distribution??'',/^[\w .-]{1,80}$/,'Set STUDIO_TEST_WSL_DISTRIBUTION to the explicitly selected test distribution');
- const command=windows?'wsl.exe':process.env.STUDIO_TEST_PYTHON||'python3';
- const prefix=windows?['-d',distribution,'--exec','python3']:[];
+ const windows=process.platform==='win32',distribution=process.env.STUDIO_TEST_WSL_DISTRIBUTION;
+ const wsl=windows&&distribution!==undefined;
+ if(wsl)assert.match(distribution,/^[\w .-]{1,80}$/,'Set STUDIO_TEST_WSL_DISTRIBUTION to an explicitly selected test distribution');
+ const command=wsl?'wsl.exe':process.env.STUDIO_TEST_PYTHON||(windows?'python':'python3');
+ const prefix=wsl?['-d',distribution,'--exec','python3']:[];
  const result=spawnSync(command,[...prefix,'-B','-',mode,schemaMode],{
   input:'PAYLOAD='+JSON.stringify(EXISTING_DATA_ROOT_READ)+'\n'+setup,encoding:'utf8',windowsHide:true,timeout:15000,maxBuffer:8192,
  });
@@ -222,12 +241,16 @@ function checkExistingDatabase(t,mode,schemaMode,expectedStatus){
  assert.equal(lines.length,2);
  const [receipt,evidence]=lines.map(line=>JSON.parse(line));
  assert.deepEqual(receipt,{status:expectedStatus});
- assert.equal(evidence.platform,windows?'linux':process.platform);
- assert.equal(evidence.ownerVerified,true);
- assert.equal(evidence.isSymlink,mode==='symlink');
- assert.equal(evidence.liveWal,['valid-wal','wal-only'].includes(mode));
+ assert.equal(evidence.platform,wsl?'linux':process.platform);
+ assert.equal(evidence.ownerCheck,windows&&!wsl?'windows-uid-sentinel':'posix-uid');
+ if(mode==='symlink'&&windows&&!wsl)assert(['file-symlink','directory-junction'].includes(evidence.linkKind));
+ else assert.equal(evidence.linkKind,mode==='symlink'?'file-symlink':null);
+ const wal=['valid-wal','wal-only'].includes(mode);
+ assert.equal(evidence.liveWal,wal);
+ assert.deepEqual(evidence.files,mode==='missing'?[]:wal?['worker.sqlite','worker.sqlite-shm','worker.sqlite-wal']:
+  evidence.linkKind==='file-symlink'?['target.sqlite','worker.sqlite']:['worker.sqlite']);
  assert.equal(evidence.filesUnchanged,true);
- t.diagnostic(JSON.stringify({mode,schemaMode,distribution:windows?distribution:null,receipt,evidence}));
+ t.diagnostic(JSON.stringify({mode,schemaMode,distribution:wsl?distribution:null,receipt,evidence}));
 }
 
 for(const mode of ['valid','valid-wal','wal-only','missing','wrong','symlink'])test('exact existing database preflight is read-only: '+mode,t=>{
