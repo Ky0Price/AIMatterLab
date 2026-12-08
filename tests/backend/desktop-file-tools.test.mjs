@@ -64,8 +64,11 @@ test('a junction to the outside is reviewed by physical target, and stale, priva
  valid=true;await assert.rejects(f.call(names.read,{path:'.ssh/config'}),/private/);
 });
 test('the source-start root is readable and explicitly read-only runtime files cannot be overwritten',async t=>{
- const root=fileURLToPath(new URL('../../',import.meta.url));
- const f=await setup(t,{workspace:()=>root,readOnlyRoots:()=>[path.join(root,'desktop')]});
+ // A source checkout may itself be under a protected .studio directory. Exercise the
+ // exact entry bytes in an isolated public source root, without relaxing that boundary.
+ const f=await setup(t,{readOnlyRoots:()=>[path.join(f.root,'desktop')]}),root=f.root;
+ await fs.mkdir(path.join(root,'desktop'));
+ await fs.copyFile(fileURLToPath(new URL('../../desktop/entry.mjs',import.meta.url)),path.join(root,'desktop','entry.mjs'));
  const listed=await f.call(names.list,{path:'.'});assert.equal(listed.workspace,await fs.realpath(root));
  assert(listed.entries.some(item=>item.name==='desktop'));
  assert.match((await f.call(names.read,{path:'desktop/entry.mjs'})).text,/electron/);
