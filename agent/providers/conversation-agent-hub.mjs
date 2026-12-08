@@ -306,7 +306,8 @@ export class ConversationAgentHub extends EventEmitter{
   const draft={request};entry.workflowDraftTurn=draft;
   return ()=>{if(entry.workflowDraftTurn===draft)entry.workflowDraftTurn=null;};
  }
- workflowDraftTurn({provider,threadId,sessionId}){
+ workflowDraftTurn({provider,threadId,sessionId,checkCurrent}){
+  if(checkCurrent?.()!==true)return null;
   const entry=this.entries.get(sessionId);
   return entry&&!entry.closed&&entry.provider===provider&&entry.threadId===threadId&&entry.turnOrigin==='human'&&entry.turnId&&entry.turnId!==entry.interruptingTurn?entry.workflowDraftTurn:null;
  }

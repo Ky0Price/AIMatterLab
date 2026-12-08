@@ -47,12 +47,12 @@ export function createConversationDraftTool({records, assertScope, workflowDraft
   const starting = new Map();
   return {
     chatTool(scope){
-      return scope.sessionId&&!scope.taskId?[chatWorkflowDraftTool]:[];
+      return scope.sessionId&&!scope.taskId&&!scope.isSubagent?[chatWorkflowDraftTool]:[];
     },
     open(args,scope){
       try{
         const turn=workflowDraftTurn(scope);
-        if(!scope.threadId||scope.taskId||!scope.sessionId||!scopeCurrent(scope)||!turn)
+        if(scope.isSubagent||!scope.threadId||scope.taskId||!scope.sessionId||!scopeCurrent(scope)||!turn)
           throw Error('An active human conversation turn is required to save a calculation workflow');
         const value=checkedDraft(args,chatDraftSchema,workflowDraftToolName);
         const {task,created}=records.startConversationDraft(scope.provider,scope.threadId,value,turn.request);

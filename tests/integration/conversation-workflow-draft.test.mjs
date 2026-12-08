@@ -42,6 +42,7 @@ test('first workflow save is atomic, drops deployment fields, and admits only th
  await assert.rejects(save(f,{...draft,task_id:'foreign'}));
  await assert.rejects(save(f,{...draft,steps:[]}));
  await assert.rejects(save(f,draft,{...f.scope,projectId:'unrelated'}),/active human conversation/);
+ await assert.rejects(save(f,draft,{...f.scope,isSubagent:true}),/active human conversation/);
  f.fail(true);await assert.rejects(save(f),/injected write failure/);f.fail(false);
  assert.equal(ownerRecord(f).taskId,null);assert.equal(ownerRecord(f).planningMode,undefined);
  assert.deepEqual(f.records.tasks(),[]);assert.deepEqual(f.events,[]);

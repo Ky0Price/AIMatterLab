@@ -60,7 +60,7 @@ function fixture({terminalGateway,catalogPort}={}){
   catalog.put('agent-task',taskId,{id:taskId,provider,threadId,projectId});
  }
  const records={deleted:()=>false,conversation:(provider,id)=>catalog.get('conversation',provider+':'+id),bound:(provider,id)=>catalog.get('agent-task',records.conversation(provider,id)?.taskId),read:id=>catalog.get('agent-task',id),failedTurn:()=>{},prepareTurnState(_provider,value){const {planningMode,reviewMode,studioTaskId,...params}=value;return {params,interaction:{planningMode,reviewMode,workflow:{private:'unverified workflow metadata'}}};}};
- const context=createParallelAgentWorkflowContext({records,selectedProvider:()=>agents.foregroundProvider});
+ const context=createParallelAgentWorkflowContext({records,selectedProvider:()=>agents.foregroundProvider,activeDraftTurn:scope=>agents.workflowDraftTurn(scope)});
  const worker=new WorkerClient();
  const routing=createAgentResourceRouting({worker,terminal:()=>terminalGateway,managed:()=>({}),agents:()=>agents});
  const scopes=new McpProviderScopes(),base={url:'http://127.0.0.1:41411',tokens:{mcp:'test-root-bearer'}};scopes.bind(base);
@@ -97,6 +97,25 @@ function productionRequests(f,{acquire=async()=>{},recordUserTurn=()=>{},getAtta
   skillGuidanceScope:()=>({}),emit:(_channel,event)=>f.events.push(event)
  })});
 }
+
+test('production requests admit draft saving only in the live original human turn',async t=>{
+ const f=fixture();t.after(()=>f.agents.close());
+ const owner=f.records.conversation('codex','alpha');
+ f.catalog.put('conversation',owner.id,{...owner,taskId:null});
+ const bridge=await f.activate('codex','alpha'),request=productionRequests(f);
+ const beta=await f.activate('codex','beta');
+ const alphaScope=()=>f.agents.captureToolScope(f.lease('codex',bridge));
+ const betaScope=()=>f.agents.captureToolScope(f.lease('codex',beta));
+ const text='Consolidate what we agreed on; leave the final setting open.';
+ const send=options=>request({provider:'codex',method:'turn/start',params:{threadId:'alpha',input:[{type:'text',text}]}},options);
+ const before=alphaScope();assert.equal(f.agents.workflowDraftTurn(before),null);
+ await f.select('codex','alpha');await send();
+ const live=alphaScope();assert.equal(before.checkCurrent(),false);assert.equal(f.agents.workflowDraftTurn(before),null);
+ assert.equal(f.agents.workflowDraftTurn(live).request,text);
+ assert.equal(f.agents.workflowDraftTurn(betaScope()),null);
+ await f.select('codex','beta');assert.equal(f.agents.workflowDraftTurn(live).request,text);
+ bridge.finish('alpha');assert.equal(f.agents.workflowDraftTurn(live),null);
+});
 
 test('the real request factory uses the original main session and tool lease for a background queued reply',async t=>{
  const f=fixture(),userTurns=[];
