@@ -141,6 +141,8 @@ const english:Record<string,string> = {
  '本地 WSL 作业服务已移除。已保存的历史仍可查看；不会切换连接或重新提交。':'Local WSL job services have been retired. Saved history remains available. No connection will be switched and no job will be resubmitted.',
  '此草稿缺少已核对的原作业服务。已保存的参数与文件记录仍可查看；不会关联到其他连接。':'The original service for this draft is unverified. Saved parameters and file references remain available; the draft will not be linked to a different connection.',
  '原作业记录':'Original job records',
+ '不能在草稿中更改所选引擎、会话项目或请求标识。':'The selected engine, conversation project and request ID cannot be changed in this draft.',
+ '请先打开此草稿所属的会话。':'Open the conversation that owns this draft first.',
  '原作业服务（历史）':'Original job service (historical)',
  '原作业服务已登记输入':'Inputs registered with the original job service',
  '作业服务算力用途':'Job-service compute purpose',

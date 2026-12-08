@@ -15,9 +15,10 @@ test('manual workspace and native draft use the original chat and worker across 
  const current={context:scope,revision:1};
  const data=new Map(),catalog={put:(k,id,v)=>data.set(k+id,v),get:(k,id)=>data.get(k+id)};
  const records={conversation:()=>scope,bound:()=>null,deleted:()=>false};
- const binding={distribution:'fixture',root:'/worker'},health={root:'/worker',name:'gpu-sampling-studio'};
- const settings=()=>({distribution:'fixture',workerRoot:'/worker',workerPort:8767}),calls=[];
- const worker={identity:binding,connection:{health},connectionTarget:{port:8767},connectionEpoch:1,
+ const binding={kind:'ssh',version:3,connectionId:'original-login',profileId:'saved-host',profileVersion:1,hostIdentity:{hostname:'fixture',uid:1000,machineId:'machine-one'},root:'/worker',runtime:'/runtime',runtimeId:'runtime-one'};
+ const health={root:binding.root,runtime:binding.runtime,runtimeId:binding.runtimeId,hostIdentity:binding.hostIdentity,ssh_service:true,name:'gpu-sampling-studio'};
+ const settings=()=>({}),calls=[];
+ const worker={identity:binding,connection:{health,transport:'ssh-connection'},connectionTarget:{kind:'ssh',version:3,connectionId:binding.connectionId},connectionEpoch:1,
   async request(method,route,args){
    calls.push({method,route,args});
    if(route==='/api/health')return health;
@@ -38,8 +39,10 @@ test('manual workspace and native draft use the original chat and worker across 
  assert.match(run.project_id,/^workflow-scope-/);
  assert.equal(run.inputs['check.py'],conversationInputRoot(scope,binding.root)+'/check.py');
  assert(!calls.some(entry=>entry.route.endsWith('/submit')));
- worker.restore=async(target,{current})=>{assert(current());assert.deepEqual(target,settings());return {status:'connected'};};
- assert.equal((await restoreConversationWorker({records,catalog,worker,settings,selection:()=>scope},ref)).status,'connected');
+ worker.restore=async()=>assert.fail('Reopening must not start or replace a service');
+ const previous=calls.length,seen=await restoreConversationWorker({records,catalog,worker,settings,selection:()=>scope},ref);
+ assert.equal(seen.status,'connected');assert.equal(seen.connectionId,binding.connectionId);assert.equal(seen.sourceKind,'ssh');
+ assert.deepEqual(calls.slice(previous).map(({method,route})=>[method,route]),[['GET','/api/health']]);
  scope.threadId='two';
  await assert.rejects(files.ensure(ref),/所属的会话/);
  assert.equal((await restoreConversationWorker({records,catalog,worker,settings,selection:()=>scope},{conversationId:'codex:two'})).reason,'conversation_service_unbound');
