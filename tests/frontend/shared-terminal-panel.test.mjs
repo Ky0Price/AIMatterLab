@@ -429,16 +429,23 @@ test('closing the current dock terminal selects its neighbor and a failed close 
   method==='sharedTerminal.close'&&!confirmClose?{closed:false}:standard(method,data)});
  try{
   h.sessions.set('retired',session('retired'));h.sessions.set('a',{...session('a'),kind:'ssh'});h.sessions.set('b',{...session('b'),kind:'ssh'});await h.flush();
-  assert(surface.tabs.some(tab=>tab.key===terminalTabs.sharedTerminalKey('retired')),'keep existing local history');
-  surface.select(terminalTabs.sharedTerminalKey('a'));await h.flush();assert.equal(surface.selected,terminalTabs.sharedTerminalKey('a'));
-  h.click('关闭当前 SSH 终端');await h.flush();assert.equal(surface.selected,terminalTabs.sharedTerminalKey('a'));assert.equal(surface.tabs.length,3);
-  confirmClose=true;h.click('关闭当前 SSH 终端');await h.flush();assert.equal(surface.selected,terminalTabs.sharedTerminalKey('b'));
-  assert.deepEqual(surface.tabs.map(tab=>tab.key),['retired','b'].map(terminalTabs.sharedTerminalKey));assert(h.sessions.has('b'));
-  h.click('关闭当前 SSH 终端');await h.flush();assert.equal(surface.selected,terminalTabs.sharedTerminalKey('retired'));
-  assert(h.sessions.has('retired'),'closing SSH must not delete a local entry');
-  h.click('关闭终端');await h.flush();assert.equal(surface.selected,undefined);assert.equal(surface.tabs.length,0);
+  const keys=()=>surface.tabs.map(tab=>tab.key);
+  const select=id=>surface.select(terminalTabs.sharedTerminalKey(id));
+  assert.deepEqual(keys(),['a','b'].map(terminalTabs.sharedTerminalKey),'the desktop dock lists only SSH');
+  select('retired');await h.flush();assert.equal(surface.selected,undefined);assert.equal(h.views.length,0);
+  select('a');await h.flush();assert.equal(surface.selected,terminalTabs.sharedTerminalKey('a'));
+  h.click('关闭当前 SSH 终端');await h.flush();
+  assert.equal(surface.selected,terminalTabs.sharedTerminalKey('a'));
+  assert.deepEqual(keys(),['a','b'].map(terminalTabs.sharedTerminalKey));assert(h.sessions.has('a'));
+  confirmClose=true;h.click('关闭当前 SSH 终端');await h.flush();
+  assert.equal(surface.selected,terminalTabs.sharedTerminalKey('b'));
+  assert.deepEqual(keys(),[terminalTabs.sharedTerminalKey('b')]);assert(h.sessions.has('b'));
+  h.click('关闭当前 SSH 终端');await h.flush();
+  assert.equal(surface.selected,undefined);assert.deepEqual(keys(),[]);
   assert(h.find(node=>node.props?.['data-testid']==='terminal-empty'));
-  assert(!h.calls.some(call=>call.method==='sharedTerminal.open'));
+  assert(h.sessions.has('retired'),'closing SSH must not delete local history');
+  assert.deepEqual(h.calls.filter(call=>call.method==='sharedTerminal.close').map(call=>call.data.sessionId),['a','a','b']);
+  assert(!h.calls.some(call=>call.data?.sessionId==='retired'||call.method==='sharedTerminal.open'));
  }finally{h.unmount();}
 });
 
