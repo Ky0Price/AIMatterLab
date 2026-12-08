@@ -109,9 +109,9 @@ export async function frontendOriginalWorkerUpdateCases({check,out}){
  });
 
  await check('worker-upgrade-experience-retired-binding-does-not-offer-local-update',async page=>{
-  await mount(page,{transport:'wsl'});
+  await mount(page,{transport:'wsl',section:'agent-task:original-update-task'});
   const pageState=page.getByTestId('workflow-offline');await pageState.getByText(/本地 WSL 作业服务已移除/).waitFor();
-  assert.equal(await button(pageState,'按原来源更新作业服务').count(),0);
+  assert.equal(await pageState.getByRole('button').count(),0,'retired sources offer neither a reconnect nor an update');
   assert.equal(await page.getByTestId('compute-connection-guide').count(),0);
   const rows=await requests(page);assertNoWrites(rows);assert(!rows.some(row=>row.method==='compute.connection.plan'));
  });

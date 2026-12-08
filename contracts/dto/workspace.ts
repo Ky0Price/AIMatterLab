@@ -5,7 +5,7 @@ export interface Workflow {id:string;project_id:string;name:string;steps:unknown
 
 /** Observation of the selected draft's original project; never an execution grant. */
 export interface DraftProjectStatus {
- access:'authorized'|'authoring_only'|'not_granted'|'project_missing'|'service_unavailable';
+ access:'authorized'|'authoring_only'|'not_granted'|'project_missing'|'service_unavailable'|'local_compute_retired';
  differentConnection?:boolean;
  targets?:{id:string;name:string;authoringOnly:boolean}[];
  epoch?:number;revision?:number;

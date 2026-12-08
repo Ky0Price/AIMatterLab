@@ -22,6 +22,7 @@ const projectMessage:Record<string,string>={
  authoring_only:'此项目可用于编辑草稿。提交作业需满足当前执行目标的授权。',
  not_granted:'当前服务找到了项目，但项目未获当前计算目标的权限。',
  service_unavailable:'暂时无法读取当前作业服务的项目状态。',
+ local_compute_retired:'本地 WSL 作业服务已移除。已保存的历史仍可查看；不会切换连接或重新提交。',
 };
 export default function WorkspacePanel({task,worker,busy,onRefresh,onError,toolWorkflowFocus,onFrozenGroup,projectSource,onRecovered}:{task:any;worker:boolean;busy:boolean;onRefresh:()=>void|Promise<void>;onError:(e:unknown)=>void;toolWorkflowFocus?:ToolWorkflowFocus;onFrozenGroup?:(group:FrozenGroupView|null)=>void;projectSource?:string;onRecovered?:()=>void|Promise<void>}){
  const toast=useToast();
@@ -71,7 +72,7 @@ export default function WorkspacePanel({task,worker,busy,onRefresh,onError,toolW
  useEffect(()=>{setMode(task.workspace?.asset_mode||'copy');},[task.workspace?.id]);
  async function act(method:string,value:any={}){if(busy||saving)return;setSaving(true);try{await invoke(method,{taskId:task.id,...value});setCreating(false);setSource('');await onRefresh();}catch(error){onError(error);}finally{setSaving(false);}}
  const facts=workspacePresentation(task);
- const disabled=busy||saving||!worker||observation?.access==='project_missing',pending=task.workspaceChoice==='pending',remote=task.workspace?.workerBinding?.kind==='ssh';
+ const disabled=busy||saving||!worker||observation?.access==='local_compute_retired'||observation?.access==='project_missing',pending=task.workspaceChoice==='pending',remote=task.workspace?.workerBinding?.kind==='ssh';
  const refreshList=()=>{requestedRefresh.current={scope,revision:refresh+1};setRefresh(value=>value+1);};
  const copies=(task.authoring?.imports||[]).filter((file:any)=>file.status==='passed'&&file.mode==='copy'&&typeof file.source==='string'&&typeof file.path==='string'&&/^[a-f0-9]{64}$/.test(file.sha256));
  const recovery=<>
