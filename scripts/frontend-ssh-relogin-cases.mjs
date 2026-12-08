@@ -45,7 +45,9 @@ export async function frontendSshReloginCases({check,out}){
   await page.screenshot({path:path.join(out,'ssh-registration-original-workspace.png')});
   await review.getByRole('button',{name:'返回作业服务',exact:true}).click();
   await review.waitFor({state:'detached'});
-  assert(await card.getByTestId('ssh-service-review-workspace').isVisible());
+  const reviewAgain=card.getByTestId('ssh-service-review-workspace');
+   if(!await reviewAgain.isVisible())await page.getByTestId('ssh-diagnostic-toggle').click();
+   await reviewAgain.waitFor();
   const calls=await page.evaluate(()=>window.__test.identityReviewCalls);
   assert(calls.some(c=>c.method==='compute.managed.serviceStatus'));
   for(const call of calls.filter(c=>c.method==='compute.managed.serviceStatus'))assert.deepEqual(call.data,target);

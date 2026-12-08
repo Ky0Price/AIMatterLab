@@ -1,4 +1,51 @@
 @layer features {
+  .terminal-deck, .terminal-content, .terminal-view {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .terminal-view[hidden], .shared-terminal-host[hidden] {
+    display: none;
+  }
+
+  .terminal-session-tabs {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--space-2);
+    overflow-x: auto;
+    padding: var(--space-1) var(--space-3);
+    border-top: 1px solid var(--line);
+    background: var(--sidebar);
+  }
+
+  .terminal-session-tabs button {
+    flex: 0 0 auto;
+    max-inline-size: min(22rem, 80%);
+    min-block-size: 30px;
+    padding: var(--space-1) var(--space-3);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    border-block-start: 2px solid transparent;
+    color: var(--muted);
+  }
+
+  .terminal-session-tabs button[data-control="tab"][aria-selected="true"] {
+    border-block-start-color: var(--accent);
+    background: var(--accent-bg);
+    color: var(--text);
+  }
+
+  .shared-terminal-buffer {
+    height: 100%;
+    min-width: 0;
+  }
+
   .shared-terminal-panel {
     display: flex;
     flex-direction: column;
@@ -20,12 +67,6 @@
     border-bottom: 1px solid var(--line);
     color: var(--text);
     flex-shrink: 0;
-  }
-
-  .shared-terminal-toolbar select {
-    max-width: 340px;
-    padding: var(--space-2) var(--space-3);
-    flex: 1;
   }
 
   .shared-terminal-toolbar .button {
@@ -133,11 +174,6 @@
   @media(max-width:650px) {
     .shared-terminal-toolbar {
       flex-wrap: wrap;
-    }
-
-    .shared-terminal-toolbar select {
-      max-width: none;
-      min-width: 140px;
     }
 
     .shared-terminal-owner {
@@ -257,11 +293,6 @@
     padding: var(--space-2) var(--space-3);
   }
 
-  .shared-terminal-toolbar select {
-    min-width: 0;
-    text-overflow: ellipsis;
-  }
-
   .shared-terminal-menu > div {
     width: max-content;
     max-width: min(335px,calc(100cqw - 16px));
@@ -322,12 +353,6 @@
   @container shared-terminal (max-width:540px) {
     .shared-terminal-panel:not(.ssh-connection-panel) .shared-terminal-toolbar {
       flex-wrap: wrap;
-    }
-
-    .shared-terminal-toolbar select {
-      flex: 1 1 150px;
-      width: 100%;
-      max-width: none;
     }
 
     .shared-terminal-owner {
@@ -630,34 +655,6 @@
     max-width: 100%;
     height: 8px;
     accent-color: var(--accent);
-  }
-
-  .ssh-shell-tabs {
-    display: flex;
-    flex: none;
-    gap: var(--space-2);
-    max-width: 100%;
-    padding: var(--space-2) var(--space-3);
-    overflow-x: auto;
-    background: var(--sidebar);
-    border-bottom: 1px solid var(--line);
-  }
-
-  .ssh-shell-tabs .button {
-    white-space: nowrap;
-    padding: var(--space-1) var(--space-3);
-    font-size: inherit;
-    border-radius: 0;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    background: transparent;
-    color: var(--muted);
-  }
-
-  .ssh-shell-tabs [aria-pressed="true"] {
-    border-bottom-color: var(--accent);
-    background: var(--accent-bg);
-    color: var(--accent);
   }
 
   @container (max-width: 540px) {

@@ -1,0 +1,10 @@
+import type {SharedTerminalSession,SshConnectionState} from '../../../contracts/dto/compute';
+export function sharedTerminalKey(sessionId:string):string;
+export function managedTerminalKey(connectionId:string,lane:'auth'|'shell'|'connection',sessionId?:string):string;
+export function orderTerminalKeys(current:readonly string[],keys:Iterable<string>):string[];
+export function nextTerminalKey(keys:readonly string[],current:string):string|undefined;
+export function standaloneTerminal(session:SharedTerminalSession):boolean;
+export function hasAuthTerminal(connection:SshConnectionState):boolean;
+export function connectionHasTerminal(connection:SshConnectionState):boolean;
+export function shellForConnection(shell:{connectionId?:string;resource?:{kind:string;connectionId?:string;profileId?:string;profileVersion?:number}},connection:SshConnectionState):boolean;
+export function shellInScope(shell:{conversationTerminal?:boolean;currentConversation?:boolean}):boolean;
