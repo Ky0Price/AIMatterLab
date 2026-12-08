@@ -109,6 +109,7 @@ const movedOperations = {
  'chat.restore-worker': [['chat.options.open', '恢复原作业服务']],
  'compute.bind-draft': [['work.task', '连接并关联此草稿']],
  'run.command-local-record': [['app.commands', '匹配的本地运行']],
+ 'run.create-native-draft': [['app.raw', '创建输入快照与草稿']],
  'terminal.attach': [['term.shared.empty', '选择底部终端标签']],
 };
 
@@ -124,6 +125,16 @@ test('changed workbench operations resolve under their original IDs at their cur
  for (const id of ['compute.profile-save-wsl', 'compute.profile-connect-wsl', 'compute.profile-import-ssh']) {
   assert.equal(lookup({operation_id:`0.3.6@${id}`}).status, 'no_match', id);
  }
+});
+
+test('native draft guidance exposes engine-specific entries but no global draft creation', () => {
+ const entries = manifest.states.filter(state => state.id !== 'app.raw').flatMap(state =>
+  state.actions.filter(action => action.to === 'app.raw').map(action => [state.id, action.label]));
+ assert.deepEqual([...new Set(entries.map(([id]) => id))].sort(), ['app.tool.detail', 'work.training']);
+ for (const label of ['数据集生成', '模型训练', '独立评估', '哈密顿量重构', '能带与 DOS']) {
+  assert(entries.some(([id, button]) => id === 'app.tool.detail' && button === label), label);
+ }
+ assert.equal(manifest.states.find(state => state.id === 'chat.composer.draft')?.label, '对话草稿与生成计算流程');
 });
 
 test('lookup is bounded and accepts only text, a reference and a result limit', () => {

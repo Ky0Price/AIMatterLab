@@ -310,27 +310,61 @@ export function reviseShell(graph) {
   }
   for (const c of home.edges.find(e => e.button === '已保存计划行').cases) c.src = at('className="saved-plans"');
 
-  // Native run creation is no longer offered by the workspace, tool cards,
-  // or training page. Tool details still expose capabilities and task links.
-  retire('app.raw');
+  // Engine-specific draft preparation survives; global creation does not.
+  const raw = state('app.raw'), rawDirty = 'app.rawDirty', rawStale = 'app.rawStale';
+  for (const owner of graph.states) if (!['app.raw','app.tool.detail','work.training'].includes(owner.id)) {
+    owner.edges = owner.edges.filter(edge=>edge.to!==raw.id);
+  }
   const toolPage = marker => anchor('frontend/features/workflows/Workflows.tsx', marker);
   const toolDetails = state('app.tool.detail');
-  const toolActions = '固定工具、打开关联任务或已接入的功能；有引擎列表时可展开查看，不会从此处创建计算。';
+  const toolActions = '固定工具、打开关联任务或已接入的功能；有已接入引擎的工具可准备该引擎的高级草稿，不会提交作业。';
   Object.assign(toolDetails, {can: toolActions, src: toolPage('className="page tool-page"')});
-  for (const variant of toolDetails.variants) variant.can = toolActions;
+  for (const variant of toolDetails.variants) variant.can = variant.id === 'app.tool.hamiltonian'
+    ? '打开 HotHam 的数据集生成、模型训练、独立评估、哈密顿量重构或能带与 DOS 草稿；打开本身不准备快照。' : toolActions;
+  const draftReady = '作业服务已连接、会话和页面仍匹配，且无选择操作在途。';
+  const opensDraft = '仅打开已选引擎的高级草稿；会话项目及请求标识保持不变。';
   for (const edge of toolDetails.edges) for (const c of edge.cases) {
     if (edge.button === '固定到常用工具') c.src = toolPage('data-testid="pin-tool"');
     else if (edge.button === '打开已接入功能') c.src = toolPage('onClick={()=>onNavigate(tool.page)}');
     else if (edge.to === 'work.workflow') c.src = toolPage('className="tool-task-links"');
+    else if (edge.to === raw.id) Object.assign(c, {
+      src: toolPage(c.fromVariant === 'app.tool.hamiltonian' ? "id==='hamiltonian'?<div" : 'className="tool-direct"'),
+      when: (c.fromVariant === 'app.tool.hamiltonian' ? '当前 HotHam 动作可用。' : '已展开高级引擎列表且所选引擎可用。') + draftReady,
+      gain: opensDraft, otherSources: [at('function openToolDraft(')],
+    });
   }
-  const toolEngines = toolPage('className="tool-engine-list"');
-  for (const tool of ['md','training','hamiltonian','pygas']) {
+  for (const tool of ['md','training','pygas']) {
     const id = 'app.tool.' + tool;
-    link(toolDetails, id, toolDetails.id, id, '已接入引擎', 'input', '此工具有引擎列表。', '在原详情展开或收起引擎名称；不会创建作业。', toolEngines);
+    link(toolDetails, id, toolDetails.id, id, '直接准备引擎输入（高级）', 'input', '此工具有已接入的引擎。',
+      '展开或收起具体引擎按钮；只展开不会准备草稿。', toolPage('className="tool-direct"'));
   }
   const training = state('work.training');
-  revise(training, {src: at('className="page training-page"'), see: '已有训练运行和对话操作提示。',
-    can: '打开已有训练记录；要准备训练、评估或导出，可在对话中说明数据、模型和目标。'});
+  training.edges = training.edges.filter(e=>e.to!==raw.id);
+  const trainingEngine = at('onClick={()=>openToolDraft(engine)}');
+  for (const [button, engines] of [['训练','NEP 或 HotPP 训练'], ['独立测试','NEP 或 HotPP 评估'], ['导出','HotPP 导出']]) {
+    link(training, training.id, raw.id, raw.id, button, 'nav', engines + '入口可用。' + draftReady, opensDraft, trainingEngine);
+  }
+  revise(training, {src: at('className="page training-page"'), see: '已有训练运行、对话提示和 NEP / HotPP 的引擎草稿按钮。',
+    can: '打开已有记录，或选具体引擎准备训练、独立测试和适用的导出；准备草稿不提交作业。'});
+  const draftModal = at('data-testid="tool-native-draft"'), draftJson = at('value={runJson}'), applyJson = at('function applyRunJson(');
+  const draftConfirm = at('data-testid="confirm-native-draft"'), draftCurrent = at('function nativeDraftIsCurrent(');
+  revise(raw, {src:draftModal, see:'选定且锁定的引擎、名称、环境、GPU、时长及 JSON 输入。',
+    can:'编辑允许的字段；没有未应用的修改时可明确确认，生成仅供核对的输入快照与草稿。'});
+  revise(raw, {src:draftJson, see:'JSON 有未应用的更改；不合法或改变原引擎、项目、请求标识时显示错误。',
+    can:'修正或应用 JSON；不会因编辑或应用而发送准备请求。'}, rawDirty);
+  raw.variants.push({id:rawStale,label:'高级草稿 · 原范围变化',src:draftCurrent,
+    see:'原会话、作业服务或页面已变化，准备按钮不可用。',can:'关闭并从具体引擎入口重新打开，不跨会话转移旧草稿。'});
+  for (const edge of raw.edges) for (const c of edge.cases) {
+    if(edge.button==='编辑完整任务描述') Object.assign(c,{src:draftJson,when:'草稿可编辑且没有请求在途。',gain:'保留输入更改，等待应用；禁用创建快照。'});
+    else if(edge.button==='应用 JSON') Object.assign(c,{src:applyJson,when:c.toVariant===raw.id?'JSON 是对象，且引擎、会话项目和请求标识不变。':'JSON 无效或更改了固定的引擎、会话项目或请求标识。'});
+    else if(edge.button==='创建输入快照与草稿') Object.assign(c,{src:draftConfirm,when:'用户明确确认；JSON 已应用，原会话、页面和作业服务仍匹配，且没有重复请求在途。',gain:'只准备授权输入的快照与草稿；成功后打开同一记录供审阅，不验证或提交计算。'});
+    else if(edge.button==='关闭 / Esc') c.src=at('onClose={closeToolDraft}');
+  }
+  link(raw, raw.id, raw.id, raw.id, '创建输入快照与草稿', 'action', '原范围仍匹配，但准备请求返回失败。',
+    '保留模态和原草稿输入，显示同一操作编号；不重提作业。', at('async function prepareNativeDraft('));
+  for (const from of [raw.id, rawDirty]) link(raw, from, raw.id, rawStale, '原范围变化', 'auto',
+    '原会话、页面或作业服务范围失效。', '停用准备，不将迟到回执应用到不同会话。', draftCurrent);
+  link(raw, rawStale, 'app.return', 'app.return', '关闭 / Esc', 'close', '无请求在途。', '关闭模态；可从引擎入口重新打开。', at('onClose={closeToolDraft}'));
   for (const c of training.edges.find(e => e.to === 'work.run').cases) c.src = at('<RunTable items={trainingRuns}');
   for (const c of training.edges.find(e => e.to === 'work.review').cases) c.src = at('<RunTable items={trainingRuns}');
 

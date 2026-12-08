@@ -234,6 +234,10 @@
     {"from":"app.commands","kind":"nav","button":"匹配的本地运行","to":"work.run"},
     {"from":"app.commands","kind":"nav","button":"匹配的本地运行","to":"work.review"}
   ],
+  "run.create-native-draft": [
+    {"from":"app.raw","kind":"action","button":"创建输入快照与草稿","to":"work.review"},
+    {"from":"app.raw","kind":"action","button":"创建输入快照与草稿","to":"app.raw"}
+  ],
   "run.open-cluster-record": [
     {"from":"app.runs","kind":"nav","button":"集群运行条目","to":"ops.clusterRun"},
     {"from":"app.home","kind":"nav","button":"最近集群作业行","to":"ops.clusterRun"}

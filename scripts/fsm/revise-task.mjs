@@ -110,7 +110,7 @@ export function reviseTask(graph) {
   link('chat.options.open','term.main','action','恢复原作业服务','已选活动 SSH 终端匹配原流程的档案和版本。','展开原连接的终端以供核对，不切换到其他连接。',restoreWorker);
   link('chat.options.open','chat.options.open','action','恢复原作业服务','原服务为已退役的本地服务，或历史来源不可核对。','保留原会话并提示来源不可接入，不启动服务。',restoreWorker);
   const generationControl=agent('data-testid="agent-planning-mode"');
-  revise(draft,{see:'当前对话的草稿与「生成计算流程」开关。新对话默认关闭。',can:'继续普通对话、请助手整理讨论，或手动开启流程生成。',src:generationControl});
+  revise(draft,{label:'对话草稿与生成计算流程',see:'当前对话的草稿与「生成计算流程」开关。新对话默认关闭。',can:'继续普通对话、请助手整理讨论，或手动开启流程生成。',src:generationControl});
   revise('chat.composer.planning',{label:'生成计算流程已开启',see:'同一对话内已开启流程草稿的生成或编辑。',can:'发送补充信息或关闭生成。创建草稿不等于批准计算、部署或提交。',src:generationControl});
   const notice=anchor('frontend/features/diagnostics/DiagnosticNotice.tsx','data-testid="diagnostic-repair"');
   const staged=agent('data-testid="composer-diagnostic-tag"');

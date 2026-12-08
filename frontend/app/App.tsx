@@ -909,8 +909,8 @@ export function App(){
   nativeDraftFlight.current=owner;setNativeDraftSaving(true);
   try{
    const run=await invoke<Run>('conversation.run.prepare',{conversationId:owner.conversationId,spec:runDraft} satisfies StudioRequest<'conversation.run.prepare'>);
-   if(nativeDraftIsCurrent(owner)){nativeDraftOwner.current=null;setModal('');void openTask(run.id,'run.create-native-draft' as OperationId);}
-  }catch(error){if(nativeDraftIsCurrent(owner))operationFailed('run.create-native-draft' as OperationId,error);}
+   if(nativeDraftIsCurrent(owner)){nativeDraftOwner.current=null;setModal('');void openTask(run.id,'run.create-native-draft');}
+  }catch(error){if(nativeDraftIsCurrent(owner))operationFailed('run.create-native-draft',error);}
   finally{if(nativeDraftFlight.current===owner){nativeDraftFlight.current=null;if(mounted.current)setNativeDraftSaving(false);}}
  }
  const nativeDraftStale=modal==='run'&&(!nativeDraftOwner.current||!nativeDraftIsCurrent(nativeDraftOwner.current));
