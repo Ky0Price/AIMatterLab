@@ -124,5 +124,16 @@ for(const stage of ['validate','submit'])test('Local engine '+stage+' failures k
  assert(f.requests.every(x=>x.route.startsWith('/api/run/')));
 });
 
-test('actual deployment draft and confirmed save preserve real transport port for later restore after defaults change',async()=>{const f=fixture();f.worker.connectionTarget={port:9012};const draft=saveDeploymentDraft(f.records,f.worker,{taskId:f.task.id,value:config,expectedRevision:0,mutationId:'port-preserve-1'});assert.equal(draft.deploymentDraft.workerBinding.port,9012);saveDeployment(f.records,{taskId:f.task.id,value:{...config,projectId:'project'}},undefined,f.worker);const saved=f.records.read(f.task.id);assert.equal(saved.deployment.workerBinding.port,9012);assert.equal(taskWorkerTarget(saved,{distribution:'Other',workerRoot:'/other',workerPort:9999},{}).workerPort,9012);let target;const worker={restore:async value=>{target=value;return {status:'connected'};}};const result=await restoreTaskWorker({records:f.records,worker,settings:()=>({distribution:'Other',workerRoot:'/other',workerPort:9999}),selection:()=>({taskId:saved.id,provider:saved.provider,threadId:saved.threadId})},{taskId:saved.id});assert.equal(result.status,'connected');assert.equal(target.workerPort,9012);assert.equal(target.workerRoot,'/worker');assert.equal(f.calls.length,0);});
+test('saved historical deployment retains its exact port without dispatching a local restore',async()=>{
+ const f=fixture();f.worker.connectionTarget={port:9012};
+ const draft=saveDeploymentDraft(f.records,f.worker,{taskId:f.task.id,value:config,expectedRevision:0,mutationId:'port-preserve-1'});
+ assert.equal(draft.deploymentDraft.workerBinding.port,9012);
+ saveDeployment(f.records,{taskId:f.task.id,value:{...config,projectId:'project'}},undefined,f.worker);
+ const saved=f.records.read(f.task.id),settings={distribution:'Other',workerRoot:'/other',workerPort:9999};
+ assert.equal(saved.deployment.workerBinding.port,9012);assert.equal(taskWorkerTarget(saved,settings,{}).workerPort,9012);
+ const worker={restore:async()=>assert.fail('retired local restore')};
+ const result=await restoreTaskWorker({records:f.records,worker,settings:()=>settings,selection:()=>({taskId:saved.id,provider:saved.provider,threadId:saved.threadId})},{taskId:saved.id});
+ assert.equal(result.reason,'local_compute_retired');assert.deepEqual(f.records.read(f.task.id),saved);assert.equal(f.calls.length,0);
+});
+
 test('deployment binding rejects invalid actual port instead of saving default or erasing source',()=>{for(const port of [0,'9012',null,65536]){const f=fixture();f.worker.connectionTarget={port};assert.throws(()=>saveDeploymentDraft(f.records,f.worker,{taskId:f.task.id,value:config,expectedRevision:0,mutationId:'invalid-port'}),/端口/);assert.equal(f.records.read(f.task.id).deploymentDraft,undefined);}});
