@@ -164,7 +164,7 @@ export async function frontendChatEvidenceCases({check,out}){
   try{
    await page.locator('.conversation-item.selected-conversation').filter({hasText:fixture.a.name}).waitFor();
    const opener=page.getByRole('button',{name:'打开源码',exact:true});
-   if(!await opener.isVisible())await page.getByTestId('toggle-bottom-panel').click();
+   await page.keyboard.press('Control+k');await page.getByTestId('workspace-command-search').fill('打开源码');
    await opener.click();
    const editor=page.locator('.editor-workspace .monaco-editor').first();await editor.click();
    await page.keyboard.press('Control+End');await page.keyboard.type(' pending fixture edit');
@@ -180,7 +180,7 @@ export async function frontendChatEvidenceCases({check,out}){
   try{
    await page.locator('.conversation-item.selected-conversation').filter({hasText:fixture.a.name}).waitFor();
    const open=page.getByRole('button',{name:'打开源码',exact:true});
-   if(!await open.isVisible())await page.getByTestId('toggle-bottom-panel').click();
+   await page.keyboard.press('Control+k');await page.getByTestId('workspace-command-search').fill('打开源码');
    await open.click();
    const source=page.locator('[data-source-kind="editor"]');
    const chooser=source.locator('summary');
@@ -231,7 +231,8 @@ export async function frontendChatEvidenceCases({check,out}){
   const fixture=await evidenceFixture(page,out,true);
   try{
    await page.locator('.conversation-item.selected-conversation').filter({hasText:fixture.b.name}).waitFor();
-   const opener=page.getByTestId('open-local-review');
+   await page.getByTestId('workflow-review-entry').locator(':scope > summary').click();
+    const opener=page.getByTestId('open-local-review');
    const review=page.getByTestId('local-input-review');
    const inspect=review.getByTestId('local-review-inspect');
    await opener.scrollIntoViewIfNeeded();

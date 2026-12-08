@@ -41,7 +41,8 @@ async function check(name,mode,fn,{english=false,prepared=false}={}){
   },{english,prepared,mode});
   await page.goto(base+'/validation/local/frontend-read-state-regression/harness.html',{timeout:20000});await page.waitForFunction(()=>window.mount);await page.evaluate(mode=>window.mount(mode),mode);
   if(['hook','deployment','task','workspace'].includes(mode))await page.waitForFunction(()=>window.fixture.pending.length>0);
-  await fn(page);
+  if(mode==='task')await page.getByTestId('workflow-review-entry').locator(':scope > summary').click();
+   await fn(page);
   const calls=await page.evaluate(()=>window.fixture.calls);
   assert(calls.every(c=>['task.localReview.status','workspace.list','task.deployment.context','task.consumerTarget.status','worker.request','task.linkRun'].includes(c.method)));
   checks.push({name,status:'passed',calls:calls.map(c=>c.method)});
@@ -82,7 +83,7 @@ try{
   await ready(page);await page.getByTestId('review-input-snapshots').check();await page.waitForFunction(()=>!document.querySelector('[data-testid=execute-deployment]').disabled);await update(page,{updatedAt:2});await showReviewDetails(page);await page.getByTestId('local-review-status').waitFor();assert(await page.getByTestId('execute-deployment').isEnabled());await ready(page);assert(await page.getByTestId('execute-deployment').isEnabled());assert.equal(await count(page,'task.deployment.execute'),0);
  },{prepared:true});
  await check('Valid independent AI keeps scientific overview while human status checks','task',async page=>{
-  await update(page,{updatedAt:2,review:{status:'ready',parameterRevision:7}});await page.waitForTimeout(25);assert.equal(await page.getByTestId('local-review-status').count(),0);assert(!(await page.getByTestId('workflow-overview').innerText()).includes('正在核对当前人工输入复核状态'));
+  await update(page,{updatedAt:2,review:{status:'ready',parameterRevision:7}});await page.waitForTimeout(25);assert.equal(await page.getByTestId('local-review-status').count(),0);assert(!(await page.getByTestId('workflow-review-entry').innerText()).includes('正在核对当前人工输入复核状态'));
  });
  await check('English checking appears once and retains role','task',async page=>{
   const notice=page.getByTestId('local-review-status');await notice.waitFor();assert.equal(await notice.getAttribute('role'),'status');assert.equal((await page.locator('body').innerText()).split('Checking the current human input-review status…').length-1,1);

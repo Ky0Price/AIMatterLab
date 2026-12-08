@@ -54,7 +54,7 @@ export async function frontendAppearanceCases({check,out}) {
           if (await workspace.getByTestId('show-workspace').isVisible()) {
             await workspace.getByTestId('show-workspace').click();
           }
-          const primary = page.getByTestId('new-computation').filter({visible:true}).first();
+          const primary = page.getByTestId(baseline?'new-computation':'new-conversation').filter({visible:true}).first();
           await primary.waitFor();
           await page.mouse.move(1,1);
           const paint = () => primary.evaluate(async button => {
@@ -103,7 +103,7 @@ export async function frontendAppearanceCases({check,out}) {
           await page.keyboard.press('Escape');
           await dialog.waitFor({state:'hidden'});
 
-          for (const [id,label] of [['runs','jobs'],['tools','tools']]) {
+          for (const [id,label] of [['runs','jobs'],[baseline?'tools':'home','tools']]) {
             await page.locator('nav').getByTestId('navigate-'+id).filter({visible:true}).click();
             await workspace.locator('.main-column').waitFor();
             await capture(label);
@@ -116,7 +116,7 @@ export async function frontendAppearanceCases({check,out}) {
           await capture('assets');
           await page.keyboard.press('Control+k');
           await dialog.getByRole('button',{name:'连接计算资源…',exact:true}).click();
-          await page.getByTestId('compute-choice-local').waitFor();
+          await page.getByTestId(baseline?'compute-choice-local':'compute-choice-ssh').waitFor();
           await capture('compute');
         });
       }

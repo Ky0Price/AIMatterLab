@@ -384,27 +384,6 @@ async function interruptedRecordsCases({check,out}){
  });
 }
 
-async function mountLocalAttempt(page,{preview=false}={}){
- await page.evaluate(async({preview})=>{
-  const f=window.__test,original=window.studio.invoke;f.localReady=false;f.localCommits=0;f.localReads=[];localStorage.removeItem('studio.conversation');localStorage.setItem('studio.section','task:run');
-  const profile={id:'local-attempt-fixture',version:1,kind:'wsl',name:'Saved local fixture',distribution:f.settings.distribution,root:f.settings.workerRoot,port:f.settings.workerPort};
-  const plan=()=>({planId:'local-attempt-plan',status:'review',phase:'review',scope:'global',taskId:null,locked:false,distributions:[profile.distribution],target:{distribution:profile.distribution,root:profile.root,port:profile.port},connection:f.localReady?'connected':'not_run',discovery:'not_run',finished:false,serviceVersion:'current'});
-  window.studio.invoke=async(method,data)=>{
-   if(method==='worker.restore')return new Promise(resolve=>f.finishOldRestore=()=>{if(preview)f.localReady=true;resolve({status:'connected',scope:'global',checkedAt:1,serviceVersion:'different'});});
-   if(method==='worker.status')return {status:f.localReady?'connected':'disconnected',serviceVersion:'current',checkedAt:2};
-   if(method==='compute.resource.status')return {schemaVersion:2,selectionId:null,kind:null,status:'none'};
-   if(method==='compute.profiles.list')return {profiles:[profile],defaults:{distribution:profile.distribution,root:profile.root,port:profile.port,ssh_client:'/usr/bin/ssh'}};
-   if(method==='compute.profiles.read')return profile;
-   if(method==='compute.connection.plan'||method==='compute.connection.status')return plan();
-   if(method==='compute.connection.cancel')return {...plan(),status:'cancelled',finished:true};
-   if(method==='compute.connection.connect'){f.localCommits++;return {...plan(),status:'failed',connection:'unknown',phase:'finished',finished:true,error:{code:'connection_failed',message:'Explicit local attempt failed'}};}
-   if(method==='worker.request')f.localReads.push(data.target);
-   return original(method,data);
-  };return window.renderTest('App');
- },{preview});
- await page.waitForFunction(()=>typeof window.__test.finishOldRestore==='function');await page.getByTestId('unified-compute-entry').click();await page.getByTestId('saved-compute-profile').getByRole('button',{name:'连接',exact:true}).click();await page.getByTestId('compute-connection-guide').waitFor();await page.getByTestId('compute-connection-guide').getByRole('button',{name:'确认并连接',exact:true}).waitFor();
-}
-
 export async function frontendWorkerUpgradeCases({check,out}){
  await upgradeRiskCases({check,out});
  await desktopCompatibilityCase({check,out});
@@ -488,10 +467,19 @@ export async function frontendWorkerUpgradeCases({check,out}){
  await check('worker-upgrade-experience-unconfirmed-version-is-not-an-identity-failure',async page=>{
   await mountUpgradeApp(page,{unconfirmed:true});const notice=page.getByTestId('worker-service-version');await notice.waitFor();assert.equal(await page.getByTestId('worker-service-upgrade').count(),0);await page.getByTestId('worker-service-version-summary').click();assert.match(await notice.locator('p').innerText(),/当前服务已响应，实现版本尚未核对/);assert.doesNotMatch(await notice.locator('p').innerText(),/身份不一致|停止接入/);assert.equal((await updates(page)).length,0);await noUnrelatedWrites(page);
  });
- await check('worker-upgrade-experience-local-explicit-failure-fences-late-global-success',async page=>{
-  await mountLocalAttempt(page);await page.getByTestId('compute-connection-guide').getByRole('button',{name:'确认并连接',exact:true}).click();await page.getByText(/^Explicit local attempt failed\s*\[[^\]\s]+@compute\.connect-wsl\]$/).waitFor();await page.evaluate(()=>window.__test.finishOldRestore());await page.waitForTimeout(120);assert.match(await page.locator('.statusbar').innerText(),/WSL 未连接/);assert.equal(await page.evaluate(()=>window.__test.localReads.length),0);await page.getByTestId('compute-connection-guide').getByRole('button',{name:'取消',exact:true}).click();await page.waitForTimeout(100);assert.equal(await page.evaluate(()=>window.__test.localCommits),1);assert.equal(await page.evaluate(()=>window.__test.localReads.length),0);await noUnrelatedWrites(page);await page.screenshot({path:path.join(out,'local-attempt-failure-retains-unknown.png')});
- });
- await check('worker-upgrade-experience-local-plan-preview-keeps-original-recovery',async page=>{
-  await mountLocalAttempt(page,{preview:true});await page.evaluate(()=>window.__test.finishOldRestore());await page.waitForFunction(()=>window.__test.localReads.includes('/api/runs'));assert.match(await page.locator('.statusbar').innerText(),/WSL 已连接/);assert.equal(await page.evaluate(()=>window.__test.localCommits),0);await page.getByTestId('compute-connection-guide').getByRole('button',{name:'取消',exact:true}).click();await page.waitForTimeout(100);assert.equal(await page.evaluate(()=>window.__test.localCommits),0);await noUnrelatedWrites(page);
+ await check('worker-upgrade-experience-legacy-local-profile-does-not-advertise-a-connection',async page=>{
+  await page.evaluate(()=>{
+   const f=window.__test,original=window.studio.invoke;f.legacyProfileReads=[];
+   const legacy={id:'legacy-local',version:1,kind:'wsl',name:'Archived local service',distribution:'Fixture',root:'/fixture',port:8767};
+   window.studio.invoke=async(method,data)=>{
+    if(method==='compute.profiles.list')return {profiles:[legacy],defaults:{ssh_client:'ssh.exe'}};
+    if(method==='worker.restore'||method==='worker.status')return {status:'disconnected',reason:'local_compute_retired',checkedAt:1};
+    if(method==='compute.profiles.read'||method.startsWith('compute.connection.')){f.legacyProfileReads.push({method,data});throw Error('The retired service cannot be connected');}
+    return original(method,data);
+   };return window.renderTest('App');
+  });
+  await page.getByTestId('unified-compute-entry').click();const chooser=page.getByTestId('compute-resource-manager');await chooser.getByTestId('compute-choice-ssh').waitFor();
+  assert.equal(await chooser.getByText('Archived local service',{exact:true}).count(),0);assert.equal(await chooser.getByTestId('compute-choice-local').count(),0);
+  assert.equal(await page.getByTestId('compute-connection-guide').count(),0);assert.deepEqual(await page.evaluate(()=>window.__test.legacyProfileReads),[]);await noUnrelatedWrites(page);
  });
 }

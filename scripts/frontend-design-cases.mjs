@@ -112,8 +112,8 @@ export async function frontendDesignCases({check,out}) {
     assert.equal(await composer.inputValue(),'Keep this shortcut test draft');
     await page.getByTestId('show-split-panels').press('Enter');
     await page.locator('.main-column').waitFor();
-    await page.getByTestId('navigate-tools').filter({visible:true}).press('Enter');
-    await page.getByRole('heading',{name:'工具与资源',exact:true}).waitFor();
+    await page.getByTestId('navigate-home').filter({visible:true}).press('Enter');
+    await page.getByTestId('tools-directory').waitFor();
     await page.waitForFunction(()=>document.activeElement?.matches('.workspace-content h1'));
     const resources=page.getByTestId('tool-directory-resources');
     await resources.locator('summary').click();
@@ -123,7 +123,7 @@ export async function frontendDesignCases({check,out}) {
     const previous=await scroll.evaluate(node=>node.scrollTop);
     await page.getByTestId('navigate-runs').filter({visible:true}).press('Enter');
     await page.getByTestId('tools-directory').waitFor({state:'detached'});
-    await page.getByTestId('navigate-tools').filter({visible:true}).press('Enter');
+    await page.getByTestId('navigate-home').filter({visible:true}).press('Enter');
     await resources.locator('summary').waitFor();
     assert.notEqual(await resources.getAttribute('open'),null);
     await page.waitForFunction(top=>document.querySelector('.workspace-content').scrollTop===top,previous);
@@ -142,7 +142,8 @@ export async function frontendDesignCases({check,out}) {
     });
     const panel=page.getByTestId('toggle-bottom-panel');
     if(await panel.getAttribute('aria-expanded')==='false')await panel.click();
-    await page.getByRole('button',{name:'打开源码',exact:true}).click();
+    await page.keyboard.press('Control+k');await page.getByTestId('workspace-command-search').fill('打开源码');
+     await page.getByRole('button',{name:'打开源码',exact:true}).click();
     const editor=page.locator('.monaco-editor textarea.inputarea');
     await editor.waitFor({timeout:30000});
     await editor.press('End');
@@ -156,7 +157,7 @@ export async function frontendDesignCases({check,out}) {
     await page.getByRole('dialog',{name:'搜索与命令'}).waitFor();
     await page.keyboard.press('Escape');
     await page.getByRole('dialog').waitFor({state:'hidden'});
-    const tools=page.getByTestId('navigate-tools').filter({visible:true});
+    const tools=page.getByTestId('navigate-home').filter({visible:true});
     await tools.click();
     const confirm=page.getByRole('dialog',{name:'离开编辑器'});
     await confirm.getByTestId('confirm-editor-replace').waitFor();
@@ -167,7 +168,7 @@ export async function frontendDesignCases({check,out}) {
     assert.match(await page.locator('.monaco-editor .view-lines').innerText(),/original\s+changed/);
     await tools.click();
     await confirm.getByTestId('confirm-editor-replace').press('Enter');
-    await page.getByRole('heading',{name:'工具与资源',exact:true}).waitFor();
+    await page.getByTestId('tools-directory').waitFor();
   });
 
   await check('design-layout-switches-visible-panes',async page=>{

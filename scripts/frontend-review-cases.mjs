@@ -267,8 +267,18 @@ export async function frontendReviewCases({check,out}){
   await page.getByTestId('agent-new-messages').waitFor();
   assert(Math.abs((await scroll.evaluate(node=>node.scrollTop))-position)<5,'new streamed text must not move an upward-scrolled reader');
   await snapshot(page,'review-fixes-chat-new-message-indicator');
-  await page.getByTestId('agent-new-messages').click();
-  await page.waitForFunction(()=>{const node=document.querySelector('.chat-scroll');return node.scrollHeight-node.clientHeight-node.scrollTop<80;});
+  await page.mouse.wheel(0,650);
+  await page.waitForFunction(top=>document.querySelector('.chat-scroll').scrollTop>top+400,position);
+  const moved=await scroll.evaluate(node=>node.scrollTop);
+  const stream=delta=>page.evaluate(delta=>window.__test.events.forEach(fn=>fn({provider:'codex',method:'item/agentMessage/delta',params:{threadId:'fixture-thread',itemId:'latest-stream',delta}})),delta);
+  await stream(' More content below the reader.');
+  await page.getByText(/More content below the reader/).waitFor({state:'attached'});
+  assert(Math.abs(await scroll.evaluate(node=>node.scrollTop)-moved)<5,'scrolling downward does not require the return button');
+  await page.mouse.wheel(0,3200);
+  const atBottom=()=>page.waitForFunction(()=>{const node=document.querySelector('.chat-scroll');return node.scrollHeight-node.clientHeight-node.scrollTop<24;});
+  await atBottom();await page.getByTestId('agent-new-messages').waitFor({state:'hidden'});
+  await stream('\n\n'+('A long streamed reply. '.repeat(250)));
+  await page.getByText(/A long streamed reply/).waitFor({state:'attached'});await atBottom();
   await noExecution(page);
  });
 

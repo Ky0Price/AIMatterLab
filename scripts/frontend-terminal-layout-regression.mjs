@@ -18,6 +18,7 @@ const resource={schemaVersion:1,selectionId:'synthetic-resource',...reference,se
 const fixture=window.fixture={events:new Set(),errors:[],calls:[],opened:true,delayStatus:false,service:{status:'connected',phase:'ready',sessionId:session.sessionId,profileId:reference.profileId,profileVersion:1,attemptId:'synthetic-attempt',terminalAccess:'reserved',workflowReady:true,revision:1,startedAt:Date.now()-5000,updatedAt:Date.now()}};
 window.studio={onEvent:callback=>{fixture.events.add(callback);return()=>fixture.events.delete(callback)},invoke:async(method,data)=>{
  fixture.calls.push({method,data});if(method==='compute.resource.status'||method==='compute.resource.activate')return resource;
+ if(method==='compute.sshConnection.list')return {connections:[]};
  if(method==='compute.sshService.status'){if(fixture.delayStatus)return new Promise(resolve=>fixture.releaseStatus=()=>resolve({...fixture.service}));return {...fixture.service}}
  if(method==='sharedTerminal.list')return {sessions:[session]};if(method==='sharedTerminal.read')return {...session,output:data.cursor?'':'SYNTHETIC SSH TERMINAL OUTPUT\\r\\n',cursor:1,dropped:false};if(method==='sharedTerminal.resize')return {accepted:true};if(method==='worker.request'&&data.target==='/api/clusters')return [];throw Error('Unexpected synthetic IPC '+method);
 }};
@@ -33,7 +34,7 @@ try{
  const fixtureTimeout=90000;
  await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/'+harness,{waitUntil:'domcontentloaded',timeout:fixtureTimeout});
  await page.getByTestId('shared-terminal-panel').waitFor({state:'attached',timeout:fixtureTimeout});
- await page.getByRole('combobox',{name:'共享终端会话',exact:true}).selectOption({label:'合成 SSH 会话 · 运行中'});
+ await page.getByRole('tab',{name:'合成 SSH 会话 · syntheti',exact:true}).click();
  await page.getByTestId('ssh-service-phase').filter({hasText:/^作业服务已就绪$/}).waitFor();
  await page.locator('.shared-terminal-host .xterm').waitFor();
  const geometry=()=>page.evaluate(()=>{const bounds=selector=>{const rect=document.querySelector(selector).getBoundingClientRect();return {top:rect.top,bottom:rect.bottom,height:rect.height}};return {panel:bounds('.shared-terminal-panel'),host:bounds('.shared-terminal-host'),toolbar:bounds('.shared-terminal-toolbar'),caption:bounds('.shared-terminal-caption'),scrollHeight:document.querySelector('.shared-terminal-panel').scrollHeight}});

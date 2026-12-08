@@ -199,7 +199,8 @@ export async function frontendContinuousWorkCases({check,out}){
    return window.renderTest('App');
   });
   await page.getByTestId('agent-task-page').waitFor();
-  await page.getByTestId('open-deployment').click();
+  await page.getByTestId('workflow-run-entry').locator(':scope > summary').click();
+   await page.getByTestId('open-deployment').click();
   await page.getByTestId('deployment-page').waitFor();
   await page.getByText('Saved repair history',{exact:true}).waitFor();
   const input=page.locator('.composer textarea'),repair=page.getByTestId('diagnostic-repair');
@@ -357,7 +358,7 @@ export async function frontendContinuousWorkCases({check,out}){
    const task={id:'standalone-legacy-task',name:'Retained run',steps:[],parameters:{},artifacts:[{kind:'run',id:f.run.id,name:'Open retained computation'}]};
    return window.renderTest('AgentTaskPage',{task,worker:true,environments:[f.environment],onRun:id=>f.openedRuns.push(id),onError:()=>{},onRefresh:()=>{}});
   });
-  const history=page.getByTestId('workflow-run-history');await history.getByTestId('tool-workflow-run-readonly').waitFor();
+  const history=page.getByTestId('workflow-run-history');await history.locator(':scope > summary').click();await history.getByTestId('tool-workflow-run-readonly').waitFor();
   assert.equal(await history.getByTestId('open-tool-workflow-step').count(),0);
   await page.getByText('模块草稿与输入记录',{exact:false}).click();await page.getByRole('button',{name:'Open retained computation'}).click();
   assert.deepEqual(await page.evaluate(()=>window.__test.openedRuns),['run']);

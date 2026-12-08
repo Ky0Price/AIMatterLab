@@ -243,7 +243,9 @@ export async function frontendClusterObservationCases({check,out}){
   await page.evaluate(()=>{
    const f=window.__test,standard=window.studio.invoke;
    const chat={id:'codex:restore-cluster',provider:'codex',threadId:'restore-cluster',name:'Synthetic original conversation',projectId:'project',taskId:'original-flow'};
-   const task={id:chat.taskId,provider:chat.provider,threadId:chat.threadId,title:'Original flow',parameters:{},steps:[],artifacts:[{kind:'cluster-run',id:f.job.id}],deployment:{workerBinding:{distribution:'Ubuntu',root:'/original-fixture',port:8767}}};
+   const profile={id:'original-cluster-service',version:4,kind:'ssh',name:'Original cluster service',host:'fixture.invalid',username:'owner',port:22,ssh_client:'ssh.exe',mode:'interactive'};
+   const source={kind:'ssh',version:2,profileId:profile.id,profileVersion:profile.version,hostIdentity:{hostname:'original',uid:1001,machineId:'fixture-machine'},root:'/fixture/service',runtime:'/fixture/service/runtime',runtimeId:'original-worker'};
+   const task={id:chat.taskId,provider:chat.provider,threadId:chat.threadId,name:'Original flow',parameters:{},steps:[],artifacts:[{kind:'cluster-run',id:f.job.id}],deployment:{workerBinding:source}};
    f.conversation=chat;f.task=task;
    f.clusterList=[f.job];
    localStorage.setItem('studio.conversation',chat.id);localStorage.setItem('studio.agent','false');
@@ -252,10 +254,11 @@ export async function frontendClusterObservationCases({check,out}){
     if(method==='conversation.select'||method==='conversation.remember')return chat;
     if(method==='task.list')return [task];
     if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method))return {model:'fixture-model',thread:{id:chat.threadId,turns:[{items:[{id:'fixture-history',type:'agentMessage',text:'Synthetic original history'}]}]}};
-    if(method==='compute.connection.plan'){
-     f.originalRestoreRequest=data;
-     return {planId:'fixture-restore-plan',status:'review',scope:'task',intent:'standard',distributions:['Ubuntu'],target:{distribution:'Ubuntu',root:'/original-fixture',port:8767}};
-    }
+    if(method==='compute.resource.status')return {schemaVersion:2,selectionId:null,kind:null,status:'none'};
+    if(method==='compute.profiles.list')return {profiles:[profile],defaults:{ssh_client:'ssh.exe'}};
+    if(method==='compute.sshConnection.list')return {connections:[]};
+    if(method==='compute.sshService.registration'){f.originalRestoreRequest=data;return {profileId:profile.id,profileVersion:profile.version,status:'configured',registration:{root:source.root,runtime:source.runtime,workerJobFormat:'sqlite-v1'}};}
+    if(['compute.connection.plan','compute.connection.connect','compute.sshConnection.open','compute.sshService.connect'].includes(method)){f.unexpectedRestore=method;throw Error('Must not connect to a service during an observation');}
     if(method==='worker.status'||method==='worker.restore')return {status:f.offline?'disconnected':'connected',sourceId:'a'.repeat(64),serviceVersion:'current',checkedAt:1,taskId:task.id,conversationId:chat.id,...data};
     return standard(method,data);
    };
@@ -280,10 +283,11 @@ export async function frontendClusterObservationCases({check,out}){
   assert.equal(await review.getByRole('button',{name:'核对原作业连接',exact:true}).count(),0);
   await page.screenshot({path:path.join(out,'cluster-run-disconnected-retained.png')});
   await restore.click();
-  await page.getByTestId('compute-connection-guide').waitFor();
-  await captureState(page,'ops.wsl','正在复核原计算来源的 WSL 连接计划');
+  const service=page.getByTestId('ssh-service-settings');await service.getByText('Original cluster service · 作业服务设置',{exact:true}).waitFor();
+  await captureState(page,'ops.chooser.service','断开后只读核对原档案版本的 SSH 作业服务');
   await page.waitForFunction(()=>window.__test.originalRestoreRequest);
-  assert.deepEqual(await page.evaluate(()=>window.__test.originalRestoreRequest),{taskId:'original-flow'});
+  assert.deepEqual(await page.evaluate(()=>window.__test.originalRestoreRequest),{profileId:'original-cluster-service',profileVersion:4});
+  assert.equal(await page.evaluate(()=>window.__test.unexpectedRestore),undefined);
   assert.equal(await readCount(page,'/api/cluster/submit'),0);
   assert.equal(await readCount(page,'/api/cluster/cancel'),0);
  });

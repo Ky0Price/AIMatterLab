@@ -380,42 +380,33 @@ export async function frontendClusterOnboardingCases({check,out}){
   await noDispatch(page);
  });
 
- await check('cluster-novice-experience-offline-workspace-copy-stays-with-the-saved-chat',async page=>{
+ await check('cluster-novice-experience-saved-chat-does-not-fetch-a-session-directory',async page=>{
   await page.evaluate(()=>{
    const f=window.__test,original=window.studio.invoke;
    const saved={provider:'kimi',threadId:'offline-workflow',id:'kimi:offline-workflow',name:'Saved workflow',taskId:'workflow',projectId:null};
    const other={...saved,threadId:'other',id:'kimi:other',name:'Second saved chat'};
-   const receipt={status:'last_confirmed',profileId:'guide-resource',resourceId:'workspace-owner',workspaceId:'workspace',root:'/home/fixture/AIMatterLab',path:'/home/fixture/AIMatterLab/workfile/2026-11-20/task-0001',date:'2026-11-20',taskNumber:1,checkedAt:Date.now()};
-   f.copied=[];f.workspaceReadCount=0;
-   Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{f.copied.push(value);}}});
+   f.workspaceReadCount=0;
    window.studio.invoke=async(method,data)=>{
     if(method==='agent.connect')throw Error('Fixture model provider offline');
     if(method==='compute.resourceWorkspace.session'){
      f.calls.push({method,data});
-     if(data.profileId!==receipt.profileId)throw Error('Incorrect workspace resource');
-     if(++f.workspaceReadCount===1)return new Promise(resolve=>{f.completeOldWorkspace=()=>resolve(receipt);});
-     return f.workspaceOwner.id===other.id?{status:'unassigned'}:receipt;
+     f.workspaceReadCount++;
+     throw Error('No session directory fetch should occur in the chat panel');
     }
     return original(method,data);
    };
    f.openWorkspaceOwner=(viewer,nonce)=>{
     f.workspaceOwner=viewer==='saved'?saved:other;
-    return window.renderTest('Agent',{workspaceProfileId:receipt.profileId,selectedLocalConversation:f.workspaceOwner,sessionSelection:{nonce,conversation:f.workspaceOwner},planningMode:false,onPlanningModeChange(){},context:'{}',onError(){}});
+    return window.renderTest('Agent',{selectedLocalConversation:f.workspaceOwner,sessionSelection:{nonce,conversation:f.workspaceOwner},planningMode:false,onPlanningModeChange(){},context:'{}',onError(){}});
    };
    return f.openWorkspaceOwner('saved','first');
   });
-  const workspace=page.getByTestId('agent-session-workspace'),summary=workspace.locator('summary');
-  await summary.click();await page.waitForFunction(()=>typeof window.__test.completeOldWorkspace==='function');
+  await page.getByTestId('agent-history-state').waitFor();
+  assert.equal(await page.getByTestId('agent-session-workspace').count(),0);
   await page.evaluate(()=>window.__test.openWorkspaceOwner('other','second'));
-  await page.waitForFunction(()=>document.querySelector('[data-testid="agent-session-workspace"]')?.open===false);
-  await summary.click();await workspace.getByText(/此会话尚未执行计算流程/).waitFor();
-  await page.evaluate(()=>window.__test.completeOldWorkspace());
-  assert.equal(await workspace.getByTestId('session-workspace-path').count(),0);
-  await page.evaluate(()=>window.__test.openWorkspaceOwner('saved','restored'));
-  await page.waitForFunction(()=>document.querySelector('[data-testid="agent-session-workspace"]')?.open===false);
-  await summary.click();await workspace.getByTestId('session-workspace-copy').click();
-  await page.getByTestId('toast-region').getByText(/已复制工作目录/).waitFor();
-  assert.deepEqual(await page.evaluate(()=>window.__test.copied),['/home/fixture/AIMatterLab/workfile/2026-11-20/task-0001']);
+  await page.getByTestId('agent-history-state').waitFor();
+  assert.equal(await page.getByTestId('agent-session-workspace').count(),0);
+  assert.equal(await page.evaluate(()=>window.__test.workspaceReadCount),0);
   await noDispatch(page);
  });
 

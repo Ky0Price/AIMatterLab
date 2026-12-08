@@ -442,12 +442,12 @@ export async function frontendResourceConsoleCases({check,out}) {
     const resources=page.getByTestId('compute-resource-console');
     await resources.getByRole('button',{name:'添加或配置连接',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'连接计算资源'}),form=dialog.getByTestId('compute-profile-editor');
-    const addLocal=dialog.getByTestId('compute-choice-local'),cancel=form.getByRole('button',{name:'取消',exact:true});
+    const addSsh=dialog.getByTestId('compute-choice-ssh'),cancel=form.getByRole('button',{name:'取消',exact:true});
     const edge=(from,to,button,action)=>captureTransition(page,{from:'ops.chooser'+from,to:'ops.chooser'+to,button,action});
-    await addLocal.waitFor();await page.waitForFunction(()=>!document.querySelector('[data-testid="compute-choice-local"]').disabled);
-    await edge('','.wslEditor','添加本地 WSL',async()=>{await addLocal.press('Enter');await form.getByTestId('compute-profile-distribution').waitFor();});
-    await edge('.wslEditor','','返回连接列表／取消',async()=>{await cancel.click();await addLocal.waitFor();});
-    await edge('','.sshEditor','添加 SSH 集群',async()=>{await dialog.getByTestId('compute-choice-ssh').click();await form.getByTestId('compute-profile-host').waitFor();});
+    await addSsh.waitFor();
+    assert.equal(await dialog.getByTestId('compute-choice-local').count(),0);
+    assert(!await page.evaluate(()=>window.__test.chooserFsm.calls.includes('compute.profiles.inventory')));
+    await edge('','.sshEditor','手动填写 SSH',async()=>{await addSsh.click();await form.getByTestId('compute-profile-host').waitFor();});
     await form.getByTestId('compute-profile-name').fill('Unsaved fixture');
     const discard=page.getByRole('dialog',{name:'放弃连接修改'});
     await edge('.sshEditor','.discard','返回连接列表／取消／关闭',async()=>{await cancel.click();await discard.waitFor();});
@@ -456,7 +456,7 @@ export async function frontendResourceConsoleCases({check,out}) {
       assert.equal(await form.getByTestId('compute-profile-name').inputValue(),'Unsaved fixture');
     });
     await cancel.click();await discard.waitFor();
-    await edge('.discard','','确认放弃（返回）',async()=>{await discard.getByRole('button',{name:'放弃修改'}).click();await addLocal.waitFor();});
+    await edge('.discard','','确认放弃（返回）',async()=>{await discard.getByRole('button',{name:'放弃修改'}).click();await addSsh.waitFor();});
     assert.equal(await dialog.getByTestId('compute-import-ssh').count(),0);
     await dialog.getByTestId('compute-choice-ssh').click();
     await form.getByTestId('compute-profile-name').fill('Manual SSH fixture');

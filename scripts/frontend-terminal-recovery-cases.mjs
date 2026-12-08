@@ -12,6 +12,7 @@ async function mount(page){
   window.studio.invoke=async(method,data)=>{
    fixture.calls.push({method,data});
    if(method==='compute.resource.status')return none;
+     if(method==='compute.sshConnection.list')return {connections:[]};
    if(method==='compute.resource.activate')return {...none,...data,selectionId:'fixture-selection',status:'selected',operator:'human',processStatus:'running',alive:true};
    if(method==='sharedTerminal.list')return {sessions:[fixture.original,...fixture.opened?[fixture.opened]:[]]};
    if(method==='sharedTerminal.open'){
@@ -70,7 +71,7 @@ export async function frontendTerminalRecoveryCases({check,out}){
   assert.equal(await page.getByTestId('shared-terminal-recovery').count(),0);
   const state=await page.evaluate(()=>window.__test.terminalRecovery);
   assert(!state.calls.some(row=>row.method==='sharedTerminal.close'));assert(!state.errors.some(error=>error.includes('PRIVATE_HOST_TOKEN_OUTPUT')));
-  assert(await page.getByRole('combobox',{name:'共享终端会话'}).locator('option[value="retained-old-terminal"]').count());
+  assert.equal(await page.getByRole('tab',{name:'Retained old session · retained',exact:true}).count(),1);
   await page.screenshot({path:path.join(out,'terminal-recovery-explicit-new.png')});
  });
  await check('terminal-recovery-experience-late-new-response-cannot-attach-another-context',async page=>{

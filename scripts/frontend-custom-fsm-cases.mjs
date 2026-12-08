@@ -5,7 +5,7 @@ import {captureTransition} from './fsm/capture.mjs';
 import {frontendFsmCatalog} from '../contracts/frontend/custom-fsm-catalog.mjs';
 import {createFrontendFsmProfile} from '../desktop/platform/frontend-fsm-profile.mjs';
 
-const nodes=['app.home','app.runs','app.tools','ops.resources','app.settings','chat.composer.draft'];
+const nodes=['app.home','app.runs','ops.resources','chat.history.list','app.settings','chat.composer.draft'];
 
 export function profileFixture(){
  let row=null;
