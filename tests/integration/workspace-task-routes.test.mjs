@@ -162,6 +162,26 @@ test('pending draft project recovery uses the current SSH service, retains input
  assert.ok(!calls.some(route=>/submit|run\/start/.test(route)));
 });
 
+test('a historical local draft stays read-only when the user opens SSH project recovery',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-retired-draft-'));
+ const catalog=new Catalog(root);
+ t.after(()=>{catalog.db.close();fs.rmSync(root,{recursive:true,force:true});});
+ const records=new TaskRecords(catalog,()=>{});
+ const task=records.create({provider:'codex',threadId:'thread',planningMode:true,workflowVersion:2,request:'Historical draft'});
+ task.projectId='original';task.authoring={projectId:'original',inputRoot:'/fixture/old/projects/original/inputs',
+  workerBinding:{distribution:'Fixture Linux',root:'/fixture/old',port:8767}};
+ records.save(task);
+ const original=records.read(task.id),selection={taskId:task.id,provider:task.provider,threadId:task.threadId};
+ const identity={...sshWorkspaceIdentity,connectionId:'selected-login'},worker={identity,connectionEpoch:1,
+  connection:{health:{root:identity.root,ssh_service:true,hostIdentity:identity.hostIdentity,runtime:identity.runtime}}};
+ const calls=[];worker.request=async(...args)=>{calls.push(args);return [{id:'original'}];};
+ const routes=mainRoutes({records,catalog,worker,selectedResource:()=>({kind:'ssh-connection',profileId:identity.profileId,
+  profileVersion:identity.profileVersion,connectionId:identity.connectionId}),agents:{},workflowContext:{current:()=>selection}});
+ assert.deepEqual(await routes.invoke('workspace.projectStatus',{taskId:task.id}),{access:'local_compute_retired'});
+ await assert.rejects(routes.invoke('workspace.recoverProject',{taskId:task.id,projectId:'original',epoch:1,revision:original.updatedAt}),/local_compute_retired/);
+ assert.deepEqual(calls,[]);assert.deepEqual(records.read(task.id),original);
+});
+
 async function indexWorkspace(desktop,threadId){
   const task=await createWorkspaceDraft(desktop,threadId);
   desktop.useTask(task);
@@ -338,19 +358,14 @@ test('actual main registration treats review as advisory and still rejects absen
   assert.deepEqual(seen,[['replacement','local']]);assert.deepEqual(f.calls,[]);
 });
 
-test('actual main deployment registration reads current settings while retaining the original source and late-change guard',async()=>{
-  const f=workflowFixture(),restored=[],emitted=[];
-  f.context.settings={distribution:'New global',workerRoot:'/new-global',workerPort:9998,runtimeMarker:'current-settings'};
+test('actual main deployment opens the original local record without probing or rebinding it',async()=>{
+  const f=workflowFixture(),emitted=[];
+  f.context.settings={distribution:'New global',workerRoot:'/new-global',workerPort:9998};
   f.context.emit=(...args)=>emitted.push(args);
-  f.worker.restore=async(target,{current})=>{
-    assert.equal(current(),true);restored.push(target);
-    f.context.settings={...f.context.settings,workerPort:9997};
-    assert.equal(current(),false);
-    return {status:'connected'};
-  };
-  const result=await f.invoke('task.deployment.open',{taskId:f.task.id});
-  assert.equal(result.task.id,f.task.id);assert.equal(restored.length,1);
-  assert.deepEqual({distribution:restored[0].distribution,root:restored[0].workerRoot,port:restored[0].workerPort,marker:restored[0].runtimeMarker},{distribution:'Original',root:'/original',port:8888,marker:'current-settings'});
+  f.worker.restore=async()=>assert.fail('retired local restore');
+  const original=f.records.read(f.task.id),result=await f.invoke('task.deployment.open',{taskId:f.task.id});
+  assert.equal(result.task.id,f.task.id);
+  assert.deepEqual(f.records.read(f.task.id),original);
   assert.deepEqual(emitted,[]);assert.deepEqual(f.calls,[]);
 });
 

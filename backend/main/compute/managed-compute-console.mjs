@@ -37,7 +37,7 @@ function profileTarget(target) {
 const result = (status,checkedAt = null) => ({status,checkedAt});
 
 export function createManagedComputeConsole({profiles, terminal, resources, conversationTerminals, records, catalog,
-  registration, worker, closeSsh, assertConnectionIdle = () => {}, notify, now = Date.now,
+  registration, worker, closeSsh, allowLocalCompute = true, assertConnectionIdle = () => {}, notify, now = Date.now,
   monotonicNow = () => performance.now(), readLocal = readExistingWorker}) {
   let brokerInventory = null, refreshing = null, latestCheck = null;
   let foregroundCheck = null;
@@ -53,8 +53,10 @@ export function createManagedComputeConsole({profiles, terminal, resources, conv
     return age >= 0 && age <= freshMs;
   };
   const observable = value => value?.status === 'online' && !recent(value) ? result('unknown',value.checkedAt) : value;
+  const savedProfiles = () => allowLocalCompute ? profiles.list() : profiles.list({kind:'ssh'}).filter(row=>row.kind==='ssh');
 
-  function foregroundBinding(saved = profiles.list()) {
+  function foregroundBinding(saved = savedProfiles()) {
+    if (!allowLocalCompute) return null;
     const identity = worker?.identity, connection = worker?.connection, target = worker?.connectionTarget;
     if (!connection || !identity || identity.kind === 'ssh' || !target || typeof identity.distribution !== 'string' || !Number.isSafeInteger(target.port)) return null;
     const matches = saved.filter(row=>row.kind==='wsl'&&row.distribution===identity.distribution&&row.port===target.port&&[target.root,target.requestedRoot].includes(row.root));
@@ -63,6 +65,7 @@ export function createManagedComputeConsole({profiles, terminal, resources, conv
   }
   const covers = (binding,profile) => binding?.profile?.id === profile.id && binding.profile.version === profile.version;
   function inspectLocal(profileId,profileVersion) {
+    if (!allowLocalCompute) fail('local_compute_retired');
     const profile = profiles.read({id:profileId});
     if (profile.kind !== 'wsl' || profile.version !== profileVersion) fail('managed_compute_profile_changed');
     return profile;
@@ -104,7 +107,7 @@ export function createManagedComputeConsole({profiles, terminal, resources, conv
   }
 
   function snapshot({projectAccess = () => []} = {}) {
-    const saved = profiles.list(), byProfile = new Map(saved.map(profile => [profile.id,profile]));
+    const saved = savedProfiles(), byProfile = new Map(saved.map(profile => [profile.id,profile]));
     const foreground = foregroundBinding(saved);
     const {entries,channels} = resources.consoleEntries();
     const currentLegacy = conversationTerminals?.consoleEntries() ?? [];
@@ -215,7 +218,7 @@ export function createManagedComputeConsole({profiles, terminal, resources, conv
         managedId:managed?.resourceId ?? null,localGeneration:managed?.generation ?? null,foregroundEpoch:front?.epoch ?? null,
         service:{status:service.status,checkedAt:service.checkedAt,kind:'wsl'},channels:scopedChannels(managed ?? {kind:'wsl',...profileRef},null,service)});
     }
-    const standalone = terminalList.filter(shell => !shell.connectionId && (shell.alive || !shell.verified)).map(shell=>terminalRow(shell));
+    const standalone = terminalList.filter(shell => (allowLocalCompute || shell.kind==='ssh') && !shell.connectionId && (shell.alive || !shell.verified)).map(shell=>terminalRow(shell));
     const foregroundLocal = foreground && !foreground.profile ? {distribution:foreground.distribution,port:foreground.port,foregroundEpoch:foreground.epoch,
       service:foregroundCheck?.epoch===foreground.epoch ? observable(foregroundCheck) : result('unknown')} : null;
     const verifiedOrMissing = row => row.verified || row.missing;
@@ -279,7 +282,7 @@ export function createManagedComputeConsole({profiles, terminal, resources, conv
         checks.push(observe(() => resources.observeConsoleLease(channel),shells,channel.leaseId,{sessionId:channel.sessionId}));
       }
     }
-    const localProfiles = profiles.list().filter(row => row.kind === 'wsl');
+    const localProfiles = allowLocalCompute ? profiles.list().filter(row => row.kind === 'wsl') : [];
     const front = foregroundBinding(localProfiles);
     for (const profile of localProfiles) {
       const key = profileKey({profileId:profile.id,profileVersion:profile.version});
@@ -304,6 +307,7 @@ export function createManagedComputeConsole({profiles, terminal, resources, conv
     exact(target,['resourceId','connectionId','source','leaseId','provider','threadId']);
     if (typeof target.resourceId !== 'string' || !/^(ssh|wsl):[A-Za-z0-9_-]{1,200}$/.test(target.resourceId) || !identifier(target.leaseId) || !providers.has(target.provider) || !textId(target.threadId) || target.threadId.length > 200 ||
       !['wsl','managed','handoff'].includes(target.source) || (target.source === 'wsl' ? target.connectionId !== null : !identifier(target.connectionId))) fail('invalid_compute_console_request');
+    if (!allowLocalCompute && target.source === 'wsl') fail('local_compute_retired');
     if (target.source === 'handoff') {
       const owned = (conversationTerminals?.consoleEntries() ?? []).find(row => row.connectionId === target.connectionId && row.sessionId === target.leaseId && ownerKey(row) === ownerKey(target));
       if (!owned || target.resourceId !== 'ssh:' + owned.profileId) fail('managed_compute_channel_changed');
@@ -342,6 +346,7 @@ export function createManagedComputeConsole({profiles, terminal, resources, conv
     } finally { localOperations.delete(key);notify(); }
   }
   async function detachLocal(target) {
+    if (!allowLocalCompute) fail('local_compute_retired');
     exact(target,['profileId','profileVersion','generation','foregroundEpoch']);
     if (target.generation !== null && !identifier(target.generation) || target.foregroundEpoch !== null && (!Number.isSafeInteger(target.foregroundEpoch) || target.foregroundEpoch < 0) ||
       target.generation === null && target.foregroundEpoch === null) fail('invalid_compute_console_request');

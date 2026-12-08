@@ -174,8 +174,43 @@ test('same-session task restore observes the exact SSH service without opening a
 
 test('disconnected SSH task requests explicit original SSH login and never defaults to WSL',async()=>{const f=fixture();f.worker.connection=null;const value=await restoreTaskWorker(f.context,{taskId:f.task.id});assert.equal(value.status,'disconnected');assert.equal(value.reason,'ssh_reconnect_required');assert.equal(value.profileId,identity.profileId);assert.equal(f.calls.length,0);});
 
-test('a new SSH connection must not be replaced automatically while restoring a historical WSL task',async()=>{const f=fixture();f.task.authoring.workerBinding={distribution:'Old WSL',root:'/old',port:8767};const value=await restoreTaskWorker(f.context,{taskId:f.task.id});assert.equal(value.reason,'source_mismatch');assert.equal(f.calls.length,0);});
+test('a new SSH connection must not be replaced automatically while restoring a historical WSL task',async()=>{const f=fixture();f.task.authoring.workerBinding={distribution:'Old WSL',root:'/old',port:8767};const value=await restoreTaskWorker(f.context,{taskId:f.task.id});assert.equal(value.reason,'local_compute_retired');assert.equal(f.calls.length,0);assert.deepEqual(f.task.authoring.workerBinding,{distribution:'Old WSL',root:'/old',port:8767});});
 
 test('explicit SSH receipt persists only verified stable identity and never a WSL target',async()=>{const f=fixture();assert.equal(await rememberExplicitWorker(f.context,explicitWorkerReceipt(f.worker,f.settings)),true);const saved=f.catalog.get('worker-binding','last-explicit');assert(validExplicitBinding(saved,f.settings));assert.equal(saved.kind,'ssh');assert.equal(saved.version,2);assert.equal(saved.sessionId,undefined);assert.equal(saved.port,undefined);assert.equal(saved.settingsSignature,undefined);});
+
+test('a v3 explicit receipt observes only its exact SSH connection and never authorizes a task binding',async()=>{
+ const f=fixture(),connectionId=independentConnection(f),saved={...f.worker.identity,checkedAt:1};
+ f.catalog.put('worker-binding','last-explicit',saved);f.context.selection=()=>null;
+ assert.equal(validTaskWorkerSource({source:'authoring',binding:saved}),false);
+ const result=await restoreTaskWorker(f.context,{scope:'global'});
+ assert.equal(result.status,'connected');assert.equal(result.connectionId,connectionId);assert.match(result.sourceId,/^[a-f0-9]{64}$/);
+ independentConnection(f,'other-login');const mismatch=await restoreTaskWorker(f.context,{scope:'global'});
+ assert.equal(mismatch.reason,'ssh_reconnect_required');assert.deepEqual(f.calls,[['GET','/api/health']]);
+});
+
+test('PR19 project draft can observe its selected SSH service without rewriting its source',async()=>{
+ const f=fixture(),connectionId=independentConnection(f);
+ f.task.workflowVersion=2;f.task.authoring={projectId:'project',environmentId:'env',inputRoot:'/saved/compile'};
+ f.context.selectedResource=()=>({kind:'ssh-connection',connectionId,profileId:identity.profileId,profileVersion:identity.profileVersion});
+ const before=structuredClone(f.task),observed=await restoreTaskWorker(f.context,{taskId:f.task.id});
+ assert.equal(observed.status,'connected');assert.equal(observed.connectionId,connectionId);assert.deepEqual(f.calls,[['GET','/api/health']]);assert.deepEqual(f.task,before);
+ f.task.execution={artifactId:'existing-job'};
+ assert.equal((await restoreTaskWorker(f.context,{taskId:f.task.id})).reason,'authoring_source_unverified');
+ assert.deepEqual(f.calls,[['GET','/api/health']]);
+});
+
+test('PR19 taskless file service and captured service lease are observed without rebinding',async()=>{
+ const f=fixture();independentConnection(f);
+ f.context.selection=()=>({provider:f.owner.provider,threadId:f.owner.threadId});f.context.records.conversation=()=>({});
+ const conversationId='codex:thread';
+ const sourceId=workerObservationEvidence(f.worker).sourceId;
+ f.context.captureResources=()=>({bindings:[{service:sourceId}],assertCurrent(){}});
+ assert.equal((await restoreTaskWorker(f.context,{conversationId})).sourceId,sourceId);
+ f.catalog.put('conversation-file-service',conversationId,{binding:f.binding});
+ assert.equal((await restoreTaskWorker(f.context,{conversationId})).sourceId,sourceId);
+ f.catalog.put('conversation-file-service',conversationId,{binding:{distribution:'Historical Linux',root:'/old',port:8767}});
+ assert.equal((await restoreTaskWorker(f.context,{conversationId})).reason,'local_compute_retired');
+ assert.deepEqual(f.calls,[['GET','/api/health'],['GET','/api/health']]);
+});
 
 test('global SSH restore is read-only and asks for original login after desktop disconnection',async()=>{const f=fixture();await rememberExplicitWorker(f.context,explicitWorkerReceipt(f.worker,f.settings));f.context.selection=()=>null;f.worker.connection=null;const value=await restoreTaskWorker(f.context,{scope:'global'});assert.equal(value.reason,'ssh_reconnect_required');assert.equal(value.profileId,identity.profileId);});

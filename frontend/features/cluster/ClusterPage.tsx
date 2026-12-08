@@ -282,7 +282,7 @@ export default function ClusterPage({conversationId,onOpenConversation,worker,wo
  return <div className="page cluster-page" data-testid="cluster-settings">
  <div className="page-heading"><h1>{t('集群连接与托管')}</h1><Server size={23} aria-hidden="true"/></div>
  <LoadingState busy={busy||loadingProfile} label={t(loadingProfile?'正在读取连接配置…':busyLabel)}/>
- {!worker&&<Button variant="primary"  data-guide-target="cluster-connect-worker" onClick={()=>void onConnectCompute().catch(onError)}>{t('连接 WSL 作业服务')}</Button>}
+ {!worker&&<Button variant="primary"  data-guide-target="cluster-connect-worker" onClick={()=>void onConnectCompute().catch(onError)}>{t('连接计算资源')}</Button>}
  {needsWorkerUpdate&&<Notice compact severity="warning"><p>{t('此连接方式需要按原来源更新作业服务；不会自动更新或改用其它连接。')}</p><Button variant={worker?'primary':'secondary'} disabled={busy||loadingProfile} onClick={()=>void onReviewWorkerUpdate().catch(onError)}>{t('按原来源更新作业服务')}</Button></Notice>}
  <div className="cluster-selection">
   <div className="cluster-selection-header"><div className="cluster-selection-fields">

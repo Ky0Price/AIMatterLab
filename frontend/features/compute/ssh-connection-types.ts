@@ -16,6 +16,8 @@ export function verifiedSshService(value:unknown,connectionId:string,attemptId?:
 }
 export function verifiedSshConnection(value:unknown):value is SshConnectionState {const v=value as SshConnectionState;return !!v&&v.schemaVersion===2&&typeof v.connectionId==='string'&&!!v.connectionId&&typeof v.profileId==='string'&&Number.isSafeInteger(v.profileVersion)&&Number.isSafeInteger(v.revision)&&['authenticating','authenticated','unavailable','closed','requires_review','unsupported'].includes(v.status)&&['pending','verified','not_observed','lost'].includes(v.authentication)&&typeof v.capabilities?.multiplex==='boolean'&&Array.isArray(v.terminalSessionIds)&&v.terminalSessionIds.every(id=>typeof id==='string')&&Array.isArray(v.serviceIds)&&v.serviceIds.every(id=>typeof id==='string')&&(v.retainedAuthOutput===undefined||v.retainedAuthOutput===true&&v.status==='unavailable'&&v.authentication==='lost');}
 const connectionErrors:Record<string,string>={
+ local_compute_retired:'本地 WSL 作业服务已移除。已保存的历史仍可查看；不会切换连接或重新提交。',
+ authoring_source_unverified:'此草稿缺少已核对的原作业服务。已保存的参数与文件记录仍可查看；不会关联到其他连接。',
  terminal_shell_open_unknown:'终端打开回执尚未收到。再次打开可核对同一终端请求。',
  terminal_open_unknown:'正在查找这次登录的终端。也可以点击重试，用同一次登录请求取回结果。',
  terminal_login_unknown:'登录完成请求的结果尚未确认。正在只读查看原登录状态，不会重新发送登录请求。',

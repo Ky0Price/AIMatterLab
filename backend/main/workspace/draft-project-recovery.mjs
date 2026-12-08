@@ -1,6 +1,6 @@
 import {isDeepStrictEqual as equal} from 'node:util';
 import {observeManagedWorkerProject} from '../compute/managed-compute-services.mjs';
-import {actualAuthoringWorker,recoverableProjectDraft,sameSshWorkerData,taskWorkerSource} from '../../../contracts/compute/task-worker-binding.mjs';
+import {actualAuthoringWorker,recoverableProjectDraft,sameSshWorkerData,taskWorkerSource,unavailableDesktopTaskSource} from '../../../contracts/compute/task-worker-binding.mjs';
 import {selectedInputs} from './task-authoring.mjs';
 const hasId=row=>typeof row?.id==='string'&&row.id.length>0;
 const usableProject=(project,task)=>!project.authoring_only||project.studio_workspace||project.authoring_task_id===task.id;
@@ -19,6 +19,7 @@ export function draftProjectRecovery({records,catalog,worker,selection,selectedR
   const task=records.read(taskId),owner=structuredClone(selection()),resource=structuredClone(selectedResource());
   if(owner?.taskId!==taskId||owner.provider!==task.provider||owner.threadId!==task.threadId||
      records.deleted(task.provider,task.threadId))throw Error('请先打开此草稿所属的会话。');
+  if(unavailableDesktopTaskSource(task)==='local_compute_retired')return {retired:true};
   if(!task.projectId||task.workflowVersion!==2||resource?.kind!=='ssh-connection')return null;
   const {connection,connectionEpoch:epoch}=worker;
   let binding;
@@ -67,11 +68,12 @@ export function draftProjectRecovery({records,catalog,worker,selection,selectedR
  return {
   async status({taskId}){
    const current=context(taskId);
-   return !current?null:current.unavailable?{access:'service_unavailable'}:observe(current);
+   return !current?null:current.retired?{access:'local_compute_retired'}:current.unavailable?{access:'service_unavailable'}:observe(current);
   },
   async recover({taskId,projectId,epoch,revision}){
    assertIdle();
    const current=context(taskId);
+   if(current?.retired)throw Error('local_compute_retired');
    if(!current||current.unavailable)throw Error('当前作业服务暂不可用，请重新读取项目。');
    const {task,binding,guard,request}=current;
    if(epoch!==current.epoch||revision!==task.updatedAt)throw Error('草稿或作业服务已变化，请重新核对项目。');

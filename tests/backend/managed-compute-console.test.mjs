@@ -13,7 +13,7 @@ const channel = (id,provider,options={}) => ({...entry(id),provider,threadId:'sa
   sessionId:'shell-'+provider+'-'+id,status:'assigned',serviceOnly:false,busy:false,expired:false,...options});
 const independent = {profileId:'L',profileVersion:1,kind:'wsl',resourceId:'wsl:L',generation:'local-generation',serviceStatus:'ready'};
 
-function fixture(worker,{realElapsed=false}={}) {
+function fixture(worker,{realElapsed=false,allowLocalCompute=true}={}) {
   const model = {entries:[entry('A',{generation:'private-1',serviceStatus:'ready'}),entry('B')],
     channels:[channel('A','codex',{projectId:'fixture-project'}),channel('A','deepseek',{serviceOnly:true,sessionId:null}),
       channel('B','codex',{busy:true}),channel('B','qwen',{status:'preparing',sessionId:null})]};
@@ -29,7 +29,7 @@ function fixture(worker,{realElapsed=false}={}) {
     if (!match) throw Error('compute_profile_unavailable');
     return structuredClone(match);
   }};
-  const api=createManagedComputeConsole({profiles:profileRegistry,terminal:{async consoleInventory(){
+  const api=createManagedComputeConsole({allowLocalCompute,profiles:profileRegistry,terminal:{async consoleInventory(){
     current.calls.push(['inventory']);if(current.failBroker)throw Error('terminal_unavailable');return structuredClone(current.broker);
   },connections:{state:async({connectionId})=>structuredClone(current.broker.connections.find(row=>row.connectionId===connectionId))}},
     resources:{consoleEntries:()=>structuredClone(model),observeConsoleLease:async row=>current.shellHealth.has(row.leaseId),
@@ -49,6 +49,21 @@ function fixture(worker,{realElapsed=false}={}) {
   });
   return {api,current,model,resource:id=>api.snapshot().resources.find(row=>row.profileId===id)};
 }
+
+test('desktop console suppresses legacy WSL actions but keeps SSH observation and its original channels',async()=>{
+ const worker={connection:{health:{}},identity:{distribution:'Fixture',root:'/fixture/root'},connectionTarget:{port:8790},
+  forward(){assert.fail('retired foreground WSL must not be probed');},close(){assert.fail('retirement must not close existing work');}};
+ const {api,current,model,resource}=fixture(worker,{allowLocalCompute:false});
+ model.entries.push(independent);
+ current.broker.sessions.push({sessionId:'old-local',kind:'local',owner:'human',alive:true,verified:true});
+ await api.refresh();
+ assert.deepEqual(api.snapshot().resources.map(row=>row.profileId),['A','B']);
+ assert.equal(api.snapshot().foregroundLocal,null);assert.deepEqual(api.snapshot().standalone,[]);
+ assert.equal(resource('A').service.status,'online');assert(resource('A').channels.some(row=>row.status==='assigned'));
+ await assert.rejects(api.attachLocal({profileId:'L',profileVersion:1}),/local_compute_retired/);
+ await assert.rejects(api.detachLocal({profileId:'L',profileVersion:1,generation:'local-generation',foregroundEpoch:null}),/local_compute_retired/);
+ assert.deepEqual(current.calls,[['inventory']]);assert(model.entries.includes(independent));
+});
 
 test('console projects current SSH proofs, named exclusive channels, broker capacity and WSL service contexts separately',async()=>{
   const {api,current,model,resource}=fixture();

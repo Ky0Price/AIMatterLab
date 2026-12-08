@@ -12,7 +12,15 @@ export function taskWorkerTarget(task,settings,catalog){const target=taskWorkerS
 export const workerSettingsSignature=settings=>[settings.distribution,settings.workerRoot,settings.workerPort];
 export const explicitWorkerBindingKey='last-explicit';
 export function explicitWorkerReceipt(worker,target){return {connection:worker.connection,identity:worker.identity,epoch:worker.connectionEpoch,signature:workerSettingsSignature(target)};}
-export function validExplicitBinding(value,settings){if(value?.kind==='ssh')return isSshWorkerBinding(value)&&Number.isFinite(value.checkedAt);return value?.version===1&&typeof value.distribution==='string'&&!!value.distribution&&typeof value.root==='string'&&value.root.startsWith('/')&&!/[\r\n\0]/.test(value.root)&&Number.isInteger(value.port)&&value.port>=1024&&value.port<=65535&&Number.isFinite(value.checkedAt)&&equal(value.settingsSignature,workerSettingsSignature(settings))&&value.distribution===settings.distribution&&value.port===settings.workerPort;}
+// Desktop SSH v3 receipts include a login identity; derive their stable service identity
+// for observation only. Do not relax the v2-only task/deployment authority contract.
+export function explicitSshSource(value){
+ if(value?.kind!=='ssh'||!Number.isFinite(value.checkedAt))return null;
+ if(isSshWorkerBinding(value))return stableSshWorkerBinding(value);
+ if(value.version!==3||typeof value.connectionId!=='string'||!value.connectionId.length||value.connectionId.length>200||/[\r\n\0]/.test(value.connectionId))return null;
+ try{return stableSshWorkerBinding(value);}catch{return null;}
+}
+export function validExplicitBinding(value,settings){if(value?.kind==='ssh')return !!explicitSshSource(value);return value?.version===1&&typeof value.distribution==='string'&&!!value.distribution&&typeof value.root==='string'&&value.root.startsWith('/')&&!/[\r\n\0]/.test(value.root)&&Number.isInteger(value.port)&&value.port>=1024&&value.port<=65535&&Number.isFinite(value.checkedAt)&&equal(value.settingsSignature,workerSettingsSignature(settings))&&value.distribution===settings.distribution&&value.port===settings.workerPort;}
 // Only the explicitly requested connect handler calls this. Never store credentials or a cached health verdict.
 export async function rememberExplicitWorker({catalog,worker,settings},receipt){
  if(receipt.identity?.kind==='ssh'){

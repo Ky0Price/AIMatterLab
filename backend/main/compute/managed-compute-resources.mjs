@@ -59,7 +59,7 @@ const tools=managedResourceTools(sharedTerminalTools);
 
 /** App-owned active resources, independent of every renderer selection. `publish`,
  * `publishWsl`, `confirmAlias` and `recordUserTurn` are trusted desktop entry points. */
-export function createManagedComputeResources({terminal,profiles,aliases,services,selectionCatalog,taskSource=()=>null,restoreOwner,
+export function createManagedComputeResources({terminal,profiles,aliases,services,selectionCatalog,taskSource=()=>null,restoreOwner,allowLocalCompute=true,workflowSourceUnavailable=()=>null,
  authorizeTerminal=()=>false,authorizeSchedule,authorizeRun,runProject=()=>null,authorizeRunAction,requestRunApproval,requestPaidQueueApproval,requestTerminalApproval,offerResourcePicker=false,onAcquired=()=>{},onChange=()=>{},
  submitAttempts,runTurnIdentity,runChatTurnIdentity,
  onConnectionLost=()=>{},onConnectionReplaced=()=>{},resourceWorkspace,serviceRegistration,terminalAuthorization,developerCompute,
@@ -342,6 +342,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
  function restorePublished(){return Promise.allSettled(hosting.list().map(record=>restoreHosted(resourceRef(record))));}
 
  async function publishWsl(receipt){
+  if(!allowLocalCompute)fail('local_compute_retired');
   const fields=['profileId','profileVersion','distribution','root','port','runtime'];exact(receipt,fields,fields);
   if(stopped||!id(receipt.profileId)||!Number.isSafeInteger(receipt.profileVersion)||receipt.profileVersion<1||typeof receipt.root!=='string'||!receipt.root.startsWith('/')||typeof receipt.runtime!=='string'||!receipt.runtime.startsWith('/')||!services?.wsl)fail('managed_compute_invalid_request');
   const profile=profiles.read({id:receipt.profileId});
@@ -620,7 +621,15 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    removeUnused(lease);
   }
  }
+ function requestsRetiredLocal(turn,scope){
+  return !allowLocalCompute&&turn&&turn.projectId===projectOf(scope)&&turn.taskId===(scope.taskId??null)&&
+   !turn.named.length&&!turn.ambiguous.length&&!turn.answer&&
+   ['wsl','本地','local'].some(name=>requestsComputeName(turn.message,name))&&
+   !/(?:wsl(?:\/linux)?\s+(?:openssh|ssh|client)|wsl(?:\/linux)?[\s/-]*客户端|wsl[- ](?:backed|based)\s+(?:openssh|ssh))/iu.test(turn.message)&&
+   !['ssh','集群','cluster'].some(name=>requestsComputeName(turn.message,name));
+ }
  function assertResourceIntent(scope,resource){
+  if(requestsRetiredLocal(intent.current(scope),scope))fail('local_compute_retired');
   if(!intent.permitsUse(scope,resource))fail('managed_compute_user_instruction_required');
  }
  async function authorization(scope,resource,action,{choosing=false,acquiring=false}={}){
@@ -748,6 +757,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const retained=resource&&retainedLease(scope,resource)?.[access??defaultAccess(resource)];
   const held=resource&&(hasLease(conversationLease(scope,resource))||retained&&grantScopeMatches(scope,retained));
   const turn=intent.current(scope);
+  if(!allowLocalCompute&&(args.resourceId?.startsWith('wsl:')||genericComputeKind(alias)==='wsl'||requestsRetiredLocal(turn,scope)))fail('local_compute_retired');
   if(!turn&&held)return {resource};
   intent.assertTurn(scope,turn);
   if(turn.projectId!==projectOf(scope)||(scope.taskId??null)!==turn.taskId)fail('managed_compute_context_changed');
@@ -1828,6 +1838,13 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
  async function serviceRequest(scope,data){
   exact(data,['resourceId','expectedSourceId','expectedRunSourceId','method','target','data','mcp','timeoutMs','checkCurrent','beforeScheduleDispatch','onDispatch','signal','toolCallId'],['resourceId','method','target']);
   const args=data.data?.params?.arguments;
+  // Retired/unverified workflow sources are never sent to another service as
+  // new execution or schedule requests. Reads of independently owned jobs stay available.
+  if(data.method==='POST'&&((data.mcp===true&&data.target==='/mcp'&&data.data?.method==='tools/call'&&['prepare_run','prepare_cluster_run'].includes(data.data.params?.name))||
+     (data.mcp!==true&&data.target==='/api/managed-schedules/upsert'))){
+   liveScope(scope);
+   const unavailable=workflowSourceUnavailable(scope);if(unavailable)fail(unavailable);
+  }
   const {lease,service,grant,policyCurrent}=await resolveLease(scope,data.resourceId,'service',{runId:args?.run_id,
    sourceId:data.expectedRunSourceId,readStatus:['run_status','cluster_run_status'].includes(data.data?.params?.name),
    newExecution:['prepare_run','prepare_cluster_run'].includes(data.data?.params?.name),clusterId:args?.spec?.cluster_id,targetId:args?.spec?.resources?.queue_target_id}),resource=lease.resource;

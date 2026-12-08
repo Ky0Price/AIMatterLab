@@ -6,7 +6,7 @@ import {createManagedSchedules} from '../../backend/main/compute/managed-schedul
 import {createMonitorAttention} from '../../backend/main/compute/monitor-attention.mjs';
 import {createScheduleDelegations,createRunActionIntents,runActionTarget} from '../../backend/main/compute/schedule-delegation.mjs';
 import {taskForRecordIndex} from '../../backend/main/compute/worker-service-version.mjs';
-import {taskWorkerSource} from '../../contracts/compute/task-worker-binding.mjs';
+import {taskWorkerSource,unavailableDesktopTaskSource} from '../../contracts/compute/task-worker-binding.mjs';
 import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools.mjs';
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {createAgentWakeDelivery} from '../../agent/sessions/wake-delivery.mjs';
@@ -73,7 +73,9 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
       if(records.deleted(provider,threadId)||!records.conversation(provider,threadId)&&!records.bound(provider,threadId))return null;
       return workflow.currentFor(provider,threadId);
     },
+    allowLocalCompute:false,
     taskSource:scope=>taskWorkerSource(records.bound(scope.provider,scope.threadId)),
+    workflowSourceUnavailable:scope=>scope.taskId?unavailableDesktopTaskSource(records.read(scope.taskId)):null,
     offerResourcePicker:typeof agents.requestComputeResource==='function',
     authorizeTerminal:(scope,resource)=>projectAccess.terminalDecision(scope,resource),
     terminalPolicyRevision:(scope,resource)=>projectAccess.terminalRevision(scope,resource),
@@ -199,7 +201,7 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
     return {...resourceActivity.snapshot({resources:published,sources,historicalRunSources,turns:agents.turnStates(),
       tasks:sources.length?records.tasks().map(taskForRecordIndex):[],permitsRunConversation}),notices:attention.list().map(named)};
   }
-  const consoleView=createManagedComputeConsole({profiles,terminal,resources,conversationTerminals,records,catalog,registration,worker,closeSsh,assertConnectionIdle,notify});
+  const consoleView=createManagedComputeConsole({profiles,terminal,resources,conversationTerminals,records,catalog,registration,worker,closeSsh,allowLocalCompute:false,assertConnectionIdle,notify});
   const consoleSnapshot=()=>{
     const projectPolicies=projectAccess.displaySnapshot();
     return consoleView.snapshot({projectAccess:resource=>projectPolicies.decisions(descriptor(resource))});
@@ -208,8 +210,6 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
   handle('compute.console.refresh',async value=>{fields(value,[]);await consoleView.refresh();return consoleSnapshot();});
   handle('compute.console.release',value=>consoleView.release(value));
   handle('compute.console.disconnectSsh',value=>consoleView.disconnectSsh(value));
-  handle('compute.console.attachLocal',value=>consoleView.attachLocal(value));
-  handle('compute.console.detachLocal',value=>consoleView.detachLocal(value));
   handle('compute.managed.snapshot',value=>{fields(value,[]);return snapshot();});
   handle('compute.managed.observeToolRun',async value=>{
     const selectedOwner=()=>workflow.selectedOwner();
@@ -262,20 +262,9 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
     if(text.trim()){resources.recordUserTurn(value);delegations.record(value);}
     runIntents.record(value);
   }
-  async function publishLocal(worker,preferredProfileId) {
-    if(!worker.connection||worker.identity?.kind==='ssh'||!worker.connectionTarget)return;
-    const {distribution,root}=worker.identity,{port,requestedRoot}=worker.connectionTarget;
-    if(!distribution||!root||!Number.isInteger(port)||worker.connection.health?.root!==root)return;
-    const runtime=worker.connection.health.runtime;
-    const matches=profiles.list().filter(p=>p.kind==='wsl'&&(!preferredProfileId||p.id===preferredProfileId)&&p.distribution===distribution&&p.port===port&&[root,requestedRoot].includes(p.root));
-    if(matches.length>1||preferredProfileId&&!matches.length)return;
-    const profile=matches[0]||profiles.save({kind:'wsl',name:'local',distribution,root,port,intent:'existing',expectedVersion:0});
-    resourceActivity.style(profile);
-    return resources.publishWsl({profileId:profile.id,profileVersion:profile.version,distribution,root,port,runtime});
-  }
   function conversationComputeState(scope){
     const {history,attempts}=submitAttempts.conversationState(scope);
     return {observations:resourceActivity.modelObservations(scope,history),attempts};
   }
-  return {resources,schedules,desktopTools,userMessage,publishLocal,conversationComputeState};
+  return {resources,schedules,desktopTools,userMessage,conversationComputeState};
 }

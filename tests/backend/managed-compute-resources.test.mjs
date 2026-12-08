@@ -26,6 +26,24 @@ const profile=(id,name)=>({id,kind:'ssh',version:1,name,host:'private-'+id+'.inv
 const verified=(connectionId,profile)=>({connectionId,profileId:profile.id,profileVersion:profile.version,status:'authenticated',authentication:'verified',capabilities:{multiplex:true}});
 const fixtureScope=(provider,threadId,projectId='project')=>({provider,threadId,projectId,taskId:'task-'+threadId,checkCurrent:()=>true});
 
+test('desktop retirement refuses local-only targeting, without blocking exact SSH using a WSL transport',async t=>{
+ const f=fixture(t,{allowLocalCompute:false,workflowSourceUnavailable:scope=>scope.taskId?'local_compute_retired':null});
+ const scope=f.owner;
+ await assert.rejects(f.manager.publishWsl({}),/local_compute_retired/);
+ await f.publish('A');
+ f.turn(scope,'请用本地查看队列');
+ await assert.rejects(f.manager.acquire(scope,{resourceId:'ssh:A'}),/local_compute_retired/);
+ await assert.rejects(f.manager.acquire(scope,{alias:'wsl'}),/local_compute_retired/);
+ assert.deepEqual(f.calls,[]);
+ f.turn(scope,'使用材料中心查看队列（WSL OpenSSH）');
+ assert.equal((await f.manager.acquire(scope,{resourceId:'ssh:A'})).status,'acquired');
+ const before=f.calls.length;
+ await assert.rejects(f.manager.serviceRequest(scope,{resourceId:'ssh:A',method:'POST',target:'/mcp',mcp:true,
+  data:{method:'tools/call',params:{name:'prepare_cluster_run',arguments:{spec:{}}}}}),/local_compute_retired/);
+ await assert.rejects(f.manager.serviceRequest(scope,{resourceId:'ssh:A',method:'POST',target:'/api/managed-schedules/upsert'}),/local_compute_retired/);
+ assert.equal(f.calls.length,before);
+});
+
 test('developer tests use only the selected hosted workspace, and switching it off retires the test lease',async t=>{
  let selected=null,human=true,denied=false;
  const ids={A:'a'.repeat(64),B:'b'.repeat(64)};

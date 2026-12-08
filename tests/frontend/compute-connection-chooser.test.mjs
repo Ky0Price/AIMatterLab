@@ -24,7 +24,7 @@ function harness({profiles=[local,ssh],override,props={},confirm=()=>true}={}){
   {type:'button',props:{children:props.confirmLabel,disabled:props.pending||props.disabled,onClick:props.onConfirm,'data-testid':props.testId}},
  ]}}:type==='Notice'?{type,props:{...props,role:props.severity==='error'?'alert':'status'}}:{type,props};
  new Function('require','module','exports','window',compiled)(name=>name==='react'?{useState:state,useRef:ref,useEffect:effect}:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==="../../api/studio"?{invoke}:name==='../../api/operation-diagnostics'?operationDiagnostics:name==="../../ui/i18n"?{t:v=>v}:name==="../../ui/ConfirmDialog"?{useConfirm:()=>confirm,ConfirmDialog:"ConfirmDialog"}:name==='../../ui/Notice'?{default:'Notice'}:name==='../../ui/Button'?{default:'button'}:name==='../../ui/Toast'?{useToast:()=>({show:value=>toasts.push(value)})}:name==="./ssh-connection-types"?connectionTypes.exports:new Proxy({},{get:(_t,k)=>String(k)}),module,module.exports,{});
- function render(changes={}){currentProps={...currentProps,...changes};index=0;dirty=false;tree=module.exports.default({onLocal:p=>connected.push(['local',p]),onSsh:p=>connected.push(['ssh',p]),onClose:()=>connected.push(['close']),...currentProps});}
+ function render(changes={}){currentProps={...currentProps,...changes};index=0;dirty=false;tree=module.exports.default({onSsh:p=>connected.push(['ssh',p]),onClose:()=>connected.push(['close']),...currentProps});}
  const all=n=>Array.isArray(n)?n.flatMap(all):n&&typeof n==='object'?[n,...all(n.props?.children)]:[];
  const find=fn=>{const n=all(tree).find(fn);assert(n,'fixture node missing');return n;};
  const id=v=>find(n=>n.props?.['data-testid']===v);
@@ -38,7 +38,7 @@ function harness({profiles=[local,ssh],override,props={},confirm=()=>true}={}){
 const row=(h,id)=>h.find(n=>n.props?.['data-profile-id']===id);
 
 test('direct SSH setup starts in an unsaved editor after defaults load and can return to the filtered list',async()=>{
- const h=harness({props:{preferredKind:'ssh',initialCreate:'ssh'}});
+ const h=harness({props:{initialCreate:'ssh'}});
  try{
   await h.flush();
   assert.equal(h.id('compute-profile-host').props.value,'');
@@ -83,56 +83,74 @@ test('Windows OpenSSH is identified and can save and open a new connection witho
  }finally{h.unmount();}
 });
 
-test('WSL inventory shows failure, retries once clicked and preserves manual input',async()=>{
+test('the explicitly chosen WSL OpenSSH client shows inventory failure and preserves manual input across retry',async()=>{
  const first=deferred(),second=deferred();let count=0;
  const h=harness({override:(m,d,s)=>m==='compute.profiles.inventory'?(++count===1?first:second).promise:s(m,d)});
  try{
-  await h.flush();h.clickId('compute-choice-local');await h.flush();
+  await h.flush();h.clickId('compute-choice-ssh');h.clickId('compute-profile-use-linux-client');await h.flush();
   assert(h.find(n=>n.props?.busy&&n.props?.label==='正在查找已安装的 WSL 发行版'));
   first.reject(Error('fixture unavailable'));await h.flush();
   assert(h.find(n=>n.props?.role==='alert'&&n.props.children.includes('可以手动填写')));
   h.find(n=>n.type==='button'&&n.props.children==='重新检测').props.onClick();await h.flush();
-  h.input('compute-profile-distribution','My Linux');second.resolve({distributions:['Other Linux']});await h.flush();
-  assert.equal(h.id('compute-profile-distribution').props.value,'My Linux');assert.equal(count,2);
+  h.input('compute-profile-ssh-distribution','My Linux');second.resolve({distributions:['Other Linux']});await h.flush();
+  assert.equal(h.id('compute-profile-ssh-distribution').props.value,'My Linux');assert.equal(count,2);
  }finally{h.unmount();}
 });
 
 test('saved SSH has a discoverable service settings entry that does not connect, update or save',async()=>{const h=harness();try{await h.flush();h.clickId('compute-profile-service');await h.flush();const service=h.find(n=>n.props?.profile?.id==='fixture-ssh'&&typeof n.props.onLogin==='function');assert.equal(service.props.profile.version,3);assert.deepEqual(h.connected,[]);assert(!h.calls.some(c=>c.method.includes('connect')||c.method.endsWith('.save')));}finally{h.unmount();}});
 
-test('active SSH profile is marked current without treating an existing local worker as the selected resource',async()=>{
- const h=harness({props:{localConnected:true,activeResource:{kind:'ssh-terminal',selectionId:'selected',profileId:ssh.id,profileVersion:ssh.version,status:'selected'}}});await h.flush();const text=n=>typeof n==='string'?n:Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.props?.children):'';assert.match(text(row(h,ssh.id)),/当前连接/);assert.doesNotMatch(text(row(h,local.id)),/当前连接/);assert.deepEqual(h.connected,[]);h.unmount();
+test('only the exact selected SSH version is marked current and legacy rows have no actions',async t=>{
+ const activeResource={kind:'ssh-terminal',selectionId:'selected',profileId:ssh.id,profileVersion:ssh.version,status:'selected'};
+ const h=harness({props:{activeResource}});t.after(h.unmount);await h.flush();
+ assert.equal(row(h,ssh.id).props['data-current'],true);
+ for(const patch of [{profileVersion:ssh.version+1},{status:'unavailable'},{profileId:local.id}]){
+  h.render({activeResource:{...activeResource,...patch}});assert.equal(row(h,ssh.id).props['data-current'],false);
+ }
+ assert.throws(()=>row(h,local.id));assert.throws(()=>h.id('compute-choice-local'));
+ assert.deepEqual(h.calls.map(c=>c.method),['compute.profiles.list']);assert.deepEqual(h.connected,[]);
 });
 const children=n=>Array.isArray(n)?n.flatMap(children):n&&typeof n==='object'?[n,...children(n.props?.children)]:[];
 const edit=(h,id)=>children(row(h,id)).find(n=>n.props?.['aria-label']?.startsWith('编辑连接')).props.onClick();
 const connect=(h,id)=>children(row(h,id)).find(n=>n.type==='button'&&n.props['data-guide-target']?.startsWith('saved-')).props.onClick();
 test('manager listing and unsaved edit/cancel never connect or persist',async()=>{
- const h=harness();await h.flush();assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,2);assert.deepEqual(h.calls.map(c=>c.method),['compute.profiles.list']);
+ const h=harness();await h.flush();assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,1);assert.deepEqual(h.calls.map(c=>c.method),['compute.profiles.list']);
  h.clickId('compute-choice-ssh');h.input('compute-profile-name','Unsaved fixture');h.find(n=>n.type==='button'&&n.props.children==='取消').props.onClick();await h.flush();assert(!h.all().some(n=>n.props?.['data-testid']==='compute-profile-editor'));assert.deepEqual(h.connected,[]);assert(!h.calls.some(c=>c.method.endsWith('.save')||c.method.endsWith('.read')));h.unmount();
 });
-for(const kind of ['wsl','ssh'])test('new '+kind+' save uses expectedVersion zero and only stores a record',async()=>{
- const h=harness({profiles:[]});await h.flush();h.clickId(kind==='wsl'?'compute-choice-local':'compute-choice-ssh');await h.flush();h.input('compute-profile-name','New fixture');if(kind==='ssh'){h.input('compute-profile-host','example.invalid');h.input('compute-profile-username','fixture-user');}h.submit();await h.flush();const saved=h.calls.find(c=>c.method==='compute.profiles.save').data;assert.equal(saved.expectedVersion,0);assert.equal(saved.kind,kind);assert.equal(saved.id,undefined);assert.deepEqual(h.connected,[]);assert.deepEqual(h.toasts,[{message:'连接已保存'}]);h.unmount();
+test('new SSH save uses expectedVersion zero and does not log in',async t=>{
+ const h=harness({profiles:[]});t.after(h.unmount);await h.flush();
+ h.clickId('compute-choice-ssh');h.input('compute-profile-name','New fixture');h.input('compute-profile-host','example.invalid');h.input('compute-profile-username','fixture-user');
+ h.submit();await h.flush();const saved=h.calls.find(c=>c.method==='compute.profiles.save').data;
+ assert.equal(saved.expectedVersion,0);assert.equal(saved.kind,'ssh');assert.equal(saved.id,undefined);
+ assert.deepEqual(h.connected,[]);assert.deepEqual(h.toasts,[{message:'连接已保存'}]);
 });
 test('edit saves existing version; conflict preserves all user input',async()=>{
  const h=harness({override:(m,d,s)=>m==='compute.profiles.save'?Promise.reject(Error('profile_conflict')):s(m,d)});await h.flush();edit(h,'fixture-ssh');await h.flush();h.input('compute-profile-name','Edited fixture');h.input('compute-profile-host','changed.invalid');h.submit();await h.flush();const save=h.calls.find(c=>c.method==='compute.profiles.save').data;assert.equal(save.id,ssh.id);assert.equal(save.expectedVersion,3);assert.equal(h.id('compute-profile-name').props.value,'Edited fixture');assert.equal(h.id('compute-profile-host').props.value,'changed.invalid');assert(h.all().some(n=>n.props?.role==='alert'));assert.deepEqual(h.connected,[]);h.unmount();
 });
-for(const profile of [local,ssh])test(profile.kind+' connect reads version then passes complete saved profile only',async()=>{
- const fresh={...profile,name:'Authoritative fixture'};const h=harness({override:(m,d,s)=>m==='compute.profiles.read'?fresh:s(m,d)});await h.flush();connect(h,profile.id);await h.flush();assert.deepEqual(h.calls.find(c=>c.method==='compute.profiles.read').data,{id:profile.id,version:profile.version});assert.deepEqual(h.connected,[[profile.kind==='wsl'?'local':'ssh',fresh]]);assert(!h.calls.some(c=>c.method.endsWith('.save')));h.unmount();
+test('connect reads the exact version, then passes only the authoritative saved SSH profile',async()=>{
+ const profile=ssh;
+ const fresh={...profile,name:'Authoritative fixture'};const h=harness({override:(m,d,s)=>m==='compute.profiles.read'?fresh:s(m,d)});await h.flush();connect(h,profile.id);await h.flush();assert.deepEqual(h.calls.find(c=>c.method==='compute.profiles.read').data,{id:profile.id,version:profile.version});assert.deepEqual(h.connected,[['ssh',fresh]]);assert(!h.calls.some(c=>c.method.endsWith('.save')));h.unmount();
+});
+for(const wrong of [{...local,id:ssh.id,version:ssh.version},{...ssh,version:ssh.version+1}])test('a wrong '+wrong.kind+' receipt cannot dispatch a login',async t=>{
+ const h=harness({override:(m,d,s)=>m==='compute.profiles.read'?wrong:s(m,d)});t.after(h.unmount);await h.flush();connect(h,ssh.id);await h.flush();
+ assert.deepEqual(h.connected,[]);assert(h.all().some(n=>n.props?.role==='alert'));
 });
 for(const operation of ['save','read'])test('late '+operation+' after unmount cannot initiate a connection',async()=>{
- const gate=deferred(),h=harness({override:(m,d,s)=>m==='compute.profiles.'+operation?gate.promise:s(m,d)});await h.flush();if(operation==='save'){h.clickId('compute-choice-local');await h.flush();h.input('compute-profile-name','Late fixture');h.submit();}else connect(h,local.id);h.unmount();gate.resolve(local);await h.flush();assert.deepEqual(h.connected,[]);
+ const gate=deferred(),h=harness({override:(m,d,s)=>m==='compute.profiles.'+operation?gate.promise:s(m,d)});await h.flush();if(operation==='save'){h.clickId('compute-choice-ssh');h.input('compute-profile-name','Late fixture');h.input('compute-profile-host','example.invalid');h.input('compute-profile-username','fixture');h.clickId('compute-save-login');}else connect(h,ssh.id);h.unmount();gate.resolve(ssh);await h.flush();assert.deepEqual(h.connected,[]);
 });
 test('read version conflict stays in manager without connecting or saving',async()=>{
- const h=harness({override:(m,d,s)=>m==='compute.profiles.read'?Promise.reject(Error('profile_conflict')):s(m,d)});await h.flush();connect(h,local.id);await h.flush();assert.deepEqual(h.connected,[]);assert(h.all().some(n=>n.props?.role==='alert'));assert(!h.calls.some(c=>c.method.endsWith('.save')));h.unmount();
+ const h=harness({override:(m,d,s)=>m==='compute.profiles.read'?Promise.reject(Error('profile_conflict')):s(m,d)});await h.flush();connect(h,ssh.id);await h.flush();assert.deepEqual(h.connected,[]);assert(h.all().some(n=>n.props?.role==='alert'));assert(!h.calls.some(c=>c.method.endsWith('.save')));h.unmount();
 });
 
 
 test('Agent becomes busy during authoritative profile read: late result does not connect and editing remains available',async()=>{
  const gate=deferred(),h=harness({override:(m,d,s)=>m==='compute.profiles.read'?gate.promise:s(m,d)});await h.flush();connect(h,ssh.id);h.render({connectionBusy:true});gate.resolve(ssh);await h.flush();assert.deepEqual(h.connected,[]);assert(h.all().some(n=>n.props?.role==='alert'&&n.props.children==='当前操作尚未完成，请稍后连接。'));assert(children(row(h,ssh.id)).find(n=>n.type==='button'&&n.props['data-guide-target']==='saved-ssh').props.disabled);edit(h,ssh.id);await h.flush();assert.equal(h.id('compute-profile-host').props.value,ssh.host);assert.equal(h.id('compute-profile-host').props.disabled,false);h.unmount();
 });
-test('current connection badge requires observed active target and live gate, accepts only exact root or requested alias',async()=>{
- const alias={...local,id:'fixture-alias',root:'~/fixture'},wrong={...local,id:'fixture-default',root:'/settings-only'},wrongPort={...local,id:'fixture-port',port:9081};
- const h=harness({profiles:[local,alias,wrong,wrongPort,ssh],props:{localConnected:true},override:(m,d,s)=>m==='compute.profiles.list'?{profiles:[local,alias,wrong,wrongPort,ssh],activeLocal:{distribution:local.distribution,root:local.root,requestedRoot:alias.root,port:local.port},defaults:{distribution:wrong.distribution,root:wrong.root,port:wrong.port,ssh_client:ssh.ssh_client}}:s(m,d)});await h.flush();
- const badge=id=>children(row(h,id)).some(n=>n.type==='em'&&n.props.children==='当前连接');assert.equal(badge(local.id),true);assert.equal(badge(alias.id),true);assert.equal(badge(wrong.id),false);assert.equal(badge(wrongPort.id),false);assert.equal(badge(ssh.id),false);h.render({localConnected:false});assert.equal(h.all().some(n=>n.type==='em'),false);h.unmount();
+test('a historical-only list has no reconnect or removal action, even with obsolete active-local metadata',async t=>{
+ const h=harness({profiles:[local],override:(m,d,s)=>m==='compute.profiles.list'?{profiles:[local],activeLocal:local}:s(m,d)});
+ t.after(h.unmount);await h.flush();
+ assert(!h.all().some(n=>n.props?.['data-testid']==='saved-compute-profile'));
+ assert(h.id('compute-choice-ssh'));assert.deepEqual(h.connected,[]);
+ assert.deepEqual(h.calls.map(c=>c.method),['compute.profiles.list']);
 });
 
 const removeButton=(h,id)=>children(row(h,id)).find(n=>n.props?.['data-testid']==='compute-profile-delete');
@@ -141,13 +159,13 @@ const removals=h=>h.calls.filter(call=>call.method==='compute.profiles.remove');
 
 test('deletion requires a named confirmation and cancelling never invokes removal or connection',async()=>{
  const h=harness();await h.flush();beginRemoval(h,ssh.id);assert(h.id('compute-profile-delete-confirmation'));assert.match(JSON.stringify(h.id('compute-profile-delete-confirmation')),/Fixture SSH/);assert.match(JSON.stringify(h.id('compute-profile-delete-confirmation')),/凭据均保留/);assert.deepEqual(removals(h),[]);
- children(h.id('compute-profile-delete-confirmation')).find(n=>n.type==='button'&&n.props.children==='取消').props.onClick();await h.flush();assert.equal(h.all().some(n=>n.props?.['data-testid']==='compute-profile-delete-confirmation'),false);assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,2);assert.deepEqual(h.connected,[]);assert.deepEqual(removals(h),[]);h.unmount();
+ children(h.id('compute-profile-delete-confirmation')).find(n=>n.type==='button'&&n.props.children==='取消').props.onClick();await h.flush();assert.equal(h.all().some(n=>n.props?.['data-testid']==='compute-profile-delete-confirmation'),false);assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,1);assert.deepEqual(h.connected,[]);assert.deepEqual(removals(h),[]);h.unmount();
 });
 
 test('confirmed deletion uses the displayed version, waits for acknowledgement and cannot double submit',async()=>{
  const gate=deferred(),h=harness({override:(m,d,s)=>m==='compute.profiles.remove'?gate.promise:s(m,d)});await h.flush();beginRemoval(h,ssh.id);const confirm=h.id('compute-profile-delete-confirm');confirm.props.onClick();confirm.props.onClick();await h.flush();
  assert.equal(removals(h).length,1);assert.deepEqual(removals(h)[0].data,{id:ssh.id,expectedVersion:ssh.version});assert.equal(h.id('compute-profile-delete-confirm').props.disabled,true);assert(row(h,ssh.id));assert.deepEqual(h.connected,[]);
- gate.resolve({removed:true,id:ssh.id,version:ssh.version});await h.flush();assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,1);assert(row(h,local.id));assert.deepEqual(h.toasts,[{message:'已删除保存的连接；现有作业、环境和凭据保留。'}]);assert.deepEqual(h.connected,[]);h.unmount();
+ gate.resolve({removed:true,id:ssh.id,version:ssh.version});await h.flush();assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,0);assert.throws(()=>row(h,local.id));assert.deepEqual(h.toasts,[{message:'已删除保存的连接；现有作业、环境和凭据保留。'}]);assert.deepEqual(h.connected,[]);h.unmount();
 });
 
 for(const failure of ['compute_profile_changed','compute_profile_unavailable','compute_profile_in_use','unconfirmed transport'])test('failed removal '+failure+' retains the row and requires review instead of automatic retry',async()=>{
@@ -160,14 +178,10 @@ test('a mismatched deletion acknowledgement cannot remove a displayed saved row'
 
 test('selected SSH and authoritative in-use profiles cannot be removed, including an older selected version',async()=>{
  const h=harness({props:{activeResource:{kind:'ssh-terminal',profileId:ssh.id,profileVersion:1,status:'selected'}}});await h.flush();assert.equal(removeButton(h,ssh.id).props.disabled,true);removeButton(h,ssh.id).props.onClick();await h.flush();assert.deepEqual(removals(h),[]);assert(h.all().some(n=>n.props?.role==='alert'&&n.props.children==='请先断开该 SSH 连接，再删除保存项。'));h.unmount();
- const known=harness({override:(m,d,s)=>m==='compute.profiles.list'?Promise.resolve(s(m,d)).then(value=>({...value,inUseProfileIds:[ssh.id]})):s(m,d)});await known.flush();assert.equal(removeButton(known,ssh.id).props.disabled,true);assert.equal(removeButton(known,local.id).props.disabled,false);known.unmount();
+ const known=harness({override:(m,d,s)=>m==='compute.profiles.list'?Promise.resolve(s(m,d)).then(value=>({...value,inUseProfileIds:[ssh.id]})):s(m,d)});await known.flush();assert.equal(removeButton(known,ssh.id).props.disabled,true);assert.throws(()=>row(known,local.id));known.unmount();
 });
 test('an authoritative empty in-use list permits deletion after SSH exit despite stale renderer selection',async()=>{
- const h=harness({props:{activeResource:{kind:'ssh-terminal',profileId:ssh.id,profileVersion:ssh.version,status:'selected'}},override:(m,d,s)=>m==='compute.profiles.list'?Promise.resolve(s(m,d)).then(value=>({...value,inUseProfileIds:[]})):s(m,d)});await h.flush();assert.equal(removeButton(h,ssh.id).props.disabled,false);beginRemoval(h,ssh.id);h.clickId('compute-profile-delete-confirm');await h.flush();assert.equal(removals(h).length,1);assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,1);h.unmount();
-});
-
-test('deleting an active WSL saved entry preserves the live connection callback and other entries',async()=>{
- const h=harness({props:{localConnected:true},override:(m,d,s)=>m==='compute.profiles.list'?Promise.resolve(s(m,d)).then(value=>({...value,activeLocal:{distribution:local.distribution,root:local.root,port:local.port}})):s(m,d)});await h.flush();assert.equal(removeButton(h,local.id).props.disabled,false);beginRemoval(h,local.id);assert.match(JSON.stringify(h.id('compute-profile-delete-confirmation')),/当前 WSL 作业服务保持连接/);h.clickId('compute-profile-delete-confirm');await h.flush();assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,1);assert(row(h,ssh.id));assert.deepEqual(h.connected,[]);assert.deepEqual(h.calls.map(call=>call.method),['compute.profiles.list','compute.profiles.remove']);h.unmount();
+ const h=harness({props:{activeResource:{kind:'ssh-terminal',profileId:ssh.id,profileVersion:ssh.version,status:'selected'}},override:(m,d,s)=>m==='compute.profiles.list'?Promise.resolve(s(m,d)).then(value=>({...value,inUseProfileIds:[]})):s(m,d)});await h.flush();assert.equal(removeButton(h,ssh.id).props.disabled,false);beginRemoval(h,ssh.id);h.clickId('compute-profile-delete-confirm');await h.flush();assert.equal(removals(h).length,1);assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,0);h.unmount();
 });
 
 for(const change of ['selection','busy'])test('late '+change+' while confirmation is open prevents deleting a newly protected SSH entry',async()=>{
@@ -175,7 +189,7 @@ for(const change of ['selection','busy'])test('late '+change+' while confirmatio
 });
 
 test('late list response cannot resurrect a successfully deleted saved entry',async()=>{
- const gate=deferred();let lists=0;const h=harness({override:(m,d,s)=>m==='compute.profiles.list'&&lists++?gate.promise:s(m,d)});await h.flush();beginRemoval(h,ssh.id);h.find(n=>n.props?.['aria-label']==='刷新连接列表').props.onClick();await h.flush();h.clickId('compute-profile-delete-confirm');await h.flush();gate.resolve({profiles:[local,ssh],defaults:{}});await h.flush();assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,1);assert(row(h,local.id));assert.equal(h.find(n=>n.props?.['aria-label']==='刷新连接列表').props.disabled,false);h.unmount();
+ const gate=deferred();let lists=0;const h=harness({override:(m,d,s)=>m==='compute.profiles.list'&&lists++?gate.promise:s(m,d)});await h.flush();beginRemoval(h,ssh.id);h.find(n=>n.props?.['aria-label']==='刷新连接列表').props.onClick();await h.flush();h.clickId('compute-profile-delete-confirm');await h.flush();gate.resolve({profiles:[local,ssh],defaults:{}});await h.flush();assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,0);assert.throws(()=>row(h,local.id));assert.equal(h.find(n=>n.props?.['aria-label']==='刷新连接列表').props.disabled,false);h.unmount();
 });
 
 test('a deletion response after unmount cannot trigger another operation or connection',async()=>{
@@ -190,7 +204,7 @@ test('SSH service environment edits save only to that profile and do not connect
 });
 
 test('legacy default service environment remains absent until explicitly changed and is SSH-only',async()=>{
- const h=harness();await h.flush();edit(h,ssh.id);await h.flush();assert.equal(h.id('compute-service-python').props.value,'python3');assert.equal(h.id('compute-service-activation').props.value,'');h.submit();await h.flush();assert(!Object.hasOwn(h.calls.find(call=>call.method==='compute.profiles.save').data,'serviceEnvironment'));edit(h,local.id);await h.flush();assert(!h.all().some(node=>node.props?.['data-testid']==='compute-service-environment'));h.unmount();
+ const h=harness();await h.flush();edit(h,ssh.id);await h.flush();assert.equal(h.id('compute-service-python').props.value,'python3');assert.equal(h.id('compute-service-activation').props.value,'');h.submit();await h.flush();assert(!Object.hasOwn(h.calls.find(call=>call.method==='compute.profiles.save').data,'serviceEnvironment'));assert.throws(()=>row(h,local.id));h.unmount();
 });
 
 test('Agent setup help receives the saved connection rather than unsaved environment edits',async()=>{
@@ -201,11 +215,22 @@ test('declining unsaved-edit discard keeps the Python draft and does not invoke 
  const help=[],h=harness({props:{onServiceEnvironmentHelp:profile=>help.push(profile)},confirm:()=>false});await h.flush();edit(h,ssh.id);await h.flush();h.input('compute-service-python','unsaved-python');h.clickId('compute-service-agent-help');await h.flush();assert.deepEqual(help,[]);assert.equal(h.id('compute-service-python').props.value,'unsaved-python');assert(!h.calls.some(call=>call.method==='compute.profiles.save'));h.unmount();
 });
 test('advanced maintenance opens from the editor without logging in or probing terminals',async()=>{const h=harness();await h.flush();edit(h,ssh.id);await h.flush();h.clickId('compute-editor-service');await h.flush();assert(h.all().some(node=>node.props?.profile?.id===ssh.id&&typeof node.props?.onLogin==='function'));assert.deepEqual(h.connected,[]);assert.deepEqual(h.calls.map(call=>call.method),['compute.profiles.list']);h.unmount();});
-test('service registration does not add extra actions to the login card',async()=>{const h=harness({override:(method,data,standard)=>method==='compute.profiles.list'?Promise.resolve(standard(method,data)).then(value=>({...value,serviceRegistrations:[{profileId:ssh.id,profileVersion:ssh.version,status:'maintenance_required'}]})):standard(method,data)});await h.flush();assert.doesNotMatch(JSON.stringify(row(h,ssh.id)),/服务需要维护/);assert.doesNotMatch(JSON.stringify(row(h,local.id)),/服务需要维护/);assert.deepEqual(h.calls.map(call=>call.method),['compute.profiles.list']);h.unmount();});
+test('service registration does not add extra actions to the login card',async()=>{const h=harness({override:(method,data,standard)=>method==='compute.profiles.list'?Promise.resolve(standard(method,data)).then(value=>({...value,serviceRegistrations:[{profileId:ssh.id,profileVersion:ssh.version,status:'maintenance_required'}]})):standard(method,data)});await h.flush();assert.doesNotMatch(JSON.stringify(row(h,ssh.id)),/服务需要维护/);assert.throws(()=>row(h,local.id));assert.deepEqual(h.calls.map(call=>call.method),['compute.profiles.list']);h.unmount();});
 test('new SSH save returns to one login action without an extra service setup step',async()=>{const h=harness({profiles:[],override:(method,data,standard)=>method==='compute.profiles.list'?Promise.resolve(standard(method,data)).then(value=>({...value,serviceRegistrations:value.profiles.map(profile=>({profileId:profile.id,profileVersion:profile.version,status:'unconfigured'}))})):standard(method,data)});await h.flush();h.clickId('compute-choice-ssh');h.input('compute-profile-name','Saved fixture');h.input('compute-profile-host','fixture.invalid');h.input('compute-profile-username','owned');h.submit();await h.flush();assert.doesNotMatch(JSON.stringify(row(h,'new-fixture')),/服务未设置/);assert.deepEqual(h.calls.map(call=>call.method),['compute.profiles.list','compute.profiles.save','compute.profiles.list']);assert.deepEqual(h.connected,[]);h.unmount();});
 test('changing a saved Python environment versions the profile without adding a setup step',async()=>{const h=harness({override:(method,data,standard)=>method==='compute.profiles.list'?Promise.resolve(standard(method,data)).then(value=>({...value,serviceRegistrations:value.profiles.filter(profile=>profile.kind==='ssh').map(profile=>({profileId:profile.id,profileVersion:profile.version,status:profile.version===ssh.version?'configured':'maintenance_required'}))})):standard(method,data)});await h.flush();assert.doesNotMatch(JSON.stringify(row(h,ssh.id)),/服务已设置/);edit(h,ssh.id);await h.flush();h.input('compute-service-python','python3.9');h.submit();await h.flush();assert.doesNotMatch(JSON.stringify(row(h,ssh.id)),/服务需要维护/);assert.doesNotMatch(JSON.stringify(row(h,ssh.id)),/服务已设置/);assert.equal(row(h,ssh.id).props['data-profile-version'],ssh.version+1);assert.deepEqual(h.connected,[]);h.unmount();});
 
 test('new Windows SSH draft keeps its route and discovers WSL only on explicit selection',async()=>{const h=harness({profiles:[]});try{await h.flush();h.clickId('compute-choice-ssh');await h.flush();assert.equal(h.id('compute-profile-client').props.value,ssh.ssh_client);assert(!h.all().some(node=>node.props?.['data-testid']==='compute-profile-ssh-distribution'));assert(!h.calls.some(call=>call.method==='compute.profiles.inventory'));h.clickId('compute-profile-use-linux-client');await h.flush();assert.equal(h.id('compute-profile-client').props.value,'/usr/bin/ssh');assert.equal(h.calls.filter(call=>call.method==='compute.profiles.inventory').length,1);assert.equal(h.id('compute-profile-ssh-distribution').props.value,'Fixture Linux');assert(!h.calls.some(call=>call.method==='compute.profiles.save'));assert.match(JSON.stringify(h.all()),/Windows 与 WSL\/Linux 的密钥和 known_hosts/);}finally{h.unmount();}});
+test('editing saved SSH that uses WSL preserves key and distribution without probing until requested',async t=>{
+ const transport={...ssh,ssh_client:'/usr/bin/ssh',distribution:'Saved Linux',identity_file:'/fixture/key'},h=harness({profiles:[local,transport]});
+ t.after(h.unmount);await h.flush();edit(h,ssh.id);await h.flush();
+ assert.equal(h.id('compute-profile-ssh-distribution').props.value,transport.distribution);
+ assert.equal(h.id('compute-profile-identity-file').props.value,transport.identity_file);
+ assert.deepEqual(h.calls.map(call=>call.method),['compute.profiles.list']);
+ h.clickId('compute-profile-check-wsl');await h.flush();assert.equal(h.calls.at(-1).method,'compute.profiles.inventory');
+ assert.equal(h.id('compute-profile-ssh-distribution').props.value,transport.distribution);
+ h.submit();await h.flush();const saved=h.calls.find(call=>call.method==='compute.profiles.save').data;
+ assert.equal(saved.kind,'ssh');assert.equal(saved.distribution,transport.distribution);assert.equal(saved.identity_file,transport.identity_file);
+});
 test('editing a saved Windows client keeps its client and key until an explicit user selection',async()=>{const original={...ssh,identity_file:'C:/public-fixture/key'},h=harness({profiles:[original]});try{await h.flush();edit(h,original.id);await h.flush();assert.equal(h.id('compute-profile-client').props.value,original.ssh_client);assert.equal(h.id('compute-profile-identity-file').props.value,original.identity_file);h.clickId('compute-profile-use-linux-client');await h.flush();assert.equal(h.id('compute-profile-client').props.value,'/usr/bin/ssh');assert.equal(h.id('compute-profile-identity-file').props.value,original.identity_file);assert(!h.calls.some(call=>call.method==='compute.profiles.save'));}finally{h.unmount();}});
 test('direct failure recovery edits only the named original profile and never inherits a default namespace',async()=>{const h=harness({props:{initialEdit:{profileId:ssh.id,profileVersion:ssh.version,nonce:'edit-original'}}});try{await h.flush();assert.equal(h.id('compute-profile-client').props.value,ssh.ssh_client);assert(!h.all().some(node=>node.props?.['data-testid']==='compute-profile-ssh-distribution'));assert(!h.calls.some(call=>call.method==='compute.profiles.inventory'));assert.equal(h.id('compute-profile-host').props.value,ssh.host);assert(!h.calls.some(c=>c.method==='compute.profiles.save'||c.method==='compute.profiles.read'));assert.deepEqual(h.connected,[]);}finally{h.unmount();}});
 test('direct service settings open the named profile without opening another login',async()=>{const h=harness({props:{initialEdit:{profileId:ssh.id,profileVersion:ssh.version,nonce:'service-original',section:'service'}}});try{await h.flush();assert(h.all().some(n=>n.props?.profile?.id===ssh.id&&typeof n.props.onLogin==='function'));assert(!h.calls.some(c=>c.method==='compute.profiles.save'));assert.deepEqual(h.connected,[]);}finally{h.unmount();}});
@@ -218,7 +243,7 @@ test('the chooser opens a blank SSH form and lists saved connections without sca
  const h=harness();
  try{
   await h.flush();
-  assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,2);
+  assert.equal(h.all().filter(n=>n.props?.['data-testid']==='saved-compute-profile').length,1);
   assert(!h.all().some(n=>n.props?.['data-testid']==='compute-import-ssh'));
   h.clickId('compute-choice-ssh');await h.flush();
   assert.equal(h.id('compute-profile-host').props.value,'');
