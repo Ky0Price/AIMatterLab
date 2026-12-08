@@ -70,13 +70,34 @@ def read_bounded_unlinked(path, limit, *, scope_error, changed_error, require_re
 
 def stable_file_snapshot(path, *, include_bytes=False, max_bytes=None, byte_range=None):
     """Hash one observed file, optionally retaining all bytes or a half-open range."""
+    def file_version(info):
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
     def fingerprint(info):
-        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        return (*file_version(info), info.st_ctime_ns, getattr(info, 'st_birthtime_ns', None))
+
     path = Path(path)
     if path.is_symlink():
         raise ValueError("Snapshot source must not be a symbolic link")
+    changed = "File changed while creating its hash snapshot; retry explicitly"
     with path.open("rb") as stream:
         before = os.fstat(stream.fileno())
+        named_before = path.stat()
+        # Windows CPython with birthtime may report creation time as the path
+        # ctime but the actual change time as the descriptor ctime. Compare
+        # ctime within each source; match the open file to its name using the
+        # common file identity, size, write time and creation time instead.
+        windows_birthtime = (os.name == 'nt'
+                             and hasattr(before, 'st_birthtime_ns')
+                             and hasattr(named_before, 'st_birthtime_ns'))
+
+        def named_version(info):
+            if windows_birthtime:
+                return (*file_version(info), info.st_birthtime_ns)
+            return fingerprint(info)
+
+        if path.is_symlink() or named_version(before) != named_version(named_before):
+            raise ValueError(changed)
         if max_bytes is not None and before.st_size > max_bytes:
             raise ValueError("Snapshot exceeds the requested byte budget")
         if byte_range is not None and byte_range[0] > before.st_size:
@@ -103,8 +124,12 @@ def stable_file_snapshot(path, *, include_bytes=False, max_bytes=None, byte_rang
                 if start < total and block_start < end:
                     parts.append(block[max(0, start - block_start):end - block_start])
         after = os.fstat(stream.fileno())
-    if fingerprint(before) != fingerprint(after) or fingerprint(after) != fingerprint(path.stat()) or total != after.st_size or path.is_symlink():
-        raise ValueError("File changed while creating its hash snapshot; retry explicitly")
+    named_after = path.stat()
+    if (fingerprint(before) != fingerprint(after)
+            or fingerprint(named_before) != fingerprint(named_after)
+            or named_version(after) != named_version(named_after)
+            or total != after.st_size or path.is_symlink()):
+        raise ValueError(changed)
     result = {"size":total, "sha256":hasher.hexdigest(), "mtime_ns":after.st_mtime_ns, "hash_status":"snapshot"}
     return (result, b"".join(parts)) if include_bytes or byte_range is not None else result
 
