@@ -17,6 +17,7 @@ import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-co
 import {developerComputeAccess} from '../../backend/main/compute/developer-compute-access.mjs';
 import {createWorkspaceTerminalAuthorization} from '../../backend/main/compute/workspace-terminal-authorization.mjs';
 import {toolFailure} from '../../agent/tools/tool-failure.mjs';
+import {restoreTaskWorker} from '../../backend/main/compute/worker-restore.mjs';
 
 const root='/scratch/fixture-workspace';
 const profile=id=>({id,kind:'ssh',version:1,name:'材料中心',host:id+'.invalid',port:22,username:'fixture-user',mode:'interactive',ssh_client:'/usr/bin/ssh'});
@@ -549,7 +550,7 @@ test('default chat honors a real historical target when the user renews the leas
  await assert.rejects(f.app.resources.resolveService(planned,'ssh:main'),/resource_lease_required/);
 });
 
-test('desktop main wiring orders agent.disconnect cleanly, clears stale bindings, and unblocks local WSL over dead SSH',()=>{
+test('desktop main clears stale SSH bindings and exposes explicit SSH connection, not local fallback',()=>{
  const source=fs.readFileSync(new URL('../../desktop/main.mjs',import.meta.url),'utf8');
  const disconnectBlock=source.match(/handle\('agent\.disconnect',\s*\(\{provider\}\)=>\{[\s\S]*?\}\);/);
  assert(disconnectBlock,'expected agent.disconnect handler in desktop/main.mjs');
@@ -560,10 +561,50 @@ test('desktop main wiring orders agent.disconnect cleanly, clears stale bindings
  assert.match(source,/onClosed:\s*connectionId=>\{[\s\S]*?computeResource\.clearConnection\?\.\(connectionId\)/);
  assert.match(source,/handle\('compute\.profiles\.remove'[\s\S]*?managedResources\?\.forgetProfile[\s\S]*?computeResource\.clearProfile/);
  assert.match(source,/computeResource\.clearLegacyTerminal\?\.\(\)/);
- assert.match(source,/handle\('compute\.connection\.connect',value=>connectToLocalResource\(\(\)=>computeConnection\.connect\(value\)\)\)/);
- assert.match(source,/handle\('worker\.connect',\(\)=>connectToLocalResource\(async\(\)=>\{/);
- const localConnect=source.match(/async function connectToLocalResource\(connect\) \{([\s\S]*?)\r?\n\}/);
- assert(localConnect,'expected shared local connection handler');
- assert.match(localConnect[1],/state\.selectionId!==before\.selection\.selectionId\|\|state\.status!=='unavailable'&&state\.alive!==false/);
- assert.match(localConnect[1],/computeResource\.clear\(\{selectionId:state\.selectionId\}\)/);
+ assert.match(source,/handle\('compute\.sshService\.connect',\s*value=>connectSelectedSshService\(value\)\)/);
+ assert.match(source,/handle\('worker\.restore',\s*value=>restoreTaskWorker\(/);
+ assert.doesNotMatch(source,/handle\(\s*['"](?:worker\.connect|compute\.connection\.(?:plan|connect|status|cancel))['"],/);
+});
+
+test('after SSH loss only the explicitly recorded login can be observed, never a WSL fallback',async t=>{
+ const {catalog}=fixture(t),calls=[];
+ const original={kind:'ssh',version:3,profileId:'main',profileVersion:1,connectionId:'conn-main-original',
+  hostIdentity:identity('main'),root:workerRoot('main'),runtime:health('main').runtime,runtimeId,checkedAt:1};
+ const localSettings={distribution:'Fixture Linux',workerRoot:'/retired/worker',workerPort:22102};
+ const local={version:1,distribution:localSettings.distribution,root:localSettings.workerRoot,port:localSettings.workerPort,
+  settingsSignature:[localSettings.distribution,localSettings.workerRoot,localSettings.workerPort],checkedAt:2};
+ const key='last-explicit';
+ const worker={identity:original,connection:null,connectionEpoch:0,
+  readExisting:()=>assert.fail('restore probed a local descriptor'),open:()=>assert.fail('restore started a worker'),
+  attachExistingTransport:()=>assert.fail('restore attached a different service'),
+  async request(method,target){calls.push([method,target]);assert.deepEqual([method,target],['GET','/api/health']);return this.connection.health;}};
+ const restore=()=>restoreTaskWorker({catalog,worker,settings:()=>localSettings,selection:()=>null,selectionEpoch:()=>1},{scope:'global'});
+ const remember=value=>catalog.put('worker-binding',key,value);
+ function attachedSsh(binding){
+  worker.identity={...binding};worker.connectionTarget={kind:'ssh',version:3,connectionId:binding.connectionId};worker.connectionEpoch++;
+  worker.connection={transport:'ssh-connection',health:{...health(binding.profileId),ssh_service:true}};
+ }
+ const result=async()=>{const {status,reason}=await restore();return {status,reason};};
+ remember(original);
+ assert.deepEqual(await result(),{status:'disconnected',reason:'ssh_reconnect_required'});
+ // A new login to the same SSH profile still needs explicit selection as the source.
+ const replacement={...original,connectionId:'conn-main-replacement'};attachedSsh(replacement);
+ assert.deepEqual(await result(),{status:'disconnected',reason:'ssh_reconnect_required'});
+ assert.deepEqual(catalog.get('worker-binding',key),original);
+ // Even a healthy, settings-matched historical local service is not a substitute.
+ worker.identity={kind:'wsl',distribution:local.distribution,root:local.root};worker.connectionTarget={port:local.port};worker.connectionEpoch++;
+ const localConnection=worker.connection={health:{...health('main'),root:local.root}};
+ assert.deepEqual(await result(),{status:'disconnected',reason:'ssh_reconnect_required'});
+ remember(local);
+ assert.deepEqual(await result(),{status:'disconnected',reason:'local_compute_retired'});
+ assert.equal(worker.connection,localConnection);
+ assert.deepEqual(catalog.get('worker-binding',key),local);
+ assert.deepEqual(calls,[]);
+ // Stand in for the user explicitly reconnecting and saving the new SSH receipt.
+ attachedSsh(replacement);remember(replacement);
+ const observed=await restore();
+ assert.deepEqual([observed.status,observed.reason,observed.sourceKind,observed.connectionId],['connected','restored','ssh',replacement.connectionId]);
+ assert.match(observed.sourceId,/^[a-f0-9]{64}$/);
+ assert.deepEqual(calls,[['GET','/api/health']]);
+ assert.deepEqual(catalog.get('worker-binding',key),replacement);
 });
