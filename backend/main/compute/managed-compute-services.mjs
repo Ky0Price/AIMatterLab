@@ -3,6 +3,7 @@ import {schedulerInspectionCapability} from '../../../contracts/compute/schedule
 import {isDeepStrictEqual as equal} from 'node:util';
 import {validTaskWorkerSource, stableSshWorkerBinding} from '../../../contracts/compute/task-worker-binding.mjs';
 import {normalizeSshServiceHealth,verifiedLiveSshServiceHealth} from './ssh-connection-service.mjs';
+import {safeSshServiceError} from './ssh-service-state.mjs';
 import {hasRegisteredOfflineEndpoint,matchesOfflineSshService,sameRegistrationIdentity} from './ssh-service-registration.mjs';
 import {compareWorkerPackageVersions,prepareSshServiceResourcesAsync} from './ssh-service-resources.mjs';
 import {sshSourceId,wslSourceId} from './worker-service-version.mjs';
@@ -143,6 +144,10 @@ export function createManagedComputeServices({connections,registration,source,tr
    }
   }
   if(view.status==='failed'&&view.serviceActive===false&&['worker_start_failed','service_update_review_changed','service_update_inventory_unavailable','job_format_requires_finished_tasks','worker_protocol_incompatible'].includes(view.error?.code))fail(view.error.code);
+  if(view.status==='failed'&&view.serviceActive===false&&view.error){
+   const error=safeSshServiceError(view.error,view.servicePhase);
+   throw Object.assign(Error(error.code),{serviceStartupFailure:true});
+  }
   if(view.status!=='connected'||view.serviceActive!==true||view.channelKind!=='private'||!serviceId(view.serviceId))fail('managed_compute_private_service_unavailable');
   const channelId=view.serviceId;
   const forward=(method,target,data,mcp=false,timeoutMs)=>connections.privateServiceRequest({...ref,serviceId:channelId,
@@ -255,7 +260,7 @@ export async function managedWorkerProject(scope,resource,service,assertCurrent,
  return observation.grant??null;
 }
 
-export async function observeManagedWorkerProject(scope,resource,service,assertCurrent,{conversation=false}={}){
+export async function observeManagedWorkerProject(scope,resource,service,assertCurrent,{conversation=false,projectOnly=false}={}){
  if(!service)return {access:'unobserved',reason:'service_unavailable'};
  if(!scope.projectId&&!conversation)return {access:'service_lease_required'};
  assertCurrent();
@@ -293,13 +298,14 @@ export async function observeManagedWorkerProject(scope,resource,service,assertC
   const matches=rows.filter(row=>row.id===scope.projectId);
   if(!matches.length)return {access:'project_missing'};
   if(matches.length!==1)return;
-  if(matches[0].authoring_only===true)return conversation?{conversationScoped:true}:{access:'authoring_only'};
+  if(projectOnly)return {access:matches[0].authoring_only===true?'authoring_only':'present'};
+  if(matches[0].authoring_only===true)return conversation?{conversationScoped:true,authoringOnly:true}:{access:'authoring_only'};
   const targets=targetsOf(matches[0]);
   if(resource.kind!=='ssh'&&matches[0].policy.local_compute?.purpose==='compute'&&service.health?.local_compute_schema!==1)return {access:'unobserved',reason:'local_compute_upgrade_required'};
   if(targets)return {targets};
  });
  if(project.access)return project;
- const {targets,conversationScoped}=project;
+ const {targets,conversationScoped,authoringOnly}=project;
  const permitted=id=>conversationScoped||targets.includes(id);
  const access=conversationScoped?'conversation':'authorized';
  const grant=conversationScoped?{conversationScoped:true}:{};
@@ -322,5 +328,5 @@ export async function observeManagedWorkerProject(scope,resource,service,assertC
     paidQueueTargets.push({cluster_id:cluster.id,queue_target_id:target.id,queue:target.queue,account:target.account??null,engines:target.engines,limits:target.limits});
   }
  }
- return clusterIds.length||conversationScoped?{access,grant:{...grant,environmentIds:[],clusterIds,...paidQueueTargets.length?{paidQueueTargets}:{}}}:{access:'not_granted'};
+ return clusterIds.length||conversationScoped?{access,...authoringOnly?{authoringOnly}:{},grant:{...grant,environmentIds:[],clusterIds,...paidQueueTargets.length?{paidQueueTargets}:{}}}:{access:'not_granted'};
 }

@@ -7,6 +7,7 @@ import {appOwnershipPath,createAppPayload,parseAppInventory,readAppPayload,runti
 import {releaseSignature} from './sign-windows-setup.mjs';
 import {readWorkerCompatibility} from './worker-compatibility-notice.mjs';
 import {checkRepositoryPolicy} from './check-repository-policy.mjs';
+import {verifyProgramIntegrity} from '../desktop/platform/release-integrity.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const metadata=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
@@ -34,6 +35,7 @@ const payload=path.join(root,'.studio','installer',metadata.version+'-release.pa
 fs.writeFileSync(payload,signingPayload(info));
 info.signature=releaseSignature('Manifest',payload);
 const appDir=path.join(release,unpacked), abiMarker=path.join(appDir,runtimeMarkerPath);
+await verifyProgramIntegrity(appDir,info.version);
 // The update panel and the Agent's bundled connection guide use the same release note.
 const notice=readWorkerCompatibility(path.join(appDir,'resources'))?.zh;
 if(notice){

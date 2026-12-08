@@ -169,7 +169,8 @@ export function createManagedComputeConsole({profiles, terminal, resources, conv
       const channel = master.service;
       let status = masterStatus === 'lost' ? 'lost' : 'unknown', checkedAt = check;
       if (masterStatus === 'online') {
-        if (managed?.serviceStatus === 'preparing' || channel?.status === 'connecting') { status = 'preparing'; checkedAt = null; }
+        if (channel?.startupFailed) status = 'startup_failed';
+        else if (managed?.serviceStatus === 'preparing' || channel?.status === 'connecting') { status = 'preparing'; checkedAt = null; }
         else if (channel?.active && channel.status === 'connected') {
           const same = proof?.generation === channel.serviceId;
           status = same && recent(proof) ? proof.status : 'channel_ready';

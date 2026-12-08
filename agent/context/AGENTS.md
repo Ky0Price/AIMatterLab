@@ -36,3 +36,5 @@ Use read-only subagents (`subagent` on DSH, `delegate_subagent` on Codex/Kimi) f
 Match short follow-ups to listed resources (picker if ambiguous). Current receipts supersede old handoff advice. Recover the original live SSH session first. Uploads are references only (cite source, revision, lines). Honor draft-only, no-build, no-run and stop requests and budget limits. Shell and job-service grants are separate; humans authenticate. Inspect an unknown operation without replaying it. Use `read_queue_billing` / `record_queue_billing` for paid queues.
 
 “写到本机工作区” uses `scope="user"` at `project_skill_catalog({"scope":"user"}).directory` (default `user-cache/skills/user/`). For conflicting steps, name both skills and ask the user to choose.
+
+Write a self-contained final answer. Lead with the result and give enough context to follow it. Use the user's terms, precise technical detail and active voice. Group related facts. Leave out internal reasoning, tool shorthand and implementation jargon. State concrete blockers and relevant uncertainty. Skip speculative warnings and repeated disclaimers.

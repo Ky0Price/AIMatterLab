@@ -132,6 +132,19 @@ test('inspect compute service reports project evidence separately from service a
  assert.deepEqual((await f.manager.resolveService(scope,resource_id)).clusterIds,['scheduler-a']);
 });
 
+test('a workflow submit cannot prepare a replacement execution when the selected service lost its draft project',async t=>{
+ const f=fixture(t),resource_id=await f.host('a','Fixture cluster');
+ const scope={...f.scope,taskId:'hotpp-draft',projectId:'old-draft-project'};
+ f.control.projectCatalog=()=>({status:200,data:[{id:scope.projectId,policy:{clusters:['scheduler-a']}}]});
+ f.speak('Prepare the saved HotPP training draft on Fixture cluster',scope);
+ await f.gateway.call('acquire_compute_resource',{resource_id,access:'service'},scope);
+ assert.ok((await f.manager.resolveService(scope,resource_id,{newExecution:true})).clusterIds.includes('scheduler-a'));
+ f.control.projectCatalog=()=>({status:200,data:[]});
+ await assert.rejects(f.manager.resolveService(scope,resource_id,{newExecution:true}),
+  error=>error.message==='managed_compute_project_missing'&&error.operationNotStarted===true);
+ assert.ok(!f.calls.some(call=>call==='/api/cluster/prepare'||call==='/api/cluster/submit'));
+});
+
 test('a chat uses an acquired service for one independently prepared job and keeps its worker identity across retries and other conversations',async t=>{
  const runs=new Map(),projects=new Map(),index=new Map();
  const activity=createConversationActivity({catalog:{get:(kind,id)=>index.get(kind+id),put:(kind,id,value)=>index.set(kind+id,value),list:()=>[...index.values()]}});

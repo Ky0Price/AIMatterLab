@@ -33,7 +33,7 @@ interface Props {
 type Confirmation = ConfirmOptions & {edgeId:OperationId;run:()=>Promise<unknown>;current:(snapshot:ComputeConsoleSnapshot)=>boolean};
 type ReadFailure = {reference?:string};
 const linkLabels:Record<ComputeLinkStatus,string> = {
-  online:'在线', offline:'未连接', preparing:'准备中', unconfigured:'未配置', requires_review:'需要核对',
+  online:'在线', offline:'未连接', preparing:'准备中', startup_failed:'启动失败', unconfigured:'未配置', requires_review:'需要核对',
   channel_ready:'通道可用 · 服务待核对', lost:'失联', unknown:'待核对', closed:'已关闭'
 };
 const channelLabels:Record<ComputeConsoleChannel['status'],string> = {

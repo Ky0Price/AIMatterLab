@@ -54,7 +54,9 @@ test('ACP profiles deliver the same bounded AIMatterLab core and progressive ski
  try{
   const document=fs.readFileSync(new URL('../../agent/context/AGENTS.md',import.meta.url),'utf8').replaceAll('\r\n','\n').trim();
   assert.equal(STUDIO_INSTRUCTIONS,document);
-  assert(Buffer.byteLength(document)<4736, 'Keep detailed procedures in focused references');
+  assert(Buffer.byteLength(document)<=5*1024, 'Keep the same startup budget as the bundled guidance check');
+  assert.match(document,/Write a self-contained final answer\. Lead with the result/);
+  assert.match(document,/Skip speculative warnings and repeated disclaimers/);
   assert.match(document,/lookup_user_interface_guide` first/);
   assert.match(document,/first user message/);assert.match(document,/exact advertised document_id/);
   assert.match(document,/draft-only, no-build, no-run and stop/);assert.match(document,/Shell and job-service grants are separate/);

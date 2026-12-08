@@ -1,7 +1,7 @@
 import {workerObservationEvidence} from "./worker-service-version.mjs";
 import {isDeepStrictEqual as equal} from 'node:util';
 import {explicitWorkerBindingKey,validExplicitBinding,workerSettingsSignature,taskWorkerTarget,taskTransportScope,taskTransportReceipt,validTransportPort} from './explicit-worker-binding.mjs';
-import {taskWorkerSource,validTaskWorkerSource,taskWorkerSettings,sameWorkerBinding,unboundWorkflow,actualAuthoringWorker} from "../../../contracts/compute/task-worker-binding.mjs";
+import {taskWorkerSource,validTaskWorkerSource,taskWorkerSettings,sameWorkerBinding,unboundWorkflow,actualAuthoringWorker,recoverableProjectDraft} from "../../../contracts/compute/task-worker-binding.mjs";
 import {readWorkerStatus} from './worker-status.mjs';
 
 async function observeSsh(bound,worker,settings,current){
@@ -71,7 +71,7 @@ export async function restoreTaskWorker({records,catalog,worker,settings,selecti
  if(args&&typeof args==='object'&&Object.keys(args).join(',')==='conversationId'&&typeof args.conversationId==='string'&&args.conversationId&&args.conversationId.length<=210)return restoreConversationWorker({records,catalog,worker,settings,selection,selectionEpoch,selectedResource,captureResources},args);
  if(!args||typeof args!=='object'||Object.keys(args).join(',')!=='taskId'||typeof args.taskId!=='string'||!args.taskId||args.taskId.length>200)throw Error('Invalid typed worker restoration');
  const response=(status,reason)=>({status,reason,taskId:args.taskId,checkedAt:Date.now(),...status==='connected'?workerObservationEvidence(worker):{}}),task=records.read(args.taskId),source=taskWorkerSource(task);
- if(!source&&unboundWorkflow(task)&&worker.identity?.kind==='ssh'&&selectedResource){
+ if(!source&&(unboundWorkflow(task)||recoverableProjectDraft(task))&&worker.identity?.kind==='ssh'&&selectedResource){
   const owner=structuredClone(selection()),resource=structuredClone(selectedResource()),revision=selectionEpoch?.();
   if(owner?.taskId!==task.id||owner.provider!==task.provider||owner.threadId!==task.threadId)return response('unknown','selection_changed');
   if(resource?.kind!=='ssh-connection'||resource.connectionId!==worker.identity.connectionId||resource.profileId!==worker.identity.profileId||resource.profileVersion!==worker.identity.profileVersion)return response('disconnected','source_mismatch');

@@ -14,7 +14,7 @@ import {Server,Save,Sparkles,RefreshCw,Eye,EyeOff,Terminal} from 'lucide-react';
 import {api} from '../../api/worker';
 import {ObservedRead,type ReadObservation} from '../../api/observed-read.mjs';
 import {invoke} from '../../api/studio';
-import {type Project,type ExistingSshReference} from '../../../contracts/dto/compute';
+import {type Project} from '../../../contracts/dto/compute';
 import {type Settings} from '../../../contracts/dto/settings';
 import {type ClusterRun} from '../../../contracts/dto/runs';
 import {t} from "../../ui/i18n";
@@ -72,7 +72,7 @@ export default function ClusterPage({conversationId,onOpenConversation,worker,wo
  const operation=useRef(false),[busyLabel,setBusyLabel]=useState('');
  function beginOperation(label:string){if(operation.current)return false;operation.current=true;setBusyLabel(label);setBusy(true);return true;}
  function finishOperation(){operation.current=false;if(mounted.current)setBusy(false);}
- const [profiles,setProfiles]=useState<any[]>([]),[existing,setExisting]=useState<ExistingSshReference[]>([]),[value,setValue]=useState<any>(blank),[environment,setEnvironment]=useState(()=>makeEnvironmentDraft(blank.environment)),[via,setVia]=useState(''),[revealed,setRevealed]=useState<string|null>(null),[busy,setBusy]=useState(false),[probe,setProbe]=useState<ClusterProbe|null>(null),[tab,setTab]=useState<ClusterTab>(focusSection?.section??'connection'),[notice,setNotice]=useState(''),[skillSource,setSkillSource]=useState<{owner:string;text:string}|null>(null);
+ const [profiles,setProfiles]=useState<any[]>([]),[value,setValue]=useState<any>(blank),[environment,setEnvironment]=useState(()=>makeEnvironmentDraft(blank.environment)),[via,setVia]=useState(''),[revealed,setRevealed]=useState<string|null>(null),[busy,setBusy]=useState(false),[probe,setProbe]=useState<ClusterProbe|null>(null),[tab,setTab]=useState<ClusterTab>(focusSection?.section??'connection'),[notice,setNotice]=useState(''),[skillSource,setSkillSource]=useState<{owner:string;text:string}|null>(null);
  const [queuesVisited,setQueuesVisited]=useState(focusSection?.section==='queues'),[queueValid,setQueueValid]=useState(true),[savedQueueOptIn,setSavedQueueOptIn]=useState(false);
  const environmentEdited=useRef(false);
  const mounted=useRef(false);useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;profileRequest.current++;};},[]);
@@ -190,7 +190,6 @@ export default function ClusterPage({conversationId,onOpenConversation,worker,wo
    }
   }catch(error){if(current())report(error);}
  }
- useEffect(()=>{let active=true;void invoke<ExistingSshReference[]>('ssh.existing').then(value=>{if(active)setExisting(value);}).catch(error=>{if(active)onError(error);});return()=>{active=false;};},[]);
  useEffect(()=>{
   profileRequest.current++;profilePending.current=false;setLoadingProfile(false);setRevealed(null);
   if(worker)void refreshProfiles(true);
@@ -216,7 +215,6 @@ export default function ClusterPage({conversationId,onOpenConversation,worker,wo
   }catch(e){if(current())onError(e);}
   finally{if(current()){profilePending.current=false;setLoadingProfile(false);}}
  }
- async function importExisting(ref:string){const ticket=++profileRequest.current;profilePending.current=true;setLoadingProfile(true);try{const p=await invoke('ssh.import',{ref});if(!mounted.current||ticket!==profileRequest.current||p?.cancelled)return;environmentEdited.current=true;setRevealed(null);setSshTest(null);setQueueValid(true);setSavedQueueOptIn(false);setValue(fields(p));setEnvironment(makeEnvironmentDraft(p.environment));setVia((p.via||[]).join('\n'));setReadRoots('');setProbe(null);setSkillSource(null);selectTab('connection');setNotice(t('连接仅填入表单，尚未保存或授权'));}catch(e){if(mounted.current&&ticket===profileRequest.current)onError(e);}finally{if(mounted.current&&ticket===profileRequest.current){profilePending.current=false;setLoadingProfile(false);}}}
  async function save(){
   if(operation.current||!queueValid||importBlocked)return;
   const missingLimit=resourceLimits.find(key=>value.limits[key]==null);
@@ -289,7 +287,6 @@ export default function ClusterPage({conversationId,onOpenConversation,worker,wo
  <div className="cluster-selection">
   <div className="cluster-selection-header"><div className="cluster-selection-fields">
    <select data-guide-target={profiles.length?'cluster-profile':undefined} aria-label={t('集群配置')} value={value.id||''} onChange={e=>e.target.value?void load(e.target.value):newProfile()}><option value="">{t('新连接')}</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name} · {p.scheduler} · v{p.version}</option>)}</select>
-   <select aria-label={t('导入本机已有连接')} value="" onChange={e=>{if(e.target.value)void importExisting(e.target.value);}}><option value="">{t('导入本机已有连接')}</option>{existing.map(e=><option key={e.ref} value={e.ref}>{e.source?e.source+' · ':''}{e.label}</option>)}</select>
   </div>
   <Button variant="icon" size="sm" tooltip={t('刷新连接列表')} type="button"  aria-label={t('刷新连接列表')}  disabled={!worker||loadingProfile} onClick={()=>void refreshProfiles(true)}><RefreshCw size={16} aria-hidden="true"/></Button>
   </div>

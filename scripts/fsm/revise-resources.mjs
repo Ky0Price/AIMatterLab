@@ -92,15 +92,30 @@ export function reviseResources(graph) {
   for(const from of ['ops.chooser','ops.chooser.sshOnly']){
     add(from,from,'打开／刷新连接列表／重试','action','已有读取或保存回执，本次刷新连接列表失败。','保留已确认的连接和版本，提示重试读取列表。',connections('data-testid="compute-profile-refresh-warning"'));
   }
-  rename('ops.chooser','添加 SSH 集群','手动填写 SSH',connections('data-testid="compute-choice-ssh"'));
-  rename('ops.chooser','导入已有连接','导入已有 SSH',connections('data-testid="compute-import-ssh"'));
+  rename('ops.chooser','添加 SSH 集群','添加 SSH 集群',connections('data-testid="compute-choice-ssh"'));
+  const chooser = owner.get('ops.chooser');
+  drop('ops.chooser','导入已有连接');
+  graph.states = graph.states.filter(state => state.id !== 'ops.chooser.import');
+  delete graph.variantToState['ops.chooser.import'];
+  chooser.can = chooser.can.replace('打开导入、删除或服务设置入口','打开删除或服务设置入口');
+  variant('ops.chooser').can = variant('ops.chooser').can.replace('导入或确认删除','确认删除');
+
+  const cluster = marker => source('features/cluster/ClusterPage.tsx',marker);
+  drop('ops.cluster','导入本机已有连接');
+  drop('ops.cluster','导入完成');
+  rename('ops.cluster','读取失败／导入取消','读取失败',cluster('}catch(e){if(current())onError(e);}'));
+  for (const item of owner.get('ops.cluster').edges.find(edge => edge.button === '读取失败').cases) {
+    Object.assign(item,{when:'当前档案读取失败。',gain:'保留当前表单并显示读取异常。'});
+  }
+  const clusterState = owner.get('ops.cluster');
+  clusterState.can = clusterState.can.replace('选择、导入、编辑','选择、新增、编辑');
+  variant('ops.cluster').can = variant('ops.cluster').can.replace('选择/导入/新增连接','选择/新增连接');
+  variant('ops.cluster.profileLoading').see = '正在读取连接配置。';
   add('ops.chooser','ops.chooser','较早的连接列表返回','auto','已有 WSL 保存回执，随后收到保存前发出的连接列表。','保留已确认的新连接版本，下一次主动刷新仍可使用。',connections('A list read started before this save'));
   const connectSaved=connections("'saved-ssh':'saved-wsl'");
   const sshConnect=owner.get('ops.chooser').edges.find(e=>e.button==='连接／恢复 SSH 连接／查看连接');
   for(const item of sshConnect.cases)Object.assign(item,{when:'列表显示保存的 SSH 档案，且对应连接按钮可用。',src:connectSaved});
   add('ops.chooser','ops.wsl.loading','连接本地 WSL','action','列表显示保存的 WSL 档案，且该行的「连接」按钮可用。','按该行的档案 ID 和版本读取连接。收到匹配回执后进入 WSL 连接向导；读取失败时留在选择器并显示原因。',connectSaved);
-  const imports = owner.get('ops.chooser').edges.find(e => e.button === '导入已有 SSH');
-  for (const c of imports.cases) Object.assign(c,{when:'普通连接选择器或 SSH 引导中，连接列表已就绪。',gain:'只读查询本机已有 SSH 来源，随后选择一项填入表单。'});
   const resources = marker => source('features/compute/ComputeResourceConsole.tsx',marker);
   rename('ops.resources','重试','重试读取状态',resources('const refreshStatus='));
   Object.assign(variant('ops.resources.readError'),{see:'无法读取计算资源状态。手动刷新失败时显示该操作的报错编号。'});
@@ -326,6 +341,16 @@ export function reviseResources(graph) {
     '原连接的作业服务结果不确定，或失败后仍有活动通道证据。',
     '只核对和关闭原接入通道；回执丢失继续显示待核对，不自动重试。',stopControl,[stopGuard]);
   const discoveryFailure='ops.chooser.serviceDiscoveryFailed';
+  const startupFailure='ops.chooser.serviceStartupFailed',startupNotice=sshSettings("t('作业服务启动失败。')");
+  addVariant(serviceSettings.id,startupFailure,'作业服务启动失败',
+    '原 SSH 登录保留，已确认启动失败，显示返回的失败原因。',
+    '核对失败阶段；没有活动服务通道时可以明确重试。',startupNotice);
+  add('ops.chooser.servicePending',startupFailure,'收到启动失败回执','auto',
+    '原尝试返回启动失败，而非结果待核对。',
+    '显示启动失败及可用原因，保留原 SSH 登录。',startupNotice);
+  add('ops.chooser.serviceReading',startupFailure,'读到启动失败','auto',
+    '刷新原连接时读到了已确认的失败。',
+    '恢复同一条失败提示，不发送启动请求。',startupNotice);
   addVariant(serviceSettings.id,discoveryFailure,'未启动作业服务',
     '工作区发现失败且作业服务通道未启动；SSH 已认证，原服务身份仍待核对。',
     '在原登录只读核对工作区与作业服务。此时不显示断开或停止操作。',stopGuard);

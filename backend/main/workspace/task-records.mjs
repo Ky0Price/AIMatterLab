@@ -97,6 +97,21 @@ export class TaskRecords{
  }
  organize(value){if(!value||Object.keys(value).sort().join(',')!=='groupId,id,pinned'||typeof value.id!=='string'||typeof value.pinned!=='boolean'||value.groupId!==null&&typeof value.groupId!=='string')throw Error('Invalid conversation organization');const old=this.catalog.get('conversation',value.id);if(!old||this.deleted(old.provider,old.threadId))throw Error('Unknown conversation');if(value.groupId!==null&&!this.catalog.get('conversation-project',value.groupId))throw Error('Unknown conversation project');const next={...old,pinned:value.pinned,groupId:value.groupId};this.catalog.put('conversation',next.id,next);this.publish({method:'studio/conversationUpdated',provider:next.provider,params:{conversation:next}});return next;}
  bindProject(provider,threadId,projectId){const previous=this.conversation(provider,threadId);if(!previous||this.deleted(provider,threadId))throw Error('Unknown conversation');const next={...previous,projectId,updatedAt:Date.now()};this.catalog.put('conversation',next.id,next);this.publish({method:'studio/conversationUpdated',provider,params:{conversation:next}});return next;}
+ recoverProject(task,indexWorkspace){
+  const {provider,threadId,projectId}=task,previous=this.conversation(provider,threadId);
+  if(!previous||previous.taskId!==task.id||this.deleted(provider,threadId))throw Error('Unknown conversation draft');
+  const saved={...task,updatedAt:Math.max(Date.now(),task.updatedAt+1)};
+  const conversation={...previous,projectId,updatedAt:saved.updatedAt};
+  this.catalog.transaction(()=>{
+   this.catalog.put('agent-task',saved.id,saved);
+   this.catalog.put('conversation',conversation.id,conversation);
+   indexWorkspace?.();
+  });
+  this.cache.set(saved.id,saved);
+  this.publish({method:'studio/taskUpdated',provider,params:{task:saved}});
+  this.publish({method:'studio/conversationUpdated',provider,params:{conversation}});
+  return saved;
+ }
  bound(provider,threadId){
   const conversation=this.conversation(provider,threadId);
   if(conversation?.taskId)return this.read(conversation.taskId);

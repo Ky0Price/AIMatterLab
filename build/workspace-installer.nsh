@@ -34,6 +34,7 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
 !ifndef BUILD_UNINSTALLER
   Var workspaceRestartDir
   !include "${PROJECT_DIR}\.studio\installer\${VERSION}-worker-compatibility.nsh"
+  !include "${PROJECT_DIR}\.studio\installer\${VERSION}-brand-icon.nsh"
 
   !ifndef APP_64
     !error "The workspace installer requires an embedded x64 application archive."
@@ -235,10 +236,24 @@ LangString WorkspaceReopen 1033 "Reopening AIMatterLab…"
   ${EndIf}
 !macroend
 
+!macro workspaceRefreshShortcut LINK
+  ${If} ${FileExists} "${LINK}"
+    CreateShortCut "${LINK}" "$INSTDIR\AIMatterLab.exe" "" "$INSTDIR\${AIMLAB_BRAND_ICON}" 0 "" "" "${APP_DESCRIPTION}"
+    WinShell::SetLnkAUMI "${LINK}" "${APP_ID}"
+    System::Call 'Shell32::SHChangeNotify(i 0x2000, i 0x1005, w "${LINK}", p 0)'
+  ${EndIf}
+!macroend
+
 !macro customInstall
   !ifndef AIMLAB_USED_WORKSPACE_EXTRACTION
     !error "The workspace extraction include did not run."
   !endif
+  ; The upstream installer can reuse unchanged shortcut paths on upgrades.
+  ; A content-specific icon path keeps Explorer from reusing the old icon.
+  SetOutPath "$INSTDIR"
+  !insertmacro workspaceRefreshShortcut "$newDesktopLink"
+  !insertmacro workspaceRefreshShortcut "$newStartMenuLink"
+  System::Call 'Shell32::SHChangeNotify(i 0x2000, i 0x1005, w "$INSTDIR\AIMatterLab.exe", p 0)'
   DetailPrint "$(WorkspaceGuide)"
   File /oname=$PLUGINSDIR\workspace-guide.md "${PROJECT_DIR}\installation\workspace-guide.md"
   ; Seed a local directory guide on fresh install. Runtime instructions come from app.asar.

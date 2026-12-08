@@ -330,7 +330,17 @@ export function createSshConnections({pty,sessions,shellOpenings={count:0},now=D
    const deadline=Date.now()+10000;let cursor=0,found=false,carry='';while(Date.now()<deadline){if(r.service!==record||r.status!=='authenticated'||r.cancelled.has(value.requestId)||closing){session.dispose();fail('service_start_cancelled');}const s=session.state();const read=session.read({actor:'human',ownerEpoch:s.ownerEpoch,cursor,maxBytes:65536});cursor=read.cursor;carry=(carry+read.chunks.map(c=>c.data).join('')).slice(-8192);if(/exec request failed|exec request[^\r\n]*(?:denied|not allowed)/i.test(carry))fail('exec_unavailable');if(/session open refused|administratively prohibited/i.test(carry))fail('channel_refused');if(!s.alive)fail('channel_refused');if(carry.replace(/\x1b\](?:0|2);[^\x00-\x1f\x7f]{0,512}\x07/g,'').replace(/\x1b\[[0-9;?]*[A-Za-z]/g,'').split(/\r?\n/).some(line=>line.replace(/ {1,500}$/,'')===marker)){found=true;break;}await wait(20);}if(!found){session.dispose();fail('ssh_channel_unavailable');}
    }
    record.started=true;try{await session.serviceStart({ownerEpoch:session.state().ownerEpoch,requestId:value.requestId,bootstrap:value.bootstrap});}catch(error){if(!session.serviceState().serviceId)throw error;}if(r.service!==record||r.status!=='authenticated'||closing)fail('ssh_connection_changed');return serviceView(r);
-  }catch(error){if(r.service===record&&!record.started&&['exec_unavailable','channel_refused','ssh_channel_unavailable'].includes(error.code)){record.failure=error.code==='ssh_channel_unavailable'?'channel_timeout':error.code;record.session?.dispose();r.revision++;return serviceView(r);}throw error;}})();return record.promise;
+  }catch(error){
+   if(r.service!==record||closing||r.cancelled.has(value.requestId)||record.started&&record.session?.serviceState().serviceId)throw error;
+   const code=error?.code;
+   if(code==='ssh_channel_unavailable')record.failure='channel_timeout';
+   else if(code==='ssh_channel_refused')record.failure='channel_refused';
+   else if(['exec_unavailable','channel_refused','terminal_busy','ssh_authentication_unconfirmed','ssh_master_identity_changed','ssh_master_unavailable','ssh_control_identity_changed','ssh_control_timeout','ssh_control_unavailable'].includes(code))record.failure=code;
+   else record.failure='channel_start_failed';
+   r.revision++;
+   record.session?.dispose();
+   return serviceView(r);
+  }})();return record.promise;
  }
  async function serviceState(value){exact(value,['connectionId','serviceId','profileId','profileVersion'],['connectionId']);const r=ref({connectionId:value.connectionId,...value.profileId?{profileId:value.profileId,profileVersion:value.profileVersion}:{}});if(value.serviceId!==undefined&&value.serviceId!==serviceView(r).serviceId)fail('service_changed');if(r.status==='authenticated')try{await verified(r,true);}catch{}return {...serviceView(r),...r.service?{channelKind:r.service.shared?'borrowed':'private'}:{}};}
  async function serviceRequest(value){const r=ref({connectionId:value.connectionId});await verified(r);const record=r.service;if(record?.shared){const {connectionId,terminalOwnerEpoch,terminalScope,...request}=value;return record.shared.request(request,{ownerEpoch:terminalOwnerEpoch,scope:terminalScope});}if(!record?.session||record.session.serviceState().serviceId!==value.serviceId)fail('service_changed');const {connectionId,...request}=value,result=await record.session.serviceRequest(request);if(r.service!==record||r.status!=='authenticated')fail('service_changed');return result;}

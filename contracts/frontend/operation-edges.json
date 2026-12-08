@@ -1,4 +1,5 @@
 {
+  "work.workspace-project-recover": {"from":"work.workspace","kind":"action","button":"确认恢复","to":"work.workspace"},
   "chat.approval-decision": {"from":"chat.decision.input","kind":"action","button":"允许一次／会话内允许／拒绝","to":"chat.decision.input"},
   "chat.approval-elicitation": {"from":"chat.decision.input","kind":"action","button":"接受／拒绝","to":"chat.decision.input"},
   "chat.approval-input": {"from":"chat.decision.input","kind":"action","button":"选择选项／取消","to":"chat.decision.input"},
@@ -99,7 +100,6 @@
   ],
   "compute.profile-connect": {"from":"ops.chooser","kind":"action","button":"连接／恢复 SSH 连接／查看连接","to":"ops.chooser"},
   "compute.profile-connect-wsl": {"from":"ops.chooser","kind":"action","button":"连接本地 WSL","to":"ops.wsl"},
-  "compute.profile-import-ssh": {"from":"ops.chooser","kind":"nav","button":"导入已有 SSH","to":"ops.chooser.import"},
   "compute.profile-list": {"from":"ops.chooser","kind":"action","button":"打开／刷新连接列表／重试","to":"ops.chooser"},
   "compute.profile-remove": {"from":"ops.chooser.remove","kind":"action","button":"删除保存的连接","to":"ops.chooser.remove"},
   "compute.profile-save-and-login": {"from":"ops.chooser.sshEditor","kind":"action","button":"保存并登录","to":"ops.chooser.saving"},

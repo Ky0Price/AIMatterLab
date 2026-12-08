@@ -21,8 +21,6 @@ async function mountChooser(page,{initialEdit,service=false}={}){
    });
    if(method==='compute.profiles.save')return hold('save',()=>{throw Error('Original fixture save rejected');});
    if(method==='compute.profiles.remove')return hold('remove',()=>({id:data.id,version:data.expectedVersion+1,removed:true}));
-   if(method==='ssh.existing')return [{ref:'owned-reference',label:'Original import reference'}];
-   if(method==='ssh.import')return hold('import',value=>value==='cancel'?{cancelled:true}:{import_review:{requires_review:true}});
    if(method==='compute.connection.plan')return hold('wslPlan',()=>({planId:'known-wsl',scope:'saved-profile',profileName:wsl.name,status:'review',phase:'review',locked:true,
     distributions:[wsl.distribution],target:{distribution:wsl.distribution,port:wsl.port,root:wsl.root},connection:'disconnected',intent:'existing'}));
    if(method==='compute.connection.cancel')return {connection:'disconnected'};
@@ -105,19 +103,14 @@ export async function faultOpsChooser({check,edge}){
   assert.equal((await calls(page,'compute.connection.connect')).length,0);
  });
 
- await check('fault-ops-chooser-import-wsl-edit-save-and-delete',async page=>{
+ await check('fault-ops-chooser-wsl-edit-save-and-delete',async page=>{
   page.setDefaultTimeout(12_000);
   await mountChooser(page);
   await page.getByTestId('unified-compute-entry').click();await gate(page,'list');await finish(page,'list');
   const chooser=page.getByTestId('compute-resource-manager'),form=chooser.getByTestId('compute-profile-editor');
-  await chooser.getByTestId('compute-import-ssh').and(page.locator(':enabled')).press('Enter');
-  const select=chooser.getByLabel('选择连接来源');
-  await select.waitFor();
-  await edge(page,'c-dac867ebc974b16918',async()=>{
-   await select.selectOption('owned-reference');await gate(page,'import');await finish(page,'import','unsupported');
-   await chooser.getByText(/导入来源包含尚未支持的路由或认证引用/).waitFor();await select.waitFor();assert.equal(await form.count(),0);
-  });
-  assert.deepEqual((await calls(page,'ssh.import')).map(row=>row.data),[{ref:'owned-reference'}]);
+  assert.equal(await chooser.getByTestId('compute-import-ssh').count(),0);
+  assert.equal((await calls(page,'ssh.existing')).length,0);
+  assert.equal((await calls(page,'ssh.import')).length,0);
   await chooser.getByTestId('compute-choice-local').click();await gate(page,'inventory');await finish(page,'inventory','fail');
   const distro=form.getByTestId('compute-profile-distribution'),name=form.getByTestId('compute-profile-name');
   await distro.fill('My explicit distribution');

@@ -13,7 +13,7 @@ export interface ManagedResource {
 export interface PublishedSshResource extends ManagedResource {
   kind:'ssh'; connectionId:string; profileVersion:number;
 }
-export type ComputeLinkStatus = 'online'|'offline'|'preparing'|'unconfigured'|'requires_review'|'channel_ready'|'lost'|'unknown'|'closed';
+export type ComputeLinkStatus = 'online'|'offline'|'preparing'|'startup_failed'|'unconfigured'|'requires_review'|'channel_ready'|'lost'|'unknown'|'closed';
 export interface ComputeLinkObservation { status:ComputeLinkStatus; checkedAt?:number|null }
 export interface ComputeConsoleTerminal extends ComputeLinkObservation {
   sessionId:string; kind:'ssh'|'local'; mode:'interactive'|'key'; owner:'human'|'agent';

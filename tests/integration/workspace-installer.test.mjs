@@ -7,6 +7,7 @@ import childProcess,{spawnSync} from 'node:child_process';
 import {syncBuiltinESMExports} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {workspaceManifest} from '../../scripts/workspace-installer-files.mjs';
+import {brandIconFilename,windowsBrandIconPath} from '../../desktop/platform/windows-brand-icon.mjs';
 import {archiveWorkspaceSizes} from '../../scripts/prepare-workspace-nsis.mjs';
 import * as studioProfile from '../../desktop/platform/studio-profile.mjs';
 import {discoverSources} from '../../backend/main/tools/source-projects.mjs';
@@ -26,6 +27,21 @@ function fixture(t){
  const run=(mode,...args)=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,'-Mode',mode,'-Workspace',workspace,'-Manifest',manifest,...args],{encoding:'utf8',windowsHide:true,timeout:45000});
  return {payload,workspace,run,manifest};
 }
+
+test('shortcut and window branding use a packaged icon whose path changes with the icon bytes',t=>{
+ const {payload}=fixture(t),resources=path.join(payload,'resources');
+ const current=brandIconFilename(Buffer.from('current icon'));
+ assert.notEqual(current,brandIconFilename(Buffer.from('old icon')));
+ assert.equal(windowsBrandIconPath(repo,resources),null);
+ const installed=create(resources,'branding/'+current,'current icon');
+ assert.equal(windowsBrandIconPath(repo,resources),installed);
+ assert.ok(fs.existsSync(windowsBrandIconPath(repo)));
+ assert.ok(workspaceManifest(payload).includes('F|resources\\branding\\'+current));
+ const script=fs.readFileSync(path.join(repo,'build','workspace-installer.nsh'),'utf8');
+ assert.ok(script.includes('workspaceRefreshShortcut "$newDesktopLink"'));
+ assert.ok(script.includes('workspaceRefreshShortcut "$newStartMenuLink"'));
+ assert.ok(script.includes('"$INSTDIR\\${AIMLAB_BRAND_ICON}"'));
+});
 
 test('c78b79a5: an installer workspace owns its profile and does not migrate an existing browser session',t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'aimlab-historical-installed-profile-'));
