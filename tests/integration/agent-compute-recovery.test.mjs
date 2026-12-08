@@ -17,7 +17,7 @@ function fixture(state={}){
  let owner={taskId:'flow'},revision=1,task={id:'flow',authoring:{workerBinding:structuredClone(binding)}},status=state.connection?'connected':'disconnected',statusHook;
  const worker={...state,connect:async()=>assert.fail('Repair must not bootstrap')};
  const agents={isBusy:()=>false,sessionIdentity:()=>null,disconnect:provider=>calls.push('agents.disconnect:'+provider),connect:async provider=>{calls.push('agent.connect:'+provider);return {connected:true};}};
- const ports={handle:(name,fn)=>handlers.set(name,fn),providerId:()=>{},agents,worker,settings:{distribution:'Historical local',workerRoot:'/retired',workerPort:9999},
+ const ports={installationVerifying:false,handle:(name,fn)=>handlers.set(name,fn),providerId:()=>{},agents,worker,settings:{distribution:'Historical local',workerRoot:'/retired',workerPort:9999},
   catalog:{put:(_kind,_key,value)=>value},scientificTools:async()=>({status:'blocked',count:0}),emit:()=>calls.push('emit'),
   workflowContext:{revision:()=>revision,current:()=>owner,selectedOwner:()=>({...(owner||{}),revision})},taskRecords:{read:()=>task},
   taskWorkerSource,taskTransportScope,sameWorkerBinding,readWorkerStatus:async()=>{calls.push('worker.status');return statusHook?statusHook():{status};},

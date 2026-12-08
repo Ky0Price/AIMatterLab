@@ -51,7 +51,7 @@ async function mainFixture(t){
  const context={providerId:value=>assert.equal(value,provider),managedResources:{},resourceRouting:{readiness:async()=>null,capture:()=>({selection:null,assertCurrent(){}})},managedToolReadiness,scientificToolReadiness,terminalMcp,agents,taskWorkerSource,worker,codex:null,
   privateAccess:{assertTask:()=>assert.fail('An unrelated or offline worker cannot supply workflow authorization')},sharedTerminal:null,
   workflowContext:{current:owner,selectedOwner:()=>({...owner(),revision:1})},taskRecords:{bound:()=>task,deleted:()=>false,read:()=>task},
-  agentConnectAttempts:new Map(),settings:{},catalog:{put:(_kind,_id,value)=>value},
+  agentConnectAttempts:new Map(),installationVerifying:false,settings:{},catalog:{put:(_kind,_id,value)=>value},
   readWorkerStatus:()=>assert.fail('Hosted tool repair cannot check or start a foreground worker'),
   emit:(_channel,event)=>calls.push(event),handle:(name,handler)=>handlers.set(name,handler),
  };
@@ -139,7 +139,7 @@ test('a blank new conversation in managed compute never leaks terminal-only scop
   sharedTerminal:{hasCurrentGrant:()=>true},
   workflowContext:{current:()=>null,selectedOwner:()=>({provider,threadId:null,taskId:null,serial:1,revision:1})},
   taskRecords:{bound:()=>null,deleted:()=>false,read:()=>null},
-  agentConnectAttempts:new Map(),
+  agentConnectAttempts:new Map(),installationVerifying:false,
   settings:{},
   catalog:{put:(_kind,_id,value)=>value},
   readWorkerStatus:()=>assert.fail('No foreground worker check'),

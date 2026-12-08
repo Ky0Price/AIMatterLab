@@ -24,7 +24,7 @@ function repairFixture(){
  let callback,task={id:owner.taskId,provider:owner.provider,threadId:owner.threadId,authoring:{workerBinding:ssh}},revision=1;
  let observe=async()=>({status:'connected'});
  const worker={identity:ssh,connection:{health},connectionEpoch:1,connect(){assert.fail('Provider repair cannot deploy');}};
- const context={subscriptionRuntime:{envImport:{settings:()=>({defaults:null})}},agentConnectAttempts:new Map(),handle:(_name,fn)=>{callback=fn;},providerId:()=>{},workflowContext:{revision:()=>revision,current:()=>owner,selectedOwner:()=>({revision,context:owner})},worker,taskRecords:{read:id=>{assert.equal(id,owner.taskId);return task;}},
+ const context={installationVerifying:false,subscriptionRuntime:{envImport:{settings:()=>({defaults:null})}},agentConnectAttempts:new Map(),handle:(_name,fn)=>{callback=fn;},providerId:()=>{},workflowContext:{revision:()=>revision,current:()=>owner,selectedOwner:()=>({revision,context:owner})},worker,taskRecords:{read:id=>{assert.equal(id,owner.taskId);return task;}},
   taskWorkerSource,sameWorkerBinding,taskTransportScope,settings:{distribution:'Global Other',workerRoot:'/global-other',workerPort:9999},
   readWorkerStatus:worker=>{calls.push(['observe',worker.identity.profileId,worker.identity.profileVersion]);return observe();},
   agents:{sessionIdentity:()=>({id:'selected-repair-session',isForeground:()=>true}),isBusy:(provider,threadId)=>{calls.push(['check-busy',provider,threadId]);return false;},disconnect:(provider,threadId)=>calls.push(['provider-disconnect',provider,threadId]),
