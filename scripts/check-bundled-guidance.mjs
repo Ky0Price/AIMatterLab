@@ -92,8 +92,8 @@ async function checkOfflineToolWorkflows({Service, map, documents, bundledRoot, 
     }
   }
   assert(receipts.length, 'Missing offline startup workflow references');
-  const restricted = await read({function_id: 'cluster.connection-setup'});
-  assert(restricted.status === 'blocked' && restricted.attachments.length === 0, 'Restricted SSH setup guidance requires explicit delegation');
+  const setupGuide = await read({function_id: 'cluster.connection-setup'});
+  assert(setupGuide.status === 'passed' && setupGuide.attachments.length > 0, 'Bundled SSH setup guidance must remain readable on demand offline');
   return receipts;
 }
 

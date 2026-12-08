@@ -21,6 +21,13 @@ import {cliRuntimeRequest} from '../contracts/agent/cli-runtime.mjs';
 import {createPerformanceTimeline} from './platform/performance.mjs';
 import {createFrontendErrorRecorder} from './platform/frontend-error-log.mjs';
 import {createFrontendFsmProfile} from './platform/frontend-fsm-profile.mjs';
+import {createPresetOverlayStore} from '../backend/main/workspace/preset-overlay-store.mjs';
+import {createPresetOverlayTools} from '../agent/tools/preset-overlay-tools.mjs';
+import {createDiagnosticStore,diagnosticAttachmentToolNames} from '../backend/main/diagnostics/diagnostic-store.mjs';
+import {createSubagentGateway} from '../agent/tools/subagent-gateway.mjs';
+import {AcpBridge} from '../agent/providers/acp.mjs';
+import {providerRuntime} from './platform/provider-runtime.mjs';
+import {subagentReadOnlyTools} from '../contracts/agent/managed-compute-capabilities.mjs';
 import {clusterDownloadRequest,conversationClusterFileRequest} from '../contracts/compute/cluster-download.mjs';
 import {downloadClusterFile} from '../backend/main/compute/cluster-file-download.mjs';
 import {installedWorkspace,studioProfileRoot,workspaceSessionDirectory} from './platform/studio-profile.mjs';
@@ -291,6 +298,33 @@ const frontendFsmTools=createFrontendFsmTools({profile:frontendFsm,
  requestApproval:(scope,details,options)=>agents.requestOperationApproval(scope,{message:settings.language==='en'?'Apply these interface changes?':'将这些修改应用到工作台界面？',details},options),
  humanTurn:scope=>agents.turnOrigin(scope.provider,scope.threadId)==='human'&&
  !!agents.activeTurn(scope.provider,scope.threadId)});
+let presetOverlayStore;
+const presetOverlay=()=>{
+ if(presetOverlayStore)return presetOverlayStore;
+ let engines=[];
+ try{engines=Object.keys(JSON.parse(fs.readFileSync(path.join(root,'contracts/tools/engine-contracts.json'),'utf8'))?.engines||{});}catch{}
+ presetOverlayStore=createPresetOverlayStore({catalog,baseVersion:app.getVersion?.()||'0.3.6',baseCatalog:{engines},
+  notify:params=>emit('studio:event',{method:'studio/presetOverlayChanged',params})});
+ return presetOverlayStore;
+};
+handle('presetOverlay.read',value=>presetOverlay().read(value??{}));
+handle('presetOverlay.edit',value=>presetOverlay().edit(value));
+handle('presetOverlay.validate',value=>presetOverlay().validate(value));
+handle('presetOverlay.reset',value=>presetOverlay().reset(value));
+const presetOverlayTools=createPresetOverlayTools({store:presetOverlay});
+const diagnosticStore=createDiagnosticStore();
+const diagnosticTools=[{
+ name:diagnosticAttachmentToolNames.read,
+ description:'Read the structured diagnostic attachment stored by AIMatterLab when a user clicks Fix with Agent on an error surface.',
+ annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
+ inputSchema:{type:'object',properties:{diagnostic_id:{type:'string',minLength:1,maxLength:200}},required:['diagnostic_id'],additionalProperties:false},
+}];
+handle('diagnostics.create',value=>{
+ const currentScope=workflowContext.current();
+ const scope=currentScope?.threadId?currentScope:(value?.scope?.threadId?value.scope:currentScope);
+ return diagnosticStore.create({...value,scope});
+});
+handle('diagnostics.read',value=>diagnosticStore.read(value,workflowContext.current()));
 const userPermissions=createUserPermissions({catalog,desktopRoot:()=>settings.cwd,
  changed:params=>emit('studio:event',{method:'studio/conversationApprovalChanged',params})});
 const chatAttachments=createChatAttachments({catalog,deleted:(provider,threadId)=>taskRecords.deleted(provider,threadId)});
@@ -449,6 +483,7 @@ function authorizeWorkflowBilling(task,review,guard){
  return managedResources.billing.authorize(scope,ctx,review,key,details=>approveWorkflowPaidQueue(task,details),guard);
 }
 const roadmapExecutions=createRoadmapController({worker,catalog,approvePaidQueue:authorizeWorkflowBilling,groups:toolGroups,packages:toolPackages,getSettings:()=>settings,current:()=>workflowContext.current(),getTask:id=>taskRecords.read(id),assertIdle:assertIdleAgent,completed:(task,state)=>roadmapNotifications.completed(task,state),sources:()=>managedResources?.listSources()||[],
+ getPresetOverlay:()=>presetOverlay().activePayload(),
  allocateWorkspace:(data,guard)=>resourceWorkspace.forExecution(data,guard),
  sessionWorkspace:task=>resourceWorkspace.knownForExecution(task),toolExecutionTarget:task=>resourceWorkspace.toolExecutionTarget(task),
  confirm:async(review,event)=>{
@@ -678,6 +713,7 @@ managedWorkbench=createManagedWorkbench({managedServices,catalog,profiles:comput
  onConnectionReplaced:(previous,next)=>{
   if(computeResource.replaceHostedConnection(previous,next))emit('studio:event',{method:'studio/computeResourceChanged'});
  },
+ getPresetOverlay:()=>presetOverlay().activePayload(),
  hostedServiceReplaced:value=>{if(sshService.hostedServiceReplaced(value))emit('studio:event',{method:'studio/computeResourceChanged'});},
  projectAccess:projectTerminalAccess,records:taskRecords,workflow:workflowContext,agents,privateAccess,workerSource,sshTransportSource,handle,
  worker,conversationTerminals,closeSsh:sshConnectionRoutes.closeExact,assertConnectionIdle:target=>{
@@ -753,11 +789,143 @@ const desktopFiles=createDesktopFileTools({workspace:()=>settings.cwd,distributi
  requestApproval:(scope,details,options)=>agents.requestOperationApproval(scope,{
   message:details.operation==='write'?(settings.language==='en'?'Write these contents to the selected file?':'将这些内容写入所示文件？'):
    (settings.language==='en'?'Run this command in the workspace sandbox?':'在工作区沙箱运行所示程序和参数？'),details},options)});
+async function executeSubagentBridgeTurn({bridge,startThread,buildTurnParams,signal}){
+ const deltas=new Map(),completed=new Map();
+ let settled=false,threadId=null,turnId=null;
+ const collectedText=()=>{
+  const parts=[...completed.values()].map(s=>s.trim()).filter(Boolean);
+  if(parts.length)return parts.join('\n\n');
+  return [...deltas.values()].join('').trim();
+ };
+ const {promise,resolve,reject}=Promise.withResolvers();
+ const cleanup=()=>{
+  bridge.off?.('event',onEvent);
+  signal?.removeEventListener('abort',onAbort);
+ };
+ const finish=(fn,value)=>{
+  if(settled)return;settled=true;cleanup();fn(value);
+ };
+ const onAbort=()=>{
+  if(threadId)bridge.request('turn/interrupt',{threadId,...turnId?{turnId}:{}}).catch(()=>{});
+  finish(reject,signal?.reason instanceof Error?signal.reason:Error('subagent_aborted'));
+ };
+ const onEvent=event=>{
+  const p=event?.params||{};
+  if(p.threadId&&threadId&&p.threadId!==threadId)return;
+  if(event.method==='item/agentMessage/delta'&&typeof p.delta==='string'&&p.itemId){
+   deltas.set(p.itemId,(deltas.get(p.itemId)||'')+p.delta);
+  }else if(event.method==='item/completed'&&p.item?.type==='agentMessage'&&typeof p.item.text==='string'){
+   completed.set(p.item.id||String(completed.size),p.item.text);
+  }else if(event.method==='turn/completed'){
+   if(turnId&&p.turn?.id&&p.turn.id!==turnId)return;
+   const status=p.turn?.status;
+   if(status==='failed'||status==='cancelled'||status==='canceled'){
+    finish(reject,Error(p.turn?.error?.message||'subagent_'+status));
+   }else{
+    finish(resolve,collectedText());
+   }
+  }else if(event.method==='studio/codexDisconnected'){
+   finish(reject,Error(p.message||p.reason||'subagent_disconnected'));
+  }
+ };
+ if(signal?.aborted)throw (signal.reason instanceof Error?signal.reason:Error('subagent_aborted'));
+ bridge.on('event',onEvent);
+ signal?.addEventListener('abort',onAbort,{once:true});
+ try{
+  const started=await startThread();
+  threadId=started?.thread?.id||started?.id||null;
+  if(!threadId)throw Error('Subagent did not create a thread');
+  if(signal?.aborted)throw (signal.reason instanceof Error?signal.reason:Error('subagent_aborted'));
+  const turn=await bridge.request('turn/start',buildTurnParams(threadId),undefined,{});
+  turnId=turn?.turn?.id||null;
+  return await promise;
+ }catch(error){
+  finish(reject,error);
+  return await promise;
+ }
+}
+const DEFINITION_ONLY_SUBAGENT_TOOLS=Object.freeze([
+ 'read_custom_cv','inspect_environment_api','search_software_docs','read_software_docs',
+ 'scientific_skill_catalog','read_scientific_skill','lookup_user_interface_guide',
+]);
+const subagentGateway=createSubagentGateway({
+ maxConcurrent:4,
+ timeoutMs:150000,
+ runSubagent:async({task,role,context,scope,signal})=>{
+  if(!terminalMcp)throw Error('Subagent MCP runtime is unavailable');
+  const boundTask=scope.taskId?taskRecords.read(scope.taskId):taskRecords.bound(scope.provider,scope.threadId);
+  let definitionOnly=scope.definitionOnly===true;
+  if(!definitionOnly&&boundTask?.customCv?.id){
+   try{definitionOnly=(await privateAccess.assertTask(boundTask,scope.provider)).definitionOnly;}catch{definitionOnly=true;}
+  }
+  const allowlist=definitionOnly?DEFINITION_ONLY_SUBAGENT_TOOLS:subagentReadOnlyTools;
+  const lease=terminalMcp.mintSubagentScope(scope,{allowlist});
+  const subagentInstructions='You are an isolated read-only AIMatterLab subagent. Only inspect files, logs, documentation, skills, environments, or statuses using your permitted read-only tools. Never attempt writes, mutations, command execution, approvals, or recursive delegation. Provide a concise, evidence-backed summary.';
+  const promptText=`[Role: ${role}]\nTask: ${task}${context?'\n\nContext:\n'+context:''}`;
+  let bridge=null;
+  try{
+   if(scope.provider==='codex'){
+    bridge=createCodex();
+    await bridge.start(settings.codexPath,lease.connection,agentConfig(settings.agent||{}));
+    const summary=await executeSubagentBridgeTurn({
+     bridge,signal,
+     startThread:()=>bridge.request('thread/start',{cwd:settings.cwd,approvalPolicy:'never',sandbox:'read-only',ephemeral:true,developerInstructions:subagentInstructions},undefined,{}),
+     buildTurnParams:threadId=>({threadId,input:[{type:'text',text:promptText}],approvalPolicy:'never'}),
+    });
+    return {status:'completed',provider:scope.provider,role,summary:summary.slice(0,16000)};
+   }
+   if(scope.provider==='kimi'){
+    const executable=await cliRuntimes.resolve('kimi');
+    const kimiHome=path.join(app.getPath('userData'),'agents','kimi'),kimiCwd=path.join(kimiHome,'workspace');
+    fs.mkdirSync(kimiCwd,{recursive:true});
+    const profile={cwd:kimiCwd,home:kimiHome,instructions:subagentInstructions,args:['acp'],env:{KIMI_CODE_HOME:kimiHome,KIMI_API_KEY:'',KIMI_BASE_URL:''}};
+    bridge=new AcpBridge('kimi',{host:providerRuntime});
+    await bridge.start(executable,profile,lease.connection);
+    const parentKimi=agents.bridge('kimi',scope.threadId);
+    const parentModel=parentKimi?.current?parentKimi?.session(parentKimi.current)?.models?.currentModelId:undefined;
+    const summary=await executeSubagentBridgeTurn({
+     bridge,signal,
+     startThread:()=>bridge.request('thread/start',{...parentModel?{model:parentModel}:{}},undefined,{}),
+     buildTurnParams:threadId=>({threadId,input:[{type:'text',text:promptText}]}),
+    });
+    return {status:'completed',provider:scope.provider,role,summary:summary.slice(0,16000)};
+   }
+   if(['deepseek','qwen','compatible'].includes(scope.provider)){
+    const emptyCatalog={get:()=>null,put:()=>{},list:()=>[],keys:()=>[]};
+    const parentBridge=agents.bridge(scope.provider,scope.threadId);
+    bridge=agents.createApiBridge(scope.provider,{
+     worker:()=>lease.connection,
+     instructions:subagentInstructions,
+     catalog:emptyCatalog,
+     sessionProfileId:'subagent-'+randomUUID(),
+     subagentMode:true,
+     disableSubagents:true,
+     interactiveQuestions:false,
+    });
+    await bridge.start();
+    const model=parentBridge?.model;
+    const summary=await executeSubagentBridgeTurn({
+     bridge,signal,
+     startThread:()=>bridge.request('thread/start',{...model?{model}:{}},undefined,{}),
+     buildTurnParams:threadId=>({threadId,input:[{type:'text',text:promptText}],...model?{model}:{}}),
+    });
+    return {status:'completed',provider:scope.provider,role,summary:summary.slice(0,16000)};
+   }
+   throw Error('Unsupported subagent provider: '+scope.provider);
+  }finally{
+   try{bridge?.close();}catch{}
+   lease.revoke();
+  }
+ },
+});
 const desktopAgentTools={
- tools:()=>[...managedWorkbench.desktopTools.tools(),...resourceToolSetups.tools(),...frontendFsmTools.tools(),...desktopFiles.tools(),conversationTitleTool],
- owns:name=>name===conversationTitleTool.name||managedWorkbench.desktopTools.owns(name)||resourceToolSetups.owns(name)||frontendFsmTools.owns(name)||desktopFiles.owns(name),
+ tools:()=>[...managedWorkbench.desktopTools.tools(),...resourceToolSetups.tools(),...frontendFsmTools.tools(),...desktopFiles.tools(),...presetOverlayTools.tools(),...subagentGateway.tools(),...diagnosticTools,conversationTitleTool],
+ owns:name=>name===conversationTitleTool.name||managedWorkbench.desktopTools.owns(name)||resourceToolSetups.owns(name)||frontendFsmTools.owns(name)||desktopFiles.owns(name)||presetOverlayTools.owns(name)||subagentGateway.owns(name)||name===diagnosticAttachmentToolNames.read,
  call:(name,args,scope,options)=>{
   if(name===conversationTitleTool.name)return titleReviews.propose(args,scope);
+  if(name===diagnosticAttachmentToolNames.read)return diagnosticStore.read(args,scope);
+  if(subagentGateway.owns(name))return subagentGateway.call(name,args,scope,options);
+  if(presetOverlayTools.owns(name))return presetOverlayTools.call(name,args,scope,options);
   if(desktopFiles.owns(name))return desktopFiles.call(name,args,scope,options);
   if(frontendFsmTools.owns(name))return frontendFsmTools.call(name,args,scope,options);
   return resourceToolSetups.owns(name)?resourceToolSetups.call(name,args,scope,options):managedWorkbench.desktopTools.call(name,args,scope,options);
@@ -795,6 +963,7 @@ agents.on('event',event=>{
 registerWorkspaceTaskRoutes({
  records:taskRecords,catalog,worker,workflowContext,agents,handle,assertIdle:assertIdleAgent,authoringAuthorization,groups:toolGroups,
  getSettings:()=>settings,getLocalReview:()=>localReview,approvePaidQueue:authorizeWorkflowBilling,emit,
+ getPresetOverlay:()=>presetOverlay().activePayload(),
  chooseFile:async()=>{const value=await dialog.showOpenDialog(window,{properties:['openFile']});return value.canceled?null:value.filePaths[0];},
 });
 handle('conversation.delete',({id})=>{const prior=catalog.get('conversation',id);if(prior&&(agents.isBusy(prior.provider,prior.threadId)||followUpQueue?.isBusy?.(prior.provider,prior.threadId)))throw Error('Stop this conversation before deleting it');

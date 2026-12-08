@@ -70,8 +70,8 @@ test('A change to the rendered route instruction invalidates guidance delivery e
  assert.equal(after.status,'passed');assert.equal(after.attachments[0].sha256,before.attachments[0].sha256);
  assert.match(after.text,/Current route instruction/);assert.notEqual(after.digest,before.digest);
 });
-test('Ordinary calculation cannot read installation text; explicit setup allows it',async t=>{
- const {root,map}=await fixture(t);let setup=false,reads=0;const router=new ScientificSkillRouter({map,sourceRoot:()=>{reads++;return root;},consent:()=>true,setupAllowed:()=>setup});assert.equal((await router.read('codex','env.install')).status,'blocked');assert.equal(reads,0);setup=true;assert.equal((await router.read('codex','env.install')).status,'passed');
+test('Bundled read-only setup documentation is accessible in ordinary chat without arbitrary stage blocking',async t=>{
+ const {root,map}=await fixture(t);let setup=false,reads=0;const router=new ScientificSkillRouter({map,sourceRoot:()=>{reads++;return root;},consent:()=>true,setupAllowed:()=>setup});assert.equal((await router.read('codex','env.install')).status,'passed');assert.equal(reads,2);setup=true;assert.equal((await router.read('codex','env.install')).status,'passed');
 });
 test('Unloaded missing references stay undisclosed; requested missing and oversized entries fail closed',async t=>{
  const {root,map}=await fixture(t);map.skills[0].files.push('missing.md');let router=new ScientificSkillRouter({map,sourceRoot:()=>root,consent:()=>true});const entry=await router.read('codex','cv.compose');assert.equal(entry.status,'passed');assert.equal(entry.attachments.length,1);assert(entry.document_ids.includes('public-cv/missing.md'));const result=await router.read('codex','cv.compose','public-cv/missing.md');assert.equal(result.status,'blocked');assert.deepEqual(result.attachments,[]);router=new ScientificSkillRouter({map:{...map,skills:[{...map.skills[0],files:['SKILL.md']}]},sourceRoot:()=>root,consent:()=>true,limits:{fileBytes:2}});assert.equal((await router.read('codex','cv.compose')).status,'blocked');

@@ -62,8 +62,8 @@ function deniedSchedule(command,marker,allowed,removed) {
 function schedulePurposes(text) {
   const allowed=new Set(),removed=new Set();
   for(const sentence of sentences(text)) {
-    if(discussion.test(sentence)||contingent.test(sentence))continue;
-    const scheduled=timing.test(sentence)||monitor.test(sentence);
+    if(discussion.test(sentence))continue;
+    const scheduled=timing.test(sentence)||monitor.test(sentence)||contingent.test(sentence);
     for(const part of sentence.split(/[，,]|\bbut\b|但是|但|(?=\bwithout\b)/iu)) {
       const words=commandText(part);
       const negative=restriction.exec(words);
@@ -231,21 +231,27 @@ export function createRunActionIntents() {
   function record({provider,threadId,projectId,taskId,text,turnId}) {
     if(!threadId)return;
     const wording=typeof text==='string'?text.slice(0,12000).replace(/```[\s\S]*?(?:```|$)/gu,'').replace(/^\s*>[^\n]*/gmu,''):'';
-    const parts=sentences(wording);
-    const clauses=parts.filter(part=>!contingent.test(part))
+    const parts=sentences(wording).map(part=>part.trim()).filter(Boolean);
+    const clauses=parts
       .flatMap(part=>part.split(/\bbut\b|但是|但|(?:[，,]|\band\b|并且?|同时)(?=\s*(?:不要|先别|不再|请勿|do not|don['’]t|never|show me|tell me|report\b|check\b|read\b|查看|告诉我|报告|检查|读取))/iu))
-      .map(commandText).filter(part=>!discussion.test(part));
+      .map(commandText).filter(part=>part&&!discussion.test(part));
     const submit=clauses.filter(part=>runCommand(part,'submit'));
-    const submitForbidden=parts.some(part=>draftOnly.test(commandText(part))||noRun.test(part)&&!humanHold.test(part));
+    const discussionOnly=parts.length>0&&clauses.length===0;
+    const submitForbidden=discussionOnly||parts.some(part=>draftOnly.test(commandText(part))||noRun.test(part)&&!humanHold.test(part));
     const submitDenied=submitForbidden||parts.some(part=>humanHold.test(part));
-    // Keep the current human instruction and at most one exact new draft in memory.
-    turns.set(keyOf(provider,threadId),{projectId,taskId,turnId:turnId||randomUUID(),clauses,submitDenied,submitForbidden,fresh:!submitDenied&&submit.some(requestsFreshRun)});
+    // Track all runs prepared in the current turn so fix-and-retry or multi-job submission works cleanly.
+    turns.set(keyOf(provider,threadId),{projectId,taskId,turnId:turnId||randomUUID(),clauses,preparedRuns:[],discussionOnly,submitDenied,submitForbidden,fresh:!submitDenied&&submit.some(requestsFreshRun)});
   }
   function capturePreparation(scope) {
     const key=keyOf(scope.provider,scope.threadId),row=turns.get(key);
-    if(!row?.fresh||!scope.threadId||(row.projectId??null)!==(scope.projectId??null)||(row.taskId??null)!==(scope.taskId??null))return;
+    if(!row||!row.fresh||row.submitForbidden||!scope.threadId||(row.projectId??null)!==(scope.projectId??null)||(row.taskId??null)!==(scope.taskId??null))return;
+    let recorded=false;
     return {turnId:row.turnId,record:({sourceId,resourceId,runId})=>{
-      if(turns.get(key)===row&&!row.prepared&&scope.checkCurrent?.()===true&&sourceId&&resourceId&&runId)row.prepared={sourceId,resourceId,runId};
+      if(!recorded&&turns.get(key)===row&&scope.checkCurrent?.()===true&&sourceId&&resourceId&&runId){
+        recorded=true;
+        row.preparedRuns.push({sourceId,resourceId,runId});
+        row.prepared={sourceId,resourceId,runId};
+      }
     }};
   }
  function turnIdentity(scope){
@@ -255,15 +261,13 @@ export function createRunActionIntents() {
   function permits(scope,operation,runId,candidates,targetName,{sourceId,resourceId}={}) {
     const row=turns.get(keyOf(scope.provider,scope.threadId));
     if(!row||!Object.hasOwn(runCommands,operation)||typeof runId!=='string'||!runId
-      ||!scope.threadId||!sameScope(row,scope))return false;
+      ||!scope.threadId||!sameScope(row,scope)||row.discussionOnly)return false;
     const {clauses}=row;
     if(forbidsRunAction(row,operation))return false;
     const matches=candidates.filter(c=>c.runId===runId);
     if(!matches.some(candidate=>sourceId===undefined||candidate.sourceId===sourceId))return false;
-    if(operation==='submit'&&row.fresh){
-      const prepared=row.prepared;
-      return !!prepared&&prepared.runId===runId&&prepared.sourceId===sourceId&&prepared.resourceId===resourceId;
-    }
+    if(row.preparedRuns?.some(p=>p.runId===runId&&p.sourceId===sourceId&&p.resourceId===resourceId))return true;
+    if(row.fresh)return false;
     const explicit=clauses.filter(part=>runCommand(part,operation));
     if(!explicit.length)return false;
     if(candidates.length===1)return explicit.some(part=>explicitRunSelectors(part,operation).every(id=>id===runId));
@@ -272,7 +276,7 @@ export function createRunActionIntents() {
   function confirmationTurn(scope,{action,runId,sourceId,resourceId}){
     const row=turns.get(keyOf(scope.provider,scope.threadId));
     if(!row||!scope.threadId||!runId||!sameScope(row,scope)||!Object.hasOwn(runCommands,action)||forbidsRunAction(row,action,{confirmation:true}))return;
-    if(action==='submit'&&row.fresh&&(row.prepared?.runId!==runId||row.prepared.sourceId!==sourceId||row.prepared.resourceId!==resourceId))return;
+    if(action==='submit'&&row.fresh&&row.preparedRuns?.length&&!row.preparedRuns.some(p=>p.runId===runId&&p.sourceId===sourceId&&p.resourceId===resourceId))return;
     const selections=row.clauses.filter(part=>runCommand(part,action)).flatMap(part=>explicitRunSelectors(part,action));
     if(selections.length&&!selections.includes(runId))return;
     return row.turnId;

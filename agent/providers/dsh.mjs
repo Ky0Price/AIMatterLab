@@ -1,8 +1,10 @@
 import {EventEmitter} from 'node:events';
 import {createHash,randomUUID} from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import {dshRuntime} from '../../desktop/platform/dsh-runtime.mjs';
 import {createJsonlFramer} from './jsonl-frames.mjs';
-import {DSH_CONTROL_METHOD,DSH_QUESTION_TOOL,dshToolCallId} from './dsh-policy.mjs';
+import {DSH_CONTROL_METHOD,DSH_QUESTION_TOOL,DSH_SUBAGENT_TOOLS,dshToolCallId} from './dsh-policy.mjs';
 import {submitAttemptToolReceipt,toolAttemptNamespace,validDshToolCallId} from '../../contracts/compute/run-operation-receipt.mjs';
 import {inventoryDigest,observeAdapterInput,observeAdapterPromise,trackNormalizedTurnInputs} from '../sessions/turn-input-manifest.mjs';
 import {DEEPSEEK_URL,redact} from './contracts.mjs';
@@ -73,8 +75,8 @@ export function dshLegacyContext(turns){
 /** AIMatterLab protocol adapter. The official DSH subprocess owns every model/tool loop. */
 export class DshBridge extends EventEmitter{
  #savedTranscripts=new WeakMap();
- constructor({root,catalog,credential,worker,executable,instructions=STUDIO_INSTRUCTIONS,fetchApi=fetch,host=dshRuntime,sessionProfileId,sessionInfoMetadataOnly=false}={}){
-  super();Object.assign(this,{root,catalog,getCredential:credential,getWorker:worker,executable,instructions,fetchApi,host,sessionProfileId,sessionInfoMetadataOnly});this.provider='deepseek';this.pending=new Map();this.questions=new Map();this.activeTurns=new Map();this.unconfirmedTurns=new Map();this.sessions=new Map();this.loaded=new Set();this.models=[];this.next=0;this.lifecycle=0;this.current=null;
+ constructor({root,catalog,credential,worker,executable,instructions=STUDIO_INSTRUCTIONS,fetchApi=fetch,host=dshRuntime,sessionProfileId,sessionInfoMetadataOnly=false,subagentMode=false,disableSubagents=false}={}){
+  super();Object.assign(this,{root,catalog,getCredential:credential,getWorker:worker,executable,instructions,fetchApi,host,sessionProfileId,sessionInfoMetadataOnly,subagentMode:Boolean(subagentMode),disableSubagents:Boolean(disableSubagents)});this.provider='deepseek';this.pending=new Map();this.questions=new Map();this.activeTurns=new Map();this.unconfirmedTurns=new Map();this.sessions=new Map();this.loaded=new Set();this.models=[];this.next=0;this.lifecycle=0;this.current=null;
  }
  event(method,params,id){this.emit('event',this.cleanProtocol({provider:this.provider,method,params,...id===undefined?{}:{id}}));}
  transcriptSecrets(){return [this.getCredential()?.apiKey,this.getWorker()?.tokens?.mcp];}
@@ -106,14 +108,15 @@ export class DshBridge extends EventEmitter{
  async launch(model,effort,disableWorkflow=false){
   if(effort===undefined||effort==='none')effort='off';
   const worker=this.toolWorker(disableWorkflow);
-  const key=createHash('sha256').update(JSON.stringify([model,effort,worker?.url,worker?.tokens?.mcp,worker?.context?.taskId,worker?.context?.projectId,this.getCredential()?.apiKey,this.instructions])).digest('hex');
+  const key=createHash('sha256').update(JSON.stringify([model,effort,worker?.url,worker?.tokens?.mcp,worker?.context?.taskId,worker?.context?.projectId,this.getCredential()?.apiKey,this.instructions,this.subagentMode,this.disableSubagents])).digest('hex');
   if(this.process&&this.contextKey===key)return this.info;
   if(this.activeTurns.size)throw Error('Stop the current reply before changing the DeepSeek runtime');
   if(this.unconfirmedTurns.size)throw Error('上一轮回复的结果仍待核对。请等待原回执，或明确断开并重连服务。');
   if(this.process||this.pending.size||this.isolationWaiter)this.stop({notify:false,preserveStart:true});
-  const runtime=this.host.resolve({executable:this.executable}),profile=this.host.prepare(this.root,runtime,worker,this.instructions,{models:this.models,sessionProfileId:this.sessionProfileId});
+  const interactiveQuestions=!this.subagentMode;
+  const runtime=this.host.resolve({executable:this.executable}),profile=this.host.prepare(this.root,runtime,worker,this.instructions,{models:this.models,sessionProfileId:this.sessionProfileId,subagentMode:this.subagentMode,disableSubagents:this.disableSubagents,interactiveQuestions});
   return this.openTransport(runtime,{...profile,env:{...profile.env,DEEPSEEK_API_KEY:this.getCredential().apiKey}},{
-   contextKey:key,name:'DeepSeek Harness',initialize:{provider:'deepseek-official',model,reasoningEffort:effort,capabilities:{userQuestions:true}},
+   contextKey:key,name:'DeepSeek Harness',initialize:{provider:'deepseek-official',model,reasoningEffort:effort,capabilities:{userQuestions:interactiveQuestions}},
    timeoutMessage:'DeepSeek Harness isolation readiness timed out',isolationError:'DeepSeek Harness 未通过运行组件与隔离检查',
    onReady:()=>{this.model=model;this.effort=effort;},formatError:message=>this.clean(message)
   });
@@ -176,16 +179,39 @@ export class DshBridge extends EventEmitter{
     const reason=value.stage==='tool_setup'?'科研助手无法加载当前对话的工具清单'+http+'，请重新连接此对话。':'模型运行组件隔离检查失败';
     this.isolationWaiter.reject(Error(reason));return;
    }
-   if(value?.status!=='verified'||value.nativeTools!==0||!Array.isArray(value.tools)||value.tools.some(n=>typeof n!=='string'||!n.startsWith(prefix)))throw Error('Invalid DSH isolation receipt');this.isolationWaiter?.resolve(value);return;
+   const nativeTools=Array.isArray(value?.tools)?value.tools.filter(n=>typeof n==='string'&&!n.startsWith(prefix)):[];
+   const subagentDisallowed=(this.subagentMode||this.disableSubagents)&&nativeTools.length>0;
+   if(value?.status!=='verified'||!Array.isArray(value.tools)||subagentDisallowed||nativeTools.some(n=>!DSH_SUBAGENT_TOOLS.includes(n))||value.nativeTools!==nativeTools.length||value.tools.some(n=>typeof n!=='string'||(!n.startsWith(prefix)&&!DSH_SUBAGENT_TOOLS.includes(n))))throw Error('Invalid DSH isolation receipt');this.isolationWaiter?.resolve(value);return;
   }
-  if(message.method==='subagent.started'||message.method==='subagent.finished')throw Error('Native DSH subagents are unavailable in AIMatterLab');
+  if(message.method==='subagent.started'||message.method==='subagent.finished'){
+   const p=message.params,s=this.byNative(p?.parentSessionId),active=s&&this.activeTurns.get(s.id);
+   if(!active||!safeId(p?.childSessionId))return;
+   const childId=p.childSessionId,turn=active.turn,id=dshPublicItemId(s.id,turn.id,'subagentActivity',childId);
+   let item=turn.items.find(i=>i.id===id);
+   if(message.method==='subagent.started'){
+    if(!item){
+     item={id,type:'subagentActivity',childSessionId:childId,status:'inProgress',collapsible:true};
+     turn.items.push(item);this.event('item/started',{threadId:s.id,turnId:turn.id,item});s.updatedAt=Date.now();this.save(s,turn);
+    }
+    return;
+   }
+   const startedNow=!item;
+   if(!item){item={id,type:'subagentActivity',childSessionId:childId,status:'inProgress',collapsible:true};turn.items.push(item);this.event('item/started',{threadId:s.id,turnId:turn.id,item});}
+   item.status=p.status==='completed'?'completed':'failed';
+   if(typeof p.provider==='string')item.provider=this.cleanValue(p.provider);
+   if(typeof p.stopReason==='string')item.stopReason=this.cleanValue(p.stopReason);
+   if(Array.isArray(p.lastAssistantMessage))item.summary=this.cleanValue(textOf(p.lastAssistantMessage).slice(0,1000));
+   this.event('item/completed',{threadId:s.id,turnId:turn.id,item});
+   if(startedNow||item.status!=='inProgress'){s.updatedAt=Date.now();this.save(s,turn);}
+   return;
+  }
   if(message.method==='user-question.cancelled'){
    const p=message.params,request=this.questions.get(p?.requestId);
    if(request&&request.sessionId===p.sessionId)this.resolveUserChoice(p.requestId,request);
    return;
   }
   if(message.method==='studio/dshText'){
-   const p=message.params,s=this.byNative(p?.sessionId),active=s&&this.activeTurns.get(s.id);if(!active||typeof p.text!=='string'||p.turn!==undefined&&p.turn!==active.nativeTurn)return;
+   const p=message.params,s=this.byNative(p?.sessionId),active=s&&this.activeTurns.get(s.id);if(!active||typeof p.text!=='string'||p.turn!==undefined&&(active.nativeTurns?!active.nativeTurns.has(p.turn):p.turn!==active.nativeTurn))return;
    const turn=active.turn,id=dshPublicItemId(s.id,turn.id,'agentMessage',p.attemptId??'assistant');active.streams??=new Map();let stream=active.streams.get(id);if(!stream){stream=createTranscriptStream(()=>[this.getCredential()?.apiKey,this.getWorker()?.tokens?.mcp]);active.streams.set(id,stream);}const delta=stream.push(p.text);if(!delta)return;let item=turn.items.find(i=>i.id===id);if(!item){item={id,type:'agentMessage',text:''};turn.items.push(item);}item.text+=delta;this.event('item/agentMessage/delta',{threadId:s.id,turnId:turn.id,itemId:id,delta});return;
   }
   if(message.method==='studio/dshToolOutcome'){
@@ -219,8 +245,8 @@ export class DshBridge extends EventEmitter{
   const active=this.activeTurns.get(s.id),origin=active||this.unconfirmedTurns.get(s.id);
   if(!origin)return;
   const nativeTurn=event.data?.turn;
-  if(event.type==='turn/start'&&Number.isSafeInteger(nativeTurn)&&origin.nativeTurn===undefined)origin.nativeTurn=nativeTurn;
-  if(Number.isSafeInteger(nativeTurn)&&origin.nativeTurn!==undefined&&origin.nativeTurn!==nativeTurn)return;
+  if(active&&event.type==='turn/start'&&Number.isSafeInteger(nativeTurn)){active.nativeTurns??=new Set();active.nativeTurns.add(nativeTurn);if(active.nativeTurn===undefined)active.nativeTurn=nativeTurn;}
+  if(Number.isSafeInteger(nativeTurn)&&(origin.nativeTurns?!origin.nativeTurns.has(nativeTurn):origin.nativeTurn!==undefined&&origin.nativeTurn!==nativeTurn))return;
   if(event.type==='turn/end')origin.terminal=this.cleanValue(event.data?.reason);
   if(!active&&event.type!=='tool/result')return;
   const data=this.cleanProtocol(event.data||{},{kind:'dsh-event-data'}),turn=origin.turn;
@@ -246,6 +272,7 @@ export class DshBridge extends EventEmitter{
     item.status='inProgress';this.event('item/started',{threadId:s.id,turnId:turn.id,item});
    }
    if(item&&event.type==='tool/result'){
+    if(event.surfaceOp&&event.surfaceOp!=='append')return;
     const code=data.error?.code;
     if(code==='TOOL_NOT_STARTED'||code==='TOOL_OUTCOME_UNKNOWN')item.recoveryCode=code;
     item.status=item.recoveryCode==='TOOL_NOT_STARTED'?'notStarted':item.workerOutcome||(item.recoveryCode==='TOOL_OUTCOME_UNKNOWN'?'unknown':message.isError?'failed':'completed');
@@ -533,5 +560,11 @@ export class DshBridge extends EventEmitter{
   for(const [id,active]of this.activeTurns)this.finish(this.sessions.get(id),active,'failed',error.message);
   child?.kill();if(child&&notify)this.event('studio/codexDisconnected',{reason,message:error.message});
  }
- close(){this.stop();}
+ close(){
+  this.stop();
+  if(this.subagentMode&&typeof this.sessionProfileId==='string'&&this.sessionProfileId.startsWith('subagent-')&&typeof this.root==='string'){
+   const baseDir=this.provider==='deepseek'?path.join(path.resolve(this.root),'deepseek-dsh-v1'):this.selection?.profile?.id?path.join(path.resolve(this.root),'model-providers',this.selection.profile.id):null;
+   if(baseDir){try{fs.rmSync(path.join(baseDir,'processes',this.sessionProfileId),{recursive:true,force:true});}catch{}}
+  }
+ }
 }

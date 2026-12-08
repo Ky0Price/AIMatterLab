@@ -27,7 +27,7 @@ test('the DSH policy from the package resource mapping imports outside the appli
   const entry=path.join(resources,'studio-dsh/agent/providers/dsh-policy.mjs');
   const probe=spawnSync(process.execPath,['--input-type=module','-e',
    'const {dshToolAllowed}=await import(process.argv[1]);const names=JSON.parse(process.argv[2]);'+
-   'if(!names.every(name=>dshToolAllowed(name,false))||dshToolAllowed("submit_run",false)||!dshToolAllowed("submit_run",true))process.exit(2);',
+   'if(!names.every(name=>dshToolAllowed(name,false))||!dshToolAllowed("submit_run",false)||dshToolAllowed("bash",true))process.exit(2);',
    pathToFileURL(entry).href,JSON.stringify(managedComputeCapabilities.dshVisible)],{encoding:'utf8',cwd:resources});
   assert.equal(probe.status,0,probe.stderr);
  }finally{fs.rmSync(resources,{recursive:true,force:true});}

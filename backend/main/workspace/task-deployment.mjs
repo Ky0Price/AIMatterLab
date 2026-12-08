@@ -21,10 +21,10 @@ export function saveDeployment(records,{taskId,value,expectedDraftRevision},loca
  if(task.deploymentDraft&&!isDeepStrictEqual(task.deploymentDraft.config,config))task.deploymentDraft={...task.deploymentDraft,revision:task.deploymentDraft.revision+1,config,lastMutationId:null};
  return records.save(task);
 }
-export async function prepareDeployment(records,worker,{taskId},localReview,approvePaidQueue){
- const task=records.read(taskId);return taskOperation(records,taskId,'prepare',JSON.stringify([task.parameterRevision,task.deployment?.revision,task.deployment?.config]),()=>prepareOnce(records,worker,{taskId},localReview,approvePaidQueue));
+export async function prepareDeployment(records,worker,{taskId},localReview,approvePaidQueue,getPresetOverlay=()=>null){
+ const task=records.read(taskId);return taskOperation(records,taskId,'prepare',JSON.stringify([task.parameterRevision,task.deployment?.revision,task.deployment?.config]),()=>prepareOnce(records,worker,{taskId},localReview,approvePaidQueue,getPresetOverlay));
 }
-async function prepareOnce(records,worker,{taskId},localReview,approvePaidQueue){
+async function prepareOnce(records,worker,{taskId},localReview,approvePaidQueue,getPresetOverlay=()=>null){
  if(records.read(taskId).workspaceChoice==='pending')throw Error('请先在计算流程的“工作区与文件”选择新建、已有工作区或沿用草稿目录。');
  const task=records.read(taskId),target=task.deployment?.config?.target,authority=localReview?.authority(task,target);
  assertDeploymentWorker(task,worker);assertConfirmedDeployment(task);const connection=worker.connection;
@@ -61,7 +61,8 @@ async function prepareOnce(records,worker,{taskId},localReview,approvePaidQueue)
  const identity=pending?.id||randomUUID(),intent=records.read(taskId);
  const userSeconds=billing?.user_max_seconds??pending?.userMaxSeconds??config.maxSeconds;
  intent.deployment.request={id:identity,parameterRevision:task.parameterRevision,deploymentRevision:revision,projectId,userMaxSeconds:userSeconds};records.save(intent);
- const spec={...science,name:task.name,project_id:projectId,max_seconds:userSeconds,idempotency_key:identity,directory_name:config.directoryName};
+ const presetOverlay=getPresetOverlay?.();
+ const spec={...science,name:task.name,project_id:projectId,max_seconds:userSeconds,idempotency_key:identity,directory_name:config.directoryName,...presetOverlay?{preset_overlay:presetOverlay}:{}};
  if(task.authoring?.projectId&&task.authoring.projectId!==projectId&&config.inputSource!=='remote'){const adopted=await worker.request('POST','/api/authoring/adopt',{source_project_id:task.authoring.projectId,target_project_id:projectId,paths:Object.values(spec.inputs)});assertLocal();spec.inputs=Object.fromEntries(Object.entries(spec.inputs).map(([name,file])=>[name,adopted.paths[file]||file]));}
  if(config.target==='cluster'){spec.cluster_id=config.targetId;spec.resources=config.resources;if(config.inputSource==='remote'){spec.remote_inputs=spec.inputs;spec.inputs={};}}
  else{spec.environment_id=config.targetId;spec.gpu=config.gpu;if(formalLocal)spec.local_resources={cpus:config.resources.cpus,memory_mb:config.resources.memory_mb};}

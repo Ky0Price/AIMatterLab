@@ -69,7 +69,9 @@ test('the source-start root is readable and explicitly read-only runtime files c
  const listed=await f.call(names.list,{path:'.'});assert.equal(listed.workspace,await fs.realpath(root));
  assert(listed.entries.some(item=>item.name==='desktop'));
  assert.match((await f.call(names.read,{path:'desktop/entry.mjs'})).text,/electron/);
- await assert.rejects(f.call(names.write,{path:'desktop/entry.mjs',expected_sha256:null,content:'Must not write',request_id:'runtime'}),/read-only/);
+ await assert.rejects(f.call(names.write,{path:'desktop/entry.mjs',expected_sha256:null,content:'Must not write',request_id:'runtime'}),/operation_declined_by_user/);
+ assert.equal(f.calls.at(-1)?.risk_level,'high');
+ assert.equal(f.calls.at(-1)?.boundary_reason,'readonly_source_write');
 });
 test('paged UTF-8 files return a whole-file digest for guarded replacement',async t=>{
  const f=await setup(t),content='a'.repeat(65535)+'资料'.repeat(3000);

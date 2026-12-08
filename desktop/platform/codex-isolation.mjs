@@ -66,6 +66,7 @@ export async function prepareIsolation(executable,root,baseConfig={},worker,{exe
   const scope='/providers/'+provider;
   if(endpoint.protocol!=='http:'||endpoint.hostname!=='127.0.0.1'||!endpoint.port||endpoint.username||endpoint.password||endpoint.pathname!==scope||worker.url!==endpoint.origin+scope||endpoint.search||endpoint.hash||typeof worker.tokens?.mcp!=='string')throw preparationError('worker_endpoint_unscoped','A scoped AIMatterLab loopback worker is required');
   config['mcp_servers.gpusampling.enabled']=true;config['mcp_servers.gpusampling.url']=worker.url+'/mcp';config['mcp_servers.gpusampling.bearer_token_env_var']='GSS_MCP_TOKEN';
+  config['mcp_servers.gpusampling.tool_timeout_sec']=180;
  }
  return {...owned,catalog,config,worker:worker?{url:worker.url}:null,ambientCount:entries.length,nativeSkillPathCount:paths.length,...authenticationOnly?{authenticationOnly:true}:{}};
 }

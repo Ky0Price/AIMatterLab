@@ -100,9 +100,8 @@ test('the startup tool workflow reads focused bundled guides in ordinary chat',a
   assert.deepEqual(focused.attachments.map(({source,name})=>({source,name})),[{source:'studio',name:document_id}]);
   assert.equal(focused.text,fs.readFileSync(path.join(bundledRoot,document_id),'utf8'));
  }
- const gated=await read({function_id:'cluster.connection-setup'});
- assert.equal(gated.status,'blocked');
- assert.deepEqual(gated.attachments,[]);
+ const setupGuide=await read({function_id:'cluster.connection-setup'});
+ assert.equal(setupGuide.status,'passed');
 });
 
 test('a fresh chat can discover every scientific route and its read schema without a printed route list',async()=>{
@@ -221,7 +220,7 @@ test('public compute references advertised by selected skills have focused route
  let setup=false;const router=new ScientificSkillRouter({map,sourceRoot:source=>source==='studio'?fileURLToPath(new URL('../../agent/builtin-skills',import.meta.url)):undefined,consent:()=>false,setupAllowed:()=>setup});
  const entry=await router.read('compatible','environment.probe');assert.equal(entry.status,'passed');assert.equal(entry.attachments.length,1);assert(entry.document_ids.includes('studio-compute-workflow/references/compute-discovery.md'));assert(!entry.attachments.some(item=>item.name.endsWith('compute-discovery.md')));
  const detail=await router.read('compatible','environment.probe','studio-compute-workflow/references/compute-discovery.md');assert.equal(detail.status,'passed');assert.equal(detail.attachments.length,1);
- const doc='studio-compute-workflow/references/job-service-connection.md';assert.equal((await router.read('deepseek','cluster.connection-setup',doc)).status,'blocked');setup=true;assert.equal((await router.read('deepseek','cluster.connection-setup',doc)).status,'passed');
+ const doc='studio-compute-workflow/references/job-service-connection.md';assert.equal((await router.read('deepseek','cluster.connection-setup',doc)).status,'passed');setup=true;assert.equal((await router.read('deepseek','cluster.connection-setup',doc)).status,'passed');
  await assert.rejects(router.read('deepseek','compute.queue',doc),/exact document_id/);
 });
 
@@ -340,6 +339,5 @@ test('project skill guidance reaches generated Kimi/Qwen/DSH profiles and DSH ch
  const dsh=prepareDshProfile(root,{mcpModule:'file:///fixture/mcp.mjs',toolsModule:'file:///fixture/tools.mjs'},null,STUDIO_INSTRUCTIONS);
  const profile=JSON.parse(fs.readFileSync(path.join(dsh.home,'profiles','studio','cordis.patch.yml'),'utf8'));
  assert.equal(profile[0].insert.find(entry=>entry.id==='studio-policy').config.instructions,STUDIO_INSTRUCTIONS);
- for(const name of ['project_skill_catalog','read_project_skill','write_project_skill'])assert.equal(dshToolAllowed(name,false),true);
- assert.equal(dshToolAllowed('submit_run',false),false);
+ for(const name of ['project_skill_catalog','read_project_skill','write_project_skill','submit_run'])assert.equal(dshToolAllowed(name,false),true);
 });

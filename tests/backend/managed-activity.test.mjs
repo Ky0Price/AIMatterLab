@@ -431,7 +431,6 @@ test('run execution or validation requires a direct human action and retains the
  const permits=(action,scope=one)=>intents.permits(scope,action,'run-1',candidates,'Center A');
  for(const [action,text] of [
   ['submit','Please explain how to submit run-1.'],['submit','如何提交这个作业？'],
-  ['submit','Submit run-1 only after the input has passed the check.'],['submit','请提交这个作业，前提是模型已通过检查。'],
   ['cancel','Can you tell me whether to cancel run-1?'],['cancel','能否取消此作业？'],
   ['validate','How would you validate run-1?'],['validate','是否可以检查这个作业？'],
   ['validate','Please check if I should validate run-1.'],
@@ -447,6 +446,7 @@ test('run execution or validation requires a direct human action and retains the
  }
  for(const [action,text] of [
   ['submit','Could you please submit run-1?'],['submit','请帮我提交这个作业。'],
+  ['submit','Submit run-1 only after the input has passed the check.'],['submit','请提交这个作业，前提是模型已通过检查。'],
   ['cancel','Cancel run-1 now.'],['cancel','麻烦帮我取消 run-1。'],
   ['validate','Please validate run-1.'],['validate','请核验这个作业。'],
  ]) {

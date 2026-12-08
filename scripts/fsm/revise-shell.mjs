@@ -97,6 +97,29 @@ export function reviseShell(graph) {
       src:providerAt('if(showLogin&&authError)')
     });
   }
+  const decision=state('chat.decision.input');
+  const decisionCard=providerAt('data-testid="agent-question-request"');
+  decision.src=decisionCard;
+  decision.see='当前请求的原因、命令或可见参数，以及待提交回执的状态；超出工作区边界的高危操作审批会以红色警示卡展示目标路径、触发原因与影响范围。';
+  decision.can='按请求类型编辑允许修改的参数，明确接受（高危操作显示「确认执行高危操作」）、拒绝或选定实际可用的权限范围。';
+  Object.assign(decision.variants[0],{
+    src:decisionCard,
+    see:'原因、命令、参数，或高危操作的目标路径、触发原因与影响范围；根据请求类型显示按钮',
+    can:'提交明确决定、编辑允许修改的参数或确认/拒绝高危操作',
+  });
+  const terminalSource='frontend/features/conversations/TerminalWorkspaceApproval.tsx';
+  const terminalLines=readFileSync(new URL('../../'+terminalSource,import.meta.url),'utf8').split(/\r?\n/);
+  const terminalAt=needle=>terminalSource+':'+(terminalLines.findIndex(line=>line.includes(needle))+1);
+  const workspaceApproval=state('chat.workspaceApproval.input');
+  const workspaceApprovalCard=terminalAt('data-testid="terminal-workspace-approval"');
+  workspaceApproval.src=workspaceApprovalCard;
+  workspaceApproval.see='具体资源、远端总工作区、执行目录、涉及路径和命令，以及提交进度或错误；越界或破坏性命令以红色高危审批卡展示目标路径、触发原因与影响范围。';
+  workspaceApproval.can='在请求有效且属于当前会话和终端时明确确认（高危操作显示「确认执行高危操作」）或拒绝。回执失败时可在有效期内重试。';
+  Object.assign(workspaceApproval.variants[0],{
+    src:workspaceApprovalCard,
+    see:'原因、资源、远端总工作区、执行目录、涉及路径和实际命令，高危时附加目标路径、触发原因与影响范围',
+    can:'确认执行所列操作（高危时为确认执行高危操作）或拒绝',
+  });
   for(const [from,to,label,visible] of [[wide,rail,'收起导航','图标栏'],[rail,wide,'展开导航','宽侧栏']]) {
     edge(shell,from,shell.id,to,label,'action','窗口宽度至少 1180 像素，工作台可交互。','同一标题栏按钮切换为反向动作并保留焦点，显示'+visible+'。',toggle);
     edge(shell,'app.shell',shell.id,from,'按窗口宽度和导航偏好显示','auto','窗口宽度至少 1180 像素，当前偏好为'+(from===wide?'展开。':'收起。'),'显示'+(from===wide?'宽侧栏。':'图标栏。'),toggle);

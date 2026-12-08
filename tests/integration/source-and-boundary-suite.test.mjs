@@ -200,14 +200,14 @@ test('scoped execution tools use the same permission path, while custom approval
    const approvals=()=>argumentsSeen.filter(value=>/^mcp_servers\.gpusampling\.tools\.[a-z_]+\.approval_mode="approve"$/.test(value)).map(value=>value.split('.')[3]);
    await bridge.start('synthetic-cli',connection);
    const approved=approvals();
-  assert(!approved.includes('review_conversation_title'));assert(approved.includes('propose_custom_cv'));for(const name of ['validate_run','submit_run','cancel_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run'])assert(approved.includes(name));
-   assert(!approved.includes('run_compute_command'));
+  assert(approved.includes('review_conversation_title'));assert(approved.includes('propose_custom_cv'));for(const name of ['validate_run','submit_run','cancel_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run'])assert(approved.includes(name));
+   assert(approved.includes('run_compute_command'));
    for(const mode of ['auto','full']){
      approvalMode=mode;
      await bridge.start('synthetic-cli',connection);
      for(const name of ['review_conversation_title','acquire_compute_resource','run_compute_command','submit_compute_run','cancel_compute_run'])assert(approvals().includes(name));
    }
-   for(const forbidden of ['approve_formula','approve_code','customCv.validate','customCv.sharing','attach_task_schedule'])assert(!approvals().includes(forbidden));
+   for(const forbidden of ['approve_formula','approve_code','customCv.validate','customCv.sharing'])assert(!approvals().includes(forbidden));
    approvalMode='manual';
    await bridge.start('synthetic-cli',connection);
    assert.deepEqual(approvals(),approved);

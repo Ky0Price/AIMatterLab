@@ -54,9 +54,9 @@ Windows 可执行运行缓存存于独立的用户本地执行缓存，配置与
 
 DSH 在公开事件与历史读取时，将显示条目标识按会话、轮次、条目类型和原始标识组合；原生 SDK 调用／回复及审批标识独立保留。历史归一化作用于读取副本，避免重用的轮内计数覆盖旧消息，不重写既有历史文件或重放模型请求。
 
-DSH 发布资源使用 `studio-sdk-v2` 依赖投影：保留官方 CLI／profile-boot、插件实现、包声明及许可证原字节，仅对精确审计版本的 CLI 与 SDK app 两个 bundle carrier 选择 AIMatterLab 所启用配置的依赖；其它实现包继续验证完整必需依赖、peer、目标平台 optional 与文件哈希。未启用的独立 Web、Office、语音及实验 profile 不属于 AIMatterLab 的模型服务入口。manifest 记录投影身份，变更投影会重新 staging，升级 carrier 版本须重新审计；开发审计仍可显式请求完整闭包。真实 SDK 启动、MCP 权限、恢复和取消按原链路执行。
+DSH 发布资源使用 `studio-sdk-v2` 依赖投影：保留官方 CLI／profile-boot、插件实现、包声明及许可证原字节，并在投影内启用进程内受控子代理包（`dsh-subagent*`、`dsh-tool-subagent*`）与工具结果裁剪（`dsh-compaction-tool-result-pruner`），继续排除独立的 Web、Office、语音及实验 profile。Codex 与 Kimi 通过主进程托管的统一 MCP 子代理网关复用当前会话模型执行同等委派。所有子代理均严格继承父会话在自动放行基线内的工具子集，高危越界操作统一交回父会话与用户审批。
 
-科学指导统一走 `ScientificSkills`／`ScientificSkillRouter` 与渐进读取策略。旧的、应用已无消费者的 pyGAS eager-attachment 实现已移除；当前服务仍保留明确 provider 同意、读取上限、链接拒绝、撤销再验证和已归档资源禁读。桌面 Catalog 在每个数据库实例复用固定 SQL 语句，绑定参数与事务／损坏记录保全语义保持一致。随包 worker 指纹在首次需要真实服务版本比较时求值并固定，不在未连接桌面首屏扫描源树。
+科学指导统一走 `ScientificSkills`／`ScientificSkillRouter` 与渐进读取策略，允许 Agent 在排查与安装/修复场景按需直接读取相关技能（仍保留链接拒绝、凭据脱敏与已归档资源禁读）。主进程与 worker 实施统一的**两级权限守卫**：工作区外只读、工作区内自由读写执行（含定向编辑与预设覆盖层编辑）、工作区外已绑定工具与主要产出在工作区内的外部命令自动放行（附带外部调度日志、spool 与运行时缓存不阻断）；明确向工作区外写入或逃逸修改标记 `riskLevel: 'high'` 并触发红色「高危操作审批」。主进程同时维护**结构化诊断附件存储**，用于全局「交给 Agent 诊断修复」按钮在后台递交完整错误上下文而不污染用户输入框。桌面 Catalog 在每个数据库实例复用固定 SQL 语句；随包 worker 指纹在首次需要版本比较时求值并固定。
 
 Agent 从后端取得结构化事实，再生成模型上下文。MCP 和模型回复不能修改授权，也不能将计划、安装说明或推断变成真实运行结果。执行依据当前会话在所选资源上的权限、准确的输入快照和实际运行条件。AI/人工复核记录是独立证据，用户明确要求审阅后执行时仍按该委托边界处理。
 
@@ -64,7 +64,9 @@ Agent 从后端取得结构化事实，再生成模型上下文。MCP 和模型�
 
 ## 工具、配置与流程
 
-流程草稿保留具名文件端口，步骤可以另行声明成功前置条件和同次运行所用的组件。界面和 worker 都沿数据边及成功前置条件追溯目标。worker 在冻结时选择原生适配器或所选集群的工具入口，固定命令、环境、端口及实际输入。已保存的工具组还会核对函数的登记来源。每个输出单独记录观察结果，下游按自己使用的端口核对生产者。消费回执不匹配会阻断相关交接。[图契约](../contracts/workflows/roadmap.schema.json) · [调用绑定](../backend/worker/studio_worker/workspace/roadmap_invocation.py) · [端口采集](../backend/worker/studio_worker/workspace/roadmap_outputs.py)
+流程全面收敛为**独立作业**与**计算流程图（Roadmap）**两类执行载体，废除草稿 `workflow-plan`、v1 `workflow` 残留容器及仅限 `installation.check` 的工程工作流卡片。流程图草稿保留具名文件端口、成功前置条件和同进程组件，不再锁死于少数内置原型工具；普通对话可通过 `managed-compute-resources.mjs` 对齐获取 `workflow-scope-*` 运行的产物收集、读取、续算与草稿修订能力，并按授权读取流程图预览、缺项与节点状态；`runtime_projection.py` 向已授权当前会话开放排查所需的非敏感队列名与真实路径元数据（仍严禁泄露凭据与私钥）。
+
+**预设工作流与适配器覆盖层引擎（Workflow & Adapter Overlay Engine）。** 由 `contracts/workflows/` 定义覆盖层 Schema，主进程工作区覆盖存储负责版本化持久化、升级对账与一键恢复官方默认，并在派发/预览时同步到 worker（覆盖 `adapters.py`、`cluster.py`、`roadmap_tools.py`、`roadmap_invocation.py` 与输出解析规则）。每次冻结快照与回执均保存 `{baseVersion, overlayRevision, patchSha256}` 溯源信息。worker 按依赖和端口核对交接并记录消费证据。[图契约](../contracts/workflows/roadmap.schema.json) · [调用绑定](../backend/worker/studio_worker/workspace/roadmap_invocation.py) · [端口采集](../backend/worker/studio_worker/workspace/roadmap_outputs.py)
 
 在原服务派发普通聊天的独立作业之前，桌面记录本次提交身份。应答丢失后，恢复会话可以显示待核对事项，按原作业来源查询 worker。服务商通过共享的能力描述取得其协议支持的工具，主进程和 worker 在实际操作时复核当前授权。[托管能力描述](../contracts/agent/managed-compute-capabilities.mjs) · [提交尝试](../backend/main/compute/managed-compute-attempts.mjs)
 

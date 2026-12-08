@@ -247,14 +247,15 @@ test('submit and read retain conflicting scheduler job IDs only as unconfirmed e
  }
 });
 
-test('managed execution rejects missing human intent, wrong sources and runs with a separate graph review path',async()=>{
+test('managed execution rejects missing human intent and wrong sources while permitting independent workflow runs',async()=>{
  const noIntent=fixture(),protectedValue=fixture({runIntent:()=>true,protectedTask:true});
  const exact={resource_id:'ssh:target-b',run_id:'run-b'};
  await assert.rejects(noIntent.tools.call('submit_compute_run',exact,noIntent.scope),/human run intent/);
- await assert.rejects(protectedValue.tools.call('validate_compute_run',exact,protectedValue.scope),/reviewed workflow/);
- await assert.rejects(protectedValue.tools.call('submit_compute_run',exact,protectedValue.scope),/reviewed workflow/);
  await assert.rejects(protectedValue.tools.call('cancel_compute_run',{...exact,resource_id:'ssh:target-a'},protectedValue.scope),/original service/);
  assert.equal(noIntent.serviceCalls.length,0);assert.equal(protectedValue.serviceCalls.length,0);
+ assert.equal((await protectedValue.tools.call('validate_compute_run',exact,protectedValue.scope)).status,'ready');
+ assert.equal((await protectedValue.tools.call('submit_compute_run',exact,protectedValue.scope)).status,'queued');
+ assert.equal(protectedValue.serviceCalls.length,2);
 });
 
 test('an independent run in a conversation with a graph retains its normal validate and submit path',async()=>{

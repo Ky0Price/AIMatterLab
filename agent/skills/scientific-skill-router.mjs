@@ -88,8 +88,7 @@ export class ScientificSkillRouter {
    await policy.revalidate();for(const id of route.skills)if(!await this.allowed(provider,this.definitions.get(id)))return {status:'permission_required',function_id:functionId,attachments:[]};await policy.revalidate();return result;
   }
   if(documentId!==undefined&&(typeof documentId!=='string'||!allDocumentIds.includes(documentId)))throw Error('Choose an exact document_id advertised for this function_id');
-  const setupPhase=['installation','setup','toolchain'].includes(route.phase),setupAllowed=setupPhase&&await this.setupAllowed(provider,route)===true,grantOnly=grantRead&&(policy.appliesTo(route)||setupPhase);
-  if(setupPhase&&!setupAllowed&&!grantOnly)return {status:'blocked',function_id:functionId,reason:'Setup guidance is not loaded in an ordinary calculation. To request this guide, select its function under 科学资源与技能 → 用于下条消息 for the current conversation. Continue other authorized work with the available tools.',attachments:[]};
+  const setupPhase=['installation','setup','toolchain'].includes(route.phase),grantOnly=grantRead&&(policy.appliesTo(route)||setupPhase);
   try{
    const skills=await this.skillsForRead(route,provider,scope,policy,documentId);
    const documentIds=this.documentIds(functionId,skills);

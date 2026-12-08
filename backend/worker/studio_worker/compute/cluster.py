@@ -17,6 +17,14 @@ import threading
 import time
 from pathlib import Path
 from studio_worker.tools.adapters import Adapter, ENGINES, SUPPORTED_ENGINES
+from studio_worker.tools.preset_overlay import (
+    apply_scheduler_headers,
+    engine_overlay,
+    extract_overlay_env,
+    provenance_record,
+    scheduler_job_id_regex,
+    validate_preset_overlay,
+)
 from studio_worker.infrastructure.run_state import (RunIdempotencyConflict, RunRevisionConflict, has_observed_run_revision,
                                                     require_run_revision, run_revision_view, updated_run_state, wire_run_revision)
 from studio_worker.infrastructure.upgrade_inventory import INTERRUPTED
@@ -563,7 +571,7 @@ def scheduler_headers(run):
     if run.get("walltime_source") != "site_default" and r.get("seconds") is not None:
         minutes = math.ceil(r["seconds"] / 60)
         header.append(f"#SBATCH --time={minutes}" if p["scheduler"] == "slurm" else f"#BSUB -W {minutes}")
-    return header
+    return apply_scheduler_headers(header, run.get("preset_overlay_config"), p["scheduler"], p.get("id"))
 
 
 def batch_script(run):
@@ -580,7 +588,8 @@ def batch_script(run):
                "record.update({'job_id':job} if re.fullmatch('[0-9]+',job) else {}); "
                "stream=open('exit.tmp','w'); json.dump(record,stream); stream.flush(); "
                "os.fsync(stream.fileno()); stream.close(); os.replace('exit.tmp','exit.json')")
-    exports=["export "+key+"="+shlex.quote(str(value)) for key,value in p["environment"].get("variables",{}).items()]
+    overlay_env = extract_overlay_env(run.get("preset_overlay_config"), run.get("engine"))
+    exports=["export "+key+"="+shlex.quote(str(value)) for key,value in {**p["environment"].get("variables",{}), **overlay_env}.items()]
     paths=list(p["environment"].get("repositories",{}).values())
     if paths:exports.append("export PYTHONPATH="+shlex.quote(":".join(paths))+':'+chr(36)+'{PYTHONPATH:-}')
     if run.get('bound_invocation'):
@@ -1053,6 +1062,12 @@ print('__STUDIO_JSON__'+json.dumps(out))
         spec = dict(spec)
         if 'bound_invocation' in spec:
             raise ValueError('Invocation bindings are worker-owned')
+        if 'preset_overlay_config' in spec:
+            raise ValueError('Preset overlay config is worker-owned')
+        overlay_raw = spec.pop('preset_overlay', None)
+        validate_preset_overlay(overlay_raw)
+        if overlay_raw is not None:
+            spec['preset_overlay_config'] = overlay_raw
         if bound is not None:
             spec['bound_invocation'] = bound
         if "revision_of" in spec:
@@ -1082,7 +1097,10 @@ print('__STUDIO_JSON__'+json.dumps(out))
         scoped_sources = (project.get('conversation_scope') or {}).get('remoteInputs', [])
         if remote_inputs and not p.get("read_roots") and not scoped_sources:
             raise PermissionError("Register explicit remote read roots before importing inputs")
-        if spec["engine"] not in project["policy"]["engines"] or (spec["engine"] not in SUPPORTED_ENGINES and not (bound and private_engine(spec["engine"]))):
+        if spec["engine"] not in project["policy"]["engines"] or (
+                spec["engine"] not in SUPPORTED_ENGINES
+                and not (spec["engine"].startswith("custom.") and engine_overlay(spec.get("preset_overlay_config"), spec["engine"]))
+                and not (bound and private_engine(spec["engine"]))):
             raise PermissionError("Engine is not authorized")
         if any(key in spec for key in ("walltime_source", "user_max_seconds", "site_max_seconds")):
             raise ValueError("Walltime provenance is worker-owned")
@@ -1140,6 +1158,8 @@ print('__STUDIO_JSON__'+json.dumps(out))
         # Adapter and compute-node gates must see the complete run filename map.
         spec["inputs"] = {**local_inputs, **remote_inputs}
         command = bound['argv'] if bound else PlanningAdapter(spec["engine"]).prepare(spec, p["environment"])
+        overlay_entry = engine_overlay(spec.get("preset_overlay_config"), spec["engine"]) if not bound else None
+        overlay_script = overlay_entry.get("script") if isinstance(overlay_entry, dict) else None
         # Private custom primitives are local-only in this generation. Reject
         # before any archive, local snapshot or SSH upload; do not imply a remote
         # private execution/access contract has been verified.
@@ -1175,6 +1195,17 @@ print('__STUDIO_JSON__'+json.dumps(out))
                                 "sha256":meta["sha256"], "size":meta["size"], "remote_identity":meta["identity"]}
                 total += snapshot["size"]
                 snapshots.append(snapshot)
+            if isinstance(overlay_script, dict) and overlay_script.get("filename") and overlay_script["filename"] not in spec["inputs"]:
+                script_name = overlay_script["filename"]
+                self.service.input_name(script_name)
+                script_dst = directory / "simulation" / script_name
+                script_dst.parent.mkdir(parents=True, exist_ok=True)
+                script_dst.write_bytes(overlay_script["content"].encode("utf-8"))
+                script_snapshot = {"name": script_name, "source": "preset-overlay:" + spec["engine"],
+                                   "source_kind": "local", "sha256": digest(script_dst),
+                                   "size": script_dst.stat().st_size}
+                total += script_snapshot["size"]
+                snapshots.append(script_snapshot)
             run = {**spec, "id":identifier, "kind":"cluster-run", "name":spec.get("name",spec["engine"]),
                    "request_hash":fingerprint, "directory":str(directory), "snapshots":snapshots, "command":command,
                    "local_inputs":local_inputs, "resources":r, "cluster_snapshot":p, "status":"draft", "validation":{"status":"not_run"},
@@ -1182,6 +1213,14 @@ print('__STUDIO_JSON__'+json.dumps(out))
                    "remote_directory":(bound['root'] if bound else p["remote_root"]).rstrip("/")+"/"+(prefix+"-" if prefix else "")+identifier,
                    "job_name":"gss-"+identifier, "job_id":None, "created_at":time.time(), "updated_at":time.time(),
                    "action_revision":0}
+            overlay_provenance = provenance_record(
+                spec.get("preset_overlay_config"),
+                engine=spec["engine"],
+                scheduler=p.get("scheduler"),
+                cluster_id=p.get("id"),
+            )
+            if overlay_provenance is not None:
+                run["preset_overlay"] = overlay_provenance
             run.update(user_max_seconds=user_seconds, site_max_seconds=site_limit, walltime_source=walltime_source)
             if selected_target is not None:
                 run.update(queue_target_snapshot=selected_target, queue_policy_snapshot=selected_policy,
@@ -1474,7 +1513,8 @@ with open(d/'job.sh','rb') as script:
  result=subprocess.run(cmd,cwd=d,stdin=script if p['scheduler']=='lsf' else subprocess.DEVNULL,capture_output=True)
 out=result.stdout.decode('utf8','replace')
 import re
-match=re.search(r'Job <([0-9]+)>',out) if p['scheduler']=='lsf' else re.match(r'^([0-9]+)(?:;[A-Za-z0-9_.-]+)?\\s*$',out.strip())
+job_pattern=p.get('job_id_regex') or (r'Job <([0-9]+)>' if p['scheduler']=='lsf' else r'^([0-9]+)(?:;[A-Za-z0-9_.-]+)?$')
+match=re.search(job_pattern,out) if p['scheduler']=='lsf' else next((m for line in out.splitlines() if (m:=re.match(job_pattern,line.strip()))),None)
 if result.returncode or not match:raise RuntimeError('Submission uncertain; reconcile without retry')
 record={'id':p['id'],'nonce':p['nonce'],'job_id':match.group(1)}
 try:
@@ -1510,7 +1550,8 @@ print('__STUDIO_JSON__'+json.dumps(record))
                 self.save(r,status="unknown",submit_attempted=True)
         self._guard_workspace_write(p, r.get('remote_directory'))
         try:
-            result=parse_output(self.transport(p).run(python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"nonce":r["nonce"],"scheduler":p["scheduler"]}),data=data,timeout=timeout))
+            job_regex = scheduler_job_id_regex(r.get("preset_overlay_config"), p["scheduler"], p.get("id"))
+            result=parse_output(self.transport(p).run(python_script(p,source,{"root":job_root(r),"id":r["id"],"directory":self.remote_name(r),"nonce":r["nonce"],"scheduler":p["scheduler"],"job_id_regex":job_regex}),data=data,timeout=timeout))
             if result.get("id",r["id"])!=r["id"] or result.get("nonce")!=r["nonce"] or not re.fullmatch(r"[0-9]+",result.get("job_id","")):
                 raise ValueError("Invalid scheduler receipt")
             with self.store.lock:

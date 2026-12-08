@@ -59,7 +59,7 @@ function registeredGroup(ref,groups,packages){
  return {definition_text:group.definition_text,features};
 }
 
-export function createRoadmapController({worker,current,getSettings,getTask,catalog,groups,packages,assertIdle,confirm,approvePaidQueue,allocateWorkspace,sessionWorkspace=()=>null,toolExecutionTarget=()=>null,completed,sources=()=>[]}){
+export function createRoadmapController({worker,current,getSettings,getTask,catalog,groups,packages,assertIdle,confirm,approvePaidQueue,allocateWorkspace,sessionWorkspace=()=>null,toolExecutionTarget=()=>null,completed,sources=()=>[],getPresetOverlay=()=>null}){
 
  const scope=createVerifiedWorkerScope({worker,current,getSettings,label:'Roadmap',allowSsh:true});
  const pendingObservations=new Set();
@@ -90,7 +90,9 @@ export function createRoadmapController({worker,current,getSettings,getTask,cata
   if(!environments||typeof environments!=='object'||Array.isArray(environments)||Object.entries(environments).some(([key,id])=>!task.roadmap.steps.some(step=>step.id===key)||typeof id!=='string'||!id.length||id.length>128))throw Error('Invalid per-node environment selection');
   const group=task.roadmap.tool_group?registeredGroup(task.roadmap.tool_group,groups,packages):null;
   if(group)validateRoadmap(withRoadmapPrerequisites(task.roadmap,JSON.parse(group.definition_text).steps));
+  const presetOverlay=getPresetOverlay?.();
   return {task_id:task.id,name:task.name,original_request:task.request||task.name,
+   ...presetOverlay?{preset_overlay:presetOverlay}:{},
    workspace:existing?{choice:'session',id:existing.workspace_id,root:existing.path}:{
     choice:task.workspaceChoice??null,id:task.workspace?.id??null,root:task.workspace?.root??null},
    revision:{parameters:task.parameterRevision||0,deployment:task.deployment.revision},

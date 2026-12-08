@@ -28,6 +28,12 @@ export interface CodexEnvImportPrompt {
 export interface StudioIpcMap {
  'onboarding.resetPreferences':Route<Record<string,never>,import('./setup-guide').ResetPreferencesResult>;
  'diagnostics.frontendError':Route<FrontendErrorRequest,FrontendErrorResult>;
+ 'diagnostics.create':Route<{operationRef?:string|null;surface?:string;summary?:string;details?:unknown},{diagnostic_id:string;operation_ref:string|null;surface:string;summary:string;evidence_ref:string;created_at:number}>;
+ 'diagnostics.read':Route<{diagnostic_id:string},{diagnostic_id:string;operation_ref:string|null;surface:string;summary:string;evidence_ref:string;created_at:number;details:unknown}>;
+ 'presetOverlay.read':Route<{engine?:string;scheduler?:string},unknown>;
+ 'presetOverlay.edit':Route<{expectedRevision:number;changes:unknown[]},unknown>;
+ 'presetOverlay.validate':Route<{engine?:string;scheduler?:string;candidate?:unknown},unknown>;
+ 'presetOverlay.reset':Route<{expectedRevision:number;engine?:string;scheduler?:string},unknown>;
  'frontendFsm.read':Route<Record<string,never>,FrontendFsmSnapshot>;
  'frontendFsm.edit':Route<FrontendFsmEditRequest,FrontendFsmEditResult>;
  'frontendFsm.activate':Route<FrontendFsmActivateRequest,FrontendFsmActivateResult>;

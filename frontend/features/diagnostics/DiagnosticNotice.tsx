@@ -1,6 +1,7 @@
 import type {ReactNode} from 'react';
 import {createDiagnostic,diagnosticContext,diagnosticCurrent,diagnosticPending,diagnosticPhase,diagnosticSeverity,diagnosticSummary,type UiDiagnostic} from "./ui-diagnostics.mjs";
 import {diagnosticRepairRequest,type DiagnosticRepairRequest} from './repair-request.mjs';
+import {useDiagnosticRepair} from './diagnostic-repair-context';
 import {sanitizeTranscript} from '../../../contracts/agent/transcript-sanitizer.mjs';
 import {operationErrorReference} from '../../api/operation-diagnostics';
 import Notice from '../../ui/Notice';
@@ -21,7 +22,12 @@ export default function DiagnosticNotice({record,historical=false,phase='failed'
   {onRepair&&<button className="button" data-testid="diagnostic-repair" onClick={onRepair}>{t('交给 Agent 修复')}</button>}
  </Notice>;
 }
-export function InlineDiagnostic({error,summary}:{error:unknown;summary?:string}){return <DiagnosticNotice record={createDiagnostic(error,null,'error',operationErrorReference(error))} summary={summary}/>;}
+export function InlineDiagnostic({error,summary,onRepair,surface}:{error:unknown;summary?:string;onRepair?:(record:UiDiagnostic)=>void;surface?:string}){
+ const globalRepair=useDiagnosticRepair();
+ const record=createDiagnostic(error,null,'error',operationErrorReference(error));
+ const repair=onRepair?()=>onRepair(record):globalRepair?()=>globalRepair(record,surface||'inline-diagnostic'):undefined;
+ return <DiagnosticNotice record={record} summary={summary} onRepair={repair}/>;
+}
 export function DeploymentDiagnostics({records,task,config,run,onRepair}:{records:UiDiagnostic[];task:any;config:any;run?:any;onRepair?:(request:DiagnosticRepairRequest)=>void}){
  const pending=records.filter(record=>diagnosticPending(diagnosticPhase(record,task)));
  const current=records.filter(record=>diagnosticCurrent(record,task,config)&&!pending.includes(record)).at(-1);

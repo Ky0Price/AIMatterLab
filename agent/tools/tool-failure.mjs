@@ -48,6 +48,11 @@ const managedRecovery=new Map([
  ['managed_compute_project_grant_required',['access_required','Check the denied operation, the current conversation’s lease on the exact resource_id, and its active limits. For an existing setup or run use its original receipt.']],
  ['managed_schedule_task_delegation_required',['access_required','Check the user’s requested schedule purpose in this workflow and confirm any additional action with the user.']],
  ['shared_terminal_not_granted',['access_required','This conversation has no explicitly shared manual terminal. For a hosted SSH request, use its published resource and the matching service or terminal lease.']],
+ ['subagent_recursion_denied',['invalid_input','Read-only subagents cannot spawn further subagents. Complete inspection directly or return concise findings to the parent turn.']],
+ ['subagent_concurrency_limit_reached',['concurrency_limited','Up to 4 subagents can run concurrently. Wait for an active subagent to finish before delegating another.']],
+ ['subagent_tool_denied',['access_required','Subagents are strictly read-only. Use the parent conversation to perform writes, edits, command execution, or job submissions.']],
+ ['subagent_approval_denied',['access_required','Subagents cannot open approval prompts or resource pickers. Report findings back to the parent conversation.']],
+ ['preset_overlay_conflict',['input_changed','Call inspect_workflow_presets to read the latest overlay revision, reconcile changes, and retry edit_workflow_preset with the current expectedRevision.']],
 ]);
 
 // Tool-level failures stay on the MCP channel so the Agent can correct its next

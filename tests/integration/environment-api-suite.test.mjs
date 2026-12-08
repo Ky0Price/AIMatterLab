@@ -74,8 +74,8 @@ for(const mode of ['chat','workflow'])await test('DSH policy in '+mode+' preserv
  assert.equal(registered.some(t=>t.rawName==='unknown_writer'),false);
  assert.equal(guard({name:'mcp__gpusampling__unknown_writer'}),'Only the verified AIMatterLab tools are available');
  assert.equal(dshToolAllowed('unknown_writer',workflow),false);
- assert.equal(registered.some(t=>t.rawName==='write_project_input'),workflow);
- assert.equal(registered.some(t=>t.rawName==='present_task'),workflow);
+ assert.equal(registered.some(t=>t.rawName==='write_project_input'),true);
+ assert.equal(registered.some(t=>t.rawName==='present_task'),true);
 });
 test('DSH policy cannot invent an API descriptor omitted by upstream inventory',async()=>{
  const {registered}=await probeDshPolicy([tool('read_runtime_guide')],{workflow:true});

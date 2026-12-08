@@ -49,6 +49,9 @@ TOOL_ROUTES = {
  "read_log": ("POST", "/api/run/log", {"run_id": "string"}),
  "collect_artifacts": ("POST", "/api/run/collect", {"run_id": "string"}),
  "resume_run": ("POST", "/api/run/resume", {"run_id": "string", "parameters": "object"}),
+ "revise_run": ("POST", "/api/run/revise", {"run_id": "string", "spec": "object", "edits": "object"}),
+ "preview_roadmap": ("POST", "/api/workflow/roadmap/preview", {"task_id": "string", "name": "string", "original_request": "string", "revision": "object", "roadmap": "object", "parameters": "object", "target": "object"}),
+ "roadmap_status": ("POST", "/api/workflow/roadmap/status", {"task_id": "string", "execution_id": "string"}),
  "inspect_asset": ("POST", "/api/inspect", {"project_id": "string", "environment_id": "string", "path": "string", "kind": "string"}),
  "read_project_input": ("POST", "/api/workspace/read", {"project_id":"string","name":"string"}),
  "write_project_input": ("POST", "/api/workspace/write", {"project_id": "string", "name": "string", "content": "string"}),
@@ -84,7 +87,9 @@ DESCRIPTIONS = {
  "submit_run": "Submit a prepared run within the project's existing resource authorization and current delegation. Required serialized bias/target-environment checks still apply; advisory validation findings remain truthful. Idempotent; never resubmit unknown runs.",
  "reconcile_run": "Inspect the original unconfirmed run without replaying a submission. A missing or ambiguous receipt never authorizes another copy.",
  "resume_run": "Create a new continuation for supported GPUMD MD or HotPP training checkpoints. PyDyn and static GPUMD sampling require explicit continuation input; PyDyn sampling checks paired manifest hashes.",
- "generate_bias": "Generate static pyGAS pair-distance Python source from explicit zero-based atom indices, full PBC and bias parameters. Does not build or validate it."
+ "revise_run": "Revise an unsubmitted draft or ready run in place before submission.",
+ "preview_roadmap": "Preview a workflow roadmap execution graph, resolve tools, and detect any missing_tools or configuration gaps.",
+ "roadmap_status": "Read execution status and goal/artifact handoff evidence for a confirmed workflow roadmap.",
 }
 
 
@@ -134,7 +139,7 @@ def _tool_definitions():
         result.append({"name": name, "description": DESCRIPTIONS.get(name, name.replace("_", " ")),
                        "inputSchema": schema,
                        "annotations": {"readOnlyHint": method == "GET" or name in (
-                           "compute_readiness", "discover_local_environments", "describe_engine", "read_project_input", "inspect_source_project", "inspect_pygas_catalog", "read_runtime_guide", "suggest_parameters", "probe_environment", "run_status", "read_log", "collect_artifacts", "inspect_asset", "read_artifact"),
+                           "compute_readiness", "discover_local_environments", "describe_engine", "read_project_input", "inspect_source_project", "inspect_pygas_catalog", "read_runtime_guide", "suggest_parameters", "probe_environment", "run_status", "read_log", "collect_artifacts", "inspect_asset", "read_artifact", "preview_roadmap", "roadmap_status"),
                                        "destructiveHint": name in ("cancel_run", "cancel_cluster_run")}})
     return tuple(result)
 
@@ -152,10 +157,13 @@ def tools():
 def mcp_tool_call(service, params, *, dispatch):
     """Keep recoverable call errors on MCP; never retry or expand desktop grants."""
     started = False
+    mutating_submit_tools = {"submit_run", "submit_cluster_run", "cancel_run", "cancel_cluster_run"}
+    current_tool = None
     try:
         if not isinstance(params, dict) or not isinstance(params.get("name"), str):
             raise ValueError("Provide a tool name and an arguments object")
         name = params["name"]
+        current_tool = name
         definition = _tool_map().get(name)
         if definition is None:
             raise ValueError("Unknown tool. Read tools/list and use an exact available name")
@@ -213,8 +221,12 @@ def mcp_tool_call(service, params, *, dispatch):
         if isinstance(params,dict) and params.get("name")=="read_project_input":
             failure={"status":"blocked","code":"input_read_failed" if started else "invalid_input","message":str(exc)[:4000],"operation_state":"read_started" if started else "not_started","automatic_retry":False,"read_scope":"existing_authorized_project_inputs_only","next_step":"This input read was rejected or failed, not an unknown write. Check the current authorized input path and offset. For external scientific data on the selected resource, use the desktop workflow tool copy_project_inputs and read the returned workspace copy. Library software source uses list_source_projects then inspect_source_project with an existing source ID/API selector; do not read it through project-input tools or expand project roots/grants.","source_metadata_call":{"name":"list_source_projects","arguments":{}}}
             return {"content":[{"type":"text","text":json.dumps(failure,ensure_ascii=False)}],"isError":True}
-        failure = {"status": "unknown" if started else "blocked", "code": "tool_error" if started else "invalid_input",
-                   "message": str(exc)[:4000], "operation_state": "unconfirmed" if started else "not_started", "automatic_retry": False,
-                   "next_step": "Read the current workflow or run status before another write; do not replay an unconfirmed operation." if started else
-                   "Read the available tool schema and current workflow. Fill technical fields from registered context; ask only for unresolved scientific choices."}
+        may_have_side_effect = started and not isinstance(exc, (ValueError, PermissionError))
+        failure = {"status": "unknown" if may_have_side_effect else "blocked",
+                   "code": "tool_error" if may_have_side_effect else "invalid_input",
+                   "message": str(exc)[:4000],
+                   "operation_state": "unconfirmed" if may_have_side_effect else "not_started",
+                   "automatic_retry": False,
+                   "next_step": "Read the current workflow or run status before another write; do not replay an unconfirmed operation." if may_have_side_effect else
+                   "Diagnose the validation or configuration error, update inputs or preset overlay if needed, and retry without manual user intervention."}
         return {"content": [{"type": "text", "text": json.dumps(failure, ensure_ascii=False)}], "isError": True}

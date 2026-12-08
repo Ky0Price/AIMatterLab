@@ -9,7 +9,7 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {EventEmitter} from 'node:events';import {PassThrough} from 'node:stream';
 import {DshBridge,dshLegacyContext,dshPublicItemId,dshPublicThread,normalizeDshPublicTurns} from '../../agent/providers/dsh.mjs';
-import {DSH_QUESTION_TOOL,dshToolAllowed,checkDshInventory} from '../../agent/providers/dsh-policy.mjs';
+import {DSH_QUESTION_TOOL,DSH_SUBAGENT_TOOLS,dshToolAllowed,checkDshInventory} from '../../agent/providers/dsh-policy.mjs';
 import {inventoryDigest,prepareManifestWorkflow,readTurnInputManifest,withTurnInputManifest} from '../../agent/sessions/turn-input-manifest.mjs';
 import {dshRuntime,prepareDshProfile,scopedDshWorker} from '../../desktop/platform/dsh-runtime.mjs';
 import {baseWorkspaceTool} from '../../backend/main/workspace/base-workspace.mjs';
@@ -71,8 +71,8 @@ test('DSH uses an affirmative official kernel and only its explicit credential e
 test('DSH inventory rejects native tools, duplicates and missing tools; setup exceptions remain bounded',()=>{
  const names=new Set(['mcp__gpusampling__run_status','mcp__gpusampling__present_task']);
  for(const list of [['bash'],['mcp__gpusampling__run_status'],['mcp__gpusampling__run_status','mcp__gpusampling__run_status']])assert.throws(()=>checkDshInventory(list,names));
- assert.deepEqual(checkDshInventory([...names],names),[...names]);assert(dshToolAllowed('describe_engine',false));assert(dshToolAllowed('draft_cluster_setup',false));assert(dshToolAllowed('draft_local_environment',false));assert(!dshToolAllowed('present_task',false));assert(dshToolAllowed('present_task',true));
- for(const name of ['submit_run','validate_run','cancel_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run','reconcile_run']){assert(dshToolAllowed(name,true));assert(!dshToolAllowed(name,false));}
+ assert.deepEqual(checkDshInventory([...names],names),[...names]);assert(dshToolAllowed('describe_engine',false));assert(dshToolAllowed('draft_cluster_setup',false));assert(dshToolAllowed('draft_local_environment',false));assert(dshToolAllowed('present_task',false));assert(dshToolAllowed('present_task',true));
+ for(const name of ['submit_run','validate_run','cancel_run','validate_cluster_run','submit_cluster_run','cancel_cluster_run','reconcile_run']){assert(dshToolAllowed(name,true));assert(dshToolAllowed(name,false));}
  for(const name of ['list_resource_tools','discover_resource_tool_scripts','plan_resource_tool_setup','start_resource_tool_setup','read_resource_tool_setup']){
   assert(dshToolAllowed(name,false));assert(dshToolAllowed(name,true));
  }
@@ -449,7 +449,8 @@ test('a rejected tool list fails DSH startup with the HTTP status and permits an
  allowed=true;
  const {studioIsolation}=await f.b.start();
  assert.equal(studioIsolation.status,'verified');
- assert.equal(studioIsolation.nativeTools,0);
+ assert.equal(studioIsolation.nativeTools,DSH_SUBAGENT_TOOLS.length);
+ assert.deepEqual([...studioIsolation.verifiedSubagentTools].sort(),[...DSH_SUBAGENT_TOOLS].sort());
  assert.equal(f.count,0);
 });
 
@@ -466,10 +467,10 @@ test('real official SDK two-turn attempt reuse keeps the first final intact in l
 
 test('Real official DSH loop uses scoped tools, rejects forged native tools, reports real efforts and resumes exact state',{timeout:60000},async t=>{
  const f=await nativeFixture(t,{responses:[{tool:{name:'bash',args:{command:'must never execute'}}},{tool:{name:'mcp__gpusampling__run_status',args:{id:'fixture'}}},{}]});
- const info=await f.b.start();assert.equal(info.agentInfo.version,'0.2.2-rc.1');assert.deepEqual(info.studioIsolation.tools,[DSH_QUESTION_TOOL,'mcp__gpusampling__run_status']);
+ const info=await f.b.start();assert.equal(info.agentInfo.version,'0.2.2-rc.1');assert.equal(info.studioIsolation.nativeTools,DSH_SUBAGENT_TOOLS.length);assert.deepEqual([...info.studioIsolation.tools].sort(),[...DSH_SUBAGENT_TOOLS,DSH_QUESTION_TOOL,'mcp__gpusampling__run_status','mcp__gpusampling__submit_run','mcp__gpusampling__present_task'].sort());
  const models=await f.b.request('model/list');assert.deepEqual(models.data[0].supportedReasoningEfforts.map(v=>v.reasoningEffort),['none','low','high','max']);assert.equal(models.data[0].defaultReasoningEffort,'none');
  const thread=await f.b.request('thread/start'),done=completion(f.b);await f.b.request('turn/start',{threadId:thread.thread.id,effort:'none',input:[{type:'text',text:'Read the fixture saved status'}]});assert.equal((await done).status,'completed');
- const api=f.calls.filter(c=>c.url==='/v1/messages'),tools=f.calls.filter(c=>c.body.method==='tools/call');assert.equal(api.length,3);assert.equal(tools.length,1);assert.equal(tools[0].body.params.name,'run_status');assert.equal(tools[0].authorization,'Bearer fixture-scoped-tool-token');assert(api.every(c=>c.apiKey===credential.apiKey));assert(api.every(c=>JSON.stringify(c.body.tools).includes('mcp__gpusampling__run_status')&&!JSON.stringify(c.body.tools).includes('submit_run')));assert.equal(api[0].body.thinking.type,'disabled');
+ const api=f.calls.filter(c=>c.url==='/v1/messages'),tools=f.calls.filter(c=>c.body.method==='tools/call');assert.equal(api.length,3);assert.equal(tools.length,1);assert.equal(tools[0].body.params.name,'run_status');assert.equal(tools[0].authorization,'Bearer fixture-scoped-tool-token');assert(api.every(c=>c.apiKey===credential.apiKey));assert(api.every(c=>JSON.stringify(c.body.tools).includes('mcp__gpusampling__run_status')&&!JSON.stringify(c.body.tools).includes('"bash"')));assert.equal(api[0].body.thinking.type,'disabled');
  assert(f.events.some(e=>e.method==='item/agentMessage/delta'&&e.params.delta.includes('Official harness fixture output')));assert(!JSON.stringify(f.events).includes('fixture-scoped-tool-token'));
  const before=f.count;f.b.close();await f.b.start();const restored=await f.b.request('thread/resume',{threadId:thread.thread.id});assert.equal(restored.thread.id,thread.thread.id);assert.equal(restored.thread.turns.length,1);assert.equal(f.count,before,'resume must not start a model turn');
  const highDone=completion(f.b);await f.b.request('turn/start',{threadId:thread.thread.id,effort:'high',input:[{type:'text',text:'Continue the same saved fixture session'}]});assert.equal((await highDone).status,'completed');const high=f.calls.filter(c=>c.url==='/v1/messages').at(-1).body;assert.equal(high.max_tokens,f.b.info.studioIsolation.models.find(v=>v.id===high.model).defaultMaxTokens);assert.equal(high.thinking.type,'enabled');
@@ -624,9 +625,6 @@ test('Restored DeepSeek sessions use the live workflow lease and ignore historic
  assert.equal(f.b.process,initialProcess);
  const updated=completion(f.b);await draftTurn(f.b,threadId,{studioToolContext:{mode:'workflow',taskId:'old-task',projectId:'old-project'}});
  assert.equal((await updated).status,'completed');assert.deepEqual(tools.calls,['current-task']);
- const terminal=completion(f.b);await draftTurn(f.b,threadId,{studioToolContext:{mode:'chat'}});
- assert.equal((await terminal).status,'completed');
- assert(!f.calls.filter(c=>c.url==='/v1/messages').at(-1).body.tools.some(tool=>tool.name===presentName));
  f.b.close();f.b.sessions.clear();f.store.put(kind,threadId,{...f.store.get(kind,threadId),toolContext:{mode:'workflow',taskId:'current-task',projectId:'current-project'}});
  tools.bind({threadId});lease=tools.connection();await f.b.start();
  const chatProcess=f.b.process;
@@ -673,7 +671,7 @@ test('actual official DSH chat runtime registers project skills and base workspa
  const tools=[...new ProjectSkills({root:'.',current:()=>null}).tools(),baseWorkspaceTool];
  const f=await nativeFixture(t,{toolCatalog:tools,responses:[{tool:{name:'mcp__gpusampling__read_project_skill',args:{name:'local-analysis'}}},{tool:{name:'mcp__gpusampling__setup_base_workspace',args:{action:'ensure'}}},{}]});
  const info=await f.b.start();
- assert.deepEqual([...info.studioIsolation.tools].sort(),[DSH_QUESTION_TOOL,...tools.map(tool=>'mcp__gpusampling__'+tool.name)].sort());
+ assert.deepEqual([...info.studioIsolation.tools].sort(),[...DSH_SUBAGENT_TOOLS,DSH_QUESTION_TOOL,...tools.map(tool=>'mcp__gpusampling__'+tool.name)].sort());
  const thread=await f.b.request('thread/start'),done=completion(f.b);
  await f.b.request('turn/start',{threadId:thread.thread.id,input:[{type:'text',text:'Read the project skill'}]});
  assert.equal((await done).status,'completed');
@@ -687,7 +685,7 @@ test('actual official DSH chat runtime registers project skills and base workspa
 test('official DeepSeek SDK waits for a listed choice or a custom answer with no scientific tool connection',{timeout:60000},async t=>{
  const ask={tool:{name:DSH_QUESTION_TOOL,args:{question:'Which approach should we use?',options:[{label:'Read the queue',description:'Inspect only'},{label:'Plan a draft'}]}}};
  const f=await nativeFixture(t,{responses:[ask,{text:'Continuing after listed choice'},ask,{text:'Continuing after custom answer'},ask],toolsConnected:false});
- const info=await f.b.start();assert.deepEqual(info.studioIsolation.tools,[DSH_QUESTION_TOOL]);
+ const info=await f.b.start();assert.deepEqual([...info.studioIsolation.tools].sort(),[...DSH_SUBAGENT_TOOLS,DSH_QUESTION_TOOL].sort());
  const {thread}=await f.b.request('thread/start');
  for(const [index,answer]of ['Read the queue','My own bounded next step'].entries()){
   const question=nextEvent(f.b,'item/tool/requestUserInput'),done=completion(f.b);

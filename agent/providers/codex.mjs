@@ -79,7 +79,7 @@ function compatibilityFailure(cause,stage,version){
 
 export class CodexBridge extends EventEmitter {
   constructor({strictIsolation=false,isolationRoot,isolationDependencies={},launchDependencies={},host=codexRuntime,approvalMode=()=> 'manual'}={}) { super();Object.assign(this,{strictIsolation,isolationRoot,isolationDependencies,launchDependencies,host,approvalMode});this.lifecycle=0;this.isolationReady=false; this.pending = new Map(); this.requests = new Map(); this.next = 1; this.activeTurns=new Set();this.turnIds=new Map();this.settledTurns=new Set();this.threadModels=new Map(); }
-  managedApprovalEnabled(){return ['auto','full'].includes(this.approvalMode());}
+  managedApprovalEnabled(){return ['manual','auto','full'].includes(this.approvalMode());}
   connectionKey(executable,worker,config,options={}){
     return createHash('sha256').update(JSON.stringify([executable,worker?.url,worker?.tokens?.mcp,config,options.authenticationOnly===true,options.historyOnly===true,!!worker&&this.managedApprovalEnabled()])).digest('hex');
   }

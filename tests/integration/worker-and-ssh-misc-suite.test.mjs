@@ -338,7 +338,7 @@ await test('candidate projection traverses actual main MCP afterguard without pa
 for(const change of[f=>f.executables.python='/protected/.ssh/key',f=>f.native_runtime.scope='/protected/custom-cv-library/entry'])await test('other known protected guide fields remain rejected '+String(change),async()=>{const f=facts();change(f);const r=await throughMain(projected(f));assert.equal(r.isError,true);assert.match(r.result.message,/protected private paths/);});
 await test('other scientific tools retain protected-path rejection',async()=>{const r=await throughMain({path:'/protected/custom-cv-library/entry/value.json'},{name:'read_project_input'});assert.equal(r.isError,true);assert.match(r.result.message,/protected private paths/);});
 await test('unshared current project rejects before forwarding even sanitized view',async()=>{const r=await throughMain(projected(facts()),{policy:{blocked_project_ids:['project'],blocked_run_ids:[],blocked_paths:[],bindings:[]}});assert.equal(r.isError,true);assert.match(r.result.message,/sharing/);assert.equal(r.forwarded.length,0);});
-await test('DeepSeek target differing from authoring stays denied before forward',async()=>{const r=await throughMain(projected(facts()),{provider:'deepseek'});assert.equal(r.isError,true);assert.match(r.result.message,/current workflow environment/);assert.equal(r.forwarded.length,0);});
+await test('DeepSeek read_runtime_guide reads sanitized environment views with provider parity while private paths stay denied',async()=>{const r=await throughMain(projected(facts()),{provider:'deepseek'});assert.equal(r.isError,false);assert.equal(r.forwarded.length,1);});
 });
 
 await __describe("runtime-transport", async () => {

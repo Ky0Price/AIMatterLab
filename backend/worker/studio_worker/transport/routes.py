@@ -148,12 +148,13 @@ def dispatch(service, method, path, data, admin=False):
             raise ValueError('Unknown managed schedule action')
         return getattr(service.managed_schedules, action)(data)
     if path.startswith('/api/workflow/roadmap/'):
-        if method!='POST' or not admin:
+        action = path.removeprefix('/api/workflow/roadmap/')
+        if method != 'POST' or (action == 'confirm' and not admin):
             raise PermissionError('Desktop workflow confirmation channel required')
         from studio_worker.workspace.roadmap_execution import RoadmapExecutions
         controller=RoadmapExecutions(service)
         operations={'preview':controller.preview,'confirm':controller.confirm,'status':controller.status,'list':controller.list,'snapshot':controller.snapshot}
-        operation=operations.get(path.removeprefix('/api/workflow/roadmap/'))
+        operation=operations.get(action)
         if operation is None:raise ValueError('Unknown roadmap operation')
         return operation(data)
     store = service.store
@@ -451,7 +452,7 @@ def dispatch(service, method, path, data, admin=False):
         return service.clusters.browse(data["project_id"],data["cluster_id"],data.get("relative",""),data.get("root_index",0),data.get("offset",0))
     if path=="/api/cluster/revise":
         if not admin:raise PermissionError("Desktop revision required")
-        return service.clusters.revise(data["run_id"], data["changes"], **run_action_options(data))
+        return service.clusters.revise(data["run_id"], data.get("changes", data.get("spec", {})), **run_action_options(data))
     if path == '/api/cluster/submit' and 'managed_monitor' in data:
         if not admin:
             raise PermissionError('Managed submission requires the desktop resource channel')
@@ -495,9 +496,7 @@ def dispatch(service, method, path, data, admin=False):
         spec["origin"] = "desktop" if admin else "agent"
         return run_view(service.prepare(spec))
     if path == "/api/run/revise":
-        if not admin:
-            raise PermissionError("Only the desktop user can revise reviewed inputs")
-        return run_view(service.revise(data["run_id"], data["spec"], data.get("edits", {}), **run_action_options(data)))
+        return run_view(service.revise(data["run_id"], data.get("changes", data.get("spec", {})), data.get("edits", {}), **run_action_options(data)))
     if path == "/api/run/environment-identity":
         if not admin:raise PermissionError("Only the desktop human review can read immutable run environment identity")
         from studio_worker.compute.run_environment_identity import run_environment_identity

@@ -26,7 +26,7 @@
 }
 ```
 
-loader 变量仅允许 LD_LIBRARY_PATH、LIBRARY_PATH、OMP_NUM_THREADS、MKL_NUM_THREADS。环境 probe 记录实际模块路径、CUDA、源码 commit 与 dirty 标记。注册普通/采样 PyDyn 时分别指向实际环境源码；sampling probe 记录其固定 pyGAS 来源。
+非敏感计算环境变量除基础 loader 变量（`LD_LIBRARY_PATH`、`LIBRARY_PATH`、`OMP_NUM_THREADS`、`MKL_NUM_THREADS`、`OPENBLAS_NUM_THREADS`、`NUMEXPR_NUM_THREADS`）外，支持经预设工作流/适配器覆盖层显式声明的安全变量（严禁覆盖认证、凭据或注入私钥）。已授权的当前会话可在非敏感投影中查看可用队列名与诊断所需路径元数据。环境 probe 记录实际模块路径、CUDA、源码 commit 与 dirty 标记。注册普通/采样 PyDyn 时分别指向实际环境源码；sampling probe 记录其固定 pyGAS 来源。
 
 ## 用户审阅与执行
 
@@ -36,9 +36,11 @@ loader 变量仅允许 LD_LIBRARY_PATH、LIBRARY_PATH、OMP_NUM_THREADS、MKL_NU
 
 桌面及服务可以独立更新。已提交的作业沿用原服务、工作区、提交尝试和作业号。更新前核对仍在运行的作业，向用户说明可恢复的追踪与已知风险；用户批准后再交接。[服务更新与作业追踪](software-specification.md#服务更新与作业追踪)
 
-用户可只委托准备草稿，也可授权执行具体运行或冻结流程。桌面的「确认并执行」绑定不可变输入。托管计算工具在主进程核对当前会话、工作区、原服务、运行身份及该操作的人类指示，worker 按引擎、资源和时限再次验证。要求走已复核流程的运行沿用原执行入口。额外文件权限由用户在原会话批准。[托管计算入口](../agent/tools/managed-compute-tools.mjs) · [worker 资源登记](../backend/worker/studio_worker/compute/registrations.py)
+用户可委托准备草稿、运行独立作业或执行冻结流程图。系统执行统一的**两级权限契约**：工作区外只读、工作区内自由读写执行、工作区外已绑定工具及主要产出落在工作区内的外部命令均默认自动放行（调度器或运行时在工作区外产生的附带日志、spool 与缓存不视为越界）；任何明确意图向工作区外写入、覆盖、删除或逃逸执行的操作，均须携带 `risk_level: "high"` 提交红色「高危操作审批」，单次有效，Agent/MCP/子代理不可自批。
 
-/api/run/input 读取不可变输入文本及哈希；/api/run/revise 仅允许桌面用户修订未提交草稿。上一份草稿以 superseded_by 指向取代它的修订；修订标识绑定原任务、参数和文本修改。修改后的源码保留在本次计算的输入目录，独立运行目录保持不可变。
+普通对话与推荐流程共用工具授权体系：废除普通对话隐藏规划/修复工具的割裂壁垒与脆弱正则意图硬拦截；`managed-compute-resources.mjs` 对 `workflow-scope-*` 独立作业同步暴露产物采集、读取、续算与未提交草稿修订能力，流程图只读预览、缺项查询与状态对内部 Agent 开放。[托管计算入口](../agent/tools/managed-compute-tools.mjs) · [worker 资源登记](../backend/worker/studio_worker/compute/registrations.py)
+
+/api/run/input 读取不可变输入文本及哈希；/api/run/revise 支持桌面用户及授权 Agent 修订未提交草稿，上一份草稿以 superseded_by 指向取代它的修订，原始参数调整应优先通过结构化字段完成。修改后的源码与有效覆盖补丁保留在本次计算的快照清单中，独立运行目录保持不可变。
 
 ## Run
 
@@ -64,7 +66,15 @@ inputs 的键是独立运行目录内相对路径，值是授权源文件路径�
 
 跨桌面操作使用 worker 返回的 `action_revision`。支持此契约的 worker 在健康响应中声明 `run_action_revision_schema: 1`。桌面提交、取消、修订或续算时在请求顶层原样传回观察到的 `expected_revision`，包含有效值零。普通修订仍返回安全整数。超过安全整数的修订返回字符串，首个值为 `r:0`，以后缀的十进制整数计数。写入须携带对应作业最新的精确修订。worker 用作业及目标身份核对并发变更，重复提交已派发作业可读回原回执，状态冲突则返回 `run_revision_conflict`。同一运行记录范围和作业类型中，创建请求重复使用同一幂等键但改变内容时返回 `run_idempotency_conflict`。取消已发出或送达情况未知时按原作业核对。会话授权撤回和调度器登记变更在派发前重新核对。[多桌面并发验收](software-specification.md#多台桌面同时使用一个远程工作区)
 
-每个目录含 simulation/（不可变快照）、results/、console.log、validation.json、reproduction.json、退出收据和进程身份。运行命令按 argv 执行。服务托管主进程组和时限；科学 Python 源码属于用户信任的计算输入，并非 OS 容器隔离。
+每个目录含 simulation/（不可变快照）、results/、console.log、validation.json、reproduction.json、退出收据和进程身份。当运行启用了预设工作流或适配器覆盖补丁时，快照与 `reproduction.json` 必须记录 `preset_overlay` 溯源对象（包含 `base_version`、`overlay_revision`、`patch_sha256` 及 `overridden_fields` 列表），明确区分官方预设与已调优/修补预设。运行命令按 argv 执行，科学 Python 源码与覆盖补丁均按用户工作区受控执行边界管理。
+
+### 高危操作审批载荷
+
+当操作突破三条自动放行边界（明确向工作区外写/改/删、符号链接逃逸写、未绑定外部越界修改）时，主进程构造高危审批载荷交由底部固定审批栏呈现：`{ risk_level: "high", boundary_reason, resolved_target, action, impact }`，仅接受当前会话用户的显式单次批准。
+
+### 结构化诊断附件
+
+前端各报错表面触发「交给 Agent 诊断修复」时，主进程将上下文保存为 `{ diagnostic_id, operation_ref, surface, summary, evidence_ref }` 结构化诊断附件；用户对话流仅保留简洁单行意图与可折叠证据标签，Agent 通过内部读取工具获取完整结构化证据。
 
 ## 引擎输入
 

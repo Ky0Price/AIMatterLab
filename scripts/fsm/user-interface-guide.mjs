@@ -60,7 +60,9 @@ const aliases = {
   'chat.approvals.open': ['审批历史', '会话授权', 'conversation approvals', 'revoke approval'],
   'chat.composer.draft': ['聊天输入框', '任务规划模式', 'message composer', 'planning mode'],
   'chat.composer.model': ['更换模型', '推理等级', 'choose model', 'switch model', 'reasoning effort'],
-  'chat.composer.approval': ['权限模式', '自动审批', 'approval mode', 'full access'],
+  'chat.composer.approval': ['权限模式', '自动审批', '高危操作审批', '工作区边界', 'approval mode', 'full access'],
+  'chat.decision.input': ['高危操作审批', '确认执行高危操作', 'high-risk approval', 'confirm high-risk action'],
+  'chat.workspaceApproval.input': ['高危操作审批', '确认执行高危操作', '终端高危审批', 'high-risk terminal approval'],
   'chat.queue.waiting': ['排队消息', '消息调序', 'message queue', 'queued prompts'],
   'chat.queue.steering': ['当前回复改方向', '引导回复', 'steer current reply'],
   'chat.message.tools': ['工具调用', '查看执行结果', 'tool calls', 'tool activity'],
@@ -73,6 +75,7 @@ const aliases = {
 };
 
 const actionAliases = {
+  'chat.approval-elicitation': ['确认执行高危操作', '高危操作审批', 'confirm high-risk action'],
   'chat.attachment-import': ['上传文件', '上传附件', 'attach a file', 'upload a file', 'upload an attachment'],
   'deployment.prepare': ['只预览', '先预览输入', '预览后再运行', 'preview input snapshot'],
   'terminal.ssh-relogin': ['重新登录服务器', 'reconnect to server', 'sign in again'],

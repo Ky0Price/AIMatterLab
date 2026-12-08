@@ -9,6 +9,7 @@ import shutil
 import time
 from pathlib import Path, PurePosixPath
 from studio_worker.tools.adapters import Adapter
+from studio_worker.tools.preset_overlay import engine_overlay, provenance_record, validate_preset_overlay
 from studio_worker.infrastructure.run_state import (RunIdempotencyConflict, RunRevisionConflict, has_observed_run_revision,
                                                     require_run_revision, wire_run_revision)
 from studio_worker.infrastructure.upgrade_inventory import INTERRUPTED
@@ -41,6 +42,15 @@ class RunsMixin:
         spec = dict(spec)
         if "local_purpose" in spec or "id" in spec:
             raise ValueError("Local run identity and purpose are worker-owned")
+        if "preset_overlay_config" in spec:
+            raise ValueError("Preset overlay config is worker-owned")
+        overlay_raw = spec.pop("preset_overlay", None)
+        validate_preset_overlay(overlay_raw)
+        if overlay_raw is not None:
+            spec["preset_overlay_config"] = overlay_raw
+        overlay_provenance = provenance_record(overlay_raw, engine=spec.get("engine"))
+        if overlay_provenance is not None:
+            spec["preset_overlay"] = overlay_provenance
         if "continuation_metadata" in spec:
             raise ValueError("Continuation metadata is worker-owned")
         if set(spec) & {"action_revision", "revision_of", "review_changes", "review_edit_hash", "resume_request_hash",
@@ -98,6 +108,8 @@ class RunsMixin:
                 inherited_inputs = {asset["name"]: asset for asset in review_parent["snapshots"]
                                     if spec["inputs"].get(asset["name"]) == str(simulation / asset["name"])}
             command = Adapter(spec["engine"]).prepare(spec, environment)
+            overlay_entry = engine_overlay(spec.get("preset_overlay_config"), spec["engine"])
+            overlay_script = overlay_entry.get("script") if isinstance(overlay_entry, dict) else None
             from studio_worker.infrastructure.util import stable_file_snapshot
             executable = Path(command[0]).resolve()
             executable_snapshot = {"path":command[0], "resolved_path":str(executable), **stable_file_snapshot(executable)}
@@ -150,6 +162,17 @@ class RunsMixin:
                         if snapshot["sha256"] != expected:
                             raise ValueError(message + ": " + name)
                     snapshots.append(snapshot)
+                if isinstance(overlay_script, dict) and overlay_script.get("filename") and overlay_script["filename"] not in spec["inputs"]:
+                    script_name = overlay_script["filename"]
+                    self.input_name(script_name)
+                    script_dst = directory / "simulation" / script_name
+                    script_dst.parent.mkdir(parents=True, exist_ok=True)
+                    (directory / "results" / script_name).parent.mkdir(parents=True, exist_ok=True)
+                    script_bytes = overlay_script["content"].encode("utf-8")
+                    script_dst.write_bytes(script_bytes)
+                    (directory / "results" / script_name).write_bytes(script_bytes)
+                    snapshots.append({"name": script_name, "source": "preset-overlay:" + spec["engine"],
+                                      "sha256": digest(script_dst), "size": script_dst.stat().st_size})
                 check_fresh_gpumd = spec["engine"] in ("gpumd.md", "gpumd.sampling") and not spec.get("parent_run")
                 input_contract = (Adapter(spec["engine"]).input_contract(spec, directory / "simulation")
                                   if spec["engine"] == "gpumd.neb" or check_fresh_gpumd else None)
@@ -217,7 +240,9 @@ class RunsMixin:
             # Continuation ancestry is worker-owned, never a renderer review field.
             if parent.get("parent_run"):
                 spec["parent_run"] = parent["parent_run"]
-            spec.update(origin=parent.get("origin","desktop"), idempotency_key=changes["idempotency_key"])
+            idempotency_key = changes.get("idempotency_key") or f"revise-{identifier}-{secrets.token_hex(6)}"
+            changes_record = {**changes, "idempotency_key": idempotency_key}
+            spec.update(origin=parent.get("origin","desktop"), idempotency_key=idempotency_key)
             if not isinstance(edits,dict):
                 raise ValueError("Explicit text edits required")
             prepared = self.store.by_key(spec["project_id"], spec["idempotency_key"])
@@ -227,7 +252,7 @@ class RunsMixin:
                         "review_changes" not in prepared or "review_edit_hash" not in prepared):
                     raise ValueError(f"Incomplete legacy review receipt for {prepared['id']}; compare its frozen "
                                      f"inputs with original {identifier} before explicitly choosing a draft")
-                if prepared.get("revision_of") != identifier or prepared.get("review_changes") != changes or prepared.get("review_edit_hash") != edit_hash:
+                if prepared.get("revision_of") != identifier or prepared.get("review_changes") != changes_record or prepared.get("review_edit_hash") != edit_hash:
                     raise RunIdempotencyConflict("Idempotency key already used for different reviewed inputs")
                 self.authorize(prepared)
                 if parent.get("superseded_by") != prepared["id"]:
@@ -258,12 +283,12 @@ class RunsMixin:
                     target.write_text(content,encoding="utf-8")
                     inputs[name] = str(target)
                 spec["inputs"] = inputs
-                run = self.prepare(spec, _review=(parent, changes, edit_hash))
+                run = self.prepare(spec, _review=(parent, changes_record, edit_hash))
                 retained = True
                 return run
             finally:
                 if not retained and staging.exists():
-                    durable = self.store.by_key(parent["project_id"], changes["idempotency_key"])
+                    durable = self.store.by_key(parent["project_id"], idempotency_key)
                     if not durable or not any(staging in Path(source).parents for source in durable["inputs"].values()):
                         shutil.rmtree(staging)
 

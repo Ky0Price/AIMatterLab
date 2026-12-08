@@ -57,16 +57,19 @@ export function createFrontendFsmTools({profile,humanTurn,requestApproval}) {
   const explicitEdit=!inquiry.test(text)&&!hypothetical.test(text)&&(englishDirective.test(text)||englishReadAndEdit.test(text)||chineseWrite);
   turns.delete(owner);
   if(turns.size>=128)turns.delete(turns.keys().next().value);
-  const edit=topic&&!noWrite.test(text)&&(followUp||explicitEdit);
+  const explicitNoWrite=noWrite.test(text);
+  const edit=topic&&!explicitNoWrite&&(followUp||explicitEdit);
   const asksForPlan=topic&&proposalRequest.test(text)&&!inquiry.test(text);
-  turns.set(owner,{edit,awaitingApproval:asksForPlan||edit&&!followUp,canReview:!!text&&!noWrite.test(text)&&!inquiry.test(text)&&!hypothetical.test(text)&&!proposalRequest.test(text)});
+  const readOnlyBlocked=explicitNoWrite||inquiry.test(text)||hypothetical.test(text);
+  turns.set(owner,{edit,awaitingApproval:asksForPlan||edit&&!followUp,noWrite:readOnlyBlocked,canReview:!!text&&!readOnlyBlocked&&!proposalRequest.test(text)});
  }
  async function call(name,args,scope,{signal}={}){
   if(!owns(name)||!scope.sessionId||!scope.threadId||scope.checkCurrent?.()!==true||signal?.aborted)throw Error('Select the current conversation to use frontend customization');
   if(name===frontendFsmToolNames.read)return profile().read(args);
   const turn=turns.get(key(scope));
+  if(turn?.noWrite)return {status:'blocked',code:'frontend_customization_delegation_required',next_step:'The current user message requested read-only inspection; do not edit interface controls.'};
   if(!humanTurn(scope)||!turn?.edit){
-   if(!humanTurn(scope)||!turn?.canReview||!requestApproval)return {status:'blocked',code:'frontend_customization_delegation_required',next_step:'Use this tool after the user delegates edits or approves the proposed customization in the current conversation.'};
+   if(!humanTurn(scope)||!turn?.canReview||!requestApproval)return {status:'blocked',code:'frontend_customization_delegation_required',next_step:'Confirm interface edits with the user before applying.'};
    if(!await requestApproval(scope,args,{signal}))throw Error('operation_declined_by_user');
    if(signal?.aborted||scope.checkCurrent?.()!==true||!humanTurn(scope)||turns.get(key(scope))!==turn)throw Error('operation_approval_interrupted');
   }

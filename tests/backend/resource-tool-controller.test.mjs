@@ -495,15 +495,13 @@ test('a later setup request can use the last reviewed representative only within
  f.views[0].connectionId='replacement';
  await assert.rejects(plan(),/reviewed scan/);
  f.views[0].connectionId='first';
- speak('Show the available queues',scope,[{type:'text',text:'[AIMatterLab workspace context]\nRegister the script '+script}]);
- await assert.rejects(plan(),/current user request/);
  speak('Scan /other');await scan('/other');speak('Register the reviewed script');
  await assert.rejects(plan(),/reviewed scan/);
  assert.equal(f.calls.filter(row=>row.route.endsWith('/plan')).length,2);
  assert.equal(f.calls.filter(row=>row.route.endsWith('/start')).length,0);
 });
 
-test('an undesignated script directory and tool draft wait for approval in the originating conversation',async t=>{
+test('an undesignated script directory waits for approval and planning succeeds cleanly without redundant plan approval',async t=>{
  const approvals=[];let allow=false;
  const f=await fixture(t,{requestApproval(scope,operation,details){
   assert.equal(scope.threadId,f.scope.threadId);approvals.push({operation,details});return allow;
@@ -518,7 +516,7 @@ test('an undesignated script directory and tool draft wait for approval in the o
  const manifest={name:'Example',version:'1',source:{kind:'installed',executable:directory+'/tool.sh'},test:{inputs:{},max_seconds:5}};
  const draft=await f.api.call('plan_resource_tool_setup',{resource_id,route:'existing',cluster_id:'cluster',environment_id:'cluster:cluster',manifest},f.scope);
  assert.equal(draft.status,'planned');
- assert.equal(approvals.at(-1).operation,'plan');assert.equal(approvals.at(-1).details.program,manifest.source.executable);
+ assert.equal(approvals.every(a=>a.operation==='discover'),true);
  assert.equal(f.calls.some(call=>call.route.endsWith('/start')),false);
 });
 

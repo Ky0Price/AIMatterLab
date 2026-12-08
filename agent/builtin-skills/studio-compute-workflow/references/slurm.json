@@ -58,8 +58,8 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "c173455d62782870bf2d513c17122ecb9a2ec72dc1899d1ac0aa098fa8a31007",
-        "bytes": 118065,
+        "sha256": "78df8d47f222e67c820e80c58e631c15f48c714ca351afc68a0299d6d3399a9a",
+        "bytes": 120600,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [

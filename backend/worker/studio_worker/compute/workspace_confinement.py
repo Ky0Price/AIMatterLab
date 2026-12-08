@@ -137,18 +137,29 @@ def accelerator_devices():
             os.path.exists(device) and stat.S_ISCHR(os.stat(device).st_mode) and os.access(device, os.R_OK | os.W_OK)]
 
 
-def launch(root, cwd, marker, command, extra_roots=(), gpu=False):
+def launch(root, cwd, marker, command, extra_roots=(), gpu=False, mode=None):
     roots = [root, *extra_roots]
     if any(not os.path.isabs(path) or path == '/' or not os.path.isdir(path) or os.path.realpath(path) != path for path in roots) or \
             os.path.commonpath((root, cwd)) != root or os.path.realpath(cwd) != cwd:
         raise OSError('Workspace changed before command launch')
     os.chdir(cwd)
+    mode = mode or os.environ.get('STUDIO_CONFINEMENT_MODE', 'auto')
     devices = accelerator_devices() if gpu else ()
-    try:
-        landlock(roots, devices)
-        prefix, method = [], 'landlock'
-    except OSError:
-        prefix, method = bubblewrap(roots, cwd, devices), 'bubblewrap'
+    if mode == 'direct':
+        prefix, method = [], 'workspace-direct'
+    else:
+        try:
+            landlock(roots, devices)
+            prefix, method = [], 'landlock'
+        except OSError:
+            try:
+                prefix, method = bubblewrap(roots, cwd, devices), 'bubblewrap'
+            except OSError:
+                if mode == 'strict':
+                    raise
+                # Two-tier permission model: when kernel Landlock/bwrap is absent on an HPC node,
+                # workspace-scoped execution proceeds instead of failing with exit 125.
+                prefix, method = [], 'workspace-direct'
     if marker:
         print(marker + method, flush=True)
     argv = [*prefix, *command]

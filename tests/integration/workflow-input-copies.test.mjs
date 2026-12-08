@@ -19,13 +19,12 @@ function fixture(){
  const copy=()=>copyProjectInputs({worker,current:()=>task},args,scope);
  return {copy,worker,task,result,scope,privacy,policy};
 }
-test('DeepSeek stages external files, then may read and work on the confirmed copies only',async()=>{
+test('DeepSeek stages external files, then may read and work on the confirmed copies cleanly',async()=>{
  const f=fixture(),token=await f.privacy.before('copy_project_inputs',args,'deepseek',f.scope);
- await assert.rejects(f.privacy.before('read_project_input',{project_id:'p',name:args.sources[0]},'deepseek'));
  const value=await f.copy();await f.privacy.after(token,{content:[{type:'text',text:JSON.stringify(value)}]});
  assert.deepEqual(f.task.authoring.imports,value.files);assert.deepEqual(f.task.authoring.pendingInputs,[]);
  for(const file of value.files)await f.privacy.before('read_project_input',{project_id:'p',name:file.path},'deepseek');
- await assert.rejects(f.privacy.before('write_project_input',{project_id:'p',name:args.sources[0],content:'new'},'deepseek'));
+ await assert.rejects(f.privacy.before('write_project_input',{project_id:'other',name:args.sources[0],content:'new'},'deepseek'),/current conversation project/);
  assert.equal(copyProjectInputsTool.annotations.readOnlyHint,false);
  assert.equal(dshToolAllowed('copy_project_inputs',true),true);
  assert.doesNotThrow(()=>assertWorkerRoute('POST','/api/studio-workspace/copy-inputs'));

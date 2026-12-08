@@ -20,7 +20,7 @@ import './agent.css';
 import './codex-version-notice.css';
 import {tr} from "../../ui/i18n";
 import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore,type ReactNode,type RefObject} from 'react';
-import {PencilLine,Square,Plus,Sparkles,Check,Shield,Settings2,History,PanelRightClose,ListTree,GitBranch} from 'lucide-react';
+import {PencilLine,Square,Plus,Sparkles,Check,Shield,ShieldAlert,Settings2,History,PanelRightClose,ListTree,GitBranch} from 'lucide-react';
 import {t} from "../../ui/i18n";
 import {type ChatMessageActions,type ChatMessageValue} from './ChatMessage';
 import ConversationMessages from './ConversationMessages';
@@ -61,7 +61,7 @@ import ConversationOutline from './ConversationOutline';
 import {ConversationHistoryToolbar,OlderConversationPage} from './ConversationHistory';
 import {recoverConversation} from '../../api/agent';
 import {type RpcEvent,type AgentProvider,type Conversation} from '../../../contracts/dto/agent';
-import {type AgentIntent,type SkillAttachment,type MissingWorkflowToolQuestion} from './agent-types';
+import {type AgentIntent,type DiagnosticAttachmentTag,type SkillAttachment,type MissingWorkflowToolQuestion} from './agent-types';
 type ModelCall={requestId:string;provider:AgentProvider;model:string;threadId:string;turnId:string|null;output:boolean;status:string};
 type Message=ChatMessageValue;
 type DraftSnapshot=ReturnType<ReturnType<typeof createComposerDrafts>['capture']>;
@@ -204,7 +204,8 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
  const jumpRead=useRef(''),historyTargetHandled=useRef(''),historyDetails=useRef(new Set<string>());
  const messageDetail=useRef(loadMessageDetail);messageDetail.current=loadMessageDetail;
  const [retrying,setRetrying]=useState<{threadId:string;turnId:string}|null>(null);
- const [promptProposal,setPromptProposal]=useState<{provider:string;threadId:string|null;text:string;skill?:AgentIntent['skill']}|null>(null);
+ const [promptProposal,setPromptProposal]=useState<{provider:string;threadId:string|null;text:string;skill?:AgentIntent['skill'];diagnosticAttachment?:DiagnosticAttachmentTag}|null>(null);
+ const [stagedDiagnostic,setStagedDiagnostic]=useState<DiagnosticAttachmentTag|null>(null);
  const messageCallbacks=useRef({onOpenTask,onOpenRun,onOpenOriginalRun,onOpenCluster,onReviewWorker,onReviewWorkerUpdate,onConnectCompute,onError});messageCallbacks.current={onOpenTask,onOpenRun,onOpenOriginalRun,onOpenCluster,onReviewWorker,onReviewWorkerUpdate,onConnectCompute,onError};
  const originalRunReads=useRef(new Map<string,symbol>());
  const messageActions=useRef<ChatMessageActions|null>(null);if(!messageActions.current)messageActions.current={workflow:id=>messageCallbacks.current.onOpenTask?.(id),run:id=>messageCallbacks.current.onOpenRun?.(id),originalRun:async(id,ref)=>{
@@ -255,16 +256,19 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
   refreshFiles();
   if(result.attachmentReview)setSendNotice(t('对话已变化。请重新选取附件。'));
  }
- function selectDraft(value:AgentProvider,id:string|null=null,fresh=false){const old=drafts.owner();if(fresh||old.provider!==value||old.threadId!==id){saveReadingPosition();readingOwner.current=readingKey(value,id);readingReady.current=false;setPromptProposal(null);}drafts.activate(value,id,fresh);}
- function proposePrompt(text:string,draftSkill?:AgentIntent['skill']){
-  if(drafts.text()&&drafts.text()!==text){setPromptProposal({...drafts.owner(),text,skill:draftSkill});return;}
+ function selectDraft(value:AgentProvider,id:string|null=null,fresh=false){const old=drafts.owner();if(fresh||old.provider!==value||old.threadId!==id){saveReadingPosition();readingOwner.current=readingKey(value,id);readingReady.current=false;setPromptProposal(null);setStagedDiagnostic(null);}drafts.activate(value,id,fresh);}
+ function proposePrompt(text:string,draftSkill?:AgentIntent['skill'],diagnosticAttachment?:DiagnosticAttachmentTag){
+  if(drafts.text()&&drafts.text()!==text){setPromptProposal({...drafts.owner(),text,skill:draftSkill,diagnosticAttachment});return;}
   setPromptProposal(null);updatePrompt(text);
+  setStagedDiagnostic(diagnosticAttachment??null);
   if(draftSkill){drafts.setGuide(draftSkill);if(selectedSkill)attachmentClearRef.current?.();}
  }
  function resolvePromptProposal(choice:'append'|'replace'|'cancel'){
   const proposal=promptProposal,owner=drafts.owner();setPromptProposal(null);
   if(!proposal||choice==='cancel'||proposal.provider!==owner.provider||proposal.threadId!==owner.threadId)return;
   updatePrompt(choice==='append'?[drafts.text(),proposal.text].filter(Boolean).join('\n\n'):proposal.text);
+  if(proposal.diagnosticAttachment)setStagedDiagnostic(proposal.diagnosticAttachment);
+  else if(choice==='replace')setStagedDiagnostic(null);
   if(proposal.skill){drafts.setGuide(proposal.skill);if(selectedSkill)attachmentClearRef.current?.();}
   else if(choice==='replace')drafts.setGuide(undefined);
  }
@@ -904,7 +908,7 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
   const owner=drafts.owner();
   if(intent.provider&&intent.provider!==owner.provider||intent.threadId!==undefined&&intent.threadId!==owner.threadId){const selected=sessionSelection?.conversation;if(!selected||intent.provider&&intent.provider!==selected.provider||intent.threadId!==undefined&&intent.threadId!==selected.threadId)handledDraftIntents.current.add(intent.id);return;}
   handledDraftIntents.current.add(intent.id);
-  proposePrompt(intent.text,intent.skill);
+  proposePrompt(intent.text,intent.skill,intent.diagnosticAttachment);
  },[intent?.id,sessionSelection?.nonce,thread,provider,busy,applying]);
  useEffect(()=>{if(pendingDefaults||!intent?.autoSend||consumedIntent.current===intent.id||busy||queueComposer||requestsRef.current.some(isUserInputRequest)||applying||connecting||!localApiThread&&(!connected||!models.length)||terminalSelected&&!terminalReady&&!canAcquireTerminal||(intent.threadId&&thread!==intent.threadId)||(intent.provider&&providerRef.current!==intent.provider))return;consumedIntent.current=intent.id;void send(intent.text,{reviewMode:intent.reviewMode,taskId:intent.taskId});},[intent?.id,connected,busy,applying,connecting,thread,localApiThread,models.length,terminalReady,canAcquireTerminal,pendingDefaults,requests.length,followUpQueues]);
  async function send(textOverride?:string,action:{reviewMode?:boolean;taskId?:string}={}){
@@ -985,7 +989,7 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
    const r=await selectedRpc('turn/start',{studioTurnRequestId:call.requestId,...fileRefs.length?{studioAttachments:fileRefs.map(file=>file.id)}:{},...attachment&&'functionId' in attachment?{studioSkillId:attachment.functionId}:{},planningMode:turnPlanning,reviewMode:!!action.reviewMode,...taskId?{studioTaskId:taskId}:{},threadId:id,input,model:turnModel||undefined,effort:turnEffort||undefined});
    if(typeof r.turn?.id==='string'&&r.turn.id){
     if(flight.turnId&&flight.turnId!==r.turn.id)throw Error('Agent acknowledged a different turn');
-    acknowledged=true;flight.turnId=r.turn.id;flight.acknowledgedTurnId=r.turn.id;acceptDraft(flight);
+    acknowledged=true;flight.turnId=r.turn.id;flight.acknowledgedTurnId=r.turn.id;acceptDraft(flight);setStagedDiagnostic(null);
     if(flight.cancelled)void interruptFlight(flight);
    }
    if(!current()||activeSend.current!==flight){
@@ -1383,12 +1387,21 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
     <LoadingState className="agent-history-state" data-testid="agent-history-state" label={t('正在读取所选会话…')}/>)}
    {!historyHidden&&<ConversationMessages conversationId={historyEnabled?historyConversationId:null} messages={messages} language={t('你')} actions={messageActions.current!} disabled={busy||connecting||applying} canOriginalRun={!!onOpenOriginalRun} canCluster={!!onOpenCluster} canCompute={!!(onReviewWorkerUpdate||onReviewWorker||onConnectCompute)} toolGroupOpen={toolGroupOpen} onToolGroupToggle={(key,open)=>setToolGroupOpen(previous=>previous[key]===open?previous:{...previous,[key]:open})}/>}
    {!historyHidden&&approvalRequests.map((r,index)=>{const scope=requestScope(r),pending=responding.has(scope);
-    const approvalVariant=index===0&&!composerQuestion&&!missingRequest?'primary':'secondary';
+    const meta=r.params?._meta,isHighRisk=meta?.risk_level==='high';
+    const approvalVariant=isHighRisk?'danger':index===0&&!composerQuestion&&!missingRequest?'primary':'secondary';
     const toolArguments=r.method==='mcpServer/elicitation/request'?elicitationToolArguments(r.params):null;
-    return <div key={scope} className="approval" role="alert" data-testid="agent-question-request" data-request-id={String(r.id)} data-request-turn-id={r.params?.turnId} aria-busy={pending}><div><Shield size={15}/>{tr("需要你的决定")}</div><p>{r.params?.reason||r.params?.message||r.method}</p>{r.params?.command&&<pre>{r.params.command}</pre>}
+    const targetPath=typeof meta?.resolved_target==='string'?meta.resolved_target:'';
+    const boundaryReason=typeof meta?.boundary_reason==='string'?meta.boundary_reason:'';
+    const impactText=typeof meta?.impact==='string'?meta.impact:'';
+    return <div key={scope} className={isHighRisk?'approval approval-high-risk':'approval'} role="alert" data-testid="agent-question-request" data-risk-level={isHighRisk?'high':'normal'} data-request-id={String(r.id)} data-request-turn-id={r.params?.turnId} aria-busy={pending}><div>{isHighRisk?<ShieldAlert size={15}/>:<Shield size={15}/>}{tr(isHighRisk?'高危操作审批':'需要你的决定')}</div><p>{r.params?.reason||r.params?.message||r.method}</p>{r.params?.command&&<pre>{r.params.command}</pre>}
+    {isHighRisk&&(targetPath||boundaryReason||impactText)&&<dl className="approval-risk-meta" data-testid="approval-risk-meta">
+     {targetPath&&<><dt>{t('目标路径')}</dt><dd>{targetPath}</dd></>}
+     {boundaryReason&&<><dt>{t('触发原因')}</dt><dd>{boundaryReason}</dd></>}
+     {impactText&&<><dt>{t('影响范围')}</dt><dd>{impactText}</dd></>}
+    </dl>}
     {toolArguments&&<div className="approval-tool-input"><strong>{t('本次调用参数')}</strong><pre data-testid="approval-tool-input">{toolArguments}</pre></div>}
      {r.method==='studio/question'?<div className="button-row">{r.params.questionOptions?.map((o:any)=><Button  disabled={pending} key={o.optionId} onClick={()=>void respond(r,{optionId:o.optionId},'chat.approval-input')}>{o.name}</Button>)}<Button  disabled={pending} onClick={()=>void respond(r,{},'chat.approval-input')}>{t('取消')}</Button></div>:
-      r.method==='mcpServer/elicitation/request'?<>{elicitationHasEditableInput(r.params)&&<textarea data-testid="agent-approval-arguments" aria-label={t('审批参数')} placeholder="JSON content" disabled={pending} value={answer(r,'elicitation')||'{}'} onChange={e=>editAnswer(r,'elicitation',e.target.value)}/>}<div className="button-row"><Button variant={approvalVariant} disabled={pending} loading={pending} disabledReason={t('正在处理…')} onClick={()=>{try{void respond(r,{action:'accept',content:JSON.parse(answer(r,'elicitation')||'{}')},'chat.approval-elicitation');}catch(e){onError(markOperationError('chat.approval-elicitation',e));}}}>{tr("接受")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{action:'decline',content:null},'chat.approval-elicitation')}>{tr("拒绝")}</Button></div></>:
+      r.method==='mcpServer/elicitation/request'?<>{elicitationHasEditableInput(r.params)&&<textarea data-testid="agent-approval-arguments" aria-label={t('审批参数')} placeholder="JSON content" disabled={pending} value={answer(r,'elicitation')||'{}'} onChange={e=>editAnswer(r,'elicitation',e.target.value)}/>}<div className="button-row"><Button variant={approvalVariant} disabled={pending} loading={pending} disabledReason={t('正在处理…')} onClick={()=>{try{void respond(r,{action:'accept',content:JSON.parse(answer(r,'elicitation')||'{}')},'chat.approval-elicitation');}catch(e){onError(markOperationError('chat.approval-elicitation',e));}}}>{tr(isHighRisk?'确认执行高危操作':'接受')}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{action:'decline',content:null},'chat.approval-elicitation')}>{tr("拒绝")}</Button></div></>:
       r.method==='item/permissions/requestApproval'?<><pre>{JSON.stringify(r.params?.permissions,null,2)}</pre><div className="button-row"><Button variant={approvalVariant} disabled={pending} loading={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{permissions:r.params?.permissions,scope:"turn"},'chat.approval-permissions')}>{tr("本轮允许所示权限")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{permissions:{},scope:"turn"},'chat.approval-permissions')}>{tr("拒绝权限请求")}</Button></div></>:
       ['item/commandExecution/requestApproval','item/fileChange/requestApproval','execCommandApproval','applyPatchApproval'].includes(r.method)?<div className="button-row"><Button variant={approvalVariant} disabled={pending} loading={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{decision:'accept'},'chat.approval-decision')}>{tr("允许一次")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{decision:'acceptForSession'},'chat.approval-decision')}>{tr("会话内允许")}</Button><Button disabled={pending} disabledReason={t('正在处理…')} onClick={()=>void respond(r,{decision:'decline'},'chat.approval-decision')}>{tr("拒绝")}</Button></div>:
       <div className="button-row"><Button  disabled={pending} onClick={()=>void respond(r,{decision:'decline'},'chat.approval-decision')}>{tr("拒绝")}</Button></div>}
@@ -1465,6 +1478,7 @@ export default function Agent({onPrepareConversationApproval,approvalControl,ter
   }} data-state={questionVisible?'question':undefined}>
    {!historyHidden&&thread&&<TerminalWorkspaceApproval key={`${provider}:${thread}:${computeResource?.selectionId}`} provider={provider} threadId={thread} active={!hidden} selection={computeResource?.selectionId}
     isCurrent={()=>!sessionPendingRef.current&&!selectionPending.current&&providerRef.current===provider&&threadRef.current===thread&&resourceRef.current?.selectionId===computeResource?.selectionId}/>}
+   {stagedDiagnostic&&<Disclosure className="composer-diagnostic-tag" data-testid="composer-diagnostic-tag" summary={<>{t('已附诊断证据')} · <code>{stagedDiagnostic.diagnosticId}</code></>}>{stagedDiagnostic.operationRef&&<small>{stagedDiagnostic.operationRef}</small>}<p>{stagedDiagnostic.summary}</p><Button type="button" size="sm" data-testid="composer-diagnostic-remove" onClick={()=>setStagedDiagnostic(null)}>{t('移除诊断附件')}</Button></Disclosure>}
    <Composer drafts={drafts} inputRef={composerInput} working={applying||connecting} onEdit={updatePrompt} onSend={sendFromComposer}
     question={composerQuestion&&questionDraft?<div className="agent-composer-questions">
     <ComposerQuestion key={requestScope(composerQuestion)} request={composerQuestion} questions={composerQuestionItems(composerQuestion)} progress={questionDraft.progress}

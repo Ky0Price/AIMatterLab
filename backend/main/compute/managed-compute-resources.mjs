@@ -1659,6 +1659,10 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
  const runRoutes={
   prepare_run:'/api/runs/prepare',prepare_cluster_run:'/api/cluster/prepare',
   run_status:'/api/run/status',cluster_run_status:'/api/cluster/status',read_log:'/api/run/log',cluster_read_log:'/api/cluster/log',
+  collect_artifacts:'/api/run/collect',collect_cluster_artifacts:'/api/cluster/collect',
+  read_artifact:'/api/run/file',read_cluster_result:'/api/cluster/result',
+  read_run_input:'/api/run/input',read_cluster_input:'/api/cluster/input',
+  resume_run:'/api/run/resume',revise_run:'/api/run/revise',revise_cluster_run:'/api/cluster/revise',
   validate_run:'/api/run/validate',validate_cluster_run:'/api/cluster/validate',submit_run:'/api/run/submit',
   cancel_run:'/api/run/cancel',cancel_cluster_run:'/api/cluster/cancel'
  };
@@ -1666,7 +1670,8 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const route=runRoutes[name];
   if(!route)fail('managed_compute_invalid_request');
   const response=await anchored(resource,service,'POST',route,args,false,timeout,check);
-  if(response.status===200&&!['read_log','cluster_read_log'].includes(name)&&(response.data?.project_id!==workerProjectId||args.run_id&&response.data?.id!==args.run_id))fail('managed_compute_run_source_changed');
+  const readPayload=['read_log','cluster_read_log','collect_artifacts','collect_cluster_artifacts','read_artifact','read_cluster_result','read_run_input','read_cluster_input'].includes(name);
+  if(response.status===200&&!readPayload&&(response.data?.project_id!==workerProjectId||args.run_id&&!['resume_run','revise_run','revise_cluster_run'].includes(name)&&response.data?.id!==args.run_id))fail('managed_compute_run_source_changed');
   return response.status===200?{status:200,data:{jsonrpc:'2.0',id:rpcId,result:{isError:false,content:[{type:'text',text:JSON.stringify(response.data)}]}}}:response;
  }
  async function resolveService(scope,resourceId,operation){
@@ -1848,9 +1853,10 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
       const {paid_conditions,...runSpec}=spec;
       payload={...payload,params:{...payload.params,arguments:{spec:runSpec}}};
      }
-    }else if(['read_log','run_status','cluster_run_status','cluster_read_log'].includes(name)){
-     const kind=name.startsWith('cluster_')?'cluster-run':'run';
+    }else if(['read_log','run_status','cluster_run_status','cluster_read_log','collect_artifacts','read_artifact','read_run_input','collect_cluster_artifacts','read_cluster_input','read_cluster_result','resume_run','revise_run','revise_cluster_run'].includes(name)){
+     const kind=['cluster_run_status','cluster_read_log','collect_cluster_artifacts','read_cluster_input','read_cluster_result','revise_cluster_run'].includes(name)?'cluster-run':'run';
      const readStatus=name==='run_status'||name==='cluster_run_status';
+     const readOnly=name!=='resume_run'&&name!=='revise_run'&&name!=='revise_cluster_run';
      let originalSourceId;
      if(migratedStatus){
       originalSourceId=data.expectedRunSourceId;
@@ -1865,11 +1871,12 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
       if(!migratedRun||migratedRun.project_id!==(grant.conversationScoped?runProject(scope,{sourceId:originalSourceId,runId:args.run_id,kind,resourceId:resource.resourceId,readStatus}):scope.projectId)||
          !(kind==='cluster-run'?grant.clusterIds.includes(migratedRun.cluster_id):grant.environmentIds.includes(migratedRun.environment_id)))
        fail('managed_compute_run_source_changed');
-     }else originalSourceId=await assertRun(scope,resource,service,args?.run_id,kind,{readOnly:true,readStatus});
-     if(grant.conversationScoped&&!migratedRun){
-      const workerProjectId=runProject(scope,{sourceId:originalSourceId,runId:args.run_id,kind,resourceId:resource.resourceId,readStatus});
+     }else originalSourceId=await assertRun(scope,resource,service,args?.run_id,kind,{readOnly,readStatus});
+     const forcePrivate=name==='revise_run'||name==='revise_cluster_run';
+     if((grant.conversationScoped||forcePrivate)&&!migratedRun){
+      const workerProjectId=grant.conversationScoped?runProject(scope,{sourceId:originalSourceId,runId:args.run_id,kind,resourceId:resource.resourceId,readStatus}):scope.projectId;
       if(!workerProjectId)fail('managed_compute_run_source_changed');
-      if(!readStatus){
+      if(!readStatus&&grant.conversationScoped){
        const observation=await anchored(resource,service,'POST',kind==='cluster-run'?'/api/cluster/observation':'/api/run/status',{run_id:args.run_id},false,10000,check);
        check();
        if(observation.status!==200||observation.data?.id!==args.run_id||observation.data.project_id!==workerProjectId)fail('managed_compute_run_source_changed');

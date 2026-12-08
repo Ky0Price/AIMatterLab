@@ -10,6 +10,7 @@ import * as workflowsOwner1 from "../../contracts/workflows/plan.mjs";
 const workflows={...workflowsOwner0,...workflowsOwner1};
 
 import * as diagnostics from "../../frontend/features/diagnostics/ui-diagnostics.mjs";
+import * as repairRequest from "../../frontend/features/diagnostics/repair-request.mjs";
 
 import * as computeCommand from "../../frontend/features/compute/compute-connection-command.mjs";
 import * as sshGuideQueue from "../../frontend/app/ssh-guide-queue.mjs";
@@ -93,6 +94,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==='../ui/States')return fixtureStates;
   if(name==='../features/settings/appearance-defaults')return {recommendedMinimumFontSize:13};
   if(name==='../features/settings/approval-options')return approvalOptions;
+  if(name==='../features/diagnostics/repair-request.mjs')return repairRequest;
   if(name==='../features/workflows/roadmap-tool-evidence')return roadmapEvidence;
   if(name==='../features/ui-customization/useFrontendFsm')return loadNavigation('frontend/features/ui-customization/useFrontendFsm.ts');
   if(name==='../features/ui-customization/CustomFsmSurface')return {baseFsmNode:()=>undefined,fsmActions:()=>({buttons:[],edges:[]}),CustomFsmButtons:'CustomFsmButtons',CustomFsmEdges:'CustomFsmEdges',CustomFsmSurface:'CustomFsmSurface'};
@@ -118,6 +120,7 @@ export function appWorkerHarness({override,storage=memoryStorage(),width=1440,ma
   if(name==="../features/compute/useManagedResources")return {useManagedResources:()=>({resources:typeof managedResources==='function'?managedResources():managedResources,conversations:managedConversations,sources:[],refreshSchedules:()=>void invoke('compute.managed.refresh',{}).catch(()=>{})})};
   if(name==="../features/conversations/useConversationActivity")return {useConversationActivity:()=>conversationActivity,nextConversationAttention:()=>undefined,activityKey:({provider,threadId})=>provider+':'+threadId};
   if(name==='../features/conversations/EvidenceSelection')return {EvidenceConversation:{Provider:'EvidenceConversation.Provider'},EvidenceSelection:'EvidenceSelection'};
+  if(name==='../features/diagnostics/diagnostic-repair-context')return {DiagnosticRepairContext:{Provider:'DiagnosticRepairContext.Provider'},useDiagnosticRepair:()=>null};
   if(name==="../features/conversations/ConversationResourceStatus")return {__esModule:true,default:'ConversationResourceStatus'};
   if(name==="../features/conversations/useConversationSelection")return conversationSelection;
   if(name==="../features/workflows/useToolWorkflowNavigation")return loadNavigation('frontend/features/workflows/useToolWorkflowNavigation.ts');

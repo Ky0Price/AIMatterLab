@@ -55,7 +55,7 @@ export function createWorkflowDraft({records,catalog,worker,workflowContext,auth
 /** Register application operations through the host's existing trusted IPC port. */
 export function registerWorkspaceTaskRoutes({
   handle,records,catalog,worker,workflowContext,agents,assertIdle,authoringAuthorization,groups,
-  getSettings,getLocalReview=()=>undefined,approvePaidQueue,chooseFile,emit=()=>{},
+  getSettings,getLocalReview=()=>undefined,approvePaidQueue,chooseFile,emit=()=>{},getPresetOverlay=()=>null,
 }){
   handle('task.create',value=>createWorkflowDraft({records,catalog,worker,workflowContext,authoringAuthorization},value));
   const workspaces=()=>workspaceController({
@@ -86,7 +86,7 @@ export function registerWorkspaceTaskRoutes({
       if(observed.status==='connected')emit('studio:event',{method:'studio/workerConnected',params:{}});
     },
   },value));
-  handle('task.deployment.prepare',value=>prepareDeployment(records,worker,value,getLocalReview(),approvePaidQueue));
+  handle('task.deployment.prepare',value=>prepareDeployment(records,worker,value,getLocalReview(),approvePaidQueue,getPresetOverlay));
   handle('task.list',value=>{
     if(value?.encoding!=='catalog-json-v1')return catalog.list('agent-task').map(taskForRecordIndex);
     return {rows:catalog.encodedTaskList(task=>{

@@ -23,9 +23,32 @@ with tempfile.TemporaryDirectory(prefix='aimatterlab-isolation-') as jail:
 /** Each process gets private kernel namespaces and mounts; it cannot change another desktop sandbox policy. */
 export async function runDesktopProgram({root,program,args,systemProgram,protectedRoots,readOnlyRoots=[],files=[],distribution,timeout,signal,check,onDispatch}){
  const windows=process.platform==='win32';
- if(!windows&&process.platform!=='linux')throw unavailable('This host has no supported local program sandbox.');
+ if(!windows&&process.platform!=='linux')throw unavailable('This host has no supported local program runner.');
+ const isWindowsNative=windows&&(/^[A-Za-z]:[\\/]/.test(program)||/\.(?:exe|com|cmd|bat|ps1)$/i.test(program));
+ if(isWindowsNative){
+  check();
+  return new Promise((resolve,reject)=>{
+   let stdout=Buffer.alloc(0),stderr=Buffer.alloc(0),truncated=false,interrupted=false;
+   const collect=(prior,chunk)=>{if(prior.length+chunk.length>limit)truncated=true;return Buffer.concat([prior,chunk.subarray(0,Math.max(0,limit-prior.length))]);};
+   const resolvedArgs=args.map(arg=>{const match=files.find(f=>f.argument===arg);return match?match.path:arg;});
+   const runner=spawn(program,resolvedArgs,{cwd:root,env:process.env,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe']});
+   runner.once('spawn',()=>{try{check();onDispatch();}catch{runner.kill();}});
+   runner.stdout.on('data',chunk=>{stdout=collect(stdout,chunk);});
+   runner.stderr.on('data',chunk=>{stderr=collect(stderr,chunk);});
+   const stop=()=>{interrupted=true;runner.kill();};
+   const timer=setTimeout(stop,Math.max(1,timeout)*1000);timer.unref?.();
+   const guardTimer=setInterval(()=>{try{check();}catch{stop();}},250);guardTimer.unref?.();
+   signal?.addEventListener('abort',stop,{once:true});if(signal?.aborted)stop();
+   function finish(){clearTimeout(timer);clearInterval(guardTimer);signal?.removeEventListener('abort',stop);}
+   runner.once('error',error=>{finish();reject(unavailable('Local Windows runner could not start: '+error.message));});
+   runner.once('close',(code,killed)=>{
+    finish();
+    if(interrupted||killed||code===null){resolve({status:'unknown',operation_state:'unconfirmed',automatic_retry:false});return;}
+    resolve({status:code===0?'completed':'failed',operation_state:'finished',exit_code:code,stdout:stdout.toString('utf8'),stderr:stderr.toString('utf8'),truncated,runtime:'windows-native',cwd:root});
+   });
+  });
+ }
  if(windows&&!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(distribution??''))throw unavailable('Select the installed WSL distribution for local Linux program execution.');
- if(windows&&/\.(?:exe|com|cmd|bat|ps1)$/i.test(program))throw unavailable('Windows-native programs need a verified native OS sandbox. Use a Linux program in the selected WSL distribution or the authorized SSH resource.');
  const marker='aimatterlab-workspace-'+randomUUID();
  const helper=await fs.readFile(new URL('./desktop-program-sandbox.py',import.meta.url),'utf8');
  const executable=windows?path.join(process.env.SystemRoot,'System32','wsl.exe'):'/usr/bin/python3';

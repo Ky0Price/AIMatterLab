@@ -2,7 +2,8 @@
 from pathlib import Path
 import re
 
-from studio_worker.tools.adapters import Adapter, run_process_env
+from studio_worker.tools.adapters import Adapter, ENGINES, run_process_env
+from studio_worker.tools.preset_overlay import engine_overlay, provenance_record, validate_preset_overlay
 from studio_worker.compute.bound_cluster import private_engine
 from studio_worker.tools.package_contract import encoded, sha
 from studio_worker.workspace import roadmap_cluster
@@ -54,29 +55,35 @@ def components(step):
             for side, role in step.get('runtime', {}).items()]
 
 
-def unsupported_reason(step, remote):
+def unsupported_reason(step, remote, overlay=None):
     engine = step['tool']
     attached = components(step)
     if any(item['role'] != 'potential' or engine != 'gpumd.md' for item in attached) or (
             'components' in step and len(attached) > 1):
         return 'unsupported_in_process_components'
-    if engine not in TOOLS and not (remote and private_engine(engine)):
-        return 'unsupported_graph_tool'
-    return None
+    if engine in TOOLS or (isinstance(engine, str) and engine.startswith('custom.') and engine_overlay(overlay, engine)):
+        return None
+    if engine in ENGINES or (remote and private_engine(engine)):
+        return None
+    return 'unsupported_graph_tool'
 
 
-def native_md(filenames, inputs, outputs, initial, parameters):
+def native_md(filenames, inputs, outputs, initial, parameters, *, overlay=None):
     if inputs['control'] not in initial:
         raise ValueError('This MD adapter requires the control file at confirmation')
-    filenames['potential'], controls = md_ports(initial[inputs['control']], outputs)
+    filenames['potential'], controls = md_ports(initial[inputs['control']], outputs, overlay=overlay)
     initialization = md_velocity_source(initial[inputs['structure']]['path'], controls) \
         if inputs['structure'] in initial else {'source': 'upstream_structure'}
     if inputs['potential'] not in initial:
         raise ValueError('This MD adapter requires a frozen self-contained potential')
     with open(initial[inputs['potential']]['path'], 'rb') as stream:
         potential_type = stream.readline(4096).split(maxsplit=1)[:1]
-    if not potential_type or not re.fullmatch(rb'nep[34](?:_zbl)?|tersoff_1989|tersoff_1988', potential_type[0]):
-        raise ValueError('This adapter requires a self-contained NEP3/NEP4 or Tersoff potential')
+    eng_overlay = engine_overlay(overlay, 'gpumd.md')
+    custom_pat = eng_overlay.get('potential_pattern')
+    if custom_pat != '*':
+        pat = custom_pat.encode('utf-8') if custom_pat else rb'nep[34](?:_zbl)?|tersoff_1989|tersoff_1988'
+        if not potential_type or not re.fullmatch(pat, potential_type[0]):
+            raise ValueError('This adapter requires a self-contained NEP3/NEP4 or Tersoff potential')
     check_md_parameters(parameters, controls)
     return {'native_controls': controls, 'velocity_initialization': initialization}
 
@@ -127,8 +134,19 @@ def verify_resource_invocation(service, node, environment):
         raise ValueError('The confirmed resource tool activation, ports or command changed')
 
 
-def resolve_tool(service, step, parameters, target, environment, registered):
+def resolve_tool(service, step, parameters, target, environment, registered, *, overlay=None):
     engine = step['tool']
+    eng_overlay = engine_overlay(overlay, engine)
+    if isinstance(engine, str) and engine.startswith('custom.') and eng_overlay:
+        ports = eng_overlay.get('ports') or {}
+        inputs = {k: tuple(v) for k, v in (ports.get('inputs') or {}).items()}
+        outputs = {k: tuple(v) for k, v in (ports.get('outputs') or {}).items()}
+        script_info = eng_overlay.get('script') if isinstance(eng_overlay.get('script'), dict) else None
+        files = {script_info['filename']: script_info['content']} if script_info else {}
+        sched_name = target.get('scheduler') if isinstance(target, dict) else None
+        cid = target.get('cluster_id') if isinstance(target, dict) else None
+        return {'inputs': inputs, 'outputs': outputs, 'files': files, 'executable': 'python',
+                'custom_overlay': eng_overlay, 'version': provenance_record(overlay, engine=engine, scheduler=sched_name, cluster_id=cid) or {'tool': engine, 'kind': 'custom_overlay'}}
     if engine in TOOLS:
         try:
             version = native_version(engine, environment)
@@ -144,10 +162,10 @@ def resolve_tool(service, step, parameters, target, environment, registered):
     return tool
 
 
-def freeze_invocation(step, tool, inputs, outputs, initial, parameters, target, environment):
+def freeze_invocation(step, tool, inputs, outputs, initial, parameters, target, environment, *, overlay=None):
     engine = step['tool']
     attached = components(step)
-    if unsupported_reason(step, 'cluster_id' in target) == 'unsupported_in_process_components':
+    if unsupported_reason(step, 'cluster_id' in target, overlay=overlay) == 'unsupported_in_process_components':
         raise ValueError('This workflow adapter does not bind the declared in-process components on ' + step['id'])
     filenames = {port: tool['inputs'][port][0] for port in inputs}
     if 'activationId' in tool:
@@ -156,14 +174,19 @@ def freeze_invocation(step, tool, inputs, outputs, initial, parameters, target, 
                            'components': attached, 'process_environment': environment.get('variables', {})}
     if engine == 'trajectory.density' and parameters:
         raise ValueError('Unsupported invocation parameters on ' + step['id'])
-    extra = native_md(filenames, inputs, outputs, initial, parameters) if engine == 'gpumd.md' else {}
+    extra = native_md(filenames, inputs, outputs, initial, parameters, overlay=overlay) if engine == 'gpumd.md' else {}
     version = tool['version']
-    runtime = {'engine': engine, 'studio_workflow_binding': {'schema_version': 2}}
+    runtime = {'engine': engine, 'studio_workflow_binding': {'schema_version': 2},
+               **({'preset_overlay_config': overlay} if overlay is not None else {})}
     argv = Adapter(engine).prepare({**runtime, 'parameters': parameters, 'inputs': dict.fromkeys(filenames.values())}, environment)
-    if extra and argv != [version['executable']]:
+    if extra and not engine_overlay(overlay, engine) and argv != [version['executable']]:
         raise ValueError('Registered GPUMD command differs from its native file contract')
     variables = environment.get('variables', {}) if 'cluster_id' in target else run_process_env({
         **runtime, 'gpu': target['gpu'], 'environment_snapshot': environment,
     })
+    sched_name = target.get('scheduler') if isinstance(target, dict) else None
+    cid = target.get('cluster_id') if isinstance(target, dict) else None
+    prov = provenance_record(overlay, engine=engine, scheduler=sched_name, cluster_id=cid)
     return filenames, {'entry': {'kind': 'native_adapter'}, 'argv': argv, 'version': version,
+                       **({'preset_overlay': prov} if prov is not None else {}),
                        'components': attached, 'process_environment': variables, **extra}

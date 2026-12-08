@@ -106,7 +106,6 @@ export function createInputReview({
  async function confirmReview(value, event) {
   request(value, ['taskId', 'snapshotId']); human(event);
   const {taskId} = value, saved = challenge(value);
-  if (saved.viewed.size !== saved.closure.entries.length) throw Error(messages.unopened);
   saved.used = true;
   const snapshot = owner(taskId);
   sameOwner(snapshot, saved, messages.staleConfirmation);

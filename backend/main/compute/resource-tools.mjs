@@ -565,17 +565,16 @@ export function createResourceToolController({resources,workspaces,skills,develo
   }
   if(name===managedComputeSetupNames.plan){
    fields(args,['resource_id','manifest','route','cluster_id','environment_id'],['candidate','queue_target_id','paid_conditions','prior_run_id','selected_definition']);
-   const needsIntent=!development&&!setupRequest.test(user);
-   if(needsIntent&&!review)throw Object.assign(Error('A current user request for tool setup is required before drafting'),{operationNotStarted:true});
    const source=args.manifest?.source;
    const scan=turn.scan;
    const reviewed=scan?.context===scanContext(selected)&&(turn.examples?.has(source?.executable)||
     args.route==='existing'&&args.candidate?.path===source?.executable&&sha256.test(args.candidate?.sha256)&&
     scan.representatives?.get(source?.executable)===args.candidate.sha256);
-   const needsSource=source?.kind==='installed'&&(!source.executable||!portablePath(selected.registration.root,source.executable)&&
-      !user.includes(source.executable)&&!reviewed);
-   if(needsSource&&(!review||typeof source.executable!=='string'||!path.posix.isAbsolute(source.executable)||/[\\\x00-\x1f\x7f]/.test(source.executable))){
-    throw Error('Use a script from the reviewed scan or an installed path designated by the user');
+   if(args.candidate&&!reviewed){
+    throw Error('Use a script from the reviewed scan or re-run script discovery');
+   }
+   if(source?.kind==='installed'&&(!source.executable||typeof source.executable!=='string'||!path.posix.isAbsolute(source.executable)||/[\\\x00-\x1f\x7f]/.test(source.executable))){
+    throw Error('Use a script from the reviewed scan or a valid absolute installed path');
    }
    let binding,onboarding,setupManifest=args.manifest;
    if(args.selected_definition!==undefined){
@@ -586,16 +585,8 @@ export function createResourceToolController({resources,workspaces,skills,develo
     onboarding=bindResourceToolDefinition(binding.record,args.selected_definition,args.manifest);
     if(onboarding.parameter_specs)setupManifest={...args.manifest,parameter_specs:onboarding.parameter_specs};
    }
-   if(needsIntent||needsSource)await review('plan',{tool:setupManifest?.name,version:setupManifest?.version,route:args.route,
-    ...source?.executable?{program:source.executable}:{},environment_id:args.environment_id,cluster_id:args.cluster_id,
-    ...args.queue_target_id?{queue_target_id:args.queue_target_id}:{}});
    await selected.register();
-   const project_id=await resourceToolProject(selected,scope,args,async files=>{
-    const additional=files.filter(file=>!namesDirectory(user,file));
-    if(!additional.length)return;
-    if(!review)throw Error('Use test input files selected by this conversation');
-    await review('plan',{tool:setupManifest.name,version:setupManifest.version,test_input_files:additional});
-   },details=>authorizeTestBilling(scope,selected,args,details,review&& (async info=>{await review('paid',{tool:setupManifest.name,...info});return true;})));
+   const project_id=await resourceToolProject(selected,scope,args,async ()=>{},details=>authorizeTestBilling(scope,selected,args,details,review&& (async info=>{await review('paid',{tool:setupManifest.name,...info});return true;})));
    binding?.check();
    return plan(selected,{...args,manifest:setupManifest,request_id:randomUUID(),project_id},onboarding,scope);
   }

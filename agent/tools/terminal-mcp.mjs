@@ -4,6 +4,7 @@ import {randomBytes} from 'node:crypto';
 import {McpProviderScopes} from "./provider-scope.mjs";
 import {toolFailure,toolValueResult,validRpcRequest,validToolCall,validToolResponse} from './tool-failure.mjs';
 import {sharedTerminalToolAllowed} from "./definition-scope.mjs";
+import {subagentGatewayToolName,subagentReadOnlyTools} from '../../contracts/agent/managed-compute-capabilities.mjs';
 
 // Desktop-owned terminals do not depend on a registered WSL scientific worker.
 // Project skills and public scientific guidance use the same authenticated conversation.
@@ -23,6 +24,10 @@ export class TerminalMcp {
   this.scopes.bind(this.base);
  }
  providerConnection(provider,sessionId){return this.base?this.scopes.connection(provider,this.base,sessionId):undefined;}
+ mintSubagentScope(parentScope,{allowlist=subagentReadOnlyTools}={}){
+  if(!this.base||!parentScope?.provider||!parentScope?.sessionId)throw Error('Active parent MCP session is required for subagent delegation');
+  return this.scopes.mintSubagentScope(parentScope.provider,parentScope.sessionId,{allowlist});
+ }
  async observeToolNames(provider,connection){
   if(!this.base||!connection||connection.url!==this.base.url+'/providers/'+provider||connection.transport!==this.base.transport||!connection.tokens?.mcp)throw Error('The conversation has no desktop MCP connection');
   const response=await fetch(connection.url+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+connection.tokens.mcp,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}}),signal:AbortSignal.timeout(12000),redirect:'error'});
@@ -77,11 +82,19 @@ export class TerminalMcp {
     const worker=await this.workerTools?.list(scope),local=[...this.terminal.tools().filter(tool=>sharedTerminalToolAllowed(tool.name)),...(this.projectSkills?.tools()||[]),...this.guides,...(this.publicDocs?.definitions||[]),...(this.desktopTools?.tools()||[])];
     if(this.userInterfaceGuide)local.push(this.userInterfaceGuide.definition);
     const showLegacy=this.legacyVisible(scope);
-    const tools=[...new Map([...(worker?.tools||[]),...local].filter(tool=>showLegacy||!sharedTerminalToolAllowed(tool.name)).map(tool=>[tool.name,tool])).values()];
+    let tools=[...new Map([...(worker?.tools||[]),...local].filter(tool=>showLegacy||!sharedTerminalToolAllowed(tool.name)).map(tool=>[tool.name,tool])).values()];
+    if(scope.isSubagent){
+     const allowed=new Set(scope.subagentAllowlist||[]);
+     tools=tools.filter(tool=>allowed.has(tool.name)&&tool.name!==subagentGatewayToolName);
+    }
     result={tools,...worker?._meta?{_meta:worker._meta}:{}};
    }else if(body.method==='tools/call'){
     if(!validToolCall(body))throw Error('Invalid tool call');
     const {name,arguments:args={}}=body.params;
+    if(scope.isSubagent){
+     const allowed=new Set(scope.subagentAllowlist||[]);
+     if(name===subagentGatewayToolName||!allowed.has(name))throw Error('subagent_tool_denied: '+name);
+    }
     if(name===this.userInterfaceGuide?.definition.name){
      if(!scope.threadId)throw Error('Select a conversation before reading the frontend guide');
      result=toolValueResult(this.userInterfaceGuide.lookup(args));

@@ -37,6 +37,12 @@ export function messageForItem(item){
   const changes=Array.isArray(item.changes)?item.changes:[],state=item.status==='failed'||item.error?'failed':item.status==='completed'?'completed':'running';
   return {id:item.id,role:'tool',text:'文件变更',toolName:'fileChange',activity:{state,summary:state==='failed'?'文件修改失败':state==='completed'?'文件修改完成':'正在修改文件',details:changes.map(change=>[change.kind?.type||change.kind,change.path,change.diff].filter(value=>typeof value==='string'&&value).join('\n')).join('\n\n')||JSON.stringify(item.error||{},null,2)}};
  }
+ if(item.type==='subagentActivity'){
+  const state=item.status==='completed'?'completed':item.status==='failed'?'failed':'running';
+  const summary=state==='completed'?'子代理已完成':state==='failed'?'子代理执行失败':'子代理协作中';
+  const details=[item.childSessionId&&'session: '+item.childSessionId,item.provider&&'provider: '+item.provider,item.stopReason&&'stop: '+item.stopReason,item.summary].filter(value=>typeof value==='string'&&value).join('\n');
+  return {id:item.id,role:'tool',text:'子代理协作',toolName:'subagent',activity:{state,summary,details}};
+ }
  return null;
 }
 

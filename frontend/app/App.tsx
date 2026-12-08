@@ -15,7 +15,7 @@ import product from "../../contracts/product.json";
 import type {DeleteConversationGroupRequest,DeleteConversationGroupResult} from '../../contracts/dto/agent';
 import {savedSshChoice,sshConnectionCode,sshStateLabel} from "../features/compute/ssh-connection-types";
 import {isSshWorkerBinding,sameSshWorkerData,taskWorkerSource,unboundWorkflow} from '../../contracts/compute/task-worker-binding.mjs';
-import type {DiagnosticRepairRequest} from '../features/diagnostics/repair-request.mjs';
+import {diagnosticAttachmentPrompt,generalDiagnosticAttachmentPrompt,generalDiagnosticEvidence,type DiagnosticRepairRequest} from '../features/diagnostics/repair-request.mjs';
 import {computeResources,resourceWorkspaces,sshConnections} from '../api/compute-resources';
 import type {ComputeResourceState,ResourceWorkspaceReference,SshServiceState} from '../../contracts/dto/compute';
 import type {ResourceToolRoute} from '../../contracts/dto/resource-tools';
@@ -41,6 +41,7 @@ import {enqueueSshGuide,takeQueuedSshGuide} from './ssh-guide-queue.mjs';
 import {computeConnectionCommandMatches} from "../features/compute/compute-connection-command.mjs";
 
 import DiagnosticNotice from "../features/diagnostics/DiagnosticNotice";
+import {DiagnosticRepairContext} from '../features/diagnostics/diagnostic-repair-context';
 import {markOperationError,operationErrorMessage,operationErrorReference,type OperationId} from '../api/operation-diagnostics';
 import {createDiagnostic,type UiDiagnostic} from "../features/diagnostics/ui-diagnostics.mjs";
 import {ConfirmDialog,ConfirmProvider,useConfirm} from '../ui/ConfirmDialog';
@@ -371,7 +372,7 @@ export function App(){
  const onRecordError=(error:unknown,operation?:OperationId)=>operation?operationFailed(operation,error):onError(error);
  useEffect(()=>{
   if(!error)return;
-  const id=showToast({severity:'error',testId:'global-diagnostic-toast',message:<DiagnosticNotice record={error} announce={false}/>,onDismiss:()=>setError(value=>value===error?null:value)});
+  const id=showToast({severity:'error',testId:'global-diagnostic-toast',message:<DiagnosticNotice record={error} announce={false} onRepair={()=>{dismissToast(id);void openDiagnosticRepair(error,'global-toast');}}/>,onDismiss:()=>setError(value=>value===error?null:value)});
   return()=>dismissToast(id);
  },[error,showToast,dismissToast]);
  const activityRows=useConversationActivity(),[attentionTarget,setAttentionTarget]=useState<ConversationAttentionTarget>();
@@ -1385,7 +1386,27 @@ export function App(){
    setAgentIntent({id:crypto.randomUUID(),threadId:task.threadId,provider:task.provider,taskId:task.id,text:text+(request.includePrivate?t(' 已共享的私有定义请按页面中明确选择的本服务商共享范围读取。'):t(' 私有库内容尚未授权共享时不要读取或附加正文。'))});
   }catch(error){onError(error);}
  }
- async function openWorkflowDiscussion({taskId,provider,threadId,text,skill}:DiagnosticRepairRequest & Pick<AgentIntent,'skill'>){
+ async function openDiagnosticRepair(record:UiDiagnostic,surface='global-diagnostic'){
+  const active=selectedConversationRef.current;
+  const targetTaskId=active?.taskId??null;
+  const targetProvider=active?.provider??settings.agentProvider;
+  const targetThreadId=active?.threadId??null;
+  const evidence=generalDiagnosticEvidence(record,surface);
+  let diagnosticAttachment:AgentIntent['diagnosticAttachment']|undefined;
+  let promptText=generalDiagnosticAttachmentPrompt(record,null);
+  try{
+   const created=await invoke<{diagnostic_id?:string}>('diagnostics.create',{operationRef:record.operationReference??null,surface,summary:record.raw.slice(0,240),details:evidence,scope:{provider:targetProvider,threadId:targetThreadId,taskId:targetTaskId}});
+   if(!mounted.current)return;
+   if(created?.diagnostic_id){
+    promptText=generalDiagnosticAttachmentPrompt(record,created.diagnostic_id);
+    diagnosticAttachment={diagnosticId:created.diagnostic_id,operationRef:record.operationReference??null,summary:record.raw.slice(0,160),surface};
+   }
+  }catch{/* Keep concise diagnostic prompt if attachment creation is unavailable. */}
+  setAgentVisible(true);
+  setPrimaryPanel('agent');
+  setAgentIntent({id:crypto.randomUUID(),provider:targetProvider,threadId:targetThreadId,...(targetTaskId?{taskId:targetTaskId}:{}),text:promptText,diagnosticAttachment});
+ }
+ async function openWorkflowDiscussion({taskId,provider,threadId,text,skill,evidence,operationRef,summary}:DiagnosticRepairRequest & Pick<AgentIntent,'skill'>){
   const task=agentTasks.find(value=>value.id===taskId);
   if(!task||task.provider!==provider||task.threadId!==threadId)return;
   const id=provider+':'+threadId,seq=++conversationSelectionSeq.current;
@@ -1397,6 +1418,18 @@ export function App(){
    const conversation=await invoke<Conversation>('conversation.select',{id});
    if(!current())return;
    if(conversation.id!==id||conversation.provider!==provider||conversation.threadId!==threadId||conversation.taskId!==taskId)throw Error(t('此流程的会话绑定已变化，请重新打开该流程。'));
+   let promptText=text;
+   let diagnosticAttachment:AgentIntent['diagnosticAttachment']|undefined;
+   if(evidence){
+    try{
+     const created=await invoke<{diagnostic_id?:string}>('diagnostics.create',{operationRef:operationRef??null,surface:'workflow-deployment',summary:summary||'Workflow diagnostic',details:evidence,scope:{provider,threadId,taskId}});
+     if(!current())return;
+     if(created?.diagnostic_id){
+      promptText=diagnosticAttachmentPrompt({operationReference:operationRef,context:{operation:evidence?.diagnostic?.context?.operation},resolution:evidence?.diagnostic?.resolution},task,created.diagnostic_id);
+      diagnosticAttachment={diagnosticId:created.diagnostic_id,operationRef:operationRef??null,summary:summary||'Workflow diagnostic',surface:'workflow-deployment'};
+     }
+    }catch{/* Keep bounded inline diagnostic draft if attachment creation is unavailable. */}
+   }
    if(selectedConversationRef.current?.id!==conversation.id){
     beginWorkerGate();
     setSkill(undefined);
@@ -1407,7 +1440,7 @@ export function App(){
    }
    setAgentVisible(true);
    setPrimaryPanel('agent');
-   setAgentIntent({id:crypto.randomUUID(),taskId,provider,threadId,text,skill});
+   setAgentIntent({id:crypto.randomUUID(),taskId,provider,threadId,text:promptText,skill,diagnosticAttachment});
   }catch(error){if(current())onError(error);}
  }
  function openAgentDraft(intent:Omit<AgentIntent,'id'>){
@@ -1886,7 +1919,7 @@ export function App(){
  const localConversationProps={onPrepareConversationApproval:applyDraftApproval,selectedLocalConversation,historyTarget,terminalDraft,approvalControl,onOpenHistoryLocation:(anchor:ConversationAnchor)=>void openHistoryLocation(anchor),isLocalConversationCurrent:()=>!!selectedLocalConversation&&
   mounted.current&&localSelectionSeq===conversationSelectionSeq.current&&selectedLocalConversation.id===selectedConversationRef.current?.id};
  const toolSchedulerDefaults=computeChooserEdit&&toolSetupTargetDefaults&&toolSetupTargetDefaults.profileId===computeChooserEdit.profileId&&toolSetupTargetDefaults.profileVersion===computeChooserEdit.profileVersion?toolSetupTargetDefaults:null;
- return <EvidenceConversation.Provider value={selectedLocalConversation&&!sessionSelection?.pending?selectedLocalConversation:null}><div className={guideShowing?"application showing-setup":"application"}>
+ return <DiagnosticRepairContext.Provider value={(record,surface)=>{void openDiagnosticRepair(record,surface);}}><EvidenceConversation.Provider value={selectedLocalConversation&&!sessionSelection?.pending?selectedLocalConversation:null}><div className={guideShowing?"application showing-setup":"application"}>
   <MonitorAttention notices={managed.notices||[]} onOpen={openNotice} onDismiss={acknowledgeNotice}/>
    <header className="titlebar">
     {windowWidth>=1180&&!guideShowing&&<Button ref={navigationToggle} variant="icon" className="navigation-toggle" data-testid="toggle-navigation"
@@ -2264,5 +2297,5 @@ export function App(){
   {computeGuide&&<ComputeConnectionGuide key={computeGuide.id} taskId={computeGuide.taskId} profile={computeGuide.profile} language={settings.language} onConnectStart={()=>{if(computeGuideRequest.current?.id===computeGuide.id){beginWorkerGate();setWorkerRestoring(false);}}} onClose={connected=>closeComputeGuide(computeGuide.id,connected)}/>}
 
   <CodexEnvImportDialog/>
- </div></EvidenceConversation.Provider>;
+ </div></EvidenceConversation.Provider></DiagnosticRepairContext.Provider>;
 }

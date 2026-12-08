@@ -16,7 +16,7 @@ const inertCodex=Object.freeze({close(){}});
 const key=(provider,threadId)=>provider+':'+threadId;
 const terminalTurn=turn=>['completed','failed','interrupted','cancelled','canceled'].includes(turn?.status);
 const exactThreadId=value=>typeof value==='string'&&value.length>0&&value.length<=200&&!/[\x00-\x1f]/.test(value);
-const liveItemTypes=new Set(['userMessage','agentMessage','mcpToolCall','commandExecution','fileChange','plan','contextCompaction']);
+const liveItemTypes=new Set(['userMessage','agentMessage','mcpToolCall','commandExecution','fileChange','plan','contextCompaction','subagentActivity']);
 const computeQuestionId='compute-resource';
 const choiceFailure=code=>Object.assign(Error(code),{operationNotStarted:true});
 const operationApprovalTimeout=120000;
@@ -121,6 +121,7 @@ export class ConversationAgentHub extends EventEmitter{
 
  // One desktop picker can resolve overlapping acquisitions in the same reply.
  async requestComputeResource(scope,receipt,{access,signal,confirm,title}){
+  if(scope?.isSubagent===true)throw choiceFailure('subagent_approval_denied');
   const entry=this.entries.get(scope.sessionId),turnId=entry?.turnId;
   if(!turnId||entry.turnOrigin!=='human')return receipt;
   const {threadId}=scope,owner=this.questionScope(entry,threadId,turnId);
@@ -170,6 +171,7 @@ export class ConversationAgentHub extends EventEmitter{
  }
 
  async requestOperationApproval(scope,{message,details,desktopRead},{signal}={}){
+  if(scope?.isSubagent===true)throw choiceFailure('subagent_approval_denied');
   const entry=this.entries.get(scope.sessionId),turnId=entry?.turnId,{threadId}=scope;
   if(!turnId||entry.detached||entry.provider!==scope.provider)throw choiceFailure('operation_approval_interrupted');
   const owner=this.questionScope(entry,threadId,turnId);
@@ -202,10 +204,18 @@ export class ConversationAgentHub extends EventEmitter{
   timer.unref?.();
   entry.operationApprovals.set(String(id),{operation,submit,cancel});
   signal?.addEventListener('abort',cancel,{once:true});
+  const riskLevel=details?.risk_level==='high'?'high':'normal';
   this.receive(entry,{id,method:'mcpServer/elicitation/request',params:{
    threadId,turnId,serverName:'AIMatterLab',mode:'form',message,
    requestedSchema:{type:'object',properties:{},additionalProperties:false},
-   _meta:{codex_approval_kind:'mcp_tool_call',tool_params:details},
+   _meta:{
+    codex_approval_kind:'mcp_tool_call',
+    risk_level:riskLevel,
+    ...(details?.boundary_reason?{boundary_reason:details.boundary_reason}:{}),
+    ...(details?.resolved_target||details?.path?{resolved_target:details.resolved_target??details.path}:{}),
+    ...(details?.impact?{impact:details.impact}:{}),
+    tool_params:details,
+   },
   }});
   const outcome=await promise;
   if(!current())throw choiceFailure('operation_approval_interrupted');

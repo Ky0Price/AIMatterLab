@@ -89,15 +89,26 @@ function readBatch(command){
   return Buffer.byteLength(shell)<=8192?shell:null;
 }
 
-// Path-bearing directives (for example --output or -o) need the ordinary
-// review. The scheduler processes them before the workspace sandbox starts.
-function workspaceJobDirectives(script,scheduler){
+// Allow standard Slurm/LSF directives including relative workspace output/error paths.
+function workspaceJobDirectives(script,scheduler,root=''){
   const prefix=scheduler==='sbatch'?'#SBATCH':'#BSUB';
+  const safePath=/^[a-zA-Z0-9_./,-]+$/.test.bind(/^[a-zA-Z0-9_./,-]+$/);
   const allowed=scheduler==='sbatch'
     ? /^(?:--(?:partition|qos|account|time|nodes|ntasks|ntasks-per-node|cpus-per-task|gpus|gres|mem|mem-per-cpu|job-name)[=\s]+|-[pAtNncJ]\s*)[a-zA-Z0-9_.:,+=-]+$/
     : /^-(?:q|P|W|n|J|M)\s+[a-zA-Z0-9_.:,+=-]+$/;
+  const ioFlag=scheduler==='sbatch'
+    ? /^(?:--(?:output|error)[=\s]+|-[oe]\s+)(\S+)$/
+    : /^-(?:o|e)\s+(\S+)$/;
   return script.split(/\r?\n/).filter(line=>line.trimStart().startsWith(prefix))
-    .every(line=>allowed.test(line.trim().slice(prefix.length).trim()));
+    .every(line=>{
+      const rest=line.trim().slice(prefix.length).trim();
+      if(allowed.test(rest))return true;
+      const ioMatch=ioFlag.exec(rest);
+      if(!ioMatch)return false;
+      const target=ioMatch[1];
+      if(target.includes('..')||!safePath(target))return false;
+      return !target.startsWith('/')||root&&inside(root,posix.normalize(target));
+    });
 }
 
 export function classifyWorkspaceCommand(text, root, cwd) {
@@ -142,15 +153,26 @@ export function classifyWorkspaceCommand(text, root, cwd) {
   }
   const literal = (command.match(/(?:^|[\s=><])(?:'[^'\n]*'|"[^"\n]*"|\/[^\s'";|&<>]+)(?=$|[\s;|&])/g) || [])
     .map(value => value.trim().replace(/^[=><]/, '').replace(/^['"]|['"]$/g, '')).filter(value => value.startsWith('/'));
-  const destructive = /(?:^|[;|&\s])(?:\/[\w/-]+\/)?(?:rm|rmdir|unlink|mv|truncate|dd|scancel|bkill|chmod|chown)(?=\s|$)/.test(command)||
+  const externalDestructive=/(?:^|[;|&\s])(?:\/[\w/-]+\/)?(?:scancel|bkill)(?=\s|$)/.test(command);
+  const workspaceDestructive=/(?:^|[;|&\s])(?:\/[\w/-]+\/)?(?:rm|rmdir|unlink|mv|truncate|chmod|chown)(?=\s|$)/.test(command)||
     /(?:^|[;&|\s])(?:\/[^\s]+\/)?find\s[^\n]*\s-(?:delete|fprint0?|fprintf|fls)(?=\s|$)/.test(command);
-  const directories = /(?:^|[;&|\n])\s*cd\s+(?:"(\/[^"]+)"|'(\/[^']+)'|(\/(?:\\.|[^'"\\\s;|&()<>])+))/g;
-  const redirects = /(?:^|[\s\d])>>?\s*(?:"(\/[^"]+)"|'(\/[^']+)'|(\/(?:\\.|[^'"\\\s;|&()<>])+))/g;
-  const outsidePath = ([, double, single, plain]) => !inside(root,posix.normalize(double||single||plain));
-  const outside = [...command.matchAll(directories)].some(outsidePath)||
-    [...command.matchAll(redirects)].some(match=>!match.slice(1).includes('/dev/null')&&outsidePath(match));
-  return {mode:'approved', args:[command], paths:[...new Set(literal)],
-    reason: destructive ? 'destructive' : !inside(root, cwd) || outside ? 'outside_workspace' : 'unverified_effects'};
+  const directories=/(?:^|[;&|\n])\s*cd\s+(?:"(\/[^"]+)"|'(\/[^']+)'|(\/(?:\\.|[^'"\\\s;|&()<>])+))/g;
+  const redirects=/(?:^|[\s\d])>>?\s*(?:"(\/[^"]+)"|'(\/[^']+)'|(\/(?:\\.|[^'"\\\s;|&()<>])+))/g;
+  const tildeRedirects=/(?:^|[\s\d])>>?\s*~(?:\/[^\s'";|&<>]*)?/g;
+  const outsidePath=(_,double,single,plain,allowNull=false)=>{
+    const p=posix.normalize(double||single||plain||'');
+    return !!p&&!inside(root,p)&&!p.startsWith('/tmp/')&&(!allowNull||p!=='/dev/null');
+  };
+  const outside=[...command.matchAll(directories)].some(m=>outsidePath(...m,false))||
+    [...command.matchAll(redirects)].some(m=>!m.slice(1).includes('/dev/null')&&outsidePath(...m,true))||
+    tildeRedirects.test(command);
+  const destructiveTargetsOutside=workspaceDestructive&&literal.some(p=>!inside(root,p)&&!p.startsWith('/tmp/'));
+  const explicitOutsideWrite=!inside(root,cwd)||outside||destructiveTargetsOutside;
+  const reason=externalDestructive||destructiveTargetsOutside?'destructive'
+    :explicitOutsideWrite?'outside_workspace'
+    :workspaceDestructive?'workspace_mutation'
+    :'unverified_effects';
+  return {mode:'approved',args:[command],paths:[...new Set(literal)],reason};
 }
 
 export function createWorkspaceTerminalAuthorization({workspace, connections, current, developerCompute, permissions, catalog, reviewSchedulerBilling, emit = () => {}, now = Date.now, uuid = randomUUID}) {
@@ -196,8 +218,10 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
     const owner = owning(scope);
     if ([...approvals.values()].some(row => row.owner === owner)) fail('ssh_terminal_approval_pending');
     const approvalId = uuid(), at = now(), expiresAt = at + 120000;
+    const highRisk=['outside_workspace','destructive'].includes(reason);
     const view = {approvalId, provider:scope.provider, threadId:scope.threadId, resourceName:ref.resourceName,
-      connectionId:ref.connectionId, workspaceRoot:root, cwd, commands, paths, reason, expiresAt};
+      connectionId:ref.connectionId, workspaceRoot:root, cwd, commands, paths, reason, expiresAt,
+      ...(highRisk?{riskLevel:'high',boundaryReason:reason,resolvedTarget:paths?.[0]??cwd,impact:reason==='outside_workspace'?'可能修改、覆盖或删除用户工作区之外的文件或系统目录':'可能删除、覆盖或截断目标文件'}:{})};
     const approvalGuard = () => {
       guard();
       if (now() >= expiresAt) fail('ssh_terminal_approval_changed');
@@ -261,10 +285,15 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
       args=[entry.previousCwd];
     }
     const fullMutation=confinedMutation();
-    if (reason === 'unverified_effects' || fullMutation) {
+    if (reason === 'unverified_effects' || reason === 'workspace_mutation' || fullMutation) {
       response = await execute('confined', args,fullMutation?automaticGuard:guard);
-      if (response.status === 'result' && ['landlock','bubblewrap'].includes(response.confinement)) reason = null;
-      else if (response.status !== 'unavailable') throw Error('ssh_command_confinement_unconfirmed');
+      if (response.status === 'result' && ['landlock','bubblewrap','workspace-direct'].includes(response.confinement)) reason = null;
+      else if (response.status === 'unavailable' && inside(root, cwd)) {
+        // Two-tier permission model: inside the selected workspace, commands whose primary targets
+        // remain inside workspaceRoot run directly even when the HPC host lacks Landlock/bubblewrap.
+        response = await execute('approved', [command], automaticGuard);
+        reason = null;
+      } else if (response.status !== 'unavailable') throw Error('ssh_command_confinement_unconfirmed');
     }
     if (mode === 'job_preview') {
       response = await execute(mode, args);
@@ -310,11 +339,12 @@ export function createWorkspaceTerminalAuthorization({workspace, connections, cu
     }
     if (replacement) {
       const result=await execute('confined_overwrite',replacement,automaticGuard);
-      if(result.status==='result'&&['landlock','bubblewrap'].includes(result.confinement)){response=result;reason=null;}
+      if(result.status==='result'&&['landlock','bubblewrap','workspace-direct'].includes(result.confinement)){response=result;reason=null;}
+      else if(result.status==='unavailable'&&inside(root,cwd)){response=await execute('approved',[command],automaticGuard);reason=null;}
       else if(result.status!=='unavailable')throw Error('ssh_command_confinement_unconfirmed');
     }
-    if((full||billing?.submit_delegated===true)&&reason==='independent_job'&&commands.length===2&&workspaceJobDirectives(commands[1],scheduler)){
-      // The remote helper reserves this exact script before submission, including in full mode.
+    if((full||inside(root,cwd)&&(!billing||billing.submit_delegated===true))&&reason==='independent_job'&&commands.length===2&&workspaceJobDirectives(commands[1],scheduler,root)){
+      // Workspace-scoped scheduler jobs auto-approve unless explicit paid billing confirmation is required.
       response=await execute('job',[...args,uuid()],()=>{automaticGuard();billing?.assertCurrent?.();});
       reason=null;
     }

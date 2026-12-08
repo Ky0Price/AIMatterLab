@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {desktopFileToolNames as names} from '../../../contracts/agent/managed-compute-capabilities.mjs';
+import {classifyWorkspaceBoundary} from '../../../contracts/agent/security-boundary.mjs';
 import {redactTranscriptText} from '../../../contracts/agent/transcript-sanitizer.mjs';
 import {assertDataPath} from './workflow-input-sources.mjs';
 import {replaceDesktopFile} from './desktop-file-write.mjs';
@@ -15,8 +16,9 @@ const tool=(name,description,properties,required,readOnlyHint)=>({name,descripti
 const definitions=[
  tool(names.list,'List files in a desktop directory. Omit path for the current conversation workspace. Returns the physical directory and workspace.',{path:filename},[],true),
  tool(names.read,'Read a bounded UTF-8 text range in a desktop file. Paths are relative to the conversation workspace or absolute. Read next_offset for longer text.',{path:filename,offset:{type:'integer',minimum:0}},['path'],true),
- tool(names.write,'Create or replace a UTF-8 file. Use expected_sha256:null to create; use the latest read digest to replace. Outside writes ask the user in this chat. Reuse request_id to observe an earlier attempt.',{path:filename,content:{type:'string',maxLength:131072},expected_sha256:{anyOf:[{type:'null'},{type:'string',pattern:'^[a-f0-9]{64}$'}]},request_id},['path','content','expected_sha256','request_id'],false),
- tool(names.run,'Execute a Linux program with literal argv in an isolated /workspace. Windows uses the selected WSL distribution. Use a workspace executable or an installed /bin or /usr/bin program. readable_files and writable_files expose exact external files; pass their desktop names as individual arguments for path translation. External programs and external writes are reviewed in this conversation. Check the original receipt after an uncertain exit.',{program:filename,arguments:{type:'array',maxItems:128,items:{type:'string',maxLength:4096}},readable_files:{type:'array',maxItems:16,items:filename},writable_files:{type:'array',maxItems:16,items:filename},timeout_seconds:{type:'integer',minimum:1,maximum:600},request_id},['program','arguments','request_id'],false),
+ tool(names.write,'Create or replace a UTF-8 file. Auto-approved inside the selected workspace; outside writes require high-risk approval. Use expected_sha256:null to create or the latest read digest to replace.',{path:filename,content:{type:'string',maxLength:131072},expected_sha256:{anyOf:[{type:'null'},{type:'string',pattern:'^[a-f0-9]{64}$'}]},request_id},['path','content','expected_sha256','request_id'],false),
+ tool(names.edit,'Apply a targeted search-and-replace edit to a UTF-8 file without rewriting the whole file. Auto-approved inside the selected workspace; outside edits require high-risk approval.',{path:filename,target:{type:'string',minLength:1,maxLength:65536},replacement:{type:'string',maxLength:65536},replace_all:{type:'boolean'},expected_sha256:{type:'string',pattern:'^[a-f0-9]{64}$'},request_id},['path','target','replacement','expected_sha256','request_id'],false),
+ tool(names.run,'Execute a workspace script or bound external interpreter/tool with literal argv in the workspace. Auto-approved when primary outputs remain inside the workspace (incidental external logs/caches allowed); out-of-workspace writable targets require high-risk approval.',{program:filename,arguments:{type:'array',maxItems:128,items:{type:'string',maxLength:4096}},readable_files:{type:'array',maxItems:16,items:filename},writable_files:{type:'array',maxItems:16,items:filename},timeout_seconds:{type:'integer',minimum:1,maximum:600},request_id},['program','arguments','request_id'],false),
  tool(names.status,'Read a desktop write or program receipt from this conversation by its original request_id.',{request_id},['request_id'],true),
 ];
 const byName=new Map(definitions.map(item=>[item.name,item]));
@@ -35,6 +37,12 @@ function checkedArgs(name,args){
  if('path' in args)checkPath(args.path);
  if('offset' in args&&(!Number.isSafeInteger(args.offset)||args.offset<0))throw Error('Invalid read offset');
  if(name===names.write&&(typeof args.content!=='string'||Buffer.byteLength(args.content)>maximum||args.expected_sha256!==null&&!/^[a-f0-9]{64}$/.test(args.expected_sha256)))throw Error('Provide bounded UTF-8 content and the expected file digest');
+ if(name===names.edit){
+  if(typeof args.target!=='string'||!args.target||Buffer.byteLength(args.target)>65536)throw Error('Provide a bounded non-empty edit target');
+  if(typeof args.replacement!=='string'||Buffer.byteLength(args.replacement)>65536)throw Error('Provide a bounded UTF-8 replacement');
+  if(args.replace_all!==undefined&&typeof args.replace_all!=='boolean')throw Error('replace_all must be a boolean');
+  if(!/^[a-f0-9]{64}$/.test(args.expected_sha256||''))throw Error('Provide the expected file SHA-256 before targeted edit');
+ }
  if(name===names.run){
   checkPath(args.program);
   for(const files of [args.writable_files,args.readable_files])if(files!==undefined){
@@ -99,13 +107,13 @@ export function createDesktopFileTools({workspace,distribution=()=>null,protecte
   if(name===names.status)return catalog.get(kind,key)?.receipt??{status:'not_found',request_id:args.request_id};
   checkPath(selected);
   if(!path.isAbsolute(selected))throw Error('Select the desktop workspace in settings');
-  const root=await fs.realpath(selected),denied=protectedLocations(protectedRoots()),mutating=name===names.write||name===names.run;
-  const systemProgram=name===names.run&&/^\/(?:usr\/)?bin\/[a-zA-Z0-9_.+-]+$/.test(args.program);
+  const root=await fs.realpath(selected),denied=protectedLocations(protectedRoots()),mutating=name===names.write||name===names.edit||name===names.run;
+  const systemProgram=name===names.run&&(/^\/(?:usr\/)?bin\/[a-zA-Z0-9_.+-]+$/.test(args.program)||path.isAbsolute(args.program)&&!within(root,args.program));
   const input=args.path??args.program??root,lexical=systemProgram?input:path.resolve(root,input);
   inspectPath(lexical,denied);
-  const file=systemProgram?lexical:await physical(lexical,{allowNew:name===names.write});inspectPath(file,denied);check();
+  const file=systemProgram&&args.program.startsWith('/')&&!/^[A-Za-z]:/.test(args.program)?lexical:await physical(lexical,{allowNew:name===names.write});inspectPath(file,denied);check();
   const readOnly=readOnlyRoots();
-  if(name===names.write&&readOnly.some(dir=>within(dir,file)))throw Error('The application runtime files are read-only');
+  const readOnlyHit=(name===names.write||name===names.edit)&&readOnly.some(dir=>within(dir,file));
   if(name===names.list){
    const stat=await fs.stat(file,{bigint:true});if(!stat.isDirectory())throw Error('Select a desktop directory');
    const entries=[];let truncated=false;
@@ -119,32 +127,65 @@ export function createDesktopFileTools({workspace,distribution=()=>null,protecte
   }
   if(name===names.read)return read(file,args.offset??0,check);
   if(!mutating)throw Error('Unsupported desktop operation');
-  const signature=sha(JSON.stringify([name,root,lexical,file,args.content,args.expected_sha256,args.arguments,args.timeout_seconds,args.readable_files,args.writable_files,distro]));
+  const signature=sha(JSON.stringify([name,root,lexical,file,args.content,args.target,args.replacement,args.replace_all,args.expected_sha256,args.arguments,args.timeout_seconds,args.readable_files,args.writable_files,distro]));
   function existing(){const row=catalog.get(kind,key);if(!row)return null;if(row.signature!==signature)throw Error('This request ID belongs to a different desktop operation');return row.receipt;}
   const prior=existing();if(prior)return prior;
   let executableIdentity;
   const externalFiles=new Map();
   if(name===names.run){
-   if(process.platform==='win32'&&/\.(?:exe|com|cmd|bat|ps1)$/i.test(file))throw Object.assign(Error('The local runner supports Linux programs in the selected WSL distribution. This Windows-native program has no configured OS-isolated runner.'),{operationNotStarted:true});
    if(!systemProgram){executableIdentity=await fs.stat(file,{bigint:true});if(!executableIdentity.isFile())throw Error('Select an executable file');}
-   if(readOnly.some(dir=>within(dir,root)))throw Error('Select a writable data workspace outside the read-only application runtime');
    inspectPath(root,denied);if(root===path.parse(root).root)throw Error('Select a specific working directory for program execution');
    for(const requested of [...args.readable_files??[],...args.writable_files??[]]){
     const lexicalOutput=path.resolve(root,requested),output=await fs.realpath(lexicalOutput);
     inspectPath(lexicalOutput,denied);inspectPath(output,denied);
-    const write=args.writable_files?.includes(requested)===true;
-    if(write&&readOnly.some(dir=>within(dir,output)))throw Error('The application runtime files are read-only');
     const stat=await fs.stat(output,{bigint:true});
     if(!stat.isFile()||stat.nlink!==1n)throw Error('Grant the exact existing output file, with one physical name');
-    externalFiles.set(output,{requested:lexicalOutput,argument:requested,write,identity:stableFields(stat)});
+    externalFiles.set(output,{requested:lexicalOutput,argument:requested,write:args.writable_files?.includes(requested)===true,identity:stableFields(stat)});
    }
   }
-  const content=name===names.write?Buffer.from(args.content):null;
-  const details=name===names.write?{operation:'write',path:file,content:args.content,expected_sha256:args.expected_sha256,sha256:sha(content)}:
-   {operation:'execute',path:file,arguments:args.arguments,working_directory:root,distribution:distro,
-    writable_files:[...externalFiles].filter(([,value])=>value.write).map(([p])=>p),timeout_seconds:args.timeout_seconds??60};
-  if(systemProgram||!within(root,file)||details.writable_files?.some(p=>!within(root,p))||executableIdentity?.nlink>1n||preferences(scope)?.agentApprovalMode==='manual'){
-   const approved=await requestApproval(scope,{...details,resource:'Windows / local desktop'},{signal});check();
+  let content=name===names.write?Buffer.from(args.content):null,editReplacements=0;
+  if(name===names.edit){
+   const currentRead=await read(file,0,check);
+   if(currentRead.sha256!==args.expected_sha256)throw Error('Destination contents changed before targeted edit');
+   const fullBytes=await fs.readFile(file,'utf8');
+   const parts=fullBytes.split(args.target);
+   if(parts.length<2)throw Error('Target text not found in desktop file');
+   if(!args.replace_all&&parts.length>2)throw Error('Target text matched multiple locations; provide a unique target or set replace_all:true');
+   editReplacements=args.replace_all?parts.length-1:1;
+   const nextText=args.replace_all?fullBytes.replaceAll(args.target,args.replacement):parts[0]+args.replacement+parts.slice(1).join(args.target);
+   if(Buffer.byteLength(nextText,'utf8')>maximum)throw Error('Edited file exceeds maximum UTF-8 budget');
+   content=Buffer.from(nextText,'utf8');
+  }
+  const writableList=[...externalFiles].filter(([,value])=>value.write).map(([p])=>p);
+  const boundary=classifyWorkspaceBoundary({
+   workspaceRoot:root,
+   targetPath:file,
+   operation:name===names.run?'execute':'write',
+   isBoundExternalTool:systemProgram||within(root,file),
+   primaryOutputsInWorkspace:name===names.run?writableList.every(p=>within(root,p)):within(root,file),
+   readOnlyHit:readOnlyHit||(name===names.run&&writableList.some(p=>readOnly.some(dir=>within(dir,p)))),
+  });
+  const details=name===names.write||name===names.edit?{
+   operation:name===names.edit?'edit':'write',
+   path:file,
+   ...(name===names.write?{content:args.content}:{target:args.target.slice(0,500),replacement:args.replacement.slice(0,500),replacements:editReplacements}),
+   expected_sha256:args.expected_sha256,
+   sha256:sha(content),
+   risk_level:boundary.risk_level,
+   ...(boundary.boundary_reason?{boundary_reason:boundary.boundary_reason,resolved_target:boundary.resolved_target,impact:boundary.impact}:{}),
+  }:{
+   operation:'execute',
+   path:file,
+   arguments:args.arguments,
+   working_directory:root,
+   distribution:distro,
+   writable_files:writableList,
+   timeout_seconds:args.timeout_seconds??60,
+   risk_level:boundary.risk_level,
+   ...(boundary.boundary_reason?{boundary_reason:boundary.boundary_reason,resolved_target:boundary.resolved_target,impact:boundary.impact}:{}),
+  };
+  if(!boundary.autoApprove||executableIdentity?.nlink>1n&&!within(root,file)){
+   const approved=await requestApproval(scope,{...details,risk_level:'high',resource:'Windows / local desktop'},{signal});check();
    if(approved!==true)throw Object.assign(Error('operation_declined_by_user'),{operationNotStarted:true});
   }
   if(await fs.realpath(selected)!==root||!systemProgram&&await physical(lexical,{allowNew:name===names.write})!==file)throw Error('Desktop target changed after review');
@@ -158,9 +199,9 @@ export function createDesktopFileTools({workspace,distribution=()=>null,protecte
   const started=()=>{dispatched=true;};
   try{
    let result;
-   if(name===names.write){
+   if(name===names.write||name===names.edit){
     await replaceDesktopFile(file,content,args.expected_sha256,check,started);
-    result={status:'written',sha256:sha(content),bytes:content.length,operation_state:'finished'};
+    result={status:name===names.edit?'edited':'written',sha256:sha(content),bytes:content.length,...(name===names.edit?{replacements:editReplacements}:{}),operation_state:'finished'};
    }else result=await runProgram({root,program:file,args:args.arguments,systemProgram,protectedRoots:denied,readOnlyRoots:readOnly,
     files:[...externalFiles].map(([p,v])=>({path:p,argument:v.argument,write:v.write})),distribution:distro,timeout:args.timeout_seconds??60,check,onDispatch:started,signal});
    check();

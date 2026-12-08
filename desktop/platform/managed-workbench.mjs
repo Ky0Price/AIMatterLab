@@ -22,7 +22,7 @@ function fields(value,expected) {
 export function createManagedWorkbench({managedServices,catalog,profiles,registration,terminal,projectSkills,resourceActivity,projectAccess,
  records,workflow,agents,privateAccess,workerSource,sshTransportSource,handle,notify,dispatch,announce=()=>{},
  worker,conversationTerminals,closeSsh,assertConnectionIdle,resourceWorkspace,terminalAuthorization,developerCompute,hostedServiceReplaced,
- onConnectionLost,onConnectionReplaced,english=()=>false,resourceChoiceTitle=()=>'选择本次操作的计算资源'}) {
+ onConnectionLost,onConnectionReplaced,english=()=>false,resourceChoiceTitle=()=>'选择本次操作的计算资源',getPresetOverlay=()=>null}) {
   const delegations=createScheduleDelegations(catalog),runIntents=createRunActionIntents();
   let schedules;
   const named=notice=>({...notice,resourceName:resourceActivity.label(notice.profileId)||notice.profileId});
@@ -127,6 +127,7 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
   const wake=createAgentWakeDelivery({catalog,agents,dispatch,canWake:authorizedWake,runProject:(scope,sourceId,runId)=>resourceActivity.runProject(scope,sourceId,runId)});
   schedules=createManagedSchedules({catalog,listSources:()=>resources.listSources({scheduleReady:true}),wake,onChange:updated});
   const computeTools=createManagedComputeTools({resources,schedules,assertWorkflow:scope=>workflow.assertScope(scope),
+    getPresetOverlay,
     requestResourceChoice:agents.requestComputeResource?(scope,receipt,{confirm,...options})=>
       agents.requestComputeResource(scope,receipt,{...options,title:resourceChoiceTitle(),
         confirm:answer=>workflow.runForScope(scope,()=>confirm(answer))}):undefined,

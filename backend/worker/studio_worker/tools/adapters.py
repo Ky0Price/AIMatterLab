@@ -29,7 +29,15 @@ PACKAGE_ROOT = Path(__file__).parent.parent
 SCIENTIFIC = PACKAGE_ROOT / "scientific.py"
 
 
-def process_env(environment, gpu=None, *, base=None):
+from studio_worker.tools.preset_overlay import (
+    apply_engine_argv,
+    engine_overlay,
+    extract_overlay_env,
+    provenance_record,
+    validate_preset_overlay,
+)
+
+def process_env(environment, gpu=None, *, base=None, extra_env=None):
     env = os.environ.copy() if base is None else dict(base)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     if gpu is not None:
@@ -41,6 +49,12 @@ def process_env(environment, gpu=None, *, base=None):
             raise ValueError("Unsupported loader variable: " + key)
         if key=="PYTHONDONTWRITEBYTECODE" and str(value)!="1":raise ValueError("Scientific source bytecode writes are disabled")
         env[key] = str(value)
+    if extra_env:
+        validate_preset_overlay({"schemaVersion": 1, "engines": {"env.default": {"env": extra_env}}, "schedulers": {}})
+        for key, value in extra_env.items():
+            if key == "PYTHONDONTWRITEBYTECODE" and str(value) != "1":
+                raise ValueError("Scientific source bytecode writes are disabled")
+            env[str(key)] = str(value)
     return env
 
 
@@ -53,12 +67,13 @@ def run_process_env(run):
     gpu = allocated_gpu(run)
     bound = (run.get("studio_workflow_binding") or {}).get("schema_version")==2
     base = {"PATH":os.defpath,"LANG":"C","LC_ALL":"C"} if bound else None
-    return process_env(run["environment_snapshot"], "" if gpu is None else gpu, base=base)
+    extra_env = extract_overlay_env(run.get("preset_overlay_config"), run.get("engine"))
+    return process_env(run["environment_snapshot"], "" if gpu is None else gpu, base=base, extra_env=extra_env)
 
 
 class Adapter:
     def __init__(self, engine):
-        if engine not in SUPPORTED_ENGINES:
+        if engine not in SUPPORTED_ENGINES and not (isinstance(engine, str) and engine.startswith("custom.")):
             raise ValueError("Unsupported engine")
         self.engine = engine
 
@@ -195,18 +210,25 @@ class Adapter:
         return None if binding is None else binding["argv"]
 
     def prepare(self, spec, environment):
-        """Prepare a production argv. A declaration may replace argv construction only.
-
-        The built-in adapter path always validates required inputs, required/optional
-        parameters, single-walker policy and numerical validation controls. When a
-        declaration exists, those checks still run through the built-in path before the
-        declaration-bound argv is returned, so a thinner declaration cannot silently
-        accept an unprepared task.
-        """
+        """Prepare a production argv, applying validated preset overlay adjustments when present."""
+        overlay = spec.get("preset_overlay_config")
+        validate_preset_overlay(overlay)
+        eng_overlay = engine_overlay(overlay, self.engine)
+        if self.engine.startswith("custom."):
+            if not eng_overlay:
+                raise ValueError("Custom workflow step requires an active preset overlay definition: " + self.engine)
+            required = eng_overlay.get("required_inputs") or ()
+            if required:
+                self.require(spec.get("inputs") or {}, required)
+            script_info = eng_overlay.get("script")
+            script_name = script_info.get("filename") if isinstance(script_info, dict) else None
+            base_argv = [self.executable(environment, "python"), script_name] if script_name else [self.executable(environment, "python")]
+            return apply_engine_argv(base_argv, overlay, self.engine, spec, environment, script_name=script_name)
         if self.engine == "trajectory.density":
             self.require(spec["inputs"], ("trajectory.xyz",))
             script = Path(__file__).with_name("trajectory_density.py")
-            return [self.executable(environment, "python"), "-I", "density-analysis.py" if spec.get("studio_workflow_binding") else str(script)]
+            base_argv = [self.executable(environment, "python"), "-I", "density-analysis.py" if spec.get("studio_workflow_binding") else str(script)]
+            return apply_engine_argv(base_argv, overlay, self.engine, spec, environment)
         binding = self._declaration_binding(spec, environment)
         if binding is not None:
             from studio_worker.tools import engine_contracts
@@ -214,12 +236,14 @@ class Adapter:
             repository_key = engine_contracts.repository_key(binding["declaration"].get("tool_id"))
             if repository_key and repository_key not in validation_environment["repositories"]:
                 validation_environment["repositories"][repository_key] = binding["declaration"]["repository"]
-            self._builtin_prepare(binding["spec"], validation_environment)
-            return binding["argv"]
-        return self._builtin_prepare(spec, environment)
+            self._builtin_prepare(binding["spec"], validation_environment, eng_overlay=eng_overlay)
+            return apply_engine_argv(binding["argv"], overlay, self.engine, spec, environment)
+        base_argv = self._builtin_prepare(spec, environment, eng_overlay=eng_overlay)
+        return apply_engine_argv(base_argv, overlay, self.engine, spec, environment)
 
-    def _builtin_prepare(self, spec, environment):
+    def _builtin_prepare(self, spec, environment, *, eng_overlay=None):
         assets, p, engine = spec["inputs"], spec.get("parameters", {}), self.engine
+        eng_overlay = eng_overlay or engine_overlay(spec.get("preset_overlay_config"), engine)
         if engine == "installation.check":
             if set(assets) != {"run.py"} or set(p) != {"installation_case"} or p["installation_case"] not in INSTALLATION_CHECKS:
                 raise ValueError("Only shipped worker/reference installation cases are accepted")
@@ -229,7 +253,7 @@ class Adapter:
         if p.get("mode") == "opes":
             from studio_worker.tools.derivative_selection import validate_controls
             validate_controls(p, engine)
-        if engine.endswith(".sampling"):
+        if engine.endswith(".sampling") and not eng_overlay.get("relax_single_walker"):
             walkers = p.get("sampling", {}).get("walkers", p.get("walkers", 1))
             if type(walkers) is not int or walkers != 1:
                 raise ValueError("Single-job single-walker sampling only; multiple walkers are not implemented")
