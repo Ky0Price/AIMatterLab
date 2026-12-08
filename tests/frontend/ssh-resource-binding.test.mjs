@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {agentHarness,deferred,memoryStorage} from '../helpers/agent-hooks.mjs';
-import {appWorkerHarness,completeComputeGuide} from '../helpers/app-worker-hooks.mjs';
+import {appWorkerHarness} from '../helpers/app-worker-hooks.mjs';
 import {requestsComputeName} from '../../backend/main/compute/managed-compute-intent.mjs';
 import {loadFrontendI18n} from '../helpers/frontend-component-loader.mjs';
 import {recordDiagnosticMessage} from '../../frontend/features/runs/selected-service-records.mjs';
@@ -12,10 +12,15 @@ const serviceGranted=()=>resource({workflowReady:true,managedRuns:true,serviceAc
 const shellGranted=()=>resource({terminalSessionIds:['shell-A'],operator:'agent',agentReady:true,capabilities:{...resource().capabilities,terminal:{status:'ready',sessionIds:['shell-A'],agentReady:true,operator:'agent'}}});
 const noModelOrTask=h=>assert(!h.calls.some(c=>c.method==='task.create'||c.method==='agent.rpc'&&c.data.method==='turn/start'));
 const starts=h=>h.calls.filter(c=>c.method==='agent.rpc'&&c.data.method==='thread/start');
-const local={id:'saved-local',version:2,kind:'wsl',name:'Existing local',distribution:'Saved Ubuntu',root:'/fixture',port:8767,intent:'existing'};
+const cleared=()=>({...resource(),selectionId:null,connectionId:null,kind:null,status:'none'});
 
-test('verified independent SSH service grant creates the real task before the model turn without raw handoff',async()=>{
- const verified=serviceGranted(),h=agentHarness({props:{planningMode:true,computeConnected:true,computeResource:verified},override:(method,data,standard)=>method==='agent.connect'?{tools:{status:'ready',scope:'workflow',count:20}}:method==='task.create'?{id:'ssh-flow'}:standard(method,data)});await h.flush();h.click('agent-connect');await h.flush();h.type('Prepare the selected SSH workflow');h.send();await h.flush();const calls=h.calls;assert.equal(calls.filter(call=>call.method==='task.create').length,1);assert.equal(calls.filter(call=>call.method==='sharedTerminal.owner').length,0);const turn=calls.find(call=>call.method==='agent.rpc'&&call.data.method==='turn/start');assert.equal(turn.data.params.studioTaskId,'ssh-flow');assert(calls.findIndex(call=>call.method==='task.create')<calls.indexOf(turn));h.unmount();
+test('verified independent SSH service grant starts a planning turn without implicitly saving a workflow or handing off a shell',async()=>{
+ const verified=serviceGranted(),h=agentHarness({props:{planningMode:true,computeConnected:true,computeResource:verified},override:(method,data,standard)=>method==='agent.connect'?{tools:{status:'ready',scope:'workflow',count:20}}:standard(method,data)});
+ try{await h.flush();h.click('agent-connect');await h.flush();h.type('Prepare the selected SSH workflow');h.send();await h.flush();
+  const turns=h.calls.filter(call=>call.method==='agent.rpc'&&call.data.method==='turn/start');
+  assert.equal(turns.length,1);assert.equal(turns[0].data.params.planningMode,true);assert.equal(turns[0].data.params.studioTaskId,undefined);
+  assert(!h.calls.some(call=>['task.create','sharedTerminal.owner'].includes(call.method)));
+ }finally{h.unmount();}
 });
 
 test('a claimed workflow flag without verified service identity or with stale terminal tools cannot create a task',async()=>{
@@ -116,7 +121,7 @@ test('App displays actual SSH resource separately from the disconnected managed 
  const selected=resource(),h=appWorkerHarness({override:(method,data,standard)=>method==='compute.resource.status'?selected:['worker.status','worker.restore'].includes(method)?{status:'disconnected',checkedAt:1}:standard(method,data)});await h.flush();const agent=h.find(n=>n.type==='./Agent').props;assert.equal(agent.computeConnected,false);assert.equal(agent.computeResource.connectionId,'connection-A');assert.match(h.text(h.find(n=>n.props?.['data-testid']==='active-ssh-resource')),/SSH.*已连接.*终端.*已关闭.*作业服务.*未连接/);assert.throws(()=>h.find(n=>n.props?.className==='connect-banner'));const footer=h.text(h.find(n=>n.type==='footer'));assert.match(footer,/SSH.*已连接.*终端/);assert.doesNotMatch(footer,/WSL 未连接|认证成功|已登录/);assert(!h.calls.some(c=>c.method==='compute.resource.activate'||c.method==='worker.connect'||c.method==='sharedTerminal.open'));h.unmount();
 });
 
-test('a newly hosted SSH service shows external jobs and their current state in Jobs and the queue',async()=>{
+test('a newly hosted SSH service shows external jobs and their current state in Jobs',async()=>{
  const restore={status:'disconnected',checkedAt:1},source='a'.repeat(64);
  const hosted={kind:'ssh',name:'Shared worker',resourceId:'ssh:saved-ssh',connectionId:'connection-A',profileId:'saved-ssh',profileVersion:3,serviceReady:true};
  const storage=memoryStorage();storage.setItem('studio.section','runs');
@@ -142,7 +147,7 @@ test('a newly hosted SSH service shows external jobs and their current state in 
   h.tickInterval(10000);await h.flush();
   assert.equal(jobs().worker,true);
   assert.equal(jobs().cluster[0].status,'running');
-  assert.match(h.text(h.find(node=>node.props?.className==='queue-strip')),/Job from another desktop/);
+  assert.equal(jobs().cluster[0].name,'Job from another desktop');
   assert.equal(jobs().readOnly,true);
   jobs().onOpen({key:'cluster:external-job',location:'cluster',run:rows[0]});await h.flush();
   const detail=()=>h.find(node=>node.type==='./ClusterRunPage').props;
@@ -157,7 +162,7 @@ test('a newly hosted SSH service shows external jobs and their current state in 
   response.resolve({sourceId:source,generation:'channel-A',serviceVersion:'current',local:[],cluster:rows});
   await h.flush();
   assert.equal(jobs().cluster[0].status,'succeeded');
-  assert.doesNotMatch(h.text(h.find(node=>node.props?.className==='queue-strip')),/Job from another desktop/);
+  assert.equal(jobs().cluster[0].id,'external-job');
   h.find(node=>node.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();
   jobs().serviceSelection.onUse();await h.flush();
   assert.equal(jobs().readOnly,false);
@@ -463,33 +468,15 @@ async function openTerminalTab(h) {
  await h.flush();
 }
 
-const cleared=()=>({...resource(),selectionId:null,connectionId:null,kind:null,status:'none'});
-async function chooseLocal(h){h.find(n=>n.props?.['data-testid']==='unified-compute-entry').props.onClick();await h.flush();const work=h.find(n=>n.type==='./ComputeConnectionChooser').props.onLocal(local);await h.flush();return {work};}
-test('explicit local selection clears SSH routing before its guide whether the guide succeeds or is cancelled',async()=>{
- for(const connected of [false,true]){let selected=resource();const h=appWorkerHarness({override:(method,data,standard)=>{if(method==='compute.resource.status')return selected;if(method==='compute.resource.clear'){assert.deepEqual(data,{selectionId:'selection-A'});selected=cleared();return selected;}return standard(method,data);}});try{await h.flush();const {work}=await chooseLocal(h);assert.equal(h.calls.filter(c=>c.method==='compute.resource.clear').length,1);assert(h.find(n=>n.type==='./ComputeConnectionGuide'));await completeComputeGuide(h,connected);await work;await h.flush();assert.equal(h.calls.filter(c=>c.method==='compute.resource.clear').length,1);assert(!h.calls.some(c=>['sharedTerminal.close','compute.sshConnection.close','compute.sshService.disconnect'].includes(c.method)));}finally{h.unmount();}}
-});
-test('a later SSH selection during the local guide remains selected and stops the old local continuation',async()=>{
- let selected=resource();const h=appWorkerHarness({override:(method,data,standard)=>method==='compute.resource.status'?selected:method==='compute.resource.clear'?(selected=cleared()):standard(method,data)});try{await h.flush();await openTerminalTab(h);const {work}=await chooseLocal(h);selected=resource({selectionId:'selection-B',connectionId:'connection-B'});h.find(n=>n.type==='./SharedTerminalPanel').props.onResourceChange(selected,'Later SSH');await h.flush();const before=h.calls.length;await completeComputeGuide(h,true);await work;await h.flush();assert(!h.calls.slice(before).some(c=>['state','worker.status','worker.restore','compute.resource.clear'].includes(c.method)));assert.deepEqual(h.calls.filter(c=>c.method==='compute.resource.clear').map(c=>c.data),[{selectionId:'selection-A'}]);assert.equal(h.find(n=>n.type==='./Agent').props.computeResource.connectionId,'connection-B');assert(!h.calls.some(c=>c.method==='sharedTerminal.close'));}finally{h.unmount();}
-});
-test('late explicit clear acknowledgement cannot replace a newer SSH selection or open the old local guide',async()=>{
- const gate=deferred(),h=appWorkerHarness({override:(method,data,standard)=>method==='compute.resource.status'?resource():method==='compute.resource.clear'?gate.promise:standard(method,data)});try{await h.flush();await openTerminalTab(h);const {work}=await chooseLocal(h);assert.equal(h.calls.filter(c=>c.method==='compute.resource.clear').length,1);assert.throws(()=>h.find(n=>n.type==='./ComputeConnectionGuide'));h.find(n=>n.type==='./SharedTerminalPanel').props.onResourceChange(resource({selectionId:'selection-B',connectionId:'connection-B'}));await h.flush();gate.resolve(cleared());await work;await h.flush();assert.equal(h.find(n=>n.type==='./Agent').props.computeResource.connectionId,'connection-B');assert.throws(()=>h.find(n=>n.type==='./ComputeConnectionGuide'));assert(!h.calls.some(c=>c.method==='sharedTerminal.close'));}finally{h.unmount();}
-});
-test('late initial status cannot clear a newer explicitly selected SSH connection',async()=>{
- const gate=deferred();let reads=0;const h=appWorkerHarness({override:(method,data,standard)=>method==='compute.resource.status'?(++reads===1?resource():gate.promise):standard(method,data)});try{await h.flush();await openTerminalTab(h);const {work}=await chooseLocal(h);h.find(n=>n.type==='./SharedTerminalPanel').props.onResourceChange(resource({selectionId:'selection-B',connectionId:'connection-B'}));await h.flush();gate.resolve(resource());await work;await h.flush();assert(!h.calls.some(c=>c.method==='compute.resource.clear'));assert.equal(h.find(n=>n.type==='./Agent').props.computeResource.connectionId,'connection-B');assert.throws(()=>h.find(n=>n.type==='./ComputeConnectionGuide'));}finally{h.unmount();}
-});
-test('refused or malformed clear acknowledgement does not open a local guide or close a background channel',async()=>{
- for(const response of ['reject','malformed']){const h=appWorkerHarness({override:(method,data,standard)=>method==='compute.resource.status'?resource():method==='compute.resource.clear'?(response==='reject'?Promise.reject(Error('inert CAS conflict')):resource()):standard(method,data)});try{await h.flush();const {work}=await chooseLocal(h);await work;await h.flush();assert.throws(()=>h.find(n=>n.type==='./ComputeConnectionGuide'));assert(!h.calls.some(c=>['sharedTerminal.close','compute.sshConnection.close','compute.sshService.disconnect'].includes(c.method)));}finally{h.unmount();}}
-});
-
-test('dead or unavailable SSH resource selection is cleared cleanly before opening the local WSL connection guide',async()=>{
- const deadSsh={schemaVersion:2,selectionId:'dead-ssh',kind:'ssh-connection',connectionId:'dead-conn',profileId:'profile',profileVersion:1,status:'selected',alive:false,authentication:'lost',agentReady:false};
- const cleared={schemaVersion:1,selectionId:null,kind:null,profileId:null,profileVersion:null,sessionId:null,status:'none',operator:'unknown',processStatus:'unknown',alive:null,agentReady:false,reason:null,authentication:'not_observed',managedRuns:false};
- const h=appWorkerHarness({override:(method,data,standard)=>method==='compute.resource.status'?deadSsh:method==='compute.resource.clear'?cleared:standard(method,data)});
+for(const lost of [false,true])test('opening and cancelling the resource chooser preserves the '+(lost?'unavailable':'active')+' original SSH route',async()=>{
+ const selected=lost?resource({status:'unavailable',alive:false,authentication:'lost'}):resource();
+ const h=appWorkerHarness({override:(method,data,standard)=>method==='compute.resource.status'?selected:standard(method,data)});
  try{
-  await h.flush();
-  h.connect();
-  await h.flush();
-  assert(h.calls.some(c=>c.method==='compute.resource.clear'&&c.data?.selectionId==='dead-ssh'));
-  assert(h.find(n=>n.type==='./ComputeConnectionGuide'));
+  await h.flush();const before=h.calls.length;
+  h.find(n=>n.props?.['data-testid']==='unified-compute-entry').props.onClick();await h.flush();
+  const chooser=h.find(n=>n.type==='./ComputeConnectionChooser');assert.equal(chooser.props.onLocal,undefined);
+  chooser.props.onClose();await h.flush();
+  assert.equal(h.find(n=>n.type==='./Agent').props.computeResource.connectionId,selected.connectionId);
+  assert(!h.calls.slice(before).some(c=>['compute.resource.clear','compute.sshConnection.close','sharedTerminal.close','compute.sshService.disconnect','compute.connection.plan','worker.connect'].includes(c.method)));
  }finally{h.unmount();}
 });
