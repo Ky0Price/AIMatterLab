@@ -27,10 +27,14 @@ __node_test('the actual desktop BrowserWindow keeps the renderer sandboxed and i
  }
  visit(tree);
  assert(windows.length>0,'No desktop BrowserWindow construction found');
- for(const window of windows){
+ for(const window of windows)for(const sourceDev of [false,true])for(const iconAvailable of [false,true]){
+  const brandIcon={isEmpty:()=>!iconAvailable};
   const options=vm.runInNewContext('('+window.arguments[0].getText(tree)+')',{
-   verifying:false,improvementsVerifying:false,PRODUCT_NAME:'Test',path,here:'desktop',
+   sourceDev,brandIcon,verifying:false,improvementsVerifying:false,PRODUCT_NAME:'Test',path,here:'desktop',
   });
+  assert.equal(options.title,sourceDev?'Test [DEV]':'Test');
+  assert.equal(options.icon,iconAvailable?brandIcon:undefined);
+  assert.deepEqual(Array.from(options.webPreferences.additionalArguments),sourceDev?['--aimatterlab-dev-title']:[]);
   assert.equal(options.webPreferences.nodeIntegration,false);
   assert.equal(options.webPreferences.contextIsolation,true);
   assert.equal(options.webPreferences.sandbox,true);
