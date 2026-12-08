@@ -48,7 +48,7 @@ The implementation backlog includes bounded template ingestion, candidate/confli
 | --- | --- | --- |
 | LSF | `bqueues`, selected `bjobs`, selected queue details and site-provided documentation | Queue access, GPU request syntax, wall-time unit, total versus per-slot memory, CPU slots, project/account if required |
 | Slurm | `sinfo`, selected `squeue` / `scontrol` / `sacct`, site-provided documentation | Partition access, GPU/GRES/TRES syntax, account/QOS if required, memory unit, time limits |
-| Local / WSL | Registered Python/engine paths and GPU availability | GPU assignment, concurrency, process supervisor and time limit |
+| Existing service with a local process runner | Authorized observations of its registered Python/engine paths and GPU availability | GPU assignment, concurrency, process supervisor and time limit on that service. A historical WSL registration is evidence only, not a desktop connection option. |
 
 Use the observed scheduler and bounded output, filtering to the relevant queues or nodes. Ask the scheduler for effective GPU capacity and current allocation when available. Slurm node state or a nominal GRES string alone cannot measure free GPUs across shared nodes or reservations. LSF queue slots and node GPU availability can have different scopes. Report observation time and any fields the site did not expose. Obtain ownership, payment policy, priority and account/QOS from confirmed private sources. Protect queue names, resource policy and activation recipes in private deployment profiles.
 
