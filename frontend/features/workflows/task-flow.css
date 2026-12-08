@@ -1252,6 +1252,7 @@
   }
 
   .workflow-parameter-status {
+    display: block;
     margin-block: var(--space-2);
   }
 

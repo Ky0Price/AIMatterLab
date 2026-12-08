@@ -236,7 +236,7 @@ export default function AgentTaskPage({worker,runSourceScope,projectSource,onPro
   onPlan={()=>onAgent(t('请根据当前需求从目标产物倒推，在同一计算流程保存流程图，标出每次工具执行、输入来源和仍需我确认或提供的内容。'))}/>
  <section className="workflow-modules" aria-label={t('模块步骤与参数')}>
    <div className="flow-filters"><h2>{t('模块步骤与参数')}</h2><input aria-label={t('搜索流程参数')} placeholder={t('搜索步骤、参数或文件…')} value={query} onChange={e=>setQuery(e.target.value)}/><label><input type="checkbox" checked={onlyMissing} onChange={e=>setOnlyMissing(e.target.checked)}/>{t('只看缺项')}</label>{missing.length>0&&<Button onClick={()=>locateMissing()}>{t('定位缺项')} · {missing.length}</Button>}</div>
-   <p className="workflow-parameter-status muted" role="status" data-testid="workflow-parameter-status">{saving?t('保存参数中…'):saveError?t('参数尚未保存，不能复核或执行。'):missing.length?t('待补充')+' · '+missing.length:t('参数已保存')}</p>
+   <output className="workflow-parameter-status muted" data-testid="workflow-parameter-status">{saving?t('保存参数中…'):saveError?t('参数尚未保存，不能复核或执行。'):missing.length?t('待补充')+' · '+missing.length:t('参数已保存')}</output>
    <div className="visual-flow" data-testid="visual-flow">{visibleSteps.map(step=>{
     const index=steps.indexOf(step),{primary,advanced}=moduleFields(step.fields);
     const absent=[...primary,...advanced].filter(field=>fieldMissing(field,parameters));
