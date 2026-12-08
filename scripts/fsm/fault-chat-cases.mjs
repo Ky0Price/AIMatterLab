@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {exerciseFault} from './fault-condition.mjs';
+import {captureState} from './capture.mjs';
 
 const composer=page=>page.locator('.composer textarea');
 const toast=page=>page.getByTestId('global-diagnostic-toast');
@@ -159,21 +160,14 @@ async function sidebarFaults(check,out){
 }
 
 async function smallPanelFaults(check,out){
-  await localCheck(check,out,'approvals-and-workspace-copy',async page=>{
+  await localCheck(check,out,'conversation-approvals',async page=>{
     await page.evaluate(async()=>{
       const {default:Approvals}=await import('/frontend/features/conversations/ConversationApprovals.tsx');
-      const {default:Workspace}=await import('/frontend/features/conversations/SessionWorkspace.tsx');
       const f=window.__test.fault;
       f.handler=(method)=>{
-        if(['conversation.approvals','conversation.revokeApproval','compute.resourceWorkspace.session'].includes(method))return f.wait(method);
+        if(['conversation.approvals','conversation.revokeApproval'].includes(method))return f.wait(method);
       };
-      Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:value=>{
-        f.events.push({method:'clipboard.writeText',data:value});return f.hold('clipboard.writeText');
-      }});
-      const h=window.React.createElement;
-      window.renderWithProviders(h('section',{className:'page'},
-        h(Approvals,{provider:'codex',threadId:'fixture-approval'}),
-        h(Workspace,{owner:'fixture-approval',profileId:'fixture-profile',active:true,busy:false,isCurrent:()=>true})));
+      window.renderWithProviders(window.React.createElement(Approvals,{provider:'codex',threadId:'fixture-approval'}));
     });
     const approvals=page.getByTestId('conversation-approvals');await approvals.locator('summary').click();
     await approvals.getByText('正在读取…',{exact:true}).waitFor();await wait(page,'conversation.approvals');
@@ -189,16 +183,7 @@ async function smallPanelFaults(check,out){
       await approvals.getByText('/fixture/input',{exact:true}).waitFor();assert(await revoke.isEnabled());
       assert.deepEqual(await requestLog(page,'conversation.revokeApproval'),[{provider:'codex',threadId:'fixture-approval',id:'fixture-grant'}]);
     });
-    const workspace=page.getByTestId('agent-session-workspace');await workspace.locator('summary').click();
-    await wait(page,'compute.resourceWorkspace.session');
-    await resolve(page,'compute.resourceWorkspace.session',{status:'verified',profileId:'fixture-profile',resourceId:'fixture-resource',workspaceId:'fixture-space',path:'/fixture/output',checkedAt:1700000000000});
-    const copy=workspace.getByTestId('session-workspace-copy');await copy.click();await wait(page,'clipboard.writeText');
-    await exerciseFault(page,'c-997e99c30f20436185',async()=>{
-      await reject(page,'clipboard.writeText','Synthetic clipboard unavailable');await workspace.getByRole('alert').filter({hasText:'Synthetic clipboard unavailable'}).waitFor();
-      assert.equal(await workspace.getByTestId('session-workspace-path').innerText(),'/fixture/output');assert(await copy.isEnabled());
-    });
-    await copy.click();await wait(page,'clipboard.writeText');await resolve(page,'clipboard.writeText');
-    await workspace.getByText(/Synthetic clipboard unavailable/).waitFor({state:'hidden'});
+    assert.equal((await requestLog(page,'compute.resourceWorkspace.session')).length,0);
   });
 }
 
@@ -696,7 +681,9 @@ async function toolRecoveryFaults(check,out){
   await localCheck(check,out,'original-workflow-worker-recovery',async page=>{
     await page.evaluate(()=>{
       const f=window.__test.fault,test=window.__test;
-      const task={id:'fixture-original-flow',provider:'codex',threadId:'fixture-bound',projectId:'project',name:'Fixture bound workflow',workflowVersion:2,parameters:{},parameterRevision:1,steps:[],artifacts:[],updatedAt:1};
+      const profile={id:'fixture-bound-ssh',version:4,kind:'ssh',name:'Original workflow SSH',host:'fixture.invalid',username:'fixture',port:22,ssh_client:'ssh.exe',mode:'interactive'};
+      const binding={kind:'ssh',version:2,profileId:profile.id,profileVersion:profile.version,hostIdentity:{hostname:'original',uid:1001,machineId:'fixture-machine'},root:'/fixture/original',runtime:'/fixture/original/runtime',runtimeId:'fixture-runtime'};
+      const task={id:'fixture-original-flow',provider:'codex',threadId:'fixture-bound',projectId:'project',name:'Fixture bound workflow',workflowVersion:2,parameters:{},parameterRevision:1,steps:[],artifacts:[],updatedAt:1,authoring:{workerBinding:binding}};
       const conversation={id:'codex:fixture-bound',provider:'codex',threadId:'fixture-bound',projectId:'project',taskId:task.id,name:'Fixture bound conversation'};
       test.task=task;test.conversation=conversation;test.offline=true;
       localStorage.setItem('studio.conversation',conversation.id);
@@ -704,22 +691,28 @@ async function toolRecoveryFaults(check,out){
         if(method==='conversation.list')return f.reply([conversation]);
         if(['conversation.select','conversation.remember'].includes(method))return f.reply(conversation);
         if(method==='task.list')return f.reply([task]);
-        if(['worker.restore','worker.status'].includes(method))return f.reply({status:'disconnected',reason:'original_unavailable'});
+        if(['worker.restore','worker.status'].includes(method))return f.reply({status:'disconnected',reason:'ssh_reconnect_required'});
         if(method==='agent.connect')return f.reply({tools:{status:'blocked',count:0,managedCompute:true,workflowBound:true,managedTools:{status:'ready',count:1}}});
         if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method))return f.reply({thread:{id:conversation.threadId,turns:[]},model:'fixture-model'});
-        if(method==='compute.connection.plan')return f.wait('worker-guide');
+        if(method==='compute.resource.status')return f.reply({schemaVersion:2,selectionId:null,kind:null,status:'none'});
+        if(method==='compute.profiles.list')return f.reply({profiles:[profile,{...profile,id:'unrelated-ssh',version:9,name:'Unrelated SSH'}],defaults:{ssh_client:'ssh.exe'}});
+        if(method==='compute.sshConnection.list')return f.reply({connections:[]});
+        if(method==='compute.sshService.registration')return f.wait('original-service-registration');
       };
       return window.renderTest('App');
     });
     await openOptions(page);
-    const worker=page.getByRole('button',{name:'恢复原作业服务',exact:true});await worker.waitFor();
-    await exerciseFault(page,'c-02527a0d277c257f17',async()=>{
-      await worker.click();await wait(page,'worker-guide');await page.getByTestId('compute-connection-guide').waitFor();
-      const request=(await requestLog(page,'compute.connection.plan')).at(-1);
-      assert.equal(request.taskId,'fixture-original-flow');
-      assert.equal((await requestLog(page,'worker.connect')).length,0);
-    },'选择原流程，恢复入口打开同一流程的计算资源连接向导；与画布归入计算资源组的恢复入口相同。');
-    await reject(page,'worker-guide','Synthetic original service remains unavailable');
+    const worker=page.getByTestId('agent-workflow-tools-status').getByRole('button',{name:'恢复原作业服务',exact:true});
+    await worker.click();await wait(page,'original-service-registration');
+    const service=page.getByTestId('ssh-service-settings');
+    await service.getByText('Original workflow SSH · 作业服务设置',{exact:true}).waitFor();
+    assert.deepEqual(await requestLog(page,'compute.sshService.registration'),[{profileId:'fixture-bound-ssh',profileVersion:4}]);
+    await reject(page,'original-service-registration','Synthetic original service remains unavailable');
+    await service.getByText('操作结果尚未确认，请刷新原连接；不会自动重连或重发。',{exact:true}).waitFor();
+    await service.getByRole('button',{name:'刷新作业服务设置',exact:true}).and(page.locator(':enabled')).waitFor();
+    assert.equal(await service.getByTestId('ssh-service-connection').inputValue(),'');
+    for(const method of ['worker.connect','compute.connection.plan','compute.connection.connect','compute.sshConnection.open','compute.sshService.connect','task.execute'])assert.equal((await requestLog(page,method)).length,0,method);
+    await captureState(page,'ops.chooser.service','从对话选项核对原流程的 SSH 档案；未打开登录或接入服务。');
   });
 
   await localCheck(check,out,'review-prepared-tool-on-original-resource',async page=>{

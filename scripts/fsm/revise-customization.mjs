@@ -41,6 +41,13 @@ export function reviseCustomization(graph){
   link(v.id,settings,'nav','自定义按钮','工作台设置可见。','查看当前用户的自定义界面配置。',open);
  }
  const settingsOwner=owners.get('app.settings');
+ for(const button of ['搜索与命令','Ctrl+K']){
+  const commandEdge=settingsOwner.edges.find(e=>e.kind==='nav'&&e.to==='app.commands'&&e.button===button);
+  const entry=commandEdge.cases.find(c=>c.fromVariant==='app.settings');
+  // The category navigation stays visible in variants added after reviseShell.
+  commandEdge.cases=settingsOwner.variants.map(v=>({...entry,fromVariant:v.id}));
+  for(const from of [settings,editing,stale,saveError])link(from,entry.toVariant,'nav',button,entry.when,entry.gain,entry.src);
+ }
  for(const item of settingsOwner.edges.filter(e=>e.kind==='nav')){
   const destination=item.cases.find(c=>c.fromVariant==='app.settings')?.toVariant;
   if(destination?.startsWith('app.settings.'))link(settings,destination,'nav',item.button,'自定义设置分类可见。','切换设置分类，保留当前编辑草稿。',open);
@@ -68,7 +75,8 @@ export function reviseCustomization(graph){
  for(const from of [settings,upgrade]){
   link(from,'chat.composer.draft','nav','请 Agent 协助修复','有个人设置需要核对，用户选择请 Agent 协助。','打开可编辑的修复请求草稿。',at('app','function requestCustomFsmRepair'));
  }
- link('app.shell',pending,'action','点击自定义按钮','当前侧栏、图标栏或工作区顶部有已启用、可解析的个人按钮或内置覆盖。','核对当前修订和保存的绑定。',button);
+ for(const {id} of owners.get('app.shell').variants)link(id,pending,'action','点击自定义按钮',
+  '当前可见的侧栏、图标栏或工作区顶部有已启用、可解析的个人按钮或内置覆盖。','核对当前修订和保存的绑定。',button);
  link(links,pending,'action','点击自定义连线','连线位于当前可见起点，且已启用、可解析。','核对起点、连线和当前修订。',edgeButton);
  link(pending,'app.return','auto','控件或来源已变化','点击后原界面离开，或绑定被他人修改、禁用或移除。','保留当前视图，按最新配置决定下一次操作。来源已离开时，迟到的成功和失败回执均不影响当前界面。',at('app','if(mounted.current&&sourceVisible())operationFailed(operation,error)'));
  link(pending,'app.return','auto','控件核对失败','核对请求失败时，原控件、页面、会话和当前弹窗仍对应本次操作。','留在原界面，显示当前自定义操作的报错编号和原因。',at('app','if(mounted.current&&sourceVisible())operationFailed(operation,error)'));
@@ -77,11 +85,21 @@ export function reviseCustomization(graph){
  link(surface,links,'auto','显示当前节点的连线','此节点有已启用且引用可用的出边。','显示每条边的用户标签。',edgeButton);
  link(surface,surface,'nav','返回上一步','此前访问过另一个个人节点。','回到上一节点。',at('surface','data-testid="custom-fsm-back"'));
  link(surface,'app.return','close','关闭','个人节点弹窗可见。','返回工作台。',node);
- link(pending,'chat.select.new','nav','新对话','按钮绑定到普通对话入口。','打开普通对话草稿。',at('app',"case 'new-conversation':case 'new-computation'"));
- link(pending,'chat.select.new','nav','新建计算','按钮绑定到计算规划入口。','进入新计算会话的正常选择流程。',at('app',"case 'new-conversation':case 'new-computation'"));
+ link(pending,'chat.select.new','nav','新对话','个人按钮或连线绑定到普通对话入口。','按正常的会话选择流程打开普通对话草稿；生成计算流程默认关闭。',at('app',"case 'new-conversation':"));
  const catalog=frontendFsmCatalog(new Set(owners.keys()));
- for(const destination of catalog.nodes){
-  link(pending,destination.id,'nav',destination.label,'个人控件的目标绑定为「'+destination.label+'」，内置入口允许导航。','进入原界面，继续使用该功能的正常操作。',at('app','switch(action)'));
-  link(destination.id,links,'auto','显示当前页面的连线','用户有从此界面出发且当前可显示的个人连线。','显示匹配的连线入口。',edgeButton);
+ const modalActions=new Set(['settings','projects','software-updates','search','connect-compute','conversation-search']);
+ for(const {id,action,label} of catalog.nodes){
+  const handler=modalActions.has(action)?at('app',`case '${action}':`):at('app','if(await go(action))');
+  link(pending,id,'nav',label,'个人控件的目标绑定为「'+label+'」，内置入口允许导航。','进入原界面，继续使用该功能的正常操作。',handler);
+  const source=modalActions.has(action)?at('app',`fsmEdgesFor('${action}')`):at('app','fsmEdgesFor(section');
+  const visible='用户有从此界面出发且当前可显示的个人连线。';
+  const origins=id==='app.home'?owners.get(id).variants.map(v=>v.id):[id];
+  for(const from of origins)link(from,links,'auto','显示当前页面的连线',visible,'显示匹配的连线入口。',source);
+  if(id==='chat.history.list'){
+   link('chat.history.archived',links,'auto','显示当前页面的连线',visible,'显示匹配的连线入口。',source);
+   for(const from of ['chat.history.body','chat.history.searching','chat.history.searchResults','chat.history.searchError']){
+    link(from,links,'auto','显示当前页面的连线','当前为工作台会话搜索弹窗中的正文模式。'+visible,'显示匹配的连线入口。',source);
+   }
+  }
  }
 }

@@ -86,43 +86,6 @@ export async function environmentScenarios(check) {
     await edge('.saving','','保存成功',async()=>{await finish('save');await form.waitFor({state:'detached'});});
   });
 
-  await check('fsm-ops-wsl-guide-plan-and-receipt',async page=>{
-    await page.evaluate(()=>{
-      const gates=window.__envGates={},gate=name=>new Promise(resolve=>gates[name]=resolve);
-      const raw={planId:'fixture-plan',scope:'task',ownerName:'示例流程',phase:'review',status:'review',intent:'existing',distributions:['Fixture WSL'],target:{distribution:'Fixture WSL',root:'/fixture/service',port:8877},connection:'disconnected'};
-      let reads=0,connection={...raw};
-      window.studio.invoke=async(method,data)=>{
-        if(method==='compute.connection.plan'){
-          await gate('read');
-          if(++reads===1)throw Error('Fixture WSL temporarily unavailable');
-          if(reads===2)return {...raw,needsLegacyPort:true,locked:true,target:{...raw.target,port:null}};
-          return raw;
-        }
-        if(method==='compute.connection.connect'){connection={...raw,phase:'checking_existing',status:'connecting',connection:'checking'};await gate('connect');return connection={...raw,status:'connected',phase:'finished',connection:'connected',serviceVersion:'current'};}
-        if(method==='compute.connection.status')return connection;
-        if(method==='compute.connection.cancel')return {};
-        throw Error('Unexpected connection IPC '+method);
-      };
-      return window.renderTest('ComputeConnectionGuide',{taskId:'fixture-task',onClose:()=>window.testRoot.render(null)});
-    });
-    const panel=page.getByTestId('compute-connection-guide'),button=name=>panel.getByRole('button',{name,exact:true});
-    const edge=(from,to,label,action)=>captureTransition(page,{from:'ops.wsl'+from,to:'ops.wsl'+to,button:label,action});
-    const wait=name=>page.waitForFunction(name=>typeof window.__envGates[name]==='function',name);
-    const finish=name=>page.evaluate(name=>{window.__envGates[name]();delete window.__envGates[name];},name);
-    await wait('read');
-    await edge('.loading','.error','计划不可用',async()=>{await finish('read');await panel.getByRole('alert').waitFor();});
-    await edge('.error','.loading','重新读取',async()=>{await button('重新读取').click();await wait('read');});
-    await edge('.loading','.legacyPort','历史服务端口缺失',async()=>{await finish('read');await panel.getByLabel('核对原服务端口').waitFor();});
-    await edge('.legacyPort','.legacyPort','核对原服务端口',()=>panel.getByLabel('核对原服务端口').fill('8877'));
-    await edge('.legacyPort','.loading','核对端口并更新摘要',async()=>{await button('核对端口并更新摘要').click();await wait('read');});
-    await edge('.loading','','计划审核可用',async()=>{await finish('read');await panel.getByRole('region',{name:'连接摘要'}).waitFor();});
-    const advanced=panel.locator('summary').filter({hasText:'原服务目录与端口'});
-    await edge('','.advanced','高级：原服务目录与端口',async()=>{await advanced.click();await panel.getByLabel('作业服务目录').waitFor();});
-    await edge('.advanced','','折叠',()=>advanced.click());
-    await edge('','.connecting','确认并连接',async()=>{await button('确认并连接').click();await wait('connect');});
-    await edge('.connecting','.connected','连接成功',async()=>{await finish('connect');await button('完成').waitFor();});
-  });
-
   await check('fsm-ops-package-selection-and-review',async page=>{
     const record=packageRecord(),configuration=configurationRecord(record);
     await page.evaluate(async({record,configuration})=>{

@@ -6,10 +6,9 @@ import {captureTransition} from './capture.mjs';
 const routeExpectations={
  'app.home': async page=>{
   await heading(page,'计算工作区').waitFor();
-  await page.getByTestId('home-connect-ssh').waitFor();
+  await page.getByTestId('home-connect-ssh').waitFor();await page.getByTestId('tools-directory').getByTestId('open-tool-viewer').waitFor();
  },
  'app.runs':async page=>{await page.getByTestId('jobs-page').getByRole('heading',{name:'运行记录',exact:true}).waitFor();},
- 'app.tools':async page=>{await heading(page,'工具与资源').waitFor();await page.getByTestId('open-tool-viewer').waitFor();},
  'ops.resources':async page=>{await page.getByTestId('compute-resource-console').getByTestId('compute-console-refresh').waitFor();},
  'app.skills':async page=>{await page.getByTestId('skills-workbench').locator('.skill-function-group>summary').first().waitFor();},
  'app.relations':async page=>{await heading(page,'工具关系图').waitFor();await page.locator('.relations .relation-tools button').first().waitFor();},
@@ -20,13 +19,13 @@ const routeExpectations={
  },
  'ops.cluster':async page=>{await page.getByTestId('cluster-settings').getByRole('combobox',{name:'集群配置',exact:true}).waitFor();},
  'app.packages':async page=>{await page.getByTestId('tool-packages-panel').getByTestId('tool-package-choose').waitFor();},
- 'work.training':async page=>{await heading(page,'模型与训练').waitFor();await heading(page,'HotPP').waitFor();},
- 'work.bias':async page=>{await heading(page,'Bias 实验室').waitFor();await page.getByRole('button',{name:'开启任务规划',exact:true}).waitFor();},
+ 'work.training':async page=>{await heading(page,'模型与训练').waitFor();await page.locator('.training-page').getByText(/准备训练、评估或导出/).waitFor();},
+ 'work.bias':async page=>{await heading(page,'Bias 实验室').waitFor();await page.getByRole('button',{name:'生成计算流程',exact:true}).waitFor();},
  'work.assets':async page=>{await page.getByTestId('asset-inspector').getByTestId('asset-path').waitFor();},
  'work.deploy_index':async page=>{await heading(page,'部署与执行').waitFor();await page.getByRole('button',{name:/Fixture configurable deployment/}).waitFor();},
  'ops.chooser':async page=>{await dialog(page,'连接计算资源').getByTestId('compute-choice-ssh').waitFor();},
  'app.settings':async page=>{await dialog(page,'工作台设置').getByRole('heading',{name:'外观',exact:true}).waitFor();},
- 'chat.history.list':async page=>{await dialog(page,'历史会话').getByRole('textbox',{name:'搜索历史会话',exact:true}).waitFor();},
+ 'chat.history.list':async page=>{await dialog(page,'搜索会话').getByRole('textbox',{name:'搜索会话',exact:true}).waitFor();},
  'app.updates':async page=>{await dialog(page,'软件更新').locator('.software-update').getByText(/local-fixture/).first().waitFor();},
  'app.commands':async page=>{await dialog(page,'搜索与命令').getByRole('textbox',{name:'搜索页面、引擎或任务…',exact:true}).waitFor();},
 };
@@ -125,8 +124,8 @@ async function verifyRoutes(page,ids){
  const activation=holdActivation(profile);
  await renderRouteApp(page,activation.api);
  if(ids.includes('app.home')){
-  await page.getByTestId('navigate-tools').click();
-  await routeExpectations['app.tools'](page);
+  await page.getByTestId('navigate-runs').click();
+  await routeExpectations['app.runs'](page);
  }
  for(const [index,id] of ids.entries()){
   const {label}=catalog.nodes.find(node=>node.id===id);
@@ -180,14 +179,13 @@ export async function customFsmRouteCases({check}){
  await check('experience-custom-fsm-fixed-actions-and-placement-routes',async page=>{
   const profile=await currentCatalogFixture(),catalog=profile.read().catalog;
   const defaultControls=catalog.buttons.map(control=>({id:control.id,placement:control.placement,target:`user.audit-override.${control.id}`,label:`修改后的 ${control.id}`}));
-  for(const placement of ['sidebar','rail'])for(const id of ['home','runs','tools','compute-resources','search','history','settings'])
+  for(const placement of ['sidebar','rail'])for(const id of ['home','runs','compute-resources','settings'])
    assert(defaultControls.some(control=>control.id===`builtin.${placement}.${id}`));
   edit(profile,[...defaultControls.flatMap(control=>[
    {kind:'put-node',node:{id:control.target,label:control.label}},
    {kind:'put-button',button:{id:control.id,label:control.label,placement:control.placement,action:{kind:'navigate',target:control.target}}},
-  ]),...['new-conversation','new-computation'].map(id=>({
-   kind:'put-button',button:{id:`user.audit.${id}`,label:id==='new-conversation'?'核对普通对话':'核对规划对话',placement:'workspace-header',action:{kind:'action',id}},
-  }))]);
+  ]),{kind:'put-button',button:{id:'user.audit.new-conversation',label:'核对普通对话',placement:'workspace-header',action:{kind:'action',id:'new-conversation'}}}]);
+  assert(!catalog.actions.some(action=>action.id==='new-computation'));
   const activation=holdActivation(profile);
   await renderRouteApp(page,activation.api);
   const nav=page.getByTestId('toggle-navigation');
@@ -224,22 +222,20 @@ export async function customFsmRouteCases({check}){
   await recovery.getByRole('button',{name:'关闭',exact:true}).click();
   await page.evaluate(()=>{window.__routeAudit.holdConversations=true;});
   const planning=page.getByTestId('agent-planning-mode'),input=page.locator('.composer textarea');
-  for(const [action,label,expected] of [['new-conversation','新对话',false],['new-computation','新建计算',true]]){
-   const id=`user.audit.${action}`,release=activation.next('button',id);
-   const control=page.getByTestId('custom-fsm-workspace-header').getByTestId(`custom-fsm-button-${id}`);
-   await readyControl(page,control);
-   await observe(page,'app.customControl','chat.select.new',label,async()=>{
-    release();
-    await page.waitForFunction(()=>typeof window.__routeAudit.finishConversation==='function');
-    await page.getByTestId('agent-history-state').filter({hasText:'正在读取所选会话…'}).waitFor();
-   },`顶部自定义按钮进入${label}的普通选择流程并等待保存回执。`);
-   await page.evaluate(()=>window.__routeAudit.finishConversation());
-   await page.getByTestId('agent-history-state').waitFor({state:'detached'});
-   await page.waitForFunction(expected=>document.querySelector('[data-testid=agent-planning-mode]')?.checked===expected,expected);
-   assert.equal(await planning.isChecked(),expected);
-   await input.fill(expected?'未发送的计算规划草稿':'未发送的普通会话草稿');
-   assert.match(await input.inputValue(),/未发送/);
-  }
+  const id='user.audit.new-conversation',release=activation.next('button',id);
+  const control=page.getByTestId('custom-fsm-workspace-header').getByTestId(`custom-fsm-button-${id}`);
+  await readyControl(page,control);
+  await observe(page,'app.customControl','chat.select.new','新对话',async()=>{
+   release();
+   await page.waitForFunction(()=>typeof window.__routeAudit.finishConversation==='function');
+   await page.getByTestId('agent-history-state').filter({hasText:'正在读取所选会话…'}).waitFor();
+  },'顶部自定义按钮进入普通对话选择流程并等待保存回执。');
+  await page.evaluate(()=>window.__routeAudit.finishConversation());
+  await page.getByTestId('agent-history-state').waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.querySelector('[data-testid=agent-planning-mode]')?.checked===false);
+  assert.equal(await planning.isChecked(),false);
+  await input.fill('未发送的普通会话草稿');
+  assert.match(await input.inputValue(),/未发送/);
   assert.equal(await page.evaluate(()=>window.__test.calls.some(call=>call.method==='agent.rpc'&&call.data?.method==='turn/start')),false);
  });
 
@@ -288,19 +284,20 @@ export async function customFsmRouteCases({check}){
   const profile=await currentCatalogFixture();
   edit(profile,[{kind:'put-node',node:{id:returnId,label:returnLabel}},
    ...['ops.chooser','app.settings'].map(id=>({kind:'put-edge',edge:{id:outboundId(id),from:id,to:returnId,label:outboundLabel}})),
-   ...['app.tools','ops.chooser','app.settings'].map(id=>({kind:'put-button',button:{id:inboundId(id),label:`挂接 ${id}`,placement:'workspace-header',action:{kind:'navigate',target:id}}})),
+   ...['app.home','ops.chooser','app.settings'].map(id=>({kind:'put-button',button:{id:inboundId(id),label:`挂接 ${id}`,placement:'workspace-header',action:{kind:'navigate',target:id}}})),
   ]);
   const activation=holdActivation(profile);
   await renderRouteApp(page,activation.api);
-  const panel=page.getByTestId('toggle-bottom-panel');
-  if(await panel.getAttribute('aria-expanded')==='false')await panel.click();
-  await page.getByRole('button',{name:'打开源码',exact:true}).click();
+  await page.locator('nav:visible').getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByTestId('settings-search-commands').click();
+  const commands=dialog(page,'搜索与命令');await commands.getByRole('textbox').fill('打开源码');
+  await commands.getByRole('button',{name:'打开源码',exact:true}).click();
   const editor=page.locator('.monaco-editor textarea.inputarea');
   await editor.waitFor({timeout:30000});
   await editor.press('End');
   await page.keyboard.type(' dirty');
   await page.locator('.editor-path').getByText('未保存',{exact:true}).waitFor();
-  const toolsButton=button(page,inboundId('app.tools'));
+  const toolsButton=button(page,inboundId('app.home'));
   const confirm=dialog(page,'离开编辑器');
   await toolsButton.click();
   await confirm.getByTestId('confirm-editor-replace').waitFor();
@@ -309,7 +306,7 @@ export async function customFsmRouteCases({check}){
   assert.match(await page.locator('.monaco-editor .view-lines').innerText(),/custom\s+audit\s+original\s+dirty/);
   await toolsButton.click();
   await confirm.getByTestId('confirm-editor-replace').click();
-  await routeExpectations['app.tools'](page);
+  await routeExpectations['app.home'](page);
 
   const settingsButton=button(page,inboundId('app.settings'));
   const releaseBackground=activation.next('button',inboundId('app.settings'));

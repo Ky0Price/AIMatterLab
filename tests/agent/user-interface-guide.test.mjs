@@ -103,6 +103,28 @@ test('multiple current transitions for one diagnostic remain addressable by thei
  assert.deepEqual(result.results.map(row => row.action.canvas_anchor), anchors);
 });
 
+const movedOperations = {
+ 'chat.send-new-workflow': [['chat.composer.draft', '发送明确的新流程请求']],
+ 'editor.open-source': [['app.commands', '打开源码']],
+ 'chat.restore-worker': [['chat.options.open', '恢复原作业服务']],
+ 'run.command-local-record': [['app.commands', '匹配的本地运行']],
+ 'terminal.attach': [['term.shared.empty', '选择底部终端标签']],
+};
+
+test('changed workbench operations resolve under their original IDs at their current entry points', () => {
+ for (const [operation_id, entries] of Object.entries(movedOperations)) {
+  const result = lookup({operation_id: `${manifest.appVersion}@${operation_id}`, limit: 6});
+  assert.equal(result.status, 'passed', operation_id);
+  assert.equal(result.lookup.version_status, 'current', operation_id);
+  for (const [from, label] of entries) assert(result.results.some(({state, action}) => state.id === from &&
+   action.label === label && action.operation_id === operation_id && action.canvas_anchor === source.canvas + '#edge/' + action.id &&
+   action.cases.some(({when, outcome}) => when && outcome)), operation_id);
+ }
+ for (const id of ['compute.profile-save-wsl', 'compute.profile-connect-wsl', 'compute.profile-import-ssh']) {
+  assert.equal(lookup({operation_id:`0.3.6@${id}`}).status, 'no_match', id);
+ }
+});
+
 test('lookup is bounded and accepts only text, a reference and a result limit', () => {
  const result = lookup({query: '工作流 作业 状态', limit: 6});
  assert.equal(result.status, 'passed');
@@ -135,6 +157,12 @@ test('each ordinary provider reaches the desktop-owned readonly lookup without a
   const value = await readReply(await request(connection, 'tools/call', {name: definition.name, arguments: {operation_id: 'chat.send'}}));
   assert.equal(value.results[0].action.operation_id, 'chat.send');
   assert.deepEqual(value.source, source);
+  const moved = await readReply(await request(connection, 'tools/call', {name: definition.name,
+   arguments: {query: `打开源码失败 [${manifest.appVersion}@editor.open-source]`},
+  }));
+  assert.equal(moved.status, 'passed');
+  assert(moved.results.some(({state, action}) => state.id === 'app.commands' && action.label === '打开源码' &&
+   action.operation_id === 'editor.open-source' && action.canvas_anchor === source.canvas + '#edge/' + action.id));
   const operation_id = 'compute.workspace-preview';
   const operation_reference = manifest.appVersion + '@' + operation_id;
   const diagnostic = await readReply(await request(connection, 'tools/call', {name: definition.name,

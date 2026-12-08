@@ -16,7 +16,7 @@
   "chat.connect": {"from":"chat.provider.disconnected","kind":"action","button":"连接服务商","to":"chat.provider.disconnected"},
   "chat.connect-worker": [
     {"from":"app.shell","kind":"nav","button":"连接计算资源","to":"ops.chooser"},
-    {"from":"app.home","kind":"nav","button":"连接计算资源","to":"ops.chooser"},
+    {"from":"app.home","kind":"nav","button":"连接集群","to":"ops.chooser"},
     {"from":"app.commands","kind":"nav","button":"连接计算资源…","to":"ops.chooser"},
     {"from":"ops.resources","kind":"nav","button":"添加或配置连接","to":"ops.chooser"},
     {"from":"ops.environments","kind":"nav","button":"管理集群连接","to":"ops.chooser"},
@@ -53,32 +53,25 @@
   "chat.queue-stop": {"from":"chat.queue.waiting","kind":"action","button":"停止","to":"chat.queue.waiting"},
   "chat.reconnect": {"from":"chat.provider.disconnected","kind":"action","button":"重新连接服务商","to":"chat.provider.disconnected"},
   "chat.repair-tools": {"from":"chat.provider.disconnected","kind":"action","button":"修复工具连接","to":"chat.provider.disconnected"},
-  "chat.restore-worker": {"from":"chat.options.open","kind":"action","button":"恢复原作业服务","to":"ops.resources"},
+  "chat.restore-worker": [
+    {"from":"chat.options.open","kind":"action","button":"恢复原作业服务","to":"ops.chooser.service"},
+    {"from":"chat.options.open","kind":"action","button":"恢复原作业服务","to":"term.main"},
+    {"from":"chat.options.open","kind":"action","button":"恢复原作业服务","to":"chat.options.open"}
+  ],
   "chat.retry-stop": {"from":"chat.turn.stopping","kind":"action","button":"再次停止","to":"chat.turn.stopping"},
   "chat.send": {"from":"chat.composer.draft","kind":"action","button":"发送／Enter","to":"chat.turn.preparing"},
-  "chat.send-new-workflow": {"from":"chat.options.newWorkflow","kind":"action","button":"发送下一条","to":"chat.turn.preparing"},
+  "chat.send-new-workflow": {"from":"chat.composer.draft","kind":"action","button":"发送明确的新流程请求","to":"chat.turn.preparing"},
   "chat.stop": {"from":"chat.turn.running","kind":"action","button":"停止","to":"chat.turn.stopping"},
   "chat.stop-preparing": {"from":"chat.turn.preparing","kind":"action","button":"停止／确认提交中","to":"chat.turn.stopping"},
   "chat.stop-question": {"from":"chat.question.input","kind":"action","button":"停止","to":"chat.turn.stopping"},
-  "compute.bind-draft": [
-    {"from":"work.task","kind":"nav","button":"重新连接 / 连接并关联此草稿","to":"ops.wsl"},
-    {"from":"work.task","kind":"action","button":"重新连接 / 连接并关联此草稿","to":"work.task"}
-  ],
   "compute.check-desktop-update": [
     {"from":"app.runs","kind":"action","button":"检查本地桌面更新","to":"app.updates"},
     {"from":"ops.chooser.service","kind":"action","button":"检查本地桌面更新","to":"ops.chooser.service"},
     {"from":"term.ssh.hosted","kind":"action","button":"检查本地桌面更新","to":"term.ssh.hosted"}
   ],
-  "compute.connect-wsl": {"from":"ops.wsl","kind":"action","button":"确认并连接","to":"ops.wsl.connecting"},
-  "compute.console-attach-local": {"from":"ops.resources.detail","kind":"action","button":"连接现有服务","to":"ops.resources.pending"},
-  "compute.console-connect-ssh": {"from":"ops.resources.detail","kind":"nav","button":"连接 SSH／恢复 SSH 连接","to":"term.main"},
-  "compute.console-detach-foreground": {"from":"ops.resources","kind":"action","button":"断开服务连接","to":"ops.resources.confirm"},
-  "compute.console-detach-local": {"from":"ops.resources.detail","kind":"action","button":"断开服务连接","to":"ops.resources.confirm"},
+  "compute.console-connect-ssh": {"from":"ops.resources.detail","kind":"nav","button":"连接 SSH","to":"term.main"},
   "compute.console-disconnect-ssh": {"from":"ops.resources.detail","kind":"action","button":"断开主连接","to":"ops.resources.confirm"},
-  "compute.console-open-terminal": [
-    {"from":"ops.resources","kind":"nav","button":"打开原终端","to":"term.main"},
-    {"from":"ops.resources.detail","kind":"nav","button":"打开原终端","to":"term.main"}
-  ],
+  "compute.console-open-terminal": {"from":"ops.resources","kind":"nav","button":"打开原终端","to":"term.main"},
   "compute.console-prepare-service": [
     {"from":"ops.resources.detail","kind":"action","button":"准备作业服务","to":"ops.resources.pending"},
     {"from":"term.ssh.hosted","kind":"action","button":"准备作业服务","to":"term.ssh.hosted"},
@@ -90,7 +83,7 @@
   "compute.console-release": {"from":"ops.resources.detail","kind":"action","button":"释放","to":"ops.resources.confirm"},
   "compute.console-retry": {"from":"ops.resources","kind":"action","button":"重试读取状态","to":"ops.resources"},
   "compute.console-use-workflow": {"from":"ops.resources.detail","kind":"action","button":"用于当前流程","to":"ops.resources.pending"},
-  "compute.console-view-ssh": {"from":"ops.resources.detail","kind":"nav","button":"查看 SSH 连接／打开认证终端","to":"term.main"},
+  "compute.console-view-ssh": {"from":"ops.resources.detail","kind":"nav","button":"恢复 SSH 连接","to":"term.main"},
   "compute.managed-update-service": [
     {"from":"term.ssh.hosted","kind":"action","button":"更新此连接的作业服务","to":"term.ssh.hosted"},
     {"from":"term.ssh.hosted","kind":"action","button":"切换到本地随包的服务构建","to":"term.ssh.hosted"},
@@ -98,14 +91,15 @@
     {"from":"term.ssh.hosted","kind":"action","button":"强制升级","to":"term.ssh.hosted"},
     {"from":"term.ssh.hosted","kind":"auto","button":"未能核对托管任务","to":"term.ssh.hosted"}
   ],
-  "compute.profile-connect": {"from":"ops.chooser","kind":"action","button":"连接／恢复 SSH 连接／查看连接","to":"ops.chooser"},
-  "compute.profile-connect-wsl": {"from":"ops.chooser","kind":"action","button":"连接本地 WSL","to":"ops.wsl"},
+  "compute.profile-connect": [
+    {"from":"ops.chooser","kind":"action","button":"交互式登录／密钥自动登录／继续原连接／核对原连接／恢复 SSH 连接","to":"ops.chooser"},
+    {"from":"ops.chooser.service","kind":"action","button":"打开登录终端","to":"ops.chooser.service"},
+    {"from":"ops.chooser.service","kind":"nav","button":"打开登录终端","to":"term.main"}
+  ],
   "compute.profile-list": {"from":"ops.chooser","kind":"action","button":"打开／刷新连接列表／重试","to":"ops.chooser"},
   "compute.profile-remove": {"from":"ops.chooser.remove","kind":"action","button":"删除保存的连接","to":"ops.chooser.remove"},
   "compute.profile-save-and-login": {"from":"ops.chooser.sshEditor","kind":"action","button":"保存并登录","to":"ops.chooser.saving"},
   "compute.profile-save-ssh": {"from":"ops.chooser.sshEditor","kind":"action","button":"保存连接","to":"ops.chooser.saving"},
-  "compute.profile-save-wsl": {"from":"ops.chooser.wslEditor","kind":"action","button":"保存连接","to":"ops.chooser.saving"},
-  "compute.reread-wsl": {"from":"ops.wsl","kind":"action","button":"重新读取","to":"ops.wsl"},
   "compute.ssh-service-check": {"from":"ops.chooser.service","kind":"action","button":"检查作业服务","to":"ops.chooser.service"},
   "compute.ssh-service-disconnect": [
     {"from":"ops.chooser.service","kind":"action","button":"断开作业服务通道","to":"ops.chooser.service"},
@@ -126,7 +120,6 @@
     {"from":"ops.chooser.service","kind":"action","button":"强制升级","to":"ops.chooser.service"},
     {"from":"ops.chooser.service","kind":"auto","button":"未能核对托管任务","to":"ops.chooser.service"}
   ],
-  "compute.update-wsl": {"from":"ops.wsl.connecting","kind":"action","button":"按原来源更新作业服务","to":"ops.wsl.connecting"},
   "compute.workspace-confirm": [
     {"from":"term.workspace.confirming","kind":"auto","button":"旧服务迁移仍待核对","to":"term.workspace.review"},
     {"from":"term.workspace.review","kind":"action","button":"确认并交接","to":"term.workspace.confirming"},
@@ -215,7 +208,7 @@
     {"from":"work.deploy","kind":"action","button":"仅保存运行设置","to":"work.deploy"},
     {"from":"work.deploy","kind":"action","button":"保存并返回流程图","to":"work.roadmap_exec"}
   ],
-  "editor.open-source": {"from":"work.editor","kind":"action","button":"打开源码","to":"work.editor"},
+  "editor.open-source": {"from":"app.commands","kind":"action","button":"打开源码","to":"work.editor"},
   "editor.save-project-input": {"from":"work.editor","kind":"action","button":"保存到项目输入","to":"work.editor"},
   "editor.save-windows": {"from":"work.editor","kind":"action","button":"另存到 Windows","to":"work.editor"},
   "environment.save-json": {"from":"ops.environments.json","kind":"action","button":"保存环境","to":"ops.environments.json"},
@@ -232,15 +225,20 @@
     {"from":"ops.clusterRun.pending","kind":"auto","button":"确认本次提交未发出","to":"ops.clusterRun"}
   ],
   "run.command-cluster-record": {"from":"app.commands","kind":"nav","button":"匹配的集群运行","to":"ops.clusterRun"},
-  "run.command-local-record": {"from":"app.commands","kind":"nav","button":"匹配的本地运行","to":"work.run"},
-  "run.create-native-draft": {"from":"app.raw","kind":"action","button":"创建输入快照与草稿","to":"work.review"},
-  "run.open-cluster-record": {"from":"app.runs","kind":"nav","button":"集群运行条目","to":"ops.clusterRun"},
+  "run.command-local-record": [
+    {"from":"app.commands","kind":"nav","button":"匹配的本地运行","to":"work.run"},
+    {"from":"app.commands","kind":"nav","button":"匹配的本地运行","to":"work.review"}
+  ],
+  "run.open-cluster-record": [
+    {"from":"app.runs","kind":"nav","button":"集群运行条目","to":"ops.clusterRun"},
+    {"from":"app.home","kind":"nav","button":"最近集群作业行","to":"ops.clusterRun"}
+  ],
   "run.open-local-record": [
     {"from":"app.runs","kind":"nav","button":"本地运行条目","to":"work.run"},
-    {"from":"app.runs","kind":"nav","button":"本地运行条目","to":"work.review"}
+    {"from":"app.runs","kind":"nav","button":"本地运行条目","to":"work.review"},
+    {"from":"app.home","kind":"nav","button":"最近本地作业行","to":"work.run"},
+    {"from":"app.home","kind":"nav","button":"最近本地草稿行","to":"work.review"}
   ],
-  "run.queue-cluster-record": {"from":"app.queue","kind":"nav","button":"作业行（集群）","to":"ops.clusterRun"},
-  "run.queue-local-record": {"from":"app.queue","kind":"nav","button":"作业行（本地）","to":"work.run"},
   "run.reconcile-stop": {"from":"work.run","kind":"action","button":"核对停止状态","to":"work.run"},
   "run.refresh-artifacts": [
     {"from":"work.run_files","kind":"action","button":"刷新产物列表","to":"work.run_files"},
@@ -259,16 +257,26 @@
     {"from":"app.settings","kind":"action","button":"保存设置","to":"app.settings"},
     {"from":"app.customSettings","kind":"action","button":"保存设置","to":"app.customSettings"}
   ],
-  "terminal.attach": {"from":"term.shared.empty","kind":"action","button":"选择已有会话","to":"term.shared.empty"},
-  "terminal.close": {"from":"term.shared.human","kind":"action","button":"关闭当前 SSH 终端／结束此 SSH 会话／关闭终端","to":"term.shared.ending"},
-  "terminal.close-agent": {"from":"term.shared.agent","kind":"action","button":"关闭当前 SSH 终端／结束此 SSH 会话／关闭终端","to":"term.shared.ending"},
+  "terminal.attach": [
+    {"from":"term.shared.empty","kind":"action","button":"选择底部终端标签","to":"term.shared.empty"},
+    {"from":"term.shared.human","kind":"action","button":"选择底部终端标签","to":"term.shared.empty"},
+    {"from":"term.shared.agent","kind":"action","button":"选择底部终端标签","to":"term.shared.empty"},
+    {"from":"term.shared.ending","kind":"auto","button":"显示关闭后的相邻标签","to":"term.shared.empty"},
+    {"from":"term.shared.serviceObserved","kind":"action","button":"选择底部终端标签","to":"term.shared.empty"},
+    {"from":"term.ssh.listing","kind":"action","button":"选择底部终端标签","to":"term.shared.empty"},
+    {"from":"term.ssh.auth","kind":"action","button":"选择底部终端标签","to":"term.shared.empty"},
+    {"from":"term.ssh.shell","kind":"action","button":"选择底部终端标签","to":"term.shared.empty"},
+    {"from":"term.ssh.closingConfirm","kind":"auto","button":"显示关闭后的相邻标签","to":"term.shared.empty"},
+    {"from":"term.ssh.issue","kind":"action","button":"选择底部终端标签","to":"term.shared.empty"},
+    {"from":"term.ssh.hosted","kind":"action","button":"选择底部终端标签","to":"term.shared.empty"}
+  ],
+  "terminal.close": {"from":"term.shared.human","kind":"action","button":"关闭当前 SSH 终端","to":"term.shared.ending"},
+  "terminal.close-agent": {"from":"term.shared.agent","kind":"action","button":"关闭当前 SSH 终端","to":"term.shared.ending"},
   "terminal.close-service": {"from":"term.shared.serviceObserved","kind":"action","button":"结束此 SSH 会话","to":"term.shared.ending"},
-  "terminal.close-unavailable": {"from":"term.shared.empty","kind":"action","button":"结束此 SSH 会话／关闭终端","to":"term.shared.ending"},
+  "terminal.close-unavailable": {"from":"term.shared.empty","kind":"action","button":"关闭当前 SSH 终端","to":"term.shared.ending"},
   "terminal.handoff": {"from":"term.shared.human","kind":"action","button":"交给 Agent／登录完成，交给 Agent","to":"term.shared.ownership"},
   "terminal.handoff-plain": {"from":"term.shared.human","kind":"action","button":"登录完成，交给 Agent","to":"term.shared.ownership"},
-  "terminal.open-local": {"from":"term.shared.empty","kind":"action","button":"打开本地交互终端","to":"term.shared.empty"},
-  "terminal.open-local-from-queue": {"from":"term.hidden","kind":"action","button":"本地终端","to":"term.shared.empty"},
-  "terminal.open-replacement": {"from":"term.shared.empty","kind":"action","button":"保留原会话，另开新连接／另开新终端","to":"term.shared.empty"},
+  "terminal.open-replacement": {"from":"term.shared.empty","kind":"action","button":"保留原会话，另开新连接","to":"term.shared.empty"},
   "terminal.recheck-service": {"from":"term.shared.serviceObserved","kind":"action","button":"重新核对状态","to":"term.shared.serviceObserved"},
   "terminal.refresh-list": {"from":"term.shared.empty","kind":"action","button":"刷新会话列表","to":"term.shared.empty"},
   "terminal.ssh-confirm-login": {"from":"term.ssh.auth","kind":"action","button":"登录完成，交由 AIMatterLab 管理","to":"term.ssh.auth"},
@@ -283,7 +291,7 @@
     {"from":"term.workspace.publishing","kind":"auto","button":"发布前置状态待核对","to":"term.workspace.review"}
   ],
   "terminal.ssh-relogin": {"from":"term.ssh.closingConfirm","kind":"action","button":"重新登录","to":"term.ssh.listing"},
-  "terminal.ssh-retry": {"from":"term.ssh.issue","kind":"action","button":"刷新／重试／重新登录","to":"term.ssh.listing"},
+  "terminal.ssh-retry": {"from":"term.ssh.issue","kind":"action","button":"重试／重新登录","to":"term.ssh.listing"},
   "terminal.take-over": {"from":"term.shared.agent","kind":"action","button":"我来操作","to":"term.shared.ownership"},
   "terminal.write-input": {"from":"term.shared.human","kind":"input","button":"终端键盘输入","to":"term.shared.human"},
   "workbench.layout-chat": {"from":"app.layout","kind":"nav","button":"对话优先","to":"app.shell"},

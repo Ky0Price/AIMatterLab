@@ -29,18 +29,14 @@ async function mountAuth(page,route){
    if(method==='ssh.auth.finish')return route==='restore'?hold('finish',()=>({closed:true})):{closed:true};
    if(method==='ssh.auth.closed')return {};
    if(method==='ssh.tunnel.plan')return hold('forward',()=>{throw Error('Fixture forward claim expired');});
-   if(method==='compute.connection.plan')return hold('workerPlan',()=>({
-    planId:'original-bound-worker',scope:'task',ownerName:'Original workflow',phase:'review',status:'review',locked:true,connection:'disconnected',
-    target:{distribution:'Original Ubuntu',root:'/fixture/original-worker',port:8844},distributions:['Original Ubuntu'],
-   }));
-   if(method==='compute.connection.cancel')return {};
+   if(method==='compute.profiles.list')return hold('profiles',()=>({profiles:[],defaults:{ssh_client:'ssh.exe'}}));
    return previous(method,data);
   });
   const {default:Auth}=await import('/frontend/features/cluster/SshConnectionGuide.tsx');
-  const {default:Worker}=await import('/frontend/features/compute/ComputeConnectionGuide.tsx');
+  const {default:Chooser}=await import('/frontend/features/compute/ComputeConnectionChooser.tsx');
   function OriginalFlow(){
    const [view,setView]=window.React.useState('auth');
-   if(view==='worker')return window.React.createElement(Worker,{taskId:request.owner.taskId,onClose:()=>setView('closed')});
+   if(view==='worker')return window.React.createElement(Chooser,{onSsh:()=>{},onManageSsh:()=>{},onClose:()=>setView('closed')});
    if(view==='auth')return window.React.createElement(Auth,{request,onClose:()=>setView('closed'),onWorkerUpdate:()=>setView('worker')});
    return null;
   }
@@ -66,16 +62,14 @@ export async function faultOpsAuth({check,edge}){
    await finish(page,'plan');await owned();
    if(route==='restore'){
     await guide.getByText(/当前作业服务与此流程原来源不同/).waitFor();
-    await edge(page,'c-9f913f05ce06e1823f',async()=>{
+    // This fixture verifies private-pane release before returning to SSH resource selection.
      await button(guide,'恢复此流程的连接').click();await gate(page,'finish');
-     assert.equal((await calls(page,'compute.connection.plan')).length,0);
-     await finish(page,'finish');await guide.waitFor({state:'detached'});await gate(page,'workerPlan');
-     await page.getByTestId('compute-connection-guide').getByText('正在读取连接配置…',{exact:true}).waitFor();
-    });
-    assert.deepEqual((await calls(page,'ssh.auth.finish')).map(row=>row.data),[{paneId:'owned-private',paneEpoch:8,retain:false}]);
-    assert.deepEqual((await calls(page,'compute.connection.plan')).map(row=>row.data),[{taskId:'original-task'}]);
-    await finish(page,'workerPlan');await page.getByTestId('compute-connection-guide').getByRole('region',{name:'连接摘要'}).getByText('Original Ubuntu',{exact:true}).waitFor();
-   }else{
+     assert.equal((await calls(page,'compute.profiles.list')).length,0);
+     await finish(page,'finish');await guide.waitFor({state:'detached'});await gate(page,'profiles');
+     await finish(page,'profiles');await page.getByTestId('compute-resource-manager').waitFor();
+     assert.deepEqual((await calls(page,'ssh.auth.finish')).map(row=>row.data),[{paneId:'owned-private',paneEpoch:8,retain:false}]);
+     assert.equal((await calls(page,'compute.connection.connect')).length,0);
+    }else{
     await button(guide,'核对完成，开始认证').click();await gate(page,'start');
     await button(guide,'处理中…').waitFor();
     if(route==='start-failed'){

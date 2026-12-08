@@ -77,7 +77,7 @@ export async function faultOpsCluster({check,edge}){
    await restore.click();await gate(page,'profile');
    await panel.getByText('正在读取连接配置…',{exact:true}).waitFor();
   });
-  await edge(page,'c-4f274eede60023e4a4',async()=>{
+  await edge(page,'c-c30a49eac68cf95281',async()=>{
    await finish(page,'profile');await page.getByTestId('cluster-fixture-diagnostic').getByText('Original profile could not be restored',{exact:true}).waitFor();
    assert.equal(await name.inputValue(),'Retained unsaved label');
   });
@@ -120,12 +120,7 @@ export async function faultOpsCluster({check,edge}){
   });
   assert.deepEqual(await workerCalls(page,'POST','/api/cluster/probe'),[{cluster_id:'original-cluster'}]);
   assert((await workerCalls(page,'GET','/api/clusters')).length>=2);
-  await tab(panel,'提交 Skill');
-  await edge(page,'c-51bf47807daa8c1dae',async()=>{
-   await button(panel,'查看注册的 SKILL.md').click();await gate(page,'skill');await finish(page,'skill');
-   await panel.getByText(/Published original cluster skill/).waitFor();
-  });
-  assert.deepEqual(await workerCalls(page,'POST','/api/cluster/skill'),[{project_id:'pinned-project',cluster_id:'original-cluster'}]);
+  // Skill reads require a conversation; the separate selected-conversation case covers that entry.
   assert.equal((await workerCalls(page,'POST','/api/clusters')).length,0);
  });
 
@@ -200,40 +195,40 @@ export async function faultOpsCluster({check,edge}){
   assert.equal((await workerCalls(page,'POST','/api/cluster/submit')).length,0);
  });
 
- await check('fault-ops-cluster-offline-opens-connection-plan-alone',async page=>{
+ await check('fault-ops-cluster-offline-opens-ssh-chooser-alone',async page=>{
   await page.evaluate(async()=>{
    const {installResourceFixture}=await import('/scripts/fsm/fault-ops-support.mjs');
+   const profile={id:'offline-cluster-ssh',version:2,kind:'ssh',name:'Saved cluster SSH',host:'fixture.invalid',username:'owner',port:22,ssh_client:'ssh.exe',mode:'interactive'};
    installResourceFixture({},({method,hold,data,previous})=>{
     if(method==='worker.status'||method==='worker.restore')return {status:'disconnected',checkedAt:5};
-    if(method==='compute.connection.plan')return hold('workerPlan',()=>({planId:'standalone-local',status:'review',phase:'review',scope:'new-global',
-     distributions:['Fixture Ubuntu'],target:{distribution:'Fixture Ubuntu',root:'/fixture/new-local',port:8862},connection:'disconnected'}));
-    if(method==='compute.connection.cancel')return {};
+    if(method==='compute.resource.status')return {schemaVersion:2,selectionId:null,kind:null,status:'none'};
+    if(method==='compute.profiles.list')return hold('profiles',()=>({profiles:[profile]}));
     return previous(method,data);
    });
    localStorage.setItem('studio.section','ssh');localStorage.setItem('studio.agent','false');
    await window.renderTest('App');
   });
-  const panel=page.getByTestId('cluster-settings');
-  await button(panel,'连接 WSL 作业服务').waitFor();
-  await edge(page,'c-03135a4a93626e666b',async()=>{
-   await button(panel,'连接 WSL 作业服务').click();await gate(page,'workerPlan');
-   await page.getByTestId('compute-connection-guide').getByText('正在读取连接配置…',{exact:true}).waitFor();
+  const panel=page.getByTestId('cluster-settings'),chooser=page.getByTestId('compute-resource-manager');
+  const connect=button(panel,'连接计算资源');
+  await connect.waitFor();
+  await edge(page,'c-ee5b3324a3bb8a76f5',async()=>{
+   await connect.click();await gate(page,'profiles');
+   await finish(page,'profiles');await chooser.locator('[data-profile-id="offline-cluster-ssh"][data-profile-version="2"]').getByText('Saved cluster SSH',{exact:true}).waitFor();
   });
-  assert.deepEqual((await calls(page,'compute.connection.plan')).map(row=>row.data),[{}]);
-  assert.equal((await calls(page,'compute.connection.connect')).length,0);
-  await finish(page,'workerPlan');
+  assert.equal((await calls(page,'compute.profiles.list')).length,1);
+  for(const method of ['compute.profiles.read','worker.connect','compute.connection.plan','compute.connection.connect','compute.sshConnection.open','compute.sshService.connect'])assert.equal((await calls(page,method)).length,0,method);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('studio.section')),'ssh');
  });
 
- for(const transport of ['wsl','ssh'])await check('fault-ops-cluster-run-original-source-'+transport,async page=>{
+ await check('fault-ops-cluster-run-original-source-ssh',async page=>{
   await page.clock.install();
-  await page.evaluate(async transport=>{
+  await page.evaluate(async()=>{
    const {installResourceFixture}=await import('/scripts/fsm/fault-ops-support.mjs');
    const chat={id:'codex:original-job-chat',provider:'codex',threadId:'original-job-chat',name:'Original bound conversation',projectId:'project',taskId:'bound-cluster-flow'};
-   const source={kind:'ssh',version:2,profileId:'bound-ssh',profileVersion:6,hostIdentity:{hostname:'original',uid:1001,machineId:'fixture-machine'},
+   const workerBinding={kind:'ssh',version:2,profileId:'bound-ssh',profileVersion:6,hostIdentity:{hostname:'original',uid:1001,machineId:'fixture-machine'},
     root:'/fixture/remote',runtime:'/fixture/remote/runtime',runtimeId:'original-runtime'};
-   const profile={id:source.profileId,version:source.profileVersion,kind:'ssh',name:'Original saved cluster service',host:'fixture.invalid',username:'owner',port:22,ssh_client:'/usr/bin/ssh',mode:'interactive'};
-   const workerBinding=transport==='ssh'?source:{kind:'wsl',distribution:'Original Ubuntu',root:'/fixture/old-worker',port:8879};
-   const task={id:chat.taskId,title:'Owned cluster workflow',provider:chat.provider,threadId:chat.threadId,projectId:'project',parameters:{},steps:[],
+   const profile={id:workerBinding.profileId,version:workerBinding.profileVersion,kind:'ssh',name:'Original saved cluster service',host:'fixture.invalid',username:'owner',port:22,ssh_client:'ssh.exe',mode:'interactive'};
+   const task={id:chat.taskId,name:'Owned cluster workflow',provider:chat.provider,threadId:chat.threadId,projectId:'project',parameters:{},steps:[],
     artifacts:[{kind:'cluster-run',id:'persisted-cluster-run'}],deployment:{workerBinding}};
    Object.assign(window.__test,{conversation:chat,task});
    const run={...window.__test.run,id:'persisted-cluster-run',name:'Original cluster run',kind:'cluster-run',project_id:'project',cluster:{scheduler:'slurm'},cluster_id:'original-cluster',status:'running',job_id:'302',resources:{cpus:1},snapshots:[],script:'# Fixture only',scientific_validation:{status:'not_run'}};
@@ -242,66 +237,70 @@ export async function faultOpsCluster({check,edge}){
     if(method==='conversation.list')return [chat];
     if(method==='conversation.select'||method==='conversation.remember')return chat;
     if(method==='task.list')return [task];
-    if(method==='worker.status'||method==='worker.restore')return {...data,status:fixture.offline?'disconnected':'connected',sourceId,serviceVersion:'current',checkedAt:5,taskId:task.id,conversationId:chat.id};
+    if(method==='worker.status'||method==='worker.restore')return {...data,status:fixture.offline?'disconnected':'connected',sourceId,sourceKind:'ssh',serviceVersion:'current',checkedAt:5,taskId:task.id,conversationId:chat.id};
+    if(method==='worker.request'&&fixture.offline)throw Error('Original worker disconnected');
     if(method==='worker.request'&&data.target==='/api/cluster-runs')return [run];
     if(method==='worker.request'&&data.target==='/api/cluster/observation')return fixture.holdRead?hold('observation',()=>{throw Error('needs_human_auth');}):run;
     if(method==='worker.request'&&data.target==='/api/cluster/status')return run;
-    if(method==='worker.request'&&fixture.offline)throw Error('Original worker disconnected');
     if(method==='compute.resource.status')return {schemaVersion:2,selectionId:null,kind:null,status:'none'};
-    if(method==='compute.managed.snapshot')return {resources:[],conversations:[],sources:[]};
     if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method))return {model:'fixture-model',thread:{id:chat.threadId,turns:[{items:[{id:'original-cluster-history',type:'agentMessage',text:'Original run follow-up history'}]}]}};
-    if(method==='compute.connection.plan')return hold('workerPlan',()=>({
-     planId:'retained-workflow-plan',scope:'task',ownerName:task.title,status:'review',phase:'review',locked:true,connection:'disconnected',intent:'existing',
-     distributions:[workerBinding.distribution],target:{distribution:workerBinding.distribution,root:workerBinding.root,port:workerBinding.port},
-    }));
-    if(method==='compute.connection.cancel')return {};
-    if(method==='compute.profiles.list')return {profiles:[profile],defaults:{ssh_client:'/usr/bin/ssh',port:8879,root:'/fixture/unused'}};
+    if(method==='ssh.auth.plan')return hold('privatePlan',()=>({paneId:'original-job-auth',paneEpoch:1,status:'review',authMode:'interactive',
+     origin:{kind:'original-run',runId:run.id,runName:run.name,projectId:run.project_id,clusterId:run.cluster_id,version:4}}));
+    if(method==='ssh.auth.finish'||method==='ssh.auth.closed')return {closed:true};
+    if(method==='compute.profiles.list')return {profiles:[profile,{...profile,id:'unrelated-ssh',version:9,name:'Unrelated SSH'}]};
     if(method==='compute.profiles.read')return hold('readProfile',()=>profile);
+    if(method==='compute.sshService.registration')return {profileId:profile.id,profileVersion:profile.version,status:'configured',registration:{root:workerBinding.root,runtime:workerBinding.runtime,workerJobFormat:'sqlite-v1'}};
     if(method==='compute.sshConnection.list')return {connections:[]};
     if(method==='compute.sshConnection.open')return hold('startSsh',()=>({
      connectionId:'owned-restore-master',profileId:profile.id,profileVersion:profile.version,loginRequestId:data.requestId,schemaVersion:2,
      status:'authenticating',authentication:'pending',capabilities:{multiplex:false,manualHandoff:true},terminalSessionIds:[],serviceIds:[],revision:1,
     }));
-    if(method==='compute.sshConnection.authRead')return {connectionId:'owned-restore-master',cursor:0,output:'',dropped:false};
     if(method==='sharedTerminal.list')return {sessions:[]};
     return previous(method,data);
    });
    Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'visible'});
    localStorage.setItem('studio.conversation',chat.id);localStorage.setItem('studio.section','home');localStorage.setItem('studio.agent','false');
    await window.renderTest('App');
-  },transport);
+  });
   await page.getByText('Original run follow-up history',{exact:true}).waitFor({state:'attached'});
   await page.locator('nav [data-testid="navigate-runs"]:visible').click();
   await page.locator('[data-job-key="cluster:persisted-cluster-run"] .job-record-open').click();
-  const review=page.getByTestId('cluster-review');
-  await review.getByRole('heading',{name:'Original cluster run',exact:true}).waitFor();
+  const review=page.getByTestId('cluster-review'),jobTitle=review.getByRole('heading',{name:'Original cluster run',exact:true});
+  await jobTitle.waitFor();
   await page.evaluate(()=>{window.__test.ops.holdRead=true;});
-  await page.clock.runFor(10_200);await gate(page,'observation');
-  await page.evaluate(()=>{window.__test.ops.offline=true;});
-  await page.clock.runFor(2_800);await finish(page,'observation');
-  const restore=page.getByRole('button',{name:'恢复原作业服务',exact:true});
-  await restore.waitFor();
-  await review.getByTestId('cluster-observation-status').and(review.locator('[data-stale="true"]')).waitFor();
-  const guide=page.getByTestId('compute-connection-guide'),chooser=page.getByTestId('compute-resource-manager');
-  if(transport==='wsl'){
-   await edge(page,'c-3de1a03001086aaa4f',async()=>{
-    await restore.click();await gate(page,'workerPlan');await guide.getByText('正在读取连接配置…',{exact:true}).waitFor();
-   });
-   assert.deepEqual((await calls(page,'compute.connection.plan')).map(row=>row.data),[{taskId:'bound-cluster-flow'}]);
-   await finish(page,'workerPlan');await guide.getByRole('region',{name:'连接摘要'}).getByText('Original Ubuntu',{exact:true}).waitFor();
-  }else{
-   await edge(page,'c-3c1f5d42d0291aa306',async()=>{
-    await restore.click();await chooser.locator('[data-profile-id="bound-ssh"][data-profile-version="6"]').waitFor();
-    await page.locator('#workspace-terminal').waitFor();
-   });
-   assert.equal((await calls(page,'compute.sshConnection.open')).length,0);
-   assert.equal((await calls(page,'compute.connection.plan')).length,0);
-   const original=chooser.locator('[data-profile-id="bound-ssh"][data-profile-version="6"]');
-   await original.locator('button[data-guide-target="saved-ssh"]').click();await gate(page,'readProfile');await finish(page,'readProfile');await gate(page,'startSsh');
-   const [start]=await calls(page,'compute.sshConnection.open');
-   assert.equal(start.data.profileId,'bound-ssh');assert.equal(start.data.profileVersion,6);
-   await finish(page,'startSsh');
-  }
+  await page.clock.runFor(10_200);await gate(page,'observation');await finish(page,'observation');
+  const stale=review.locator('[data-testid="cluster-observation-status"][data-stale="true"]');
+  await stale.waitFor();await jobTitle.waitFor();
+  const guide=page.getByTestId('ssh-connection-guide');
+  await edge(page,'c-36023bb661303e0aef',async()=>{
+   await button(review,'核对原作业连接').click();await gate(page,'privatePlan');
+   await guide.getByTestId('loading-feedback').getByText('核对已保存连接…',{exact:true}).waitFor();
+  });
+  assert.deepEqual((await calls(page,'ssh.auth.plan')).map(row=>row.data),[{
+   kind:'original-run',runId:'persisted-cluster-run',taskId:'bound-cluster-flow',owner:{provider:'codex',threadId:'original-job-chat',taskId:'bound-cluster-flow'},
+  }]);
+  await finish(page,'privatePlan');
+  await guide.getByTestId('ssh-original-run-scope').filter({hasText:/Original cluster run.*只读使用原连接快照.*v4/s}).waitFor();
+  await button(guide,'关闭').click();await guide.waitFor({state:'detached'});
+  assert.deepEqual((await calls(page,'ssh.auth.finish')).map(row=>row.data),[{paneId:'original-job-auth',paneEpoch:1,retain:false}]);
+  await page.evaluate(()=>{window.__test.ops.offline=true;});await page.clock.runFor(3_000);
+  await button(page,'恢复原作业服务').click();
+  const service=page.getByTestId('ssh-service-settings');
+  await service.getByText('Original saved cluster service · 作业服务设置',{exact:true}).waitFor();
+  await service.getByTestId('ssh-service-registration').getByText('已登记',{exact:true}).waitFor();
+  assert.equal(await service.getByTestId('ssh-service-connection').inputValue(),'');
+  assert.deepEqual((await calls(page,'compute.sshService.registration')).map(row=>row.data),[{profileId:'bound-ssh',profileVersion:6}]);
+  for(const method of ['ssh.auth.start','compute.sshConnection.open','compute.sshService.connect','compute.connection.plan','worker.connect'])assert.equal((await calls(page,method)).length,0,method);
+  await edge(page,'c-6ac157a4a62030a3bb',async()=>{
+   await service.getByTestId('ssh-service-login').click();await gate(page,'readProfile');await finish(page,'readProfile');await gate(page,'startSsh');
+   await page.locator('#workspace-terminal').waitFor();
+  });
+  assert.deepEqual((await calls(page,'compute.profiles.read')).map(row=>row.data),[{id:'bound-ssh',version:6}]);
+  const starts=await calls(page,'compute.sshConnection.open');
+  assert.equal(starts.length,1);assert.equal(starts[0].data.profileId,'bound-ssh');assert.equal(starts[0].data.profileVersion,6);
+  await finish(page,'startSsh');
+  await stale.waitFor();await jobTitle.waitFor();
+  assert.equal((await calls(page,'compute.sshService.connect')).length,0);
   assert.equal((await workerCalls(page,'POST','/api/cluster/submit')).length,0);
   assert.equal((await workerCalls(page,'POST','/api/cluster/cancel')).length,0);
   assert.equal(await page.evaluate(()=>localStorage.getItem('studio.section')),'cluster-run:persisted-cluster-run');

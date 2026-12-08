@@ -11,8 +11,9 @@ import {appVersion,canvasFile,guideFile,frontendModules,hash,operationFile,porta
 import {reviseCustomization} from './revise-customization.mjs';
 import {reviseShell} from './revise-shell.mjs';
 import {reviseTask} from './revise-task.mjs';
-import {reviseResources} from './revise-resources.mjs';
+import {pruneRetiredLocalCompute,reviseResources} from './revise-resources.mjs';
 import {reviseOriginalWorkerUpdate} from './revise-original-worker-update.mjs';
+import {reviseTerminalDock} from './revise-terminal-dock.mjs';
 import {projectUserInterfaceGuide,serializeUserInterfaceGuide} from './user-interface-guide.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
@@ -59,6 +60,10 @@ function remap(ref) {
   for(const [oldStart,oldCount,start,count] of hunks.get(file)||[]){
     if(n<oldStart || (!oldCount&&n===oldStart))break;
     if(oldCount&&n<oldStart+oldCount){
+      // Deleted controls have no checkout line (their whole component may be gone).
+      // The revision passes below remove retired variants; keep only the historical
+      // reference here instead of trying to open a file that no longer exists.
+      if(count===0)return baseline+'@'+ref;
       const original=oldLines(file)[n-1]?.trim();
       const matches=lines(file).slice(start-1,start-1+count).flatMap((s,i)=>s.trim()===original?[start+i]:[]);
       if(matches.length===1)return file+':'+matches[0];
@@ -82,6 +87,8 @@ reviseTask(graph);
 reviseResources(graph);
 reviseCustomization(graph);
 reviseOriginalWorkerUpdate(graph);
+reviseTerminalDock(graph);
+pruneRetiredLocalCompute(graph);
 // A renamed action can coincide with an existing edge. Retain all distinct
 // guards and source locations under the visible control.
 for(const s of graph.states){

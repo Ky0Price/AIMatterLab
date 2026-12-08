@@ -21,9 +21,6 @@ async function mountChooser(page,{initialEdit,service=false}={}){
    });
    if(method==='compute.profiles.save')return hold('save',()=>{throw Error('Original fixture save rejected');});
    if(method==='compute.profiles.remove')return hold('remove',()=>({id:data.id,version:data.expectedVersion+1,removed:true}));
-   if(method==='compute.connection.plan')return hold('wslPlan',()=>({planId:'known-wsl',scope:'saved-profile',profileName:wsl.name,status:'review',phase:'review',locked:true,
-    distributions:[wsl.distribution],target:{distribution:wsl.distribution,port:wsl.port,root:wsl.root},connection:'disconnected',intent:'existing'}));
-   if(method==='compute.connection.cancel')return {connection:'disconnected'};
    if(method==='compute.resource.status')return {schemaVersion:2,selectionId:null,kind:null,status:'none'};
    if(method==='worker.status'||method==='worker.restore')return {...data,status:'disconnected',checkedAt:1};
    if(method==='compute.sshService.registration')return hold('registration',()=>({profileId:ssh.id,profileVersion:ssh.version,status:'configured',registration:{root:'/fixture/worker',runtime:'/fixture/runtime',workerJobFormat:'sqlite-v1'}}));
@@ -61,79 +58,45 @@ export async function faultOpsChooser({check,edge}){
   await opener.waitFor();await opener.click();await gate(page,'list');await chooser.getByText('正在读取连接…',{exact:true}).waitFor();
   if(!sshOnly){
    await edge(page,'c-5baee0bbba628d9bc6',async()=>{await finish(page,'list','fail');await chooser.getByText('暂时无法读取连接列表。',{exact:true}).waitFor();});
-   await edge(page,'c-9cb0169d77f97fb2ec',async()=>{await button(chooser,'重试').click();await gate(page,'list');await chooser.getByText('正在读取连接…',{exact:true}).waitFor();});
+   await edge(page,'c-6829a8225acfe6f51b',async()=>{await button(chooser,'重试').click();await gate(page,'list');await chooser.getByText('正在读取连接…',{exact:true}).waitFor();});
   }
   await finish(page,'list');await current.waitFor();
-  assert.equal(await chooser.getByTestId('saved-compute-profile').and(chooser.locator('[data-profile-id="selected-wsl"]')).count(),sshOnly?0:1);
-  await edge(page,sshOnly?'c-28b85b61f2a08546c8':'c-4e3dce662a7662b2ad',async()=>{
+  assert.equal(await chooser.getByTestId('saved-compute-profile').and(chooser.locator('[data-profile-id="selected-wsl"]')).count(),0);
+  await edge(page,'c-d34b1a81bc3439682a',async()=>{
    await button(chooser,'刷新连接列表').click();await gate(page,'list');await chooser.getByText('正在读取连接…',{exact:true}).waitFor();
    assert.equal(await current.getAttribute('data-profile-version'),'3');
   });
   if(sshOnly){
-   await edge(page,'c-9728f5c546056ab738',async()=>{await finish(page,'list','fail');await chooser.getByTestId('compute-profile-refresh-warning').waitFor();await current.waitFor();});
+   await edge(page,'c-77a1bf8a77e355c83a',async()=>{await finish(page,'list','fail');await chooser.getByTestId('compute-profile-refresh-warning').waitFor();await current.waitFor();});
   }else{
    await finish(page,'list');await current.waitFor();
   }
-  await edge(page,sshOnly?'c-20068c8656edb1b952':'c-d3593c1ea602b65b6a',async()=>{
+  await edge(page,'c-2d6acab153f8d3c1d3',async()=>{
    await connect.click();await gate(page,'profile');assert.equal(await connect.isDisabled(),true);
   });
   const refusal=async()=>{await finish(page,'profile','fail');await chooser.locator('.compute-resource-error').getByText(/@compute\.profile-connect\]/).waitFor();await current.waitFor();};
-  if(sshOnly)await refusal();
-  else await edge(page,'c-26b279f22c0c8f9f81',refusal);
+  await edge(page,'c-1126fb6df4caa41af6',refusal);
   assert.deepEqual((await calls(page,'compute.profiles.read')).map(row=>row.data),[{id:'selected-ssh',version:3}]);
   assert.equal((await calls(page,'compute.sshConnection.open')).length,0);
-  await edge(page,sshOnly?'c-b162dbff274a9a2553':'c-57ea774b0a491b3bec',async()=>{
+  await edge(page,'c-57ea774b0a491b3bec',async()=>{
    await page.getByRole('dialog',{name:'连接计算资源',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
    await chooser.waitFor({state:'detached'});await opener.waitFor();assert.equal(await page.evaluate(()=>localStorage.getItem('studio.section')),'home');
   });
  });
 
- await check('fault-ops-chooser-wsl-reads-exact-saved-profile',async page=>{
-  await mountChooser(page);
-  await page.getByTestId('unified-compute-entry').click();await gate(page,'list');await finish(page,'list');
-  const row=page.locator('[data-profile-id="selected-wsl"][data-profile-version="6"]');
-  await button(row,'连接').click();await gate(page,'profile');
-  await edge(page,'c-723a7caef8dd27849e',async()=>{
-   await finish(page,'profile');await gate(page,'wslPlan');
-   await page.getByTestId('compute-connection-guide').getByText('正在读取连接配置…',{exact:true}).waitFor();
-  });
-  assert.deepEqual((await calls(page,'compute.profiles.read')).map(row=>row.data),[{id:'selected-wsl',version:6}]);
-  assert.deepEqual((await calls(page,'compute.connection.plan')).map(row=>row.data),[{profileId:'selected-wsl',profileVersion:6}]);
-  await finish(page,'wslPlan');await page.getByTestId('compute-connection-guide').getByText(/Selected saved WSL.*Original Ubuntu/).waitFor();
-  assert.equal((await calls(page,'compute.connection.connect')).length,0);
- });
-
- await check('fault-ops-chooser-wsl-edit-save-and-delete',async page=>{
+ await check('fault-ops-chooser-edit-save-and-delete',async page=>{
   page.setDefaultTimeout(12_000);
   await mountChooser(page);
   await page.getByTestId('unified-compute-entry').click();await gate(page,'list');await finish(page,'list');
   const chooser=page.getByTestId('compute-resource-manager'),form=chooser.getByTestId('compute-profile-editor');
   assert.equal(await chooser.getByTestId('compute-import-ssh').count(),0);
-  assert.equal((await calls(page,'ssh.existing')).length,0);
-  assert.equal((await calls(page,'ssh.import')).length,0);
-  await chooser.getByTestId('compute-choice-local').click();await gate(page,'inventory');await finish(page,'inventory','fail');
-  const distro=form.getByTestId('compute-profile-distribution'),name=form.getByTestId('compute-profile-name');
-  await distro.fill('My explicit distribution');
-  await edge(page,'c-3929a511d066eba9a3',async()=>{
-   await button(form,'重新检测').click();await gate(page,'inventory');await finish(page,'inventory',['Only discovered distribution']);
-   await form.locator('datalist option[value="Only discovered distribution"]').waitFor({state:'attached'});
-   assert.equal(await distro.inputValue(),'My explicit distribution');
-  });
-  await name.fill('Draft local name');await button(form,'取消').click();
-  const discard=page.getByRole('alertdialog').or(page.getByRole('dialog',{name:'放弃连接修改',exact:true}));
-  await discard.waitFor();
-  await edge(page,'c-1458f88f4291abc143',async()=>{await button(discard,'取消').click();await discard.waitFor({state:'detached'});assert.equal(await distro.inputValue(),'My explicit distribution');});
-  await button(form,'保存连接').click();await gate(page,'save');
-  await edge(page,'c-e2104b00deefb749a2',async()=>{
-   await finish(page,'save');await chooser.getByText(/无法保存或读取连接.*@compute\.profile-save-wsl/).waitFor();
-   assert.equal(await name.inputValue(),'Draft local name');assert.equal(await distro.inputValue(),'My explicit distribution');
-  });
-  await button(form,'取消').click();await button(discard,'放弃修改').click();await form.waitFor({state:'detached'});
+  assert.equal(await chooser.getByTestId('compute-choice-local').count(),0);
+  const name=form.getByTestId('compute-profile-name');
   const owned=chooser.locator('[data-profile-id="selected-ssh"][data-profile-version="3"]');
   await button(owned,'编辑连接 Selected saved SSH').click();await gate(page,'inventory');await finish(page,'inventory',[]);
   await expand(form,'登录客户端设置');
   const sshDistro=form.getByTestId('compute-profile-ssh-distribution');
-  await edge(page,'c-c018e6f5a85023b26d',async()=>{
+  await edge(page,'c-f48bfd3426c3c79e22',async()=>{
    await button(form,'重新检测').click();await gate(page,'inventory');await finish(page,'inventory',['Only discovered distribution']);
    await form.locator('datalist option[value="Only discovered distribution"]').waitFor({state:'attached'});
    assert.equal(await sshDistro.inputValue(),'Original Ubuntu');
@@ -142,6 +105,12 @@ export async function faultOpsChooser({check,edge}){
   await edge(page,'c-eb3c1ef62e9ec1305b',async()=>{
    await finish(page,'save');await chooser.getByText(/无法保存或读取连接.*@compute\.profile-save-ssh/).waitFor();
    assert.equal(await name.inputValue(),'Draft SSH name');assert.equal(await form.getByTestId('compute-profile-host').inputValue(),'fixture.invalid');
+  });
+  const discard=page.getByRole('alertdialog').or(page.getByRole('dialog',{name:'放弃连接修改',exact:true}));
+  await button(form,'取消').click();await discard.waitFor();
+  await edge(page,'c-27067ed88dd4ee1ebe',async()=>{
+   await button(discard,'取消').click();await discard.waitFor({state:'detached'});
+   assert.equal(await name.inputValue(),'Draft SSH name');assert.equal(await sshDistro.inputValue(),'Original Ubuntu');
   });
   await button(form,'取消').click();await button(discard,'放弃修改').click();await form.waitFor({state:'detached'});
   await owned.getByTestId('compute-profile-delete').click();
@@ -153,11 +122,9 @@ export async function faultOpsChooser({check,edge}){
   assert.deepEqual((await calls(page,'compute.profiles.remove')).map(row=>row.data),[{id:'selected-ssh',expectedVersion:3}]);
   const saves=(await calls(page,'compute.profiles.save')).map(row=>row.data);
   assert.deepEqual(saves.map(data=>[data.kind,data.name,data.id,data.expectedVersion,data.distribution]),[
-   ['wsl','Draft local name',undefined,0,'My explicit distribution'],
    ['ssh','Draft SSH name','selected-ssh',3,'Original Ubuntu'],
   ]);
-  assert.deepEqual((await calls(page,'diagnostics.frontendError')).filter(row=>['compute.profile-save-wsl','compute.profile-save-ssh'].includes(row.data.edgeId)).map(row=>row.data),[
-   {edgeId:'compute.profile-save-wsl',message:'Original fixture save rejected'},
+  assert.deepEqual((await calls(page,'diagnostics.frontendError')).filter(row=>row.data.edgeId==='compute.profile-save-ssh').map(row=>row.data),[
    {edgeId:'compute.profile-save-ssh',message:'Original fixture save rejected'},
   ]);
  });
@@ -228,32 +195,4 @@ export async function faultOpsChooser({check,edge}){
   assert.equal((await calls(page,'compute.sshConnection.open')).length,0);
  });
 
- await check('fault-ops-wsl-original-plan-retry-and-connect-failure',async page=>{
-  await page.evaluate(async()=>{
-   const {installResourceFixture}=await import('/scripts/fsm/fault-ops-support.mjs');
-   const plan={planId:'original-workflow-plan',scope:'task',ownerName:'Preserved original flow',phase:'review',status:'review',intent:'existing',
-    distributions:['Original Ubuntu'],locked:true,target:{distribution:'Original Ubuntu',root:'/fixture/original',port:8897},connection:'disconnected'};
-   installResourceFixture({},({method,data,hold,previous})=>{
-    if(method==='compute.connection.plan')return hold('plan',()=>plan);
-    if(method==='compute.connection.status')return {...plan,phase:'checking_existing',status:'connecting',connection:'checking'};
-    if(method==='compute.connection.connect')return hold('connect',()=>{throw Error('fixture original connection timed out');});
-    if(method==='compute.connection.cancel')return {};
-    return previous(method,data);
-   });
-   await window.renderTest('ComputeConnectionGuide',{taskId:'preserved-task',onClose(){}});
-  });
-  const guide=page.getByTestId('compute-connection-guide'),summary=guide.getByRole('region',{name:'连接摘要'});
-  await gate(page,'plan');await finish(page,'plan');await summary.waitFor();
-  await edge(page,'c-db63f55d85e4fb250a',async()=>{
-   const retry=button(guide,'重新读取');
-   await retry.click();await gate(page,'plan');
-   await guide.getByTestId('loading-feedback').filter({hasText:/正在读取连接配置.*核对连接范围/}).waitFor();
-   assert.equal(await retry.isDisabled(),true);await summary.getByText('Original Ubuntu',{exact:true}).waitFor();
-  });
-  await finish(page,'plan');await button(guide,'确认并连接').click();await gate(page,'connect');
-  await edge(page,'c-5460c1160add3c3f4e',async()=>{await finish(page,'connect');await guide.getByText(/连接请求未确认.*@compute\.connect-wsl/).waitFor();await summary.getByText('Original Ubuntu',{exact:true}).waitFor();});
-  assert.deepEqual((await calls(page,'compute.connection.plan')).map(row=>row.data),[{taskId:'preserved-task'},{taskId:'preserved-task'}]);
-  const request=(await calls(page,'compute.connection.connect')).map(row=>row.data);
-  assert.equal(request.length,1);assert.equal(request[0].planId,'original-workflow-plan');assert.match(request[0].requestId,/^[a-f0-9-]{36}$/);
- });
 }

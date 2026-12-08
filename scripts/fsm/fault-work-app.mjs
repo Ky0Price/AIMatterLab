@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 import {exerciseFault} from './fault-condition.mjs';
 
 const taskId='original-workflow-recovery',runId='original-local-index-record';
-const controls={task:'c-71cc6ba9c33264f490',deployment:'c-42a5bc6fe6c31c885b'};
+const originalSsh={id:'original-workflow-ssh',version:5,kind:'ssh',name:'Original workflow service',host:'fixture.invalid',username:'fixture',port:22,ssh_client:'ssh.exe',mode:'interactive'};
+const controls={task:'c-52e693692b371399ee',deployment:'c-ce6f6c507368e8468b'};
 const snapshot=page=>page.evaluate(()=>window.workApp.calls);
 async function app(page,view){
  await page.setDefaultTimeout(14000);
- await page.evaluate(({view,taskId,runId})=>{
+ await page.evaluate(({view,taskId,runId,originalSsh})=>{
   const f=window.__test,original=window.studio.invoke;
-  const offline=['task','deployment'].includes(view),binding={distribution:'OriginalFixture',root:'/fixture/original-worker',port:8767};
-  const connected={status:'connected',sourceId:'d'.repeat(64),checkedAt:1,serviceVersion:'current'},disconnected={status:'disconnected',checkedAt:1,reason:'worker_unavailable'};
+  const offline=['task','deployment'].includes(view),binding={kind:'ssh',version:2,profileId:originalSsh.id,profileVersion:originalSsh.version,hostIdentity:{hostname:'original',uid:1001,machineId:'fixture-machine'},root:'/fixture/original-worker',runtime:'/fixture/original-worker/runtime',runtimeId:'fixture-runtime'};
+  const connected={status:'connected',sourceId:'d'.repeat(64),checkedAt:1,serviceVersion:'current'},disconnected={status:'disconnected',checkedAt:1,reason:'ssh_reconnect_required'};
+  const watchReconnect=['worker.connect','compute.connection.plan','compute.connection.connect','compute.sshConnection.open','compute.sshService.connect','task.execute'];
   f.workerStatus=offline?disconnected:connected;
-  f.task={id:taskId,provider:'codex',threadId:'audit-work-thread',projectId:'project',name:'Workflow of original disconnected worker',workflowVersion:2,parameters:{engine:'pydyn.md'},steps:[],artifacts:[],parameterRevision:1,review:{status:'not_run'},updatedAt:1,authoring:{workerBinding:binding},workspaceChoice:'draft'};
+  f.task={id:taskId,provider:'codex',threadId:'audit-work-thread',projectId:'project',name:'Workflow of original disconnected worker',workflowVersion:2,parameters:{engine:'pydyn.md'},steps:[],artifacts:[],parameterRevision:1,review:{status:'not_run'},updatedAt:1,authoring:{workerBinding:offline?binding:{distribution:'OriginalFixture',root:binding.root,port:8767}},workspaceChoice:'draft'};
   const chat={id:'codex:'+f.task.threadId,provider:'codex',threadId:f.task.threadId,name:'Original workflow chat',projectId:'project',taskId};
   const audit=window.workApp={calls:[],assets:[],showRun:false};
   const run={...f.run,id:runId,name:'Original read-back local run',status:'succeeded'};
@@ -25,10 +27,16 @@ async function app(page,view){
    if(method==='conversation.select')return offline||view==='assets'?chat:{fresh:true};
    if(method==='task.list')return [f.task];
    if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(request.method))return {thread:{id:chat.threadId,turns:[]},model:'audit-model'};
-   if(method==='compute.connection.plan'){
-    audit.calls.push({method,request});return {planId:'isolated-original-plan',scope:'task',status:'ready',locked:true,phase:'summary',connection:'offline',target:binding,distributions:[binding.distribution]};
+   if(offline){
+    if(watchReconnect.includes(method)){audit.calls.push({method,request});throw Error('Unexpected action during SSH settings review: '+method);}
+    if(method==='compute.resource.status')return {schemaVersion:2,selectionId:null,kind:null,status:'none'};
+    if(method==='compute.profiles.list')return {profiles:[originalSsh,{...originalSsh,id:'unrelated-ssh',version:9,name:'Unrelated SSH'}]};
+    if(method==='compute.sshConnection.list')return {connections:[]};
+    if(method==='compute.sshService.registration'){
+     audit.calls.push({method,request});
+     return {profileId:originalSsh.id,profileVersion:originalSsh.version,status:'configured',registration:{root:binding.root,runtime:binding.runtime,workerJobFormat:'sqlite-v1'}};
+    }
    }
-   if(method==='compute.connection.cancel'){audit.calls.push({method,request});return {status:'cancelled'};}
    if(method==='materials.search'){audit.calls.push({method,request});return {documents:[{material_id:'mp-149',formula:'Si',n_atoms:2}]};}
    if(method==='materials.import'){
     audit.calls.push({method,request});audit.assets.push({id:'saved-2',project_id:'project',name:'Observed imported structure',path:'/fixture/project/mp-149.xyz',kind:'structure',sha256:'c'.repeat(64)});
@@ -44,7 +52,7 @@ async function app(page,view){
    return original(method,request);
   };
   return window.renderTest('App');
- },{view,taskId,runId});
+ },{view,taskId,runId,originalSsh});
  await page.locator('.shell').waitFor();
  const workspace=page.getByTestId('show-workspace');
  if(await workspace.isVisible()&&await workspace.getAttribute('aria-pressed')!=='true')await workspace.click();
@@ -53,22 +61,27 @@ async function app(page,view){
 export async function workAppFaults({check}){
  for(const view of ['task','deployment'])await check('fault-work-app-'+view+'-reconnects-original',async page=>{
   await app(page,view);
-  if(view==='deployment')await page.getByTestId('open-deployment').press('Enter');
+  if(view==='deployment'){
+   await page.getByTestId('workflow-run-entry').locator(':scope > summary').press('Enter');
+   await page.getByTestId('open-deployment').press('Enter');
+  }
   const label=view==='task'?'重新连接':'恢复此流程的连接';
   const owner=page.getByTestId(view==='task'?'workflow-offline':'deployment-context-state');
   const button=owner.getByRole('button',{name:label,exact:true});
   await button.waitFor();
-  const guide=page.getByTestId('compute-connection-guide');
+  const service=page.getByTestId('ssh-service-settings');
   await exerciseFault(page,controls[view],async()=>{
-   await button.press('Enter');await guide.getByRole('combobox',{name:'WSL 发行版'}).waitFor();
-   await guide.getByText('当前流程原服务',{exact:true}).waitFor();
-   assert.equal(await guide.getByRole('combobox',{name:'WSL 发行版'}).inputValue(),'OriginalFixture');
-   assert.equal(await guide.getByRole('combobox',{name:'WSL 发行版'}).isDisabled(),true);
-  },'实际工作台按原流程打开 WSL 向导，保留任务来源、原发行版和工作目录。只读摘要，未启动工作进程。');
-  await page.getByRole('dialog',{name:'连接计算资源',exact:true}).getByRole('button',{name:'关闭',exact:true}).first().press('Enter');await guide.waitFor({state:'detached'});
+   await button.press('Enter');await service.getByText(`${originalSsh.name} · 作业服务设置`,{exact:true}).waitFor();
+   const locations=service.getByTestId('ssh-service-locations');
+   await locations.locator('summary').press('Enter');
+   await locations.getByText('/fixture/original-worker',{exact:true}).waitFor();
+   assert.equal(await service.getByTestId('ssh-service-connection').inputValue(),'');
+   assert.equal(await service.getByTestId('ssh-service-reuse').isDisabled(),true);
+  },'实际工作台打开原流程绑定的 SSH 档案版本及已登记服务目录；只核对设置，未选择登录或接入服务。');
+  await page.getByRole('dialog',{name:'连接计算资源',exact:true}).getByRole('button',{name:'关闭',exact:true}).press('Enter');await service.waitFor({state:'detached'});
   await owner.waitFor();
-  assert.deepEqual((await snapshot(page)).filter(c=>c.method==='compute.connection.plan').map(c=>c.request),[{taskId}]);
-  assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.connect'||c.method==='task.execute').length),0);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('studio.section')),`${view==='task'?'agent-task':'deployment'}:${taskId}`);
+  assert.deepEqual(await snapshot(page),[{method:'compute.sshService.registration',request:{profileId:originalSsh.id,profileVersion:originalSsh.version}}]);
  });
 
  await check('fault-work-app-missing-local-record-syncs-original-index',async page=>{
@@ -76,7 +89,7 @@ export async function workAppFaults({check}){
   const unavailable=page.getByTestId('run-record-unavailable'),sync=unavailable.getByRole('button',{name:'同步记录',exact:true});
   await sync.waitFor();await unavailable.getByText('当前连接未返回此记录',{exact:true}).waitFor();
   const before=(await snapshot(page)).filter(c=>c.request?.target==='/api/runs').length;
-  await exerciseFault(page,'c-9b23254b6500c352c7',async()=>{
+  await exerciseFault(page,'c-754aebee68159e2722',async()=>{
    await page.evaluate(()=>window.workApp.showRun=true);
    await sync.press('Enter');await page.locator('.run-detail').getByText('Original read-back local run',{exact:true}).waitFor();
    assert.equal(await unavailable.count(),0);
