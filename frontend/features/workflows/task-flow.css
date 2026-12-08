@@ -105,15 +105,6 @@
     margin-bottom: var(--space-6);
   }
 
-  .visual-flow-step:not(:last-child):after {
-    content: "";
-    position: absolute;
-    left: 29px;
-    bottom: -19px;
-    height: 18px;
-    border-left: 2px solid var(--line);
-  }
-
   .visual-step-heading {
     display: flex;
     align-items: center;
@@ -136,11 +127,6 @@
 
   .visual-step-title strong {
     font-size: var(--font-title);
-  }
-
-  .visual-step-title small {
-    color: var(--muted);
-    overflow-wrap: anywhere;
   }
 
   .visual-step-body {
@@ -415,10 +401,6 @@
       padding-left: var(--space-6);
     }
 
-    .flow-legend small {
-      width: 100%;
-    }
-
     .visual-step-heading>.tag {
       display: none;
     }
@@ -464,77 +446,6 @@
   .agent-tools-status small {
     color: var(--muted);
     line-height: 1.6;
-  }
-
-  .workflow-overview {
-    padding: var(--space-6);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-md);
-    background: var(--panel);
-    margin: var(--space-6) 0;
-  }
-
-  .workflow-stage-title {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    flex-wrap: wrap;
-  }
-
-  .workflow-stage-title strong {
-    font-size: var(--font-heading);
-  }
-
-  .workflow-stage-title .tag {
-    margin-left: auto;
-  }
-
-  .workflow-pipeline {
-    display: grid;
-    grid-template-columns: repeat(5,minmax(94px,1fr));
-    padding: 0;
-    list-style: none;
-    gap: var(--space-3);
-    overflow-x: auto;
-    margin: var(--space-6) 0;
-  }
-
-  .workflow-pipeline li {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-4) var(--space-2);
-    border-bottom: 2px solid var(--line);
-    color: var(--muted);
-    font-size: var(--font-body);
-    white-space: nowrap;
-  }
-
-  .workflow-pipeline li span {
-    display: grid;
-    place-items: center;
-    width: 23px;
-    height: 23px;
-    flex-shrink: 0;
-    border: 1px solid var(--line);
-    border-radius: 50%;
-  }
-
-  .workflow-pipeline .current {
-    border-color: var(--accent);
-    color: var(--text);
-    font-weight: 600;
-  }
-
-  .workflow-pipeline .current span {
-    background: var(--accent);
-    color: white;
-  }
-
-  .workflow-overview>p {
-    margin-bottom: 0;
-    color: var(--muted);
-    line-height: 1.7;
   }
 
   .flow-filters {
@@ -1188,19 +1099,6 @@
     white-space: nowrap;
   }
 
-  .workflow-pipeline {
-    display: flex;
-    gap: var(--space-4);
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-  }
-
-  .workflow-pipeline li {
-    flex: 0 0 auto;
-    min-width: max-content;
-    padding-right: var(--space-5);
-  }
-
   .flow-actions {
     flex-wrap: wrap;
   }
@@ -1257,120 +1155,8 @@
     min-width: 0;
   }
 
-  .agent-task-page .workflow-overview {
-    background: transparent;
-    border: 0;
-    border-block-start: 1px solid var(--line);
-    border-radius: 0;
-    padding: var(--space-4) 0;
-    margin: var(--space-4) 0 var(--space-3);
-  }
-
-  .workflow-stage-title {
-    justify-content: space-between;
-    align-items: baseline;
-    gap: var(--space-2) var(--space-4);
-  }
-
-  .workflow-stage-title>div {
-    min-width: 0;
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-3);
-  }
-
-  .workflow-stage-title h2 {
-    margin: 0;
-    font-size: var(--font-title);
-    overflow-wrap: anywhere;
-    font-weight: 600;
-  }
-
-  .workflow-stage-title span {
-    color: var(--muted);
-  }
-
   .workflow-revision {
     font-variant-numeric: tabular-nums;
-  }
-
-  .agent-task-page .workflow-overview>p {
-    margin: var(--space-2) 0 0;
-    overflow-wrap: anywhere;
-  }
-
-  .agent-task-page .workflow-pipeline {
-    display: grid;
-    grid-template-columns: repeat(5,minmax(0,1fr));
-    gap: var(--space-3);
-    margin: var(--space-3) 0 0;
-    overflow: visible;
-  }
-
-  .agent-task-page .workflow-pipeline li {
-    min-width: 0;
-    white-space: normal;
-    margin: 0;
-    padding: var(--space-3) 0;
-    gap: var(--space-2);
-    align-items: start;
-    overflow-wrap: anywhere;
-    border-width: 1px;
-  }
-
-  .agent-task-page .workflow-pipeline li span {
-    width: 1.25em;
-    height: 1.25em;
-    border: 0;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .agent-task-page .workflow-pipeline .current {
-    border-width: 2px;
-  }
-
-  .agent-task-page .workflow-pipeline .current span {
-    background: var(--accent-bg);
-    color: var(--accent);
-  }
-
-  .agent-task-page .workflow-key-parameters {
-    margin: var(--space-3) 0 var(--space-6);
-  }
-
-  .workflow-summary-heading {
-    justify-content: flex-start;
-    gap: var(--space-3);
-    margin-block-end: var(--space-3);
-  }
-
-  .agent-task-page .workflow-summary-grid {
-    grid-template-columns: repeat(auto-fit,minmax(min(100%,10rem),1fr));
-    gap: 1px;
-    background: var(--line);
-    border-block: 1px solid var(--line);
-  }
-
-  .agent-task-page .workflow-summary-grid>button {
-    padding: var(--space-3) var(--space-4);
-    border: 0;
-    border-radius: 0;
-    background: var(--panel);
-    gap: var(--space-2);
-    font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-
-  .agent-task-page .workflow-summary-grid>button:hover,.agent-task-page .workflow-summary-grid>button:focus-visible {
-    background: var(--raised);
-    color: var(--accent);
-    z-index: 1;
-  }
-
-  .agent-task-page .workflow-summary-grid>.parameter-needs-input strong {
-    color: var(--warn);
   }
 
   .agent-task-page :is(.workflow-native-stage,.consumer-stage-entry,.workspace-choice,.workflow-requirements,.workflow-review-note) {
@@ -1410,21 +1196,102 @@
     min-width: 0;
   }
 
-  .agent-task-page .visual-flow {
-    margin-block: var(--space-3) var(--space-5);
-    border-block-end: 1px solid var(--line);
+  .workflow-modules {
+    margin-block: var(--space-4);
   }
 
-  .agent-task-page .visual-flow-step {
+  .workflow-modules .flow-filters h2 {
+    font-size: var(--font-title);
     margin: 0;
+    flex: 1 0 100%;
+  }
+
+  .agent-task-page .visual-flow {
+    margin-block: var(--space-3) var(--space-5);
+    gap: var(--space-3);
+  }
+
+  .module-field-preview {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(100%,9rem),1fr));
+    gap: var(--space-2);
+    padding: 0 var(--space-3) var(--space-3);
+  }
+
+  .module-field-preview > button {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+    text-align: start;
+    padding: var(--space-2) var(--space-3);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--panel);
+    font: inherit;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .module-field-preview > button > span,
+  .module-field-preview small {
+    color: var(--muted);
+    font-weight: normal;
+  }
+
+  .module-field-preview > button strong {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .module-field-preview > .parameter-needs-input strong {
+    color: var(--warn);
+  }
+
+  .module-field-preview > button:is(:hover,:focus-visible) {
+    border-color: var(--accent);
+  }
+
+  .workflow-parameter-status {
+    margin-block: var(--space-2);
+  }
+
+  .visual-step-header .module-missing-action {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    align-self: center;
+    flex: none;
+    margin-inline-end: var(--space-2);
+  }
+
+  .agent-task-page .workflow-secondary {
+    margin: var(--space-3) 0;
     border: 0;
     border-block-start: 1px solid var(--line);
     border-radius: 0;
     background: transparent;
+    padding: var(--space-3) 0;
   }
 
-  .agent-task-page .visual-flow-step::after {
-    content: none;
+  .workflow-secondary > summary {
+    padding-block: var(--space-2);
+  }
+
+  .workflow-secondary > summary .run-version-heading {
+    min-width: 0;
+    justify-content: flex-start;
+  }
+
+  .agent-task-page .visual-step-body .advanced-field-group {
+    margin-block-start: var(--space-4);
+    padding-block-start: var(--space-3);
+  }
+
+  .agent-task-page .visual-flow-step {
+    margin: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: transparent;
   }
 
   .agent-task-page .visual-flow-step:has(.visual-step-heading[aria-expanded=true]) {
@@ -1642,16 +1509,6 @@
   }
 
   @container(max-width:37rem) {
-    .agent-task-page .workflow-pipeline {
-      display: flex;
-      flex-wrap: wrap;
-      gap: var(--space-2) var(--space-4);
-    }
-
-    .agent-task-page .workflow-pipeline li {
-      flex: 0 1 auto;
-    }
-
     .agent-task-page .visual-step-heading {
       flex-wrap: wrap;
     }

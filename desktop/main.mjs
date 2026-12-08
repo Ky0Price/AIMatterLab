@@ -963,7 +963,7 @@ agents.on('event',event=>{
  if(threadId&&event.method==='turn/completed')setImmediate(()=>conversationTerminals.finishDeferredService(event.provider,threadId));
 });
 registerWorkspaceTaskRoutes({
- records:taskRecords,catalog,worker,workflowContext,agents,handle,assertIdle:assertIdleAgent,authoringAuthorization,groups:toolGroups,
+ records:taskRecords,catalog,worker,workflowContext,agents,handle,assertIdle:assertIdleAgent,authoringAuthorization,groups:toolGroups,packages:toolPackages,
  getSettings:()=>settings,getLocalReview:()=>localReview,approvePaidQueue:authorizeWorkflowBilling,emit,
  getPresetOverlay:()=>presetOverlay().activePayload(),selectedResource:()=>computeResource.peek(),
  chooseFile:async()=>{const value=await dialog.showOpenDialog(window,{properties:['openFile']});return value.canceled?null:value.filePaths[0];},

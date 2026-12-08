@@ -22,6 +22,7 @@ function put(root,name,bytes){const target=path.join(root,name);fs.mkdirSync(pat
 test('multi-resource synchronization stages files and rolls a failed update back',t=>{
  const root=temporary(t);
  put(root,'contracts/tools/engine-contracts.json',canonical);
+ put(root,'contracts/tools/engine-parameter-display.json',fs.readFileSync(new URL('../../contracts/tools/engine-parameter-display.json',import.meta.url)));
  put(root,'contracts/tools/tool-package.schema.json',packageSchema);
  put(root,'contracts/workflows/roadmap.schema.json',fs.readFileSync(new URL('../../contracts/workflows/roadmap.schema.json',import.meta.url)));
  put(root,'contracts/workflows/task-draft.schema.json',fs.readFileSync(new URL('../../contracts/workflows/task-draft.schema.json',import.meta.url)));
@@ -43,6 +44,7 @@ test('multi-resource synchronization stages files and rolls a failed update back
 test('33d151fd: a failure at any generated contract replacement restores each prior file and removes new files',t=>checkGenerated(({integer,pick,index})=>{
  const root=temporary(t);
  put(root,'contracts/tools/engine-contracts.json',canonical);
+ put(root,'contracts/tools/engine-parameter-display.json',fs.readFileSync(new URL('../../contracts/tools/engine-parameter-display.json',import.meta.url)));
  put(root,'contracts/tools/tool-package.schema.json',packageSchema);
  put(root,'installation/examples/worker-smoke.py',workerReference);
  for(const name of ['roadmap','task-draft']){

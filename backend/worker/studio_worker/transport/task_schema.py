@@ -6,6 +6,7 @@ from studio_worker.transport.task_draft_schema import TASK_DRAFT_SCHEMA
 STEP_SCHEMA = TASK_DRAFT_SCHEMA["properties"]["steps"]["items"]
 FIELD_SCHEMA = STEP_SCHEMA["anyOf"][1]["properties"]["fields"]["items"]
 FIELD_TYPES = FIELD_SCHEMA["properties"]["type"]["enum"]
+TOOL_FUNCTION_SCHEMA = STEP_SCHEMA["anyOf"][1]["properties"]["tool_function"]
 
 
 def field_key(value):
@@ -37,6 +38,14 @@ def validate_task(data):
         if not isinstance(step["id"], str) or not step["id"] or step["id"] in identifiers or not isinstance(step["title"], str) or not step["title"] or not isinstance(step["fields"], list) or len(step["fields"]) > 100:
             raise ValueError("Invalid workflow step")
         identifiers.add(step["id"])
+        if "tool_function" in step:
+            ref = step["tool_function"]
+            if not isinstance(ref, dict) or set(ref) != set(TOOL_FUNCTION_SCHEMA["required"]):
+                raise ValueError("Invalid presentation tool function")
+            for key, rule in TOOL_FUNCTION_SCHEMA["properties"].items():
+                value = ref[key]
+                if not isinstance(value, str) or len(value) > rule.get("maxLength", 64) or not re.fullmatch(rule["pattern"], value):
+                    raise ValueError("Invalid presentation tool function")
         for field in step["fields"]:
             if not isinstance(field, dict) or set(field) - set(FIELD_SCHEMA["properties"]) or not all(k in field for k in FIELD_SCHEMA["required"]):
                 raise ValueError("Invalid parameter field")
@@ -45,6 +54,13 @@ def validate_task(data):
                 raise ValueError("Invalid parameter field")
             fields.add(field["key"])
             if "advanced" in field and type(field["advanced"]) is not bool:raise ValueError("Invalid advanced flag")
+            if "display" in field:
+                value = field["display"]
+                if (not isinstance(value, dict) or not {"priority", "advanced"} <= set(value) <= {"priority", "advanced", "reason"}
+                        or type(value["priority"]) not in (int, float) or not 0 <= value["priority"] <= 100 or int(value["priority"]) != value["priority"]
+                        or type(value["advanced"]) is not bool
+                        or "reason" in value and (not isinstance(value["reason"], str) or not 1 <= len(value["reason"]) <= 4000)):
+                    raise ValueError("Invalid parameter display recommendation")
             if "reference_only" in field and (type(field["reference_only"]) is not bool
                     or field["type"] not in ("file", "files")
                     or (field["reference_only"] and not field["key"].startswith(("provenance.", "references.")))):

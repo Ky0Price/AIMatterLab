@@ -7,7 +7,6 @@ import {taskDraftStorage} from './task-draft-storage';
 import {parameterDisplayLabel} from "../../ui/parameter-label.mjs";
 import type {TaskRecord} from '../../../contracts/dto/deployment';
 
-import Tooltip,{HelpTip} from "../../ui/Tooltip";
 import {localBuildReviewEligibility} from "./local-build-review-eligibility.mjs";
 
 import {stepMatchesQuery} from "./task-step-search.mjs";
@@ -17,8 +16,7 @@ import {legacyAuthoringBindingEligible,taskWorkerSource} from "../../../contract
 import WorkspacePanel from './WorkspacePanel';
 import type {ToolEvidence} from './roadmap-tool-evidence';
 import WorkflowRoadmap from './WorkflowRoadmap';
-import WorkflowEntrySummary from './WorkflowEntrySummary';
-import {keyWorkflowFields,workflowMissingTargets} from './workflow-entry-summary.mjs';
+import {displayTaskModules,moduleFieldValue,workflowMissingTargets} from './task-module-fields.mjs';
 import RoadmapExecutionPanel from './RoadmapExecutionPanel';
 import type {FrozenGroupView} from './roadmap-layout';
 import type {ToolGroupRecord} from '../../../contracts/dto/tools';
@@ -40,15 +38,15 @@ import type {Provider as CustomProvider} from "../custom-cv/custom-cv-types";
 import type {CompositionAssetImportResult} from "../pygas/CompositionAssetImport";
 import {useEffect,useRef,useState} from 'react';
 import {Sparkles,ArrowUpRight,Play,ChevronDown,RefreshCw} from 'lucide-react';
-import {partitionFields} from "../../ui/task-fields.mjs";
-import {normalizeSteps,missingRequirements,setParameter,fieldMissing,parameterValue,workflowMissing} from "../../../contracts/workflows/task-fields.mjs";
+import {moduleFields} from "../../ui/task-fields.mjs";
+import {normalizeSteps,missingRequirements,setParameter,fieldMissing,workflowMissing,type TaskStep} from "../../../contracts/workflows/task-fields.mjs";
 
 import {taskApi} from '../../api/task-client';
 import {toolGroups} from '../../api/tools';
 import {api} from '../../api/worker';
 import {type Environment} from '../../../contracts/dto/compute';
 import {type Run,type ClusterRun} from '../../../contracts/dto/runs';
-import {type TaskInputReadResult} from '../../../contracts/dto/workspace';
+import type {TaskInputReadResult,TaskToolDisplayReceipt} from '../../../contracts/dto/workspace';
 import {GroupedParameterFields,workflowFileView} from "../../ui/ParameterFields";
 import {workflowOutbox} from "./draft-outbox.mjs";
 
@@ -67,6 +65,20 @@ export default function AgentTaskPage({worker,runSourceScope,projectSource,onPro
  const [toolEvidence,setToolEvidence]=useState<{key:string;steps:Record<string,ToolEvidence>}|null>(null);
  const groupId=task.roadmap?.tool_group?.id,groupVersion=task.roadmap?.tool_group?.version;
  const [boundGroup,setBoundGroup]=useState<ToolGroupRecord>();
+ const [historyOpen,setHistoryOpen]=useState(false),[historyOpened,setHistoryOpened]=useState(false),[workspaceOpened,setWorkspaceOpened]=useState(false);
+ const [toolDisplay,setToolDisplay]=useState<{scope:string;receipt:TaskToolDisplayReceipt}>();
+ const hasDeclaredTool=!!groupVersion||Array.isArray(task.steps)&&task.steps.some((step:TaskStep)=>step?.tool_function);
+ const displayScope=hasDeclaredTool?JSON.stringify([task.id,task.steps,task.roadmap]):'';
+ // Reuse immutable recommendations across value edits so controls don't move under focus.
+ const displayReceipt=toolDisplay?.scope===displayScope?toolDisplay.receipt:undefined;
+ useEffect(()=>{
+  if(!viewActive||!displayScope)return;
+  let active=true;
+  void taskApi.toolDisplay(task.id).then(receipt=>{
+   if(active&&receipt?.taskId===task.id&&receipt.updatedAt===(task.updatedAt??null)&&Array.isArray(receipt.steps))setToolDisplay({scope:displayScope,receipt});
+  },()=>{/* Saved fields stay editable when the optional recommendation read fails. */});
+  return()=>{active=false;};
+ },[task.id,task.updatedAt,viewActive,displayScope,toolSetupRevision]);
  useEffect(()=>{
   if(!groupId||!groupVersion)return;
   let current=true;
@@ -112,12 +124,13 @@ export default function AgentTaskPage({worker,runSourceScope,projectSource,onPro
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
  // Join a save already started by this workflow's previous view. Never replay a failed save on mount.
  useEffect(()=>{const pending=outbox.activeSave;if(!pending)return;let current=true;setSaving(true);void pending.then(saved=>{if(current){rememberEditReceipt(saved);setParameters(outbox.apply(saved?.parameters||latest.current.parameters||{}));setSaveError(outbox.pendingCount>0);}},()=>{if(current)setSaveError(true);}).finally(()=>{if(current)setSaving(false);});return()=>{current=false;};},[outbox]);
- const steps=normalizeSteps(task.steps?.length?task.steps:task.plan?.map((s:any)=>s.step)||[],parameters,task.missingFields||[]);
- const fileView=workflowFileView(steps,parameters,task.workflowVersion===2?task.steps||[]:undefined);
- const missing=workflowMissing(steps,parameters,task.missingFields||[]);
+ const normalizedSteps=normalizeSteps(task.steps?.length?task.steps:task.plan?.map((s:any)=>s.step)||[],parameters,task.missingFields||[]);
+ const steps=displayTaskModules(normalizedSteps,parameters.engine,task.roadmap,displayReceipt);
+ const fileView=workflowFileView(normalizedSteps,parameters,task.workflowVersion===2?task.steps||[]:undefined);
+ const missing=workflowMissing(normalizedSteps,parameters,task.missingFields||[]);
  const requirements=missingRequirements(task.missingFields||[]);
  const artifact=task.artifacts?.filter((a:any)=>['run','cluster-run'].includes(a.kind)).at(-1);
- useEffect(()=>{setOpen(old=>{let changed=false;const next={...old};for(const step of normalizeSteps(task.steps?.length?task.steps:task.plan?.map((s:any)=>s.step)||[],task.parameters||{},task.missingFields||[])){if(!(step.id in next)){next[step.id]=false;changed=true;}}return changed?next:old;});},[task.id,task.updatedAt]);
+ useEffect(()=>{setOpen({});setWorkspaceOpened(false);setHistoryOpen(false);setHistoryOpened(false);},[task.id]);
  useEffect(()=>{setParameters(outbox.apply(task.parameters||{}));},[task.id,task.updatedAt]);
  const boundRunScope=task.workerSourceId?JSON.stringify(['worker-source',task.workerSourceId]):runSourceScope;
  const runConnected=worker&&boundRunScope===runSourceScope;
@@ -164,37 +177,44 @@ export default function AgentTaskPage({worker,runSourceScope,projectSource,onPro
  const runValidationScope=run&&!('kind' in run)
   ?(hasLegacyAotiValidationScope(run)?t('旧 AOTI 回执未记录独立有限差分。'):run.validation?.scope):undefined;
  const localNotice=localReviewNotice(task,localReviewStatus,busy),localNoticeVisible=!!localNotice&&(localReviewStatus.phase==='error'||!(task.review?.status==='ready'&&task.review?.parameterRevision===task.parameterRevision));
- const stages=['定义目标','补齐输入','复核输入','执行验证','运行与结果'];
- const visibleStage=localReady&&state.stage===2&&!saving&&!saveError&&!missing.length?3:state.stage,visibleReason=localReady?'本地人工输入复核已确认；目标环境与实际产物仍须验证。':!saving&&!saveError&&!missing.length&&localNoticeVisible&&localNotice?localNotice.message:state.reason;
  const visibleSteps=steps.filter(step=>(!onlyMissing||step.fields.some(field=>fieldMissing(field,parameters)))&&stepMatchesQuery(step,parameters,query));
- function fieldSummary(field:any){const value=parameterValue(parameters,field.key);if((field.type==='file'||/(?:^|[._])(?:file|path)$/.test(field.key)||/^[A-Za-z]?:?[\\/]/.test(String(value)))&&typeof value==='string')return value.split(/[\\/]/).at(-1);if(Array.isArray(value)&&(field.type==='files'||field.key==='files'||value.length>0&&value.every(v=>typeof v==='string'&&/^(?:[A-Za-z]:)?[\\/]/.test(v))))return value.length+' '+t('个文件')+' · '+value.slice(0,2).map(path=>String(path).split(/[\\/]/).at(-1)).join(', ')+(value.length>2?'…':'');if(Array.isArray(value)&&value.some(Array.isArray)){
-  const width=Array.isArray(value[0])?value[0].length:0;
-  return value.every(row=>Array.isArray(row)&&row.length===width)?value.length+' × '+width:value.length+' '+t('行');
- }if(value&&typeof value==='object'&&!Array.isArray(value))return t('展开查看');
- if(Array.isArray(value)&&value.length>6){
-  const consecutive=value.every((item,index)=>Number.isSafeInteger(item)&&(index===0||item===value[index-1]+1));
-  return value.length+' '+t('项')+' · '+(consecutive?value[0]+'–'+value[value.length-1]:value.slice(0,3).map(item=>item&&typeof item==='object'?t('展开查看'):String(item).slice(0,24)).join(', ')+'…');
- }return Array.isArray(value)?value.join(', '):String(value??'—');}
- const overviewFields=keyWorkflowFields(steps,parameters),missingTargets=workflowMissingTargets(steps,parameters);
+ const missingTargets=workflowMissingTargets(steps,parameters);
+ const workspaceFocus=viewActive&&toolWorkflowFocus&&toolWorkflowFocus.task_id===task.id&&!toolWorkflowFocus.roadmap?toolWorkflowFocus:undefined;
+ function reveal(element:HTMLElement){
+  for(let owner:HTMLElement|null=element;owner&&owner!==pageRef.current;owner=owner.parentElement){
+   if(owner instanceof HTMLDetailsElement)owner.open=true;
+  }
+ }
+ useEffect(()=>{
+  if(!workspaceFocus?.nonce)return;
+  const section=pageRef.current?.querySelector<HTMLElement>('[data-testid="workflow-workspace-entry"]');
+  if(!section)return;
+  reveal(section);setWorkspaceOpened(true);
+  const summary=section.querySelector<HTMLElement>(':scope > summary');
+  if(section.getClientRects().length&&summary){summary.scrollIntoView({block:'nearest'});summary.focus({preventScroll:true});}
+ },[workspaceFocus?.nonce]);
  function locateField(stepId:string,key:string){
   const page=pageRef.current;
   setOnlyMissing(false);setQuery('');setOpen(old=>({...old,[stepId]:true}));
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
    if(!page||page!==pageRef.current||!page.getClientRects().length)return;
-   const element=page.querySelector<HTMLElement>('[data-field="'+CSS.escape(key)+'"]');
+   const body=page.querySelector<HTMLElement>('[data-task-step="'+CSS.escape(stepId)+'"] .visual-step-body');
+   const element=body?.querySelector<HTMLElement>('[data-field="'+CSS.escape(key)+'"]');
    if(!element)return;
-   const control=element.querySelector<HTMLElement>(':is(input,textarea,select,button):enabled');
-   for(let owner:HTMLElement|null=control||element;owner&&owner!==page;owner=owner.parentElement){
-    if(owner instanceof HTMLDetailsElement)owner.open=true;
-   }
+   const focusable=':is(input,textarea,select,button):enabled';
+   const control=element.querySelector<HTMLElement>('.aml-field-control '+focusable)||element.querySelector<HTMLElement>(focusable);
+   // Closed secondary menus do not make a missing field ineligible for focus.
+   reveal(control||element);
    element.scrollIntoView({block:'center',behavior:'smooth'});
    if(!control)element.tabIndex=-1;
    (control||element).focus({preventScroll:true});
   }));
  }
  function locateRequirements(){
-  const section=pageRef.current?.querySelector<HTMLElement>('.workflow-requirements');
-  section?.scrollIntoView({block:'center',behavior:'smooth'});section?.focus({preventScroll:true});
+  const section=pageRef.current?.querySelector<HTMLElement>('[data-testid="workflow-requirements"]');
+  if(!section)return;
+  reveal(section);
+  section.scrollIntoView({block:'center',behavior:'smooth'});section.focus({preventScroll:true});
  }
  function locateMissing(stepId?:string){
   const target=missingTargets.find(({step})=>!stepId||step.id===stepId);
@@ -214,39 +234,66 @@ export default function AgentTaskPage({worker,runSourceScope,projectSource,onPro
   fields={steps.flatMap(step=>step.fields.map(field=>field.key))} onField={locateRoadmapField} onDiscuss={onAgent}
   onSaved={task.workflowVersion===2?onRefresh:undefined} editDisabled={!!(busy||saving||navigationBusy)}
   onPlan={()=>onAgent(t('请根据当前需求从目标产物倒推，在同一计算流程保存流程图，标出每次工具执行、输入来源和仍需我确认或提供的内容。'))}/>
- <WorkflowEntrySummary roadmap={task.roadmap} missing={missingTargets} requirementCount={requirements.length} onField={locateField} onRequirements={locateRequirements}/>
- {overviewFields.length>0&&<section className="workflow-key-parameters" data-testid="workflow-key-parameters" aria-label={t('关键参数')}><div className="workflow-summary-heading"><h3>{t('关键参数')}</h3><HelpTip label={t('关键参数')} content={t('点击参数定位并修改')}/></div><div className="workflow-summary-grid">{overviewFields.map(({step,field})=><button type="button" data-control="row" key={field.key} className={fieldMissing(field,parameters)?'parameter-needs-input':''} onClick={()=>locateField(step.id,field.key)}><span>{t(parameterDisplayLabel(field))}{field.unit&&' · '+field.unit}</span><strong>{fieldMissing(field,parameters)?t('待补充'):fieldSummary(field)}</strong></button>)}</div></section>}
+ <section className="workflow-modules" aria-label={t('模块步骤与参数')}>
+   <div className="flow-filters"><h2>{t('模块步骤与参数')}</h2><input aria-label={t('搜索流程参数')} placeholder={t('搜索步骤、参数或文件…')} value={query} onChange={e=>setQuery(e.target.value)}/><label><input type="checkbox" checked={onlyMissing} onChange={e=>setOnlyMissing(e.target.checked)}/>{t('只看缺项')}</label>{missing.length>0&&<Button onClick={()=>locateMissing()}>{t('定位缺项')} · {missing.length}</Button>}</div>
+   <p className="workflow-parameter-status muted" role="status" data-testid="workflow-parameter-status">{saving?t('保存参数中…'):saveError?t('参数尚未保存，不能复核或执行。'):missing.length?t('待补充')+' · '+missing.length:t('参数已保存')}</p>
+   <div className="visual-flow" data-testid="visual-flow">{visibleSteps.map(step=>{
+    const index=steps.indexOf(step),{primary,advanced}=moduleFields(step.fields);
+    const absent=[...primary,...advanced].filter(field=>fieldMissing(field,parameters));
+    const expanded=Object.hasOwn(open,step.id)&&open[step.id],bodyId='workflow-fields-'+task.id+'-'+index;
+    return <section key={step.id} data-task-step={step.id} className={'visual-flow-step '+(absent.length?'needs-parameters':'parameters-ready')}>
+     <div className="visual-step-header">
+      <button type="button" data-control="disclosure" className="visual-step-heading" aria-expanded={expanded} aria-controls={bodyId} onClick={()=>setOpen(old=>({...old,[step.id]:!expanded}))}>
+       <span className="step-number">{index+1}</span><span className="visual-step-title"><strong>{t(step.title)}</strong></span>
+       {step.tool&&<span className="tag">{step.tool}</span>}<ChevronDown size={17} aria-hidden="true" className={expanded?'expanded-chevron':''}/>
+      </button>
+      {absent.length>0&&<Button size="sm" className="module-missing-action" aria-label={t('定位模块缺项')+' · '+t(step.title)} onClick={()=>locateMissing(step.id)}><i className="flow-dot missing" aria-hidden="true"/>{t('待补充')} · {absent.length}</Button>}
+      {absent.length===0&&step.fields.length>0&&<span className="module-missing-action muted" aria-label={t('模块参数齐全')+' · '+t(step.title)}><i className="flow-dot ready" aria-hidden="true"/>{t('参数齐全')}</span>}
+     </div>
+     {!expanded&&primary.length>0&&<div className="module-field-preview" data-testid="module-field-preview">{primary.map(field=>{
+      const absent=fieldMissing(field,parameters);
+      return <button type="button" data-control="row" key={field.key} className={absent?'parameter-needs-input':undefined} onClick={()=>locateField(step.id,field.key)}>
+       <span>{t(parameterDisplayLabel(field))}</span><strong>{absent?t('待补充'):moduleFieldValue(field,parameters,t)}{field.unit&&<> <small>{field.unit}</small></>}</strong>
+      </button>;
+     })}</div>}
+     <div id={bodyId} className="visual-step-body" hidden={!expanded}>{expanded&&<>
+      <GroupedParameterFields compact fileView={fileView} manualEdits={manualEdits} fields={step.fields} parameters={parameters} onChange={patch} onError={onError} onChooseFile={chooseWorkflowFile} onPreview={!saving&&!saveError?previewFile:undefined} disabled={busy||state.locked}/>
+      {(step.optional||step.description)&&<Disclosure className="workflow-planning-notes" summary={t('步骤条件与说明')}>{step.optional&&<p>{t('可选步骤')}</p>}{step.description&&<p>{step.description}</p>}</Disclosure>}
+      {!step.fields.length&&!step.description&&!step.optional&&<p className="muted">{t('此步骤暂无参数；可在对话中补充。')}</p>}
+     </>}</div>
+    </section>;
+   })}</div>
+   {requirements.length>0&&<Disclosure className="workflow-requirements" variant="section" summary={<>{t('待确认事项')} · {requirements.length}</>} summaryProps={{'data-testid':'workflow-requirements'}}>
+    <ul>{requirements.map((requirement,index)=><li key={index}>{requirement}</li>)}</ul>
+   </Disclosure>}
+   {!steps.length?<EmptyState title={t('计算流程尚未填写')} body={t('等待 Agent 填写计算流程。')}/>:!visibleSteps.length&&<EmptyState title={t('没有匹配的步骤')} body={t('可清除搜索或查看全部步骤。')} action={<Button onClick={()=>{setQuery('');setOnlyMissing(false);}}>{t('查看全部步骤')}</Button>}/>}
+  </section>
+
  {task.roadmap?.steps?.length>0&&<RoadmapExecutionPanel onEvidence={steps=>setToolEvidence({key:toolEvidenceKey,steps})} key={task.id} taskId={task.id} revision={toolEvidenceKey}
   nodes={task.roadmap.steps} environments={environments} defaultEnvironment={task.deployment?.config?.targetId} projectId={task.deployment?.config?.projectId}
   connected={worker} disabled={!!(busy||saving||saveError||navigationBusy||stageUnsaved||compositionUnsaved||state.locked)} configured={clusterRoadmap||task.deployment?.config?.target==='local'}
   onConfigure={task.workflowVersion===2&&onDeploy?()=>onDeploy(task.id,true):undefined} configureDisabled={navigationBusy||busy||stageUnsaved}
   cluster={clusterRoadmap} onRun={clusterRoadmap?onCluster:onRun} onMissingTool={clusterRoadmap&&onMissingTool?tool=>onMissingTool(task,tool):undefined} onMissingToolQuestion={clusterRoadmap&&onMissingToolQuestion?tool=>onMissingToolQuestion(task,tool):undefined} toolSetupRevision={toolSetupRevision} focusKey={roadmapReturnFocus||(toolWorkflowFocus?.roadmap?toolWorkflowFocus.nonce:undefined)}/>}
  {!worker&&<Notice compact className="workflow-offline"  data-testid="workflow-offline"><div><strong>{t('计算连接暂不可用')}</strong><p>{t(legacyBinding?'此旧草稿缺少服务来源。请确认当前连接设置指向原服务，再连接并关联；参数和文件保持原样。':'已保存参数仍可查看和编辑；连接恢复后再核对文件与执行条件。')}</p></div>{(!!onReconnect||legacyBinding)&&<Button  data-testid={legacyBinding?'connect-bind-draft':undefined} disabled={reconnecting||navigationBusy} onClick={()=>void reconnect()}>{t(reconnecting?'正在连接…':legacyBinding?'连接并关联此草稿':'重新连接')}</Button>}</Notice>}
- <section className="workflow-overview" data-testid="workflow-overview">
-  <div className="workflow-stage-title"><div><span>{t('当前阶段')}</span><h2>{t(stages[visibleStage])}</h2></div><span className="workflow-revision">{t('草稿版本')} {task.parameterRevision||0}</span></div>
-  {(!localNoticeVisible||visibleReason!==localNotice?.message)&&<p data-testid="execution-reason">{t(visibleReason)}</p>}
-  <ol className="workflow-pipeline" aria-label={t('当前阶段')}>{stages.map((name,index)=><li key={name} className={index===visibleStage?'current':index<visibleStage?'previous':''} aria-current={index===visibleStage?'step':undefined}><span>{index+1}</span>{t(name)}</li>)}</ol>
- </section>
+
  {(buildStageEditable||stageDrafts.includes('pygas.build'))&&<Disclosure className="workflow-native-stage" summary={<>{t('计算阶段与原生参数')}</>}><TaskStageEditor taskId={task.id} revision={task.parameterRevision||0} workerReady={worker} recoveryOnly={!buildStageEditable} disabled={buildStageEditable&&compositionUnsaved||busy||saving||saveError||state.locked} api={taskStageApi} onSaved={onRefresh}/></Disclosure>}
  {(task.workflowVersion===2&&(task.customCv?.id||importAsset)||retainedConsumer)&&<Disclosure className="consumer-stage-entry" summary={<>{t(task.customCv?.id||retainedConsumer?'采用实际构建产物，进入验证或原生采样':'补充输入文件')}</>}>{consumerStageEditable&&<ConsumerArtifactPicker taskId={task.id} revision={task.parameterRevision||0} workerReady={worker} disabled={compositionUnsaved||busy||saving||saveError||state.locked} language={getLanguage()} api={consumerArtifactApi} onAdopted={async()=>{await onRefresh();}}/>}{(consumerStageEditable||retainedConsumer)&&<ConsumerStageEditor taskId={task.id} revision={task.parameterRevision||0} workerReady={worker} recoveryOnly={!consumerStageEditable} disabled={consumerStageEditable&&compositionUnsaved||busy||saving||saveError||state.locked} language={getLanguage()} api={consumerStageApi} onSaved={onRefresh}/>} {importAsset&&<Button type="button"  disabled={compositionUnsaved||busy||saving||saveError||state.locked} onClick={()=>void importSupplementalFile().catch(onError)}>{t(task.customCv?.id?'导入消费端势模型或验证历史':'补充输入文件')}</Button>}</Disclosure>}
- {task.workflowVersion===2&&<WorkspacePanel projectSource={viewActive?projectSource:undefined} onRecovered={onProjectRecovered} toolWorkflowFocus={toolWorkflowFocus?.task_id===task.id&&!toolWorkflowFocus?.roadmap?toolWorkflowFocus:undefined} task={task} worker={worker} busy={busy||saving||navigationBusy} onRefresh={onRefresh} onError={onError} onFrozenGroup={setFrozenGroup}/>}
- <div className="flow-filters"><input aria-label={t('搜索流程参数')} placeholder={t('搜索步骤、参数或文件…')} value={query} onChange={e=>setQuery(e.target.value)}/><label><input type="checkbox" checked={onlyMissing} onChange={e=>setOnlyMissing(e.target.checked)}/>{t('只看缺项')}</label><Button  disabled={!missing.length} onClick={()=>locateMissing()}>{t('定位缺项')} · {missing.length}</Button></div>
+ {task.workflowVersion===2&&<Disclosure variant="section" className="workflow-secondary" data-testid="workflow-workspace-entry" forceOpen={!!workspaceFocus} summary={t('工作区与工具组')} onToggle={event=>{if(event.currentTarget.open)setWorkspaceOpened(true);}}>
+   {(workspaceOpened||workspaceFocus||!!projectSource||!!groupVersion)&&<WorkspacePanel projectSource={viewActive?projectSource:undefined} onRecovered={onProjectRecovered} toolWorkflowFocus={workspaceFocus} task={task} worker={worker} busy={busy||saving||navigationBusy} onRefresh={onRefresh} onError={onError} onFrozenGroup={setFrozenGroup}/>}
+  </Disclosure>}
+
  {filePreview&&<section className="card task-input-preview" data-testid="task-input-preview" aria-label={t('实际文件预览')} aria-busy={!!filePreview.loading}><div className="file-preview-heading"><h3>{t('实际文件预览')} · {filePreview.path.split(/[\\/]/).at(-1)}</h3><Button  onClick={()=>{previewSequence.current++;setFilePreview(null);}}>{t('关闭预览')}</Button></div><Disclosure summary={<>{t('完整路径')}</>}><p className="mono">{filePreview.value?.path||filePreview.path}</p></Disclosure>{filePreview.loading?<LoadingState label={t('读取实际文件中…')}/>:filePreview.error?<ErrorState title={t('文件尚未读取')} retained={t('本地修改仍保留。')} details={<pre>{filePreview.error}</pre>} action={<Button disabled={!worker} onClick={()=>void previewFile(filePreview.path)}>{t('重新读取')}</Button>}/>:filePreview.value&&<><p className="file-preview-identity">SHA256 · {filePreview.value.sha256} · {filePreview.value.size} bytes</p>{filePreview.value.reason&&<p>{filePreview.value.reason}</p>}{filePreview.value.binary?<p>{t('二进制文件，仅展示实际路径、大小与哈希。')}</p>:<><pre tabIndex={0} onMouseUp={e=>setEvidenceRange(evidencePreSelection(e.currentTarget))}>{filePreview.value.text??t('尚无可预览文本')}</pre>{filePreview.value.text&&<EvidenceSelection source={{kind:'taskInput',taskId:task.id,path:filePreview.path}} text={filePreview.value.text} range={evidenceRange}/>}</>}{filePreview.value.truncated&&<p>{t('文本已截断，仅预览文件开头。')}</p>}<p className="muted">{t('读取文件不代表构建、运行或科学验证通过。')}</p></>}</section>}
- {noGraphPlanning&&<section className="card" data-testid="no-graph-planning-entry"><strong>{t('pyGAS 类库与组合图')}</strong><Button  disabled={navigationBusy||busy||saving||saveError||state.locked} onClick={()=>onAgent(t('请使用当前会话的实际结构和已登记 pyGAS 类库，在同一流程中准备可审核的 CV/Bias 组合图与源码。自行补齐可以从来源确定的技术设置；不构建、不运行。'))}>{t('在当前会话准备组合图')}</Button></section>}
+ {(noGraphPlanning||hasComposition)&&<Disclosure variant="section" className="workflow-secondary" data-testid="workflow-composition-entry" summary={t('pyGAS 类库与组合图')}>
+  {noGraphPlanning&&<section data-testid="no-graph-planning-entry"><Button  disabled={navigationBusy||busy||saving||saveError||state.locked} onClick={()=>onAgent(t('请使用当前会话的实际结构和已登记 pyGAS 类库，在同一流程中准备可审核的 CV/Bias 组合图与源码。自行补齐可以从来源确定的技术设置；不构建、不运行。'))}>{t('在当前会话准备组合图')}</Button></section>}
  {hasComposition&&<PygasTaskComposer key={compositionOwner} task={task} worker={worker} disabled={busy||state.locked||saving||saveError} language={getLanguage()} onStateChange={value=>setComposition({...value,owner:compositionOwner})} onSaved={onRefresh} onError={onError} onDiscussion={onAgent} customCvInvoke={customCvInvoke} customProvider={customProvider} onCustomDiscussion={onCustomDiscussion} importAsset={importAsset}/>}
- {stageUnsaved&&<Notice compact severity="warning" data-testid="stage-draft-gate"><p>{t('阶段参数有未保存修改或待核对的保存结果。请先保存、核对或丢弃，再复核、部署或执行。')}</p>{stageDrafts.map(engine=><Button type="button"  key={engine} onClick={()=>{if(engine!=='pygas.build')writeSessionDraft(JSON.stringify(['consumer-stage-choice',task.id]),engine);const editor=pageRef.current?.querySelector<HTMLElement>(engine==='pygas.build'?'[data-testid="task-stage-editor"]':'[data-testid="consumer-stage-editor"]');const details=editor?.closest('details');if(details)details.open=true;editor?.scrollIntoView({block:'start',behavior:'smooth'});}}>{t('查看阶段草稿')} · {engine}</Button>)}</Notice>}
+  </Disclosure>}
+ {stageUnsaved&&<Notice compact severity="warning" data-testid="stage-draft-gate"><p>{t('阶段参数有未保存修改或待核对的保存结果。请先保存、核对或丢弃，再复核、部署或执行。')}</p>{stageDrafts.map(engine=><Button type="button"  key={engine} onClick={()=>{if(engine!=='pygas.build')writeSessionDraft(JSON.stringify(['consumer-stage-choice',task.id]),engine);const editor=pageRef.current?.querySelector<HTMLElement>(engine==='pygas.build'?'[data-testid="task-stage-editor"]':'[data-testid="consumer-stage-editor"]');if(editor){reveal(editor);editor.scrollIntoView({block:'start',behavior:'smooth'});}}}>{t('查看阶段草稿')} · {engine}</Button>)}</Notice>}
  {compositionBlocked&&<Notice compact>{t(compositionUnsaved?'先保存并完成组合图的来源与维度检查，再复核或部署当前流程。':'组合图尚未满足生成条件，请核对缺项与生成限制。')}</Notice>}
- <div className="flow-legend"><span><i className="flow-dot missing"/>{t('需要参数')}</span><Tooltip content={t('绿色表示参数齐全，实际科学验证在执行时进行。')}><span><i className="flow-dot ready"/>{t('参数齐全')}</span></Tooltip></div>
- <div className="visual-flow" data-testid="visual-flow">{visibleSteps.map(step=>{const index=steps.findIndex(s=>s.id===step.id);
-  const grouped=partitionFields(step.fields),ordered=[...grouped.primary,...grouped.advanced],absent=ordered.filter(field=>fieldMissing(field,parameters)),expanded=open[step.id]??false;
-  return <section key={step.id} className={'visual-flow-step '+(absent.length?'needs-parameters':'parameters-ready')}><div className="visual-step-header">{absent.length?<Button variant="icon" size="sm" tooltip={t('点击定位第一个缺项')} className="step-status" aria-label={t('定位模块缺项')+' · '+t(step.title)}  onClick={()=>locateMissing(step.id)}><i className="flow-dot missing" aria-hidden="true"/></Button>:<span className="step-status step-status-complete" role="img" aria-label={t('模块参数齐全')+' · '+t(step.title)} title={t('参数齐全')}><i className="flow-dot ready" aria-hidden="true"/></span>}<button data-control="disclosure" className="visual-step-heading" aria-expanded={expanded} onClick={()=>setOpen(old=>({...old,[step.id]:!expanded}))}><span className="step-number">{index+1}</span><span className="visual-step-title"><strong>{t(step.title)}</strong><small>{absent.length?t('需要参数')+' · '+absent.length+' '+t('项')+' · '+absent.slice(0,2).map(f=>t(parameterDisplayLabel(f))).join('、'):(grouped.primary.length?grouped.primary:step.fields).slice(0,3).map(f=>t(parameterDisplayLabel(f))+': '+fieldSummary(f)+(f.unit?' '+f.unit:'')).join(' · ')||t('流程步骤')}</small></span>{step.tool&&<span className="tag">{step.tool}</span>}<ChevronDown size={17} className={expanded?'expanded-chevron':''}/></button></div>{expanded&&<div className="visual-step-body">{step.description&&<Disclosure className="workflow-planning-notes" summary={<>{t('规划说明')}</>}><p>{step.description}</p></Disclosure>}<GroupedParameterFields compact fileView={fileView} manualEdits={manualEdits} fields={step.fields} parameters={parameters} onChange={patch} onError={onError} onChooseFile={chooseWorkflowFile} onPreview={!saving&&!saveError?previewFile:undefined} disabled={busy||state.locked}/>{!step.fields.length&&<p className="muted">{t('此步骤暂无参数；可在对话中补充。')}</p>}</div>}</section>;
- })}</div>
- {requirements.length>0&&<section className="workflow-requirements" tabIndex={-1} data-testid="workflow-requirements"><h3><i className="flow-dot missing"/>{t('Agent 记录的待确认事项')}</h3><p>{t('以下保留 Agent 记录的原始事项；工作区与文件导入状态以上方已保存记录为准，其余未完成工作仍需补充并复核。')}</p><ul>{requirements.map((requirement,index)=><li key={index}>{requirement}</li>)}</ul></section>}
- {!steps.length?<EmptyState title={t('计算流程尚未填写')} body={t('等待 Agent 填写计算流程。')}/>:!visibleSteps.length&&<EmptyState title={t('没有匹配的步骤')} body={t('可清除搜索或查看全部步骤。')} action={<Button onClick={()=>{setQuery('');setOnlyMissing(false);}}>{t('查看全部步骤')}</Button>}/>}
+
  {runStale&&<Notice compact className="workflow-observation"  data-testid="workflow-status-unavailable"><div><strong>{t('运行状态待核对')}</strong><p>{t(runObservation?.paused?'连续读取失败，已暂停自动查询。':'暂时无法获取最新状态；保留最近观测。')}{runObservation?.observedAt&&' '+t('最近观测')+' · '+new Date(runObservation.observedAt).toLocaleString()}</p></div><Button  disabled={!worker||runObservation?.pending} onClick={()=>void runReader.current?.refresh()}>{t('重新查询')}</Button></Notice>}
  {saveError&&<ErrorState title={t('参数尚未保存，不能复核或执行。')} retained={t('修改已保留在本机，切换会话或重开后可重试保存。')} action={<Button onClick={()=>void retrySave()}>{t('重试保存')}</Button>}/>}
- {(task.threadId||supportsLocalReview||task.review?.summary)&&<section className="local-review-entry" aria-label={t('复核输入')}>
-  <h3>{t('复核输入')}</h3>
+ {(task.threadId||supportsLocalReview||task.review?.summary)&&<Disclosure variant="section" className="workflow-secondary local-review-entry" data-testid="workflow-review-entry" summary={t('复核输入')}>
+  <p className="workflow-revision">{t('草稿版本')} · {task.parameterRevision||0}</p>
   <div className="button-row">
    {task.threadId&&<Button variant={task.workflowVersion!==2&&!canExecute?'primary':'secondary'} data-testid="review-workflow"
     loading={operation==='review'} disabled={compositionUnsaved||stageUnsaved||busy||state.locked||saving||saveError||task.review?.status==='reviewing'} onClick={()=>void review()}>
@@ -259,20 +306,22 @@ export default function AgentTaskPage({worker,runSourceScope,projectSource,onPro
   {supportsLocalReview&&localBuildReview.reason&&<Notice compact data-testid="local-review-ineligible">{t(localBuildReview.reason)}</Notice>}
   {(task.threadId||task.review?.summary)&&<Notice compact className="workflow-review-note"><strong>{t(task.review?.status==='reviewing'?'AI 正在复核':task.review?.status==='ready'&&task.review?.parameterRevision===task.parameterRevision?'Agent 复核完成':'等待 Agent 复核')}</strong>{task.review?.summary&&<span>{t(task.review.summary)}</span>}</Notice>}
   {localReady&&<Notice compact>{t('本地人工输入复核已确认；目标环境与实际产物仍须验证。')}</Notice>}
- </section>}
- {localReviewOpen&&supportsLocalReview&&localBuildReview.allowed&&<LocalInputReview taskId={task.id} workerReady={worker&&!compositionUnsaved&&!stageUnsaved&&!saving&&!saveError} api={localReviewApi} onClose={()=>setLocalReviewOpen(false)} onShowGraph={()=>pageRef.current?.querySelector('[data-testid="task-pygas-composer"]')?.scrollIntoView({block:'start',behavior:'smooth'})} onConfirmed={async()=>{await onRefresh();setLocalReviewNonce(n=>n+1);}}/>}
- {localNotice&&localNoticeVisible&&<Notice compact  role={localNotice.role} data-testid="local-review-status">{t(localNotice.message)}{localNotice.error&&<p>{t(localNotice.error)}</p>}</Notice>}
+ {localReviewOpen&&supportsLocalReview&&localBuildReview.allowed&&<LocalInputReview taskId={task.id} workerReady={worker&&!compositionUnsaved&&!stageUnsaved&&!saving&&!saveError} api={localReviewApi} onClose={()=>setLocalReviewOpen(false)} onShowGraph={()=>{const editor=pageRef.current?.querySelector<HTMLElement>('[data-testid="workflow-composition-entry"]');if(editor){reveal(editor);editor.scrollIntoView({block:'start',behavior:'smooth'});}}} onConfirmed={async()=>{await onRefresh();setLocalReviewNonce(n=>n+1);}}/>}
+ {localNotice&&localNoticeVisible&&<Notice compact role={localNotice.role} data-testid="local-review-status">{t(localNotice.message)}{localNotice.error&&<p>{t(localNotice.error)}</p>}</Notice>}
+  </Disclosure>}
+  <Disclosure variant="section" className="workflow-secondary workflow-run-actions" data-testid="workflow-run-entry" summary={t('部署与运行')}>
  {task.workflowVersion===2&&!(localNoticeVisible&&!navigationBusy&&!saving&&!missing.length&&!(localReady||task.review?.status==='ready'&&task.review?.parameterRevision===task.parameterRevision))&&<Notice compact  data-testid="deployment-readiness" >{t(navigationBusy?'Agent 正在同步当前会话，完成后可打开部署。':saving?'参数正在保存，可以先查看部署设置。':missing.length?'仍有缺项，可以先配置算力；运行前需补齐实际输入。':!(localReady||task.review?.status==='ready'&&task.review?.parameterRevision===task.parameterRevision)?'当前版本尚未复核；可直接运行，也可返回流程让 Agent 检查。':compositionBlocked?'CV/Bias 修改尚待保存或检查；可先配置部署。':'当前参数复核完成，可配置部署。')}</Notice>}
- <div className="flow-actions"><span>{saving?t('保存参数中…'):missing.length?t('待补充')+' · '+missing.length:t('参数已保存')}</span>
+ {task.workflowVersion!==2&&<p className="muted" data-testid="execution-reason">{t(state.reason)}</p>}
+  <div className="flow-actions">
   {task.workflowVersion===2?<Button variant="primary" tooltip={navigationBusy?t('正在同步会话，完成后可继续部署。'):undefined} data-testid="open-deployment" disabled={navigationBusy||busy||stageUnsaved} onClick={()=>{if(!stageUnsaved)onDeploy?.(task.id);}}><Play size={16}/>{t('配置当前任务运行')}</Button>
    :<Button variant={canExecute||!task.threadId?'primary':'secondary'} data-testid="execute-workflow" loading={operation==='execute'} disabled={compositionBlocked||stageUnsaved||busy||!canExecute} onClick={()=>void execute()}>
     {operation!=='execute'&&<Play size={16}/>}
     {t(operation==='execute'?'处理中…':'执行当前任务')}</Button>}
  </div>
- {reconcileTarget&&<Notice compact announce={false}  data-testid="known-run-reconcile">{reconcileTarget.uncertain&&t('提交响应未确认，请核对原作业；不会自动重提。')}<Button  data-testid="reconcile-known-run" disabled={!worker||reconciling} aria-busy={reconciling} onClick={()=>void reconcile()}><RefreshCw size={14}/>{t(reconciling?'处理中…':'核对运行状态')}</Button></Notice>}
+ </Disclosure>
+  {reconcileTarget&&<Notice compact announce={false}  data-testid="known-run-reconcile">{reconcileTarget.uncertain&&t('提交响应未确认，请核对原作业；不会自动重提。')}<Button  data-testid="reconcile-known-run" disabled={!worker||reconciling} aria-busy={reconciling} onClick={()=>void reconcile()}><RefreshCw size={14}/>{t(reconciling?'处理中…':'核对运行状态')}</Button></Notice>}
  {task.artifacts?.length>0&&<Disclosure className="flow-artifacts" summary={<>{t('模块草稿与输入记录')} · {task.artifacts.length}</>}>{task.artifacts.map((a:any)=>['cluster-run','cluster-setup','run'].includes(a.kind)?<button data-control="row" className="tool-card" key={a.kind+':'+a.id} onClick={()=>a.kind==='cluster-run'?onCluster(a.id):a.kind==='cluster-setup'?onSetup(a.id):onRun(a.id)}>{a.name||a.engine||a.kind}<ArrowUpRight size={15}/></button>:<div className="tool-card artifact-record" key={a.kind+':'+a.id}>{a.name||a.engine||a.kind}</div>)}</Disclosure>}
- {run&&<section className="flow-run-status" data-testid="workflow-run-history">
-  <div className="run-version-heading"><h3>{t(state.runCurrent?'当前版本作业':'历史作业')} · {run.status}</h3><span className="tag">{state.runRevision===null?t('历史 · 版本未记录'):t('参数版本')+' '+state.runRevision}</span></div>
+ {run&&<Disclosure variant="section" className="workflow-secondary flow-run-status" data-testid="workflow-run-history" onToggle={event=>{setHistoryOpen(event.currentTarget.open);if(event.currentTarget.open)setHistoryOpened(true);}} summary={<span className="run-version-heading">{t(state.runCurrent?'当前版本作业':'历史作业')} · {run.status}<span className="tag">{state.runRevision===null?t('历史 · 版本未记录'):t('参数版本')+' '+state.runRevision}</span></span>}>
   {!state.runCurrent&&<p>{t('此作业属于之前的输入；当前参数需独立复核和执行。')}</p>}
   <p>{run.engine} · {run.id}</p>
   {'kind' in run&&<p>{t('输入契约验证')} · {run.validation?.status||'not_run'}</p>}
@@ -280,7 +329,7 @@ export default function AgentTaskPage({worker,runSourceScope,projectSource,onPro
   <p>{t('科学验证')} · {science.status??t('未记录')}</p>
   {science.historicalStatus&&<p>{t('历史验证回执原文')} · {science.historicalStatus}</p>}
   {!('kind' in run)&&<p>{t('输入契约检查')} · {run.validation?.status||'not_run'}{runValidationScope&&' · '+runValidationScope}</p>}
-  {!('kind' in run)&&!['draft','ready'].includes(run.status)&&<RunDetail sourceScope={boundRunScope} connected={runConnected} viewActive={viewActive} run={run} onError={onError} onRefresh={onRefresh} onOpenRun={onRun} onOpenWorkflow={onOpenWorkflow}/>}
- </section>}
+  {historyOpened&&!('kind' in run)&&!['draft','ready'].includes(run.status)&&<RunDetail sourceScope={boundRunScope} connected={runConnected&&historyOpen} viewActive={viewActive&&historyOpen} run={run} onError={onError} onRefresh={onRefresh} onOpenRun={onRun} onOpenWorkflow={onOpenWorkflow}/>}
+ </Disclosure>}
  </div>;
 }

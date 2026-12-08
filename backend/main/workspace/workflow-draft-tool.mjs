@@ -10,7 +10,7 @@ const stepSchema = taskDraftSchema.properties.steps.items.anyOf[1];
 
 export const conversationDraftTool = {
   name:'present_task',
-  description:'Save the current conversation-owned calculation draft and optional workflow roadmap. Use the supplied task_id, actual input paths, and known values. List inputs the user still needs to supply. This saves a draft without reading files, approving execution, or submitting a job.',
+  description:'Save the current conversation-owned calculation draft and optional workflow roadmap. Use the supplied task_id, actual input paths, and known values. List inputs the user still needs to supply. Use a few primary fields (display.advanced=false); put less-used controls in the secondary tier. An optional exact tool_function recommends placement only, not permission or execution. This saves a draft without reading files, approving execution, or submitting a job.',
   inputSchema,
   annotations:{readOnlyHint:false, destructiveHint:false},
 };

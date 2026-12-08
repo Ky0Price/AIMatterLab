@@ -147,32 +147,39 @@ export async function frontendWorkflowExperienceCases({check,out}){
    }]);
   });
  });
- await check('workflow-experience-entry-summary-direct-field-and-review-links',async page=>{
+ await check('workflow-experience-module-cards-direct-edit-and-secondary-locator',async page=>{
   await page.evaluate(async()=>{
    const {default:roadmap}=await import('/tests/fixtures/workflow-roadmap.json');
-   const task={id:'workflow-overview-fixture',name:'Saved sampling plan',artifacts:[],updatedAt:1,roadmap,
+   const task={id:'workflow-module-fixture',name:'Saved sampling plan',artifacts:[],updatedAt:1,roadmap,
     parameters:{engine:'gpumd.md',structure:{file:'/fixture/snapshot.xyz',elements:['Cu','Ni'],atom_count:128},potential_file:'/fixture/nep.txt',dynamics:{temperature_K:310}},
-    steps:[{id:'run-setup',title:'计算输入',fields:[{key:'control_file',label:'控制文件',type:'file',required:true},{key:'native.options',label:'原生控制选项',type:'object',required:true,advanced:true}]}],
+    steps:[{id:'run-setup',title:'计算输入',fields:[{key:'structure.file',label:'结构文件',type:'file',required:true,display:{priority:90,advanced:false}},{key:'native.options',label:'原生控制选项',type:'object',required:true,display:{priority:10,advanced:true}}]}],
     missingFields:['核对拟用的计算队列。']};
    return window.renderTest('AgentTaskPage',{worker:false,task,environments:[],onError:()=>{},onRefresh:()=>{}});
   });
-  const summary=page.getByTestId('workflow-entry-summary'),parameters=page.getByTestId('workflow-key-parameters');
-  assert.match(await summary.innerText(),/分子动力学原子轨迹/);assert.match(await summary.innerText(),/热力学时间序列 · 待确认/);
-  assert.match(await parameters.innerText(),/snapshot\.xyz[\s\S]*Cu, Ni[\s\S]*128[\s\S]*nep\.txt[\s\S]*310/);
-  assert.equal(await summary.evaluate(element=>element.previousElementSibling?.getAttribute('data-testid')),'workflow-pinned-heading');
-  await snapshot(page,'workflow-entry-summary');
+  const modules=page.getByRole('region',{name:'模块步骤与参数'}),card=modules.locator('[data-task-step="run-setup"]'),preview=card.getByTestId('module-field-preview');
+  assert.match(await preview.innerText(),/结构文件[\s\S]*snapshot\.xyz/);assert.doesNotMatch(await preview.innerText(),/原生控制选项/);
+  assert.equal(await page.getByTestId('workflow-entry-summary').count(),0);
+  assert.equal(await modules.evaluate(element=>element.previousElementSibling?.getAttribute('data-testid')),'workflow-pinned-heading');
+  await snapshot(page,'workflow-module-previews');
   await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_inputs_needed',button:'只看缺项 / 搜索流程参数',action:async()=>{
     await page.getByLabel('只看缺项').check();await page.getByLabel('搜索流程参数').fill('hidden by query');assert.equal(await page.locator('.visual-flow-step').count(),0);
   }});
-  const blocker=summary.getByRole('button',{name:'原生控制选项',exact:true});await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_inputs_needed',button:'定位缺项 / 点关键参数',action:async()=>{
+  const blocker=modules.getByRole('button',{name:/^定位缺项/});await captureTransition(page,{from:'work.task_inputs_needed',to:'work.task_inputs_needed',button:'定位缺项 / 点推荐参数',action:async()=>{
     await blocker.focus();await page.keyboard.press('Enter');
     await page.waitForFunction(()=>document.activeElement?.closest('[data-field]')?.getAttribute('data-field')==='native.options');
   }});
   assert.equal(await page.locator('[data-field="native.options"] textarea').isVisible(),true);
+   assert.equal(await card.locator('.advanced-field-group').evaluate(element=>element.open),true);
+   assert.equal(await preview.count(),0);
+   assert.equal(await card.locator('[data-field="structure.file"] .aml-field-control button').isVisible(),true);
+   await card.locator('.visual-step-heading').click();
+   await preview.getByRole('button',{name:/结构文件/}).click();
+   await page.waitForFunction(()=>document.activeElement?.closest('[data-field]')?.getAttribute('data-field')==='structure.file');
+   assert.equal(await card.locator('.advanced-field-group').evaluate(element=>element.open),false);
   assert.equal(await page.getByLabel('搜索流程参数').inputValue(),'');assert.equal(await page.getByLabel('只看缺项').isChecked(),false);
-  await summary.getByRole('button',{name:'待确认事项 · 1',exact:true}).click();
+  await page.getByTestId('workflow-requirements').click();
   await page.waitForFunction(()=>document.activeElement?.getAttribute('data-testid')==='workflow-requirements');
-  assert.match(await page.getByTestId('workflow-requirements').innerText(),/核对拟用的计算队列/);
+  assert.match(await modules.locator('.workflow-requirements[open]').innerText(),/核对拟用的计算队列/);
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['task.edit','task.execute'].includes(c.method)).length),0);
  });
  await check('workflow-experience-training-draft-file-roles-and-stable-labels',async page=>{
@@ -228,9 +235,9 @@ export async function frontendWorkflowExperienceCases({check,out}){
   for(const [width,layout] of [[1366,'new'],[1024,'old']]){
    await page.setViewportSize({width,height:768});
    await page.evaluate(layout=>window.openTrainingDraft(layout),layout);
-   const entry=page.getByTestId('workflow-entry-summary');
+   const missingEntry=page.getByRole('button',{name:/^定位缺项/});
    const flow=page.getByTestId('visual-flow');
-   await entry.getByRole('button',{name:'初始检查点',exact:true}).click();
+   await missingEntry.click();
    const required=flow.locator('[data-field="training.required_file"]');
    await required.locator('button:focus').waitFor();
    const config=flow.locator('[data-field="training.config"]');
@@ -242,6 +249,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
    await row.getByText('完整路径',{exact:true}).click();
    assert.equal(await row.getByRole('textbox',{name:'文件路径 · input.yaml'}).inputValue(),'/fixture/train/input.yaml');
    const reference=flow.locator('[data-field="provenance.raw_file"]');
+    if(!await reference.isVisible())await reference.locator('xpath=ancestor::details[contains(@class,"advanced-field-group")][1]').locator(':scope > summary').click();
    assert.equal(await reference.getByText('仅供参考',{exact:true}).isVisible(),true);
    const validation=flow.locator('[data-field="training.validation_file"]').locator('.parameter-file');
    await validation.getByText('完整路径',{exact:true}).click();
@@ -250,10 +258,13 @@ export async function frontendWorkflowExperienceCases({check,out}){
    await training.getByText('完整路径',{exact:true}).click();
    assert.equal(await training.getByRole('textbox',{name:'文件路径 · data.xyz'}).inputValue(),'/fixture/training/data.xyz');
    await flow.getByRole('button',{name:/优化器与损失/}).click();
+    const tuning=flow.locator('[data-task-step="parameters-tuning"]'),secondary=tuning.locator('.advanced-field-group');
+    if(await secondary.count())await secondary.locator(':scope > summary').click();
    assert.equal(await flow.getByText('优化器类型',{exact:true}).isVisible(),true);
    assert.equal(await flow.getByText('学习率',{exact:true}).isVisible(),true);
    const manifest=flow.locator('[data-field="files"]');
-   if(!await manifest.isVisible())await flow.getByRole('button',{name:/文件参数/}).click();
+   if(!await manifest.count())await flow.getByRole('button',{name:/文件参数/}).click();
+    if(!await manifest.isVisible())await manifest.locator('xpath=ancestor::details[contains(@class,"advanced-field-group")][1]').locator(':scope > summary').click();
    const manifestConfig=manifest.locator('.parameter-file').filter({hasText:'input.yaml'});
    assert.match(await manifestConfig.innerText(),/训练配置/);
    assert.equal(await manifestConfig.getByRole('button').count(),0);
@@ -270,7 +281,7 @@ export async function frontendWorkflowExperienceCases({check,out}){
    assert.deepEqual(saved.task.parameters.files,['/fixture/training/data.xyz','/fixture/validation/data.xyz','/fixture/review/input-v2.yaml']);
    assert.deepEqual(saved.task.manualEdits,{files:2,'training.config':2});
    await page.evaluate(layout=>window.openTrainingDraft(layout,true),layout);
-   await entry.getByRole('button',{name:'初始检查点',exact:true}).click();
+   await missingEntry.click();
    await config.locator('.aml-field-label').filter({hasText:'训练配置'}).waitFor();
    await config.getByText('已手动修改',{exact:true}).waitFor();
    assert.equal(await config.locator('.parameter-file-name strong').innerText(),'input-v2.yaml');

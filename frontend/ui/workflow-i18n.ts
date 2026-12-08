@@ -1,4 +1,11 @@
 export const workflowEnglish: Readonly<Record<string, string>> = {
+  "模块步骤与参数": "Module steps and parameters",
+  "步骤条件与说明": "Step conditions and notes",
+  "可选步骤": "Optional step",
+  "二级参数": "Secondary parameters",
+  "工作区与工具组": "Workspace and tool groups",
+  "部署与运行": "Deployment and execution",
+  "模块草稿与输入记录": "Module drafts and input records",
   "执行输入清单": "Execution input manifest",
   "有用途的文件在对应字段修改。": "Edit files with assigned roles in their corresponding fields.",
   "在执行清单中": "In the execution manifest",

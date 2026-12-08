@@ -10,6 +10,7 @@ import {readTaskPygas,saveTaskPygas,initializeTaskPygas} from "./task-pygas.mjs"
 import {restoreTaskWorker} from "../compute/worker-restore.mjs";
 import {assertTaskWorker,sameWorkerBinding,taskWorkerSource} from "../../../contracts/compute/task-worker-binding.mjs";
 import {taskForRecordIndex} from "../compute/worker-service-version.mjs";
+import {readTaskToolDisplay} from './task-tool-display.mjs';
 import {draftProjectRecovery} from './draft-project-recovery.mjs';
 import {requireTaskRequest} from './review-authority.mjs';
 
@@ -56,7 +57,7 @@ export function createWorkflowDraft({records,catalog,worker,workflowContext,auth
 
 /** Register application operations through the host's existing trusted IPC port. */
 export function registerWorkspaceTaskRoutes({
-  handle,records,catalog,worker,workflowContext,agents,assertIdle,authoringAuthorization,groups,
+  handle,records,catalog,worker,workflowContext,agents,assertIdle,authoringAuthorization,groups,packages,
   getSettings,getLocalReview=()=>undefined,approvePaidQueue,chooseFile,emit=()=>{},getPresetOverlay=()=>null,selectedResource=()=>null,
 }){
   handle('task.create',value=>createWorkflowDraft({records,catalog,worker,workflowContext,authoringAuthorization},value));
@@ -106,6 +107,11 @@ export function registerWorkspaceTaskRoutes({
     })};
   });
   handle('task.read',({id})=>records.read(id));
+  handle('task.toolDisplay',value=>{
+    if(!value||typeof value!=='object'||Array.isArray(value)||!Object.hasOwn(value,'taskId')||Object.keys(value).length!==1||typeof value.taskId!=='string')throw Error('Exact task presentation request required');
+    const task=records.read(value.taskId);
+    return {taskId:task.id,updatedAt:task.updatedAt??null,steps:readTaskToolDisplay(task,groups,packages)};
+  });
   handle('task.input.read',value=>readTaskInput(records,worker,value));
   handle('task.pygas.read',value=>readTaskPygas(records,worker,value));
   handle('task.pygas.initialize',value=>initializeTaskPygas(records,worker,value,()=>workflowContext.current()));

@@ -394,13 +394,16 @@
   "$defs": {
     "display": {
       "type": "object",
+      "description": "Presentation recommendation only; does not change values, requiredness, installation or authorization. AIMatterLab uses it on matching editable workflow fields for the exact registered function.",
       "properties": {
         "priority": {
+          "description": "Higher values appear first within the same tier; ties retain declaration order.",
           "type": "integer",
           "minimum": 0,
           "maximum": 100
         },
         "advanced": {
+          "description": "False recommends a primary field; true recommends the secondary tier. This does not affect whether an input is required.",
           "type": "boolean"
         },
         "reason": {

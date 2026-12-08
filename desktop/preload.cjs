@@ -24,7 +24,7 @@ for(const name of [
  'presetOverlay.read','presetOverlay.edit','presetOverlay.validate','presetOverlay.reset',
  'frontendFsm.read','frontendFsm.edit','frontendFsm.activate',
  'conversation.history.page','conversation.history.directory','conversation.history.locate','conversation.history.detail','conversation.history.inputs','conversation.history.search','conversation.history.archive',
- 'task.roadmap.edit','task.roadmap.preview','task.roadmap.confirm','task.roadmap.list','task.roadmap.snapshot','task.roadmap.evidence',
+ 'task.toolDisplay','task.roadmap.edit','task.roadmap.preview','task.roadmap.confirm','task.roadmap.list','task.roadmap.snapshot','task.roadmap.evidence',
  'compute.profiles.remove',
  'compute.sshService.connect','compute.sshService.reviewUpdate','compute.sshService.status','compute.sshService.disconnect',
  'compute.sshService.scheduler','compute.sshService.registration','compute.sshService.check',

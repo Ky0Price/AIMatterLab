@@ -5,7 +5,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {conversationTitle,validConversationName} from "../../../contracts/agent/conversation-title.mjs";
 
 import {isDeepStrictEqual} from 'node:util';
-import {normalizeSteps,workflowMissing,setParameter,parameterValue,fieldPath} from "../../../contracts/workflows/task-fields.mjs";
+import {normalizeSteps,workflowMissing,setParameter,parameterValue,fieldPath,scientificTaskSteps} from "../../../contracts/workflows/task-fields.mjs";
 import {analyzeRoadmap,validateRoadmap,withRoadmapPrerequisites} from "../../../contracts/workflows/roadmap.mjs";
 import {visibleUserText} from '../../../contracts/agent/user-message.mjs';
 import {redactTranscriptText} from '../../../contracts/agent/transcript-sanitizer.mjs';
@@ -304,7 +304,7 @@ export class TaskRecords{
       parameters=bindWorkflowInputFields(item.steps,parameters,{manifestAuthoritative});
      }
      if(roadmap&&(!task.manualRoadmapRevision||(!turn.reviewMode&&task.manualRoadmapRevision<=turn.revision)))task.roadmap=roadmap;
-     if(!isDeepStrictEqual(parameters,task.parameters)||!isDeepStrictEqual(item.steps,task.steps)){task.parameterRevision=(task.parameterRevision||0)+1;task.review={status:'not_run'};}
+     if(!isDeepStrictEqual(parameters,task.parameters)||!isDeepStrictEqual(scientificTaskSteps(item.steps),scientificTaskSteps(task.steps))){task.parameterRevision=(task.parameterRevision||0)+1;task.review={status:'not_run'};}
      task.name=item.name;task.parameters=parameters;task.steps=item.steps;task.plan=item.steps.map(v=>({step:typeof v==='string'?v:v.title,assistantStatus:'proposed'}));task.missingFields=workflowMissing(task.steps,parameters,item.missing_fields||[]);
      const c=this.conversation(provider,p.threadId);
      if(c&&!['manual','model'].includes(c.titleSource)){c.name=conversationTitle(task.request,{name:item.name,engine:parameters.engine});c.titleVersion=1;c.titleSource='workflow';this.catalog.put('conversation',c.id,c);this.publish({method:'studio/conversationUpdated',provider,params:{conversation:c}});}

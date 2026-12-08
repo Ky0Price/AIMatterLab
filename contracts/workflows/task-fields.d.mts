@@ -1,6 +1,11 @@
-export interface TaskField {key:string;label:string;type:string;required:boolean;unit?:string;description?:string;options?:string[];advanced?:boolean;reference_only?:boolean;default?:string|number|boolean|null;default_source?:string}
+export interface TaskFieldDisplay {priority:number;advanced:boolean;reason?:string}
+export interface TaskToolFunction {package_id:string;package_version:string;function_id:string}
+export interface TaskField {key:string;label:string;type:string;required:boolean;unit?:string;description?:string;options?:string[];advanced?:boolean;display?:TaskFieldDisplay;reference_only?:boolean;default?:string|number|boolean|null;default_source?:string}
 
-export interface TaskStep {id:string;title:string;description?:string;tool?:string;optional?:boolean;fields:TaskField[]}
+export interface TaskStep {id:string;title:string;description?:string;tool?:string;tool_function?:TaskToolFunction;optional?:boolean;fields:TaskField[]}
+export function taskFieldDisplay(value:unknown):value is TaskFieldDisplay;
+export function taskToolFunction(value:unknown):value is TaskToolFunction;
+export function scientificTaskSteps(steps:unknown):unknown;
 
 export function fieldPath(key:string):string[];
 

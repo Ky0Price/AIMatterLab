@@ -18,6 +18,8 @@ import {bundledWorkerRuntimeId} from "../../backend/main/compute/worker-service-
 const checkout=fileURLToPath(new URL("../..",import.meta.url));
 const canonical=fs.readFileSync(new URL("../../contracts/tools/engine-contracts.json",import.meta.url));
 const packageSchema=fs.readFileSync(new URL("../../contracts/tools/tool-package.schema.json",import.meta.url));
+const displayName='contracts/tools/engine-parameter-display.json';
+const displaySource=fs.readFileSync(path.join(checkout,displayName));
 const workerReference=fs.readFileSync(new URL("../../installation/examples/worker-smoke.py",import.meta.url));
 function temporary(t){
  const base=path.resolve(process.env.STUDIO_RESOURCE_TEST_ROOT||os.tmpdir());fs.mkdirSync(base,{recursive:true});
@@ -77,6 +79,7 @@ test('build synchronizes resources and distributable files include canonical and
 
 test('synchronization preserves canonical bytes and check refuses stale output without writing',t=>{
  const root=temporary(t),source=put(root,'contracts/tools/engine-contracts.json',canonical);
+ put(root,displayName,displaySource);
  put(root,'contracts/tools/tool-package.schema.json',packageSchema);
  for(const name of ['task-draft','roadmap']){
   const sourceName='contracts/workflows/'+name+'.schema.json';
@@ -109,6 +112,9 @@ test('actual installer hash matches Node on a standalone worker under a tests pa
  assert.equal(result.status,0,result.stderr);
  const installed=JSON.parse(result.stdout);assert.equal(installed.id,bundledWorkerRuntimeId(source));
  assert.deepEqual(fs.readFileSync(path.join(installed.path,'studio_worker/engine_contracts.json')),canonical);
+ const display=python(['-I','-c','import json,sys;sys.path.insert(0,sys.argv[1]);from studio_worker.engine_parameter_display import PARAMETER_DISPLAY;print(json.dumps(PARAMETER_DISPLAY))',installed.path]);
+ assert.equal(display.status,0,display.stderr);
+ assert.deepEqual(JSON.parse(display.stdout),JSON.parse(displaySource));
  assert(!fs.existsSync(path.join(installed.path,'studio_worker/private-not-shipped.json')));
  assert(!fs.existsSync(path.join(installed.path,'tests/ignored.py')));
  const loaded=python(['-I','-c','import json,sys;sys.path.insert(0,sys.argv[1]);from studio_worker.engine_contracts import CONTRACTS;print(json.dumps(CONTRACTS))',installed.path]);

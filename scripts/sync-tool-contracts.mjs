@@ -2,13 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash, randomUUID} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {isFieldKey,taskFieldDisplay} from '../contracts/workflows/task-fields.mjs';
 
 const defaultRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const sourceName='contracts/tools/engine-contracts.json';
 const targetName='backend/worker/studio_worker/engine_contracts.json';
+const displayName='contracts/tools/engine-parameter-display.json';
+const targetDisplay='backend/worker/studio_worker/engine_parameter_display.py';
 const resources=[
  {source:sourceName,resource:targetName,validate:value=>value?.schema_version===1&&typeof value.scope==='string'&&value.engines&&!Array.isArray(value.engines)&&typeof value.engines==='object'&&Object.keys(value.engines).length},
  {source:sourceName,resource:'developer/skills/studio-tool-integration/references/engine-contracts.json',validate:value=>value?.schema_version===1&&typeof value.scope==='string'&&value.engines&&!Array.isArray(value.engines)&&typeof value.engines==='object'&&Object.keys(value.engines).length},
+ {source:displayName,resource:targetDisplay,
+  validate:value=>value?.schema_version===1&&typeof value.scope==='string'&&value.engines&&!Array.isArray(value.engines)&&typeof value.engines==='object'&&
+   Object.values(value.engines).every(fields=>fields&&!Array.isArray(fields)&&typeof fields==='object'&&Object.entries(fields).every(([key,display])=>isFieldKey(key)&&taskFieldDisplay(display))),
+  render:source=>Buffer.from("# Generated from contracts/tools/engine-parameter-display.json by sync-tool-contracts.mjs.\nimport json\n\nPARAMETER_DISPLAY = json.loads(r'''"+source.toString('utf8').replaceAll('\r\n','\n').trimEnd()+"''')\n")},
  {source:'contracts/tools/tool-package.schema.json',resource:'backend/worker/studio_worker/tool_package.schema.json',validate:value=>value?.$id==='studio.tool-package/1'&&value.type==='object'&&value.additionalProperties===false},
  {source:'contracts/tools/tool-package.schema.json',resource:'developer/skills/studio-tool-integration/references/tool-package.schema.json',validate:value=>value?.$id==='studio.tool-package/1'&&value.type==='object'},
  {source:'installation/examples/worker-smoke.py',resource:'developer/skills/studio-tool-integration/assets/worker-smoke.py',text:true,validate:value=>value.trim().length>0},

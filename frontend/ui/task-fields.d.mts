@@ -1,2 +1,4 @@
 import {type TaskField} from "../../contracts/workflows/task-fields.mjs";
-export function partitionFields(fields:TaskField[]):{primary:TaskField[];advanced:TaskField[]};
+type FieldTiers={primary:TaskField[];advanced:TaskField[]};
+export function partitionFields(fields:TaskField[]):FieldTiers;
+export function moduleFields(fields:TaskField[]):FieldTiers;

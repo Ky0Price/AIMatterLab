@@ -21,7 +21,7 @@ function mainRoutes({records,catalog,worker,workflowContext={current:()=>({})},a
   visit(parsed);assert.equal(declarations.length,2);assert.equal(registrations.length,1);
   const nativeWindow=id=>({isDestroyed:()=>false,webContents:{id,isDestroyed:()=>false,getURL:()=> 'file:///studio/index.html'}});
   const context={
-    registerWorkspaceTaskRoutes,taskRecords:records,catalog,worker,workflowContext,agents,dialog,authoringAuthorization:null,toolGroups:null,
+    registerWorkspaceTaskRoutes,taskRecords:records,catalog,worker,workflowContext,agents,dialog,authoringAuthorization:null,toolGroups:null,toolPackages:null,
     ipcMain:{handle:(name,handler)=>{assert(!handlers.has(name),'Duplicate route '+name);handlers.set(name,handler);}},
     window:nativeWindow(7),shuttingDown:false,settings:{distribution:'Global',workerRoot:'/global',workerPort:9999},
     authorizeWorkflowBilling:async()=>assert.fail('Unexpected paid queue authorization'),
@@ -169,7 +169,9 @@ async function indexWorkspace(desktop,threadId){
 }
 
 test('registered workspace/task operations keep the actual main sender and shutdown boundary',async()=>{
-  const f=fixture();assert.equal(f.handlers.size,25);assert(f.handlers.has('studio:task.roadmap.edit'));
+  const f=fixture();assert.equal(f.handlers.size,26);assert(f.handlers.has('studio:task.roadmap.edit'));
+  assert.deepEqual(await f.invoke('task.toolDisplay',{taskId:'flow'}),{taskId:'flow',updatedAt:null,steps:[]});
+  await assert.rejects(f.invoke('task.toolDisplay',{taskId:'flow'},{sender:{id:8,isDestroyed:()=>false}}),/Untrusted IPC sender/);
   assert(f.handlers.has('studio:workspace.projectStatus'));assert(f.handlers.has('studio:workspace.recoverProject'));
   assert.equal(f.handlers.has('studio:task.deployment.createProject'),false);
   for(const changed of [

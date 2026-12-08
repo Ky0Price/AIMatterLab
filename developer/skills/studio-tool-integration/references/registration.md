@@ -26,6 +26,15 @@ node <SKILL_DIR>/scripts/check-manifest.mjs <PACKAGE_ROOT>/tool.json
 
 成功为 `schema_checked`，安装/测试仍为 `not_run`。该命令只检查 manifest 及以下纯声明约束：规范路径、ID去重、测试覆盖双向一致、默认值及来源、CPU/GPU 默认一致性。它不检查仓库实际 HEAD、文件存在或链接闭包；后者是实际注册检查的职责。
 
+## 流程页中的展示绑定
+
+以已登记功能 `trace.export` 为例：对 `sample-period` 声明 `{"priority":95,"advanced":false,"reason":"每次导出都核对采样间隔"}`，对 `write-metadata` 声明 `{"priority":60,"advanced":true,"reason":"仅在交付格式有要求时调整"}`。它们仍按功能定义各自的类型、单位、必填和默认行为；二级不是可选的同义词。
+
+- 保存 `present_task` 时，表单步骤的 `id` 应和同一调用的 `roadmap.steps[].id` 一致。已绑定的冻结工具组按该版本的步骤 ID 查找准确 `tool_id`、`package_version`、`function_id`。不使用冻结工具组时，也可在表单步骤填 `tool_function: {package_id, package_version, function_id}`，使用登记回执给出的 64 位内容版本，而非最新版本或包名猜测。`tool` 留空或使用与该调用一致的引擎标识。
+- 若图上的调用声明 `parameter_field:"modules.export"`，表单字段键应为 `modules.export.sample-period`、`modules.export.write-metadata`，匹配前缀后的准确参数 ID；无前缀时用准确 ID。`parameters` 仍遵循实际调用约定，不为展示改名或改变绑定。字段键的点号表示路径层级，不会匹配声明中含点号的字面参数 ID；这种情况请在既有可编辑字段直接声明 `display`，不要为了排序重写参数。已声明的初始输入按该调用的同名端口及图上资源的 `field` 绑定展示；后续生成的输出不是可编辑输入。
+- 表单 `fields[].display`（同形但 `reason` 可省略）可针对本步骤覆盖工具推荐。没有对应工具/字段或旧版任务无元数据时，仍可按字段顺序和必填提示找到原编辑器；不会凭名称推断工具版本，也不会从清单自动加入未绑定的字段。建议每步声明不超过三个一级参数；旧草稿未声明的字段按必填和原顺序补位，其余仍可在二级编辑。默认值、缺项、单位和真实路径随原字段处理，打开页面不采纳默认值。
+- 接入验收时用实际注册版本创建一个草稿，核对一级顺序、二级和缺项定位；修改字段应仍保存到原键。另核对手册、工具功能、真实执行入口、权限及检测范围；展示绑定不是安装、配置、数值验证或运行绑定。
+
 ## 注册的额外文件约束
 
 以下约束独立于 JSON Schema 的形状验证，同样是包交付要求：

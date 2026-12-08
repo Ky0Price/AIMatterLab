@@ -10,7 +10,7 @@ import type {ResourceWorkspaceReference,ManagedSshServiceStatus,ManagedSshServic
 import type {UpdateAccess,UpdateSource,UpdateState} from './update';
 import type {WorkspaceMigrationHistoryRequest,WorkspaceMigrationHistory,WorkspaceMigrationReviewRequest,WorkspaceMigrationRequest,ResourceServiceMigrationReview,Project,ComputeResourceActivation,ComputeResourceState,BaseWorkspaceRequest,BaseWorkspaceResult,ResourceWorkspacePreviewRequest,ResourceWorkspaceConfirmRequest,ResourceWorkspaceReadRequest,ResourceWorkspaceReadResult,ResourceWorkspacePreview,SessionWorkspaceResult,TerminalWorkspaceApproval,TerminalWorkspaceDecision} from './compute';
 import type {Run,ClusterRun,ManagedRunRecords,ManagedRunRead} from './runs';
-import type {TaskEditRequest,TaskExecuteRequest,TaskInputReadRequest,TaskInputReadResult,TaskLinkRunRequest} from './workspace';
+import type {TaskEditRequest,TaskExecuteRequest,TaskInputReadRequest,TaskInputReadResult,TaskLinkRunRequest,TaskToolDisplayReceipt} from './workspace';
 import type {DeploymentContext,DeploymentDraftRequest,DeploymentSaveRequest,TaskRecord} from './deployment';
 import type {ToolWorkflowContext,ToolWorkflowCreate,ToolWorkflowReference,ToolWorkflowPrepare,ToolWorkflowExecute,ToolWorkflowRead,ToolWorkflowIndex,ToolWorkflowLocation} from './tool-workflows';
 import type {RoadmapEditRequest,RoadmapPreview,RoadmapExecution,RoadmapMissingTools,RoadmapEvidence} from './roadmap-execution';
@@ -116,6 +116,7 @@ export interface StudioIpcMap {
  'task.roadmap.snapshot':Route<{taskId:string;executionId:string},RoadmapPreview>;
  'task.roadmap.evidence':Route<{conversationId:string;turnId:string},RoadmapEvidence>;
  'task.read':Route<{id:string},TaskRecord>;
+ 'task.toolDisplay':Route<{taskId:string},TaskToolDisplayReceipt>;
  'task.edit':Route<TaskEditRequest,TaskRecord>;
  'task.input.read':Route<TaskInputReadRequest,TaskInputReadResult>;
  'task.linkRun':Route<TaskLinkRunRequest,TaskRecord>;

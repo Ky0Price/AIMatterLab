@@ -67,9 +67,40 @@ export function flattenParameters(parameters,prefix=''){
  const result=[];for(const [key,value] of Object.entries(parameters||{})){const path=prefix?prefix+'.'+key:key;fieldPath(path);if(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length)result.push(...flattenParameters(value,path));else result.push(inferField(path,value));}return result;
 }
 
+const object=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+
+export function taskFieldDisplay(value){
+ return object(value)&&Object.keys(value).every(key=>['advanced','priority','reason'].includes(key))&&
+  Object.hasOwn(value,'priority')&&Object.hasOwn(value,'advanced')&&typeof value.advanced==='boolean'&&Number.isSafeInteger(value.priority)&&value.priority>=0&&value.priority<=100&&
+  (value.reason===undefined||typeof value.reason==='string'&&value.reason.length>0&&Array.from(value.reason).length<=4000);
+}
+
+export function taskToolFunction(value){
+ return object(value)&&Object.keys(value).length===3&&['package_id','package_version','function_id'].every(key=>Object.hasOwn(value,key))&&
+  typeof value.package_id==='string'&&value.package_id===value.package_id.trim()&&value.package_id.length<=63&&/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value.package_id)&&
+  typeof value.package_version==='string'&&value.package_version.length===64&&/^[a-f0-9]{64}$/.test(value.package_version)&&
+  typeof value.function_id==='string'&&value.function_id===value.function_id.trim()&&value.function_id.length<=96&&/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/.test(value.function_id);
+}
+
+// New presentation hints neither create a parameter revision nor invalidate an
+// input receipt. Keep the legacy hash of drafts without these new properties.
+export function scientificTaskSteps(steps){
+ if(!Array.isArray(steps))return steps;
+ return steps.map(step=>{
+  if(!object(step))return step;
+  const {tool_function,...rest}=step;
+  if(Array.isArray(rest.fields))rest.fields=rest.fields.map(field=>{
+   if(!object(field))return field;
+   const {display,...unchanged}=field;return unchanged;
+  });
+  return rest;
+ });
+}
+
 export function validField(field){
  fieldPath(field?.key);if(typeof field.label!=='string'||field.label.length>200||!['text','number','integer','boolean','file','files','list','object','select','multiline'].includes(field.type)||typeof field.required!=='boolean')throw Error('Invalid parameter field');
  if(field.advanced!==undefined&&typeof field.advanced!=='boolean')throw Error('Invalid advanced field flag');
+ if(field.display!==undefined&&!taskFieldDisplay(field.display))throw Error('Invalid parameter display recommendation');
  if(field.reference_only!==undefined&&(typeof field.reference_only!=='boolean'||!['file','files'].includes(field.type)
     ||field.reference_only===true&&!isWorkflowReferenceKey(field.key)))
   throw Error('Reference-only flag requires a file field under provenance or references');
@@ -91,6 +122,7 @@ export function normalizeSteps(steps,parameters={},missing=[]){
  const result=steps.map((step,i)=>{
   if(typeof step==='string')return {id:'step-'+i,title:step,description:'',fields:[],optional:false};
   if(!step||typeof step!=='object'||typeof step.id!=='string'||!step.id||ids.has(step.id)||typeof step.title!=='string'||!step.title||!step.title.trim()||!Array.isArray(step.fields))throw Error('Invalid workflow step');ids.add(step.id);
+  if(step.tool_function!==undefined&&!taskToolFunction(step.tool_function))throw Error('Invalid presentation tool function');
   return {...step,description:step.description||'',fields:step.fields.map(field=>{
    validField(field);
    if(used.has(field.key))throw Error('Duplicate field');
@@ -113,7 +145,7 @@ export function normalizeSteps(steps,parameters={},missing=[]){
   const {training,tuning}=fieldPurpose(field.key);
   const file=['file','files'].includes(field.type);
   const group=trainingDraft&&file?groups.files:trainingDraft&&tuning?groups.tuning:training?groups.training:groups.other;
-  group.fields.push(group===groups.training||group===groups.tuning?{...field,advanced:false}:field);
+  group.fields.push(field);
  }
  for(const group of Object.values(groups)){
   if(!group.fields.length)continue;

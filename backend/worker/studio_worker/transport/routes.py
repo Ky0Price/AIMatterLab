@@ -327,8 +327,12 @@ def dispatch(service, method, path, data, admin=False):
         if action=='access':return custom.access(data.get('provider'))
         raise ValueError('Unknown private CV action')
     if path=="/api/engine/describe":
+        from studio_worker.engine_parameter_display import PARAMETER_DISPLAY
         from studio_worker.tools.engine_contracts import describe
-        return describe(data["engine"])
+        engine = data["engine"]
+        value = describe(engine)
+        display = PARAMETER_DISPLAY["engines"].get(engine)
+        return {**value, "parameter_display": display, "parameter_display_scope": PARAMETER_DISPLAY["scope"]} if display else value
     if path == '/api/studio-workspace/copy-inputs':
         if method != 'POST' or not admin:
             raise PermissionError('The current desktop workflow and compute resource are required')
