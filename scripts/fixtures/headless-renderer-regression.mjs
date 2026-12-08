@@ -40,30 +40,33 @@ window.renderTest=async(name,props={})=>{
     if(method==='conversation.list')return test.conversations||[];if(workspace&&method==='conversation.groups')return test.chatGroups||[];if(method==='task.list')return test.task?[test.task]:[];
     if(workspace&&method==='conversation.createGroup'){const group={id:'group-'+test.calls.length,name:data.name};test.chatGroups=[...(test.chatGroups||[]),group];return group;}
     if(method==='conversation.remember'){test.conversation={...(test.conversation||{}),id:data.provider+':'+data.threadId,provider:data.provider,threadId:data.threadId,name:data.name,projectId:data.projectId,taskId:test.task?.id||null};return test.conversation;}
-    if(method==='conversation.select')return test.conversations.find(value=>value.id===data.id);
+    if(method==='conversation.select'){
+     if(!workspace)return test.conversations.find(value=>value.id===data.id);
+     if(data.new===true){test.conversation=null;return {fresh:true};}
+     const selected=test.conversations?.find(value=>value.id===data.id);
+     if(!selected)throw Error('Unknown fixture conversation');
+     return test.conversation=selected;
+    }
     if(workspace){
-     if(method==='compute.resource.status')return {schemaVersion:1,kind:'none',selectionId:null};
+     if(method==='compute.resource.status')return {schemaVersion:2,kind:null,status:'none',selectionId:null};
+     if(['compute.managed.snapshot','compute.managed.refresh'].includes(method))return {resources:[],conversations:[],sources:[],notices:[]};
+     if(method==='compute.sshConnection.list')return {connections:[]};
      if(method==='compute.sshService.status')return {schemaVersion:2,status:'disconnected',workflowReady:false,serviceActive:false};
-     if(method==='sharedTerminal.open'){
-      if(data.kind!=='local'||data.mode!=='interactive')throw Error('Unexpected fixture terminal target');
-      test.terminal={sessionId:'fixture-terminal',name:'Fixture terminal',kind:'local',mode:'interactive',owner:'human',ownerEpoch:1,alive:true,status:'running',sequence:0};
-      return test.terminal;
-     }
      if(method==='sharedTerminal.list')return {sessions:test.terminal?[test.terminal]:[]};
-     if(method==='sharedTerminal.read'){
+     if(method==='sharedTerminal.read'||method==='sharedTerminal.resize'){
       if(data.sessionId!==test.terminal?.sessionId||data.ownerEpoch!==test.terminal?.ownerEpoch)throw Error('Unexpected fixture terminal scope');
+      if(method==='sharedTerminal.resize')return {accepted:true};
+      test.terminalReads=(test.terminalReads||0)+1;
       return {...test.terminal,output:data.cursor?'':'FIXTURE TERMINAL > ',cursor:1,dropped:false};
      }
-     if(method==='sharedTerminal.resize')return {accepted:true};
     }
     if(method==='task.edit'&&test.deferEdit)return new Promise(resolve=>test.finishEdit=()=>resolve({...test.task,parameters:{...test.task.parameters,...data.changes}}));
     if(workspace&&method==='task.pygas.importAsset'&&test.pickedFile)return {taskId:data.taskId,cancelled:false,asset:{path:test.pickedFile}};
-    if(method==='worker.connect'){
-     if(workspace){test.connected=true;test.workerStatus={status:'connected',checkedAt:1};}
+    if(!workspace&&method==='worker.connect'){
      test.events.forEach(fn=>fn({method:'studio/workerConnected'}));return {};
     }
-    if(workspace&&method==='worker.status')return test.workerStatus||{status:test.connected?'connected':'disconnected',checkedAt:1};
-    if(workspace&&method==='worker.restore')return {...data,status:test.connected?'connected':'disconnected',checkedAt:1};
+    if(workspace&&['worker.status','worker.restore'].includes(method))return {...data,checkedAt:1,...test.connected
+     ?{status:'connected',sourceId:test.sourceId,serviceVersion:'current'}:{status:'disconnected'}};
     if(method==='agent.account')return {account:null,requiresOpenaiAuth:true,modelAccess:'not_run'};
     if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method))return {thread:{id:data.params.threadId,name:'Saved fixture',turns:[]}};
     if(method==='worker.request'){
