@@ -195,7 +195,22 @@ async function checkUserInterfaceGuide(root, version) {
   return {revision: result.source.revision, frontendRevision: frontend.revision, indexSha256: digest};
 }
 
+async function checkDshToolVisibility(root) {
+  const {dshToolAllowed} = await import(pathToFileURL(path.join(root, 'agent/providers/dsh-policy.mjs')).href);
+  const {managedComputeCapabilities, subagentReadOnlyTools, workflowDraftToolName} = await import(pathToFileURL(path.join(root, 'contracts/agent/managed-compute-capabilities.mjs')).href);
+  // This is the scoped tool catalog, not permission to submit a job. A call still goes through the conversation's worker and grant checks.
+  for (const workflow of [false, true]) {
+    for (const tool of [...managedComputeCapabilities.dshVisible, 'submit_compute_run', 'submit_run', 'lookup_user_interface_guide', 'read_frontend_customization', 'edit_frontend_customization']) {
+      assert(dshToolAllowed(tool, workflow), 'Expected scoped DSH capability: ' + tool);
+    }
+    for (const tool of ['bash', 'unknown_writer']) assert(!dshToolAllowed(tool, workflow), 'Unexpected DSH capability: ' + tool);
+  }
+  assert(dshToolAllowed(workflowDraftToolName, false) && !dshToolAllowed(workflowDraftToolName, true), 'First-draft tool must apply only to an unbound chat');
+  for (const tool of ['submit_compute_run', 'submit_run', 'write_project_input']) assert(!subagentReadOnlyTools.includes(tool), 'Unexpected read-only subagent capability: ' + tool);
+}
+
 export async function verifyGuidanceSource(projectDir = projectRoot) {
+  await checkDshToolVisibility(projectDir);
   const bundledRoot = path.join(projectDir, 'agent/builtin-skills');
   const documents = inventory(bundledRoot);
   const map = JSON.parse(fs.readFileSync(path.join(projectDir, mapPath), 'utf8'));
@@ -223,11 +238,7 @@ export async function verifyBundledGuidance({projectDir = projectRoot, appOutDir
   for (const [file, shipped] of [['installation/tool-sources.json', 'tool-sources.json'], ['agent/providers/dsh-policy.mjs', 'studio-dsh/agent/providers/dsh-policy.mjs'], ['contracts/agent/managed-compute-capabilities.mjs', 'studio-dsh/contracts/agent/managed-compute-capabilities.mjs'], ['scripts/localize-skill.mjs', 'studio-tools/localize-skill.mjs']]) {
     assert(fs.readFileSync(path.join(projectDir, file)).equals(fs.readFileSync(path.join(resources, shipped))), 'Different packaged file: ' + shipped);
   }
-  const {dshToolAllowed} = await import(pathToFileURL(path.join(resources, 'studio-dsh/agent/providers/dsh-policy.mjs')).href);
-  assert(dshToolAllowed('submit_compute_run', false) && !dshToolAllowed('submit_run', false), 'Standalone DSH compute visibility differs from the desktop contract');
-  assert(dshToolAllowed('lookup_user_interface_guide', false), 'Ordinary DSH chat cannot look up UI help');
-  assert(dshToolAllowed('read_frontend_customization', false) && dshToolAllowed('edit_frontend_customization', false),
-    'Ordinary DSH chat cannot maintain user frontend customization');
+  await checkDshToolVisibility(path.join(resources, 'studio-dsh'));
   return isolatedCheck(async temporary => {
     const studioRoot = path.join(temporary, 'app');
     // Node outside Electron cannot import ASAR modules. Load the exact extracted
