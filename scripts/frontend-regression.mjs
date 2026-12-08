@@ -720,23 +720,23 @@ try{
   await p.getByTestId('agent-task-page').waitFor();assert.match(await p.getByTestId('agent-task-page').innerText(),/Saved 310 K startup flow/);
   assert.deepEqual(await p.evaluate(()=>window.__test.prematureWorkerReads),[]);
   const calls=await p.evaluate(()=>window.__test.startupTrace);assert(!calls.some(call=>['worker.connect','compute.setup','task.execute','task.deployment.prepare'].includes(call.method)));assert(!calls.some(call=>call.method==='agent.rpc'&&call.rpcMethod==='turn/start'));
-  if(outcome==='connected'){await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('WSL 已连接'));assert(calls.some(call=>call.method==='worker.request'&&call.target==='/api/runs'));assert.equal(await p.getByTestId('global-diagnostic-toast').count(),0);}
-  else{assert(!calls.some(call=>call.method==='worker.request'));assert.equal(await p.locator('.composer textarea').isVisible(),true);assert.equal(await p.locator('.queue-strip').count(),0);}
+  if(outcome==='connected'){await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('作业服务已连接'));assert(calls.some(call=>call.method==='worker.request'&&call.target==='/api/runs'));assert.equal(await p.getByTestId('global-diagnostic-toast').count(),0);}
+  else{assert(!calls.some(call=>call.method==='worker.request'));assert.equal(await p.locator('.composer textarea').isVisible(),true);assert.equal(await p.getByTestId('toggle-bottom-panel').getAttribute('aria-controls'),'workspace-terminal');assert.equal(await p.getByTestId('toggle-bottom-panel').getAttribute('aria-expanded'),'false');}
  });
  await check('worker-reload-hydrates-existing-connection-without-bootstrap',async p=>{
-  await p.evaluate(()=>{localStorage.setItem('__fixture.workerStatus',JSON.stringify({status:'connected',checkedAt:1}));return window.renderTest('App');});
-  await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('WSL 已连接'));
+  await p.evaluate(()=>{localStorage.setItem('__fixture.workerStatus',JSON.stringify({status:'connected',checkedAt:1}));localStorage.setItem('studio.bottomExpanded','true');return window.renderTest('App');});
+  await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('作业服务已连接'));
   assert.equal(await p.getByTestId('toggle-bottom-panel').getAttribute('aria-expanded'),'false');
   const initialCalls=await p.evaluate(()=>window.__test.calls);assert.deepEqual(initialCalls.filter(c=>c.method==='worker.restore').map(c=>c.data),[{scope:'global'}]);assert(!initialCalls.some(c=>c.method==='worker.status'));assert(initialCalls.findIndex(c=>c.method==='worker.restore')<initialCalls.findIndex(c=>c.method==='worker.request'&&c.data.target==='/api/runs'));
   await p.reload();await p.waitForFunction(()=>window.renderTest);await p.evaluate(()=>window.renderTest('App'));
-  await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('WSL 已连接'));
+  await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('作业服务已连接'));
   assert.equal(await p.getByTestId('toggle-bottom-panel').getAttribute('aria-expanded'),'false');
   const calls=await p.evaluate(()=>window.__test.calls);assert.deepEqual(calls.filter(c=>c.method==='worker.restore').map(c=>c.data),[{scope:'global'}]);assert(!calls.some(c=>c.method==='worker.status'));assert(calls.some(c=>c.method==='worker.request'&&c.data.target==='/api/runs'));assert(calls.findIndex(c=>c.method==='worker.restore')<calls.findIndex(c=>c.method==='worker.request'&&c.data.target==='/api/runs'));assert(!calls.some(c=>['worker.connect','agent.connect','compute.setup','task.execute'].includes(c.method)));
  });
- await check('worker-hydration-does-not-invent-empty-queue-on-read-failure',async p=>{
+ await check('worker-hydration-keeps-terminal-collapsed-on-read-failure',async p=>{
   await p.evaluate(()=>{window.__test.workerStatus={status:'connected',checkedAt:1};window.__test.offline=true;return window.renderTest('App');});
   await p.waitForFunction(()=>document.querySelector('.statusbar')?.textContent.includes('连接中断 · 状态未知'));
-  assert.equal(await p.locator('.queue-strip').count(),0);
+  assert.equal(await p.getByTestId('toggle-bottom-panel').getAttribute('aria-controls'),'workspace-terminal');assert.equal(await p.getByTestId('toggle-bottom-panel').getAttribute('aria-expanded'),'false');
   assert(!await p.evaluate(()=>window.__test.calls.some(c=>c.method==='worker.connect'||c.method==='task.execute')));
  });
  await check('saved-plain-chat-opens-composer-after-workflow-and-preserves-both-drafts',async p=>{
@@ -934,35 +934,50 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await p.getByRole('button',{name:'重新检查并提交原草稿'}).click();
   assert.deepEqual(await p.evaluate(()=>window.__test.retried),{taskId:'t',snapshotSha256:'a'.repeat(64),environments:{},retryReceipt:'b'.repeat(64)});
  });
- await check('local-compute-purpose-policy-and-selected-deployment-allocation',async p=>{
+ await check('project-job-service-policy-and-current-ssh-deployment',async p=>{
   await p.evaluate(()=>window.renderTest('ProjectAuthorizationForm',{
    initialSpec:{name:'Compute',policy:{engines:['gpumd.md'],gpus:[0],max_seconds:60,max_concurrent:2,input_roots:['/input'],environments:['env']}},
    environments:[window.__test.environment],onSubmit:async spec=>{window.__test.savedLocalPolicy=spec;}
   }));
-  await p.getByLabel('本地算力用途').selectOption('compute');
-  await p.getByLabel('本地 CPU 上限').fill('3');
-  await p.getByLabel('本地内存上限 · MiB').fill('3072');
+  await p.getByLabel('作业服务算力用途',{exact:true}).selectOption('compute');
+  await p.getByLabel('作业服务 CPU 上限',{exact:true}).fill('3');
+  await p.getByLabel('作业服务内存上限 · MiB',{exact:true}).fill('3072');
   await p.getByTestId('save-project-authorization').click();
   await p.waitForFunction(()=>window.__test.savedLocalPolicy);
   assert.deepEqual(await p.evaluate(()=>window.__test.savedLocalPolicy.policy.local_compute),{purpose:'compute',cpus:3,memory_mb:3072});
   await p.evaluate(()=>{
-   const fixture=window.__test;
-   fixture.task={id:'local-policy',name:'Local policy',workflowVersion:2,parameters:{engine:'gpumd.md'},parameterRevision:1,deployment:{revision:1,
-    config:{target:'local',projectId:'',targetId:'env',inputSource:'local',directoryName:'local',maxSeconds:30,gpu:0,resources:{cpus:1,gpus:0,memory_mb:128,queue:'',account:''}}}};
+   const fixture=window.__test,original=window.studio.invoke;
+   fixture.task={id:'ssh-policy',name:'SSH service policy',workflowVersion:2,parameters:{engine:'gpumd.md'},parameterRevision:1,
+    deployment:{revision:1,config:{target:'local',projectId:'',targetId:'env',inputSource:'local',directoryName:'ssh-draft',
+     maxSeconds:30,gpu:0,resources:{cpus:1,gpus:0,memory_mb:128,queue:'',account:''}}}};
    fixture.deploymentProjects=[{id:'formal',...fixture.savedLocalPolicy}];
-   return window.renderTest('DeploymentPanel',{task:fixture.task,worker:true,projects:fixture.deploymentProjects,environments:[fixture.environment],onTask(){},onRun(){},onError(e){fixture.error=String(e);},onRefresh(){}});
+   window.studio.invoke=async(method,data)=>{
+    if(method==='task.deployment.save'){
+     fixture.savedSshDeployment=data;
+     fixture.task={...fixture.task,deployment:{...fixture.task.deployment,revision:2,config:data.value}};
+     return fixture.task;
+    }
+    return original(method,data);
+   };
+   return window.renderTest('DeploymentPanel',{task:fixture.task,worker:true,environments:[fixture.environment],onTask(){},onRun(){},onError(e){throw e;},onRefresh(){}});
   });
-  const purpose=p.getByLabel('本地算力用途');
-  await purpose.selectOption('compute');
-  await p.getByLabel('cpus',{exact:true}).fill('2');
-  await p.getByLabel('memory_mb',{exact:true}).fill('768');
+  const location=p.getByLabel('计算位置',{exact:true});
+  await location.waitFor();
+  assert.equal(await location.inputValue(),'local');
+  assert.equal(await location.locator('option:checked').innerText(),'当前 SSH 服务器');
+  assert.equal(await p.getByLabel('输入来源',{exact:true}).locator('option:checked').innerText(),'当前服务器已登记输入');
+  for(const name of ['本地算力用途','作业服务算力用途','cpus','memory_mb'])assert.equal(await p.getByLabel(name,{exact:true}).count(),0);
+  await p.getByLabel('部署时长',{exact:true}).fill('45');
   await p.getByTestId('deployment-more-actions').locator('summary').click();
   await p.getByTestId('save-deployment').click();
-  await p.waitForFunction(()=>window.__test.calls.some(call=>call.method==='task.deployment.save'&&call.data.value?.localPurpose==='compute'));
-  const saved=await p.evaluate(()=>window.__test.calls.filter(call=>call.method==='task.deployment.save').at(-1).data.value);
-  assert.equal(saved.projectId,'');assert.equal(saved.resources.cpus,2);assert.equal(saved.resources.memory_mb,768);
-  await purpose.selectOption('check');
-  assert.equal(await p.getByLabel('cpus',{exact:true}).count(),0);
+  await p.waitForFunction(()=>window.__test.savedSshDeployment);
+  const {taskId,value:saved}=await p.evaluate(()=>window.__test.savedSshDeployment);
+  assert.equal(taskId,'ssh-policy');
+  assert.equal(saved.target,'local');assert.equal(saved.targetId,'env');assert.equal(saved.projectId,'');assert.equal(saved.maxSeconds,45);
+  assert.equal(saved.localPurpose,undefined);
+  assert.deepEqual(saved.resources,{cpus:1,gpus:0,memory_mb:128,queue:'',account:''},'project policy is not copied into the deployment');
+  const calls=await p.evaluate(()=>window.__test.calls);
+  assert(!calls.some(call=>['task.deployment.createProject','task.deployment.prepare','task.execute','worker.connect'].includes(call.method)));
  });
  await check('accounts-missing-credentials-point-to-global-login-and-preserve-unsent-input',async p=>{
   await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=async(method,data)=>method==='agent.account'?{credentialStored:false,modelAccess:'not_run'}:original(method,data);return window.renderTest('Agent',{planningMode:false,onPlanningModeChange:()=>{},context:'{}',onError:e=>window.__test.error=String(e),onOpenAccounts:provider=>window.__test.openAccount=provider});});
@@ -1119,30 +1134,38 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   assert(!result.calls.some(call=>['task.execute','task.create','task.deployment.createProject'].includes(call.method)||
    call.method==='worker.request'&&call.data.method==='POST'&&call.data.target==='/api/projects'));
  });
- await check('deployment-legacy-local-project-does-not-gate-a-new-formal-session-draft',async p=>{
+ await check('deployment-current-ssh-retains-legacy-local-purpose-without-rebinding',async p=>{
   await p.evaluate(()=>{
    const fixture=window.__test,local_compute={purpose:'compute',cpus:2,memory_mb:4096};
    const restricted={...fixture.project,policy:{...fixture.project.policy,local_compute}};
-   const allowed={...restricted,id:'allowed',name:'Authorized local project',policy:{...restricted.policy,engines:['pygas.build']}};
+   const allowed={...restricted,id:'allowed',name:'Authorized alternative project',policy:{...restricted.policy,engines:['pygas.build']}};
    fixture.deploymentProjects=[restricted,allowed];
-   fixture.task={id:'restricted',workflowVersion:2,name:'Restricted fixture',parameters:{engine:'pygas.build'},parameterRevision:1,
+   fixture.task={id:'restricted',projectId:'project',workflowVersion:2,name:'Restricted fixture',parameters:{engine:'pygas.build'},parameterRevision:1,
     review:{status:'ready',parameterRevision:1},deployment:{revision:1,config:{target:'local',localPurpose:'compute',
-     projectId:'project',targetId:'env',inputSource:'local',directoryName:'local-draft',gpu:0,maxSeconds:60,resources:{cpus:1,gpus:0,memory_mb:256}}}};
-   return window.renderTest('DeploymentPanel',{task:fixture.task,worker:true,projects:fixture.deploymentProjects,environments:[fixture.environment],
+     projectId:'project',targetId:'env',inputSource:'local',directoryName:'ssh-draft',gpu:0,maxSeconds:60,resources:{cpus:1,gpus:0,memory_mb:256}}}};
+   fixture.originalDeployment=structuredClone(fixture.task.deployment);
+   return window.renderTest('DeploymentPanel',{task:fixture.task,worker:true,environments:[fixture.environment],
     onTask(){},onRun(){},onError:e=>{throw e;},onRefresh(){}});
   });
-  const issue=p.getByText('此项目尚未启用当前引擎，请在项目设置中检查工具与引擎。',{exact:true});
-  const purpose=p.getByLabel('本地算力用途',{exact:true});
-  await purpose.waitFor();
-  assert.equal(await issue.count(),0);
-  assert.equal(await purpose.inputValue(),'compute');
-  assert.equal(await p.getByTestId('prepare-deployment').isEnabled(),true);
+  const location=p.getByLabel('计算位置',{exact:true}),target=p.getByLabel('部署环境',{exact:true});
+  await location.waitFor();
+  assert.equal(await location.inputValue(),'local');
+  assert.equal(await location.locator('option:checked').innerText(),'当前 SSH 服务器');
+  for(const name of ['本地算力用途','作业服务算力用途','cpus','memory_mb'])assert.equal(await p.getByLabel(name,{exact:true}).count(),0);
   assert.equal(await p.getByTestId('deployment-project-issue').count(),0);
-  assert.equal(await p.getByLabel('部署环境',{exact:true}).isEnabled(),true);
-  assert.equal(await purpose.locator('option[value=allowed]').count(),0);
-  const calls=await p.evaluate(()=>window.__test.calls);
-  assert(!calls.some(call=>call.method==='task.deployment.draft'&&call.data?.value?.projectId==='allowed'));
-  assert(!calls.some(call=>['task.deployment.createProject','task.deployment.prepare','task.execute'].includes(call.method)));
+  assert.equal(await p.getByTestId('prepare-deployment').isEnabled(),true);
+  assert.equal(await target.isEnabled(),true);assert.equal(await target.locator('option[value=allowed]').count(),0);
+  assert.equal(await p.evaluate(()=>window.__test.calls.some(call=>call.method==='task.deployment.draft')),false,'reading does not change the saved configuration');
+  await p.getByLabel('工作目录名',{exact:true}).fill('ssh-draft-edited');
+  await p.waitForFunction(()=>window.__test.task.deploymentDraft?.config.directoryName==='ssh-draft-edited');
+  const result=await p.evaluate(()=>({task:window.__test.task,original:window.__test.originalDeployment,calls:window.__test.calls}));
+  const edits=result.calls.filter(call=>call.method==='task.deployment.draft');
+  assert.equal(edits.length,1);assert.equal(edits[0].data.taskId,'restricted');
+  const draft=edits[0].data.value;
+  assert.equal(draft.target,'local');assert.equal(draft.targetId,'env');assert.equal(draft.localPurpose,'compute');
+  assert.equal(draft.projectId,'','new draft does not select an alternate project');
+  assert.equal(result.task.projectId,'project');assert.deepEqual(result.task.deployment,result.original);
+  assert(!result.calls.some(call=>['task.deployment.createProject','task.deployment.prepare','task.deployment.save','task.execute','worker.connect'].includes(call.method)));
  });
  await check('deployment-late-resource-context-cannot-rebind-another-workflow',async p=>{
   await p.evaluate(()=>{
@@ -1651,9 +1674,9 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   assert.match(await p.locator('.statusbar').innerText(),/未知|中断|断开/);
   await recentRun.getByText(/运行状态待核对/).waitFor();
   await recentRun.getByText('运行中',{exact:true}).waitFor();
-  assert.equal(await p.locator('.queue-strip').count(),0);
+  assert.equal(await p.getByTestId('toggle-bottom-panel').getAttribute('aria-controls'),'workspace-terminal');
   assert.equal(await p.getByTestId('toggle-bottom-panel').getAttribute('aria-expanded'),'false');
-  const statistics=p.locator('.home-disclosure').filter({hasText:'记录统计与高级入口'});
+  const statistics=p.locator('.home-disclosure').filter({has:p.getByText('运行统计',{exact:true})});
   await statistics.locator('summary').click();
   await statistics.getByText('运行状态待核对',{exact:true}).waitFor();
   assert.deepEqual(await statistics.locator('dd').allTextContents(),['—','—','—','—']);
@@ -2050,7 +2073,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   const advanced=form.getByLabel('高级 JSON 授权',{exact:true});
   await gpu.waitFor();
   assert.equal(await gpu.inputValue(),'2');
-  assert.match(await form.innerText(),/留空表示不授权本地 GPU/);
+  assert.match(await form.innerText(),/留空表示不授权此作业服务的 GPU/);
   await gpu.fill('2,,7');
   assert.equal(await gpu.getAttribute('aria-invalid'),'true');
   assert.equal(await save.isDisabled(),true);
@@ -2065,7 +2088,7 @@ await p.evaluate(()=>{const original=window.studio.invoke;window.studio.invoke=a
   await form.getByRole('button',{name:'应用 JSON',exact:true}).click();
   assert.equal(await gpu.inputValue(),'');
   assert.notEqual(await gpu.getAttribute('aria-invalid'),'true');
-  assert.match(await form.getByTestId('project-resource-summary').innerText(),/未授权本地 GPU/);
+  assert.match(await form.getByTestId('project-resource-summary').innerText(),/未授权此作业服务的 GPU/);
   await save.click();
   await p.waitForFunction(()=>window.__test.authorization);
   assert.deepEqual(await p.evaluate(()=>window.__test.authorization),await p.evaluate(()=>({...window.__test.gpuSpec,policy:{...window.__test.gpuSpec.policy,gpus:[]}})));
