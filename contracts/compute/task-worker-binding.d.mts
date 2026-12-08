@@ -1,5 +1,6 @@
 export function legacyAuthoringBindingEligible(task:any):boolean;
 export function taskWorkerSource(task:any):{source:string;binding:any}|null;
+export function unavailableDesktopTaskSource(task:any):'local_compute_retired'|'authoring_source_unverified'|null;
 export function unboundWorkflow(task:any):boolean;
 export function recoverableProjectDraft(task:any):boolean;
 export function isSshWorkerBinding(value:any):boolean;
