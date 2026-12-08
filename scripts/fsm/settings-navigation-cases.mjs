@@ -34,15 +34,7 @@ export async function settingsNavigationCases({check}){
    });
   }
   await select(dialog,'connections');
-  await dialog.getByText('默认本地服务与已有集群',{exact:true}).click();
-  await dialog.getByText('作业服务高级配置',{exact:true}).click();
-  const port=dialog.getByTestId('worker-port');await port.fill('1');await save.click();
-  await port.and(page.locator('[aria-invalid=true]')).waitFor();
-  await exerciseFault(page,'c-69a69bdb41fa2ce8df',async()=>{
-   await save.click();await page.waitForFunction(()=>document.activeElement?.dataset.testid==='worker-port');
-   assert.equal(await port.inputValue(),'1');
-   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='settings').length),writes);
-  });
+  assert.equal(await dialog.getByTestId('worker-port').count(),0,'retired local port is not editable');
  });
  await check('fsm-settings-all-pairs-preserve-dialog-and-draft',async page=>{
   const dialog=await openSettings(page);
@@ -57,17 +49,13 @@ export async function settingsNavigationCases({check}){
   }
   assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='settings').length),0);
  });
- for(const type of ['port','idle','approval']){
+ for(const type of ['idle','approval']){
   await check('fsm-settings-invalid-'+type+'-from-each-section',async page=>{
    const dialog=await openSettings(page),source=type==='approval'?'agent':'connections';
    await select(dialog,source);
-   const target=dialog.getByTestId(type==='port'?'worker-port':type==='idle'?'terminal-idle-minutes':'developer-compute-workspace');
-   if(type==='port'){
-    await dialog.getByText('默认本地服务与已有集群',{exact:true}).click();
-    await dialog.getByText('作业服务高级配置',{exact:true}).click();
-   }
+   const target=dialog.getByTestId(type==='idle'?'terminal-idle-minutes':'developer-compute-workspace');
    if(type==='approval')await dialog.getByTestId('agent-approval-mode').selectOption('full');
-   else await target.fill(type==='port'?'1':'1441');
+   else await target.fill('1441');
    const invalid='app.settings.error.'+type,save=dialog.getByRole('button',{name:'保存设置',exact:true});
    for(const from of Object.keys(pages)){
     await select(dialog,from);
@@ -81,7 +69,7 @@ export async function settingsNavigationCases({check}){
    }
    await captureTransition(page,{from:invalid,to:state(source),button:'修正字段',action:async()=>{
     if(type==='approval')await dialog.getByTestId('agent-approval-mode').selectOption('manual');
-    else await target.fill(type==='port'?'8767':'30');
+    else await target.fill('30');
     await dialog.locator('[aria-invalid=true]').waitFor({state:'hidden'});
    }});
    await save.click();
