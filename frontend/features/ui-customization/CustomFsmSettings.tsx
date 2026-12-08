@@ -123,9 +123,21 @@ export default function CustomFsmSettings({client,disabled,onAskRepair}:{client:
   }
  }
 
+ const builtins=new Set(catalog.buttons.map(button=>button.id));
+ function retiredOverride(selected:Draft){
+  const {entry,original}=selected;
+  return entry.kind==='button'&&original?.kind==='button'&&entry.value.id.startsWith('builtin.')&&!builtins.has(entry.value.id)?entry.value:null;
+ }
  function save(event:FormEvent){
   event.preventDefault();
   if(!draft||changed||!validEntry(draft.entry))return;
+  const replacement=retiredOverride(draft);
+  if(replacement){
+   // Commit the replacement and removal together; an invalid target keeps the old record.
+   const value={...replacement,id:newId('button')};
+   void persist([{kind:'remove-button',id:replacement.id},editChange({kind:'button',value})],draft.revision);
+   return;
+  }
   void persist([editChange(draft.entry)],draft.revision);
  }
 
@@ -190,7 +202,6 @@ export default function CustomFsmSettings({client,disabled,onAskRepair}:{client:
   }
  }
 
- const builtins=new Set(catalog.buttons.map(button=>button.id));
  return <div className="custom-fsm-settings" data-testid="ui-customization-settings">
   {readError&&<Notice severity="warning" action={<Button size="sm" onClick={()=>void read(true)} loading={reading}>{t('重试读取')}</Button>}>{readError}</Notice>}
   {(pendingReview||current.issues.length>0)&&<Notice severity="warning" data-testid="custom-fsm-compatibility" action={<>
@@ -202,6 +213,7 @@ export default function CustomFsmSettings({client,disabled,onAskRepair}:{client:
   {feedback&&<Notice severity={feedback.severity} data-testid="custom-fsm-feedback">{feedback.message}</Notice>}
   {draft&&<form className="custom-fsm-editor" onSubmit={save} data-testid="custom-fsm-editor">
    <h3>{t(draft.original||draft.builtin?'编辑自定义配置':'添加自定义配置')} · {t(labels[draft.entry.kind])}</h3>
+   {retiredOverride(draft)&&<p className="muted">{t('原内置按钮已移除。选择可用功能并保存后，此配置将成为自定义按钮。')}</p>}
    {changed&&<Notice severity="warning" action={<Button size="sm" disabled={active} data-testid="custom-fsm-keep-draft" onClick={()=>{setDraft({...draft,revision:current.revision});setFeedback(null);}}>{t('保留草稿并使用最新版本')}</Button>}>{t('保存版本已变化。核对下方最新记录后，可以继续使用此草稿。')}</Notice>}
    <fieldset disabled={active} className="custom-fsm-fields">
     <label className="settings-field">{t('显示名称')}<input ref={labelInput} required maxLength={80} data-testid="custom-fsm-label" value={draft.entry.value.label} onChange={event=>{

@@ -5,10 +5,8 @@ export const toolGroups=[
  {id:'resources',label:'算力与管理',tools:['queue'],pages:['extensions','environments','ssh','skills','relations'],collapsible:true}
 ];
 export function initialBottomExpanded(read){
- const explicit=read('studio.bottomExpanded');
- if(explicit==='true'||explicit==='false')return explicit==='true';
- const previous=Number(read('studio.bottom'));
- return Number.isFinite(previous)&&previous>0;
+ // Neither the old queue's open state nor its saved height opens the terminal.
+ return read('studio.terminalExpanded')==='true';
 }
 export function conversationMatches(conversation,query,projectName=''){
  return [conversation.name,projectName].join('\n').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());

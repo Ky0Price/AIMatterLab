@@ -1,7 +1,7 @@
 import {frontendComponentLoader} from '../helpers/frontend-component-loader.mjs';
 import __node_test, {describe as __describe} from 'node:test';
 import assert from "node:assert/strict";
-import {appWorkerHarness, completeComputeGuide} from "../helpers/app-worker-hooks.mjs";
+import {appWorkerHarness} from "../helpers/app-worker-hooks.mjs";
 import {agentHarness, memoryStorage, deferred, conversation as _imp_0_conversation} from "../helpers/agent-hooks.mjs";
 import {createComposerDrafts} from "../../frontend/features/conversations/composer-drafts.mjs";
 import fs, {readFileSync} from "node:fs";
@@ -12,50 +12,160 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {workspacePresentation as facts} from "../../frontend/features/workflows/workspace-presentation.mjs";
 import {pixelFontSize} from "../../frontend/ui/ui-font.mjs";
 
-await __describe("app-conversation-worker-recovery", async () => {
-const nodeTest = __node_test;
-const test=(name,fn)=>nodeTest(name,{timeout:5000},fn);
-const saved={id:'codex:ordinary',provider:'codex',threadId:'ordinary',name:'Saved planning preview',projectId:'saved-project',taskId:null},project={id:'saved-project',name:'Saved compute project',policy:{engines:[],gpus:[0]}},otherProject={id:'first-other-project',name:'Other compute project',policy:{engines:[],gpus:[0]}};
-function fixture({conversation=saved,status='connected',restore,override}={}){const storage=memoryStorage();storage.setItem('studio.conversation',conversation.id);const drafts=createComposerDrafts(()=>storage);drafts.activate(conversation.provider,conversation.threadId);drafts.edit('Keep the exact unsent ordinary-conversation draft');return appWorkerHarness({storage,override:(method,data,standard)=>{if(method==='conversation.list')return [conversation];if(method==='conversation.select')return conversation;if(method==='worker.restore')return restore?restore(data):{status,conversationId:conversation.id,checkedAt:1};if(method==='worker.request'&&data.target==='/api/projects')return [otherProject,project];return override?override(method,data,standard):standard(method,data);}});}
-const footer=h=>h.text(h.find(node=>node.props?.className==='statusbar')),agent=h=>h.find(node=>node.type==='./Agent').props;
-test('saved ordinary chat restores its trusted existing service before resume, preserving original project, exact unsent draft and no task creation/send',async()=>{const pending=deferred(),h=fixture({restore:()=>pending.promise});await h.flush();assert.equal(agent(h).sessionSelection,undefined);assert(!h.calls.some(call=>call.method==='worker.request'));assert.deepEqual(h.calls.find(call=>call.method==='worker.restore').data,{conversationId:saved.id});pending.resolve({status:'connected',conversationId:saved.id,checkedAt:1});await h.flush();assert(footer(h).includes('WSL 已连接'));assert(h.text(h.find(node=>node.props?.className==='title-path')).includes(saved.name));assert.equal(agent(h).projectId,saved.projectId);const a=agentHarness({storage:h.storage,props:agent(h),override:(method,data,standard)=>method==='conversation.remember'?saved:standard(method,data)});await a.flush();assert.equal(a.textarea().props.value,'Keep the exact unsent ordinary-conversation draft');assert(![...h.calls,...a.calls].some(call=>['worker.connect','task.create','task.deployment.prepare','task.execute'].includes(call.method)||call.method==='agent.rpc'&&call.data.method==='turn/start'));a.unmount();h.unmount();});
-for(const status of ['disconnected','unknown'])test('missing/unavailable ordinary-chat binding releases chat but cannot substitute a project or create compute: '+status,async()=>{const h=fixture({status});await h.flush();assert(footer(h).includes('WSL 未连接'));assert.equal(agent(h).sessionSelection.conversation.id,saved.id);assert.equal(agent(h).projectId,saved.projectId);assert(!h.calls.some(call=>call.method==='worker.request'||call.method==='worker.connect'));h.unmount();});
-test('no-project saved chat stays unassigned after explicitly completed guide and verified health',async()=>{const conversation={...saved,projectId:null},h=fixture({conversation,status:'disconnected'});await h.flush();assert.equal(agent(h).projectId,'');h.connect();await h.flush();assert(footer(h).includes('WSL 未连接'));assert(!h.calls.some(call=>call.method==='worker.status'));await completeComputeGuide(h,true);assert(footer(h).includes('WSL 已连接'));assert.equal(agent(h).projectId,'');assert(!footer(h).includes(otherProject.name));assert.equal(h.openSettings().onOpenProjects,undefined);assert(h.calls.some(call=>call.method==='worker.status'));assert.equal(h.calls.filter(call=>call.method==='worker.connect').length,0);h.unmount();});
-test('late ordinary-chat restoration cannot replace a newer explicitly completed guide health result',async()=>{const pending=deferred(),h=fixture({restore:()=>pending.promise});await h.flush();h.connect();await h.flush();await completeComputeGuide(h,true);assert(footer(h).includes('WSL 已连接'));pending.resolve({status:'unknown',conversationId:saved.id,checkedAt:1});await h.flush();assert(footer(h).includes('WSL 已连接'));assert.equal(agent(h).projectId,saved.projectId);assert(!h.calls.some(call=>call.method==='worker.connect'));h.unmount();});
-test('guide worker event is observed once and completion still verifies actual health without direct connect',async()=>{let eventObserved=false;const h=fixture({restore:()=>({status:eventObserved?'connected':'disconnected',conversationId:saved.id,checkedAt:1})});await h.flush();h.connect();await h.flush();eventObserved=true;h.emit({method:'studio/workerConnected',params:{}});await h.flush();await completeComputeGuide(h,true);assert(footer(h).includes('WSL 已连接'));assert.equal(h.calls.filter(call=>call.method==='worker.restore').length,2);assert.equal(h.calls.filter(call=>call.method==='worker.status').length,1);assert(!h.calls.some(call=>call.method==='task.execute'||call.method==='worker.connect'));h.unmount();});
+const sshSourceId='a'.repeat(64),sshBinding={kind:'ssh',version:2,profileId:'original-ssh',profileVersion:3,
+ hostIdentity:{hostname:'fixture',uid:1000,machineId:'fixture'},root:'/fixture/original',runtime:'/fixture/original/runtime',runtimeId:'a'.repeat(20)};
+const available=scope=>({status:'connected',sourceKind:'ssh',serviceVersion:'current',sourceId:sshSourceId,
+ profileId:sshBinding.profileId,profileVersion:sshBinding.profileVersion,checkedAt:1,...scope});
+const forbiddenRecovery=call=>['worker.connect','task.authoring.bindWorker','task.edit','task.create','task.deployment.prepare','task.execute','task.linkRun',
+ 'settings','sharedTerminal.open','sharedTerminal.owner','sharedTerminal.close','compute.resource.activate','compute.resource.clear',
+ 'compute.sshConnection.open','compute.sshConnection.close','compute.sshService.connect','compute.sshService.disconnect',
+ 'compute.managed.publish','compute.managed.configureService','compute.managed.useForWorkflow'].includes(call.method)||
+ call.method.startsWith('compute.connection.')||call.method.startsWith('ssh.auth.')||call.method==='worker.request'&&call.data.method==='POST'||
+ call.method==='agent.rpc'&&call.data.method==='turn/start';
 
-test('cancelling an ordinary-chat guide never starts compute or replaces project and unsent draft',async()=>{const h=fixture({status:'disconnected'});await h.flush();h.connect();await h.flush();await completeComputeGuide(h,false);assert(footer(h).includes('WSL 未连接'));assert.equal(agent(h).projectId,saved.projectId);const drafts=createComposerDrafts(()=>h.storage);drafts.activate(saved.provider,saved.threadId);assert.equal(drafts.text(),'Keep the exact unsent ordinary-conversation draft');assert(!h.calls.some(call=>['worker.connect','worker.status','task.create','task.execute'].includes(call.method)));h.unmount();});
-test('selecting an unassigned saved chat clears the previous project and never picks a different cached project',async()=>{const storage=memoryStorage(),unassigned={...saved,id:'codex:unassigned',threadId:'unassigned',name:'Unassigned saved chat',projectId:null};storage.setItem('studio.conversation',saved.id);const h=appWorkerHarness({storage,override:(method,data,standard)=>{if(method==='conversation.list')return [saved,unassigned];if(method==='conversation.select')return data.id===saved.id?saved:unassigned;if(method==='worker.restore')return {status:data.conversationId===saved.id?'connected':'disconnected',conversationId:data.conversationId,checkedAt:1};if(method==='worker.request'&&data.target==='/api/projects')return [otherProject,project];return standard(method,data);}});await h.flush();assert.equal(agent(h).projectId,saved.projectId);h.find(node=>node.type==='button'&&node.props?.children?.[0]?.props?.children===unassigned.name).props.onClick();await h.flush();assert.equal(agent(h).projectId,'');assert.equal(agent(h).sessionSelection.conversation.id,unassigned.id);assert(!h.text(h.find(node=>node.props?.className==='title-path')).includes(otherProject.name));h.unmount();});
+await __describe('app-conversation-worker-recovery', async () => {
+ const test=(name,fn)=>__node_test(name,{timeout:5000},fn);
+ const saved={id:'codex:ordinary',provider:'codex',threadId:'ordinary',name:'Saved planning preview',projectId:'saved-project',taskId:null};
+ const project={id:'saved-project',name:'Saved compute project',policy:{engines:[],gpus:[0]}},otherProject={...project,id:'first-other-project',name:'Other compute project'};
+ const draftText='Keep the exact unsent ordinary-conversation draft';
+ const agent=h=>h.find(node=>node.type==='./Agent').props;
+ const title=h=>h.text(h.find(node=>node.props?.className==='title-path'));
+ const restoreCalls=h=>h.calls.filter(call=>call.method==='worker.restore').map(call=>call.data);
+ function fixture(t,{conversation=saved,status='connected',restore}={}){
+  const storage=memoryStorage();storage.setItem('studio.conversation',conversation.id);
+  const drafts=createComposerDrafts(()=>storage);drafts.activate(conversation.provider,conversation.threadId);drafts.edit(draftText);
+  const h=appWorkerHarness({storage,override:(method,data,standard)=>{
+   if(method==='conversation.list')return [conversation];if(method==='conversation.select')return conversation;
+   if(method==='worker.restore')return restore?restore(data):status==='connected'?available(data):{status,...data,checkedAt:1};
+   if(method==='worker.request'&&data.target==='/api/projects')return [otherProject,project];
+   return standard(method,data);
+  }});
+  t.after(h.unmount);return h;
+ }
+ test('saved ordinary chat observes its trusted SSH service before resume, retaining project and exact unsent draft',async t=>{
+  const pending=deferred(),h=fixture(t,{restore:()=>pending.promise});
+  await h.flush();assert.equal(agent(h).sessionSelection,undefined);assert(!h.calls.some(call=>call.method==='worker.request'));
+  assert.deepEqual(restoreCalls(h),[{conversationId:saved.id}]);
+  pending.resolve(available({conversationId:saved.id}));await h.flush();
+  assert.equal(agent(h).computeConnected,true);assert(title(h).includes(saved.name));assert.equal(agent(h).projectId,saved.projectId);
+  const a=agentHarness({storage:h.storage,props:agent(h),override:(method,data,standard)=>method==='conversation.remember'?saved:standard(method,data)});
+  t.after(a.unmount);await a.flush();assert.equal(a.textarea().props.value,draftText);
+  assert.deepEqual([...h.calls,...a.calls].filter(forbiddenRecovery),[]);
+ });
+ for(const status of ['disconnected','unknown'])test('unavailable ordinary-chat binding releases chat but never substitutes a project: '+status,async t=>{
+  const h=fixture(t,{status});await h.flush();
+  assert.equal(agent(h).computeConnected,false);assert.equal(agent(h).sessionSelection.conversation.id,saved.id);assert.equal(agent(h).projectId,saved.projectId);
+  assert.deepEqual(h.calls.filter(call=>call.method==='worker.request'||forbiddenRecovery(call)),[]);
+ });
+ test('an observed SSH service does not auto-assign an unbound chat; explicit use does not auto-assign a project',async t=>{
+  const conversation={...saved,projectId:null};
+  const reference={connectionId:'existing-login',profileId:sshBinding.profileId,profileVersion:sshBinding.profileVersion};
+  const resource={...reference,kind:'ssh-connection',schemaVersion:2,status:'selected',alive:true,authentication:'verified',workflowReady:true,
+   capabilities:{terminal:{status:'closed'},service:{status:'connected'}}};
+  let attached=false;
+  const storage=memoryStorage();storage.setItem('studio.conversation',conversation.id);
+  const h=appWorkerHarness({storage,override:(method,data,standard)=>{
+   if(method==='conversation.list')return [conversation];if(method==='conversation.select')return conversation;
+   if(method==='worker.restore')return {status:'disconnected',reason:'project_missing',...data};
+   if(method==='worker.status')return available(reference);
+   if(method==='compute.resource.status'&&attached)return resource;
+   if(method==='compute.managed.useForWorkflow'){assert.deepEqual(data,reference);attached=true;return {...reference,status:'connected',workflowReady:true};}
+   if(method==='worker.request'&&data.target==='/api/projects')return [otherProject];
+   return standard(method,data);
+  }});
+  t.after(h.unmount);await h.flush();assert.equal(agent(h).computeConnected,false);assert.equal(agent(h).projectId,'');
+  assert.deepEqual(restoreCalls(h),[{conversationId:saved.id}]);assert.deepEqual(h.calls.filter(forbiddenRecovery),[]);
+  const before=h.calls.length;await h.find(node=>node.props?.['data-testid']==='navigate-compute-resources').props.onClick();await h.flush();
+  const resourceConsole=h.find(node=>node.type==='./ComputeResourceConsole').props;
+  await resourceConsole.onUseForWorkflow(reference);await h.flush();assert.equal(agent(h).computeConnected,true);assert.equal(agent(h).projectId,'');assert(!title(h).includes(otherProject.name));
+  assert.deepEqual(h.calls.filter(forbiddenRecovery),[{method:'compute.managed.useForWorkflow',data:reference}]);
+  assert.equal(h.calls.slice(before).filter(call=>call.method==='compute.managed.useForWorkflow').length,1);
+ });
+ test('late ordinary-chat SSH observation cannot replace a newer healthy receipt or change the original project',async t=>{
+  const pending=deferred();let count=0;
+  const h=fixture(t,{restore:data=>++count===1?pending.promise:available(data)});
+  await h.flush();assert.equal(agent(h).computeConnected,false);assert.deepEqual(restoreCalls(h),[{conversationId:saved.id}]);
+  h.emit({method:'studio/workerConnected',params:{sourceKind:'ssh'}});await h.flush();
+  assert.equal(agent(h).computeConnected,true);assert.deepEqual(restoreCalls(h),[{conversationId:saved.id},{conversationId:saved.id}]);
+  const reads=h.calls.filter(c=>c.method==='worker.request');assert(reads.some(c=>c.data.target==='/api/projects'));
+  pending.resolve({status:'unknown',conversationId:saved.id,checkedAt:1});await h.flush();
+  assert.equal(agent(h).computeConnected,true);assert.equal(agent(h).projectId,saved.projectId);
+  assert.deepEqual(h.calls.filter(c=>c.method==='worker.request'),reads);assert.deepEqual(h.calls.filter(forbiddenRecovery),[]);
+ });
+ test('closing SSH connection review leaves the original project and exact unsent draft without starting compute',async t=>{
+  const h=fixture(t,{status:'disconnected'});await h.flush();
+  await agent(h).onReviewWorker();await h.flush();h.find(node=>node.type==='./ComputeConnectionChooser').props.onClose();await h.flush();
+  assert.equal(agent(h).computeConnected,false);assert.equal(agent(h).projectId,saved.projectId);
+  const drafts=createComposerDrafts(()=>h.storage);drafts.activate(saved.provider,saved.threadId);assert.equal(drafts.text(),draftText);
+  assert.deepEqual(restoreCalls(h),[{conversationId:saved.id}]);
+  assert.deepEqual(h.calls.filter(call=>call.method==='worker.status'||forbiddenRecovery(call)),[]);
+ });
+ test('selecting an unassigned saved chat clears the previous project without choosing a cached one',async t=>{
+  const storage=memoryStorage(),unassigned={...saved,id:'codex:unassigned',threadId:'unassigned',name:'Unassigned saved chat',projectId:null};
+  storage.setItem('studio.conversation',saved.id);
+  const h=appWorkerHarness({storage,override:(method,data,standard)=>{
+   if(method==='conversation.list')return [saved,unassigned];if(method==='conversation.select')return data.id===saved.id?saved:unassigned;
+   if(method==='worker.restore')return data.conversationId===saved.id?available(data):{status:'disconnected',...data,checkedAt:1};
+   if(method==='worker.request'&&data.target==='/api/projects')return [otherProject,project];return standard(method,data);
+  }});
+  t.after(h.unmount);await h.flush();assert.equal(agent(h).projectId,saved.projectId);
+  h.find(node=>node.type==='button'&&node.props?.className?.includes('conversation-item')&&h.text(node).includes(unassigned.name)).props.onClick();
+  await h.flush();assert.equal(agent(h).projectId,'');assert.equal(agent(h).sessionSelection.conversation.id,unassigned.id);assert(!title(h).includes(otherProject.name));
+  assert.deepEqual(h.calls.filter(forbiddenRecovery),[]);
+ });
 });
 
-await __describe("app-legacy-authoring-binding", async () => {
-const nodeTest = __node_test;
-const test=(name,fn)=>nodeTest(name,{timeout:5000},fn);
-const conversation={id:'codex:legacy',provider:'codex',threadId:'legacy',name:'Legacy NEP draft',projectId:'original-project',taskId:'legacy-task'},binding={distribution:'Fixture Ubuntu',root:'/fixture/source',port:9012};
-function fixture({connected=false,bind}={}){let task={id:'legacy-task',provider:'codex',threadId:'legacy',name:'Legacy NEP draft',projectId:'original-project',workflowVersion:2,parameterRevision:1,workspaceChoice:'draft',parameters:{engine:'nep.train',generation:100},authoring:{projectId:'original-project',environmentId:'original-env',inputRoot:'/fixture/source/projects/original-project/inputs'},artifacts:[],steps:[]};const storage=memoryStorage();storage.setItem('studio.conversation',conversation.id);const drafts=createComposerDrafts(()=>storage);drafts.activate('codex','legacy');drafts.edit('Keep my exact unsubmitted NEP request');let h;h=appWorkerHarness({storage,override:async(method,data,standard)=>{if(method==='conversation.list')return [conversation];if(method==='conversation.select')return conversation;if(method==='task.list')return [task];if(method==='worker.status')return {status:connected?'connected':'disconnected',checkedAt:1};if(method==='worker.connect'){connected=true;h.emit({method:'studio/workerConnected',params:{}});return {};}if(method==='task.authoring.bindWorker'){if(bind)task=await bind(task);else task={...task,authoring:{...task.authoring,workerBinding:binding}};return task;}if(method==='worker.restore')return {status:task.authoring.workerBinding?'connected':'disconnected',taskId:data.taskId,checkedAt:1};if(method==='worker.request'&&data.target==='/api/projects')return [{id:'original-project',name:'Original project',policy:{gpus:[0]}}];return standard(method,data);}});h.setConnected=value=>{connected=value;};return h;}
-const page=h=>h.find(node=>node.type==='./AgentTaskPage').props,agent=h=>h.find(node=>node.type==='./Agent').props,footer=h=>h.text(h.find(node=>node.props?.className==='statusbar'));
-for(const connected of [false,true])test('one explicit legacy action binds the same draft, refreshes original project and resumes Agent without sending; initially connected '+connected,async()=>{const h=fixture({connected});await h.flush();assert.equal(page(h).worker,false);const nonce=agent(h).sessionSelection.nonce,action=page(h).onBindDraft('legacy-task');await h.flush();if(!connected){assert.equal(h.find(node=>node.type==='./ComputeConnectionGuide').props.taskId,'legacy-task');assert(!h.calls.some(call=>call.method==='task.authoring.bindWorker'));h.setConnected(true);await completeComputeGuide(h,true);}await action;await h.flush();assert.equal(page(h).worker,true);assert.equal(page(h).task.id,'legacy-task');assert.equal(page(h).task.parameterRevision,1);assert.equal(page(h).task.parameters.generation,100);assert.equal(agent(h).sessionSelection.conversation.id,conversation.id);assert.notEqual(agent(h).sessionSelection.nonce,nonce);assert.equal(agent(h).projectId,'original-project');assert.equal(h.calls.filter(call=>call.method==='worker.connect').length,0);assert.deepEqual(h.calls.find(call=>call.method==='task.authoring.bindWorker').data,{taskId:'legacy-task'});const a=agentHarness({storage:h.storage,props:agent(h),override:(method,data,standard)=>method==='conversation.remember'?conversation:standard(method,data)});await a.flush();assert.equal(a.textarea().props.value,'Keep my exact unsubmitted NEP request');assert(![...h.calls,...a.calls].some(call=>['task.create','task.execute','task.deployment.prepare'].includes(call.method)||call.method==='agent.rpc'&&call.data.method==='turn/start'));a.unmount();h.unmount();});
-test('ordinary global connect never silently associates a legacy task',async()=>{const h=fixture();await h.flush();h.connect();await h.flush();h.setConnected(true);await completeComputeGuide(h,true);assert(!h.calls.some(call=>call.method==='task.authoring.bindWorker'||call.method==='worker.connect'));assert.equal(page(h).worker,false);assert.equal(page(h).task.authoring.workerBinding,undefined);h.unmount();});
-test('binding rejection retains exact legacy task and unsent input, keeps compute unknown and performs no new attempt',async()=>{const h=fixture({bind:async()=>{throw Error('Original input root does not match this service');}});await h.flush();const action=page(h).onBindDraft('legacy-task');await h.flush();h.setConnected(true);await completeComputeGuide(h,true);await action;await h.flush();assert.equal(page(h).worker,false);assert.equal(page(h).task.id,'legacy-task');assert.equal(page(h).task.authoring.workerBinding,undefined);assert(footer(h).includes('WSL 未连接'));const drafts=createComposerDrafts(()=>h.storage);drafts.activate('codex','legacy');assert.equal(drafts.text(),'Keep my exact unsubmitted NEP request');assert(!h.calls.some(call=>call.method==='task.execute'));h.unmount();});
-test('late bind result cannot refresh or reconnect Agent after user starts a different chat',async()=>{const pending=deferred(),h=fixture({connected:true,bind:()=>pending.promise});await h.flush();const oldTask=page(h).task,active=page(h).onBindDraft('legacy-task');await h.flush();h.find(node=>node.props?.['data-testid']==='new-conversation').props.onClick();await h.flush();const nonce=agent(h).sessionSelection.nonce;pending.resolve({...oldTask,authoring:{...oldTask.authoring,workerBinding:binding}});await active;await h.flush();assert.equal(agent(h).sessionSelection.nonce,nonce);assert.equal(agent(h).sessionSelection.new,true);h.unmount();});
-
-test('cancelling explicit legacy binding guide preserves original draft and never binds or sends',async()=>{const h=fixture();await h.flush();const action=page(h).onBindDraft('legacy-task');await h.flush();assert.equal(h.find(node=>node.type==='./ComputeConnectionGuide').props.taskId,'legacy-task');await completeComputeGuide(h,false);await action;assert.equal(page(h).task.authoring.workerBinding,undefined);assert.equal(page(h).task.parameters.generation,100);const drafts=createComposerDrafts(()=>h.storage);drafts.activate('codex','legacy');assert.equal(drafts.text(),'Keep my exact unsubmitted NEP request');assert(!h.calls.some(call=>['worker.connect','task.authoring.bindWorker','task.create','task.execute','task.deployment.prepare'].includes(call.method)||call.method==='agent.rpc'));h.unmount();});
+await __describe('app-historical-source', async () => {
+ for(const reason of ['authoring_source_unverified','local_compute_retired'])__node_test('retired recovery preserves the exact workflow, project and original job: '+reason,async t=>{
+  const conversation={id:'codex:legacy',provider:'codex',threadId:'legacy',name:'Legacy NEP draft',projectId:'original-project',taskId:'legacy-task'};
+  const task={id:conversation.taskId,provider:conversation.provider,threadId:conversation.threadId,name:conversation.name,projectId:conversation.projectId,
+   workflowVersion:2,parameterRevision:1,workspaceChoice:'draft',parameters:{engine:'nep.train',generation:100},
+   authoring:{projectId:conversation.projectId,environmentId:'original-env',inputRoot:'/fixture/source/projects/original-project/inputs'},
+   artifacts:[{id:'original-job',kind:'cluster-run',job_id:'1729',status:'unknown'}],steps:[]};
+  if(reason==='local_compute_retired')task.deployment={workerBinding:{distribution:'Fixture Ubuntu',root:'/fixture/source',port:9012},prepared:{artifactId:'original-job'}};
+  const original=structuredClone(task),storage=memoryStorage();storage.setItem('studio.conversation',conversation.id);
+  const draft='Keep my exact unsubmitted NEP request',drafts=createComposerDrafts(()=>storage);
+  drafts.activate(conversation.provider,conversation.threadId);drafts.edit(draft);
+  const h=appWorkerHarness({storage,override:(method,data,standard)=>{
+   if(method==='conversation.list')return [conversation];if(method==='conversation.select')return conversation;
+   if(method==='task.list')return [task];if(method==='worker.restore')return {status:'disconnected',reason,...data};
+   if(method==='worker.status')return available({connectionId:'unrelated-ssh'}); // An available alternate service must not adopt this workflow.
+   return standard(method,data);
+  }});
+  t.after(h.unmount);await h.flush();
+  const page=()=>h.find(node=>node.type==='./AgentTaskPage').props,agent=()=>h.find(node=>node.type==='./Agent').props;
+  assert.equal(page().worker,false);assert.equal(typeof page().onBindDraft,'function');
+  await agent().onReviewWorker();page().onCluster('original-job');await h.flush();
+  const from=h.calls.length;await h.find(node=>node.props?.['data-testid']==='navigate-compute-resources').props.onClick();await h.flush();
+  const workflowUse=h.find(node=>node.type==='./ComputeResourceConsole').props.onUseForWorkflow;
+  await assert.rejects(workflowUse({connectionId:'unrelated-ssh',profileId:sshBinding.profileId,profileVersion:sshBinding.profileVersion}),/仍可查看/);
+  assert.deepEqual(h.calls.slice(from).filter(call=>call.method==='compute.managed.useForWorkflow'),[]);
+  assert.deepEqual(page().task,original);assert.equal(agent().projectId,conversation.projectId);
+  assert.deepEqual(agent().sessionSelection.conversation,conversation);assert.equal(drafts.text(),draft);
+  assert.match(h.text(h.find(node=>node.props?.['data-testid']==='current-compute-resource-status')),
+   reason==='local_compute_retired'?/历史仍可查看.*不会切换连接或重新提交/:/参数与文件记录仍可查看.*不会关联到其他连接/);
+  for(const type of ['./ComputeConnectionChooser','./SharedTerminalPanel','./ClusterRunPage','./SshConnectionGuide'])assert.throws(()=>h.find(node=>node.type===type),/not found/);
+  assert.deepEqual(h.calls.filter(call=>['worker.request','worker.status','agent.rpc'].includes(call.method)||forbiddenRecovery(call)),[]);
+ });
 });
 
-await __describe("app-local-resource-switch", async () => {
-const test = __node_test;
-const source=fs.readFileSync(new URL('../../frontend/app/App.tsx',import.meta.url),'utf8'),ast=ts.createSourceFile('App.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
-let node;function walk(current){if(ts.isFunctionDeclaration(current)&&current.name?.text==='connectSavedLocal')node=current;ts.forEachChild(current,walk);}walk(ast);assert(node);
-const compiled=ts.transpileModule('export '+node.getText(ast),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-function fixture({clearError,connected=true}={}){
- const calls=[],errors=[],module={exports:{}},computeResourceRef={current:{selectionId:'ssh-selection'}};
- const computeResources={status:async()=>({selectionId:'ssh-selection',kind:'ssh-connection'}),clear:async id=>{calls.push(['clear',id]);if(clearError)throw Error('inert conflict');return {selectionId:null,kind:null,status:'none'};}};
- new Function('module','exports','agentBusy','explicitConnection','conversationSelectionSeq','setComputeChooser','computeResources','computeResourceRef','mounted','acceptComputeResource','openComputeGuide','invoke','setSettings','settingsKnown','observeWorker','operationFailed','t',compiled)(module,module.exports,false,{current:null},{current:1},value=>calls.push(['chooser',value]),computeResources,computeResourceRef,{current:true},value=>{computeResourceRef.current=value;calls.push(['resource',value.selectionId]);},async(...args)=>{calls.push(['guide',...args]);return connected;},async method=>{calls.push(['invoke',method]);return {settings:{}};},()=>{}, {current:false},async()=>calls.push(['observe']),(operation,error)=>errors.push([operation,String(error)]),value=>value);
- return {run:()=>module.exports.connectSavedLocal({id:'wsl-profile',version:3}),calls,errors};
-}
-test('explicit local selection clears SSH routing before opening its connection guide',async()=>{const h=fixture();await h.run();assert.deepEqual(h.calls.filter(value=>['clear','guide'].includes(value[0])),[['clear','ssh-selection'],['guide',undefined,{id:'wsl-profile',version:3}]]);assert.equal(h.errors.length,0);});
-test('a refused resource clear cannot start the local connection guide',async()=>{const h=fixture({clearError:true});await h.run();assert.equal(h.calls.some(value=>value[0]==='guide'),false);assert.deepEqual(h.errors,[['compute.profile-connect-wsl','Error: inert conflict']]);});
-test('cancelling the local guide does not restore or close an existing SSH channel',async()=>{const h=fixture({connected:false});await h.run();assert.equal(h.calls.some(value=>value[0]==='observe'||value[0]==='invoke'),false);assert.deepEqual(h.calls.filter(value=>value[0]==='resource'),[['resource','ssh-selection'],['resource',null]]);});
+await __describe('app-terminal-dock', async () => {
+ __node_test('the old queue preference does not open the terminal; collapse preserves the mounted SSH session without IPC',async t=>{
+  const storage=memoryStorage();storage.setItem('studio.bottomExpanded','true');storage.setItem('studio.bottom','270');
+  const h=appWorkerHarness({storage});t.after(h.unmount);await h.flush();
+  const toggle=()=>h.find(node=>node.props?.['data-testid']==='toggle-bottom-panel').props;
+  const terminal=()=>h.find(node=>node.type==='./SharedTerminalPanel').props;
+  assert.equal(toggle()['aria-expanded'],false);assert.throws(terminal,/not found/);
+  const profile={kind:'ssh',id:'saved-ssh',version:3,name:'Saved SSH',mode:'interactive'};
+  const before=h.calls.length;
+  h.find(node=>node.props?.['data-testid']==='unified-compute-entry').props.onClick();await h.flush();
+  h.find(node=>node.type==='./ComputeConnectionChooser').props.onSsh(profile);await h.flush();
+  const request=terminal().request;
+  assert.equal(request.profileId,profile.id);assert.equal(toggle()['aria-expanded'],true);assert.equal(terminal().visible,true);
+  toggle().onClick();await h.flush();assert.equal(terminal().visible,false);assert.equal(storage.getItem('studio.terminalExpanded'),'false');
+  toggle().onClick();await h.flush();assert.equal(terminal().visible,true);assert.deepEqual(terminal().request,request);
+  assert.deepEqual(h.calls.slice(before),[]);
+ });
 });
 
 await __describe("app-performance-feedback", async () => {
@@ -78,75 +188,101 @@ test('same-tick manual refresh shares one request set and reports partial comple
 
 test('ordinary panel navigation keeps metadata cached while job observations continue',async()=>{
  const h=appWorkerHarness();try{await h.flush();const metadata=[reads(h,'/api/projects').length,reads(h,'/api/environments').length],local=reads(h,'/api/runs').length,cluster=reads(h,'/api/cluster-runs').length;
-  h.find(node=>node.type==='button'&&h.text(node)==='查看工具关系').props.onClick();await h.flush();h.find(node=>node.type==='button'&&node.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();h.find(node=>node.type==='./Agent').props.onOpenCluster();await h.flush();
+  h.find(node=>node.type==='button'&&h.text(node)==='工具关系图').props.onClick();await h.flush();h.find(node=>node.type==='button'&&node.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();h.find(node=>node.type==='./Agent').props.onOpenCluster();await h.flush();
   assert.deepEqual([reads(h,'/api/projects').length,reads(h,'/api/environments').length],metadata);assert(reads(h,'/api/runs').length>=local+3);assert(reads(h,'/api/cluster-runs').length>=cluster+3);const before=reads(h,'/api/environments').length;refresh(h).props.onClick();await h.flush();assert.equal(reads(h,'/api/environments').length,before+1);
  }finally{h.unmount();}
 });
 
-test('late reads from an invalidated worker source cannot publish into its replacement',async()=>{
- let source='initial';
- const oldRuns=deferred(),replacementRun={...run,id:'replacement-run',name:'Replacement service run',directory:'/replacement/run'};
- const h=appWorkerHarness({override:(method,data,standard)=>method==='worker.request'&&data.target==='/api/runs'?(source==='old-refresh'?oldRuns.promise:source==='replacement'?[replacementRun]:[]):standard(method,data)});
- try{
-  await h.flush();
-  const before=reads(h,'/api/runs').length;
-  source='old-refresh';refresh(h).props.onClick();await h.flush();
-  assert.equal(reads(h,'/api/runs').length,before+1);
-  source='replacement';
-  const settings=h.openSettings();settings.onChange({...settings.settings,distribution:'Replacement source'});await h.flush();
-  h.emit({method:'studio/workerConnected',params:{}});await h.flush();
-  assert.deepEqual(jobs(h).local,[replacementRun]);
-  oldRuns.resolve([run]);await h.flush();
-  assert.deepEqual(jobs(h).local,[replacementRun]);
-  assert.throws(()=>h.find(node=>node.props?.['data-testid']==='manual-refresh-feedback'));
- }finally{h.unmount();}
+test('late reads from an invalidated SSH source cannot publish into its replacement',async t=>{
+ let source='original',delayed=false;
+ const oldProjects=deferred(),oldRuns=deferred(),replacementProject={...project,id:'new-service-project'},replacementRun={...run,id:'new-service-run',project_id:replacementProject.id};
+ const h=appWorkerHarness({override:(method,data,standard)=>{
+  if(method==='worker.restore')return available(data);
+  if(method==='worker.status')return available({sourceId:'b'.repeat(64),profileId:'replacement-ssh'});
+  if(method==='worker.request'&&data.target==='/api/projects')return source==='replacement'?[replacementProject]:delayed?oldProjects.promise:[];
+  if(method==='worker.request'&&data.target==='/api/runs')return source==='replacement'?[replacementRun]:delayed?oldRuns.promise:[];
+  return standard(method,data);
+ }});
+ t.after(h.unmount);await h.flush();const before=h.calls.length;
+ delayed=true;refresh(h).props.onClick();await h.flush();
+ assert.deepEqual(h.calls.slice(before).filter(c=>c.method==='worker.request'&&['/api/projects','/api/runs'].includes(c.data.target)).map(c=>c.data.target),['/api/projects','/api/runs']);
+ assert(h.find(node=>node.props?.['data-testid']==='manual-refresh-feedback'));
+ source='replacement';h.emit({method:'studio/workerConnected',params:{sourceKind:'ssh'}});await h.flush();
+ assert.equal(h.calls.filter(c=>c.method==='worker.status').length,1);
+ oldProjects.resolve([project]);oldRuns.resolve([run]);await h.flush();
+ assert.deepEqual(reads(h,'/api/projects').length,3);assert.deepEqual(jobs(h).local,[replacementRun]);
+ assert.throws(()=>h.find(node=>node.props?.['data-testid']==='manual-refresh-feedback'),/not found/);
+ assert.deepEqual(h.calls.filter(forbiddenRecovery),[]);
 });
 
 test('input save dispatches once and a late save cannot clear edits made while saving',async()=>{
  const gate=deferred(),h=appWorkerHarness({override:(method,data,standard)=>method==='file.open'?{id:'draft',name:'draft.py',path:'C:/fixture/draft.py',content:'initial'}:method==='file.save'?gate.promise:standard(method,data)});
- try{await h.flush();h.find(node=>node.type==='button'&&node.props?.['aria-label']==='打开源码').props.onClick();await h.flush();const editor=()=>h.find(node=>node.type==='CodeEditor');editor().props.onChange('first edit');await h.flush();const save=h.find(node=>node.type==='button'&&h.text(node)==='另存到 Windows').props.onClick;save();save();await h.flush();assert.equal(h.calls.filter(call=>call.method==='file.save').length,1);assert(h.find(node=>node.props?.label==='正在保存输入文件…').props.busy);editor().props.onChange('newer edit');await h.flush();gate.resolve({id:'saved-file',name:'draft.py',path:'C:/fixture/saved.py'});await h.flush();assert.equal(editor().props.value,'newer edit');assert.equal(h.find(node=>node.type==='input'&&node.props?.['aria-label']==='文件路径').props.value,'draft.py');assert.match(h.text(h.find(node=>node.props?.className==='editor-path')),/C:\/fixture\/draft\.py.*未保存/);assert.equal(h.find(node=>node.props?.label==='正在保存输入文件…').props.busy,false);
+ try{await h.flush();h.openSettings().onOpenCommands();await h.flush();h.find(node=>node.type==='button'&&node.props?.['aria-label']==='打开源码').props.onClick();await h.flush();const editor=()=>h.find(node=>node.type==='CodeEditor');editor().props.onChange('first edit');await h.flush();const save=h.find(node=>node.type==='button'&&h.text(node)==='另存到 Windows').props.onClick;save();save();await h.flush();assert.equal(h.calls.filter(call=>call.method==='file.save').length,1);assert(h.find(node=>node.props?.label==='正在保存输入文件…').props.busy);editor().props.onChange('newer edit');await h.flush();gate.resolve({id:'saved-file',name:'draft.py',path:'C:/fixture/saved.py'});await h.flush();assert.equal(editor().props.value,'newer edit');assert.equal(h.find(node=>node.type==='input'&&node.props?.['aria-label']==='文件路径').props.value,'draft.py');assert.match(h.text(h.find(node=>node.props?.className==='editor-path')),/C:\/fixture\/draft\.py.*未保存/);assert.equal(h.find(node=>node.props?.label==='正在保存输入文件…').props.busy,false);
  }finally{h.unmount();}
 });
 });
 
-await __describe("app-startup-recovery", async () => {
-const test = __node_test;
-const conversation={id:'codex:saved',provider:'codex',threadId:'saved',name:'Saved workflow',taskId:'flow',projectId:'project-kept'},other={id:'kimi:other',provider:'kimi',threadId:'other',name:'Other workflow',taskId:'other-flow'},task={id:'flow',provider:'codex',threadId:'saved',name:'310 K workflow',parameterRevision:10,parameters:{temperature:310},steps:[],artifacts:[],deployment:{workerBinding:{distribution:'Fixture Ubuntu',root:'/fixture/existing'}}};
-function fixture(override){const storage=memoryStorage();storage.setItem('studio.conversation',conversation.id);return appWorkerHarness({storage,override:(method,data,standard)=>{if(method==='conversation.list')return [conversation,other];if(method==='conversation.select')return data.id===conversation.id?conversation:other;if(method==='task.list')return [task];return override?override(method,data,standard):standard(method,data);}});}
-const reads=h=>h.calls.filter(call=>['worker.request','workspace.list','task.deployment.context','task.linkRun'].includes(call.method)),agent=h=>h.find(node=>node.type==='./Agent').props,footer=h=>h.text(h.find(node=>node.props?.className==='statusbar'));
-const held=(h,method,data)=>{const calls=h.calls.filter(call=>call.method===method);assert.equal(calls.length,1,'deferred '+method+' must be actually invoked');if(data!==undefined)assert.deepEqual(calls[0].data,data);};
-test('saved workflow waits for persisted settings and existing-service restoration before releasing Agent/worker-dependent reads',async()=>{
- const state=deferred(),restore=deferred(),h=fixture((method,data,standard)=>method==='state'?state.promise:method==='worker.restore'?restore.promise:standard(method,data));await h.flush();held(h,'state');assert.deepEqual(reads(h),[]);assert(!h.calls.some(call=>call.method==='worker.restore'));assert(!h.calls.some(call=>call.method==='conversation.select'));assert.equal(agent(h).sessionSelection,undefined);
- h.emit({method:'studio/conversationUpdated',params:{conversation}});h.emit({method:'studio/computeSetup',params:{status:'ready'}});await h.flush();assert.deepEqual(reads(h),[]);
- state.resolve({settings:h.settings});await h.flush();held(h,'worker.restore',{taskId:'flow'});assert.deepEqual(reads(h),[]);assert.equal(agent(h).sessionSelection,undefined);assert.equal(h.find(node=>node.type==='./AgentTaskPage').props.worker,false);
- restore.resolve({status:'connected',taskId:'flow',checkedAt:1});await h.flush();assert(footer(h).includes('WSL 已连接'));assert.equal(agent(h).sessionSelection.conversation.id,conversation.id);assert(reads(h).some(call=>call.data.target==='/api/runs'));assert.equal(agent(h).projectId,'project-kept');assert.equal(h.find(node=>node.type==='./AgentTaskPage').props.task.parameters.temperature,310);assert(!h.calls.some(call=>['worker.connect','task.deployment.open','task.execute','task.deployment.prepare'].includes(call.method)));h.unmount();
-});
-for(const status of ['disconnected','unknown'])test('unavailable saved service remains '+status+' and releases ordinary chat without automatic bootstrap',async()=>{const h=fixture((method,data,standard)=>method==='worker.restore'?{status,taskId:data.taskId,checkedAt:1}:standard(method,data));await h.flush();held(h,'worker.restore',{taskId:'flow'});assert.deepEqual(reads(h),[]);assert(footer(h).includes('WSL 未连接'));assert.equal(agent(h).sessionSelection.conversation.id,conversation.id);assert.equal(h.find(node=>node.type==='./AgentTaskPage').props.worker,false);assert(!h.calls.some(call=>['worker.connect','task.deployment.open','task.execute'].includes(call.method)));h.unmount();});
-for(const mode of ['settings','selection','unmount'])test('late saved binding success cannot publish into newer '+mode,async()=>{
- const pending=deferred(),h=fixture((method,data,standard)=>method==='worker.restore'&&data.taskId==='flow'?pending.promise:standard(method,data));await h.flush();held(h,'worker.restore',{taskId:'flow'});assert.deepEqual(reads(h),[]);if(mode==='settings'){const props=h.openSettings();props.onChange({...props.settings,workerPort:8768});await h.flush();}if(mode==='selection'){h.find(node=>node.type==='button'&&node.props?.children?.[0]?.props?.children===other.name).props.onClick();await h.flush();}if(mode==='unmount')h.unmount();const before=reads(h).length;pending.resolve({status:'connected',taskId:'flow',checkedAt:1});await h.flush();assert.equal(reads(h).length,before);if(mode==='settings')assert(footer(h).includes('WSL 未连接'));if(mode==='selection')assert.equal(agent(h).sessionSelection.conversation.id,other.id);h.unmount();
-});
-test('state failure never treats default guessed settings as permission to attach a saved service',async()=>{const h=fixture((method,data,standard)=>{if(method==='state')throw Error('Saved settings unavailable');return standard(method,data);});await h.flush();assert.deepEqual(reads(h),[]);assert(!h.calls.some(call=>call.method==='worker.restore'));assert.equal(agent(h).sessionSelection.conversation.id,conversation.id);assert(footer(h).includes('WSL 未连接'));h.unmount();});
-test('workerConnected event alone cannot enable dependent routes while actual current health remains unresolved',async()=>{const health=deferred();const h=appWorkerHarness({override:(method,data,standard)=>method==='worker.status'?health.promise:standard(method,data)});await h.flush();assert.deepEqual(h.calls.filter(call=>call.method==='worker.restore').map(call=>call.data),[{scope:'global'}]);assert(!h.calls.some(call=>call.method==='worker.status'));const before=reads(h).length;h.emit({method:'studio/workerConnected',params:{}});h.emit({method:'studio/computeSetup',params:{status:'ready'}});await h.flush();assert.equal(reads(h).length,before);assert(footer(h).includes('WSL 未连接'));held(h,'worker.status');health.resolve({status:'unknown',checkedAt:2});await h.flush();assert(footer(h).includes('WSL 未连接'));assert.equal(reads(h).length,before);assert.equal(h.calls.filter(call=>call.method==='worker.status').length,1);assert(!h.calls.some(call=>['worker.connect','task.create','task.deployment.prepare','task.execute'].includes(call.method)||call.method==='agent.rpc'&&call.data.method==='turn/start'));h.unmount();});
-test('page navigation during saved-service restore preserves the selected conversation and finishes its connection without forcing navigation back',async()=>{
- const pending=deferred(),savedRun={id:'saved-run',name:'Run from original service',project_id:'project-kept',status:'succeeded'};
- const h=fixture((method,data,standard)=>method==='worker.restore'?pending.promise:method==='worker.request'&&data.target==='/api/runs'?[savedRun]:standard(method,data));
- try{
+await __describe('app-startup-recovery', async () => {
+ const test=__node_test;
+ const conversation={id:'codex:saved',provider:'codex',threadId:'saved',name:'Saved workflow',taskId:'flow',projectId:'project-kept'},
+  other={id:'kimi:other',provider:'kimi',threadId:'other',name:'Other workflow',taskId:'other-flow'},
+  task={id:'flow',provider:'codex',threadId:'saved',name:'310 K workflow',parameterRevision:10,parameters:{temperature:310},steps:[],artifacts:[],deployment:{workerBinding:sshBinding}};
+ function fixture(override){
+  const storage=memoryStorage();storage.setItem('studio.conversation',conversation.id);
+  return appWorkerHarness({storage,override:(method,data,standard)=>{
+   if(method==='conversation.list')return [conversation,other];if(method==='conversation.select')return data.id===conversation.id?conversation:other;
+   if(method==='task.list')return [task];return override(method,data,standard);
+  }});
+ }
+ const reads=h=>h.calls.filter(call=>['worker.request','workspace.list','task.deployment.context','task.linkRun'].includes(call.method));
+ const agent=h=>h.find(node=>node.type==='./Agent').props,taskPage=h=>h.find(node=>node.type==='./AgentTaskPage').props;
+ const held=(h,method,data)=>{const calls=h.calls.filter(call=>call.method===method);assert.equal(calls.length,1,'deferred '+method+' must be actually invoked');if(data!==undefined)assert.deepEqual(calls[0].data,data);};
+ const noReplay=h=>assert.deepEqual(h.calls.filter(call=>call.method==='task.deployment.open'||forbiddenRecovery(call)),[]);
+ test('saved workflow waits for persisted settings and original SSH restoration before releasing Agent and dependent reads',async t=>{
+  const state=deferred(),restore=deferred(),h=fixture((method,data,standard)=>method==='state'?state.promise:method==='worker.restore'?restore.promise:standard(method,data));
+  t.after(h.unmount);await h.flush();held(h,'state');assert.deepEqual(reads(h),[]);assert(!h.calls.some(call=>['worker.restore','conversation.select'].includes(call.method)));assert.equal(agent(h).sessionSelection,undefined);
+  h.emit({method:'studio/conversationUpdated',params:{conversation}});h.emit({method:'studio/computeSetup',params:{status:'ready'}});await h.flush();assert.deepEqual(reads(h),[]);
+  state.resolve({settings:h.settings});await h.flush();held(h,'worker.restore',{taskId:'flow'});assert.deepEqual(reads(h),[]);assert.equal(agent(h).sessionSelection,undefined);assert.equal(taskPage(h).worker,false);
+  restore.resolve(available({taskId:'flow'}));await h.flush();
+  assert.equal(agent(h).computeConnected,true);assert.deepEqual(agent(h).sessionSelection.conversation,conversation);assert(reads(h).some(call=>call.data.target==='/api/runs'));
+  assert.equal(agent(h).projectId,'project-kept');assert.deepEqual(taskPage(h).task,task);noReplay(h);
+ });
+ for(const status of ['disconnected','unknown'])test('unavailable original SSH service releases chat without bootstrapping: '+status,async t=>{
+  const h=fixture((method,data,standard)=>method==='worker.restore'?{status,reason:'ssh_reconnect_required',...data}:standard(method,data));
+  t.after(h.unmount);await h.flush();held(h,'worker.restore',{taskId:'flow'});assert.deepEqual(reads(h),[]);
+  assert.equal(agent(h).computeConnected,false);assert.deepEqual(agent(h).sessionSelection.conversation,conversation);assert.equal(taskPage(h).worker,false);noReplay(h);
+ });
+ for(const mode of ['replacement observation','selection','unmount'])test('late original SSH success cannot publish after '+mode,async t=>{
+  const pending=deferred();let originalReads=0;
+  const h=fixture((method,data,standard)=>method==='worker.restore'?data.taskId==='flow'&&++originalReads===1?pending.promise:{status:'disconnected',...data}:standard(method,data));
+  if(mode!=='unmount')t.after(h.unmount);
   await h.flush();held(h,'worker.restore',{taskId:'flow'});assert.deepEqual(reads(h),[]);
-  h.find(node=>node.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();
-  assert.deepEqual(reads(h),[]);
-  pending.resolve({status:'connected',taskId:'flow',checkedAt:1});await h.flush();
-  assert(footer(h).includes('WSL 已连接'));
-  assert.equal(agent(h).sessionSelection.conversation.id,conversation.id);
-  assert.equal(agent(h).projectId,conversation.projectId);
-  const jobs=h.find(node=>node.type==='./JobsPage');
-  assert.equal(jobs.props.worker,true);
-  assert.deepEqual(jobs.props.local,[savedRun]);
-  assert(h.find(node=>node.type==='div'&&node.props?.hidden===false&&node.props?.children?.props?.children?.type==='./JobsPage'));
-  assert(reads(h).some(call=>call.data.target==='/api/runs'));
-  held(h,'worker.restore',{taskId:'flow'});
-  assert(!h.calls.some(call=>call.method==='worker.connect'));
- }finally{h.unmount();}
-});
+  if(mode==='replacement observation'){h.emit({method:'studio/workerConnected',params:{sourceKind:'ssh'}});await h.flush();assert.equal(originalReads,2);}
+  if(mode==='selection'){h.find(node=>node.type==='button'&&node.props?.className?.includes('conversation-item')&&h.text(node).includes(other.name)).props.onClick();await h.flush();}
+  if(mode==='unmount')h.unmount();
+  const before=reads(h).length;pending.resolve(available({taskId:'flow'}));await h.flush();assert.equal(reads(h).length,before);
+  assert.equal(agent(h).computeConnected,false);if(mode==='selection')assert.equal(agent(h).sessionSelection.conversation.id,other.id);noReplay(h);
+ });
+ test('state failure never treats default guessed settings as permission to attach a saved service',async t=>{
+  const h=fixture((method,data,standard)=>{if(method==='state')throw Error('Saved settings unavailable');return standard(method,data);});
+  t.after(h.unmount);await h.flush();assert.deepEqual(reads(h),[]);assert(!h.calls.some(call=>call.method==='worker.restore'));
+  assert.equal(agent(h).sessionSelection.conversation.id,conversation.id);assert.equal(agent(h).computeConnected,false);noReplay(h);
+ });
+ test('an SSH workerConnected event alone cannot enable dependent routes while health remains unresolved',async t=>{
+  const health=deferred(),h=appWorkerHarness({override:(method,data,standard)=>method==='worker.status'?health.promise:method==='worker.restore'?{status:'disconnected',...data}:standard(method,data)});
+  t.after(h.unmount);await h.flush();held(h,'worker.restore',{scope:'global'});assert.deepEqual(reads(h),[]);assert(!h.calls.some(call=>call.method==='worker.status'));
+  h.emit({method:'studio/workerConnected',params:{sourceKind:'ssh'}});h.emit({method:'studio/computeSetup',params:{status:'ready'}});await h.flush();
+  held(h,'worker.status');assert.deepEqual(reads(h),[]);assert.equal(agent(h).computeConnected,false);
+  health.resolve({status:'unknown',checkedAt:2});await h.flush();assert.equal(agent(h).computeConnected,false);assert.deepEqual(reads(h),[]);held(h,'worker.status');noReplay(h);
+ });
+ test('page navigation during original SSH observation preserves both the selected conversation and destination',async t=>{
+  const pending=deferred(),h=fixture((method,data,standard)=>method==='worker.restore'?pending.promise:standard(method,data));
+  t.after(h.unmount);await h.flush();held(h,'worker.restore',{taskId:'flow'});assert.deepEqual(reads(h),[]);
+  await h.find(node=>node.props?.['data-testid']==='navigate-runs').props.onClick();await h.flush();assert.deepEqual(reads(h),[]);
+  pending.resolve(available({taskId:'flow'}));await h.flush();assert.equal(agent(h).computeConnected,true);
+  assert.equal(h.storage.getItem('studio.section'),'runs');assert.equal(agent(h).sessionSelection.conversation.id,conversation.id);
+  const jobs=h.find(node=>node.type==='./JobsPage').props;assert.equal(jobs.worker,true);assert.equal(agent(h).projectId,'project-kept');noReplay(h);
+ });
 });
 
 await __describe("app-tool-workflow-navigation", async () => {
@@ -159,7 +295,7 @@ const test = __node_test;
 
 const defer=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 const original={id:'codex:original',provider:'codex',threadId:'original',name:'CPU reference flow',projectId:'workspace',taskId:'original-task',updatedAt:1},ordinary={id:'codex:ordinary',provider:'codex',threadId:'ordinary',name:'Ordinary chat',projectId:null,taskId:null,updatedAt:1};
-const task={id:original.taskId,provider:'codex',threadId:'original',name:'CPU reference flow',workflowVersion:2,projectId:'workspace',parameters:{},steps:[],artifacts:[],workspaceChoice:'workspace',workspace:{id:'workspace',root:'/worker/projects/workspace/inputs',workerBinding:{distribution:'Fixture',root:'/worker',port:8888}}};
+const task={id:original.taskId,provider:'codex',threadId:'original',name:'CPU reference flow',workflowVersion:2,projectId:'workspace',parameters:{},steps:[],artifacts:[],workspaceChoice:'workspace',workspace:{id:'workspace',root:'/worker/projects/workspace/inputs',workerBinding:sshBinding}};
 const binding={schema_version:1,workflow_id:'workflow',execution_id:'execution',step_id:'first',snapshot_sha256:'a'.repeat(64),group_id:'group',group_version:'b'.repeat(64),configuration_id:'configuration',execution_skill_id:'skill',execution_skill_sha256:'c'.repeat(64)};
 const run={id:'bound-run',name:'First step',engine:'installation.check',status:'draft',project_id:'compute',environment_id:'env',directory:'/worker/owned-step',inputs:{'run.py':'/worker/private/run.py'},command:['/python','run.py'],validation:{status:'not_run'},gpu:0,max_seconds:30,created_at:1,updated_at:1,studio_workflow_binding:binding};
 const location={task_id:task.id,provider:'codex',thread_id:'original',conversation_id:original.id,workspace_id:'workspace',workflow_id:'workflow',execution_id:'execution',step_id:'first',run_id:run.id};
@@ -189,9 +325,9 @@ test('legacy jobs still open the original review route without querying tool-wor
 
 test('late task metadata cannot change the actual App Review draft scope or lose an edit',async()=>{
  const pendingTasks=defer(),storage=memoryStorage();storage.setItem('studio.conversation',original.id);const record={...run,id:'legacy-late-task',engine:'pydyn.md',studio_workflow_binding:undefined};
- const h=appWorkerHarness({storage,override:(method,data,standard)=>{if(method==='task.list')return pendingTasks.promise;if(method==='conversation.list')return [original];if(method==='conversation.select')return original;if(method==='worker.request'&&['/api/run/status','/api/runs'].includes(data.target))return data.target==='/api/runs'?[record]:record;return standard(method,data);}});
- try{await h.flush();h.find(node=>node.type==='./JobsPage').props.onOpen({location:'local',run:record});await h.flush();const before=h.find(node=>node.type==='./RunReview').props;assert.deepEqual(JSON.parse(before.draftScope),['task-source',original.provider,original.id,original.taskId]);const draft=new RunReviewDraft(before.draftScope,before.run,storage);draft.stage({name:'Edit before task list returns'});
- pendingTasks.resolve([task]);await h.flush();const after=h.find(node=>node.type==='./RunReview').props;assert.equal(after.draftScope,before.draftScope);assert.equal(new RunReviewDraft(after.draftScope,after.run,storage).values.name,'Edit before task list returns');assert.deepEqual(privileged(h),[]);
+ const h=appWorkerHarness({storage,override:(method,data,standard)=>{if(method==='task.list')return pendingTasks.promise;if(method==='conversation.list')return [original];if(method==='conversation.select')return original;if(method==='worker.restore')return available(data);if(method==='worker.request'&&['/api/run/status','/api/runs'].includes(data.target))return data.target==='/api/runs'?[record]:record;return standard(method,data);}});
+ try{await h.flush();assert(h.calls.some(c=>c.method==='task.list'));h.find(node=>node.type==='./JobsPage').props.onOpen({location:'local',run:record});await h.flush();const before=h.find(node=>node.type==='./RunReview').props;assert.deepEqual(JSON.parse(before.draftScope),['worker-source',sshSourceId]);const draft=new RunReviewDraft(before.draftScope,before.run,storage);draft.stage({name:'Edit before task list returns'});
+ pendingTasks.resolve([{...task,workerSourceId:sshSourceId}]);await h.flush();const after=h.find(node=>node.type==='./RunReview').props;assert.equal(after.draftScope,before.draftScope);assert.equal(new RunReviewDraft(after.draftScope,after.run,storage).values.name,'Edit before task list returns');assert.deepEqual(privileged(h),[]);
  }finally{h.unmount();}
 });
 });
@@ -227,7 +363,7 @@ test('settled facts retain compound unresolved questions',()=>{const value={...t
 test('partial choice persistence never displays settled success',()=>{for(const authoring of [undefined,{workspacePending:true,inputRoot:'/saved'},{workspacePending:false},{workspacePending:false,inputRoot:''}])assert.equal(facts({workspaceChoice:'draft',authoring}).settled,false);});
 test('workspace choice needs saved identity',()=>{assert.equal(facts({...task,workspaceChoice:'workspace'}).settled,false);assert.equal(facts({...task,workspaceChoice:'workspace',workspace:{id:'saved'}}).settled,true);assert.equal(facts({...task,workspaceChoice:'pending'}).settled,false);});
 test('complete import receipts only; pending stays visible',()=>{assert.equal(facts({...task,authoring:{...task.authoring,imports:[{status:'failed'},{status:'passed',path:'x'}],pendingInputs:['x']}}).imported,0);assert.equal(facts({...task,authoring:{...task.authoring,pendingInputs:['x']}}).pending,1);});
-test('renderer retains original requirements and choice-only actions',()=>{const page=readFileSync(new URL("../../frontend/features/workflows/AgentTaskPage.tsx",import.meta.url),'utf8'),panel=readFileSync(new URL("../../frontend/features/workflows/WorkspacePanel.tsx",import.meta.url),'utf8');assert.match(page,/Agent 记录的待确认事项/);assert.match(page,/requirements.map/);assert.match(page,/const missing=workflowMissing/);assert.doesNotMatch(panel,/turn\/start|autoSend|continuation|onContinue/);assert.match(panel,/workspace-saved-choice/);});
+test('renderer retains original requirements and choice-only actions',()=>{const page=readFileSync(new URL("../../frontend/features/workflows/AgentTaskPage.tsx",import.meta.url),'utf8'),panel=readFileSync(new URL("../../frontend/features/workflows/WorkspacePanel.tsx",import.meta.url),'utf8');assert.match(page,/待确认事项/);assert.match(page,/requirements.map/);assert.match(page,/const missing=workflowMissing/);assert.doesNotMatch(panel,/turn\/start|autoSend|continuation|onContinue/);assert.match(panel,/workspace-saved-choice/);});
 });
 
 await __describe("ui-font", async () => {

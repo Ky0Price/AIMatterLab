@@ -10,11 +10,12 @@ import SetupLesson,{type SetupLessonLocation} from '../features/onboarding/Setup
 import type {StudioResponse} from '../../contracts/dto/ipc';
 import type {SetupGuideInfo,SetupPage,SetupProgress,SetupProgressRequest} from '../../contracts/dto/setup-guide';
 import type {ModelReply,SetupPreferences,SetupVisit} from '../features/onboarding/SetupAssistant';
-import {CircleHelp} from 'lucide-react';
+import {CircleHelp,FileCode2} from 'lucide-react';
 import product from "../../contracts/product.json";
 import type {DeleteConversationGroupRequest,DeleteConversationGroupResult} from '../../contracts/dto/agent';
 import {savedSshChoice,sshConnectionCode,sshStateLabel} from "../features/compute/ssh-connection-types";
-import {isSshWorkerBinding,sameSshWorkerData,recoverableProjectDraft,taskWorkerSource,unboundWorkflow} from '../../contracts/compute/task-worker-binding.mjs';
+import {desktopTaskSourceNotice} from '../features/compute/desktop-task-source';
+import {unavailableDesktopTaskSource,isSshWorkerBinding,sameSshWorkerData,recoverableProjectDraft,taskWorkerSource,unboundWorkflow} from '../../contracts/compute/task-worker-binding.mjs';
 import {diagnosticAttachmentPrompt,generalDiagnosticAttachmentPrompt,generalDiagnosticEvidence,type DiagnosticRepairRequest} from '../features/diagnostics/repair-request.mjs';
 import {computeResources,resourceWorkspaces,sshConnections} from '../api/compute-resources';
 import type {ComputeResourceState,ResourceWorkspaceReference,SshServiceState} from '../../contracts/dto/compute';
@@ -65,14 +66,14 @@ import {hostedRunServices,selectedRecordScope,matchesSelectedRecordService,readS
 import {boundJobConversation,unifiedJobs,conversationMatches,computeProjectForSelection,toolGroups,type ClusterJob,type Job} from './workspace-shell.mjs';
 import {followedProjectId} from './project-follow.mjs';
 import ModuleIcon from "../ui/ModuleIcon";
-import {workspaceModule,primaryDestination} from './workspace-navigation.mjs';
+import {workspaceModule,primaryDestination,workspaceSection} from './workspace-navigation.mjs';
 import type {CustomCvInvoke} from "../features/custom-cv/custom-cv-contract";
 import type {CompositionAssetImportResult} from "../features/pygas/CompositionAssetImport";
 import "../features/workflows/task-flow.css";
 import ViewBoundary from "../ui/ViewBoundary";
 import {tr} from "../ui/i18n";
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {Home,Clock,History,KeyRound,GitBranch,Activity,Atom,Box,FileCode2,Folder,Layers3,FlaskConical,GraduationCap,Database,Server,Terminal,BookOpen,Search,Plus,ArrowUpRight,Settings as SettingsIcon,Sun,Moon,Minus,Square,X,RefreshCw,PanelLeftClose,PanelLeftOpen,PanelRightOpen,Play,ChevronRight,Save,PlugZap,Check,CheckCircle2,MessageSquare,ChevronDown,ChevronUp} from 'lucide-react';
+import {Home,Clock,KeyRound,GitBranch,Activity,Atom,Folder,FlaskConical,GraduationCap,Database,Server,Terminal,BookOpen,Search,Plus,ArrowUpRight,Settings as SettingsIcon,Sun,Moon,Minus,Square,X,RefreshCw,PanelLeftClose,PanelLeftOpen,PanelRightOpen,Play,ChevronRight,Save,PlugZap,Check,MessageSquare,ChevronDown,ChevronUp} from 'lucide-react';
 import {TaskCards,Relations,ToolPage,WorkflowPage} from "../features/workflows/Workflows";
 import {tasks,tools} from "../features/workflows/workflow-catalog.mjs";
 import {type Plan} from "../../contracts/workflows/plan.mjs";
@@ -105,8 +106,7 @@ import {Modal,Badge} from "../ui/Dialogs";
 import {api,readWorkerStatus,restoreWorker} from '../api/worker';
 import {clearTaskDrafts} from '../features/workflows/task-drafts';
 import {invoke} from '../api/studio';
-import {engines} from '../ui/presentation/engines';
-import {type Project,type Environment,type ComputeProfile,type WslComputeProfile,type SshComputeProfile} from '../../contracts/dto/compute';
+import {type Project,type Environment,type ComputeProfile,type SshComputeProfile} from '../../contracts/dto/compute';
 import type {ManagedRunReader,ManagedRunRecords,ManagedRunReadOperation,Run} from '../../contracts/dto/runs';
 import {type Settings} from '../../contracts/dto/settings';
 import {type Artifact} from '../../contracts/dto/assets';
@@ -123,7 +123,6 @@ import {baseFsmNode,CustomFsmButtons,CustomFsmEdges,CustomFsmSurface,fsmActions}
 const SetupAssistant=lazyPanel("SetupAssistant",()=>import("../features/onboarding/SetupAssistant"));
 const ComputeConnectionChooser=lazyPanel("ComputeConnectionChooser",()=>import("../features/compute/ComputeConnectionChooser"));
 const ComputeEnvironments=lazyPanel("ComputeEnvironments",()=>import("../features/compute/ComputeEnvironments"));
-const ComputeConnectionGuide=lazyPanel("ComputeConnectionGuide",()=>import("../features/compute/ComputeConnectionGuide"));
 const DeploymentPanel=lazyPanel("DeploymentPanel",()=>import("../features/workflows/DeploymentPanel"));
 const AgentTaskPage=lazyPanel("AgentTaskPage",()=>import("../features/workflows/AgentTaskPage"));
 const AccountCenter=lazyPanel("AccountCenter",()=>import("../features/settings/AccountCenter"));
@@ -142,8 +141,9 @@ const SshConnectionGuide=lazyPanel("SshConnectionGuide",()=>import("../features/
 const ComputeResourceConsole=lazyPanel("ComputeResourceConsole",()=>import("../features/compute/ComputeResourceConsole"));
 const ResourceToolSetup=lazyPanel("ResourceToolSetup",()=>import("../features/tools/ResourceToolSetup"));
 
-const sections=[['home','工作区',Layers3],['tools','工具与资源',Layers3],['extensions','第三方工具包',BookOpen],['relations','工具关系图',GitBranch],['runs','运行记录',Activity],['bias','Bias 实验室',FlaskConical],['training','模型与训练',GraduationCap],['assets','数据资产',Database],['compute-resources','计算资源',Server],['environments','计算环境',Server],['deployment','部署与执行',Play],['ssh','SSH 集群',Terminal],['skills','技能库',BookOpen]] as const;
-const mainDestinations=[['home','工作区',Home],['runs','运行记录',Clock],['tools','工具与资源',Layers3],['compute-resources','计算资源',Server]] as const;
+const sections=[['home','工作区',Home],['extensions','第三方工具包',BookOpen],['relations','工具关系图',GitBranch],['runs','运行记录',Activity],['bias','Bias 实验室',FlaskConical],['training','模型与训练',GraduationCap],['assets','数据资产',Database],['compute-resources','计算资源',Server],['environments','计算环境',Server],['deployment','部署与执行',Play],['ssh','SSH 集群',Terminal],['skills','技能库',BookOpen]] as const;
+const mainDestinations=[['home','工作区',Home],['runs','运行记录',Clock],['compute-resources','计算资源',Server]] as const;
+const compactRailWidth=64;
 const initialSettings:Settings={distribution:'Ubuntu',workerRoot:'~/.local/state/gpu-sampling-studio',workerPort:8767,codexPath:'codex',cwd:'',skillRoots:[],theme:'dark'};
 function isSshResource(value:ComputeResourceState|null|undefined):value is ComputeResourceState{return value?.kind==='ssh-terminal'||value?.kind==='ssh-connection';}
 function isActiveSshResource(value:ComputeResourceState|null|undefined):boolean{return isSshResource(value)&&value.status==='selected'&&value.alive===true;}
@@ -164,8 +164,8 @@ function hostedSshSummary(resources:ManagedResource[],pending=false){
 function shortTime(value:number){return new Date(value*1000).toLocaleString(getLanguage(),{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});}
 function errorText(e:unknown){return e instanceof Error?e.message:String(e);}
 function bounded(value:number|undefined,min:number,max:number,fallback:number){return typeof value==='number'&&Number.isFinite(value)&&value>0?Math.min(max,Math.max(min,value)):fallback;}
-function RunTable({items,selected,onOpen,canOpen,canPrepare,onPrepare}:{items:Run[];selected:string|null;onOpen:(run:Run)=>void;canOpen:boolean;canPrepare:boolean;onPrepare:()=>void}){
- return items.length?<div className="run-table"><div className="table-heading"><span>{tr("计算名称")}</span><span>{tr("状态")}</span><span>{tr("资源")}</span><span>{tr("创建时间")}</span></div>{items.map(r=><button data-control="row" key={r.id} className={'run-row '+(selected===r.id?'selected':'')} aria-current={selected===r.id?'true':undefined} disabled={!canOpen} onClick={()=>onOpen(r)}><span><span className="run-icon"><Atom size={17}/></span><span><strong>{r.name}</strong><small>{r.engine}</small></span></span><Badge status={r.status}/><span className="mono">GPU {r.gpu}</span><span className="muted">{shortTime(r.created_at)}</span></button>)}</div>:<EmptyState title="这里将记录你的计算" body="准备输入并提交任务，检查结果单独保留。所有状态来自作业服务。" action={<Button onClick={onPrepare} disabled={!canPrepare} disabledReason={t('请先连接作业服务。')}><Plus size={14} aria-hidden="true"/>{tr("准备第一个计算")}</Button>}/>;
+function RunTable({items,selected,onOpen,canOpen}:{items:Run[];selected:string|null;onOpen:(run:Run)=>void;canOpen:boolean}){
+ return items.length?<div className="run-table"><div className="table-heading"><span>{tr("计算名称")}</span><span>{tr("状态")}</span><span>{tr("资源")}</span><span>{tr("创建时间")}</span></div>{items.map(r=><button data-control="row" key={r.id} className={'run-row '+(selected===r.id?'selected':'')} aria-current={selected===r.id?'true':undefined} disabled={!canOpen} onClick={()=>onOpen(r)}><span><span className="run-icon"><Atom size={17}/></span><span><strong>{r.name}</strong><small>{r.engine}</small></span></span><Badge status={r.status}/><span className="mono">GPU {r.gpu}</span><span className="muted">{shortTime(r.created_at)}</span></button>)}</div>:<EmptyState title="这里将记录你的计算" body="准备输入并提交任务，检查结果单独保留。所有状态来自作业服务。"/>;
 }
 type SshGuideState={request:SshAuthenticationRequest;taskId?:string;conversationId?:string;selectionSeq:number;standalone:boolean};
 type ClusterLocation={clusterId:string;focusSection?:{section:'queues';nonce:string}};
@@ -206,7 +206,7 @@ export function App(){
  const updateVisible=['available','downloading','verifying','ready'].includes(updates.state.phase);
  const [guideInfo,setGuideInfo]=useState<SetupGuideInfo|null>(null),[guidePage,setGuidePage]=useState<SetupPage|null>(null);
  const [dismissedLesson,setDismissedLesson]=useState<SetupLessonLocation|null>(null);
- const [lesson,setLesson]=useState<SetupLessonLocation|null>(null),[guideKind,setGuideKind]=useState<'wsl'|'ssh'>();
+ const [lesson,setLesson]=useState<SetupLessonLocation|null>(null),[guideKind,setGuideKind]=useState<'ssh'>();
  const [clusterGuide,setClusterGuide]=useState<ClusterGuideProgress|null>(readClusterGuide);
  const [toolSetup,setToolSetup]=useState<ResourceToolLocation|null>(null),[toolSetupReview,setToolSetupReview]=useState<(ResourceToolLocation&{selectionSeq:number;provider:AgentProvider})|null>(null);
  const [fileWorkspace,setFileWorkspace]=useState<{conversationId:string;epoch:number;project:Project}|null>(null);
@@ -231,6 +231,8 @@ export function App(){
  useEffect(()=>{if(sshGuide)return;const result=takeQueuedSshGuide(sshGuide,pendingSshGuide.current);pendingSshGuide.current=result.queued;if(result.current!==sshGuide)setSshGuide(result.current);},[sshGuide]);
  function runSourceTask(runId:string){return agentTasks.find(task=>task.id===selectedConversationRef.current?.taskId&&task.artifacts?.some((artifact:any)=>artifact.kind==='cluster-run'&&artifact.id===runId));}
  function openOriginalConnection(source:{runId?:string;taskId?:string;clusterId?:string}){
+  const task=source.taskId?agentTasks.find(row=>row.id===source.taskId):source.runId?runSourceTask(source.runId):null;
+  if(showOriginalSourceUnavailable(task))return;
   if(source.runId){
    const taskId=source.taskId||runSourceTask(source.runId)?.id;
    openSshGuide({kind:'original-run',runId:source.runId,...taskId?{taskId}:{},owner:null});
@@ -238,19 +240,16 @@ export function App(){
   else if(source.clusterId)void go('ssh',{clusterId:source.clusterId});
  }
  function openQueueSettings(clusterId:string){void go('ssh',{clusterId,focusSection:{section:'queues',nonce:crypto.randomUUID()}});}
- const workerHydrationEpoch=useRef(0),settingsRevision=useRef(0);
- const explicitConnection=useRef<number|null>(null);
- const [computeGuide,setComputeGuide]=useState<{id:string;taskId?:string;profile?:{id:string;version:number}}|null>(null),computeGuideRequest=useRef<{id:string;promise:Promise<boolean>;resolve:(connected:boolean)=>void}|null>(null);
- useEffect(()=>()=>{computeGuideRequest.current?.resolve(false);computeGuideRequest.current=null;},[]);
+ const workerHydrationEpoch=useRef(0),settingsRevision=useRef(0),explicitConnection=useRef<number|null>(null);
  const workerReady=useRef(false),mounted=useRef(true),initialSelectionReady=useRef(false),settingsKnown=useRef(false),settingsReady=useRef<Promise<void>|null>(null),finishSettings=useRef<()=>void>(()=>{}),settingsRef=useRef(initialSettings);
  if(!settingsReady.current)settingsReady.current=new Promise<void>(resolve=>{finishSettings.current=resolve;});
  const [workerRestoring,setWorkerRestoring]=useState(true),[runSourceEpoch,setRunSourceEpoch]=useState<number|null>(null),[clusterProfileSchema,setClusterProfileSchema]=useState<number>(),[serviceVersion,setServiceVersion]=useState<'current'|'different'|'unconfirmed'>('unconfirmed');
  const {sidebarVisible,setSidebarVisible,sidebarWidth,setSidebarWidth,agentVisible,setAgentVisible,agentWidth,setAgentWidth,
   overviewAgentWidth,setOverviewAgentWidth,bottomHeight,setBottomHeight,bottomExpanded,setBottomExpanded,windowWidth,persistLayout}=useWorkspaceLayout();
  const [chatGroups,setChatGroups]=useState<{id:string;name:string}[]>([]),[chatGroupId,setChatGroupId]=useState<string|null>(null),[groupName,setGroupName]=useState('');
- const [chatGroupFromHistory,setChatGroupFromHistory]=useState(false);
+ const [chatGroupFromSearch,setChatGroupFromSearch]=useState(false);
  const [collapsedChatGroups,setCollapsedChatGroups]=useState<string[]>([]);
- const [toolManagementOpen,setToolManagementOpen]=useState(false);
+ const [toolManagementOpen,setToolManagementOpen]=useState(true);
  const [pinnedToolIds,setPinnedToolIds]=useState<string[]>(()=>{
   try{
    const saved:unknown=JSON.parse(readPreference('studio.pinnedTools')||'[]');
@@ -277,11 +276,11 @@ export function App(){
   setAgentTasks(old=>[task,...old.filter(value=>value.id!==task.id)]);
  }
  const [plans,setPlans]=useState<Plan[]>([]),[agentIntent,setAgentIntent]=useState<AgentIntent>();
- const [section,setSection]=useState(()=>readPreference('studio.section')||'home'),[projects,setProjects]=useState<Project[]>([]),[environments,setEnvironments]=useState<Environment[]>([]),[runs,setRuns]=useState<Run[]>([]),[assets,setAssets]=useState<Artifact[]>([]);
+ const [section,setSection]=useState(()=>workspaceSection(readPreference('studio.section'))),[projects,setProjects]=useState<Project[]>([]),[environments,setEnvironments]=useState<Environment[]>([]),[runs,setRuns]=useState<Run[]>([]),[assets,setAssets]=useState<Artifact[]>([]);
  const sectionRef=useRef(section);sectionRef.current=section;
  const [projectId,setProjectId]=useState(''),[settings,applySettings]=useState(initialSettings),[worker,setWorker]=useState(false),[connecting,setConnecting]=useState(false);
  const [workerSourceId,setWorkerSourceId]=useState(''),[workerNotice,setWorkerNotice]=useState('');
- function setSettings(value:Settings|((previous:Settings)=>Settings)){settingsRevision.current++;const next=typeof value==='function'?value(settingsRef.current):value,previous=settingsRef.current;settingsRef.current=next;applySettings(next);if([next.distribution,next.workerRoot,next.workerPort].join('\n')!==[previous.distribution,previous.workerRoot,previous.workerPort].join('\n')){beginWorkerGate();setWorkerRestoring(false);}}
+ function setSettings(value:Settings|((previous:Settings)=>Settings)){settingsRevision.current++;const next=typeof value==='function'?value(settingsRef.current):value;settingsRef.current=next;applySettings(next);}
  const [selected,setSelected]=useState<string|null>(null);
  const [primaryPanel,setPrimaryPanel]=useState<'agent'|'workspace'>(()=>readPreference('studio.conversation')?'agent':'workspace'),[conversationSearch,setConversationSearch]=useState('');
  const [compactPane,setCompactPane]=useState(false);
@@ -305,14 +304,14 @@ export function App(){
  const [modal,setModal]=useState(''),[error,setError]=useState<UiDiagnostic|null>(null),[command,setCommand]=useState(false),[busy,setBusy]=useState(false);
  const shortcutHandler=useRef<(event:KeyboardEvent)=>void>(()=>{});
  const [editor,setEditor]=useState({name:'workflow.py',source:'# 打开输入文件，或在 Bias 实验室生成可检查的构建源码。\n',id:'',path:''});
- const [environmentDraft,setEnvironmentDraft]=useState(''),[runDraft,setRunDraft]=useState<any>({}),[runJson,setRunJson]=useState('{}');
+ const [environmentDraft,setEnvironmentDraft]=useState('');
  const [environmentJsonError,setEnvironmentJsonError]=useState('');
  const environmentEditorRevision=useRef(0);
- const [runJsonError,setRunJsonError]=useState('');
- const [terminalRequest,setTerminalRequest]=useState<SharedTerminalRequest>(),[bottomTab,setBottomTab]=useState('queue'),[skill,setSkill]=useState<SkillAttachment>(),[agentProvider,setAgentProvider]=useState<AgentProvider>('codex');
+ const [terminalRequest,setTerminalRequest]=useState<SharedTerminalRequest>(),[skill,setSkill]=useState<SkillAttachment>(),[agentProvider,setAgentProvider]=useState<AgentProvider>('codex');
  const terminalDraft=useRef<((provider:AgentProvider)=>string|undefined)|null>(null);
- const [terminalOpened,setTerminalOpened]=useState(false);
- function showTerminal(){setTerminalOpened(true);setBottomTab('terminal');setBottomExpanded(true);setBottomHeight(old=>Math.max(old,300));}
+ const terminalSettingsTarget=useRef<{profileId:string;profileVersion:number;connectionId:string;sessionId?:string;mode:SharedTerminalRequest['mode'];requestNonce?:string}|null>(null);
+ const [terminalMounted,setTerminalMounted]=useState(false);
+ function showTerminal(){setBottomExpanded(true);}
  const [computeResource,setComputeResource]=useState<ComputeResourceState|null>(null),[computeResourceLabel,setComputeResourceLabel]=useState('');
  const computeResourceRef=useRef(computeResource),resourceReadSequence=useRef(0),resourceScopeRef=useRef('');computeResourceRef.current=computeResource;
  function leavePreviousRun(){
@@ -363,7 +362,7 @@ export function App(){
  },[refreshFeedback,showToast,dismissToast]);
  const refreshing=useRef(false),gpuLoading=useRef(false),sourceFailures=useRef(new Map<string,number>()),sourceGeneration=useRef(0);const [gpuStale,setGpuStale]=useState(false);
  const referenceReads=useRef(new Map<string,number>());
- const refreshSeq=useRef(0),latestRefresh=useRef<Promise<void>>(Promise.resolve()),openSeq=useRef(0),settingsBackup=useRef<Settings|null>(null),settingsWorkerReady=useRef(false),editorSource=useRef(editor.source);editorSource.current=editor.source;
+ const refreshSeq=useRef(0),latestRefresh=useRef<Promise<void>>(Promise.resolve()),openSeq=useRef(0),settingsBackup=useRef<Settings|null>(null),editorSource=useRef(editor.source);editorSource.current=editor.source;
  const onError=(e:unknown)=>{
   const reference=operationErrorReference(e),next=createDiagnostic(e,null,'error',reference);
   setError(previous=>previous?.raw===next.raw&&previous.operationReference===reference?previous:next);
@@ -383,7 +382,7 @@ export function App(){
  function captureComposerFocus(){
   composerFocusRequest.current={selection:conversationSelectionSeq.current+1,origin:document.activeElement,input:inputSequence.current};
  }
- const {conversations,setConversations,selectedConversationId,setSelectedConversationId,selectedConversationRef,conversationSelectionSeq,sessionSelection,setSessionSelection,freshSelectionPending,agentBusy,setAgentBusy,planningMode,setPlanningMode,conversationChanged,acceptAgentConversation,chooseConversation,newConversation,retryNewConversation}=useConversationSelection({
+ const {conversations,setConversations,selectedConversationId,setSelectedConversationId,selectedConversationRef,conversationSelectionSeq,sessionSelection,setSessionSelection,freshSelectionPending,agentBusy,setAgentBusy,planningMode,planningPreference,planningPending,setPlanningMode,observeConversation,conversationChanged,acceptAgentConversation,chooseConversation,newConversation,retryNewConversation}=useConversationSelection({
   invoke,mounted,settingsReady,editorDirty,confirmReplace,language:settings.language,
   beforeSelection(){captureComposerFocus();openSeq.current++;deploymentOpening.current=null;setSkill(undefined);setAttentionTarget(undefined);setHistoryTarget(undefined);},
   clearIntent:()=>setAgentIntent(undefined),beginWorkerGate,observeWorker,
@@ -394,10 +393,10 @@ export function App(){
  const activityByConversation=useMemo(()=>new Map(activityRows.map(row=>[activityKey(row),row])),[activityRows]);
  const nextAttention=nextConversationAttention(activityRows,new Set(conversations.map(row=>row.id)),attentionTarget);
  async function openConversationAttention(owner:AttentionValue){
-  if(deleting||modal&&modal!=='history')return;
+  if(deleting||modal&&modal!=='conversation-search')return;
   const id=activityKey(owner),selected=conversations.find(row=>row.id===id);
   if(!selected)return;
-  if(modal==='history')setModal('');
+  if(modal==='conversation-search')closeConversationSearch();
   if(selectedConversationRef.current?.id!==id){
    const expected=conversationSelectionSeq.current+1;
    await chooseConversation(selected);
@@ -410,7 +409,7 @@ export function App(){
  async function openHistoryLocation(target:ConversationAnchor){
   const conversation=conversations.find(row=>row.id===target.conversationId);
   if(!conversation){onError(t('此消息已无法定位。'));return;}
-  if(modal==='history'){setModal('');setSearchHistoryBody(false);}
+  if(modal==='conversation-search')closeConversationSearch();
   if(selectedConversationRef.current?.id!==conversation.id){
    const expected=conversationSelectionSeq.current+1;
    await chooseConversation(conversation);
@@ -491,15 +490,24 @@ export function App(){
   if(event.method==='studio/conversationGroupDeleted')applyGroupDeletion(event.params);
   if(event.method==='studio/conversationDeleted')applyConversationDeletion(event.params);
   if(event.method==='studio/conversationUpdated'){
-   const {conversation,titleOnly,organizationOnly}=event.params;
-   setConversations(old=>(titleOnly||organizationOnly)&&old.some(c=>c.id===conversation.id)?old.map(c=>c.id===conversation.id?conversation:c):[conversation,...old.filter(c=>c.id!==conversation.id)]);
+   const {conversation,titleOnly,organizationOnly,planningChanged}=event.params;
    const previous=selectedConversationRef.current;
-   if(previous&&previous.id===conversation.id){
-    selectedConversationRef.current=conversation;
-    if(!titleOnly&&!organizationOnly){setProjectId(current=>followedProjectId(current,previous.projectId,conversation.projectId));void refresh();}
+   observeConversation(conversation,!!(titleOnly||organizationOnly||planningChanged));
+   const committed=selectedConversationRef.current;
+   if(previous&&committed&&previous.id===conversation.id&&committed.id===conversation.id){
+    const bindingChanged=previous.taskId!==committed.taskId||previous.projectId!==committed.projectId;
+    if(bindingChanged||(!titleOnly&&!organizationOnly&&!planningChanged)){
+     setProjectId(current=>followedProjectId(current,previous.projectId,committed.projectId));
+     if(bindingChanged)void observeWorker(committed.taskId,true);
+     else void refresh();
+    }
    }
   }
-  if(event.method==='studio/taskUpdated'){const task=event.params.task;rememberTask(task);if(event.params.showFlow&&task.threadId===selectedConversationRef.current?.threadId&&task.provider===selectedConversationRef.current?.provider)setSection('agent-task:'+task.id);}
+  if(event.method==='studio/taskUpdated'){
+   const task=event.params.task,owner=selectedConversationRef.current;
+   rememberTask(task);
+   if(event.params.showFlow&&!freshSelectionPending.current&&owner&&owner.taskId===task.id&&owner.threadId===task.threadId&&owner.provider===task.provider)setSection('agent-task:'+task.id);
+  }
  }),[]);
  const scopedRecords=!!selectedRecords&&recordService.scopeKey===selectedRecords.key;
  function showRecords(location:Job['location']){
@@ -594,7 +602,6 @@ export function App(){
   document.documentElement.style.setProperty('--terminal-font-size',String(bounded(settings.terminalFontSize,10,24,17)));
   window.dispatchEvent(new Event('studio:appearance'));
  },[settings]);
- useEffect(()=>{setRunJson(JSON.stringify(runDraft,null,2));},[runDraft]);
  useEffect(()=>{writePreference('studio.section',section);},[section]);
  useEffect(()=>{if(!worker)return;let disposed=false;const refreshGpu=()=>{if(gpuLoading.current||(sourceFailures.current.get('/api/gpu')||0)>=3)return;gpuLoading.current=true;const generation=sourceGeneration.current;void api<any[]>('GET','/api/gpu').then(value=>{if(disposed||generation!==sourceGeneration.current)return;sourceFailures.current.delete('/api/gpu');setGpuStale(false);setGpuStatus(value);}).catch(()=>{if(!disposed&&generation===sourceGeneration.current){sourceFailures.current.set('/api/gpu',(sourceFailures.current.get('/api/gpu')||0)+1);setGpuStale(true);}}).finally(()=>{if(!disposed)gpuLoading.current=false;});};refreshGpu();const timer=setInterval(refreshGpu,5000);return()=>{disposed=true;gpuLoading.current=false;clearInterval(timer);};},[worker]);
  useEffect(()=>{if(section!=='home')setPrimaryPanel('workspace');},[section]);
@@ -625,7 +632,7 @@ export function App(){
    if(verifiedExecutionSource.current&&verifiedExecutionSource.current!==observed.sourceId&&!recordScopeRef.current)leavePreviousRun();
   }
   if(workerReady.current)verifiedExecutionSource.current=observed.sourceId||null;
-  setWorker(workerReady.current);setClusterProfileSchema(workerReady.current?observed.clusterProfileSchema:undefined);setWorkerSourceId(workerReady.current?observed.sourceId||'':'');setServiceVersion(workerReady.current&&(observed.serviceVersion==='current'||observed.serviceVersion==='different')?observed.serviceVersion:'unconfirmed');setWorkerRestoring(false);if(workerReady.current){sourceFailures.current.clear();await refresh();}else if(observed.reason==='ssh_reconnect_required'||observed.reason==='ssh_service_unconfirmed'){setWorkerNotice('请恢复此流程原有的 SSH 连接，登录后接入作业服务。');}else if(observed.reason==='wsl_access_denied'){setWorkerNotice('当前账户无法访问 WSL，请检查 Windows 用户与发行版权限后重试。');}else if(observed.reason==='conversation_service_unbound'){setWorkerNotice('此会话尚未关联作业服务');const service=await readWorkerStatus();if(current()&&service.status==='connected')setWorkerNotice('服务已连接 · 此会话尚未关联作业服务');}else if(observed.reason==='project_missing'){setWorkerNotice('当前会话的原执行范围不可用');const service=await readWorkerStatus();if(current()&&service.status==='connected')setWorkerNotice('服务已连接 · 当前会话的原执行范围不可用');}}
+  setWorker(workerReady.current);setClusterProfileSchema(workerReady.current?observed.clusterProfileSchema:undefined);setWorkerSourceId(workerReady.current?observed.sourceId||'':'');setServiceVersion(workerReady.current&&(observed.serviceVersion==='current'||observed.serviceVersion==='different')?observed.serviceVersion:'unconfirmed');setWorkerRestoring(false);if(workerReady.current){sourceFailures.current.clear();await refresh();}else if(observed.reason==='ssh_reconnect_required'||observed.reason==='ssh_service_unconfirmed'){setWorkerNotice('请恢复此流程原有的 SSH 连接，登录后接入作业服务。');}else if(observed.reason==='local_compute_retired'||observed.reason==='authoring_source_unverified'){setWorkerNotice(desktopTaskSourceNotice(observed.reason));}else if(observed.reason==='conversation_service_unbound'){setWorkerNotice('此会话尚未关联作业服务');const service=await readWorkerStatus();if(current()&&service.status==='connected')setWorkerNotice('服务已连接 · 此会话尚未关联作业服务');}else if(observed.reason==='project_missing'){setWorkerNotice('当前会话的原执行范围不可用');const service=await readWorkerStatus();if(current()&&service.status==='connected')setWorkerNotice('服务已连接 · 当前会话的原执行范围不可用');}}
   catch(error){if(current()){setWorkerRestoring(false);onError(error);}}
   return current();
  }
@@ -730,9 +737,41 @@ export function App(){
   setRefreshFeedback(previous=>previous?.seq===seq?{seq,status:scored.every(result=>result.status==='fulfilled')?'complete':scored.some(result=>result.status==='fulfilled')?'partial':'failed',at:Date.now()}:previous);
  }
  useEffect(()=>{if(!worker)return;void refresh(false);const timer=setInterval(()=>void refresh(false),2500);return()=>clearInterval(timer);},[worker,projectId,section]);
- function openComputeGuide(taskId=selectedConversationRef.current?.taskId,profile?:{id:string;version:number}):Promise<boolean>{if(computeGuideRequest.current)return computeGuideRequest.current.promise;const id=crypto.randomUUID();let resolve!:(connected:boolean)=>void;const promise=new Promise<boolean>(done=>{resolve=done;});computeGuideRequest.current={id,promise,resolve};setConnecting(true);setComputeGuide({id,...profile?{profile}:taskId?{taskId}:{}});return promise;}
- function closeComputeGuide(id:string,connected:boolean){if(computeGuideRequest.current?.id!==id)return;const request=computeGuideRequest.current;computeGuideRequest.current=null;setComputeGuide(null);setConnecting(false);request.resolve(connected);}
- async function connectWorker(taskId=selectedConversationRef.current?.taskId){const binding=taskWorkerSource(agentTasks.find(task=>task.id===taskId))?.binding,resource=computeResourceRef.current;if(binding?.kind==='ssh'||!binding&&isActiveSshResource(resource)){setWorkerNotice('请恢复此流程原有的 SSH 连接，登录后接入作业服务。');setPrimaryPanel('workspace');showTerminal();if(isActiveSshResource(resource)&&(!binding||resource?.profileId===binding.profileId&&resource?.profileVersion===binding.profileVersion)){/* Reuse the already-open terminal; never open another authentication process. */}else setComputeChooser('general');return;}const sequence=conversationSelectionSeq.current,conversation=selectedConversationRef.current,current=()=>mounted.current&&sequence===conversationSelectionSeq.current&&conversation?.id===selectedConversationRef.current?.id;try{const pending=freshSelectionPending.current;if(pending?.sequence===sequence){await pending.promise;if(!current())return;taskId=selectedConversationRef.current?.taskId;}if(!binding&&resource?.selectionId&&!isActiveSshResource(resource)){await computeResources.clear(resource.selectionId).then(cleared=>{if(current())acceptComputeResource(cleared);}).catch(()=>{});if(!current())return;}const connected=await openComputeGuide(taskId);if(!connected||!current())return;const state=await invoke<{settings:Settings}>('state');if(!current())return;setSettings(state.settings);settingsKnown.current=true;await observeWorker(taskId,true);}catch(error){if(current())onError(error);}}
+ function showOriginalSourceUnavailable(task:any){
+  const reason=unavailableDesktopTaskSource(task);
+  if(!reason)return false;
+  const notice=desktopTaskSourceNotice(reason);setWorkerNotice(notice);onError(Error(t(notice)));
+  return true;
+ }
+ function reuseSelectedTerminal(resource:ComputeResourceState){
+  setPrimaryPanel('workspace');
+  if(resource.kind==='ssh-connection'&&resource.connectionId&&resource.profileId&&resource.profileVersion){
+   const shell=resource.sessionId??(resource.terminalSessionIds?.length===1?resource.terminalSessionIds[0]:undefined);
+   setTerminalRequest({nonce:crypto.randomUUID(),kind:'ssh',mode:'interactive',connectionMode:'managed',exact:true,connectionId:resource.connectionId,profileId:resource.profileId,version:resource.profileVersion,sessionId:shell});
+  }else if(resource.kind==='ssh-terminal'&&resource.sessionId){
+   setTerminalRequest({nonce:crypto.randomUUID(),kind:'ssh',mode:'interactive',connectionMode:'plain',exact:true,sessionId:resource.sessionId,profileId:resource.profileId||undefined,version:resource.profileVersion||undefined});
+  }
+  showTerminal();
+ }
+ async function connectWorker(taskId=selectedConversationRef.current?.taskId){
+  const sequence=conversationSelectionSeq.current,conversation=selectedConversationRef.current;
+  const current=()=>mounted.current&&sequence===conversationSelectionSeq.current&&conversation?.id===selectedConversationRef.current?.id;
+  try{
+   const pending=freshSelectionPending.current;
+   if(pending?.sequence===sequence){await pending.promise;if(!current())return;taskId=selectedConversationRef.current?.taskId;}
+   const task=taskId?agentTasks.find(row=>row.id===taskId):null;
+   if(showOriginalSourceUnavailable(task))return;
+   const binding=taskWorkerSource(task)?.binding,resource=computeResourceRef.current;
+   if(binding?.kind==='ssh'){
+    setWorkerNotice('请恢复此流程原有的 SSH 连接，登录后接入作业服务。');
+    if(isSshResource(resource)&&isActiveSshResource(resource)&&resource.profileId===binding.profileId&&resource.profileVersion===binding.profileVersion)reuseSelectedTerminal(resource);
+    else configureTerminalSsh({profileId:binding.profileId,profileVersion:binding.profileVersion,section:'service',requireConnectionChoice:true});
+   }else if(!taskId||unboundWorkflow(task)){
+    if(isSshResource(resource)&&isActiveSshResource(resource))reuseSelectedTerminal(resource);
+    else openComputeResources();
+   }else throw Error(t('此流程保存的作业服务来源尚待核对。'));
+  }catch(error){if(current())onError(error);}
+ }
  async function reviewOriginalWorkerUpdate(taskId=selectedConversationRef.current?.taskId){
   if(taskId!==selectedConversationRef.current?.taskId)return;
   const task=taskId?agentTasks.find(task=>task.id===taskId):null;
@@ -758,20 +797,36 @@ export function App(){
    configureTerminalSsh({profileId:resource.profileId,profileVersion:resource.profileVersion,section:'service',requireConnectionChoice:!resource.connectionId},resource.connectionId||undefined);
    return;
   }
-  if(taskId&&!binding){await openComputeGuide(taskId);return;}
   await connectWorker(taskId);
  }
  async function connectAndBindDraft(taskId:string){
   const conversation=selectedConversationRef.current;if(agentBusy||conversation?.taskId!==taskId)return;
-  const sequence=conversationSelectionSeq.current,epoch=beginWorkerGate();explicitConnection.current=epoch;setConnecting(true);
-  const current=()=>mounted.current&&epoch===workerHydrationEpoch.current&&sequence===conversationSelectionSeq.current&&selectedConversationRef.current?.id===conversation.id;
-  try{const status=await readWorkerStatus();if(!current())return;if(status.status!=='connected'){if(!await openComputeGuide(taskId)||!current())return;}settingsKnown.current=true;const task=await invoke('task.authoring.bindWorker',{taskId});if(!current())return;rememberTask(task);if(!await observeWorker(taskId)||selectedConversationRef.current?.id!==conversation.id)return;setSessionSelection({nonce:crypto.randomUUID(),conversation});}
+  if(explicitConnection.current!==null||showOriginalSourceUnavailable(agentTasks.find(task=>task.id===taskId)))return;
+  const sequence=conversationSelectionSeq.current,resource=computeResourceRef.current;
+  if(resource?.kind!=='ssh-connection'||!isActiveSshResource(resource)||resource.authentication!=='verified'||!resource.workflowReady||!resource.connectionId||!resource.profileId||!resource.profileVersion){
+   openComputeResources();return;
+  }
+  const sameSsh=(value:{connectionId?:string|null;profileId?:string|null;profileVersion?:number|null}|null)=>!!value&&
+   value.connectionId===resource.connectionId&&value.profileId===resource.profileId&&value.profileVersion===resource.profileVersion;
+  const epoch=beginWorkerGate();explicitConnection.current=epoch;setConnecting(true);
+  const ownsSelection=()=>mounted.current&&sequence===conversationSelectionSeq.current&&selectedConversationRef.current?.id===conversation.id&&selectedConversationRef.current.taskId===taskId;
+  const current=()=>ownsSelection()&&epoch===workerHydrationEpoch.current&&sameSsh(computeResourceRef.current);
+  try{
+   const status=await readWorkerStatus();if(!current())return;
+   if(status.status!=='connected'||status.sourceKind!=='ssh'||!sameSsh(status)){
+    setWorkerRestoring(false);reuseSelectedTerminal(resource);return;
+   }
+   const task=await invoke('task.authoring.bindWorker',{taskId});
+   if(!current())return;
+   rememberTask(task);
+   if(await observeWorker(taskId)&&ownsSelection())setSessionSelection({nonce:crypto.randomUUID(),conversation:selectedConversationRef.current!});
+  }
   catch(error){if(current()){setWorkerRestoring(false);operationFailed('compute.bind-draft',error);}}
   finally{if(explicitConnection.current===epoch){explicitConnection.current=null;setConnecting(false);}}
  }
  function newEnvironment(){
   environmentEditorRevision.current++;
-  setEnvironmentDraft(JSON.stringify({name:'WSL 科学环境',executables:{python:'/usr/bin/python3'},repositories:{},variables:{}},null,2));setEnvironmentJsonError('');setModal('environment');
+  setEnvironmentDraft(JSON.stringify({name:'',executables:{python:'/usr/bin/python3'},repositories:{},variables:{}},null,2));setEnvironmentJsonError('');setModal('environment');
  }
  async function saveEnvironment(){
   if(busy)return;
@@ -787,34 +842,6 @@ export function App(){
    if(saved?.id)showToast({severity:'success',message:t('计算环境已登记。')});
   }catch(error){if(mounted.current&&workerHydrationEpoch.current===epoch)operationFailed('environment.save-json',error);}
   finally{if(mounted.current)setBusy(false);}
- }
- const nativeDraftOwner=useRef<{conversationId:string;epoch:number}|null>(null);
- async function prepareNativeDraft(){
-  const owner=nativeDraftOwner.current;
-  const current=()=>mounted.current&&nativeDraftOwner.current===owner&&owner?.conversationId===selectedConversationRef.current?.id&&owner?.epoch===workerHydrationEpoch.current;
-  if(!owner||!current())throw Error(t('会话或作业服务已变化，请重新打开草稿。'));
-  const run=await invoke<Run>('conversation.run.prepare',{conversationId:owner.conversationId,spec:runDraft});
-  if(current()){void openTask(run.id,'run.create-native-draft');setModal('');await refresh();}
- }
- function makeRun(engine:string){
-  const inputs=engine==='hotham.datasets'?{'generate_dataset.py':''}:engine==='hotham.diagonalize'?{'diagonal.py':''}:engine.startsWith('hotham.')?{'hotham-input.yaml':''}:engine.startsWith('gpumd')?{'run.in':'','model.xyz':''}:engine.startsWith('pydyn')?{'run.py':''}:engine==='nep.eval'?{'nep.in':'','train.xyz':'','nep.txt':''}:engine==='nep.train'?{'nep.in':'','train.xyz':'','test.xyz':''}:engine==='hotpp.train'?{'input.yaml':''}:engine==='pygas.build'?{'build_bias.py':''}:{};
-  return {name:engines.find(e=>e[0]===engine)?.[1],engine,...projectId?{project_id:projectId}:{},environment_id:project?.policy.environments[0]||environments[0]?.id||'',gpu:project?.policy.gpus[0]??0,max_seconds:Math.min(3600,project?.policy.max_seconds??3600),idempotency_key:crypto.randomUUID(),inputs,parameters:{}};
- }
- function newRun(engine='gpumd.md'){
-  const chat=selectedConversationRef.current;
-  if(!chat){selectPanel('agent');return;}
-  nativeDraftOwner.current={conversationId:chat.id,epoch:workerHydrationEpoch.current};
-  setRunDraft(makeRun(engine));setRunJsonError('');setModal('run');
- }
- function changeEngine(engine:string){
-  setRunDraft((old:any)=>({...makeRun(engine),environment_id:old.environment_id,gpu:old.gpu,max_seconds:old.max_seconds}));
- }
- const runDirty=modal==='run'&&runJson!==JSON.stringify(runDraft,null,2);
- function applyRunJson(){
-  let value:unknown;
-  try{value=JSON.parse(runJson);}catch{setRunJsonError('JSON 语法有误。');return;}
-  if(!value||typeof value!=='object'||Array.isArray(value)){setRunJsonError('请填写 JSON 对象。');return;}
-  setRunDraft(value);setRunJson(JSON.stringify(value,null,2));setRunJsonError('');
  }
  async function confirmReplace(replacing=false){
   if(!editorDirtyRef.current)return true;
@@ -862,9 +889,6 @@ export function App(){
    return result.path;
   }finally{editorSaving.current=false;if(mounted.current)setEditorSave('');}
  }
- function startTerminal(){
-  setPrimaryPanel('workspace');setTerminalRequest({nonce:crypto.randomUUID(),kind:'local',mode:'interactive',operationId:'terminal.open-local-from-queue'});showTerminal();
- }
  function startClusterTerminal(clusterId:string,mode:'interactive'|'key'='interactive',version?:number){
   setPrimaryPanel('workspace');setTerminalRequest({nonce:crypto.randomUUID(),kind:'ssh',mode,clusterId,version});showTerminal();
  }
@@ -887,7 +911,6 @@ export function App(){
  const legacyRunDraftScope=JSON.stringify(selectedConversationRef.current?.taskId?['task-source',selectedConversationRef.current.provider,selectedConversationRef.current.id,selectedConversationRef.current.taskId]:['global-source',settings.distribution,settings.workerRoot,settings.workerPort]);
  const runDraftScope=workerSourceId?JSON.stringify(['worker-source',workerSourceId]):legacyRunDraftScope;
  const active=visibleRuns.filter(r=>r.status==='running'),allJobs=unifiedJobs(visibleRuns,visibleClusterRuns);
- const queueItems=allJobs.filter(job=>['queued','running','unknown'].includes(job.run.status));
  const context=JSON.stringify({workflow:section.startsWith('plan:')?plans.find(p=>p.id===section.slice(5)):section.startsWith('workflow:')?tasks.find(t=>t.id===section.slice(9)):null,clusters:project?.policy.clusters||[],project:project?{id:project.id,name:project.name,policy:project.policy}:null,selectedRun:selectedRun?{id:selectedRun.id,engine:selectedRun.engine,status:selectedRun.status}:null,environments:environments.map(e=>({id:e.id,name:e.name}))});
  async function openTask(id:string,operation?:OperationId){
   if(openingRunRef.current?.id===id&&openingRunRef.current.sequence===openSeq.current)return;
@@ -933,7 +956,8 @@ export function App(){
   const content=workspaceContent.current,previousSection=workspacePage.current;
   if(workspacePanelVisible&&content&&previousSection===sectionRef.current)workspaceScroll.current.set(previousSection,content.scrollTop);
  }
- async function go(id:string,cluster?:ClusterLocation){
+ async function go(destination:string,cluster?:ClusterLocation){
+  const id=workspaceSection(destination);
   if(sectionRef.current==='editor'&&id!=='editor'&&editorDirtyRef.current&&!await confirmReplace())return false;
   const changingPage=id!==sectionRef.current;
   if(changingPage){rememberWorkspaceScroll();workspacePage.current='';taskInventory.current.startedForJobsNavigation=false;}
@@ -977,10 +1001,9 @@ export function App(){
    setLanguage(state.settings.language||'zh-CN');setSettings(state.settings);
   }).catch(onError);
  }
- function connectFromGuide(kind:'wsl'|'ssh'){
-  if(kind==='wsl'&&!isActiveSshResource(computeResource)&&!selectedConversationRef.current?.taskId){openLocalCompute();return;}
+ function connectFromGuide(){
   lessonOpener.current=document.activeElement as HTMLElement|null;
-  setGuideKind(kind);setComputeChooserEdit(undefined);setComputeChooser('general');
+  setGuideKind('ssh');setComputeChooserEdit(undefined);setComputeChooser('general');
  }
  function rememberCluster(target:Pick<ClusterGuideProgress,'profileId'|'profileVersion'|'name'>,step:ClusterGuideProgress['step'],route?:ResourceToolRoute){
   const pending=pendingPreferenceReset.current;
@@ -1026,18 +1049,18 @@ export function App(){
    }
    case 'ssh-terminal-practice': {
     const target=guideTarget();
-    if(!target){connectFromGuide('ssh');break;}
+    if(!target){connectFromGuide();break;}
     rememberCluster(target,destination);setLesson({destination});
     const text=english?`Use resource ssh:${target.profileId} (${target.name}, saved version ${target.profileVersion}). Verify its registered workspace and list the workfile directory. If authorized, write a new practice note named aimatterlab-guide-${crypto.randomUUID().slice(0,8)}.txt under workfile and report its actual absolute path. Use the existing connection. Do not submit a job.`:
      `请使用资源 ssh:${target.profileId}（${target.name}，已保存版本 ${target.profileVersion}）。核对已登记的总工作区并列出 workfile 目录。若有此权限，请在 workfile 下写一个新的练习笔记 aimatterlab-guide-${crypto.randomUUID().slice(0,8)}.txt，报告实际绝对路径。沿用原连接，不提交作业。`;
     askAgent(text);break;
    }
    case 'resume-cluster': {
-    if(!clusterGuide){connectFromGuide('ssh');break;}
+    if(!clusterGuide){connectFromGuide();break;}
     const target=clusterGuide;
     if(target.step==='resource-tools'){setLesson({destination:target.step});setToolSetup({profileId:target.profileId,profileVersion:target.profileVersion,name:target.name,route:target.route});}
     else if(target.step==='ssh-service'){configureTerminalSsh({profileId:target.profileId,profileVersion:target.profileVersion,section:'service'});}
-    else if(target.step==='ssh-login'){connectFromGuide('ssh');}
+    else if(target.step==='ssh-login'){connectFromGuide();}
     else {await visitFromGuide(target.step);}
     break;
    }
@@ -1099,10 +1122,11 @@ export function App(){
    void approvalSave.current.then(()=>{if(mounted.current&&!hasOpenDialog())showSettings(category);});
    return;
   }
-  settingsBackup.current=settingsRef.current;settingsWorkerReady.current=workerReady.current;setSettingsCategory(category);setModal('settings');
+  settingsBackup.current=settingsRef.current;setSettingsCategory(category);setModal('settings');
  }
  function openAccounts(provider:AgentProvider=agentProvider){setAccountsProvider(provider);setModal('accounts');}
- function openHistory(){setSearchHistoryBody(false);setModal('history');}
+ function closeConversationSearch(){setSearchHistoryBody(false);setModal('');}
+ function openConversationSearch(){setSearchHistoryBody(false);setModal('conversation-search');}
  async function renameConversation(){if(!renameTarget||renaming)return;setRenaming(true);try{const value=await invoke<Conversation>('conversation.rename',{id:renameTarget.id,name:conversationName});setConversations(old=>old.map(c=>c.id===value.id?value:c));setRenameTarget(null);}catch(error){operationFailed('conversation.rename',error);}finally{setRenaming(false);}}
  function openResourceChooser(entry:ComputeChooserEntry){
   if(modal==='settings'){if(settingsSavingRef.current)return;closeSettings();}
@@ -1115,6 +1139,7 @@ export function App(){
   setGuideKind(undefined);setComputeChooser(null);setComputeChooserEdit(undefined);
  }
  function connectConsoleSsh(resource:ComputeConsoleResource){
+  // A recovery click can explicitly start a new login; viewing a live master uses openConsoleTerminal instead.
   setPrimaryPanel('workspace');setTerminalRequest({nonce:crypto.randomUUID(),kind:'ssh',mode:resource.mode||'interactive',
     profileId:resource.profileId,version:resource.profileVersion,profileName:resource.name,connectionMode:'managed',operationId:resource.connectionId?'compute.console-view-ssh':'compute.console-connect-ssh'});showTerminal();
  }
@@ -1133,6 +1158,7 @@ export function App(){
  }
  async function usePublishedWorkflow(ref:ResourceWorkspaceReference){
   const owner=selectedConversationRef.current,sequence=conversationSelectionSeq.current,task=agentTasks.find(row=>row.id===owner?.taskId),prior=taskWorkerSource(task)?.binding;
+  const unavailable=unavailableDesktopTaskSource(task);if(unavailable)throw Error(t(desktopTaskSourceNotice(unavailable)));
   if(prior&&!recoverableProjectDraft(task)&&(prior.kind!=='ssh'||prior.profileId!==ref.profileId||prior.profileVersion!==ref.profileVersion))throw Object.assign(Error(t('此流程已绑定其他计算资源。请打开原资源，或为此资源新建流程。')),{code:'ssh_service_workflow_target_changed'});
   const result=await invoke<SshServiceState>('compute.managed.useForWorkflow',ref);
   const current=()=>mounted.current&&sequence===conversationSelectionSeq.current&&selectedConversationRef.current?.id===owner?.id;
@@ -1223,32 +1249,6 @@ export function App(){
    await chooseConversation(chat);
   }catch(error){if(mounted.current&&sequence===openSeq.current)onError(error);}
  }
- async function connectSavedLocal(profile:WslComputeProfile){
-  if(explicitConnection.current!==null)return;
-  const sequence=conversationSelectionSeq.current,token=Date.now(),initialSelection=computeResourceRef.current?.selectionId??null;
-  explicitConnection.current=token;setComputeChooser(null);
-  const current=()=>mounted.current&&sequence===conversationSelectionSeq.current;
-  try{
-   const originalResource=await computeResources.status();
-   if(!current()||(computeResourceRef.current?.selectionId??null)!==initialSelection)return;
-   acceptComputeResource(originalResource);
-   if(originalResource.selectionId){
-    const cleared=await computeResources.clear(originalResource.selectionId);
-    if(!current())return;
-    const selected=computeResourceRef.current?.selectionId??null;
-    if(selected!==null&&selected!==originalResource.selectionId)return;
-    if(cleared.selectionId!==null||cleared.kind!==null||cleared.status!=='none')throw Error(t('操作结果尚未确认，请刷新原连接；不会自动重连或重发。'));
-    acceptComputeResource(cleared);
-   }
-   const connected=await openComputeGuide(undefined,{id:profile.id,version:profile.version});
-   if(!current()||!connected||computeResourceRef.current?.selectionId)return;
-   const state=await invoke<{settings:Settings}>('state');
-   if(!current()||computeResourceRef.current?.selectionId)return;
-   setSettings(state.settings);settingsKnown.current=true;await observeWorker(null,true);
-   if(current()&&!computeResourceRef.current?.selectionId)setComputeChooser('general');
-  }catch(e){operationFailed('compute.profile-connect-wsl',e);}finally{if(explicitConnection.current===token)explicitConnection.current=null;}
- }
-
  function connectSavedSsh(profile:SshComputeProfile,options?:{plain?:boolean;operationId?:OperationId}){
   if(guideShowing){rememberCluster({profileId:profile.id,profileVersion:profile.version,name:profile.name},'ssh-login');setLesson({destination:'ssh-login'});}
   setGuideKind(undefined);setComputeChooser(null);setComputeChooserEdit(undefined);setPrimaryPanel('workspace');
@@ -1257,15 +1257,20 @@ export function App(){
    ...(connectionId?{connectionId}:{}),connectionMode:options?.plain?'plain':'managed',operationId:options?.operationId??'compute.profile-connect'});
   showTerminal();
  }
- function configureTerminalSsh(ref?:{profileId:string;profileVersion:number;section?:'service'|'environment';requireConnectionChoice?:boolean},connectionId?:string,sessionId?:string){setComputeChooserEdit(ref?{...ref,connectionId,sessionId,nonce:crypto.randomUUID()}:undefined);setComputeChooser('general');}
+ function configureTerminalSsh(ref?:{profileId:string;profileVersion:number;section?:'service'|'environment';requireConnectionChoice?:boolean},connectionId?:string,sessionId?:string){terminalSettingsTarget.current=null;setComputeChooserEdit(ref?{...ref,connectionId,sessionId,nonce:crypto.randomUUID()}:undefined);setComputeChooser('general');}
+ function configureDockSsh(ref?:{profileId:string;profileVersion:number;section?:'service'|'environment'},connectionId?:string,sessionId?:string,mode:SharedTerminalRequest['mode']=terminalRequest?.mode||'interactive'){
+  configureTerminalSsh(ref,connectionId,sessionId);
+  terminalSettingsTarget.current=ref&&connectionId?{...ref,connectionId,sessionId,mode:mode||'interactive',requestNonce:terminalRequest?.nonce}:null;
+ }
  function observeSavedSshProfile(profile:ComputeProfile,previousVersion:number){
-  const origin=terminalRequest,edit=computeChooserEdit;
-  if(profile.kind!=='ssh'||profile.version===previousVersion||edit?.profileId!==profile.id||edit.profileVersion!==previousVersion||!edit.connectionId||origin?.profileId!==profile.id||origin.version!==previousVersion)return;
-  const connectionId=edit.connectionId;
+  const edit=computeChooserEdit,origin=terminalSettingsTarget.current;
+  if(profile.kind!=='ssh'||profile.version===previousVersion||edit?.profileId!==profile.id||edit.profileVersion!==previousVersion||
+   !origin||!edit.connectionId||origin.connectionId!==edit.connectionId||origin.profileId!==profile.id||origin.profileVersion!==previousVersion)return;
+  const {connectionId,sessionId}=origin;
   void sshConnections.state({connectionId}).then(value=>{
-   if(!mounted.current||value.connectionId!==connectionId||value.status!=='authenticated'||value.authentication!=='verified'||value.profileId!==profile.id||value.profileVersion!==profile.version)return;
-   const sessionId=edit.sessionId||origin.sessionId;
-   setTerminalRequest(current=>current?.nonce===origin.nonce?{...current,nonce:crypto.randomUUID(),connectionId,sessionId,version:profile.version,profileName:profile.name,reviewWorkspace:undefined,exact:true}:current);
+   if(!mounted.current||terminalSettingsTarget.current!==origin||value.connectionId!==connectionId||value.status!=='authenticated'||value.authentication!=='verified'||value.profileId!==profile.id||value.profileVersion!==profile.version)return;
+   setTerminalRequest(current=>current?.nonce===origin.requestNonce?{nonce:crypto.randomUUID(),kind:'ssh',mode:origin.mode,connectionId,sessionId,
+    profileId:profile.id,version:profile.version,profileName:profile.name,connectionMode:'managed',exact:true}:current);
   }).catch(onError);
  }
  function reviewHostedRecordService(ref:ResourceWorkspaceReference){
@@ -1281,9 +1286,8 @@ export function App(){
   if(observed.generation)reviewHostedRecordService(expected.reference);
   else configureTerminalSsh({profileId,profileVersion,section:'service'},connectionId);
  }
- function openLocalCompute(){if(modal==='settings'){if(settingsSavingRef.current)return;closeSettings();}setComputeChooser(null);void connectWorker();}
  async function openSshConfiguration(){setGuideKind(undefined);if(modal==='settings'){if(settingsSavingRef.current)return;closeSettings();}setComputeChooser(null);if(await go('ssh')&&guideShowing)setLesson({destination:'ssh-settings'});}
- function closeSettings(){if(settingsSavingRef.current)return;const backup=settingsBackup.current,wasReady=settingsWorkerReady.current;settingsBackup.current=null;settingsWorkerReady.current=false;if(backup){setSettings(backup);setLanguage(backup.language||'zh-CN');}setModal('');if(wasReady&&!workerReady.current)void observeWorker();}
+ function closeSettings(){if(settingsSavingRef.current)return;const backup=settingsBackup.current;settingsBackup.current=null;if(backup){setSettings(backup);setLanguage(backup.language||'zh-CN');}setModal('');}
  function openDeployment(taskId:string,fromRoadmap=false):Promise<void>{
   if(deploymentOpening.current?.taskId===taskId)return deploymentOpening.current.promise;
   setRoadmapSetup(fromRoadmap?{taskId,section:'deployment:'+taskId}:undefined);
@@ -1308,7 +1312,7 @@ export function App(){
   if(pendingSshGuide.current&&(pendingSshGuide.current.conversationId===value.id||pendingSshGuide.current.taskId&&deleted.has(pendingSshGuide.current.taskId)))pendingSshGuide.current=null;
   setSshGuide(old=>old&&(old.conversationId===value.id||old.taskId&&deleted.has(old.taskId))?null:old);
   if(deploymentOpening.current&&deleted.has(deploymentOpening.current.taskId))deploymentOpening.current=null;
-  if(selectedConversationRef.current?.id===value.id){captureComposerFocus();conversationSelectionSeq.current++;beginWorkerGate();setSkill(undefined);conversationChanged(null);setAgentIntent(undefined);setPlanningMode(false);setSessionSelection({nonce:crypto.randomUUID(),new:true,reconnect:false});void observeWorker();}
+  if(selectedConversationRef.current?.id===value.id){captureComposerFocus();conversationSelectionSeq.current++;beginWorkerGate();setSkill(undefined);conversationChanged(null);setAgentIntent(undefined);setSessionSelection({nonce:crypto.randomUUID(),new:true,reconnect:false});void observeWorker();}
  }
  async function deleteConversation(){
   if(!deleteTarget||conversationDeletion.current||replying(deleteTarget))return;
@@ -1336,12 +1340,12 @@ export function App(){
   try{const value=await invoke<Conversation>('conversation.organize',{id:c.id,pinned,groupId});setConversations(old=>old.map(row=>row.id===value.id?value:row));if(selectedConversationRef.current?.id===value.id)setChatGroupId(groupId);}
   catch(error){operationFailed(targetGroupId===undefined?'conversation.pin':'conversation.move',error);}
  }
- function openChatGroup(fromHistory=false){
-  setGroupName('');setChatGroupFromHistory(fromHistory);setModal('chat-project');
+ function openChatGroup(fromSearch=false){
+  setGroupName('');setChatGroupFromSearch(fromSearch);setModal('chat-project');
  }
- function closeChatGroup(){setModal(chatGroupFromHistory?'history':'');}
- function startGroupConversation(groupId:string|null,fromHistory=false){
-  if(fromHistory){setModal('');setSearchHistoryBody(false);}
+ function closeChatGroup(){setModal(chatGroupFromSearch?'conversation-search':'');}
+ function startGroupConversation(groupId:string|null,fromSearch=false){
+  if(fromSearch)closeConversationSearch();
   setChatGroupId(groupId);void newConversation();
  }
  async function createChatGroup(){
@@ -1350,13 +1354,13 @@ export function App(){
   try{
    const group=await invoke<{id:string;name:string}>('conversation.createGroup',{name:groupName.trim()});
    setChatGroups(old=>[...old,group]);
-   if(!chatGroupFromHistory)setModal('');
-   startGroupConversation(group.id,chatGroupFromHistory);
+   if(!chatGroupFromSearch)setModal('');
+   startGroupConversation(group.id,chatGroupFromSearch);
   }catch(error){operationFailed('conversation.group-create',error);}
   finally{setBusy(false);}
  }
  const rowActions:ConversationRowActions={
-  open(conversation){if(modal==='history')setModal('');void chooseConversation(conversation);},
+  open(conversation){if(modal==='conversation-search')closeConversationSearch();void chooseConversation(conversation);},
   attention:value=>void openConversationAttention(value),archive:conversation=>void archiveConversation(conversation),
   organize:(conversation,pinned,groupId)=>void organizeConversation(conversation,pinned,groupId),
   rename(conversation){setRenameTarget(conversation);setConversationName(conversation.name);},
@@ -1510,7 +1514,7 @@ export function App(){
  const statusKnown=canOpenRecord('local')&&clusterSourceReady&&!recordObservations.local.stale&&!recordObservations.cluster.stale;
  const conversationWorkspace=section==='home'||section.startsWith('agent-task:')||section.startsWith('deployment:');
  const sidebarExpanded=sidebarVisible&&windowWidth>=1180;
- const availableWidth=windowWidth-(sidebarExpanded?sidebarWidth+7:56);
+ const availableWidth=windowWidth-(sidebarExpanded?sidebarWidth+7:compactRailWidth);
  const layoutKey=conversationWorkspace?'agentLayout':'overviewAgentLayout';
  const centerLayout=settings[layoutKey]==='center';
  const offerCompactPanes=windowWidth<=1024&&availableWidth>=620;
@@ -1521,9 +1525,10 @@ export function App(){
  const displayAgentWidth=Math.min(paneMax,Math.max(260,savedPaneWidth||defaultPaneWidth));
  const agentPanelVisible=agentVisible&&(!singlePanel||primaryPanel==='agent');
  const workspacePanelVisible=!agentVisible||!singlePanel||primaryPanel==='workspace';
- const terminalPanelVisible=bottomTab==='terminal'&&bottomExpanded&&workspacePanelVisible;
+ const terminalPanelVisible=bottomExpanded&&workspacePanelVisible;
+ useEffect(()=>{if(terminalPanelVisible)setTerminalMounted(true);},[terminalPanelVisible]);
  const recordSurfaceVisible=workspacePanelVisible&&(section==='home'||section==='runs'||section.startsWith('task:')||
-  section.startsWith('cluster-run:')||bottomExpanded&&bottomTab==='queue');
+  section.startsWith('cluster-run:'));
  useEffect(()=>{
   if(!selectedRecords||!recordSurfaceVisible)return;
   const refreshVisible=()=>{if(document.visibilityState!=='hidden')void refreshSelectedRecords();};
@@ -1542,8 +1547,6 @@ export function App(){
  const hostedSummary=hostedSshSummary(hostedResources,managedPending)||(managedPending&&showHosted&&!isSshResource(computeResource)?t('托管资源状态待核对'):'');
  const resourceOnline=hostedResources.length?!managedPending&&hostedResources.some(row=>!row.verificationPending):isSshResource(computeResource)?computeResource.alive===true:statusKnown;
  const homeVisible=section==='home'&&workspacePanelVisible;
- const homeNeedsCompute=section==='home'&&!hostedSummary&&!recordsConnected&&!(isSshResource(computeResource)&&computeResource.status==='selected'&&computeResource.processStatus==='running'&&computeResource.alive===true);
- const workspaceComputeEntry=workspacePanelVisible&&(homeNeedsCompute||section==='compute-resources'||section==='environments');
  const homeSshService=computeResource?.kind==='ssh-connection'&&computeResource.status==='selected'&&computeResource.authentication==='verified'&&
   computeResource.profileId&&computeResource.profileVersion&&computeResource.connectionId&&(!flowWorker||flowWorker.kind==='ssh'&&
    flowWorker.profileId===computeResource.profileId&&flowWorker.profileVersion===computeResource.profileVersion)
@@ -1551,15 +1554,56 @@ export function App(){
  const homeDeployment=retainedTask?.deployment?.config;
  const homeQueueTarget=worker&&!disconnected&&workerSourceId&&retainedTask?.workerSourceId===workerSourceId&&
   homeDeployment?.target==='cluster'&&homeDeployment.targetId;
- const SidebarResource=workspaceComputeEntry?'div':'button';
- const queueStatusKnown=statusKnown&&!(managedPending&&showHosted);
+ const destination=primaryDestination(section);
+ function newConversationEntry(compact:boolean){
+  return <Tooltip asChild placement={compact?'right':'vertical'} content={t('新对话')+' · '+shortcutLabel('conversation')}>
+   <button type="button" data-control={compact?'icon':'secondary'} className="sidebar-new-conversation" data-testid="new-conversation" aria-label={t('新对话')} aria-keyshortcuts="Control+N" onClick={()=>newConversation()}>
+    <Plus size={18} aria-hidden="true"/>{!compact&&<span>{t('新对话')}</span>}
+   </button>
+  </Tooltip>;
+ }
+ function conversationSearchEntry(compact:boolean){
+  const shortcut=compact&&windowWidth<1180;
+  return <Tooltip asChild placement={compact?'right':'vertical'} content={t('搜索会话')+(shortcut?' · '+shortcutLabel('sidebar'):'')}>
+   <button type="button" data-control={compact?'icon':'secondary'} className="sidebar-conversation-search" data-testid="open-conversation-search" aria-label={t('搜索会话')} aria-haspopup="dialog" aria-keyshortcuts={shortcut?'Control+B':undefined} onClick={openConversationSearch}>
+    <Search size={17} aria-hidden="true"/>{!compact&&<span>{t('搜索会话')}</span>}
+   </button>
+  </Tooltip>;
+ }
+ function navigationEntries(placement:'sidebar'|'rail'){
+  const compact=placement==='rail';
+  return mainDestinations.map(([id,label,Icon])=>{
+   const overridden=customOverrides.has(`builtin.${placement}.${id}`);
+   if(overridden&&id!=='compute-resources')return null;
+   // The canonical connection chooser stays reachable even if the page link is customized.
+   const entry=overridden?null:<button type="button" data-control="navigation" data-testid={'navigate-'+id} aria-label={t(label)} aria-current={destination===id?'page':undefined} onClick={()=>id==='compute-resources'?openComputeConsole():go(id)}>
+    <Icon size={compact?20:18} aria-hidden="true"/>{!compact&&<span>{t(label)}</span>}
+   </button>;
+   const link=compact&&entry?<Tooltip asChild placement="right" content={t(label)}>{entry}</Tooltip>:entry;
+   return id==='compute-resources'?<div key={id} className="compute-navigation-entry">
+    {link}
+    <Tooltip asChild placement={compact?'right':'vertical'} content={t('连接计算资源')}>
+     <button type="button" data-control="icon" className="compute-navigation-plug" data-testid="unified-compute-entry" aria-label={t('连接计算资源')} aria-haspopup="dialog" onClick={openComputeResources}><PlugZap size={16} aria-hidden="true"/></button>
+    </Tooltip>
+   </div>:<div key={id} className="navigation-entry">{link}</div>;
+  });
+ }
  function onTerminalError(error:unknown) {
   if(terminalPanelVisible&&error instanceof Error&&'presentation' in error&&error.presentation==='inline')return;
   onError(error);
  }
  const needsPanelSelection=singlePanel||offerCompactPanes;
  const closePalette=()=>{setCommand(false);setPaletteSearch('');};
- const paletteBlocked=deleting||renaming||busy||imageSaving||!!modal||!!deleteTarget||!!renameTarget;
+ const commandQuery=paletteSearch.trim().toLocaleLowerCase();
+ const matchesCommand=(...labels:string[])=>labels.some(label=>label.toLocaleLowerCase().includes(commandQuery));
+ const projectNames=new Map(projects.map(project=>[project.id,project.name] as const));
+ const conversationMatchesQuery=(conversation:Conversation,query:string)=>conversationMatches(conversation,query,conversation.projectId?projectNames.get(conversation.projectId):undefined);
+ const paletteBlocked=deleting||renaming||busy||imageSaving||!!modal||!!deleteTarget||!!renameTarget||!!groupDeleteTarget;
+ function openCommandPalette(){
+  if(settingsSavingRef.current||imageSaving)return;
+  if(modal==='settings')closeSettings();
+  setPaletteSearch('');setCommand(true);
+ }
  const hasOpenDialog=()=>!!document.querySelector('[role="dialog"]:not(dialog:not([open]))');
  const customActions=fsmActions(customFsmSnapshot);
  const customOverrides=new Set(customActions.buttons.map(button=>button.id));
@@ -1571,9 +1615,9 @@ export function App(){
  const fsmUpgradeKey=fsmUpgradePending?`${customFsmSnapshot.previousBaseRevision}:${customFsmSnapshot.baseRevision}`:'';
  useEffect(()=>{
   if(!fsmUpgradeKey){if(modal==='custom-fsm-upgrade')setModal('');return;}
-  if(!settingsKnown.current||guideShowing||modal||command||computeChooser||computeGuide||sshGuide||toolSetup||hasOpenDialog()||promptedFsmVersions.current.has(fsmUpgradeKey))return;
+  if(!settingsKnown.current||guideShowing||modal||command||computeChooser||sshGuide||toolSetup||hasOpenDialog()||promptedFsmVersions.current.has(fsmUpgradeKey))return;
   promptedFsmVersions.current.add(fsmUpgradeKey);setModal('custom-fsm-upgrade');
- },[fsmUpgradeKey,settings,guideShowing,modal,command,computeChooser,computeGuide,sshGuide,toolSetup,deleteTarget,renameTarget]);
+ },[fsmUpgradeKey,settings,guideShowing,modal,command,computeChooser,sshGuide,toolSetup,deleteTarget,renameTarget]);
  useEffect(()=>{
   if(modal!=='custom-fsm'||!customFsmSnapshot||customNode)return;
   const retained=customFsmTrail.filter(id=>customFsmSnapshot.nodes.some(node=>node.id===id));
@@ -1585,7 +1629,7 @@ export function App(){
  function leaveCustomFsmOrigin(){
   if(modal==='settings')closeSettings();
   else if(modal==='custom-fsm')closeCustomFsm();
-  else if(modal==='history'){setSearchHistoryBody(false);setModal('');}
+  else if(modal==='conversation-search')closeConversationSearch();
   else if(modal)setModal('');
   if(command)closePalette();
   if(computeChooser){setComputeChooser(null);setComputeChooserEdit(undefined);setGuideKind(undefined);}
@@ -1621,11 +1665,12 @@ export function App(){
   if(!action)throw Error(t('目标节点已变化，请重新选择。'));
   switch(action){
    case 'settings':if(modal!=='settings'){leaveCustomFsmOrigin();openSettings();}return;
-   case 'history':leaveCustomFsmOrigin();openHistory();return;
+   case 'history':leaveCustomFsmOrigin();openConversationSearch();return;
+
    case 'software-updates':leaveCustomFsmOrigin();openUpdates();return;
-   case 'search':leaveCustomFsmOrigin();setCommand(true);return;
+   case 'search':if(!command&&!settingsSavingRef.current){if(modal!=='settings')leaveCustomFsmOrigin();openCommandPalette();}return;
    case 'connect-compute':leaveCustomFsmOrigin();openComputeResources();return;
-   case 'new-conversation':case 'new-computation':if(await newConversation(action==='new-computation'))leaveCustomFsmOrigin();return;
+   case 'new-conversation':if(await newConversation())leaveCustomFsmOrigin();return;
    default:if(await go(action))leaveCustomFsmOrigin();
   }
  }
@@ -1659,7 +1704,7 @@ export function App(){
  }
  function toggleSidebar(){
   if(windowWidth<1180){
-   if(modal==='history'){setModal('');setSearchHistoryBody(false);}else openHistory();
+   if(modal==='conversation-search')closeConversationSearch();else openConversationSearch();
    return;
   }
   if(document.activeElement?.closest('.sidebar,.navigation-rail,.sidebar + .pane-divider')){
@@ -1688,7 +1733,7 @@ export function App(){
   if(top!==undefined)content.scrollTop=top;
  },[workspacePanelVisible,section]);
  const shortcutActions:Record<WorkspaceShortcut,()=>void>={
-  search:()=>{if(command)closePalette();else setCommand(true);},
+  search:()=>{if(command)closePalette();else openCommandPalette();},
   conversation:()=>{if(!paletteBlocked)void newConversation();},
   sidebar:toggleSidebar,
   bottom:toggleBottomPanel,
@@ -1699,16 +1744,23 @@ export function App(){
   const id=workspaceShortcut(event);
   if(!id)return;
   if(guideShowing){event.preventDefault();return;}
-  if(hasOpenDialog()&&!(id==='search'&&command)&&!(id==='sidebar'&&modal==='history'))return;
+  if(hasOpenDialog()){
+    const top=[...document.querySelectorAll('[role="dialog"]:not(dialog:not([open]))')].filter(dialog=>!dialog.closest('[hidden]')).at(-1);
+    if(!(id==='search'&&(top?.querySelector('[data-testid="workspace-command-search"]')||modal==='settings'&&top?.querySelector('.settings-layout')))&&
+       !(id==='sidebar'&&windowWidth<1180&&modal==='conversation-search'&&top?.querySelector('[data-testid="conversation-search-surface"]')))return;
+   }
   event.preventDefault();
   event.stopPropagation();
   shortcutActions[id]();
  };
  useLayoutEffect(()=>{
   const content=workspaceContent.current;
-  if(!content||section===workspacePage.current||!workspacePanelVisible||guideShowing||modal||command||!!computeChooser||sshGuide||computeGuide)return;
+  if(!content||section===workspacePage.current||!workspacePanelVisible||guideShowing||modal||command||!!computeChooser||sshGuide)return;
   if(section==='ssh'&&clusterLocation?.focusSection){workspacePage.current=section;return;}
   const opener=document.activeElement,lastScroll=workspaceScroll.current.get(section)||0;
+   // New chat owns the composer. Do not move focus to the home heading when
+   // its background route replaces a saved workflow during the same selection.
+   if(section==='home'&&composerFocusRequest.current?.selection===conversationSelectionSeq.current){workspacePage.current=section;content.scrollTop=lastScroll;return;}
   let observer:MutationObserver|undefined;
   const finish=(target:HTMLElement)=>{
    workspacePage.current=section;
@@ -1730,16 +1782,15 @@ export function App(){
   observer.observe(content,{childList:true,subtree:true});
   const timeout=setTimeout(()=>{if(workspacePage.current!==section&&!focusHeading())finish(content);},800);
   return()=>{clearTimeout(timeout);observer?.disconnect();};
- },[section,workspacePanelVisible,guideShowing,modal,command,computeChooser,sshGuide,computeGuide,clusterLocation?.focusSection]);
- const {shownConversations,archivedConversations}=useMemo(()=>{
-  const matches=conversations.filter(conversation=>conversationMatches(conversation,conversationSearch,projects.find(project=>project.id===conversation.projectId)?.name||''));
-  return {shownConversations:matches.filter(conversation=>!conversation.archived),archivedConversations:matches.filter(conversation=>conversation.archived)};
- },[conversations,conversationSearch,projects]);
+ },[section,workspacePanelVisible,guideShowing,modal,command,computeChooser,sshGuide,clusterLocation?.focusSection]);
+ const shownConversations=useMemo(()=>conversations.filter(conversation=>!conversation.archived),[conversations]);
+ const matchingConversations=conversations.filter(conversation=>conversationMatchesQuery(conversation,conversationSearch));
+ const conversationSearchResults=matchingConversations.filter(conversation=>!conversation.archived),archivedConversations=matchingConversations.filter(conversation=>conversation.archived);
  const conversationLanguage=getLanguage();
  const conversationRows=useMemo(()=>{
   const pinned:ReturnType<typeof conversationRow>[]=[],ungrouped:ReturnType<typeof conversationRow>[]=[];
   const grouped=new Map<string,ReturnType<typeof conversationRow>[]>();
-  const all=shownConversations.map(conversation=>{
+  const byId=new Map(shownConversations.map(conversation=>{
    const row=conversationRow(conversation);
    if(conversation.pinned)pinned.push(row);
    else{
@@ -1749,17 +1800,15 @@ export function App(){
      if(group)group.push(row);else grouped.set(conversation.groupId,[row]);
     }
    }
-   return row;
-  });
-  return {all,pinned,grouped,ungrouped};
+   return [conversation.id,row] as const;
+  }));
+  return {byId,pinned,grouped,ungrouped};
  },[shownConversations,managed.conversations,managedPending,activityByConversation,chatGroups,selectedConversationId,deletionControls,settings.resourceBadgeMotion,historyEnabled,conversationLanguage]);
  const recentConversations=conversations.filter(conversation=>!conversation.archived&&(!retainedTask||conversation.taskId!==retainedTask.id)).slice(0,4);
  const openChatGroups=new Set(chatGroups.filter(group=>!collapsedChatGroups.includes(group.id)).map(group=>group.id));
  const sidebarConversationIds=new Set(sidebarExpanded&&!deleting?shownConversations.filter(conversation=>
   conversation.pinned||!conversation.groupId||openChatGroups.has(conversation.groupId)).map(conversation=>conversation.id):[]);
- const visibleQueueKeys=new Set(workspacePanelVisible&&bottomExpanded&&bottomTab==='queue'?queueItems
-  .filter(job=>canOpenRecord(job.location)).map(job=>job.key):[]);
- const assetWorkerScope=JSON.stringify([settings.distribution,settings.workerRoot,settings.workerPort,workerHydrationEpoch.current]);
+ const assetWorkerScope=JSON.stringify([workerSourceId,workerHydrationEpoch.current]);
  async function openChatOriginalRun(id:string,ref?:import('../features/conversations/tool-activity.mjs').OriginalToolRun,verifiedSourceId?:string){
   if(!ref){openWorkflowRun(id,'cluster',activeFlow);return;}
   await openIndexedRun(id,ref.kind==='cluster-run'?'cluster':'local',verifiedSourceId??ref.sourceId,ref.projectId);
@@ -1815,7 +1864,6 @@ export function App(){
  const recordOperations={
   records:{local:'run.open-local-record',cluster:'run.open-cluster-record'},
   chat:{local:'chat.open-original-run',cluster:'chat.open-original-run'},
-  queue:{local:'run.queue-local-record',cluster:'run.queue-cluster-record'},
   commands:{local:'run.command-local-record',cluster:'run.command-cluster-record'}
  } satisfies Record<string,Record<Job['location'],OperationId>>;
  async function openJob(job:Job,origin?:keyof typeof recordOperations){
@@ -1890,14 +1938,12 @@ export function App(){
  },[guideInfo?.preferenceResetId,clusterGuide,sidebarVisible,sidebarWidth,agentVisible,agentWidth,overviewAgentWidth,bottomHeight,bottomExpanded]);
  function acceptPreferenceReset({settings:saved,setupGuide}:StudioResponse<'onboarding.resetPreferences'>){
   guideResetGeneration.current++;
-  const wasReady=settingsWorkerReady.current;
-  settingsBackup.current=null;settingsWorkerReady.current=false;settingsSavingRef.current=false;setSettingsSaving(false);
+  settingsBackup.current=null;settingsSavingRef.current=false;setSettingsSaving(false);
   settingsKnown.current=true;setLanguage(saved.language||'zh-CN');setSettings(saved);
   applyLocalPreferenceReset(setupGuide);setGuideInfo(setupGuide);setGuidePage('welcome');
   setGuideKind(undefined);setGuideProvider(undefined);setGuideReply(null);setLesson(null);setDismissedLesson(null);lessonOpener.current=null;
   if(lesson?.destination==='resource-tools')setToolSetup(null);
   setModal('');
-  if(wasReady&&!workerReady.current)void observeWorker();
  }
  function rememberSavedSettings(saved:Settings){
   if(settingsBackup.current&&(settingsBackup.current[layoutKey]||'right')!==(saved[layoutKey]||'right')&&saved[layoutKey]===settingsRef.current[layoutKey]){
@@ -1906,7 +1952,7 @@ export function App(){
   settingsBackup.current=saved;
  }
  function selectToolSkill(value:SkillAttachment){setSkill(value);setAgentVisible(true);}
- const lessonControls=lesson&&guidePage&&!modal&&!command&&!computeChooser&&!computeGuide&&!sshGuide
+ const lessonControls=lesson&&guidePage&&!modal&&!command&&!computeChooser&&!sshGuide
   ? <SetupLesson lesson={lesson} page={guidePage} english={settings.language==='en'} showFocus={dismissedLesson!==lesson}
     onDismiss={()=>setDismissedLesson(lesson)} onRehighlight={()=>setDismissedLesson(null)} onReturn={openSetupGuide}/> : null;
  const canReviewToolSetup=toolSetupReview&&!sessionSelection?.pending&&(toolSetupReview.conversationId?selectedConversationId===toolSetupReview.conversationId:!selectedConversationId&&agentProvider===toolSetupReview.provider&&toolSetupReview.selectionSeq===conversationSelectionSeq.current);
@@ -1914,7 +1960,7 @@ export function App(){
  const selectedLocalConversation=workerRestoring?null:selectedConversationRef.current,localSelectionSeq=conversationSelectionSeq.current;
  const savedApprovalSettings=conversationApproval?.owner===approvalOwner?conversationApproval.value:selectedConversationId?undefined:settingsBackup.current??settings;
  const approvalControl=<ComposerApproval key={approvalOwner} mode={settingsKnown.current&&savedApprovalSettings?configuredApprovalMode(savedApprovalSettings):undefined} workspaceId={savedApprovalSettings?.developerComputeWorkspaceId}
-  resources={managed.resources} observation={managed.observation} blocked={!!sessionSelection?.pending||!agentPanelVisible||!!modal||command||guideShowing||!!computeChooser||!!computeGuide||!!sshGuide}
+  resources={managed.resources} observation={managed.observation} blocked={!!sessionSelection?.pending||!agentPanelVisible||!!modal||command||guideShowing||!!computeChooser||!!sshGuide}
   onSave={saveApproval} onOpenComputeResources={openComputeResources} onRetryResources={managed.retry}/>;
  const localConversationProps={onPrepareConversationApproval:applyDraftApproval,selectedLocalConversation,historyTarget,terminalDraft,approvalControl,onOpenHistoryLocation:(anchor:ConversationAnchor)=>void openHistoryLocation(anchor),isLocalConversationCurrent:()=>!!selectedLocalConversation&&
   mounted.current&&localSelectionSeq===conversationSelectionSeq.current&&selectedLocalConversation.id===selectedConversationRef.current?.id};
@@ -1929,25 +1975,20 @@ export function App(){
     </Button>}
     <div className="brand"><span className="brand-mark"><Atom size={18}/></span><strong>{product.name}{window.studio?.sourceDev ? ' [DEV]' : ''}</strong><Tooltip asChild content={t('软件更新')}><button data-control="quiet" className={'version'+(updateVisible?' has-update':'')} aria-label={t('软件更新')} onClick={()=>setModal('updates')}>{updateVisible?t('软件更新')+' '+updates.state.version:STUDIO_VERSION}</button></Tooltip></div>
     {lessonControls}
-    {guideInfo&&!guidePage&&<Tooltip asChild content={t('新手引导')}><button data-control="quiet" className="setup-help" data-testid="open-setup-guide" aria-label={t('新手引导')} disabled={!!modal||!!computeChooser||!!computeGuide||!!sshGuide} onClick={openSetupGuide}><CircleHelp size={16}/><span>{t('新手引导')}</span></button></Tooltip>}
+    {guideInfo&&!guidePage&&<Tooltip asChild content={t('新手引导')}><button data-control="quiet" className="setup-help" data-testid="open-setup-guide" aria-label={t('新手引导')} disabled={!!modal||!!computeChooser||!!sshGuide} onClick={openSetupGuide}><CircleHelp size={16}/><span>{t('新手引导')}</span></button></Tooltip>}
     <div className="window-buttons">
      <Tooltip asChild content={t('最小化')}><button aria-label={t('最小化')} onClick={()=>void invoke('window',{action:'minimize'}).catch(()=>{})}><Minus size={13}/></button></Tooltip>
      <Tooltip asChild content={t('最大化或还原')}><button aria-label={t('最大化或还原')} onClick={()=>void invoke('window',{action:'maximize'}).catch(()=>{})}><Square size={11}/></button></Tooltip>
      <Tooltip asChild content={t('关闭')}><button className="close" aria-label={t('关闭')} onClick={()=>void invoke('window',{action:'close'}).catch(()=>{})}><X size={14}/></button></Tooltip>
     </div>
    </header>
-  <div inert={guideShowing||undefined} className={"shell workspace-shell "+(centerLayout?'agent-center ':'')+(singlePanel?'single-panel':'')} style={{'--agent-width':displayAgentWidth+'px','--conversation-width':sidebarWidth+'px'} as React.CSSProperties} data-primary-panel={agentVisible?primaryPanel:'workspace'}>
+  <div inert={guideShowing||undefined} className={"shell workspace-shell "+(centerLayout?'agent-center ':'')+(singlePanel?'single-panel':'')} style={{'--agent-width':displayAgentWidth+'px','--conversation-width':sidebarWidth+'px','--navigation-rail-width':compactRailWidth+'px'} as React.CSSProperties} data-primary-panel={agentVisible?primaryPanel:'workspace'}>
     <nav hidden={sidebarExpanded} className="navigation-rail" aria-label={t('主导航')}>
-     {!customOverrides.has('builtin.rail.search')&&<Tooltip asChild placement="right" content={t('搜索与命令')+' · '+shortcutLabel('search')}><button data-control="icon" aria-label={t('搜索与命令')} aria-keyshortcuts="Control+K" onClick={()=>setCommand(true)}><Search size={20}/></button></Tooltip>}
-     <div className="rail-destinations">{mainDestinations.filter(([id])=>!customOverrides.has('builtin.rail.'+id)).map(([id,label,Icon])=><Tooltip key={id} asChild placement="right" content={t(label)}>
-      <button data-control="navigation" data-testid={sidebarExpanded?undefined:'navigate-'+id} aria-label={t(label)} aria-current={primaryDestination(section)===id?'page':undefined} onClick={()=>id==='compute-resources'?openComputeConsole():go(id)}><Icon size={20}/></button>
-     </Tooltip>)}{!sidebarExpanded&&fsmButtons('rail')}</div>
-     {!homeVisible&&<Tooltip asChild placement="right" content={t('新对话')+' · '+shortcutLabel('conversation')}><button data-control="icon" data-testid={sidebarExpanded?undefined:'new-conversation'} aria-label={t('新对话')} aria-keyshortcuts="Control+N" onClick={()=>void newConversation()}><Plus size={19}/></button></Tooltip>}
-     {!sidebarExpanded&&!homeVisible&&<Tooltip asChild placement="right" content={t('新建计算')}><button type="button" data-control="icon" className="rail-new-computation" data-testid="new-computation" aria-label={t('新建计算')} onClick={()=>newConversation(true)}><GitBranch size={19}/></button></Tooltip>}
-     {!customOverrides.has('builtin.rail.history')&&<Tooltip asChild placement="right" content={t('历史会话')+(windowWidth<1180?' · '+shortcutLabel('sidebar'):'')}><button data-control="icon" aria-haspopup="dialog" data-testid={sidebarExpanded?undefined:'open-conversation-history'} aria-label={t('历史会话')} aria-keyshortcuts={windowWidth<1180?'Control+B':undefined} onClick={openHistory}><History size={19} aria-hidden="true"/></button></Tooltip>}
+     {!sidebarExpanded&&newConversationEntry(true)}
+     <div className="rail-destinations">{!sidebarExpanded&&<>{navigationEntries('rail')}{fsmButtons('rail')}</>}</div>
+     {!sidebarExpanded&&conversationSearchEntry(true)}
      <span className="rail-spacer"/>
      <div className="rail-settings-actions">
-      {!sidebarExpanded&&!workspaceComputeEntry&&<Tooltip asChild placement="right" content={t('连接计算资源')}><button type="button" data-control="icon" data-testid="rail-connect-compute" aria-label={t('连接计算资源')} aria-haspopup="dialog" onClick={openComputeResources}><PlugZap size={17} aria-hidden="true"/></button></Tooltip>}
       {!homeVisible&&<Tooltip asChild placement="right" content={t('账号与 API')}><button data-control="icon" aria-haspopup="dialog" data-testid={sidebarExpanded?undefined:'open-accounts'} aria-label={t('账号与 API')} onClick={()=>openAccounts()}><KeyRound size={17}/></button></Tooltip>}
       {!customOverrides.has('builtin.rail.settings')&&<Tooltip asChild placement="right" content={t('设置')+' · '+shortcutLabel('settings')}><button data-control="icon" aria-haspopup="dialog" aria-label={t('设置')} aria-keyshortcuts="Control+," onClick={openSettings}><SettingsIcon size={18}/></button></Tooltip>}
       <UpdateButton {...updates} open={openUpdates} compact/>
@@ -1955,20 +1996,15 @@ export function App(){
     </nav>
     <nav id="workspace-sidebar" className="sidebar" aria-label={t('工作台导航')} hidden={!sidebarExpanded}>
      <div className="sidebar-title">
-      {!customOverrides.has('builtin.sidebar.search')&&<Tooltip asChild content={t('搜索与命令')+' · '+shortcutLabel('search')}><button className="quick-search" aria-label={t('搜索与命令')} data-control="quiet" aria-keyshortcuts="Control+K" onClick={()=>setCommand(true)}><Search size={16}/><span>{t('搜索与命令')}</span><kbd aria-hidden="true">{shortcutLabel('search')}</kbd></button></Tooltip>}
+      {sidebarExpanded&&newConversationEntry(false)}
       {!homeVisible&&<Tooltip asChild content={t('账号与 API')}><button data-control="icon" aria-haspopup="dialog" className="icon-button sidebar-accounts" data-testid={sidebarExpanded?'open-accounts':undefined} aria-label={t('账号与 API')} onClick={()=>openAccounts()}><KeyRound size={17}/></button></Tooltip>}
      </div>
-     <div className="primary-navigation">{mainDestinations.filter(([id])=>!customOverrides.has('builtin.sidebar.'+id)).map(([id,label,Icon])=><button key={id} data-control="navigation" data-testid={sidebarExpanded?'navigate-'+id:undefined} aria-current={primaryDestination(section)===id?'page':undefined} onClick={()=>id==='compute-resources'?openComputeConsole():go(id)}><Icon size={18}/><span>{t(label)}</span></button>)}</div>
-
-    {!homeVisible&&<Tooltip asChild content={t('新对话')+' · '+shortcutLabel('conversation')}><button data-control="secondary" className="new-conversation-button sidebar-new-conversation" data-testid={sidebarExpanded?'new-conversation':undefined} aria-label={t('新对话')} aria-keyshortcuts="Control+N" onClick={()=>void newConversation()}><Plus size={16}/><span>{t('新对话')}</span></button></Tooltip>}
-    {!homeVisible&&<button data-control="secondary" className="new-conversation-button sidebar-new-conversation" data-testid={sidebarExpanded?'new-computation':undefined} onClick={()=>newConversation(true)}><GitBranch size={16}/>{t('新建计算')}</button>}
-
-    {sidebarExpanded&&nextAttention&&<NextConversationAttention onSelect={()=>void openConversationAttention(nextAttention)}/>}
-    <label className="conversation-search"><Search size={14}/><input aria-label={t('搜索会话')} placeholder={t('搜索会话')} value={conversationSearch} onChange={event=>setConversationSearch(event.target.value)}/></label>
-    {!customOverrides.has('builtin.sidebar.history')&&<Button size="sm" aria-haspopup="dialog" className="conversation-history-search-open" data-testid={sidebarExpanded?'open-conversation-history':undefined} onClick={openHistory}><History size={14} aria-hidden="true"/>{t('历史会话')}</Button>}
-    <div className="sidebar-scroll conversation-sidebar" data-testid="conversation-sidebar">
+     <div className="primary-navigation">{sidebarExpanded&&navigationEntries('sidebar')}</div>
+     {sidebarExpanded&&nextAttention&&<NextConversationAttention onSelect={()=>void openConversationAttention(nextAttention)}/>}
+     {sidebarExpanded&&conversationSearchEntry(false)}
+     <div className="sidebar-scroll conversation-sidebar" data-testid="conversation-sidebar">
      {sidebarExpanded&&fsmButtons('sidebar')}
-     {!!pinnedTools.length&&(section!=='tools'||!workspacePanelVisible)&&<div className="pinned-tool-links" data-testid="sidebar-pinned-tools">
+     {!!pinnedTools.length&&!homeVisible&&<div className="pinned-tool-links" data-testid="sidebar-pinned-tools">
       <span className="nav-label">{t('常用工具')}</span>
       {pinnedTools.map(tool=><button type="button" data-control="navigation" aria-current={section==='tool:'+tool.id?'page':undefined} className="text-button" key={tool.id} onClick={()=>go('tool:'+tool.id)}>{t(tool.name)}</button>)}
      </div>}
@@ -1986,13 +2022,11 @@ export function App(){
       <Button variant="icon" size="sm" aria-label={t('新建未分组会话')} onClick={()=>startGroupConversation(null)}><Plus size={14} aria-hidden="true"/></Button>
      </div>
      {conversationRows.ungrouped}
-     {!shownConversations.length&&conversationSearch.trim()&&<span className="muted">{t('没有匹配的会话')}</span>}</div>
-    <div className="sidebar-bottom"><SidebarResource className={'resource-mini'+(workspaceComputeEntry?'':' compute-resource-entry')}
-     {...workspaceComputeEntry?{'data-testid':'sidebar-compute-status'}:{type:'button' as const,'data-control':'secondary','data-testid':sidebarExpanded?'unified-compute-entry':undefined,'aria-label':t('连接计算资源'),onClick:openComputeResources}}>
+      </div>
+    <div className="sidebar-bottom">{sidebarExpanded&&<div className="resource-mini" data-testid="sidebar-compute-status">
      <i className={resourceOnline?'online':''} aria-hidden="true"/>
-     <span><strong>{t(workspaceComputeEntry?'计算资源状态':'连接计算资源')}</strong>{hostedSummary?<small data-testid="active-ssh-resource">{hostedSummary}</small>:isSshResource(computeResource)?<small data-testid="active-ssh-resource">{computeResource.kind==='ssh-connection'?sshSummary(computeResource):<>{computeResourceLabel||t(computeResource.workflowReady?'SSH 作业服务':'SSH 终端')} · {t(computeResource.workflowReady?'工作流服务已连接':computeResource.status!=='selected'?'资源需重新选择':computeResource.processStatus==='exited'?'终端进程已退出':computeResource.processStatus==='expired'?'访问已过期':computeResource.processStatus!=='running'?'终端状态未知':computeResource.operator==='agent'?computeResource.agentReady?'由 Agent 操作':'Agent 访问待核对':computeResource.operator==='human'?'由你操作':'操作权限待核对')}</>}</small>:<small>{settings.distribution} · {tr(workerNotice||(disconnected?'连接中断 · 状态未知':worker?(serviceVersion==='different'?tr('已连接 · 服务版本不同'):serviceVersion==='unconfirmed'?tr('已连接 · 服务版本未核对'):gpuStale?tr('GPU 记录待核对'):gpuStatus[0]?gpuStatus[0].memory_used+' / '+gpuStatus[0].memory_total+' MiB':active.length+' '+tr('个运行任务')):'本地作业服务未连接'))}</small>}</span>
-     {!workspaceComputeEntry&&<PlugZap size={16} aria-hidden="true"/>}
-    </SidebarResource>
+     <span><strong>{t('计算资源状态')}</strong>{hostedSummary?<small data-testid="active-ssh-resource">{hostedSummary}</small>:isSshResource(computeResource)?<small data-testid="active-ssh-resource">{computeResource.kind==='ssh-connection'?sshSummary(computeResource):<>{computeResourceLabel||t(computeResource.workflowReady?'SSH 作业服务':'SSH 终端')} · {t(computeResource.workflowReady?'工作流服务已连接':computeResource.status!=='selected'?'资源需重新选择':computeResource.processStatus==='exited'?'终端进程已退出':computeResource.processStatus==='expired'?'访问已过期':computeResource.processStatus!=='running'?'终端状态未知':computeResource.operator==='agent'?computeResource.agentReady?'由 Agent 操作':'Agent 访问待核对':computeResource.operator==='human'?'由你操作':'操作权限待核对')}</>}</small>:<small>{tr(workerNotice||(disconnected?'连接中断 · 状态未知':worker?(serviceVersion==='different'?tr('已连接 · 服务版本不同'):serviceVersion==='unconfirmed'?tr('已连接 · 服务版本未核对'):gpuStale?tr('GPU 记录待核对'):gpuStatus[0]?gpuStatus[0].memory_used+' / '+gpuStatus[0].memory_total+' MiB':active.length+' '+tr('个运行任务')):'作业服务未连接'))}</small>}</span>
+     </div>}
       <div className="sidebar-tools">
        {!customOverrides.has('builtin.sidebar.settings')&&<Tooltip asChild content={t('设置')+' · '+shortcutLabel('settings')}><button data-control="icon" aria-haspopup="dialog" className="sidebar-settings" aria-label={t('设置')} aria-keyshortcuts="Control+," onClick={openSettings}><SettingsIcon size={17}/></button></Tooltip>}
        <UpdateButton {...updates} open={openUpdates} compact/>
@@ -2036,7 +2070,7 @@ export function App(){
       }}>{t('检查本地桌面更新')}</button>:selectedRecords&&displayedServiceVersion==='different'&&<button className="button service-version-upgrade" data-testid="worker-service-upgrade" onClick={event=>{
        event.preventDefault();event.stopPropagation();openCurrentServiceUpdate(selectedRecords);
       }}>{t('更新作业服务…')}</button>}</>}>
-      <p>{tr(remoteServiceNewer?'当前服务可以继续读取记录。需要新版功能时，请更新本地桌面。':selectedRecords?displayedServiceVersion==='different'?'当前服务可继续使用已有工具和提交获准的任务。选择「更新作业服务」可核对原连接和升级对任务追踪的影响。':'当前服务已响应，实现版本尚未核对；可查看记录，工具与任务操作使用实际可用接口及会话权限。请在当前连接设置中核对作业服务。':'历史记录可继续读取。需要更新时，请从“连接计算资源 → 本地 WSL”核对原服务及更新计划。兼容更新会接管已有作业，格式不兼容时请等任务完成后再更新。')}</p>
+      <p>{tr(remoteServiceNewer?'当前服务可以继续读取记录。需要新版功能时，请更新本地桌面。':selectedRecords?displayedServiceVersion==='different'?'当前服务可继续使用已有工具和提交获准的任务。选择「更新作业服务」可核对原连接和升级对任务追踪的影响。':'当前服务已响应，实现版本尚未核对；可查看记录，工具与任务操作使用实际可用接口及会话权限。请在当前连接设置中核对作业服务。':'历史记录可继续读取。需要更新时，请从“原 SSH 连接的作业服务设置”核对原服务及更新计划。兼容更新会接管已有作业，格式不兼容时请等任务完成后再更新。')}</p>
      </Disclosure>}
      <div hidden={section!=='runs'}><ViewBoundary onHome={()=>go('home')}><JobsPage managed={managed} managedPending={managedPending} managedScheduleRefreshFailed={managed.scheduleRefreshFailed} focusSchedule={focusSchedule} local={visibleRuns} cluster={visibleClusterRuns} observations={recordObservations} tasks={agentTasks} conversations={conversations} worker={recordsConnected} servicePhase={selectedRecords?(scopedRecords?recordService.phase:'checking'):undefined} serviceSourceChanged={scopedRecords&&recordService.sourceChanged} recordDiagnostic={recordDiagnostic} serviceSelection={{services:recordPickerChoices,connectionId:hostedRecordService?.connectionId||hostedRecords?.connectionId||'',onSelect:chooseRecordService,onUse:hostedRecordsReady&&selectedRecords&&(!flowWorker||flowWorker.kind==='ssh'&&flowWorker.profileId===selectedRecords.reference.profileId&&flowWorker.profileVersion===selectedRecords.reference.profileVersion)?()=>void usePublishedWorkflow(selectedRecords.reference).catch(onError):undefined}} readOnly={!!selectedRecords&&!recordsExecutionAllowed} canRefresh={selectedRecords?recordService.phase!=='checking':worker} canOpen={canOpenRecord} busy={false} onRefresh={()=>void refreshSelectedRecords(true)} onOpen={job=>void openJob(job,'records')} onConversation={conversation=>void chooseConversation(conversation)}/></ViewBoundary></div>
     <div hidden={!retainedTask||section!=='agent-task:'+retainedTask.id}>{retainedTask&&<ViewBoundary key={retainedTask.id} onHome={()=>go('home')}><AgentTaskPage runSourceScope={runDraftScope} projectSource={isSshResource(computeResource)?JSON.stringify([computeResource?.connectionId,computeResource?.selectionId,computeResource?.capabilities?.service.workflowReady,workerSourceId]):undefined} onProjectRecovered={()=>{void observeWorker(selectedConversationRef.current?.taskId,true);}} viewActive={workspacePanelVisible&&section==='agent-task:'+retainedTask.id} onOpenWorkflow={id=>void openToolWorkflow(id)} toolWorkflowFocus={toolWorkflowFocus} onBindDraft={connectAndBindDraft} onDeploy={openDeployment} roadmapReturnFocus={roadmapSetup?.section===section?roadmapSetup.focus:undefined} navigationBusy={false} key={retainedTask.id} worker={worker&&!disconnected} onReconnect={connectWorker} task={retainedTask} environments={environments} theme={settings.theme} onError={onError} onRun={id=>openWorkflowRun(id,'local',retainedTask)} onCluster={id=>openWorkflowRun(id,'cluster',retainedTask)} onSetup={id=>void openClusterDraft(id)} onAgent={text=>askAgent(text,retainedTask.id)} onReview={task=>void reviewWorkflow(task)} onReplace={replaceTask} onRefresh={()=>refresh()} customCvInvoke={customCvInvoke} customProvider={agentProvider} onCustomDiscussion={request=>void discussCustomCv(request)} importAsset={importCompositionAsset} onMissingTool={openMissingResourceTool} onMissingToolQuestion={askAboutMissingWorkflowTool} toolSetupRevision={toolSetupRevision}/></ViewBoundary>}</div><ViewBoundary key={section} onHome={()=>go('home')}>
@@ -2044,27 +2078,24 @@ export function App(){
      {section.startsWith('deployment:')&&agentTasks.find(t=>t.id===section.slice(11))&&<DeploymentPanel onSavedReturn={roadmapSetup?.section===section?returnToRoadmap:undefined} onRepair={request=>void openWorkflowDiscussion(request)} onOpenConnections={openOriginalConnection} onQueueSettings={openQueueSettings} key={section} task={agentTasks.find(t=>t.id===section.slice(11))} worker={worker&&!disconnected} restoring={workerRestoring} onAutomaticRestore={()=>observeWorker(section.slice(11))} environments={environments} onTask={id=>setSection('agent-task:'+id)} onRun={(id,kind)=>openWorkflowRun(id,kind==='cluster-run'?'cluster':'local',agentTasks.find(task=>task.id===section.slice(11)))} onError={onError} onRefresh={()=>refresh()} onReconnect={()=>connectWorker(section.slice(11))} onReviewWorkerUpdate={()=>reviewOriginalWorkerUpdate(section.slice(11))}/>}
      {section.startsWith('agent-task:')&&section!=='agent-task:'+retainedTask?.id&&agentTasks.find(t=>t.id===section.slice(11))&&<AgentTaskPage runSourceScope={runDraftScope} projectSource={isSshResource(computeResource)?JSON.stringify([computeResource?.connectionId,computeResource?.selectionId,computeResource?.capabilities?.service.workflowReady,workerSourceId]):undefined} onProjectRecovered={()=>{void observeWorker(selectedConversationRef.current?.taskId,true);}} viewActive={workspacePanelVisible} onOpenWorkflow={id=>void openToolWorkflow(id)} toolWorkflowFocus={toolWorkflowFocus} onBindDraft={connectAndBindDraft} onDeploy={openDeployment} roadmapReturnFocus={roadmapSetup?.section===section?roadmapSetup.focus:undefined} navigationBusy={false} key={section} worker={worker&&!disconnected} onReconnect={connectWorker} task={agentTasks.find(t=>t.id===section.slice(11))} environments={environments} theme={settings.theme} onError={onError} onRun={id=>openWorkflowRun(id,'local',agentTasks.find(task=>task.id===section.slice(11)))} onCluster={id=>openWorkflowRun(id,'cluster',agentTasks.find(task=>task.id===section.slice(11)))} onSetup={id=>void openClusterDraft(id)} onAgent={text=>askAgent(text,section.slice(11))} onReview={task=>void reviewWorkflow(task)} onReplace={replaceTask} onRefresh={()=>refresh()} customCvInvoke={customCvInvoke} customProvider={agentProvider} onCustomDiscussion={request=>void discussCustomCv(request)} importAsset={importCompositionAsset} onMissingTool={openMissingResourceTool} onMissingToolQuestion={askAboutMissingWorkflowTool} toolSetupRevision={toolSetupRevision}/>}
      {section.startsWith('cluster-run:')&&<>
-      {!clusterSourceReady&&<div className="page"><div className="connect-banner"><Server size={24}/><strong>{tr('连接作业服务')}</strong>{runSourceTask(section.slice(12))?<button className="button" disabled={connecting} onClick={()=>{const original=runSourceTask(section.slice(12));if(original)void connectWorker(original.id);}}>{tr('恢复原作业服务')}</button>:<p>{tr('请先明确连接保存此作业的原服务；不会改用当前聊天或默认来源。')}</p>}</div></div>}
+      {!clusterSourceReady&&(()=>{
+        const original=runSourceTask(section.slice(12)),unavailable=unavailableDesktopTaskSource(original);
+        return <div className="page"><div className="connect-banner"><Server size={24}/><strong>{tr(unavailable?'计算连接暂不可用':'连接作业服务')}</strong>{unavailable?<p>{tr(desktopTaskSourceNotice(unavailable))}</p>:original?<button className="button" onClick={()=>void connectWorker(original.id)}>{tr('恢复原作业服务')}</button>:<p>{tr('请先明确连接保存此作业的原服务；不会改用当前聊天或默认来源。')}</p>}</div></div>;
+       })()}
       {(clusterSourceReady||clusterRecordRetained)&&<ClusterRunPage conversationLink={id=>jobConversationLink('cluster',id)} readOnly={!recordsExecutionAllowed} readRun={readManagedRun} onOpenConnections={readManagedRun&&!recordsExecutionAllowed&&selectedRecords?()=>{if(recordScopeRef.current?.key===selectedRecords.key&&recordServiceRef.current.generation===managedRecordGeneration)reviewHostedRecordService(selectedRecords.reference);}:openOriginalConnection} key={JSON.stringify([selectedRecords?.key,clusterRecordSource,recordService.generation,section])} id={section.slice(12)} sourceId={clusterRecordSource} workerGeneration={workerHydrationEpoch.current} connected={clusterSourceReady} visible={workspacePanelVisible} onError={onError} onAgent={askAgent}/>}
      </>}
 
      {section.startsWith('workflow:')&&tasks.some(k=>k.id===section.slice(9))&&<WorkflowPage key={section} taskId={section.slice(9)} onSaved={(plan,options)=>{setPlans(old=>[plan,...old.filter(p=>p.id!==plan.id)]);if(options.navigate)setSection(current=>current==='workflow:'+plan.taskId?'plan:'+plan.id:current);}} onAgent={askAgent} onTool={id=>setSection('tool:'+id)} onError={onError}/>}
      {section.startsWith('plan:')&&plans.find(p=>p.id===section.slice(5))&&tasks.some(k=>k.id===plans.find(p=>p.id===section.slice(5))!.taskId)&&<WorkflowPage key={section} taskId={plans.find(p=>p.id===section.slice(5))!.taskId} initial={plans.find(p=>p.id===section.slice(5))} onSaved={plan=>setPlans(old=>[plan,...old.filter(p=>p.id!==plan.id)])} onAgent={askAgent} onTool={id=>setSection('tool:'+id)} onError={onError}/>}
      {section==='relations'&&<div className="page"><div className="page-heading"><div><h1>{t('工具关系图')}</h1></div></div><Relations onTask={openWorkflow} onTool={id=>setSection('tool:'+id)}/></div>}
-     {section.startsWith('tool:')&&tools.some(k=>k.id===section.slice(5))&&<ToolPage id={section.slice(5)} pinned={pinnedToolIds.includes(section.slice(5))} onTogglePin={togglePinnedTool} onTask={openWorkflow} onNavigate={setSection} onPrepare={newRun} canPrepare={worker&&!disconnected}/>}
+     {section.startsWith('tool:')&&tools.some(k=>k.id===section.slice(5))&&<ToolPage id={section.slice(5)} pinned={pinnedToolIds.includes(section.slice(5))} onTogglePin={togglePinnedTool} onTask={openWorkflow} onNavigate={id=>void go(id)}/>}
 
      {openRunRecord&&(selectedRecords&&!recordsExecutionAllowed
       ?<RunDetail conversationLink={id=>jobConversationLink('local',id)} sourceScope={JSON.stringify(['worker-source',recordService.sourceId,recordService.generation])} readOnly readRun={readManagedRun} connected={runSourceReady} viewActive={workspacePanelVisible} key={JSON.stringify([selectedRecords.key,recordService.sourceId,recordService.generation,section])} run={openRunRecord} onRefresh={()=>refreshSelectedRecords()} onError={onError}/>
       :<RunReview conversationLink={id=>jobConversationLink('local',id)} viewActive={workspacePanelVisible} draftScope={runDraftScope} legacyDraftScopes={workerSourceId?[legacyRunDraftScope]:[]} onOpenWorkflow={id=>void openToolWorkflow(id)} connected={worker&&!disconnected} key={section} run={openRunRecord} environments={environments} onRefresh={()=>selectedRecords?refreshSelectedRecords():refresh()} onError={onError} onReplace={replaceTask} theme={settings.theme}/>)}
 
      {section==='home'&&<div className="home-page">
-      <div className="page-heading">
-       <h1>{tr('计算工作区')}</h1>
-       {homeVisible&&<div className="home-actions">
-        <Button variant={retainedTask?'secondary':'primary'} data-testid="new-conversation" aria-keyshortcuts="Control+N" onClick={()=>newConversation()}><Plus size={16} aria-hidden="true"/>{t('新对话')}</Button>
-        <Button className="home-new-computation" data-testid="new-computation" onClick={()=>newConversation(true)}><GitBranch size={16} aria-hidden="true"/>{t('新建计算')}</Button>
-       </div>}
-      </div>
+      <div className="page-heading"><h1>{tr('计算工作区')}</h1></div>
       {retainedTask&&<section className="continue-work">
        <h2>{t('继续工作')}</h2>
        <button data-control="row" className="home-row" aria-label={t('打开当前计算流程')+' · '+retainedTask.name} onClick={()=>go('agent-task:'+retainedTask.id)}>
@@ -2077,7 +2108,6 @@ export function App(){
         <Button data-testid="home-connect-ssh" aria-haspopup="dialog" onClick={()=>openResourceChooser('connect-ssh')}><Terminal size={16} aria-hidden="true"/>{t('连接集群')}</Button>
         <Button data-testid="home-configure-ssh" aria-haspopup="dialog" onClick={()=>openResourceChooser('add-ssh')}><Plus size={16} aria-hidden="true"/>{t('添加 SSH 集群')}</Button>
         {homeVisible&&<Button data-testid="open-accounts" aria-haspopup="dialog" onClick={()=>openAccounts()}><KeyRound size={16} aria-hidden="true"/>{t('账号与 API')}</Button>}
-        {homeNeedsCompute&&<Button data-testid={homeVisible?'unified-compute-entry':undefined} aria-haspopup="dialog" onClick={openComputeResources} loading={connecting}><Server size={16} aria-hidden="true"/>{t('连接计算资源')}</Button>}
         {homeSshService&&<Button data-testid="home-ssh-service" aria-haspopup="dialog" onClick={()=>configureTerminalSsh({...homeSshService,section:'service'},homeSshService.connectionId)}><Server size={16} aria-hidden="true"/>{t('SSH 作业服务设置')}</Button>}
         {worker&&!disconnected&&<>
          <Button data-testid="home-environments" onClick={()=>void go('environments')}>{t('计算环境')}</Button>
@@ -2096,52 +2126,41 @@ export function App(){
       </section>}
       <section className="home-section">
        <div className="section-heading"><h2>{t('最近运行')}</h2></div>
-       <div className="recent-runs">{allJobs.slice(0,5).map(job=>{
-        const listedInQueue=visibleQueueKeys.has(job.key),Row=listedInQueue?'div':'button';
-        return <Row className="home-row" key={job.key} data-job-key={job.key} {...listedInQueue?{}:{type:'button' as const,'data-control':'row',disabled:!canOpenRecord(job.location),onClick:()=>void openJob(job)}}>
+       <div className="recent-runs">{allJobs.slice(0,5).map(job=><button type="button" className="home-row" data-control="row" key={job.key} data-job-key={job.key} disabled={!canOpenRecord(job.location)} onClick={()=>void openJob(job,'records')}>
          <Activity size={16} aria-hidden="true"/><span>{job.run.name}<small>{t(job.location==='cluster'?'集群':'本地')} · {job.run.engine}{(recordObservations[job.location].stale||recordObservations[job.location].sourceChanged)&&' · '+t('运行状态待核对')}</small></span><Badge status={job.run.status}/>
-        </Row>;
-       })}{!allJobs.length&&<p className="muted">{t(recordObservations.local.loaded&&recordObservations.cluster.loaded?'尚无运行记录':'尚未读取运行记录')}</p>}</div>
+        </button>)}{!allJobs.length&&<p className="muted">{t(recordObservations.local.loaded&&recordObservations.cluster.loaded?'尚无运行记录':'尚未读取运行记录')}</p>}</div>
       </section>
-      <Disclosure className="home-disclosure" variant="section" summary={t('按任务开始')}><TaskCards onOpen={openWorkflow}/><button className="text-button" onClick={()=>go('relations')}>{t('查看工具关系')}</button>{plans.length>0&&<div className="saved-plans">{plans.map(plan=><button data-control="row" key={plan.id} onClick={()=>go('plan:'+plan.id)}><GitBranch size={15}/>{plan.name}<small>{t('草稿 · 尚未执行')}</small></button>)}</div>}</Disclosure>
-      <Disclosure className="home-disclosure" variant="section" summary={t('记录统计与高级入口')}>
+      <Disclosure className="home-disclosure" variant="section" summary={t('按任务开始')}><TaskCards onOpen={openWorkflow}/>{plans.length>0&&<div className="saved-plans">{plans.map(plan=><button data-control="row" key={plan.id} onClick={()=>go('plan:'+plan.id)}><GitBranch size={15}/>{plan.name}<small>{t('草稿 · 尚未执行')}</small></button>)}</div>}</Disclosure>
+      <Disclosure className="home-disclosure" variant="section" summary={t('运行统计')}>
        <div className="home-statistics">
         {!statusKnown&&<span className="muted" id="home-stat-observation">{t('运行状态待核对')}</span>}
-        <HelpTip label={t('记录统计与高级入口')} content={t('统计包含当前作业服务已读取的本地与集群记录；连接中断时保留上次记录。')}/>
+        <HelpTip label={t('运行统计')} content={t('统计包含当前作业服务已读取的本地与集群记录；连接中断时保留上次记录。')}/>
         <dl className="stat-grid" aria-describedby={statusKnown?undefined:'home-stat-observation'}>{['running','queued','succeeded','unknown'].map(status=><div className="stat" key={status}><dt>{statusLabel(status)}</dt><dd><strong>{statusKnown?allJobs.filter(job=>job.run.status===status).length:'—'}</strong></dd></div>)}</dl>
        </div>
-       <Button disabled={!worker||disconnected} disabledReason={t('作业服务未连接')} onClick={()=>newRun()}>{t('高级：原生计算草稿')}</Button>
       </Disclosure>
+      <section className="home-section tools-directory" data-testid="tools-directory" aria-labelledby="workspace-tools-title">
+       <div className="section-heading"><h2 id="workspace-tools-title">{t('工具与资源')}</h2></div>
+       {[{id:'pinned',label:'常用工具',tools:pinnedToolIds,pages:[],collapsible:false},...toolGroups].map(group=>{
+        const pinned=group.id==='pinned';
+        const visibleTools=pinned?group.tools:group.tools.filter(id=>!pinnedToolIds.includes(id));
+        if(!visibleTools.length&&!group.pages.length)return null;
+        const links=<div className="tool-directory-grid">
+         {visibleTools.map(id=>{const tool=tools.find(value=>value.id===id)!;return <Tooltip asChild key={id} content={t(tool.description)}>
+          <button type="button" data-control="row" data-testid={'open-tool-'+id} onClick={()=>go('tool:'+id)}><ModuleIcon module={id}/><strong>{t(tool.name)}</strong><ChevronRight size={16} aria-hidden="true"/></button>
+         </Tooltip>;})}
+         {group.pages.map(id=><button type="button" data-control="row" key={id} data-testid={'open-directory-'+id} onClick={()=>go(id)}><ModuleIcon module={workspaceModule(id)}/><strong>{t(sections.find(value=>value[0]===id)?.[1]||id)}</strong><ChevronRight size={16} aria-hidden="true"/></button>)}
+        </div>;
+        return group.collapsible?<Disclosure className="tool-directory-group" key={group.id} data-testid={'tool-directory-'+group.id} variant="section"
+         summary={t(group.label)} open={toolManagementOpen} onToggle={event=>setToolManagementOpen(event.currentTarget.open)}>{links}</Disclosure>:
+         <section className="tool-directory-group" key={group.id} data-testid={pinned?'directory-pinned-tools':undefined}><h3>{t(group.label)}</h3>{links}</section>;
+       })}
+      </section>
      </div>}
-     {section==='tools'&&<div className="page tools-directory" data-testid="tools-directory">
-      <div className="page-heading"><h1>{t('工具与资源')}</h1></div>
-      {[{id:'pinned',label:'常用工具',tools:pinnedToolIds,pages:[],collapsible:false},...toolGroups].map(group=>{
-       const pinned=group.id==='pinned';
-       const visibleTools=pinned?group.tools:group.tools.filter(id=>!pinnedToolIds.includes(id));
-       if(!visibleTools.length&&!group.pages.length)return null;
-       const links=<div className="tool-directory-grid">
-        {visibleTools.map(id=>{const tool=tools.find(value=>value.id===id)!;return <Tooltip asChild key={id} content={t(tool.description)}>
-         <button type="button" data-control="row" data-testid={'open-tool-'+id} onClick={()=>go('tool:'+id)}><ModuleIcon module={id}/><strong>{t(tool.name)}</strong><ChevronRight size={16} aria-hidden="true"/></button>
-        </Tooltip>;})}
-        {group.pages.map(id=><button type="button" data-control="row" key={id} onClick={()=>go(id)}><ModuleIcon module={workspaceModule(id)}/><strong>{t(sections.find(value=>value[0]===id)?.[1]||id)}</strong><ChevronRight size={16} aria-hidden="true"/></button>)}
-       </div>;
-       return group.collapsible?<Disclosure className="tool-directory-group" key={group.id} data-testid={'tool-directory-'+group.id} variant="section"
-        summary={t(group.label)} open={toolManagementOpen} summaryProps={{onClick:event=>{event.preventDefault();setToolManagementOpen(open=>!open);}}}>{links}</Disclosure>:
-        <section className="tool-directory-group" key={group.id} data-testid={pinned?'directory-pinned-tools':undefined}><h2>{t(group.label)}</h2>{links}</section>;
-      })}
-     </div>}
-     {section==='bias'&&<div className="page"><div className="page-heading"><h1>{tr('Bias 实验室')}</h1></div>{(()=>{const current=agentTasks.find(task=>task.id===selectedConversationRef.current?.taskId);return current?<><button className="button" onClick={()=>setSection('agent-task:'+current.id)}>{tr('返回当前计算流程')}</button><PygasTaskComposer key={current.id+':'+(current.composition?.graphPath||'auto')} task={current} worker={worker} language={settings.language||'zh-CN'} onSaved={()=>refresh()} onError={onError} onDiscussion={askAgent} customCvInvoke={customCvInvoke} customProvider={agentProvider} onCustomDiscussion={request=>void discussCustomCv(request)} importAsset={importCompositionAsset}/></>:<div className="button-row"><button className="button primary" onClick={()=>{setAgentVisible(true);setPlanningMode(true);askAgent(tr('请基于我的实际体系准备 pyGAS CV/Bias 组合流程，使用已登记类库，展示参数供审阅；不构建、不运行。'));}}>{tr('开启任务规划')}</button></div>;})()}</div>}
+     {section==='bias'&&<div className="page"><div className="page-heading"><h1>{tr('Bias 实验室')}</h1></div>{(()=>{const current=agentTasks.find(task=>task.id===selectedConversationRef.current?.taskId);return current?<><button className="button" onClick={()=>setSection('agent-task:'+current.id)}>{tr('返回当前计算流程')}</button><PygasTaskComposer key={current.id+':'+(current.composition?.graphPath||'auto')} task={current} worker={worker} language={settings.language||'zh-CN'} onSaved={()=>refresh()} onError={onError} onDiscussion={askAgent} customCvInvoke={customCvInvoke} customProvider={agentProvider} onCustomDiscussion={request=>void discussCustomCv(request)} importAsset={importCompositionAsset}/></>:<div className="button-row"><button className="button primary" onClick={()=>{setAgentVisible(true);setPlanningMode(true);askAgent(tr('请基于我的实际体系准备 pyGAS CV/Bias 组合流程，使用已登记类库，展示参数供审阅；不构建、不运行。'));}}>{tr('生成计算流程')}</button></div>;})()}</div>}
      {section==='training'&&<div className="page training-page">
       <div className="page-heading"><h1>{tr('模型与训练')}</h1></div>
-      <div className="model-grid">{['nep','hotpp'].map(engine=><section className="card" key={engine}>
-       <h2>{engine==='nep'?<Atom size={21}/>:<Box size={21}/>} {engine==='nep'?'NEP':'HotPP'}</h2>
-       <div className="button-row">
-        <button className="button" disabled={!worker||disconnected} onClick={()=>newRun(engine+'.train')}>{t('训练')}</button>
-        <button className="button" disabled={!worker||disconnected} onClick={()=>newRun(engine+'.eval')}>{t('独立测试')}</button>
-        {engine==='hotpp'&&<span className="export-action"><button className="button" disabled={!worker||disconnected} onClick={()=>newRun('hotpp.export')}>{t('导出')}</button><HelpTip label={t('导出')} content={t('PyDyn 使用 HotPP 的 ase-* 导出格式。')}/></span>}
-       </div>
-      </section>)}</div>
-      <RunTable items={trainingRuns} selected={selected} canOpen={canOpenRecord('local')} onOpen={run=>void openJob({key:'local:'+run.id,location:'local',run})} canPrepare={worker&&!disconnected} onPrepare={()=>newRun()}/>
+       <p className="muted">{t('如需准备训练、评估或导出，请在对话中向助手说明数据、模型和目标。')}</p>
+      <RunTable items={trainingRuns} selected={selected} canOpen={canOpenRecord('local')} onOpen={run=>void openJob({key:'local:'+run.id,location:'local',run})}/>
      </div>}
      {section==='editor'&&<div className="editor-workspace">
       <div className="toolbar">
@@ -2171,76 +2190,87 @@ export function App(){
      {section==='ssh'&&<ClusterPage conversationId={selectedConversationId||undefined} onOpenConversation={()=>selectPanel('agent')} clusterProfileSchema={clusterProfileSchema} key={clusterSettingsSource||workerHydrationEpoch.current} sourceId={clusterSettingsSource} workerGeneration={workerHydrationEpoch.current} visible={workspacePanelVisible} selectedClusterId={clusterLocation?.clusterId} focusSection={clusterLocation?.focusSection} serviceVersion={serviceVersion} onAuthenticate={openSshGuide} onConnectCompute={connectWorker} onReviewWorkerUpdate={reviewOriginalWorkerUpdate} worker={worker&&!disconnected} project={project} settings={settings} draft={clusterDraft} onQueueTest={text=>{const chat=selectedConversationRef.current;openAgentDraft({text,provider:chat?.provider??agentProvider,threadId:chat?.threadId??null});}} onError={onError} onRefresh={()=>void refresh()} onAgent={askAgent} onRun={id=>setSection('cluster-run:'+id)} onTerminal={startClusterTerminal}/>}
      {section==='extensions'&&<div className="page"><ToolPackagesPanel onOpenConversation={()=>selectPanel('agent')} key={selectedConversationId||agentProvider} provider={agentProvider} onSelect={selectToolSkill}/></div>}
      {section==='skills'&&<><div className="skill-navigation"><Button size="sm" onClick={()=>go('relations')}>{t('工具关系图')}</Button></div><SkillsWorkbench conversationId={selectedConversationId||undefined} onOpenConversation={()=>selectPanel('agent')} provider={agentProvider} settings={settings} onSaved={setSettings} selected={skill} onSelect={selectToolSkill} onError={onError}/></>}
-     {section.startsWith('task:')&&!openRunRecord&&<div className="page" data-testid="run-record-unavailable" data-observed={runSourceReady?'current':'unconfirmed'}><EmptyState title={runSourceReady?'当前连接未返回此记录':'运行记录尚待核对'} body={runSourceReady?'当前连接已读取运行列表，但未返回此记录。请核对原作业服务；此提示不代表记录已被删除。':'尚未取得当前服务的运行记录。恢复原作业服务后再核对，当前页面将保留。'} action={<Button disabled={connecting} disabledReason={t('处理中…')} onClick={()=>selectedRecords||worker?void refreshSelectedRecords():void connectWorker()}>{tr(selectedRecords||worker?'同步记录':'连接 WSL')}</Button>}/></div>}
+     {section.startsWith('task:')&&!openRunRecord&&<div className="page" data-testid="run-record-unavailable" data-observed={runSourceReady?'current':'unconfirmed'}><EmptyState title={runSourceReady?'当前连接未返回此记录':'运行记录尚待核对'} body={runSourceReady?'当前连接已读取运行列表，但未返回此记录。请核对原作业服务；此提示不代表记录已被删除。':'尚未取得当前服务的运行记录。恢复原作业服务后再核对，当前页面将保留。'} action={<Button disabled={connecting} disabledReason={t('处理中…')} onClick={()=>selectedRecords||worker?void refreshSelectedRecords():void connectWorker()}>{tr(selectedRecords||worker?'同步记录':'恢复原作业服务')}</Button>}/></div>}
      {entityMissing&&<div className="page"><EmptyState title="找不到该页面" body="内容尚未加载或已不存在。" action={<Button onClick={()=>go('home')}>{tr('返回工作台')}</Button>}/></div>}
     </ViewBoundary></div>
-    {bottomExpanded&&<PaneDivider pane="bottom" className="bottom-resize" label={t('调整终端与队列高度')} orientation="horizontal" value={bottomHeight} min={90} max={380} reverse onChange={setBottomHeight}/>}
+    {bottomExpanded&&<PaneDivider pane="bottom" className="bottom-resize" label={t('调整终端高度')} orientation="horizontal" value={bottomHeight} min={90} max={380} reverse onChange={setBottomHeight}/>}
     <div className={"bottom-panel "+(bottomExpanded?'':'is-collapsed')} data-testid="bottom-panel" style={bottomExpanded?{'--bottom-height':bottomHeight+'px'} as React.CSSProperties:undefined}>
      <div className="bottom-tabs">
-      <div className="dock-actions">
-       <button data-control="tab" aria-pressed={bottomExpanded&&bottomTab==='queue'} aria-controls="workspace-queue" onClick={()=>{setBottomTab('queue');setBottomExpanded(true);}}>
-        <Activity size={13} aria-hidden="true"/>{tr("运行队列")}<span>{queueStatusKnown?queueItems.length:'?'}</span>
-       </button>
-       <button data-control="tab" aria-pressed={bottomExpanded&&bottomTab==='terminal'} aria-controls="workspace-terminal" onClick={()=>{setTerminalOpened(true);setBottomTab('terminal');setBottomExpanded(true);}}>
-        <Terminal size={13} aria-hidden="true"/>{tr("终端")}
-       </button>
-       <button data-control="secondary" className="dock-new-terminal" hidden={!bottomExpanded} onClick={()=>void startTerminal()}><Plus size={13} aria-hidden="true"/>{t('本地终端')}</button>
-       <Tooltip asChild content={t('打开源码')}><button data-control="icon" hidden={!bottomExpanded} aria-label={t('打开源码')} onClick={()=>void openEditorFile()}><FileCode2 size={14} aria-hidden="true"/></button></Tooltip>
-      </div>
-      <Button ref={dockToggle} variant="icon" className="bottom-collapse" data-testid="toggle-bottom-panel" aria-expanded={bottomExpanded} aria-controls="workspace-queue workspace-terminal"
-       aria-label={t('切换底部任务与终端面板')} aria-keyshortcuts="Control+J" tooltip={t(bottomExpanded?'收起':'展开')+' · '+shortcutLabel('bottom')} onClick={toggleBottomPanel}>
-       {bottomExpanded?<ChevronDown size={16} aria-hidden="true"/>:<ChevronUp size={16} aria-hidden="true"/>}
+      <Button ref={dockToggle} variant="ghost" className="bottom-collapse" data-testid="toggle-bottom-panel" aria-expanded={bottomExpanded} aria-controls="workspace-terminal"
+       aria-keyshortcuts="Control+J" tooltip={t(bottomExpanded?'收起':'展开')+' · '+shortcutLabel('bottom')} onClick={toggleBottomPanel}>
+       <Terminal size={15} aria-hidden="true"/>{t('终端')}{bottomExpanded?<ChevronDown size={14} aria-hidden="true"/>:<ChevronUp size={14} aria-hidden="true"/>}
       </Button>
      </div>
-     <div id="workspace-queue" className={bottomTab==='queue'?'queue-strip':'hidden'}>{queueItems.length?queueItems.map(job=><button data-control="row" key={job.key} disabled={!canOpenRecord(job.location)} onClick={()=>void openJob(job,'queue')}><span className="queue-pulse"/><strong>{job.run.name}</strong><Badge status={job.run.status}/><span>{job.location==='cluster'?t('集群'):'GPU '+job.run.gpu}</span><ChevronRight size={13}/></button>):<div className="queue-empty">{queueStatusKnown?<CheckCircle2 size={18}/>:<Activity size={18}/>}<span>{tr(queueStatusKnown?'队列空闲':'状态未知')}</span><small>{hostedSummary?t('在计算资源中核对托管作业服务'):tr(workerNotice||(disconnected?'连接中断 · 状态未知':worker?'准备并验证输入后开始计算':'连接 WSL 作业服务以读取队列'))}</small></div>}</div><div id="workspace-terminal" className={bottomTab==='terminal'?'terminal-holder':'hidden'}>{terminalOpened&&<ViewBoundary title={t('共享终端面板暂时无法显示')}><SharedTerminalPanel activeResource={computeResource} visible={terminalPanelVisible} request={terminalRequest} canShare={!agentBusy&&!sessionSelection?.pending} provider={agentProvider} draftForHandoff={draftForTerminalHandoff} onConversationPrepared={terminalConversationPrepared} onConfigureSsh={configureTerminalSsh} onServiceEnvironmentHelp={helpWithSshServiceEnvironment} onHandoffLesson={moveHandoffLesson} onUseForWorkflow={usePublishedWorkflow} onPlainSsh={()=>setTerminalRequest(old=>old?{...old,nonce:crypto.randomUUID(),connectionMode:"plain",operationId:"terminal.ssh-fallback-plain"}:old)} resourceScope={computeResourceScope} onResourceChange={acceptComputeResource} onError={onTerminalError}/></ViewBoundary>}</div></div>
+     <div id="workspace-terminal" className="terminal-holder" hidden={!bottomExpanded}>
+       {(terminalMounted||terminalPanelVisible)&&<ViewBoundary title={t('共享终端面板暂时无法显示')}>
+        <SharedTerminalPanel activeResource={computeResource} activeResourceLabel={computeResourceLabel} connectionLabels={Object.fromEntries(managed.resources.flatMap(row=>row.kind==='ssh'&&row.connectionId?[[row.connectionId,row.name]]:[]))} visible={terminalPanelVisible} request={terminalRequest} canShare={!agentBusy&&!sessionSelection?.pending} provider={agentProvider} draftForHandoff={draftForTerminalHandoff} onConversationPrepared={terminalConversationPrepared} onConfigureSsh={configureDockSsh} onServiceEnvironmentHelp={helpWithSshServiceEnvironment} onHandoffLesson={moveHandoffLesson} onUseForWorkflow={usePublishedWorkflow} onConnectResources={openComputeResources} resourceScope={computeResourceScope} onResourceChange={acceptComputeResource} onError={onTerminalError}/>
+       </ViewBoundary>}
+      </div>
+     </div>
     <footer className="statusbar">
-     {managedPending&&<span role="status" data-testid="managed-resources-pending">{t('托管资源状态待核对')} <button type="button" className="text-button" onClick={managed.retry}>{t('重试')}</button></span>}
+     {managedPending&&<span role="status" data-testid="managed-resources-pending">{t('托管资源状态待核对')}</span>}
      {refreshFeedback?.status==='loading'&&<LoadingState inline label={t('正在同步记录…')} data-testid="manual-refresh-feedback"/>}
      {refreshFeedback&&(refreshFeedback.status==='partial'||refreshFeedback.status==='failed')&&
       <span role="status" data-testid="manual-refresh-feedback">{t(refreshFeedback.status==='partial'?'部分记录未刷新':'记录刷新失败')}{refreshFeedback.at&&' · '+new Date(refreshFeedback.at).toLocaleTimeString()}</span>}
-     <span data-testid="current-compute-resource-status"><i className={resourceOnline?'online':''}/>{hostedSummary|| (isSshResource(computeResource)?computeResource.kind==='ssh-connection'?sshSummary(computeResource):<>{tr(computeResource.workflowReady?'SSH 作业服务已连接':computeResource.processStatus==='exited'?'SSH 终端已退出':computeResource.processStatus==='expired'?'SSH 终端访问已过期':computeResource.processStatus==='running'&&computeResource.alive===true?'SSH 终端已打开':'SSH 终端状态未知')}{computeResource.alive===true&&' · '+tr(computeResource.operator==='human'?'由你操作':computeResource.operator==='agent'?'由 Agent 操作':'操作权限待核对')}</>:tr(workerNotice||(disconnected?'连接中断 · 状态未知':worker?(serviceVersion==='current'?'WSL 已连接':serviceVersion==='different'?'WSL 已连接 · 服务版本不同':'WSL 已连接 · 服务版本未核对'):'WSL 未连接')))}</span>
+     <span data-testid="current-compute-resource-status"><i className={resourceOnline?'online':''}/>{hostedSummary|| (isSshResource(computeResource)?computeResource.kind==='ssh-connection'?sshSummary(computeResource):<>{tr(computeResource.workflowReady?'SSH 作业服务已连接':computeResource.processStatus==='exited'?'SSH 终端已退出':computeResource.processStatus==='expired'?'SSH 终端访问已过期':computeResource.processStatus==='running'&&computeResource.alive===true?'SSH 终端已打开':'SSH 终端状态未知')}{computeResource.alive===true&&' · '+tr(computeResource.operator==='human'?'由你操作':computeResource.operator==='agent'?'由 Agent 操作':'操作权限待核对')}</>:tr(workerNotice||(disconnected?'连接中断 · 状态未知':worker?(serviceVersion==='current'?'作业服务已连接':serviceVersion==='different'?'作业服务已连接 · 服务版本不同':'作业服务已连接 · 服务版本未核对'):'作业服务未连接')))}</span>
      {runProject?.authoring_only&&<span>{tr('草稿工作区')}</span>}
     </footer>
    </main>
-   {<>{agentVisible&&<PaneDivider pane="agent" className="agent-divider" label={t('调整对话与内容比例')} value={displayAgentWidth} min={260} max={paneMax} reverse={!centerLayout} onChange={conversationWorkspace?setAgentWidth:setOverviewAgentWidth}/>} <ViewBoundary title={t('Agent 对话面板暂时无法显示')}><Agent {...localConversationProps} attentionTarget={!modal&&!command&&!guideShowing?attentionTarget:undefined} activity={selectedLocalConversation&&!modal&&!command&&!guideShowing?activityByConversation.get(selectedLocalConversation.id):undefined} setupProviderChoice={guideProvider} onSetupReply={setGuideReply} onCollapse={needsPanelSelection?undefined:collapseAgent} visibleWorkflowId={workspacePanelVisible&&section.startsWith('agent-task:')&&agentTasks.some(task=>task.id===section.slice(11))?section.slice(11):null} onOpenOriginalRun={openChatOriginalRun} onOpenCluster={()=>void go('ssh')} computeConnected={worker&&!disconnected} computeResource={computeResource} workspaceProfileId={flowWorker?.kind==="ssh"?flowWorker.profileId:undefined} onComputeResource={acceptComputeResource} onConnectCompute={openComputeResources} showComputeConnectionAction={false} onReviewWorker={connectWorker} onReviewWorkerUpdate={reviewOriginalWorkerUpdate} conversationGroupId={chatGroupId} onOpenAccounts={openAccounts} onProviderChange={setAgentProvider} onAttachmentClear={()=>setSkill(undefined)} onAttachmentConsumed={id=>setSkill(current=>current?.attachmentId===id?undefined:current)} onNewConversation={retryNewConversation} hidden={!agentPanelVisible} sessionSelection={sessionSelection} onConversation={acceptConversationWithToolPlan} onReviewResourceTool={canReviewToolSetup?()=>setToolSetup(toolSetupReview):undefined} missingWorkflowToolQuestion={pendingWorkflowTool?{...pendingWorkflowTool,onAnswer:action=>{setWorkflowToolQuestion(previous=>previous?.id===pendingWorkflowTool.id?null:previous);if(action==='setup')openMissingResourceTool(activeFlow,pendingWorkflowTool.tool);}}:undefined} onBusyChange={setAgentBusy} planningMode={planningMode} onPlanningModeChange={setPlanningMode} projectId={projectId} onOpenTask={id=>{setSection('agent-task:'+id);setAgentVisible(true);}} intent={agentIntent} context={context} onError={onError} skill={skill} width={displayAgentWidth} onOpenRun={id=>openWorkflowRun(id,'local',activeFlow)}/></ViewBoundary></>}
+   {<>{agentVisible&&<PaneDivider pane="agent" className="agent-divider" label={t('调整对话与内容比例')} value={displayAgentWidth} min={260} max={paneMax} reverse={!centerLayout} onChange={conversationWorkspace?setAgentWidth:setOverviewAgentWidth}/>} <ViewBoundary title={t('Agent 对话面板暂时无法显示')}><Agent {...localConversationProps} attentionTarget={!modal&&!command&&!guideShowing?attentionTarget:undefined} activity={selectedLocalConversation&&!modal&&!command&&!guideShowing?activityByConversation.get(selectedLocalConversation.id):undefined} setupProviderChoice={guideProvider} onSetupReply={setGuideReply} onCollapse={needsPanelSelection?undefined:collapseAgent} visibleWorkflowId={workspacePanelVisible&&section.startsWith('agent-task:')&&agentTasks.some(task=>task.id===section.slice(11))?section.slice(11):null} onOpenOriginalRun={openChatOriginalRun} onOpenCluster={()=>void go('ssh')} computeConnected={worker&&!disconnected} computeResource={computeResource} workspaceProfileId={flowWorker?.kind==="ssh"?flowWorker.profileId:undefined} planningPending={planningPending} planningPreference={planningPreference} onComputeResource={acceptComputeResource} onConnectCompute={openComputeResources} showComputeConnectionAction={false} onReviewWorker={connectWorker} onReviewWorkerUpdate={reviewOriginalWorkerUpdate} conversationGroupId={chatGroupId} onOpenAccounts={openAccounts} onProviderChange={setAgentProvider} onAttachmentClear={()=>setSkill(undefined)} onAttachmentConsumed={id=>setSkill(current=>current?.attachmentId===id?undefined:current)} onNewConversation={retryNewConversation} hidden={!agentPanelVisible} sessionSelection={sessionSelection} onConversation={acceptConversationWithToolPlan} onReviewResourceTool={canReviewToolSetup?()=>setToolSetup(toolSetupReview):undefined} missingWorkflowToolQuestion={pendingWorkflowTool?{...pendingWorkflowTool,onAnswer:action=>{setWorkflowToolQuestion(previous=>previous?.id===pendingWorkflowTool.id?null:previous);if(action==='setup')openMissingResourceTool(activeFlow,pendingWorkflowTool.tool);}}:undefined} onBusyChange={setAgentBusy} planningMode={planningMode} onPlanningModeChange={setPlanningMode} projectId={projectId} onOpenTask={id=>{setSection('agent-task:'+id);setAgentVisible(true);}} intent={agentIntent} context={context} onError={onError} skill={skill} width={displayAgentWidth} onOpenRun={id=>openWorkflowRun(id,'local',activeFlow)}/></ViewBoundary></>}
   </div></section></div>
-  {guidePage&&guideInfo&&<div className="setup-layer" hidden={!!lesson}><SetupAssistant key={guideResetGeneration.current} info={guideInfo} page={guidePage} settings={settings} localConnected={!isSshResource(computeResource)&&worker&&!disconnected} resource={computeResource} clusterGuide={clusterGuide} agentBusy={agentBusy} reply={guideReply} onReply={setGuideReply} onPreferences={guidePreferences} onProgress={guideProgress} onConnect={connectFromGuide} onVisit={visitFromGuide}/></div>}
+  {guidePage&&guideInfo&&<div className="setup-layer" hidden={!!lesson}><SetupAssistant key={guideResetGeneration.current} info={guideInfo} page={guidePage} settings={settings} resource={computeResource} clusterGuide={clusterGuide} agentBusy={agentBusy} reply={guideReply} onReply={setGuideReply} onPreferences={guidePreferences} onProgress={guideProgress} onConnect={connectFromGuide} onVisit={visitFromGuide}/></div>}
   {toolSetup&&(!toolSetup.conversationId||selectedConversationId===toolSetup.conversationId)&&<div hidden={!!toolSetupReturn}><Modal title={t('配置资源工具')} wide onClose={()=>closeResourceTools()}>
    <ResourceToolSetup conversationId={selectedConversationId||undefined} key={`${toolSetup.profileId}:${toolSetup.profileVersion}:${toolSetup.taskId||''}`} resourceId={'ssh:'+toolSetup.profileId} profileVersion={toolSetup.profileVersion} resourceName={toolSetup.name} initialRoute={toolSetup.route} temporary={toolSetup.temporary} onBindTemporary={toolSetup.temporary?bindTemporaryTool:undefined} missingTool={toolSetup.missing} newPlanAfter={toolSetup.newPlanAfter} suspended={!!toolSetupReturn} onClose={()=>closeResourceTools(true)} onDiscuss={discussResourceTool} onConfigureTarget={configureResourceToolTarget} onRoute={route=>{setToolSetup(old=>old?.profileId===toolSetup.profileId&&old.profileVersion===toolSetup.profileVersion?{...old,route}:old);if(guidePage&&lesson?.destination==='resource-tools')rememberCluster(toolSetup,'resource-tools',route);}}/>
   </Modal></div>}
   {deleteTarget&&<ConfirmDialog title={t('删除对话')} target={deleteTarget.name}
    consequence={t('删除此会话及附带流程页面。已提交作业和计算文件保留。')} confirmLabel={t('确认删除')} tone="danger"
    pending={deleting} disabled={replying(deleteTarget)} onConfirm={()=>void deleteConversation()} onCancel={()=>{if(!conversationDeletion.current)setDeleteTarget(null);}}/>}
-  {(modal==='history'||modal==='chat-project'&&chatGroupFromHistory)&&<Modal title={t('历史会话')} onClose={()=>{setModal('');setSearchHistoryBody(false);}}>
-   {historyEnabled&&<button className="text-button" type="button" aria-expanded={searchHistoryBody} onClick={()=>setSearchHistoryBody(previous=>!previous)}>{t(searchHistoryBody?'搜索会话':'搜索聊天正文')}</button>}
-   {historyEnabled&&searchHistoryBody?<><p className="muted">{project?.name||t('未绑定项目')}</p><ConversationHistorySearch scope={{projectId:projectId||null}} conversations={conversations} onOpen={anchor=>void openHistoryLocation(anchor)}/></>:<>
-    <label className="conversation-search"><Search size={16}/><input autoFocus aria-label={t('搜索历史会话')} placeholder={t('搜索会话')} value={conversationSearch} onChange={event=>setConversationSearch(event.target.value)}/></label>
-    <div className="history-conversations conversation-sidebar">{conversationRows.all}{!shownConversations.length&&!archivedConversations.length&&<p className="muted">{t('没有匹配的会话')}</p>}{!!archivedConversations.length&&<Disclosure variant="section" summary={t('已归档会话')}>{archivedConversations.map(conversationRow)}</Disclosure>}</div>
-   </>}
-   {!!chatGroups.length&&<Disclosure variant="section" summary={t('会话分组')}>
-    <div className="history-conversations">{chatGroups.map(group=><Button key={group.id} size="sm" onClick={()=>startGroupConversation(group.id,true)}>
-     {t('在分组中新建对话')+' · '+group.name}
-    </Button>)}</div>
-   </Disclosure>}
-   <button className="button" onClick={()=>{setModal('');setSearchHistoryBody(false);newConversation();}}><Plus size={16} aria-hidden="true"/>{t('新对话')}</button>
-   <Button onClick={()=>openChatGroup(true)}><Plus size={16} aria-hidden="true"/>{t('新建会话分组')}</Button>
-   {fsmEdgesFor('history')}
-  </Modal>}
+  {(modal==='conversation-search'||modal==='chat-project'&&chatGroupFromSearch)&&<Modal title={t('搜索会话')} onClose={closeConversationSearch}>
+    <div data-testid="conversation-search-surface">
+     {historyEnabled&&<button className="text-button" type="button" aria-expanded={searchHistoryBody} onClick={()=>setSearchHistoryBody(previous=>!previous)}>{t(searchHistoryBody?'搜索会话':'搜索聊天正文')}</button>}
+     {historyEnabled&&searchHistoryBody?<><p className="muted">{project?.name||t('未绑定项目')}</p><ConversationHistorySearch scope={{projectId:projectId||null}} conversations={conversations} onOpen={anchor=>void openHistoryLocation(anchor)}/></>:<>
+      <label className="conversation-search"><Search size={16} aria-hidden="true"/><input autoFocus data-testid="conversation-search-input" aria-label={t('搜索会话')} placeholder={t('搜索会话')} value={conversationSearch} onChange={event=>setConversationSearch(event.target.value)}/></label>
+      <div className="history-conversations conversation-sidebar" data-testid="conversation-search-results">
+       {conversationSearchResults.map(conversation=>conversationRows.byId.get(conversation.id))}
+       {!conversationSearchResults.length&&!archivedConversations.length&&<p className="muted">{t('没有匹配的会话')}</p>}
+       {!!archivedConversations.length&&<Disclosure variant="section" summary={t('已归档会话')}>{archivedConversations.map(conversationRow)}</Disclosure>}
+      </div>
+     </>}
+     {!!chatGroups.length&&<Disclosure variant="section" summary={t('会话分组')}>
+      <div className="history-conversations">{chatGroups.map(group=><Button key={group.id} size="sm" onClick={()=>startGroupConversation(group.id,true)}>
+       {t('在分组中新建对话')+' · '+group.name}
+      </Button>)}</div>
+     </Disclosure>}
+     <Button onClick={()=>openChatGroup(true)}><Plus size={16} aria-hidden="true"/>{t('新建会话分组')}</Button>
+     {fsmEdgesFor('history')}
+    </div>
+   </Modal>}
   {groupDeleteTarget&&<ConfirmDialog title={t('删除会话分组')} target={groupDeleteTarget.name}
    consequence={t('组内会话将保留在“未分组会话”中，计算流程与运行记录保留。')} confirmLabel={t('删除分组')} tone="danger"
    pending={groupDeleting} onConfirm={()=>void deleteConversationGroup()} onCancel={()=>{if(!groupDeletion.current)setGroupDeleteTarget(null);}}/>}
-  {modal==='chat-project'&&<Modal title={t('新建会话分组')} onClose={closeChatGroup} closeDisabled={busy}><label>{t('分组名称')}<input autoFocus aria-label={t('会话分组名称')} value={groupName} onChange={e=>setGroupName(e.target.value)} maxLength={60}/></label><p className="muted">{t('分组用于整理会话，计算资源授权绑定到各自的会话。')}</p><button className="button primary" disabled={busy||!groupName.trim()} onClick={()=>void createChatGroup()}>{t('创建分组')}</button></Modal>}
-  {command&&<Modal title={tr("搜索与命令")} onClose={closePalette}><input autoFocus aria-label={tr("搜索页面、引擎或任务…")} placeholder={tr("搜索页面、引擎或任务…")} value={paletteSearch} onChange={e=>setPaletteSearch(e.target.value)}/><div className="command-list">{computeConnectionCommandMatches(paletteSearch)&&<button data-control="row" disabled={connecting} onClick={()=>{setCommand(false);setPaletteSearch('');setComputeChooser('general');}}><Server size={17}/>{settings.language==='en'?'Connect compute resources…':t('连接计算资源…')}<ChevronRight size={13}/></button>}<ConversationCommands query={paletteSearch} blocked={paletteBlocked} onDismiss={closePalette} onNewConversation={newConversation} onShowConversations={()=>{setModal('history');}}/>
-    {(['sidebar','bottom','settings','help'] as const).filter(id=>
-     [workspaceShortcuts[id].label,t(workspaceShortcuts[id].label),shortcutLabel(id)].some(label=>label.toLowerCase().includes(paletteSearch.trim().toLowerCase()))
-    ).map(id=><button data-control="row" key={id} disabled={paletteBlocked} onClick={()=>{closePalette();shortcutActions[id]();}}>
-     {t(workspaceShortcuts[id].label)}<kbd aria-hidden="true">{shortcutLabel(id)}</kbd>
-    </button>)}
-{sections.filter(s=>tr(s[1]).toLowerCase().includes(paletteSearch.toLowerCase())||s[0].includes(paletteSearch.toLowerCase())).map(([id,label,Icon])=><button data-control="row" key={id} onClick={async()=>{if(await go(id))closePalette();}}><Icon size={17}/>{tr(label)}<ChevronRight size={13}/></button>)}{allJobs.filter(job=>job.run.name.toLowerCase().includes(paletteSearch.toLowerCase())).slice(0,8).map(job=><button data-control="row" key={job.key} disabled={!canOpenRecord(job.location)} onClick={()=>{void openJob(job,'commands');setCommand(false);setPaletteSearch('');}}><Activity size={17}/>{job.run.name}<Badge status={job.run.status}/></button>)}{conversations.filter(conversation=>conversationMatches(conversation,paletteSearch)).slice(0,8).map(conversation=><button data-control="row" key={'conversation:'+conversation.id} onClick={()=>{void chooseConversation(conversation);setCommand(false);setPaletteSearch('');}}><MessageSquare size={17}/>{conversation.name}<ChevronRight size={13}/></button>)}{tools.filter(tool=>t(tool.name).toLocaleLowerCase().includes(paletteSearch.toLocaleLowerCase())).map(tool=><button data-control="row" key={'tool:'+tool.id} onClick={async()=>{if(await go('tool:'+tool.id))closePalette();}}><ModuleIcon module={tool.id}/>{t(tool.name)}<ChevronRight size={13}/></button>)}<WorkbenchImageCommand query={paletteSearch} busy={imageSaving} onDismiss={closePalette} onBusy={setImageSaving} onSaved={setImageReceipt} onError={onError}/></div>{!imageSaving&&fsmEdgesFor('search')}</Modal>}
+  {modal==='chat-project'&&<Modal title={t('新建会话分组')} onClose={closeChatGroup} closeDisabled={busy}><label>{t('分组名称')}<input autoFocus aria-label={t('会话分组名称')} value={groupName} onChange={e=>setGroupName(e.target.value)} maxLength={60}/></label><p className="muted">{t('分组仅用于整理会话；计算项目负责执行范围与授权。')}</p><button className="button primary" disabled={busy||!groupName.trim()} onClick={()=>void createChatGroup()}>{t('创建分组')}</button></Modal>}
+  {command&&<Modal title={t('搜索与命令')} onClose={closePalette}>
+    <input autoFocus data-testid="workspace-command-search" aria-label={t('搜索页面、引擎或任务…')} placeholder={t('搜索页面、引擎或任务…')} value={paletteSearch} onChange={event=>setPaletteSearch(event.target.value)}/>
+    <div className="command-list">
+     {computeConnectionCommandMatches(paletteSearch)&&<button type="button" data-control="row" disabled={paletteBlocked} onClick={()=>{closePalette();openComputeResources();}}><PlugZap size={17} aria-hidden="true"/>{t('连接计算资源…')}<ChevronRight size={13} aria-hidden="true"/></button>}
+     <ConversationCommands query={paletteSearch} blocked={paletteBlocked} onDismiss={closePalette} onNewConversation={newConversation} onShowConversations={openConversationSearch}/>
+      {matchesCommand('打开源码',t('打开源码'),'editor','source')&&<button type="button" data-control="row" aria-label={t('打开源码')} disabled={paletteBlocked} onClick={()=>{closePalette();void openEditorFile();}}><FileCode2 size={17} aria-hidden="true"/>{t('打开源码')}</button>}
+     {(['sidebar','bottom','settings','help'] as const).filter(id=>
+       (id!=='sidebar'||windowWidth>=1180)&&matchesCommand(workspaceShortcuts[id].label,t(workspaceShortcuts[id].label),shortcutLabel(id))
+      ).map(id=><button type="button" data-control="row" key={id} disabled={paletteBlocked} onClick={()=>{closePalette();shortcutActions[id]();}}>
+       {t(workspaceShortcuts[id].label)}<kbd aria-hidden="true">{shortcutLabel(id)}</kbd>
+      </button>)}
+     {sections.filter(([id,label])=>matchesCommand(id,label,t(label),...(id==='home'?['tools','tools & resources',t('工具与资源'),'工具与资源']:[]))).map(([id,label,Icon])=><button type="button" data-control="row" key={id} disabled={paletteBlocked} onClick={async()=>{if(await go(id))closePalette();}}><Icon size={17} aria-hidden="true"/>{t(label)}<ChevronRight size={13} aria-hidden="true"/></button>)}
+     {allJobs.filter(job=>matchesCommand(job.run.name)).slice(0,8).map(job=><button type="button" data-control="row" key={job.key} disabled={paletteBlocked||!canOpenRecord(job.location)} onClick={()=>{closePalette();void openJob(job,'commands');}}><Activity size={17} aria-hidden="true"/>{job.run.name}<Badge status={job.run.status}/></button>)}
+     {conversations.filter(conversation=>conversationMatchesQuery(conversation,paletteSearch)).slice(0,8).map(conversation=><button type="button" data-control="row" key={'conversation:'+conversation.id} disabled={paletteBlocked} onClick={()=>{closePalette();void chooseConversation(conversation);}}><MessageSquare size={17} aria-hidden="true"/>{conversation.name}<ChevronRight size={13} aria-hidden="true"/></button>)}
+     {tools.filter(tool=>matchesCommand(tool.id,tool.name,t(tool.name),...tool.engines)).map(tool=><button type="button" data-control="row" key={'tool:'+tool.id} disabled={paletteBlocked} onClick={async()=>{if(await go('tool:'+tool.id))closePalette();}}><ModuleIcon module={tool.id}/>{t(tool.name)}<ChevronRight size={13} aria-hidden="true"/></button>)}
+     <WorkbenchImageCommand query={paletteSearch} busy={imageSaving} onDismiss={closePalette} onBusy={setImageSaving} onSaved={setImageReceipt} onError={onError}/>
+    </div>{!imageSaving&&fsmEdgesFor('search')}
+   </Modal>}
   {modal==='shortcuts'&&<Modal title={t('键盘快捷键')} onClose={()=>setModal('')}>
    <dl className="workspace-shortcut-list" data-testid="workspace-shortcuts">
     {(Object.keys(workspaceShortcuts) as WorkspaceShortcut[]).map(id=><div key={id}>
-     <dt>{t(workspaceShortcuts[id].label)}</dt><dd><kbd>{shortcutLabel(id)}</kbd></dd>
+     <dt>{t(id==='sidebar'&&windowWidth<1180?'搜索会话':workspaceShortcuts[id].label)}</dt><dd><kbd>{shortcutLabel(id)}</kbd></dd>
     </div>)}
     <div><dt>{t('关闭当前浮层')}</dt><dd><kbd>Esc</kbd></dd></div>
    </dl>
@@ -2256,27 +2286,6 @@ export function App(){
    </Field>
    <Button variant="primary" loading={busy} disabledReason={t('处理中…')} onClick={()=>void saveEnvironment()}>{tr("保存环境")}</Button>
   </Modal>}
-  {modal==='run'&&<Modal title={tr("高级：原生计算草稿")} wide onClose={()=>setModal('')}>
-   <div className="form-row">
-    <label>{tr("计算名称")}<input disabled={runDirty} value={runDraft.name||''} onChange={e=>setRunDraft({...runDraft,name:e.target.value})}/></label>
-    <label>{tr("引擎")}<select disabled={runDirty} value={runDraft.engine||''} onChange={e=>changeEngine(e.target.value)}>{engines.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
-   </div>
-   <div className="form-row">
-    <label>{tr("计算环境")}<select disabled={runDirty} value={runDraft.environment_id||''} onChange={e=>setRunDraft({...runDraft,environment_id:e.target.value})}><option value="">{tr("选择环境")}</option>{environments.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
-    <label>{t('GPU 编号')}<input disabled={runDirty} type="number" min={0} value={runDraft.gpu??''} onChange={e=>setRunDraft({...runDraft,gpu:Number(e.target.value)})}/></label>
-    <label>{tr("时长上限 · s")}<input disabled={runDirty} type="number" min={1} value={runDraft.max_seconds??''} onChange={e=>setRunDraft({...runDraft,max_seconds:Number(e.target.value)})}/></label>
-   </div>
-   <Field label={tr("完整任务描述 · inputs 是运行目录文件名 → 已授权源文件路径")} error={runJsonError&&t(runJsonError)}>
-    {props=><textarea {...props} className="json-input" value={runJson} onChange={e=>{setRunJson(e.target.value);setRunJsonError('');}}/>}
-   </Field>
-   {runDirty&&<div className="button-row"><Button variant="primary" onClick={applyRunJson}>{tr('应用 JSON')}</Button><span className="muted">{tr('存在未应用的 JSON 修改')}</span></div>}
-   <p className="muted">{typeof runDraft.engine==='string'&&runDraft.engine.startsWith('hotham.')?tr('在 inputs 中填写本次 HotHam 作业的已授权源文件路径，包括脚本或配置引用的数据文件。'):tr("采样任务需 bias_file、structure_file、cv_size、cutoff 和 mode。输入复制到独立目录；检查结果单独记录，可在授权范围内提交。")}</p>
-   <Button variant={runDirty?'secondary':'primary'} disabled={busy||runDirty}
-    disabledReason={t(runDirty?'存在未应用的 JSON 修改':'正在创建输入快照…')}
-    onClick={async()=>{setBusy(true);try{await prepareNativeDraft();}catch(e){operationFailed('run.create-native-draft',e);}finally{setBusy(false);}}}>
-    {tr("创建输入快照与草稿")}
-   </Button>
-  </Modal>}
   {modal==='custom-fsm'&&customNode&&<CustomFsmSurface node={customNode} onClose={closeCustomFsm} onBack={customFsmTrail.length>1?()=>setCustomFsmTrail(previous=>previous.slice(0,-1)):undefined}>{fsmEdgesFrom(customNode.id)}</CustomFsmSurface>}
   {modal==='custom-fsm-upgrade'&&fsmUpgradePending&&<Modal title={t('软件前端已更新，自定义前端修改需重新加载。')} onClose={()=>setModal('')}>
    <div data-testid="custom-fsm-upgrade">
@@ -2289,12 +2298,11 @@ export function App(){
    </div>
   </Modal>}
   {modal==='updates'&&<Modal title={t('软件更新')} onClose={()=>setModal('')}><SoftwareUpdate {...updates}/>{fsmEdgesFor('software-updates')}</Modal>}
-  {modal==='settings'&&<Modal title={t('工作台设置')} wide closeDisabled={settingsSaving} onClose={closeSettings}><SettingsPage layoutKey={layoutKey} initialCategory={settingsCategory} frontendFsm={frontendFsm} onAskFsmRepair={requestCustomFsmRepair} updates={updates} onOpenComputeResources={openComputeConsole} onOpenLocalCompute={openLocalCompute} onOpenSshCompute={openSshConfiguration} onOpenSkills={()=>{if(settingsSavingRef.current)return;closeSettings();setSection('skills');}} settings={settings} onChange={setSettings} onClose={closeSettings} onSavingChange={saving=>{settingsSavingRef.current=saving;setSettingsSaving(saving);}} onSaved={rememberSavedSettings} onPreferencesReset={acceptPreferenceReset} onError={onError}/>{!settingsSaving&&fsmEdgesFor('settings')}</Modal>}
-  {guideShowing&&computeChooser&&guideKind&&<GuideSpotlight key={'choose-'+guideKind} step={guideKind==='ssh'?'choose-ssh':'choose-wsl'} english={settings.language==='en'}/>}
-  {guideShowing&&computeGuide&&<GuideSpotlight key={computeGuide.id} step="wsl" english={settings.language==='en'}/>}
-  {computeChooser&&<ComputeConnectionChooser customNavigation={guideShowing?undefined:fsmEdgesFor('connect-compute')} preferredKind={guideShowing?guideKind:computeChooser==='general'?undefined:'ssh'} initialCreate={computeChooser==='add-ssh'?'ssh':undefined} initialEdit={computeChooserEdit} suggestedWorkfileRoot={toolSchedulerDefaults?.root} activeResource={computeResource} managedResources={managed.resources} managedPending={managedPending} connectionBusy={connecting} onLocal={connectSavedLocal} onSsh={connectSavedSsh} onManageSsh={openSshConfiguration} onOpenResourceConsole={guideShowing?undefined:openComputeConsole} onServiceChange={()=>void refreshComputeResource()} onProfileSaved={observeSavedSshProfile} onServiceEnvironmentHelp={helpWithSshServiceEnvironment} onClose={()=>{setComputeChooser(null);setComputeChooserEdit(undefined);setGuideKind(undefined);}} localConnected={worker&&!disconnected}/>}
+  {modal==='settings'&&<Modal title={t('工作台设置')} wide closeDisabled={settingsSaving} onClose={closeSettings}><SettingsPage layoutKey={layoutKey} initialCategory={settingsCategory} frontendFsm={frontendFsm} onAskFsmRepair={requestCustomFsmRepair} updates={updates} onOpenComputeResources={openComputeConsole} onOpenCommands={openCommandPalette} onOpenSshCompute={openSshConfiguration} onOpenSkills={()=>{if(settingsSavingRef.current)return;closeSettings();setSection('skills');}} settings={settings} onChange={setSettings} onClose={closeSettings} onSavingChange={saving=>{settingsSavingRef.current=saving;setSettingsSaving(saving);}} onSaved={rememberSavedSettings} onPreferencesReset={acceptPreferenceReset} onError={onError}/>{!settingsSaving&&fsmEdgesFor('settings')}</Modal>}
+  {guideShowing&&computeChooser&&guideKind&&<GuideSpotlight key={'choose-'+guideKind} step="choose-ssh" english={settings.language==='en'}/>}
+  {computeChooser&&<ComputeConnectionChooser customNavigation={guideShowing?undefined:fsmEdgesFor('connect-compute')} initialCreate={computeChooser==='add-ssh'?'ssh':undefined} initialEdit={computeChooserEdit} suggestedWorkfileRoot={toolSchedulerDefaults?.root} activeResource={computeResource} managedResources={managed.resources} managedPending={managedPending} onSsh={connectSavedSsh} onManageSsh={openSshConfiguration} onOpenResourceConsole={guideShowing?undefined:openComputeConsole} onServiceChange={()=>void refreshComputeResource()} onProfileSaved={observeSavedSshProfile} onServiceEnvironmentHelp={helpWithSshServiceEnvironment} onClose={()=>{setComputeChooser(null);setComputeChooserEdit(undefined);setGuideKind(undefined);}}/>}
   {sshGuide&&<SshConnectionGuide request={sshGuide.request} language={settings.language} onClose={()=>closeSshGuide()} onReviewResources={sshGuide.standalone?openComputeConsole:undefined} onWorkerUpdate={sshGuide.standalone?undefined:()=>{if(conversationSelectionSeq.current!==sshGuide.selectionSeq||selectedConversationRef.current?.id!==sshGuide.conversationId)return;return reviewOriginalWorkerUpdate(sshGuide.taskId);}}/>}
-  {computeGuide&&<ComputeConnectionGuide key={computeGuide.id} taskId={computeGuide.taskId} profile={computeGuide.profile} language={settings.language} onConnectStart={()=>{if(computeGuideRequest.current?.id===computeGuide.id){beginWorkerGate();setWorkerRestoring(false);}}} onClose={connected=>closeComputeGuide(computeGuide.id,connected)}/>}
+
 
   <CodexEnvImportDialog/>
  </div></EvidenceConversation.Provider></DiagnosticRepairContext.Provider>;

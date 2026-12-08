@@ -19,12 +19,19 @@ export function TaskCards({onOpen}:{onOpen:(id:string)=>void}){
 export function Relations({onTool,onTask}:{onTool:(id:string)=>void;onTask:(id:string)=>void}){
  return <div className="relations"><div className="relation-flow"><span>{t('任务目标 / 用户提供的输入')}</span><ArrowUpRight/><span>{t('Agent 编排与参数草稿')}</span><ArrowUpRight/><span>{t('用户审阅 → 验证 → 执行')}</span></div><div className="relation-tools">{tools.map(tool=><button data-control="row" key={tool.id} onClick={()=>onTool(tool.id)}><strong>{t(tool.name)}</strong><small>{tool.capabilities.map(value=>t(value)).join(' · ')}</small></button>)}</div><div className="relation-flow"><span>{t('数据资产与来源记录')}</span><ArrowUpRight/><span>{t('分析 / DFT 复核请求 / 复训')}</span><ArrowUpRight/><span>{t('回到下一轮任务')}</span></div><TaskCards onOpen={onTask}/></div>;
 }
-export function ToolPage({id,onTask,onNavigate,onPrepare,canPrepare,pinned=false,onTogglePin}:{id:string;pinned?:boolean;onTogglePin?:(id:string)=>void;onTask:(id:string)=>void;onNavigate:(id:string)=>void;onPrepare:(id:string)=>void;canPrepare:boolean}){
+export function ToolPage({id,onTask,onNavigate,pinned=false,onTogglePin}:{id:string;pinned?:boolean;onTogglePin?:(id:string)=>void;onTask:(id:string)=>void;onNavigate:(id:string)=>void}){
  const tool=tools.find(v=>v.id===id)!;if(!tool)return null;
  return <div className="page tool-page"><div className="page-heading"><h1><Tooltip content={t(tool.description)}>{t(tool.name)}</Tooltip></h1>
   {onTogglePin&&<Button type="button"  data-control="choice" data-testid="pin-tool" aria-pressed={pinned} onClick={()=>onTogglePin(id)}>
    <Pin size={15} aria-hidden="true"/>{t('固定到常用工具')}
-  </Button>}</div><Notice compact announce={false} >{t(tool.id==='hamiltonian'?(canPrepare?'在任务草稿中选择输入文件。训练、评估、重构的 prediction 分别为 0、1、2。':'连接作业服务后即可在会话中准备 HotHam 任务。'):tool.status==='planned'?'尚待接入：可编排计划，当前无法执行此工具。':'部分能力已接入；每次计算仍需在注册环境中验证。')}</Notice><div className="tool-capabilities">{id!=='hamiltonian'&&tool.capabilities.map(v=><span className="tag" key={v}>{t(v)}</span>)}</div><div className="button-row">{tool.page!==tool.id||['training','assets'].includes(id)?<Button  onClick={()=>onNavigate(tool.page)}>{t('打开已接入功能')}</Button>:null}{id==='hamiltonian'&&tool.engines.map((engine,index)=><Button key={engine} disabled={!canPrepare} onClick={()=>onPrepare(engine)}>{t(tool.capabilities[index])}</Button>)}{id!=='hamiltonian'&&tool.engines.length>0&&<Disclosure className="tool-direct" summary={<>{t('直接准备引擎输入（高级）')}</>}><div className="button-row">{tool.engines.map(engine=><Button  key={engine} disabled={!canPrepare} onClick={()=>onPrepare(engine)}>{engine}</Button>)}</div></Disclosure>}</div><div className="section-heading"><h3>{t('这个工具参与的任务')}</h3></div><div className="tool-task-links">{tasks.filter(task=>task.tools.includes(id)).map(task=><button data-control="row" key={task.id} onClick={()=>onTask(task.id)}><GitBranch size={15}/><span>{t(task.title)}</span><ArrowUpRight size={15}/></button>)}</div></div>;
+  </Button>}</div>
+  <Notice compact announce={false}>{t(tool.status==='planned'?'尚待接入：可编排计划，当前无法执行此工具。':'部分能力已接入；每次计算仍需在注册环境中验证。')}</Notice>
+  <div className="tool-capabilities">{tool.capabilities.map(value=><span className="tag" key={value}>{t(value)}</span>)}</div>
+  {(tool.page!==id||['training','assets'].includes(id))&&<div className="button-row"><Button onClick={()=>onNavigate(tool.page)}>{t('打开已接入功能')}</Button></div>}
+  {tool.engines.length>0&&<Disclosure className="tool-engine-list" summary={t('已接入引擎')}><ul>{tool.engines.map(engine=><li key={engine}>{engine}</li>)}</ul></Disclosure>}
+  <div className="section-heading"><h3>{t('这个工具参与的任务')}</h3></div>
+  <div className="tool-task-links">{tasks.filter(task=>task.tools.includes(id)).map(task=><button data-control="row" key={task.id} onClick={()=>onTask(task.id)}><GitBranch size={15} aria-hidden="true"/><span>{t(task.title)}</span><ArrowUpRight size={15} aria-hidden="true"/></button>)}</div>
+ </div>;
 }
 export function WorkflowPage({taskId,initial,onSaved,onAgent,onTool,onError}:{taskId:string;initial?:Plan;onSaved:(v:Plan,options:{navigate:boolean})=>void;onAgent:(text:string)=>void;onTool:(id:string)=>void;onError:(e:unknown)=>void}){
  const toast=useToast();

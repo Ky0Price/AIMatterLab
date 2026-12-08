@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {deferred} from './agent-hooks.mjs';
 import {fixtureStateHooks,compileFixtureComponent,frontendComponentLoader,loadOperationDiagnostics,fixtureTreeNodes as all,fixtureTreeText as text} from './frontend-component-loader.mjs';
-const approvalOptions=frontendComponentLoader()('frontend/features/settings/approval-options.ts');
+const load=frontendComponentLoader();
+const approvalOptions=load('frontend/features/settings/approval-options.ts'),shortcuts=load('frontend/app/workspace-shortcuts.ts');
 
 const compiled=compileFixtureComponent(fs.readFileSync(new URL('../../frontend/features/settings/SettingsPage.tsx',import.meta.url),'utf8'));
 export function settingsPageHarness(extraProps={},dispatch){
@@ -21,6 +22,7 @@ export function settingsPageHarness(extraProps={},dispatch){
   if(name==='../../ui/Button')return {default:'button'};
   if(name==='../../ui/Toast')return {useToast:()=>({show:options=>toasts.push(options)})};
   if(name==='./appearance-defaults')return {recommendedMinimumFontSize:13};
+  if(name==='../../app/workspace-shortcuts')return shortcuts;
   if(name==='./approval-options')return approvalOptions;
   return new Proxy({default:name},{get:(value,key)=>value[key]??key});
  },module,module.exports);

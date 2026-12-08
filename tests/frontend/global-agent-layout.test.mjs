@@ -19,7 +19,7 @@ for(const section of ['agent-task:layout-task','deployment:layout-task'])test('c
 test('global width clamp respects content dominance without overwriting saved preferences',async()=>{
  const{h,storage}=fixture({width:1000});storage.setItem('studio.overviewAgentWidth','900');
  // State is loaded when App is created; exercise the existing actual divider setter.
- try{await h.flush();divider(h).props.onChange(900);await h.flush();const max=Math.floor((1000-56)*.45);assert.equal(divider(h).props.max,max);assert.equal(agent(h).props.width,max);assert.equal(shell(h).props.style['--agent-width'],max+'px');assert.equal(storage.getItem('studio.overviewAgentWidth'),'900');assert.equal(storage.getItem('studio.agentWidth'),'1100');}finally{h.unmount();}
+ try{await h.flush();divider(h).props.onChange(900);await h.flush();const max=Math.floor((1000-64)*.45);assert.equal(divider(h).props.max,max);assert.equal(agent(h).props.width,max);assert.equal(shell(h).props.style['--agent-width'],max+'px');assert.equal(storage.getItem('studio.overviewAgentWidth'),'900');assert.equal(storage.getItem('studio.agentWidth'),'1100');}finally{h.unmount();}
 });
 
 
@@ -73,9 +73,11 @@ test('narrow global toolbar reveals Agent and reachable rail returns to same pag
 test('global width changes retain editor text, terminal identity and unchanged Agent subtree key',async()=>{
  const{h}=fixture({section:'editor'});try{
   await h.flush();const editor=()=>h.find(n=>n.type==='CodeEditor'),terminal=()=>h.find(n=>n.type==='./SharedTerminalPanel');
-  h.find(n=>n.type==='button'&&h.text(n)==='本地终端').props.onClick();editor().props.onChange('Owned unsaved editor text');await h.flush();
+  h.find(n=>n.props?.['data-testid']==='unified-compute-entry').props.onClick();await h.flush();
+   h.find(n=>n.type==='./ComputeConnectionChooser').props.onSsh({kind:'ssh',id:'fixture-ssh',version:1,name:'Synthetic SSH'});
+   editor().props.onChange('Owned unsaved editor text');await h.flush();
   const before={agentKey:agent(h).props.key,terminalKey:terminal().props.key,editorKey:editor().props.key},request=terminal().props.request;
-  assert.equal(request.kind,'local');assert.equal(terminal().props.visible,true);divider(h).props.onChange(410);await h.flush();
+  assert.equal(request.kind,'ssh');assert.equal(terminal().props.visible,true);divider(h).props.onChange(410);await h.flush();
   assert.equal(editor().props.value,'Owned unsaved editor text');assert.equal(terminal().props.request,request);assert.equal(terminal().props.visible,true);assert.deepEqual({agentKey:agent(h).props.key,terminalKey:terminal().props.key,editorKey:editor().props.key},before);assert(!shell(h).props.className.includes('agent-center'));assert(!h.calls.some(call=>call.method==='sharedTerminal.open'));
  }finally{h.unmount();}
 });

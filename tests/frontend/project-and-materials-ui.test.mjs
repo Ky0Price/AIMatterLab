@@ -261,11 +261,11 @@ test('Malformed fulfilled output field degrades to blocked rather than throwing'
 await __describe("settings-save-lifecycle", async () => {
 const test = __node_test;
 const harness = _imp_2_harness;
-for(const field of ['theme','workerPort'])test('old settings acknowledgement preserves newer '+field+' edit',async()=>{
+for(const field of ['theme','terminalIdleMinutes'])test('old settings acknowledgement preserves newer '+field+' edit',async()=>{
  const h=harness();try{
   await h.flush();h.save();await h.flush();
   if(field==='theme')h.find(node=>node.type==='select'&&node.props.value==='dark').props.onChange({target:{value:'light'}});
-  else{h.find(node=>node.type==='button'&&h.text(node).includes('计算连接')).props.onClick();await h.flush();h.find(node=>node.props.testId==='worker-port').props.onChange(8768);}
+  else{h.find(node=>node.type==='button'&&h.text(node).includes('计算连接')).props.onClick();await h.flush();h.find(node=>node.props.testId==='terminal-idle-minutes').props.onChange(90);}
   await h.flush();const newer=h.settings[field];h.gate.resolve(h.calls[0].data);await h.flush();
   assert.equal(h.settings[field],newer);assert.equal(h.saved.length,1,'acknowledges the persisted baseline for Cancel');
   assert(h.text(h.find(node=>node.props?.className==='settings-footer')).includes('未保存修改'));assert.deepEqual(h.errors,[]);assert.deepEqual(h.toasts,[]);

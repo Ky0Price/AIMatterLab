@@ -364,38 +364,27 @@ test('86b3b5c9: restoring attached messages keeps only user prose in the bubble 
  assert.equal(bubble.files,undefined);
 }));
 
-test('436020f3: the workspace mounts the terminal on first use and retains its request across queue changes',()=>checkGenerated(async ({pick,integer})=>{
+test('436020f3: the workspace mounts the terminal on first use and retains its request across collapse',()=>checkGenerated(async ({pick,integer})=>{
  const width=pick([integer(640,780),integer(1150,1600)]);
  const h=appWorkerHarness({width});
  const terminal=()=>h.find(node=>node.type==='./SharedTerminalPanel');
- const queue=()=>h.find(node=>node.props?.['aria-controls']==='workspace-queue');
- const tab=()=>h.find(node=>node.props?.['aria-controls']==='workspace-terminal');
+ const toggle=()=>h.find(node=>node.props?.['data-testid']==='toggle-bottom-panel');
  try{
-  await h.flush();
-  queue().props.onClick();
-  await h.flush();
-  assert.throws(terminal,/App fixture node not found/);
-  const openLocal=()=>h.find(node=>node.props?.className==='dock-new-terminal').props.onClick();
+  await h.flush();assert.throws(terminal,/App fixture node not found/);
   if(pick([true,false])){
-   tab().props.onClick();
-   await h.flush();
+   toggle().props.onClick();await h.flush();
    assert.equal(terminal().props.request,undefined);
   }
-  openLocal();
-  await h.flush();
+  h.find(node=>node.props?.['data-testid']==='unified-compute-entry').props.onClick();await h.flush();
+  h.find(node=>node.type==='./ComputeConnectionChooser').props.onSsh({kind:'ssh',id:'fixture-ssh',version:1,name:'Synthetic SSH'});await h.flush();
   const request=terminal().props.request;
-  assert.equal(request.kind,'local');
-  assert.equal(terminal().props.visible,true);
+  assert.equal(request.kind,'ssh');assert.equal(terminal().props.visible,true);
   const visits=integer(1,3);
   for(let i=0;i<visits;i++){
-   queue().props.onClick();
-   await h.flush();
-   assert.equal(terminal().props.request,request);
-   assert.equal(terminal().props.visible,false);
-   tab().props.onClick();
-   await h.flush();
-   assert.equal(terminal().props.request,request);
-   assert.equal(terminal().props.visible,true);
+   toggle().props.onClick();await h.flush();
+   assert.equal(terminal().props.request,request);assert.equal(terminal().props.visible,false);
+   toggle().props.onClick();await h.flush();
+   assert.equal(terminal().props.request,request);assert.equal(terminal().props.visible,true);
   }
   assert.equal(h.calls.filter(({method})=>method==='sharedTerminal.open').length,0);
  }finally{h.unmount();}

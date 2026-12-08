@@ -125,11 +125,11 @@ test('cfbdf798: selecting a saved ordinary chat from a workflow brings the compo
  }finally{h.unmount();}
 }));
 
-for(const planning of [false,true])test('explicit fresh selection waits for main acknowledgement and rejects late old Agent owner callbacks '+planning,async()=>{
+test('sidebar new conversation waits for main acknowledgement and rejects late old Agent owner callbacks',async()=>{
  const storage=memoryStorage(),original={...conversation('codex','original'),name:'Original workflow',taskId:'owned-task',projectId:'owned-project'},task={id:'owned-task',provider:'codex',threadId:'original',name:'Old flow',parameters:{temperature:310},artifacts:[],steps:[]};storage.setItem('studio.conversation',original.id);storage.setItem('studio.section','agent-task:owned-task');let acknowledge;const ready=new Promise(resolve=>acknowledge=resolve);
  const h=appWorkerHarness({storage,override:(method,data,standard)=>{if(method==='conversation.list')return [original];if(method==='conversation.select')return data.new?ready:original;if(method==='task.list')return [task];return standard(method,data);}});await h.flush();const props=()=>h.find(n=>n.type==='./Agent').props,old=props(),oldNonce=old.sessionSelection.nonce;
- const action=h.find(n=>n.props?.['data-testid']===(planning?'new-computation':'new-conversation')).props.onClick();await h.flush();assert.equal(props().sessionSelection.pending,true);old.onConversation(original,oldNonce);assert.equal(storage.getItem('studio.conversation'),original.id);assert(!h.calls.some(c=>c.method==='compute.connection.connect'||c.method==='task.execute'));
- acknowledge({fresh:true});await action;old.onConversation(original,oldNonce);await h.flush();assert.equal(props().sessionSelection.new,true);assert.equal(props().sessionSelection.pending,undefined);assert.equal(storage.getItem('studio.conversation'),null);old.onConversation(original,oldNonce);await h.flush();assert.equal(storage.getItem('studio.conversation'),null);assert.equal(props().planningMode,planning);assert.equal(task.parameters.temperature,310);
+ const action=h.find(n=>n.props?.['data-testid']==='new-conversation').props.onClick();await h.flush();assert.equal(props().sessionSelection.pending,true);old.onConversation(original,oldNonce);assert.equal(storage.getItem('studio.conversation'),original.id);assert(!h.calls.some(c=>c.method==='compute.connection.connect'||c.method==='task.execute'));
+ acknowledge({fresh:true});await action;old.onConversation(original,oldNonce);await h.flush();assert.equal(props().sessionSelection.new,true);assert.equal(props().sessionSelection.pending,undefined);assert.equal(storage.getItem('studio.conversation'),null);old.onConversation(original,oldNonce);await h.flush();assert.equal(storage.getItem('studio.conversation'),null);assert.equal(props().planningMode,false);assert.equal(task.parameters.temperature,310);
  h.find(n=>n.type==='button'&&n.props?.children?.[0]?.props?.children===original.name).props.onClick();await h.flush();assert.equal(props().sessionSelection.conversation.taskId,'owned-task');assert.equal(storage.getItem('studio.conversation'),original.id);h.unmount();
 });
 
@@ -138,7 +138,7 @@ test('fresh failure restores previous UI only after normal main selection acknow
  let rejectFresh,restore;const fresh=new Promise((_r,j)=>rejectFresh=j),rollback=new Promise(r=>restore=r);let selected=false;const f=freshFailureFixture((data,standard)=>{if(data.new)return fresh;if(selected)return rollback;selected=true;return standard();});await f.h.flush();const action=f.h.find(n=>n.props?.['data-testid']==='new-conversation').props.onClick();await f.h.flush();rejectFresh(Error('fresh failed'));await f.h.flush();assert.equal(f.props().sessionSelection.pending,true);assert.equal(f.h.calls.filter(c=>c.method==='conversation.select'&&c.data.id===f.original.id).length,2);restore(f.original);await action;await f.h.flush();assert.equal(f.props().sessionSelection.pending,undefined);assert.equal(f.props().sessionSelection.conversation.id,f.original.id);f.h.unmount();
 });
 test('failed fresh and failed rollback leave a non-sending retryable selection; retry waits for fresh acknowledgement',async()=>{
- let freshAttempts=0,oldAttempts=0;const f=freshFailureFixture((data,standard)=>{if(data.new){freshAttempts++;return freshAttempts===1?Promise.reject(Error('fresh failed')):{fresh:true};}oldAttempts++;return oldAttempts===1?standard():Promise.reject(Error('rollback failed'));});await f.h.flush();await f.h.find(n=>n.props?.['data-testid']==='new-computation').props.onClick();await f.h.flush();assert.equal(f.props().sessionSelection.pending,true);assert.equal(f.props().sessionSelection.error,'新对话尚未准备好，请重试。');f.props().onBusyChange(true);await f.h.flush();await f.props().onNewConversation();await f.h.flush();assert.equal(f.props().sessionSelection.new,true);assert.equal(f.props().sessionSelection.pending,undefined);assert.equal(f.props().planningMode,true);assert.equal(freshAttempts,2);assert(!f.h.calls.some(c=>c.method==='compute.connection.connect'||c.method==='task.execute'));f.h.unmount();
+ let freshAttempts=0,oldAttempts=0;const f=freshFailureFixture((data,standard)=>{if(data.new){freshAttempts++;return freshAttempts===1?Promise.reject(Error('fresh failed')):{fresh:true};}oldAttempts++;return oldAttempts===1?standard():Promise.reject(Error('rollback failed'));});await f.h.flush();await f.h.find(n=>n.props?.['data-testid']==='new-conversation').props.onClick();await f.h.flush();assert.equal(f.props().sessionSelection.pending,true);assert.equal(f.props().sessionSelection.error,'新对话尚未准备好，请重试。');f.props().onBusyChange(true);await f.h.flush();await f.props().onNewConversation();await f.h.flush();assert.equal(f.props().sessionSelection.new,true);assert.equal(f.props().sessionSelection.pending,undefined);assert.equal(f.props().planningMode,false);assert.equal(freshAttempts,2);assert(!f.h.calls.some(c=>c.method==='compute.connection.connect'||c.method==='task.execute'));f.h.unmount();
 });
 test('late fresh rejection cannot request rollback over a later user selection',async()=>{
  let rejectFresh;const fresh=new Promise((_r,j)=>rejectFresh=j),f=freshFailureFixture((data,standard)=>data.new?fresh:standard());await f.h.flush();const action=f.h.find(n=>n.props?.['data-testid']==='new-conversation').props.onClick();await f.h.flush();f.h.find(n=>n.type==='button'&&n.props?.children?.[0]?.props?.children===f.other.name).props.onClick();await f.h.flush();rejectFresh(Error('late fresh failed'));await action;await f.h.flush();assert.equal(f.props().sessionSelection.conversation.id,f.other.id);assert.equal(f.h.calls.filter(c=>c.method==='conversation.select'&&c.data.id===f.original.id).length,1);f.h.unmount();
@@ -161,7 +161,7 @@ for(const scenario of ['split','single','empty-home','hidden-agent'])test('modeb
  assert.equal(typeof agent().onCollapse, switchable?'undefined':'function');
  if(scenario==='empty-home')assert.equal(h.find(n=>n.type==='./Agent').props.hidden,false,'wide empty home retains both content and Agent');
  for(const id of ['priority-chat','priority-workflow'])assert.equal(has(id),true,'priority retained');
- h.find(n=>n.props?.['data-testid']==='navigate-home');h.find(n=>n.props?.['aria-label']==='设置');h.find(n=>n.props?.['data-testid']==='open-conversation-history');
+ h.find(n=>n.props?.['data-testid']==='navigate-home');h.find(n=>n.props?.['aria-label']==='设置');h.find(n=>n.props?.['data-testid']==='open-conversation-search');
  assert(h.text(h.find(n=>n.props?.['data-testid']==='workspace-modebar')).length>0);
  if(switchable){
   h.find(n=>n.props?.['data-testid']==='show-agent').props.onClick();await h.flush();assert.equal(agent().hidden,false);
@@ -338,7 +338,7 @@ test('reused sidebar rows keep group order, search, and the current history-dial
  const isRow=node=>node.type==='button'&&node.props?.className?.startsWith?.('conversation-item');
  const label=node=>node.props.children[0].props.children;
  const sidebar=()=>h.find(node=>node.props?.['data-testid']==='conversation-sidebar');
- const history=()=>h.find(node=>node.type==='Modal'&&node.props?.title==='历史会话');
+ const history=()=>h.find(node=>node.type==='Modal'&&node.props?.title==='搜索会话');
  const go=page=>h.find(node=>node.props?.['data-testid']==='navigate-'+page).props.onClick();
  const sidebarRows=()=>collect(sidebar(),isRow);
  try{
@@ -347,12 +347,14 @@ test('reused sidebar rows keep group order, search, and the current history-dial
   assert.deepEqual(before.map(label),expected.map(row=>row.name));
   go('runs');await h.flush();
   for(const [position,node] of sidebarRows().entries())assert.equal(node,before[position]);
-  const search=h.find(node=>node.type==='input'&&node.props?.['aria-label']==='搜索会话');
+  h.find(node=>node.props?.['data-testid']==='open-conversation-search').props.onClick();await h.flush();
+  const search=h.find(node=>node.props?.['data-testid']==='conversation-search-input');
   search.props.onChange({target:{value:'cHoOsE'}});await h.flush();
-  assert.deepEqual(sidebarRows().map(label),[alternate.name]);
+  assert.deepEqual(collect(history(),isRow).map(label),[alternate.name]);
+   assert.deepEqual(sidebarRows().map(label),expected.map(row=>row.name));
   search.props.onChange({target:{value:''}});await h.flush();
   const reused=sidebarRows().find(node=>label(node)===alternate.name);
-  h.find(node=>node.props?.['data-testid']==='open-conversation-history').props.onClick();await h.flush();
+  h.find(node=>node.props?.['data-testid']==='open-conversation-search').props.onClick();await h.flush();
   const historyRows=collect(history(),isRow);
   assert.deepEqual(historyRows.map(label),[original,alternate,orphan,archived].map(row=>row.name));
   const chosen=historyRows.find(node=>label(node)===alternate.name);

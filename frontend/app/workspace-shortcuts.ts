@@ -2,7 +2,7 @@ export const workspaceShortcuts = {
  search: {key:'k', label:'搜索与命令'},
  conversation: {key:'n', label:'新对话'},
  sidebar: {key:'b', label:'切换会话侧栏'},
- bottom: {key:'j', label:'切换底部任务与终端面板'},
+ bottom: {key:'j', label:'切换底部终端面板'},
  settings: {key:',', label:'设置'},
  help: {key:'/', label:'键盘快捷键'},
 } as const;
