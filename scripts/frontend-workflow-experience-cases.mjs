@@ -299,20 +299,64 @@ export async function frontendWorkflowExperienceCases({check,out}){
    await snapshot(page,'issue13-training-'+layout+'-'+width);
   }
  });
- await check('workflow-experience-hamiltonian-directory-lists-engines-without-creating-a-run',async page=>{
-  await selectFixtureConversation(page);
-  await page.evaluate(()=>window.renderTest('App'));
+ await check('workflow-experience-hamiltonian-directory-opens-native-drafts',async page=>{
+  await selectFixtureConversation(page,'project');
+  await page.evaluate(()=>{
+   const f=window.__test,original=window.studio.invoke;
+   window.studio.invoke=async(method,data)=>{
+    if(method==='conversation.run.prepare'){
+     f.calls.push({method,data});
+     return new Promise((_,reject)=>{f.rejectToolDraft=()=>reject(Error('Synthetic fixture permission denied'));});
+    }
+    return original(method,data);
+   };
+   return window.renderTest('App');
+  });
   const home=page.locator('nav:visible').getByTestId('navigate-home');await home.click();
   await page.getByTestId('tools-directory').getByTestId('open-tool-hamiltonian').click();
   const detail=page.locator('.tool-page');await detail.getByRole('heading',{name:'机器学习哈密顿量',exact:true}).waitFor();
-  await detail.getByText('已接入引擎',{exact:true}).click();
-  for(const [label,id] of [['数据集生成','hotham.datasets'],['模型训练','hotham.train'],['独立评估','hotham.eval'],['哈密顿量重构','hotham.export'],['能带与 DOS','hotham.diagonalize']]){
-   await detail.locator('.tool-capabilities').getByText(label,{exact:true}).waitFor();
-   await detail.getByText(id,{exact:true}).waitFor();
+  const drafts=()=>page.evaluate(()=>window.__test.calls.filter(c=>c.method==='conversation.run.prepare'));
+  const draft=page.getByTestId('tool-native-draft'),json=draft.locator('textarea');
+  for(const [label,id,input] of [['数据集生成','hotham.datasets','generate_dataset.py'],['模型训练','hotham.train','hotham-input.yaml'],['独立评估','hotham.eval','hotham-input.yaml'],['哈密顿量重构','hotham.export','hotham-input.yaml'],['能带与 DOS','hotham.diagonalize','diagonal.py']]){
+   const action=detail.getByTestId('prepare-engine-'+id);
+   assert.equal(await action.innerText(),label);await action.click();
+   const spec=JSON.parse(await json.inputValue());
+   assert.equal(spec.engine,id);assert.equal(spec.project_id,'project');assert.deepEqual(spec.inputs,{[input]:''});
+   assert.equal(await draft.getByRole('textbox',{name:'引擎',exact:true}).getAttribute('readonly'),'');
+   assert.match(await draft.innerText(),/HotHam 作业的已授权源文件路径/);
+   assert.deepEqual(await drafts(),[]);
+   if(id==='hotham.train'){
+    await json.fill(JSON.stringify({...spec,engine:'gpumd.md'}));await draft.getByRole('button',{name:'应用 JSON'}).click();
+    assert.equal(await json.getAttribute('aria-invalid'),'true');assert.equal(await draft.getByTestId('confirm-native-draft').getAttribute('aria-disabled'),'true');
+   }
+   await page.keyboard.press('Escape');await draft.waitFor({state:'detached'});
   }
-  assert.equal(await page.getByRole('dialog',{name:'高级：原生计算草稿'}).count(),0);
-  assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.execute'||c.method==='worker.request'&&c.data.method==='POST'&&c.data.target?.startsWith('/api/run/')).length),0);
-  await snapshot(page,'hamiltonian-tool');await home.click();await page.getByTestId('open-tool-training').waitFor();
+  await snapshot(page,'hamiltonian-tool');
+  await detail.getByTestId('prepare-engine-hotham.datasets').click();
+  const confirmation=draft.getByTestId('confirm-native-draft');
+  const editable={...JSON.parse(await json.inputValue()),inputs:{'generate_dataset.py':'/fixture/authorized/generate_dataset.py'}};
+  await json.fill(JSON.stringify(editable));await draft.getByRole('button',{name:'应用 JSON'}).click();
+  assert.deepEqual(await drafts(),[]);
+  await confirmation.evaluate(button=>{button.click();button.click();});
+  await page.waitForFunction(()=>!!window.__test.rejectToolDraft);
+  assert.deepEqual((await drafts()).map(({data})=>data),[{conversationId:'codex:manual-check',spec:editable}]);
+  await page.evaluate(()=>window.__test.rejectToolDraft());
+  await page.getByTestId('global-diagnostic-toast').waitFor();
+  assert.match(await page.getByTestId('global-diagnostic-toast').textContent(),/Synthetic fixture permission denied/);
+  assert.deepEqual(JSON.parse(await json.inputValue()),editable);
+  // A worker epoch change leaves the typed file input intact, but cannot issue another request.
+  await page.evaluate(()=>window.__test.events.forEach(fn=>fn({method:'studio/workerConnected'})));
+  await draft.getByText('会话或作业服务已变化，请重新打开草稿。',{exact:true}).waitFor();
+  assert.equal(await confirmation.isDisabled(),true);assert.equal((await drafts()).length,1);
+  await page.keyboard.press('Escape');await draft.waitFor({state:'detached'});
+  await home.click();await page.getByTestId('open-tool-training').click();
+  await detail.getByRole('button',{name:'打开已接入功能'}).click();
+  for(const id of ['nep.train','nep.eval','hotpp.train','hotpp.eval','hotpp.export']){
+   await page.getByTestId('prepare-engine-'+id).click();assert.equal(JSON.parse(await json.inputValue()).engine,id);
+   await page.keyboard.press('Escape');await draft.waitFor({state:'detached'});
+  }
+  assert.equal((await drafts()).length,1);
+  assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['task.create','task.execute','worker.connect'].includes(c.method)||c.method==='worker.request'&&c.data.method==='POST'&&c.data.target?.startsWith('/api/run/')).length),0);
  });
  async function setup(page){await page.evaluate(async()=>{window.workflowFixtures=await import('/tests/fixtures/frontend-workflow-experience.mjs');window.workflowEvents=[];window.workflowErrors=[];document.getElementById('root').style.cssText='padding:24px;max-width:1000px;margin:auto;background:var(--bg);color:var(--text)';});}
  async function plan(page){await setup(page);await page.evaluate(async()=>{

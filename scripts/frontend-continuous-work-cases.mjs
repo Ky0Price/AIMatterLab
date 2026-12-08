@@ -163,7 +163,9 @@ export async function frontendContinuousWorkCases({check,out}){
  await check('continuous-work-current-wording-app-advanced-inputs-are-advisory',async page=>{
   await page.evaluate(()=>{const f=window.__test,original=window.studio.invoke;f.conversation={id:'codex:wording',provider:'codex',threadId:'wording',name:'Wording review',projectId:'project',taskId:null};localStorage.setItem('studio.conversation',f.conversation.id);window.studio.invoke=async(method,data)=>method==='conversation.list'?[f.conversation]:method==='worker.status'?{status:'connected',checkedAt:1}:method==='worker.request'&&['/api/runs','/api/cluster-runs'].includes(data.target)?[]:original(method,data);return window.renderTest('App');});
   await page.getByTestId('navigate-home').filter({visible:true}).click();await page.locator('.recent-runs').waitFor();assert.match(await page.locator('.recent-runs').innerText(),/尚无运行记录|尚未读取运行记录/);
-  await page.locator('.home-disclosure>summary').filter({hasText:'记录统计与高级入口'}).click();const advanced=page.getByRole('button',{name:'高级：原生计算草稿',exact:true});await advanced.waitFor();assert.equal(await advanced.isEnabled(),true);await advanced.click();
+  await page.getByTestId('open-tool-md').click();
+   await page.getByText('直接准备引擎输入（高级）',{exact:true}).click();
+   await page.getByTestId('prepare-engine-gpumd.md').click();
   await page.getByRole('button',{name:'创建输入快照与草稿',exact:true}).waitFor();const modal=page.getByRole('dialog');assert.match(await modal.innerText(),/检查结果单独记录，可在授权范围内提交/);assert.doesNotMatch(await modal.innerText(),/验证通过后才能提交|复核后才能提交/);assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='task.execute'||c.method==='worker.request'&&c.data?.method==='POST').length),0);
  });
  for(const language of ['zh-CN','en'])await check('continuous-work-current-wording-pygas-stale-checks-'+language,async page=>{

@@ -1,5 +1,9 @@
 export const workflowEnglish: Readonly<Record<string, string>> = {
   "模块步骤与参数": "Module steps and parameters",
+  "请先打开此草稿所属的会话。": "Open the conversation that owns this draft first.",
+  "不能在草稿中更改所选引擎、会话项目或请求标识。": "The selected engine, conversation project, and request ID cannot be changed in this draft.",
+  "仅创建输入快照与草稿，不会提交作业。": "This creates only an input snapshot and draft. It does not submit a job.",
+  "检查结果单独记录，可在授权范围内提交。": "Checks are recorded separately; submission is available within your authorization.",
   "步骤条件与说明": "Step conditions and notes",
   "可选步骤": "Optional step",
   "二级参数": "Secondary parameters",

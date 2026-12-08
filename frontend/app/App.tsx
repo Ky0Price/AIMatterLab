@@ -7,7 +7,8 @@ import {useManagedResources} from '../features/compute/useManagedResources';
 import CodexEnvImportDialog from '../features/conversations/CodexEnvImportDialog';
 import GuideSpotlight from '../features/onboarding/GuideSpotlight';
 import SetupLesson,{type SetupLessonLocation} from '../features/onboarding/SetupLesson';
-import type {StudioResponse} from '../../contracts/dto/ipc';
+import type {StudioRequest,StudioResponse} from '../../contracts/dto/ipc';
+import {engines} from '../ui/presentation/engines';
 import type {SetupGuideInfo,SetupPage,SetupProgress,SetupProgressRequest} from '../../contracts/dto/setup-guide';
 import type {ModelReply,SetupPreferences,SetupVisit} from '../features/onboarding/SetupAssistant';
 import {CircleHelp,FileCode2} from 'lucide-react';
@@ -144,6 +145,23 @@ const ResourceToolSetup=lazyPanel("ResourceToolSetup",()=>import("../features/to
 const sections=[['home','工作区',Home],['extensions','第三方工具包',BookOpen],['relations','工具关系图',GitBranch],['runs','运行记录',Activity],['bias','Bias 实验室',FlaskConical],['training','模型与训练',GraduationCap],['assets','数据资产',Database],['compute-resources','计算资源',Server],['environments','计算环境',Server],['deployment','部署与执行',Play],['ssh','SSH 集群',Terminal],['skills','技能库',BookOpen]] as const;
 const mainDestinations=[['home','工作区',Home],['runs','运行记录',Clock],['compute-resources','计算资源',Server]] as const;
 const compactRailWidth=64;
+const trainingDraftEngines={nep:['nep.train','nep.eval'],hotpp:['hotpp.train','hotpp.eval','hotpp.export']} as const;
+type NativeDraftSpec=StudioRequest<'conversation.run.prepare'>['spec'];
+type NativeDraftOwner={conversationId:string;threadId:string;taskId?:string|null;projectId?:string|null;epoch:number;sequence:number;section:string;engine:string;key:string};
+function toolDraftInputs(engine:string):Record<string,string>{
+ switch(engine){
+  case 'hotham.datasets':return {'generate_dataset.py':''};
+  case 'hotham.diagonalize':return {'diagonal.py':''};
+  case 'hotham.train':case 'hotham.eval':case 'hotham.export':return {'hotham-input.yaml':''};
+  case 'gpumd.md':case 'gpumd.neb':case 'gpumd.sampling':return {'run.in':'','model.xyz':''};
+  case 'pydyn.md':case 'pydyn.sampling':return {'run.py':''};
+  case 'nep.eval':return {'nep.in':'','train.xyz':'','nep.txt':''};
+  case 'nep.train':return {'nep.in':'','train.xyz':'','test.xyz':''};
+  case 'hotpp.train':return {'input.yaml':''};
+  case 'pygas.build':return {'build_bias.py':''};
+  default:return {};
+ }
+}
 const initialSettings:Settings={distribution:'Ubuntu',workerRoot:'~/.local/state/gpu-sampling-studio',workerPort:8767,codexPath:'codex',cwd:'',skillRoots:[],theme:'dark'};
 function isSshResource(value:ComputeResourceState|null|undefined):value is ComputeResourceState{return value?.kind==='ssh-terminal'||value?.kind==='ssh-connection';}
 function isActiveSshResource(value:ComputeResourceState|null|undefined):boolean{return isSshResource(value)&&value.status==='selected'&&value.alive===true;}
@@ -302,6 +320,8 @@ export function App(){
  const [conversationApproval,setConversationApproval]=useState<{owner:string;value:ApprovalPatch}|null>(null);
  const pendingApproval=useRef<{owner:string;value:ApprovalPatch;conversationId?:string}|null>(null);
  const [modal,setModal]=useState(''),[error,setError]=useState<UiDiagnostic|null>(null),[command,setCommand]=useState(false),[busy,setBusy]=useState(false);
+ const nativeDraftOwner=useRef<NativeDraftOwner|null>(null),nativeDraftFlight=useRef<NativeDraftOwner|null>(null);
+ const [runDraft,setRunDraft]=useState<NativeDraftSpec>(),[runJson,setRunJson]=useState(''),[runJsonError,setRunJsonError]=useState(''),[nativeDraftSaving,setNativeDraftSaving]=useState(false);
  const shortcutHandler=useRef<(event:KeyboardEvent)=>void>(()=>{});
  const [editor,setEditor]=useState({name:'workflow.py',source:'# 打开输入文件，或在 Bias 实验室生成可检查的构建源码。\n',id:'',path:''});
  const [environmentDraft,setEnvironmentDraft]=useState('');
@@ -843,6 +863,57 @@ export function App(){
   }catch(error){if(mounted.current&&workerHydrationEpoch.current===epoch)operationFailed('environment.save-json',error);}
   finally{if(mounted.current)setBusy(false);}
  }
+ const nativeDraftSelectionPending=!!sessionSelection?.pending||freshSelectionPending.current||!!deploymentOpening.current;
+ const nativeDraftReady=worker&&!workerRestoring&&!disconnected&&!nativeDraftSelectionPending;
+ const nativeDraftUnavailable=!nativeDraftReady?t('作业服务未连接'):!selectedConversationRef.current?.threadId?t('请先打开此草稿所属的会话。'):undefined;
+ const liveNativeDraftReady=useRef(nativeDraftReady);liveNativeDraftReady.current=nativeDraftReady;
+ function nativeDraftIsCurrent(owner:NativeDraftOwner){
+  const conversation=selectedConversationRef.current;
+  return mounted.current&&nativeDraftOwner.current===owner&&liveNativeDraftReady.current&&workerReady.current&&
+   !freshSelectionPending.current&&owner.conversationId===conversation?.id&&owner.threadId===conversation.threadId&&
+   owner.taskId===conversation.taskId&&owner.projectId===conversation.projectId&&owner.sequence===conversationSelectionSeq.current&&
+   owner.epoch===workerHydrationEpoch.current&&owner.section===sectionRef.current;
+ }
+ function openToolDraft(engine:string){
+  const chat=selectedConversationRef.current,origin=sectionRef.current;
+  // No fallback engine, navigation shortcut, or implicit conversation/task creation.
+  const allowed=origin==='training'?Object.values(trainingDraftEngines).some(ids=>ids.some(id=>id===engine)):
+   origin.startsWith('tool:')&&tools.some(tool=>tool.id===origin.slice(5)&&tool.engines.includes(engine));
+  if(!allowed||!chat?.threadId||nativeDraftUnavailable||!workerReady.current||nativeDraftFlight.current)return;
+  const key=crypto.randomUUID(),allowedProject=chat.projectId?projects.find(row=>row.id===chat.projectId):undefined;
+  nativeDraftOwner.current={conversationId:chat.id,threadId:chat.threadId,taskId:chat.taskId,projectId:chat.projectId,
+   epoch:workerHydrationEpoch.current,sequence:conversationSelectionSeq.current,section:origin,engine,key};
+  const draft:NativeDraftSpec={name:engines.find(row=>row[0]===engine)?.[1]||engine,engine,
+   ...chat.projectId?{project_id:chat.projectId}:{},environment_id:allowedProject?.policy.environments[0]||environments[0]?.id||'',
+   gpu:allowedProject?.policy.gpus[0]??0,max_seconds:Math.min(3600,allowedProject?.policy.max_seconds??3600),
+   idempotency_key:key,inputs:toolDraftInputs(engine),parameters:{}};
+  setRunDraft(draft);setRunJson(JSON.stringify(draft,null,2));setRunJsonError('');setModal('run');
+ }
+ function closeToolDraft(){if(!nativeDraftFlight.current){nativeDraftOwner.current=null;setModal('');}}
+ const runDirty=modal==='run'&&runDraft!==undefined&&runJson!==JSON.stringify(runDraft,null,2);
+ function updateRunDraft(draft:NativeDraftSpec){setRunDraft(draft);setRunJson(JSON.stringify(draft,null,2));setRunJsonError('');}
+ function applyRunJson(){
+  const owner=nativeDraftOwner.current;
+  if(!owner||!nativeDraftIsCurrent(owner)||nativeDraftFlight.current)return;
+  let value:NativeDraftSpec;
+  try{value=JSON.parse(runJson);}catch{setRunJsonError('JSON 语法有误。');return;}
+  if(!value||typeof value!=='object'||Array.isArray(value)){setRunJsonError('请填写 JSON 对象。');return;}
+  if(value.engine!==owner.engine||(value.project_id||null)!==(owner.projectId||null)||value.idempotency_key!==owner.key){
+   setRunJsonError('不能在草稿中更改所选引擎、会话项目或请求标识。');return;
+  }
+  updateRunDraft(value);
+ }
+ async function prepareNativeDraft(){
+  const owner=nativeDraftOwner.current;
+  if(!owner||!runDraft||runDirty||!nativeDraftIsCurrent(owner)||nativeDraftFlight.current)return;
+  nativeDraftFlight.current=owner;setNativeDraftSaving(true);
+  try{
+   const run=await invoke<Run>('conversation.run.prepare',{conversationId:owner.conversationId,spec:runDraft} satisfies StudioRequest<'conversation.run.prepare'>);
+   if(nativeDraftIsCurrent(owner)){nativeDraftOwner.current=null;setModal('');void openTask(run.id,'run.create-native-draft' as OperationId);}
+  }catch(error){if(nativeDraftIsCurrent(owner))operationFailed('run.create-native-draft' as OperationId,error);}
+  finally{if(nativeDraftFlight.current===owner){nativeDraftFlight.current=null;if(mounted.current)setNativeDraftSaving(false);}}
+ }
+ const nativeDraftStale=modal==='run'&&(!nativeDraftOwner.current||!nativeDraftIsCurrent(nativeDraftOwner.current));
  async function confirmReplace(replacing=false){
   if(!editorDirtyRef.current)return true;
   const snapshot=editorLatest.current,sequence=openSeq.current,previousSection=sectionRef.current;
@@ -2088,7 +2159,7 @@ export function App(){
      {section.startsWith('workflow:')&&tasks.some(k=>k.id===section.slice(9))&&<WorkflowPage key={section} taskId={section.slice(9)} onSaved={(plan,options)=>{setPlans(old=>[plan,...old.filter(p=>p.id!==plan.id)]);if(options.navigate)setSection(current=>current==='workflow:'+plan.taskId?'plan:'+plan.id:current);}} onAgent={askAgent} onTool={id=>setSection('tool:'+id)} onError={onError}/>}
      {section.startsWith('plan:')&&plans.find(p=>p.id===section.slice(5))&&tasks.some(k=>k.id===plans.find(p=>p.id===section.slice(5))!.taskId)&&<WorkflowPage key={section} taskId={plans.find(p=>p.id===section.slice(5))!.taskId} initial={plans.find(p=>p.id===section.slice(5))} onSaved={plan=>setPlans(old=>[plan,...old.filter(p=>p.id!==plan.id)])} onAgent={askAgent} onTool={id=>setSection('tool:'+id)} onError={onError}/>}
      {section==='relations'&&<div className="page"><div className="page-heading"><div><h1>{t('工具关系图')}</h1></div></div><Relations onTask={openWorkflow} onTool={id=>setSection('tool:'+id)}/></div>}
-     {section.startsWith('tool:')&&tools.some(k=>k.id===section.slice(5))&&<ToolPage id={section.slice(5)} pinned={pinnedToolIds.includes(section.slice(5))} onTogglePin={togglePinnedTool} onTask={openWorkflow} onNavigate={id=>void go(id)}/>}
+     {section.startsWith('tool:')&&tools.some(k=>k.id===section.slice(5))&&<ToolPage id={section.slice(5)} pinned={pinnedToolIds.includes(section.slice(5))} onTogglePin={togglePinnedTool} onTask={openWorkflow} onNavigate={id=>void go(id)} onPrepare={openToolDraft} prepareUnavailable={nativeDraftUnavailable}/>}
 
      {openRunRecord&&(selectedRecords&&!recordsExecutionAllowed
       ?<RunDetail conversationLink={id=>jobConversationLink('local',id)} sourceScope={JSON.stringify(['worker-source',recordService.sourceId,recordService.generation])} readOnly readRun={readManagedRun} connected={runSourceReady} viewActive={workspacePanelVisible} key={JSON.stringify([selectedRecords.key,recordService.sourceId,recordService.generation,section])} run={openRunRecord} onRefresh={()=>refreshSelectedRecords()} onError={onError}/>
@@ -2159,6 +2230,10 @@ export function App(){
      {section==='bias'&&<div className="page"><div className="page-heading"><h1>{tr('Bias 实验室')}</h1></div>{(()=>{const current=agentTasks.find(task=>task.id===selectedConversationRef.current?.taskId);return current?<><button className="button" onClick={()=>setSection('agent-task:'+current.id)}>{tr('返回当前计算流程')}</button><PygasTaskComposer key={current.id+':'+(current.composition?.graphPath||'auto')} task={current} worker={worker} language={settings.language||'zh-CN'} onSaved={()=>refresh()} onError={onError} onDiscussion={askAgent} customCvInvoke={customCvInvoke} customProvider={agentProvider} onCustomDiscussion={request=>void discussCustomCv(request)} importAsset={importCompositionAsset}/></>:<div className="button-row"><button className="button primary" onClick={()=>{setAgentVisible(true);setPlanningMode(true);askAgent(tr('请基于我的实际体系准备 pyGAS CV/Bias 组合流程，使用已登记类库，展示参数供审阅；不构建、不运行。'));}}>{tr('生成计算流程')}</button></div>;})()}</div>}
      {section==='training'&&<div className="page training-page">
       <div className="page-heading"><h1>{tr('模型与训练')}</h1></div>
+       <div className="model-grid">{Object.entries(trainingDraftEngines).map(([id,engineIds])=><section className="card" key={id}>
+        <h2>{id==='nep'?'NEP':'HotPP'}</h2>
+        <div className="button-row">{engineIds.map(engine=><Button key={engine} data-testid={'prepare-engine-'+engine} disabled={!!nativeDraftUnavailable} disabledReason={nativeDraftUnavailable} onClick={()=>openToolDraft(engine)}>{t(engine.endsWith('.train')?'训练':engine.endsWith('.eval')?'独立测试':'导出')}</Button>)}</div>
+       </section>)}</div>
        <p className="muted">{t('如需准备训练、评估或导出，请在对话中向助手说明数据、模型和目标。')}</p>
       <RunTable items={trainingRuns} selected={selected} canOpen={canOpenRecord('local')} onOpen={run=>void openJob({key:'local:'+run.id,location:'local',run})}/>
      </div>}
@@ -2287,6 +2362,27 @@ export function App(){
    <Button variant="primary" loading={busy} disabledReason={t('处理中…')} onClick={()=>void saveEnvironment()}>{tr("保存环境")}</Button>
   </Modal>}
   {modal==='custom-fsm'&&customNode&&<CustomFsmSurface node={customNode} onClose={closeCustomFsm} onBack={customFsmTrail.length>1?()=>setCustomFsmTrail(previous=>previous.slice(0,-1)):undefined}>{fsmEdgesFrom(customNode.id)}</CustomFsmSurface>}
+  {modal==='run'&&runDraft&&<Modal title={tr('高级：原生计算草稿')} wide closeDisabled={nativeDraftSaving} onClose={closeToolDraft}>
+   <div data-testid="tool-native-draft">
+    {nativeDraftStale&&<Notice compact severity="warning">{t('会话或作业服务已变化，请重新打开草稿。')}</Notice>}
+    <div className="form-row">
+     <label>{tr('计算名称')}<input disabled={runDirty||nativeDraftSaving||nativeDraftStale} value={runDraft.name||''} onChange={e=>updateRunDraft({...runDraft,name:e.target.value})}/></label>
+     <label>{tr('引擎')}<input readOnly value={runDraft.engine}/></label>
+    </div>
+    <div className="form-row">
+     <label>{tr('计算环境')}<select disabled={runDirty||nativeDraftSaving||nativeDraftStale} value={runDraft.environment_id||''} onChange={e=>updateRunDraft({...runDraft,environment_id:e.target.value})}><option value="">{tr('选择环境')}</option>{environments.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+     <label>{t('GPU 编号')}<input disabled={runDirty||nativeDraftSaving||nativeDraftStale} type="number" min={0} value={runDraft.gpu??''} onChange={e=>updateRunDraft({...runDraft,gpu:Number(e.target.value)})}/></label>
+     <label>{tr('时长上限 · s')}<input disabled={runDirty||nativeDraftSaving||nativeDraftStale} type="number" min={1} value={runDraft.max_seconds??''} onChange={e=>updateRunDraft({...runDraft,max_seconds:Number(e.target.value)})}/></label>
+    </div>
+    <Field label={tr('完整任务描述 · inputs 是运行目录文件名 → 已授权源文件路径')} error={runJsonError&&t(runJsonError)}>
+     {props=><textarea {...props} className="json-input" disabled={nativeDraftSaving} value={runJson} onChange={e=>{setRunJson(e.target.value);setRunJsonError('');}}/>}
+    </Field>
+    {runDirty&&<div className="button-row"><Button variant="primary" disabled={nativeDraftStale||nativeDraftSaving} onClick={applyRunJson}>{tr('应用 JSON')}</Button><span className="muted">{tr('存在未应用的 JSON 修改')}</span></div>}
+    {runDraft.engine.startsWith('hotham.')&&<p className="muted">{tr('在 inputs 中填写本次 HotHam 作业的已授权源文件路径，包括脚本或配置引用的数据文件。')}</p>}
+    <p className="muted">{tr('仅创建输入快照与草稿，不会提交作业。')}{' '}{tr('检查结果单独记录，可在授权范围内提交。')}</p>
+    <Button data-testid="confirm-native-draft" variant={runDirty?'secondary':'primary'} loading={nativeDraftSaving} disabled={nativeDraftStale||runDirty} disabledReason={runDirty?t('存在未应用的 JSON 修改'):undefined} onClick={()=>void prepareNativeDraft()}>{tr('创建输入快照与草稿')}</Button>
+   </div>
+  </Modal>}
   {modal==='custom-fsm-upgrade'&&fsmUpgradePending&&<Modal title={t('软件前端已更新，自定义前端修改需重新加载。')} onClose={()=>setModal('')}>
    <div data-testid="custom-fsm-upgrade">
     <p>{t('已保留你的自定义按钮、节点和连线。你可以核对变化并确认当前版本。')}</p>

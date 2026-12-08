@@ -77,10 +77,11 @@ export async function frontendCompletionCases({check, connectWorker, out}) {
   await check('experience-completion-json-field-and-single-primary', async page => {
     await selectFixtureConversation(page);
     await page.evaluate(() => window.renderTest('App'));
-    await connectWorker(page);
     await page.waitForFunction(() => window.__test.calls.some(call => call.data?.target === '/api/projects'));
-    await page.locator('.home-disclosure > summary').filter({hasText:'记录统计与高级入口'}).click();
-    await page.getByRole('button',{name:'高级：原生计算草稿',exact:true}).click();
+    await page.getByTestId('navigate-home').filter({visible:true}).click();
+    await page.getByTestId('open-tool-md').click();
+    await page.getByText('直接准备引擎输入（高级）',{exact:true}).click();
+    await page.getByTestId('prepare-engine-gpumd.md').click();
     const draft = page.getByRole('dialog',{name:'高级：原生计算草稿'});
     const json = draft.getByRole('textbox',{name:'完整任务描述 · inputs 是运行目录文件名 → 已授权源文件路径'});
     const valid = await json.inputValue();
@@ -100,7 +101,7 @@ export async function frontendCompletionCases({check, connectWorker, out}) {
     assert.equal(await draft.getByRole('textbox',{name:'计算名称',exact:true}).inputValue(),'Edited native draft');
     assert.equal(await primary().innerText(),'创建输入快照与草稿');
     assert.equal(await json.getAttribute('aria-invalid'),null);
-    assert.equal(await page.evaluate(() => window.__test.calls.some(call => call.data?.target === '/api/runs/prepare')),false);
+    assert.equal(await page.evaluate(() => window.__test.calls.some(call => call.method==='conversation.run.prepare'||call.data?.target === '/api/runs/prepare')),false);
   });
 
   await check('experience-completion-environment-json-and-save-receipt', async page => {
