@@ -87,10 +87,63 @@ test('changed parent executable/repository facts trigger one scoped reread witho
  h.update({environments:h.props.environments.map(environment=>({...environment,executables:{...environment.executables,python:'/fixture/updated'},repositories:{pydyn:'/fixture/versioned-source'}}))});await h.flush();assert.equal(reads(h).length,2);assert(reads(h).every(call=>call.data.taskId===h.props.task.id));assert.deepEqual(h.props.task.deployment.config,before);assert.deepEqual(writes(h),[]);h.unmount();
 });
 
+test('retired WSL deployments display their original record without touching any worker',async()=>{
+ for(const kind of ['wsl',undefined]){
+  const initial=deploymentFixture('retired-workflow');
+  initial.task.deployment.workerBinding={kind,distribution:'Fixture Ubuntu',root:'/fixture/retired',port:8767};
+  initial.task.artifacts.push({id:'older-local-job',kind:'run'});
+  const recovery=[];
+  const h=deploymentHarness({initial,properties:{worker:false,onAutomaticRestore:()=>recovery.push('restore'),onReconnect:()=>recovery.push('connect'),onReviewWorkerUpdate:()=>recovery.push('update')}});
+  try{
+   await h.flush();
+   h.update({worker:true}); // A different connected service cannot take ownership of this record.
+   await h.flush();
+   assert.match(h.text(state(h)),/本地 WSL 作业服务已移除/);
+   const history=h.text(h.find(node=>node.props?.['data-testid']==='deployment-historical-run'));
+   assert.match(history,/run-retired-workflow/);
+   assert.match(history,/older-local-job/);
+   assert.equal(h.find(node=>node.type==='fieldset').props.disabled,true);
+   assert.throws(()=>h.find(node=>node.type==='select'&&node.props?.['aria-label']==='本地算力用途'),/not found/);
+   assert.doesNotMatch(h.text(state(h)),/恢复此流程的连接|重新读取/);
+   for(const id of ['save-deployment','prepare-deployment','reconcile-deployment-run','execute-deployment']){
+    const button=h.find(node=>node.props?.['data-testid']===id);
+    assert.equal(button.props.disabled,true);
+    await button.props.onClick(); // Even a direct invocation must not dispatch.
+   }
+   await h.flush();
+   assert.deepEqual(recovery,[]);
+   assert.deepEqual(h.calls,[]);
+   assert.deepEqual(h.servers.get(initial.task.id),initial.task);
+  }finally{h.unmount();}
+ }
+});
+
 test('one passive restoration attempt remains separate from an explicit reconnect and catalog recovery',async()=>{
  let automatic=0,explicit=0;const h=deploymentHarness({properties:{worker:false,restoring:true,onAutomaticRestore:()=>{automatic++;},onReconnect:()=>{explicit++;}}});await h.flush();assert.equal(automatic,0);
  h.update({restoring:false});await h.flush();h.update({restoring:true});await h.flush();h.update({restoring:false});await h.flush();assert.equal(automatic,1);assert.equal(explicit,0);assert.equal(reads(h).length,0);
  h.find(node=>node.type==='button'&&h.text(node)==='恢复此流程的连接').props.onClick();await h.flush();assert.equal(explicit,1);assert.equal(reads(h).length,0,'A callback alone does not assert worker readiness');h.update({worker:true});await h.flush();assert.equal(reads(h).length,1);assert(choices(h).includes('Research environment A'));assert.deepEqual(writes(h),[]);h.unmount();
+});
+
+test('unbound and PR19 project drafts keep the SSH server and cluster choices',async()=>{
+ for(const projectDraft of [false,true]){
+  const initial=deploymentFixture('ssh-draft');
+  delete initial.task.deployment;
+  initial.task.artifacts=[];
+  if(projectDraft){initial.task.projectId='project';initial.task.authoring={projectId:'project'};}
+  const restored=[];
+  const h=deploymentHarness({initial,properties:{worker:false,onAutomaticRestore:()=>restored.push(initial.task.id)}});
+  try{
+   await h.flush();
+   assert.deepEqual(restored,[initial.task.id]);
+   h.update({worker:true});await h.flush();
+   const location=h.find(node=>node.type==='select'&&node.props?.['aria-label']==='计算位置');
+   assert.match(h.text(location),/SSH 集群/);
+   assert.match(h.text(location),/当前 SSH 服务器/);
+   assert.doesNotMatch(h.text(location),/WSL/);
+   assert.deepEqual(reads(h).map(call=>call.data.taskId),[initial.task.id]);
+   assert.deepEqual(writes(h),[]);
+  }finally{h.unmount();}
+ }
 });
 
 test('explicit reconnect waits for its acknowledgement before refreshing the actual catalog and prevents duplicate clicks',async()=>{
