@@ -22,6 +22,6 @@
     "sampling": "fixture_required",
     "neb": "fixture_required"
   },
-  "distribution_status": "local_source_prepared",
-  "distribution_scope": "AIMatterLab 0.3.7 source target prepared on local main. This metadata does not attest to a published tag, signed Windows x64 assets or online installation; verify availability on GitHub. See docs/releases/aimatterlab-0.3.7.md for validation scope."
+  "distribution_status": "verify_github_release",
+  "distribution_scope": "Verify the v0.3.7 tag, Windows x64 artifacts and checksums at https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.7. This source manifest alone is not proof of a signed distribution or a successful installation. See docs/releases/aimatterlab-0.3.7.md for the tested scope."
 }

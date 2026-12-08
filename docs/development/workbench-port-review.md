@@ -64,9 +64,9 @@ git merge-base --is-ancestor de286169 port-workbench-frontend    # 应为 0
 git merge-base --is-ancestor da1a6b37 port-workbench-frontend    # 应为 1：没有整并旧线
 ```
 
-## 留给所有者的两项规范决定
+## 所有者认可合并后的两项规范同步
 
-本次没有额外改写已采纳的[软件规范](../software-specification.md)或[开发规范](README.md)；指定自治分支原先自带的文字仍随快照保留。建议所有者批准后单独修订：
+初次交付保留了原规范，并提出以下两项取舍。2026-12-08，所有者认可本轮合并并指示按 0.3.7 发布；本版将两项已接受的桌面行为同步到[软件规范](../software-specification.md)，不扩大科学执行授权：
 
-1. [计算资源](../software-specification.md#计算资源)仍描述 Windows 桌面直接管理本地 WSL/原生计算。本分支依本次明确指令退役**桌面本地计算入口**，保留 SSH 的 WSL 客户端、服务端直接执行和历史身份。建议把桌面现行能力与可选/历史运行时分开写。
-2. [用户在工作台看见什么](../software-specification.md#用户在工作台看见什么)仍要求首页「新建计算任务」。本分支采用「新对话 → 生成计算流程」，具体工具可准备其自身输入，但没有全局建计算按钮。建议用此路径替代原条款。
+1. [计算资源](../software-specification.md#计算资源)区分退役的桌面本地计算入口、仍可选用的 WSL OpenSSH 客户端、SSH 作业服务所在机器的直接执行及其历史作业身份。
+2. [用户在工作台看见什么](../software-specification.md#用户在工作台看见什么)采用「新对话 → 生成计算流程」。具体工具可准备自身输入；没有全局新建计算按钮，创建草稿不是提交。

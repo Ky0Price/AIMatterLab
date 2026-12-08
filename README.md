@@ -12,14 +12,14 @@ HotHam 的交付入口为 `aimlab-tools/SKILL.md`。安装与文档测试已有�
 
 ## 启动
 
-- **0.3.7 源码：**本地 `main` 准备的候选版可从已核对的提交启动；在线源码安装须等 `v0.3.7` 标签发布。可让本机 Agent 按[单 prompt 安装说明](docs/one-prompt-install.md)核对提交、依赖锁和选定的 SSH 环境。
-- **Windows 安装包：**签名附件是否可用以 [GitHub Releases](https://github.com/tensor4627/AIMatterLab/releases) 为准，源码就绪不等于附件已签发。若 0.3.7 尚未发布，需要正式安装包时可选 [0.3.6 Windows 分发](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.6)，并按该版本的说明使用。
+- **0.3.7 源码：**在线安装以 `v0.3.7` 标签指向的提交为准；验收候选源码时使用已核对的完整提交。可让本机 Agent 按[单 prompt 安装说明](docs/one-prompt-install.md)核对提交、依赖锁和选定的 SSH 环境。
+- **Windows 安装包：**在 [0.3.7 GitHub Release](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.7) 选择 x64 安装器或便携 ZIP，并核对发布页上的摘要。请勿把本地源码构建当作已签发的安装包。
 
 使用 Windows 安装包时，首次安装选择一个可写目录，升级选择原工作区。完成后可从桌面快捷方式或工作区根目录的 `AIMatterLab.exe` 启动。源码放在 `sources/`，用户缓存和技能默认放在 `user-cache/`。[项目提示词和用户技能](docs/project-skill-workspace.md)
 
 Windows 工作区版可以在设置右侧点“检查更新”。发现正式新版后，点击高亮的“更新”即可下载并重启。从 0.2.1 起，源码版默认先查 GitHub，备用源为南大 GitLab。私有发行页使用更新面板中的“私有仓库访问”。[分发与升级说明](docs/releases/aimatterlab-0.1.16.md)
 
-1. 普通对话无需连接作业服务。使用集群时，点侧栏「连接计算资源」右侧的插头，选择已保存的 SSH 连接或手动添加连接。
+1. 普通对话无需连接作业服务。使用集群时，点侧栏「计算资源」旁的插头（「连接计算资源」），选择已保存的 SSH 连接或手动添加连接。
 2. 在「工作区 → 算力与管理 → 计算环境」登记 Linux 绝对路径的 Python、GPUMD、NEP、HotPP 等可执行文件及源码目录，点击探测。Python 必须指向对应虚拟环境的 **bin/python**；保留符号链接路径。
 3. 普通会话可按名称租用已认证的托管 SSH，查询队列或配置环境。在原会话中可查询科学工具状态、准备并确认最小测试，或提交明确委托的独立作业。工作区内可以读写和执行，区外默认只读。需要额外权限时在原会话申请，作业使用所选资源的实际限额。
 4. Agent 顶部选择 Codex / Kimi / Qwen / DeepSeek，点击「账号与 API」；登录后连接并检查模型目录，再描述目标。Qwen 使用百炼或 Coding Plan 密钥。
