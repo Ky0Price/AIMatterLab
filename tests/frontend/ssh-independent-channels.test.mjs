@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sshUiHarness} from '../helpers/ssh-ui-hooks.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
+import {managedTerminalKey} from '../../frontend/features/terminal/terminal-tabs.mjs';
 const file=new URL('../../frontend/features/terminal/SshConnectionPanel.tsx',import.meta.url);
 const connection={schemaVersion:2,connectionId:'connection',profileId:'profile',profileVersion:1,status:'authenticated',authentication:'verified',capabilities:{multiplex:true},terminalSessionIds:['shell'],serviceIds:['service'],revision:1};
 const shell={sessionId:'shell',connectionId:'connection',name:'Independent shell',owner:'human',ownerEpoch:2,alive:true,resource:{kind:'ssh-connection',connectionId:'connection'}};
 const service={schemaVersion:2,connectionId:'connection',serviceId:'service',attemptId:'attempt',status:'connected',workflowReady:true,operator:'human'};
 const published={resourceId:'ssh:profile',kind:'ssh',name:'Fixture',connectionId:'connection',profileId:'profile',profileVersion:1,serviceReady:true};
-const channel=h=>h.find(n=>n.type?.name==='ChannelTerminal');
+const channel=h=>h.find(n=>n.type?.name==='ChannelTerminal'&&n.props.visible);
+const dock=h=>h.find(n=>n.type==='TerminalTabs').props;
+const selectShell=(h,id)=>{dock(h).onSelect(managedTerminalKey(connection.connectionId,'shell',id));h.render();};
 const managedCalls=h=>h.calls.filter(c=>c.method==='compute.managed.publish');
 const legacyCalls=h=>h.calls.filter(c=>['compute.resource.activate','sharedTerminal.owner','compute.sshService.owner','compute.sshService.connect','agent.rpc'].includes(c.method));
 const snapshot=resource=>({resources:[resource],conversations:[],sources:[]});
@@ -260,6 +263,29 @@ test('reopening an ordinary pending view observes its original request before co
  }finally{h.unmount();}
 });
 
+test('an existing login tab observes only its original request until the user continues',async()=>{
+ const pending={...connection,status:'authenticating',authentication:'pending',loginRequestId:'original-request',terminalSessionIds:[],serviceIds:[]};
+ let current=pending;
+ const h=await selected({props:{request:{nonce:'tab',profileId:pending.profileId,version:pending.profileVersion,connectionId:pending.connectionId,exact:true,tabSession:true}},override:(method,data)=>{
+  if(method==='compute.sshConnection.list')return {connections:[current]};
+  if(method==='compute.sshConnection.loginStatus')return {connection:pending,login:{status:'waiting_authentication'}};
+  if(method==='compute.sshConnection.completeLogin'){
+   assert.equal(data.requestId,pending.loginRequestId);
+   current={...connection,loginRequestId:pending.loginRequestId,revision:2};
+   return {connection:current,shell,login:{status:'complete'}};
+  }
+ }});
+ try{
+  await h.tick(700);await h.tick(700);
+  assert.equal(channel(h).props.shell,undefined);
+  assert(!h.calls.some(call=>['compute.sshConnection.open','compute.sshConnection.completeLogin','compute.sshConnection.openShell'].includes(call.method)));
+  assert.equal(h.id('ssh-login-continue').props.disabled,false);
+  h.click('ssh-login-continue');await h.flush();
+  assert.equal(channel(h).props.shell.sessionId,shell.sessionId);
+  assert.equal(h.calls.filter(call=>call.method==='compute.sshConnection.completeLogin').length,1);
+ }finally{h.unmount();}
+});
+
 test('an expired ordinary connection hint does not open another login when the same saved version has one live connection',async()=>{
  const h=await selected({props:{request:{nonce:'ordinary-view',profileId:'profile',version:1,connectionId:'expired'}}});
  try{
@@ -320,11 +346,38 @@ test('a late original shell receipt preserves a deliberately chosen shell in the
   if(method==='sharedTerminal.list')return {sessions:[shell,other]};
  }});
  try{
-  h.id('ssh-shell-actions').props.children[1].props.onClick();await h.flush();
+  selectShell(h,other.sessionId);await h.flush();
   assert.equal(channel(h).props.shell.sessionId,other.sessionId);
   finishStatus({connection:restored,login:{status:'complete'},shell});await h.flush();
   assert.equal(channel(h).props.shell.sessionId,other.sessionId);
  }finally{finishStatus?.({connection:restored,login:{status:'complete'}});h.unmount();}
+});
+
+test('managed tabs are keyed by connection and shell, restore A/B and close only the active channel',async()=>{
+ const a={...shell,sessionId:'same-prefix-a'},b={...shell,sessionId:'same-prefix-b'};
+ const foreign={...shell,sessionId:'foreign',owner:'agent',conversationTerminal:true,currentConversation:false};
+ let sessions=[a,b,foreign],confirmed=false;
+ const h=await selected({override:(method,data)=>{
+  if(method==='compute.sshConnection.list')return {connections:[{...connection,terminalSessionIds:sessions.map(item=>item.sessionId)}]};
+  if(method==='sharedTerminal.list')return {sessions};
+  if(method==='sharedTerminal.close'&&confirmed){sessions=sessions.filter(item=>item.sessionId!==data.sessionId);return{closed:true,sessionId:data.sessionId};}
+  if(method==='sharedTerminal.close')return{closed:false};
+ }});
+ try{
+  assert.deepEqual(dock(h).tabs.map(tab=>tab.key),[managedTerminalKey(connection.connectionId,'connection'),...[a,b].map(item=>managedTerminalKey(connection.connectionId,'shell',item.sessionId))]);
+  assert.equal(channel(h),undefined);
+  selectShell(h,a.sessionId);await h.flush();assert.equal(channel(h).props.shell.sessionId,a.sessionId);
+  selectShell(h,b.sessionId);await h.flush();assert.equal(channel(h).props.shell.sessionId,b.sessionId);
+  assert(h.find(node=>node.type?.name==='ChannelTerminal'&&node.props.shell?.sessionId===a.sessionId&&!node.props.visible));
+  h.render({visible:false});await h.flush();assert.equal(channel(h),undefined);
+  h.render({visible:true});await h.flush();assert.equal(channel(h).props.shell.sessionId,b.sessionId);
+  selectShell(h,a.sessionId);await h.flush();assert.equal(channel(h).props.shell.sessionId,a.sessionId);
+  h.click('ssh-shell-close');await h.flush();assert.equal(channel(h).props.shell.sessionId,a.sessionId);
+  confirmed=true;h.click('ssh-shell-close');await h.flush();assert.equal(channel(h).props.shell.sessionId,b.sessionId);
+  assert(!dock(h).tabs.some(tab=>tab.key===managedTerminalKey(connection.connectionId,'shell',a.sessionId)));
+  assert.deepEqual(h.calls.filter(call=>call.method==='sharedTerminal.close').map(call=>call.data.sessionId),[a.sessionId,a.sessionId]);
+  assert(!h.calls.some(call=>['compute.sshConnection.open','compute.sshConnection.openShell','compute.sshConnection.close','compute.sshService.disconnect','sharedTerminal.owner'].includes(call.method)));
+ }finally{h.unmount();}
 });
 
 test('a slow connection inventory can complete across periodic refresh ticks',async()=>{
@@ -433,10 +486,11 @@ test('an observed Agent shell stays separate across refresh and selecting its re
   assert.equal(channel(h).props.shell.sessionId,shell.sessionId);
   extra={...shell,sessionId:'agent-shell',owner:'agent',ownerEpoch:3,conversationTerminal:true,currentConversation:true,conversationName:'Named conversation'};
   await h.tick(2000);
-  const tab=label=>h.find(n=>n.type==='button'&&typeof n.props.children==='string'&&n.props.children.includes(label));
-  assert.equal(tab('我的终端').props['aria-pressed'],true);assert.equal(tab('Named conversation').props['aria-pressed'],false);
-  tab('Named conversation').props.onClick();await h.flush();await h.tick(2000);assert.equal(channel(h).props.shell.owner,'agent');
-  tab('我的终端').props.onClick();await h.flush();await h.tick(2000);assert.equal(channel(h).props.shell.owner,'human');
+  const key=id=>managedTerminalKey(connection.connectionId,'shell',id),tab=id=>dock(h).tabs.find(value=>value.key===key(id));
+  assert.match(tab(shell.sessionId).label,/我的终端/);assert.match(tab(extra.sessionId).label,/Named conversation/);
+  assert.equal(dock(h).selected,key(shell.sessionId));
+  selectShell(h,extra.sessionId);await h.flush();await h.tick(2000);assert.equal(channel(h).props.shell.owner,'agent');
+  selectShell(h,shell.sessionId);await h.flush();await h.tick(2000);assert.equal(channel(h).props.shell.owner,'human');
   assert.deepEqual(managedCalls(h),[]);assert.deepEqual(legacyCalls(h),[]);assert(!h.calls.some(c=>c.method==='compute.sshConnection.openShell'));
  }finally{h.unmount();}
 });
