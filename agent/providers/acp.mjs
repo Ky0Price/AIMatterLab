@@ -10,13 +10,13 @@ import {SCIENTIFIC_TOOL_ACCESS} from '../tools/private-cv-access.mjs';
 import {sharedTerminalToolAllowed} from '../tools/definition-scope.mjs';
 import {userInterfaceGuideDefinition} from '../context/user-interface-guide.mjs';
 import {frontendFsmToolNames} from '../tools/frontend-fsm.mjs';
-import {managedComputeCapabilities} from '../../contracts/agent/managed-compute-capabilities.mjs';
+import {managedComputeCapabilities,workflowDraftToolName} from '../../contracts/agent/managed-compute-capabilities.mjs';
 import {projectSkillNames} from '../skills/project-skills.mjs';
 import {conversationTitleTool} from '../sessions/conversation-title-reviews.mjs';
 import {selectedImageInput} from '../sessions/chat-attachments.mjs';
 const safeTool=/^(?:mcp__)?gpusampling(?:__|[.:/])([a-z_]+)$/;
 const desktopToolNames=new Set([...managedComputeCapabilities.dshVisible,...Object.values(frontendFsmToolNames),
- ...projectSkillNames,userInterfaceGuideDefinition.name,conversationTitleTool.name]);
+ ...projectSkillNames,userInterfaceGuideDefinition.name,conversationTitleTool.name,workflowDraftToolName]);
 export function toolName(value){const match=String(value||'').match(safeTool);return match?match[1]:String(value||'');}
 export function toolResult(update){
  const texts=[];let artifact;

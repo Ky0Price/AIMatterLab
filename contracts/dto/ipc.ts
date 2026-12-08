@@ -1,5 +1,5 @@
 import type {ManagedSnapshot,ManagedSchedule,PublishedSshResource,ComputeConsoleSnapshot,ComputeConsoleRelease,ComputeConsoleSshRef,ComputeConsoleProfileRef,ComputeConsoleLocalRef} from './managed-compute';
-import type {Conversation} from './agent';
+import type {Conversation,ConversationPlanningRequest} from './agent';
 import type {TurnInputManifest,TurnInputIndex} from './turn-input-manifest';
 import type {ConversationAnchor,ConversationHistoryPage,ConversationHistoryItem,ConversationHistorySearchRequest,ConversationHistorySearchResult,ConversationTurnDirectoryPage} from './conversation-history';
 import type {AgentQueueRequest,AgentQueueResult} from './agent-queue';
@@ -59,6 +59,7 @@ export interface StudioIpcMap {
  'agent.queue':Route<AgentQueueRequest,AgentQueueResult>;
  'conversation.activity.list':Route<Record<string,never>,ConversationActivity[]>;
  'conversation.activity.markRead':Route<ConversationReadReceipt,{acknowledged:boolean}>;
+ 'conversation.setPlanning':Route<ConversationPlanningRequest,Conversation>;
  'conversation.approvals':Route<ConversationApprovalOwner,ConversationApproval[]>;
  'conversation.revokeApproval':Route<ConversationApprovalOwner & {id:string},ConversationApproval[]>;
  'chat.evidence.stage':Route<ChatEvidenceStageRequest,import('./chat-attachments').ChatAttachmentRef[]>;

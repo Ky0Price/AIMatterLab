@@ -17,6 +17,10 @@ Match the first user message and new intents via `scientific_skill_catalog`, the
 - Docs/research: prefer internal evidence; verify upstream versions via `search_scientific_literature` or `search_software_docs` (`sources="public"` for registries); honor offline requests.
 - Plan workflows from outputs; read setup/install guides on demand.
 
+## Calculation workflow drafts
+
+Generate calculation workflow is off by default. If `save_calculation_workflow` is advertised, save the first editable workflow in the current conversation when the user wants to consolidate the discussion or the scientific plan is concrete enough to review. Honor the live preference and no-save requests. Keep unknown values editable and list what is missing; do not invent files or values. Report a saved draft only after receiving the tool receipt. The receipt enables workflow generation in this conversation, not file access, deployment, validation or job submission. Continue explicitly delegated independent jobs in ordinary chat.
+
 ## Local knowledge
 
 Follow AGENTS.md links from `project_skill_catalog({})`. Save workflow notes in `scope="current"` and resource/skill notes in `scope="resource"` (`read_session_workspace`, `read_project_skill`, `write_project_skill`).

@@ -17,7 +17,7 @@ import {terminalOnlyTurn} from './terminal-turn.mjs';
 import {definitionContextMatches,ensureDefinitionContext} from './private-conversation-context.mjs';
 import {resumeConversationContext} from './conversation-recovery.mjs';
 import {currentPrivateTurn} from '../context/private-task-context.mjs';
-import {interactionFlags,interactionModeContext} from '../context/interaction-mode.mjs';
+import {conversationDraftContext,interactionFlags,interactionModeContext} from '../context/interaction-mode.mjs';
 import {deliverScientificTurn} from './scientific-turn.mjs';
 import {sourceContext} from '../context/source-context.mjs';
 import {localSkills} from '../skills/skills.mjs';
@@ -49,7 +49,7 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
  if(studioSkillId!==undefined&&(typeof studioSkillId!=='string'||!scientificSkills.router.routes.has(studioSkillId)))throw Error('Choose a listed scientific function');
  const reservedShell=method==='thread/start'?conversationTerminals?.pendingForNewConversation(provider):null;
  let ticket,skillContext,skillKey,modelCurrent,manifestWorkflow,terminalOnly=false,definitionOnlyTurn=false;
- const selectedSkills=[];let manifestResources=summarizeResources(resource);
+ const selectedSkills=[];let manifestResources=summarizeResources(resource),cancelDraftTurn;
  const captureWorkflow=(workflow,block,receipt)=>{manifestWorkflow=prepareManifestWorkflow(workflow,{block,receipt});};
  const check=()=>{queued?.assertCurrent();resource?.assertCurrent();if(ticket)workflowContext.assert(ticket);modelCurrent?.();};
  const recordUser=()=>{if(turnFlags&&!notification)recordUserTurn?.({provider,method,params:{...userParams,threadId:params.threadId}});};
@@ -83,10 +83,12 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
  else terminalOnly=!managed&&['turn/start','turn/steer'].includes(method)&&!worker.providerConnection(provider)&&sharedTerminal.hasCurrentGrant(provider);
  if(method==='turn/steer'&&terminalOnly)params=terminalOnlyTurn(params,{provider,resource:selectedSsh});
  if(method==='turn/steer'&&!terminalOnly){
-  const task=taskRecords.bound(provider,params.threadId),{planningMode,reviewMode,studioTaskId,...rest}=params;
+  // A draft saved during this reply doesn't change the steering scope.
+   const bound=taskRecords.bound(provider,params.threadId),task=bound?.conversationDraft&&workflowContext.activeTasks?.get(provider)!==bound.id?null:bound;
+   const {planningMode,reviewMode,studioTaskId,...rest}=params;
   if(studioTaskId!==undefined&&studioTaskId!==task?.id)throw Error('Task is not bound to this conversation');
   if(turnFlags.reviewMode)throw Error('Review requires a new workflow turn');
-  definitionOnlyTurn=!!(task&&(!managedOnly||task.customCv?.id)&&(await privateAccess.assertTask(task,provider)).definitionOnly);
+  definitionOnlyTurn=!!(task&&(!managedOnly||task.customCv?.id)&&(worker.connection||!task.conversationDraft||!isConversationDraft(task))&&(await privateAccess.assertTask(task,provider)).definitionOnly);
   check();
   if(definitionOnlyTurn){
    if(!definitionContextMatches(task))throw Error('Continue this private definition in a new turn to establish its isolated context');
@@ -98,7 +100,7 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
  }
  if(method==='turn/start'&&!terminalOnly){
   let task=taskRecords.bound(provider,params.threadId);
-  if(task&&(!managedOnly||task.customCv?.id)){const access=await privateAccess.assertTask(task,provider);check();if(access.definitionOnly){
+  if(task&&(!managedOnly||task.customCv?.id)&&(worker.connection||!task.conversationDraft||!isConversationDraft(task))){const access=await privateAccess.assertTask(task,provider);check();if(access.definitionOnly){
    if(files.length)throw Error('当前会话只共享私有定义，请在允许分享文件的会话发送附件。');
    if(params.reviewMode===true)throw Error('Current sharing covers only this private definition; full workflow review needs separately selected input-file permission');
    const {planningMode,studioTaskId,reviewMode,...privateParams}=params;currentPrivateTurn(privateParams,task,{planningMode:turnFlags.planningMode});
@@ -120,8 +122,9 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
   if(definitionOnly&&params.reviewMode===true)throw Error('Current sharing covers only this private definition; full workflow review needs separately selected input-file permission');
   const text=visibleUserText(params.input||[]);
   if(managedOnly&&params.reviewMode===true)throw Error('Connect the original workflow worker before reviewing its scientific inputs');
+  const localDraftOnly=before?.conversationDraft===true&&isConversationDraft(before)&&before.workspaceChoice==='pending'&&!turnFlags.reviewMode;
   let projectMissing=false;
-  const authoring=definitionOnly||notification||managedOnly?null:await ensureTaskAuthoring(taskRecords,worker,{provider,threadId:params.threadId,taskId:params.studioTaskId,text,allowExplicitInputs:params.reviewMode!==true,assertCurrent:check,authorization:authoringAuthorization,baseWorkspace}).catch(error=>{
+  const authoring=definitionOnly||notification||managedOnly||localDraftOnly?null:await ensureTaskAuthoring(taskRecords,worker,{provider,threadId:params.threadId,taskId:params.studioTaskId,text,allowExplicitInputs:params.reviewMode!==true,assertCurrent:check,authorization:authoringAuthorization,baseWorkspace}).catch(error=>{
    if(error.message!=='managed_compute_project_missing')throw error;
    projectMissing=true;
    return null;
@@ -134,7 +137,7 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
   }
   if(selectedSsh&&!definitionOnly)params={...params,input:[...(params.input||[]),{type:'text',text:'For a requested base workspace on this selected job-service path, use cluster.workspace-setup. When setup_base_workspace is advertised, it can inspect or initialize the workspace from ordinary chat. Use the returned directory and preserve any existing workflow.'}]};
   if(authoring)params={...params,input:[...(params.input||[]).filter((c,i)=>!(i>0&&c.type==='text'&&isWorkspaceContext(c.text))),{type:'text',text:authoring.text}]};
-  let bound=taskRecords.bound(provider,params.threadId);if(bound&&(!managedOnly||bound.customCv?.id)){definitionOnly=(await privateAccess.assertTask(bound,provider)).definitionOnly;check();}
+  let bound=taskRecords.bound(provider,params.threadId);if(bound&&(!managedOnly||bound.customCv?.id)&&(!localDraftOnly||worker.connection)){definitionOnly=(await privateAccess.assertTask(bound,provider)).definitionOnly;check();}
   definitionOnlyTurn=definitionOnly;
   const privateReview=params.reviewMode===true;
   await synchronize();
@@ -191,7 +194,11 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
   if(resourceRouting?.capture)manifestResources=summarizeResources(resourceRouting.capture(provider,params.threadId));
   const text=resourceRouting?.turnContext?.(provider,params.threadId);if(text&&!params.input?.some(item=>item.type==='text'&&item.text===text))params={...params,input:[...(params.input||[]),{type:'text',text}]};
  }
- let result;
+ if(turnFlags&&!notification&&!definitionOnlyTurn&&!taskRecords.bound(provider,params.threadId)){
+   const conversation=taskRecords.conversation?.(provider,params.threadId);
+   if(conversation)params={...params,input:[...(params.input||[]),{type:'text',text:conversationDraftContext({planningMode:turnFlags.planningMode,optedOut:conversation.planningOptOut})}]};
+  }
+  let result;
  try{
   check();
   if(terminalOnly){if(selectedSsh)await selectedTerminalReady();if(!sharedTerminal.hasCurrentGrant(provider))throw Error('终端交接所属会话已变化，请在当前对话重新交接。');}
@@ -212,7 +219,14 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
    }
    if(params.threadId!==userParams.threadId)recordUser();
    const providerRpc=async next=>{
-    const invoke=()=>agents.rpc(provider,method,next,...queued?[{assertCurrent:queued.assertCurrent}]:[]);
+    const invoke=()=>{
+      if(method==='turn/start'&&!notification&&!definitionOnlyTurn&&!taskRecords.bound(provider,next.threadId)){
+
+       // Admission is bound to the provider session, not the focused renderer.
+        cancelDraftTurn=agents.allowWorkflowDraftForTurn?.(provider,next.threadId,visibleUserText(userParams.input||[]));
+      }
+      return agents.rpc(provider,method,next,...queued?[{assertCurrent:queued.assertCurrent}]:[]);
+     };
     const send=()=>method==='turn/start'?withTurnInputManifest({catalog,provider,threadId:next.threadId,requestId:turnRequestId,workflow:manifestWorkflow,sourceInput:next.input,skills:skillDigests(skillContext,selectedSkills),resources:manifestResources,files,publish:event=>emit?.('studio:event',event)},invoke):invoke();
     if(!queued)return send();
     queued.beforeDispatch();
@@ -236,9 +250,10 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
    result=await conversationDraft.withPlanningThreadStart(agents.sessionIdentity(provider),dispatch);
   }else result=method==='turn/start'?await deliverScientificTurn({provider,key:skillKey,threadId:params.threadId,requestId:studioTurnRequestId||turnRequestId,context:skillContext,manager:scientificSkills.context,dispatch,emit:event=>emit('studio:event',event)}):await dispatch();
   check();
-  if(method==='turn/start'&&!definitionOnlyTurn&&!terminalOnly)taskRecords.confirmTurnContext?.(provider,params.threadId);
+  if(method==='turn/start'&&!result.turn?.id)cancelDraftTurn?.();
+   if(method==='turn/start'&&!definitionOnlyTurn&&!terminalOnly)taskRecords.confirmTurnContext?.(provider,params.threadId);
  }
- catch(error){if(method==='turn/start'){setupInstructions?.clear?.(provider,params.threadId);scientificSkills.clearManagedSelection?.(provider,params.threadId);try{check();taskRecords.failedTurn(provider,params.threadId,error);}catch{}}throw error;}
+ catch(error){cancelDraftTurn?.();if(method==='turn/start'){setupInstructions?.clear?.(provider,params.threadId);scientificSkills.clearManagedSelection?.(provider,params.threadId);try{check();taskRecords.failedTurn(provider,params.threadId,error);}catch{}}throw error;}
  if(method==='thread/start'){
   if(!result.thread?.id)throw Error('The server did not return a real conversation');
   if(reservedShell&&(result.thread.turns?.length||taskRecords.conversation(provider,result.thread.id)||taskRecords.bound(provider,result.thread.id)))throw Error('A reserved terminal requires a newly created conversation');

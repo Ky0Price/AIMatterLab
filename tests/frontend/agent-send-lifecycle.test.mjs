@@ -10,9 +10,12 @@ const stop=h=>h.find(node=>node.props?.['data-testid']==='agent-stop');
 async function connected(options={}){const h=agentHarness(options);await h.flush();h.click('agent-connect');await h.flush();return h;}
 
 for(const phase of ['thread/start','conversation.remember','task.create'])test('cancel preparation while awaiting '+phase+' prevents later turn submission and retains draft',async()=>{
- const gate=deferred(),h=await connected({props:{planningMode:phase==='task.create'},override:(method,data,standard)=>method===phase||method==='agent.rpc'&&data.method===phase?gate.promise:standard(method,data)});
- try{h.type('Keep this exact unsent request');h.send();await h.flush();const click=stop(h).props.onClick;click();click();await h.flush();assert.equal(h.textarea().props.value,'Keep this exact unsent request');assert.equal(rpcCalls(h,'turn/interrupt').length,0);
-  gate.resolve(phase==='thread/start'?{thread:{id:'late-thread'}}:phase==='task.create'?{id:'late-task'}:conversation('codex','started-thread'));await h.flush();assert.equal(rpcCalls(h,'turn/start').length,0);assert.equal(h.textarea().props.value,'Keep this exact unsent request');assert.equal(h.find(node=>node.props?.['aria-label']==='发送').props.disabled,false);
+ const gate=deferred(),saved={...conversation('codex','owned'),taskId:'existing-task'},fresh=phase==='task.create';
+ const override=(method,data,standard)=>method===phase||method==='agent.rpc'&&data.method===phase?gate.promise:fresh&&method==='conversation.remember'?saved:standard(method,data);
+ const h=fresh?agentHarness({props:{sessionSelection:{nonce:'owned',conversation:saved}},override}):await connected({override});
+ const text=fresh?'Create another workflow':'Keep this exact unsent request';
+ try{await h.flush();h.type(text);h.send();await h.flush();const click=stop(h).props.onClick;click();click();await h.flush();assert.equal(h.textarea().props.value,text);assert.equal(rpcCalls(h,'turn/interrupt').length,0);
+  gate.resolve(phase==='thread/start'?{thread:{id:'late-thread'}}:phase==='task.create'?{id:'late-task'}:conversation('codex','started-thread'));await h.flush();assert.equal(rpcCalls(h,'turn/start').length,0);assert.equal(h.textarea().props.value,text);assert.equal(h.find(node=>node.props?.['aria-label']==='发送').props.disabled,false);
  }finally{h.unmount();}
 });
 
@@ -182,11 +185,11 @@ const starts=h=>h.calls.filter(c=>c.method==='agent.rpc'&&c.data.method==='turn/
 const sendButton=h=>h.find(n=>n.type==='button'&&n.props?.['aria-label']==='发送');
 function seed(storage,id,text){const d=createComposerDrafts(()=>storage);d.activate('codex',id);d.edit(text);}
 
-test('blocked scientific tools reject workflow send with visible actionable error, retain draft',async()=>{
+test('blocked scientific tools do not prevent ordinary discussion in a workflow-bound chat',async()=>{
  const bound={...conversation('codex','bound-blocked'),taskId:'owned-fixture-task'};
  const h=agentHarness({props:{sessionSelection:{nonce:'bound',conversation:bound}},override:(m,d,standard)=>m==='agent.connect'?{tools:{status:'blocked',message:'TEST ONLY scientific tools blocked'}}:m==='conversation.remember'?bound:standard(m,d)});
  await h.flush();h.type('PUBLIC TEST request');await h.flush();h.send();await h.flush();
- assert.equal(starts(h).length,0);assert.equal(h.textarea().props.value,'PUBLIC TEST request');assert.ok(h.errors.some(e=>e.includes('TEST ONLY scientific tools blocked')));h.unmount();
+ assert.equal(starts(h).length,1);assert.equal(starts(h)[0].data.params.studioTaskId,bound.taskId);assert.equal(h.textarea().props.value,'');assert.deepEqual(h.errors,[]);h.unmount();
 });
 test('ordinary chat remains usable when scientific tools are blocked',async()=>{
  const h=agentHarness({override:(m,d,standard)=>m==='agent.connect'?{tools:{status:'blocked',message:'TEST ONLY tools blocked'}}:standard(m,d)});await h.flush();h.click('agent-connect');await h.flush();h.type('PUBLIC TEST ordinary chat');h.send();await h.flush();assert.equal(starts(h).length,1);assert.equal(h.errors.length,0);h.unmount();

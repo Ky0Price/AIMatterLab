@@ -42,10 +42,10 @@ export function desktopFollowUpQueue({
    const text = item.text.trim()?item.text:attachmentPrompt(item.files);
    let taskId = selected.taskId;
    if (item.preparedTaskId && item.preparedTaskId !== taskId) throw Error('The prepared queued workflow is no longer bound to this conversation');
-   const fresh = item.newWorkflow || explicitNewWorkflow(item.text);
+   const fresh = !!taskId && (item.newWorkflow || explicitNewWorkflow(item.text));
    const selection = item.scope.binding.selection;
    const terminalOnly = selection && resourceRouting.workerSelected(provider, threadId) !== true;
-   if ((item.planningMode || fresh) && !item.preparedTaskId && !terminalOnly) {
+   if (fresh && !item.preparedTaskId && !terminalOnly) {
     if (fresh) queued.beforeTaskCreation();
     const task = createWorkflowDraft(draftPorts, {
      provider, threadId, projectId: selected.projectId, request: text,

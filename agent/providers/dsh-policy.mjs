@@ -1,8 +1,8 @@
-import {managedComputeCapabilities,subagentReadOnlyTools} from '../../contracts/agent/managed-compute-capabilities.mjs';
+import {managedComputeCapabilities,subagentReadOnlyTools,workflowDraftToolName} from '../../contracts/agent/managed-compute-capabilities.mjs';
 // Loaded only by the official DSH CLI in AIMatterLab's isolated profile.
 import {createHash,randomUUID} from 'node:crypto';
 
-function providerToolSchema(tool){const schema=structuredClone(tool.inputSchema);if(tool.name==='present_task'){const items=schema.properties?.steps?.items,object=items?.anyOf?.find(v=>v.type==='object');if(object)schema.properties.steps.items=object;}return schema;}
+function providerToolSchema(tool){const schema=structuredClone(tool.inputSchema);if(tool.name==='present_task'||tool.name===workflowDraftToolName){const items=schema.properties?.steps?.items,object=items?.anyOf?.find(v=>v.type==='object');if(object)schema.properties.steps.items=object;}return schema;}
 
 export const name='studio-dsh-policy';
 export const inject=['tools','systemPrompt','appReady','llm','agents','sessionPersistence'];
@@ -28,7 +28,7 @@ const questionSchema={type:'object',additionalProperties:false,required:['questi
  }}}
 }};
 const questionDescription='Ask the user to choose one option in the chat input area. Give distinct labels and optional short descriptions. A custom answer is also available. Wait for the submitted answer and continue the same task. Use when their choice is needed, not when the request already determines an option. Do not request credentials or use this tool to change authorization.';
-export function dshToolAllowed(name,_workflow){return READ.has(name)||MANAGED.has(name)||DRAFT.has(name)||EXECUTE.has(name)||['review_conversation_title','setup_base_workspace','read_frontend_customization','edit_frontend_customization'].includes(name);}
+export function dshToolAllowed(name,_workflow){return name===workflowDraftToolName&&!_workflow||READ.has(name)||MANAGED.has(name)||DRAFT.has(name)||EXECUTE.has(name)||['review_conversation_title','setup_base_workspace','read_frontend_customization','edit_frontend_customization'].includes(name);}
 export function checkDshInventory(names,expected){if(!Array.isArray(names)||names.some(n=>typeof n!=='string'||!expected.has(n))||names.length!==expected.size||new Set(names).size!==expected.size)throw Error('DSH tool inventory differs from the verified AIMatterLab capability set');return names;}
 function send(method,params){process.stdout.write(JSON.stringify({jsonrpc:'2.0',method,params})+'\n');}
 const textResult=value=>({content:[{type:'text',text:JSON.stringify(value)}]});

@@ -118,6 +118,37 @@ test('fresh failure and failed rollback retain the exact retry mode and seed wit
  assert.equal(h.current().planningMode,true);assert.equal(h.current().sessionSelection.initialPrompt,'Exact retry seed');assert.equal(h.current().sessionSelection.pending,undefined);assert.deepEqual(calls.map(call=>call.data),[{new:true},{id:original.id},{new:true}]);assert(calls.every(call=>call.method==='conversation.select'));
 });
 
+test('generation follows committed conversation state, not a pending request or another chat',async()=>{
+ const a={...conversation('codex','first'),updatedAt:1},b={...conversation('deepseek','second'),updatedAt:2};
+ const planned={...a,taskId:'same-chat-workflow',planningMode:true,updatedAt:3};
+ const pending=deferred(),calls=[];
+ const h=conversationSelectionHarness({ports:{invoke:async(method,data)=>{
+  calls.push({method,data});if(method==='conversation.setPlanning')return pending.promise;
+  return data.new?{fresh:true}:b;
+ }}});
+ h.current().conversationChanged(a);h.render();assert.equal(h.current().planningMode,false);
+ h.current().observeConversation({...b,planningMode:true});h.render();assert.equal(h.current().planningMode,false);
+ h.current().observeConversation(planned);h.render();assert.equal(h.current().planningMode,true);
+ // A history reply captured before the draft commit must not roll it back.
+ h.current().conversationChanged(a);h.render();assert.equal(h.current().selectedConversationRef.current.taskId,planned.taskId);
+ const write=h.current().setPlanningMode(false);h.render();assert(h.current().planningPending);assert(h.current().planningMode);
+ assert.deepEqual(calls.at(-1),{method:'conversation.setPlanning',data:{provider:a.provider,threadId:a.threadId,enabled:false}});
+ await h.current().chooseConversation(b);h.render();assert.equal(h.current().planningMode,false);assert.equal(h.current().planningPending,false);
+ pending.resolve({...planned,planningMode:false,updatedAt:4});await write;h.render();
+ assert.equal(h.current().selectedConversationRef.current.id,b.id);
+ h.current().observeConversation({...b,planningMode:true,updatedAt:5});h.render();assert.equal(h.current().planningMode,true);
+ await h.current().newConversation();h.render();assert.equal(h.current().planningMode,false);assert.equal(h.current().planningPreference,undefined);
+ assert.deepEqual(h.errors,[]);
+});
+
+test('failed manual change keeps the saved mode and a saved workflow',async()=>{
+ const row={...conversation('codex','confirmed'),updatedAt:1,planningMode:true,taskId:'editable'};
+ const failure=Error('write refused'),h=conversationSelectionHarness({ports:{invoke:async()=>{throw failure;}}});
+ h.current().conversationChanged(row);h.render();assert.equal(await h.current().setPlanningMode(false),false);h.render();
+ assert.equal(h.current().planningMode,true);assert.equal(h.current().planningPending,false);assert.equal(h.current().selectedConversationRef.current.taskId,row.taskId);
+ assert.deepEqual(h.errors,[failure]);
+});
+
 test('saved selection failures report through the shell gate while storage failures never block owner changes',async()=>{
  const failure=Error('selection rejected'),errors=[],h=conversationSelectionHarness({ports:{invoke:()=>Promise.reject(failure),onSelectionError:error=>errors.push(error)}});
  await h.current().chooseConversation(conversation('codex','rejected'));

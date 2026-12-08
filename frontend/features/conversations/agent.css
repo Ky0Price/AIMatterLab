@@ -958,14 +958,8 @@
   .composer-bottom[data-follow-up] { flex-wrap: wrap; }
   .composer-bottom > .agent-follow-up-actions { margin-inline-start: auto; }
 
-  .composer-plan-toggle .plan-label-short { display: none; }
-  @container conversation-panel (max-width: 410px) {
-    .composer-plan-toggle .plan-label-full { display: none; }
-    .composer-plan-toggle .plan-label-short { display: inline; }
-  }
-  @container conversation-panel (max-width: 300px) {
-    .composer-plan-toggle .plan-label-short { display: none; }
-    .composer-plan-toggle { inline-size: 28px; justify-content: center; padding: 0; }
+  @container conversation-panel (max-width: 430px) {
+    .agent-panel .composer-bottom { flex-wrap: wrap; }
   }
 
   .agent-panel .composer-bottom>.send {

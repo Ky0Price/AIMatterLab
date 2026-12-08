@@ -15,7 +15,7 @@ for(const name of [
  'compute.managed.useForWorkflow',
  'compute.managed.runRecords','compute.managed.readRun',
  'compute.terminalApproval.pending','compute.terminalApproval.decide',
- 'conversation.approvals','conversation.revokeApproval',
+ 'conversation.setPlanning','conversation.approvals','conversation.revokeApproval',
  'updates.status','updates.check','updates.download','updates.install','updates.run','updates.accessStatus','updates.setAccess',
  'agent.attachments.import','agent.attachments.preview',
  'agent.cli.inspect','agent.cli.choose','agent.cli.install','agent.cli.cancel',

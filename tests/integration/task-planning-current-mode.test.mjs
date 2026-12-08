@@ -87,7 +87,7 @@ test('configured execution guidance prevents a redundant generic runtime guide r
 function assertMode(turn,value){
  const text=turn.input.filter(block=>block.type==='text').map(block=>block.text).join('\n');
  assert(text.includes('planningMode='+value));assert(text.includes('supersedes earlier messages'));
- if(value)assert(text.includes('Task planning is already enabled'));
+ if(value)assert(text.includes('Workflow generation is enabled'));
  for(const key of ['planningMode','reviewMode','studioTaskId'])assert(!Object.hasOwn(turn,key));
  assert.equal(visibleUserText(turn.input),human);
  return text;
@@ -141,18 +141,18 @@ test('only an explicitly starting planning conversation indexes its draft schema
  const names=c=>endpoint.observeToolNames('codex',c);
  f.runtime.conversationDraft=draft;
  f.runtime.agents.sessionIdentity=()=>({id,provider:'codex',threadId:null});
- let expected=[],rejectStart=false;
+ let expected=['save_calculation_workflow'],rejectStart=false;
  f.runtime.agents.rpc=async(_provider,method,params)=>{
   assert.equal(method,'thread/start');assert.equal(Object.hasOwn(params,'studioPlanningThread'),false);
-  assert.deepEqual(await names(connection),expected);assert.deepEqual(await names(unrelated),[]);
+  assert.deepEqual(await names(connection),expected);assert.deepEqual(await names(unrelated),['save_calculation_workflow']);
   const response=await fetch(connection.url+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+connection.tokens.mcp,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'present_task',arguments:{task_id:'unowned'}}})});
   assert((await response.json()).result.isError);assert.deepEqual(f.records.tasks(),[]);
   if(rejectStart)throw Error('Thread start interrupted');
   return {thread:{id:'new-thread',turns:[]}};
  };
  const start=params=>f.request({provider:'codex',method:'thread/start',params});
- await start({});expected=['present_task'];await start({studioPlanningThread:true});assert.deepEqual(await names(connection),[]);
- rejectStart=true;await assert.rejects(start({studioPlanningThread:true}),/interrupted/);assert.deepEqual(await names(connection),[]);
+ await start({});expected=['present_task','save_calculation_workflow'];await start({studioPlanningThread:true});assert.deepEqual(await names(connection),['save_calculation_workflow']);
+ rejectStart=true;await assert.rejects(start({studioPlanningThread:true}),/interrupted/);assert.deepEqual(await names(connection),['save_calculation_workflow']);
  await assert.rejects(start({studioPlanningThread:'yes'}),/Planning thread intent/);
 });
 

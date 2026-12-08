@@ -276,10 +276,10 @@ export class ConversationAgentHub extends EventEmitter{
   }
   return this.scope.run(entry,()=>this.runSession(this.identity(entry),async()=>{
    entry.operations=(entry.operations||0)+1;
-   if(claimTurn){entry.preparing=true;entry.turnOrigin=origin;entry.turnGeneration=(entry.turnGeneration||0)+1;this.publishState(entry);}
+   if(claimTurn){entry.preparing=true;entry.turnOrigin=origin;entry.workflowDraftTurn=null;entry.turnGeneration=(entry.turnGeneration||0)+1;this.publishState(entry);}
    try{return await run();}finally{
     entry.operations--;
-    if(claimTurn){entry.preparing=false;this.publishState(entry);}
+    if(claimTurn){entry.preparing=false;if(!entry.turnId)entry.workflowDraftTurn=null;this.publishState(entry);}
     this.retireDraft(entry);
    }
   }));
@@ -299,6 +299,17 @@ export class ConversationAgentHub extends EventEmitter{
  busy(entry){return !!(entry?.preparing||entry?.turnId||entry?.hub.contextBusy());}
  isBusy(provider,threadId){return this.busy(this.byThread.get(key(provider,threadId)));}
  activeTurn(provider,threadId){return this.byThread.get(key(provider,threadId))?.turnId??null;}
+ allowWorkflowDraftForTurn(provider,threadId,request){
+  const entry=this.scope.getStore();
+  if(!entry||entry.closed||entry.provider!==provider||entry.threadId!==threadId||!entry.preparing||entry.turnOrigin!=='human'||entry.turnId||typeof request!=='string'||!request.trim())return;
+
+  const draft={request};entry.workflowDraftTurn=draft;
+  return ()=>{if(entry.workflowDraftTurn===draft)entry.workflowDraftTurn=null;};
+ }
+ workflowDraftTurn({provider,threadId,sessionId}){
+  const entry=this.entries.get(sessionId);
+  return entry&&!entry.closed&&entry.provider===provider&&entry.threadId===threadId&&entry.turnOrigin==='human'&&entry.turnId&&entry.turnId!==entry.interruptingTurn?entry.workflowDraftTurn:null;
+ }
  turnOrigin(provider,threadId){return this.byThread.get(key(provider,threadId))?.turnOrigin;}
  contextBusy(){return [...this.entries.values()].some(entry=>this.busy(entry));}
  assertContextIdle(){
@@ -326,7 +337,7 @@ export class ConversationAgentHub extends EventEmitter{
   if(started)entry.turnId=turnId;
   if(completed){
    entry.settledTurns.add(turnId);
-   entry.turnId=null;
+   entry.turnId=null;entry.workflowDraftTurn=null;
    entry.computeChoice?.cancel();
    for(const approval of entry.operationApprovals.values())approval.cancel();
    entry.declinedOperations.clear();
@@ -338,7 +349,7 @@ export class ConversationAgentHub extends EventEmitter{
    tagged.params.studioTurnBusy=this.busy(entry);
   }
   if(event.method==='studio/codexDisconnected'){
-   entry.turnId=null;entry.computeChoice?.cancel();
+   entry.turnId=null;entry.workflowDraftTurn=null;entry.computeChoice?.cancel();
    for(const approval of entry.operationApprovals.values())approval.cancel();
    entry.declinedOperations.clear();entry.requests.clear();
   }

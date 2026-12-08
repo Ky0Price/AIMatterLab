@@ -68,7 +68,11 @@ export function createAgentWakeDelivery({catalog,agents,dispatch,canWake=()=>tru
    if(conversation.taskId&&(!task||task.provider!==provider||task.threadId!==threadId))return false;
    const owner={provider,threadId,taskId:task?.id??null,projectId:task?.authoring?.projectId||task?.projectId||conversation.projectId||null};
    const expected=scope.runId?runProject(owner,delivery.sourceId,scope.runId)||owner.projectId:parentlessScheduleProject(owner);
-   return expected===scope.projectId&&scheduleOwnerId(owner)===scope.taskId;
+   if(expected===scope.projectId&&scheduleOwnerId(owner)===scope.taskId)return true;
+   if(!task?.conversationDraft)return false;
+   const prior={provider,threadId,taskId:null,projectId:conversation.projectId||null};
+   const priorProject=scope.runId?runProject(prior,delivery.sourceId,scope.runId)||prior.projectId:parentlessScheduleProject(prior);
+   return priorProject===scope.projectId&&scheduleOwnerId(prior)===scope.taskId;
   };
   if(!ownsSchedule()||!await canWake(delivery))return 'discarded';
   return agents.runInConversation(provider,threadId,async()=>{

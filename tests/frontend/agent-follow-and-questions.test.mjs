@@ -196,28 +196,26 @@ test('missing workflow tool appears in the composer and only dispatches the sele
  }finally{h.unmount();}
 });
 
-test('acknowledged saved chat retains local workspace and tool choices while its provider is offline',async()=>{
+test('acknowledged saved chat retains local tool choices while its provider is offline',async()=>{
  const saved=conversation('kimi','offline-workflow'),answers=[];
  let current=true;
  const question={id:'offline-tool',provider:saved.provider,threadId:saved.threadId,tool:'private.demo',onAnswer:action=>answers.push(action)};
- const h=agentHarness({props:{sessionSelection:{nonce:'saved',conversation:saved},selectedLocalConversation:saved,isLocalConversationCurrent:()=>current,workspaceProfileId:'saved-resource',missingWorkflowToolQuestion:question},override:(method,data,standard)=>{
+ const h=agentHarness({props:{sessionSelection:{nonce:'saved',conversation:saved},selectedLocalConversation:saved,isLocalConversationCurrent:()=>current,missingWorkflowToolQuestion:question},override:(method,data,standard)=>{
   if(method==='agent.connect')throw Error('Fixture model provider offline');
   return standard(method,data);
  }});
  try{
   await h.flush();
   assert.deepEqual(h.conversations,[],'failed provider recovery preserves the desktop selection');
-  const workspace=h.find(node=>node.type==='./SessionWorkspace');
-  assert.equal(workspace.props.profileId,'saved-resource');
-  assert.equal(workspace.props.isCurrent(),true);
+  assert.throws(()=>h.find(node=>node.type==='./SessionWorkspace'));
   assert.match(text(panel(h,question.id)),/private\.demo/);
   const oldChoice=choices(h,question.id)[0].props.onClick;
-  current=false;oldChoice({detail:1});assert.equal(workspace.props.isCurrent(),false);assert.deepEqual(answers,[]);
+  current=false;oldChoice({detail:1});assert.deepEqual(answers,[]);
   current=true;choices(h,question.id)[1].props.onClick({detail:1});assert.deepEqual(answers,['later']);
   h.render({selectedLocalConversation:conversation('kimi','another-workflow'),sessionSelection:{nonce:'switching',pending:true}});
   oldChoice({detail:1});await h.flush();
   assert.throws(()=>h.find(node=>node.type==='./SessionWorkspace'));
-  assert.throws(()=>panel(h,question.id));assert.equal(workspace.props.isCurrent(),false);assert.deepEqual(answers,['later']);
+  assert.throws(()=>panel(h,question.id));assert.deepEqual(answers,['later']);
   assert(!h.calls.some(call=>call.method==='agent.respond'||call.method==='agent.rpc'&&call.data.method==='turn/start'));
  }finally{h.unmount();}
 });

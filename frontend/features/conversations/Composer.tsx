@@ -33,7 +33,6 @@ type Props={
  };
  skillName?:string;
  onClearSkill:()=>void;
- newWorkflow:boolean;
  planningControl:ReactNode;
  workflowControl?:ReactNode;
  modelControl?:ReactNode;
@@ -41,7 +40,7 @@ type Props={
  question?:ReactNode;
 };
 
-export default function Composer({drafts,inputRef,working,sendDisabledReason,prominent,onEdit,onSend,attachments,followUp,skillName,onClearSkill,newWorkflow,planningControl,workflowControl,modelControl,approvalControl,question}:Props){
+export default function Composer({drafts,inputRef,working,sendDisabledReason,prominent,onEdit,onSend,attachments,followUp,skillName,onClearSkill,planningControl,workflowControl,modelControl,approvalControl,question}:Props){
  const text=useSyncExternalStore(drafts.subscribe,drafts.text);
  const owner=useSyncExternalStore(drafts.subscribe,drafts.attachmentOwner);
  const filePicker=useRef<HTMLInputElement>(null);
@@ -53,7 +52,6 @@ export default function Composer({drafts,inputRef,working,sendDisabledReason,pro
  const draftBlockedReason=attachments.imageMismatch?mismatch:attachments.busy?attachmentReading:!hasText&&!files.length?t('请输入消息或添加附件。'):undefined;
  return <>
   {skillName!==undefined&&<div className="skill-chip"><span>{t('仅下条消息')} · {skillName}</span><Button variant="icon" size="sm" aria-label={t('移除本条消息技能')} onClick={onClearSkill}>×</Button></div>}
-  {newWorkflow&&<Notice compact className="composer-workflow-notice" >{t('下条消息将新建流程；原流程保留。')}</Notice>}
   {attachments.imageMismatch&&<Notice compact severity="warning" className="chat-file-capability">{mismatch}</Notice>}
   <ChatFiles files={files} preview={attachments.onPreview} remove={attachments.onRemove}/>
   <input ref={filePicker} hidden type="file" multiple data-testid="chat-file-picker" onChange={event=>{

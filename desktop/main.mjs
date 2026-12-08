@@ -436,7 +436,7 @@ const titleReviews=new ConversationTitleReviews(taskRecords,(text,{provider,thre
  const bridge=agents.bridge(provider,threadId);
  return bridge?.cleanValue?.(text)??bridge?.clean?.(text)??redactTranscriptText(text,bridge?.transcriptSecrets);
 });
-workflowContext=createParallelAgentWorkflowContext({records:taskRecords,selectedProvider:()=>agents.foregroundProvider});
+workflowContext=createParallelAgentWorkflowContext({records:taskRecords,selectedProvider:()=>agents.foregroundProvider,activeDraftTurn:scope=>agents.workflowDraftTurn(scope)});
 activeAuthoringTasks=workflowContext.activeTasks;
 toolPackages=createToolPackageRegistry({catalog,storeRoot:path.join(app.getPath('userData'),'tool-packages')});
 aimlabSources=createAimlabToolRegistry({catalog});
@@ -933,7 +933,7 @@ const desktopAgentTools={
   return resourceToolSetups.owns(name)?resourceToolSetups.call(name,args,scope,options):managedWorkbench.desktopTools.call(name,args,scope,options);
  },
 };
-const conversationDraft=createConversationDraftTool({records:taskRecords,assertScope:scope=>workflowContext.assertScope(scope)});
+const conversationDraft=createConversationDraftTool({records:taskRecords,assertScope:scope=>workflowContext.assertScope(scope),workflowDraftTurn:scope=>agents.workflowDraftTurn(scope),scopeCurrent:scope=>workflowContext.sessionScopeCurrent(scope)});
 terminalMcp=new TerminalMcp({terminal:sharedTerminal,projectSkills,scientificSkills,publicDocs:{definitions:softwareDocDefinitions,call:softwareDocs},userInterfaceGuide,guard:()=>worker.authoringGuard,desktopTools:desktopAgentTools,
  workerTools:workerToolBridge({connection:scope=>resourceRouting.scopedWorkerConnection(scope),
   conversationDraft}),runScope:runToolScope,captureScope:scope=>agents.captureToolScope(scope)});
@@ -977,6 +977,13 @@ function conversationApprovalOwner(value,keys){
   throw Error('Select the conversation that owns these approvals.');
  return selected;
 }
+handle('conversation.setPlanning',value=>{
+ const owner=workflowContext.selectedOwner().context;
+ if(!value||Object.keys(value).sort().join(',')!=='enabled,provider,threadId'||typeof value.enabled!=='boolean'||
+    typeof value.threadId!=='string'||!value.threadId||value.threadId!==owner?.threadId||value.provider!==owner.provider)
+  throw Error('Select the conversation whose workflow generation setting you want to change.');
+ return taskRecords.setConversationPlanning(value);
+});
 handle('conversation.approvals',value=>userPermissions.list(conversationApprovalOwner(value,'provider,threadId')));
 function effectiveApproval(scope){
  const preference=userPermissions.approvalPreference(scope)??settings;

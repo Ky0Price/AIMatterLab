@@ -18,6 +18,23 @@ export function structuredResult(value){
 function workflowSnapshotDigest(workflow){
  return createHash('sha256').update(JSON.stringify(workflow)).digest('hex');
 }
+const draftInputFields=[
+ {key:'engine',label:'计算引擎',type:'select',required:true,options:Object.keys(engineContracts.engines)},
+ {key:'files',label:'科学输入文件',type:'files',required:true},
+];
+function draftWithInputFields(steps){
+ const supplied=new Set(steps.flatMap(step=>typeof step==='string'?[]:(step.fields||[]).map(field=>field.key)));
+ const fields=draftInputFields.filter(field=>!supplied.has(field.key));
+ if(!fields.length)return steps;
+ // At the schema's step limit the form can still infer these fields from missing_fields.
+ if(steps.length===80)return steps;
+ const ids=new Set(steps.filter(step=>typeof step!=='string').map(step=>step.id));
+ let id='inputs';for(let i=2;ids.has(id);i++)id='inputs-'+i;
+ return [{id,title:'引擎与输入',fields:structuredClone(fields)},...steps];
+}
+function newTaskRecord({provider,workflowVersion,request},projectId){
+ return {id:randomUUID(),kind:'agent-task',planningMode:true,workflowVersion,name:request.trim().slice(0,100),request,provider,projectId,plan:[],steps:[],parameters:{},parameterRevision:0,manualEdits:{},review:{status:'not_run'},artifacts:[],phase:'collecting',updatedAt:Date.now()};
+}
 function modelMissingFields(task){
  const saved=Array.isArray(task.missingFields)?task.missingFields.filter(value=>typeof value==='string'):[];
  try{return workflowMissing(task.steps||[],task.parameters||{},saved);}catch{return saved;}
@@ -71,14 +88,24 @@ export class TaskRecords{
   return values.sort((a,b)=>b.updatedAt-a.updatedAt);
  }
  remember(value){
+   if(value.planningMode!==undefined&&typeof value.planningMode!=='boolean')throw Error('Invalid workflow generation preference');
   if(this.deleted(value.provider,value.threadId))return null;
   const requestedGroup=value.groupId!=null&&!this.catalog.get('conversation-project',value.groupId)&&this.catalog.get('deleted-conversation-project',value.groupId)?null:value.groupId;
   if(requestedGroup!=null&&!this.catalog.get('conversation-project',requestedGroup))throw Error('Unknown conversation project');
   const previous=this.conversation(value.provider,value.threadId),id=value.provider+':'+value.threadId;
-  const next={...previous,id,provider:value.provider,threadId:value.threadId,groupId:previous?previous.groupId||null:requestedGroup||null,projectId:previous?.projectId||value.projectId||null,name:previous?.name||conversationTitle(value.intent||value.name,{name:value.intent?undefined:value.name,existing:!value.intent}),titleVersion:1,titleSource:previous?.titleSource||'automatic',taskId:value.taskId||previous?.taskId||null,updatedAt:Date.now()};
+  const next={...previous,id,provider:value.provider,threadId:value.threadId,groupId:previous?previous.groupId||null:requestedGroup||null,projectId:previous?.projectId||value.projectId||null,name:previous?.name||conversationTitle(value.intent||value.name,{name:value.intent?undefined:value.name,existing:!value.intent}),titleVersion:1,titleSource:previous?.titleSource||'automatic',taskId:value.taskId||previous?.taskId||null,...!previous&&value.planningMode!==undefined?{planningMode:value.planningMode,planningOptOut:!value.planningMode}:{},updatedAt:Math.max(Date.now(),(previous?.updatedAt||0)+1)};
   this.catalog.put('conversation',id,next);this.publish({method:'studio/conversationUpdated',provider:next.provider,params:{conversation:next}});return next;
  }
  rename({id,name}){if(typeof id!=='string')throw Error('Invalid conversation');const previous=this.catalog.get('conversation',id);if(!previous||this.deleted(previous.provider,previous.threadId))throw Error('Unknown conversation');const next={...previous,name:validConversationName(name),titleVersion:1,titleSource:'manual'};this.catalog.put('conversation',id,next);this.publish({method:'studio/conversationUpdated',provider:next.provider,params:{conversation:next,titleOnly:true}});return next;}
+ setConversationPlanning({provider,threadId,enabled}){
+  const previous=this.conversation(provider,threadId);
+  if(typeof enabled!=='boolean'||!previous||this.deleted(provider,threadId))throw Error('A saved conversation is required');
+  if(previous.planningMode===enabled&&previous.planningOptOut===!enabled)return previous;
+  const conversation={...previous,planningMode:enabled,planningOptOut:!enabled,updatedAt:Math.max(Date.now(),(previous.updatedAt||0)+1)};
+  this.catalog.put('conversation',conversation.id,conversation);
+  this.publish({method:'studio/conversationUpdated',provider,params:{conversation,planningChanged:true}});
+  return conversation;
+ }
  groups(){return this.catalog.list('conversation-project').sort((a,b)=>a.createdAt-b.createdAt);}
  createGroup(value){if(!value||Object.keys(value).join(',')!=='name')throw Error('Invalid conversation project');const group={id:randomUUID(),name:validConversationName(value.name),createdAt:Date.now()};this.catalog.put('conversation-project',group.id,group);return group;}
  deleteGroup(value){
@@ -96,11 +123,11 @@ export class TaskRecords{
   const result={id,conversations};this.publish({method:'studio/conversationGroupDeleted',params:result});return result;
  }
  organize(value){if(!value||Object.keys(value).sort().join(',')!=='groupId,id,pinned'||typeof value.id!=='string'||typeof value.pinned!=='boolean'||value.groupId!==null&&typeof value.groupId!=='string')throw Error('Invalid conversation organization');const old=this.catalog.get('conversation',value.id);if(!old||this.deleted(old.provider,old.threadId))throw Error('Unknown conversation');if(value.groupId!==null&&!this.catalog.get('conversation-project',value.groupId))throw Error('Unknown conversation project');const next={...old,pinned:value.pinned,groupId:value.groupId};this.catalog.put('conversation',next.id,next);this.publish({method:'studio/conversationUpdated',provider:next.provider,params:{conversation:next}});return next;}
- bindProject(provider,threadId,projectId){const previous=this.conversation(provider,threadId);if(!previous||this.deleted(provider,threadId))throw Error('Unknown conversation');const next={...previous,projectId,updatedAt:Date.now()};this.catalog.put('conversation',next.id,next);this.publish({method:'studio/conversationUpdated',provider,params:{conversation:next}});return next;}
+ bindProject(provider,threadId,projectId){const previous=this.conversation(provider,threadId);if(!previous||this.deleted(provider,threadId))throw Error('Unknown conversation');const next={...previous,projectId,updatedAt:Math.max(Date.now(),(previous.updatedAt||0)+1)};this.catalog.put('conversation',next.id,next);this.publish({method:'studio/conversationUpdated',provider,params:{conversation:next}});return next;}
  recoverProject(task,indexWorkspace){
   const {provider,threadId,projectId}=task,previous=this.conversation(provider,threadId);
   if(!previous||previous.taskId!==task.id||this.deleted(provider,threadId))throw Error('Unknown conversation draft');
-  const saved={...task,updatedAt:Math.max(Date.now(),task.updatedAt+1)};
+  const saved={...task,updatedAt:Math.max(Date.now(),task.updatedAt+1,(previous.updatedAt||0)+1)};
   const conversation={...previous,projectId,updatedAt:saved.updatedAt};
   this.catalog.transaction(()=>{
    this.catalog.put('agent-task',saved.id,saved);
@@ -124,8 +151,8 @@ export class TaskRecords{
   if(value.threadId&&this.deleted(value.provider,value.threadId))throw Error('Conversation was deleted');
   if(value.threadId&&!value.newWorkflow){const old=this.bound(value.provider,value.threadId);if(old)return old;}
   const conversation=value.threadId?this.conversation(value.provider,value.threadId):null;
-  const task={id:randomUUID(),kind:'agent-task',planningMode:true,workflowVersion:value.workflowVersion===2?2:1,name:value.request.trim().slice(0,100),request:value.request,provider:value.provider,projectId:conversation?conversation.projectId??null:value.projectId||null,plan:[],steps:[],parameters:{},parameterRevision:0,manualEdits:{},review:{status:'not_run'},artifacts:[],phase:'collecting',updatedAt:Date.now()};
-  if(task.workflowVersion===2){task.parameters={engine:'',files:[]};task.steps=[{id:'inputs',title:'引擎与输入',fields:[{key:'engine',label:'计算引擎',type:'select',required:true,options:Object.keys(engineContracts.engines)},{key:'files',label:'科学输入文件',type:'files',required:true}]}];}
+  const task=newTaskRecord({...value,workflowVersion:value.workflowVersion===2?2:1},conversation?conversation.projectId??null:value.projectId||null);
+  if(task.workflowVersion===2){task.parameters={engine:'',files:[]};task.steps=draftWithInputFields([]);}
   this.save(task,true);return value.threadId?this.attach(task.id,value.provider,value.threadId):task;
  }
  attach(id,provider,threadId){
@@ -190,7 +217,6 @@ export class TaskRecords{
   if(this.deleted(provider,params.threadId))throw Error('Conversation was deleted');
   let task=this.bound(provider,params.threadId);
   if(studioTaskId){const wanted=this.read(studioTaskId);if(wanted.provider!==provider||wanted.threadId&&wanted.threadId!==params.threadId||!planningMode&&!wanted.threadId)throw Error('Task is not bound to this conversation');task=wanted;}
-  if(planningMode&&!task)throw Error('Planning requires a task record');
   const key=provider+':'+params.threadId;
   if(task){task=this.attach(task.id,provider,params.threadId);this.turns.set(key,{taskId:task.id,revision:task.parameterRevision||0,reviewMode,presented:false,userRequest:visibleUserText(params.input||[])});if(reviewMode){task.review={status:'reviewing'};this.save(task);}}
   else{if(reviewMode)throw Error('Review requires an existing workflow');this.active.delete(key);this.turns.delete(key);}
@@ -261,6 +287,47 @@ export class TaskRecords{
   return this.save(task);
  }
  failedTurn(provider,threadId,error){const key=provider+':'+threadId;this.pendingSnapshots.delete(key);this.deliveredWorkflowSnapshots.delete(key);const turn=this.turns.get(key);if(!turn?.reviewMode)return;const task=this.read(turn.taskId);task.review={status:'needs-information',summary:'Agent 复核请求失败：'+error.message};this.save(task);}
+ /** Save the first complete draft and the checkbox together; no worker or authorization writes. */
+ startConversationDraft(provider,threadId,value,request){
+  let task,conversation,created=false,planningChanged=false;
+  this.catalog.transaction(()=>{
+   const previous=this.conversation(provider,threadId);
+   if(!previous||this.deleted(provider,threadId))throw Error('A saved conversation is required');
+   task=this.bound(provider,threadId);
+   if(task){
+    if(task.provider!==provider||task.threadId!==threadId)throw Error('The workflow belongs to another conversation');
+    return;
+   }
+   const {name}=value;
+   const {parameters:science,steps:scienceSteps,missing}=scienceOnly(value.parameters,value.steps,value.missing_fields);
+
+   if(!scienceSteps.some(step=>typeof step!=='string'||step.trim())&&!value.roadmap?.steps.length)throw Error('Provide at least one scientific workflow step');
+    const steps=draftWithInputFields(scienceSteps);
+    const parameters=bindWorkflowInputFields(steps,science);
+   // A manual off preference blocks unsolicited generation. A new request to save the
+   // discussion may supersede it; the model must quote that request from the live human turn.
+   if(previous.planningOptOut===true&&!(typeof value.user_request==='string'&&value.user_request.trim()&&typeof request==='string'&&request.includes(value.user_request.trim())))throw Error('Workflow generation was turned off for this conversation');
+
+   task={...newTaskRecord({provider,workflowVersion:2,request:redactTranscriptText(request||name).slice(0,100000)},previous.projectId??null),threadId,
+    name,parameters,steps,plan:steps.map(step=>({step:typeof step==='string'?step:step.title,assistantStatus:'proposed'})),
+    missingFields:workflowMissing(steps,parameters,[...missing,...draftInputFields.filter(field=>parameters[field.key]==null||parameters[field.key]===''||Array.isArray(parameters[field.key])&&!parameters[field.key].length).map(field=>field.key)]),parameterRevision:1,conversationDraft:true,workspaceChoice:'pending',phase:'review',
+    ...value.roadmap?{roadmap:value.roadmap}:{}};
+   conversation={...previous,taskId:task.id,planningMode:true,planningOptOut:false,updatedAt:Math.max(Date.now(),(previous.updatedAt||0)+1)};
+   if(!['manual','model'].includes(previous.titleSource)){
+    conversation.name=conversationTitle(task.request,{name,engine:parameters.engine});conversation.titleVersion=1;conversation.titleSource='workflow';
+   }
+   this.catalog.put('agent-task',task.id,task);this.catalog.put('conversation',conversation.id,conversation);
+   created=true;planningChanged=previous.planningMode!==true;
+  });
+  if(created){
+   this.cache.set(task.id,task);
+   // Publish only committed state, with the owner row first. Background saves
+   // update the index without activating a different conversation.
+   this.publish({method:'studio/conversationUpdated',provider,params:{conversation,planningChanged}});
+   this.publish({method:'studio/taskUpdated',provider,params:{task,showFlow:false}});
+  }
+  return {task,created};
+ }
  presentDraft(provider,threadId,value){
   const key=provider+':'+threadId,activeId=this.active.get(key);
   if(activeId!==value.task_id||this.turns.get(key)?.taskId!==activeId||this.bound(provider,threadId)?.id!==activeId||this.deleted(provider,threadId))throw Error('The draft must belong to this conversation');
@@ -289,7 +356,7 @@ export class TaskRecords{
       if(Object.hasOwn(item,'roadmap'))roadmap=validateRoadmap(item.roadmap);
      }catch{continue;}
      let parameters=item.parameters||{};
-     if(task.workflowVersion===2){const split=scienceOnly(parameters,item.steps,item.missing_fields||[]);parameters=split.parameters;item.steps=split.steps;item.missing_fields=split.missing;task.deploymentHints={...task.deploymentHints,...split.hints};}
+     if(task.workflowVersion===2){const split=scienceOnly(parameters,item.steps,item.missing_fields||[]);parameters=split.parameters;item.steps=task.conversationDraft===true?draftWithInputFields(split.steps):split.steps;item.missing_fields=split.missing;if(task.conversationDraft!==true)task.deploymentHints={...task.deploymentHints,...split.hints};}
      for(const [field,revision] of Object.entries(task.manualEdits||{}))if(turn.reviewMode||revision>turn.revision){
       const manual=parameterValue(task.parameters,field),proposed=parameterValue(parameters,field),root=task.authoring?.inputRoot;
       if(field==='files'&&Array.isArray(manual)&&Array.isArray(proposed)&&typeof root==='string'){

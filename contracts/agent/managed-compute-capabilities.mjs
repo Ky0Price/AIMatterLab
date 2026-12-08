@@ -69,6 +69,8 @@ const resourceTools=Object.freeze([
 export const managedResourceTools=sharedTools=>[...resourceTools,...managedTerminalTools(sharedTools)];
 export const managedServiceTools=Object.freeze([...serviceTools,...scheduleTools]);
 
+// Desktop workflow metadata only; never part of the worker's execution capability set.
+export const workflowDraftToolName='save_calculation_workflow';
 export const managedComputeSetupNames=Object.freeze({
  workspace:'read_session_workspace',
  list:'list_resource_tools',

@@ -4,7 +4,7 @@ import {randomBytes} from 'node:crypto';
 import {McpProviderScopes} from "./provider-scope.mjs";
 import {toolFailure,toolValueResult,validRpcRequest,validToolCall,validToolResponse} from './tool-failure.mjs';
 import {sharedTerminalToolAllowed} from "./definition-scope.mjs";
-import {subagentGatewayToolName,subagentReadOnlyTools} from '../../contracts/agent/managed-compute-capabilities.mjs';
+import {subagentGatewayToolName,subagentReadOnlyTools,workflowDraftToolName} from '../../contracts/agent/managed-compute-capabilities.mjs';
 
 // Desktop-owned terminals do not depend on a registered WSL scientific worker.
 // Project skills and public scientific guidance use the same authenticated conversation.
@@ -157,8 +157,18 @@ export function workerToolBridge({connection,fetchApi=fetch,conversationDraft}){
   }catch(error){throw Object.assign(error,{operationDispatched:true});}
  }
  return {
-  async list(scope){try{return await request(scope,'tools/list',{},10000)??conversationDraft?.list(scope)??null;}catch{return {_meta:{studioWarnings:['tools_unavailable']}};}},
+  async list(scope){
+    const chatTools=conversationDraft?.chatTool?.(scope)??[];
+    try{
+     const available=await request(scope,'tools/list',{},10000)??conversationDraft?.list(scope)??null;
+     return chatTools.length?{...available,tools:[...(available?.tools||[]),...chatTools]}:available;
+    }catch{return {...chatTools.length?{tools:chatTools}:{},_meta:{studioWarnings:['tools_unavailable']}};}
+   },
   async call(name,args,scope){
+    if(name===workflowDraftToolName){
+     if(!conversationDraft)throw Error('Calculation workflow drafts are unavailable');
+     return toolValueResult(conversationDraft.open(args,scope));
+    }
    const result=await request(scope,'tools/call',{name,arguments:args},245000);
    if(result)return result;
    if(name==='present_task'&&conversationDraft?.list(scope))return toolValueResult(conversationDraft.call(args,scope));
