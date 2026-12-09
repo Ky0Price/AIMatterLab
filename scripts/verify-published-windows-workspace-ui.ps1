@@ -536,6 +536,5 @@ public static class ReleaseDesktop {
     $state.reason = if ($failure.Message.StartsWith('Desktop verifier: ')) { $failure.Message } else { 'The guarded native observation did not complete at this stage.' }
     $state.exceptionType = ($failure.GetType()).FullName
 }
-# Emit only the selected evidence fields, as base64 UTF-8 JSON across the legacy shell boundary.
-$json = $state | ConvertTo-Json -Depth 8 -Compress
-[Console]::WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)))
+# Write only the selected evidence fields to an exclusive result file so surviving desktop child processes never hold stdout pipes open.
+Write-OwnJson "ui-result-$($Action.ToLowerInvariant()).json" $state

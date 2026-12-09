@@ -235,6 +235,9 @@ test('native desktop verifier source fences the only launch and once-only approv
   assert(restart);
   assert.doesNotMatch(restart, /Use-Button|Start-OldDesktop|Process\]::Start/);
   assert.doesNotMatch(ui, /SendKeys|SendInput|PostMessage|Start-Process|Stop-Process|remote-debugging|studio-install-verify|STUDIO_PROFILE_DIR/);
+  const verifier = (await fs.readFile(new URL('../../scripts/verify-published-windows-workspace.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  assert.match(ui, /Write-OwnJson "ui-result-\$\(\$Action\.ToLowerInvariant\(\)\)\.json" \$state/);
+  assert.match(verifier, /stdio:\s*\['ignore', 'ignore', stderrFd\]/);
 });
 
 test('workflow keeps three isolated hosted cases and never expands dispatch input as shell source', async () => {

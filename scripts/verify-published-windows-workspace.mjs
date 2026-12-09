@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
-import {createWriteStream} from 'node:fs';
+import {closeSync, createWriteStream, openSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
@@ -456,10 +456,29 @@ async function verify(options) {
     const spec = path.join(root, 'ui-expectation.json');
     await fs.writeFile(spec, JSON.stringify({from, to, oldSha256, targetSha256, notices, languages: uiLabels}), {flag: 'wx'});
     const ps5Env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath'));
-    const observe = (action, timeout) => {
-      const output = execFileSync(host, ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass',
-        '-File', uiScript, '-Action', action, '-Root', root], {cwd: root, env: ps5Env, timeout, encoding: 'utf8', windowsHide: true});
-      const result = JSON.parse(Buffer.from(output.trim(), 'base64').toString('utf8'));
+    const observe = async (action, timeout) => {
+      const slug = action.toLowerCase();
+      const resultFile = path.join(root, `ui-result-${slug}.json`);
+      const stderrFile = path.join(root, `ui-stderr-${slug}.log`);
+      const stderrFd = openSync(stderrFile, 'wx');
+      try {
+        try {
+          execFileSync(host, ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass',
+            '-File', uiScript, '-Action', action, '-Root', root], {cwd: root, env: ps5Env, timeout, stdio: ['ignore', 'ignore', stderrFd], windowsHide: true});
+        } catch (error) {
+          if (!error.stderr) {
+            try {
+              const stat = await regular(stderrFile);
+              if (stat.size > 0 && stat.size <= 64 * 1024) error.stderr = await fs.readFile(stderrFile);
+            } catch { /* Keep the original execution error if no bounded stderr was written. */ }
+          }
+          throw error;
+        }
+      } finally {
+        closeSync(stderrFd);
+      }
+      if ((await regular(resultFile)).size > 64 * 1024) throw Error('Unexpected native desktop observation size.');
+      const result = JSON.parse(await fs.readFile(resultFile, 'utf8'));
       const expectedStatus = action === 'Inspect' ? 'offered' : 'observed';
       if (![expectedStatus, 'blocked', 'unknown'].includes(result?.status)) throw Error('Unexpected native desktop observation status.');
       Object.assign(ui, result);
@@ -467,7 +486,7 @@ async function verify(options) {
     };
     receipt.stage = 'ordinary desktop: inspect and check';
     ui.status = 'blocked';
-    observe('Inspect', 5 * 60_000);
+    await observe('Inspect', 5 * 60_000);
     receipt.stage = 'ordinary desktop: review original workspace and retention fixture';
     ui.status = 'blocked';
     await assertUiFixture(workspace);
@@ -482,7 +501,7 @@ async function verify(options) {
     // Apply has its own one-shot guard and re-reads the real offer before invoking.
     receipt.stage = 'ordinary desktop: once-only apply and observe restart';
     ui.status = 'unknown';
-    try { observe('Apply', 15 * 60_000); }
+    try { await observe('Apply', 15 * 60_000); }
     catch (error) {
       // A lost native response is not permission to repeat. Keep any partial
       // original attempt evidence without mistaking it for completed invocation.
