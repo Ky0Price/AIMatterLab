@@ -25,20 +25,26 @@
   "source_fallback": [],
   "rules": {
     "zh-CN": [
-      "以已保存SSH连接、实际Slurm分区和资源探测为准，不把官网示例当本集群配置。",
+      "以已保存的 SSH 连接、实际 Slurm 分区和资源探测为准。不把官网示例当本集群配置，可见分区不等于已获授权。",
       "科学参数与资源部署分离；保留真实job id、提交脚本和退出证据；连接中断为未知，不重提。",
-      "流程确认后固定所选队列和请求资源。按会话委托使用付费队列，依据单价、计费资源量和同类任务耗时估价。用户明确不计价格时可按站点默认时限提交。",
-      "提交回执缺失或损坏时，按原运行和提交尝试核对队列及退出证据。作业号或状态互相矛盾时保留原作业号和待核对状态，沿同一次提交继续核对。",
+      "整图确认后固定原获准的托管 SSH 作业服务、项目、队列及账号、环境、资源分配和不可变输入。拒绝、撤回授权或超出范围时停止，不得换服务、队列或改为逐节点提交来绕过。",
+      "只要求草稿时停在保存。保存、预览和审阅本身不提交。仅在原始发送回合获用户明确委托时，默认助手才可用已公布的 submit_calculation_workflow 发起一次整图提交，绑定发送时的图版本或同回合首次真实保存的图。人工核对执行快照并确认提交是可选入口，不是额外门槛。普通对话中明确委托的独立作业无需建图。",
+      "付费须有当前会话对所选队列和任务的授权，并符合项目及队列限额。仅说不计价格不等于单独批准付费或提交，也不豁免硬限制。按单价、实际申请的计费资源量及同类任务预计耗时估价；已有且仍适用的授权不重复请求。",
+      "区分预计耗时、用户设定时限、登记分区的站点上限和实际采用的时限。未设用户时限时仍遵守适用的项目上限及站点策略，不把估时当作时限。基础提交脚本在时限来源为 site_default 时不加 --time；其他有时限时按向上取整的分钟生成 --time。以实际提交脚本为准。",
+      "提交回执缺失或损坏时，只在原服务核对原运行与提交尝试的调度器和退出证据；整图在工具可用时用原 task_id 和 attempt_id 调用 read_calculation_workflow_submission。证据冲突时保留原作业号和待核对状态，不重投，不把模拟回执当成真实调度证据。",
       "手动单次核对以本次请求的回执判断是否已观测。并发查询更新的状态归当前快照，已核实的持久终态可直接读取。",
       "计划子作业丢失提交回复时，按原轮次和提交身份核对。自动核对遵守该轮和原委托时限。获准的桌面可在到期后核对该子作业，沿用原轮次。"
     ],
     "en": [
-      "Use actual selected profile queue/partition/account/resources and sbatch syntax.",
+      "Use the selected profile's actual partition, account, resources and sbatch syntax. Visibility does not grant partition access.",
       "Submission receipt/job ID is queued/submitted evidence, not running or scientific success.",
       "Verify compute-node runtime/artifact and input transfer separately from login-node probe.",
       "Keep original run/job identity on disconnect; reconcile unknown and never auto-resubmit.",
-      "A confirmed workflow pins its queue and resources. Estimate authorized paid submissions from the unit rate, billable allocation and typical runtime. An explicit price waiver may use the normal scheduler time policy.",
-      "If a submission receipt is missing or damaged, reconcile the original run and attempt against the scheduler and exit evidence. When identities or states conflict, retain the original job ID and leave the observation unresolved while reconciling the same attempt.",
+      "A confirmed graph pins its original authorized managed SSH job service, project, queue and account, environment, allocation and immutable inputs. Stop on denial, revocation or a scope mismatch; do not switch services or queues or submit nodes independently to bypass it.",
+      "For draft-only requests, stop at the saved plan. Saving, previewing or reviewing does not submit. Only the default assistant explicitly delegated in the original live human Send can use the advertised submit_calculation_workflow for one graph submission, bound to the graph revision at Send or the actual first graph saved in that turn. Manual execution review and confirmation are an alternative, not an extra gate. An explicitly delegated independent job in ordinary chat does not require a graph.",
+      "Paid use needs authorization for the selected queue and task in the current conversation, within project and queue limits. Saying cost does not matter is not by itself approval to spend or submit, and waives no hard limit. Estimate from the unit rate, requested billable allocation and typical runtime; do not ask again for authorization that still applies.",
+      "Keep expected runtime, user walltime, the registered partition's site limit and the effective cap distinct. With no user walltime, project limits and site policy still apply; an estimate is not a limit. The base script omits --time for site_default; for other finite caps it emits --time rounded up to minutes. Check the actual script.",
+      "If a submission receipt is missing or damaged, observe only the original run and attempt on the original service using scheduler and exit evidence; for a graph use the advertised read_calculation_workflow_submission with its original task_id and attempt_id. On conflicting evidence retain the original job ID and unresolved state. Never resubmit while unknown or present a simulated receipt as real scheduler evidence.",
       "Use the manual observation receipt to establish whether that request verified the job. A concurrent check updates the current snapshot. A verified terminal state in persistent records remains available.",
       "For a scheduled child with an unconfirmed submission, reconcile the original attempt in its recorded round. Automatic readback respects the round and delegation deadlines. An authorized desktop check can observe that child after expiry and retains the original round."
     ]
@@ -53,103 +59,41 @@
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
     "observed_at": "2026-12-07T07:51:39.123Z",
-    "rule_input_sha256": "c7f480094774c751232e71fe625856dee9bc513ff146d9d8db3d1dc1a9612750",
+    "rule_input_sha256": "eb17a7978ef9f8b1e27b369e8389d93ad9b821795b2f6921402ed0318fe59069",
     "local_files": [
       {
         "source_id": "studio-worker",
         "path": "studio_worker/compute/cluster.py",
-        "sha256": "78df8d47f222e67c820e80c58e631c15f48c714ca351afc68a0299d6d3399a9a",
-        "bytes": 120600,
+        "sha256": "8a5b3628096fdae3818e6665e6f59d9e4d775e11753714c1a137d5c897bdd18f",
+        "bytes": 138841,
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256",
         "role": "scheduler_resources_submission_and_observation",
         "line_ranges": [
-          [
-            218,
-            225
-          ],
-          [
-            274,
-            305
-          ],
-          [
-            308,
-            350
-          ],
-          [
-            419,
-            427
-          ],
-          [
-            455,
-            496
-          ],
-          [
-            500,
-            507
-          ],
-          [
-            540,
-            547
-          ],
-          [
-            640,
-            752
-          ],
-          [
-            809,
-            850
-          ],
-          [
-            1001,
-            1026
-          ],
-          [
-            1052,
-            1059
-          ],
-          [
-            1061,
-            1069
-          ],
-          [
-            1132,
-            1155
-          ],
-          [
-            1182,
-            1216
-          ],
-          [
-            1232,
-            1447
-          ],
-          [
-            1449,
-            1538
-          ],
-          [
-            1540,
-            1604
-          ],
-          [
-            1606,
-            1618
-          ],
-          [
-            1620,
-            1733
-          ],
-          [
-            1735,
-            1781
-          ],
-          [
-            1808,
-            1836
-          ]
+          [159, 304],
+          [306, 386],
+          [401, 443],
+          [509, 575],
+          [578, 614],
+          [647, 674],
+          [686, 828],
+          [830, 872],
+          [894, 951],
+          [953, 1036],
+          [1039, 1161],
+          [1162, 1364],
+          [1366, 1426],
+          [1431, 1487],
+          [1489, 1583],
+          [1585, 1644],
+          [1646, 1804],
+          [1806, 1897],
+          [1899, 1975],
+          [1989, 2092],
+          [2094, 2139],
+          [2170, 2202]
         ],
-        "read_scope": "Reviewed registered queue limits, optional wall time, task-owned preparation and submission, compute-node preflight, scientific status, original job reconciliation and collection. Reviewed scheduling and queue policy, per-target startup and science checks, revision-aware dispatch and cancellation, original receipt and job-identity reconciliation, scoped result listing and ongoing observations. Includes exact project/key draft replay, the private-source copy gate, the request-owned poll token, the locked observation result, byte-paged log retrieval, and hash-verified collection recovery before atomic publication. Applying a managed child observation rechecks the current project grant and its owning schedule. Saved input and collected result previews verify the recorded size and digest in a single file observation. A recovered preflight receipt without a scientific result retains its original provenance.",
-        "observed_on": "2026-12-04"
+        "read_scope": "Registered scheduler target and original service routing; project queue policy, paid grants and resource limits; user, project and site walltime provenance and scheduler directives. Exact project/key draft replay, scoped immutable inputs, the private-source copy gate, bounded checksum-verified previews and guarded unsubmitted revisions. Compute-node execution checks and preflight receipts are distinct from scientific results. Dispatch reserves one attempt after revision, ownership, policy and concurrency checks. Polls use the original run identity, per-request token and locked result; applying a managed child observation rechecks its project grant and owning schedule. Also covers verified-identity cancellation, byte-paged logs, scoped result listing and hash-verified collection recovery before atomic publication. Source review only; no live scheduler, site, allocation or scientific result observed.",
+        "observed_on": "2026-12-09"
       },
       {
         "source_id": "studio-worker",
@@ -186,38 +130,22 @@
       {
         "source_id": "studio-worker",
         "path": "studio_worker/workspace/roadmap_cluster.py",
-        "sha256": "6ce9ca547eae2430e07f7fb74ae656b1657c8438a7cebe8563a2b69f8f2431bb",
-        "bytes": 12381,
+        "sha256": "4cf499169aed52451e290b37c3f3d2cbcf6cc47213cd2d957598554c6a9c0d47",
+        "bytes": 15681,
         "observed_source": "development working tree, identified by whole-file SHA-256",
         "role": "confirmed_roadmap_scheduler_target",
         "line_ranges": [
-          [
-            18,
-            25
-          ],
-          [
-            42,
-            49
-          ],
-          [
-            53,
-            60
-          ],
-          [
-            74,
-            81
-          ],
-          [
-            117,
-            124
-          ],
-          [
-            150,
-            157
-          ]
+          [18, 39],
+          [42, 71],
+          [74, 100],
+          [103, 114],
+          [117, 167],
+          [170, 192],
+          [195, 203],
+          [206, 262]
         ],
-        "read_scope": "Reviewed shared tool installation selection, queue and environment checks, original run ownership and per-step dispatch.",
-        "observed_on": "2026-12-01"
+        "read_scope": "Original authenticated job service, project, selected queue/account and tool environment; confirmed allocation, activation and paid terms with current authorization rechecked at dispatch. Checks requested versus effective walltime and its recorded site/project provenance without inventing missing legacy provenance. Checks the frozen step, original run and input source, size and digest before dispatch. Advances only the confirmed step, reuses its recorded run and leaves an unconfirmed submission for observation without repeating it. Collects graph outputs only with an original successful exit and compute-allocation execution check. Source review only.",
+        "observed_on": "2026-12-09"
       },
       {
         "source_id": "studio-worker",
@@ -285,6 +213,7 @@
       "science": "No convergence, physical validity, safe production defaults or artifact compatibility is established by this source receipt."
     },
     "language_policy": "Rule summaries are AIMatterLab-authored CN/EN. Do not claim unavailable official Chinese manuals.",
+    "original_rule_input_sha256": "c7f480094774c751232e71fe625856dee9bc513ff146d9d8db3d1dc1a9612750",
     "rule_input_encoding": "UTF-8 JSON.stringify(rules), in document key order"
   },
   "parameter_emission_policy": {

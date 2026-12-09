@@ -6,7 +6,7 @@ import path from 'node:path';
 import {createHash,generateKeyPairSync,sign} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {gzipSync} from 'node:zlib';
-import {readSignedRelease,signingPayload,setupName,newerRelease} from '../../desktop/platform/update-release.mjs';
+import {desktopNoticeSigningPayload,maxReleaseManifest,workerNoticeSigningPayload,readSignedRelease,signingPayload,setupName,newerRelease} from '../../desktop/platform/update-release.mjs';
 import {createWorkspaceUpdater} from '../../desktop/platform/workspace-updater.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 
@@ -60,17 +60,129 @@ test('a signed stable release reconstructs from just the changed range, survives
   assert.deepEqual(api.installs,[[path.join(cache,'pending.exe'),workspace.directory]]);assert.equal(api.quits,1);
 });
 
+const impact=(introducedIn,text)=>({id:text.toLowerCase(),introducedIn,zh:text,en:text});
+function withNotices(info,desktopCompatibility){
+ const envelope={...info,desktopCompatibility};
+ return signed({...envelope,desktopCompatibilitySignature:sign('sha256',desktopNoticeSigningPayload(envelope),privateKey).toString('base64')});
+}
+
+function releaseAtLimit(info) {
+  const entries=Array.from({length:16},(_,i)=>({id:`notice-${i}`,introducedIn:info.version,zh:'x'.repeat(512),en:'x'.repeat(512)}));
+  let remaining=maxReleaseManifest-withNotices(info,entries).length;
+  for(const entry of entries) {
+    const count=Math.min(512,Math.floor(remaining/2));
+    remaining-=count*2;
+    const odd=count<512 && remaining===1 ? 1 : 0;
+    entry.zh='中'.repeat(count)+'é'.repeat(odd)+entry.zh.slice(count+odd);
+    remaining-=odd;
+  }
+  const encoded=withNotices(info,entries);
+  assert.equal(encoded.length,maxReleaseManifest);
+  return encoded;
+}
+
+const legacyCache=(release,installerReceipt={size:1,mtimeMs:0})=>Buffer.from(JSON.stringify({
+  ...JSON.parse(release),installerReceipt
+}));
+
+test('an exactly 32 KiB signed release keeps its original bytes and restores offline',async t=>{
+  const {api,client,cache,info}=await fixture(t);
+  api.manifest=releaseAtLimit(info);
+  const updater=client();
+  const offered=await updater.check();
+  assert.equal(offered.phase,'available');
+  assert.equal(offered.desktopCompatibility.length,16);
+  assert.equal((await updater.download()).phase,'ready');
+  assert.deepEqual(await fs.readFile(path.join(cache,'pending.json')),api.manifest);
+  api.offline=true;
+  const requests=api.requests.length, saved=await client().check();
+  assert.equal(saved.phase,'ready');
+  assert.deepEqual(saved.desktopCompatibility,offered.desktopCompatibility);
+  assert.equal(api.requests.length,requests);
+});
+
+test('the network size limit rejects even a valid release followed by one extra byte',async t=>{
+  const {api,client,info}=await fixture(t);
+  api.manifest=Buffer.concat([releaseAtLimit(info),Buffer.from('\n')]);
+  assert.equal((await client().check()).phase,'error');
+  assert.ok(api.requests.every(({url})=>url.endsWith('latest.yml')));
+});
+
+test('legacy receipt space is bounded and does not bypass the manifest signature or installer digest',async t=>{
+  const {api,client,cache,bytes,info}=await fixture(t);
+  const release=releaseAtLimit(info), legacy=legacyCache(release);
+  const pending=path.join(cache,'pending.exe'), manifest=path.join(cache,'pending.json');
+  assert.ok(legacy.length>maxReleaseManifest);
+  api.offline=true;
+  await fs.writeFile(pending,bytes);
+  await fs.writeFile(manifest,legacy);
+  assert.equal((await client().check()).phase,'ready','ignore misleading receipt stat fields');
+  assert.equal(api.requests.length,0);
+
+  const oversized=Buffer.concat([release,Buffer.from('\n')]);
+  const stillOversized=legacyCache(Buffer.from(JSON.stringify({...JSON.parse(release),extra:1})));
+  const tampered=JSON.parse(release);
+  tampered.desktopCompatibility[0].zh='y'+tampered.desktopCompatibility[0].zh.slice(1);
+  const invalidSignature=legacyCache(Buffer.from(JSON.stringify(tampered)));
+  const oversizedReceipt=legacyCache(release,{size:1,mtimeMs:0,padding:'!'.repeat(256)});
+  for(const [label,cached,installer] of [
+    ['raw manifest one byte over the limit',oversized,bytes],
+    ['legacy manifest too large even without the receipt',stillOversized,bytes],
+    ['invalid signature',invalidSignature,bytes],
+    ['oversized receipt',oversizedReceipt,bytes],
+    ['installer digest mismatch',legacy,Buffer.alloc(bytes.length)]
+  ]) {
+    await fs.writeFile(pending,installer);
+    await fs.writeFile(manifest,cached);
+    assert.notEqual((await client().check()).phase,'ready',label);
+    for(const file of [pending,manifest]) await assert.rejects(fs.stat(file),{code:'ENOENT'});
+  }
+  assert.equal(api.installs.length,0);
+});
+
+test('network and verified installer cache show only newly crossed notices; handoff is explicitly reviewed',async t=>{
+ const {api,client,cache,workspace,info}=await fixture(t);
+ api.manifest=withNotices(info,[impact('0.1.6','Old'),impact('0.1.7','Current'),impact('0.1.8','New')]);
+ const updater=client(), expected=[{zh:'New',en:'New'}];
+ assert.deepEqual((await updater.check()).desktopCompatibility,expected);
+ assert.equal((await updater.download()).phase,'ready');
+ api.offline=true;
+ const restart=client();assert.deepEqual((await restart.check()).desktopCompatibility,expected);
+ assert.equal((await restart.apply()).phase,'installing');
+ assert.deepEqual(api.installs,[[path.join(cache,'pending.exe'),workspace.directory,{desktopImpactReviewed:info.version}]]);
+ api.offline=false;
+ assert.equal((await client({currentVersion:'0.1.8'}).check()).desktopCompatibility,undefined);
+});
+
+test('legacy signed text without introduction version never becomes an update prompt',async t=>{
+ const {api,client,info}=await fixture(t);
+ const legacy={...info,workerCompatibility:'A historic disruption without an explicit desktop version.'};
+ api.manifest=signed({...legacy,workerCompatibilitySignature:sign('sha256',workerNoticeSigningPayload(legacy),privateKey).toString('base64')});
+ const updater=client();assert.deepEqual((await updater.check()).desktopCompatibility,[]);
+ assert.equal((await updater.download()).phase,'ready');
+ api.offline=true;assert.deepEqual((await client().check()).desktopCompatibility,[]);
+});
+
+test('layered staging restores only crossed notices and requires no NSIS handoff',async t=>{
+ const {api,client,info}=await fixture(t);
+ const encoded=withNotices(info,[impact('0.1.6','Old'),impact('0.1.8','New')]);
+ const saved={...readSignedRelease(encoded,publicKey),appPayload:{size:12}};
+ let launchCount=0;
+ const layered={restore:async()=>saved,installerVersion:async()=>'0.1.6',launch:async()=>{launchCount++;}};
+ const restored=client({layered});const state=await restored.check();
+ assert.equal(state.mode,'app');assert.deepEqual(state.desktopCompatibility,[{zh:'New',en:'New'}]);
+ assert.equal((await restored.apply()).phase,'installing');
+ assert.equal(launchCount,1);assert.equal(api.installs.length,0);assert.equal(api.requests.length,0);
+});
+
 test('a full download records its verified file and detects same-size edits even after mtime is restored',async t=>{
   const {api,client,cache,bytes}=await fixture(t);
   await fs.unlink(path.join(cache,'installer.exe'));
   const updater=client(), pending=path.join(cache,'pending.exe');
   assert.equal((await updater.check()).mode,'full');
   assert.equal((await updater.download()).phase,'ready');
-  const saved=JSON.parse(await fs.readFile(path.join(cache,'pending.json'),'utf8'));
   const original=await fs.stat(pending);
-  assert.equal(saved.installerReceipt.size,bytes.length);
-  assert.equal(saved.installerReceipt.mtimeMs,original.mtimeMs);
-  assert.ok(readSignedRelease(Buffer.from(JSON.stringify(saved)),publicKey));
+  assert.deepEqual(await fs.readFile(path.join(cache,'pending.json')),api.manifest);
 
   await delay(20);
   await fs.writeFile(pending,Buffer.alloc(bytes.length));
@@ -84,11 +196,11 @@ test('a full download records its verified file and detects same-size edits even
 });
 
 test('startup promotes the installer that just completed the desktop handoff without copying it',async t=>{
-  const {api,client,cache,bytes}=await fixture(t);
+  const {api,client,cache,bytes,info}=await fixture(t);
   const pending=path.join(cache,'pending.exe'), base=path.join(cache,'installer.exe');
   const marker=path.join(cache,'promote-installer-0.1.8.ready');
   await fs.writeFile(pending,bytes);
-  await fs.writeFile(path.join(cache,'pending.json'),api.manifest);
+  await fs.writeFile(path.join(cache,'pending.json'),legacyCache(releaseAtLimit(info)));
   await fs.writeFile(marker,'');
   const source=await fs.stat(pending);
   api.offline=true;

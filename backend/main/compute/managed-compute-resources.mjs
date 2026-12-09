@@ -22,6 +22,7 @@ import {createManagedSshHosting,hostedLeaseKey,sameHostedTarget} from './managed
 import {stableSshWorkerBinding} from '../../../contracts/compute/task-worker-binding.mjs';
 import {sshSourceId,SSH_WORKER_HISTORY,rememberSshWorkerData,originalMigratedRunSource,resolveMigratedRun} from './worker-service-version.mjs';
 import {observedRunRevision,workerRunOperationFailure} from '../../../contracts/compute/run-operation-receipt.mjs';
+import {redactTranscriptText} from '../../../contracts/agent/transcript-sanitizer.mjs';
 
 const rejectedBeforeDispatch=new Set(['managed_compute_invalid_request','managed_compute_user_instruction_required',
  'managed_compute_no_eligible_resource','managed_compute_resource_lease_required','managed_compute_resource_choice_required',
@@ -1709,6 +1710,47 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
    ...grant.conversationScoped?{projectInputRoot:sessionInputRoot(scope,service)}:id(scope.projectId)&&service.health?.root?.startsWith('/')?{projectInputRoot:path.posix.join(service.health.root,'projects',scope.projectId,'inputs')}:{},...grant};
  }
 
+ // Closure for the desktop whole-graph controller only; never exposed through
+ // serviceRequest, worker MCP discovery, or a renderer-selectable URL.
+ async function roadmapLease(scope,resourceId,{sourceId,generation,leaseId,workspaceId,guard,readOnly=false}){
+  guard();
+  const pinned=leases.get(leaseKey(scope,resourceId));
+  if(!pinned?.service||pinned.service.id!==sourceId||generation!==undefined&&pinned.service.generation!==generation||
+     leaseId!==undefined&&pinned.id!==leaseId||workspaceId!==undefined&&pinned.resource.workspaceRegistration?.workspaceId!==workspaceId)
+   fail('managed_compute_resource_lease_required');
+  const {lease,service,grant,policyCurrent}=await resolveLease(scope,resourceId,'service');guard();
+  if(lease!==pinned||lease.service!==service||service.id!==sourceId||generation!==undefined&&service.generation!==generation||lease.resource.kind!=='ssh')
+   fail('managed_compute_service_changed');
+  const {resource}=lease,savedWorkspace=resource.workspaceRegistration;
+  if(!savedWorkspace||!resourceWorkspace?.resolveHostedResourceWorkspace||lease.developerServiceWorkspace)
+   fail('ssh_workspace_confirmation_required');
+  const check=()=>{
+   guard();assertLease(scope,lease);policyCurrent();assertResourceIntent(scope,resource);
+   if(lease.service!==service||resource.service!==service||resource.workspaceRegistration!==savedWorkspace)fail('managed_compute_service_changed');
+   const live=resourceWorkspace.resolveHostedResourceWorkspace(savedWorkspace.resourceId,{profileId:resource.profileId,hostIdentity:service.binding.hostIdentity});
+   if(live?.workspaceId!==savedWorkspace.workspaceId||live.root!==savedWorkspace.root)fail('ssh_workspace_changed');
+  };
+  check();
+  const allowed=new Set(['POST /api/cluster/profile','POST /api/resource-workspace/session','POST /api/custom-cv/access',
+   'POST /api/workflow/roadmap/status','POST /api/workflow/roadmap/snapshot',...(readOnly?['POST /api/cluster/observation']:[
+    'GET /api/projects','GET /api/clusters','POST /api/projects','POST /api/resource-workspace/allocate','POST /api/resource-workspace/register',
+    'POST /api/workflow/roadmap/preview','POST /api/workflow/roadmap/confirm'])]);
+  return {sourceId,resourceId,generation:service.generation,binding:structuredClone(service.binding),health:structuredClone(service.health),
+   workspace:structuredClone(savedWorkspace),grant:structuredClone(grant),projectInputRoot:sessionInputRoot(scope,service),assertCurrent:check,
+   async request(method,route,data,beforeDispatch){
+    check();if(!allowed.has(method+' '+route))fail('managed_compute_invalid_request');
+    const response=await anchored(resource,service,method,route,data,false,30000,health=>{check();beforeDispatch?.(health);});
+    check();if(response?.status!==200){
+     const reason=response?.data?.error;
+     // Preserve actionable worker graph validation without displaying credentials.
+     throw Error(typeof reason==='string'?redactTranscriptText(reason).slice(0,1200):'Original worker response not confirmed');
+    }
+    return response.data;
+   },
+   approvePaid(key,review,signal){check();if(readOnly)fail('managed_compute_invalid_request');return approvePaidRun(scope,lease,key,review,check,signal);}
+  };
+ }
+
  function historicalReadSources(resource,service){
   const workspace=resource.workspaceRegistration;
   if(resource.kind!=='ssh'||!workspace?.workspaceId||!equal(workspace.hostIdentity,service.binding?.hostIdentity))return [];
@@ -2023,7 +2065,8 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   const bindings=owned.map(lease=>({id:lease.resource.resourceId,profileVersion:lease.resource.profileVersion,
    target:lease.resource.targetFingerprint,connectionId:lease.resource.connectionId??null,
    command:!!lease.command,service:lease.service?.id??null,terminal:readyShell(lease)?.sessionId??null}));
-  return {resources:owned.map(lease=>view(lease.resource)),bindings,assertCurrent(){
+  const roadmapBindings=owned.map((lease,i)=>Object.freeze({...bindings[i],serviceGeneration:lease.service?.generation??null,leaseId:lease.id,workspaceId:lease.resource.workspaceRegistration?.workspaceId??null}));
+  return {resources:owned.map(lease=>view(lease.resource)),bindings,roadmapBindings,assertCurrent(){
    for(const lease of owned){
     current(lease.resource);
     if(!hasLease(lease)||leases.get(lease.key)!==lease)fail('managed_compute_resource_lease_changed');
@@ -2200,7 +2243,7 @@ export function createManagedComputeResources({terminal,profiles,aliases,service
   if(name==='run_compute_command')return runCommand(scope,args);
   return callTerminalTool(name,args,scope);
  }
- return {publish,publishWsl,adoptMigratedWorkspace,noteLogin,restoreHosted,restorePublished,configureService,serviceStatus,reviewServiceUpdate,updateService,snapshot,list,acquire,release,resolveLease,resolveSkillLibrary,queueBilling,reviewSchedulerBilling,billing,resolveService,inspectService,capture,needsExplicitResource,callTerminalTool,callTool,owns,tools:()=>tools,
+ return {publish,publishWsl,adoptMigratedWorkspace,noteLogin,restoreHosted,restorePublished,configureService,serviceStatus,reviewServiceUpdate,updateService,snapshot,list,acquire,release,resolveLease,resolveSkillLibrary,queueBilling,reviewSchedulerBilling,billing,resolveService,roadmapLease,inspectService,capture,needsExplicitResource,callTerminalTool,callTool,owns,tools:()=>tools,
   terminalTools:()=>terminalTools,serviceRequest,listSources,desktopRunSource,eligibleProject,eligibleForWake,refreshService,revokeConnection,confirmConnectionClosed,confirmAlias,bindComputeChoice,bindResourceQuestion,endDeveloperAccess,isDeveloperWorkspace,
   recordUserTurn,sweep,stop,touch,forget,forgetProfile,assertProfileEnvironmentUpdate,profileEnvironmentUpdated,consoleEntries,observeConsoleLease,observeConsoleService,releaseFromConsole,detachLocalFromConsole};
 }

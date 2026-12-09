@@ -3,14 +3,14 @@ import path from 'node:path';
 import {captureTransition} from './fsm/capture.mjs';
 import {exerciseFault} from './fsm/fault-condition.mjs';
 
-async function selectedServiceApp(page,{unavailable=false,linked=false,deferManagedSnapshot=false}={}){
- await page.evaluate(async ({unavailable,linked,deferManagedSnapshot})=>{
+async function selectedServiceApp(page,{unavailable=false,linked=false,deferManagedSnapshot=false,clusterInput}={}){
+ await page.evaluate(async ({unavailable,linked,deferManagedSnapshot,clusterInput})=>{
   const f=window.__test,original=window.studio.invoke;f.recordSource='A';f.recordAvailable=!unavailable;f.recordIdentityOverride=null;f.recordHolds={};f.recordErrors=[];
   f.recordChat={id:'codex:record-observer',provider:'codex',threadId:'record-observer',name:'Read existing history',projectId:null,taskId:null};localStorage.setItem('studio.conversation',f.recordChat.id);localStorage.setItem('studio.section','runs');
   f.recordResource=id=>({schemaVersion:2,selectionId:'selection-'+id,kind:'ssh-connection',connectionId:'connection-'+id,profileId:'profile-'+id,profileVersion:1,sessionId:null,status:'selected',connectionStatus:'authenticated',authentication:'verified',operator:'agent',alive:true,workflowReady:true,agentReady:true,capabilities:{terminal:{status:'ready'},service:{status:'connected',workflowReady:true,agentReady:true}}});
   f.recordStatus=id=>({status:'connected',checkedAt:1,sourceKind:'ssh',connectionId:'connection-'+id,profileId:'profile-'+id,profileVersion:1,sourceId:f.recordIdentityOverride||(id==='A'?'a':'b').repeat(64),serviceVersion:'different'});
   f.history=id=>({...f.run,id:'history-'+id,name:'History '+id,status:'draft',project_id:'saved-project',environment_id:'saved-env',directory:'/saved/'+id,inputs:{'run.py':'/saved/run.py'},...(linked?{studio_workflow_binding:{schema_version:2,workflow_id:'original-task',step_id:'first'}}:{})});
-  f.clusterHistory=id=>({...f.history(id),studio_workflow_binding:undefined,id:'cluster-history-'+id,name:'Cluster history '+id,kind:'cluster-run',cluster:{scheduler:'slurm'},cluster_id:'cluster',resources:{cpus:1},snapshots:[],script:'# Saved script only',validation:{status:'not_run'},scientific_validation:{status:'not_run'},job_id:null});
+  f.clusterHistory=id=>({...f.history(id),studio_workflow_binding:undefined,id:'cluster-history-'+id,name:'Cluster history '+id,kind:'cluster-run',cluster:{scheduler:'slurm'},cluster_id:'cluster',resources:{cpus:1},snapshots:clusterInput?[clusterInput]:[],...clusterInput&&{inputs:{[clusterInput.name]:clusterInput.source}},script:'# Saved script only',validation:{status:'not_run'},scientific_validation:{status:'not_run'},job_id:null});
   const origin={...f.recordChat,id:'codex:original',threadId:'original',taskId:'original-task',name:'Original workflow'};
   const task={id:origin.taskId,provider:origin.provider,threadId:origin.threadId,name:'Saved workflow',workflowVersion:2,workerSourceId:'a'.repeat(64),parameters:{},artifacts:[{id:'history-A',kind:'run'},{id:'cluster-history-A',kind:'cluster-run'}]};
   window.studio.invoke=async(method,data)=>{
@@ -50,10 +50,10 @@ async function selectedServiceApp(page,{unavailable=false,linked=false,deferMana
    }
    return original(method,data);
   };return window.renderTest('App');
- },{unavailable,linked,deferManagedSnapshot});
+ },{unavailable,linked,deferManagedSnapshot,clusterInput});
  await page.getByText('Preserved Agent history',{exact:true}).waitFor();await page.locator('.composer textarea').fill('Keep my unsent history question');await page.locator('nav [data-testid="navigate-runs"]:visible').click();await page.getByTestId('jobs-page').waitFor();
 }
-const assertNoExecutionMutations=async page=>assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['worker.connect','compute.sshConnection.open','compute.resource.activate','compute.profiles.save','task.execute','task.authoring.bindWorker'].includes(c.method)||c.method==='agent.rpc'&&c.data?.method==='turn/start'||c.method==='worker.request'&&/\/(submit|cancel|resume|revise|validate|prepare)$/.test(c.data?.target||'')).length),0);
+const assertNoExecutionMutations=async page=>assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>['worker.connect','compute.sshConnection.open','compute.resource.activate','compute.profiles.save','task.execute','task.authoring.bindWorker'].includes(c.method)||c.method==='agent.rpc'&&c.data?.method==='turn/start'||c.method==='worker.request'&&/\/(submit|cancel|resume|revise|validate|prepare|collect)$/.test(c.data?.target||'')).length),0);
 
 export async function frontendSelectedServiceRecordCases({check,out}){
  await check('ssh-registration-identity-experience-select-unready-record-source',async page=>{
@@ -106,7 +106,7 @@ export async function frontendSelectedServiceRecordCases({check,out}){
   await page.evaluate(()=>{const f=window.__test;f.holdRecordStatus=true;f.finishStatus=null;});
   await exerciseFault(page,id,async()=>{await sync.click();await page.waitForFunction(()=>typeof window.__test.finishStatus==='function');});
   const release=()=>page.evaluate(()=>{const f=window.__test;f.holdRecordStatus=false;f.finishStatus();});
-  if(source==='offline')await exerciseFault(page,'c-9db1b37df6c54cad73',async()=>{await release();await jobs.getByText('当前作业服务尚未核对或不可用；可同步记录重新检查。',{exact:true}).waitFor();assert(await row.locator('.job-record-open').isDisabled());});
+  if(source==='offline')await exerciseFault(page,'c-9572e8850f5cf72ecb',async()=>{await release();await jobs.getByText('当前作业服务尚未核对或不可用；可同步记录重新检查。',{exact:true}).waitFor();assert(await row.locator('.job-record-open').isDisabled());});
   else if(source==='stale')await exerciseFault(page,'c-c680e74248e2cceeae',async()=>{await release();await jobs.getByText('记录读取失败 · 保留上次记录',{exact:true}).waitFor({state:'attached'});assert(await row.locator('.job-record-open').isEnabled());});
   else {await release();await row.waitFor();}
   await assertNoExecutionMutations(page);
@@ -217,14 +217,40 @@ export async function frontendSelectedServiceRecordCases({check,out}){
   assert.equal(await page.locator('.composer textarea').inputValue(),'Keep my unsent history question');
  });
  await check('selected-service-records-experience-unbound-history-and-readonly-details',async page=>{
-  await selectedServiceApp(page);const local=page.locator('.job-record-open').filter({has:page.getByText('History A',{exact:true})});await page.waitForFunction(()=>!document.querySelector('.job-record-open')?.disabled);await page.getByText('运行记录可查看；提交、续算等操作需匹配原服务与权限。',{exact:true}).waitFor();
+  const clusterInput={name:'run.py',source:'/saved/A/original/run.py',source_kind:'local',sha256:'a'.repeat(64),size:12};
+  await selectedServiceApp(page,{clusterInput});const local=page.locator('.job-record-open').filter({has:page.getByText('History A',{exact:true})});await page.waitForFunction(()=>!document.querySelector('.job-record-open')?.disabled);await page.getByText('运行记录可查看；提交、续算等操作需匹配原服务与权限。',{exact:true}).waitFor();
   const version=page.getByTestId('worker-service-version');assert.equal(await version.getAttribute('data-version'),'different');assert.equal(await version.evaluate(node=>node.open),false);
   const label=version.getByText('作业服务与当前软件版本不同',{exact:true});assert.equal(await label.count(),1);await label.click();
   await version.getByText(/选择“更新作业服务”可核对原连接/).waitFor();assert.match(await version.innerText(),/兼容更新会接管已有作业，格式不兼容时请等任务完成后再更新/);assert.doesNotMatch(await version.innerText(),/本地 WSL/);await label.click();
   assert.equal(await page.getByText('作业服务未连接；请先恢复原服务，再打开运行记录。',{exact:true}).isVisible().catch(()=>false),false);
   const before=await page.evaluate(()=>({restores:window.__test.calls.filter(c=>c.method==='worker.restore').length,reads:window.__test.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/runs').length}));await page.getByRole('button',{name:'同步记录',exact:true}).click();await page.waitForFunction(count=>window.__test.calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/runs').length>count,before.reads);await page.waitForFunction(()=>!document.querySelector('.job-record-open')?.disabled);assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.restore').length),before.restores);
   await local.click();await page.getByTestId('run-readonly-observation').waitFor();assert.equal(await page.getByRole('button',{name:'提交计算',exact:true}).isDisabled(),true);assert.equal(await page.getByRole('button',{name:'验证',exact:true}).isDisabled(),true);await page.getByRole('tab',{name:'输入',exact:true}).click();assert.match(await page.locator('.input-record').innerText(),/run.py/);assert.equal(await page.locator('.composer textarea').inputValue(),'Keep my unsent history question');await page.screenshot({path:path.join(out,'selected-service-local-readonly.png')});
-  await page.locator('nav [data-testid="navigate-runs"]:visible').click();await page.waitForFunction(()=>!document.querySelector('.job-record-open')?.disabled);await page.locator('.job-record-open').filter({has:page.getByText('Cluster history A',{exact:true})}).click();await page.getByTestId('cluster-review').waitFor();await page.getByTestId('run-readonly-observation').waitFor();assert.equal(await page.getByRole('button',{name:'审阅完成，提交到集群',exact:true}).isDisabled(),true);assert.equal(await page.getByRole('checkbox',{name:'修改参数并创建新快照',exact:true}).isDisabled(),true);assert.match(await page.locator('.batch-script').innerText(),/Saved script only/);await assertNoExecutionMutations(page);assert.equal(await page.locator('.composer textarea').inputValue(),'Keep my unsent history question');await page.screenshot({path:path.join(out,'selected-service-cluster-readonly.png')});
+  await page.locator('nav [data-testid="navigate-runs"]:visible').click();
+  await page.locator('.job-record-open').filter({has:page.getByText('Cluster history A',{exact:true})}).click();
+  const cluster=page.getByTestId('cluster-review');
+  await cluster.getByTestId('run-readonly-observation').waitFor();
+  const name=cluster.getByRole('textbox',{name:'作业名称',exact:true});
+  assert.equal(await name.inputValue(),'Cluster history A');assert.equal(await name.isDisabled(),true);
+  assert.equal(await cluster.getByRole('spinbutton',{name:'时长上限（秒）',exact:true}).isDisabled(),true);
+  assert.equal(await cluster.getByRole('button',{name:'审阅完成，提交到集群',exact:true}).isDisabled(),true);
+  assert.equal(await cluster.getByRole('button',{name:'保存修订并预览脚本',exact:true}).isDisabled(),true);
+  assert.equal(await cluster.getByRole('button',{name:'放弃未保存修订',exact:true}).count(),0);
+  assert.equal(await cluster.getByRole('button',{name:'取消已核实作业',exact:true}).count(),0);
+  assert.equal(await cluster.getByRole('button',{name:'让 Agent 分析',exact:true}).count(),0);
+  assert.equal(await cluster.getByRole('button',{name:'打开修订后的作业',exact:true}).count(),0);
+  assert.equal(await cluster.getByTestId('collect-cluster-results').isDisabled(),true);
+  await cluster.locator('details.advanced-field-group > summary').press('Enter');
+  const source=cluster.getByRole('region',{name:'输入快照',exact:true}).locator('[data-cluster-input="run.py"]');
+  await source.getByText(clusterInput.source,{exact:true}).waitFor();
+  await source.getByText(clusterInput.sha256,{exact:true}).waitFor();
+  assert.equal(await source.getByRole('textbox',{name:'文件路径 · run.py',exact:true}).isDisabled(),true);
+  assert.equal(await cluster.locator('input:enabled:not([readonly]), select:enabled, textarea:enabled:not([readonly])').count(),0);
+  assert.equal(await cluster.locator('.batch-script').innerText(),'# Saved script only');
+  const businessCalls=await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='worker.request'&&c.data?.target.startsWith('/api/cluster/')&&
+   !['/api/cluster/observation','/api/cluster/status','/api/cluster/log','/api/cluster/input'].includes(c.data.target)));
+  assert.deepEqual(businessCalls,[]);await assertNoExecutionMutations(page);
+  assert.equal(await page.locator('.composer textarea').inputValue(),'Keep my unsent history question');
+  await page.screenshot({path:path.join(out,'selected-service-cluster-readonly.png')});
  });
  await check('selected-service-records-experience-switch-race-and-wrong-source-click',async page=>{
   await selectedServiceApp(page);await page.waitForFunction(()=>!document.querySelector('.job-record-open')?.disabled);await page.evaluate(()=>window.__test.recordHolds.A=[]);await page.getByRole('button',{name:'同步记录',exact:true}).click();await page.waitForFunction(()=>window.__test.recordHolds.A.length===2);

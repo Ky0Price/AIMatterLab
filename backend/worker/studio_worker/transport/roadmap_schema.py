@@ -69,6 +69,41 @@ ROADMAP_SCHEMA = json.loads(r'''{
         }
       }
     },
-    "outputs": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 64}, "description": "Requested final resource IDs, in user-facing order."}
+    "outputs": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 64}, "description": "Requested final resource IDs, in user-facing order."},
+    "display_groups": {
+      "type": "array", "maxItems": 32,
+      "description": "Optional conversation-local semantic groups for display only, not registered tool_group versions. Members may be non-adjacent. Never merge, reorder or replace the real invocations.",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "label", "members"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"},
+          "label": {"type": "string", "pattern": "\\S", "maxLength": 160},
+          "members": {"type": "array", "minItems": 1, "maxItems": 80, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"}, "description": "Existing invocation IDs, not tool names. This order is for display only."},
+          "primary": {
+            "type": "array", "maxItems": 12,
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["kind", "label"],
+              "properties": {
+                "kind": {"type": "string", "enum": ["note", "resource", "field", "native"]},
+                "label": {"type": "string", "pattern": "\\S", "maxLength": 160},
+                "text": {"type": "string", "pattern": "\\S", "maxLength": 400, "description": "For kind note only: read-only context, not an input or observed result."},
+                "step_id": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", "description": "For resource, field or native: one exact member invocation."},
+                "resource_id": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", "description": "For kind resource only: read-only reference to an input or output on that member."},
+                "field": {"type": "string", "maxLength": 200, "description": "For kind field only: full dot path of one explicitly declared form field below the member's parameter_field. Unproven, shared or non-scalar controls are read-only; never use a port as an edit path."},
+                "port": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", "description": "For kind native only: exact input port on that member, bound to an initial resource (not a produced artifact)."},
+                "row_id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$", "description": "For kind native only: exact row ID from the adapter's authorized native input view, not a file name or line number."},
+                "stage": {"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "For kind native only: exact 1-based native stage ID from the same view."}
+              },
+              "oneOf": [
+                {"properties": {"kind": {"const": "note"}}, "required": ["text"], "not": {"anyOf": [{"required": ["step_id"]}, {"required": ["resource_id"]}, {"required": ["field"]}, {"required": ["port"]}, {"required": ["row_id"]}, {"required": ["stage"]}]}},
+                {"properties": {"kind": {"const": "resource"}}, "required": ["step_id", "resource_id"], "not": {"anyOf": [{"required": ["text"]}, {"required": ["field"]}, {"required": ["port"]}, {"required": ["row_id"]}, {"required": ["stage"]}]}},
+                {"properties": {"kind": {"const": "field"}}, "required": ["step_id", "field"], "not": {"anyOf": [{"required": ["text"]}, {"required": ["resource_id"]}, {"required": ["port"]}, {"required": ["row_id"]}, {"required": ["stage"]}]}},
+                {"properties": {"kind": {"const": "native"}}, "required": ["step_id", "port", "row_id", "stage"], "not": {"anyOf": [{"required": ["text"]}, {"required": ["resource_id"]}, {"required": ["field"]}]}}
+              ]
+            }
+          }
+        }
+      }
+    }
   }
 }''')

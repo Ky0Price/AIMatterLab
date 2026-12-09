@@ -3,7 +3,7 @@
   "software": "studio-viewer",
   "status": "source_backed_planning_reference_not_runtime_validation",
   "retrieved_at": "2026-10-22",
-  "interface_authority": "Actual registered source/runtime and describe_engine take precedence over latest public documentation. Parameters must map to emitted config/API/CLI; no invented effective controls.",
+  "interface_authority": "Use the matching AIMatterLab build and the run's verified service to identify available actions. The local Results view, managed read-only detail and graph history receipt are distinct; an external viewer manual is not evidence that any action is available.",
   "tutorials": {
     "zh-CN": [
       {
@@ -22,14 +22,18 @@
   "rules": {
     "zh-CN": [
       "当前为Three.js预览，尚未接入OVITO；不能把OVITO教程功能标为已支持。",
-      "在已连接且支持结构预览的本地运行详情中打开「结果」，选择 .xyz 或 .traj 产物，填写从 0 开始的整数帧号并点击「结构预览」。换选文件时从第 0 帧开始。Worker 使用该作业的项目与环境读取指定帧，每帧最多显示 20,000 个原子。通过只读作业入口可从已核对的原来源读取产物列表和已有文件。",
+      "在可预览的已连接本地运行详情中打开「结果」，选择 .xyz 或 .traj 产物，填写从 0 开始的整数帧号并点「结构预览」。换选文件时回到第 0 帧。Worker 按该作业项目与环境读帧；超过 20,000 个原子时拒绝，不截断。",
+      "受管只读本地运行详情经已核对的服务读取产物列表与已有文件，不提供结构帧预览，也不能提交或续算。迁移记录仍只读；只使用已核对的迁移关联，不以同名文件或 ID 猜来源。",
+      "从原流程的「执行整张流程图 → 执行记录」点已核对的节点运行 ID 或作业号，可打开「原作业回执（只读）」。该页仅显示回执，不是「结果」预览。来源或节点不能核对时，回原会话重读，不改用当前连接或同名记录。「返回计算流程」定位到原冻结执行的对应步骤。",
       "首次打开运行详情的「结果」时读取产物列表。「刷新产物列表」原位重读并保留当前视图。列表读取失败时保留可用的上次列表，用「重试读取列表」恢复。已选文件读取失败时，使用「重新读取文件」重读原文件。已读取的空目录有独立提示。",
       "原子按所选帧的顺序和元素颜色显示，图例给出各元素计数，底栏显示总数。悬停或聚焦总数可查看旋转、缩放手势。切换同一产物的帧时保留视角，切换明暗主题时晶胞线随之换色。「重置视角」可重新居中。"
     ],
     "en": [
       "The Three.js preview shows atoms in frame order, a count for each element and a total atom count. A finite 3×3 cell is drawn with theme-aware edges. Changing the frame of the same artifact or switching theme preserves the camera. Hover or focus the total for orbit and zoom instructions. Use Reset view to recenter.",
-      "For a connected local run that offers structure previews, open Results, select a .xyz or .traj artifact, enter a zero-based integer frame number and choose Structure preview. Selecting another file resets the frame to zero. The worker uses the run’s project and environment to read the selected frame, up to 20,000 atoms. The read-only job view lists artifacts and opens existing files from the verified original source.",
-      "Opening Results loads the artifact list. Refresh artifact list rereads it in place and preserves the current view. If reading the list fails, the last available list stays visible. Retry reading artifact list reloads it. If reading the selected file fails, use Read file again to reopen that file. An observed empty result directory has its own state.",
+      "In a connected local run that offers structure previews, open Results, select a .xyz or .traj artifact, enter a zero-based integer frame and choose Structure preview. Switching files resets the frame to zero. The worker reads the selected frame with the run's project and environment and rejects frames over 20,000 atoms.",
+      "A managed read-only local run detail can list and open artifacts on the verified service. It offers no structure frame preview, submission or continuation. Migrated records stay read-only and require a verified association; neither a matching name nor a matching ID alone identifies the source.",
+      "In the owning workflow, open Run the entire workflow diagram → Execution history. A verified step link opens Original job receipt (read only), not a Results preview. Return to workflow locates the matching step of that frozen execution. If the source or step cannot be verified, return to the original conversation and recheck the history. Do not substitute the current connection or a same-named job.",
+      "Opening Results for the first time reads the artifact list. Refresh artifact list rereads it in place and preserves the current view. If reading the list fails, the last available list stays visible. Retry reading artifact list reloads it. If reading the selected file fails, use Read file again to reopen that file. An observed empty result directory has its own state.",
       "No whole-trajectory animation, streaming index, OVITO pipeline or automatic scientific analysis is inferred from a visual preview.",
       "OVITO official import and pipeline manuals are design references for a future integration; AIMatterLab does not ship those API capabilities."
     ]
@@ -44,7 +48,7 @@
     "schema_version": 1,
     "status": "source_observed_not_runtime_validated",
     "observed_at": "2026-12-07T07:34:16.802Z",
-    "rule_input_sha256": "4870dad2047c60f7338ca9c1235c113b7291db9a4faf170b667058325c82ac0a",
+    "rule_input_sha256": "4a5ee7547de4dc3f2e78ee2570eb85f4120f0044cb0f7ccfd68ba861061111bf",
     "local_files": [
       {
         "source_id": "studio",
@@ -77,37 +81,20 @@
       {
         "source_id": "studio",
         "path": "frontend/features/runs/RunDetail.tsx",
-        "sha256": "d9d6086c9b593abe0d6da7fc90c5daa55d3349ee0db309b215eb10bc7b7a358b",
-        "bytes": 39637,
-        "role": "available_result_files_and_frame_selection",
+        "sha256": "f562ad37c9923026e987283064f37f022064ae7c128b73e6f9b3e80f806bc065",
+        "bytes": 40630,
+        "role": "scoped_artifact_reads_local_frame_preview_and_action_guards",
         "line_ranges": [
-          [
-            37,
-            46
-          ],
-          [
-            60,
-            64
-          ],
-          [
-            74,
-            86
-          ],
-          [
-            204,
-            240
-          ],
-          [
-            345,
-            353
-          ],
-          [
-            365,
-            391
-          ]
+          [39, 42],
+          [58, 69],
+          [80, 91],
+          [165, 175],
+          [210, 244],
+          [320, 358],
+          [376, 396]
         ],
-        "read_scope": "Reviewed original-source routing for the artifact list and saved files, in-place list refresh and retry with an operation reference on explicit failure, retry of the still-selected file, prior data retention, frame choice and stale response handling, and the run project and environment used for the supported local preview.",
-        "observed_on": "2026-12-04",
+        "read_scope": "Source review of original run and source identity, scoped list/file reads, retention and retry, frame selection and project/environment, and the actions disabled in managed read-only or migrated records. The typed readRun view does not offer frame preview. No file readback or UI interaction was run for this source receipt.",
+        "observed_on": "2026-12-09",
         "observed_source": "AIMatterLab integrated development source, identified by whole-file SHA-256"
       },
       {
@@ -130,7 +117,7 @@
     "primary_references": [],
     "applicability": {
       "source_match": "Only for the identified source_id and exact selected source-file hashes. Git commit alone is insufficient when files are dirty.",
-      "on_source_mismatch": "Mark stale; conceptual reference only. Read the actual parser/catalog before proposing or emitting config.",
+      "on_source_mismatch": "Treat the reference as stale. Check the matching viewer and original run service before describing which actions are available.",
       "selected_runtime": "Executable/module capability is NOT verified by this document. Use selected registered runtime probe, exact executable/module identities and consumer validation.",
       "web": "Captured primary documentation is a reference; it cannot overwrite local fork semantics.",
       "installation": "No grant, install, branch change or submission is authorized by this reference. Do not attach install bodies on normal calculation turns.",

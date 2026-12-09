@@ -67,7 +67,7 @@ export class ScientificSkillRouter {
    for(const id of skills){const skill=this.definitions.get(id);permissions[skill.source]=await this.allowed(provider,skill);}
    functions.push({id:route.id,...route.title?{title:route.title}:{},phase:route.phase,engines:route.engines||[],tools:route.tools||[],status:route.status,sources,permission:sources.every(source=>permissions[source])?'allowed':'permission_required'});
   }
-  return {schema_version:1,scope:'Guidance routing only; source registration is not an available or scientifically validated engine.',functions};
+  return {schema_version:1,scope:'Guidance routing only; permission refers to guide reads. The tool list is a reference, not a live capability list or authorization. Source registration is not runtime or scientific validation.',functions};
  }
  documentIds(functionId,skills){
   const route=this.routes.get(functionId);return route?(skills||route.skills).flatMap(id=>{const skill=this.definitions.get(id);return [...skill.files,...route.reference_files?.[id]||[]].map(file=>skill.folder+'/'+file);}):[];

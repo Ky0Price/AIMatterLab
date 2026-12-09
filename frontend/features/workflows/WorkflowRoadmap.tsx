@@ -1,7 +1,7 @@
 import Button from '../../ui/Button';
 import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type CSSProperties} from 'react';
 import {ChevronDown,ChevronUp,CircleAlert,Maximize,Minus,Plus,X} from 'lucide-react';
-import type {WorkflowRoadmap as Roadmap} from '../../../contracts/workflows/roadmap.mjs';
+import type {RoadmapDisplayGroupView,WorkflowRoadmap as Roadmap} from '../../../contracts/workflows/roadmap.mjs';
 import type {ToolGroupRecord} from '../../../contracts/dto/tools';
 import {getLanguage,languageText,t} from '../../ui/i18n';
 import {readPreference,writePreference} from '../../ui/preference-storage';
@@ -13,6 +13,7 @@ import './workflow-roadmap.css';
 
 import {evidenceLabel,evidenceReason,offersPostprocessor,unchecked,type ToolEvidence} from './roadmap-tool-evidence';
 type SetupTool=(stepId:string,tool:string,temporary:boolean)=>void;
+export type RoadmapInvocationSelection={kind:'step'|'group';id:string;trigger:Element};
 type Camera={scale:number;x:number;y:number};
 type Hint={text:string;x:number;top:number;bottom:number};
 type Size={width:number;height:number;font:number};
@@ -78,12 +79,12 @@ function NameHint({hint,size,id}:{hint:Hint;size:Size;id:string}){
  return <div ref={ref} id={id} className="roadmap-name-hint" role="tooltip">{hint.text}</div>;
 }
 
-function NodeDetail({id,node,graph,fields,onField,onDiscuss,close,edit,onSetup}:{id:string;onSetup?:SetupTool;node:GraphNode;graph:RoadmapDrawing;fields:string[];onField:(field:string)=>void;onDiscuss:(text:string)=>void;close:()=>void;edit?:(id:string)=>void}){
+type DetailNode=Pick<GraphNode,'key'|'kind'|'label'|'subtitle'|'evidence'|'offersPostprocessor'|'issues'|'notes'|'inputs'|'outputs'|'runtime'|'components'|'confirm'|'requirements'>;
+function NodeDetail({id,node,graph,onDiscuss,close,edit,onSetup}:{id:string;onSetup?:SetupTool;node:DetailNode;graph:RoadmapDrawing;onDiscuss?:(text:string)=>void;close:()=>void;edit?:(id:string)=>void}){
  const {icon:Icon,label:role}=roleStyle[node.kind];
- const canLocate=node.field&&(fields.includes(node.field)||/^files\.\d+$/.test(node.field)&&fields.includes('files'));
  const ports=(side:'inputs'|'outputs')=>node[side].map(({port,resource})=><li key={port}>
   <code>{port}</code><span>{[graph.labels.get(resource),graph.formats.get(resource),...(graph.requirements.get(resource)||[])].filter(Boolean).join(' · ')}</span></li>);
- return <aside id={id} className="roadmap-node-detail" aria-label={t('节点详情')}>
+ return <aside id={id} className={'roadmap-node-detail'+(node.kind==='step'?' roadmap-step-detail':'')} aria-label={t('节点详情')}>
   <div className="roadmap-detail-heading"><Icon size={17}/><strong>{node.label}</strong>
    <Tooltip asChild content={t('关闭节点详情')}><Button variant="icon" size="sm" tooltip={false} type="button" className="roadmap-icon" aria-label={t('关闭节点详情')} onClick={close}><X size={16}/></Button></Tooltip></div>
   <div className="roadmap-detail-body">
@@ -93,8 +94,8 @@ function NodeDetail({id,node,graph,fields,onField,onDiscuss,close,edit,onSetup}:
     {node.evidence.activation&&<p>{t('工具激活凭据')} · <code>{node.evidence.activation}</code></p>}
     {node.evidence.receipt&&<p>{t('执行条件核对凭据')} · <code>{node.evidence.receipt}</code></p>}
     {node.evidence.reason&&<p>{t(evidenceReason(node.evidence.reason))}</p>}
-    {['needs_setup','unsupported'].includes(node.evidence.status)&&<div className="button-row">
-     <Button onClick={()=>onDiscuss([node.label,node.subtitle,t(node.evidence?.reason==='unsupported_in_process_components'?'请核对这个同进程组件组合的原生适配器、版本和目标环境联合测试。先说明可选方案，等我选择后再配置。':'请核对此工具在原计算目标上的配置和可用操作。先列出方案和测试范围，等我选择后再配置。')].join(' · '))}>{t('询问 Agent 可选方案')}</Button>
+    {['needs_setup','unsupported'].includes(node.evidence.status)&&(onDiscuss||onSetup)&&<div className="button-row">
+     <Button disabled={!onDiscuss} onClick={()=>onDiscuss?.([node.label,node.subtitle,t(node.evidence?.reason==='unsupported_in_process_components'?'请核对这个同进程组件组合的原生适配器、版本和目标环境联合测试。先说明可选方案，等我选择后再配置。':'请核对此工具在原计算目标上的配置和可用操作。先列出方案和测试范围，等我选择后再配置。')].join(' · '))}>{t('询问 Agent 可选方案')}</Button>
      {onSetup&&node.evidence.status==='needs_setup'&&node.subtitle.startsWith('private.')&&<Button onClick={()=>onSetup(node.key.slice(5),node.subtitle,false)}>{t('配置已有工具')}</Button>}
      {onSetup&&node.offersPostprocessor&&<Button onClick={()=>onSetup(node.key.slice(5),node.subtitle,true)}>{t('登记临时后处理工具')}</Button>}
      {!onSetup&&node.evidence.reason==='unsupported_graph_tool'&&<p>{t('临时资源工具通过已授权的托管 SSH 队列登记并测试。')}</p>}
@@ -107,20 +108,23 @@ function NodeDetail({id,node,graph,fields,onField,onDiscuss,close,edit,onSetup}:
    {node.runtime&&<p>{[t('同次执行内调用'),...Object.values(node.runtime).map(m=>m.id===m.label?m.label:m.label+' ('+m.id+')')].join(' · ')}</p>}
    {!!node.components?.length&&<p>{[t('同次执行内调用'),...node.components.map(item=>item.label+' ('+item.role+')')].join(' · ')}</p>}
   </div>
-  {(canLocate||node.confirm||edit&&node.kind==='step')&&<div className="roadmap-detail-actions">
+  {(node.confirm&&onDiscuss||edit&&node.kind==='step')&&<div className="roadmap-detail-actions">
    {edit&&node.kind==='step'&&<Button type="button" onClick={()=>edit(node.key.slice(5))}>{t('编辑步骤依赖与组件')}</Button>}
-   {canLocate&&<Button type="button"  onClick={()=>onField(node.field!)}>{t('定位参数')}</Button>}
-   {node.confirm&&<Button type="button"  onClick={()=>onDiscuss([t(node.kind==='output'?'我确认把以下产物列入当前计算流程的交付目标':'我确认当前计算流程需要以下初始输入'),node.label+' ('+node.key+')',...(node.requirements||[])].join(' · '))}>{t('在对话中确认')}</Button>}
+   {node.confirm&&onDiscuss&&<Button type="button" onClick={()=>onDiscuss([t(node.kind==='output'?'我确认把以下产物列入当前计算流程的交付目标':'我确认当前计算流程需要以下初始输入'),node.label+' ('+node.key+')',...(node.requirements||[])].join(' · '))}>{t('在对话中确认')}</Button>}
   </div>}
  </aside>;
 }
 
-function RoadmapCanvas({graph,id,fields,onField,onDiscuss,edit,onSetup,obscured}:{id:string;onSetup?:SetupTool;graph:RoadmapDrawing;fields:string[];onField:(field:string)=>void;onDiscuss:(text:string)=>void;edit?:(id:string)=>void;obscured:boolean}){
+function RoadmapCanvas({graph,id,onDiscuss,edit,onSetup,obscured,onInvocation,onSource,clearResource,selectedInvocationId,returnDetails,invocationPanelId}:{
+ id:string;onSetup?:SetupTool;graph:RoadmapDrawing;onDiscuss?:(text:string)=>void;edit?:(id:string)=>void;obscured:boolean;
+ onInvocation?:(selection:RoadmapInvocationSelection)=>void;onSource:()=>void;clearResource:boolean;selectedInvocationId?:string;returnDetails?:string;invocationPanelId?:string;
+}){
  const svg=useRef<SVGSVGElement>(null),hintId=useId(),detailId=useId();
  const [size,setSize]=useState<Size>({width:640,height:184,font:18});
  const [view,setView]=useState<Camera|'fit'|null>(null),[active,setActive]=useState(false),[selection,select]=useState('');
  const [hint,setHint]=useState<Hint|null>(null);
- const drag=useRef<{id:number;x:number;y:number;moved:boolean;key:string;camera:Camera}|null>(null);
+ const trigger=useRef<SVGElement|null>(null);
+ const drag=useRef<{id:number;x:number;y:number;moved:boolean;item:SVGElement|null;camera:Camera}|null>(null);
  useLayoutEffect(()=>{
   const element=svg.current!;
   const update=()=>{
@@ -177,9 +181,32 @@ function RoadmapCanvas({graph,id,fields,onField,onDiscuss,edit,onSetup,obscured}
   setHint({text:item.dataset.fullName!,x:pointer?pointer.x-box.x:x+bounds.width/2,
    top:pointer?pointer.y-box.y:y,bottom:pointer?pointer.y-box.y+6:y+bounds.height});
  }
- function choose(key:string){setHint(null);select(old=>old===key?'':key);}
+ function choose(key:string,element?:SVGElement|null){
+  trigger.current=element||null;setHint(null);
+  const node=graph.nodes.find(item=>item.key===key);
+  if(node?.kind==='step'&&element&&onInvocation){
+   select('');onInvocation({kind:'step',id:node.key.slice('step:'.length),trigger:element});return;
+  }
+  if(key){onSource();select(old=>old===key?'':key);}else select('');
+ }
+ useEffect(()=>{if(clearResource)select('');},[clearResource]);
  function fitAll(){setHint(null);setView('fit');}
- const selected=graph.nodes.find(node=>node.key===selection);
+ const invocationKey=selectedInvocationId?'step:'+selectedInvocationId:returnDetails?'step:'+returnDetails:'';
+ const resourceId=selection.startsWith('resource:')?selection.slice('resource:'.length):undefined;
+ const resourceNode:Partial<GraphNode>|undefined=resourceId&&graph.labels.has(resourceId)?{
+  ...graph.nodes.find(node=>node.key==='input:'+resourceId||node.key==='output:'+resourceId||node.key==='missing:'+resourceId),
+  ...graph.checkpoints.get('checkpoint:'+resourceId),
+ }:undefined;
+ const selected:DetailNode|undefined=resourceNode&&resourceId?{
+  ...resourceNode,key:selection,kind:resourceNode.kind??'checkpoint',label:graph.labels.get(resourceId)!,
+  subtitle:resourceNode.subtitle??'',issues:resourceNode.issues??[],notes:resourceNode.notes??[
+   ...new Set(graph.nodes.flatMap(node=>[
+    ...node.outputs.filter(port=>port.resource===resourceId).map(port=>t('生成步骤')+' · '+node.label+' · '+port.port),
+    ...node.inputs.filter(port=>port.resource===resourceId).map(port=>t('使用步骤')+' · '+node.label+' · '+port.port),
+   ])),graph.formats.get(resourceId)??'',...(graph.requirements.get(resourceId)??[]),
+  ].filter(Boolean),inputs:[],outputs:[],confirm:false,
+ }:graph.checkpoints.get(selection)||graph.nodes.find(node=>node.key===selection||node.key===invocationKey);
+
  useLayoutEffect(()=>{
   const focused=document.activeElement;
   if(focused!==svg.current&&focused?.hasAttribute('data-select-key')&&svg.current?.contains(focused)){
@@ -201,9 +228,9 @@ function RoadmapCanvas({graph,id,fields,onField,onDiscuss,edit,onSetup,obscured}
    onPointerDown={e=>{
     if(e.button!==0||!e.isPrimary||drag.current)return;
     // Keep mouse focus on the canvas, without losing the hit-tested node to pointer capture.
-    const key=(e.target as Element).closest('[data-select-key]')?.getAttribute('data-select-key')||'';
+    const item=(e.target as Element).closest<SVGElement>('[data-select-key]');
     e.preventDefault();e.currentTarget.focus({preventScroll:true});setActive(true);setHint(null);
-    drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,key,camera};
+    drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,item,camera};
     e.currentTarget.setPointerCapture(e.pointerId);
    }}
    onPointerMove={e=>{
@@ -214,35 +241,36 @@ function RoadmapCanvas({graph,id,fields,onField,onDiscuss,edit,onSetup,obscured}
    onPointerUp={e=>{
     const start=drag.current;if(!start||start.id!==e.pointerId)return;drag.current=null;
     if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
-    if(!start.moved)choose(start.key);
+    if(!start.moved)choose(start.item?.dataset.selectKey||'',start.item);
    }}
    onLostPointerCapture={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}
    onClick={e=>{
     // Assistive technology can activate the SVG button without firing pointer events.
     if(e.detail!==0)return;
-    const key=(e.target as Element).closest('[data-select-key]')?.getAttribute('data-select-key');
-    if(key)choose(key);
+    const item=(e.target as Element).closest<SVGElement>('[data-select-key]');
+    if(item?.dataset.selectKey)choose(item.dataset.selectKey,item);
    }}
    onKeyDown={e=>{
-    const key=(e.target as Element).closest('[data-select-key]')?.getAttribute('data-select-key');
+    const item=(e.target as Element).closest<SVGElement>('[data-select-key]'),key=item?.dataset.selectKey;
     const moves:Record<string,[number,number]>={ArrowLeft:[40,0],ArrowRight:[-40,0],ArrowUp:[0,40],ArrowDown:[0,-40]};
-    if(key&&(e.key==='Enter'||e.key===' ')){e.preventDefault();choose(key);}
+    if(key&&(e.key==='Enter'||e.key===' ')){e.preventDefault();choose(key,item);}
     else if(Object.hasOwn(moves,e.key)){e.preventDefault();setHint(null);const [x,y]=moves[e.key];setView(bounded({...camera,x:camera.x+x,y:camera.y+y}));}
     else if(['+','=','-','Home','Escape'].includes(e.key)){
-     e.preventDefault();if(e.key==='Escape'){select('');setHint(null);setActive(false);(e.target as SVGElement).blur();}
+     e.preventDefault();if(e.key==='Escape'){onSource();select('');setHint(null);if(trigger.current?.isConnected)trigger.current.focus({preventScroll:true});else{setActive(false);(e.target as SVGElement).blur();}}
      else if(e.key==='Home')fitAll();else zoom(size.width/2,size.height/2,e.key==='-'?.78:1.28);
     }
    }}>
-   <g className="roadmap-graph" data-testid="roadmap-transform" transform={`translate(${camera.x} ${camera.y}) scale(${camera.scale})`}><RoadmapGraphic graph={graph} selected={selection} detailId={detailId}/></g>
+   <g className="roadmap-graph" data-testid="roadmap-transform" transform={`translate(${camera.x} ${camera.y}) scale(${camera.scale})`}><RoadmapGraphic graph={graph} selected={selection||invocationKey} detailId={selection||returnDetails&&!selectedInvocationId?detailId:invocationPanelId}/></g>
   </svg>
   {hint&&<NameHint hint={hint} size={size} id={hintId}/>}
  </div>
- {selected&&<NodeDetail id={detailId} onSetup={onSetup} node={selected} graph={graph} fields={fields} onField={field=>{select('');setHint(null);onField(field);}} onDiscuss={onDiscuss} edit={edit}
-  close={()=>{select('');svg.current?.querySelector<SVGElement>('[data-node-key="'+CSS.escape(selected.key)+'"]')?.focus({preventScroll:true});setHint(null);}}/>}
+ {selected&&<NodeDetail id={detailId} node={selected} graph={graph} onDiscuss={onDiscuss} onSetup={onSetup} edit={edit}
+  close={()=>{onSource();select('');const fallback=returnDetails?svg.current?.querySelector<SVGElement>('[data-node-key="'+CSS.escape('step:'+returnDetails)+'"]'):svg.current;
+    (trigger.current?.isConnected&&(!returnDetails||trigger.current.dataset.selectKey==='step:'+returnDetails)?trigger.current:fallback)?.focus({preventScroll:true});setHint(null);}}/>}
  </div>;
 }
 
-export default function WorkflowRoadmap({taskId,name,roadmap,parameters,evidence,onSetup,group,boundGroup,fields,onField,onPlan,onDiscuss,onSaved,editDisabled=false}:{evidence?:Record<string,ToolEvidence>;onSetup?:SetupTool;taskId:string;name:string;roadmap?:Roadmap;parameters:Record<string,unknown>;group?:ToolGroupRecord;boundGroup?:ToolGroupRecord;fields:string[];onField:(field:string)=>void;onPlan:()=>void;onDiscuss:(text:string)=>void;onSaved?:()=>void|Promise<void>;editDisabled?:boolean}){
+export default function WorkflowRoadmap({taskId,name,roadmap,parameters,evidence,onSetup,group,boundGroup,displayGroups=[],invocation,invocationPanelId,onInvocation,onClearInvocation,onPlan,onDiscuss,onSaved,onStepEditorOpen,editDisabled=false}:{evidence?:Record<string,ToolEvidence>;onSetup?:SetupTool;taskId:string;name:string;roadmap?:Roadmap;parameters:Record<string,unknown>;group?:ToolGroupRecord;boundGroup?:ToolGroupRecord;displayGroups?:readonly Pick<RoadmapDisplayGroupView,'id'|'label'|'members'>[];invocation?:Pick<RoadmapInvocationSelection,'kind'|'id'>;invocationPanelId?:string;onInvocation?:(selection:RoadmapInvocationSelection)=>void;onClearInvocation:()=>void;onPlan:()=>void;onDiscuss:(text:string)=>void;onSaved?:()=>void|Promise<void>;onStepEditorOpen?:(open:boolean)=>void;editDisabled?:boolean}){
  const [compactChoice,setCompactChoice]=useState<boolean|null>(()=>{
   const saved=readPreference('studio.roadmap.collapsed.'+taskId,true);
   return saved==='1'?true:saved==='0'?false:null;
@@ -251,7 +279,7 @@ export default function WorkflowRoadmap({taskId,name,roadmap,parameters,evidence
  const [metrics,setMetrics]=useState({pane:640,heading:48,bar:44});
  const [showFindings,setShowFindings]=useState(false);
  const [source,setSource]=useState('');
- const [editing,setEditing]=useState('');
+ const [editing,setEditing]=useState(''),[returnDetails,setReturnDetails]=useState('');
  const editorHost=useRef<HTMLDivElement>(null);
  const groupKey=group?.version?group.id+'@'+group.version:'',showGroup=!!groupKey&&source===groupKey;
  const drawing=useMemo(()=>{
@@ -298,20 +326,23 @@ export default function WorkflowRoadmap({taskId,name,roadmap,parameters,evidence
  }
  const editedStep=editing&&!showGroup?roadmap?.steps.find(step=>step.id===editing):undefined;
  useLayoutEffect(()=>{
+  onStepEditorOpen?.(!!editedStep);
   if(editedStep)editorHost.current?.focus({preventScroll:true});
   else if(editing)setEditing('');
  },[editing,editedStep?.id]);
+ function clearSelection(){setReturnDetails('');onClearInvocation();}
+ function selectInvocation(value:RoadmapInvocationSelection){setReturnDetails('');onInvocation?.(value);}
  function closeEditor(){
-  setEditing('');
+  setReturnDetails(editing);setEditing('');
   requestAnimationFrame(()=>section.current?.querySelector<SVGElement>('[data-node-key="'+CSS.escape('step:'+editing)+'"]')?.focus({preventScroll:true}));
  }
  const bar=<><h2>{t('计算流程图')}</h2>
   {graph&&graph.nodes.length>0&&<ul className="roadmap-legend" aria-label={t('节点类型')}>
-   {(['input','step','output'] as const).filter(kind=>graph.nodes.some(node=>node.kind===kind||(kind==='input'&&node.kind==='missing'))).map(kind=>{
+   {(['input','step','checkpoint','output'] as const).filter(kind=>kind==='checkpoint'?graph.checkpoints.size>0:graph.nodes.some(node=>node.kind===kind||(kind==='input'&&node.kind==='missing'))).map(kind=>{
     const {icon:Icon,label}=roleStyle[kind];return <li className={kind} key={kind}><Icon size={14}/>{t(label)}</li>;
    })}
   </ul>}
-  {groupKey&&group&&<select aria-label={t('流程图范围')} value={showGroup?groupKey:''} onChange={e=>{setSource(e.target.value);setShowFindings(false);setEditing('');}}>
+  {groupKey&&group&&<select aria-label={t('流程图范围')} value={showGroup?groupKey:''} onChange={e=>{clearSelection();setSource(e.target.value);setShowFindings(false);setEditing('');}}>
    <option value="">{t('整个计算流程')}</option><option value={groupKey}>{t('冻结工具组')} · {group.name}</option></select>}
   {graph&&graph.findings.length>0&&<button data-control="disclosure" type="button" className="roadmap-findings-toggle" aria-controls={showFindings?findingsId:undefined} aria-expanded={showFindings} onClick={()=>setShowFindings(!showFindings)}><CircleAlert size={14}/>{t('待明确')} {graph.findings.length}</button>}
   {!roadmap&&!showGroup&&<button data-control="secondary" type="button" className="roadmap-plan" onClick={onPlan}>{t('在对话中规划')}</button>}</>;
@@ -329,8 +360,18 @@ export default function WorkflowRoadmap({taskId,name,roadmap,parameters,evidence
      {compact?<ChevronDown size={16}/>:<ChevronUp size={16}/>}</Button></Tooltip>}
    </div>
    {hasGraph&&graph?<div className="roadmap-body">
-    <RoadmapCanvas id={canvasId} onSetup={showGroup?undefined:onSetup} key={showGroup?groupKey:'task'} graph={graph} fields={fields} onField={onField} onDiscuss={onDiscuss}
-     edit={onSaved&&roadmap&&!showGroup&&!editDisabled?setEditing:undefined} obscured={!!editedStep&&!!onSaved}/>
+     {!showGroup&&displayGroups.length>0&&<div className="roadmap-display-groups" inert={!!editedStep||undefined} role="group" data-testid="roadmap-display-groups" aria-label={languageText(getLanguage()==='en','流程图语义组','Diagram display groups')}>
+      {displayGroups.map(display=>{
+       const selected=invocation?.kind==='group'&&invocation.id===display.id;
+       return <Button type="button" size="sm" key={display.id} data-roadmap-group={display.id} aria-expanded={selected} aria-controls={selected?invocationPanelId:undefined}
+        onClick={event=>selectInvocation({kind:'group',id:display.id,trigger:event.currentTarget})}>
+        <strong>{display.label}</strong><span>{display.members.map(id=>{const member=roadmap?.steps.find(step=>step.id===id);return member?member.label+' ('+id+')':id;}).join(' · ')}</span>
+       </Button>;
+      })}
+     </div>}
+    <RoadmapCanvas id={canvasId} onSetup={showGroup?undefined:onSetup} key={showGroup?groupKey:'task'} graph={graph} onDiscuss={showGroup?undefined:onDiscuss}
+      onInvocation={showGroup?undefined:selectInvocation} onSource={clearSelection} returnDetails={returnDetails} clearResource={invocation?.kind==='group'} selectedInvocationId={!showGroup&&invocation?.kind==='step'?invocation.id:undefined} invocationPanelId={invocationPanelId}
+     edit={onSaved&&roadmap&&!showGroup&&!editDisabled?id=>{clearSelection();setEditing(id);}:undefined} obscured={!!editedStep&&!!onSaved}/>
     {editedStep&&roadmap&&onSaved&&<div ref={editorHost} className="roadmap-editor-overlay" tabIndex={-1}>
       <RoadmapStepEditor key={editedStep.id} taskId={taskId} plan={roadmap} step={editedStep} close={closeEditor} onSaved={onSaved} disabled={editDisabled}/>
      </div>}

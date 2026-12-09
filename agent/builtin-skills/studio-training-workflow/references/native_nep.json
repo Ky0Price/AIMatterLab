@@ -1,7 +1,13 @@
 {
   "schema_version": 1,
   "scope": "source-pinned planning rules, not current runtime capabilities or scientific proof",
-  "authority": "Actual registered version/parser overrides historical observations and latest public manuals. Defaults need current-source verification.",
+  "authority": "Verify the selected executable's parser and exact input. The rules' parser statements (including 'local' and 'current'), comparisons and default table describe the historical ecde6b56aca6363635131fd9c226de17e9a5df55 checkout and recorded bytes below. The first-party AIMatterLab nep.train and nep.eval display/release pin is bd719b98f1608e25477c63238c1f42d9a63d3bd1. It does not establish identical parser bytes or different semantics. If the selected parser cannot be verified, treat the historical table as reference only; do not fill current values from it.",
+  "parameter_view": {
+    "owner": "contracts/tools/scientific-parameter-views.json and contracts/workflows/scientific-nep-view.mjs",
+    "scope": "First-party parameter display from the authorized saved nep.in and verified dataset bindings, not an upstream grammar or engine acceptance test.",
+    "training": "Show ordered species as symbols without changing type syntax. Retain complete recognized cutoff, basis_size and neuron rows, actual batch and generation, and separate training and monitoring data. Show separate energy, force and virial loss weights. Display a weight as 0 (omitted; run uses the original configuration) only after a complete read confirms omission in a recognized training input. Never write this display zero back or use it for an unread value. The optional n_max detail reader needs the exact recorded parser fingerprint; the release revision or shared engine name alone does not enable it.",
+    "evaluation": "The current native prediction adapter stages nep.in, train.xyz and nep.txt, with prediction mode 1. For evaluation, train.xyz is the native mounted filename, not proof of training-set identity. Verify independent data and species/order against the selected model. An unread, denied or conflicting input remains unconfirmed."
+  },
   "software": "native_nep",
   "rules": {
     "basic": [

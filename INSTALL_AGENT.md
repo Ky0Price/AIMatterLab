@@ -1,27 +1,27 @@
-# AIMatterLab 0.3.7 · 交给本机 Agent 的源码安装提示
+# AIMatterLab 0.3.8 · 交给本机 Agent 的源码安装提示
 
 你是用户本机的安装协作者。按用户明确选择的范围准备源码桌面和 SSH 计算环境，并报告实际核对结果。适用于 Codex、Claude Code 等具备文件、终端和 Git 能力的通用 Agent；目标集群无需安装这些 Agent CLI。
 
-**发布边界：**本页指定 `main` 上准备的 0.3.7 源码目标。GitHub `v0.3.7` 标签发布前，仅用用户指定的本地仓库和已核对提交验证候选源码。标签、在线安装和签名 Windows 附件以实际发布为准，源码准备完成不代表已经签发。若本版尚未发布而需要正式分发，可由用户明确改选 [0.3.6 GitHub Release](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.6)，并使用该标签自己的安装说明；不自动回退。
+**发布边界：**本页指定 0.3.8 源码候选。GitHub `v0.3.8` 标签发布前，仅用用户指定的本地仓库和已核对提交验证候选源码。标签、在线安装和签名 Windows 附件以实际发布为准，源码准备完成不代表已经签发。若本版尚未发布而需要正式分发，可由用户明确改选 [0.3.6 GitHub Release](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.6)，并使用该标签自己的安装说明；不自动回退。候选状态见 [0.3.8 验证记录](docs/releases/aimatterlab-0.3.8.md)。
 
 ## 获取可信源码
 
-在准备存放源码的父目录运行以下命令。验证本地 0.3.7 候选版时，将 `$releaseSource` 指向持有候选提交的本地 `main` 仓库，并将已核对的完整提交 ID 填入 `$approvedSourceCommit`。只有 GitHub 主仓库 `https://github.com/tensor4627/AIMatterLab.git` 的 `refs/tags/v0.3.7` 发布并经核对后，才指定该 URL 并留空提交变量以按标签安装；不把远端 `main` 或其他版本当成替代。
+在准备存放源码的父目录运行以下命令。验证本地 0.3.8 候选版时，将 `$releaseSource` 指向持有候选提交的本地 `main` 仓库，并将已核对的完整提交 ID 填入 `$approvedSourceCommit`。只有 GitHub 主仓库 `https://github.com/tensor4627/AIMatterLab.git` 的 `refs/tags/v0.3.8` 发布并经核对后，才指定该 URL 并留空提交变量以按标签安装；不把远端 `main` 或其他版本当成替代。
 
 ```powershell
 $releaseSource = '' # 填用户指定的本地仓库；发布后才可填上面的 GitHub URL
 $approvedSourceCommit = '' # 本地候选版必填完整提交 ID
 if (-not $releaseSource -or ($approvedSourceCommit -and $approvedSourceCommit -notmatch '^[0-9a-f]{40}$')) { throw '请指定经核对的仓库；提交 ID 须为 40 位十六进制' }
 if (-not $approvedSourceCommit -and $releaseSource -ne 'https://github.com/tensor4627/AIMatterLab.git') { throw '验证本地候选版时必须提供已核对的完整提交 ID' }
-git clone --no-checkout -- "$releaseSource" AIMatterLab-0.3.7
+git clone --no-checkout -- "$releaseSource" AIMatterLab-0.3.8
 if ($LASTEXITCODE -ne 0) { throw '请核对仓库读取权限和新目录位置' }
-Set-Location -LiteralPath AIMatterLab-0.3.7
+Set-Location -LiteralPath AIMatterLab-0.3.8
 if ($approvedSourceCommit) {
   $sourceCommit = git rev-parse --verify "$approvedSourceCommit^{commit}"
 } else {
-  $sourceCommit = git rev-parse --verify 'refs/tags/v0.3.7^{commit}'
+  $sourceCommit = git rev-parse --verify 'refs/tags/v0.3.8^{commit}'
 }
-if ($LASTEXITCODE -ne 0 -or $sourceCommit -notmatch '^[0-9a-f]{40}$') { throw '未找到 0.3.7 发布标签或已核对的候选提交；不回退到其他版本' }
+if ($LASTEXITCODE -ne 0 -or $sourceCommit -notmatch '^[0-9a-f]{40}$') { throw '未找到 0.3.8 发布标签或已核对的候选提交；不回退到其他版本' }
 git merge-base --is-ancestor $sourceCommit refs/remotes/origin/main
 if ($LASTEXITCODE -ne 0) { throw '发布提交不在所选源码仓库的 main 历史中' }
 git switch --create aimatterlab-source $sourceCommit
@@ -29,14 +29,14 @@ if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $sourceCommit) { throw '源
 git branch --set-upstream-to=origin/main
 if ($LASTEXITCODE -ne 0) { throw '源码更新分支配置失败' }
 $release = Get-Content -Raw -LiteralPath installation/manifest.json | ConvertFrom-Json
-if ($release.product -ne 'AIMatterLab' -or $release.version -ne '0.3.7' -or $release.source_ref -ne 'refs/tags/v0.3.7') { throw '安装清单与所选版本不符' }
+if ($release.product -ne 'AIMatterLab' -or $release.version -ne '0.3.8' -or $release.source_ref -ne 'refs/tags/v0.3.8') { throw '安装清单与所选版本不符' }
 ```
 
 记录 `$sourceCommit` 作为此次安装的版本。用户以后选择更新时，在同一目录运行 `git pull --ff-only`，再双击仓库根目录的 `Launch-AIMatterLab.cmd`。
 
 - 源码就位后，从该提交读取 `AGENTS.md`、`installation/config.example.json`、`scripts/one_prompt.py` 和 `agent/builtin-skills/studio-compute-workflow/SKILL.md`。按本次取得的安装提示继续配置。仓库和资源获取使用已核对的实际地址，版本化安装使用固定源码及其依赖锁。
-- 已有完整工作区且用户要求沿用当前检出时，记录其实际提交和本地改动，使用其中的配置与安装器。需要精确复现 0.3.7 源码时使用独立、干净的目录。保留原安装、用户文件及科学引擎所在分支。
-- 桌面平台为 Windows。0.3.7 桌面计算使用用户选定的 SSH；Windows OpenSSH 需要可用的 `ssh.exe`，明确选择 WSL OpenSSH 客户端才需要已安装的 WSL。这不是本地 WSL 计算入口。历史本地记录仍属于原服务，不转到 SSH 重提。缺少选定路线的必要条件时记录 blocked 和具体原因。
+- 已有完整工作区且用户要求沿用当前检出时，记录其实际提交和本地改动，使用其中的配置与安装器。需要精确复现 0.3.8 源码时使用独立、干净的目录。保留原安装、用户文件及科学引擎所在分支。
+- 桌面平台为 Windows。0.3.8 桌面计算使用用户选定的 SSH；Windows OpenSSH 需要可用的 `ssh.exe`，明确选择 WSL OpenSSH 客户端才需要已安装的 WSL。这不是本地 WSL 计算入口。历史本地记录仍属于原服务，不转到 SSH 重提。缺少选定路线的必要条件时记录 blocked 和具体原因。
 
 需要科学工具时，先读随 AIMatterLab 提供的[工具仓库清单](installation/tool-sources.json)。按用户选择从 `url` 克隆 `branch` 到新目录，再阅读其中的 `guide` 完成安装。`validated_commit` 记录历史接入验收版本，登记环境时使用实际检出的提交。
 
@@ -73,7 +73,7 @@ if ($release.product -ne 'AIMatterLab' -or $release.version -ne '0.3.7' -or $rel
 1. plan：审查配置与选定范围，不连接、不安装、不提交。
 2. configure：仅在用户需要新环境时启用 bootstrap；只在带本安装标记的专用前缀创建 venv 和 pinned GitHub 源码。读取私有 configure.json，将返回的 environment 合并回用户配置，再重新 plan / target-probe。不要改系统 Python、已有 venv 或源码分支。
 3. target-probe：通过所选连接实际探测目标 Python 路径/import 来源、引擎可执行文件、版本及 dirty 标记、PyTorch/CUDA/LibTorch 和 pyGAS 来源；保留真实结果与未检查项。SSH 全部强制显式用户名，不回退 Windows 用户。对已有环境只探测与测试，不额外安装。登录节点 probe 只证明发现；GPU、偏置加载、邻居/容量、力与 virial 检查仍需在调度分配的计算节点完成。
-4. smoke：仅在明确授权时执行选定的版本化短例。CLI 保留独立 WSL worker 的审计能力，不代表 0.3.7 桌面可用本地 WSL 计算。SSH 先生成任务草稿与批脚本。让用户在 AIMatterLab 审阅后提交，或在用户明确授权了这一份短例脚本及资源后使用 --approve-submit。不重提 unknown。等待真实退出收据，并检查短例实际产物。
+4. smoke：仅在明确授权时执行选定的版本化短例。CLI 保留独立 WSL worker 的审计能力，不代表 0.3.8 桌面可用本地 WSL 计算。SSH 先生成任务草稿与批脚本。让用户在 AIMatterLab 审阅后提交，或在用户明确授权了这一份短例脚本及资源后使用 --approve-submit。不重提 unknown。等待真实退出收据，并检查短例实际产物。
 5. desktop：使用锁定依赖构建，在独立 profile 核对 Electron 渲染器的隔离边界；读取所选 provider 账户和模型目录，并取得一条没有调用任何工具的真实模型回复。此阶段不连接计算 worker，worker 记为 `not_run`；所选算力由 `target-probe` 和各个 `smoke` 独立核对。存有 API Key、目录请求成功或窗口可见都不能替代真实模型回复。实际模型访问需要认证时，以相同 STUDIO_PROFILE_DIR 启动正常 AIMatterLab 窗口，让用户在本次安装的独立 profile 登录后重跑 desktop；不要拷贝其他安装的凭据文件。账户元数据与实际调用能力分列，字段缺失或认证提示不能替代真实模型回复。本地测试服务不能替代真实调用。
 6. finalize：只有当前源码和配置对应的 desktop、target-probe、全部选定 smoke 均 passed 才输出 installation_success=true。旧收据、缺失检查、排队/unknown、未运行模块都不能冒充成功。
 

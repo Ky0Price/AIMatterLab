@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import fs from 'node:fs';
-import ts from 'typescript';
+import {agentTaskPage,agentTaskPageProps,workflowExperienceEnvironment} from '../helpers/workflow-experience-components.mjs';
 import {formatOperationReference,parseOperationReference} from '../../contracts/frontend/operation-diagnostics.mjs';
 import {followedProjectId} from '../../frontend/app/project-follow.mjs';
 import {enqueueSshGuide,takeQueuedSshGuide} from '../../frontend/app/ssh-guide-queue.mjs';
@@ -22,34 +21,51 @@ import {conversationSelectionHarness} from '../helpers/conversation-selection-ho
 import {deploymentFixture, deploymentHarness} from '../helpers/deployment-diagnostic-hooks.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {sshUiHarness} from '../helpers/ssh-ui-hooks.mjs';
-import {toolWorkflowsHarness, workflowRead} from '../helpers/tool-workflows-components.mjs';
+import {toolWorkflowsHarness, workflowRead, recordedStep, historyFocus} from '../helpers/tool-workflows-components.mjs';
 
 const treeNodes = node => Array.isArray(node) ? node.flatMap(treeNodes) : node && typeof node === 'object' ? [node, ...treeNodes(node.props?.children)] : [];
 const letters = 'abcdefghijklmnopqrstuvwxyz';
 
 
-test('8fa3034f: reopening a workflow editor starts with its persisted local edits after a failed save',()=>{
- const file=fs.readFileSync(new URL('../../frontend/features/workflows/AgentTaskPage.tsx',import.meta.url),'utf8');
- const ast=ts.createSourceFile('AgentTaskPage.tsx',file,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
- const initializers=[];
- function visit(node){
-  if(ts.isVariableDeclaration(node)&&ts.isArrayBindingPattern(node.name)&&node.name.elements[0]?.name?.getText(ast)==='parameters'&&ts.isCallExpression(node.initializer)){
-   initializers.push(node.initializer.arguments[0].getText(ast));
-  }
-  ts.forEachChild(node,visit);
+test('8fa3034f: the workflow remount restores failed edits only in their original scope',()=>{
+ const calls=[],errors=[],env=workflowExperienceEnvironment(async(method,data)=>{
+  calls.push({method,data});assert.equal(method,'task.edit');throw Error('Fixture disconnected');
+ });
+ const source='a'.repeat(64),other='b'.repeat(64),scope=id=>JSON.stringify(['worker-source',id]);
+ const mount=(task,runSourceScope)=>env.mount(agentTaskPage,agentTaskPageProps(task,{runSourceScope,onError:error=>errors.push(error.message)}));
+ async function openForm(page){
+  await page.flush();page.find(n=>n.props?.className==='visual-step-heading').props.onClick();await page.flush();
+  return ()=>page.find(n=>n.props?.invocation?.id==='inspect'&&n.props.form).props.form;
  }
- visit(ast);
- assert.equal(initializers.length,1);
- const initialize=new Function('task','outbox','return ('+initializers[0]+');');
  return checkGenerated(async ({index,integer})=>{
-  const storage=memoryStorage(),task={id:'draft-'+index,parameters:{physics:{temperature:integer(200,260)}}};
-  const failed=new DraftOutbox(task.id,storage),value=integer(300,850);
-  failed.stage('physics.temperature',value);
-  await assert.rejects(failed.flush(async()=>{throw Error('Fixture disconnected');}),/disconnected/);
-  const reopened=new DraftOutbox(task.id,storage),state=initialize(task,reopened);
-  assert.deepEqual(typeof state==='function'?state():state,{physics:{temperature:value}});
-  assert.equal(reopened.pendingCount,1);
-  assert.notEqual(task.parameters.physics.temperature,value);
+  calls.length=0;errors.length=0;
+  const initial=integer(200,260),value=integer(300,850);
+  const task={id:'draft-'+index,provider:'codex',threadId:'draft-thread-'+index,workerSourceId:source,projectId:'project',name:'Draft',workflowVersion:1,
+   parameters:{physics:{temperature:initial}},steps:[{id:'inspect',title:'Inspect',fields:[{key:'physics.temperature',type:'number',label:'Temperature',required:false}]}]};
+  const original=mount(task,scope(source));let reopened,foreign;
+  try{
+   const form=await openForm(original);assert.equal(form().parameters.physics.temperature,initial);
+   form().onChange('physics.temperature',value);await original.flush();
+   assert.equal(form().parameters.physics.temperature,value);
+   assert.deepEqual(calls,[{method:'task.edit',data:{id:task.id,changes:{'physics.temperature':value}}}]);
+   assert.deepEqual(errors,['Fixture disconnected']);
+   assert.equal(JSON.parse(env.storage.getItem('studio.pending.'+task.id))['physics.temperature'].value,value);
+   const retry=original.button('重试保存').props.onClick;original.unmount();
+   reopened=mount(task,scope(source));const reopenedForm=await openForm(reopened);
+   assert.equal(reopenedForm().parameters.physics.temperature,value);
+   reopened.props({worker:false,runSourceScope:'offline'});await reopened.flush();
+   assert.equal(reopenedForm().parameters.physics.temperature,value);
+   reopened.props({worker:true,runSourceScope:scope(source)});await reopened.flush();
+   const oldChange=reopenedForm().onChange;
+   reopened.props({runSourceScope:scope(other)});await reopened.flush();
+   assert.equal(reopenedForm().parameters.physics.temperature,initial);
+   oldChange('physics.temperature',value+1);retry();await reopened.flush();
+   assert(reopened.nodes().some(n=>reopened.text(n).includes('原来源仍有待保存字段')));
+   foreign=mount({...task,workerSourceId:other},scope(other));const foreignForm=await openForm(foreign);
+   assert.equal(foreignForm().parameters.physics.temperature,initial);assert.equal(foreignForm().disabled,true);
+   foreignForm().onChange('physics.temperature',value+1);await foreign.flush();
+   assert.equal(calls.length,1);assert.equal(JSON.parse(env.storage.getItem('studio.pending.'+task.id))['physics.temperature'].value,value);
+  }finally{original.unmount();reopened?.unmount();foreign?.unmount();}
  });
 });
 
@@ -385,19 +401,15 @@ test('55b0a79d: deployment draft retry preserves the newer saved input and origi
   assert.equal(new DeploymentOutbox(id, storage).pending, null);
 }));
 
-test('37697805: editing a future tool group preserves the selected execution read-only polling',()=>checkGenerated(async ({index,integer,pick,string})=>{
-  const h=toolWorkflowsHarness({withWorkflow:true});
-  const id='execution-A';
+test('37697805: unrelated draft edits do not redirect or stop the explicitly selected historical polling',()=>checkGenerated(async ({index,integer,string})=>{
+  const id='execution-A',h=toolWorkflowsHarness({focus:historyFocus(id)});
+  h.data.executions.set(id,recordedStep(workflowRead({id}),{status:'running'}));
   try{
-    await h.flush(); h.change('工具组执行快照',id); await h.flush();
-    h.click('tool-step-prepare-step-1'); await h.flush();
-    h.click('tool-step-execute-step-1'); await h.flush();
-    assert.equal(h.timers.size,1);
+    await h.flush();assert.equal(h.timers.size,1);
     const before=h.calls.length, count=integer(1,4);
     for(let step=0;step<count;step++){
-      const label=pick(['新工具组 ID','新工具组名称']);
-      h.change(label,`future-${index}-${step}-${string(letters)}`);
-      await h.flush(); h.tick(); await h.flush();
+      h.update({task:{...h.props.task,name:`draft-${index}-${step}-${string(letters)}`}});
+      await h.flush();h.tick();await h.flush();
       const observed=h.calls.slice(before).filter(call=>call.method==='tools.workflows.status');
       assert.deepEqual(observed.map(call=>call.data.execution_id),Array(step+1).fill(id));
       assert.equal(h.timers.size,1);
@@ -406,31 +418,31 @@ test('37697805: editing a future tool group preserves the selected execution rea
   }finally{h.unmount();}
 }));
 
-test('8767e6b3: a superseded prepare or execute callback cannot act on the previous workflow execution', () => checkGenerated(async ({pick, string, index}) => {
-  const page = toolWorkflowsHarness({withWorkflow:true});
-  const nextId = `execution-${index}-${string(letters)}`, stage = pick(['prepare','execute']);
-  page.data.executions.set(nextId, workflowRead({id:nextId}));
-  const button = (name) => page.find(node => node.props?.['data-testid']===`tool-step-${name}-step-1`);
-  try {
-    await page.flush();
-    page.change('工具组执行快照', 'execution-A');
-    await page.flush();
-    if (stage==='execute') {button('prepare').props.onClick(); await page.flush();}
-    const stale = button(stage).props.onClick;
-    page.change('工具组执行快照', nextId);
-    await page.flush();
-    const before = page.calls.length;
-    stale();
-    await page.flush();
-    assert.equal(page.calls.slice(before).filter(call => /\.(prepareStep|executeStep)$/.test(call.method)).length, 0);
-    button('prepare').props.onClick();
-    await page.flush();
-    const requests = page.calls.slice(before).filter(call => call.method==='tools.workflows.prepareStep');
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0].data.execution_id, nextId);
-  } finally {
-    page.unmount();
-  }
+test('8767e6b3: a superseded history callback cannot act on the previous workflow execution', () => checkGenerated(async ({string,index}) => {
+  const page=toolWorkflowsHarness({withWorkflow:true,focus:historyFocus()}),nextId=`execution-${index}-${string(letters)}`;
+  const bundle=recordedStep(workflowRead({id:nextId}),{stepId:'step-2'}),step=bundle.execution.steps.find(row=>row.id==='step-2');
+  bundle.execution.snapshot_sha256='9'.repeat(64);
+  const nextRun='second-run-'+index;
+  step.review.directory=step.review.directory.replace(step.run_id,nextRun);
+  step.review.working_directory=step.review.working_directory.replace(step.run_id,nextRun);
+  step.review.run_id=step.run_id=nextRun;bundle.workflow.run_ids=[nextRun];
+  page.data.executions.set(nextId,bundle);
+  const focus={...historyFocus(nextId,'step-2','navigation-'+index),snapshot_sha256:bundle.execution.snapshot_sha256,run_id:nextRun};
+  const observe=()=>page.find(node=>node.type==='button'&&page.text(node)==='核对原流程状态').props.onClick;
+  try{
+    await page.flush();const stale=observe();
+    page.update({toolWorkflowFocus:{...focus,step_id:'step-1'}});await page.flush();
+    assert.match(page.text(page.find(node=>node.props?.['data-testid']==='tool-workflow-error')),/暂时无法核对工具组流程/);
+    assert.throws(observe,/missing|not found/i);
+    page.update({toolWorkflowFocus:focus});await page.flush();
+    const exact=page.find(node=>node.props?.['data-testid']==='tool-workflow-step-step-2');
+    assert.equal(exact.props['data-focused'],true);assert(page.text(exact).includes(nextRun));
+    const before=page.calls.length;
+    stale();await page.flush();assert.equal(page.calls.length,before);
+    observe()();await page.flush();
+    assert.deepEqual(page.calls.slice(before).filter(call=>call.method==='tools.workflows.status').map(call=>call.data),[{task_id:'task-A',execution_id:nextId}]);
+    assert(page.calls.every(call=>['tools.workflows.context','tools.workflows.read','tools.workflows.status','tools.groups.read'].includes(call.method)));
+  }finally{page.unmount();}
 }));
 
 test('086d6962: generated Unicode log appends keep the largest complete suffix within the bound', () => checkGenerated(({integer, string}) => {

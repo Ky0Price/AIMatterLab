@@ -71,6 +71,12 @@ export const managedServiceTools=Object.freeze([...serviceTools,...scheduleTools
 
 // Desktop workflow metadata only; never part of the worker's execution capability set.
 export const workflowDraftToolName='save_calculation_workflow';
+export const roadmapSubmissionTools=Object.freeze([
+ tool('submit_calculation_workflow','Freeze and submit the entire saved graph in the current conversation, only when the live human message explicitly requests whole-graph submission. Use the exact original task and revision, or the first real save receipt from this turn. Desktop checks the original human text independently with the current model only at this step. Neither Save nor an ordinary Send alone grants submission. A blocked direction result must not be retried in the same turn. Use the original authorized target. Omit allocation fields already specified by the user or saved in the deployment. The task may size CPU, GPU and memory within the original hard limits and any explicit ceilings; exact human settings are not suggestions. Omit max_seconds unless applying a verified user walltime ceiling or exact setting; the worker resolves site walltime, which is not an estimate or a personal budget. Do not guess paths, choose between eligible targets, or infer permission to spend money. Ask once about unresolved choices and retain the draft. Follow clarification and next_step on a blocked receipt; do not ask for duplicate confirmation or call any other submit tool for this graph. An unknown result must only be observed.',schema({task_id:id,parameter_revision:finiteInteger(0,Number.MAX_SAFE_INTEGER),
+  cluster_id:id,queue_target_id:id,max_seconds:finiteInteger(1,604800),
+  resources:schema({cpus:finiteInteger(1,2147483647),gpus:finiteInteger(0,2147483647),memory_mb:finiteInteger(1,2147483647)},['cpus','gpus','memory_mb'])},['task_id','parameter_revision'])),
+ tool('read_calculation_workflow_submission','Observe the recorded whole-workflow submission on its original authorized service by its existing task and attempt identity. Never dispatches or retries.',schema({task_id:id,attempt_id:{type:'string',pattern:'^[a-f0-9]{64}$'}},['task_id','attempt_id']),true),
+]);
 export const managedComputeSetupNames=Object.freeze({
  workspace:'read_session_workspace',
  list:'list_resource_tools',
@@ -169,10 +175,10 @@ export const subagentReadOnlyTools=Object.freeze([
 export const managedComputeCapabilities=Object.freeze({
  version:2,
  dshVisible:Object.freeze([
-  ...resourceNames,...managedServiceTools.map(tool=>tool.name),...Object.values(managedComputeSetupNames),...Object.values(desktopFileToolNames),...Object.values(presetOverlayToolNames),...Object.values(diagnosticToolNames),subagentGatewayToolName,
+  ...resourceNames,...managedServiceTools.map(tool=>tool.name),...roadmapSubmissionTools.map(tool=>tool.name),...Object.values(managedComputeSetupNames),...Object.values(desktopFileToolNames),...Object.values(presetOverlayToolNames),...Object.values(diagnosticToolNames),subagentGatewayToolName,
  ]),
  // Transport approval forwards these calls to main-owned review and lease checks.
  codexDesktopApproval:Object.freeze([
-  ...resourceNames,...managedServiceTools.map(tool=>tool.name),...Object.values(managedComputeSetupNames),...Object.values(desktopFileToolNames),...Object.values(presetOverlayToolNames),...Object.values(diagnosticToolNames),subagentGatewayToolName,
+  ...resourceNames,...managedServiceTools.map(tool=>tool.name),...roadmapSubmissionTools.map(tool=>tool.name),...Object.values(managedComputeSetupNames),...Object.values(desktopFileToolNames),...Object.values(presetOverlayToolNames),...Object.values(diagnosticToolNames),subagentGatewayToolName,
  ]),
 });

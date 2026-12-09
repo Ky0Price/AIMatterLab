@@ -2,10 +2,10 @@ import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {appPayloadName,appPayloadSigningPayload,fileDigest,readSignedRelease,setupName,signingPayload,workerNoticeSigningPayload} from '../desktop/platform/update-release.mjs';
+import {appPayloadName,appPayloadSigningPayload,fileDigest,readSignedRelease,setupName,signingPayload,desktopNoticeSigningPayload} from '../desktop/platform/update-release.mjs';
 import {appOwnershipPath,createAppPayload,parseAppInventory,readAppPayload,runtimeMarkerPath} from '../desktop/platform/app-payload.mjs';
 import {releaseSignature} from './sign-windows-setup.mjs';
-import {readWorkerCompatibility} from './worker-compatibility-notice.mjs';
+import {readPackagedDesktopCompatibility} from './worker-compatibility-notice.mjs';
 import {checkRepositoryPolicy} from './check-repository-policy.mjs';
 import {verifyProgramIntegrity} from '../desktop/platform/release-integrity.mjs';
 
@@ -31,18 +31,17 @@ releaseSignature('Verify',setup);
 const file={url:installer,size:fs.statSync(setup).size,sha512:await fileDigest(setup)};
 const info={version:metadata.version,files:[file],path:installer,sha512:file.sha512,
   blockMap:{size:fs.statSync(mapFile).size,sha512:await fileDigest(mapFile)},releaseDate:new Date().toISOString()};
+const notices=readPackagedDesktopCompatibility(root,info.version);
 const payload=path.join(root,'.studio','installer',metadata.version+'-release.payload');
 fs.writeFileSync(payload,signingPayload(info));
 info.signature=releaseSignature('Manifest',payload);
 const appDir=path.join(release,unpacked), abiMarker=path.join(appDir,runtimeMarkerPath);
 await verifyProgramIntegrity(appDir,info.version);
-// The update panel and the Agent's bundled connection guide use the same release note.
-const notice=readWorkerCompatibility(path.join(appDir,'resources'))?.zh;
-if(notice){
-  info.workerCompatibility=notice;
-  const noticePath=path.join(root,'.studio','installer',metadata.version+'-worker-compatibility.payload');
-  fs.writeFileSync(noticePath,workerNoticeSigningPayload(info));
-  info.workerCompatibilitySignature=releaseSignature('Manifest',noticePath);
+if(notices.length){
+   info.desktopCompatibility=notices;
+   const noticePath=path.join(root,'.studio','installer',metadata.version+'-desktop-compatibility.payload');
+   fs.writeFileSync(noticePath,desktopNoticeSigningPayload(info));
+   info.desktopCompatibilitySignature=releaseSignature('Manifest',noticePath);
 }
 if (fs.existsSync(abiMarker)) {
   const runtime=JSON.parse(fs.readFileSync(abiMarker,'utf8'));

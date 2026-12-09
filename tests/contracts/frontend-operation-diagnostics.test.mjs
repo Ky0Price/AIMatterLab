@@ -95,6 +95,48 @@ test('an emitted renderer diagnostic resolves to every owning canvas and agent r
  }
 });
 
+test('original workflow diagnostics lead to the exact read-only route without a worker',()=>{
+ const graph=readGraph();
+ const owning='run.open-owning-workflow',originalJob='run.open-original-roadmap-job';
+ const lookup=id=>lookupUserInterfaceGuide({operation_id:`无法核对原作业记录。 [${formatOperationReference(version,id)}]`,limit:6});
+ for(const id of [owning,originalJob]){
+  const receipt=lookup(id);
+  assert.equal(receipt.status,'passed',id);
+  assert.equal(receipt.lookup.version_status,'current',id);
+  assert.equal(receipt.match_count,graph.operationToEdges[id].length,id);
+  assert(receipt.results.length,id);
+  assert(receipt.results.every(row=>row.action.kind==='nav'&&row.action.operation_id===id&&
+   row.action.operation_reference===formatOperationReference(version,id)&&graph.operationToEdges[id].includes(row.action.id)),id);
+ }
+ const projected=JSON.parse(read(guide));
+ const paths=operation=>projected.states.flatMap(state=>state.actions.filter(action=>action.operationId===operation).map(action=>({...action,from:state.id})));
+ const returns=paths(owning);
+ for(const from of ['work.run','work.task_run_observation','ops.clusterRun','work.roadmap_receipt']){
+  const success=returns.find(action=>action.from===from&&action.label==='返回计算流程'&&action.to==='work.roadmap_receipt');
+  assert(success,from);
+  assert(success.cases.some(entry=>entry.toVariant==='work.roadmap_receipt'&&entry.outcome.includes('聚焦原节点')),from);
+  const refused=returns.find(action=>action.from===from&&action.label==='返回计算流程'&&action.to===from);
+  assert(refused?.cases.some(entry=>entry.fromVariant===entry.toVariant&&entry.outcome.includes('不打开其他记录或流程')),from);
+ }
+ for(const from of ['work.run','work.task_run_observation']){
+  const legacy=returns.find(action=>action.from===from&&action.label==='返回所属工具组步骤'&&action.to==='work.group');
+  assert(legacy?.cases.some(entry=>entry.toVariant==='work.group'&&entry.outcome.includes('只读取指定原执行')),from);
+  assert(legacy.cases.some(entry=>entry.toVariant==='work.group.readFailed'),from);
+  const refused=returns.find(action=>action.from===from&&action.label==='返回所属工具组步骤'&&action.to===from);
+  assert(refused?.cases.some(entry=>entry.fromVariant===entry.toVariant&&entry.outcome.includes('不查询替代服务')),from);
+ }
+ const [open,...extra]=paths(originalJob);
+ assert.equal(extra.length,0);
+ assert.deepEqual([open.from,open.label,open.to],['work.roadmap_receipt','作业 ID','work.roadmap_receipt']);
+ assert(open.cases.some(entry=>entry.toVariant==='work.roadmap_receipt.originalRun'&&entry.outcome.includes('只读摘要')));
+ assert(open.cases.some(entry=>entry.fromVariant===entry.toVariant&&entry.outcome.includes('不改查当前服务')));
+ const roadmap=projected.states.find(state=>state.id==='work.roadmap_receipt');
+ assert(!roadmap.actions.some(action=>action.kind==='nav'&&['work.run','work.review','ops.clusterRun'].includes(action.to)),
+  'an original roadmap job may only open the read-only receipt summary');
+ assert(roadmap.actions.some(action=>action.cases.some(entry=>entry.fromVariant==='work.roadmap_receipt.originalRun'&&
+  entry.toVariant==='work.roadmap_receipt.originalRunUnavailable')), 'the summary disappears when its owner changes');
+});
+
 test('all registered diagnostic route owners and guarded cases agree across the generated outputs',()=>{
  const graph = readGraph();
  const projection = JSON.parse(read(guide));

@@ -20,6 +20,7 @@ import {markOperationError,operationErrorMessage,type OperationId} from '../../a
 import {api} from '../../api/worker';
 import {invoke} from '../../api/studio';
 import type {ManagedRunReader,Run} from '../../../contracts/dto/runs';
+import type {ToolWorkflowRunLookup,WorkflowHistoryOrigin} from '../../../contracts/dto/tool-workflows';
 import {Badge,Modal} from "../../ui/Dialogs";
 import {Chart,Structure,CodeEditor} from "../../ui/widgets";
 import {EvidenceSelection,evidencePreSelection,type EvidenceLineRange} from '../conversations/EvidenceSelection';
@@ -35,7 +36,7 @@ const unsubmittedRun=(status:string)=>status==='draft'||status==='ready';
 type ResumeDiscard={identity:string;raw:string};
 type RunArtifactList={run:string;artifacts:unknown[]};
 type RunArtifactFile={offset:number;size:number;text?:string;image?:string};
-export default function RunDetail({run,conversationLink,sourceScope,connected=true,readOnly:readOnlyView=false,readRun,viewActive=true,onRefresh,onError,onOpenRun,onOpenWorkflow}:{conversationLink?:(id:string)=>React.ReactNode;run:Run;sourceScope:string;connected?:boolean;readOnly?:boolean;readRun?:ManagedRunReader;viewActive?:boolean;onRefresh:()=>void|Promise<void>;onError:(e:unknown)=>void;onOpenRun?:(id:string)=>void;onOpenWorkflow?:(runId:string)=>void}){
+export default function RunDetail({run,conversationLink,sourceScope,connected=true,readOnly:readOnlyView=false,readRun,viewActive=true,onRefresh,onError,onOpenRun,onOpenWorkflow,workflowOrigin}:{workflowOrigin?:WorkflowHistoryOrigin;conversationLink?:(id:string)=>React.ReactNode;run:Run;sourceScope:string;connected?:boolean;readOnly?:boolean;readRun?:ManagedRunReader;viewActive?:boolean;onRefresh:()=>void|Promise<void>;onError:(e:unknown)=>void;onOpenRun?:(id:string)=>void;onOpenWorkflow?:(request:ToolWorkflowRunLookup)=>void}){
  const readOnly=readOnlyView||!!run.migration_origin;
  const confirm=useConfirm(),askingAction=useRef(false);
  const readOnlyRef=useRef(readOnly);readOnlyRef.current=readOnly;
@@ -60,7 +61,11 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
  const continuation=runContinuation(run.engine,run.parameters?.mode),continuationRef=useRef(continuation);continuationRef.current=continuation;
  const identity=JSON.stringify([sourceScope,run.id,run.project_id,run.environment_id,run.directory]);
  const expectedSourceId=/^\["worker-source","([a-f0-9]{64})"\]$/.exec(sourceScope)?.[1];
- const sourceEpoch=useRef(0);
+ const historyOrigin=workflowOrigin&&/^[a-f0-9]{64}$/.test(workflowOrigin.sourceId)?workflowOrigin:undefined;
+ const workflowBinding=run.studio_workflow_binding;
+ const workflowLookup:ToolWorkflowRunLookup|undefined=historyOrigin&&workflowBinding&&!run.migration_origin?{run_id:run.id,kind:'local',origin:historyOrigin,binding:workflowBinding}:undefined;
+ const sourceEpoch=useRef(0),workflowSelection=useRef(workflowLookup);
+ workflowSelection.current=workflowLookup;
  const runRequest=<T,>(name:string,data:unknown)=>api<T>('POST','/api/run/'+name,data,undefined,expectedSourceId);
   const actionRevision=JSON.stringify([identity,run.action_revision,run.name,run.action_revision===undefined?run.updated_at:undefined,run.status,run.engine,run.gpu,run.max_seconds,run.inputs,run.parameters,run.cancellation,run.studio_workflow_binding]);
   const latestAction=useRef(actionRevision);latestAction.current=actionRevision;
@@ -314,7 +319,7 @@ export default function RunDetail({run,conversationLink,sourceScope,connected=tr
  const validationScope=legacyAotiReceipt?tr('旧 AOTI 回执未记录独立有限差分。'):run.validation?.scope;
  return <div className="run-detail">
   <div className="detail-heading"><div><h2>{run.name}</h2><p className="run-identity"><RunOrigin run={run}/><code>{run.engine}</code><code>{run.migration_origin?.run_id??run.id}</code></p></div><Badge status={run.status}/>{conversationLink?.(run.id)}</div>
-  {workflowBound&&<Notice compact announce={false}  data-testid="tool-workflow-run-readonly"><span>{tr('此运行由工具组步骤管理；审阅与执行请返回所属步骤。')}</span>{onOpenWorkflow&&<Button  data-testid="open-tool-workflow-step" onClick={()=>onOpenWorkflow(run.id)}>{tr('返回所属工具组步骤')}</Button>}</Notice>}
+  {workflowBound&&<Notice compact announce={false}  data-testid="tool-workflow-run-readonly"><span>{run.studio_workflow_binding?.schema_version===1?tr('此运行由工具组步骤管理；请返回原步骤核对留存回执。'):tr('请核对原执行回执。')}</span>{onOpenWorkflow&&workflowLookup&&<Button data-testid="open-tool-workflow-step" onClick={()=>{if(mounted.current&&viewActiveRef.current&&workflowSelection.current===workflowLookup)onOpenWorkflow(workflowLookup);}}>{run.studio_workflow_binding?.schema_version===1?tr('返回所属工具组步骤'):tr('返回计算流程')}</Button>}{onOpenWorkflow&&!workflowLookup&&<p>{tr('请核对原作业服务；此记录不会改用当前连接。')}</p>}</Notice>}
   {!workflowBound&&run.superseded_by&&<Notice compact announce={false} >{tr('此草稿已被审阅版本替换')}<Button  onClick={()=>onOpenRun?.(run.superseded_by!)}>{tr('打开审阅版本')}</Button></Notice>}
   <RunTrackingNotice run={run}/>
   {readOnly&&<Notice compact   data-testid="run-readonly-observation">{tr('运行记录可查看；提交、续算等操作需匹配原服务与权限。')}</Notice>}

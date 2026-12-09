@@ -404,16 +404,23 @@ test('original graph readback checks original profile, host, UID and data root s
 });
 
 test('a selection change before hosted dispatch or during readback prevents the old response from reaching another chat',async()=>{
- const f=sshFixture(),health=f.health(f.upgraded);f.worker.connection=null;
- let dispatched=0,changeStage='before';
- f.hooks.sources=()=>[{kind:'ssh',binding:f.upgraded,health,async request(method,route,body,{beforeDispatch}){
-  if(changeStage==='before')f.owner.serial++;
-  beforeDispatch(health);dispatched++;
-  if(changeStage==='after')f.owner.serial++;
-  return [f.state];
- }}];
- await assert.rejects(f.controller.list({taskId:'task'}),/会话或作业服务来源已变化/);assert.equal(dispatched,0);
- changeStage='after';
- await assert.rejects(f.controller.list({taskId:'task'}),/会话或作业服务来源已变化/);assert.equal(dispatched,1);
- assert.equal(f.index.size,0);
+ for(const stage of ['before','after']){
+  const f=sshFixture(),health=f.health(f.upgraded);f.worker.connection=null;
+  const requests=[],dispatched=[];
+  f.index.set(f.state.id,{id:f.state.id,task_id:f.task.id,worker_binding:f.original,snapshot_sha256:f.state.snapshot_sha256,confirmed_at:f.state.confirmed_at});
+  const before=structuredClone([...f.index]);
+  f.index.set=()=>assert.fail('an old owner must not publish or write back a receipt');
+  const switchOwner=()=>{f.owner.serial++;f.owner.threadId='different-chat';};
+  f.hooks.sources=()=>[{kind:'ssh',binding:f.upgraded,health,async request(method,route,body,{beforeDispatch}){
+   const call={method,route,body};requests.push(call);
+   if(stage==='before')switchOwner();
+   beforeDispatch(health);dispatched.push(call);
+   if(stage==='after')switchOwner();
+   return [{...f.state,initial_private_versions:{input:'private-to-original-chat'}}];
+  }}];
+  await assert.rejects(f.controller.list({taskId:f.task.id}),{message:'此流程的原会话已变化。'});
+  const expected={method:'POST',route:'/api/workflow/roadmap/list',body:{task_id:f.task.id}};
+  assert.deepEqual(requests,[expected]);assert.deepEqual(dispatched,stage==='before'?[]:[expected]);
+  assert.deepEqual(f.calls,[]);assert.deepEqual([...f.index],before);
+ }
 });

@@ -4,10 +4,20 @@ import {EventEmitter} from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {linuxPath} from '../../contracts/transport-policy.mjs';
 import {decodeWslOutput,isWslAccessDenied,probeWslAccess} from '../../desktop/platform/wsl-access.mjs';
 import {runWorkerTests,workerTestPreflight} from '../../scripts/test-worker.mjs';
 
 const marker='Wsl/EnumerateDistros/Service/E_ACCESSDENIED';
+const runner=fileURLToPath(new URL('../../scripts/worker-unittest.py',import.meta.url));
+function workerFixture(t){
+ const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'studio-worker-launch-'));
+ t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));
+ const tests=path.join(cwd,'backend','worker','tests');
+ fs.mkdirSync(tests,{recursive:true});fs.writeFileSync(path.join(tests,'test_fixture.py'),'# launcher fixture\n');
+ return {cwd,tests};
+}
 function utf16be(text){const bytes=Buffer.from(text,'utf16le');bytes.swap16();return Buffer.concat([Buffer.from([0xfe,0xff]),bytes]);}
 
 test('WSL output decoder preserves UTF8 and UTF16 names without weakening string validation',()=>{
@@ -39,28 +49,30 @@ test('missing WSL, timeout, unknown failure and empty or malformed inventories r
  assert.equal(probeWslAccess({platform:'win32',probe:()=>{throw Object.assign(Error('private'),{code:'ENOENT'});}}).reason,'wsl_unavailable');
 });
 
-test('normal Windows context uses the explicitly selected installed distro without fallback or extra workers',()=>{
+test('normal Windows context uses the explicitly selected installed distro without fallback or extra workers',t=>{
  let calls=0;
+ const {cwd,tests}=workerFixture(t);
  const preflight=options=>workerTestPreflight({...options,probe:()=>({status:0,stdout:Buffer.from('Ubuntu\nDebian\n','utf16le')})});
  const env={STUDIO_WSL_DISTRO:'Debian'},child=new EventEmitter();
  let invocation;
- const result=runWorkerTests({platform:'win32',env,args:[],cwd:'D:\\studio',preflight,spawnTarget:(...args)=>{calls++;invocation=args;return child;}});
+ const result=runWorkerTests({platform:'win32',env,args:[],cwd,preflight,spawnTarget:(...args)=>{calls++;invocation=args;return child;}});
  assert.equal(result.child,child);assert.equal(calls,1);
- assert.equal(invocation[2].cwd,path.resolve('D:\\studio','backend/worker'));
- assert.equal(invocation[0],'wsl.exe');assert.deepEqual(invocation[1].slice(0,5),['-d','Debian','--','python3','-m']);
+ assert.equal(invocation[2].cwd,path.dirname(tests));
+ assert.equal(invocation[0],'wsl.exe');assert.deepEqual(invocation[1],['-d','Debian','--','python3',linuxPath(runner),'-s',linuxPath(tests),'-v','--','test_fixture.py']);
  assert.equal(invocation[2].env,env);assert.equal(invocation[2].windowsHide,true);
  const blocked=workerTestPreflight({platform:'win32',env:{STUDIO_WSL_DISTRO:'Missing'},probe:()=>({status:0,stdout:'Ubuntu\n'})});
  assert.equal(blocked.reason,'wsl_distribution_missing');
 });
 
-test('native Linux test path stays native and preflight-only never invokes Python',()=>{
+test('native Linux test path stays native and preflight-only never invokes Python',t=>{
+ const {cwd,tests}=workerFixture(t);
  let probes=0,spawns=0,invocation;
  assert.deepEqual(probeWslAccess({platform:'linux',probe:()=>{probes++;}}),{status:'allowed',reason:'not_windows'});
  assert.equal(probes,0);
  const child=new EventEmitter();
- assert.equal(runWorkerTests({platform:'linux',env:{VIRTUAL_ENV:'/active/environment'},args:[],cwd:process.cwd(),spawnTarget:(...args)=>{spawns++;invocation=args;return child;}}).child,child);
- assert.equal(invocation[0],'python3');assert.equal(invocation[1][4],path.resolve('backend/worker/tests'));
- assert.equal(invocation[2].cwd,path.resolve('backend/worker'));
+ assert.equal(runWorkerTests({platform:'linux',env:{VIRTUAL_ENV:'/active/environment'},args:[],cwd,spawnTarget:(...args)=>{spawns++;invocation=args;return child;}}).child,child);
+ assert.equal(invocation[0],'python3');assert.deepEqual(invocation[1],[runner,'-s',tests,'-v','--','test_fixture.py']);
+ assert.equal(invocation[2].cwd,path.dirname(tests));
  const messages=[];
  assert.equal(runWorkerTests({platform:'linux',args:['--preflight-only'],spawnTarget:()=>{spawns++;},write:value=>messages.push(value)}).exitCode,0);
  assert.equal(spawns,1);assert.equal(messages[0].reason,'not_windows');
@@ -68,8 +80,7 @@ test('native Linux test path stays native and preflight-only never invokes Pytho
 });
 
 test('Windows selects a verified Linux interpreter in the chosen distribution and preserves explicit failures',t=>{
- const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'studio-worker-test-python-'));
- t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));
+ const {cwd,tests}=workerFixture(t);
  const venv=path.join(cwd,'.studio','worker-test-venv');
  fs.mkdirSync(venv,{recursive:true});fs.writeFileSync(path.join(venv,'pyvenv.cfg'),'version = 3.14.4\n');
  const probes=[],starts=[],messages=[];
@@ -77,13 +88,13 @@ test('Windows selects a verified Linux interpreter in the chosen distribution an
  const base={cwd,platform:'win32',args:[],preflight:()=>({status:'allowed'}),
   probePython:(file,argv)=>{probes.push([file,argv]);return receipt;},
   spawnTarget:(file,argv)=>{starts.push([file,argv]);return {};},write:value=>messages.push(value)};
- const run=extra=>runWorkerTests({...base,env:{STUDIO_WSL_DISTRO:'Debian',...extra}});
+ const run=extra=>runWorkerTests({...base,args:['--pattern=test_fix*.py'],env:{STUDIO_WSL_DISTRO:'Debian',...extra}});
  assert(run({}).child);
  assert.match(starts[0][1][3],/\/\.studio\/worker-test-venv\/bin\/python$/);
  assert.deepEqual(probes[0][1].slice(0,4),starts[0][1].slice(0,4));
  const explicit='/opt/scientific fixtures/bin/python';
  assert(run({STUDIO_WORKER_TEST_PYTHON:explicit}).child);
- assert.deepEqual(starts[1][1].slice(0,5),['-d','Debian','--',explicit,'-m']);
+ assert.deepEqual(starts[1],['wsl.exe',['-d','Debian','--',explicit,linuxPath(runner),'-s',linuxPath(tests),'-p','test_fix*.py','-v','--','test_fixture.py']]);
  receipt={status:0,stdout:'linux 3.11\n'};
  assert(run({}).child);assert.equal(starts[2][1][3],'python3');
  receipt={status:1,stdout:''};
@@ -97,8 +108,7 @@ test('Windows selects a verified Linux interpreter in the chosen distribution an
 });
 
 test('native tests prefer the explicit interpreter, then the active shell, then the repository venv',t=>{
- const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'studio-native-test-python-'));
- t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));
+ const {cwd}=workerFixture(t);
  const root=path.join(cwd,'.studio','worker-test-venv'),python=path.join(root,'bin','python');
  fs.mkdirSync(path.dirname(python),{recursive:true});
  fs.writeFileSync(path.join(root,'pyvenv.cfg'),'version = 3.14.4\n');fs.writeFileSync(python,'',{mode:0o755});

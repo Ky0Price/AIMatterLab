@@ -281,8 +281,12 @@ def owner_identity(value):
 
 
 def read_workspace_owner(workspace):
+    return _read_workspace_owner(Path(workspace) / OWNER_FILE)
+
+
+def _read_workspace_owner(path, *, dir_fd=None):
     try:
-        descriptor = os.open(Path(workspace) / OWNER_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     except FileNotFoundError:
         return None
     with os.fdopen(descriptor, 'rb') as stream:
@@ -301,44 +305,71 @@ def read_workspace_owner(workspace):
 
 
 def claim_workspace_owner(workspace, owner, *, registered=False, endpoint=None):
-    """Publish a complete receipt with link(2); two login nodes cannot both win."""
-    directory = Path(workspace)
-    existing = read_workspace_owner(directory)
-    if existing is not None:
-        if owner_identity(existing) != owner:
-            raise PermissionError('Another job service owns this physical workspace')
-        if not registered or existing['state'] == 'registered' and (endpoint is None or endpoint == existing.get('endpoint')):
-            return existing
+    """Pin the verified physical directory before reading or publishing its receipt."""
+    if owner_identity(owner) != owner:
+        raise ValueError('Invalid workspace service owner')
+    selected = Path(workspace)
+    selected_info = selected.stat()
+    directory = selected.resolve(strict=True)
+    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(directory_fd)
+        if not (os.path.samestat(info, selected_info) and os.path.samestat(info, selected.stat())):
+            raise PermissionError('Workspace directory changed during registration')
+        root = Path(owner['service_root'])
+        # Legacy service roots are checked by their original binding or migration,
+        # not by deriving a workspace from the service path.
+        if is_physical_service_root(root) and not os.path.samestat(info, root.parent.parent.stat()):
+            raise PermissionError('Workspace registration points to another physical directory')
+        return _claim_workspace_owner(directory_fd, owner, registered=registered, endpoint=endpoint)
+    finally:
+        os.close(directory_fd)
+
+
+def _reuse_workspace_owner(existing, owner, registered, endpoint):
+    if owner_identity(existing) != owner:
+        raise PermissionError('Another job service owns this physical workspace')
+    return not registered or (existing['state'] == 'registered'
+                              and (endpoint is None or endpoint == existing.get('endpoint')))
+
+
+def _claim_workspace_owner(directory_fd, owner, *, registered, endpoint):
+    existing = _read_workspace_owner(OWNER_FILE, dir_fd=directory_fd)
+    if existing is not None and _reuse_workspace_owner(existing, owner, registered, endpoint):
+        return existing
     value = {**owner, 'state': 'registered' if registered else 'reserved'}
     if endpoint is not None:
         if not registered or endpoint != service_endpoint(endpoint['runtimeId'], endpoint['port']):
             raise ValueError('Invalid workspace service endpoint')
         value['endpoint'] = endpoint
-    private = directory / (OWNER_FILE + '.' + uuid4().hex)
-    target = directory / OWNER_FILE
-    descriptor = os.open(private, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    private = OWNER_FILE + '.' + uuid4().hex
+    descriptor = os.open(private, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
     try:
         with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
             json.dump(value, stream, sort_keys=True, separators=(',', ':'))
             stream.flush()
             os.fsync(stream.fileno())
+        if existing is None:
+            try:
+                # Only one first claim wins; link never replaces a receipt.
+                os.link(private, OWNER_FILE, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
+            except FileExistsError:
+                existing = _read_workspace_owner(OWNER_FILE, dir_fd=directory_fd)
+                if existing is None:
+                    raise PermissionError('Workspace service registration cannot be verified')
+                if _reuse_workspace_owner(existing, owner, registered, endpoint):
+                    return existing
         if existing is not None:
             # Only the already-elected owner can promote its reservation.
-            os.replace(private, target)
-        else:
-            try:
-                os.link(private, target)
-            except FileExistsError:
-                return claim_workspace_owner(directory, owner, registered=registered, endpoint=endpoint)
-        directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            os.replace(private, OWNER_FILE, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
         try:
-            try:
-                os.fsync(directory_fd)
-            except OSError as error:
-                if error.errno not in (errno.EINVAL, errno.ENOTSUP):
-                    raise
-        finally:
-            os.close(directory_fd)
+            os.fsync(directory_fd)
+        except OSError as error:
+            if error.errno not in (errno.EINVAL, errno.ENOTSUP):
+                raise
         return value
     finally:
-        private.unlink(missing_ok=True)
+        try:
+            os.unlink(private, dir_fd=directory_fd)
+        except FileNotFoundError:
+            pass

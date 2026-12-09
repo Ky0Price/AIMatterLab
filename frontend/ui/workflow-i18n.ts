@@ -41,6 +41,8 @@ export const workflowEnglish: Readonly<Record<string, string>> = {
   "可派发 · 待检查": "Preflight pending",
   "已实测 · 可派发": "Tested · ready",
   "请核对原执行回执。": "Check the original execution receipt.",
+  "此运行由工具组步骤管理；请返回原步骤核对留存回执。": "This run is managed by a tool group step. Return to the original step to check its saved receipt.",
+  "请返回此流程原来保存的工作区；未自动切换或执行。": "Return to the workspace where this workflow was originally saved. No workspace was switched and nothing was run automatically.",
   "原目标已通过登记时的最小测试。本次作业仍需通过启动检查。": "The registration test passed on the original target. This job still needs its launch checks.",
   "已核对适配器、程序与输入。目标节点将在启动时检查实际运行环境。": "The adapter, program and inputs were checked. The target node checks the actual runtime at launch.",
   "工具激活凭据": "Tool activation receipt",

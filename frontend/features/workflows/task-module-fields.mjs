@@ -5,14 +5,19 @@ import {moduleFields} from '../../ui/task-fields.mjs';
 /** Decorate only the existing normalized fields, never the saved task or its values. */
 export function displayTaskModules(steps,engine,roadmap,receipt){
  const nodes=new Map((roadmap?.steps||[]).map(node=>[node.id,node]));
+ const hasGroup=roadmap?.tool_group!==undefined;
  const external=new Map((receipt?.steps||[]).map(step=>[step.stepId,new Map(step.fields.map(({key,display})=>[key,display]))]));
  return steps.map(step=>{
   const node=nodes.get(step.id),tool=node?.tool||step.tool||engine,recommendations=external.get(step.id);
   return {...step,fields:step.fields.map(field=>{
-   if(taskFieldDisplay(field.display))return field;
    const explicit=recommendations?.get(field.key);
-   const nativeKey=node?.parameter_field&&field.key.startsWith(node.parameter_field+'.')?field.key.slice(node.parameter_field.length+1):field.key;
-   const hint=taskFieldDisplay(explicit)?explicit:!step.tool_function&&field.advanced===undefined?engineFieldDisplay(tool,nativeKey):undefined;
+   if(taskFieldDisplay(explicit))return {...field,display:explicit};
+   if(taskFieldDisplay(field.display))return field;
+   const prefix=node?.parameter_field;
+   const nativeKey=!prefix?field.key:field.key.startsWith(prefix+'.')?field.key.slice(prefix.length+1):undefined;
+   // A registration (including an unresolved one) is not proof of the shipped adapter.
+   const hint=!hasGroup&&step.tool_function===undefined&&field.advanced===undefined&&nativeKey&&
+    (!node?.tool||!step.tool||node.tool===step.tool)?engineFieldDisplay(tool,nativeKey):undefined;
    return hint?{...field,display:hint}:field;
   })};
  });

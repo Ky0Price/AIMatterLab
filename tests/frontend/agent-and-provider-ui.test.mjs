@@ -45,8 +45,97 @@ test('connected service awaiting handoff overrides stale ready tools in banner, 
 test('a grant owned by another conversation requests take-control and handoff, not provider reconnect',async()=>{const h=await connected({resource:{...ready,agentReady:false}});try{assert.match(JSON.stringify(notice(h)),/当前对话尚无此作业服务权限.*接管/);missing(h,'agent-ssh-reconnect');h.type('kept');assert.equal(sendButton(h).props.disabled,true);}finally{h.unmount();}});
 test('grant plus actual workflow tools enable the same retained draft and normal send',async()=>{const h=await connected();try{h.type('Retained request');h.render({computeResource:ready});await h.flush();missing(h,'agent-ssh-resource-notice');assert.equal(tools(h).props['data-status'],'ready');assert.match(JSON.stringify(tools(h)),/SSH 工作流工具已连接/);assert.equal(sendButton(h).props.disabled,false);h.send();await h.flush();assert.equal(calls(h,'turn/start').length,1);assert.equal(h.textarea().props.value,'');}finally{h.unmount();}});
 for(const toolState of [{status:'blocked',count:0},{status:'ready',scope:'terminal-only',count:3}])test('service grant still requires actual workflow tools: '+JSON.stringify(toolState),async()=>{const h=await connected({resource:ready,toolState});try{h.type('Retained unavailable tools');assert.equal(sendButton(h).props.disabled,true);assert.equal(tools(h).props['data-status'],'blocked');assert(h.find(node=>node.props?.['data-testid']==='agent-ssh-reconnect'));h.send();await h.flush();assert.equal(calls(h,'turn/start').length,0);assert.equal(h.textarea().props.value,'Retained unavailable tools');h.emit({provider:'codex',method:'studio/toolsStatus',params:{status:'ready',count:3}});await h.flush();assert.equal(sendButton(h).props.disabled,false);}finally{h.unmount();}});
-for(const phase of ['thread/start','conversation.remember','task.create'])test('taking control during '+phase+' invalidates pending send despite unchanged selection and workflow readiness',async()=>{const gate=deferred(),h=await connected({resource:ready,props:{planningMode:phase==='task.create'},override:(method,data,standard)=>method===phase||method==='agent.rpc'&&data.method===phase?gate.promise:standard(method,data)});try{h.type('Do not consume revoked draft');h.send();await h.flush();h.render({computeResource:human});gate.resolve(phase==='thread/start'?{thread:{id:'started-thread'}}:phase==='task.create'?{id:'fixture-task'}:conversation('codex','started-thread'));await h.flush();assert.equal(calls(h,'turn/start').length,0);assert.equal(h.textarea().props.value,'Do not consume revoked draft');assert.equal(sendButton(h).props.disabled,true);h.render({computeResource:ready});await h.flush();assert.equal(sendButton(h).props.disabled,false);assert.equal(calls(h,'turn/start').length,0,'regrant does not replay the previous send');}finally{h.unmount();}});
-test('tool readiness lost during workflow creation is checked again before model submission',async()=>{const gate=deferred(),h=await connected({resource:ready,props:{planningMode:true},override:(method,data,standard)=>method==='task.create'?gate.promise:standard(method,data)});try{h.type('Keep if tools become unavailable');h.send();await h.flush();h.emit({provider:'codex',method:'studio/toolsStatus',params:{status:'blocked',count:0}});await h.flush();gate.resolve({id:'fixture-task'});await h.flush();assert.equal(calls(h,'turn/start').length,0);assert.equal(h.textarea().props.value,'Keep if tools become unavailable');assert.equal(sendButton(h).props.disabled,true);}finally{h.unmount();}});
+const savedFlow={...conversation('codex','bound-thread'),taskId:'saved-flow',projectId:'saved-project',updatedAt:1};
+const readyTools={status:'ready',scope:'workflow',count:3};
+const createdTasks=h=>h.calls.filter(call=>call.method==='task.create').map(call=>call.data);
+async function boundService({taskReceipt={id:'extra-flow'},props={}}={}){
+ const h=agentHarness({props:{computeResource:ready,projectId:savedFlow.projectId,planningMode:true,
+  sessionSelection:{nonce:'bound-service',conversation:savedFlow},...props},override:(method,data,standard)=>{
+   if(method==='agent.connect')return {tools:readyTools};
+   if(method==='conversation.remember'&&data.provider===savedFlow.provider&&data.threadId===savedFlow.threadId)return savedFlow;
+   if(method==='task.create')return taskReceipt;
+   return standard(method,data);
+  }});
+ await h.flush();
+ return h;
+}
+function assertExtraFlowRequest(h,request){
+ assert.deepEqual(createdTasks(h),[{workflowVersion:2,planningMode:true,newWorkflow:true,
+  threadId:savedFlow.threadId,provider:savedFlow.provider,request,projectId:savedFlow.projectId}]);
+}
+function assertRevokedSend(h,draft){
+ assert.equal(calls(h,'turn/start').length,0);
+ assert.equal(h.textarea().props.value,draft);
+ assert.equal(sendButton(h).props.disabled,true);
+}
+function assertNoReplay(h,draft){
+ assert.equal(sendButton(h).props.disabled,false);
+ assert.equal(calls(h,'turn/start').length,0,'restoring access does not replay the previous send');
+ assert.equal(h.textarea().props.value,draft);
+}
+for(const phase of ['thread/start','conversation.remember'])test('taking control during '+phase+' invalidates pending send despite unchanged selection and workflow readiness',async()=>{
+ const gate=deferred(),draft='Do not consume revoked draft';
+ const h=await connected({resource:ready,override:(method,data,standard)=>method===phase||method==='agent.rpc'&&data.method===phase?gate.promise:standard(method,data)});
+ try{
+  h.type(draft);h.send();await h.flush();
+  assert.equal((phase==='thread/start'?calls(h,phase):h.calls.filter(call=>call.method===phase)).length,1,'send reached the unresolved IPC gate');
+  assert.equal(calls(h,'turn/start').length,0);
+  assert.equal(h.textarea().props.value,draft);
+  h.render({computeResource:human});await h.flush();
+  gate.resolve(phase==='thread/start'?{thread:{id:'started-thread'}}:conversation('codex','started-thread'));
+  await h.flush();assertRevokedSend(h,draft);
+  h.render({computeResource:ready});await h.flush();assertNoReplay(h,draft);
+  assert.deepEqual(createdTasks(h),[]);assert.deepEqual(h.errors,[]);
+ }finally{h.unmount();}
+});
+for(const [takeControl,failure,draft] of [
+ [true,'taking control during task.create invalidates pending send despite unchanged selection and workflow readiness','Create another workflow, but do not run it.'],
+ [false,'tool readiness lost during workflow creation is checked again before model submission','请另建一个流程，但不要执行。'],
+])test(failure,async()=>{
+ const gate=deferred(),opened=[];
+ const h=await boundService({taskReceipt:gate.promise,props:{onOpenTask:id=>opened.push(id)}});
+ const toolsStatus=params=>h.emit({provider:'codex',method:'studio/toolsStatus',params});
+ try{
+  assert(h.find(node=>node.props?.['data-testid']==='agent-current-workflow'));
+  h.type(draft);assert.equal(sendButton(h).props.disabled,false);h.send();await h.flush();
+  assertExtraFlowRequest(h,draft);
+  assert.equal(calls(h,'turn/start').length,0,'task.create has not returned yet');
+  assert.equal(h.textarea().props.value,draft);
+  assert.deepEqual(opened,[]);
+  if(takeControl)h.render({computeResource:human});else toolsStatus({...readyTools,status:'blocked',count:0});
+  await h.flush();
+  assert.equal(calls(h,'turn/start').length,0,'the gate is still unresolved after losing access');
+  assert.equal(h.textarea().props.value,draft);
+  gate.resolve({id:'late-extra-flow'});await h.flush();assertRevokedSend(h,draft);
+  if(takeControl){assert.deepEqual(opened,[]);h.render({computeResource:ready});}else toolsStatus(readyTools);
+  await h.flush();assertNoReplay(h,draft);assertExtraFlowRequest(h,draft);assert.deepEqual(h.errors,[]);
+ }finally{h.unmount();}
+});
+for(const {language,ordinary,negated,explicit} of [
+ {language:'English',ordinary:'Please explain how tabs are organized.',negated:'Explain the tabs without creating anything. Do not create a new workflow.',explicit:'Create another workflow, but do not run it.'},
+ {language:'Chinese',ordinary:'请说明怎么整理对话标签。',negated:'只说明对话标签，不要新建流程。',explicit:'请另建一个流程，但不要执行。'},
+])for(const bound of [false,true])for(const [kind,draft] of [['ordinary discussion',ordinary],['negated workflow request',negated],['explicit workflow request',explicit]]){
+ test(`${language} ${kind} ${bound?'with':'without'} a saved workflow routes without implicit execution`,async()=>{
+  const opened=[],props={planningMode:true,onOpenTask:id=>opened.push(id)};
+  const h=bound?await boundService({props}):await connected({resource:ready,toolState:readyTools,props});
+  try{
+   h.type(draft);assert.equal(sendButton(h).props.disabled,false);h.send();await h.flush();
+   const creates=bound&&kind==='explicit workflow request';
+   if(creates)assertExtraFlowRequest(h,draft);else assert.deepEqual(createdTasks(h),[]);
+   assert.deepEqual(opened,creates?['extra-flow']:[]);
+   assert.equal(calls(h,'thread/start').length,bound?0:1);
+   if(!bound)assert.equal(calls(h,'thread/start')[0].data.params.studioPlanningThread,undefined);
+   const turns=calls(h,'turn/start');assert.equal(turns.length,1);
+   assert.equal(turns[0].data.params.input[0].text,draft);
+   assert.equal(turns[0].data.params.threadId,bound?savedFlow.threadId:'started-thread');
+   assert.equal(turns[0].data.params.planningMode,true);
+   assert.equal(turns[0].data.params.studioTaskId,creates?'extra-flow':bound?savedFlow.taskId:undefined);
+   assert.equal(h.textarea().props.value,'');
+   assert.equal(h.calls.some(call=>call.method==='task.execute'),false);
+   assert.deepEqual(h.errors,[]);
+  }finally{h.unmount();}
+ });
+}
 
 const connectionReady={...ready,schemaVersion:2,kind:'ssh-connection',connectionId:'connection',sessionId:null,terminalSessionIds:[],connectionStatus:'authenticated',capabilities:{terminal:{status:'closed',sessionIds:[],agentReady:false,operator:'human'},service:{status:'connected',agentReady:true,workflowReady:true,operator:'agent'},files:{status:'requires_authorized_project',via:'job-service'}}};
 test('inventory warning is visible without opening settings and does not block an authorized configuration conversation',async()=>{const h=await connected({resource:connectionReady,toolState:{status:'ready',scope:'workflow',count:3,warning:true,message:'工具清单待核对，可继续配置环境。'}});try{assert.match(JSON.stringify(h.find(n=>n.props?.['data-testid']==='agent-tools-warning')),/配置环境/);h.type('Inspect the existing environment before installing');assert.equal(sendButton(h).props.disabled,false);h.send();await h.flush();assert.equal(calls(h,'turn/start').length,1);}finally{h.unmount();}});

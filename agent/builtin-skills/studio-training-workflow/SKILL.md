@@ -5,7 +5,7 @@ description: Prepare interatomic-potential training, independent evaluation and 
 
 # Training and evaluation in AIMatterLab
 
-Use the scientific skill catalog for the requested trainer, evaluation or export and read its focused reference. HotPP fits interatomic potentials. For HotHam electronic Hamiltonians select the corresponding Hamiltonian function. Use the current engine contract or the activated external function for execution. For a source-only plan, consult the selected revision's actual CLI and configuration. Preserve upstream field names and use source-backed defaults.
+Use the scientific skill catalog for the requested trainer, evaluation or export and read its focused reference. HotPP fits interatomic potentials. For HotHam electronic Hamiltonians select the corresponding Hamiltonian function. Use the current engine contract or the activated external function for execution. For a source-only plan, consult the selected revision's actual CLI and configuration. Preserve upstream field names and use defaults only when verified for the selected revision. The NEP and HotPP historical tables are not the release parser or the prepared command.
 
 Inspect the actual datasets, species, units and energy/force/virial labels. Record source hashes and disjoint train, validation and test identities. Keep independent evaluation away from checkpoint selection and honor sealed-test restrictions. Report virial metrics only with corresponding labels.
 

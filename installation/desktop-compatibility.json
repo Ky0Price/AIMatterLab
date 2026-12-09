@@ -1,0 +1,20 @@
+[
+  {
+    "id": "shared-workspace-service-handoff",
+    "introducedIn": "0.3.2",
+    "zh": "共用工作区时，先将还需查询或管理作业的 0.3.1 桌面升级到 0.3.2 或以上，再从原 SSH 连接升级作业服务。旧服务仍可从新版桌面接入；未核实的工作区不要接管。",
+    "en": "If desktops share a workspace, update any 0.3.1 desktop that still manages its jobs to 0.3.2 or later before upgrading the service on the original SSH connection. The newer desktop can still use the old service; do not take over an unverified workspace."
+  },
+  {
+    "id": "physical-workspace-worker",
+    "introducedIn": "0.3.5",
+    "zh": "0.3.5 将作业服务存放在物理工作区内。共用此工作区的桌面先完成升级，再从原 SSH 连接核对该目录并按提示交接旧作业。桌面升级不会更新远端服务。",
+    "en": "AIMatterLab 0.3.5 moved the job service into the physical workspace. Update desktops sharing this workspace, then review handoff of existing jobs from the original SSH connection. The desktop upgrade does not update the remote service."
+  },
+  {
+    "id": "retire-desktop-wsl-compute",
+    "introducedIn": "0.3.7",
+    "zh": "0.3.7 停用桌面内置的本地 WSL 作业服务。已有记录可继续查看；作业不会自动迁移或重新提交。新计算请选择已核对的 SSH 作业服务。SSH 登录仍可选用 WSL 客户端。",
+    "en": "AIMatterLab 0.3.7 retires the desktop's local WSL job service. Existing records remain available; jobs are not moved or resubmitted. Use a verified SSH job service for new calculations. WSL can still be used as an SSH client."
+  }
+]

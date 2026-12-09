@@ -114,7 +114,60 @@ def collect(state, node, active, run):
     collect_outputs(state, node, active, run, Path(run['remote_directory']) / 'simulation')
 
 
-def check_bound_run(state, node, active, run):
+def _bound_walltime_matches(target, run, *, project=None):
+    # target.max_seconds is the original request; allocation.seconds is the
+    # resolved cap frozen in the graph. The run's max_seconds is the latter.
+    if 'max_seconds' not in target or 'max_seconds' not in run:
+        return False
+    requested = target['max_seconds']
+    # A pre-provenance snapshot without a separately resolved cap can only
+    # establish the exact original requested cap (the former equality check).
+    has_effective = 'seconds' in target['resources']
+    effective = target['resources'].get('seconds', requested)
+    actual = run['max_seconds']
+    if any(value is not None and (type(value) is not int or value < 1) for value in (requested, effective, actual)):
+        return False
+    if actual != effective or requested is not None and requested != effective:
+        return False
+
+    provenance = ('user_max_seconds', 'site_max_seconds', 'walltime_source')
+    if not any(key in run for key in provenance):
+        # Records accepted by the old bound check had identical requested and
+        # resolved caps. Keep reading them without inventing a scheduler source;
+        # a split request/cap cannot lose its provenance and masquerade as one.
+        return requested == effective
+    if not has_effective or not all(key in run for key in provenance):
+        return False
+    declared, site, source = (run[key] for key in provenance)
+    if type(declared) is not type(requested) or declared != requested:
+        return False
+    profile = run['cluster_snapshot']
+    identifier = target['resources'].get('queue_target_id')
+    registered = [row for row in profile.get('queue_targets', []) if row['id'] == identifier]
+    if identifier is not None and (len(registered) != 1 or run.get('queue_target_snapshot') != registered[0]
+                                   or profile.get('limits') != registered[0]['limits']):
+        return False
+
+    # For execution_limit the frozen allocation is the original project cap
+    # that won the comparison. For other sources it is not possible (or
+    # necessary) to reconstruct the exact project cap from a run. Replay the
+    # source comparison from the captured site and frozen effective identity;
+    # check_target independently enforces the actual project's current policy
+    # on dispatch, not when observing an already submitted producer.
+    project_cap = effective if source == 'execution_limit' else None
+    if project is not None and project.get('id') != target['project_id']:
+        return False
+    if source == 'execution_limit' and effective is None:
+        return False
+    try:
+        expected, origin, site_limit = queue_walltime(project if project is not None else {'policy': {'max_seconds': project_cap}},
+                                                      profile, requested, identifier)
+    except (ValueError, PermissionError):
+        return False
+    return expected == effective and origin == source and type(site) is type(site_limit) and site == site_limit
+
+
+def check_bound_run(state, node, active, run, *, project=None):
     from studio_worker.workspace.roadmap_execution import binding
     bound = run.get('bound_invocation') or {}
     target = node['target']
@@ -126,7 +179,9 @@ def check_bound_run(state, node, active, run):
             or bound.get('inputs') != inputs or bound.get('root') != str(expected_root) or run.get('parameters') != node['parameters']
             or active.get('run_id') not in (None, run['id']) or run['engine'] != node['tool']
             or run['idempotency_key'] != 'roadmap:' + sha(encoded([state['id'], node['id']]))
-            or any(run[key] != target[key] for key in ('project_id', 'cluster_id', 'resources', 'max_seconds'))
+            or any(run[key] != target[key] for key in ('project_id', 'cluster_id', 'resources'))
+            or type(run['resources'].get('seconds')) is not type(target['resources'].get('seconds'))
+            or not _bound_walltime_matches(target, run, project=project)
             or Path(run['remote_directory']) != expected_root / run['id']
             or run['cluster_snapshot']['version'] != target['profile_version']
             or sha(encoded(run['cluster_snapshot'].get('activation', ''))) != target['queue_activation_sha256']
@@ -142,7 +197,8 @@ def assert_bound_submission(service, run, context):
     state, snapshot, node, active = records(service, context)
     if active['status'] != 'submitting':
         raise PermissionError('Confirmed roadmap submission phase required')
-    check_bound_run(state, node, active, run)
+    project = service.store.get('project', node['target']['project_id'])
+    check_bound_run(state, node, active, run, project=project)
     check_target(service, snapshot, node, original_queue_policy=run.get('queue_policy_snapshot'))
     check_dispatch_inputs(service, state, snapshot, node, active)
 

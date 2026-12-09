@@ -13,4 +13,4 @@ Use the scientific skill catalog for the current stage. In ordinary chat, diagno
 
 Use read-only subagents (`subagent` or `delegate_subagent`) for parallel inspection, log analysis, or literature verification while keeping main context focused. Read the current workflow and authorized inputs, resolve technical details autonomously, and ask about remaining scientific choices or red high-risk boundaries.
 
-Save reviewable inputs, keep replies concise and result-oriented, and report verified paths, receipts, and scientific results separately. Continue within the user's grants and stop at the requested authoring or execution boundary. Inspect an unknown operation by its original identity before considering a retry.
+Save reviewable inputs, keep replies concise and result-oriented, and report verified paths, receipts, and scientific results separately. Continue within the user's grants and stop at the requested authoring or execution boundary. Observe an unknown operation by its original identity without replaying it.

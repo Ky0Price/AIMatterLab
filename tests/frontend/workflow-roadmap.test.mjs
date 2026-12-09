@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workflowExperienceEnvironment} from '../helpers/workflow-experience-components.mjs';
+import {readFileSync} from 'node:fs';
 import {compileToolGroup} from '../../contracts/tools/tool-group.mjs';
 import {toolDefinition,groupDefinition,packageVersion} from '../helpers/tool-definitions.mjs';
-import {groupRecord,toolWorkflowsHarness} from '../helpers/tool-workflows-components.mjs';
+import {groupRecord,toolWorkflowsHarness,historyFocus} from '../helpers/tool-workflows-components.mjs';
 import fixture from '../fixtures/workflow-roadmap.json' with {type:'json'};
+import checkpoints from '../fixtures/checkpoint-roadmap.mjs';
 
 const env=workflowExperienceEnvironment();
 const {layoutRoadmap,layoutFrozenGroup,legacyRoadmap,companionHeight,handoffSize,portY}=env.load('frontend/features/workflows/roadmap-layout.ts');
@@ -20,6 +22,16 @@ test('expanded sizing uses the workflow pane height and keeps keyboard bounds va
  const short=roadmapHeightBounds(225,57,82,12);
  assert(short.min<=short.initial&&short.initial<=short.max);
  assert(short.initial-82-12-2>=72&&short.compact-82-2>=72);
+});
+
+test('resource selection remains a source detail; step selection opens the adjacent invocation form without removing the dependency editor',()=>{
+ const workflow=readFileSync(new URL('../../frontend/features/workflows/WorkflowRoadmap.tsx',import.meta.url),'utf8');
+ const graphic=readFileSync(new URL('../../frontend/features/workflows/RoadmapGraphic.tsx',import.meta.url),'utf8');
+ assert.match(workflow,/node\?\.kind==='step'&&element&&onInvocation/);
+ assert.match(workflow,/onInvocation\(\{kind:'step',id:node.key.slice\('step:'.length\),trigger:element\}\)/);
+ assert.match(graphic,/checkpoint\?'checkpoint:'\+resource:'resource:'\+resource/);
+ assert.match(workflow,/编辑步骤依赖与组件/);
+ assert.doesNotMatch(workflow,/定位参数/);
 });
 
 test('tool evidence distinguishes registered activation, native readiness and an observed failure of the same snapshot',()=>{
@@ -61,12 +73,12 @@ test('component roles do not affect precedence or create resource handoffs',()=>
  assert(graph.edges.some(edge=>edge.kind==='order'&&edge.from==='step:precheck'&&edge.to===node.key));
  assert(!graph.handoffs.some(handoff=>handoff.from==='step:precheck'));
 });
-test('explicit selection offers exactly the inspected frozen group and disconnect clears the preview',async()=>{
- const views=[],h=toolWorkflowsHarness({properties:{onFrozenGroup:value=>views.push(value)}});
+test('explicit historical location offers exactly its frozen group and disconnect clears the graph preview',async t=>{
+ const views=[],h=toolWorkflowsHarness({withWorkflow:true,properties:{onFrozenGroup:value=>views.push(value)}});t.after(h.unmount);
  await h.flush();assert.equal(views.at(-1),null);
- h.change('工具组定义','cpu-sequence');await h.flush();
+ h.update({toolWorkflowFocus:historyFocus()});await h.flush();
  assert.deepEqual(views.at(-1).record.compiled,groupRecord().compiled);assert.equal(views.at(-1).taskId,'task-A');
- h.update({worker:false});await h.flush();assert.equal(views.at(-1),null);h.unmount();
+ h.update({worker:false});await h.flush();assert.equal(views.at(-1),null);
 });
 test('resource edges keep individual port coordinates and legacy projections stay partial',()=>{
  const graph=layoutRoadmap(fixture,{});
@@ -128,7 +140,9 @@ function assertClearRoutes(graph){
  }
  const byKey=new Map(graph.nodes.map(node=>[node.key,node])),ends=new Map();
  for(const edge of graph.edges){
-  const [move,sx,sy,...segments]=edge.path.split(' '),from=byKey.get(edge.from),to=byKey.get(edge.to);
+  const [move,sx,sy,...segments]=edge.path.split(' '),from=byKey.get(edge.start),to=byKey.get(edge.to);
+   assert(byKey.get(edge.from).column<to.column,'canonical dependency advances in the plan');
+   assert.equal(edge.sourceRow,from.row);assert.equal(edge.targetRow,to.row);
   assert.equal(move,'M');let x=Number(sx),y=Number(sy);
   assert(Math.abs(x-(from.x+(from.direction===1?from.width:0)))<1e-8,'path starts at the source edge');
   for(let i=0;i<segments.length;i+=2){
@@ -180,6 +194,130 @@ test('one-step plan is compact and a reversed 32-step chain folds without adding
   assert(graph.edges.some(edge=>edge.from===from&&edge.to===to&&edge.resource==='r'+index));
  }
  assert.equal(graph.handoffs.length,31);assertClearRoutes(graph);
+});
+
+test('checkpoint rows preserve every producer and port and only import the resources this row uses',()=>{
+ const before=JSON.stringify(checkpoints),graph=layoutRoadmap(checkpoints,{}),byKey=new Map(graph.nodes.map(n=>[n.key,n]));
+ const steps=graph.nodes.filter(n=>n.kind==='step'),refs=graph.nodes.filter(n=>n.reference);
+ assert.equal(new Set(steps.map(n=>n.row)).size,2);assert(steps.every(n=>n.direction===1&&n.width>=150));
+ assert.equal(steps.length,checkpoints.steps.length);assert.equal(JSON.stringify(checkpoints),before);
+ assert(graph.height<1000&&graph.width<1550,'reduce the earlier 1,210-unit height without an unbounded horizontal strip');
+ assert.equal(graph.edges.length,41);assert(graph.edges.filter(e=>e.kind==='data').every(e=>e.sourceRow===e.targetRow));
+ assert.equal(new Set(refs.map(n=>n.row+':'+n.reference.resource)).size,refs.length);
+ for(const n of refs){
+  const {resource,selectKey}=n.reference,uses=graph.edges.filter(e=>e.start===n.key);
+  assert(uses.length>0&&uses.every(e=>e.kind==='data'&&e.resource===resource&&e.targetRow===n.row));
+  assert(graph.nodes.filter(p=>p.kind==='step'&&p.row===n.row).every(p=>p.x>=n.x+n.width));
+  assert.equal(n.label,checkpoints.resources.find(r=>r.id===resource).label);
+  if(n.kind==='checkpoint'){
+   assert.equal(selectKey,'checkpoint:'+resource);assert(graph.checkpoints.has(selectKey));
+   assert.equal(graph.handoffs.filter(h=>h.checkpoint&&h.resource===resource&&h.from===uses[0].from).length,1);
+  }else {assert.equal(n.kind,'input');assert.equal(selectKey,uses[0].from);}
+ }
+ for(const step of checkpoints.steps){
+  const edges=graph.edges.filter(e=>e.kind==='data'&&e.to==='step:'+step.id);
+  assert.deepEqual(edges.map(e=>e.resource),step.inputs.map(p=>p.resource));
+  for(const e of edges){const source=checkpoints.steps.find(s=>s.outputs.some(p=>p.resource===e.resource));
+   assert.equal(e.from,source?'step:'+source.id:'input:'+e.resource);assert(byKey.has(e.start));}
+ }
+ assert(graph.checkpoints.get('checkpoint:potential').notes.some(s=>s.includes('二分收敛')));
+ assertClearRoutes(graph);
+});
+
+test('a delivered artifact remains one output when later rows reference it as an intermediate',()=>{
+ const plan=structuredClone(checkpoints),resource='potential',producerKey='step:train',outputKey='output:'+resource;
+ plan.outputs.push(resource);
+ // Distinguish actual port names from the resource ID in the traceability assertions.
+ plan.steps.find(step=>step.id==='train').outputs[0].port='saved-model';
+ plan.steps.find(step=>step.id==='converge').inputs.find(port=>port.resource===resource).port='analysis-model';
+ const graph=layoutRoadmap(plan,{}),byKey=new Map(graph.nodes.map(node=>[node.key,node]));
+ const outputs=graph.nodes.filter(node=>node.kind==='output');
+ assert.equal(graph.goalCount,plan.outputs.length);
+ assert.deepEqual(outputs.map(node=>node.key).sort(),plan.outputs.map(id=>'output:'+id).sort());
+ assert.equal(byKey.get(outputKey).reference,undefined);
+ assert.deepEqual(graph.nodes.filter(node=>node.kind==='input'&&!node.reference).map(node=>node.key).sort(),plan.inputs.map(id=>'input:'+id).sort());
+ assert.deepEqual(graph.nodes.filter(node=>node.kind==='step').map(node=>node.key).sort(),plan.steps.map(step=>'step:'+step.id).sort());
+
+ const logicalEdge=edge=>JSON.stringify([edge.kind,edge.from,edge.to,edge.resource]);
+ const baseline=layoutRoadmap(checkpoints,{}).edges.map(logicalEdge);
+ assert.equal(baseline.length,41);
+ assert.deepEqual(graph.edges.map(logicalEdge).sort(),[...baseline,logicalEdge({kind:'data',from:producerKey,to:outputKey,resource})].sort());
+ const producer=byKey.get(producerKey),consumer=byKey.get('step:converge');
+ assert(producer.row<consumer.row,'the chosen consumer must be across a row break');
+ const refs=graph.nodes.filter(node=>node.reference?.resource===resource);
+ assert.deepEqual(refs.map(node=>node.row),[consumer.row]);
+ const [ref]=refs,selectKey='checkpoint:'+resource;
+ assert.equal(ref.kind,'checkpoint');
+ assert.equal(ref.reference.selectKey,selectKey);
+ assert.deepEqual([ref.inputs,ref.outputs,ref.evidence],[[],[],undefined]);
+ const rowConsumers=graph.edges.filter(edge=>edge.kind==='data'&&edge.resource===resource&&edge.targetRow===ref.row&&byKey.get(edge.to).kind==='step');
+ const uses=graph.edges.filter(edge=>edge.start===ref.key);
+ assert(rowConsumers.some(edge=>edge.to===consumer.key));
+ assert.deepEqual(uses,rowConsumers);
+ assert(uses.every(edge=>edge.from===producerKey&&edge.sourceRow===ref.row));
+ const marks=graph.handoffs.filter(mark=>mark.resource===resource);
+ assert.deepEqual(marks.map(mark=>[mark.from,mark.checkpoint]),[[producerKey,true]]);
+ const detail=graph.checkpoints.get(selectKey);
+ assert.equal(detail.row,producer.row);
+ assert.deepEqual(detail.notes,[
+  '生成步骤 · NEP 势训练 · saved-model','使用步骤 · 独立评估 · potential','使用步骤 · 冰相平衡 · potential','使用步骤 · 水相平衡 · potential',
+  '使用步骤 · 248 K 采样 · potential','使用步骤 · 253 K 采样 · potential','使用步骤 · 258 K 采样 · potential','使用步骤 · 263 K 采样 · potential',
+  '使用步骤 · 二分收敛 · analysis-model',
+ ]);
+ assertClearRoutes(graph);
+});
+
+test('early and terminal delivery-only outputs keep their producer ports in compact checkpoint rows',()=>{
+ const count=16,plan=chain(count);
+ const deliveries=[
+  ['s12','delivery-a','saved-a','WWWWWWWWWWWWWWWW'],
+  ['s12','delivery-b','saved-b','MMMMMMMMMMMMMMMM'],
+  ['s15','delivery-c','saved-c','NNNNNNNNNNNNNNNN'],
+ ];
+ for(const [stepId,id,port,short_label] of deliveries){
+  plan.resources.push({id,label:'Long deliverable '+id,short_label,basis:'user'});
+  plan.outputs.push(id);
+  plan.steps.find(step=>step.id===stepId).outputs.push({port,resource:id});
+ }
+ const graph=layoutRoadmap(plan,{}),byKey=new Map(graph.nodes.map(node=>[node.key,node]));
+ const rows=[...new Set(graph.nodes.map(node=>node.row))].sort((a,b)=>a-b);
+ assert(rows.length>=3,'deliverables must not prevent the long graph from folding');
+ assert.deepEqual(rows,rows.map((_,index)=>index),'row numbers are consecutive from zero');
+ assert(rows.every(row=>graph.nodes.some(node=>node.row===row&&node.kind==='step')),'each row contains a step');
+ const imports=Array.from({length:count-1},(_,index)=>index+1)
+  .filter(index=>byKey.get('step:s'+(index-1)).row!==byKey.get('step:s'+index).row)
+  .map(index=>'r'+index).sort();
+ assert(imports.length>0,'the chain must include a consumed cross-row artifact');
+ assert.deepEqual(graph.nodes.filter(node=>node.kind==='checkpoint').map(node=>node.reference?.resource).sort(),imports);
+ assert.deepEqual(graph.handoffs.filter(mark=>mark.checkpoint).map(mark=>mark.resource).sort(),imports);
+ assert.deepEqual([...graph.checkpoints.keys()].sort(),imports.map(id=>'checkpoint:'+id));
+ assert.equal(graph.goalCount,plan.outputs.length);
+ assert.equal(graph.edges.length,count+1+deliveries.length);
+ assert.deepEqual(graph.nodes.filter(node=>node.kind==='output').map(node=>node.key).sort(),plan.outputs.map(id=>'output:'+id).sort());
+ for(const [stepId,id,port,shortLabel] of [...deliveries,['s15','r16','out']]){
+  const producerKey='step:'+stepId,producer=byKey.get(producerKey),outputKey='output:'+id,output=byKey.get(outputKey);
+  assert.equal(output.row,producer.row,`${id} stays beside its producer`);
+  assert.equal(output.column,producer.column+1);
+  if(shortLabel){
+   assert.equal(output.caption.lines.length,2);
+   assert.equal(output.caption.lines.join(''),shortLabel);
+  }
+  assert(!graph.nodes.some(node=>node.reference?.resource===id));
+  assert(!graph.handoffs.some(mark=>mark.resource===id));
+  const edges=graph.edges.filter(edge=>edge.kind==='data'&&edge.resource===id);
+  assert.deepEqual(edges.map(edge=>[edge.from,edge.start,edge.to]),[[producerKey,producerKey,outputKey]]);
+  const portIndex=producer.outputs.findIndex(binding=>binding.port===port);
+  assert.deepEqual(producer.outputs[portIndex],{port,resource:id});
+  assert.equal(Number(edges[0].path.split(' ')[2]),producer.y+portY(producer,'outputs',portIndex));
+ }
+ assertClearRoutes(graph);
+});
+
+test('a pure prerequisite chain can wrap without drawing an artifact checkpoint or crossing nodes',()=>{
+ const steps=Array.from({length:16},(_,i)=>({id:'s'+i,label:'Review '+i,tool:'example.review',inputs:[],outputs:[],depends_on:i?['s'+(i-1)]:[]}));
+ const graph=layoutRoadmap({schema_version:1,resources:[],inputs:[],outputs:[],steps},{});
+ assert.equal(graph.handoffs.length,0);assert.equal(graph.checkpoints.size,0);assert.equal(graph.edges.length,15);
+ assert(graph.edges.some(e=>e.sourceRow!==e.targetRow));assert(graph.edges.every(e=>e.kind==='order'&&e.from===e.start));assertClearRoutes(graph);
 });
 
 test('late fan-out and order dependencies keep their skip routes and annotation boxes clear across rows',()=>{

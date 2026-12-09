@@ -6,6 +6,19 @@ import {linuxPath} from "../contracts/transport-policy.mjs";
 import {probeWslAccess} from '../desktop/platform/wsl-access.mjs';
 
 const repository=fileURLToPath(new URL('..',import.meta.url));
+const unittestRunner=fileURLToPath(new URL('./worker-unittest.py',import.meta.url));
+
+// This suite is flat. Pass the same regular modules that --list inventories;
+// do not ask Python to rediscover ignored directories or linked files.
+function workerTestFiles(cwd){
+ const worker=path.resolve(cwd,'backend/worker'),tests=path.join(worker,'tests');
+ if([path.dirname(worker),worker,tests].some(directory=>!fs.lstatSync(directory).isDirectory())){
+  throw Error('Worker test inventory must be in ordinary repository directories');
+ }
+ return fs.readdirSync(tests,{withFileTypes:true})
+  .filter(entry=>entry.isFile()&&/^test_[\p{L}\p{N}_]*\.py$/u.test(entry.name))
+  .map(entry=>entry.name).sort();
+}
 export function workerTestPreflight({platform=process.platform,env=process.env,probe}={}){
  const result=probeWslAccess({platform,probe});
  if(result.status!=='allowed'||platform!=='win32')return result;
@@ -44,14 +57,27 @@ export function runWorkerTests({platform=process.platform,env=process.env,cwd=re
   write({status:'blocked',reason:'invalid_preflight_arguments',message:'Usage: node scripts/test-worker.mjs [--preflight-only | --list | --pattern=test_name.py]'});
   return {exitCode:2};
  }
- const tests=path.resolve(cwd,'backend/worker/tests');
- if(args[0]==='--list'){write({scope:'AIMatterLab worker tests only',files:fs.readdirSync(tests).filter(name=>/^test_.*\.py$/.test(name)).sort()});return {exitCode:0};}
- if(pattern){const match=new RegExp('^'+pattern.replaceAll('.','\\.').replaceAll('*','.*').replaceAll('?','.')+'$');if(!fs.readdirSync(tests).some(name=>match.test(name))){write({status:'blocked',reason:'no_tests_matched',message:'No local worker tests matched the pattern.'});return {exitCode:2};}}
+ if(args[0]==='--list'){
+  write({scope:'AIMatterLab worker tests only',files:workerTestFiles(cwd)});return {exitCode:0};
+ }
+ const noFiles=()=>{
+  write({status:'not_run',reason:'no_tests_matched',message:'No ordinary local worker test files matched the selection.'});return {exitCode:2};
+ };
+ let files;
+ if(pattern){
+  const match=new RegExp('^'+pattern.replaceAll('.','\\.').replaceAll('*','.*').replaceAll('?','.')+'$','u');
+  files=workerTestFiles(cwd).filter(name=>match.test(name));
+  if(!files.length)return noFiles();
+ }
  const result=preflight({platform,env});
  if(result.status!=='allowed'||args[0]==='--preflight-only'){
   write(result);return {exitCode:result.status==='allowed'?0:2};
  }
- const command=['-m','unittest','discover','-s',platform==='win32'?linuxPath(tests):tests,...pattern?['-p',pattern]:[],'-v'];
+ files??=workerTestFiles(cwd);
+ if(!files.length)return noFiles();
+ const tests=path.resolve(cwd,'backend/worker/tests');
+ const runtimePath=platform==='win32'?linuxPath:file=>file;
+ const command=[runtimePath(unittestRunner),'-s',runtimePath(tests),...(pattern?['-p',pattern]:[]),'-v','--',...files];
  const python=workerTestPython({platform,env,cwd,probePython});
  if(!python){write({status:'blocked',reason:'worker_test_python_unavailable',message:'请核对 STUDIO_WORKER_TEST_PYTHON 指向所选 WSL 发行版中可用的 Linux Python。'});return {exitCode:2};}
  const file=platform==='win32'?'wsl.exe':python;

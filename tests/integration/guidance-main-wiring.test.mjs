@@ -17,13 +17,20 @@ import {providerId} from "../../agent/providers/contracts.mjs";
 import {assertRpc} from "../../contracts/transport-policy.mjs";
 import {toolGuidanceTarget} from "../../backend/main/compute/tool-guidance-target.mjs";
 import {createAgentRequests} from "../../agent/sessions/requests.mjs";
+import {desktopComposerRpc} from '../../agent/sessions/roadmap-delegation.mjs';
+import {Catalog} from '../../backend/main/workspace/catalog.mjs';
+import {createConversationActivity} from '../../backend/main/compute/conversation-activity.mjs';
+import {managedProjectAccess} from '../../backend/main/compute/managed-project-access.mjs';
+import {createManagedWorkbench} from '../../desktop/platform/managed-workbench.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 import {ConversationTitleReviews} from '../../agent/sessions/conversation-title-reviews.mjs';
 import {createFrontendFsmTools} from '../../agent/tools/frontend-fsm.mjs';
 import {createAgentResourceRouting} from '../../agent/sessions/resource-routing.mjs';
 
 function harness(t,{state='active',withOtherTool=false,withGuidanceSource=false}={}){
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-main-guidance-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-main-guidance-'));
+ let managedCatalog;
+ t.after(()=>{try{managedCatalog?.db.close();}finally{fs.rmSync(root,{recursive:true,force:true});}});
  const archived=withGuidanceSource?path.join(root,'agents','skills','delivery'):path.join(root,'delivery');fs.mkdirSync(archived,{recursive:true});fs.writeFileSync(path.join(archived,'SKILL.md'),'ARCHIVED DELIVERY BODY');
  const otherRoot=path.join(root,'other-source'),other=path.join(otherRoot,'agents','skills','nep');if(withOtherTool){fs.mkdirSync(other,{recursive:true});fs.writeFileSync(path.join(other,'SKILL.md'),'name: other-nep\nOTHER TOOL GUIDANCE');}
  const text='Self-contained configured execution instructions',sha256=createHash('sha256').update(text).digest('hex');
@@ -43,7 +50,7 @@ function harness(t,{state='active',withOtherTool=false,withGuidanceSource=false}
  const sources=[...withOtherTool?[{id:'gpumd',root:otherRoot}]:[],...withGuidanceSource?[{id:'pygas',root}]:[]],toolRecords=[];
  const foregroundSessions=new Map(),scopedTerminalLeases=new Map(),scopedWorkerLeases=new Map();
  const taskRecords={bound:()=>null,conversation:()=>null,prepareTurn:(_provider,value)=>value};
- const context={projectSkills:new ProjectSkills({root:path.join(root,'user-cache')}),managedWorkbench:{userMessage(){}},conversationTerminals:null,path,createAgentRequests,app:{isPackaged:false},openUrl:()=>{},privateAccess:{},sharedTerminal:{hasCurrentGrant:()=>false},ScientificSkills,scientificMap:map,bundledSkillRoot:path.join(root,'bundle'),root,workerSource:path.join(root,'worker'),settings:{skillRoots:[archived],sourceRoots:[],pygasSkillProviders:['codex'],scientificSkillProviders:{gpumd:['codex']}},catalog:{list:kind=>kind==='source-binding'?sources:[]},scientificSources:()=>{if(withOtherTool)return sources;throw Error('Active main must not discover sources');},resolveSkillGuidance:async scope=>{resolved.push(scope);return facts;},
+ const context={projectSkills:new ProjectSkills({root:path.join(root,'user-cache')}),conversationTerminals:null,path,createAgentRequests,app:{isPackaged:false},openUrl:()=>{},privateAccess:{},sharedTerminal:{hasCurrentGrant:()=>false},ScientificSkills,scientificMap:map,bundledSkillRoot:path.join(root,'bundle'),root,workerSource:path.join(root,'worker'),settings:{skillRoots:[archived],sourceRoots:[],pygasSkillProviders:['codex'],scientificSkillProviders:{gpumd:['codex']}},catalog:{list:kind=>kind==='source-binding'?sources:[]},scientificSources:()=>{if(withOtherTool)return sources;throw Error('Active main must not discover sources');},resolveSkillGuidance:async scope=>{resolved.push(scope);return facts;},
   frontendFsmTools:createFrontendFsmTools({profile:()=>{throw Error('Scientific guidance must not access the user interface profile');},humanTurn:()=>false}),
   conversationDraft:null,resourceToolSetups:{recordUserTurn:({provider,params})=>{assert.equal(provider,owner.provider);assert.equal(params.threadId,owner.threadId);}},
   setupInstructions:{allowed:()=>false,prepare:async(_provider,_id,callback)=>callback()},
@@ -53,17 +60,24 @@ function harness(t,{state='active',withOtherTool=false,withGuidanceSource=false}
   agents:{active:'codex',bridgeWorkers,sessionIdentity:(provider,threadId)=>foregroundSessions.get(provider+':'+threadId),threadReady:()=>true,selectContext:()=>{},rpc:async(_provider,_method,params)=>{sent.push(params);return {turn:{id:'acknowledged'}};}},
   ensureTaskAuthoring:async()=>null,assertIdleAgent:()=>{},visibleUserText:input=>input.filter(item=>item.type==='text').map(item=>item.text).join('\n'),providerId,assertRpc,
   localSkills:(...args)=>{scans++;return localSkills(...args);},selectedSkillContext:(...args)=>{reads++;return selectedSkillContext(...args);},managedToolSkillContext,sourceContext:()=>{if(withOtherTool)return 'Other registered source metadata';throw Error('No archived source guidance');},
-  deliverScientificTurn,toolGuidanceTarget,emit:()=>{},randomUUID,handle:(name,handler)=>handlers.set(name,handler),
+  desktopComposerRpc,deliverScientificTurn,toolGuidanceTarget,emit:()=>{},randomUUID,handle:(name,handler)=>handlers.set(name,handler),
  };
  context.releaseToolSources=[];
  context.resourceRouting=createAgentResourceRouting({resource:()=>null});
+ // Use the production resource witness with an empty, isolated inventory. No host connection can be acquired here.
+ managedCatalog=new Catalog(path.join(root,'managed-catalog'));
+ context.managedWorkbench=createManagedWorkbench({catalog:managedCatalog,records:taskRecords,workflow:context.workflowContext,projectSkills:context.projectSkills,
+  resourceActivity:createConversationActivity({catalog:managedCatalog}),projectAccess:managedProjectAccess({catalog:managedCatalog}),
+  agents:context.agents,terminal:{connections:{}},profiles:{},worker:context.worker,managedServices:{ssh:()=>assert.fail('Guidance must not connect to a job service')},
+  handle:context.handle,notify:()=>{},dispatch:()=>assert.fail('Guidance must not dispatch a managed turn')});
+ const captureRoadmapResource=t.mock.method(context.managedWorkbench,'captureRoadmapResource');
  vm.runInNewContext(leaseState.join('\n')+'\n'+functions.join('\n')+'\n'+assignments[0]+';\n'+requestFactories.join('\n')+'\n'+registrations.join(';\n'),context);
  const restore=[],operations={exists:0,readdir:0,stat:0,open:0,read:0};let allowArchivedReads=false;
  for(const api of [fs,promises])for(const [method,kind]of Object.entries({existsSync:'exists',readdirSync:'readdir',statSync:'stat',lstatSync:'stat',realpathSync:'stat',openSync:'open',readFileSync:'read',readdir:'readdir',stat:'stat',lstat:'stat',realpath:'stat',open:'open',readFile:'read'}))if(typeof api[method]==='function'){
   const original=api[method];api[method]=function(file,...args){if(typeof file==='string'&&(file===archived||file.startsWith(archived+path.sep))){operations[kind]++;if(!allowArchivedReads)throw Error('Archived main filesystem operation');}return original.call(this,file,...args);};restore.push(()=>{api[method]=original;});
  }
  t.after(()=>restore.reverse().forEach(run=>run()));
- return {root,archived,facts,sent,resolved,operations,owner,workerLeases,terminalLeases,scopedTerminalLeases,scopedWorkerLeases,foregroundSessions,bridgeWorkers,toolRecords,get scans(){return scans;},get reads(){return reads;},get managedQueries(){return managedQueries;},lease:()=>context.skillGuidanceLease('codex'),scope:()=>context.skillGuidanceScope('codex'),policy:scope=>context.scientificSkills.resolvePolicy(scope),readScientific:scope=>context.scientificSkills.call('read_scientific_skill',{function_id:'env.install'},scope),readDocument:(scope,args)=>context.scientificSkills.call('read_scientific_skill',args,scope),permitArchivedReads:()=>{allowArchivedReads=true;},invoke:(name,value)=>handlers.get(name)(value),turn:extra=>handlers.get('agent.rpc')({provider:'codex',method:'turn/start',params:{threadId:'thread',input:[{type:'text',text:'WTMetaD'}],...extra}})};
+ return {root,archived,facts,sent,resolved,operations,owner,captureRoadmapResource,workerLeases,terminalLeases,scopedTerminalLeases,scopedWorkerLeases,foregroundSessions,bridgeWorkers,toolRecords,get scans(){return scans;},get reads(){return reads;},get managedQueries(){return managedQueries;},lease:()=>context.skillGuidanceLease('codex'),scope:()=>context.skillGuidanceScope('codex'),policy:scope=>context.scientificSkills.resolvePolicy(scope),readScientific:scope=>context.scientificSkills.call('read_scientific_skill',{function_id:'env.install'},scope),readDocument:(scope,args)=>context.scientificSkills.call('read_scientific_skill',args,scope),permitArchivedReads:()=>{allowArchivedReads=true;},invoke:(name,value)=>handlers.get(name)(value),turn:(extra,source)=>handlers.get('agent.rpc')({provider:'codex',method:'turn/start',params:{threadId:'thread',input:[{type:'text',text:'WTMetaD'}],...extra},...source&&{source}})};
 }
 
 test('human guidance actions resolve the exact foreground conversation lease outside an async agent request',t=>{
@@ -142,6 +156,13 @@ test('865fdae4: a plain conversation without selected skills sends the original 
 test('ordinary first-turn guidance comes from the index without eagerly reading source or skill bodies',async t=>{
  const h=harness(t,{state:'legacy_unconfigured'});
  const input=[{type:'text',text:'How do I set up a WTMetaD simulation?'}];
- await h.turn({input});assert.deepEqual(h.sent[0].input,input);
+ // Model the IPC envelope after the real preload witness. The ordinary text still reaches the provider unchanged.
+ await h.turn({input,reviewMode:false,studioTurnRequestId:randomUUID()},{kind:'composer-send'});
+ const [capture]=h.captureRoadmapResource.mock.calls;
+ assert.equal(h.captureRoadmapResource.mock.callCount(),1);
+ assert.deepEqual(capture.arguments,['codex','thread']);
+ assert.deepEqual(capture.result?.bindings,[]);
+ assert.deepEqual(h.sent[0].input,input);
  assert.equal(h.managedQueries,0);assert.equal(h.scans,0);assert.equal(h.reads,0);
+ assert.deepEqual(h.operations,{exists:0,readdir:0,stat:0,open:0,read:0});
 });

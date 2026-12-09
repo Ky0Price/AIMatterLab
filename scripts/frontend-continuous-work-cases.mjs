@@ -2,7 +2,8 @@ import {captureState,captureTransition} from './fsm/capture.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {packageRecord,configurationRecord} from '../tests/helpers/tool-packages-components.mjs';
-import {workflowRead} from '../tests/helpers/tool-workflows-components.mjs';
+import {executionConfiguration, groupRecord, workflowRead} from '../tests/helpers/tool-workflows-components.mjs';
+import {sshSourceId} from '../backend/main/compute/worker-service-version.mjs';
 
 export async function frontendContinuousWorkCases({check,out}){
  await check('continuous-work-late-update-check-rejection-keeps-ready-observation',async page=>{
@@ -38,7 +39,7 @@ export async function frontendContinuousWorkCases({check,out}){
    const fixture=window.__test;fixture.previews=[];
    window.studio.invoke=async(method,data)=>{
     fixture.calls.push({method,data});
-    if(method==='task.roadmap.list')return [];
+    if(method==='task.roadmap.list')return {rows:[],unavailable:false};
     if(method==='task.roadmap.preview')return new Promise(resolve=>fixture.previews.push(resolve));
     throw Error('Unexpected isolated roadmap request');
    };
@@ -77,7 +78,7 @@ export async function frontendContinuousWorkCases({check,out}){
    fixture.queueReads=[];
    window.studio.invoke=async(method,data)=>{
     fixture.calls.push({method,data});
-    if(method==='task.roadmap.list')return [];
+    if(method==='task.roadmap.list')return {rows:[],unavailable:false};
     if(method==='task.deployment.context')return new Promise((resolve,reject)=>fixture.queueReads.push({resolve,reject}));
     throw Error('Unexpected roadmap operation');
    };
@@ -257,43 +258,93 @@ export async function frontendContinuousWorkCases({check,out}){
   await page.getByLabel('已登记工具包',{exact:true}).selectOption(record.package_id);await page.getByLabel('已登记配置',{exact:true}).selectOption(configuration.configuration_id);await page.getByTestId('tool-configuration-activate').click();await page.getByTestId('tool-package-notice').getByText(/执行技能已生成/).waitFor();await page.getByRole('button',{name:'查看执行技能与指导范围',exact:true}).click();await page.getByTestId('tool-environment-findings').waitFor();await page.getByLabel('执行技能服务商',{exact:true}).selectOption('codex');await page.getByTestId('tool-execution-bind').click();await page.getByTestId('tool-package-notice').getByText(/已授权当前对话引用执行技能/).waitFor();await page.getByText('配置、修复或升级的指导授权',{exact:true}).click();await page.locator('.tool-guidance-resource input').check();assert.match(await page.getByTestId('tool-guidance-grant').innerText(),/本次委托/);await page.getByTestId('tool-guidance-grant').click();await page.getByTestId('tool-package-notice').getByText(/重启后保留/).waitFor();assert.match(await page.getByTestId('tool-package-notice').innerText(),/撤销/);await page.getByLabel('前置指导读取用途',{exact:true}).selectOption('update');assert.match(await page.getByTestId('tool-guidance-grant').innerText(),/限时/);await page.getByTestId('tool-guidance-grant').click();await page.getByTestId('tool-package-notice').getByText(/限时授权至/).waitFor();assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='tools.configurations.grant').length),2);assert.equal(await page.evaluate(()=>window.__test.calls.filter(call=>call.method==='tools.configurations.execute'||call.method==='task.execute').length),0);
  });
  await check('continuous-work-app-run-details-retains-chat-until-associated-action',async page=>{
-  const bundle=workflowRead({id:'attempt',taskId:'owner-task',workspaceId:'project'});
-  await page.evaluate(bundle=>{
-   const f=window.__test,original=window.studio.invoke,workerBinding={distribution:'Ubuntu',root:'/synthetic-worker',port:8767};
+  const group=groupRecord(),configuration=executionConfiguration(undefined,'configuration-A','env');
+  const bundle=workflowRead({group,configuration,id:'attempt',taskId:'owner-task',workspaceId:'project'});
+  const workerBinding={kind:'ssh',version:2,profileId:'historical-test-profile',profileVersion:1,hostIdentity:{hostname:'fixture',uid:1000,machineId:'historical-test-host'},root:'/synthetic-worker',runtime:'/synthetic-runtime',runtimeId:'a'.repeat(20)};
+  const sourceId=sshSourceId(workerBinding);
+  await page.evaluate(({bundle,group,workerBinding,sourceId})=>{
+   const f=window.__test,original=window.studio.invoke;
+   const service={status:'connected',checkedAt:1,sourceKind:'ssh',sourceId,profileId:workerBinding.profileId,
+    profileVersion:workerBinding.profileVersion,connectionId:'historical-test-connection',serviceVersion:'current'};
    const {workflow,execution}=bundle,step=execution.steps.at(-1);
-   step.run_id=f.run.id;step.status='completed';step.run_status='succeeded';execution.status='completed';
+   step.run_id=f.run.id;step.status='completed';step.run_status='succeeded';execution.status='completed';workflow.run_ids=[step.run_id];
    f.conversations=['current','owner'].map(id=>({id:'codex:'+id,provider:'codex',threadId:id,name:'Conversation '+id,projectId:'project',taskId:id==='owner'?'owner-task':null}));
-   f.task={id:'owner-task',provider:'codex',threadId:'owner',name:'Associated workflow',workflowVersion:2,parameters:{engine:'pydyn.md'},steps:[],artifacts:[{kind:'run',id:f.run.id}],workspaceChoice:'workspace',workspace:{id:'project',root:'/fixture',workerBinding}};
-   f.run={...f.run,status:'succeeded',studio_workflow_binding:{schema_version:1,workflow_id:workflow.id,execution_id:execution.id,step_id:step.id,snapshot_sha256:execution.snapshot_sha256,group_id:execution.group.id,group_version:execution.group.version,configuration_id:step.configuration_id,execution_skill_id:step.execution_skill_id,execution_skill_sha256:'c'.repeat(64)}};localStorage.setItem('studio.conversation','codex:current');
+   f.task={id:'owner-task',provider:'codex',threadId:'owner',projectId:'project',name:'Associated workflow',workflowVersion:2,workerSourceId:sourceId,parameters:{engine:'pydyn.md'},steps:[],artifacts:[{kind:'run',id:f.run.id}],workspaceChoice:'workspace',workspace:{id:'project',root:'/fixture',workerBinding}};
+   f.run={...f.run,status:'succeeded',project_id:execution.target.project_id,environment_id:execution.target.environment_id,
+    studio_workflow_binding:{schema_version:1,workflow_id:workflow.id,execution_id:execution.id,step_id:step.id,snapshot_sha256:execution.snapshot_sha256,group_id:execution.group.id,group_version:execution.group.version,configuration_id:step.configuration_id,execution_skill_id:step.execution_skill_id,execution_skill_sha256:'d'.repeat(64)}};
+   localStorage.setItem('studio.conversation','codex:current');
    window.studio.invoke=async(method,data)=>{
     if(method==='conversation.list')return f.conversations;if(method==='task.list')return [f.task];if(method==='compute.resource.status')return {schemaVersion:1,kind:null,status:'none',selectionId:null};
-    if(method==='conversation.select'){f.calls.push({method,data});return f.conversations.find(value=>value.id===data.id);}if(method==='conversation.remember')return f.conversations.find(value=>value.threadId===data.threadId);
+    if(method==='worker.status')return service;
+    if(method==='worker.restore'){
+     f.calls.push({method,data});
+     if(data?.conversationId==='codex:current'&&Object.keys(data).length===1)return {...service,conversationId:data.conversationId};
+     if(data?.taskId===f.task.id&&Object.keys(data).length===1)return {...service,taskId:data.taskId};
+     throw Error('Unexpected historical service owner');
+    }
+    if(method==='worker.request'&&['/api/run/status','/api/run/log'].includes(data.target)){
+     f.calls.push({method,data});
+     // App.openTask pins sourceId explicitly. AgentTaskPage's status poll uses its
+     // already-matched task source; RunDetail's log read pins that same source.
+     const log=data.target==='/api/run/log',pinned=data.expectedSourceId!==undefined;
+     if(data.method!=='POST'||data.data?.run_id!==f.run.id||Object.keys(data.data).length!==(log?2:1)||
+      Object.keys(data).length!==(pinned?4:3)||(pinned&&data.expectedSourceId!==sourceId)||
+      (log&&(!pinned||data.data.offset!==0)))throw Error('Unexpected historical run read');
+     return log?{offset:0,text:''}:structuredClone(f.run);
+    }
+    if(method==='conversation.select'){
+     f.calls.push({method,data});const selected=f.conversations.find(value=>value.id===data.id);
+     return selected?.taskId===f.task.id?{...selected,task:f.task}:selected;
+    }
+    if(method==='conversation.remember')return f.conversations.find(value=>value.threadId===data.threadId);
     if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method))return {model:'fixture-model',thread:{id:data.params.threadId,turns:[{items:[{id:'saved-'+data.params.threadId,type:'agentMessage',text:'History for '+data.params.threadId}]}]}};
     if(method==='tools.workflows.locateRun'){
-     f.calls.push({method,data});if(f.missingWorkflowLocation)throw Error('Fixture workflow reference unavailable');
-     return {task_id:'owner-task',provider:'codex',thread_id:'owner',conversation_id:'codex:owner',workspace_id:'project',workflow_id:workflow.id,execution_id:execution.id,step_id:step.id,run_id:f.run.id};
+     f.calls.push({method,data});if(data?.origin?.sourceId!==sourceId||data?.binding?.snapshot_sha256!==execution.snapshot_sha256)throw Error('Wrong original run locator');if(f.missingWorkflowLocation)throw Error('Fixture workflow reference unavailable');
+     return {task_id:'owner-task',provider:'codex',thread_id:'owner',conversation_id:'codex:owner',workspace_id:'project',workflow_id:workflow.id,execution_id:execution.id,step_id:step.id,run_id:f.run.id,source_id:sourceId,snapshot_sha256:execution.snapshot_sha256};
     }
-    if(method==='tools.workflows.context')return {task_id:data.task_id,owner_key:'fixture-owner',workspace_id:'project',worker_binding:workerBinding,groups:[],configurations:[],creations:[],workflows:[{task_id:f.task.id,workspace_id:'project',execution_id:execution.id,group_id:execution.group.id,group_version:execution.group.version,name:workflow.name}]};
-    if(method==='tools.workflows.read'){f.calls.push({method,data});return structuredClone(bundle);}
+    if(method==='tools.workflows.context'){
+     if(data?.task_id!==f.task.id||Object.keys(data).length!==1)throw Error('Wrong historical workflow owner');
+     return {task_id:f.task.id,source_id:sourceId,owner_key:'fixture-owner',workspace_id:f.task.workspace.id,worker_binding:workerBinding,groups:[],configurations:[],creations:[],workflows:[{schema_version:1,task_id:f.task.id,workspace_id:f.task.workspace.id,execution_id:execution.id,workflow_id:workflow.id,group_id:group.id,group_version:group.version,name:workflow.name,target:execution.target,worker_binding:workerBinding,created_at:1,last_revision:execution.revision,snapshot_sha256:execution.snapshot_sha256}]};
+    }
+    if(method==='tools.groups.read'){f.calls.push({method,data});if(data?.id!==group.id||data?.version!==group.version)throw Error('Wrong historical group source');return structuredClone(group);}
+    if(method==='tools.workflows.read'){
+     f.calls.push({method,data});
+     if(data?.task_id!==f.task.id||data?.execution_id!==execution.id||Object.keys(data).length!==2)throw Error('Wrong historical execution scope');
+     return structuredClone(bundle);
+    }
     return original(method,data);
    };return window.renderTest('App');
-  },bundle);
+  },{bundle,group,workerBinding,sourceId});
   await page.getByText('History for current',{exact:true}).waitFor();await page.locator('.composer textarea').fill('Keep current unsent draft');await page.locator('[data-testid="navigate-runs"]:visible').click();await page.locator('.job-record-open').first().click();await page.getByTestId('tool-workflow-run-readonly').waitFor();assert.equal(await page.locator('.composer textarea').inputValue(),'Keep current unsent draft');assert.equal(await page.evaluate(()=>localStorage.getItem('studio.conversation')),'codex:current');assert.equal(await page.evaluate(()=>window.__test.calls.filter(c=>c.method==='tools.workflows.locateRun').length),0);await page.screenshot({path:path.join(out,'continuous-app-run-details.png')});
   await page.getByTestId('open-tool-workflow-step').click();await page.getByText('History for owner',{exact:true}).waitFor();
-  const workflowPage=page.getByTestId('agent-task-page'),returnToStep=workflowPage.getByTestId('open-tool-workflow-step');
-  const step=page.locator('[data-testid="tool-workflow-step-step-2"][data-focused="true"]');await step.waitFor();
-  assert.equal(await step.evaluate(element=>document.activeElement===element),true);
+  const workflowPage=page.getByTestId('agent-task-page'),history=workflowPage.getByTestId('workflow-run-history');
+  const returnToStep=history.getByTestId('open-tool-workflow-step');
+  const step=workflowPage.getByTestId('tool-workflow-step-step-2').and(workflowPage.locator('[data-focused="true"]'));
+  await step.waitFor();
+  await page.waitForFunction(()=>document.activeElement?.id==='tool-flow-step-attempt-step-2');
   assert.equal(await page.evaluate(()=>localStorage.getItem('studio.conversation')),'codex:owner');
+  assert.equal(await returnToStep.count(),0,'The embedded run is not mounted before opening history');
+  await history.locator(':scope > summary').click();
+  await history.getByTestId('tool-workflow-run-readonly').waitFor();
   await returnToStep.click();await page.waitForFunction(()=>window.__test.calls.filter(c=>c.method==='tools.workflows.read').length===2);
   await page.waitForFunction(()=>document.activeElement?.id==='tool-flow-step-attempt-step-2');
   assert.equal(await page.evaluate(()=>localStorage.getItem('studio.section')),'agent-task:owner-task');
   await page.evaluate(()=>{window.__test.missingWorkflowLocation=true;});await returnToStep.click();
-  await page.getByTestId('diagnostic-notice').filter({hasText:'Fixture workflow reference unavailable'}).waitFor();
+  await page.getByTestId('diagnostic-notice').filter({hasText:'无法核对原作业记录。'}).waitFor();
   const calls=await page.evaluate(()=>window.__test.calls);
-  assert.deepEqual(calls.filter(c=>c.method==='tools.workflows.locateRun').map(c=>c.data),[{run_id:'run'},{run_id:'run'},{run_id:'run'}]);
+  const binding=await page.evaluate(()=>window.__test.run.studio_workflow_binding);
+   assert.deepEqual(calls.filter(c=>c.method==='tools.workflows.locateRun').map(c=>c.data),Array(3).fill({run_id:'run',kind:'local',origin:{sourceId},binding}));
   assert.deepEqual(calls.filter(c=>c.method==='tools.workflows.read').map(c=>c.data),[{task_id:'owner-task',execution_id:'attempt'},{task_id:'owner-task',execution_id:'attempt'}]);
+  assert.deepEqual(calls.filter(c=>c.method==='tools.groups.read').map(c=>c.data),Array(2).fill({id:group.id,version:group.version}));
+  assert.deepEqual(calls.filter(c=>c.method==='conversation.select').map(c=>c.data),[{id:'codex:current'},{id:'codex:owner'}]);
+  const runReads=calls.filter(c=>c.method==='worker.request'&&c.data.target==='/api/run/status').map(c=>c.data);
+  assert(runReads.some(call=>call.expectedSourceId===sourceId),'Run records open the original source');
+  assert(runReads.length>=2&&runReads.every(call=>call.expectedSourceId===sourceId),'The run page and embedded history both pin their original service');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('studio.conversation')),'codex:owner');
   assert.equal(await page.evaluate(()=>localStorage.getItem('studio.section')),'agent-task:owner-task');
-  assert(!calls.some(c=>c.method==='task.execute'||c.method==='worker.request'&&/\/(?:submit|resume|cancel)$/.test(c.data.target)));
+  assert.equal(await step.isVisible(),true);
+  assert(!calls.some(c=>['tools.workflows.create','tools.workflows.retryCreate','tools.workflows.prepareStep','tools.workflows.executeStep','tools.groups.compile','tools.groups.save','task.deployment.prepare','task.execute'].includes(c.method)||c.method==='worker.request'&&/\/(?:prepare|execute|submit|resume|cancel)$/.test(c.data.target)||c.method==='agent.rpc'&&c.data?.method==='turn/start'));
+  assert.equal(await workflowPage.locator('[data-testid^="tool-step-prepare-"],[data-testid^="tool-step-execute-"],[data-testid="tool-workflow-create"]').count(),0);
  });
  for(const theme of ['dark','light'])await check('continuous-work-resume-repair-modal-'+theme,async page=>{
   let nativeDialogs=0;page.on('dialog',async dialog=>{nativeDialogs++;await dialog.dismiss();});

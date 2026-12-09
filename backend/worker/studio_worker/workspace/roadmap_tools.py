@@ -6,7 +6,7 @@ from pathlib import Path
 import shlex
 
 from studio_worker.infrastructure.util import stable_file_snapshot
-from studio_worker.tools import adapters, trajectory_density as density
+from studio_worker.tools import adapters, gpumd_controls as md, trajectory_density as density
 from studio_worker.tools.package_contract import encoded, sha
 
 
@@ -80,6 +80,9 @@ def tool_identity(engine, environment):
     # Also pin the worker code that interprets the ports and parses the outputs.
     for source in (Path(__file__),Path(adapters.__file__),Path(density.__file__),Path(adapters.PACKAGE_ROOT)/"engine_contracts.json"):
         components[source.name] = file_identity(source)["sha256"]
+    if engine == "gpumd.md":
+        source = Path(md.__file__)
+        components[source.name] = file_identity(source)["sha256"]
     identity = {"tool":engine,"executable":exe,"resolved_executable":str(path),
                 "executable_sha256":file_identity(path)["sha256"],"components":components}
     return {**identity,"version":sha(encoded(identity))}
@@ -91,22 +94,26 @@ def md_ports(control, outputs, *, overlay=None):
     identity, raw = stable_file_snapshot(control["path"], include_bytes=True, max_bytes=2*1024*1024)
     if identity["sha256"] != control["sha256"]:
         raise ValueError("MD control file changed while composing the review")
-    commands = [line.split("#",1)[0].split() for line in raw.decode().splitlines()]
-    rows = [row for row in commands if row]
+    rows = list(md.control_rows(raw.decode("utf-8")))
     supported = {
         "potential", "time_step", "velocity", "ensemble", "dump_thermo", "dump_exyz",
         "dump_restart", "dump_force", "dump_position", "compute", "fix", "deform",
         "replicate", "run",
     } | set(eng_overlay.get("gpumd_allowed_commands") or ())
-    allowed_ensembles = {
-        "nve", "nvt_ber", "nvt_nhc", "nvt_lan", "nvt_bdp",
-        "npt_ber", "npt_scr", "npt_mttk",
-    } | set(eng_overlay.get("gpumd_allowed_ensembles") or ())
+    # The first-party gpumd.md input contract uses the release-pinned parser
+    # (gpumd.json). This admits syntax, not a claim about the registered binary.
+    allowed_ensembles = ({"nve", "npt_mttk", "nvt_mttk"} | md.POSITIONAL_NVT | md.POSITIONAL_NPT
+                         | set(eng_overlay.get("gpumd_allowed_ensembles") or ()))
     for row in rows:
         if row[0] not in supported:
             raise ValueError("Unregistered GPUMD workflow input closure: "+row[0])
-        if row[0] == "ensemble" and (len(row)<2 or row[1] not in allowed_ensembles):
-            raise ValueError("Unregistered ensemble for this workflow input closure")
+        if row[0] == "ensemble":
+            if len(row) < 2 or row[1] not in allowed_ensembles:
+                raise ValueError("Unregistered ensemble for this workflow input closure")
+            if row[1] in md.MTTK:
+                md.mttk_temperature(row)
+            if row[1] == "nve" and len(row) != 2:
+                raise ValueError("Unexpected operands for ensemble nve in run.in")
         if row[0] == "dump_exyz" and len(row)>5 and row[5]!="0" and not eng_overlay.get("gpumd_allowed_commands"):
             raise ValueError("Separate trajectory files need another output adapter")
     potentials = [row[1:] for row in rows if row[0]=="potential"]
@@ -126,26 +133,26 @@ def check_md_parameters(parameters, controls):
     nested = parameters.get("md",{})
     if not isinstance(nested,dict):
         raise ValueError("Expected MD parameter fields")
-    records = [row.split() for row in controls]
-    dt = None
+    executed = list(md.stages(md.control_rows("\n".join(controls))))
+    # A displacement-limited stage still has a declared step count and
+    # thermostat, but cannot establish a fixed interval or exact duration.
+    fixed_interval = any(name in source for source in (parameters, nested)
+                         for name in ("time_step_fs", "timestep_fs", "duration_ps"))
     duration = 0.0
     steps = 0
-    intervals, ensembles, temperatures = [], [], []
-    ensemble = None
-    for row in records:
-        if row[0]=="time_step" and len(row)==2:
-            dt = density.finite(row[1])
-        elif row[0]=="ensemble":
-            ensemble = row
-        elif row[0]=="run":
-            if len(row)!=2 or dt is None or dt<=0 or not ensemble or int(row[1])<=0:
-                raise ValueError("Use explicit positive MD steps, time step and ensemble for each stage")
-            count = int(row[1])
-            steps += count
+    intervals, ensembles = [], []
+    if not executed:
+        raise ValueError("Use an explicit run for the MD input check")
+    for row, dt_row, ensemble, _ in executed:
+        if not ensemble or len(ensemble) < 2:
+            raise ValueError("Use an explicit MD ensemble for each stage")
+        dt = md.fixed_time_step(dt_row) if fixed_interval else md.time_step_limit(dt_row)
+        count = md.run_steps(row)
+        steps += count
+        if fixed_interval:
             duration += count*dt
-            intervals.append(dt)
-            ensembles.append(ensemble[1])
-            temperatures.extend([density.finite(v) for v in ensemble[2:4]] if ensemble[1].startswith("nvt") else [None])
+        intervals.append(dt)
+        ensembles.append(ensemble[1])
     for source in ({k:v for k,v in parameters.items() if k!="md"},nested):
         for name,value in source.items():
             if name in ("n_steps","steps"):
@@ -153,11 +160,11 @@ def check_md_parameters(parameters, controls):
             elif name in ("time_step_fs","timestep_fs"):
                 matches = type(value) in (int,float) and all(dt==value for dt in intervals)
             elif name in ("temperature","temperature_K","temperature_k"):
-                matches = type(value) in (int,float) and bool(temperatures) and all(t==value for t in temperatures)
+                matches = type(value) in (int,float) and md.matches_temperature(executed, value)
             elif name=="ensemble":
                 matches = isinstance(value,str) and all(e==value.lower() or e.startswith(value.lower()+"_") for e in ensembles)
             elif name=="duration_ps":
-                matches = type(value) in (int,float) and math.isclose(value,duration/1000,rel_tol=1e-12)
+                matches = type(value) in (int,float) and math.isfinite(duration) and math.isclose(value,duration/1000,rel_tol=1e-12)
             else:
                 raise ValueError("No native MD parameter check registered for "+name)
             if not matches:

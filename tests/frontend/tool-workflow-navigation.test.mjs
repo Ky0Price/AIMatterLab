@@ -11,7 +11,23 @@ const {version}=JSON.parse(fs.readFileSync(new URL('../../package.json',import.m
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 const conversation=(thread,taskId)=>({id:'codex:'+thread,provider:'codex',threadId:thread,name:thread,projectId:null,taskId});
 const original=conversation('original','original-task'),other=conversation('other','other-task'),third=conversation('third','third-task');
-const location=(run_id='run',target=original,step_id='first')=>({run_id,task_id:target.taskId,provider:target.provider,thread_id:target.threadId,conversation_id:target.id,workspace_id:'workspace',workflow_id:'workflow',execution_id:'execution',step_id});
+const sourceId='a'.repeat(64),snapshot='b'.repeat(64);
+
+test('Roadmap lookup will not navigate to a different source generation or same-named node',async()=>{
+ const origin={sourceId,generation:'original-lease'};
+ const binding={schema_version:2,workflow_id:original.taskId,execution_id:'execution',step_id:'first',snapshot_sha256:snapshot,tool_version:'1.0'};
+ const reply={...location(),roadmap:true,workflow_id:original.taskId,source_generation:origin.generation};
+ for(const result of [reply,{...reply,source_generation:'replacement-lease'},{...reply,execution_id:'another-execution'},{...reply,source_id:'c'.repeat(64)}]){
+  const h=harness({selected:original,locate:async()=>result});
+  await h.openLookup({run_id:'run',kind:'cluster',origin,binding});await h.flush();
+  assert.equal(h.opened.length,Number(result===reply));
+  assert.equal(h.current().focus?.source_generation,result===reply?origin.generation:undefined);
+  assert.equal(h.chooseCalls.length,0);h.unmount();
+ }
+});
+const selectedStep=id=>id==='two'?'second':'first';
+const lookup=(id,step_id=selectedStep(id))=>({run_id:id,kind:'local',origin:{sourceId},binding:{schema_version:1,workflow_id:'workflow',execution_id:'execution',step_id,snapshot_sha256:snapshot,group_id:'group',group_version:'c'.repeat(64),configuration_id:'config',execution_skill_id:'skill',execution_skill_sha256:'d'.repeat(64)}});
+const location=(run_id='run',target=original,step_id=selectedStep(run_id))=>({run_id,task_id:target.taskId,provider:target.provider,thread_id:target.threadId,conversation_id:target.id,workspace_id:'workspace',workflow_id:'workflow',execution_id:'execution',step_id,source_id:sourceId,snapshot_sha256:snapshot});
 const compiled=ts.transpileModule(fs.readFileSync(new URL("../../frontend/features/workflows/useToolWorkflowNavigation.ts",import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const apiCompiled=ts.transpileModule(fs.readFileSync(new URL("../../frontend/api/tool-workflows.ts",import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 
@@ -26,11 +42,11 @@ function harness({selected=other,rows=[original,other,third],locate=async id=>lo
  const choose=async value=>{chooseCalls.push(value);const promise=selection.current().chooseConversation(value);selection.render();render();await promise;selection.render();render();};
  function render(changes={}){overrides={...overrides,...changes};cursor=0;dirty=false;navigation=module.exports.useToolWorkflowNavigation({mounted:selection.mounted,selected:selection.current().selectedConversationRef,selectionSequence:selection.current().conversationSelectionSeq,navigationSequence,busy:false,conversations:selection.current().conversations,chooseConversation:choose,onOpen:value=>opened.push(value),onError:error=>errors.push(error),...overrides});return navigation;}
  async function flush(){for(let i=0;i<8;i++){await new Promise(done=>setImmediate(done));if(dirty)render();}}
- render();return {selection,navigationSequence,opened,errors,selectedErrors,chooseCalls,transportCalls,operationErrorReference:diagnostics.operationErrorReference,render,flush,current:()=>navigation,open:id=>navigation.open(id),rows:value=>{selection.current().setConversations(value);selection.render();render();},unmount:()=>{selection.unmount();},externalChoose:async value=>{await selection.current().chooseConversation(value);selection.render();render();}};
+ render();return {selection,navigationSequence,opened,errors,selectedErrors,chooseCalls,transportCalls,operationErrorReference:diagnostics.operationErrorReference,render,flush,current:()=>navigation,open:(id,step)=>navigation.open(lookup(id,step)),openLookup:value=>navigation.open(value),rows:value=>{selection.current().setConversations(value);selection.render();render();},unmount:()=>{selection.unmount();},externalChoose:async value=>{await selection.current().chooseConversation(value);selection.render();render();}};
 }
 
 test('same-conversation location uses the real typed readonly client, avoids choose, and publishes a fresh step nonce',async()=>{
- const h=harness({selected:original});await h.open('run');await h.flush();assert.deepEqual(h.transportCalls,[{method:'tools.workflows.locateRun',value:{run_id:'run'}}]);assert.equal(h.chooseCalls.length,0);assert.equal(h.opened.length,1);assert.deepEqual({...h.current().focus,nonce:'nonce'},{task_id:'original-task',execution_id:'execution',step_id:'first',nonce:'nonce'});const nonce=h.current().focus.nonce;await h.open('run');await h.flush();assert.notEqual(h.current().focus.nonce,nonce);assert.equal(h.chooseCalls.length,0);
+ const h=harness({selected:original});await h.open('run');await h.flush();assert.deepEqual(h.transportCalls,[{method:'tools.workflows.locateRun',value:lookup('run')}]);assert.equal(h.chooseCalls.length,0);assert.equal(h.opened.length,1);assert.deepEqual({...h.current().focus,nonce:'nonce'},{task_id:'original-task',execution_id:'execution',step_id:'first',nonce:'nonce',run_id:'run',source_id:sourceId,snapshot_sha256:snapshot});const nonce=h.current().focus.nonce;await h.open('run');await h.flush();assert.notEqual(h.current().focus.nonce,nonce);assert.equal(h.chooseCalls.length,0);
 });
 
 for(const agentBusy of [false,true])test('another conversation waits for the actual selection ACK '+(agentBusy?'during a reply':'while idle'),async()=>{
@@ -86,7 +102,7 @@ for(const transition of ['selection','navigation','unmount','busy'])test('a '+tr
 
 test('rapid location clicks and rapid real selections let only the last request publish focus',async()=>{
  const one=deferred(),two=deferred(),h=harness({selected:original,locate:id=>id==='one'?one.promise:two.promise}),first=h.open('one'),second=h.open('two');two.resolve(location('two',original,'second'));await second;one.reject(Error('Late old read'));await first;await h.flush();assert.equal(h.opened.length,1);assert.equal(h.current().focus.step_id,'second');assert.equal(h.errors.length,0);
- const a=deferred(),b=deferred(),enteredA=deferred(),enteredB=deferred(),g=harness({selected:third,locate:async id=>location(id,id==='one'?original:other,id),select:async id=>{if(id===original.id){enteredA.resolve();return a.promise;}enteredB.resolve();return b.promise;}}),p1=g.open('one');await enteredA.promise;const p2=g.open('two');await enteredB.promise;a.resolve(original);await p1;assert.equal(g.opened.length,0);b.resolve(other);await p2;await g.flush();assert.equal(g.opened.length,1);assert.equal(g.opened[0].run_id,'two');assert.equal(g.current().focus.task_id,other.taskId);
+ const a=deferred(),b=deferred(),enteredA=deferred(),enteredB=deferred(),g=harness({selected:third,locate:async id=>location(id,id==='one'?original:other),select:async id=>{if(id===original.id){enteredA.resolve();return a.promise;}enteredB.resolve();return b.promise;}}),p1=g.open('one');await enteredA.promise;const p2=g.open('two');await enteredB.promise;a.resolve(original);await p1;assert.equal(g.opened.length,0);b.resolve(other);await p2;await g.flush();assert.equal(g.opened.length,1);assert.equal(g.opened[0].run_id,'two');assert.equal(g.current().focus.task_id,other.taskId);
 });
 
 test('read failure is reported only to its current scope and busy start performs no read or selection',async()=>{

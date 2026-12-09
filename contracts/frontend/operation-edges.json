@@ -223,7 +223,10 @@
   ],
   "run.cancel": {"from":"work.run","kind":"action","button":"取消 / 取消作业","to":"work.run"},
   "run.cluster-cancel": {"from":"ops.clusterRun.cancelConfirm","kind":"action","button":"取消作业","to":"ops.clusterRun.pending"},
-  "run.cluster-revise": {"from":"ops.clusterRun.editor","kind":"action","button":"保存修订并预览脚本","to":"ops.clusterRun.pending"},
+  "run.cluster-revise": [
+    {"from":"ops.clusterRun.editor","kind":"action","button":"保存修订并预览脚本","to":"ops.clusterRun.pending"},
+    {"from":"ops.clusterRun.pending","kind":"auto","button":"修订未核对","to":"ops.clusterRun.editor"}
+  ],
   "run.cluster-submit": [
     {"from":"ops.clusterRun.submitConfirm","kind":"action","button":"提交作业","to":"ops.clusterRun.pending"},
     {"from":"ops.clusterRun.pending","kind":"auto","button":"提交回执不确定","to":"ops.clusterRun"},
@@ -248,6 +251,20 @@
     {"from":"app.home","kind":"nav","button":"最近本地作业行","to":"work.run"},
     {"from":"app.home","kind":"nav","button":"最近本地草稿行","to":"work.review"}
   ],
+  "run.open-owning-workflow": [
+    {"from":"work.run","kind":"nav","button":"返回所属工具组步骤","to":"work.group"},
+    {"from":"work.run","kind":"nav","button":"返回所属工具组步骤","to":"work.run"},
+    {"from":"work.run","kind":"nav","button":"返回计算流程","to":"work.roadmap_receipt"},
+    {"from":"work.run","kind":"nav","button":"返回计算流程","to":"work.run"},
+    {"from":"work.task_run_observation","kind":"nav","button":"返回所属工具组步骤","to":"work.group"},
+    {"from":"work.task_run_observation","kind":"nav","button":"返回所属工具组步骤","to":"work.task_run_observation"},
+    {"from":"work.task_run_observation","kind":"nav","button":"返回计算流程","to":"work.roadmap_receipt"},
+    {"from":"work.task_run_observation","kind":"nav","button":"返回计算流程","to":"work.task_run_observation"},
+    {"from":"ops.clusterRun","kind":"nav","button":"返回计算流程","to":"work.roadmap_receipt"},
+    {"from":"ops.clusterRun","kind":"nav","button":"返回计算流程","to":"ops.clusterRun"},
+    {"from":"work.roadmap_receipt","kind":"nav","button":"返回计算流程","to":"work.roadmap_receipt"}
+  ],
+  "run.open-original-roadmap-job": {"from":"work.roadmap_receipt","kind":"nav","button":"作业 ID","to":"work.roadmap_receipt"},
   "run.reconcile-stop": {"from":"work.run","kind":"action","button":"核对停止状态","to":"work.run"},
   "run.refresh-artifacts": [
     {"from":"work.run_files","kind":"action","button":"刷新产物列表","to":"work.run_files"},

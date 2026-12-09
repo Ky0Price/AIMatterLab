@@ -49,15 +49,30 @@ test('disabled reason keeps the button focusable and suppresses activation', () 
  assert.deepEqual([calls,prevented,stopped],[0,1,1]);
  Button(active).props.onClick();
  assert.equal(calls,1);
+});
 
- const idle = render(Button,{loading:false,children:'Review'});
- const loading = render(Button,{loading:true,children:'Review'});
- assert.match(idle,/data-loading-slot="true"/);
- assert.match(loading,/data-loading-slot="true"/);
- assert.match(loading,/aria-busy="true"/);
- assert.match(loading,/aml-button-spinner/);
- assert.match(loading,/>Review<\/button>/);
- assert.match(render(Button,{variant:'icon','aria-label':'Remove file',children:'×'}),/aria-label="Remove file"/);
+test('only a pending operation adds a spinner and blocks activation without changing its label', () => {
+ const props = {children:'Review'};
+ const idle = render(Button,props);
+ assert.equal(render(Button,{...props,loading:false}),idle,'explicit idle must match the legacy button without a loading prop');
+ assert.doesNotMatch(idle,/data-loading-slot|aria-busy|aria-disabled|aml-button-spinner/);
+ const pending = render(Button,{...props,loading:true});
+ assert.match(pending,/data-loading-slot="true"/);
+ assert.match(pending,/aria-busy="true"/);
+ assert.match(pending,/aria-disabled="true"/);
+ assert.match(pending,/<svg(?=[^>]+class="[^"]*aml-button-spinner)(?=[^>]+aria-hidden="true")[^>]*>/);
+ assert.match(pending,/<\/svg>Review<\/button>/);
+ const clicks=[];
+ const button=Button({...props,loading:true,onClick:()=>clicks.push('action')});
+ assert.equal(button.props.disabled,false);
+ assert.equal(button.props.tabIndex,undefined);
+ button.props.onClick({preventDefault:()=>clicks.push('prevented'),stopPropagation:()=>clicks.push('stopped')});
+ assert.deepEqual(clicks,['prevented','stopped']);
+
+ const icon = {variant:'icon','aria-label':'Remove file',children:'×'};
+ assert.match(render(Button,icon),/aria-label="Remove file"/);
+ assert.doesNotMatch(render(Button,icon),/aml-button-icon-pending|aml-button-spinner/);
+ assert.match(render(Button,{...icon,loading:true}),/aria-label="Remove file".*aml-button-spinner.*aml-button-icon-pending/s);
 });
 
 test('field links label, explanation, source and error to its input', () => {

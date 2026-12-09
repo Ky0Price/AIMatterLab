@@ -117,8 +117,19 @@ export function workerObservationEvidence(worker){
 
 const clusterDetailRoutes=new Set([
  'GET /api/cluster-runs','POST /api/cluster/observation','POST /api/cluster/status',
- 'POST /api/cluster/log','POST /api/cluster/result','POST /api/cluster/collect',
+ 'POST /api/cluster/log','POST /api/cluster/result','POST /api/cluster/collect','POST /api/cluster/input',
 ]);
+function supportsClusterInputRevision(health,data){
+ const capability=health?.cluster_input_revision_schema;
+ return [data?.changes,data?.spec].every(changes=>{
+  if(!Object.hasOwn(changes??{},'input_patch'))return true;
+  const patch=changes.input_patch;
+  if(patch?.kind==='opes_cv_log_interval'||patch?.name==='GAScfg.yaml')
+   return health?.cluster_module_config_revision_schema===1&&patch?.kind==='opes_cv_log_interval'&&patch.name==='GAScfg.yaml'&&
+     Object.keys(changes).sort().join(',')==='idempotency_key,input_patch';
+  return (capability===1||capability===2)&&(!Object.hasOwn(patch??{},'schema')||patch.schema===2&&capability===2);
+ });
+}
 export const isClusterRunAction=(method,target)=>method==='POST'&&['/api/cluster/submit','/api/cluster/cancel','/api/cluster/revise'].includes(target);
 export function requestClusterActionFromSource(worker,method,target,data,expectedSourceId){
  if(!isClusterRunAction(method,target))throw Error('Invalid scoped cluster action');
@@ -128,6 +139,10 @@ export async function requestClusterDetailFromSource(worker,method,target,data,e
  if(!clusterDetailRoutes.has(`${method} ${target}`)){
   throw Error('Invalid scoped cluster detail request');
  }
+ // Snapshot bytes belong to the original worker, never a migration lookup.
+ if(target==='/api/cluster/input'&&(!data||Object.keys(data).sort().join(',')!=='name,run_id'||
+    !['run_id','name'].every(key=>typeof data[key]==='string'&&data[key].length>0&&data[key].length<=1024)||
+     data.run_id.startsWith('migrated-')))throw Error('Invalid scoped cluster input');
  return requestFromOriginalSource(worker,method,target,data,expectedSourceId,'cluster',catalog);
 }
 const localRunRoutes=new Set(['/api/run/submit','/api/run/cancel','/api/run/revise','/api/run/resume',
@@ -162,6 +177,26 @@ async function requestFromOriginalSource(worker,method,target,data,expectedSourc
   }
   finally{assertSource();}
  }
- try{return await worker.request(method,target,data);}
+ if(target==='/api/cluster/revise'&&[data?.changes,data?.spec].some(value=>value&&Object.hasOwn(value,'input_patch'))&&
+    !supportsClusterInputRevision(connection.health,data))throw Error('cluster_native_revision_unsupported');
+ try{
+  let result=await worker.request(method,target,data);
+  // Keep byte preview even when the worker cannot advertise this write slot.
+   if(target==='/api/cluster/input'&&result&&Object.hasOwn(result,'module_config_revision')&&
+     (data.name!=='GAScfg.yaml'||connection.health?.cluster_module_config_revision_schema!==1||result.module_config_revision?.schema!==1)){
+   const {module_config_revision:_,...preview}=result;
+   result=preview;
+  }
+  if(target==='/api/cluster/input'&&result&&Object.hasOwn(result,'revision_edit_schema')){
+   const capability=connection.health?.cluster_input_revision_schema,schema=result.revision_edit_schema;
+   if((capability!==1&&capability!==2)||(schema!==1&&schema!==2)||schema>capability){
+    // Keep the original immutable preview on older/unknown workers; a
+    // capability disagreement must not produce a writable control.
+    const {revision_edit_schema:_,revision_source_pin:__,revision_nep_detail_parser:___,...preview}=result;
+    return preview;
+   }
+  }
+  return result;
+ }
  finally{assertSource();}
 }

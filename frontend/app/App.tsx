@@ -17,6 +17,7 @@ import type {DeleteConversationGroupRequest,DeleteConversationGroupResult} from 
 import {savedSshChoice,sshConnectionCode,sshStateLabel} from "../features/compute/ssh-connection-types";
 import {desktopTaskSourceNotice} from '../features/compute/desktop-task-source';
 import {unavailableDesktopTaskSource,isSshWorkerBinding,sameSshWorkerData,recoverableProjectDraft,taskWorkerSource,unboundWorkflow} from '../../contracts/compute/task-worker-binding.mjs';
+import {preparedProjectId} from '../../contracts/compute/deployment.mjs';
 import {diagnosticAttachmentPrompt,generalDiagnosticAttachmentPrompt,generalDiagnosticEvidence,type DiagnosticRepairRequest} from '../features/diagnostics/repair-request.mjs';
 import {computeResources,resourceWorkspaces,sshConnections} from '../api/compute-resources';
 import type {ComputeResourceState,ResourceWorkspaceReference,SshServiceState} from '../../contracts/dto/compute';
@@ -25,6 +26,7 @@ import type {ResourceToolDiscussion} from '../features/tools/ResourceToolSetup';
 import {offersPostprocessor} from '../features/workflows/roadmap-tool-evidence';
 import {replaceClusterGuide,readClusterGuide,storeClusterGuide,type ClusterGuideProgress} from '../features/onboarding/cluster-guide-progress';
 import {useToolWorkflowNavigation} from "../features/workflows/useToolWorkflowNavigation";
+import type {ToolWorkflowRunLookup} from '../../contracts/dto/tool-workflows';
 import {useConversationSelection,storedConversation,storeConversation} from "../features/conversations/useConversationSelection";
 
 import ConversationCommands from "../features/conversations/ConversationCommands";
@@ -108,7 +110,8 @@ import {api,readWorkerStatus,restoreWorker} from '../api/worker';
 import {clearTaskDrafts} from '../features/workflows/task-drafts';
 import {invoke} from '../api/studio';
 import {type Project,type Environment,type ComputeProfile,type SshComputeProfile} from '../../contracts/dto/compute';
-import type {ManagedRunReader,ManagedRunRecords,ManagedRunReadOperation,Run} from '../../contracts/dto/runs';
+import type {ManagedRunReader,ManagedRunRecords,ManagedRunReadOperation,Run,ClusterRun} from '../../contracts/dto/runs';
+import type {RoadmapHistoryRun} from '../../contracts/dto/roadmap-execution';
 import {type Settings} from '../../contracts/dto/settings';
 import {type Artifact} from '../../contracts/dto/assets';
 import {type Conversation,type AgentProvider} from '../../contracts/dto/agent';
@@ -187,6 +190,43 @@ function RunTable({items,selected,onOpen,canOpen}:{items:Run[];selected:string|n
 }
 type SshGuideState={request:SshAuthenticationRequest;taskId?:string;conversationId?:string;selectionSeq:number;standalone:boolean};
 type ClusterLocation={clusterId:string;focusSection?:{section:'queues';nonce:string}};
+const knownSourceId=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+const runKind=(location:Job['location'])=>location==='cluster'?'cluster-run':'run';
+const conversationRunOwner=(value:Conversation|null)=>JSON.stringify([value?.id,value?.provider,value?.threadId,value?.taskId,value?.projectId]);
+function workflowRunOrigin(task:any,owner:Conversation|null,id:string,location:Job['location']){
+ const sourceId=task?.workerSourceId;
+ if(!task||!owner?.threadId||owner.taskId!==task.id||owner.provider!==task.provider||owner.threadId!==task.threadId||!knownSourceId(sourceId))return;
+ const binding=taskWorkerSource(task)?.binding,retired=!isSshWorkerBinding(binding);
+ if(retired&&!(binding&&(!binding.kind||binding.kind==='wsl')&&typeof binding.distribution==='string'&&binding.distribution&&
+    typeof binding.root==='string'&&binding.root.startsWith('/')&&Number.isInteger(binding.port)&&binding.port>=1024&&binding.port<=65535))return;
+ const artifacts=Array.isArray(task.artifacts)?task.artifacts.filter((entry:any)=>entry?.id===id&&entry.kind===runKind(location)):[];
+ if(artifacts.length!==1)return;
+ const artifact=artifacts[0],{prepared,config}=task.deployment??{};
+ const preparedHere=prepared?.artifactId===id&&(config?.target?config.target===location:
+  !task.artifacts.some((entry:any)=>entry?.id===id&&entry.kind!==runKind(location)));
+ // The next deployment draft (or the authoring project) need not own this run.
+ const projectId=artifact.projectId||(preparedHere?preparedProjectId(task):undefined)||
+  (task.workflowVersion===1||!task.deployment?task.projectId:undefined);
+ if(typeof projectId!=='string'||!projectId||preparedHere&&prepared.projectId&&artifact.projectId&&prepared.projectId!==artifact.projectId)return;
+ return {taskId:String(task.id),sourceId,projectId,binding,
+  stamp:JSON.stringify([task.id,sourceId,binding,projectId,artifact.kind,artifact.id,artifact.preparedRevision]),retired};
+}
+type WorkflowRunOrigin=NonNullable<ReturnType<typeof workflowRunOrigin>>;
+type OriginalRunView={location:Job['location'];id:string;originalId:string;sourceId:string;projectId:string;selection:number;owner:string;
+ task?:WorkflowRunOrigin;record?:Run|ClusterRun;scopeKey?:string;generation?:string;navigation:number;readOnly:boolean};
+const runSection=(id:string,location:Job['location'])=>(location==='cluster'?'cluster-run:':'task:')+id;
+function matchingJob(run:Run|ClusterRun,id:string,location:Job['location'],projectId:string){
+ return run?.id===id&&run.project_id===projectId&&(location==='cluster'?'kind' in run&&run.kind==='cluster-run':!('kind' in run));
+}
+function archiveOf(run:Run|ClusterRun,id:string,location:Job['location']){
+ const origin=run?.migration_origin;
+ return /^migrated-[a-f0-9]{64}$/.test(run?.id)&&!!origin&&knownSourceId(origin.source_id)&&origin.run_id===id&&origin.kind===runKind(location);
+}
+const archiveIdentity=(origin:Run['migration_origin'])=>origin&&JSON.stringify([origin.source_id,origin.root,origin.hostname,origin.uid,origin.machineId,origin.run_id,origin.kind]);
+function sameArchiveSource(run:Run|ClusterRun,task:WorkflowRunOrigin){
+ const origin=run.migration_origin,host=task.binding.hostIdentity;
+ return !task.retired&&!!origin&&origin.root===task.binding.root&&origin.hostname===host?.hostname&&origin.uid===host?.uid&&origin.machineId===host?.machineId;
+}
 type ComputeChooserEntry='general'|'connect-ssh'|'add-ssh';
 type TemporaryTool={stepId:string;workerBinding:unknown;clusterId:string;description:string;base:import('../../contracts/workflows/roadmap.mjs').WorkflowRoadmap};
 type ResourceToolLocation={temporary?:TemporaryTool;profileId:string;profileVersion:number;name:string;route?:ResourceToolRoute;missing?:string;taskId?:string;conversationId?:string;newPlanAfter?:string[]};
@@ -247,12 +287,18 @@ export function App(){
  function openSshGuide(request:SshAuthenticationRequest){const next=buildSshGuide(request);setSshGuide(current=>{const result=enqueueSshGuide(current,pendingSshGuide.current,next);pendingSshGuide.current=result.queued;return result.current;});}
  function closeSshGuide(){setSshGuide(null);}
  useEffect(()=>{if(sshGuide)return;const result=takeQueuedSshGuide(sshGuide,pendingSshGuide.current);pendingSshGuide.current=result.queued;if(result.current!==sshGuide)setSshGuide(result.current);},[sshGuide]);
- function runSourceTask(runId:string){return agentTasks.find(task=>task.id===selectedConversationRef.current?.taskId&&task.artifacts?.some((artifact:any)=>artifact.kind==='cluster-run'&&artifact.id===runId));}
- function openOriginalConnection(source:{runId?:string;taskId?:string;clusterId?:string}){
-  const task=source.taskId?agentTasks.find(row=>row.id===source.taskId):source.runId?runSourceTask(source.runId):null;
+ function runSourceTask(runId:string){
+  const owner=selectedConversationRef.current,task=liveAgentTasks.current.find(row=>row.id===owner?.taskId);
+  return workflowRunOrigin(task,owner,runId,'cluster')?task:undefined;
+ }
+ function openOriginalConnection(source:{runId?:string;taskId?:string;clusterId?:string},standalone=false){
+  const owner=selectedConversationRef.current;
+  const task=source.taskId?liveAgentTasks.current.find(row=>row.id===source.taskId):!standalone&&source.runId?runSourceTask(source.runId):null;
+  if(source.taskId&&(!task||task.id!==owner?.taskId||task.provider!==owner?.provider||task.threadId!==owner?.threadId||
+     source.runId&&!workflowRunOrigin(task,owner,source.runId,'cluster')))return;
   if(showOriginalSourceUnavailable(task))return;
   if(source.runId){
-   const taskId=source.taskId||runSourceTask(source.runId)?.id;
+   const taskId=task?.id;
    openSshGuide({kind:'original-run',runId:source.runId,...taskId?{taskId}:{},owner:null});
   }
   else if(source.clusterId)void go('ssh',{clusterId:source.clusterId});
@@ -287,6 +333,7 @@ export function App(){
  const [deletionControls]=useState(createConversationDeletionControls);
  useLayoutEffect(()=>deletionControls.setPending(deleting),[deletionControls,deleting]);
  const [agentTasks,setAgentTasks]=useState<any[]>([]),[clusterDraft,setClusterDraft]=useState<any>();
+ const liveAgentTasks=useRef(agentTasks);liveAgentTasks.current=agentTasks;
  const taskInventory=useRef<{loaded:boolean;changes:Map<string,any>|null;startedForJobsNavigation:boolean}>({loaded:false,changes:null,startedForJobsNavigation:false});
  function rememberTask(task:any){
   const changes=taskInventory.current.changes;
@@ -296,6 +343,11 @@ export function App(){
  const [plans,setPlans]=useState<Plan[]>([]),[agentIntent,setAgentIntent]=useState<AgentIntent>();
  const [section,setSection]=useState(()=>workspaceSection(readPreference('studio.section'))),[projects,setProjects]=useState<Project[]>([]),[environments,setEnvironments]=useState<Environment[]>([]),[runs,setRuns]=useState<Run[]>([]),[assets,setAssets]=useState<Artifact[]>([]);
  const sectionRef=useRef(section);sectionRef.current=section;
+ const [originalRunView,setOriginalRunView]=useState<OriginalRunView>();
+ const originalRunViewRef=useRef(originalRunView);
+ useEffect(()=>{
+  if(originalRunView&&originalRunViewRef.current===originalRunView&&section!==runSection(originalRunView.id,originalRunView.location))clearOriginalRun();
+ },[section,originalRunView]);
  const [projectId,setProjectId]=useState(''),[settings,applySettings]=useState(initialSettings),[worker,setWorker]=useState(false),[connecting,setConnecting]=useState(false);
  const [workerSourceId,setWorkerSourceId]=useState(''),[workerNotice,setWorkerNotice]=useState('');
  function setSettings(value:Settings|((previous:Settings)=>Settings)){settingsRevision.current++;const next=typeof value==='function'?value(settingsRef.current):value;settingsRef.current=next;applySettings(next);}
@@ -308,7 +360,7 @@ export function App(){
  const workspaceScroll=useRef(new Map<string,number>()),workspacePage=useRef(section);
  const [clusterRuns,setClusterRuns]=useState<ClusterJob[]>([]),[recordObservations,setRecordObservations]=useState<{local:RecordObservation;cluster:RecordObservation}>({local:{at:null,stale:false,loaded:false},cluster:{at:null,stale:false,loaded:false}});
  const [recordService,setRecordService]=useState<RecordServiceObservation>({phase:'unavailable'}),recordServiceRef=useRef(recordService);recordServiceRef.current=recordService;
- const [recordDetailReceipt,setRecordDetailReceipt]=useState<{id:string;sourceId:string;scopeKey:string}|null>(null);
+ const [recordDetailReceipt,setRecordDetailReceipt]=useState<{id:string;sourceId:string;scopeKey:string;generation?:string}|null>(null);
  const [recordChoice,setRecordChoice]=useState<HostedRunService|'foreground'|null>(null);
  const automaticRecordService=useRef<HostedRunService|null>(null);
  const selectedRecordRequest=useRef<string|null>(null);
@@ -339,7 +391,9 @@ export function App(){
   invalidateRefresh();
   setRuns([]);setClusterRuns([]);
   setRecordObservations({local:{at:null,stale:false,loaded:false},cluster:{at:null,stale:false,loaded:false}});
-  setSection(page=>page.startsWith('task:')||page.startsWith('cluster-run:')?'runs':page);
+  const pending=originalRunViewRef.current;
+  setSection(page=>pending?.task&&!pending.record&&page===runSection(pending.id,pending.location)?page:
+   page.startsWith('task:')||page.startsWith('cluster-run:')?'runs':page);
  }
  function acceptComputeResource(value:ComputeResourceState,label?:string){
   resourceReadSequence.current++;
@@ -446,9 +500,14 @@ export function App(){
  const computeResourceScope=agentProvider+'|'+conversationSelectionSeq.current+'|'+(sessionSelection?.nonce||'')+'|'+(selectedConversationId||'');resourceScopeRef.current=computeResourceScope;
  const serviceChoices=hostedRunServices(managed.resources);
  const foregroundRecords=selectedRecordScope(computeResource,conversationSelectionSeq.current);
- if(recordChoice===null&&!foregroundRecords&&!worker&&!workerRestoring&&!automaticRecordService.current&&serviceChoices.length===1)
+ const pinned=originalRunView&&section===runSection(originalRunView.id,originalRunView.location)?originalRunView:undefined;
+ if(!pinned?.record&&recordChoice===null&&!foregroundRecords&&!worker&&!workerRestoring&&!automaticRecordService.current&&serviceChoices.length===1)
   automaticRecordService.current=serviceChoices[0];
- const hostedRecords=recordChoice==='foreground'?null:recordChoice??(!foregroundRecords&&!worker?automaticRecordService.current:null);
+ const automaticHosted=automaticRecordService.current;
+ // Automatic Jobs selection must not replace a detail's verified transport on disconnect.
+ const useAutomaticHosted=pinned?.record?!!pinned.scopeKey&&pinned.scopeKey===
+  selectedRecordScope(null,conversationSelectionSeq.current,automaticHosted)?.key:!foregroundRecords&&!worker;
+ const hostedRecords=recordChoice==='foreground'?null:recordChoice??(useAutomaticHosted?automaticHosted:null);
  const selectedRecords=selectedRecordScope(computeResource,conversationSelectionSeq.current,hostedRecords);
  const recordScopeRef=useRef(selectedRecords);recordScopeRef.current=selectedRecords;
  const hostedRecordService=serviceChoices.find(row=>row.connectionId===selectedRecords?.reference.connectionId&&
@@ -496,7 +555,28 @@ export function App(){
    else document.querySelector<HTMLElement>('.resource-tool-setup [aria-pressed="true"]')?.focus({preventScroll:true});
   });}
  },[toolSetupReturn,computeChooser,modal,selectedConversationId,computeResourceScope]);
- const {focus:toolWorkflowFocus,open:openToolWorkflow}=useToolWorkflowNavigation({mounted,selected:selectedConversationRef,selectionSequence:conversationSelectionSeq,navigationSequence:openSeq,busy:false,conversations,chooseConversation,onError,onOpen:location=>{setPrimaryPanel('workspace');setSelected(null);setSection('agent-task:'+location.task_id);}});
+ const historyEpoch=useRef(0),[historyRevision,setHistoryRevision]=useState(0);
+ const workflowHistoryScope=JSON.stringify([computeResourceScope,selectedRecords?.key,workerSourceId,workerHydrationEpoch.current,historyRevision,recordService.phase,recordService.sourceId,recordService.generation]);
+ const liveWorkflowHistoryScope=useRef(workflowHistoryScope);liveWorkflowHistoryScope.current=workflowHistoryScope;
+ const [roadmapRun,setRoadmapRun]=useState<{request:RoadmapHistoryRun;record:Run|ClusterRun;scope:string;selection:number}>();
+ const {focus:toolWorkflowFocus,open:openToolWorkflow}=useToolWorkflowNavigation({mounted,selected:selectedConversationRef,selectionSequence:conversationSelectionSeq,navigationSequence:openSeq,sourceEpoch:historyEpoch,sourceScope:liveWorkflowHistoryScope,busy:false,conversations,chooseConversation,onError:()=>onError(markOperationError('run.open-owning-workflow',Error(t('无法核对原作业记录。')))),onOpen:location=>{setPrimaryPanel('workspace');setSelected(null);sectionRef.current='agent-task:'+location.task_id;setSection(sectionRef.current);}});
+ async function openRoadmapHistoryRun(request:RoadmapHistoryRun){
+  if(sectionRef.current!=='agent-task:'+request.taskId)return;
+  const scope=liveWorkflowHistoryScope.current,ticket=++openSeq.current,epoch=historyEpoch.current,selection=conversationSelectionSeq.current;
+  const current=()=>mounted.current&&sectionRef.current==='agent-task:'+request.taskId&&openSeq.current===ticket&&conversationSelectionSeq.current===selection&&historyEpoch.current===epoch&&liveWorkflowHistoryScope.current===scope&&selectedConversationRef.current?.taskId===request.taskId;
+  if(!current())return;
+  try{
+   const record=await invoke<Run|ClusterRun>('task.roadmap.run',request);
+   if(!current())return;
+   const binding=record.studio_workflow_binding;
+   if(record.id!==request.runId||binding?.schema_version!==2||binding.workflow_id!==request.taskId||binding.execution_id!==request.executionId||binding.step_id!==request.stepId||binding.snapshot_sha256!==request.snapshotSha256||('kind' in record&&record.kind==='cluster-run')!==(request.origin.kind==='cluster'))throw Error('Original roadmap run does not match its frozen receipt');
+   setRoadmapRun({request,record,scope,selection});setPrimaryPanel('workspace');setSelected(null);sectionRef.current='roadmap-history-run';setSection('roadmap-history-run');
+  }catch{if(current())onError(markOperationError('run.open-original-roadmap-job',Error(t('无法核对原作业记录。'))));}
+ }
+ useEffect(()=>window.studio?.onEvent(event=>{
+  if(!['studio/workerConnected','studio/computeResourceChanged','studio/conversationApprovalChanged','studio/resourceWorkspaceChanged','studio/sshServiceChanged','studio/sshConnectionChanged','studio/managedActivity'].includes(event.method))return;
+  ++historyEpoch.current;setHistoryRevision(historyEpoch.current);
+ }),[]);
  useEffect(()=>window.studio?.onEvent(event=>{
   if(event.method==='studio/openManagedAttention'&&event.params?.id&&event.params.sourceId&&event.params.scheduleId)openNoticeRef.current(event.params);
   if(event.method==='studio/cliRuntimeRequired'&&['kimi','qwen'].includes(event.provider||'')&&event.params?.provider===event.provider)setCliRequired(event.params);
@@ -622,7 +702,10 @@ export function App(){
   document.documentElement.style.setProperty('--terminal-font-size',String(bounded(settings.terminalFontSize,10,24,17)));
   window.dispatchEvent(new Event('studio:appearance'));
  },[settings]);
- useEffect(()=>{writePreference('studio.section',section);},[section]);
+ useEffect(()=>{
+  // A pinned original entry is session state; do not persist its naked run ID.
+  if(section!=='roadmap-history-run')writePreference('studio.section',originalRunView&&section===runSection(originalRunView.id,originalRunView.location)?'runs':section);
+ },[section,originalRunView]);
  useEffect(()=>{if(!worker)return;let disposed=false;const refreshGpu=()=>{if(gpuLoading.current||(sourceFailures.current.get('/api/gpu')||0)>=3)return;gpuLoading.current=true;const generation=sourceGeneration.current;void api<any[]>('GET','/api/gpu').then(value=>{if(disposed||generation!==sourceGeneration.current)return;sourceFailures.current.delete('/api/gpu');setGpuStale(false);setGpuStatus(value);}).catch(()=>{if(!disposed&&generation===sourceGeneration.current){sourceFailures.current.set('/api/gpu',(sourceFailures.current.get('/api/gpu')||0)+1);setGpuStale(true);}}).finally(()=>{if(!disposed)gpuLoading.current=false;});};refreshGpu();const timer=setInterval(refreshGpu,5000);return()=>{disposed=true;gpuLoading.current=false;clearInterval(timer);};},[worker]);
  useEffect(()=>{if(section!=='home')setPrimaryPanel('workspace');},[section]);
  useEffect(()=>{
@@ -687,7 +770,7 @@ export function App(){
     else markRecordServiceUnavailable(scope.key,diagnostic(Error('managed_compute_service_unavailable')));
     return;
    }
-   if(verifiedRecordSource.current&&verifiedRecordSource.current!==result.sourceId)leavePreviousRun();
+   if(verifiedRecordSource.current&&(verifiedRecordSource.current!==result.sourceId||recordServiceRef.current.scopeKey===scope.key&&recordServiceRef.current.generation!==result.generation))leavePreviousRun();
    verifiedRecordSource.current=result.sourceId;
    const indexDiagnostic=result.records.some(entry=>entry.status==='rejected')?diagnostic(Error('managed_compute_worker_request_failed')):undefined;
    setRecordService({phase:'ready',sourceId:result.sourceId,generation:result.generation,scopeKey:scope.key,serviceVersion:result.serviceVersion,release:result.release,diagnostic:indexDiagnostic});
@@ -730,9 +813,10 @@ export function App(){
    if(!requested[index])return;
    if(index<2)referenceReads.current.set(path,now);
    const isRecord=index===2||index===4;
-   const ownsResult=()=>current()&&(!isRecord||!recordScopeRef.current);
+   const sourceId=isRecord?verifiedExecutionSource.current??undefined:undefined;
+   const ownsResult=()=>current()&&(!isRecord||!recordScopeRef.current&&sourceId===(verifiedExecutionSource.current??undefined));
    try{
-    const value=await api<any[]>('GET',path);if(!ownsResult())return;
+    const value=await api<any[]>('GET',path,undefined,undefined,sourceId);if(!ownsResult())return;
     sourceFailures.current.delete(path);
     if(index===0)setProjects(value);
     if(index===1)setEnvironments(value);
@@ -740,7 +824,7 @@ export function App(){
     if(index===3)setAssets(value);
     if(index===4)setClusterRuns(value);
     const key=index===2?'local':index===4?'cluster':null;
-    if(key)setRecordObservations(previous=>({...previous,[key]:{at:Date.now()/1000,stale:false,loaded:true,workerEpoch:epoch,sourceId:verifiedExecutionSource.current||undefined}}));
+    if(key)setRecordObservations(previous=>({...previous,[key]:{at:Date.now()/1000,stale:false,loaded:true,workerEpoch:epoch,sourceId}}));
    }catch(error){
     if(ownsResult()){
      const failures=(sourceFailures.current.get(path)||0)+1;sourceFailures.current.set(path,failures);
@@ -792,9 +876,9 @@ export function App(){
    }else throw Error(t('此流程保存的作业服务来源尚待核对。'));
   }catch(error){if(current())onError(error);}
  }
- async function reviewOriginalWorkerUpdate(taskId=selectedConversationRef.current?.taskId){
-  if(taskId!==selectedConversationRef.current?.taskId)return;
-  const task=taskId?agentTasks.find(task=>task.id===taskId):null;
+ async function reviewOriginalWorkerUpdate(taskId=selectedConversationRef.current?.taskId,ownsAction=()=>true){
+  if(!ownsAction()||taskId!==selectedConversationRef.current?.taskId)return;
+  const task=taskId?liveAgentTasks.current.find(task=>task.id===taskId):null;
   const binding=taskWorkerSource(task)?.binding;
   const resource=computeResourceRef.current;
   if(binding?.kind==='ssh'){
@@ -805,9 +889,11 @@ export function App(){
    let connectionId=sourceId&&scope&&recorded.phase==='ready'&&recorded.scopeKey===scope.key&&recorded.sourceId===sourceId&&matches(scope.reference)?scope.reference.connectionId:undefined;
    if(connectionId&&scope&&recorded.generation){reviewHostedRecordService(scope.reference);return;}
    if(sourceId&&!connectionId){
-    const seq=conversationSelectionSeq.current;
+    const seq=conversationSelectionSeq.current,epoch=historyEpoch.current;
     const observed=await readWorkerStatus().catch(()=>null);
-    if(!mounted.current||seq!==conversationSelectionSeq.current||taskId!==selectedConversationRef.current?.taskId)return;
+    const latest=liveAgentTasks.current.find(row=>row.id===taskId);
+    if(!mounted.current||!ownsAction()||seq!==conversationSelectionSeq.current||epoch!==historyEpoch.current||taskId!==selectedConversationRef.current?.taskId||
+       latest?.workerSourceId!==sourceId||!sameSshWorkerData(taskWorkerSource(latest)?.binding,binding))return;
     if(observed?.status==='connected'&&observed.sourceKind==='ssh'&&observed.sourceId===sourceId&&matches(observed))connectionId=observed.connectionId;
    }
    configureTerminalSsh({profileId,profileVersion,section:'service',requireConnectionChoice:!connectionId},connectionId);
@@ -986,18 +1072,18 @@ export function App(){
  async function openTask(id:string,operation?:OperationId){
   if(openingRunRef.current?.id===id&&openingRunRef.current.sequence===openSeq.current)return;
   const sequence=++openSeq.current,ticket={id,sequence};openingRunRef.current=ticket;setOpeningRun(ticket);
-  const scope=recordScopeRef.current,{sourceId,generation}=recordServiceRef.current,epoch=workerHydrationEpoch.current;
-  const current=()=>sequence===openSeq.current&&mounted.current&&recordScopeRef.current?.key===scope?.key&&
+  const scope=recordScopeRef.current,{sourceId,generation}=recordServiceRef.current,epoch=workerHydrationEpoch.current,history=historyEpoch.current,action=originalRunAction();
+  const current=()=>sequence===openSeq.current&&action.current()&&history===historyEpoch.current&&recordScopeRef.current?.key===scope?.key&&
    (scope?recordServiceRef.current.phase==='ready'&&recordServiceRef.current.sourceId===sourceId&&recordServiceRef.current.generation===generation:workerHydrationEpoch.current===epoch);
   try{
    if(scope&&!generation&&!await verifyRecordSource(scope,sourceId,current))return;
    const run=scope&&sourceId&&generation?
-    await readManagedRunFor<Run>(scope,sourceId,generation,{runId:id,kind:'local',operation:'status'}):
+    await readManagedRunFor<Run>(scope,sourceId,generation,{runId:id,kind:'local',operation:'status'},current):
     await api<Run>('POST','/api/run/status',{run_id:id},undefined,scope?sourceId:verifiedExecutionSource.current??undefined);
    if(!current()||scope&&!generation&&!await verifyRecordSource(scope,sourceId,current))return;
-   if(run.id!==id)throw Error(t('作业服务返回的记录与所选作业不一致。'));
+   if(run.id!==id||'kind' in run||run.migration_origin)throw Error(t('作业服务返回的记录与所选作业不一致。'));
    if(scope){recordReadSequence.current++;recordReadPending.current=null;}
-   invalidateRefresh();setRuns(old=>[run,...old.filter(r=>r.id!==run.id)]);if(scope&&sourceId)setRecordDetailReceipt({id,sourceId,scopeKey:scope.key});setPrimaryPanel('workspace');setSelected(id);setSection('task:'+id);if(!scope)void refresh();
+   clearOriginalRun();invalidateRefresh();setRuns(old=>[run,...old.filter(r=>r.id!==run.id)]);if(scope&&sourceId)setRecordDetailReceipt({id,sourceId,scopeKey:scope.key,generation});setPrimaryPanel('workspace');setSelected(id);sectionRef.current='task:'+id;setSection(sectionRef.current);if(!scope)void refresh();
   }catch(error){if(current())onRecordError(error,operation);}finally{if(openingRunRef.current===ticket){openingRunRef.current=null;if(mounted.current)setOpeningRun(null);}}
  }
  async function verifyRecordSource(scope:NonNullable<ReturnType<typeof selectedRecordScope>>,sourceId:string|undefined,current:()=>boolean){
@@ -1008,8 +1094,8 @@ export function App(){
   }else markRecordServiceUnavailable(scope.key);
   return false;
  }
- async function readManagedRunFor<T>(scope:NonNullable<ReturnType<typeof selectedRecordScope>>,sourceId:string,generation:string,operation:ManagedRunReadOperation){
-  const current=()=>mounted.current&&recordScopeRef.current?.key===scope.key&&recordServiceRef.current.scopeKey===scope.key&&
+ async function readManagedRunFor<T>(scope:NonNullable<ReturnType<typeof selectedRecordScope>>,sourceId:string,generation:string,operation:ManagedRunReadOperation,ownsRead=()=>true){
+  const current=()=>ownsRead()&&mounted.current&&recordScopeRef.current?.key===scope.key&&recordServiceRef.current.scopeKey===scope.key&&
    recordServiceRef.current.phase==='ready'&&recordServiceRef.current.sourceId===sourceId&&recordServiceRef.current.generation===generation;
   if(!current())throw Error('managed_compute_service_changed');
   try{
@@ -1021,7 +1107,7 @@ export function App(){
    throw error;
   }
  }
- function replaceTask(run:Run){openSeq.current++;invalidateRefresh();setRuns(old=>[run,...old.filter(r=>r.id!==run.id)]);setSelected(run.id);setSection('task:'+run.id);}
+ function replaceTask(run:Run){openSeq.current++;clearOriginalRun();invalidateRefresh();setRuns(old=>[run,...old.filter(r=>r.id!==run.id)]);setSelected(run.id);sectionRef.current='task:'+run.id;setSection(sectionRef.current);}
  function openWorkflow(id:string){openSeq.current++;setSection('workflow:'+id);setSelected(null);}
  function rememberWorkspaceScroll(){
   const content=workspaceContent.current,previousSection=workspacePage.current;
@@ -1548,13 +1634,14 @@ export function App(){
   rememberCluster({profileId:profile.id,profileVersion:profile.version,name:profile.name},stage==='ssh-service-observe'?'ssh-service':'ssh-login');
   setLesson({destination:stage});
  }
- const entityMissing=section.startsWith('deployment:')?!agentTasks.some(t=>t.id===section.slice(11)):section.startsWith('agent-task:')?!agentTasks.some(k=>k.id===section.slice(11)):section.startsWith('plan:')?!plans.some(p=>p.id===section.slice(5)&&tasks.some(k=>k.id===p.taskId)):section.startsWith('workflow:')?!tasks.some(k=>k.id===section.slice(9)):section.startsWith('tool:')?!tools.some(k=>k.id===section.slice(5)):section.startsWith('task:')?false:section.startsWith('cluster-run:')?false:!(sections.some(s=>s[0]===section)||section==='editor');
+ const entityMissing=section==='roadmap-history-run'?false:section.startsWith('deployment:')?!agentTasks.some(t=>t.id===section.slice(11)):section.startsWith('agent-task:')?!agentTasks.some(k=>k.id===section.slice(11)):section.startsWith('plan:')?!plans.some(p=>p.id===section.slice(5)&&tasks.some(k=>k.id===p.taskId)):section.startsWith('workflow:')?!tasks.some(k=>k.id===section.slice(9)):section.startsWith('tool:')?!tools.some(k=>k.id===section.slice(5)):section.startsWith('task:')?false:section.startsWith('cluster-run:')?false:!(sections.some(s=>s[0]===section)||section==='editor');
  function jobConversationLink(location:Job['location'],id:string){
+  if(pinned?.record?.migration_origin)return null;
   const observed=recordObservations[location];
-  if(!observed.loaded||observed.sourceChanged)return null;
+  if(!observed.loaded||observed.sourceChanged||pinned&&observed.sourceId!==pinned.sourceId)return null;
   const run=(location==='cluster'?visibleClusterRuns:visibleRuns).find(row=>row.id===id)??{id};
   const conversation=boundJobConversation({location,run},agentTasks,conversations,observed.sourceId,managedPending?undefined:managed.runConversations);
-  return conversation?<Button data-testid="detail-origin-conversation" onClick={()=>void chooseConversation(conversation)}><MessageSquare size={15}/>{t('返回会话')} · {conversation.name}</Button>:null;
+  return conversation?<Button data-testid="detail-origin-conversation" onClick={()=>{if(currentRunAction())void chooseConversation(conversation);}}><MessageSquare size={15}/>{t('返回会话')} · {conversation.name}</Button>:null;
  }
  const retainedTask=agentTasks.find(task=>task.id===selectedConversationRef.current?.taskId);
  const selectedRecordsReady=!!selectedRecords&&recordService.phase==='ready'&&recordService.scopeKey===selectedRecords.key;
@@ -1564,25 +1651,99 @@ export function App(){
  const recordsExecutionAllowed=worker&&!disconnected&&(!selectedRecords||selectedRecords.workerFallback&&selectedRecordsReady&&recordService.sourceId===workerSourceId);
  const displayedServiceVersion=selectedRecords?recordService.serviceVersion||'unconfirmed':serviceVersion;
  const remoteServiceNewer=selectedRecordsReady&&recordService.release?.order==='remote_newer';
- const localRecordRetained=!!selectedRecords&&recordDetailReceipt?.id===section.slice(5)&&recordDetailReceipt.sourceId===recordService.sourceId&&
-  recordDetailReceipt.scopeKey===selectedRecords.key&&!recordObservations.local.sourceChanged;
- const runSourceReady=selectedRecords?canOpenRecord('local')&&(!recordObservations.local.stale||localRecordRetained):
-  worker&&!disconnected&&recordObservations.local.loaded&&!recordObservations.local.stale&&runSourceEpoch===workerHydrationEpoch.current;
- const openRunRecord=section.startsWith('task:')&&(runSourceReady||localRecordRetained)?visibleRuns.find(run=>run.id===section.slice(5)):undefined;
  function canOpenRecord(location:Job['location']){
   const observed=recordObservations[location];
   if(!recordsConnected||!observed.loaded||observed.sourceChanged)return false;
-  return selectedRecords?observed.sourceId===recordService.sourceId:observed.workerEpoch===workerHydrationEpoch.current;
+  return selectedRecords?observed.sourceId===recordService.sourceId:observed.workerEpoch===workerHydrationEpoch.current&&
+    (observed.sourceId??null)===verifiedExecutionSource.current;
  }
- const clusterSourceReady=canOpenRecord('cluster');
- const clusterSettingsSource=workerSourceId||verifiedExecutionSource.current||'';
- const clusterRecordSource=selectedRecords?recordObservations.cluster.sourceId:clusterSettingsSource;
- const clusterRecordRetained=!!clusterRecordSource&&recordObservations.cluster.loaded&&!recordObservations.cluster.sourceChanged&&
-  recordObservations.cluster.sourceId===clusterRecordSource&&clusterRecordSource===(selectedRecords?verifiedRecordSource.current:verifiedExecutionSource.current);
  const {sourceId:managedRecordSource,generation:managedRecordGeneration}=recordService;
  const readManagedRun:ManagedRunReader|undefined=selectedRecords&&scopedRecords&&managedRecordSource&&managedRecordGeneration?
-  operation=>readManagedRunFor(selectedRecords,managedRecordSource,managedRecordGeneration,operation):undefined;
- const statusKnown=canOpenRecord('local')&&clusterSourceReady&&!recordObservations.local.stale&&!recordObservations.cluster.stale;
+  operation=>{
+   const epoch=historyEpoch.current,navigation=openSeq.current;
+   return readManagedRunFor(selectedRecords,managedRecordSource,managedRecordGeneration,operation,
+    ()=>runAction.current()&&workspaceVisibleRef.current&&epoch===historyEpoch.current&&navigation===openSeq.current);
+  }:undefined;
+ const original=pinned?.task?workflowRunOrigin(retainedTask,selectedConversationRef.current,pinned.originalId,pinned.location):undefined;
+ const ownsPinned=!!pinned&&ownsOriginalRunView(pinned);
+ const pinnedTransport=!!pinned&&pinned.scopeKey===selectedRecords?.key&&
+  (selectedRecords?scopedRecords&&pinned.sourceId===managedRecordSource&&pinned.generation===managedRecordGeneration&&!recordService.sourceChanged:
+   pinned.sourceId===verifiedExecutionSource.current);
+ const pinnedRecord=ownsPinned&&pinnedTransport?pinned?.record:undefined;
+ const pinnedReady=!!pinnedRecord&&!!pinned&&(!selectedRecords||selectedRecordsReady)&&
+  (!!pinned.generation||worker&&!disconnected&&verifiedExecutionSource.current===pinned.sourceId);
+ const pinnedReadOnly=!!pinned&&(!pinnedReady||pinned.readOnly||!recordsExecutionAllowed||pinned.location==='local'&&recordObservations.local.stale);
+ const readyOriginalRun=useRef<OriginalRunView|undefined>(undefined);readyOriginalRun.current=pinnedReady?pinned:undefined;
+
+ const pinnedKey=pinned&&JSON.stringify([pinned.location,pinned.id,pinned.projectId,pinned.sourceId,pinned.scopeKey,pinned.generation,pinned.selection,pinned.owner,pinned.task?.stamp,pinned.navigation]);
+ const readPinnedRun:ManagedRunReader|undefined=pinned?.record?operation=>readOriginalRunRecord(pinned,operation):undefined;
+ const workspaceVisibleRef=useRef(false);
+ // ClusterRunPage scopes writable child revisions to the same expectedSourceId;
+ // this reader is for the original record and its read-only projections.
+ const localRecordRetained=!pinned&&!!selectedRecords&&recordDetailReceipt?.id===section.slice(5)&&recordDetailReceipt.sourceId===recordService.sourceId&&
+  recordDetailReceipt.scopeKey===selectedRecords.key&&recordDetailReceipt.generation===recordService.generation&&!recordObservations.local.sourceChanged;
+ const runSourceReady=pinned?pinnedReady:selectedRecords?canOpenRecord('local')&&(!recordObservations.local.stale||localRecordRetained):
+  worker&&!disconnected&&recordObservations.local.loaded&&!recordObservations.local.stale&&runSourceEpoch===workerHydrationEpoch.current;
+ const pinnedLocal=pinnedRecord&&!('kind' in pinnedRecord)?pinnedRecord:undefined;
+ const latestPinnedLocal=pinnedLocal&&pinned&&recordObservations.local.sourceId===pinned.sourceId&&visibleRuns.find(row=>matchingJob(row,pinned.id,'local',pinned.projectId)&&
+  row.directory===pinnedLocal.directory&&row.environment_id===pinnedLocal.environment_id&&archiveIdentity(row.migration_origin)===archiveIdentity(pinnedLocal.migration_origin));
+ const openRunRecord=section.startsWith('task:')?(pinned?latestPinnedLocal||pinnedLocal:
+  runSourceReady||localRecordRetained?visibleRuns.find(run=>run.id===section.slice(5)):undefined):undefined;
+ const localWorkflowSource=pinned?(pinnedReady?pinned.sourceId:undefined):localRecordRetained?recordDetailReceipt?.sourceId:recordObservations.local.sourceId;
+ const localWorkflowGeneration=pinned?pinned.generation:selectedRecords?managedRecordGeneration:undefined;
+ const localWorkflowOrigin=localWorkflowSource?{sourceId:localWorkflowSource,...localWorkflowGeneration?{generation:localWorkflowGeneration}:{}}:undefined;
+ const clusterSettingsSource=workerSourceId||verifiedExecutionSource.current||'';
+ const clusterRecordSource=pinned?.sourceId??(selectedRecords?recordObservations.cluster.sourceId:clusterSettingsSource);
+ const clusterSourceReady=pinned?pinnedReady:canOpenRecord('cluster');
+ const clusterRecordRetained=pinned?!!pinnedRecord:!!clusterRecordSource&&recordObservations.cluster.loaded&&!recordObservations.cluster.sourceChanged&&
+  recordObservations.cluster.sourceId===clusterRecordSource&&clusterRecordSource===(selectedRecords?verifiedRecordSource.current:verifiedExecutionSource.current);
+ // Opening the recovery view did not read a job. Recheck only when its own index
+ // can actually be read, and never try another service for this automatic step.
+ useEffect(()=>{
+  if(!pinned||!ownsPinned||!original||pinned.record||original.retired||!canOpenRecord(pinned.location)||
+     recordObservations[pinned.location].sourceId!==pinned.sourceId)return;
+  const index=pinned.location==='cluster'?visibleClusterRuns:visibleRuns;
+  if(!index.some(row=>matchingJob(row,pinned.id,pinned.location,pinned.projectId)&&!row.migration_origin))return;
+  void openWorkflowRun(pinned.originalId,pinned.location,retainedTask);
+ },[pinned,ownsPinned,original?.stamp,recordObservations,recordService.phase,managedRecordGeneration,worker,disconnected]);
+ function restoreOriginalRun(task:any,id:string,location:Job['location']){
+  const expected=workflowRunOrigin(task,selectedConversationRef.current,id,location),action=originalRunAction(),view=originalRunViewRef.current,scope=liveWorkflowHistoryScope.current,epoch=historyEpoch.current;
+  if(!expected||expected.retired)return;
+  return ()=>{
+   if(!action.current()||!workspaceVisibleRef.current||epoch!==historyEpoch.current||scope!==liveWorkflowHistoryScope.current||view!==originalRunViewRef.current||
+      (view&&readyOriginalRun.current===view)||workflowRunOrigin(liveAgentTasks.current.find(row=>row.id===expected.taskId),selectedConversationRef.current,id,location)?.stamp!==expected.stamp)return;
+   const {profileId,profileVersion}=expected.binding;
+   setWorkerNotice('请恢复此流程原有的 SSH 连接，登录后接入作业服务。');
+   // The recovery view does not prove that an existing login is the original service.
+   configureTerminalSsh({profileId,profileVersion,section:'service',requireConnectionChoice:true});
+  };
+ }
+ const runAction=originalRunAction(),runActionEpoch=historyEpoch.current,detailScope=workflowHistoryScope;
+ const pinnedViewIsCurrent=()=>pinned?ownsOriginalRunView(pinned):!originalRunViewRef.current;
+ const currentRunAction=()=>runAction.current()&&runActionEpoch===historyEpoch.current&&liveWorkflowHistoryScope.current===detailScope;
+ const workflowDetail=section.startsWith('task:')||section.startsWith('cluster-run:');
+ function openVisibleWorkflow(value:ToolWorkflowRunLookup){
+  if(!currentRunAction())return;
+  if(!workspaceVisibleRef.current||workflowDetail&&!pinnedViewIsCurrent())return;
+  if(workflowDetail&&pinned&&(readyOriginalRun.current!==pinned||pinned.record?.migration_origin||
+     value.origin.sourceId!==pinned.sourceId||value.origin.generation!==pinned.generation))return;
+  void openToolWorkflow(value);
+ }
+ function runRecordConnection(source:{runId:string}){
+  if(!currentRunAction()||!workspaceVisibleRef.current||recordScopeRef.current?.key!==selectedRecords?.key||!pinnedViewIsCurrent())return;
+  if(pinned&&(readyOriginalRun.current!==pinned||pinned.record?.migration_origin))return;
+  if(selectedRecords){
+   const live=recordServiceRef.current;
+   if(live.phase!=='ready'||live.generation!==managedRecordGeneration||live.sourceId!==clusterRecordSource)return;
+   if(managedRecordGeneration&&(pinned?pinnedReadOnly:!recordsExecutionAllowed)){reviewHostedRecordService(selectedRecords.reference);return;}
+  }
+  if(pinned?.task&&source.runId===pinned.id){openOriginalConnection({...source,taskId:pinned.task.taskId});return;}
+  const owner=selectedConversationRef.current;
+  const proof=!pinned&&workflowRunOrigin(liveAgentTasks.current.find(row=>row.id===owner?.taskId),owner,source.runId,'cluster');
+  const indexed=visibleClusterRuns.find(row=>row.id===source.runId);
+  openOriginalConnection(source,!proof||proof.sourceId!==clusterRecordSource||indexed?.project_id!==proof.projectId||!!indexed?.migration_origin);
+ }
+ const statusKnown=canOpenRecord('local')&&canOpenRecord('cluster')&&!recordObservations.local.stale&&!recordObservations.cluster.stale;
  const conversationWorkspace=section==='home'||section.startsWith('agent-task:')||section.startsWith('deployment:');
  const sidebarExpanded=sidebarVisible&&windowWidth>=1180;
  const availableWidth=windowWidth-(sidebarExpanded?sidebarWidth+7:compactRailWidth);
@@ -1595,7 +1756,7 @@ export function App(){
  const defaultPaneWidth=centerLayout?Math.round(availableWidth*.60):340;
  const displayAgentWidth=Math.min(paneMax,Math.max(260,savedPaneWidth||defaultPaneWidth));
  const agentPanelVisible=agentVisible&&(!singlePanel||primaryPanel==='agent');
- const workspacePanelVisible=!agentVisible||!singlePanel||primaryPanel==='workspace';
+ const workspacePanelVisible=!agentVisible||!singlePanel||primaryPanel==='workspace';workspaceVisibleRef.current=workspacePanelVisible;
  const terminalPanelVisible=bottomExpanded&&workspacePanelVisible;
  useEffect(()=>{if(terminalPanelVisible)setTerminalMounted(true);},[terminalPanelVisible]);
  const recordSurfaceVisible=workspacePanelVisible&&(section==='home'||section==='runs'||section.startsWith('task:')||
@@ -1880,72 +2041,181 @@ export function App(){
  const sidebarConversationIds=new Set(sidebarExpanded&&!deleting?shownConversations.filter(conversation=>
   conversation.pinned||!conversation.groupId||openChatGroups.has(conversation.groupId)).map(conversation=>conversation.id):[]);
  const assetWorkerScope=JSON.stringify([workerSourceId,workerHydrationEpoch.current]);
+ function originalRunAction(){
+  const selection=conversationSelectionSeq.current,owner=conversationRunOwner(selectedConversationRef.current),section=sectionRef.current;
+  return {selection,owner,current:()=>mounted.current&&conversationSelectionSeq.current===selection&&
+   conversationRunOwner(selectedConversationRef.current)===owner&&sectionRef.current===section};
+ }
+ function clearOriginalRun(){originalRunViewRef.current=undefined;setOriginalRunView(undefined);}
+ function ownsOriginalRunView(view:OriginalRunView){
+  return mounted.current&&originalRunViewRef.current===view&&sectionRef.current===runSection(view.id,view.location)&&
+   conversationSelectionSeq.current===view.selection&&conversationRunOwner(selectedConversationRef.current)===view.owner&&
+   (!view.task||workflowRunOrigin(liveAgentTasks.current.find(row=>row.id===view.task?.taskId),selectedConversationRef.current,view.originalId,view.location)?.stamp===view.task.stamp);
+ }
+ async function readOriginalRunRecord<T>(view:OriginalRunView,operation:ManagedRunReadOperation):Promise<T>{
+  const scope=recordScopeRef.current,epoch=workerHydrationEpoch.current,history=historyEpoch.current,navigation=openSeq.current;
+  const current=()=>readyOriginalRun.current===view&&ownsOriginalRunView(view)&&workspaceVisibleRef.current&&epoch===workerHydrationEpoch.current&&history===historyEpoch.current&&navigation===openSeq.current&&scope?.key===view.scopeKey&&scope?.key===recordScopeRef.current?.key&&
+   (!scope||recordServiceRef.current.phase==='ready'&&recordServiceRef.current.scopeKey===scope.key&&recordServiceRef.current.sourceId===view.sourceId&&recordServiceRef.current.generation===view.generation)&&
+    (!!view.generation||workerReady.current&&verifiedExecutionSource.current===view.sourceId);
+  const unavailable=()=>Error(t('无法核对原作业记录。'));
+  if(!current()||operation.kind!==view.location||operation.runId!==view.id||operation.originalSourceId)throw unavailable();
+  const registered=operation.operation==='registeredFile'||operation.operation==='registeredFiles';
+  if(registered&&(operation.projectId!==view.projectId||!(view.record&&'kind' in view.record)||operation.clusterId!==view.record.cluster_id))throw unavailable();
+  const route=operation.operation==='artifacts'?'collect':operation.operation==='inspect'?'status':registered?'result':operation.operation;
+  const args=registered?{project_id:operation.projectId,cluster_id:operation.clusterId,...operation.operation==='registeredFile'?{name:operation.name}:{list:true}}:
+   operation.operation==='file'?{name:operation.name}:operation.kind==='local'&&operation.operation==='log'?{offset:operation.offset}:{};
+  // The resolved alias and destination are now pinned; never look up the original ID unscoped.
+  const result=scope&&view.generation?await readManagedRunFor<T>(scope,view.sourceId,view.generation,operation,current):
+   await api<T>('POST','/api/'+(operation.kind==='local'?'run':'cluster')+'/'+route,{run_id:view.id,...args},undefined,view.sourceId).catch(async error=>{
+    if(view.record?.migration_origin||!current()||operation.operation!=='observation'||!/unknown route|not found|404|unsupported.*route/i.test(String(error)))throw error;
+    const rows=await api<ClusterRun[]>('GET','/api/cluster-runs',undefined,undefined,view.sourceId);
+    const row=Array.isArray(rows)&&rows.find(value=>matchingJob(value,view.id,view.location,view.projectId));if(!row)throw error;
+    return row as T;
+   });
+  if(!current())throw unavailable();
+  if(operation.operation==='status'||operation.operation==='inspect'||operation.operation==='observation'){
+   const run=result as Run|ClusterRun;
+   if(!matchingJob(run,view.id,view.location,view.projectId)||run.directory!==view.record?.directory||
+       archiveIdentity(run.migration_origin)!==archiveIdentity(view.record?.migration_origin))throw unavailable();
+  }
+  return result;
+ }
+ function showOriginalRun(value:Omit<OriginalRunView,'navigation'>){
+  const view={...value,navigation:openSeq.current},destination=runSection(view.id,view.location);
+  rememberWorkspaceScroll();originalRunViewRef.current=view;setOriginalRunView(view);
+  setPrimaryPanel('workspace');setSelected(null);sectionRef.current=destination;setSection(destination);
+ }
+ function showRecoveryRun(task:WorkflowRunOrigin,id:string,location:Job['location'],{selection,owner}:ReturnType<typeof originalRunAction>){
+  const view=originalRunViewRef.current;
+  // Reopening the same entry offline must not replace its last verified observation.
+  if(view?.record&&view.originalId===id&&view.location===location&&view.task?.stamp===task.stamp&&ownsOriginalRunView(view))return;
+  showOriginalRun({location,id,originalId:id,sourceId:task.sourceId,projectId:task.projectId,selection,owner,task,readOnly:true});
+ }
  async function openChatOriginalRun(id:string,ref?:import('../features/conversations/tool-activity.mjs').OriginalToolRun,verifiedSourceId?:string){
-  if(!ref){openWorkflowRun(id,'cluster',activeFlow);return;}
-  await openIndexedRun(id,ref.kind==='cluster-run'?'cluster':'local',verifiedSourceId??ref.sourceId,ref.projectId);
+  if(!currentRunAction())return;
+  if(!ref){await openWorkflowRun(id,'cluster',liveAgentTasks.current.find(task=>task.id===selectedConversationRef.current?.taskId),'chat.open-original-run');return;}
+  // Agent has reconciled the typed reference in its original conversation.
+  // Only the exact observed record may be opened, independently of task artifacts.
+  const sourceId=verifiedSourceId;
+  if(!knownSourceId(sourceId)||!knownSourceId(ref.sourceId)||!ref.projectId||!['run','cluster-run'].includes(ref.kind)||
+     id!==ref.runId&&!/^migrated-[a-f0-9]{64}$/.test(id)){
+   operationFailed('chat.open-original-run',Error(t('无法核对原作业记录。')));return;
+  }
+  await openIndexedRun(ref.runId,ref.kind==='cluster-run'?'cluster':'local',ref.sourceId,ref.projectId,'chat.open-original-run',undefined,{id,sourceId});
  }
- async function openIndexedRun(id:string,location:Job['location'],sourceId:string|undefined,projectId:string){
-  const epoch=workerHydrationEpoch.current,selection=conversationSelectionSeq.current;
+ async function openIndexedRun(id:string,location:Job['location'],sourceId:string,projectId:string,operation:OperationId|undefined,
+  task?:WorkflowRunOrigin,observed?:{id:string;sourceId:string}){
+  const action=originalRunAction(),ticket=++openSeq.current,epoch=workerHydrationEpoch.current,history=historyEpoch.current,scopeAtClick=liveWorkflowHistoryScope.current;
   const scope=recordScopeRef.current,service=recordServiceRef.current,activeSourceId=recordObservations[location].sourceId;
-  const current=()=>mounted.current&&epoch===workerHydrationEpoch.current&&selection===conversationSelectionSeq.current&&
-   scope?.key===recordScopeRef.current?.key&&(!scope||service.generation===recordServiceRef.current.generation&&
-    service.sourceId===recordServiceRef.current.sourceId&&service.phase===recordServiceRef.current.phase);
+  const current=()=>action.current()&&ticket===openSeq.current&&epoch===workerHydrationEpoch.current&&history===historyEpoch.current&&scopeAtClick===liveWorkflowHistoryScope.current&&
+   (!task||workflowRunOrigin(liveAgentTasks.current.find(row=>row.id===task.taskId),selectedConversationRef.current,id,location)?.stamp===task.stamp)&&
+   scope?.key===recordScopeRef.current?.key&&(scope?service.generation===recordServiceRef.current.generation&&
+    service.sourceId===recordServiceRef.current.sourceId&&service.phase===recordServiceRef.current.phase:
+     workerReady.current&&verifiedExecutionSource.current===activeSourceId);
+  const unavailable=()=>Error(t('请先连接此作业的原计算服务并刷新作业记录。'));
   try{
-   const unavailable=()=>Error(t('请先连接此作业的原计算服务并刷新作业记录。'));
-   if(!sourceId||!activeSourceId||!projectId||!canOpenRecord(location))throw unavailable();
-   if(scope&&service.generation){
-    if(service.phase!=='ready'||service.scopeKey!==scope.key||service.sourceId!==activeSourceId)throw unavailable();
-   }else{
-    const status=await readWorkerStatus();
-    if(!current())return;
-    if(status.status!=='connected'||status.sourceId!==activeSourceId)throw unavailable();
-   }
-   let recordId=id;
-   if(sourceId!==activeSourceId){
-    const request:ManagedRunReadOperation=location==='cluster'?{kind:'cluster',operation:'observation',runId:id,originalSourceId:sourceId}:
-     {kind:'local',operation:'status',runId:id,originalSourceId:sourceId};
-    const migrated=scope&&service.generation?await readManagedRunFor<Run|ClusterJob>(scope,activeSourceId,service.generation,request):
-     await api<Run|ClusterJob>('POST',location==='cluster'?'/api/cluster/observation':'/api/run/status',{run_id:id},undefined,sourceId);
-    if(!current())return;
-    if(migrated?.migration_origin?.run_id!==id||migrated.project_id!==projectId)throw unavailable();
-    recordId=migrated.id;
-   }
-   const record=allJobs.find(job=>job.location===location&&job.run.id===recordId&&job.run.project_id===projectId);
+   if(!knownSourceId(activeSourceId)||!canOpenRecord(location)||observed&&observed.sourceId!==activeSourceId)throw unavailable();
+   if(sectionRef.current==='editor'&&editorDirtyRef.current&&!await confirmReplace())return;
    if(!current())return;
-   if(!record)throw unavailable();
-   await openJob(record,'chat');
-  }catch(error){if(current())onRecordError(error,'chat.open-original-run');}
- }
- function openWorkflowRun(id:string,location:Job['location'],task:any){
-  if(task?.workerSourceId&&task.workerSourceId!==recordObservations[location].sourceId&&canOpenRecord(location)){
-   const projectId=task.deployment?.config?.projectId||task.deploymentDraft?.config?.projectId||task.projectId;
-   void openIndexedRun(id,location,task.workerSourceId,projectId);
-   return;
-  }
-  if(selectedRecords){
-   if(!selectedRecordsReady||!task||task.workerSourceId!==recordService.sourceId){go('runs');return;}
-   if(!recordsExecutionAllowed){
-    const record=allJobs.find(job=>job.location===location&&job.run.id===id);
-    if(record&&canOpenRecord(location))void openJob(record);else go('runs');
-    return;
+   const generation=scope?service.generation:undefined;
+   function recover(){
+    if(task)showRecoveryRun(task,id,location,action);
    }
+   async function observedForeground(){
+    const status=await readWorkerStatus();
+    if(!current())return false;
+    if(status.status!=='connected'&&task){recover();return false;}
+    if(status.status!=='connected'||status.sourceId!==activeSourceId||scope&&!matchesSelectedRecordService(status,scope))throw unavailable();
+    return true;
+   }
+   if(!generation&&!await observedForeground())return;
+   const read:ManagedRunReadOperation=location==='cluster'?{kind:'cluster',operation:'observation',runId:id}:
+    {kind:'local',operation:'status',runId:id};
+   const indexed=allJobs.find(job=>job.location===location&&job.run.id===(observed?.id??id))?.run;
+   const differentSource=sourceId!==activeSourceId;
+   // A typed independent receipt may verify a same-ID runtime replacement in Agent.
+   // A bare task artifact cannot do that: it needs a verified migration alias.
+   const exact=(!differentSource||observed?.id===id)&&indexed&&matchingJob(indexed,id,location,projectId)&&!indexed.migration_origin;
+   if((!differentSource||observed?.id===id)&&!exact){
+    if(task&&!indexed){recover();return;}
+    throw unavailable();
+   }
+   // Do not send an original-ID lookup to a different worker just because it has
+   // a job with that ID. The destination must advertise an archive candidate,
+   // and the read below still has to resolve it from the original source.
+   const archiveCandidates=exact?[]:allJobs.filter(job=>job.location===location&&matchingJob(job.run,job.run.id,location,projectId)&&archiveOf(job.run,id,location)&&
+      (!observed||job.run.id===observed.id)&&(!task||sameArchiveSource(job.run,task)));
+   if(!exact&&!archiveCandidates.length){
+     if(task&&!indexed){recover();return;}
+     throw unavailable();
+    }
+   const expectedSource=exact?activeSourceId:sourceId;
+   const endpoint=location==='cluster'?'/api/cluster/observation':'/api/run/status';
+   // Let ClusterRunPage report authentication/update recovery on its own first read.
+   const record=exact&&location==='cluster'&&indexed?indexed:scope&&generation?
+    await readManagedRunFor<Run|ClusterRun>(scope,activeSourceId,generation,{...read,...expectedSource!==activeSourceId?{originalSourceId:sourceId}:{}},current):
+    await api<Run|ClusterRun>('POST',endpoint,{run_id:id},undefined,expectedSource);
+   if(!current()||!generation&&!(exact&&location==='cluster')&&!await observedForeground())return;
+   const migrated=!exact&&archiveOf(record,id,location);
+   if(!matchingJob(record,migrated?record.id:id,location,projectId)||(!exact?!migrated:!!record.migration_origin)||
+      exact&&location==='local'&&record.directory!==indexed?.directory||observed&&record.id!==observed.id)throw unavailable();
+   if(migrated&&!archiveCandidates.some(job=>matchingJob(job.run,record.id,location,projectId)&&
+      archiveIdentity(job.run.migration_origin)===archiveIdentity(record.migration_origin)))throw unavailable();
+   showOriginalRun({location,id:record.id,originalId:id,projectId,sourceId:activeSourceId,selection:action.selection,owner:action.owner,
+    task,record,scopeKey:scope?.key,generation,readOnly:!!migrated||differentSource||task?.retired===true});
+  }catch{if(current())onRecordError(unavailable(),operation);}
+ }
+ async function openWorkflowRun(id:string,location:Job['location'],task:any,operation?:OperationId){
+  const owner=selectedConversationRef.current,original=workflowRunOrigin(task,owner,id,location);
+  if(!original){onRecordError(Error(t('此作业记录的原服务尚待核对；不会改用当前连接。')),operation);return;}
+  if(canOpenRecord(location)&&knownSourceId(recordObservations[location].sourceId)&&
+     (!original.retired||recordObservations[location].sourceId!==original.sourceId)){
+   await openIndexedRun(id,location,original.sourceId,original.projectId,operation,original);return;
   }
-  if(location==='cluster')go('cluster-run:'+id);else void openTask(id);
+  const action=originalRunAction(),ticket=++openSeq.current,epoch=historyEpoch.current,scope=liveWorkflowHistoryScope.current;
+  if(sectionRef.current==='editor'&&editorDirtyRef.current&&!await confirmReplace())return;
+  if(!action.current()||openSeq.current!==ticket||epoch!==historyEpoch.current||liveWorkflowHistoryScope.current!==scope||
+     workflowRunOrigin(liveAgentTasks.current.find(row=>row.id===original.taskId),selectedConversationRef.current,id,location)?.stamp!==original.stamp)return;
+  showRecoveryRun(original,id,location,action);
  }
  const recordOperations={
   records:{local:'run.open-local-record',cluster:'run.open-cluster-record'},
-  chat:{local:'chat.open-original-run',cluster:'chat.open-original-run'},
   commands:{local:'run.command-local-record',cluster:'run.command-cluster-record'}
  } satisfies Record<string,Record<Job['location'],OperationId>>;
  async function openJob(job:Job,origin?:keyof typeof recordOperations){
+  if(!currentRunAction())return;
   const operation=origin?recordOperations[origin][job.location]:undefined;
   const scope=recordScopeRef.current,observation=recordObservations[job.location],{sourceId,generation}=recordServiceRef.current;
-  if(scope?.key!==selectedRecords?.key||!canOpenRecord(job.location))return;
-  if(scope){const current=()=>mounted.current&&recordScopeRef.current?.key===scope.key&&recordServiceRef.current.phase==='ready'&&recordServiceRef.current.sourceId===sourceId&&recordServiceRef.current.generation===generation;if(!current()||observation.sourceChanged||observation.sourceId!==sourceId)return;if(job.location==='cluster'&&!generation){
-   const ticket={id:job.run.id,sequence:++openSeq.current};openingRunRef.current=ticket;setOpeningRun(ticket);
-   try{if(!await verifyRecordSource(scope,sourceId,()=>current()&&ticket.sequence===openSeq.current))return;}catch(error){if(current()&&ticket.sequence===openSeq.current)onRecordError(error,operation);return;}finally{if(openingRunRef.current===ticket){openingRunRef.current=null;if(mounted.current)setOpeningRun(null);}}
-  }}
-  if(job.location==='cluster'){setPrimaryPanel('workspace');setSelected(null);setSection('cluster-run:'+job.run.id);}else void openTask(job.run.id,operation);
+  const action=originalRunAction(),epoch=workerHydrationEpoch.current,history=historyEpoch.current,sequence=++openSeq.current;
+  const current=()=>action.current()&&sequence===openSeq.current&&history===historyEpoch.current&&epoch===workerHydrationEpoch.current&&
+   scope?.key===recordScopeRef.current?.key&&(!scope||recordServiceRef.current.phase==='ready'&&recordServiceRef.current.sourceId===sourceId&&recordServiceRef.current.generation===generation);
+  if(scope?.key!==selectedRecords?.key||!canOpenRecord(job.location)||!current())return;
+  if(scope&&(observation.sourceChanged||observation.sourceId!==sourceId))return;
+  if(scope&&job.location==='cluster'&&!generation){
+   const ticket={id:job.run.id,sequence};openingRunRef.current=ticket;setOpeningRun(ticket);
+   try{if(!await verifyRecordSource(scope,sourceId,current))return;}catch(error){if(current())onRecordError(error,operation);return;}finally{if(openingRunRef.current===ticket){openingRunRef.current=null;if(mounted.current)setOpeningRun(null);}}
+  }
+  if(!current())return;
+  if(sectionRef.current==='editor'&&editorDirtyRef.current&&!await confirmReplace())return;
+  if(!current())return;
+  if(job.run.migration_origin){
+    const archivedSource=observation.sourceId;
+    if(!knownSourceId(archivedSource)||!archiveOf(job.run,job.run.migration_origin.run_id,job.location)||
+       !matchingJob(job.run,job.run.id,job.location,job.run.project_id))return;
+    showOriginalRun({location:job.location,id:job.run.id,originalId:job.run.migration_origin.run_id,sourceId:archivedSource,
+     projectId:job.run.project_id,selection:action.selection,owner:action.owner,scopeKey:scope?.key,generation:scope?generation:undefined,record:job.run,readOnly:true});
+    return;
+   }
+   if(job.location==='cluster'){
+   const owner=selectedConversationRef.current;
+   const task=workflowRunOrigin(liveAgentTasks.current.find(row=>row.id===owner?.taskId),owner,job.run.id,'cluster');
+   if(task&&task.sourceId===observation.sourceId&&matchingJob(job.run,job.run.id,'cluster',task.projectId)){
+    showOriginalRun({location:'cluster',id:job.run.id,originalId:job.run.id,sourceId:task.sourceId,projectId:task.projectId,task,
+     selection:action.selection,owner:action.owner,scopeKey:scope?.key,generation:scope?generation:undefined,record:job.run,readOnly:task.retired});
+    return;
+   }
+   clearOriginalRun();rememberWorkspaceScroll();setPrimaryPanel('workspace');setSelected(null);sectionRef.current=runSection(job.run.id,'cluster');setSection(sectionRef.current);
+  }else void openTask(job.run.id,operation);
  }
  const layoutMenu=useRef<HTMLDetailsElement>(null),expandAgent=useRef<HTMLButtonElement>(null);
  const panelFocus=useRef<Partial<Record<'workspace'|'agent',{scope:string;element:HTMLElement}>>>({});
@@ -2144,16 +2414,19 @@ export function App(){
       <p>{tr(remoteServiceNewer?'当前服务可以继续读取记录。需要新版功能时，请更新本地桌面。':selectedRecords?displayedServiceVersion==='different'?'当前服务可继续使用已有工具和提交获准的任务。选择「更新作业服务」可核对原连接和升级对任务追踪的影响。':'当前服务已响应，实现版本尚未核对；可查看记录，工具与任务操作使用实际可用接口及会话权限。请在当前连接设置中核对作业服务。':'历史记录可继续读取。需要更新时，请从“原 SSH 连接的作业服务设置”核对原服务及更新计划。兼容更新会接管已有作业，格式不兼容时请等任务完成后再更新。')}</p>
      </Disclosure>}
      <div hidden={section!=='runs'}><ViewBoundary onHome={()=>go('home')}><JobsPage managed={managed} managedPending={managedPending} managedScheduleRefreshFailed={managed.scheduleRefreshFailed} focusSchedule={focusSchedule} local={visibleRuns} cluster={visibleClusterRuns} observations={recordObservations} tasks={agentTasks} conversations={conversations} worker={recordsConnected} servicePhase={selectedRecords?(scopedRecords?recordService.phase:'checking'):undefined} serviceSourceChanged={scopedRecords&&recordService.sourceChanged} recordDiagnostic={recordDiagnostic} serviceSelection={{services:recordPickerChoices,connectionId:hostedRecordService?.connectionId||hostedRecords?.connectionId||'',onSelect:chooseRecordService,onUse:hostedRecordsReady&&selectedRecords&&(!flowWorker||flowWorker.kind==='ssh'&&flowWorker.profileId===selectedRecords.reference.profileId&&flowWorker.profileVersion===selectedRecords.reference.profileVersion)?()=>void usePublishedWorkflow(selectedRecords.reference).catch(onError):undefined}} readOnly={!!selectedRecords&&!recordsExecutionAllowed} canRefresh={selectedRecords?recordService.phase!=='checking':worker} canOpen={canOpenRecord} busy={false} onRefresh={()=>void refreshSelectedRecords(true)} onOpen={job=>void openJob(job,'records')} onConversation={conversation=>void chooseConversation(conversation)}/></ViewBoundary></div>
-    <div hidden={!retainedTask||section!=='agent-task:'+retainedTask.id}>{retainedTask&&<ViewBoundary key={retainedTask.id} onHome={()=>go('home')}><AgentTaskPage runSourceScope={runDraftScope} projectSource={isSshResource(computeResource)?JSON.stringify([computeResource?.connectionId,computeResource?.selectionId,computeResource?.capabilities?.service.workflowReady,workerSourceId]):undefined} onProjectRecovered={()=>{void observeWorker(selectedConversationRef.current?.taskId,true);}} viewActive={workspacePanelVisible&&section==='agent-task:'+retainedTask.id} onOpenWorkflow={id=>void openToolWorkflow(id)} toolWorkflowFocus={toolWorkflowFocus} onBindDraft={connectAndBindDraft} onDeploy={openDeployment} roadmapReturnFocus={roadmapSetup?.section===section?roadmapSetup.focus:undefined} navigationBusy={false} key={retainedTask.id} worker={worker&&!disconnected} onReconnect={connectWorker} task={retainedTask} environments={environments} theme={settings.theme} onError={onError} onRun={id=>openWorkflowRun(id,'local',retainedTask)} onCluster={id=>openWorkflowRun(id,'cluster',retainedTask)} onSetup={id=>void openClusterDraft(id)} onAgent={text=>askAgent(text,retainedTask.id)} onReview={task=>void reviewWorkflow(task)} onReplace={replaceTask} onRefresh={()=>refresh()} customCvInvoke={customCvInvoke} customProvider={agentProvider} onCustomDiscussion={request=>void discussCustomCv(request)} importAsset={importCompositionAsset} onMissingTool={openMissingResourceTool} onMissingToolQuestion={askAboutMissingWorkflowTool} toolSetupRevision={toolSetupRevision}/></ViewBoundary>}</div><ViewBoundary key={section} onHome={()=>go('home')}>
+    <div hidden={!retainedTask||section!=='agent-task:'+retainedTask.id}>{retainedTask&&<ViewBoundary key={retainedTask.id} onHome={()=>go('home')}><AgentTaskPage runSourceScope={runDraftScope} projectSource={isSshResource(computeResource)?JSON.stringify([computeResource?.connectionId,computeResource?.selectionId,computeResource?.capabilities?.service.workflowReady,workerSourceId]):undefined} onProjectRecovered={()=>{void observeWorker(selectedConversationRef.current?.taskId,true);}} viewActive={workspacePanelVisible&&section==='agent-task:'+retainedTask.id} onOpenWorkflow={openVisibleWorkflow} onRoadmapRun={value=>{if(currentRunAction())void openRoadmapHistoryRun(value);}} historyScope={workflowHistoryScope} toolWorkflowFocus={selectedConversationRef.current?.taskId===toolWorkflowFocus?.task_id?toolWorkflowFocus:undefined} onBindDraft={connectAndBindDraft} onDeploy={openDeployment} roadmapReturnFocus={roadmapSetup?.section===section?roadmapSetup.focus:undefined} navigationBusy={false} key={retainedTask.id} worker={worker&&!disconnected} onReconnect={connectWorker} task={retainedTask} environments={environments} theme={settings.theme} onError={onError} onRun={id=>{if(currentRunAction()&&sectionRef.current==='agent-task:'+retainedTask.id)void openWorkflowRun(id,'local',retainedTask);}} onCluster={id=>{if(currentRunAction()&&sectionRef.current==='agent-task:'+retainedTask.id)void openWorkflowRun(id,'cluster',retainedTask);}} onSetup={id=>void openClusterDraft(id)} onAgent={text=>askAgent(text,retainedTask.id)} onReview={task=>void reviewWorkflow(task)} onReplace={replaceTask} onRefresh={()=>refresh()} customCvInvoke={customCvInvoke} customProvider={agentProvider} onCustomDiscussion={request=>void discussCustomCv(request)} importAsset={importCompositionAsset} onMissingTool={openMissingResourceTool} onMissingToolQuestion={askAboutMissingWorkflowTool} toolSetupRevision={toolSetupRevision}/></ViewBoundary>}</div><ViewBoundary key={section} onHome={()=>go('home')}>
      {section==='deployment'&&<div className="page"><div className="page-heading"><div><h1>{tr('部署与执行')}</h1></div></div><div className="task-cards">{agentTasks.filter(t=>t.workflowVersion===2).map(task=><button data-control="row" key={task.id} className="card" onClick={()=>void openDeployment(task.id)}><strong>{task.name}</strong><p>{tr(task.review?.status==='ready'?'科学参数已复核':'等待科学参数复核')}</p></button>)}</div></div>}
-     {section.startsWith('deployment:')&&agentTasks.find(t=>t.id===section.slice(11))&&<DeploymentPanel onSavedReturn={roadmapSetup?.section===section?returnToRoadmap:undefined} onRepair={request=>void openWorkflowDiscussion(request)} onOpenConnections={openOriginalConnection} onQueueSettings={openQueueSettings} key={section} task={agentTasks.find(t=>t.id===section.slice(11))} worker={worker&&!disconnected} restoring={workerRestoring} onAutomaticRestore={()=>observeWorker(section.slice(11))} environments={environments} onTask={id=>setSection('agent-task:'+id)} onRun={(id,kind)=>openWorkflowRun(id,kind==='cluster-run'?'cluster':'local',agentTasks.find(task=>task.id===section.slice(11)))} onError={onError} onRefresh={()=>refresh()} onReconnect={()=>connectWorker(section.slice(11))} onReviewWorkerUpdate={()=>reviewOriginalWorkerUpdate(section.slice(11))}/>}
-     {section.startsWith('agent-task:')&&section!=='agent-task:'+retainedTask?.id&&agentTasks.find(t=>t.id===section.slice(11))&&<AgentTaskPage runSourceScope={runDraftScope} projectSource={isSshResource(computeResource)?JSON.stringify([computeResource?.connectionId,computeResource?.selectionId,computeResource?.capabilities?.service.workflowReady,workerSourceId]):undefined} onProjectRecovered={()=>{void observeWorker(selectedConversationRef.current?.taskId,true);}} viewActive={workspacePanelVisible} onOpenWorkflow={id=>void openToolWorkflow(id)} toolWorkflowFocus={toolWorkflowFocus} onBindDraft={connectAndBindDraft} onDeploy={openDeployment} roadmapReturnFocus={roadmapSetup?.section===section?roadmapSetup.focus:undefined} navigationBusy={false} key={section} worker={worker&&!disconnected} onReconnect={connectWorker} task={agentTasks.find(t=>t.id===section.slice(11))} environments={environments} theme={settings.theme} onError={onError} onRun={id=>openWorkflowRun(id,'local',agentTasks.find(task=>task.id===section.slice(11)))} onCluster={id=>openWorkflowRun(id,'cluster',agentTasks.find(task=>task.id===section.slice(11)))} onSetup={id=>void openClusterDraft(id)} onAgent={text=>askAgent(text,section.slice(11))} onReview={task=>void reviewWorkflow(task)} onReplace={replaceTask} onRefresh={()=>refresh()} customCvInvoke={customCvInvoke} customProvider={agentProvider} onCustomDiscussion={request=>void discussCustomCv(request)} importAsset={importCompositionAsset} onMissingTool={openMissingResourceTool} onMissingToolQuestion={askAboutMissingWorkflowTool} toolSetupRevision={toolSetupRevision}/>}
+     {section.startsWith('deployment:')&&agentTasks.find(t=>t.id===section.slice(11))&&<DeploymentPanel onSavedReturn={roadmapSetup?.section===section?returnToRoadmap:undefined} onRepair={request=>void openWorkflowDiscussion(request)} onOpenConnections={source=>{if(currentRunAction())openOriginalConnection(source);}} onQueueSettings={openQueueSettings} key={section} task={agentTasks.find(t=>t.id===section.slice(11))} worker={worker&&!disconnected} restoring={workerRestoring} onAutomaticRestore={()=>observeWorker(section.slice(11))} environments={environments} onTask={id=>setSection('agent-task:'+id)} onRun={(id,kind)=>{if(currentRunAction())void openWorkflowRun(id,kind==='cluster-run'?'cluster':'local',liveAgentTasks.current.find(task=>task.id===section.slice(11)));}} onError={onError} onRefresh={()=>refresh()} onReconnect={()=>connectWorker(section.slice(11))} onReviewWorkerUpdate={()=>reviewOriginalWorkerUpdate(section.slice(11))}/>}
+     {section.startsWith('agent-task:')&&section!=='agent-task:'+retainedTask?.id&&agentTasks.find(t=>t.id===section.slice(11))&&<AgentTaskPage runSourceScope={runDraftScope} projectSource={isSshResource(computeResource)?JSON.stringify([computeResource?.connectionId,computeResource?.selectionId,computeResource?.capabilities?.service.workflowReady,workerSourceId]):undefined} onProjectRecovered={()=>{void observeWorker(selectedConversationRef.current?.taskId,true);}} viewActive={workspacePanelVisible} onOpenWorkflow={openVisibleWorkflow} onRoadmapRun={value=>{if(currentRunAction())void openRoadmapHistoryRun(value);}} historyScope={workflowHistoryScope} toolWorkflowFocus={selectedConversationRef.current?.taskId===toolWorkflowFocus?.task_id?toolWorkflowFocus:undefined} onBindDraft={connectAndBindDraft} onDeploy={openDeployment} roadmapReturnFocus={roadmapSetup?.section===section?roadmapSetup.focus:undefined} navigationBusy={false} key={section} worker={worker&&!disconnected} onReconnect={connectWorker} task={agentTasks.find(t=>t.id===section.slice(11))} environments={environments} theme={settings.theme} onError={onError} onRun={id=>{if(currentRunAction())void openWorkflowRun(id,'local',liveAgentTasks.current.find(task=>task.id===section.slice(11)));}} onCluster={id=>{if(currentRunAction())void openWorkflowRun(id,'cluster',liveAgentTasks.current.find(task=>task.id===section.slice(11)));}} onSetup={id=>void openClusterDraft(id)} onAgent={text=>askAgent(text,section.slice(11))} onReview={task=>void reviewWorkflow(task)} onReplace={replaceTask} onRefresh={()=>refresh()} customCvInvoke={customCvInvoke} customProvider={agentProvider} onCustomDiscussion={request=>void discussCustomCv(request)} importAsset={importCompositionAsset} onMissingTool={openMissingResourceTool} onMissingToolQuestion={askAboutMissingWorkflowTool} toolSetupRevision={toolSetupRevision}/>}
      {section.startsWith('cluster-run:')&&<>
       {!clusterSourceReady&&(()=>{
-        const original=runSourceTask(section.slice(12)),unavailable=unavailableDesktopTaskSource(original);
-        return <div className="page"><div className="connect-banner"><Server size={24}/><strong>{tr(unavailable?'计算连接暂不可用':'连接作业服务')}</strong>{unavailable?<p>{tr(desktopTaskSourceNotice(unavailable))}</p>:original?<button className="button" onClick={()=>void connectWorker(original.id)}>{tr('恢复原作业服务')}</button>:<p>{tr('请先明确连接保存此作业的原服务；不会改用当前聊天或默认来源。')}</p>}</div></div>;
+        const original=pinned?(ownsPinned&&pinned.task?retainedTask:null):runSourceTask(section.slice(12)),unavailable=unavailableDesktopTaskSource(original);
+         const restore=original&&restoreOriginalRun(original,pinned?.originalId??section.slice(12),'cluster');
+        return <div className="page"><div className="connect-banner"><Server size={24}/><strong>{tr(unavailable?'计算连接暂不可用':'连接作业服务')}</strong>{unavailable?<p>{tr(desktopTaskSourceNotice(unavailable))}</p>:restore?<button className="button" onClick={restore}>{tr('恢复原作业服务')}</button>:<p>{tr('请先明确连接保存此作业的原服务；不会改用当前聊天或默认来源。')}</p>}</div></div>;
        })()}
-      {(clusterSourceReady||clusterRecordRetained)&&<ClusterRunPage conversationLink={id=>jobConversationLink('cluster',id)} readOnly={!recordsExecutionAllowed} readRun={readManagedRun} onOpenConnections={readManagedRun&&!recordsExecutionAllowed&&selectedRecords?()=>{if(recordScopeRef.current?.key===selectedRecords.key&&recordServiceRef.current.generation===managedRecordGeneration)reviewHostedRecordService(selectedRecords.reference);}:openOriginalConnection} key={JSON.stringify([selectedRecords?.key,clusterRecordSource,recordService.generation,section])} id={section.slice(12)} sourceId={clusterRecordSource} workerGeneration={workerHydrationEpoch.current} connected={clusterSourceReady} visible={workspacePanelVisible} onError={onError} onAgent={askAgent}/>}
+      {(clusterSourceReady||clusterRecordRetained)&&<ClusterRunPage onOpenWorkflow={pinned?.record?.migration_origin?undefined:openVisibleWorkflow} historyGeneration={pinned?pinned.generation:managedRecordGeneration}
+        conversationLink={pinned&&!pinnedReady?undefined:id=>jobConversationLink('cluster',id)} readOnly={pinned?pinnedReadOnly:!recordsExecutionAllowed} readRun={pinned?readPinnedRun:readManagedRun}
+        onOpenConnections={clusterSourceReady&&!pinned?.record?.migration_origin?runRecordConnection:undefined} key={pinnedKey??JSON.stringify([selectedRecords?.key,clusterRecordSource,recordService.generation,section])} id={section.slice(12)} sourceId={clusterRecordSource} workerGeneration={workerHydrationEpoch.current} connected={clusterSourceReady} visible={workspacePanelVisible} onError={onError} onAgent={askAgent}/>}
      </>}
 
      {section.startsWith('workflow:')&&tasks.some(k=>k.id===section.slice(9))&&<WorkflowPage key={section} taskId={section.slice(9)} onSaved={(plan,options)=>{setPlans(old=>[plan,...old.filter(p=>p.id!==plan.id)]);if(options.navigate)setSection(current=>current==='workflow:'+plan.taskId?'plan:'+plan.id:current);}} onAgent={askAgent} onTool={id=>setSection('tool:'+id)} onError={onError}/>}
@@ -2161,11 +2434,18 @@ export function App(){
      {section==='relations'&&<div className="page"><div className="page-heading"><div><h1>{t('工具关系图')}</h1></div></div><Relations onTask={openWorkflow} onTool={id=>setSection('tool:'+id)}/></div>}
      {section.startsWith('tool:')&&tools.some(k=>k.id===section.slice(5))&&<ToolPage id={section.slice(5)} pinned={pinnedToolIds.includes(section.slice(5))} onTogglePin={togglePinnedTool} onTask={openWorkflow} onNavigate={id=>void go(id)} onPrepare={openToolDraft} prepareUnavailable={nativeDraftUnavailable}/>}
 
-     {openRunRecord&&(selectedRecords&&!recordsExecutionAllowed
-      ?<RunDetail conversationLink={id=>jobConversationLink('local',id)} sourceScope={JSON.stringify(['worker-source',recordService.sourceId,recordService.generation])} readOnly readRun={readManagedRun} connected={runSourceReady} viewActive={workspacePanelVisible} key={JSON.stringify([selectedRecords.key,recordService.sourceId,recordService.generation,section])} run={openRunRecord} onRefresh={()=>refreshSelectedRecords()} onError={onError}/>
-      :<RunReview conversationLink={id=>jobConversationLink('local',id)} viewActive={workspacePanelVisible} draftScope={runDraftScope} legacyDraftScopes={workerSourceId?[legacyRunDraftScope]:[]} onOpenWorkflow={id=>void openToolWorkflow(id)} connected={worker&&!disconnected} key={section} run={openRunRecord} environments={environments} onRefresh={()=>selectedRecords?refreshSelectedRecords():refresh()} onError={onError} onReplace={replaceTask} theme={settings.theme}/>)}
+     {openRunRecord&&(pinnedReadOnly||selectedRecords&&!recordsExecutionAllowed
+      ?<RunDetail conversationLink={runSourceReady?id=>jobConversationLink('local',id):undefined} sourceScope={pinned?JSON.stringify(['worker-source',pinned.sourceId]):JSON.stringify(['worker-source',managedRecordSource,managedRecordGeneration])} readOnly readRun={pinned?readPinnedRun:readManagedRun} connected={runSourceReady} viewActive={workspacePanelVisible} key={pinnedKey??JSON.stringify([selectedRecords?.key,managedRecordSource,managedRecordGeneration,section])} run={openRunRecord} onOpenWorkflow={openVisibleWorkflow} workflowOrigin={localWorkflowOrigin} onRefresh={()=>refreshSelectedRecords()} onError={onError}/>
+      :<RunReview conversationLink={id=>jobConversationLink('local',id)} viewActive={workspacePanelVisible} draftScope={pinned?JSON.stringify(['worker-source',pinned.sourceId]):runDraftScope} legacyDraftScopes={workerSourceId?[legacyRunDraftScope]:[]} onOpenWorkflow={openVisibleWorkflow} workflowOrigin={localWorkflowOrigin} connected={worker&&!disconnected} key={pinnedKey??section} run={openRunRecord} environments={environments} onRefresh={()=>selectedRecords?refreshSelectedRecords():refresh()} onError={onError} onReplace={run=>{if(currentRunAction()&&pinnedViewIsCurrent())replaceTask(run);}} theme={settings.theme}/>)}
 
-     {section==='home'&&<div className="home-page">
+     {section==='roadmap-history-run'&&(roadmapRun&&roadmapRun.scope===workflowHistoryScope&&roadmapRun.selection===conversationSelectionSeq.current&&selectedConversationRef.current?.taskId===roadmapRun.request.taskId?(()=>{
+       const {record,request}=roadmapRun,{origin}=request,binding=record.studio_workflow_binding;
+       return <section className="page" data-testid="original-roadmap-run"><header className="page-heading"><div><h1>{record.name}</h1><p>{record.engine} · {record.id} · {record.status}</p></div>
+        {binding&&<Button data-testid="open-tool-workflow-step" onClick={()=>{if(currentRunAction()&&liveWorkflowHistoryScope.current===roadmapRun.scope&&roadmapRun.selection===conversationSelectionSeq.current&&sectionRef.current==='roadmap-history-run')void openToolWorkflow({run_id:record.id,kind:origin.kind,origin:{sourceId:origin.sourceId,...(origin.generation?{generation:origin.generation}:{})},binding});}}>{t('返回计算流程')}</Button>}
+       </header>{'kind' in record&&record.job_id&&<p>{t('作业编号')} · {record.job_id}</p>}<p>{t('原作业回执（只读）')} · <code>{record.directory}</code></p></section>;
+      })():<EmptyState title={t('无法核对原作业记录。')} body={t('请返回原会话，在执行记录中重新核对。')}/>)}
+
+      {section==='home'&&<div className="home-page">
       <div className="page-heading"><h1>{tr('计算工作区')}</h1></div>
       {retainedTask&&<section className="continue-work">
        <h2>{t('继续工作')}</h2>
@@ -2262,10 +2542,15 @@ export function App(){
      </div>}
      {section==='environments'&&<ComputeEnvironments worker={worker&&!disconnected} workerGeneration={workerHydrationEpoch.current} environments={environments} onRefresh={()=>refresh()} onConnect={openComputeResources} onManual={newEnvironment} onAgent={text=>askAgent(text,undefined,setupGuidance('environment.probe',t('计算环境探测')))} onCluster={openComputeResources} onError={onError}/>}
      {section==='compute-resources'&&<ComputeResourceConsole onConnections={openComputeResources} onConnectSsh={connectConsoleSsh} onOpenTerminal={openConsoleTerminal} onOpenConversation={channel=>void openConsoleConversation(channel)} onWorkspace={openConsoleWorkspace} onUseForWorkflow={resource=>usePublishedWorkflow({connectionId:resource.connectionId!,profileId:resource.profileId,profileVersion:resource.profileVersion})} onTools={openResourceTools} onGuide={openResourceGuide} onConfigure={(resource,section)=>configureTerminalSsh({profileId:resource.profileId,profileVersion:resource.profileVersion,section},resource.connectionId||undefined)}/>}
-     {section==='ssh'&&<ClusterPage conversationId={selectedConversationId||undefined} onOpenConversation={()=>selectPanel('agent')} clusterProfileSchema={clusterProfileSchema} key={clusterSettingsSource||workerHydrationEpoch.current} sourceId={clusterSettingsSource} workerGeneration={workerHydrationEpoch.current} visible={workspacePanelVisible} selectedClusterId={clusterLocation?.clusterId} focusSection={clusterLocation?.focusSection} serviceVersion={serviceVersion} onAuthenticate={openSshGuide} onConnectCompute={connectWorker} onReviewWorkerUpdate={reviewOriginalWorkerUpdate} worker={worker&&!disconnected} project={project} settings={settings} draft={clusterDraft} onQueueTest={text=>{const chat=selectedConversationRef.current;openAgentDraft({text,provider:chat?.provider??agentProvider,threadId:chat?.threadId??null});}} onError={onError} onRefresh={()=>void refresh()} onAgent={askAgent} onRun={id=>setSection('cluster-run:'+id)} onTerminal={startClusterTerminal}/>}
+     {section==='ssh'&&<ClusterPage conversationId={selectedConversationId||undefined} onOpenConversation={()=>selectPanel('agent')} clusterProfileSchema={clusterProfileSchema} key={clusterSettingsSource||workerHydrationEpoch.current} sourceId={clusterSettingsSource} workerGeneration={workerHydrationEpoch.current} visible={workspacePanelVisible} selectedClusterId={clusterLocation?.clusterId} focusSection={clusterLocation?.focusSection} serviceVersion={serviceVersion} onAuthenticate={openSshGuide} onConnectCompute={connectWorker} onReviewWorkerUpdate={reviewOriginalWorkerUpdate} worker={worker&&!disconnected} project={project} settings={settings} draft={clusterDraft} onQueueTest={text=>{const chat=selectedConversationRef.current;openAgentDraft({text,provider:chat?.provider??agentProvider,threadId:chat?.threadId??null});}} onError={onError} onRefresh={()=>void refresh()} onAgent={askAgent} onRun={id=>{if(!currentRunAction())return;const run=visibleClusterRuns.find(row=>row.id===id);if(run&&recordObservations.cluster.sourceId===clusterSettingsSource)void openJob({key:'cluster:'+id,location:'cluster',run});else onError(Error(t('请先连接此作业的原计算服务并刷新作业记录。')));}} onTerminal={startClusterTerminal}/>}
      {section==='extensions'&&<div className="page"><ToolPackagesPanel onOpenConversation={()=>selectPanel('agent')} key={selectedConversationId||agentProvider} provider={agentProvider} onSelect={selectToolSkill}/></div>}
      {section==='skills'&&<><div className="skill-navigation"><Button size="sm" onClick={()=>go('relations')}>{t('工具关系图')}</Button></div><SkillsWorkbench conversationId={selectedConversationId||undefined} onOpenConversation={()=>selectPanel('agent')} provider={agentProvider} settings={settings} onSaved={setSettings} selected={skill} onSelect={selectToolSkill} onError={onError}/></>}
-     {section.startsWith('task:')&&!openRunRecord&&<div className="page" data-testid="run-record-unavailable" data-observed={runSourceReady?'current':'unconfirmed'}><EmptyState title={runSourceReady?'当前连接未返回此记录':'运行记录尚待核对'} body={runSourceReady?'当前连接已读取运行列表，但未返回此记录。请核对原作业服务；此提示不代表记录已被删除。':'尚未取得当前服务的运行记录。恢复原作业服务后再核对，当前页面将保留。'} action={<Button disabled={connecting} disabledReason={t('处理中…')} onClick={()=>selectedRecords||worker?void refreshSelectedRecords():void connectWorker()}>{tr(selectedRecords||worker?'同步记录':'恢复原作业服务')}</Button>}/></div>}
+     {section.startsWith('task:')&&!runSourceReady&&pinned&&(()=>{
+       const restore=ownsPinned&&pinned.task&&restoreOriginalRun(retainedTask,pinned.originalId,'local');
+       return <div className="page" data-testid="run-record-unavailable" data-observed="unconfirmed"><EmptyState title={t('运行记录尚待核对')}
+        body={t(original?.retired?desktopTaskSourceNotice('local_compute_retired'):'请核对原作业服务；此记录不会改用当前连接。')} action={restore&&<Button onClick={restore}>{tr('恢复原作业服务')}</Button>}/></div>;
+      })()}
+      {section.startsWith('task:')&&!openRunRecord&&!pinned&&<div className="page" data-testid="run-record-unavailable" data-observed={runSourceReady?'current':'unconfirmed'}><EmptyState title={runSourceReady?'当前连接未返回此记录':'运行记录尚待核对'} body={runSourceReady?'当前连接已读取运行列表，但未返回此记录。请核对原作业服务；此提示不代表记录已被删除。':'尚未取得当前服务的运行记录。恢复原作业服务后再核对，当前页面将保留。'} action={<Button disabled={connecting} disabledReason={t('处理中…')} onClick={()=>selectedRecords||worker?void refreshSelectedRecords():void connectWorker()}>{tr(selectedRecords||worker?'同步记录':'恢复原作业服务')}</Button>}/></div>}
      {entityMissing&&<div className="page"><EmptyState title="找不到该页面" body="内容尚未加载或已不存在。" action={<Button onClick={()=>go('home')}>{tr('返回工作台')}</Button>}/></div>}
     </ViewBoundary></div>
     {bottomExpanded&&<PaneDivider pane="bottom" className="bottom-resize" label={t('调整终端高度')} orientation="horizontal" value={bottomHeight} min={90} max={380} reverse onChange={setBottomHeight}/>}
@@ -2397,7 +2682,7 @@ export function App(){
   {modal==='settings'&&<Modal title={t('工作台设置')} wide closeDisabled={settingsSaving} onClose={closeSettings}><SettingsPage layoutKey={layoutKey} initialCategory={settingsCategory} frontendFsm={frontendFsm} onAskFsmRepair={requestCustomFsmRepair} updates={updates} onOpenComputeResources={openComputeConsole} onOpenCommands={openCommandPalette} onOpenSshCompute={openSshConfiguration} onOpenSkills={()=>{if(settingsSavingRef.current)return;closeSettings();setSection('skills');}} settings={settings} onChange={setSettings} onClose={closeSettings} onSavingChange={saving=>{settingsSavingRef.current=saving;setSettingsSaving(saving);}} onSaved={rememberSavedSettings} onPreferencesReset={acceptPreferenceReset} onError={onError}/>{!settingsSaving&&fsmEdgesFor('settings')}</Modal>}
   {guideShowing&&computeChooser&&guideKind&&<GuideSpotlight key={'choose-'+guideKind} step="choose-ssh" english={settings.language==='en'}/>}
   {computeChooser&&<ComputeConnectionChooser customNavigation={guideShowing?undefined:fsmEdgesFor('connect-compute')} initialCreate={computeChooser==='add-ssh'?'ssh':undefined} initialEdit={computeChooserEdit} suggestedWorkfileRoot={toolSchedulerDefaults?.root} activeResource={computeResource} managedResources={managed.resources} managedPending={managedPending} onSsh={connectSavedSsh} onManageSsh={openSshConfiguration} onOpenResourceConsole={guideShowing?undefined:openComputeConsole} onServiceChange={()=>void refreshComputeResource()} onProfileSaved={observeSavedSshProfile} onServiceEnvironmentHelp={helpWithSshServiceEnvironment} onClose={()=>{setComputeChooser(null);setComputeChooserEdit(undefined);setGuideKind(undefined);}}/>}
-  {sshGuide&&<SshConnectionGuide request={sshGuide.request} language={settings.language} onClose={()=>closeSshGuide()} onReviewResources={sshGuide.standalone?openComputeConsole:undefined} onWorkerUpdate={sshGuide.standalone?undefined:()=>{if(conversationSelectionSeq.current!==sshGuide.selectionSeq||selectedConversationRef.current?.id!==sshGuide.conversationId)return;return reviewOriginalWorkerUpdate(sshGuide.taskId);}}/>}
+  {sshGuide&&<SshConnectionGuide request={sshGuide.request} language={settings.language} onClose={()=>closeSshGuide()} onReviewResources={sshGuide.standalone?openComputeConsole:undefined} onWorkerUpdate={sshGuide.standalone?undefined:()=>{if(conversationSelectionSeq.current!==sshGuide.selectionSeq||selectedConversationRef.current?.id!==sshGuide.conversationId)return;return reviewOriginalWorkerUpdate(sshGuide.taskId,()=>currentRunAction()&&(!pinned||ownsOriginalRunView(pinned)));}}/>}
 
 
   <CodexEnvImportDialog/>

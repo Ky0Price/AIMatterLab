@@ -1,6 +1,6 @@
 # Observe recorded runs without resubmission
 
-For an acquired worker-managed resource, prefer `read_compute_run_status` and `read_compute_run_log` with its exact returned resource and run ID. For a site-native job, observe the original scheduler ID on the same resource. The standalone script below covers recorded cluster runs on its supported worker interface.
+For an independent worker-managed job, prefer `read_compute_run_status` and `read_compute_run_log` with its exact returned `resource_id` and `run_id`. For a site-native job, observe the original scheduler ID on the same resource. A whole graph instead uses its own original attempt receipt; see `workflow.roadmap` for `read_calculation_workflow_submission` with `task_id` and `attempt_id`. Neither observation resumes or resubmits. The standalone script below covers recorded cluster runs on its supported worker interface.
 
 When AIMatterLab reports a managed submission needing an original observation, use its exact resource and run ID with `read_compute_run_status` after reacquiring the service. A draft or ready response leaves the previous submission unresolved. An original scheduler job ID confirms submission even if the queue state is unknown. Live questions and approvals are tied to their originating turn.
 

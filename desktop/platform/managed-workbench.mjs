@@ -11,9 +11,12 @@ import {createManagedComputeTools} from '../../agent/tools/managed-compute-tools
 import {createComputeSubmitAttempts} from '../../backend/main/compute/managed-compute-attempts.mjs';
 import {createAgentWakeDelivery} from '../../agent/sessions/wake-delivery.mjs';
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual as equal} from 'node:util';
 import {scheduleOwnerId,parentlessScheduleProject} from './schedule-owner.mjs';
 import {resourceSessionWorkspaceTool} from '../../backend/main/workspace/resource-workspace.mjs';
 import {registerManagedRunRecords} from './managed-run-records.mjs';
+import {createRoadmapSubmissionTools} from '../../agent/tools/roadmap-submission.mjs';
+import {checkManagedRoadmapDirection,managedRoadmapResolver} from './managed-roadmap-delegation.mjs';
 
 function fields(value,expected) {
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==expected.length||
@@ -22,7 +25,7 @@ function fields(value,expected) {
 export function createManagedWorkbench({managedServices,catalog,profiles,registration,terminal,projectSkills,resourceActivity,projectAccess,
  records,workflow,agents,privateAccess,workerSource,sshTransportSource,handle,notify,dispatch,announce=()=>{},
  worker,conversationTerminals,closeSsh,assertConnectionIdle,resourceWorkspace,terminalAuthorization,developerCompute,hostedServiceReplaced,
- onConnectionLost,onConnectionReplaced,english=()=>false,resourceChoiceTitle=()=>'选择本次操作的计算资源',getPresetOverlay=()=>null}) {
+ onConnectionLost,onConnectionReplaced,english=()=>false,resourceChoiceTitle=()=>'选择本次操作的计算资源',getPresetOverlay=()=>null,roadmapController,roadmapDirectionTimeoutMs}) {
   const delegations=createScheduleDelegations(catalog),runIntents=createRunActionIntents();
   let schedules;
   const named=notice=>({...notice,resourceName:resourceActivity.label(notice.profileId)||notice.profileId});
@@ -166,11 +169,15 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
       return !wasLinked;
     }
   });
+  const roadmap=roadmapController&&resourceWorkspace&&createRoadmapSubmissionTools({agents,workflow,records,catalog,controller:roadmapController,directionTimeoutMs:roadmapDirectionTimeoutMs,
+    checkResource:options=>checkManagedRoadmapDirection({resources,...options}),
+   resolve:options=>managedRoadmapResolver({resources,resourceWorkspace,...options})});
   const desktopTools=resourceWorkspace?{
     ...computeTools,
-    tools:()=>[...computeTools.tools(),resourceSessionWorkspaceTool],
-    owns:name=>name===resourceSessionWorkspaceTool.name||computeTools.owns(name),
-    call:(name,args,scope,options)=>name===resourceSessionWorkspaceTool.name?resourceWorkspace.callSessionTool(args,scope):computeTools.call(name,args,scope,options),
+    tools:()=>[...computeTools.tools(),resourceSessionWorkspaceTool,...(roadmap?.tools()??[])],
+    owns:name=>name===resourceSessionWorkspaceTool.name||!!roadmap?.owns(name)||computeTools.owns(name),
+    call:(name,args,scope,options)=>name===resourceSessionWorkspaceTool.name?resourceWorkspace.callSessionTool(args,scope):
+     roadmap?.owns(name)?roadmap.call(name,args,scope,options):computeTools.call(name,args,scope,options),
   }:computeTools;
 
   function descriptor(resource) {
@@ -266,5 +273,17 @@ export function createManagedWorkbench({managedServices,catalog,profiles,registr
     const {history,attempts}=submitAttempts.conversationState(scope);
     return {observations:resourceActivity.modelObservations(scope,history),attempts};
   }
-  return {resources,schedules,desktopTools,userMessage,conversationComputeState};
+  function resolveObservedRoadmap(owner,task,original,guard,origin){
+    const checkCurrent=()=>{try{guard();return true;}catch{return false;}};
+    return managedRoadmapResolver({resources,resourceWorkspace,scope:{...owner,checkCurrent}})({task,original,guard,origin});
+  }
+  return {resources,schedules,desktopTools,userMessage,conversationComputeState,roadmapFirstSave:roadmap?.firstSave,resolveObservedRoadmap,
+   captureRoadmapResource(provider,threadId){
+     const captured=resources.capture(provider,threadId),bindings=Object.freeze(captured.roadmapBindings.filter(row=>row.service));
+     return Object.freeze({bindings,assertCurrent(){
+      captured.assertCurrent();
+      const now=resources.capture(provider,threadId).roadmapBindings.filter(row=>row.service);
+      if(!equal(now,bindings))throw Error('The original authorized job-service selection changed');
+     }});
+    }};
 }

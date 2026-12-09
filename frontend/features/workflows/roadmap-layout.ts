@@ -3,7 +3,7 @@ import {t} from '../../ui/i18n';
 import type {ToolGroupCompiled,ToolGroupRecord} from '../../../contracts/dto/tools';
 import {caption,distinguish,type Caption} from './roadmap-caption';
 
-export interface FrozenGroupView {taskId:string;workspaceId:string;record:ToolGroupRecord}
+export interface FrozenGroupView {taskId:string;workspaceId:string;historyScope?:string;nonce?:string;record:ToolGroupRecord}
 
 // Old conversation drafts identify the active engine and its files, but have no
 // producer/consumer ports or requested products. Only project that known portion.
@@ -24,16 +24,18 @@ const messages:Record<RoadmapFinding['code'],string>={
 export type GraphNode={
  offersPostprocessor?:boolean;
  evidence?:import('./roadmap-tool-evidence').ToolEvidence;
- key:string;kind:'input'|'step'|'output'|'missing';label:string;caption:Caption;subtitle:string;issues:string[];notes:string[];
+ key:string;kind:'input'|'step'|'output'|'missing'|'checkpoint';label:string;caption:Caption;subtitle:string;issues:string[];notes:string[];
+ // A continuation is another drawing of the same resource, never another plan input or invocation.
+ reference?:{resource:string;selectKey:string};
  x:number;y:number;width:number;height:number;column:number;row:number;direction:1|-1;inputs:RoadmapPort[];outputs:RoadmapPort[];
  field?:string;confirm?:boolean;requirements?:string[];outputPitch?:number;orderBand?:number;
  runtime?:Partial<Record<'top'|'bottom',{id:string;label:string;caption:Caption}>>;
  components?:{id:string;label:string;role:string;caption:Caption}[];
 };
-export type GraphEdge={from:string;to:string;path:string}&({kind:'data';resource:string}|{kind:'order';label:string});
+export type GraphEdge={from:string;to:string;start:string;sourceRow:number;targetRow:number;path:string}&({kind:'data';resource:string}|{kind:'order';label:string});
 export interface RoadmapDrawing {
- nodes:GraphNode[];edges:GraphEdge[];handoffs:{resource:string;caption:Caption;from:string;x:number;y:number}[];width:number;height:number;
- labels:Map<string,string>;formats:Map<string,string>;requirements:Map<string,string[]>;findings:string[];goalCount:number;
+ nodes:GraphNode[];edges:GraphEdge[];handoffs:{resource:string;caption:Caption;from:string;x:number;y:number;checkpoint:boolean;stub?:string}[];width:number;height:number;
+ checkpoints:Map<string,GraphNode>;labels:Map<string,string>;formats:Map<string,string>;requirements:Map<string,string[]>;findings:string[];goalCount:number;
 }
 const portPitch=18,orderPitch=14;
 const labelClearance=4;
@@ -47,11 +49,11 @@ export const handoffSize=(name:Caption)=>({width:name.width*.8+10,height:name.li
 const blockHeight=(node:GraphNode)=>node.height+companionHeight(node.runtime?.top?.caption)+companionHeight(node.runtime?.bottom?.caption)
  +(node.components||[]).reduce((height,item)=>height+companionHeight(item.caption),0);
 
-type Link={source:{node:GraphNode;index:number};node:GraphNode;index:number;resource?:string;key:string};
+type Link={source:{node:GraphNode;index:number};origin?:GraphNode;node:GraphNode;index:number;resource?:string;key:string};
 type Tracks=Map<string,number>;
 const track=(tracks:Tracks,key:string)=>{if(!tracks.has(key))tracks.set(key,tracks.size);};
-const pitch=11,pad=14,gapY=22;
-const idealAspect=1.6;
+const pitch=9,pad=14,gapY=12;
+const idealAspect=1.8;
 
 type Span={start:number;end:number};
 function extendSpan(ranges:Map<string,Span>,key:string,a:number,b:number){
@@ -106,47 +108,129 @@ function wire(points:[number,number][]){
  return path;
 }
 
-function placeGraph(nodes:GraphNode[],links:Link[],names:Map<string,Caption>,named:Set<string>){
- const layersByRank=new Map<number,Layer>();
+function partitionLayers(layers:Layer[],links:Link[],location:(n:GraphNode)=>Layer):Layer[][]{
+ const n=layers.length;if(n<6)return [layers];
+ const widths=layers.map(l=>l.width+l.names+32),straight=widths.reduce((a,b)=>a+b,0);
+ const typical=layers.reduce((v,l)=>v+l.height+44,0)/n;
+ const rows=Math.max(1,Math.min(Math.ceil(n/4),Math.round(Math.sqrt(straight/(idealAspect*typical)))));
+ if(rows===1)return [layers];
+ const cap=straight/rows+100,incoming=layers.map(()=>[] as Link[]);
+ for(const l of links)incoming[location(l.node).index].push(l);
+ const costs=Array.from({length:n},()=>Array<number>(n+1).fill(Infinity));
+ for(let lo=0;lo<n;lo++){
+  let width=0,height=0,order=0,entryHeight=-gapY,entryWidth=0;
+  const imports=new Set<string>();
+  for(let hi=lo;hi<n;hi++){
+   width+=widths[hi];height=Math.max(height,layers[hi].height);
+   for(const l of incoming[hi])if(location(l.source.node).index<lo){
+    if(!l.resource){order++;continue;}
+    if(imports.has(l.resource))continue;imports.add(l.resource);
+    entryHeight+=30+gapY;entryWidth=Math.max(entryWidth,Math.min(160,l.source.node.width));
+   }
+   const rowWidth=width+(imports.size?entryWidth+24:0);
+   costs[lo][hi+1]=Math.max(height,entryHeight)+((rowWidth-cap)**2)/cap*1.8+order*28+imports.size*4;
+  }
+ }
+ const dp=Array.from({length:rows+1},()=>Array<number>(n+1).fill(Infinity));
+ const cut=dp.map(row=>row.map(()=>0));dp[0][0]=0;
+ for(let r=1;r<=rows;r++)for(let end=r;end<=n;end++)for(let start=r-1;start<end;start++){
+  const cost=dp[r-1][start]+costs[start][end];if(cost<dp[r][end]){dp[r][end]=cost;cut[r][end]=start;}
+ }
+ const groups:Layer[][]=[];let end=n;
+ for(let r=rows;r>0;r--){const start=cut[r][end];groups.unshift(layers.slice(start,end));end=start;}
+ return groups;
+}
+
+function placeGraph(nodes:GraphNode[],links:Link[],names:Map<string,Caption>,labels:Map<string,string>,named:Set<string>){
+ const layersByRank=new Map<number,Layer>(),layerByNode=new Map<GraphNode,Layer>();
+ const makeLayer=():Layer=>({index:0,nodes:[],width:0,height:-gapY,names:0,out:new Map(),in:new Map(),left:0,band:null!});
+ function addNode(node:GraphNode,layer:Layer){
+  layer.nodes.push(node);layer.width=Math.max(layer.width,node.width);layer.height+=blockHeight(node)+gapY;
+  layerByNode.set(node,layer);
+ }
  for(const node of nodes){
   let layer=layersByRank.get(node.column);
-  if(!layer){layer={index:0,nodes:[],width:0,height:-gapY,names:0,out:new Map(),in:new Map(),left:0,band:null!};layersByRank.set(node.column,layer);}
-  layer.nodes.push(node);layer.width=Math.max(layer.width,node.width);layer.height+=blockHeight(node)+gapY;
+  if(!layer){layer=makeLayer();layersByRank.set(node.column,layer);}
+  addNode(node,layer);
  }
  const layers=[...layersByRank].sort(([a],[b])=>a-b).map(([,layer],index)=>{layer.index=index;return layer;});
- orderPeers(layers,links);
- for(const {source:{node},resource} of links)if(resource&&named.has(resource)){
-  const layer=layersByRank.get(node.column)!;
-  layer.names=Math.max(layer.names,handoffSize(names.get(resource)!).width+14);
+ const location=(n:GraphNode)=>layerByNode.get(n)!;
+ const usedBySteps=new Set(links.flatMap(l=>l.resource&&l.node.kind==='step'?[l.resource]:[]));
+ const namedLinks=links.filter(l=>l.resource&&l.source.node.kind==='step'&&usedBySteps.has(l.resource));
+ const namesAtSource=(link:Link)=>{const l=location(link.source.node);l.names=Math.max(l.names,handoffSize(names.get(link.resource!)!).width+14);};
+ namedLinks.filter(l=>named.has(l.resource!)).forEach(namesAtSource);
+ // Optimize row breaks in dependency order. Charge for required imports, width and order-only
+ // crossings, not for a supposed execution stage; parallel tools always remain peers.
+ const groups=partitionLayers(layers,links,location);
+ const bands:Band[]=groups.map((group,index)=>({index,direction:1,layers:group,top:new Map(),laneCount:0,x:0,y:0,width:0,height:0}));
+ for(const band of bands)for(const layer of band.layers)layer.band=band;
+ // A delivery-only node is a leaf, not a row import. If a cut separates it from
+ // its source, project it onto a terminal layer of the source row without changing its rank.
+ const deliveryLayers=new Map<Band,Layer>(),trimmed=new Set<Layer>();
+ for(const link of links){
+  if(link.node.kind!=='output'||!link.resource||usedBySteps.has(link.resource))continue;
+  const origin=location(link.source.node),target=location(link.node);
+  if(origin.band===target.band)continue;
+  let local=deliveryLayers.get(origin.band);
+  if(!local){local=makeLayer();local.band=origin.band;origin.band.layers.push(local);deliveryLayers.set(origin.band,local);}
+  target.nodes.splice(target.nodes.indexOf(link.node),1);trimmed.add(target);
+  addNode(link.node,local);
  }
- // Fold a deep, wide plan into alternating bands. Column remains its logical dependency depth.
- const straight=layers.reduce((sum,layer)=>sum+layer.width+layer.names+44,0);
- const tallest=Math.max(0,...layers.map(layer=>layer.height));
- const rowEstimate=layers.reduce((sum,layer)=>sum+layer.height+60,0)/Math.max(1,layers.length);
- const estimatedRows=Math.round(Math.sqrt(straight/(idealAspect*rowEstimate)));
- const bandCount=layers.length>=5&&straight>tallest*3?Math.max(1,Math.min(Math.ceil(layers.length/3),estimatedRows)):1;
- const bands:Band[]=Array.from({length:bandCount},(_,index)=>({index,direction:index%2?-1:1,layers:[],top:new Map(),laneCount:0,x:0,y:0,width:0,height:0}));
- let offset=0;
- for(const band of bands){
-  const count=Math.ceil((layers.length-offset)/(bands.length-band.index));
-  band.layers=layers.slice(offset,offset+count);offset+=count;
-  for(const layer of band.layers)layer.band=band;
-  band.height=Math.max(0,...band.layers.map(layer=>layer.height));
+ for(const layer of trimmed){
+  layer.width=Math.max(0,...layer.nodes.map(node=>node.width));
+  layer.height=layer.nodes.reduce((height,node)=>height+blockHeight(node)+gapY,-gapY);
  }
- const railRanges={left:new Map<string,Span>(),right:new Map<string,Span>()};
- const routes=links.map(link=>{
-  const from=layersByRank.get(link.source.node.column)!,to=layersByRank.get(link.node.column)!;
-  const outside=from.band!==to.band,next=to.index===from.index+1;
-  const adjacent=!outside&&next,turn=outside&&next;
-  if(!turn)track(from.out,link.key);
-  if(!adjacent&&!turn)track(to.in,link.key);
-  const side=from.band.direction===1?'right':'left';
-  if(outside)extendSpan(railRanges[side],link.key,from.band.index,to.band.index);
-  return {link,from,to,adjacent,outside,turn,side} as const;
+ // A final band can become empty if it contained only the relocated leaves.
+ const activeBands=bands.filter(band=>band.layers.some(layer=>layer.nodes.length));
+ activeBands.forEach((band,index)=>{band.index=index;band.layers=band.layers.filter(layer=>layer.nodes.length);});
+ const consumers=new Map<string,Set<string>>(),checkpoints=new Set<string>();
+ for(const l of namedLinks){
+  const id=l.resource!;
+  if(l.node.kind==='step'){const set=consumers.get(id)||new Set<string>();set.add(l.node.key);consumers.set(id,set);}
+  if(location(l.source.node).band!==location(l.node).band)checkpoints.add(id);
+ }
+ for(const [id,users] of consumers)if(users.size>=2&&named.has(id))checkpoints.add(id);
+ for(const l of namedLinks)if(checkpoints.has(l.resource!))namesAtSource(l);
+ // Each receiving row imports a resource once, even if several ports use it. Keep the
+ // original producer on every edge. Order-only links never become resource checkpoints.
+ const entries=new Map<Band,Map<string,GraphNode>>();
+ const localLinks=links.map(l=>{
+  const original=l.source.node,band=location(l.node).band,id=l.resource;
+  if(!id||location(original).band===band)return l;
+  let imports=entries.get(band);if(!imports){imports=new Map();entries.set(band,imports);}
+  let ref=imports.get(id);
+  if(!ref){
+   const name=names.get(id)!,kind=original.kind==='step'?'checkpoint':original.kind;
+   ref={key:`ref:${band.index}:${id}`,kind,label:labels.get(id)!,caption:name,subtitle:'',issues:[],notes:[],
+    reference:{resource:id,selectKey:kind==='checkpoint'?'checkpoint:'+id:original.key},
+    column:band.layers[0].nodes[0].column-.5,row:band.index,direction:1,x:0,y:0,width:Math.max(70,name.width*.8+32),height:Math.max(28,name.lines.length*14+10),inputs:[],outputs:[]};
+   imports.set(id,ref);
+  }
+  return {...l,origin:original,source:{node:ref,index:0}};
  });
- const rails={left:allocateLanes(railRanges.left,1),right:allocateLanes(railRanges.right,1)};
+ const allLayers:Layer[]=[];
+ for(const band of activeBands){
+  const refs=entries.get(band);
+  if(refs?.size){
+   const entry=makeLayer();entry.band=band;
+   refs.forEach(node=>addNode(node,entry));band.layers.unshift(entry);
+  }
+  band.height=Math.max(0,...band.layers.map(layer=>layer.height));allLayers.push(...band.layers);
+ }
+ allLayers.forEach((l,i)=>{l.index=i;});orderPeers(allLayers,localLinks);
+ const railRanges=new Map<string,Span>();
+ const routes=localLinks.map(link=>{
+  const from=location(link.source.node),to=location(link.node);
+  const outside=from.band!==to.band,adjacent=!outside&&to.index===from.index+1;
+  track(from.out,link.key);
+  if(!adjacent)track(to.in,link.key);
+  // Only order dependencies can leave a row. Re-enter from above, never backwards through a node.
+  if(outside)extendSpan(railRanges,link.key,from.band.index,to.band.index);
+  return {link,from,to,adjacent,outside};
+ });
+ const rails=allocateLanes(railRanges,1);
  // Name strips, vertical tracks and skip lanes are separate from node blocks and from arrow tips.
- for(const band of bands){
+ for(const band of activeBands){
   let u=0;
   for(const [index,layer] of band.layers.entries()){
    const inputGap=index>0||layer.in.size>0||band.index>0;
@@ -156,20 +240,20 @@ function placeGraph(nodes:GraphNode[],links:Link[],names:Map<string,Caption>,nam
   }
   band.width=u;
  }
- const span=Math.max(0,...bands.map(band=>band.width)),left=pad+rails.left.count*pitch,right=left+span;
- for(const band of bands)band.x=left+(span-band.width)/2;
+ const span=Math.max(0,...activeBands.map(band=>band.width)),left=pad,right=left+span;
+ for(const band of activeBands)band.x=left;
  const at=(band:Band,u:number)=>band.x+(band.direction===1?u:band.width-u);
  const departure=(layer:Layer,key:string)=>at(layer.band,layer.left+layer.width+layer.names+11+(layer.out.get(key)||0)*pitch);
  const arrival=(layer:Layer,key:string)=>at(layer.band,layer.left-10-(layer.in.get(key)||0)*pitch);
- const railX=(side:'left'|'right',key:string)=>side==='right'?right+(1+rails.right.tracks.get(key)!)*pitch:left-(1+rails.left.tracks.get(key)!)*pitch;
+ const railX=(key:string)=>right+(1+rails.tracks.get(key)!)*pitch;
  const skips=new Map<Band,Map<string,Span>>();
  function skip(band:Band,key:string,a:number,b:number){
   const tracks=skips.get(band)||new Map<string,Span>();skips.set(band,tracks);extendSpan(tracks,key,a,b);
  }
- for(const {link:{key},from,to,adjacent,outside,turn,side} of routes){
-  if(turn||adjacent)continue;
+ for(const {link:{key},from,to,adjacent,outside} of routes){
+  if(adjacent)continue;
   const a=departure(from,key),b=arrival(to,key);
-  if(outside){const rail=railX(side,key);skip(from.band,key,a,rail);skip(to.band,key,b,rail);}
+  if(outside){const rail=railX(key);skip(from.band,key,a,rail);skip(to.band,key,b,rail);}
   else skip(from.band,key,a,b);
  }
  for(const [band,ranges] of skips){
@@ -177,7 +261,7 @@ function placeGraph(nodes:GraphNode[],links:Link[],names:Map<string,Caption>,nam
  }
  const topLane=(band:Band,key:string)=>band.y+band.top.get(key)!*pitch;
  let y=pad;
- for(const band of bands){
+ for(const band of activeBands){
   band.y=y;
   const count=band.laneCount,blockTop=y+(count?count*pitch+10:0);
   for(const layer of band.layers){
@@ -189,35 +273,38 @@ function placeGraph(nodes:GraphNode[],links:Link[],names:Map<string,Caption>,nam
     rowY+=blockHeight(node)+gapY;
    }
   }
-  y=blockTop+band.height+(band.index===bands.length-1?0:40);
+  y=blockTop+band.height+(band.index===activeBands.length-1?0:26);
  }
- const handoffs:RoadmapDrawing['handoffs']=[];
- const placed=new Set<string>();
- const edges:GraphEdge[]=routes.map(({link,from,to,adjacent,outside,turn,side})=>{
+ const handoffs:RoadmapDrawing['handoffs']=[],placed=new Set<string>();
+ for(const {source:{node,index},resource} of namedLinks){
+  const id=resource!,checkpoint=checkpoints.has(id);
+  if(placed.has(id)||!(checkpoint||named.has(id)))continue;
+  placed.add(id);
+  const l=location(node),name=names.get(id)!,size=handoffSize(name),a=l.left+l.width;
+  const x=at(l.band,a+l.names/2),port=node.y+portY(node,'outputs',index);
+  const stub=checkpoint?wire([[at(l.band,a),port],[x,port],[x,port-labelClearance]]):undefined;
+  handoffs.push({from:node.key,resource:id,caption:name,x,y:port-size.height/2-labelClearance,checkpoint,stub});
+ }
+ const edges:GraphEdge[]=routes.map(({link,from,to,adjacent,outside})=>{
   const {source:{node:producer,index:output},node:consumer,index:input,key,resource}=link;
   const a=from.left+from.width,b=to.left-4;
   const ax=at(from.band,a),bx=at(to.band,b);
   const ay=producer.y+(resource?(producer.kind==='step'?portY(producer,'outputs',output):producer.height/2):8+output*orderPitch);
   const by=consumer.y+(resource?(consumer.kind==='step'?portY(consumer,'inputs',input):consumer.height/2):8+input*orderPitch);
   const leave=departure(from,key),enter=arrival(to,key);
-  if(resource&&named.has(resource)&&!placed.has(resource)){
-   placed.add(resource);const name=names.get(resource)!;
-   handoffs.push({from:producer.key,resource,caption:name,x:at(from.band,a+from.names/2),y:ay-handoffSize(name).height/2-labelClearance});
-  }
   const points:[number,number][]=[[ax,ay]];
-  if(turn){const rail=railX(side,key);points.push([rail,ay],[rail,by]);}
-  else if(adjacent)points.push([leave,ay],[leave,by]);
+  if(adjacent)points.push([leave,ay],[leave,by]);
   else{
    const aTop=topLane(from.band,key),bTop=topLane(to.band,key);
    points.push([leave,ay],[leave,aTop]);
-   if(outside){const rail=railX(side,key);points.push([rail,aTop],[rail,bTop]);}
+   if(outside){const rail=railX(key);points.push([rail,aTop],[rail,bTop]);}
    points.push([enter,bTop],[enter,by]);
   }
   points.push([bx,by]);
-  return {from:producer.key,to:consumer.key,path:wire(points),...(resource?{kind:'data',resource} as const:
+  return {from:(link.origin||producer).key,to:consumer.key,start:producer.key,sourceRow:from.band.index,targetRow:to.band.index,path:wire(points),...(resource?{kind:'data',resource} as const:
    {kind:'order',label:t('先决步骤')+' · '+producer.label+' → '+consumer.label} as const)};
  });
- return {nodes:layers.flatMap(layer=>layer.nodes),edges,handoffs,width:Math.max(110,right+pad+rails.right.count*pitch),height:Math.max(68,y+pad)};
+ return {nodes:allLayers.flatMap(layer=>layer.nodes),edges,handoffs,width:Math.max(110,right+pad+rails.count*pitch),height:Math.max(68,y+pad)};
 }
 
 export function layoutRoadmap(plan:WorkflowRoadmap,parameters:Record<string,unknown>,source:'task'|'legacy'|'group'='task'):RoadmapDrawing{
@@ -268,7 +355,7 @@ export function layoutRoadmap(plan:WorkflowRoadmap,parameters:Record<string,unkn
    caption:caption(item.label||item.id,item.short_label,item.id,t('运行组件'))}));
   const modules=[...Object.values(runtime),...(components||[])];distinguish(modules.map(m=>m.caption));
   // Names are above their data wires; order-only arrows have a separate band above the ports.
-  const outputPitch=Math.max(portPitch,...step.outputs.filter(p=>consumed.has(p.resource)&&!final.has(p.resource)).map(p=>handoffSize(resourceNames.get(p.resource)!).height+9));
+  const outputPitch=Math.max(portPitch,...step.outputs.filter(p=>consumed.has(p.resource)).map(p=>handoffSize(resourceNames.get(p.resource)!).height+9));
   const orderOut=dependents.get(step.id)||0;
   const nameHead=outputPitch>portPitch?outputPitch-9+labelClearance:0;
   const orderBand=Math.max(step.depends_on?.length||0,orderOut)*orderPitch+nameHead;
@@ -298,7 +385,15 @@ export function layoutRoadmap(plan:WorkflowRoadmap,parameters:Record<string,unkn
  }
  const named=new Set([...consumed].filter(resource=>produced.has(resource)&&!final.has(resource)));
  const descriptions=findings.map(item=>[item.resource?labels.get(item.resource):item.step?stepLabels.get(item.step):'',t(messages[item.code])].filter(Boolean).join(' · '));
- return {...placeGraph(nodes,links,resourceNames,named),labels,formats,requirements,findings:descriptions,goalCount:plan.outputs.length};
+ const drawing=placeGraph(nodes,links,resourceNames,labels,named),checkpoints=new Map<string,GraphNode>();
+ for(const mark of drawing.handoffs.filter(h=>h.checkpoint)){
+  const id=mark.resource,producer=sources.get(id)!,port=producer.node.outputs[producer.index].port;
+  const uses=links.filter(l=>l.resource===id&&l.node.kind==='step').map(l=>l.node.label+' · '+l.node.inputs[l.index].port);
+  const key='checkpoint:'+id,notes=[t('生成步骤')+' · '+producer.node.label+' · '+port,...uses.map(use=>t('使用步骤')+' · '+use),formats.get(id)||'',...(requirements.get(id)||[])].filter(Boolean);
+  checkpoints.set(key,{key,kind:'checkpoint',label:labels.get(id)!,caption:mark.caption,subtitle:t('产物检查点'),issues:[],notes,
+   column:producer.node.column,row:producer.node.row,direction:1,x:mark.x,y:mark.y,...handoffSize(mark.caption),inputs:[],outputs:[]});
+ }
+ return {...drawing,checkpoints,labels,formats,requirements,findings:descriptions,goalCount:plan.outputs.length};
 }
 
 // A frozen group already has resolved bindings. Project those exact ports, keeping

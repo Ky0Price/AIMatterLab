@@ -1,14 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workflowExperienceEnvironment,deferred} from '../helpers/workflow-experience-components.mjs';
+import {agentTaskPage,agentTaskPageProps,workflowExperienceEnvironment,deferred} from '../helpers/workflow-experience-components.mjs';
 import {buildStage,consumerStage,privateCv,taskComposition,workflowTask} from '../fixtures/frontend-workflow-experience.mjs';
 import {checkGenerated} from '../helpers/historical-properties.mjs';
 const workflow='frontend/features/workflows/Workflows.tsx',build='frontend/features/workflows/TaskStageEditor.tsx',consumer='frontend/features/workflows/ConsumerStageEditor.tsx',custom='frontend/features/custom-cv/CustomCvWorkbench.tsx';
-const composer='frontend/features/pygas/PygasTaskComposer.tsx',page='frontend/features/workflows/AgentTaskPage.tsx';
+const composer='frontend/features/pygas/PygasTaskComposer.tsx';
 const sessionStore=env=>env.load('frontend/ui/session-drafts.ts');
 const stageStore=env=>env.load('frontend/features/workflows/stage-editor-draft.ts');
 function mountPlan(env,props={}){return env.mount(workflow,{taskId:'sampling',onSaved(){},onAgent(){},onError:error=>{throw error;},onTool(){},...props},'WorkflowPage');}
-function mountPage(env,task=workflowTask(),props={}){return env.mount(page,{task,worker:true,environments:[],theme:'dark',onError:error=>{throw error;},onRun(){},onCluster(){},onSetup(){},onReview(){},onRefresh(){},onAgent(){},onReplace(){},onDeploy(){},...props});}
+function mountPage(env,task,props={}){return env.mount(agentTaskPage,agentTaskPageProps(task,props));}
+// These stage tests exercise real page/editor hooks; only reply to the passive
+// status read of the exact fixture task. All other calls stay visible to the test.
+function stageEnvironment(task,invoke){
+ const statusReads=[],unexpected=[];
+ const env=workflowExperienceEnvironment(async(method,value)=>{
+  if(method==='task.localReview.status'&&value?.taskId===task.id){
+   const {id:taskId,provider,threadId,parameterRevision}=task;
+   statusReads.push(value);
+   return {taskId,provider,threadId,parameterRevision,scope:'local',status:'not_run',authority:null,fileCheck:'not_run'};
+  }
+  if(invoke)return invoke(method,value);
+  unexpected.push({method,value});throw Error('Unexpected IPC '+method);
+ });
+ return {...env,statusReads,unexpected};
+}
+// Drive the real composer's status boundary; composer IPC/retention is
+// covered by its standalone cases below, not by the parent stage lock tests.
 async function readyPage(h){await h.flush();h.find(node=>node.type?.name==='PygasTaskComposer').props.onStateChange({loading:false,dirty:false,saving:false,error:false,renderBlocked:false,savedGraphMode:'metad'});await h.flush();}
 
 test('plan acknowledgement preserves newer text, attaches the saved identity and does not hand it to Agent',async()=>{
@@ -116,16 +133,21 @@ test('experience-round2 controller explicit read preserves dirty state, propagat
 });
 
 for(const engine of ['pygas.build','gpumd.sampling'])test(engine+' stage drafts gate their task actions without locking the editor or clean snapshots',async()=>{
- const task=workflowTask(),calls=[],env=workflowExperienceEnvironment(async(method,value)=>{calls.push({method,value});if(method==='task.stage.inspect')return buildStage(value.taskId);if(method==='task.consumerStage.inspect')return consumerStage(value.taskId,1,1,value.engine);if(method==='task.consumerStage.propose')return {taskId:task.id,engine,proposalId:'preview',files:[]};if(method.endsWith('.save'))return {taskId:task.id,status:'draft',review:'not_run',execution:'not_run'};throw Error('Unexpected IPC '+method);});
- const p=mountPage(env,task),isBuild=engine==='pygas.build',childType=isBuild?'./TaskStageEditor':'./ConsumerStageEditor',file=isBuild?build:consumer,inspect=isBuild?'stage-inspect':'consumer-stage-inspect',save=isBuild?'stage-save':'consumer-stage-save',discard=isBuild?'stage-discard':'consumer-stage-discard';await readyPage(p);
+ const task=workflowTask(),calls=[],deployments=[],env=stageEnvironment(task,async(method,value)=>{calls.push({method,value});if(method==='task.stage.inspect')return buildStage(value.taskId);if(method==='task.consumerStage.inspect')return consumerStage(value.taskId,1,1,value.engine);if(method==='task.consumerStage.propose')return {taskId:task.id,engine,proposalId:'preview',files:[]};if(method===(engine==='pygas.build'?'task.stage.save':'task.consumerStage.save'))return {taskId:task.id,status:'draft',review:'not_run',execution:'not_run'};throw Error('Unexpected IPC '+method);});
+ const p=mountPage(env,task,{onDeploy:id=>deployments.push(id)}),isBuild=engine==='pygas.build',childType=isBuild?'./TaskStageEditor':'./ConsumerStageEditor',file=isBuild?build:consumer,inspect=isBuild?'stage-inspect':'consumer-stage-inspect',save=isBuild?'stage-save':'consumer-stage-save',discard=isBuild?'stage-discard':'consumer-stage-discard';await readyPage(p);
  const store=sessionStore(env),key=stageStore(env).stageDraftKey;
+ assert.deepEqual(env.statusReads,[{taskId:task.id}]);
  store.writeSessionDraft(key('unrelated','pygas.build'),{inspection:buildStage('unrelated'),dirty:true,values:{cutoff:8}});await p.flush();assert.equal(p.id('review-workflow').props.disabled,false);
  let h=env.mount(file,p.find(node=>node.type===childType).props);await h.flush();if(!isBuild){h.find(node=>node.props?.id==='consumer-stage-engine').props.onChange({target:{value:engine}});await h.flush();}h.id(inspect).props.onClick();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,false);h.unmount();
  h=env.mount(file,p.find(node=>node.type===childType).props);await h.flush();h.id(isBuild?'stage-snapshot-stale':'consumer-snapshot-stale');assert.equal(h.id(inspect).props.disabled,false);assert.equal(p.id('review-workflow').props.disabled,false);h.id(inspect).props.onClick();await h.flush();
  const edit=()=>isBuild?h.find(node=>node.type==='ParameterFields'&&node.props.fields[0].key==='cutoff').props.onChange('cutoff',4.7):h.find(node=>node.type==='GroupedParameterFields').props.onChange('temperature_K',325);
- edit();await h.flush();await p.flush();for(const action of ['review-workflow','open-local-review','open-deployment'])assert.equal(p.id(action).props.disabled,true,action);const count=calls.length;p.id('review-workflow').props.onClick();p.id('open-deployment').props.onClick();await p.flush();assert.equal(calls.length,count);p.id('stage-draft-gate');
+ edit();await h.flush();await p.flush();for(const action of ['review-workflow','open-local-review','open-deployment'])assert.equal(p.id(action).props.disabled,true,action);const count=calls.length;p.id('review-workflow').props.onClick();p.id('open-deployment').props.onClick();await p.flush();assert.equal(calls.length,count);assert.deepEqual(deployments,[]);p.id('stage-draft-gate');
  h.props(p.find(node=>node.type===childType).props);await h.flush();assert.equal(h.id(inspect).props.disabled,false);if(!isBuild){h.id('consumer-stage-preview').props.onClick();await h.flush();}assert.equal(h.id(save).props.disabled,false);h.id(save).props.onClick();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,false);assert.equal(p.id('open-deployment').props.disabled,false);
- h.id(inspect).props.onClick();await h.flush();edit();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,true);const saved=calls.filter(call=>call.method.endsWith('.save')).length;h.id(discard).props.onClick();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,false);assert.equal(calls.filter(call=>call.method.endsWith('.save')).length,saved);assert(store.readSessionDraft(key('unrelated','pygas.build')));h.unmount();p.unmount();
+ p.id('open-deployment').props.onClick();assert.deepEqual(deployments,[task.id]);
+ h.id(inspect).props.onClick();await h.flush();edit();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,true);const saved=calls.filter(call=>call.method.endsWith('.save')).length;h.id(discard).props.onClick();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,false);assert.equal(calls.filter(call=>call.method.endsWith('.save')).length,saved);assert(store.readSessionDraft(key('unrelated','pygas.build')));
+ const prefix=isBuild?'task.stage.':'task.consumerStage.';
+ assert.deepEqual(calls.map(call=>call.method),(isBuild?['inspect','inspect','save','inspect']:['inspect','inspect','propose','save','inspect']).map(action=>prefix+action));
+ assert(calls.every(call=>call.value.taskId===task.id));h.unmount();p.unmount();
 });
 
 test('source-unavailable drafts retain stage input without borrowing the selected SSH service',async()=>{
@@ -141,7 +163,11 @@ test('source-unavailable drafts retain stage input without borrowing the selecte
  const workspace=()=>p.find(node=>node.type==='./WorkspacePanel').props;
  assert.match(p.text(p.id('workflow-offline')),/缺少已核对的原作业服务/);
  assert.equal(stage().workerReady,false);
- assert.equal(workspace().projectSource,undefined);
+ assert.equal(workspace().projectSource,undefined);assert.equal(workspace().worker,false);
+ assert(!p.nodes().some(node=>node.type==='button'&&p.text(node)==='重新连接'));
+ const recovery=env.mount(build,stage());await recovery.flush();
+ assert.equal(recovery.id('stage-inspect').props.disabled,true);
+ recovery.id('stage-inspect').props.onClick();await recovery.flush();recovery.unmount();
  p.id('stage-draft-gate');
  assert.deepEqual(store.readSessionDraft(key).value,retained);
  assert.deepEqual(calls,[]);
@@ -156,12 +182,71 @@ test('source-unavailable drafts retain stage input without borrowing the selecte
 });
 
 test('discarding an uncertain stage save retains the task gate until a successful reread',async()=>{
- const env=workflowExperienceEnvironment(),p=mountPage(env),h=env.mount(build,{taskId:'task-A',revision:1,workerReady:true,api:{inspect:async()=>buildStage(),save:async()=>{throw Error('Reply lost');}},onSaved(){}});await readyPage(p);await h.flush();h.id('stage-inspect').props.onClick();await h.flush();h.find(node=>node.type==='ParameterFields'&&node.props.fields[0].key==='cutoff').props.onChange('cutoff',7);await h.flush();h.id('stage-save').props.onClick();await h.flush();h.id('stage-discard').props.onClick();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,true);assert.match(h.text(h.id('stage-draft-retained')),/保存结果尚待核对/);h.id('stage-inspect').props.onClick();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,false);h.unmount();p.unmount();
+ const task=workflowTask(),env=stageEnvironment(task),p=mountPage(env,task);await readyPage(p);
+ const h=env.mount(build,{...p.find(node=>node.type==='./TaskStageEditor').props,api:{inspect:async()=>buildStage(),save:async()=>{throw Error('Reply lost');}}});await h.flush();h.id('stage-inspect').props.onClick();await h.flush();h.find(node=>node.type==='ParameterFields'&&node.props.fields[0].key==='cutoff').props.onChange('cutoff',7);await h.flush();h.id('stage-save').props.onClick();await h.flush();h.id('stage-discard').props.onClick();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,true);assert.match(h.text(h.id('stage-draft-retained')),/保存结果尚待核对/);h.id('stage-inspect').props.onClick();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,false);assert.deepEqual(env.unexpected,[]);h.unmount();p.unmount();
 });
 
+const legacySource='a'.repeat(64),legacyScope=JSON.stringify(['worker-source',legacySource]);
+const legacyTask=()=>({...workflowTask(),workflowVersion:1,workerSourceId:legacySource,composition:undefined,customCv:undefined,parameters:{engine:'gpumd.sampling'},
+ artifacts:[{id:'fixture-run',kind:'run',preparedRevision:1}],review:{status:'ready',parameterRevision:1,artifactIds:['fixture-run']}});
+const legacyObservation={method:'worker.request',value:{method:'POST',target:'/api/run/status',data:{run_id:'fixture-run'},expectedSourceId:legacySource}};
+const legacyRun=task=>({id:'fixture-run',status:'ready',engine:'gpumd.sampling',project_id:task.projectId,validation:{status:'not_run'}});
+const heldObservationClock={setTimeout:()=>1,clearTimeout(){}};
+
 test('a retained stage draft also guards the legacy execute handler until explicitly resolved',async()=>{
- const calls=[],task={...workflowTask(),workflowVersion:1,composition:undefined,customCv:undefined,parameters:{engine:'gpumd.sampling'},artifacts:[{id:'fixture-run',kind:'run',preparedRevision:1}],review:{status:'ready',parameterRevision:1,artifactIds:['fixture-run']}},env=workflowExperienceEnvironment(async(method,value)=>{calls.push({method,value});if(method==='worker.request'||method==='task.execute')return {id:'fixture-run',status:'ready',engine:'gpumd.sampling'};throw Error(method);}),p=mountPage(env,task);await p.flush();assert.equal(p.id('execute-workflow').props.disabled,false);
- const store=sessionStore(env),key=stageStore(env).stageDraftKey(task.id,'pygas.build');store.writeSessionDraft(key,{inspection:buildStage(),dirty:true});await p.flush();assert.equal(p.id('execute-workflow').props.disabled,true);p.id('execute-workflow').props.onClick();await p.flush();assert.equal(calls.filter(call=>call.method==='task.execute').length,0);store.clearSessionDraft(key);await p.flush();assert.equal(p.id('execute-workflow').props.disabled,false);p.id('execute-workflow').props.onClick();await p.flush();assert.equal(calls.filter(call=>call.method==='task.execute').length,1);p.unmount();
+ const calls=[],task=legacyTask(),observation=legacyObservation;
+ const execution={method:'task.execute',value:{taskId:task.id,artifactId:'fixture-run'}};
+ const env=workflowExperienceEnvironment(async(method,value)=>{
+  const call={method,value};calls.push(call);assert.deepEqual(call,method==='worker.request'?observation:execution);
+  return legacyRun(task);
+ },heldObservationClock),p=mountPage(env,task,{runSourceScope:legacyScope});
+ try{
+  await p.flush();assert.deepEqual(calls,[observation]);assert.equal(p.id('execute-workflow').props.disabled,false);
+  const store=sessionStore(env),key=stageStore(env).stageDraftKey(task.id,'pygas.build');
+  store.writeSessionDraft(key,{inspection:buildStage(),dirty:true});await p.flush();assert.equal(p.id('execute-workflow').props.disabled,true);
+  p.id('execute-workflow').props.onClick();await p.flush();assert.deepEqual(calls,[observation]);
+  store.clearSessionDraft(key);await p.flush();assert.equal(p.id('execute-workflow').props.disabled,false);
+  const execute=p.id('execute-workflow').props.onClick;
+  execute();execute();await p.flush();
+  execute();await p.flush();assert.deepEqual(calls,[observation,execution]);
+ }finally{p.unmount();}
+});
+
+test('an unpinned legacy artifact neither reads the foreground run nor enables execute',async()=>{
+ const calls=[],task={...legacyTask(),workerSourceId:undefined,execution:{artifactId:'fixture-run',phase:'unknown',status:'unknown'}};
+ const env=workflowExperienceEnvironment(async(method,value)=>{calls.push({method,value});throw Error('Unexpected IPC '+method);},heldObservationClock);
+ const p=mountPage(env,task,{runSourceScope:legacyScope});
+ try{
+  await p.flush();const execute=p.id('execute-workflow');assert.equal(execute.props.disabled,true);
+  assert(p.nodes().some(n=>p.text(n)==='此作业记录的原服务尚待核对；不会改用当前连接。'));
+  const reconcile=p.id('reconcile-known-run');assert.equal(reconcile.props.disabled,true);
+  execute.props.onClick();reconcile.props.onClick();await p.flush();assert.deepEqual(calls,[]);
+ }finally{p.unmount();}
+});
+
+test('legacy run history retains its last original record on disconnect, then discards it on source change',async()=>{
+ const task=legacyTask(),calls=[],pending=deferred(),pendingLog=deferred(),env=workflowExperienceEnvironment(async (method,value)=>{
+  calls.push({method,value});
+   if(value.target==='/api/run/log')return pendingLog.promise;
+   return calls.length===1?{...legacyRun(task),status:'running'}:pending.promise;
+ },heldObservationClock);
+ const p=mountPage(env,task,{runSourceScope:legacyScope,historyScope:'connected'});
+ try{
+  await p.flush();p.id('workflow-run-history').props.onToggle({currentTarget:{open:true}});await p.flush();
+  const detail=()=>p.find(n=>n.type==='../runs/RunDetail').props;
+  assert.equal(detail().run.status,'running');assert.equal(detail().readOnly,true);
+  const log=detail().readRun({kind:'local',operation:'log',runId:'fixture-run',offset:0});
+   const refusedLog=assert.rejects(log,{message:'无法核对原作业记录。'});
+   const logRead={method:'worker.request',value:{method:'POST',target:'/api/run/log',data:{run_id:'fixture-run',offset:0},expectedSourceId:legacySource}};
+   p.props({historyScope:'rereading'});await p.flush();assert.deepEqual(calls,[legacyObservation,logRead,legacyObservation]);
+  p.props({worker:false,runSourceScope:'offline',historyScope:'disconnected'});await p.flush();
+  pending.resolve({...legacyRun(task),status:'succeeded'});pendingLog.resolve({text:'late original output',offset:20});await refusedLog;await p.flush();
+  assert.equal(detail().run.status,'running');assert.equal(detail().connected,false);
+  assert.match(p.text(p.id('workflow-status-unavailable')),/保留最近观测/);
+  p.props({worker:true,runSourceScope:JSON.stringify(['worker-source','b'.repeat(64)]),historyScope:'replacement'});await p.flush();
+  assert(!p.nodes().some(n=>n.props?.['data-testid']==='workflow-run-history'));
+  assert.deepEqual(calls,[legacyObservation,logRead,legacyObservation]);
+ }finally{p.unmount();}
 });
 
 test('plan discard restores the saved record and removes its retained draft without IPC',async()=>{
@@ -251,16 +336,21 @@ test('confirmed task deletion clears only its owned drafts and ignores delayed r
 });
 
 for(const change of ['graph-mode','graph-status','removed-cv'])test('a '+change+' change leaves a visible recovery editor for retained stage input',async()=>{
- const isBuild=change!=='removed-cv',task=workflowTask(),env=workflowExperienceEnvironment(),p=mountPage(env,task),childType=isBuild?'./TaskStageEditor':'./ConsumerStageEditor';await readyPage(p);const child=()=>p.find(node=>node.type===childType),api={inspect:async()=>isBuild?buildStage():consumerStage()},file=isBuild?build:consumer;const h=env.mount(file,{...child().props,api});await h.flush();if(!isBuild){h.find(node=>node.props?.id==='consumer-stage-engine').props.onChange({target:{value:'gpumd.sampling'}});await h.flush();}h.id(isBuild?'stage-inspect':'consumer-stage-inspect').props.onClick();await h.flush();if(isBuild)h.find(node=>node.type==='ParameterFields'&&node.props.fields[0].key==='cutoff').props.onChange('cutoff',6);else h.find(node=>node.type==='GroupedParameterFields').props.onChange('temperature_K',360);await h.flush();await p.flush();
- if(change==='graph-mode')p.find(node=>node.type?.name==='PygasTaskComposer').props.onStateChange({loading:false,dirty:false,saving:false,error:false,renderBlocked:false,savedGraphMode:'opes'});else p.props({task:change==='graph-status'?{...task,composition:{...task.composition,status:'blocked'}}:{...task,customCv:undefined}});await p.flush();assert.equal(child().props.recoveryOnly,true);h.props({...child().props,api});await h.flush();h.id(isBuild?'stage-recovery-only':'consumer-recovery-only');assert.equal(h.id(isBuild?'stage-save':'consumer-stage-preview').props.disabled,true);assert.equal(h.id(isBuild?'stage-inspect':'consumer-stage-inspect').props.disabled,false);assert.equal(p.id('review-workflow').props.disabled,true);h.id(isBuild?'stage-discard':'consumer-stage-discard').props.onClick();await h.flush();await p.flush();assert(!p.nodes().some(node=>node.props?.['data-testid']==='stage-draft-gate'));assert(!p.nodes().some(node=>node.type===childType));h.unmount();p.unmount();
+ const isBuild=change!=='removed-cv',task=workflowTask(),env=stageEnvironment(task),p=mountPage(env,task),childType=isBuild?'./TaskStageEditor':'./ConsumerStageEditor';await readyPage(p);const child=()=>p.find(node=>node.type===childType),api={inspect:async()=>isBuild?buildStage():consumerStage()},file=isBuild?build:consumer;const h=env.mount(file,{...child().props,api});await h.flush();if(!isBuild){h.find(node=>node.props?.id==='consumer-stage-engine').props.onChange({target:{value:'gpumd.sampling'}});await h.flush();}h.id(isBuild?'stage-inspect':'consumer-stage-inspect').props.onClick();await h.flush();if(isBuild)h.find(node=>node.type==='ParameterFields'&&node.props.fields[0].key==='cutoff').props.onChange('cutoff',6);else h.find(node=>node.type==='GroupedParameterFields').props.onChange('temperature_K',360);await h.flush();await p.flush();
+ if(change==='graph-mode'){
+   const reportMode=mode=>p.find(node=>node.type?.name==='PygasTaskComposer').props.onStateChange({loading:false,dirty:false,saving:false,error:false,renderBlocked:false,savedGraphMode:mode});
+   reportMode('cvonly');await p.flush();assert.equal(child().props.recoveryOnly,false);
+   reportMode('opes');
+  }else p.props({task:change==='graph-status'?{...task,composition:{...task.composition,status:'blocked'}}:{...task,customCv:undefined}});await p.flush();assert.equal(child().props.recoveryOnly,true);h.props({...child().props,api});await h.flush();h.id(isBuild?'stage-recovery-only':'consumer-recovery-only');assert.equal(h.id(isBuild?'stage-save':'consumer-stage-preview').props.disabled,true);assert.equal(h.id(isBuild?'stage-inspect':'consumer-stage-inspect').props.disabled,false);assert.equal(p.id('review-workflow').props.disabled,true);h.id(isBuild?'stage-discard':'consumer-stage-discard').props.onClick();await h.flush();await p.flush();assert(!p.nodes().some(node=>node.props?.['data-testid']==='stage-draft-gate'));assert(!p.nodes().some(node=>node.type===childType));assert.deepEqual(env.unexpected,[]);h.unmount();p.unmount();
 });
 
 for(const engine of ['pygas.build','gpumd.sampling'])test(engine+' known in-flight save survives remount and cannot be cleared by an early read or discard',async()=>{
- const gate=deferred(),env=workflowExperienceEnvironment(),p=mountPage(env),isBuild=engine==='pygas.build',childType=isBuild?'./TaskStageEditor':'./ConsumerStageEditor',file=isBuild?build:consumer,calls=[],saved=[];await readyPage(p);const api={inspect:async()=>{calls.push('inspect');return isBuild?buildStage():consumerStage();},propose:async()=>({taskId:'task-A',engine,proposalId:'preview',files:[]}),save:async()=>{calls.push('save');return gate.promise;}},props={...p.find(node=>node.type===childType).props,api,onSaved:()=>saved.push('old owner')},inspect=isBuild?'stage-inspect':'consumer-stage-inspect',discard=isBuild?'stage-discard':'consumer-stage-discard',save=isBuild?'stage-save':'consumer-stage-save';let h=env.mount(file,props);await h.flush();if(!isBuild){h.find(node=>node.props?.id==='consumer-stage-engine').props.onChange({target:{value:engine}});await h.flush();}h.id(inspect).props.onClick();await h.flush();if(isBuild)h.find(node=>node.type==='ParameterFields'&&node.props.fields[0].key==='cutoff').props.onChange('cutoff',6);else h.find(node=>node.type==='GroupedParameterFields').props.onChange('temperature_K',360);await h.flush();if(!isBuild){h.id('consumer-stage-preview').props.onClick();await h.flush();}const saveClick=h.id(save).props.onClick;saveClick();saveClick();await h.flush();assert.equal(calls.filter(call=>call==='save').length,1);h.unmount();
+ const gate=deferred(),task=workflowTask(),env=stageEnvironment(task),p=mountPage(env,task),isBuild=engine==='pygas.build',childType=isBuild?'./TaskStageEditor':'./ConsumerStageEditor',file=isBuild?build:consumer,calls=[],saved=[];await readyPage(p);const api={inspect:async()=>{calls.push('inspect');return isBuild?buildStage():consumerStage();},propose:async()=>({taskId:'task-A',engine,proposalId:'preview',files:[]}),save:async()=>{calls.push('save');return gate.promise;}},props={...p.find(node=>node.type===childType).props,api,onSaved:()=>saved.push('old owner')},inspect=isBuild?'stage-inspect':'consumer-stage-inspect',discard=isBuild?'stage-discard':'consumer-stage-discard',save=isBuild?'stage-save':'consumer-stage-save';let h=env.mount(file,props);await h.flush();if(!isBuild){h.find(node=>node.props?.id==='consumer-stage-engine').props.onChange({target:{value:engine}});await h.flush();}h.id(inspect).props.onClick();await h.flush();if(isBuild)h.find(node=>node.type==='ParameterFields'&&node.props.fields[0].key==='cutoff').props.onChange('cutoff',6);else h.find(node=>node.type==='GroupedParameterFields').props.onChange('temperature_K',360);await h.flush();if(!isBuild){h.id('consumer-stage-preview').props.onClick();await h.flush();}const saveClick=h.id(save).props.onClick;saveClick();saveClick();await h.flush();assert.equal(calls.filter(call=>call==='save').length,1);assert.deepEqual(calls,['inspect','save']);h.unmount();
  h=env.mount(file,props);await h.flush();await p.flush();h.id(isBuild?'stage-save-pending':'consumer-save-pending');assert.equal(h.id(inspect).props.disabled,true);assert.equal(h.id(discard).props.disabled,true);const reads=calls.length;h.id(inspect).props.onClick();h.id(discard).props.onClick();await h.flush();await p.flush();assert.equal(calls.length,reads);assert.equal(p.id('review-workflow').props.disabled,true);assert.equal(sessionStore(env).readSessionDraft(stageStore(env).stageDraftKey('task-A',engine)).value.uncertain,true);
- h.props({taskId:'task-B'});await h.flush();gate.resolve({taskId:'task-A',status:'draft',review:'not_run',execution:'not_run'});await h.flush();await p.flush();assert.deepEqual(saved,[],'A late acknowledgement must not call the abandoned owner callback');assert.equal(h.id(isBuild?'task-stage-editor':'consumer-stage-editor').props['data-task-id'],'task-B');assert(!h.nodes().some(node=>node.props?.['data-testid']===(isBuild?'stage-save-pending':'consumer-save-pending')));assert.equal(p.id('review-workflow').props.disabled,false);h.unmount();p.unmount();
+ h.props({taskId:'task-B'});await h.flush();gate.resolve({taskId:'task-A',status:'draft',review:'not_run',execution:'not_run'});await h.flush();await p.flush();assert.deepEqual(saved,[],'A late acknowledgement must not call the abandoned owner callback');assert.equal(h.id(isBuild?'task-stage-editor':'consumer-stage-editor').props['data-task-id'],'task-B');assert(!h.nodes().some(node=>node.props?.['data-testid']===(isBuild?'stage-save-pending':'consumer-save-pending')));assert.equal(p.id('review-workflow').props.disabled,false);assert.deepEqual(env.unexpected,[]);h.unmount();p.unmount();
 });
 
 test('the stage gate remains until the acknowledged save refresh has completed',async()=>{
- const refresh=deferred(),env=workflowExperienceEnvironment(),p=mountPage(env),h=env.mount(build,{taskId:'task-A',revision:1,workerReady:true,api:{inspect:async()=>buildStage(),save:async()=>({taskId:'task-A',status:'draft'})},onSaved:()=>refresh.promise});await readyPage(p);await h.flush();h.id('stage-inspect').props.onClick();await h.flush();h.find(node=>node.type==='ParameterFields'&&node.props.fields[0].key==='cutoff').props.onChange('cutoff',5);await h.flush();h.id('stage-save').props.onClick();await h.flush();await p.flush();assert.equal(sessionStore(env).readSessionDraft(stageStore(env).stageDraftKey('task-A','pygas.build')),undefined);assert.equal(p.id('review-workflow').props.disabled,true);refresh.resolve();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,false);h.unmount();p.unmount();
+ const refresh=deferred(),task=workflowTask(),env=stageEnvironment(task),p=mountPage(env,task,{onRefresh:()=>refresh.promise});await readyPage(p);
+ const h=env.mount(build,{...p.find(node=>node.type==='./TaskStageEditor').props,api:{inspect:async()=>buildStage(),save:async()=>({taskId:task.id,status:'draft'})}});await h.flush();h.id('stage-inspect').props.onClick();await h.flush();h.find(node=>node.type==='ParameterFields'&&node.props.fields[0].key==='cutoff').props.onChange('cutoff',5);await h.flush();h.id('stage-save').props.onClick();await h.flush();await p.flush();assert.equal(sessionStore(env).readSessionDraft(stageStore(env).stageDraftKey('task-A','pygas.build')),undefined);assert.equal(p.id('review-workflow').props.disabled,true);refresh.resolve();await h.flush();await p.flush();assert.equal(p.id('review-workflow').props.disabled,false);assert.deepEqual(env.unexpected,[]);h.unmount();p.unmount();
 });

@@ -147,6 +147,8 @@ test('1cbeb10e: private compute guidance retains only reviewed prior parent iden
   const provenance=path.join(privateRoot,'provenance.json'),parent=path.join(f.bundle,'studio-compute-workflow','SKILL.md');
   const entryText=fs.readFileSync(entry,'utf8'),parentBytes=fs.readFileSync(parent);
   const hashes=[
+   '86961ea43ad58d7cbc59b6f3b2fdeb445e66a990d279af6458b2a490002ce249',
+   '674327c057a9da2b675699ca1cc7e213bca5f4f3cb2d52d104035572c099d797',
    '871c06a6fabcb7f424fff7b9eff01672bb3e3b3e000aaeb441099cf5c35fb122',
    '7803cde8eab91146c9c4f9970a2bc97cc52c27200e0ecc6e2934d63cb39b8bf1',
    '92feaf0c35fcbddd2599bbe449a999b07ff11eabb26ddb01fa94475bb9c4e1a5',

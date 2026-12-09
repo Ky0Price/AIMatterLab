@@ -189,7 +189,13 @@ async function indexWorkspace(desktop,threadId){
 }
 
 test('registered workspace/task operations keep the actual main sender and shutdown boundary',async()=>{
-  const f=fixture();assert.equal(f.handlers.size,26);assert(f.handlers.has('studio:task.roadmap.edit'));
+  const f=fixture(),native=['task.nativeParameters.read','task.nativeParameters.save'];
+  assert.deepEqual([...f.handlers.keys()].sort(),[
+   'task.create','task.deployment.context','task.deployment.draft','task.deployment.open','task.deployment.prepare','task.deployment.save',
+   'task.edit','task.execute','task.input.read','task.linkRun','task.list','task.pygas.initialize','task.pygas.normalize','task.pygas.read',
+   'task.pygas.save','task.read','task.roadmap.edit','task.toolDisplay','workspace.attach','workspace.create','workspace.import',
+   'workspace.keepDraft','workspace.list','workspace.projectStatus','workspace.recoverProject','workspace.select',...native,
+  ].map(name=>'studio:'+name).sort());
   assert.deepEqual(await f.invoke('task.toolDisplay',{taskId:'flow'}),{taskId:'flow',updatedAt:null,steps:[]});
   await assert.rejects(f.invoke('task.toolDisplay',{taskId:'flow'},{sender:{id:8,isDestroyed:()=>false}}),/Untrusted IPC sender/);
   assert(f.handlers.has('studio:workspace.projectStatus'));assert(f.handlers.has('studio:workspace.recoverProject'));
@@ -198,10 +204,14 @@ test('registered workspace/task operations keep the actual main sender and shutd
     {sender:{id:8,isDestroyed:()=>false}},
     {senderFrame:{parent:{},url:'file:///studio/index.html'}},
     {senderFrame:{parent:null,url:'https://foreign.invalid/'}},
-  ])await assert.rejects(f.invoke('task.create',{projectId:'project'},changed),/Untrusted IPC sender/);
+  ]){
+   await assert.rejects(f.invoke('task.create',{projectId:'project'},changed),/Untrusted IPC sender/);
+   for(const method of native)await assert.rejects(f.invoke(method,{taskId:'flow',stepId:null},changed),/Untrusted IPC sender/);
+  }
   assert.equal(f.saved.length,0);
-  assert.equal(await f.invoke('task.create',{projectId:'project'},{sender:{id:7,isDestroyed:()=>true}}),null);
-  f.bridge.shutdown();assert.equal(await f.invoke('task.create',{projectId:'project'}),null);
+  for(const method of ['task.create',...native])assert.equal(await f.invoke(method,{projectId:'project'},{sender:{id:7,isDestroyed:()=>true}}),null);
+  f.bridge.shutdown();
+  for(const method of ['task.create',...native])assert.equal(await f.invoke(method,{projectId:'project'}),null);
   assert.equal(f.saved.length,0);
 });
 

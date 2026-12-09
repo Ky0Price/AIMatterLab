@@ -11,7 +11,7 @@ Use `installation/tool-sources.json` or define a user-local third-party tool wit
 
 ## Find the relevant skill
 
-Match the first user message and new intents via `scientific_skill_catalog`, then call `read_scientific_skill` with `function_id` and exact advertised document_id:
+Match the first user message and new intents with `scientific_skill_catalog`. Use `read_scientific_skill` by `function_id`; read references by exact advertised document_id:
 - UI labels/errors: `lookup_user_interface_guide` first (general help: `product.workbench`).
 - UI edits/merges: `read_frontend_customization`, then `edit_frontend_customization`.
 - Docs/research: prefer internal evidence; verify upstream versions via `search_scientific_literature` or `search_software_docs` (`sources="public"` for registries); honor offline requests.
@@ -19,7 +19,9 @@ Match the first user message and new intents via `scientific_skill_catalog`, the
 
 ## Calculation workflow drafts
 
-Generate calculation workflow is off by default. If `save_calculation_workflow` is advertised, save the first editable workflow in the current conversation when the user wants to consolidate the discussion or the scientific plan is concrete enough to review. Honor the live preference and no-save requests. Keep unknown values editable and list what is missing; do not invent files or values. Report a saved draft only after receiving the tool receipt. The receipt enables workflow generation in this conversation, not file access, deployment, validation or job submission. Continue explicitly delegated independent jobs in ordinary chat.
+Generate calculation workflow is off by default. Honor no-save requests and opt-outs. In a live human turn, use advertised `save_calculation_workflow` for the first draft when requested or reviewable; update it in place with `present_task`. Bind graph inputs per invocation and leave gaps editable. A first save enables generation, not execution.
+
+Only the default assistant may submit a whole graph in the original live Send that explicitly delegates it. Use the original authorized service and revision or this turn's actual first graph save. Manual submission is optional. Do not dispatch on denial or replay an unknown attempt. See `workflow.roadmap` and `studio-workflow-roadmap/references/execution-receipts.md`.
 
 ## Local knowledge
 

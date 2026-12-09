@@ -6,7 +6,9 @@ import {conversationTitle,validConversationName} from "../../../contracts/agent/
 
 import {isDeepStrictEqual} from 'node:util';
 import {normalizeSteps,workflowMissing,setParameter,parameterValue,fieldPath,scientificTaskSteps} from "../../../contracts/workflows/task-fields.mjs";
-import {analyzeRoadmap,validateRoadmap,withRoadmapPrerequisites} from "../../../contracts/workflows/roadmap.mjs";
+import {analyzeRoadmap,executionRoadmap,resolveRoadmapInput,validateRoadmap,withRoadmapPrerequisites} from "../../../contracts/workflows/roadmap.mjs";
+import {linuxPath} from '../../../contracts/transport-policy.mjs';
+import {createToolGroupRecords} from '../tools/groups.mjs';
 import {visibleUserText} from '../../../contracts/agent/user-message.mjs';
 import {redactTranscriptText} from '../../../contracts/agent/transcript-sanitizer.mjs';
 import {bindWorkflowInputFields} from '../../../contracts/workflows/task-input-fields.mjs';
@@ -32,12 +34,99 @@ function draftWithInputFields(steps){
  let id='inputs';for(let i=2;ids.has(id);i++)id='inputs-'+i;
  return [{id,title:'引擎与输入',fields:structuredClone(fields)},...steps];
 }
+const rootInputKeys=draftInputFields.map(field=>field.key);
+const formFields=steps=>steps.flatMap(step=>step?.fields||[]);
+const declaredRootInputs=(steps,missing)=>rootInputKeys.filter(key=>missing.includes(key)||formFields(steps).some(field=>field.key===key&&field.required));
+function retainRootDeclarations(task,steps,missing){
+ const recorded=declaredRootInputs(steps,missing);
+ if(recorded.length||task.declaredRootInputs!==undefined)task.declaredRootInputs=recorded;
+}
+// Legacy binding could mark `files` as edited as a side effect. A file picker receipt
+// (or a direct edit recorded by this version) distinguishes a real human selection.
+const humanRootInput=(task,key)=>task.manualRootInputs?.includes(key)||
+ (key==='engine'?task.manualEdits?.engine!==undefined:task.manualInputs?.files?.type==='files');
+const roadmapRootRequirements=task=>task.workflowVersion===2&&task.roadmap?task.declaredRootInputs||[]:[];
+function roadmapForm(task,steps,missing){
+ // Carry forward known declarations, not the indistinguishable defaults in old rows.
+ // An old form can be presented again with only its actual declarations; never migrate it on read.
+ const authored=new Set(formFields(steps).map(field=>field.key));
+ const required=new Set(missing);
+ const restored=[];
+ for(const key of rootInputKeys){
+  const human=humanRootInput(task,key);
+  if(!human&&!task.declaredRootInputs?.includes(key))continue;
+  const savedStep=(task.steps||[]).find(step=>step?.fields?.some(field=>field.key===key&&field.required));
+  const saved=savedStep?.fields.find(field=>field.key===key);
+  if(authored.has(key)){
+   if(human&&(saved||task.declaredRootInputs?.includes(key)))required.add(key);
+   continue;
+  }
+  if(saved){
+   const index=steps.findIndex(step=>step?.id===savedStep.id);
+   if(index!==-1){steps=steps.map((step,i)=>i===index?{...step,fields:[...step.fields,saved]}:step);continue;}
+   const prior=restored.find(step=>step.id===savedStep.id);
+   if(prior){prior.fields.push(saved);continue;}
+   if(steps.length+restored.length<80){restored.push({...savedStep,fields:[saved]});continue;}
+  }
+  if(task.declaredRootInputs?.includes(key)||saved||task.missingFields?.includes(key))required.add(key);
+ }
+ return {steps:[...restored,...steps],missing:[...required]};
+}
+function reviewSteps(steps,hasRoadmap){
+ const science=scientificTaskSteps(steps);
+ // The legacy `advanced` tier is also display-only for a v2 Roadmap.
+ return hasRoadmap?science?.map(step=>typeof step==='string'?step:{...step,fields:step.fields.map(({advanced,...field})=>field)}):science;
+}
+function roadmapReviewMissing(task,catalog){
+ // Structural and binding completeness only; worker preview owns actual files and adapter ports.
+ let graph=validateRoadmap(task.roadmap);
+ if(graph.tool_group){
+  let group;
+  try{group=createToolGroupRecords({catalog}).read(graph.tool_group);}catch{/* Target/tool registration is checked separately at execution preview. */}
+  if(group)graph=validateRoadmap(withRoadmapPrerequisites(graph,group.definition.steps));
+ }
+ const parameters=task.parameters||{},missing=[],{findings}=analyzeRoadmap(graph,parameters);
+ const resources=new Map(graph.resources.map(resource=>[resource.id,resource]));
+ const inputIssue=new Set();
+ for(const {code,resource,step} of findings){
+  if(code==='no_outputs')missing.push('流程图尚未声明目标产物');
+  if(code==='no_source')missing.push('流程图资源缺少来源：'+resource);
+  if(code==='input_needed'||code==='ambiguous_file'){
+   inputIssue.add(resource);
+   const {field,file_name}=resources.get(resource);
+   const binding=field?'（'+field+(file_name?' / '+file_name:'')+'）':'';
+   missing.push((code==='input_needed'?'流程图输入待提供：':'流程图输入有多个同名候选：')+resource+binding);
+  }
+  // Disconnected calls and initial inputs cannot form the requested worker graph.
+  // An unused resource declaration or an inferred basis alone is only advisory.
+  if(code==='unused_input')missing.push('流程图初始输入未连到目标产物：'+resource);
+  if(code==='unused_step')missing.push('流程图调用未连到目标产物：'+step);
+ }
+ if(!graph.steps.length)missing.push('流程图尚未声明产出目标的调用');
+ // An initial resource is a source, but is not a produced deliverable.
+ const initial=new Set(graph.inputs);
+ for(const output of graph.outputs)if(initial.has(output))missing.push('流程图目标缺少生产调用：'+output);
+ for(const id of graph.inputs){
+  if(inputIssue.has(id))continue;
+  const resource=resources.get(id),{value}=resolveRoadmapInput(parameters,resource);
+  const files=Array.isArray(value)?value:[value];
+  try{
+   if(files.length!==1||typeof files[0]!=='string'||/[\r\n]/.test(files[0]))throw Error();
+   linuxPath(files[0]);
+  }catch{missing.push('流程图输入须绑定一个明确的绝对文件路径：'+id+'（'+resource.field+'）');}
+ }
+ for(const step of graph.steps)if(step.parameter_field){
+  const {value}=resolveRoadmapInput(parameters,{field:step.parameter_field});
+  if(!value||typeof value!=='object'||Array.isArray(value))missing.push('流程图调用缺少参数对象：'+step.id+'（'+step.parameter_field+'）');
+ }
+ return missing;
+}
 function newTaskRecord({provider,workflowVersion,request},projectId){
  return {id:randomUUID(),kind:'agent-task',planningMode:true,workflowVersion,name:request.trim().slice(0,100),request,provider,projectId,plan:[],steps:[],parameters:{},parameterRevision:0,manualEdits:{},review:{status:'not_run'},artifacts:[],phase:'collecting',updatedAt:Date.now()};
 }
 function modelMissingFields(task){
  const saved=Array.isArray(task.missingFields)?task.missingFields.filter(value=>typeof value==='string'):[];
- try{return workflowMissing(task.steps||[],task.parameters||{},saved);}catch{return saved;}
+ try{return workflowMissing(task.steps||[],task.parameters||{},[...saved,...roadmapRootRequirements(task)]);}catch{return saved;}
 }
 export class TaskRecords{
  constructor(catalog,publish){this.catalog=catalog;this.publish=publish;this.active=new Map();this.turns=new Map();this.cache=new Map();this.deliveredWorkflowSnapshots=new Map();this.pendingSnapshots=new Map();}
@@ -161,6 +250,8 @@ export class TaskRecords{
  }
  edit(value){
   const task=this.read(value.id);if(!value.changes||typeof value.changes!=='object'||Array.isArray(value.changes)||JSON.stringify(value.changes).length>200000||Object.keys(value.changes).length>100)throw Error('Invalid parameter edits');
+   const directRootEdits=task.workflowVersion===2?rootInputKeys.filter(key=>Object.hasOwn(value.changes,key)):[];
+   if(directRootEdits.length)task.manualRootInputs=[...new Set([...(task.manualRootInputs||[]),...directRootEdits])];
   const previousParameters=task.parameters;
   let changed=false;const fields=normalizeSteps(task.steps||[],task.parameters||{},[]).flatMap(step=>step.fields||[]);task.manualInputs={...task.manualInputs};
   for(const [key,next] of Object.entries(value.changes)){fieldPath(key);if(task.workflowVersion===2&&deploymentField(key))throw Error('请在独立部署模块设置运行环境和队列');
@@ -173,11 +264,11 @@ export class TaskRecords{
    if(!isDeepStrictEqual(parameterValue(task.parameters||{},key),next)){task.parameters=setParameter(task.parameters||{},key,next);changed=true;}}
   if(changed){
    const beforeBinding=task.parameters,edited=new Set(Object.keys(value.changes));
-   if(task.workflowVersion===2)task.parameters=bindWorkflowInputFields(task.steps,task.parameters,{previous:previousParameters,changes:value.changes});
+   if(task.workflowVersion===2&&!task.roadmap)task.parameters=bindWorkflowInputFields(task.steps,task.parameters,{previous:previousParameters,changes:value.changes});
    if(beforeBinding!==task.parameters)for(const key of new Set(['files',...fields.map(field=>field.key)])){
     if(!isDeepStrictEqual(parameterValue(beforeBinding,key),parameterValue(task.parameters,key)))edited.add(key);
    }
-   task.parameterRevision=(task.parameterRevision||0)+1;task.manualEdits={...task.manualEdits,...Object.fromEntries([...edited].map(k=>[k,task.parameterRevision]))};task.review={status:'not_run',summary:'参数已修改，需要重新复核'};task.missingFields=workflowMissing(task.steps||task.plan?.map(s=>s.step)||[],task.parameters,task.missingFields||[]);
+   task.parameterRevision=(task.parameterRevision||0)+1;task.manualEdits={...task.manualEdits,...Object.fromEntries([...edited].map(k=>[k,task.parameterRevision]))};task.review={status:'not_run',summary:'参数已修改，需要重新复核'};task.missingFields=workflowMissing(task.steps||task.plan?.map(s=>s.step)||[],task.parameters,[...(task.missingFields||[]),...roadmapRootRequirements(task)]);
   }
   return this.save(task);
  }
@@ -286,7 +377,7 @@ export class TaskRecords{
   if(task.execution?.artifactId===run.id&&sameAttempt&&!unsettledDraft)task.execution={...task.execution,phase:run.status==='unknown'?'unknown':run.status==='validating'?'validating':'confirmed',status:run.status};
   return this.save(task);
  }
- failedTurn(provider,threadId,error){const key=provider+':'+threadId;this.pendingSnapshots.delete(key);this.deliveredWorkflowSnapshots.delete(key);const turn=this.turns.get(key);if(!turn?.reviewMode)return;const task=this.read(turn.taskId);task.review={status:'needs-information',summary:'Agent 复核请求失败：'+error.message};this.save(task);}
+ failedTurn(provider,threadId,error){const key=provider+':'+threadId;this.pendingSnapshots.delete(key);this.deliveredWorkflowSnapshots.delete(key);const turn=this.turns.get(key);if(!turn?.reviewMode||turn.reviewSettled)return;turn.reviewSettled=true;const task=this.read(turn.taskId);task.review={status:'needs-information',summary:'Agent 复核请求失败：'+error.message};this.save(task);}
  /** Save the first complete draft and the checkbox together; no worker or authorization writes. */
  startConversationDraft(provider,threadId,value,request){
   let task,conversation,created=false,planningChanged=false;
@@ -298,20 +389,23 @@ export class TaskRecords{
     if(task.provider!==provider||task.threadId!==threadId)throw Error('The workflow belongs to another conversation');
     return;
    }
-   const {name}=value;
+   const {name,roadmap}=value;
    const {parameters:science,steps:scienceSteps,missing}=scienceOnly(value.parameters,value.steps,value.missing_fields);
 
-   if(!scienceSteps.some(step=>typeof step!=='string'||step.trim())&&!value.roadmap?.steps.length)throw Error('Provide at least one scientific workflow step');
-    const steps=draftWithInputFields(scienceSteps);
-    const parameters=bindWorkflowInputFields(steps,science);
+   if(!scienceSteps.some(step=>typeof step!=='string'||step.trim())&&!roadmap)throw Error('Provide at least one scientific workflow step');
+    // Graph inputs live at their declared parameter paths, not a derived job manifest.
+    const steps=roadmap?scienceSteps:draftWithInputFields(scienceSteps);
+    const parameters=roadmap?science:bindWorkflowInputFields(steps,science);
+    const required=roadmap?missing:[...missing,...rootInputKeys.filter(key=>parameters[key]==null||parameters[key]===''||Array.isArray(parameters[key])&&!parameters[key].length)];
    // A manual off preference blocks unsolicited generation. A new request to save the
    // discussion may supersede it; the model must quote that request from the live human turn.
    if(previous.planningOptOut===true&&!(typeof value.user_request==='string'&&value.user_request.trim()&&typeof request==='string'&&request.includes(value.user_request.trim())))throw Error('Workflow generation was turned off for this conversation');
 
    task={...newTaskRecord({provider,workflowVersion:2,request:redactTranscriptText(request||name).slice(0,100000)},previous.projectId??null),threadId,
     name,parameters,steps,plan:steps.map(step=>({step:typeof step==='string'?step:step.title,assistantStatus:'proposed'})),
-    missingFields:workflowMissing(steps,parameters,[...missing,...draftInputFields.filter(field=>parameters[field.key]==null||parameters[field.key]===''||Array.isArray(parameters[field.key])&&!parameters[field.key].length).map(field=>field.key)]),parameterRevision:1,conversationDraft:true,workspaceChoice:'pending',phase:'review',
-    ...value.roadmap?{roadmap:value.roadmap}:{}};
+    missingFields:workflowMissing(steps,parameters,required),parameterRevision:1,conversationDraft:true,workspaceChoice:'pending',phase:'review',
+    ...roadmap?{roadmap}:{}};
+    retainRootDeclarations(task,scienceSteps,missing);
    conversation={...previous,taskId:task.id,planningMode:true,planningOptOut:false,updatedAt:Math.max(Date.now(),(previous.updatedAt||0)+1)};
    if(!['manual','model'].includes(previous.titleSource)){
     conversation.name=conversationTitle(task.request,{name,engine:parameters.engine});conversation.titleVersion=1;conversation.titleSource='workflow';
@@ -343,10 +437,13 @@ export class TaskRecords{
    else this.confirmTurnContext(provider,p.threadId);
   }
   const id=this.active.get(key);if(!id)return;
-  const task=this.read(id),turn=this.turns.get(key)||{revision:task.parameterRevision||0};
+  const task=this.read(id),liveTurn=this.turns.get(key);
+   if(task.provider!==provider||task.threadId!==p.threadId||liveTurn&&liveTurn.taskId!==id)return;
+   const turn=liveTurn||{revision:task.parameterRevision||0};
   if(event.method==='turn/plan/updated'&&!task.steps?.length&&!Object.keys(task.parameters||{}).length){task.plan=(p.plan||[]).map(s=>({step:s.step,assistantStatus:s.status}));task.explanation=p.explanation||'';this.save(task);}
   if(event.method==='item/completed'){
    const artifacts=structuredResult(p.item?.result);let updated=false,presented=false;
+    const itemSucceeded=p.item?.tool==='present_task'&&!p.item.result?.isError&&(p.item.status===undefined||p.item.status==='completed');
    for(const item of artifacts){
     if(item.kind==='task-parameters'){
      if(item.id!==task.id)continue;
@@ -355,9 +452,29 @@ export class TaskRecords{
       normalizeSteps(item.steps,item.parameters,item.missing_fields);
       if(Object.hasOwn(item,'roadmap'))roadmap=validateRoadmap(item.roadmap);
      }catch{continue;}
-     let parameters=item.parameters||{};
-     if(task.workflowVersion===2){const split=scienceOnly(parameters,item.steps,item.missing_fields||[]);parameters=split.parameters;item.steps=task.conversationDraft===true?draftWithInputFields(split.steps):split.steps;item.missing_fields=split.missing;if(task.conversationDraft!==true)task.deploymentHints={...task.deploymentHints,...split.hints};}
-     for(const [field,revision] of Object.entries(task.manualEdits||{}))if(turn.reviewMode||revision>turn.revision){
+     const v2=task.workflowVersion===2;
+      const sameGraph=v2&&roadmap&&isDeepStrictEqual(executionRoadmap(roadmap),executionRoadmap(task.roadmap));
+      const mayReplace=!task.manualRoadmapRevision||(!turn.reviewMode&&task.manualRoadmapRevision<=turn.revision);
+      const nextRoadmap=roadmap&&(sameGraph||mayReplace)?roadmap:task.roadmap;
+      const hasRoadmap=v2&&!!nextRoadmap;
+      if(hasRoadmap&&(!liveTurn||turn.reviewSettled||!itemSucceeded||this.bound(provider,p.threadId)?.id!==id))continue;
+      // A rejected graph replacement is not evidence that the saved graph was reviewed.
+      if(hasRoadmap&&turn.reviewMode&&((task.manualRoadmapRevision||0)>turn.revision||roadmap&&roadmap!==nextRoadmap)){
+       turn.presented=false;continue;
+      }
+      let parameters=item.parameters||{},steps=item.steps,required=item.missing_fields||[];
+     if(v2){
+       const split=scienceOnly(parameters,steps,required);
+       ({parameters,steps,missing:required}=split);
+       if(hasRoadmap)({steps,missing:required}=roadmapForm(task,steps,required));
+       else if(task.conversationDraft===true)steps=draftWithInputFields(steps);
+       retainRootDeclarations(task,hasRoadmap?steps:split.steps,required);
+       if(task.conversationDraft!==true)task.deploymentHints={...task.deploymentHints,...split.hints};
+      }
+     if(hasRoadmap)for(const key of rootInputKeys){
+       if(humanRootInput(task,key)&&Object.hasOwn(task.parameters,key)&&!Object.hasOwn(parameters,key))parameters[key]=task.parameters[key];
+      }
+      for(const [field,revision] of Object.entries(task.manualEdits||{}))if(turn.reviewMode||revision>turn.revision){
       const manual=parameterValue(task.parameters,field),proposed=parameterValue(parameters,field),root=task.authoring?.inputRoot;
       if(field==='files'&&Array.isArray(manual)&&Array.isArray(proposed)&&typeof root==='string'){
        const owned=proposed.filter(value=>typeof value==='string'&&value.startsWith(root.replace(/\/$/,'')+'/')&&!/[\\\r\n\0]/.test(value)&&!value.split('/').some(part=>part==='..'||part==='.')&&!manual.includes(value));
@@ -365,30 +482,48 @@ export class TaskRecords{
       }else parameters=setParameter(parameters,field,manual);
      }
      parameters=protectGraphMirrors(task,parameters);
-     if(task.workflowVersion===2){
+     if(v2&&!hasRoadmap){
       const filesEdit=task.manualEdits?.files;
       const manifestAuthoritative=filesEdit!==undefined&&(turn.reviewMode||filesEdit>turn.revision);
-      parameters=bindWorkflowInputFields(item.steps,parameters,{manifestAuthoritative});
+      parameters=bindWorkflowInputFields(steps,parameters,{manifestAuthoritative});
      }
-     if(roadmap&&(!task.manualRoadmapRevision||(!turn.reviewMode&&task.manualRoadmapRevision<=turn.revision)))task.roadmap=roadmap;
-     if(!isDeepStrictEqual(parameters,task.parameters)||!isDeepStrictEqual(scientificTaskSteps(item.steps),scientificTaskSteps(task.steps))){task.parameterRevision=(task.parameterRevision||0)+1;task.review={status:'not_run'};}
-     task.name=item.name;task.parameters=parameters;task.steps=item.steps;task.plan=item.steps.map(v=>({step:typeof v==='string'?v:v.title,assistantStatus:'proposed'}));task.missingFields=workflowMissing(task.steps,parameters,item.missing_fields||[]);
+     const missingFields=workflowMissing(steps,parameters,required);
+     const graphChanged=hasRoadmap&&!isDeepStrictEqual(executionRoadmap(nextRoadmap),executionRoadmap(task.roadmap));
+     const missingChanged=hasRoadmap&&!isDeepStrictEqual([...missingFields].sort(),[...(task.missingFields||[])].sort());
+     if(graphChanged||missingChanged||!isDeepStrictEqual(parameters,task.parameters)||!isDeepStrictEqual(reviewSteps(steps,hasRoadmap),reviewSteps(task.steps,hasRoadmap))){task.parameterRevision=(task.parameterRevision||0)+1;task.review={status:'not_run'};}
+     if(nextRoadmap)task.roadmap=nextRoadmap;
+     task.name=item.name;task.parameters=parameters;task.steps=steps;task.plan=steps.map(v=>({step:typeof v==='string'?v:v.title,assistantStatus:'proposed'}));task.missingFields=missingFields;
      const c=this.conversation(provider,p.threadId);
      if(c&&!['manual','model'].includes(c.titleSource)){c.name=conversationTitle(task.request,{name:item.name,engine:parameters.engine});c.titleVersion=1;c.titleSource='workflow';this.catalog.put('conversation',c.id,c);this.publish({method:'studio/conversationUpdated',provider,params:{conversation:c}});}
-     updated=presented=true;turn.presented=true;continue;
+     updated=presented=true;turn.presented=true;
+      if(hasRoadmap&&turn.reviewMode)turn.presentedGraph={revision:task.parameterRevision,roadmap:executionRoadmap(task.roadmap)};
+      continue;
     }
     const kind=item.kind==='cluster-run'?'cluster-run':item.kind==='cluster-setup'?'cluster-setup':item.engine?'run':'workflow',old=task.artifacts.find(a=>a.id===item.id&&a.kind===kind);
     task.artifacts=task.artifacts.filter(a=>a.id!==item.id||a.kind!==kind);task.artifacts.push({kind,id:item.id,name:item.name,engine:item.engine,parameters:item.parameters||{},steps:item.steps,preparedRevision:old?old.preparedRevision:['prepare_run','prepare_cluster_run','resume_run'].includes(p.item?.tool)?task.parameterRevision:null});updated=true;
    }
    if(updated){task.phase='review';this.save(task,presented||['prepare_run','prepare_cluster_run','resume_run','draft_cluster_setup'].includes(p.item?.tool));}
   }
-  if(event.method==='turn/completed'&&turn.reviewMode){
-   const stale=Object.values(task.manualEdits||{}).some(revision=>revision>turn.revision)||Math.max(task.authoring?.compositionAuthority?.lastHumanRevision||0,task.authoring?.lastHumanCompositionRevision||0)>turn.revision,missing=workflowMissing(task.steps||[],task.parameters||{},task.missingFields||[]);
+  if(event.method==='turn/completed'&&turn.reviewMode&&!turn.reviewSettled){
+    turn.reviewSettled=true;
+    if(this.bound(provider,p.threadId)?.id!==id)return;
+    const hasRoadmap=task.workflowVersion===2&&!!task.roadmap;
+   const stale=Object.values(task.manualEdits||{}).some(revision=>revision>turn.revision)||
+     Math.max(task.authoring?.compositionAuthority?.lastHumanRevision||0,task.authoring?.lastHumanCompositionRevision||0)>turn.revision||
+     hasRoadmap&&(task.manualRoadmapRevision||0)>turn.revision;
+    const missing=workflowMissing(task.steps||[],task.parameters||{},[...(task.missingFields||[]),...roadmapRootRequirements(task)]);
    if(task.composition?.render_blocked)missing.push('CV/bias graph requires a complete source-backed render: '+(task.composition.reasons||task.composition.missing_fields||[]).join(', '));
    const prepared=task.artifacts.some(a=>['run','cluster-run'].includes(a.kind)&&a.preparedRevision===task.parameterRevision);
-   let scientific=false;if(task.workflowVersion===2)try{scientificSpec(task);scientific=true;}catch(error){missing.push(error.message);}
-   const ready=turn.presented&&!stale&&!missing.length&&(task.workflowVersion===2?scientific:prepared)&&!p.turn?.error&&p.turn?.status==='completed';
-   task.review={status:ready?'ready':stale?'stale':'needs-information',parameterRevision:task.parameterRevision,artifactIds:ready?task.artifacts.filter(a=>a.preparedRevision===task.parameterRevision&&['run','cluster-run'].includes(a.kind)).map(a=>a.id):[],summary:stale?'复核期间参数发生变化，请重新复核':missing.length?'仍需补充：'+missing.join('、'):task.workflowVersion!==2&&!prepared?'需要按当前参数准备实际模块草稿':ready?'AI 参数复核完成；执行时仍需实际环境验证':'AI 复核未完成'};this.save(task);
+   if(task.workflowVersion===2)try{
+     if(hasRoadmap){
+      if(task.composition&&task.composition.status!=='rendered'&&!task.composition.render_blocked)missing.push('CV/bias组合图尚不能生成；先在原会话补齐、保存并复核当前输入');
+      missing.push(...roadmapReviewMissing(task,this.catalog));
+     }else scientificSpec(task);
+    }catch(error){missing.push(error.message);}
+   const presentedCurrent=turn.presented&&(!hasRoadmap||turn.presentedGraph?.revision===task.parameterRevision&&isDeepStrictEqual(turn.presentedGraph?.roadmap,executionRoadmap(task.roadmap)));
+    const ready=presentedCurrent&&!stale&&!missing.length&&(task.workflowVersion===2||prepared)&&!p.turn?.error&&p.turn?.status==='completed';
+    const completeSummary=hasRoadmap?'AI 流程图草稿完整性复核完成；未验证科学结果或执行环境':'AI 参数复核完成；执行时仍需实际环境验证';
+   task.review={status:ready?'ready':stale?'stale':'needs-information',parameterRevision:task.parameterRevision,artifactIds:ready?task.artifacts.filter(a=>a.preparedRevision===task.parameterRevision&&['run','cluster-run'].includes(a.kind)).map(a=>a.id):[],summary:stale?'复核期间参数发生变化，请重新复核':missing.length?'仍需补充：'+missing.join('、'):task.workflowVersion!==2&&!prepared?'需要按当前参数准备实际模块草稿':ready?completeSummary:'AI 复核未完成'};this.save(task);
   }
  }
 }

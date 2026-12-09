@@ -14,7 +14,7 @@ export async function describeWorkflowDeploymentScope(worker,task,config,inputs,
  return describeConversationDeploymentScope(deploymentWorker(worker),worker.request.bind(worker),task,config,inputs,guard);
 }
 
-export async function describeConversationDeploymentScope(binding,request,task,config,{engines,localInputs,environments=[],remoteInputs=[],resourceId,workspaceId,requestKey,approvePaidQueue},guard){
+export async function describeConversationDeploymentScope(binding,request,task,config,{engines,localInputs,environments=[],remoteInputs=[],resourceId,workspaceId,requestKey,approvePaidQueue,verifyRegisteredTarget},guard){
  assertDeploymentOwner(task);
  const remote=config.target==='cluster';
  const targets=await request('GET',remote?'/api/clusters':'/api/environments');
@@ -23,6 +23,7 @@ export async function describeConversationDeploymentScope(binding,request,task,c
  const environmentIds=remote?[]:[...new Set([config.targetId,...environments])].sort();
  if(!selected||environmentIds.some(id=>!targets.some(target=>target.id===id)))throw Error('所选计算资源已不在登记列表中，请重新选择。');
 
+ verifyRegisteredTarget?.(selected);
  let queue=remote?resourceDeploymentQueue(selected,engines):null;
  let paid=remote&&paidQueueReview(selected,engines,config.resources?.queue_target_id,config.resources,config.maxSeconds,config.paidConditions);
  let authorization;
@@ -35,6 +36,7 @@ export async function describeConversationDeploymentScope(binding,request,task,c
   if(seconds!=null&&paid.user_max_seconds==null)paid=paidQueueReview(selected,engines,config.resources.queue_target_id,config.resources,seconds,config.paidConditions);
   const latest=await request('GET','/api/clusters');guard();
   const observed=Array.isArray(latest)&&latest.find(row=>row.id===selected.id);
+  verifyRegisteredTarget?.(observed);
   if(!isDeepStrictEqual(paid,paidQueueReview(observed,engines,config.resources.queue_target_id,config.resources,seconds,config.paidConditions)))
    throw Error('The paid queue configuration changed during review');
   authorization?.assertCurrent?.();

@@ -13,7 +13,7 @@ test('queue options and read errors follow the registered cluster through roadma
   const reads=[], calls=[];
   const env=workflowExperienceEnvironment(async method=>{
     calls.push(method);
-    if(method==='task.roadmap.list')return [];
+    if(method==='task.roadmap.list')return {rows:[],unavailable:false};
     assert.equal(method,'task.deployment.context');
     const next=deferred();
     reads.push(next);
@@ -67,7 +67,7 @@ test('a restored roadmap scope acquires its own preview and cannot reuse an earl
     const patch = index % 3 === 0 ? {connected:false} : index % 3 === 1 ? {revision:'r2'} : {toolSetupRevision:'new'};
     const env = workflowExperienceEnvironment(async (method, request) => {
       called.push({method, request});
-      if (method === 'task.roadmap.list') return [];
+      if (method === 'task.roadmap.list') return {rows:[],unavailable:false};
       assert.equal(method, 'task.roadmap.preview');
       const response = deferred();
       previews.push(response);
@@ -102,11 +102,31 @@ test('a restored roadmap scope acquires its own preview and cannot reuse an earl
   });
 });
 
+test('without a foreground service a scope change clears private history and fences late responses',async()=>{
+ const reads=[],taskId='owned-task',sourceId='b'.repeat(64),snapshot_sha256='c'.repeat(64),id='a'.repeat(64);
+ const old={task_id:taskId,snapshot_sha256,id,status:'passed',directory:'/private/original',history_origin:{sourceId,generation:'lease-A',kind:'cluster'},nodes:{step:{status:'passed',run_id:'private-run-id'}},goals:[]};
+ const env=workflowExperienceEnvironment(async(method,data)=>{
+  assert.equal(method,'task.roadmap.list');assert.deepEqual(data,{taskId,history:true});
+  const read=deferred();reads.push(read);return read.promise;
+ });
+ const h=env.mount(panel,{taskId,revision:'1',connected:false,configured:false,disabled:false,nodes:[],environments:[],historyScope:'lease-A'});
+ const has=text=>h.nodes().some(node=>h.text(node).includes(text));
+ try{
+  h.id('roadmap-execution').props.onToggle({currentTarget:{open:true}});await h.flush();
+  reads[0].resolve({rows:[old],unavailable:false});await h.flush();assert(has('/private/original'));
+  h.nodes().find(node=>node.props?.onClick&&h.text(node)==='刷新回执').props.onClick();await h.flush();
+  h.props({historyScope:'lease-B'});assert(!has('/private/original'));await h.flush();
+  reads[2].reject(Error('private new failure'));await h.flush();
+  reads[1].resolve({rows:[old],unavailable:false});await h.flush();
+  assert(h.nodes().some(node=>node.props?.title?.includes?.('暂时无法读取原作业服务')));assert(!has('/private/original'));assert(!has('private new failure'));
+ }finally{h.unmount();}
+});
+
 test('the first render after retargeting a roadmap has no confirmation for the prior snapshot', async () => {
   await checkGenerated(async ({index, string}) => {
     const taskId=string('abcdef', 5, 9);
     const env=workflowExperienceEnvironment(async method=>{
-      if (method === 'task.roadmap.list') return [];
+      if (method === 'task.roadmap.list') return {rows:[],unavailable:false};
       assert.equal(method, 'task.roadmap.preview');
       return receipt('a', 'Previously confirmed scope');
     });

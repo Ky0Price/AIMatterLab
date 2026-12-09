@@ -5,6 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 from studio_worker.infrastructure.util import contained, digest, run_json
+from studio_worker.tools import gpumd_controls as md
 ENGINES = ("gpumd.neb", "gpumd.md", "pydyn.md", "pygas.build", "bias.validate", "gpumd.sampling",
            "pydyn.sampling", "nep.train", "nep.eval", "nep.analyze", "hotpp.train", "hotpp.eval",
            "hotpp.export", "pygas.reweight", "pygas.opes-reweight", "trajectory.density",
@@ -369,30 +370,35 @@ class Adapter:
         if self.engine == "gpumd.neb":
             from studio_worker.tools.neb_checks import contract
             return {"status":"passed", "neb":contract(directory,spec["inputs"],spec.get("parameters",{}).get("neb"))}
-        if not self.engine.startswith("gpumd."):
+        if self.engine not in ("gpumd.md", "gpumd.sampling"):
             return {"status":"not_run", "scope":"arbitrary driver semantics require actual input review"}
-        p=spec.get("parameters", {}); p={**p, **p.get("md", {})}
-        rows=[line.split("#")[0].split() for line in (Path(directory)/"run.in").read_text().splitlines()]
-        if self.engine in ("gpumd.md", "gpumd.sampling") and spec.get("parent_run"):
-            if any(row and row[0] == "velocity" for row in rows):
-                raise ValueError("GPUMD continuation input must not initialize velocity")
-        checked=[]
-        for key, command in (("steps","run"),("n_steps","run"),("time_step_fs","time_step")):
-            if key not in p:continue
-            values=[float(r[1]) for r in rows if len(r)>1 and r[0]==command]
-            actual=sum(values) if command=="run" else values[-1] if values else None
-            if not values or actual!=float(p[key]):raise ValueError("Declared scientific parameter differs from run.in: "+key)
+        p = spec.get("parameters", {})
+        nested = p.get("md", {})
+        if not isinstance(nested, dict):
+            raise ValueError("Expected MD parameter fields")
+        rows = list(md.control_rows((Path(directory)/"run.in").read_bytes().decode("utf-8")))
+        if spec.get("parent_run") and any(row[0] == "velocity" for row in rows):
+            raise ValueError("GPUMD continuation input must not initialize velocity")
+        executed = list(md.stages(rows))
+        checked = []
+        # Only the existing standalone scalar fields are covered by this receipt.
+        # Compare both explicit declarations if present; don't let one hide another.
+        for key in ("steps", "n_steps", "time_step_fs", "temperature"):
+            declared = [record[key] for record in (p, nested) if key in record]
+            if not declared:
+                continue
+            wanted = [md.real(str(value)) for value in declared]
+            if key == "temperature":
+                if not all(md.matches_temperature(executed, value) for value in wanted):
+                    raise ValueError("Declared temperature differs from run.in")
+            else:
+                if key == "time_step_fs":
+                    actual = [md.fixed_time_step(dt) for _, dt, _, _ in executed]
+                else:
+                    actual = [sum(md.run_steps(row) for row, _, _, _ in executed)] if executed else []
+                if not actual or any(observed != value for observed in actual for value in wanted):
+                    raise ValueError("Declared scientific parameter differs from run.in: " + key)
             checked.append(key)
-        if "temperature" in p:
-            values=[]
-            for row in rows:
-                if len(row) < 4 or row[0] != "ensemble" or not row[1].startswith(("nvt", "npt")):
-                    continue
-                offset = 3 if row[2] == "temp" else 2
-                if len(row) >= offset + 2:
-                    values.extend(float(value) for value in row[offset:offset + 2])
-            if not values or any(v!=float(p["temperature"]) for v in values):raise ValueError("Declared temperature differs from run.in")
-            checked.append("temperature")
         return {"status":"passed" if checked else "not_run", "checked_fields":checked, "scope":"declared simple GPUMD input controls only"}
 
     def validate(self, spec, environment, directory, *, probe_report=None, cell_derivative_contract=None, execution_only=False):

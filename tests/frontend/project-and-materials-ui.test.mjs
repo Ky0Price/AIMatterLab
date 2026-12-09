@@ -10,7 +10,9 @@ import * as icons from "lucide-react";
 import {renderToStaticMarkup as render} from "react-dom/server";
 import {createRequire} from "node:module";
 import {workspacePresentation} from "../../frontend/features/workflows/workspace-presentation.mjs";
-import {localBuildReviewEligibility} from "../../frontend/features/workflows/local-build-review-eligibility.mjs";
+import {agentTaskPage,agentTaskPageProps,deferred,workflowExperienceEnvironment} from '../helpers/workflow-experience-components.mjs';
+import {workflowTask} from '../fixtures/frontend-workflow-experience.mjs';
+import {validateRoadmap} from '../../contracts/workflows/roadmap.mjs';
 import path from "node:path";
 import {parseChartData} from "../../frontend/ui/chart-data.mjs";
 import {experienceHarness, deferred as _imp_0_deferred} from "../helpers/settings-experience-hooks.mjs";
@@ -42,20 +44,132 @@ test('full WorkspacePanel partial failure and pending do not claim settled; pend
 function find(node,predicate){if(predicate(node))return node;let result;node.forEachChild(child=>{if(!result)result=find(child,predicate);});return result;}
 function byClass(file,name){return find(file,node=>ts.isJsxElement(node)&&node.openingElement.attributes.properties.some(a=>ts.isJsxAttribute(a)&&a.name.getText(file)==='className'&&a.initializer?.text?.split(' ').includes(name)));}
 function jsxRender(node,file,bindings){const code=ts.transpileModule('return ('+node.getText(file)+');',{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;return render(new Function('React','t','Button','Notice','Disclosure',...Object.keys(bindings),code)(React,i18n.exports.t,frontendModule('frontend/ui/Button.tsx').default,frontendModule('frontend/ui/Notice.tsx').default,frontendModule('frontend/ui/Disclosure.tsx').default,...Object.values(bindings)));}
-const opesSource=fs.readFileSync(new URL("../../frontend/features/workflows/AgentTaskPage.tsx",import.meta.url),'utf8'),op=ts.createSourceFile('AgentTaskPage.tsx',opesSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),entry=byClass(op,'local-review-entry');
-function localEntry(mode,ownerMatches=true){return jsxRender(entry,op,{task:{id:'same',threadId:'t',workflowVersion:2},Sparkles:icons.Sparkles,operation:null,canExecute:false,compositionUnsaved:false,supportsLocalReview:true,localReviewOpen:false,review:()=>{},localBuildReview:localBuildReviewEligibility('pygas.build',ownerMatches?mode:undefined),compositionBlocked:false,stageUnsaved:false,busy:false,state:{locked:false},saving:false,saveError:false,missing:[],setLocalReviewOpen:()=>{},localReady:false,localNotice:null,localNoticeVisible:false});}
-test('manual review appears for eligible metad/cvonly, while Agent review remains available for OPES',()=>{
- for(const mode of ['metad','cvonly'])assert.match(localEntry(mode),/data-testid="open-local-review"/);
- for(const html of [localEntry('opes'),localEntry('metad',false)]){
-  assert.doesNotMatch(html,/data-testid="open-local-review"/);
-  assert.match(html,/让 Agent 复核/);
+const localReview=node=>node.type?.name==='LocalInputReview';
+function observeGraph(h,mode){
+ h.find(node=>node.type?.name==='PygasTaskComposer').props.onStateChange({loading:false,dirty:false,saving:false,error:false,renderBlocked:false,savedGraphMode:mode});
+ return h.flush();
+}
+test('manual review appears for eligible metad/cvonly, while Agent review remains available for OPES',async t=>{
+ const requests=[],task=workflowTask();
+ const env=workflowExperienceEnvironment(async(method,data)=>{requests.push({method,data});throw Error('Unexpected IPC '+method);});
+ const h=env.mount(agentTaskPage,agentTaskPageProps(task,{worker:false}));t.after(h.unmount);await h.flush();
+ assert(!h.nodes().some(node=>node.props?.['data-testid']==='open-local-review'),'not yet read for this owner');
+ for(const mode of ['metad','cvonly']){
+  await observeGraph(h,mode);assert.equal(h.id('open-local-review').props.disabled,false);
  }
+ await observeGraph(h,'opes');assert(!h.nodes().some(node=>node.props?.['data-testid']==='open-local-review'));
+ assert.equal(h.text(h.id('review-workflow')),'让 Agent 复核');assert.equal(h.id('review-workflow').props.disabled,false);
+ assert.deepEqual(requests,[]);
+});
+test('AgentTaskPage server render offers Agent review and never calls IPC, even for a connected task',()=>{
+ const requests=[],task=workflowTask();
+ const env=workflowExperienceEnvironment(async(method,data)=>{requests.push({method,data});throw Error('SSR must not invoke IPC');},undefined,{ssr:true});
+ const {ToastProvider:PageToastProvider}=env.load('frontend/ui/Toast.tsx');
+ const html=render(React.createElement(PageToastProvider,null,React.createElement(env.load(agentTaskPage).default,agentTaskPageProps(task))));
+ assert.match(html,/data-testid="review-workflow"/);assert.match(html,/让 Agent 复核/);
+ assert.doesNotMatch(html,/data-testid="(?:open-local-review|local-review-inspect)"/);
+ assert.deepEqual(requests,[]);
 });
 const page=ts.createSourceFile('AgentTaskPage.tsx',read('AgentTaskPage.tsx'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),requirements=byClass(page,'workflow-requirements');
 test('actual requirement JSX keeps original compound question and neutral provenance',()=>{const question='请选择工作区；构建源码仍未保存';const html=jsxRender(requirements,page,{requirements:[question]});assert.match(html,/待确认事项/);assert.ok(html.includes(question));assert.doesNotMatch(html,/上轮|尚未按本次/);});
-const dialogNode=find(op,node=>ts.isJsxSelfClosingElement(node)&&node.tagName.getText(op)==='LocalInputReview');const dialogExpression=dialogNode.parent;
-function inspect(mode,ownerMatches=true){return jsxRender(dialogExpression,op,{localReviewOpen:true,supportsLocalReview:true,localBuildReview:localBuildReviewEligibility('pygas.build',ownerMatches?mode:undefined),LocalInputReview:()=>React.createElement('button',null,'Inspect'),task:{id:'same'},worker:true,compositionUnsaved:false,stageUnsaved:false,saving:false,saveError:false,localReviewApi:{},setLocalReviewOpen:()=>{},pageRef:{current:null},onRefresh:async()=>{},setLocalReviewNonce:()=>{}});}
-test('actual open-dialog JSX loses Inspect after mode/owner eligibility changes',()=>{assert.match(inspect('metad'),/Inspect/);assert.match(inspect('cvonly'),/Inspect/);assert.equal(inspect('opes'),'');assert.equal(inspect('metad',false),'');});
+test('actual manual Inspect loses its entry when the saved graph mode or owner changes',async t=>{
+ const task=workflowTask(),requests=[],local='frontend/features/workflows/LocalInputReview.tsx';
+ const env=workflowExperienceEnvironment(async(method,data)=>{
+  requests.push({method,data});assert.deepEqual(data,{taskId:task.id});
+  if(method==='task.localReview.inspect')throw Error('Fixture source is not readable');
+  assert.equal(method,'task.localReview.status');
+  return {taskId:task.id,provider:task.provider,threadId:task.threadId,parameterRevision:task.parameterRevision,scope:'local',status:'not_run',authority:null,fileCheck:'not_run'};
+ });
+ const h=env.mount(agentTaskPage,agentTaskPageProps(task));t.after(h.unmount);await h.flush();
+ await observeGraph(h,'metad');h.id('open-local-review').props.onClick();await h.flush();
+ const dialog=env.mount(local,h.find(localReview).props,'LocalInputReview');t.after(dialog.unmount);await dialog.flush();
+ assert.equal(dialog.id('local-review-inspect').props.disabled,false);
+ await observeGraph(h,'cvonly');dialog.props(h.find(localReview).props);await dialog.flush();
+ assert.equal(dialog.id('local-review-inspect').props.disabled,false);
+ await dialog.id('local-review-inspect').props.onClick();await dialog.flush();
+ assert.equal(dialog.find(node=>node.props?.retained).props.title,'Fixture source is not readable');
+ assert(!dialog.nodes().some(node=>node.props?.['data-testid']==='local-review-confirm'));
+ await observeGraph(h,'opes');assert(!h.nodes().some(localReview));dialog.unmount();
+ await observeGraph(h,'metad');h.id('open-local-review').props.onClick();await h.flush();assert(h.nodes().some(localReview));
+ const staleGraph=h.find(node=>node.type?.name==='PygasTaskComposer').props.onStateChange;
+ h.props({task:{...task,id:'other-task',threadId:'other-thread'},worker:false});
+ assert(!h.nodes().some(localReview));
+ staleGraph({loading:false,dirty:false,saving:false,error:false,renderBlocked:false,savedGraphMode:'metad'});await h.flush();
+ assert(!h.nodes().some(localReview));assert(!h.nodes().some(node=>node.props?.['data-testid']==='open-local-review'));
+ assert.deepEqual(requests,['task.localReview.status','task.localReview.inspect'].map(method=>({method,data:{taskId:task.id}})));
+});
+
+test('manual review uses the current owner receipt and blocks new entry during native save and unconfirmed readback',async t=>{
+ const stepId='md',base=workflowTask(),controlPath=base.authoring.inputRoot+'/run.in';
+ const task={...base,parameters:{...base.parameters,files:[controlPath],md:{control_file:controlPath}},roadmap:validateRoadmap({schema_version:1,
+  inputs:['md-control'],outputs:[],resources:[{id:'md-control',label:'MD control',field:'md.control_file',basis:'user'}],
+  steps:[{id:stepId,label:'MD invocation',tool:'gpumd.md',parameter_field:'md',inputs:[{port:'control',resource:'md-control'}],outputs:[]}]})};
+ const save=deferred(),readback=deferred(),calls=[],deployments=[],reviewReceipt='本地人工输入复核已确认';
+ const {id:taskId,parameterRevision,provider,threadId}=task;
+ // Conflict alone does not verify the original source. First readback can
+ // access the draft but not its file; the explicit retry reads both again.
+ const source={id:'native-source',path:controlPath,name:'run.in',text:'time_step 1\n',etag:'a'.repeat(64),sha256:'b'.repeat(64),size:12};
+ const key='time-step:1:1';
+ const projection={engine:'gpumd.md',supported:true,sourceRead:true,nativeDetails:[],sections:[{id:'simul',rows:[{
+  id:'time-step',status:'known',value:1,unit:'fs',source:{kind:'native',name:source.name,path:source.path,line:1,operand:1},
+  edit:{key,syntax:'number',affectedStages:[1]},
+ }]}]};
+ const nativeRead=(offline=false)=>({taskId,stepId,parameterRevision,readOnlyReason:null,
+  ...(offline?{status:'offline',source:null,projection:{...projection,sourceRead:false,sections:[]}}:{status:'ready',source,projection})});
+ let rereads=0;
+ const env=workflowExperienceEnvironment(async(method,data)=>{
+  calls.push({method,data});
+  switch(method){
+   case 'task.localReview.status':{
+    assert.deepEqual(data,{taskId});
+    const scopeReads=calls.filter(call=>call.method===method).length;
+    return {taskId,parameterRevision,provider,threadId:scopeReads===1?'wrong-thread':threadId,scope:'local',status:'current',authority:{kind:'local-human',id:'fixture-review',sha256:'c'.repeat(64)},fileCheck:'not_run'};
+   }
+   case 'task.nativeParameters.read': assert.deepEqual(data,{taskId,stepId});return nativeRead(++rereads===2);
+   case 'task.nativeParameters.save': return save.promise;
+   case 'task.read': assert.deepEqual(data,{id:taskId});return calls.filter(call=>call.method===method).length===1?readback.promise:structuredClone(task);
+   default: throw Error('Unexpected IPC '+method);
+  }
+ });
+ const h=env.mount(agentTaskPage,agentTaskPageProps(task,{onDeploy:id=>deployments.push(id),onReview:()=>assert.fail('Unexpected Agent handoff')}));t.after(h.unmount);await h.flush();await observeGraph(h,'metad');
+ const confirmed=()=>h.text(h.id('workflow-review-entry')).includes(reviewReceipt);
+ assert.equal(confirmed(),false);assert.match(h.text(h.id('local-review-status')),/与当前流程不匹配/);
+ h.props({task:{...task,updatedAt:2}});await h.flush();assert.equal(confirmed(),true);
+ assert.equal(h.id('open-local-review').props.disabled,false);
+ assert.deepEqual(calls.map(call=>call.method),['task.localReview.status','task.localReview.status']);
+ const graph=h.find(node=>node.type?.name==='WorkflowRoadmap');graph.props.onInvocation({kind:'step',id:stepId,trigger:{}});await h.flush();
+ const editor=()=>h.find(node=>node.type?.name==='WorkflowInvocationEditor').props;
+ assert.equal(editor().invocation.nativeScope,stepId);assert.equal(editor().form.native.canSave,true);
+ const invocation=env.mount('frontend/features/workflows/WorkflowInvocationEditor.tsx',editor(),'WorkflowInvocationEditor');t.after(invocation.unmount);
+ const view=()=>invocation.find(node=>node.type?.name==='ScientificParameterEditor').props;
+ const scientificFile='frontend/ui/ScientificParameterEditor.tsx';
+ const scientific=env.mount(scientificFile,view(),'ScientificParameterEditor');t.after(scientific.unmount);
+ const operandProps=()=>scientific.find(node=>node.type?.name==='ScientificNativeOperand').props;
+ const operand=env.mount(scientificFile,operandProps(),'ScientificNativeOperand');t.after(operand.unmount);
+ operand.find(node=>node.type==='input').props.onChange({currentTarget:{value:'2'}});await h.flush();
+ invocation.props(editor());scientific.props(view());operand.props(operandProps());
+ assert.equal(operand.id('native-operand-save').props.disabled,false);
+ operand.id('native-operand-save').props.onClick();await h.flush();
+ assert.deepEqual(calls.at(-1),{method:'task.nativeParameters.save',data:{taskId,stepId,parameterRevision,sourceId:source.id,etag:source.etag,bindingKey:key,value:'2'}});
+ for(const id of ['open-local-review','review-workflow','open-deployment'])assert.equal(h.id(id).props.disabled,true,id);
+ h.id('review-workflow').props.onClick();h.id('open-deployment').props.onClick();await h.flush();
+ assert.equal(calls.at(-1).method,'task.nativeParameters.save');assert.deepEqual(deployments,[]);
+ save.resolve({taskId,stepId,parameterRevision,status:'conflict'});await h.flush();assert.equal(calls.at(-1).method,'task.read');
+ readback.resolve(task);await h.flush();
+ for(const id of ['open-local-review','review-workflow','open-deployment'])assert.equal(h.id(id).props.disabled,true,id);
+ const recheck=h.id('recheck-native-draft');assert.equal(recheck.props.disabled,false,'write lane released, but outcome is still unconfirmed');
+ assert.match(h.text(h.id('workflow-parameter-status')),/原生修改待核对/);
+ recheck.props.onClick();await h.flush();
+ for(const id of ['open-local-review','review-workflow','open-deployment'])assert.equal(h.id(id).props.disabled,false,id);
+ assert(!h.nodes().some(node=>node.props?.['data-testid']==='recheck-native-draft'));
+ assert.deepEqual(calls.map(call=>call.method),[
+  'task.localReview.status','task.localReview.status','task.nativeParameters.read','task.nativeParameters.save',
+  'task.read','task.nativeParameters.read','task.read','task.nativeParameters.read','task.localReview.status',
+ ]);
+ assert.deepEqual(deployments,[]);
+ assert.equal(confirmed(),true);
+ assert.equal(task.parameterRevision,parameterRevision);assert.equal(task.parameters.md.control_file,controlPath);
+});
 });
 
 await __describe("chart-data", async () => {

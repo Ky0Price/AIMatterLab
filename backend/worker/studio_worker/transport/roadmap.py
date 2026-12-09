@@ -14,6 +14,35 @@ def _unique(values, where):
         raise ValueError("Duplicate roadmap " + where)
 
 
+def _validate_display_groups(groups, steps, initial, field_key):
+    _unique([group['id'] for group in groups], 'display group')
+    primary_keys = {'note': {'text'}, 'resource': {'step_id', 'resource_id'}, 'field': {'step_id', 'field'},
+                    'native': {'step_id', 'port', 'row_id', 'stage'}}
+    for group in groups:
+        members = group['members']
+        _unique(members, 'display group member on ' + group['id'])
+        if any(step_id not in steps for step_id in members):
+            raise ValueError('Unknown roadmap display group member')
+        for entry in group.get('primary', []):
+            kind = entry['kind']
+            # The shared inline normalizer checks property types, not conditional schemas.
+            if set(entry) != {'kind', 'label'} | primary_keys[kind]:
+                raise ValueError('Invalid roadmap display group summary on ' + group['id'])
+            if kind == 'note':
+                continue
+            step_id = entry['step_id']
+            if step_id not in members:
+                raise ValueError('Roadmap display summary must reference a member invocation')
+            if kind == 'field':
+                field_key(entry['field'])
+            elif kind == 'native':
+                if not any(binding['port'] == entry['port'] and binding['resource'] in initial
+                           for binding in steps[step_id]['inputs']):
+                    raise ValueError('Roadmap native display summary needs an initial input port on the referenced member')
+            elif not any(port['resource'] == entry['resource_id'] for side in ('inputs', 'outputs') for port in steps[step_id][side]):
+                raise ValueError('Roadmap display resource must be on the referenced member')
+
+
 def validate_roadmap(value, field_key):
     if len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > 131072:
         raise ValueError("Roadmap exceeds 128 KiB")
@@ -76,3 +105,4 @@ def validate_roadmap(value, field_key):
 
     for step_id in steps:
         visit(step_id)
+    _validate_display_groups(plan.get('display_groups', []), steps, initial, field_key)

@@ -8,7 +8,7 @@ import {releaseSignature} from './sign-windows-setup.mjs';
 import {brandIconDirectory,brandIconFilename} from '../desktop/platform/windows-brand-icon.mjs';
 import {verifyBundledGuidance} from './check-bundled-guidance.mjs';
 import {workspace7zip,workspace7zipSha256} from './prepare-workspace-nsis.mjs';
-import {installerNoticeSource,readWorkerCompatibility} from './worker-compatibility-notice.mjs';
+import {installerNoticeSource,readDesktopCompatibility} from './worker-compatibility-notice.mjs';
 
 // The uninstaller embeds this list. Workspace files are never removal inputs.
 export function workspaceManifest(appDir) {
@@ -77,11 +77,11 @@ async function stageLayeredFiles({appOutDir,packager,arch}, noticeFile) {
   const profile = {arch,appId:config.appId,productName:config.productName,electronFuses:config.electronFuses??null,
     electron:packager.info.framework.version,builder:JSON.parse(fs.readFileSync(path.join(projectDir,'node_modules/electron-builder/package.json'),'utf8')).version,
     nsis:config.nsis??{},workspace7zipSha256};
-  const configurationFiles = [config.nsis?.include, 'build/workspace-files.ps1','build/extractAppPackage.nsh',
+  const configurationFiles = [config.nsis?.include, 'build/workspace-files.ps1','build/extractAppPackage.nsh','build/desktop-version.ps1',
     'scripts/prepare-workspace-nsis.mjs',config.win?.icon,
     'desktop/entry.mjs','desktop/platform/layered-update.mjs','desktop/platform/release-integrity.mjs'].filter(Boolean).map(name=>[name,path.resolve(projectDir,name)]);
   // An older installed runtime must use the installer if it has never shown this notice.
-  if (noticeFile) configurationFiles.push(['worker-compatibility-notice',noticeFile]);
+  if (noticeFile) configurationFiles.push(['desktop-compatibility-notice',noticeFile]);
   const version = await runtimeAbiVersion({appDir:appOutDir,electronExe,profile,configurationFiles});
   const inventory = mutableInventory(workspaceManifest(appOutDir));
   fs.writeFileSync(path.join(appOutDir,appOwnershipPath),formatAppInventory(inventory));
@@ -105,9 +105,9 @@ export default async function afterPack({electronPlatformName,appOutDir,packager
   fs.writeFileSync(path.join(branding,iconFilename),icon);
   fs.writeFileSync(path.join(directory,packager.appInfo.version+'-brand-icon.nsh'),
     '!define AIMLAB_BRAND_ICON "resources\\'+brandIconDirectory+'\\'+iconFilename+'"\n');
-  const notice = readWorkerCompatibility(path.join(appOutDir,'resources'));
-  const noticeFile = path.join(directory,packager.appInfo.version+'-worker-compatibility.nsh');
-  fs.writeFileSync(noticeFile,installerNoticeSource(notice));
+  const notices = readDesktopCompatibility(packager.appInfo.version);
+  const noticeFile = path.join(directory,packager.appInfo.version+'-desktop-compatibility.nsh');
+  fs.writeFileSync(noticeFile,'\uFEFF'+installerNoticeSource(notices));
   const {license,copying} = await workspace7zip();
   const licenses = path.join(appOutDir,'resources','installer-licenses','7-Zip');
   fs.mkdirSync(licenses,{recursive:true});
@@ -116,7 +116,7 @@ export default async function afterPack({electronPlatformName,appOutDir,packager
   fs.copyFileSync(path.join(packager.projectDir,'installation','7-zip-notice.txt'),path.join(licenses,'NOTICE.txt'));
   // Reserve the manifest so the updater includes and replaces it with app.asar.
   fs.writeFileSync(path.join(appOutDir,appIntegrityPath),'');
-  await stageLayeredFiles({appOutDir,packager,arch}, notice ? noticeFile : undefined);
+  await stageLayeredFiles({appOutDir,packager,arch}, notices.length ? noticeFile : undefined);
 }
 
 export async function afterSign({electronPlatformName,appOutDir,packager}) {

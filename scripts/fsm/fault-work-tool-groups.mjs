@@ -1,121 +1,181 @@
 import assert from 'node:assert/strict';
-import {execFile} from 'node:child_process';
-import {writeFile} from 'node:fs/promises';
-import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {promisify} from 'node:util';
-import {exerciseFault} from './fault-condition.mjs';
-import {workflowRead} from '../../tests/helpers/tool-workflows-components.mjs';
+import {captureState,captureTransition} from './capture.mjs';
+import {sshSourceId} from '../../backend/main/compute/worker-service-version.mjs';
+import {groupRecord,workflowRead} from '../../tests/helpers/tool-workflows-components.mjs';
 
-const exec=promisify(execFile),taskId='fault-work-tool-task',workspaceId='fault-work-tool-workspace',runId='fault-work-prepared-step';
-const origin='fault-work-original-directory-request';
-function preparedSample(){
- const value=workflowRead({taskId,workspaceId});
+const taskId='fault-work-tool-task',workspaceId='fault-work-tool-workspace',runId='fault-work-original-step';
+const stepId='step-1';
+function savedSample(group){
+ const value=workflowRead({group,taskId,workspaceId});
  const step=value.execution.steps[0];
- Object.assign(step,{status:'prepared',eligible:false,run_id:runId,run_status:'draft'});
  const directory=value.execution.root+'/fixture-step';
- step.review={target:value.execution.target,run_id:runId,directory,working_directory:directory+'/results',max_seconds:30,
-  package_id:step.tool_id,package_version:step.package_version,function_id:step.function_id,group_id:value.execution.group.id,
-  group_version:value.execution.group.version,configuration_id:step.configuration_id,execution_skill_id:step.execution_skill_id,
-  execution_skill_sha256:'d'.repeat(64),environment_sha256:'e'.repeat(64),authorization_sha256:'f'.repeat(64),request_hash:'b'.repeat(64),
-  review_sha256:'a'.repeat(64),python:{path:'/fixture/python'},argv:['/fixture/python','/fixture/run.py'],install_files:[],inputs:[],criteria:{}};
+ Object.assign(step,{status:'queued',eligible:false,run_id:runId,run_status:'queued',
+  check_findings:[{status:'warning',code:'fixture-receipt-warning',message:'Saved check finding'}],
+  review:{target:value.execution.target,run_id:runId,directory,working_directory:directory+'/results',max_seconds:30,
+   package_id:step.tool_id,package_version:step.package_version,function_id:step.function_id,group_id:value.execution.group.id,
+   group_version:value.execution.group.version,configuration_id:step.configuration_id,execution_skill_id:step.execution_skill_id,
+   execution_skill_sha256:'d'.repeat(64),environment_sha256:'e'.repeat(64),authorization_sha256:'f'.repeat(64),request_hash:'b'.repeat(64),
+   review_sha256:'a'.repeat(64),python:{path:'/fixture/python'},argv:['/fixture/python','/fixture/run.py'],install_files:[],inputs:[],criteria:{}}});
+ value.workflow.run_ids=[runId];
+ value.execution.status='queued';
  return value;
 }
 
-async function mountGroup(page,value){
- await page.evaluate(async({value,taskId,workspaceId,origin})=>{
-  const fallback=window.studio.invoke,Module=(await import('/frontend/features/workflows/ToolWorkflowsPanel.tsx')).default;
-  const binding={distribution:'Fixture',root:'/fixture',port:8767},task={id:taskId,provider:'codex',threadId:'audit',workspace:{id:workspaceId,workerBinding:binding},authoring:{workerBinding:binding}};
-  const audit=window.workToolGroup={calls:[],bundle:value,contextUnavailable:true,chosen:'cancel',executions:0};
-  const context={task_id:taskId,workspace_id:workspaceId,owner_key:'audit-owner',worker_binding:binding,groups:[],configurations:[],
-   creations:[{request_id:origin,status:'unknown',name:'Original CPU directory'}],workflows:[{execution_id:value.execution.id,task_id:taskId,workspace_id:workspaceId,workflow_id:value.workflow.id,name:value.workflow.name,group_id:value.execution.group.id,group_version:value.execution.group.version}]};
+const workerBinding={kind:'ssh',version:2,profileId:'fault-work-tool-profile',profileVersion:1,hostIdentity:{hostname:'fixture',uid:1000,machineId:'fault-work-tool-host'},root:'/fixture',runtime:'/fixture/runtime',runtimeId:'fixture-runtime'};
+const sourceId=sshSourceId(workerBinding);
+async function mountHistory(page,value,group){
+ await page.evaluate(async({value,group,taskId,workspaceId,runId,stepId,binding,sourceId})=>{
+  const React=window.React,fallback=window.studio.invoke;
+  const {default:Task}=await import('/frontend/features/workflows/AgentTaskPage.tsx');
+  const {default:RunDetail}=await import('/frontend/features/runs/RunDetail.tsx');
+  const {useToolWorkflowNavigation}=await import('/frontend/features/workflows/useToolWorkflowNavigation.ts');
+  
+  const task={id:taskId,name:'Saved historical draft',provider:'codex',threadId:'audit',workflowVersion:2,
+   workspace:{id:workspaceId,root:'/fixture/workspace',workerBinding:binding},workspaceChoice:'workspace',steps:[],artifacts:[],parameters:{}};
+  const conversation={id:'codex:audit',provider:task.provider,threadId:task.threadId,taskId};
+  const {execution,workflow}=value,step=execution.steps.find(item=>item.id===stepId);
+  const run={...window.__test.run,id:runId,name:'Original tool-group step',status:'queued',engine:'installation.check',
+   studio_workflow_binding:{schema_version:1,workflow_id:workflow.id,execution_id:execution.id,step_id:step.id,
+    snapshot_sha256:execution.snapshot_sha256,group_id:group.id,group_version:group.version,configuration_id:step.configuration_id,
+    execution_skill_id:step.execution_skill_id,execution_skill_sha256:step.review.execution_skill_sha256}};
+  const location={task_id:taskId,provider:task.provider,thread_id:task.threadId,conversation_id:conversation.id,
+   workspace_id:workspaceId,workflow_id:workflow.id,execution_id:execution.id,step_id:step.id,run_id:runId,source_id:sourceId,snapshot_sha256:execution.snapshot_sha256};
+   window.workToolLookup={run_id:runId,kind:'local',origin:{sourceId},binding:run.studio_workflow_binding};
+  const context={task_id:taskId,source_id:sourceId,workspace_id:workspaceId,owner_key:'audit-owner',worker_binding:binding,groups:[],configurations:[],creations:[],
+   workflows:[{schema_version:1,execution_id:execution.id,task_id:taskId,workspace_id:workspaceId,workflow_id:workflow.id,
+    name:workflow.name,group_id:group.id,group_version:group.version,target:execution.target,worker_binding:binding,created_at:1,last_revision:1,snapshot_sha256:execution.snapshot_sha256}]};
+  const audit=window.workToolHistory={calls:[],status:'running',readUnavailable:true,groupUnavailable:true,rejectNextStatus:false};
   window.studio.invoke=async(method,request)=>{
-   if(!method.startsWith('tools.workflows.'))return fallback(method,request);
+   if(method==='workspace.list')return {status:'ready',taskId,workspaces:[]};
+   if(!/^tools\.(?:workflows|groups)\./.test(method))return fallback(method,request);
    audit.calls.push({method,request});
-   if(method==='tools.workflows.context'){
-    if(audit.contextUnavailable)throw Error('Catalog unavailable for original workspace');
-    return structuredClone(context);
+   if(method==='tools.workflows.locateRun')return structuredClone(location);
+   if(method==='tools.workflows.context')return structuredClone(context);
+   if(method==='tools.groups.read'){
+    if(audit.groupUnavailable)throw Error('Original frozen group temporarily unreadable');
+    return structuredClone(group);
    }
-   if(method==='tools.workflows.retryCreate'||method==='tools.workflows.read')return structuredClone(audit.bundle);
-   if(method==='tools.workflows.executeStep'){
-    const accepted=window.workGroupNativeConfirm?await window.workGroupNativeConfirm(request,audit.chosen):audit.chosen==='accept';
-    if(!accepted)return {...structuredClone(audit.bundle),cancelled:true};
-    const execution=audit.bundle.execution;execution.status='running';execution.revision++;
-    Object.assign(execution.steps[0],{status:'running',run_status:'running'});audit.executions++;
-    return structuredClone(audit.bundle);
+   if(method==='tools.workflows.read'){
+    if(audit.readUnavailable)throw Error('Original workflow temporarily unreadable');
+    return structuredClone(value);
    }
-   if(method==='tools.workflows.status')throw Error('Original active step temporarily unreadable');
-   throw Error('Unexpected workflow fixture connection '+method);
+   if(method==='tools.workflows.status'){
+    if(audit.status==='unavailable')throw Error('Original active step temporarily unreadable');
+    const next=structuredClone(value),interrupted=audit.status==='tracking_interrupted';
+    next.execution.status=audit.status;next.execution.revision=interrupted?3:2;
+    Object.assign(next.execution.steps[0],{status:'running',run_status:audit.status});
+    if(interrupted)next.execution.tracking={lastStatus:'running'};
+    if(audit.rejectNextStatus){audit.status='unavailable';audit.rejectNextStatus=false;}
+    return next;
+   }
+   throw Error('Unexpected historical workflow request '+method);
   };
-  window.renderWithProviders(React.createElement(Module,{task,worker:true,busy:false}));
- },{value,taskId,workspaceId,origin});
+  function Fixture(){
+   const [view,setView]=React.useState('draft');
+   const mounted=React.useRef(true),selected=React.useRef(conversation),selectionSequence=React.useRef(0),navigationSequence=React.useRef(0);
+   const onError=error=>{throw error;};
+   const {focus,open}=useToolWorkflowNavigation({mounted,selected,selectionSequence,navigationSequence,conversations:[conversation],
+    chooseConversation:()=>{throw Error('Same source must not switch conversation');},onOpen:()=>setView('history'),onError});
+   return view==='run'?React.createElement(RunDetail,{run,sourceScope:JSON.stringify(['worker-source',sourceId]),workflowOrigin:{sourceId},connected:false,onError,onRefresh(){},onOpenWorkflow:open}):
+    React.createElement(React.Fragment,null,
+     view==='draft'&&React.createElement('button',{onClick:()=>setView('run')},'打开示例原作业'),
+     React.createElement(Task,{task,worker:true,runSourceScope:'historical-fixture',environments:[],theme:'light',toolWorkflowFocus:focus,onError,onRefresh(){}}));
+  }
+  window.renderWithProviders(React.createElement(Fixture));
+ },{value,group,stepId,taskId,workspaceId,runId,binding:workerBinding,sourceId});
 }
 
-async function bindNativeConfirmation(page,application,value,out){
- const allowed=process.platform==='win32'&&application&&process.env.STUDIO_FSM_NATIVE_WINDOWS==='1';
- if(!allowed)return null;
- const win=await application.browserWindow(page);
- const owner=await win.evaluate(w=>({id:w.id,handle:Number(w.getNativeWindowHandle().readBigUInt64LE()),pid:process.pid}));
- const step=value.execution.steps[0],review=step.review,observed=[];
- const options={type:'question',buttons:['取消','执行这个步骤'],defaultId:0,cancelId:0,message:'执行已复核的这个流程步骤？',detail:[value.workflow.name,step.id,review.run_id,review.target.project_id,review.target.environment_id,review.directory,review.argv.join(' '),'Review SHA256: '+review.review_sha256].join('\n')};
- await page.exposeFunction('workGroupNativeConfirm',async(request,choice)=>{
-  assert.deepEqual(request,{task_id:taskId,execution_id:value.execution.id,step_id:step.id,expected_revision:value.execution.revision,review_sha256:review.review_sha256});
-  const active=application.evaluate(({BrowserWindow,dialog},{id,options})=>dialog.showMessageBox(BrowserWindow.fromId(id),{...options,signal:AbortSignal.timeout(12000)}),{id:owner.id,options});
-  const selected=choice==='accept'?1:0;
-  const script=fileURLToPath(new URL('./owned-dialog.ps1',import.meta.url));
-  // The helper posts the command for the supplied verified label to this PID-owned
-  // dialog; its older parameter names came from the tool installation fixture.
-  const input=exec('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,
-   '-OwnerHandle',String(owner.handle),'-ExpectedProcess',String(owner.pid),'-Operation','Cancel',
-   '-CancelLabel',options.buttons[selected],'-InstallLabel',options.buttons[1-selected],'-PackageName',runId],{windowsHide:true,timeout:16000});
-  const [{response},{stdout}]=await Promise.all([active,input]);
-  const receipt=JSON.parse(stdout);assert.equal(receipt.ownerProcess,owner.pid);assert.equal(receipt.owner,owner.handle);assert.equal(response,selected);
-  observed.push({request,choice,response,receipt});
-  await writeFile(path.join(out,'tool-group-native-confirmation.json'),JSON.stringify(observed,null,2)+'\n');
-  return response===1;
- });
- return observed;
-}
-
-export async function workToolGroupFaults({check,out}){
- await check('fault-work-group-directory-retry-and-owned-step-confirmation',async(page,{application})=>{
-  page.setDefaultTimeout(12000);
+export async function workToolGroupFaults({check}){
+ await check('fault-work-historical-tool-group-read-only',async page=>{
   await page.clock.install();
-  const original=preparedSample(),native=await bindNativeConfirmation(page,application,original,out);
-  await mountGroup(page,original);
-  const panel=page.getByTestId('tool-workflows-panel'),error=panel.getByTestId('tool-workflow-error');await error.waitFor();
-  const creation=panel.getByTestId('tool-workflow-creation');
-  await exerciseFault(page,'c-dee485d2dca987bd04',async()=>{
-   await page.evaluate(()=>window.workToolGroup.contextUnavailable=false);
-   await error.getByRole('button',{name:'重试',exact:true}).press('Enter');await error.waitFor({state:'detached'});await creation.waitFor();
-  },'原工作区入口读取失败后恢复目录；不准备或提交任何步骤。');
-  const review=panel.getByTestId('tool-step-review');
-  await exerciseFault(page,'c-53915f2c15cc7959ef',async()=>{
-   await creation.getByRole('button',{name:'核对并重试原创建请求',exact:true}).press('Enter');
+  const group=groupRecord(),sample=savedSample(group);
+  await mountHistory(page,sample,group);
+  const workspace=page.getByTestId('workflow-workspace-entry');
+  await workspace.locator(':scope > summary').click();
+  await workspace.getByTestId('workspace-list-state').filter({hasText:'工作区列表已读取'}).waitFor({state:'attached'});
+  const panel=page.getByTestId('tool-workflows-panel'),error=page.getByTestId('tool-workflow-error');
+  const calls=()=>page.evaluate(()=>window.workToolHistory.calls);
+  assert.equal(await panel.count(),0);
+  assert.deepEqual(await calls(),[]);
+  await page.getByRole('button',{name:'打开示例原作业',exact:true}).click();
+  const open=page.getByTestId('open-tool-workflow-step');
+  await open.waitFor();
+  await open.scrollIntoViewIfNeeded();
+  const move=(from,to,button,action)=>captureTransition(page,{from,to,button,action});
+  await move('work.run','work.group.readFailed','返回所属工具组步骤',async()=>{
+   await open.click();
+   await panel.getByRole('heading',{name:'历史工具组流程',exact:true}).waitFor();
+   await error.getByText('Original workflow temporarily unreadable',{exact:true}).waitFor();
+   await error.scrollIntoViewIfNeeded();
+  });
+  assert.deepEqual((await calls()).filter(call=>call.method==='tools.workflows.locateRun'),[{method:'tools.workflows.locateRun',request:await page.evaluate(()=>window.workToolLookup)}]);
+  const execution=page.getByTestId('tool-workflow-execution'),step=execution.getByTestId('tool-workflow-step-'+stepId);
+  const review=step.getByTestId('tool-step-review');
+  await error.scrollIntoViewIfNeeded();
+  await move('work.group.readFailed','work.group_steps.readFailed','重试',async()=>{
+   await page.evaluate(()=>window.workToolHistory.readUnavailable=false);
+   await error.getByRole('button',{name:'重试',exact:true}).press('Enter');
+   await step.waitFor();
+   await error.getByText('Original frozen group temporarily unreadable',{exact:true}).waitFor();
+   await error.scrollIntoViewIfNeeded();
+  });
+  await execution.getByText(group.id+' · '+group.version,{exact:false}).first().waitFor({state:'attached'});
+  assert.equal(await step.getAttribute('data-focused'),'true');
+  assert.deepEqual((await calls()).filter(call=>call.method==='tools.groups.read'),[{method:'tools.groups.read',request:{id:group.id,version:group.version}}]);
+  const assertOriginalReceipt=async()=>{
+   await execution.getByText('工作区: '+workspaceId+' · 计算目标: '+sample.execution.target.environment_id,{exact:true}).waitFor();
+   await execution.getByText(sample.execution.id+' · '+sample.execution.snapshot_sha256,{exact:true}).waitFor();
    await review.getByText(runId,{exact:true}).waitFor();
-   await panel.getByTestId('tool-workflow-notice').getByText(/没有自动准备或提交步骤/).waitFor();
-  },'核对的是原元数据创建请求 ID，只恢复原目录与已读快照。');
-  const execute=panel.getByTestId('tool-step-execute-step-1');
-  await exerciseFault(page,'c-973e76eec2aad503d9',async()=>{
-   await execute.press('Enter');await panel.getByTestId('tool-workflow-notice').getByText(/已取消本步骤执行/).waitFor();
-   assert.equal(await execute.isEnabled(),true);assert.equal(await page.evaluate(()=>window.workToolGroup.executions),0);
-   await review.getByText(runId,{exact:true}).waitFor();
-  },native?'用户在隔离桌面点所属原生确认框的取消，原已准备步骤不变。':'正常点击实际执行审阅入口；隔离桥返回取消，原已准备步骤不变。');
-  await page.evaluate(()=>window.workToolGroup.chosen='accept');
-  await exerciseFault(page,'c-92cd7d2a52aea6a0d6',async()=>{
-   await execute.press('Enter');
-   await panel.getByTestId('tool-workflow-step-step-1').getByText(/实际作业状态.*running/).waitFor();
-   assert.equal(await execute.isDisabled(),true);
-  },native?'点击原步骤的真实所属确认框，隔离回执包含相同原任务 ID；实际工具未启动。':'实际按钮绑定已审阅原任务和当前修订。隔离确认返回已执行步骤状态，真实工具未启动。');
-  await exerciseFault(page,'c-038e49b27296269903',async()=>{
-   await page.clock.runFor(3500);await error.waitFor();
-   await panel.getByText('自动状态读取已暂停；手动核对原记录后再操作。',{exact:true}).waitFor();
-   await page.clock.runFor(10000);assert.equal(await page.evaluate(()=>window.workToolGroup.calls.filter(c=>c.method==='tools.workflows.status').length),1);
-  },'进行中的原步骤自动轮询被原连接拒绝，停止后续自动读取并保留步骤与原任务。');
-  if(native)assert.deepEqual(native.map(x=>x.response),[0,1]);
-  const calls=await page.evaluate(()=>window.workToolGroup.calls);
-  assert.deepEqual(calls.filter(c=>c.method==='tools.workflows.retryCreate').map(c=>c.request),[{task_id:taskId,request_id:origin}]);
-  assert.deepEqual(calls.filter(c=>c.method==='tools.workflows.executeStep').map(c=>c.request),Array.from({length:2},()=>({task_id:taskId,execution_id:original.execution.id,step_id:'step-1',expected_revision:1,review_sha256:'a'.repeat(64)})));
-  assert.equal(calls.filter(c=>c.method==='tools.workflows.prepareStep').length,0);
+   await review.getByText(group.id+' · '+group.version,{exact:true}).waitFor();
+   await review.getByText(sample.execution.steps[0].review.directory,{exact:true}).waitFor();
+  };
+  await assertOriginalReceipt();
+  await page.waitForFunction(id=>document.activeElement?.id===id,'tool-flow-step-'+sample.execution.id+'-'+stepId);
+  const receiptSummary=review.locator(':scope > summary');
+  await receiptSummary.scrollIntoViewIfNeeded();
+  assert.equal(await receiptSummary.innerText(),'本步骤实际执行回执');
+  await captureState(page,'work.group_review','已有原作业回执，包括冻结组身份；没有新增准备或提交。');
+  const findings=step.getByTestId('tool-step-findings-'+stepId);
+  await findings.locator('summary').scrollIntoViewIfNeeded();
+  await move('work.group_steps.readFailed','work.group_steps.readFailed','流程检查提示',async()=>{
+   await findings.locator('summary').press('Enter');
+   await findings.getByText('Saved check finding',{exact:true}).waitFor();
+  });
+  const statusCalls=async()=> (await calls()).filter(call=>call.method==='tools.workflows.status');
+  await page.clock.runFor(3000);
+  assert.equal((await statusCalls()).length,0);
+  const status=execution.getByRole('button',{name:'核对原流程状态',exact:true});
+  await status.scrollIntoViewIfNeeded();
+  await page.evaluate(()=>{window.workToolHistory.groupUnavailable=false;window.workToolHistory.rejectNextStatus=true;});
+  await move('work.group_steps.readFailed','work.group_steps','核对原流程状态',async()=>{
+   await status.press('Enter');
+   await step.getByText(/实际作业状态.*running/).waitFor();
+   await error.waitFor({state:'detached'});
+  });
+  assert.deepEqual((await calls()).filter(call=>call.method==='tools.groups.read').map(call=>call.request),Array(2).fill({id:group.id,version:group.version}));
+  await move('work.group_steps','work.group_steps.readFailed','自动状态读取',async()=>{
+   await page.clock.runFor(3000);
+   await error.getByText('Original active step temporarily unreadable',{exact:true}).waitFor();
+   await step.getByText(/实际作业状态.*running/).waitFor();
+   await error.scrollIntoViewIfNeeded();
+  });
+  assert.equal((await statusCalls()).length,2);
+  await page.clock.runFor(10000);
+  assert.equal((await statusCalls()).length,2);
+  await page.evaluate(()=>window.workToolHistory.status='tracking_interrupted');
+  await status.scrollIntoViewIfNeeded();
+  await move('work.group_steps.readFailed','work.group_steps.trackingInterrupted','核对原流程状态',async()=>{
+   await status.press('Enter');
+   await execution.getByTestId('tool-workflow-tracking-interrupted').waitFor();
+   await error.waitFor({state:'detached'});
+  });
+  await page.clock.runFor(10000);
+  await assertOriginalReceipt();
+  assert.equal(await step.getAttribute('data-focused'),'true');
+  const reference={task_id:taskId,execution_id:sample.execution.id};
+  assert.deepEqual((await statusCalls()).map(call=>call.request),[reference,reference,reference]);
+  assert.deepEqual((await calls()).filter(call=>call.method==='tools.workflows.read').map(call=>call.request),[reference,reference]);
+  assert((await calls()).every(({method})=>['tools.workflows.locateRun','tools.workflows.context','tools.workflows.read','tools.workflows.status','tools.groups.read'].includes(method)));
+  assert.equal(await panel.locator('[data-testid="tool-workflow-creation"], [data-testid="tool-group-draft"], [data-testid^="tool-step-prepare-"], [data-testid^="tool-step-execute-"]').count(),0);
  });
 }

@@ -125,6 +125,10 @@
     --role: var(--roadmap-output);
   }
 
+  .roadmap-legend .checkpoint,.roadmap-node.checkpoint {
+    --role: var(--checkpoint-blue);
+  }
+
   .roadmap-node.missing {
     --role: var(--danger);
   }
@@ -364,6 +368,26 @@
     fill: var(--roadmap-paper);
   }
 
+  .roadmap-checkpoint-stub {
+    fill: none;
+    stroke: var(--checkpoint-blue);
+    stroke-width: 1.5;
+  }
+
+  .roadmap-handoff.roadmap-checkpoint rect,.roadmap-node.checkpoint .roadmap-box {
+    fill: color-mix(in srgb,var(--checkpoint-blue) 19%,var(--panel));
+    stroke: var(--checkpoint-blue);
+    stroke-width: 1.5;
+  }
+
+  .roadmap-handoff.roadmap-checkpoint .roadmap-small-name {
+    fill: var(--text);
+  }
+
+  .roadmap-handoff.roadmap-checkpoint:is(:hover,:focus-visible,.selected) rect,.roadmap-node.checkpoint:is(:hover,:focus-visible,.selected) .roadmap-box {
+    stroke-width: 3;
+  }
+
   .roadmap-runtime:focus-visible rect,.roadmap-handoff:focus-visible rect {
     stroke: var(--accent);
     stroke-width: 2;
@@ -423,6 +447,10 @@
     font-size: var(--font-meta);
     overflow: auto;
     overflow-wrap: anywhere;
+  }
+
+  .roadmap-step-detail {
+    max-block-size: min(40%,12rem);
   }
 
   .roadmap-detail-heading {
@@ -694,6 +722,57 @@
     max-width: 100%;
     overflow-wrap: anywhere;
   }
+
+  .roadmap-display-groups {
+    flex: 0 1 auto;
+    display: flex;
+    min-block-size: 0;
+    max-block-size: min(5rem,40%);
+    overflow: auto;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--line);
+  }
+  .roadmap-display-groups .aml-button {
+    flex: 0 0 auto;
+    display: grid;
+    min-inline-size: 0;
+    max-inline-size: min(28rem,90%);
+    justify-items: start;
+    white-space: normal;
+    line-height: 1.2;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  .roadmap-display-groups .aml-button[aria-expanded=true] {border-color: var(--accent);}
+  .roadmap-display-groups .aml-button span {font-size: var(--font-meta);color: var(--muted);}
+  .roadmap-port:focus-visible {stroke: var(--accent);stroke-width: 3;outline: none;}
+  .roadmap-invocation-editor {
+    scroll-margin-top: var(--workflow-header-height,0px);
+    min-inline-size: 0;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-xs);
+    background: var(--panel);
+    padding: clamp(8px,2cqi,16px);
+    margin-block: 0 var(--space-4);
+    overflow-wrap: anywhere;
+  }
+  .workflow-pinned-heading[data-roadmap-scroll=natural]+.roadmap-invocation-editor {scroll-margin-top: 0;}
+  .invocation-editor-heading,.workflow-list-groups,.invocation-native-status {display: flex;flex-wrap: wrap;align-items: baseline;gap: var(--space-2) var(--space-4);}
+  .invocation-editor-heading {justify-content: space-between;margin-bottom: var(--space-3);}
+  .invocation-editor-heading :is(h2,h3) {min-inline-size: 0;margin: 0;}
+  .invocation-group-primary,.invocation-ports ul {list-style: none;padding: 0;margin: 0;}
+  .invocation-group-primary li,.invocation-group-member,.invocation-ports li {
+    border-block-start: 1px solid var(--line);
+    display: grid;
+    min-inline-size: 0;
+    gap: var(--space-2);
+    padding-block: var(--space-3);
+  }
+  .invocation-group-primary p {margin: 0;}
+  .invocation-ports {display: grid;grid-template-columns: repeat(auto-fit,minmax(min(14rem,100%),1fr));gap: var(--space-3);}
+  .invocation-batch-fields {display: grid;gap: var(--space-2);min-inline-size: 0;margin: 0;border: 1px solid var(--line);}
+  .invocation-batch-fields>label {display: flex;flex-wrap: wrap;align-items: baseline;gap: var(--space-2);}
 
   .roadmap-receipt code,.roadmap-port-receipt summary,.roadmap-step-receipt p {
     overflow-wrap: anywhere;

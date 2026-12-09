@@ -1,4 +1,4 @@
-import {fixtureControlModule,fixtureStateNode,fixtureStates,frontendComponentLoader} from '../helpers/frontend-component-loader.mjs';
+import {fixtureControlModule,fixtureStateNode,fixtureStates,fixtureTreeNodes,frontendComponentLoader} from '../helpers/frontend-component-loader.mjs';
 import __node_test, {describe as __describe} from 'node:test';
 import assert from "node:assert/strict";
 import {deploymentFixture, deploymentHarness} from "../helpers/deployment-diagnostic-hooks.mjs";
@@ -18,6 +18,8 @@ import * as fieldsOwner2 from "../../frontend/features/conversations/workflow-in
 import {parameterDisplayLabel,parameterEditNotes} from "../../frontend/ui/parameter-label.mjs";
 import {stepMatchesQuery} from "../../frontend/features/workflows/task-step-search.mjs";
 import {workflowMissingTargets} from "../../frontend/features/workflows/task-module-fields.mjs";
+import {agentTaskPage,agentTaskPageProps,workflowExperienceEnvironment} from '../helpers/workflow-experience-components.mjs';
+import {validateRoadmap} from '../../contracts/workflows/roadmap.mjs';
 import {tools, tasks, createPlan, planPrompt} from "../../frontend/features/workflows/workflow-catalog.mjs";
 import {validatePlan} from "../../contracts/workflows/plan.mjs";
 
@@ -217,11 +219,43 @@ test('file lists include every basename without mixing another step or the globa
 test('non-file values are never traversed or stringified',()=>{const guarded={toString(){throw Error('Private object was stringified');}};const values={notes:guarded,matrix:new Proxy([],{get(){throw Error('Matrix traversed');}}),files:[null,guarded,42,'/safe/run.in']};const step={title:'Safe step',fields:[field('notes','object'),field('matrix','list'),field('files','files')]};assert(stepMatchesQuery(step,values,'run.in'));assert(!stepMatchesQuery(step,values,'private'));});
 test('legacy absolute-path list fields normalized to files retain searchable owned basenames',()=>{const values={inputs:['/owned/a.xyz','C:\\owned\\b.xyz']},[step]=normalizeSteps([{id:'inputs',title:'Inputs',fields:[field('inputs','list')]}],values);assert.equal(step.fields[0].type,'files');assert(stepMatchesQuery(step,values,'b.xyz'));});
 
-const source=fs.readFileSync(process.env.STUDIO_STEP_SEARCH_SOURCE||new URL("../../frontend/features/workflows/AgentTaskPage.tsx",import.meta.url),'utf8'),ast=ts.createSourceFile('AgentTaskPage.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let expression;
-function visit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='visibleSteps')expression=node.initializer.getText(ast);node.forEachChild(visit);}visit(ast);assert(expression);
-const filter=new Function('steps','parameters','query','onlyMissing','fieldMissing','stepMatchesQuery','return '+expression);
-test('actual AgentTaskPage filter finds the filename on only its owning step',()=>{assert.deepEqual(filter(steps,parameters,'run.in',false,fieldMissing,stepMatchesQuery).map(step=>step.id),['md']);});
-test('actual AgentTaskPage onlyMissing still intersects filename search and preserves stable step identity',()=>{assert.deepEqual(filter(steps,parameters,'run.in',true,fieldMissing,stepMatchesQuery),[]);assert.deepEqual(filter(steps,parameters,'',true,fieldMissing,stepMatchesQuery).map(step=>step.id),['missing']);assert.deepEqual(filter(steps,parameters,'empty',true,fieldMissing,stepMatchesQuery).map(step=>step.id),['missing']);});
+const roadmap=validateRoadmap({schema_version:1,inputs:[],outputs:[],resources:[],steps:[
+ {id:'md',tool:'configure_md',label:'MD setup',inputs:[],outputs:[]},
+ {id:'graph-only',tool:'example.inspect',label:'Graph-only inspection',inputs:[],outputs:[]},
+]});
+function searchPage(t){
+ const calls=[];
+ const task={id:'search-task',name:'Module search',provider:'codex',threadId:'search-thread',workflowVersion:2,parameters:{...parameters,files:['/other/unowned-only.in']},
+  steps:[...steps,{id:'manifest',title:'Global file list',fields:[field('files','files',false)]}],roadmap,artifacts:[],missingFields:[]};
+ const env=workflowExperienceEnvironment(async(method,data)=>{calls.push({method,data});throw Error('Unexpected IPC '+method);});
+ const h=env.mount(agentTaskPage,agentTaskPageProps(task,{worker:false}),'default',{sourceOverride:process.env.STUDIO_STEP_SEARCH_SOURCE});
+ t.after(h.unmount);
+ const modules=()=>h.nodes().filter(node=>node.props?.['data-task-step']).map(node=>({id:node.props['data-task-step'],key:node.key,
+  controls:fixtureTreeNodes(node).find(child=>child.props?.className==='visual-step-heading')?.props['aria-controls']}));
+ const controls=()=>fixtureTreeNodes(h.find(node=>node.props?.className==='flow-filters'));
+ const query=()=>controls().find(node=>node.type==='input'&&node.props['aria-label']==='搜索流程参数');
+ const toggle=()=>controls().find(node=>node.type==='input'&&node.props.type==='checkbox');
+ return {h,calls,modules,ids:()=>modules().map(row=>row.id),query:value=>query().props.onChange({target:{value}}),onlyMissing:checked=>toggle().props.onChange({target:{checked}})};
+}
+test('actual AgentTaskPage filter finds the filename on only its owning step',async t=>{
+ const p=searchPage(t);await p.h.flush();
+ const md=p.modules().find(row=>row.id==='md');assert(md?.controls);assert.equal(md.key,'md');
+ p.query('run.in');await p.h.flush();assert.deepEqual(p.modules(),[md]);
+ p.query('validation   data.xyz');await p.h.flush();assert.deepEqual(p.ids(),['training']);
+ p.query('graph-only inspection');await p.h.flush();assert.deepEqual(p.ids(),['graph-only']);
+ assert.equal(p.h.nodes().some(node=>node.props?.['data-testid']==='module-field-preview'),false);
+ p.query('unowned-only.in');await p.h.flush();assert.deepEqual(p.ids(),['manifest']);
+ assert.deepEqual(p.calls,[]);
+});
+test('actual AgentTaskPage onlyMissing still intersects filename search and preserves stable step identity',async t=>{
+ const p=searchPage(t);await p.h.flush();const missing=p.modules().find(row=>row.id==='missing');assert(missing?.controls);assert.equal(missing.key,'missing');
+ p.query('run.in');p.onlyMissing(true);await p.h.flush();assert.deepEqual(p.ids(),[]);
+ assert(p.h.nodes().some(node=>node.props?.title==='没有匹配的步骤'));
+ p.query('');await p.h.flush();assert.deepEqual(p.modules(),[missing]);
+ p.query('empty');await p.h.flush();assert.deepEqual(p.modules(),[missing]);
+ p.query('graph-only');await p.h.flush();assert.deepEqual(p.ids(),[]);
+ assert.deepEqual(p.calls,[]);
+});
 test('module previews show only the owned basenames and trim legacy whitespace',async()=>{const {moduleFieldValue}=await import('../../frontend/features/workflows/task-module-fields.mjs');const render=field=>moduleFieldValue(field,parameters,value=>value);assert.equal(render(field('md.script')),'run.in');assert.equal(render(field('md.structure')),'MODEL.XYZ');assert.equal(render(field('training.files','files')),'3 个文件 · train.xyz, Validation Data.XYZ…');});
 });
 

@@ -118,7 +118,7 @@ test('Codex capability and offline MCP probes plus bootstrap all use the same cl
  const isolation=await prepareIsolation('synthetic-cli',root,{},undefined,{
   prepareModels:directory=>({path:path.join(directory,'synthetic-models.json')}),
   execute:async(exe,args,options)=>{calls.push({phase:args[0],env:options.env});return {stdout:args[0]==='features'?[...ISOLATION_FEATURES,'skip_host_skill_discovery'].map(key=>key+' stable false').join('\n'):'[]'};},
-  probe:(...args)=>bootstrapSkills(...args,{spawnProcess:(exe,argv,options)=>{calls.push({phase:'bootstrap',env:options.env});return child(method=>method==='skills/list'?{data:[]}:{}) ;}})
+  probe:(exe,args,cwd,options)=>bootstrapSkills(exe,args,cwd,{...options,spawnProcess:(_exe,_argv,launch)=>{calls.push({phase:'bootstrap',env:launch.env});return child(method=>method==='skills/list'?{data:[]}:{});}})
  });
  assert.equal(isolation.worker,null);assert.deepEqual(calls.map(call=>call.phase),['features','mcp','bootstrap']);for(const call of calls)noPrivate(call.env);
 });

@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 import {assertRpc} from '../../contracts/transport-policy.mjs';
 import {providerId} from '../providers/contracts.mjs';
 import {API_PROVIDER_GROUPS} from '../../contracts/agent/model-profiles.mjs';
-import {isWorkspaceContext,visibleUserText} from "../../contracts/agent/user-message.mjs";
+import {isWorkspaceContext,visibleUserText} from '../../contracts/agent/user-message.mjs';
 
 import {ensureTaskAuthoring} from '../../backend/main/workspace/task-authoring.mjs';
 import {draftUsedAnotherConnection} from '../../backend/main/workspace/draft-project-recovery.mjs';
@@ -23,10 +23,11 @@ import {sourceContext} from '../context/source-context.mjs';
 import {localSkills} from '../skills/skills.mjs';
 import {selectedSkillContext} from '../skills/skill-context.mjs';
 import {managedToolSkillContext} from '../skills/managed-tool-context.mjs';
+import {delegatedRoadmapRevision} from '../../backend/main/workspace/roadmap-delegated-plan.mjs';
 
 export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
- async function request({provider,method,params={}},{notification,queued}={}){
- const {agents,catalog,taskRecords,titleReviews,workflowContext,privateAccess,worker,sharedTerminal,resourceRouting,conversationTerminals,conversationDraft,authoringAuthorization,baseWorkspace,scientificSkills,setupInstructions,projectSkills,bundledSkillRoot,studioSkillRoots,managedSkillRoots,managedSkillEntries,managedSkillRecords,skillGuidanceScope,assertIdleAgent,recordUserTurn,emit,openUrl,root,app}=runtime();
+ async function request({provider,method,params={}},{notification,queued,composerSend}={}){
+ const {agents,catalog,taskRecords,titleReviews,workflowContext,privateAccess,worker,sharedTerminal,resourceRouting,captureRoadmapResource,conversationTerminals,conversationDraft,authoringAuthorization,baseWorkspace,scientificSkills,setupInstructions,projectSkills,bundledSkillRoot,studioSkillRoots,managedSkillRoots,managedSkillEntries,managedSkillRecords,skillGuidanceScope,assertIdleAgent,recordUserTurn,emit,openUrl,root,app}=runtime();
  providerId(provider);assertRpc(method);
  function restoreTitleProgress(result){
   if(params.includeTurns&&result.thread?.id===params.threadId)titleReviews?.restore(provider,result.thread);
@@ -48,8 +49,21 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
  const turnRequestId=method==='turn/start'?manifestRequestId(studioTurnRequestId??params.clientUserMessageId):null;
  if(studioSkillId!==undefined&&(typeof studioSkillId!=='string'||!scientificSkills.router.routes.has(studioSkillId)))throw Error('Choose a listed scientific function');
  const reservedShell=method==='thread/start'?conversationTerminals?.pendingForNewConversation(provider):null;
+ const trustedComposer=composerSend&&!queued&&!notification&&method==='turn/start'&&turnFlags?.reviewMode!==true&&
+   composerSend.request===userParams.input?.[0]?.text&&composerSend.requestId===studioTurnRequestId;
+ let roadmapResource=null;
+  if(trustedComposer){
+   try{roadmapResource=captureRoadmapResource?.(provider,params.threadId)??null;}
+   catch{/* An unavailable resource witness is not a reason to block ordinary chat. */}
+  }
+ const originalOwner=trustedComposer?workflowContext.currentFor?.(provider,params.threadId):null;
+ let roadmapRevision=null;
+  if(originalOwner?.taskId){
+   try{roadmapRevision=structuredClone(delegatedRoadmapRevision(taskRecords.read(originalOwner.taskId)));}
+   catch{/* A malformed original graph cannot bind a submit; ordinary chat still works. */}
+  }
  let ticket,skillContext,skillKey,modelCurrent,manifestWorkflow,terminalOnly=false,definitionOnlyTurn=false;
- const selectedSkills=[];let manifestResources=summarizeResources(resource),cancelDraftTurn;
+ const selectedSkills=[];let manifestResources=summarizeResources(resource),cancelDraftTurn,cancelRoadmapSend;
  const captureWorkflow=(workflow,block,receipt)=>{manifestWorkflow=prepareManifestWorkflow(workflow,{block,receipt});};
  const check=()=>{queued?.assertCurrent();resource?.assertCurrent();if(ticket)workflowContext.assert(ticket);modelCurrent?.();};
  const recordUser=()=>{if(turnFlags&&!notification)recordUserTurn?.({provider,method,params:{...userParams,threadId:params.threadId}});};
@@ -120,7 +134,7 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
  if(method==='turn/start'&&!terminalOnly){
   const before=taskRecords.bound(provider,params.threadId);let definitionOnly=definitionOnlyTurn||!!before?.customCv?.id;if(before&&worker.connection&&(!managedOnly||definitionOnly)){definitionOnly=(await privateAccess.assertTask(before,provider)).definitionOnly;check();}
   if(definitionOnly&&params.reviewMode===true)throw Error('Current sharing covers only this private definition; full workflow review needs separately selected input-file permission');
-  const text=visibleUserText(params.input||[]);
+  const text=visibleUserText(params.input||[],{hideComposerGuidance:false});
   if(managedOnly&&params.reviewMode===true)throw Error('Connect the original workflow worker before reviewing its scientific inputs');
   const localDraftOnly=before?.conversationDraft===true&&isConversationDraft(before)&&before.workspaceChoice==='pending'&&!turnFlags.reviewMode;
   let projectMissing=false;
@@ -223,9 +237,15 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
       if(method==='turn/start'&&!notification&&!definitionOnlyTurn&&!taskRecords.bound(provider,next.threadId)){
 
        // Admission is bound to the provider session, not the focused renderer.
-        cancelDraftTurn=agents.allowWorkflowDraftForTurn?.(provider,next.threadId,visibleUserText(userParams.input||[]));
+        cancelDraftTurn=agents.allowWorkflowDraftForTurn?.(provider,next.threadId,originalOwner?.threadId===next.threadId?composerSend.request:visibleUserText(userParams.input||[],{hideComposerGuidance:false}));
       }
-      return agents.rpc(provider,method,next,...queued?[{assertCurrent:queued.assertCurrent}]:[]);
+      if(originalOwner&&!terminalOnly&&!definitionOnlyTurn&&originalOwner.threadId===next.threadId){
+        const live=workflowContext.currentFor(provider,next.threadId);
+        if(live.taskId===originalOwner.taskId&&live.projectId===originalOwner.projectId){
+         cancelRoadmapSend=agents.allowRoadmapSend?.(originalOwner,{...composerSend,resource:roadmapResource,revision:roadmapRevision,checkResource:()=>resource?.assertCurrent()});
+        }
+       }
+       return agents.rpc(provider,method,next,...queued?[{assertCurrent:queued.assertCurrent}]:[]);
      };
     const send=()=>method==='turn/start'?withTurnInputManifest({catalog,provider,threadId:next.threadId,requestId:turnRequestId,workflow:manifestWorkflow,sourceInput:next.input,skills:skillDigests(skillContext,selectedSkills),resources:manifestResources,files,publish:event=>emit?.('studio:event',event)},invoke):invoke();
     if(!queued)return send();
@@ -250,10 +270,10 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
    result=await conversationDraft.withPlanningThreadStart(agents.sessionIdentity(provider),dispatch);
   }else result=method==='turn/start'?await deliverScientificTurn({provider,key:skillKey,threadId:params.threadId,requestId:studioTurnRequestId||turnRequestId,context:skillContext,manager:scientificSkills.context,dispatch,emit:event=>emit('studio:event',event)}):await dispatch();
   check();
-  if(method==='turn/start'&&!result.turn?.id)cancelDraftTurn?.();
+  if(method==='turn/start'&&!result.turn?.id){cancelDraftTurn?.();cancelRoadmapSend?.();}
    if(method==='turn/start'&&!definitionOnlyTurn&&!terminalOnly)taskRecords.confirmTurnContext?.(provider,params.threadId);
  }
- catch(error){cancelDraftTurn?.();if(method==='turn/start'){setupInstructions?.clear?.(provider,params.threadId);scientificSkills.clearManagedSelection?.(provider,params.threadId);try{check();taskRecords.failedTurn(provider,params.threadId,error);}catch{}}throw error;}
+ catch(error){cancelDraftTurn?.();cancelRoadmapSend?.();if(method==='turn/start'){setupInstructions?.clear?.(provider,params.threadId);scientificSkills.clearManagedSelection?.(provider,params.threadId);try{check();taskRecords.failedTurn(provider,params.threadId,error);}catch{}}throw error;}
  if(method==='thread/start'){
   if(!result.thread?.id)throw Error('The server did not return a real conversation');
   if(reservedShell&&(result.thread.turns?.length||taskRecords.conversation(provider,result.thread.id)||taskRecords.bound(provider,result.thread.id)))throw Error('A reserved terminal requires a newly created conversation');
@@ -274,6 +294,6 @@ export function createAgentRequests({runtime,getAttachments,verifyEvidence}){
   if(method==='thread/resume'&&agents.isBusy(provider,threadId))return agents.readActive(provider,threadId,method,params);
   if(method==='thread/start'&&agents.sessionIdentity(provider)?.threadId)throw Error('Start a new chat before creating a conversation');
   if(method==='turn/start'&&!threadId)throw Error('A real conversation is required before sending a message');
-  return agents.runInConversation(provider,threadId,()=>request(value,options),{claimTurn:method==='turn/start'});
+  return agents.runInConversation(provider,threadId,()=>request(value,options),{claimTurn:method==='turn/start',...options?.notification?{origin:'service'}:{}});
  };
 }

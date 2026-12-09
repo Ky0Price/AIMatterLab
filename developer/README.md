@@ -25,6 +25,8 @@ pnpm run check:frontend-fsm
 
 随包指南的 `frontendRevision` 标识前端内容，用户区还核对可用动作目录的摘要。仅升级后端或调整软件版本号时，相同的前端可继续沿用已经核对的个人设置。跨版本测试使用隔离的旧个人配置，分别验证提醒、继续使用兼容项、修复、并发写入及重启后的结果。[个人配置存储](../desktop/platform/frontend-fsm-profile.mjs) · [升级合并回归](../scripts/native-frontend-customization-agent-check.mjs)
 
+核对原作业导航时，从两台服务中选用相同作业号的记录，并在同一任务中保留两次含同名节点的冻结执行。检查返回路径只定位所选原节点、托管历史在没有前台 worker 时仍可读取、撤销原授权后不展示旧详情或生效迟到响应。读取失败编号 `run.open-owning-workflow` 与 `run.open-original-roadmap-job` 应分别指向从作业定位原节点和从历史节点打开原作业的只读连线。
+
 普通对话用只读工具 `lookup_user_interface_guide` 查询随包指南，作业服务未连接也可查询。指南返回所依据的桌面版本、匹配状态或操作及对应画布位置。编号来自其他版本时说明原版本和当前指南版本，未匹配时保留原报错并说明查询结果。要执行某项操作，沿用用户另行给出的委托及当前授权。[查询工具](../agent/context/user-interface-guide.mjs)
 
 ## 从示例走通第一次接入

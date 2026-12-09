@@ -86,17 +86,27 @@ jobs:
             fi
           done
       - name: Install pinned source-check dependencies
+        id: source-dependencies
         shell: bash
         run: |
+          # Gate only genuinely older manual checkouts, not missing individual tests.
+          workflow=.github/workflows/check-source.yml
+          export SCOPED_WORKFLOW_FIXTURES=false
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] ||
+             { [[ -f "$workflow" ]] && grep -Fxq '          # Scope-bound scientific workflow fixtures.' "$workflow"; }; then
+            export SCOPED_WORKFLOW_FIXTURES=true
+          fi
+          printf 'scoped_workflow_fixtures=%s\n' "$SCOPED_WORKFLOW_FIXTURES" >> "$GITHUB_OUTPUT"
           packages="$(node --input-type=commonjs <<'NODE'
           const {existsSync} = require('node:fs')
-          const {devDependencies} = require('./package.json')
+          const {dependencies, devDependencies} = require('./package.json')
           const names = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-mcp-client']
-          if (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || existsSync('scripts/check-repository-policy.mjs')) {
-            names.push('typescript')
-          }
+          const scoped = process.env.SCOPED_WORKFLOW_FIXTURES === 'true'
+          if (scoped || existsSync('scripts/check-repository-policy.mjs')) names.push('typescript')
+          // Real React server rendering and the TOML parser imported by the Codex wire fixture.
+          if (scoped) names.push('react', 'react-dom', 'lucide-react', 'smol-toml')
           for (const name of names) {
-            const version = devDependencies?.[name]
+            const version = devDependencies?.[name] ?? dependencies?.[name]
             if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version ?? '')) {
               throw new Error(`Expected an exact ${name} version in package.json`)
             }
@@ -107,16 +117,25 @@ jobs:
           mapfile -t specs <<< "$packages"
           npm install --prefix .studio/agent-runtimes/dsh --no-save --package-lock=false \
             --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org "${specs[@]}"
-          if [[ -d .studio/agent-runtimes/dsh/node_modules/typescript ]]; then
-            mkdir -p node_modules
-            ln -s ../.studio/agent-runtimes/dsh/node_modules/typescript node_modules/typescript
+          modules=()
+          if [[ "$SCOPED_WORKFLOW_FIXTURES" == true ]]; then
+            modules=(typescript react react-dom lucide-react smol-toml)
+          elif [[ -d .studio/agent-runtimes/dsh/node_modules/typescript ]]; then
+            modules=(typescript)
           fi
+          for name in "${modules[@]}"; do
+            test -d ".studio/agent-runtimes/dsh/node_modules/$name"
+            mkdir -p node_modules
+            ln -s "../.studio/agent-runtimes/dsh/node_modules/$name" "node_modules/$name"
+          done
       - name: Check generated frontend files and affected source contracts
+        shell: bash
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BASE: ${{ github.event.before }}
+          SCOPED_WORKFLOW_FIXTURES: ${{ steps.source-dependencies.outputs.scoped_workflow_fixtures }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && ! -f scripts/check-repository-policy.mjs ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$SCOPED_WORKFLOW_FIXTURES" != true && ! -f scripts/check-repository-policy.mjs ]]; then
             exit 0
           fi
           node scripts/fsm/build-canvas.mjs --portable --check
@@ -133,8 +152,181 @@ jobs:
           # Tags and manual checks without a comparison base exercise all of these bounded checks.
           affected() {
             [[ -z "$base" ]] || ! git diff --quiet "$base" HEAD -- \
-              .github/workflows/check-source.yml package.json "$@"
+              .github/workflows/check-source.yml package.json pnpm-lock.yaml "$@"
           }
+          # Historical dispatch can check revisions that predate these entry points.
+          # In current source, a missing script/file is a failure, not a reason to skip.
+          if [[ "$SCOPED_WORKFLOW_FIXTURES" == true || "$GITHUB_EVENT_NAME" != workflow_dispatch || -f tests/integration/regression-selection.test.mjs ]] && affected \
+            scripts/test-node.mjs scripts/test-node-match-reporter.mjs scripts/regression-areas.mjs tests/integration/regression-selection.test.mjs; then
+            node scripts/test-node.mjs --list
+            node scripts/test-node.mjs --list-areas
+            node scripts/test-node.mjs --file=tests/integration/regression-selection.test.mjs
+          fi
+          if [[ "$SCOPED_WORKFLOW_FIXTURES" == true || "$GITHUB_EVENT_NAME" != workflow_dispatch || -f tests/integration/regression-nonempty.test.mjs ]] && affected \
+            scripts/test-worker.mjs scripts/worker-unittest.py scripts/pygas-composer-regression.mjs \
+            desktop/platform/wsl-access.mjs contracts/transport-policy.mjs tests/integration/regression-nonempty.test.mjs; then
+            node scripts/test-worker.mjs --list
+            node --test tests/integration/regression-nonempty.test.mjs
+          fi
+          # Only exact fixtures here. Local areas may also include platform-specific
+          # tests or dependencies outside this source environment.
+          if [[ "$SCOPED_WORKFLOW_FIXTURES" == true || "$GITHUB_EVENT_NAME" != workflow_dispatch || -f scripts/regression-areas.mjs ]]; then
+            chat_draft_tests=(
+              tests/frontend/agent-and-provider-ui.test.mjs
+              tests/frontend/agent-planning-transition.test.mjs
+              tests/frontend/app-conversation-navigation.test.mjs
+              tests/integration/conversation-workflow-draft.test.mjs
+              tests/integration/workspace-flow-chat-draft.test.mjs
+            )
+            if affected agent/sessions/ agent/tools/terminal-mcp.mjs agent/providers/dsh-policy.mjs \
+              backend/main/workspace/ contracts/agent/ contracts/workflows/ frontend/app/ frontend/features/conversations/ \
+              frontend/features/workflows/useToolWorkflowNavigation.ts frontend/api/conversation-history.ts \
+              scripts/frontend-regression.mjs scripts/frontend-plan-experience-cases.mjs \
+              tests/helpers/agent-hooks.mjs tests/helpers/app-worker-hooks.mjs tests/helpers/settings-experience-hooks.mjs \
+              tests/helpers/conversation-selection-hooks.mjs tests/helpers/frontend-component-loader.mjs "${chat_draft_tests[@]}"; then
+              node --test "${chat_draft_tests[@]}"
+            fi
+            if affected frontend/ tests/frontend/i18n-completeness.test.mjs tests/helpers/frontend-component-loader.mjs; then
+              node --test tests/frontend/i18n-completeness.test.mjs
+            fi
+            parameter_tests=(
+              tests/frontend/task-parameter-files.test.mjs
+              tests/integration/task-tool-display.test.mjs
+            )
+            if affected backend/main/tools/ backend/main/workspace/ contracts/tools/ contracts/workflows/ \
+              frontend/features/workflows/ frontend/ui/ tests/helpers/frontend-component-loader.mjs \
+              tests/helpers/tool-definitions.mjs "${parameter_tests[@]}"; then
+              node --test "${parameter_tests[@]}"
+            fi
+            history_fixture_tests=(
+              tests/frontend/tool-workflow-navigation.test.mjs
+              tests/frontend/tool-workflow-run-ui.test.mjs
+              tests/frontend/tool-workflows-panel.test.mjs
+              tests/integration/native-tools-regression.test.mjs
+              tests/integration/tool-workflow-history.test.mjs
+            )
+            if affected desktop/main.mjs desktop/preload.cjs desktop/platform/conversation-history-routes.mjs \
+              backend/main/tools/ backend/main/workspace/ contracts/dto/ contracts/workflows/ \
+              frontend/api/ frontend/app/ frontend/features/conversations/ frontend/features/runs/ \
+              frontend/features/tools/ frontend/features/workflows/ frontend/ui/ scripts/native-conversation-check.mjs \
+              scripts/native-tool-check-helpers.mjs scripts/native-tool-package-check.mjs scripts/native-tool-workflow-check.mjs \
+              developer/skills/studio-tool-integration/ scripts/frontend-continuous-work-cases.mjs scripts/fsm/fault-work-tool-groups.mjs \
+              tests/helpers/conversation-selection-hooks.mjs tests/helpers/frontend-component-loader.mjs \
+              tests/helpers/frontend-source-paths.mjs tests/helpers/tool-panel-runtime.mjs \
+              tests/helpers/tool-workflows-components.mjs tests/helpers/tool-packages-components.mjs "${history_fixture_tests[@]}"; then
+              node --test "${history_fixture_tests[@]}"
+            fi
+          fi
+          # Scope-bound scientific workflow fixtures.
+          if [[ "$SCOPED_WORKFLOW_FIXTURES" == true ]]; then
+            # Resolve literal files through the runner so deleted fixtures cannot disappear from a check.
+            check_node_fixtures() {
+              local file
+              local -a selected=()
+              [[ $# -gt 0 ]] || return 1
+              for file in "$@"; do selected+=("--file=$file"); done
+              node scripts/test-node.mjs "${selected[@]}"
+            }
+            scientific_projection_tests=(
+              tests/contracts/scientific-parameter-view.test.mjs
+              tests/contracts/scientific-parameter-source-conflicts.test.mjs
+              tests/frontend/workflow-invocation-editor.test.mjs
+              tests/frontend/workflow-native-readback.test.mjs
+              tests/integration/roadmap-display-groups.test.mjs
+              tests/integration/task-native-parameters.test.mjs
+            )
+            if affected contracts/{compute,dto,tools,workflows}/ agent/sessions/task-records.mjs agent/tools/terminal-mcp.mjs \
+              backend/main/{tools,workspace}/ desktop/main.mjs desktop/preload.cjs frontend/{api,ui}/ frontend/features/workflows/ \
+              scripts/frontend-regression.mjs scripts/frontend-invocation-editor-cases.mjs \
+              tests/helpers/{frontend-component-loader,frontend-source-paths,workflow-experience-components}.mjs \
+              tests/fixtures/frontend-workflow-experience.mjs "${scientific_projection_tests[@]}"; then
+              check_node_fixtures "${scientific_projection_tests[@]}"
+            fi
+
+            independent_job_tests=(
+              tests/agent/managed-compute-gateway.test.mjs
+              tests/frontend/independent-gpumd-mirrors.test.mjs
+              tests/frontend/independent-scientific-review.test.mjs
+              tests/integration/cluster-module-config.test.mjs
+              tests/integration/cluster-original-input.test.mjs
+            )
+            if affected agent/tools/ backend/main/compute/ contracts/{agent,compute,dto,tools,workflows}/ \
+              desktop/main.mjs desktop/preload.cjs desktop/platform/managed-workbench.mjs frontend/{api,app,ui}/ \
+              frontend/features/{cluster,runs}/ scripts/frontend-regression.mjs scripts/frontend-independent-science-cases.mjs \
+              scripts/frontend-cluster-observation-cases.mjs scripts/{test-node,test-node-match-reporter}.mjs \
+              tests/helpers/{agent-hooks,frontend-component-loader,frontend-source-paths,run-detail-hooks}.mjs \
+              "${independent_job_tests[@]}" tests/integration/{ssh-connection,worker-and-ssh-misc-suite}.test.mjs; then
+              check_node_fixtures "${independent_job_tests[@]}"
+              node scripts/test-node.mjs --strict-name-pattern --test-name-pattern='^run-results-recovery$' \
+                --file=tests/integration/worker-and-ssh-misc-suite.test.mjs
+              for case_name in \
+                'ClusterRunPage stages one verified operator, accepts only actual child readback and never submits' \
+                'ClusterRunPage reconciles an uncertain submission on the original source before another confirmation'; do
+                node scripts/test-node.mjs --strict-name-pattern --file=tests/integration/ssh-connection.test.mjs \
+                  "--test-name-pattern=^${case_name}$"
+              done
+            fi
+
+            original_history_tests=(
+              tests/backend/roadmap-owned-execution-index.test.mjs
+              tests/backend/roadmap-pinned-history-route.test.mjs
+              tests/frontend/roadmap-observation-scope.test.mjs
+              tests/frontend/ssh-resource-binding.test.mjs
+              tests/integration/tool-workflow-history-source.test.mjs
+            )
+            if affected backend/main/{compute,tools,workspace}/ contracts/{compute,dto,workflows}/ \
+              desktop/main.mjs desktop/preload.cjs desktop/platform/{managed-workbench,managed-run-records,managed-roadmap-delegation}.mjs \
+              frontend/{api,app}/ frontend/features/{cluster,compute,conversations,runs,tools,workflows}/ scripts/frontend-regression.mjs \
+              scripts/frontend-roadmap-history-source-cases.mjs scripts/frontend-selected-service-record-cases.mjs \
+              tests/helpers/{agent-hooks,app-worker-hooks,conversation-selection-hooks,frontend-component-loader,frontend-source-paths,historical-properties,tool-workflows-components,workflow-experience-components}.mjs \
+              tests/fixtures/frontend-workflow-experience.mjs "${original_history_tests[@]}"; then
+              check_node_fixtures "${original_history_tests[@]}"
+            fi
+
+            graph_submit_tests=(
+              tests/agent/codex-subscription-runtime.test.mjs
+              tests/backend/roadmap-execution-controller.test.mjs
+              tests/integration/roadmap-agent-review.test.mjs
+              tests/integration/roadmap-delegated-submit.test.mjs
+              tests/integration/roadmap-direction-transport.test.mjs
+              tests/integration/workflow-draft-shape-feedback.test.mjs
+            )
+            if affected agent/{context,providers,sessions,tools}/ backend/main/{compute,workspace}/ \
+              contracts/{agent,compute,dto,workflows}/ contracts/transport-policy.mjs desktop/main.mjs desktop/preload.cjs \
+              desktop/platform/codex-*.mjs desktop/platform/{managed-workbench,managed-roadmap-delegation,dsh-runtime}.mjs \
+              frontend/features/conversations/ tests/helpers/agent-hooks.mjs "${graph_submit_tests[@]}"; then
+              check_node_fixtures "${graph_submit_tests[@]}"
+            fi
+
+            if affected .github/workflows/verify-windows-release.yml scripts/verify-published-windows-workspace.* scripts/verify-published-windows-workspace-ui.ps1 \
+              scripts/{workspace-installer-files,check-installed-workspace}.mjs desktop/platform/{update-release,app-payload,update-feeds}.mjs \
+              tests/integration/published-windows-workspace.test.mjs; then
+              # Offline policy and byte checks only; never run an installer in source CI.
+              check_node_fixtures tests/integration/published-windows-workspace.test.mjs
+            fi
+            if affected scripts/{native-ice-workflow-review,native-conversation-check,desktop-launch}.mjs \
+              desktop/{main.mjs,preload.cjs} desktop/platform/codex-*.mjs agent/{providers,sessions}/ \
+              contracts/{agent,compute,tools,workflows}/ contracts/transport-policy.mjs tests/integration/native-ice-workflow-review.test.mjs; then
+              check_node_fixtures tests/integration/native-ice-workflow-review.test.mjs
+            fi
+            if affected desktop/main.mjs agent/{context,sessions,skills,tools}/ backend/main/{compute,workspace}/ \
+              desktop/platform/managed-workbench.mjs agent/builtin-skills/ contracts/{agent,frontend,workflows}/ contracts/transport-policy.mjs \
+              tests/integration/guidance-main-wiring.test.mjs tests/helpers/historical-properties.mjs; then
+              check_node_fixtures tests/integration/guidance-main-wiring.test.mjs
+            fi
+            if affected backend/worker/ scripts/test-worker.mjs scripts/worker-unittest.py desktop/platform/wsl-access.mjs; then
+              node scripts/test-worker.mjs --pattern=test_roadmap_display_groups.py
+              node scripts/test-worker.mjs --pattern=test_md_control_consistency.py
+              node scripts/test-worker.mjs --pattern=test_cluster_input_revision.py
+              node scripts/test-worker.mjs --pattern=test_cluster_module_config.py
+              node scripts/test-worker.mjs --pattern=test_roadmap_bound_walltime.py
+            fi
+            if affected backend/worker/studio_worker/workspace/service_authority.py backend/worker/studio_worker/infrastructure/store.py \
+              backend/worker/tests/test_physical_job_service.py backend/worker/tests/test_store_schema.py; then
+              node scripts/test-worker.mjs --pattern=test_physical_job_service.py
+              node scripts/test-worker.mjs --pattern=test_store_schema.py
+            fi
+          fi
           if affected frontend/ contracts/frontend/ developer/frontend-state-machine.html scripts/fsm/ scripts/test-node.mjs \
             agent/context/user-interface-guide.mjs agent/context/user-interface-guide.json \
             desktop/platform/frontend-error-log.mjs tests/contracts/frontend-operation-diagnostics.test.mjs \
@@ -156,10 +348,22 @@ jobs:
               --file=tests/desktop/desktop-shutdown.test.mjs \
               --file=tests/integration/spec-run-source-invariants.test.mjs
           fi
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f tests/fixtures/checkpoint-roadmap.mjs ]] && affected frontend/features/workflows/roadmap-layout.ts frontend/features/workflows/RoadmapGraphic.tsx frontend/features/workflows/WorkflowRoadmap.tsx tests/frontend/workflow-roadmap.test.mjs tests/fixtures/checkpoint-roadmap.mjs; then
+            node --test tests/frontend/workflow-roadmap.test.mjs
+          fi
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -f installation/desktop-compatibility.json ]] && affected desktop/platform/update-release.mjs desktop/platform/workspace-updater.mjs installation/desktop-compatibility.json build/desktop-version.ps1 build/workspace-installer.nsh scripts/worker-compatibility-notice.mjs scripts/package-companions.mjs scripts/workspace-installer-files.mjs tests/integration/layered-update.test.mjs tests/integration/workspace-updater.test.mjs; then
+            node --test tests/integration/layered-update.test.mjs tests/integration/workspace-updater.test.mjs
+          fi
           # Windows tests observe a native junction when file symlinks need privilege.
           # Run the same immutable database proof here with real POSIX UID and file symlink.
-          if affected backend/main/compute/existing-worker.mjs tests/backend/workspace-and-task-records.test.mjs; then
-            node --test --test-name-pattern=existing-data-root tests/backend/workspace-and-task-records.test.mjs
+          if affected backend/main/compute/existing-worker.mjs scripts/test-node.mjs scripts/test-node-match-reporter.mjs \
+            tests/backend/workspace-and-task-records.test.mjs; then
+            if [[ "$SCOPED_WORKFLOW_FIXTURES" == true ]]; then
+              node scripts/test-node.mjs --strict-name-pattern --test-name-pattern='^existing-data-root$' \
+                --file=tests/backend/workspace-and-task-records.test.mjs
+            else
+              node --test --test-name-pattern=existing-data-root tests/backend/workspace-and-task-records.test.mjs
+            fi
           fi
           if affected backend/worker/studio_worker/infrastructure/util.py backend/worker/tests/test_stable_file_snapshot.py; then
             python3 -B -m unittest discover -s backend/worker/tests -p test_stable_file_snapshot.py

@@ -12,7 +12,7 @@ HotHam 的交付入口为 `aimlab-tools/SKILL.md`。安装与文档测试已有�
 
 ## 启动
 
-- **0.3.7 源码：**在线安装以 `v0.3.7` 标签指向的提交为准；验收候选源码时使用已核对的完整提交。可让本机 Agent 按[单 prompt 安装说明](docs/one-prompt-install.md)核对提交、依赖锁和选定的 SSH 环境。
+- **0.3.8 源码候选：**使用用户指定的本地仓库和已核对的完整提交，仅在 GitHub `v0.3.8` 标签实际发布并经核对后才按标签在线安装。可让本机 Agent 按[单 prompt 安装说明](docs/one-prompt-install.md)核对提交、依赖锁和选定的 SSH 环境。
 - **Windows 安装包：**在 [0.3.7 GitHub Release](https://github.com/tensor4627/AIMatterLab/releases/tag/v0.3.7) 选择 x64 安装器或便携 ZIP，并核对发布页上的摘要。请勿把本地源码构建当作已签发的安装包。
 
 使用 Windows 安装包时，首次安装选择一个可写目录，升级选择原工作区。完成后可从桌面快捷方式或工作区根目录的 `AIMatterLab.exe` 启动。源码放在 `sources/`，用户缓存和技能默认放在 `user-cache/`。[项目提示词和用户技能](docs/project-skill-workspace.md)

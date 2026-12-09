@@ -10,12 +10,12 @@ export async function taskStateCases({check}) {
       const taskId='fixture-read-trajectory',executionId='fixture-execution',digest='a'.repeat(64);
       const step={id:'counts',label:'读取轨迹帧数',tool:'fixture.count',version:{version:'1.0'},environment:{id:'fixture-local'},inputs:{},outputs:{}};
       const preview={snapshot_sha256:digest,snapshot:{task_id:taskId,original_request:'核对轨迹帧数',target:{environment_id:'fixture-local',max_seconds:20},initial:{},steps:[step],goals:[]}};
-      const receipt={id:executionId,task_id:taskId,snapshot_sha256:digest,status:'passed',nodes:{counts:{status:'passed',run_id:'fixture-counts'}},goals:[]};
+      const receipt={id:executionId,task_id:taskId,snapshot_sha256:digest,history_origin:{sourceId:'e'.repeat(64),kind:'local'},status:'passed',nodes:{counts:{status:'passed',run_id:'fixture-counts'}},goals:[]};
       const test=window.__test;test.roadmapConfirmed=0;
       window.studio.invoke=async(method,request)=>{
         if(request?.taskId!==taskId)throw Error('Unexpected task identity in the sample request');
-        if(method==='task.roadmap.list')return test.roadmapConfirmed?[receipt]:[];
-        if(method==='task.roadmap.snapshot'&&test.roadmapConfirmed&&request.executionId===executionId)return preview;
+        if(method==='task.roadmap.list')return {rows:test.roadmapConfirmed?[receipt]:[],unavailable:false};
+        if(method==='task.roadmap.snapshot'&&test.roadmapConfirmed&&request.executionId===executionId&&request.sourceId===receipt.history_origin.sourceId&&request.snapshotSha256===digest)return preview;
         if(method==='task.roadmap.preview'&&JSON.stringify(request.environments)==='{}')return preview;
         if(method==='task.roadmap.confirm'&&request.snapshotSha256===digest&&JSON.stringify(request.environments)==='{}'&&!test.roadmapConfirmed){
           test.roadmapConfirmed+=1;
@@ -58,7 +58,7 @@ export async function taskStateCases({check}) {
       window.studio.invoke=async(method,data)=>{
         if(method==='conversation.list')return [conversation];
         if(method==='task.list')return [f.task];
-        if(method==='task.roadmap.list')return [];
+        if(method==='task.roadmap.list')return {rows:[],unavailable:false};
         if(method==='worker.status')return {status:'connected',checkedAt:1};
         if(method==='agent.rpc'&&['thread/resume','thread/read'].includes(data.method))return {thread:{id:threadId,turns:[]},model:'fixture-model'};
         if(method==='task.deployment.save'){

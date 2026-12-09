@@ -75,15 +75,27 @@ export function reviseOriginalWorkerUpdate(graph) {
   const openOriginal=anchor('frontend/features/cluster/ClusterRunPage.tsx','onOpenConnections({runId:activeId})');
   const routeOriginal=anchor(app,'function openOriginalConnection(');
   clusterRun.edges=clusterRun.edges.filter(e=>!['恢复原作业服务','原作业需要私有认证','核对原作业连接'].includes(e.button));
-  const recovery=anchor(app,'onClick={()=>void connectWorker(original.id)}');
-  const originalRun=clusterRun.variants.find(v=>v.id==='ops.clusterRun.loading');
-  originalRun.src=openOriginal;
-  for(const from of ['ops.clusterRun.loading','ops.clusterRun.stale']){
-    add(from,'ops.chooser.service','nav','恢复原作业服务','原记录服务已断开，作业所属流程的原 SSH 档案可核对，没有匹配的活动终端。',
-      '按保存的档案和版本打开作业服务设置；不自动登录、改绑、提交或取消。',recovery,[anchor(app,'async function connectWorker(')]);
-    add(from,'term.main','nav','恢复原作业服务','原记录服务已断开，作业所属流程的原 SSH 档案与当前活动连接匹配。',
-      '展开已存在的原 SSH 终端，不新开或移交。',recovery,[anchor(app,'function reuseSelectedTerminal(')]);
+  const localRun=owners.get('work.run');
+  for(const edge of localRun.edges.filter(e=>e.button==='恢复原作业服务'))edge.cases=edge.cases.filter(c=>c.fromVariant!=='work.run');
+  localRun.edges=localRun.edges.filter(e=>e.cases.length);
+  const restore=anchor(app,'function restoreOriginalRun(');
+  const chooseOriginalLogin=anchor(app,"configureTerminalSsh({profileId,profileVersion,section:'service',requireConnectionChoice:true})");
+  const clusterRecovery=anchor(app,"restore?<button className=\"button\" onClick={restore}>{tr('恢复原作业服务')}");
+  const localRecovery=anchor(app,"action={restore&&<Button onClick={restore}>{tr('恢复原作业服务')}");
+  for(const [from,recovery] of [['ops.clusterRun.loading',clusterRecovery],['ops.clusterRun.stale',clusterRecovery],['work.run.originalUnavailable',localRecovery]]){
+    add(from,'ops.chooser.service','nav','恢复原作业服务',
+      '当前显示原记录未核对提示，仍拥有原任务，且可核对作业所属的原 SSH 档案和版本。',
+      '打开保存的原档案版本，要求明确核对连接；不把任何当前登录直接当成原服务，不自动登录、改绑、提交或取消。',
+      recovery,[restore,chooseOriginalLogin]);
   }
+  const restoredRecord=anchor(app,'void openWorkflowRun(pinned.originalId,pinned.location,retainedTask)');
+  for(const [from,to,recovery,when] of [
+    ['work.run.originalUnavailable','work.run',localRecovery,'本地记录是只读、已执行或绑定流程的作业。'],
+    ['work.run.originalUnavailable','work.review',localRecovery,'本地记录仍是可写、未提交且无启动凭据的独立草稿。'],
+    ['ops.clusterRun.loading','ops.clusterRun',clusterRecovery,'核对到集群作业。'],
+  ])add(from,to,'auto','原索引核对到此作业',
+    '原服务已可读，原归属及同项目、同类型、同作业的实际记录已核对，且不是接管记录。'+when,
+    '显示该原记录；不查其他服务，不启动作业。',restoredRecord,[recovery]);
   for(const from of ['ops.clusterRun','ops.clusterRun.loading','ops.clusterRun.stale']){
     add(from,'ops.auth.loading','nav','核对原作业连接',
       '非托管记录入口；原作业需要核对，且不存在已退役或来源不可证明的流程绑定。',
@@ -161,7 +173,6 @@ export function reviseOriginalWorkerUpdate(graph) {
   for(const [base,id,label,file,testId,actions] of [
     ['work.schedules','work.schedules.trackingInterrupted','定时计划追踪已中断','frontend/features/runs/ManagedScheduleRecords.tsx','schedule-tracking-interrupted','可展开历史回执，暂停手动巡检和终止。'],
     ['work.roadmap_receipt','work.roadmap_receipt.trackingInterrupted','流程图追踪已中断','frontend/features/workflows/RoadmapExecutionPanel.tsx','roadmap-tracking-interrupted','可查看冻结快照及保留的步骤回执。'],
-    ['work.group_steps','work.group_steps.trackingInterrupted','工具组流程追踪已中断','frontend/features/workflows/ToolWorkflowsPanel.tsx','tool-workflow-tracking-interrupted','可核对原流程和作业回执，暂停步骤准备与执行。'],
   ]){
     const src=anchor(file,testId);
     variant(base,id,label,'显示原记录标识、最后保存的状态与可取得的原回执。',actions,src);
@@ -171,13 +182,13 @@ export function reviseOriginalWorkerUpdate(graph) {
   const softwareUpdate='frontend/features/settings/SoftwareUpdate.tsx';
   const compatibility=anchor(softwareUpdate,'data-testid="update-worker-compatibility"');
   const updateRun=anchor(softwareUpdate,"act('updates.run')}><Download");
-  add('app.shell','app.updates','nav','核对更新影响','可用版本或已校验安装包同时带有签名清单的作业服务兼容性说明。',
-    '先打开软件更新窗口，等用户读取影响并明确选择下载或重启安装。',anchor(softwareUpdate,'if(available&&!state.workerCompatibility)'),[compatibility]);
+  add('app.shell','app.updates','nav','核对更新影响','可用版本或已校验安装包存在本机桌面版本尚未跨过的已签名破坏性变更。',
+    '先打开软件更新窗口，等用户读取影响并明确选择下载或重启安装。',anchor(softwareUpdate,'if(available&&!state.desktopCompatibility?.length)'),[compatibility]);
   for(const base of ['app.updates','app.settings.updates']){
     const id=base+'.workerCompatibility';
-    variant(base,id,'作业服务兼容性','显示候选版本签名清单中的条件性兼容说明，离线也可核对受影响版本和操作。','可用和已校验阶段可明确请求下载安装，下载与校验阶段继续显示说明。',compatibility);
-    add(base,id,'auto','收到作业服务兼容性说明','发布清单提供兼容说明，候选版本可用、下载中、校验中或准备安装。',
-      '保持兼容说明可见，用户可在安装前核对。',compatibility);
+    variant(base,id,'更新影响','仅列出已安装版本到最新候选之间实际跨过的已签名破坏性变更，离线缓存按相同范围复核。','可用和已校验阶段可明确请求下载安装，下载与校验阶段继续显示说明。',compatibility);
+    add(base,id,'auto','收到本次更新影响','候选版本可用、下载中、校验中或准备安装，且存在本机尚未跨过的破坏性变更。',
+      '列出本次影响；已跨过的变更不再弹出。',compatibility);
     add(id,id,'action','下载并重启安装','候选版本可下载，兼容说明已在当前页面显示，用户明确点击。','开始下载安装流程。',updateRun,[compatibility]);
     add(id,base,'action','重启更新','候选安装包已就绪，兼容说明已在当前页面显示，用户明确点击。','请求退出并安装该候选版本。',updateRun,[compatibility]);
   }

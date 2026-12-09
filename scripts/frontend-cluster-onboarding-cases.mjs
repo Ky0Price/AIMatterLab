@@ -78,7 +78,7 @@ export async function frontendClusterOnboardingCases({check,out}){
  await check('fault-app-reopen-setup-guide',async page=>{
   await mountGuide(page,{start:'complete'});
   const open=page.getByTestId('open-setup-guide');await open.waitFor();
-  await exerciseFault(page,'c-8e5ceed2989239d261',async()=>{await open.click();await page.getByTestId('setup-assistant').getByRole('heading',{name:'欢迎使用 AIMatterLab'}).waitFor();});
+  await exerciseFault(page,'c-f858889aba36d8c231',async()=>{await open.click();await page.getByTestId('setup-assistant').getByRole('heading',{name:'欢迎使用 AIMatterLab'}).waitFor();});
  });
  if(process.env.STUDIO_FSM_CAPTURE==='1')await check('fsm-ops-guided-asset-and-resource-tools',async page=>{
   await mountGuide(page,{start:'ready'});

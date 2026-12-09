@@ -4,7 +4,7 @@ import type {UpdateAccess,UpdateSource,UpdateState} from '../../../contracts/dto
 import {version} from '../../../package.json';
 import {invoke} from '../../api/studio';
 import {operationErrorMessage,type OperationId} from '../../api/operation-diagnostics';
-import {t} from '../../ui/i18n';
+import {getLanguage,t} from '../../ui/i18n';
 import Tooltip from '../../ui/Tooltip';
 import Notice from '../../ui/Notice';
 import Disclosure from '../../ui/Disclosure';
@@ -75,11 +75,11 @@ export function UpdateButton({state,act,open,compact=false}:ReturnType<typeof us
   const available=canUpdate(state);
   const busy=(!canCheck(state.phase) && !available && state.phase!=='disabled');
   const label=t(available?'更新':state.phase==='checking'?'检查中…':busy?'更新中…':'检查更新');
-  const hint=available ? [t(state.workerCompatibility?'核对更新影响':'下载并重启安装'),state.version].join(' ') : label;
+  const hint=available ? [t(state.desktopCompatibility?.length?'核对更新影响':'下载并重启安装'),state.version].join(' ') : label;
   const Icon=available?Download:RefreshCw;
   function click(){
     open();
-    if(available&&!state.workerCompatibility) void act('updates.run');
+    if(available&&!state.desktopCompatibility?.length) void act('updates.run');
     else if(canCheck(state.phase)) void act('updates.check');
   }
   return <Tooltip asChild content={hint}><button type="button" className="update-trigger" data-highlight={available||undefined}
@@ -126,7 +126,7 @@ export function SoftwareUpdate({state,act}:ReturnType<typeof useWorkspaceUpdate>
     phase==='ready'&&state.automatic?(mode==='app'?'应用更新包已校验。':'安装包已校验。'):ahead?'本机版本高于发布源的最新版本。':phaseLabel;
   const percent=state.fullBytes ? Math.min(100,Math.floor((state.assembled??0)*100/state.fullBytes)) : 0;
   const loading=['checking','downloading','verifying','preparing','installing'].includes(phase);
-  const workerCompatibility=['available','downloading','verifying','ready'].includes(phase)?state.workerCompatibility:undefined;
+  const desktopCompatibility=['available','downloading','verifying','ready'].includes(phase)?state.desktopCompatibility:undefined;
   const checkButton=<Button variant="primary" onClick={()=>void act('updates.check')}><RefreshCw size={15} aria-hidden="true"/>{t('检查更新')}</Button>;
   return <section className="software-update" aria-label={t('软件更新')}>
     <dl className="update-versions">
@@ -137,7 +137,7 @@ export function SoftwareUpdate({state,act}:ReturnType<typeof useWorkspaceUpdate>
      loading?<div className="update-state"><LoadingState label={t(status)}/>{state.source&&<small>{sourceLabel(state.source)}</small>}</div>:
      <Notice className="update-state" compact><strong>{t(status)}</strong>{state.source&&<small>{sourceLabel(state.source)}</small>}</Notice>}
     {phase==='available' && state.reason && <p>{t(fallbackHints[state.reason])}</p>}
-    {workerCompatibility&&<Notice severity="warning" compact data-testid="update-worker-compatibility"><strong>{t('作业服务兼容性')}</strong><p>{t(workerCompatibility)}</p></Notice>}
+     {desktopCompatibility?.length?<Notice severity="warning" compact data-testid="update-worker-compatibility"><strong>{t('更新影响')}</strong>{desktopCompatibility.map(({zh,en},index)=><p key={index}>{getLanguage()==='en'?en:zh}</p>)}</Notice>:null}
     {bytes!==undefined && (phase==='available'||phase==='downloading') && <p>{t(packageLabels[mode??'full'])} · {phase==='downloading'?mib(received)+' / ':''}{mib(bytes)}</p>}
     {phase==='downloading' && <div className="update-progress"><progress aria-label={t(mode==='app'?'下载进度':'安装包准备进度')} value={state.assembled??0} max={state.fullBytes||1}/><span>{percent}%</span>
       {mode==='delta'&&<small>{t('已复用本地数据')} {mib(Math.max(0,(state.assembled??0)-received))}</small>}
